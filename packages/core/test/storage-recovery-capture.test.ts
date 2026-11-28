@@ -2,13 +2,15 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { closeSync, existsSync, openSync, writeSync } from 'node:fs'
-import { chmod, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 
+type BackupIo = (operation: 'clone' | 'copy' | 'link' | 'sync' | 'lstat' | 'open' | 'read', path: string, bytes?: number) => void
 const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', availableBytes: undefined as bigint | (() => bigint) | undefined,
+  backupIo: undefined as BackupIo | undefined,
   beforeRecord: undefined as ((path: string) => Promise<void>) | undefined,
   backupRate: undefined as number | undefined,
   backupProgress: undefined as ((info: import('node:sqlite').BackupProgressInfo) => void) | undefined,
@@ -38,10 +40,42 @@ vi.mock('node:fs/promises', async original => {
     : Promise.resolve({ bavail: typeof control.availableBytes === 'function' ? control.availableBytes() : control.availableBytes, bsize: 1n }), open: async (path: any, ...args: any[]) => {
     if (args[0] === 'wx' && String(path).includes('/operation.json.')) await control.beforeRecord?.(String(path))
     const file = await (fs.open as any)(path, ...args)
-    if (String(path) === control.directoryFailure && (await file.stat()).isDirectory()) file.sync = async () => {
-      if (!control.afterTarget || existsSync(control.afterTarget)) throw Object.assign(Error('controlled directory EIO'), { code: 'EIO' })
+    if (control.backupIo) {
+      control.backupIo('open', String(path))
+      const read = file.read.bind(file)
+      file.read = async (...args: unknown[]) => {
+        const result = await read(...args)
+        control.backupIo?.('read', String(path), result.bytesRead)
+        return result
+      }
+    }
+    if (control.backupIo || String(path) === control.directoryFailure) {
+      const sync = file.sync.bind(file)
+      file.sync = async () => {
+        control.backupIo?.('sync', String(path))
+        if (String(path) === control.directoryFailure && (await file.stat()).isDirectory() && (!control.afterTarget || existsSync(control.afterTarget)))
+          throw Object.assign(Error('controlled directory EIO'), { code: 'EIO' })
+        return await sync()
+      }
     }
     return file
+  }, async link(...args: Parameters<typeof fs.link>) {
+    control.backupIo?.('link', String(args[1]))
+    return await fs.link(...args)
+  }, async copyFile(...args: Parameters<typeof fs.copyFile>) {
+    await fs.copyFile(...args)
+    if (control.backupIo) control.backupIo('copy', String(args[1]), (await fs.stat(args[1])).size)
+  }, lstat(...args: Parameters<typeof fs.lstat>) {
+    control.backupIo?.('lstat', String(args[0]))
+    return fs.lstat(...args)
+  } }
+})
+vi.mock('../src/native-file-clone.js', async original => {
+  const native = await original<typeof import('../src/native-file-clone.js')>()
+  return { ...native, async cloneNativeFile(...args: Parameters<typeof native.cloneNativeFile>) {
+    const cloned = await native.cloneNativeFile(...args)
+    control.backupIo?.('clone', join(args[1], args[2]), Number(cloned.origin.size))
+    return cloned
   } }
 })
 vi.mock('node:sqlite', async original => {
@@ -69,6 +103,7 @@ import { mintObjectId } from '../src/object-id.js'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 
 const roots: string[] = [], owners: AgentMuxStorageRecovery[] = []
 async function root() { const path = await realpath(await mkdtemp(join(tmpdir(), 'amx-backup-'))); roots.push(path); return path }
@@ -82,7 +117,7 @@ function fileSource(id: string, path: string) {
 }
 afterEach(async () => {
   control.directoryFailure = ''; control.afterTarget = ''; control.availableBytes = undefined; control.beforeBackup = undefined; control.beforeRecord = undefined
-  control.backupRate = undefined; control.backupProgress = undefined; control.afterBackup = undefined; control.holdCheck = undefined
+  control.backupRate = undefined; control.backupProgress = undefined; control.afterBackup = undefined; control.holdCheck = undefined; control.backupIo = undefined
   for (const value of owners.splice(0)) await value.dispose()
   for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true })
 })
@@ -367,6 +402,192 @@ it('automatic capture updates only changed owners and retains original cuts for 
   expect(draft.capture).toHaveBeenCalledTimes(2); expect(native.capture).toHaveBeenCalledTimes(1)
   expect(result.sources.find(source => source.id === 'native')).toEqual(initial.sources.find(source => source.id === 'native'))
   expect(result.sources.find(source => source.id === 'draft')!.members[0]!.sha256).not.toBe(initial.sources.find(source => source.id === 'draft')!.members[0]!.sha256)
+})
+
+it('keeps fixed Unix RPC input responsive while automatic Core and Provider captures scale unrelated originals', async () => {
+  const samples = 3
+  for (const unrelated of [2, 24]) {
+    const h = await rpcOwnerFixture(['recipient'], undefined, undefined, path => ({ controlSocketPath: join(path, 'owner.sock') }))
+    const journalPaths = ['agent-execution', 'execution-helpers', 'terminal-recoveries', 'run-control-operations',
+      'delivery-attempts', 'native-source-snapshots', 'agent-timelines']
+    const timeline = join(h.root, 'agent-timelines'), journal = join(timeline, 'changed-journal')
+    const native = join(h.root, 'native-original'), transcript = join(native, 'updates.jsonl'), summary = join(native, 'summary.json')
+    const recoveryDirectory = join(h.root, 'recovery'), objectDirectory = join(recoveryDirectory, 'objects')
+    const sources = h.client.storageRecoverySources().filter(source => source.id === 'core.journals' || source.id === 'provider.native')
+    const recovery = new AgentMuxStorageRecovery(recoveryDirectory, 'original-namespace', sources, 10)
+    const server = new AgentMuxControlServer({ socketPath: join(h.root, 'backup.sock'), coreClients: h.coreClients, storageRecovery: recovery })
+    let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+    try {
+      for (const path of journalPaths) await mkdir(join(h.root, path), { mode: 0o700, recursive: true })
+      await mkdir(native, { mode: 0o700 })
+      await writeFile(journal, 'first journal revision')
+      await writeFile(transcript, '{"text":"original native history"}\n')
+      await writeFile(summary, JSON.stringify({ info: { id: 'native-original', cwd: h.root } }))
+      for (let index = 0; index < unrelated; index++) {
+        await writeFile(join(timeline, 'unrelated-' + index), String(index) + '\n' + 'x'.repeat(32 * 1024))
+      }
+      await h.store.compareAndSwap(null, normalizeStoredAgentSession({ kind: 'agent', agentSessionId: 'historical', providerId: 'grok', executorId: 'grok',
+        hostId: 'local', workspacePath: h.root, run: { runId: 'historical-run' }, retiredRuns: [], createdAt: 1, updatedAt: 1,
+        hookBindingId: 'historical-binding', hookToken: 'historical-token', nativeHandle: { kind: 'provider', providerId: 'grok', sessionId: 'native-original', transcriptPath: transcript } }))
+      expect(sources.map(source => source.id)).toEqual(['core.journals', 'provider.native'])
+      await server.start()
+      rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+      const initial = (await rpc.call('storage.backup.create', {})).generation
+      expect((await rpc.call('storage.backup.inspect', { generationId: initial.generationId })).generation.coverage)
+        .toContainEqual({ sourceId: 'provider.native', memberId: '["historical","updates.jsonl"]', kind: 'file' })
+      const before = (await recovery.readManifest(initial.generationId)).manifest
+      const input = async (operationId: string) => {
+        const started = performance.now()
+        const receipt = await rpc!.call('agent.input.submit', { agentSessionId: 'recipient', expectedRun: { runId: 'run-recipient' }, operationId,
+          prompt: 'Original frontstage input', admissionIntent: { kind: 'manual-actor' }, execution: 'immediate' })
+        const admitted = performance.now()
+        expect(receipt.input).toMatchObject({ persistence: 'confirmed' })
+        await Reflect.get(h.client, 'inputWaitingRecipients').get('recipient')?.pending
+        expect((await rpc!.call('agent.input.inspect', { key: receipt.key })).input).toMatchObject({ status: 'terminal-confirmed', persistence: 'confirmed' })
+        return { started, admitted, completed: performance.now() }
+      }
+      for (let cut = 0; cut < samples; cut++) {
+        expect(recovery.status().state).not.toBe('capturing')
+        const idle = await input(`idle-${cut}`)
+        await writeFile(journal, 'changed-journal-' + cut)
+        await writeFile(transcript, JSON.stringify({ cut }) + '\n')
+        const cost = { copies: 0, clones: 0, stagedBytes: 0, links: 0, stageSyncs: 0, objectSyncs: 0, directorySyncs: 0,
+          originalProbes: 0, originalOpens: 0, originalReadBytes: 0, verificationReadBytes: 0 }
+        control.backupIo = (operation, path, bytes) => {
+          if (path.startsWith(timeline + '/') || path.startsWith(native + '/')) {
+            if (operation === 'lstat') cost.originalProbes++
+            if (operation === 'open') cost.originalOpens++
+            if (operation === 'read') cost.originalReadBytes += bytes!
+          }
+          if (path.startsWith(join(recoveryDirectory, 'pending') + '/')) {
+            if (operation === 'copy') { cost.copies++; cost.stagedBytes += bytes! }
+            if (operation === 'clone') { cost.clones++; cost.stagedBytes += bytes! }
+            if (operation === 'sync') cost.stageSyncs++
+            if (operation === 'read') cost.verificationReadBytes += bytes!
+          }
+          if (path.startsWith(objectDirectory + '/')) {
+            if (operation === 'link') cost.links++
+            if (operation === 'sync') cost.objectSyncs++
+            if (operation === 'read') cost.verificationReadBytes += bytes!
+          }
+          if (operation === 'sync' && path === objectDirectory) cost.directorySyncs++
+        }
+        // Run the production automatic timer, keeping real I/O and the independent Unix request live.
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+        try { recovery.changed(); vi.advanceTimersByTime(30_001) }
+        finally { vi.useRealTimers() }
+        expect(recovery.status().state).toBe('capturing')
+        const capturedAt = performance.now()
+        const capture = recovery.capture({ changedOnly: true }).then(generation => ({ generation, completed: performance.now() }))
+        const [busy, background] = await Promise.all([input(`busy-${cut}`), capture])
+        control.backupIo = undefined
+        expect(background.generation.generationId).not.toBe(initial.generationId)
+        expect(background.generation.memberCount).toBe(unrelated + 3)
+        expect(background.generation.gaps.filter(gap => gap.sourceId !== 'provider.native' || gap.memberId !== 'recipient')).toEqual([])
+        const overlapMs = Math.min(busy.admitted, background.completed) - busy.started
+        expect(overlapMs).toBeGreaterThan(0)
+        if (process.env.AGENTMUX_TEST_BACKUP_COST_REPORT) console.info(JSON.stringify({ unrelated, cut, idleAcknowledgedMs: idle.admitted - idle.started,
+          busyAcknowledgedMs: busy.admitted - busy.started, idleCompletedMs: idle.completed - idle.started, busyCompletedMs: busy.completed - busy.started,
+          backupMs: background.completed - capturedAt, overlapMs, foregroundCompleted: 2, foregroundFailed: 0, backupCompleted: 1,
+          backupMembers: background.generation.memberCount, ...cost }))
+        expect.soft(cost.copies + cost.clones).toBe(2)
+        expect.soft(cost).toMatchObject({ stagedBytes: Buffer.byteLength('changed-journal-' + cut) + Buffer.byteLength(JSON.stringify({ cut }) + '\n'),
+          links: 2, stageSyncs: 4, objectSyncs: 2, directorySyncs: 2 })
+        expect.soft(cost.verificationReadBytes).toBe(2 * cost.stagedBytes)
+      }
+      const cold = new AgentMuxStorageRecovery(recoveryDirectory, 'original-namespace', sources)
+      const historical = (await cold.readManifest(initial.generationId, true)).manifest
+      expect(historical).toEqual(before)
+      for (const [target, content] of [[journal, 'first journal revision'], [transcript, '{"text":"original native history"}\n']]) {
+        const original = historical.sources.flatMap(source => source.members).find(member => member.target === target)!
+        expect(await readFile(cold.blobPath(original.sha256), 'utf8')).toBe(content)
+      }
+    } finally {
+      control.backupIo = undefined
+      await recovery.dispose()
+      await rpc?.dispose()
+      await server.stop()
+      await h.close()
+    }
+  }
+}, 45_000)
+
+it('recreates a collected object, retries unconfirmed object publication and rejects replacement or corruption', async () => {
+  const path = await root(), original = join(path, 'original'), a = join(original, 'a'), b = join(original, 'b')
+  await mkdir(original, { mode: 0o700 })
+  await writeFile(a, 'original-A'); await writeFile(b, 'original-B')
+  const source = recoveryDirectorySource('original-owner', original), recovery = owner(path, [source], 8)
+  const objectDirectory = join(recovery.directory, 'objects'), syncs: string[] = []
+  control.backupIo = (operation, path) => { if (operation === 'sync' && (path === objectDirectory || path.startsWith(objectDirectory + '/'))) syncs.push(path) }
+  const first = await recovery.capture(), { manifest } = await recovery.readManifest(first.generationId)
+  const aBlob = recovery.blobPath(manifest.sources[0]!.members.find(member => member.target === a)!.sha256)
+  const bBlob = recovery.blobPath(manifest.sources[0]!.members.find(member => member.target === b)!.sha256)
+  expect(syncs).toEqual([aBlob, bBlob, objectDirectory])
+  await unlink(aBlob)
+  control.directoryFailure = objectDirectory
+  for (let attempt = 0; attempt < 2; attempt++) {
+    syncs.length = 0
+    const failed = await recovery.capture()
+    expect(failed.gaps).toContainEqual({ sourceId: source.id, code: 'EIO' })
+    expect(syncs).toEqual([aBlob, objectDirectory])
+    expect(await readFile(aBlob, 'utf8')).toBe('original-A')
+  }
+  control.directoryFailure = ''
+  const retry = await recovery.capture()
+  expect(retry).toMatchObject({ memberCount: 2, gaps: [] })
+  const reopened = owner(path, [source], 8), coldLinks: string[] = []
+  let staged = 0, verifiedBytes = 0
+  const record = control.backupIo
+  control.backupIo = (operation, path, bytes) => {
+    record?.(operation, path)
+    if (operation === 'link') coldLinks.push(path)
+    if ((operation === 'copy' || operation === 'clone') && path.startsWith(join(recovery.directory, 'pending') + '/')) staged++
+    if (operation === 'read' && path.startsWith(objectDirectory + '/')) verifiedBytes += bytes!
+  }
+  try {
+    reopened.start()
+    await vi.waitFor(() => expect(reopened.status().lastGeneration?.generationId).toBe(retry.generationId))
+    syncs.length = 0
+    expect(await reopened.capture({ changedOnly: true })).toMatchObject({ memberCount: 2, gaps: [] })
+    expect(coldLinks).toEqual([])
+    expect(syncs).toEqual([aBlob, bBlob, objectDirectory])
+    expect(staged).toBe(0)
+    expect(verifiedBytes).toBe(20)
+    if (process.env.AGENTMUX_TEST_BACKUP_COST_REPORT) console.info(JSON.stringify({ reopened: 'cold', members: 2,
+      staged, verifiedBytes, links: coldLinks.length, fileSyncs: syncs.length - 1, directorySyncs: 1 }))
+    syncs.length = 0; verifiedBytes = 0
+    expect(await reopened.capture()).toMatchObject({ memberCount: 2, gaps: [] })
+    expect(coldLinks).toEqual([])
+    expect(syncs).toEqual([])
+    expect(staged).toBe(0)
+    expect(verifiedBytes).toBe(0)
+    if (process.env.AGENTMUX_TEST_BACKUP_COST_REPORT) console.info(JSON.stringify({ reopened: 'warm', members: 2,
+      staged, verifiedBytes, links: coldLinks.length, fileSyncs: 0, directorySyncs: 0 }))
+  } finally {
+    control.backupIo = record
+    await reopened.dispose()
+  }
+  const retryManifest = await recovery.readManifest(retry.generationId)
+  retryManifest.manifest.sources[0]!.members.find(member => member.target === a)!.sha256 = recoveryDigest('original-B')
+  await writeFile(join(recovery.directory, 'generations', retry.generationId + '.json'), JSON.stringify(retryManifest.manifest))
+  const confirmed = await recovery.capture()
+  expect((await recovery.readManifest(confirmed.generationId)).manifest.sources[0]!.members.map(member => member.sha256))
+    .toEqual([recoveryDigest('original-A'), recoveryDigest('original-B')])
+  syncs.length = 0
+  const attributes = await lstat(a), replacement = join(path, 'replacement')
+  await writeFile(replacement, 'changed-AA'); await utimes(replacement, attributes.atime, attributes.mtime)
+  await rename(replacement, a)
+  const changed = await recovery.capture()
+  const changedBlob = recovery.blobPath(recoveryDigest('changed-AA'))
+  expect(changed).toMatchObject({ memberCount: 2, gaps: [] })
+  expect(syncs).toEqual([changedBlob, objectDirectory])
+  expect(await readFile(changedBlob, 'utf8')).toBe('changed-AA')
+  expect(await readFile(aBlob, 'utf8')).toBe('original-A')
+  await writeFile(bBlob, 'corrupted!')
+  const bad = await recovery.capture()
+  expect(bad).toMatchObject({ memberCount: 1, gaps: [{ sourceId: source.id, memberId: 'b', code: 'STORAGE_RECOVERY_INVALID' }] })
+  await expect(recovery.inspect(first.generationId)).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+  expect(await readFile(b, 'utf8')).toBe('original-B')
 })
 
 it('a source gap preserves its newest usable original across incomplete generations and bounded reclamation', async () => {

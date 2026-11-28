@@ -59,6 +59,16 @@ const changes: Record<string, { file: string; edits: [string, string][] }> = {
   'partial-database': { file: 'agent-session-store.ts', edits: [['await backupRecoverySqlite(db!, file)', "await backupRecoverySqlite(db!, file); { const { DatabaseSync } = await import('node:sqlite'); const incomplete = new DatabaseSync(file); incomplete.exec('DROP TABLE IF EXISTS preservation_probe'); incomplete.close() }"]] },
   'hold-save-lock': { file: 'agent-session-store.ts', edits: [['finally { await release() }\n    // Do not hold', 'finally {}\n    // Do not hold'], ['finally { db!.close() }', 'finally { db!.close(); await release() }']] },
   'recopy-unrelated': { file: 'storage-recovery.ts', edits: [['if (selected && !selected.has(source.id) && previous && (retainedSource || this.sourceRetries.has(source.id)))', 'if (false)']] },
+  'recopy-confirmed-members': { file: 'storage-recovery.ts', edits: [
+    ["if (reuse && format !== 'sqlite') {", "if (false && reuse && format !== 'sqlite') {"],
+    ['const hashed = await hashRecoveryFile(member.file)', 'const hashed = prior ? { sha256: prior.sha256, bytes: prior.bytes } : await hashRecoveryFile(member.file)'],
+    ["try { await lstat(blob) }\n              catch (error) {\n                if (!absent(error)) throw error\n                await mkdir(objectDirectory, { recursive: true, mode: 0o700 })\n                try { await link(member.file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }\n              }",
+     "await mkdir(objectDirectory, { recursive: true, mode: 0o700 }); try { await link(member.file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }"],
+    ['if (checked.published || acknowledged.get(member.sha256) === checked || sourceObjects.get(member.sha256) === checked) continue', 'if (false) continue'],
+    ['await syncPath(this.blobPath(member.sha256))', 'await syncFile(this.blobPath(member.sha256))'],
+    ['await syncPath(objectDirectory)', '/* Prior capture synchronized each member and its directory. */']
+  ] },
+  'skip-capture-object-directory-ack': { file: 'storage-recovery.ts', edits: [['await syncPath(objectDirectory)', '/* Ignore the unpublished object directory entry. */']] },
   'recopy-archive-file': { file: 'storage-recovery.ts', edits: [['const cloned = await cloneRecoveryFile(source, destination)', 'const cloned = undefined']] },
   'inherit-archive-flags': { file: 'native-file-clone.ts', edits: [
     ['if ((flags & unsafeCloneFlags) !== 0 || (dataOnly && (flags !== 0 || onlyProvenanceXattr(source) === undefined)))', 'if (false)'],
