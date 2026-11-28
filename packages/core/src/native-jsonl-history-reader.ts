@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { join, dirname } from 'node:path'
 import { chmod } from 'node:fs/promises'
 import { decodeNativeSnapshotCursor, encodeNativeSnapshotCursor, liveNativeCut, nativeSnapshotStore, type NativeSnapshotCursor } from './native-snapshot-cursor.js'
@@ -291,6 +291,7 @@ export class NativeJsonlHistoryReader {
     }
     if (start > retainedOffset) return failure('INVALID_CURSOR', 'The original sharing start is later than its retained source cut.')
     if (start && (await this.read(start - 1, 1))[0] !== 10) return failure('SOURCE_REPAIR_REQUIRED', 'The original scope is not a complete record boundary.')
+    const { DatabaseSync } = await import('node:sqlite')
     const path = join(dirname(this.actualPath), 'identities.sqlite')
     const created = await open(path, 'wx', 0o600); await created.close()
     const index = new DatabaseSync(path)
@@ -325,6 +326,7 @@ export class NativeJsonlHistoryReader {
   }
   private async openRecoveryIndex(): Promise<void> {
     if (this.recoveryIndex || !this.snapshotCursor?.recovery) return
+    const { DatabaseSync } = await import('node:sqlite')
     const path = join(dirname(this.actualPath), 'identities.sqlite'), current = await stat(path), expected = this.snapshotCursor.recovery.index
     if (Object.entries(expected).some(([key, value]) => Reflect.get(current, key) !== value)) return failure('SOURCE_REPAIR_REQUIRED', 'The validated original identity inventory changed.')
     this.recoveryIndex = new DatabaseSync(path, { readOnly: true })

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdir, open, readFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { AgentMuxError } from '../errors.js'
 import { durableWriteFile } from '../durable-write.js'
 
@@ -100,6 +100,7 @@ export class AgentExecutionJournal {
     const path = join(resolve(directory), 'operations.sqlite')
     let db: DatabaseSync | undefined
     try {
+      const { DatabaseSync } = await import('node:sqlite')
       const acknowledged = await readFile(join(resolve(directory), 'operations.identity'), 'utf8')
       if (!acknowledged || expectedIdentity !== undefined && expectedIdentity !== acknowledged) throw new Error('identity mismatch')
       db = new DatabaseSync(path, { readOnly: true })
@@ -128,6 +129,7 @@ export class AgentExecutionJournal {
   /** Retain identity in the binding; pass it on rejoin to detect replacement of the whole directory. */
   static async open(directory: string, expectedIdentity?: string): Promise<AgentExecutionJournal> {
     directory = resolve(directory)
+    const { DatabaseSync } = await import('node:sqlite')
     const path = join(directory, 'operations.sqlite'), marker = join(directory, 'operations.identity')
     let acknowledged: string | null = null
     try { acknowledged = await readFile(marker, 'utf8') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }

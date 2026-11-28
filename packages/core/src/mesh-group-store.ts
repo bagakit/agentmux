@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import {
   compareRelayMeshDirectories, parseRelayMeshDirectory, signRelayMeshAdmissionReceipt, signRelayMeshDirectory,
   type RelayMeshAdmissionRequest, type RelayMeshAdmissionReceipt, type RelayMeshDirectory, type RelayMeshIdentity,
@@ -28,6 +28,7 @@ export class MeshGroupStore {
 
   private database(): DatabaseSync {
     if (this.db) return this.db
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite')
     const directory = join(this.directory, 'mesh-group')
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     const db = new DatabaseSync(join(directory, 'state.sqlite'))

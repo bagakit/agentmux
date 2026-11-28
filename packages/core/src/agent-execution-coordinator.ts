@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, chmod, open, stat, type FileHandle } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, isAbsolute, dirname } from 'node:path'
-import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentExecutionBridge, ExecutionProtocolFrameError, type AgentExecutionBridgeState, type AgentExecutionBridgePort, type AgentExecutionBridgeSide, type AgentExecutionBridgeConnection } from './agent-execution/bridge.js'
 import { inspectSourceExecutionDiagnostics, isExecutionDiagnosticCode, sourceExecutionBindingId, type ExecutionSourceDiagnosticsOwner, type ExecutionSourceSpatialObservation, type ExecutionJournalDiagnostics, type AgentExecutionSourceDiagnostics, type ExecutionSourceCreationFailure } from './agent-execution-source-diagnostics.js'
@@ -139,6 +139,7 @@ export class AgentExecutionCoordinator {
     private readonly options: AgentExecutionCoordinatorOptions, private journalVersion: number) {}
   static async open(directory: string, options: AgentExecutionCoordinatorOptions): Promise<AgentExecutionCoordinator> {
     if (!isAbsolute(directory)) throw fail('The exact execution coordinator state root must be absolute.')
+    const { DatabaseSync } = await import('node:sqlite')
     const created = await mkdir(directory, { recursive: true, mode: 0o700 })
     if (created) for (let current = directory;; current = dirname(current)) {
       const fd = await open(current, 'r'); try { await fd.sync() } finally { await fd.close() }
