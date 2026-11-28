@@ -19,6 +19,11 @@ it.each([0, 1])('delivers only the exact human-reviewed candidate to original de
   const launch = f.started.find(spec => spec.env.AGENTMUX_AGENT_SESSION_ID === approved.learner!.agentSessionId)!
   expect(launch.cwd).toBe((await f.topics.read(f.workspace, f.targets[index]!.topicId))!.physicalDirectoryPath)
   const saved = (await f.store.readMetadata(approved.learner!.agentSessionId))!
+  expect(saved.creation?.derivation).toMatchObject({ kind: 'experience', operationId: approved.operationId,
+    agentSessionId: proposed.source.agentSessionId, owner: { kind: 'local' }, run: { runId: 'run-source' } })
+  const extractionRecord = await f.store.readMetadata(approved.proposer.agentSessionId)
+  expect(extractionRecord?.creation?.derivation).toBeUndefined()
+  expect(saved.creation?.createdBy).toBeUndefined()
   expect(saved.initialInput!.message.systemContext).toContain(proposed.candidate!.content)
   expect(saved.initialInput!.prompt).not.toContain('No request yet.')
   expect(saved.initialInput!.message).not.toHaveProperty('userContent')
@@ -198,26 +203,26 @@ it('rejects a different original Host without relabeling source or target to loc
 })
 
 it('continues only the original approved learner after a pre-Core exit, keeping its exact scope and frozen launch', async () => {
-  const f = await learningPublicFixture(), proposed = await f.propose(await f.prepare()), actual = f.core.createAgentWithDelivery.bind(f.core)
-  const create = vi.spyOn(f.core, 'createAgentWithDelivery').mockRejectedValueOnce(new Error('Owner exited before Core received the confirmed learner'))
+  const f = await learningPublicFixture(), proposed = await f.propose(await f.prepare()), actual = f.core.createExperienceAgentWithDelivery.bind(f.core)
+  const create = vi.spyOn(f.core, 'createExperienceAgentWithDelivery').mockRejectedValueOnce(new Error('Owner exited before Core received the confirmed learner'))
   const approved = (await f.authority.confirm(f.confirmation(proposed, f.targets[1]))).operation
   expect(approved.learner!.state).toBe('unknown'); expect(f.started).toHaveLength(1)
-  const frozen = structuredClone(create.mock.calls[0]![0]), restarted = f.reopen()
+  const frozen = structuredClone(create.mock.calls[0]!), restarted = f.reopen()
   create.mockImplementation(actual)
   const continued = await restarted.call('agent.learning.continue', { hostId: 'local', operationId: proposed.operationId, step: 'learning' }, { principal: { kind: 'user', id: 'fixture-person' } })
   expect(continued.operation.approved).toEqual(approved.approved)
   expect(continued.operation.learner).toMatchObject({ agentSessionId: approved.learner!.agentSessionId, createOperationId: approved.learner!.createOperationId, state: 'created', context: 'confirmed' })
-  expect(create.mock.calls[1]![0]).toEqual(frozen)
+  expect(create.mock.calls[1]).toEqual(frozen)
   await restarted.call('agent.learning.continue', { hostId: 'local', operationId: proposed.operationId, step: 'learning' }, { principal: { kind: 'user', id: 'fixture-person' } })
   expect(create).toHaveBeenCalledTimes(2); expect(f.started).toHaveLength(2)
   expect((await f.store.readMetadata('source'))!.run.runId).toBe('run-source'); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
 it('refuses a changed original destination before continuing its frozen learner, then resumes only after that same resource is restored', async () => {
-  const f = await learningPublicFixture(), proposed = await f.propose(await f.prepare()), actual = f.core.createAgentWithDelivery.bind(f.core)
-  const create = vi.spyOn(f.core, 'createAgentWithDelivery').mockRejectedValueOnce(new Error('Exit after frozen learner intent, before original Core create'))
+  const f = await learningPublicFixture(), proposed = await f.propose(await f.prepare()), actual = f.core.createExperienceAgentWithDelivery.bind(f.core)
+  const create = vi.spyOn(f.core, 'createExperienceAgentWithDelivery').mockRejectedValueOnce(new Error('Exit after frozen learner intent, before original Core create'))
   const approved = (await f.authority.confirm(f.confirmation(proposed, f.targets[1]))).operation
-  const frozen = structuredClone(create.mock.calls[0]![0]), directory = frozen.workspacePath!, moved = directory + '-moved'
+  const frozen = structuredClone(create.mock.calls[0]!), directory = frozen[0].workspacePath!, moved = directory + '-moved'
   expect(approved.learner!.state).toBe('unknown'); expect(f.started).toHaveLength(1)
   await rename(directory, moved)
   create.mockImplementation(actual)
@@ -230,7 +235,7 @@ it('refuses a changed original destination before continuing its frozen learner,
   expect(retained.learner!.createOperationId).toBe(approved.learner!.createOperationId)
   await rename(moved, directory)
   const continued = (await restarted.call('agent.learning.continue', input, actor)).operation
-  expect(continued.learner!.state).toBe('created'); expect(create.mock.calls[1]![0]).toEqual(frozen)
+  expect(continued.learner!.state).toBe('created'); expect(create.mock.calls[1]).toEqual(frozen)
   expect(f.started).toHaveLength(2); expect((await f.store.readMetadata('source'))!.run.runId).toBe('run-source')
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })

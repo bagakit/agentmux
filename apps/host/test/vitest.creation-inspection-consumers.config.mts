@@ -11,6 +11,7 @@ const mutations = {
   'participation-session': ['apps/host/src/goal-participation-owner.ts', "created.kind !== 'agent'", "created.kind === 'retired-agent'"],
   'delegation-notice': ['apps/host/src/goal-delegation-attention.ts', "if (supervisor.kind !== 'agent') throw new Error('The original Supervisor creation is unconfirmed. Its reminder remains retained.')", "if (supervisor.kind !== 'agent') Object.assign(supervisor, { run: supervisor.observation?.retainedRun ?? { runId: 'unconfirmed-observation' } })"],
   'start-notice': ['apps/host/src/goal-start-responsibility.ts', "if (supervisor.kind !== 'agent') throw new Error('The original Supervisor creation is unconfirmed. Its exact responsibility remains retained.')", "if (supervisor.kind !== 'agent') Object.assign(supervisor, { run: supervisor.observation?.retainedRun ?? { runId: 'unconfirmed-observation' } })"],
+  'fork-origin-region': ['packages/core/src/spatial-agent-open.ts', "if (content.kind === 'fork-agent' && content.sourceRegion)", 'if (false)'],
   'spatial-observation-run': ['apps/host/src/spatial-agent-control.ts', "if (session.kind !== 'agent') throw new AgentMuxError('The original creation is not a committed Session. Its exact prepared or closed receipt is retained.', 'AGENT_CREATION_UNCONFIRMED')",
     "if (session.kind !== 'agent') Object.assign(session, { run: session.observation?.retainedRun ?? { runId: 'unconfirmed-observation' } })"]
 } as const
@@ -19,6 +20,7 @@ if (mutation && !Object.hasOwn(mutations, mutation)) throw Error('Unknown creati
 export default defineConfig({ ...original, root, cacheDir: resolve(root, '.local/mote-host-creation-contract/cache'),
   plugins: [{ name: 'fixed-creation-consumer-workspace', enforce: 'pre', resolveId(id) {
     if (id === '@agentmux/identity/runtime-source') return resolve(root, 'packages/identity/dist/runtime-source.js')
+    if (id === '@agentmux/terminal-semantics/headless') return resolve(root, 'packages/terminal-semantics/dist/headless.js')
     const match = /^@agentmux\/([^/]+)(.*)$/u.exec(id)
     if (!match) return
     const directory = resolve(root, match[1] === 'host' ? 'apps/host' : 'packages/' + match[1])

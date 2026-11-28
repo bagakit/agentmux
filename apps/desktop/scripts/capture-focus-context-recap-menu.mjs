@@ -21,8 +21,9 @@ const receipt={schema:'agentmux.focus-context-recap-menu-scene.v1',capturedPass:
   privateCssMutation:widthMutation?'unbounded-focus-menu-width':null,
   privateSourceMutation:shiftMutation?'unshifted-focus-submenu':null,
   boundary:'Original compiled Global/Store/projection/Row/menu/clipboard/reportError and CSS. Maintained typed preview API; only PTY and unused editor paint isolated. No true Core/PTY/Run/PID, Writer, OS input, restart or user installation.'}
-const requiredFrames=['cards-1200.png','cards-360.png','pointer-menu-360.png','keyboard-menu-360.png','clipboard-failure-360.png',
-  'menu-dark-1200.png','menu-light-1200.png','menu-light-360.png','native-avatar-tooltip-1200.png','fork-destination-1200.png','fork-ready-1200.png','menu-spatial-1200.png','connections-1200.png']
+const forkScene=process.env.AMX_FORK_DERIVED_SCENE==='1'
+const requiredFrames=forkScene?['fork-destination-1200.png','fork-ready-1200.png','fork-ready-360.png']:['cards-1200.png','cards-360.png','pointer-menu-360.png','keyboard-menu-360.png','clipboard-failure-360.png',
+  'menu-dark-1200.png','menu-light-1200.png','menu-light-360.png','native-avatar-tooltip-1200.png','fork-destination-1200.png','fork-ready-1200.png','fork-ready-360.png','menu-spatial-1200.png','connections-1200.png']
 const menuOwnerFiles=[...['AgentMenuContent','FocusContextMenu','FocusContextRow','AgentNativeSourceControls','SessionStop','SessionRestart','WorkbenchMenuSubmenu','WorkbenchCopyLinkRow','WorkbenchActionRows','AgentContextContent',
     'AgentMenuIdentityActions','AgentAvatar','AgentSessionReadingSurface','ActivityView','SessionLearningSurface','SessionTakeoverSurface','AgentCurrentForkControls','FocusAgentWorkspaceMenu','AgentConnectorDialog','SelectionField','RegionContextMenu'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`),
   ...['agent-menu-target','focus-agent-menu-location','agent-current-fork','agent-new-tab-destination','session-takeover','session-conversation-window'].map(name=>`apps/desktop/src/renderer/src/lib/${name}.ts`),
@@ -146,7 +147,7 @@ try{
   const buildResult=await build({entryPoints:[join(fixture,'entry.mjs')],outfile:join(out,'app.js'),bundle:true,platform:'browser',format:'esm',target:'es2022',jsx:'automatic',metafile:true,plugins:[workspaceSource,unusedEditorWorkers,observe],logLevel:'silent',
     alias:{react:join(desktop,'node_modules/react'),'react-dom':join(desktop,'node_modules/react-dom'),
       'react-dom/server':join(desktop,'node_modules/react-dom/server.browser.js')},
-    define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},loader:{'.png':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file'}})
+    define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},loader:{'.png':'file','.jpg':'file','.avif':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file'}})
   assert.ok(workspaceSources.length>0,'The actual current-source public export set is nonempty')
   receipt.menuDependencies=Object.fromEntries([...inputs].filter(([path])=>menuDependency(path)).map(([path,sha256])=>[relative(root,path),sha256]))
   for(const name of ['context-menu','menu','popper'])assert.ok(Object.keys(receipt.menuDependencies).some(path=>path.includes('/@radix-ui/react-'+name+'/')),'The actual Renderer loads its original '+name+' dependency')

@@ -256,6 +256,29 @@ it('a custom new-agent action creates its own Agent from the same source with it
   expect(launch).toHaveBeenCalledTimes(1)
 })
 
+it('submits a local custom Derive to the confirmed Source owner with the original Session and Run', async () => {
+  const launch = launchBoundary()
+  vi.spyOn(api.spatial, 'owner').mockResolvedValue({ owner: {
+    runtimeId: 'source-runtime', ownerInstanceId: 'source-instance', protocolVersion: 2, processId: 123,
+    availability: 'connected', ctxmux: null
+  } })
+  const open = vi.spyOn(api.spatial, 'openAgent').mockImplementation(async input => ({
+    operationId: input.operationId!, outcome: 'unknown', from: null, to: null, agent: null, resource: null,
+    save: { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false, diskDurability: 'unconfirmed', reason: null },
+    issues: []
+  }))
+  const derived = { id: 'review', label: 'Review', instruction: 'Review the selected work.' }
+  const report = await takeOverSession({ ...source, expectedControl: original.control, derived }, 'fixture', () => true)
+  expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    operationId: report.requestId, focus: false, content: expect.objectContaining({
+      kind: 'new-agent', derivedFrom: { agentSessionId: original.control.agentSessionId, expectedRun: original.control.run },
+      prompt: expect.stringContaining(derived.instruction)
+    })
+  }), 'source-runtime')
+  expect(launch).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Unsent draft stays with the original.')
+})
+
 it('keeps separate Region creation receipts when its presentation is rebound, and reads the older operation directly', async () => {
   const launch = launchBoundary()
   const derived = { id: 'review', label: 'Review', instruction: 'Review the selected work.' }

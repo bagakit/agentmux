@@ -13,6 +13,8 @@ import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { createWorkspaceLayout } from '../../../packages/core/src/spatial-layout.js'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state.js'
+import { createHostSpatialAgentControl } from '../../host/src/spatial-agent-control.js'
+import { fixtureHostExecutorOptions } from '../../host/test/helpers/configured-executor-owner.js'
 import { executeSpatialControl, type SpatialWorkbench, type SpatialControlPorts } from '../src/renderer/src/lib/space-agent-control'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
@@ -51,7 +53,8 @@ async function fixture(providerId: 'codex' | 'claude', executionRoute = 'local')
     childDisposition: { mode: 'detached', stdout: 'ignore', stderr: 'ignore' } })
   const cliPath = join(root, 'private-native'); await writeFile(cliPath, executable, { mode: 0o700 })
   const provider = new AgentProviderRegistry().get(providerId), store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.json'))
-  const client = new AgentMuxClient({ providers: [provider], store, controlSocketPath: join(root, 'headless.sock') })
+  const configurationPath = join(root, 'configuration.json')
+  const client = new AgentMuxClient({ ...fixtureHostExecutorOptions(() => configurationPath)(root), providers: [provider], store, controlSocketPath: join(root, 'headless.sock') })
   // The fixture consumes native argv/files; managed-hook config installation is a separate
   // Provider feature and must never write the user's real config in this protocol scene.
   vi.spyOn(client as any, 'ensureManagedHooks').mockResolvedValue(undefined)
@@ -85,6 +88,7 @@ async function fixture(providerId: 'codex' | 'claude', executionRoute = 'local')
   const tab = createWorkbenchTab('original-tab', { kind: 'agent', phase: 'attached', regionId: 'original-region', workspaceId: 'private-workspace', sessionId: parent.agentSessionId })
   let state: SpatialWorkbench = { config, sessions: [snapshot(current)], tabs: { [tab.id]: tab }, layouts: { 'private-workspace': createWorkspaceLayout('original-group', [tab.id]) }, spaceZoneBindings: {}, spatialRequests: {} }
   const spatial = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  await writeFile(configurationPath, JSON.stringify(config))
   let focus: unknown = { tabId: tab.id, regionId: 'original-region' }
   const save = async (layoutApplied: boolean) => { const previous = await spatial.read(); await spatial.commit({ expectedRevision: previous?.revision ?? 0,
     graph: desktopSpatialGraph(state, [], previous?.graph ?? null) }); await writeFile(join(root, 'workbench.json'), JSON.stringify({ state, focus }));
@@ -108,9 +112,55 @@ async function fixture(providerId: 'codex' | 'claude', executionRoute = 'local')
     execute: async request => executeSpatialControl(ports, request as AgentMuxSpaceControlRequest) })
   await server.start(); const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   cleanups.push(async () => { await rpc.dispose(); await server.stop() })
-  return { root, client, provider, parent, source, ports, snapshot, ids, rpc, server, spatial, state: () => state,
+  return { root, client, provider, parent, source, ports, snapshot, ids, rpc, server, spatial, configurationPath, state: () => state,
     cli: (args: string[], stdin = '') => runCompiledObjectCli(args, objectCliEnvironment(root, { AGENTMUX_RPC_ENDPOINT: `unix:${server.path}` }), stdin) }
 }
+
+it('creates and rereads a Source-owned split over a real PTY and independent restore process', async () => {
+  const f = await fixture('claude')
+  await f.ports.save(true)
+  const spatialAgentControl = createHostSpatialAgentControl({ configurationPath: f.configurationPath, spatial: f.spatial,
+    runtime: () => ({ client: f.client }) as never })
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'source.sock'), spatialState: f.spatial,
+    spatialAgentControl, coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start(); cleanups.push(() => server.stop())
+  const operationId = 'source-owned-native-fork'
+  const tabId = 'original-tab', regionId = 'original-region', displayWorkspaceId = 'private-workspace', groupId = 'original-group'
+  const originalStatus = await f.client.statusAgent(f.parent.agentSessionId)
+  const fork = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'open', '--fork-from', f.source.agentSessionId, '--fork-source', '-',
+    '--operation-id', operationId, '--tab', tabId, '--region', regionId, '--display-workspace', displayWorkspaceId, '--group', groupId, '--split', 'right'],
+  objectCliEnvironment(f.root), JSON.stringify(f.source))
+  const receipt = JSON.parse(fork.stdout).result
+  expect(receipt?.agent, fork.stdout + fork.stderr).toMatchObject({ forkedFrom: f.source, parent: { kind: 'fork', agentSessionId: f.source.agentSessionId } })
+  const childId = receipt.agent.agentSessionId as string
+  f.ids.push(childId)
+  const childStatus = await f.client.statusAgent(childId)
+  expect(childStatus.run.state).toBe('running')
+  expect(childStatus.run.pid).not.toBe(originalStatus.run.pid)
+  await waitUntil(async () => !!await readFile(join(f.root, childId + '.launch.json')).catch(() => undefined))
+  const launch = JSON.parse(await readFile(join(f.root, childId + '.launch.json'), 'utf8'))
+  expect(launch.args).toContain(f.source.expectedNativeHandle.sessionId)
+  expect(receipt.to).toMatchObject({ tabId, displayWorkspaceId, groupId })
+  expect(receipt.to.regionId).not.toBe(regionId)
+  const restored = spawn(process.execPath, ['--input-type=module', '-e', `
+    const {AgentMuxSpatialStateStore,spatialAgentOpenRecord}=await import(process.argv[1])
+    const {AgentMuxFileAgentSessionStore}=await import(process.argv[2])
+    const state=await new AgentMuxSpatialStateStore(process.argv[3]).read()
+    const sessions=new AgentMuxFileAgentSessionStore(process.argv[4])
+    const operation=spatialAgentOpenRecord(state.graph,process.argv[5])
+    const parent=await sessions.readMetadata(operation.forkSource.agentSessionId)
+    const child=await sessions.readMetadata(operation.agentSessionId)
+    console.log(JSON.stringify({operation,child:child.forkedFrom,parentRun:parent.run,childRun:child.run}))
+  `, resolve('packages/core/dist/spatial-state.js'), resolve('packages/core/dist/agent-session-store.js'), join(f.root, 'spatial.json'),
+  join(f.root, 'sessions.json'), operationId], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let output = '', error = ''
+  restored.stdout!.on('data', data => output += data); restored.stderr!.on('data', data => error += data)
+  expect((await once(restored, 'exit'))[0], error).toBe(0)
+  expect(JSON.parse(output)).toMatchObject({ operation: { requestId: operationId, agentSessionId: childId, address: receipt.to },
+    child: f.source, parentRun: f.parent.run, childRun: { runId: receipt.agent.runId } })
+  expect((await f.client.statusAgent(f.parent.agentSessionId)).run.pid).toBe(originalStatus.run.pid)
+  await f.client.writeAgent({ agentSessionId: f.parent.agentSessionId, expectedRun: f.parent.run, source: 'user', data: 'x' })
+}, 60000)
 
 it('Focus Session-source fork without an occurrence keeps both real Runs and reloads original identities in a new process', async () => {
   const f = await fixture('claude')

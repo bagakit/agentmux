@@ -15,7 +15,6 @@ import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOper
 import { AgentRegionHeader } from '../src/renderer/src/components/AgentRegionHeader'
 import { DeriveInstruction, DerivePanel } from '../src/renderer/src/components/DerivePanel'
 import { executionHostProjection } from '../src/renderer/src/lib/region-execution-host'
-import { WorkbenchMenuSubmit } from '../src/renderer/src/components/WorkbenchMenuScope'
 import * as DropdownMenu from '../src/renderer/src/components/HoverDropdownMenu'
 import { currentForkRequest, currentForkUnavailableReason, reviewCurrentFork, type CurrentForkSession } from '../src/renderer/src/lib/agent-current-fork'
 import { parseSpaceControlRequest } from '../../../packages/core/src/space-control-parser'
@@ -51,7 +50,7 @@ afterEach(async () => {
 function Surface({ value=session(),readOnly=false,derived }: {value?:CurrentForkSession;readOnly?:boolean;derived?:{id:string;label:string;instruction:string}}) {
   const actions=useAgentCurrentForkControls({session:value,linkOrigin:origin,readOnly})
   const entries = (derived ? [undefined, derived] : [undefined]).flatMap(action => {
-    const fork = actions(undefined, action)
+    const fork = actions.actionAt(undefined, action)
     if (!fork) return []
     return [{ id: action?.id ?? 'fork', label: action?.label ?? 'Fork current conversation', control: fork.control,
       preview: () => <DeriveInstruction data-derive-preview-focus="" tabIndex={-1}>{fork.reason ?? action?.instruction}</DeriveInstruction> }]
@@ -59,11 +58,11 @@ function Surface({ value=session(),readOnly=false,derived }: {value?:CurrentFork
   const [open,setOpen]=useState(true)
   setMenuOpen=setOpen
   return <><DropdownMenu.Root open={open} onOpenChange={setOpen}><DropdownMenu.Trigger>Information</DropdownMenu.Trigger><DropdownMenu.Content>
-    <WorkbenchMenuSubmit.Provider value={() => setOpen(false)}><DerivePanel entries={entries} /></WorkbenchMenuSubmit.Provider>
-  </DropdownMenu.Content></DropdownMenu.Root><AgentOperationFeedback subject={{ hostId: value.control.hostId, agentSessionId: value.control.agentSessionId, regionId: origin.regionId }} /></>
+    <DerivePanel entries={entries} />
+  </DropdownMenu.Content></DropdownMenu.Root>{actions.reviewAt(origin, "Source Agent", true)}<AgentOperationFeedback subject={{ hostId: value.control.hostId, agentSessionId: value.control.agentSessionId, regionId: origin.regionId }} /></>
 }
 async function render(value=session(),readOnly=false){await act(async()=>root.render(createElement(Surface,{value,readOnly})));await reopenMenu() }
-async function click(text:string){const button=[...document.querySelectorAll<HTMLElement>('[role=menuitem],button')].find(one=>one.textContent?.trim()===text);expect(button,'Missing '+text).toBeTruthy();await act(async()=>button!.click()) }
+async function click(text:string){const button=[...document.querySelectorAll<HTMLElement>('[role=menuitem],button')].find(one=>(one.textContent?.trim()===text || one.getAttribute('aria-label')===text));expect(button,'Missing '+text).toBeTruthy();await act(async()=>button!.click()) }
 async function choose(destination:string){const button=document.querySelector<HTMLButtonElement>(`button[data-destination="${destination}"]`);expect(button,'Missing '+destination).toBeTruthy();await act(async()=>button!.click()) }
 async function reopenMenu(){await act(async()=>new Promise(resolve=>setTimeout(resolve,0)));await act(async()=>setMenuOpen(true));await act(async()=>new Promise(resolve=>setTimeout(resolve,25)))}
 const forkOperation=()=>Object.values(useAppStore.getState().agentOperations).find(operation=>operation.kind==='fork')
@@ -86,7 +85,7 @@ it('reuses five destination buttons, browser defaults remain six, and cancel/Esc
   await act(async()=>root.render(<OpenDestinationBar canSplit onSelect={()=>{}}/>));expect(host.querySelectorAll('[data-destination]')).toHaveLength(6)
   await render();await click('Fork current conversation…');expect(document.querySelectorAll('[data-destination]')).toHaveLength(5);expect(document.querySelector('[data-destination=system]')).toBeNull();expect(document.querySelector('[role=toolbar]')?.getAttribute('aria-label')).toContain('fork')
   expect(document.activeElement).toBe(document.querySelector('[data-destination="tab"]'))
-  await click('Cancel fork');expect(execute).not.toHaveBeenCalled();await click('Fork current conversation…');await act(async()=>document.querySelector('[data-current-fork-review]')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})));expect(document.querySelector('[data-current-fork-review]')).toBeNull();expect(execute).not.toHaveBeenCalled()
+  await click('Cancel fork');expect(execute).not.toHaveBeenCalled();await reopenMenu();await click('Fork current conversation…');await act(async()=>document.querySelector('[data-current-fork-review]')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})));expect(document.querySelector('[data-current-fork-review]')).toBeNull();expect(execute).not.toHaveBeenCalled()
 })
 it.each([
   ['native identity', { nativeHandle: { ...handle, sessionId: 'new-native' } }],
@@ -247,7 +246,7 @@ it('only inspects the exact retained alias-source fork operation without rewriti
 it('a fork-based derived action sends its instruction as the forked conversation\'s first message, and the official Fork sends none', () => {
   const derived = { id: 'retry', label: 'Try another approach', instruction: 'Try a different design.' }
   const review = reviewCurrentFork(session(), origin, 'derived-operation', false, derived)
-  expect(currentForkRequest(review, session(), catalog(), 'tab', true).content).toEqual({ kind: 'fork-agent', source: review.source, prompt: derived.instruction })
+  expect(currentForkRequest(review, session(), catalog(), 'tab', true).content).toEqual({ kind: 'fork-agent', source: review.source, sourceRegion: { tabId: origin.tabId, regionId: origin.regionId, displayWorkspaceId: origin.workspaceId, groupId: origin.tabGroupId }, prompt: derived.instruction })
   const official = reviewCurrentFork(session(), origin, 'official-operation')
   expect(currentForkRequest(official, session(), catalog(), 'tab', true).content).not.toHaveProperty('prompt')
 })
@@ -263,10 +262,10 @@ it('the real Region More review discloses the exact frozen instruction and keeps
   await act(async () => useAppStore.setState({ config, agentComposerDrafts: originalDrafts }))
   function Header() {
     const fork = useAgentCurrentForkControls({ session: source, linkOrigin: origin, readOnly: false })
-    return <AgentRegionHeader name="Source Agent" executorLabel="Fixture" sessionId={source.id} sessionKind="agent"
+    return <><AgentRegionHeader name="Source Agent" executorLabel="Fixture" sessionId={source.id} sessionKind="agent"
       executionHost={executionHostProjection(source.control.hostId, source.workspacePath)} regionId={origin.regionId} readOnly={false}
-      onHistory={undefined} nativeSession={source} currentConversationActions={fork()}
-      forkAction={action => fork(origin, { id: action.id, label: action.label, instruction: action.instruction })} />
+      onHistory={undefined} nativeSession={source} currentConversationActions={fork.actionAt()}
+      forkAction={action => fork.actionAt(origin, { id: action.id, label: action.label, instruction: action.instruction })} />{fork.reviewAt(origin, "Source Agent", true)}</>
   }
   const review = () => document.querySelector('[data-current-fork-review]')
   const disclosure = () => review()?.querySelector<HTMLButtonElement>('[data-fork-instruction-toggle]')
@@ -293,30 +292,26 @@ it('the real Region More review discloses the exact frozen instruction and keeps
   await click('Show full instruction')
   expect(instruction()?.textContent).toBe(alpha.instruction)
   expect(disclosure()?.getAttribute('aria-expanded')).toBe('true')
-  await key('Tab')
-  expect(document.activeElement).toBe(instruction())
-  await key('Tab')
-  const destination = review()?.querySelector('[data-destination="tab"]')
-  expect(document.activeElement).toBe(destination)
-  await key('Tab')
+  expect(review()?.matches('[data-derived-page]')).toBe(true)
+  expect(review()?.closest('[role="menu"]')).toBeNull()
   const technical = review()?.querySelector('details')
-  expect(document.activeElement).toBe(technical?.querySelector('summary'))
   expect(technical?.open).toBe(false)
   expect(technical?.textContent).toContain(handle.sessionId)
   expect(technical?.textContent).toContain(source.control.run.runId)
-  await key('Tab', true)
-  expect(document.activeElement).toBe(destination)
+  const reopenMore = () => act(async () => more.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })))
   await key('Escape')
   expect(review()).toBeNull()
-  expect(document.activeElement).toBe(document.querySelector('[data-derived-action="private-fork-alpha"]'))
+  expect(document.activeElement).toBe(more)
   expect(execute).not.toHaveBeenCalled()
 
+  await reopenMore()
   await click('Fork Alpha…')
   expect(disclosure()?.getAttribute('aria-expanded')).toBe('false')
   await click('Cancel fork')
-  expect(document.activeElement).toBe(document.querySelector('[data-derived-action="private-fork-alpha"]'))
+  expect(document.activeElement).toBe(more)
   expect(execute).not.toHaveBeenCalled()
 
+  await reopenMore()
   await click('Fork Beta…')
   expect(disclosure()?.getAttribute('aria-expanded')).toBe('false')
   await act(async () => useAppStore.setState({ config: { ...config, agentDerivedActions: { actions: [alpha, { ...beta, instruction: 'LATER DEFINITION ONLY' }] } } }))
@@ -345,9 +340,9 @@ it('the real Region header dismisses its invoking menu before preparation and ke
     : new Promise(resolve => { finishCreation = resolve }))
   function HeaderSurface() {
     const actions = useAgentCurrentForkControls({ session: source, linkOrigin: origin, readOnly: false })
-    return <AgentRegionHeader name="Source Agent" executorLabel="Fixture" sessionId={source.id} sessionKind="agent"
+    return <><AgentRegionHeader name="Source Agent" executorLabel="Fixture" sessionId={source.id} sessionKind="agent"
       executionHost={executionHostProjection(source.control.hostId, source.workspacePath)} regionId={origin.regionId}
-      readOnly={false} onHistory={undefined} nativeSession={source} currentConversationActions={actions()} />
+      readOnly={false} onHistory={undefined} nativeSession={source} currentConversationActions={actions.actionAt()} />{actions.reviewAt(origin, "Source Agent", true)}</>
   }
   const later = document.createElement('input'); later.value = 'Later original draft'; document.body.append(later)
   try {
@@ -414,9 +409,9 @@ it.each(['opened', 'retired'] as const)('the real Region header consumes a card-
       : { operation:'space.inspect', catalog:catalog() })
   function HeaderSurface() {
     const actions = useAgentCurrentForkControls({ session:source, linkOrigin:origin, readOnly:false })
-    return <AgentRegionHeader name="Source Agent" executorLabel="Fixture" sessionId={source.id} sessionKind="agent"
+    return <><AgentRegionHeader name="Source Agent" executorLabel="Fixture" sessionId={source.id} sessionKind="agent"
       executionHost={executionHostProjection(source.control.hostId, source.workspacePath)} regionId={origin.regionId}
-      readOnly={false} onHistory={undefined} nativeSession={source} currentConversationActions={actions()} />
+      readOnly={false} onHistory={undefined} nativeSession={source} currentConversationActions={actions.actionAt()} />{actions.reviewAt(origin, "Source Agent", true)}</>
   }
   async function openMore() {
     const more = document.querySelector<HTMLButtonElement>('[aria-label^="More actions for Source Agent"]')!

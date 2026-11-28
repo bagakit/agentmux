@@ -208,6 +208,34 @@ it.each(placements)(
   }
 )
 
+it('projects a Fork on the existing child row and ports beside an authenticated CUI creation', async () => {
+  const spawned = composerSession('created-task')
+  const fork = composerSession('forked-task')
+  const author = composerSession('unrelated-task')
+  const createdBy = { agentSessionId: author.id, owner: { kind: 'local' as const }, run: author.control.run }
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [
+    { hostId: spawned.hostId, agentSessionId: spawned.id, state: 'active', history: { providerId: spawned.providerId,
+      executorId: spawned.executorId, workspacePath: spawned.workspacePath, createdAt: spawned.createdAt,
+      creation: { createOperationId: 'spawn-operation', initialPrompt: 'confirmed',
+        createdBy: { agentSessionId: session.id, owner: { kind: 'local' }, run: session.control.run } } } },
+    { hostId: fork.hostId, agentSessionId: fork.id, state: 'active', history: { providerId: fork.providerId,
+      executorId: fork.executorId, workspacePath: fork.workspacePath, createdAt: fork.createdAt,
+      creation: { createOperationId: 'fork-operation', initialPrompt: 'not-requested', createdBy },
+      forkedFrom: { agentSessionId: session.id, expectedRun: session.control.run,
+        expectedNativeHandle: { kind: 'provider', providerId: session.providerId, sessionId: 'parent-conversation' } } } }
+  ] })
+  useAppStore.setState({ focusTaskLayout: 'list', sessions: [session, author, spawned, fork],
+    agentNames: { [session.id]: 'Original', [fork.id]: 'Fork', [spawned.id]: 'Spawned', [author.id]: 'Author' } })
+  await dom.render(<GlobalFocusSurface workspaceOpen={false} />)
+  const card = (id: string) => dom.container.querySelector<HTMLElement>(`.focus-context-card[data-focus-presentation-session="${id}"]`)
+  expect(card(spawned.id)?.dataset.focusCreationDepth).toBe('1')
+  expect(card(fork.id)?.dataset.focusCreationDepth).toBe('1')
+  expect(cardButton(card(fork.id))?.getAttribute('aria-description')).toContain('Derived from Original')
+  expect(cardButton(card(author.id))?.getAttribute('aria-description')).not.toContain('child Agent')
+  await act(async () => setFocusAgentPinMode(group, pinKey, 'both'))
+  expect(pinnedSlot()?.querySelector('[data-focus-creation-port="outgoing"]')?.getAttribute('title')).toBe('2 child Agents')
+})
+
 it('removes only a unique confirmed occurrence, preserving ambiguous aliases, other groups and unrelated hosts', () => {
   const one = context(), alias = { ...one, id: 'other-presentation' }
   const foreign = { ...one, hostId: 'remote', control: { ...agent.control, hostId: 'remote' } }

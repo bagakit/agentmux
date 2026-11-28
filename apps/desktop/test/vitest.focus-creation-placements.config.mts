@@ -1,7 +1,10 @@
 import { defineConfig } from 'vitest/config'
-import source from '../scripts/lib/vitest-desktop-source.mts'
+import source from './vitest.mote-context.config.mts'
 
-const mutation = process.env.AGENTMUX_TEST_SCAN_CREATION_GEOMETRY
+const parentMutation = process.env.AGENTMUX_TEST_IGNORE_FORK_PARENT
+const mutation = parentMutation
+  ? { name: 'ignore-fork-parent', before: 'if (forkedFrom) return', after: 'if (false && forkedFrom) return' }
+  : process.env.AGENTMUX_TEST_SCAN_CREATION_GEOMETRY
   ? { name: 'scan-all-creation-geometry', before: 'of intersectingGeometry)', after: 'of tracked)' }
   : process.env.AGENTMUX_TEST_IGNORE_CREATION_PLACEMENT
     ? { name: 'ignore-opened-or-pointed-card', before: '(preferred ? [preferred] : slots).flatMap', after: 'slots.flatMap' }
@@ -18,11 +21,12 @@ export default defineConfig({
     name: mutation.name,
     enforce: 'pre',
     transform(code, id) {
-      if (!id.endsWith('/FocusCreationConnections.tsx')) return
+      if (!id.endsWith(parentMutation ? '/agent-child-relation.ts' : '/FocusCreationConnections.tsx')) return
       if (code.split(mutation.before).length !== 2) throw new Error('Expected one Focus creation mutation site')
       console.log('MUTATION_APPLIED=' + mutation.name)
       return { code: code.replace(mutation.before, mutation.after), map: null }
     }
   }] : [],
-  test: { ...source.test, include: ['apps/desktop/test/focus-creation-placements.test.tsx'], passWithNoTests: false }
+  test: { ...source.test, include: ['apps/desktop/test/focus-creation-placements.test.tsx', 'apps/desktop/test/focus-agent-pin-display.test.tsx',
+    'apps/desktop/test/space-agent-relations.test.tsx'], passWithNoTests: false }
 })
