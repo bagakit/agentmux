@@ -1213,7 +1213,9 @@ function TerminalViewOwner({
     let parserAppliedBytes: number | undefined
     let unconfirmedLiveWriteThrough: number | null = null
     let readingCutKnown = false
-    let savedReading: TerminalRegionReadingRecord | null = null
+    // null is a confirmed empty preference. An unreadable preference must still
+    // allow a later explicit return to the live tail to clear the old line.
+    let savedReading: TerminalRegionReadingRecord | null | undefined = null
     let readingUnconfirmed = false
     let newReadingIntent = false
     const caretAtMount = revealedCaretNonceRef.current
@@ -2064,7 +2066,6 @@ function TerminalViewOwner({
         automatic ? initialFailureOccurrence : undefined) : undefined
       const preserve = refresh && readyForLiveOutput
       let applyingReplay = false
-      let readingMarker: ReturnType<Terminal['registerMarker']> | undefined
       try {
         if (refresh && !automatic) {
           // Refresh supplemental Session facts independently. The attachment below
@@ -2082,12 +2083,6 @@ function TerminalViewOwner({
         }
         await observeRead(outputTail, observationLifetime.signal)
         if (disposed) return
-        const readingBuffer = terminal.buffer.active
-        const readingCols = terminal.cols
-        const remembered = rememberTerminalViewport(readingBuffer.viewportY, readingBuffer.baseY)
-        if (preserve && readingBuffer.type === 'normal' && remembered.kind === 'line') {
-          readingMarker = terminal.registerMarker(remembered.line - readingBuffer.baseY - readingBuffer.cursorY)
-        }
         observationPending = refresh
         const region = readingRegion()
         if (!refresh && region) {
@@ -2095,12 +2090,10 @@ function TerminalViewOwner({
           // releases its observation, so it cannot hold the original attachment.
           let reading = true
           try {
-            const position = await observeRead(Promise.race([
+            savedReading = await observeRead(Promise.race([
               loadTerminalRegionReading(region, readingSource, () => reading && !disposed), readingDeadline
             ]), observationLifetime.signal)
-            savedReading = position ?? null
-            if (position === undefined) setReadingPositionUnavailable(true)
-          } catch { if (!disposed) setReadingPositionUnavailable(true) }
+          } catch { savedReading = undefined }
           finally { reading = false }
           if (disposed) return
         }
@@ -2168,18 +2161,15 @@ function TerminalViewOwner({
         setAttachFailed(false)
         if (unconfirmedLiveWriteThrough === null) setAttachmentFailure(null)
         if (preserve) {
-          const anchored = readingMarker && terminal.buffer.active === readingBuffer && terminal.cols === readingCols
-            ? { kind: 'line' as const, line: Math.max(0, readingMarker.line) } : remembered
-          const position = restoreTerminalViewport(anchored, terminal.buffer.active.baseY)
-          if (position.kind === 'latest') terminal.scrollToBottom()
-          else terminal.scrollToLine(position.line)
+          // The live buffer already tracks scrolling and preserveResizeReading
+          // follows its cells through reflow. A pre-request row can now be stale.
           reveal()
           if (refresh) incidents?.capture('terminal-refresh', 'refresh-completed', undefined, refreshOccurrence ?? null)
           return
         }
         refreshHistoryBoundary(terminal)
         if (continued && !readingRestored) restoreReading()
-        readingUnconfirmed = Boolean(savedReading && !newReadingIntent && (readingUnavailable || !readingRestored))
+        readingUnconfirmed = savedReading !== null && !newReadingIntent && (readingUnavailable || !readingRestored)
         if (readingUnconfirmed) setReadingPositionUnavailable(true)
         else stopReadingIntent?.()
         // Only the first hidden frame belongs to initial positioning. The reveal deadline may
@@ -2251,7 +2241,6 @@ function TerminalViewOwner({
           reveal(false, false)
         }
       } finally {
-        readingMarker?.dispose()
         observationPending = false
         if (!disposed && readyForLiveOutput && liveOutputQueue.length) scheduleLiveOutputDrain()
       }
