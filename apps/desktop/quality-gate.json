@@ -115,7 +115,8 @@
     "personal-mote": "apps/desktop/test/mote-ideas.test.tsx",
     "device-access-direction": "apps/desktop/test/mesh-device-access-ui.test.tsx",
     "work-settings-navigation": "apps/desktop/test/settings-work-groups.test.tsx",
-    "topic-directory-access": "apps/desktop/test/settings-topic-directory.test.tsx"
+    "topic-directory-access": "apps/desktop/test/settings-topic-directory.test.tsx",
+    "mote-native-restart": "apps/desktop/test/mote-recovery-native.test.ts"
   },
   "coverage": {
     "performance": [
@@ -167,7 +168,8 @@
       "browser-toolbar-preview",
       "focus-addressing",
       "map-reader-continuity",
-      "terminal-copy-scope"
+      "terminal-copy-scope",
+      "borrowed-region-focus"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -253,7 +255,9 @@
       "personal-mote",
       "device-access-direction",
       "work-settings-navigation",
-      "topic-directory-access"
+      "topic-directory-access",
+      "borrowed-region-focus",
+      "mote-native-restart"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -268,5 +272,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "6cad17c483aab68db7e7908f566bcf01efa2b6dbf26ca4395e11d114ff637819"
+  "revision": "56074884da92250ef0300adb375751fa6fa135ed634a495431bd75debef8d667"
 }

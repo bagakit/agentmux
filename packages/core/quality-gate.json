@@ -31,7 +31,9 @@
     "backup-integrity-and-incremental-cost": "packages/core/test/storage-recovery-capture.test.ts",
     "amux-catalog": "packages/core/test/amux-protocol-catalog.test.ts",
     "permission-owner": "packages/core/test/permission-hook-core.test.ts",
-    "pending-interaction-metadata": "packages/core/test/persistent-metadata-amplification.test.ts"
+    "pending-interaction-metadata": "packages/core/test/persistent-metadata-amplification.test.ts",
+    "cli-imports": "packages/core/test/cli-module-graph.test.ts",
+    "cold-cli-history": "packages/core/test/cli-native-history-import-boundary.test.ts"
   },
   "coverage": {
     "performance": [
@@ -51,7 +53,8 @@
       "source-member-identity",
       "local-input-reader-isolation",
       "backup-integrity-and-incremental-cost",
-      "pending-interaction-metadata"
+      "pending-interaction-metadata",
+      "cli-imports"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -65,7 +68,8 @@
       "cold-startup-predecessor-recheck",
       "native-receipt-lifetime",
       "backup-integrity-and-incremental-cost",
-      "permission-owner"
+      "permission-owner",
+      "cold-cli-history"
     ],
     "disk": [
       "foreground-human-input-receipts",
@@ -76,7 +80,8 @@
       "cold-startup-predecessor-recheck",
       "native-owner-restart",
       "backup-integrity-and-incremental-cost",
-      "pending-interaction-metadata"
+      "pending-interaction-metadata",
+      "cold-cli-history"
     ],
     "memory": [
       "foreground-human-input-receipts",
@@ -86,5 +91,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "84c65aeacc94051503999adfeb9fa591ed449c89f8ebd7e5dfcd0a10e0d04aa6"
+  "revision": "09801d8f59b2d0489c4c41e530264f294178517236722e1eeae0278d0e29c617"
 }
