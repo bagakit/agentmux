@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { isConversationBitmap } from '../lib/conversation-files.js'
 import { useVisibleWork } from '../lib/use-visible-work.js'
 import { fileTypeIconId, SemanticIcon } from '../theme/icons.js'
 
@@ -26,7 +27,7 @@ export function ConversationFileVisual({ name, path, renderThumbnail }: {
   renderThumbnail?: RenderFileThumbnail | undefined
 }) {
   const icon = <SemanticIcon name={fileTypeIconId(name)} size={21} />
-  return path && renderThumbnail && /\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/iu.test(path)
+  return path && renderThumbnail && isConversationBitmap(path)
     ? <VisibleImage path={path} render={renderThumbnail}>{icon}</VisibleImage>
     : <span aria-hidden="true" className="conversation-file-visual">{icon}</span>
 }

@@ -1,6 +1,11 @@
-import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem } from '@agentmux/core'
+import type { AgentSessionHistoryContentPart } from '@agentmux/core'
 import { parseAgentMarkdown, type BlockNode, type InlineNode } from './agent-markdown.js'
 import { classifyMarkdownLinkHref, splitMarkdownFileReferences, type MarkdownFileReference } from './markdown-file-reference.js'
+
+// Candidate only. The host checks the original resource and format before a read.
+export function isConversationBitmap(path: string): boolean {
+  return /\.(?:png|jpe?g|webp|gif|avif|bmp|ico)$/iu.test(path)
+}
 
 export type ConversationFile = { reference: MarkdownFileReference; name: string; source: 'markdown' | 'record'; kind: 'image' | 'document' | 'file' }
 
@@ -17,9 +22,9 @@ export function conversationFiles(parts: readonly AgentSessionHistoryContentPart
     if (seen.has(key)) return
     seen.add(key)
     const name = reference.path.split('/').at(-1) ?? reference.path
-    const extension = name.split('.').at(-1)?.toLowerCase()
-    files.push({ reference, name, source, kind: /^(png|jpe?g|gif|webp|svg|avif)$/u.test(extension ?? '') ? 'image'
-      : /^(pdf|md|txt|docx?|csv|xlsx?|pptx?)$/u.test(extension ?? '') ? 'document' : 'file' })
+    const kind = isConversationBitmap(name) || /\.svg$/iu.test(name) ? 'image'
+      : /\.(?:pdf|md|txt|docx?|csv|xlsx?|pptx?)$/iu.test(name) ? 'document' : 'file'
+    files.push({ reference, name, source, kind })
   }
   function inline(nodes: readonly InlineNode[]): void {
     for (const node of nodes) {
