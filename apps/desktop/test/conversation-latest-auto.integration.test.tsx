@@ -20,7 +20,7 @@ import { ConversationView } from '@agentmux/client-ui/components/ConversationVie
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
-import { originalRelativeConversationView } from '@agentmux/core/conversation'
+import { CONVERSATION_SOURCE_OPENING_READY, originalRelativeConversationView } from '@agentmux/core/conversation'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 
 
@@ -721,12 +721,26 @@ it.each([true, false])('makes first visible content independent of the view watc
  } })
  originalStore = await readFile(join(directory, 'sessions.json'))
  const captured = store[readCapturedHistoryOpening].bind(store)
- let releaseCaptured!: () => void, releaseWatch!: () => void
- const heldPage = new Promise<void>(resolve => { releaseCaptured = resolve })
- const heldWatch = new Promise<void>(resolve => { releaseWatch = resolve })
- vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => { await heldPage; return captured(...args) })
+ const heldPage = Promise.withResolvers<void>(), heldWatch = Promise.withResolvers<void>(), refined = Promise.withResolvers<void>()
+ vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => { await heldPage.promise; return captured(...args) })
  const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
- observe.mockImplementation(async (...args) => { const handle = await original(...args); if (args[0].view) await heldWatch; return handle })
+ const changes = vi.mocked(api.conversation.readConversationChanges)
+ const nativeChanges = vi.spyOn(client.providers.get('claude'), 'readConversationChanges')
+ const watched: string[] = [], delayed: Array<() => void> = []
+ let capturedReady = false, oldWatch: AbortSignal | undefined
+ observe.mockImplementation(async (input, receive, options) => {
+  if (!input.view) return original(input, receive, options)
+  const generation = watched.push(input.view)
+  if (generation === 2 && !nativeEmpty) await refined.promise
+  const handle = await original(input, nativeEmpty || generation !== 1 ? receive : event => {
+   // Only the old subscription delivers its last event late.
+   if (event.code === CONVERSATION_SOURCE_OPENING_READY && event.source.kind === 'captured') capturedReady = true
+   else if (event.source.kind === 'captured' && event.kind === 'invalidated') { delayed.push(() => receive(event)); return }
+   receive(event)
+  }, options)
+  if (generation === 1) { oldWatch = handle.closed; await heldWatch.promise }
+  return handle
+ })
  try {
   await mountReading()
   await waitReading(() => expect(sample()?.watch.binding).toBe(true), 1000)
@@ -734,7 +748,7 @@ it.each([true, false])('makes first visible content independent of the view watc
   if (nativeEmpty) {
    expect(first.recordCount).toBe(0)
    expect(container.querySelector('[data-conversation-gap="AGENT_CONVERSATION_SOURCE_OPENING"]')).not.toBeNull()
-   releaseCaptured()
+   heldPage.resolve()
    const observation = '[data-captured-reply-observation="captured-opening-reply"]'
    await waitReading(() => expect(container.querySelector(observation)).not.toBeNull())
    await act(async () => container.querySelector<HTMLButtonElement>(observation + ' button[aria-expanded="false"]')!.click())
@@ -746,7 +760,82 @@ it.each([true, false])('makes first visible content independent of the view watc
   expect(sample()?.accepted?.id).toBe(first.id)
   expect(sample()?.watch.bound).toBe(false)
   expect(consumerRequests.filter(input => !input.cursor && !input.view)).toHaveLength(1)
- } finally { releaseCaptured(); releaseWatch() }
+  if (!nativeEmpty) {
+   const cuts = first.checkpoint.frontier.cuts
+   expect(cuts.map(cut => cut.kind)).toEqual(['native'])
+   const nativeCut = cuts.find(cut => cut.kind === 'native')!
+   heldPage.resolve()
+   await waitReading(() => expect(capturedReady).toBe(true))
+   expect(sample()?.watch.bound).toBe(false)
+   await act(async () => heldWatch.resolve())
+   await waitReading(() => {
+    expect(watched).toHaveLength(2)
+    expect(sample()).toMatchObject({ dirty: false, inFlight: false, watch: { binding: true }, accepted: { id: first.id, recordCount: 61 } })
+   })
+   const joined = sample()!.accepted!
+   expect(joined.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['captured', 'native'])
+   const starts = () => changes.mock.calls.map(([input]) => input).filter(input => !input.cursor && !input.source)
+   expect(starts().map(input => originalRelativeConversationView(input.view) ?? input.view)).toEqual(watched)
+   expect(starts().map(input => input.checkpoint)).toEqual([first.checkpoint, joined.checkpoint])
+   // The more read completed, but the epoch-qualified observer has not
+   // started. Its catch-up must cover an update whose old notice arrives late.
+   await act(async () => client['persistAndPublishTimeline']({ type: 'append', agentSessionId: sid, item: {
+    id: 'later-input', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+    title: 'Saved input', content: 'Saved during observation handoff', createdAt: 3, updatedAt: 3
+   } }, { source: 'agentmux', observedAt: 3 }, 'local'))
+   originalStore = await readFile(store.path)
+   await waitReading(() => expect(delayed).toHaveLength(1))
+   expect(oldWatch?.aborted).toBe(false)
+   await act(async () => refined.resolve())
+   await waitReading(() => {
+    expect(oldWatch?.aborted).toBe(true)
+    expect(sample()).toMatchObject({ dirty: false, inFlight: false, accepted: { id: first.id, recordCount: 62 },
+     watch: { binding: false, bound: true, windowId: first.id, invalidations: 0 } })
+    expect(container.textContent).toContain('Saved during observation handoff')
+   })
+   expect(starts()[2]?.checkpoint).toEqual(joined.checkpoint)
+   for (const next of starts().slice(3)) expect(next.checkpoint).not.toEqual(joined.checkpoint)
+   const settled = changes.mock.calls.length
+   await act(async () => delayed[0]!())
+   await flush()
+   expect(changes).toHaveBeenCalledTimes(settled)
+   expect(ids()).toEqual(Array.from({ length: 60 }, (_, index) => `original-${index}`))
+   expect(container.querySelectorAll('[data-captured-reply-observation="captured-opening-reply"]')).toHaveLength(1)
+   expect(consumerRequests.filter(input => !input.cursor && !input.view)).toHaveLength(1)
+   expect(nativeChanges.mock.calls.filter(([input]) => !input.tail && input.after === nativeCut.checkpoint.cursor)).toHaveLength(2)
+  }
+ } finally { heldPage.resolve(); heldWatch.resolve(); refined.resolve() }
+})
+
+it('catches up once from the original two-source cut after a late first view watch', async () => {
+ const provider = client.providers.get('claude'), nativePage = provider.readSessionHistoryPage!.bind(provider)
+ const capturedPage = store[readCapturedHistoryOpening].bind(store)
+ const nativeChanges = vi.spyOn(provider, 'readConversationChanges')
+ // Release both actual source results together so neither needs a second opening.
+ const pages = Promise.withResolvers<void>(), watch = Promise.withResolvers<void>()
+ let ready = 0
+ const together = async <T,>(result: T) => { if (++ready === 2) pages.resolve(); await pages.promise; return result }
+ vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => together(await nativePage(input)))
+ vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => together(await capturedPage(...args)))
+ const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
+ const changes = vi.mocked(api.conversation.readConversationChanges)
+ observe.mockImplementation(async (...args) => { const handle = await original(...args); if (args[0].view) await watch.promise; return handle })
+ try {
+  await mountReading()
+  await waitReading(() => { expect(sample()?.watch.binding).toBe(true); expect(ids().at(-1)).toBe('original-59') })
+  const first = sample()!.accepted!, cuts = first.checkpoint.frontier.cuts
+  expect(cuts.map(cut => cut.kind)).toEqual(['captured', 'native'])
+  expect(changes).not.toHaveBeenCalled()
+  await act(async () => watch.resolve())
+  await waitReading(() => expect(sample()).toMatchObject({ dirty: false, inFlight: false,
+   watch: { binding: false, bound: true, windowId: first.id }, accepted: { id: first.id, recordCount: 60 } }))
+  await flush()
+  const starts = changes.mock.calls.map(([input]) => input).filter(input => !input.cursor && !input.source)
+  expect(starts.map(input => input.checkpoint)).toEqual([first.checkpoint])
+  expect(observe.mock.calls.filter(([input]) => input.view)).toHaveLength(1)
+  expect(consumerRequests.filter(input => !input.cursor && !input.view)).toHaveLength(1)
+  expect(nativeChanges.mock.calls.flatMap(([input]) => input.tail ? [] : [input.after])).toEqual([cuts.find(cut => cut.kind === 'native')!.checkpoint.cursor])
+ } finally { pages.resolve(); watch.resolve() }
 })
 
 it('disposes a late first view watch after the actual reader changes identity', async () => {
