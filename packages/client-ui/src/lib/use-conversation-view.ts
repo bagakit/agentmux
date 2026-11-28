@@ -48,7 +48,7 @@ type ReadAttempt = { id: string; operation: Operation; background: boolean; expl
   localProgress?: { operation: Operation; sourceRead: ConversationSourceRead | null; loading: true } }
 type ObservationFailure = { error: Error; reobserved?: true }
 type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: ConversationWindowSnapshot; historical: boolean; pending: PendingFrame | null; failures?: Map<string, ObservationFailure>; releaseView(): void }
-type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; settledReads: number; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: Operation | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
+type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; settledReads: number; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: { kind: Operation; retry?: ReadIntent } | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
 const empty = (): ViewState => ({ snapshot: null, loading: false, settledReads: 0, operation: null, sourceRead: null, error: null, errorOperation: null, sourceError: null, observationError: null, held: false, historical: false, newerAvailable: false })
 const errorOf = (error: unknown) => error instanceof Error ? error : new Error(String(error))
 /** Cancellation settles the owned opening even when transport returns its handle later. */
@@ -149,8 +149,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
     return custody(source.client, source.reference, frame.window)
   }, [custody])
   useLayoutEffect(() => snapshot ? holdFrame(snapshot) : undefined, [snapshot, holdFrame])
-  const committed = useRef({ state, key, snapshot, active })
-  useLayoutEffect(() => { committed.current = { state, key, snapshot, active } }, [state, key, snapshot, active])
+  const committed = useRef({ state, client, key, snapshot, active })
+  useLayoutEffect(() => { committed.current = { state, client, key, snapshot, active } }, [state, client, key, snapshot, active])
   const owner = useRef<{ key: string; controller: AbortController; snapshot: ConversationWindowSnapshot | null;
     request: AbortController | null; handle: ConversationObservationHandle | null; observed: ObservedConversation | null; inFlight: Promise<void> | null; timer: ReturnType<typeof setTimeout> | null;
     retryTimer: ReturnType<typeof setTimeout> | null; retryDelay: number; historical: boolean; dirty: boolean; held: boolean;
@@ -168,7 +168,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const heldReason = useRef(options.heldReason); heldReason.current = options.heldReason
   const diagnostics = useRef(options.diagnostics); diagnostics.current = options.diagnostics
   const operation = useRef<(kind: Operation, selection?: Selection, recoverObservation?: boolean, readOptions?: ViewReadOptions) => Promise<void>>(async () => {})
-  const retryOperation = useRef<ReadIntent & { client: ConversationViewClient | null; key: string }>({ client, key, kind: 'latest', selection: {} })
+  const sourceRetry = useRef<ReadIntent & { client: ConversationViewClient | null; key: string }>({ client, key, kind: 'latest', selection: {} })
   const nextActiveRead = useRef<(ReadIntent & { client: ConversationViewClient; key: string }) | null>(null)
   const readExplicitly = useCallback((intent: ReadIntent, afterActivation?: boolean) => {
     if (afterActivation && client && !committed.current.active) {
@@ -198,7 +198,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (firstViewWatch && firstViewWatch.viewId !== replacementViewId) firstViewWatch.controller.abort()
     }
     const parked = retained.current?.key === key && retained.current.client === client ? retained.current : null
-    if (retryOperation.current.client !== client || retryOperation.current.key !== key) retryOperation.current = { client, key, kind: 'latest', selection: {} }
+    const sameReader = sourceRetry.current.client === client && sourceRetry.current.key === key
+    if (!sameReader) sourceRetry.current = { client, key, kind: 'latest', selection: {} }
     const current = { key, controller: new AbortController(), snapshot: parked?.snapshot ?? null as ConversationWindowSnapshot | null,
       request: null as AbortController | null, handle: null as ConversationObservationHandle | null, observed: null as ObservedConversation | null, inFlight: null as Promise<void> | null,
       timer: null as ReturnType<typeof setTimeout> | null, retryTimer: null as ReturnType<typeof setTimeout> | null, retryDelay: 100,
@@ -208,7 +209,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     owner.current = current
     note({ phase: 'consumer-started' })
     setState(value => value.snapshot?.hostId === reference.hostId && value.snapshot.agentSessionId === reference.agentSessionId
-      ? { ...value, loading: true, operation: parked ? 'resume' : 'latest', sourceRead: null } : { ...empty(), loading: true, operation: 'latest' })
+      ? { ...value, ...(!sameReader ? { error: null, errorOperation: null } : {}), loading: true, operation: parked ? 'resume' : 'latest', sourceRead: null } : { ...empty(), loading: true, operation: 'latest' })
     const signal = current.controller.signal
     const alive = () => owner.current === current && !signal.aborted
     const latest = retainLatest ? prepareConversationLatest({ client, reference: ref,
@@ -697,7 +698,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             const { page } = result
             if (page.update === 'unchanged') {
               if (!recovery) confirmSource(page.coverage)
-              setState(value => value.errorOperation === kind ? { ...value, error: null, errorOperation: null } : value)
+              setState(value => value.errorOperation?.kind === kind ? { ...value, error: null, errorOperation: null } : value)
               return
             }
             if (recovery === 'replay') {
@@ -830,15 +831,17 @@ export function useConversationView(client: ConversationViewClient | null, refer
           if (sourceError) { note({ phase: 'read-failed', attemptId: attempt.id, operation: kind, reason: 'source-unavailable', ...conversationDiagnosticFrame(complete) }); flush('failure') }
           // Resume replays the retained frame. It cannot replace the failed cut's
           // retry intent with another replay of that same unavailable coverage.
+          // Retry needs the original window cursor. Directional reading would
+          // skip the failed source and stop at the readable peer's EOF.
           if (sourceError && !(readOptions.directional && prior?.window.navigation.available) && kind !== 'resume' && (!liveSource || complete.coverage.some(coverage =>
             conversationSourceKey(coverage.source) === conversationSourceKey(liveSource) && coverage.current === 'unavailable')))
-            retryOperation.current = { client, key, kind, selection, directional: readOptions.directional }
+            sourceRetry.current = { client, key, kind, selection }
           setState(value => {
             // The exact full-window recovery resolves its relative base failure.
             const recoveredBase = kind === 'resume' && (value.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_BASE_MISMATCH'
             return { ...value, ...(current.held ? {} : { snapshot: complete, historical: frame.historical, sourceError }), held: current.held,
-              ...(current.held && sourceError ? { error: sourceError, errorOperation: kind }
-                : sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation === kind || recoveredBase ? { error: null, errorOperation: null } : {}),
+              ...(current.held && sourceError ? { error: sourceError, errorOperation: { kind } }
+                : sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation?.kind === kind || recoveredBase ? { error: null, errorOperation: null } : {}),
               newerAvailable: kind === 'latest' || kind === 'changes' && !more && !current.held && !current.historical ? false : value.newerAvailable }
           })
           if (more) {
@@ -863,15 +866,16 @@ export function useConversationView(client: ConversationViewClient | null, refer
           note({ phase: 'read-failed', attemptId: attempt.id, operation: kind, reason: diagnosticErrorReason(error) })
           flush('failure')
           releaseComplete()
-          retryOperation.current = { client, key, kind, selection, directional: readOptions.directional }
-          setState(value => ({ ...value, error: errorOf(error), errorOperation: kind }))
+          // A rejected operation takes precedence only while its error is visible.
+          // It must not replace a failed source's intent on the accepted window.
+          let retry: ReadIntent = { kind, selection, directional: readOptions.directional }
           const code = (error as { code?: string })?.code
-          if (code === 'AGENT_CONVERSATION_BASE_MISMATCH') retryOperation.current = { client, key, kind: 'resume', selection: {} }
+          if (code === 'AGENT_CONVERSATION_BASE_MISMATCH') retry = { kind: 'resume' }
           // A parked current view is a disposable reader, not a durable source.
           // Rebuild it once from the original source; the normal commit guard
           // still owns reading position, selection and the displayed frame.
           if (code === 'AGENT_CONVERSATION_VIEW_EXPIRED' && !current.historical) {
-            retryOperation.current = { client, key, kind: 'reopen', selection: {} }
+            retry = { kind: 'reopen' }
             reopenExpired = kind === 'resume' || readOptions.reactivating === true
             if (readOptions.yieldLiveSource && liveSource) {
               pendingLiveSources.set(conversationSourceKey(liveSource), liveSource)
@@ -879,6 +883,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
               resumeAfterYield = true
             }
           }
+          setState(value => ({ ...value, error: errorOf(error), errorOperation: { kind, retry } }))
           if (kind === 'resume' && ['CONTROL_UNAVAILABLE', 'CONTROL_TIMEOUT'].includes(code ?? '')) reconnect()
         } }
         finally {
@@ -1017,7 +1022,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const accepted = committed.current, current = owner.current?.key === accepted.key ? owner.current : null
     const progress = current?.inFlight && !current.request?.signal.aborted ? current.attempt?.localProgress : undefined
     return { ...accepted.state, ...progress, snapshot: accepted.snapshot, loading: accepted.active && (accepted.state.loading || Boolean(progress)),
-      error: accepted.state.error ?? accepted.state.sourceError,
+      error: accepted.state.error ?? accepted.state.sourceError, errorOperation: accepted.state.errorOperation?.kind ?? null,
       pending: current?.held ? current.snapshot : null,
       dirty: current?.dirty ?? null, inFlight: Boolean(current?.inFlight),
       backgroundEarlier: Boolean(current?.inFlight && current.attempt?.background && !current.attempt.superseded),
@@ -1025,13 +1030,15 @@ export function useConversationView(client: ConversationViewClient | null, refer
         windowId: current?.observed?.frame.windowId ?? null, invalidations: current?.invalidations ?? 0, unavailable: current?.unavailable ?? 0 } }
   }, [])
   const retry = useCallback((options?: { afterActivation?: boolean }) => {
+    // A Retry retained by a previous reader cannot act on its replacement.
+    if (committed.current.key !== key || committed.current.client !== client) return Promise.resolve()
     const { state: value, snapshot } = committed.current
     const recoverObservation = Boolean(value.observationError)
     const intent: ReadIntent = (snapshot || !options?.afterActivation) && recoverObservation && !value.error && !value.sourceError
       ? { kind: 'resume' }
-      : retryOperation.current
+      : value.errorOperation?.retry ?? sourceRetry.current
     return readExplicitly({ ...intent, recoverObservation }, options?.afterActivation)
-  }, [readExplicitly])
+  }, [client, key, readExplicitly])
   const acceptHeld = useCallback(() => {
     const current = owner.current
     const frame = current?.pending
@@ -1056,7 +1063,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const reading = useMemo(() => snapshot ? projectConversationWindowReading(snapshot) : null, [snapshot])
   const attempt = owner.current?.key === key && owner.current.inFlight && !owner.current.request?.signal.aborted ? owner.current.attempt : null
   const progress = attempt?.localProgress
-  const fullOperation = (state.error as (Error & { code?: string }) | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL' ? state.errorOperation : null
+  const errorOperation = state.errorOperation?.kind ?? null
+  const fullOperation = (state.error as (Error & { code?: string }) | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL' ? errorOperation : null
   const windowFullDirection = fullOperation === 'older' ? 'earlier' as const : fullOperation === 'newer' ? 'newer' as const : null
-  return { ...state, ...progress, windowFullDirection, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), openProcessGroup, readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, completeFirstSource, selectRecord, reveal, noteDiagnostic }
+  return { ...state, ...progress, windowFullDirection, error: state.error ?? state.sourceError, errorOperation, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), openProcessGroup, readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, completeFirstSource, selectRecord, reveal, noteDiagnostic }
 }
