@@ -25,7 +25,13 @@ export async function exerciseIsolation({ runtime, core, store, config, privateR
     for (let index = 0; index < 100; index++) {
       const page = await core.readAgentConversation({ hostId: 'local', agentSessionId: unrelated.sessionId, limit: 100, maxBytes: 4 * 1024 * 1024, ...(cursor ? { cursor } : {}) })
       const result = consumeConversationWindowPage(page, pending)
-      if (result.kind === 'complete') return result.snapshot
+      if (result.kind === 'complete') {
+        const opening = result.snapshot.coverage.find(source => source.source.kind === 'native')?.gaps
+          .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+        if (!opening) return result.snapshot
+        cursor = opening; pending = undefined
+        continue
+      }
       pending = result.pending; cursor = page.nextCursor
       assert.ok(cursor, 'Original unrelated assembly requires its exact continuation')
     }
