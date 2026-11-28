@@ -415,7 +415,7 @@ it('records only the confirmed actual post-exec image and serving state, retaini
   expect(receipt.runtimeId).toBe('persistent-runtime'); expect(receipt.daemonInstanceId).toBe('same-instance')
   expect((await lstat(f.candidateReceiptPath)).mode & 0o777).toBe(0o600)
 })
-it('does not claim same-native success from a signal while the original file remains mapped', async () => {
+it('keeps a signalled handoff unknown while the original file still serves', async () => {
   const f = await fixture()
   await copyFile(f.binaries[0]!, f.binaries[1]!)
   const manifestPath = join(dirname(dirname(f.binaries[1]!)), 'manifest.json')
@@ -425,7 +425,8 @@ it('does not claim same-native success from a signal while the original file rem
   f.signal.mockImplementation(() => true)
   let clock = _reshape_fixtureEpoch(0, 0, 0); vi.spyOn(Date, 'now').mockImplementation(() => clock += 16000)
   const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate)
-  expect(outcome.status).toBe('old-confirmed'); expect(outcome.signalSent).toBe(true)
+  expect(outcome.status).toBe('unknown'); expect(outcome.signalSent).toBe(true)
+  expect(f.signal).toHaveBeenCalledOnce()
   expect(outcome.error).toContain('has not mapped'); expect(await readFile(f.receiptPath)).toEqual(bytes)
 })
 

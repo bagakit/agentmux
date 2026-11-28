@@ -159,12 +159,11 @@ async function scenario(name) {
     outcome = await finishRuntimeUpgrade(plan, current)
     await chmod(state, 0o700)
     if (name === 'before-extract-refusal') {
-      assert.equal(outcome.status, 'old-confirmed')
+      assert.equal(outcome.status, 'unknown')
       assert.equal(outcome.signalSent, true)
       assert.ok(stderr.includes('aborted before extract, continuing to serve'))
-      // This is the installer's exact positive-old branch; no old client is
-      // restored on an unknown outcome or after candidate protocol confirmation.
-      await rename(current, next); await rename(backup, current)
+      assert.equal(await sha(join(current, relative, 'vendor/ctxmux/darwin-arm64/bin/ctxmuxd')), await sha(daemon18))
+      assert.equal(await sha(join(backup, relative, 'vendor/ctxmux/darwin-arm64/bin/ctxmuxd')), await sha(join(oldArtifacts, 'bin/ctxmuxd')))
       activeClient = client17
     } else {
       assert.equal(outcome.status, 'upgraded')
