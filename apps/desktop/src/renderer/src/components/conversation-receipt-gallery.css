@@ -3,7 +3,7 @@
 .receipt-gallery > .surface-mode-switch { margin: 0; flex-wrap: wrap; }
 .receipt-gallery > .surface-mode-switch button { flex: 0 0 auto; padding-inline: var(--sp-2); white-space: nowrap; }
 .receipt-gallery__explanation { margin: var(--sp-2) 0; color: var(--text-2); font-size: var(--fs-meta); }
-.receipt-gallery__display { margin-block-start: var(--sp-2); color: var(--text-3); font-size: var(--fs-meta); }
+.receipt-gallery__display { margin-block-start: var(--sp-6); color: var(--text-3); font-size: var(--fs-meta); }
 .receipt-gallery__display > summary { cursor: pointer; width: fit-content; }
 .receipt-gallery__preferences { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); margin-block: var(--sp-4); color: var(--text-3); font-size: var(--fs-meta); }
 .receipt-gallery__preferences label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-height: 28px; }
