@@ -185,3 +185,5 @@ Posture 的目标档位沿[共享 Provider 合同](agent-capabilities-and-messag
 ## 分版本交付与验收
 
 手机版整体设计可分版本交付；每版须形成实际可用的完整流程，其他已有工作面与能力仍可达。各版的源码、真实 Renderer、公共调用链与物理手机体验分别验收，浏览器窄屏、编译或原生同步不代签真机。iPhone 与 Android 保留同能力范围，未执行真机验收不得据构建成功宣称两类设备验收通过。
+
+用 `node apps/mobile/scripts/prepare-mobile-conversation.mjs` 生成本地会话行为回执，追加 `--mutation-and-callers` 验证行为变异。真机验收须在原 Host、Session 和 Run 上收集实际输入及对应权限请求的回执。
