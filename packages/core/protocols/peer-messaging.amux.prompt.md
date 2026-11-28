@@ -13,7 +13,7 @@ examples:
 ## entry
 
 ~~~text
-If the task needs collaboration, choose native subagents or independent Sessions. Read message --skill before agent send. Keep the original body and operation/message IDs.
+If the task needs collaboration, choose native subagents or independent Sessions. Read message --skill first. Keep the original body, operation ID and MID on retries.
 ~~~
 
 ## reminder
@@ -25,6 +25,6 @@ Use amux message --skill to reply to a peer Agent or delegate. Handle the origin
 ## reference
 
 ~~~text
-Read relevant original messages by exact MID with amux message read before acting (see message --skill).
-Report results or blockers for work you accept.
+Read needed originals one at a time by exact MID with amux message read before acting (see message --skill).
+Report as agreed. Raise blockers promptly.
 ~~~

@@ -431,9 +431,9 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "mote-heartbeat": "Review outstanding commitments. If there is a useful next step, take one useful authorized action and verify it. Otherwise use the quiet outcome."
   },
   "peer-messaging": {
-    "entry": "If the task needs collaboration, choose native subagents or independent Sessions. Read message --skill before agent send. Keep the original body and operation/message IDs.",
+    "entry": "If the task needs collaboration, choose native subagents or independent Sessions. Read message --skill first. Keep the original body, operation ID and MID on retries.",
     "reminder": "Use amux message --skill to reply to a peer Agent or delegate. Handle the original request within your current responsibilities and permissions.",
-    "reference": "Read relevant original messages by exact MID with amux message read before acting (see message --skill).\nReport results or blockers for work you accept."
+    "reference": "Read needed originals one at a time by exact MID with amux message read before acting (see message --skill).\nReport as agreed. Raise blockers promptly."
   },
   "reaction": {
     "wire": "<amux:reaction {{keyword}} />",
