@@ -65,6 +65,11 @@ device key to reach the endpoint and verify the expected Runtime. A known prior 
 the currently available path can differ. Existing manually configured networks remain in their
 original mode until their operators separately authorize a group conversion.
 
+In a signed domain, `mesh inspect --domain ID --device-access` requests `network.deviceAccessCandidates`.
+Each candidate binds the original Runtime, an admitted peer, and the public key its native client
+uses. The display name follows the Node publication policy. Discovery is read-only, and the
+receiving device's existing authorization still applies to the requested direction.
+
 On the Mac experiencing the problem, run `amux mesh diagnose` while Desktop is open.
 The default local invocation reads the Desktop socket directly. Its report can include file
 and service observations even while the original Core is unavailable. The same JSON text is
