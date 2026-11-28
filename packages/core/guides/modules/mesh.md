@@ -17,6 +17,39 @@ become a business signer, local user or managed Agent.
 [share a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code")
 [read a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code.read")
 
+## Signed Mesh groups
+
+[inspect a group](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.group.inspect")
+[create a group](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.group.create")
+[join a group](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.group.join")
+[approve an applicant](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.group.approve")
+[withdraw an applicant](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.group.revoke")
+[renew directory validity](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.group.renew")
+[open an original group endpoint](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.group.link")
+
+Create a signed group only on its intended management Core. Begin with `settings mesh inspect`.
+Pass the returned settings revision, a new operation ID, gateway settings with an empty
+member and peer list, and an explicit directory expiry in milliseconds to `mesh group create`.
+The group ID is the configuration's network ID. Keep the management public key and the
+invited entry's peer fingerprint and address together. When joining as a gateway, include the
+management ingress in the invitation's `issuer` field so it can forward future applications.
+
+On the joining Core, use its own settings revision, an original operation ID, and the invited
+group ID with empty `members` and `peers`. A signed `pending` receipt confirms that the
+management Core received the original application. On that Core, `mesh group inspect` lists
+the pending peer and operation. Use exactly that pair in `mesh group approve`. The joining Core
+keeps the original operation and checks for its result. Use the same operation if you need
+to check from another invited entry. A signed `revoked` receipt carries no member directory.
+Inspect the applied topology separately with `mesh inspect`.
+
+To resolve a device, select its peer ID and signed publisher descriptor in `mesh inspect`.
+Pass the group ID, peer ID, original Runtime ID, publisher ID and daemon public key to
+`mesh group link`. It returns an origin-scoped offer, a URL, and the available path from the
+current Core. A path does not grant device permissions. Use the original separately authorized
+device key to reach the endpoint and verify the expected Runtime. A known prior circuit and
+the currently available path can differ. Existing manually configured networks remain in their
+original mode until their operators separately authorize a group conversion.
+
 On the Mac experiencing the problem, run `amux mesh diagnose` while Desktop is open.
 The default local invocation reads the Desktop socket directly. Its report can include file
 and service observations even while the original Core is unavailable. The same JSON text is
