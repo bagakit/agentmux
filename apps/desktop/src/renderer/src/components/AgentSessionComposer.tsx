@@ -3,6 +3,7 @@ import { observeAgentInputComposition } from '../lib/agent-closeout-input'
 import { MoteWorkfaceContext } from '../lib/mote-workface'
 import { useMoteDialogueView } from '../lib/mote-dialogue-view'
 import { moteInputSource } from '../lib/mote-input-source'
+import { registerDesktopComposerInput, type DesktopComposerInputOwner } from '../lib/desktop-presentation'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
 import { useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
@@ -22,6 +23,7 @@ import { configValuesEqual } from '../../../shared/config-edit'
 import type { AgentCatalogEntry } from '@agentmux/core'
 import { postureChoice } from '@agentmux/core/agent-posture'
 import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
+import { sameMoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import type { SpaceMountMemberTarget } from '../../../shared/space-mount'
 import { SCRATCH_WORKSPACE_ID, workspaceOwnsSessionPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { sessionResourceContext } from '../lib/session-resource-context'
@@ -208,10 +210,23 @@ function rolloverDeliveryLayout(pendingLayout: PendingDeliveryLayout | undefined
 
 
 /** Direct Session intent keeps its editor; logical Mote intent publishes to its permanent Host. */
-function SessionComposerSurface({ source, value, onChange, ...props }: AgentComposerProps & {
+function SessionComposerSurface({ source, inputOwner, surfaceRef, value, onChange, ...props }: Omit<AgentComposerProps, 'surfaceRef'> & {
   source?: { ownerKey: string; sourceKey: string; enabled: boolean; connection?: ComposerConnection | null | undefined; submitFrozen?: SubmitFrozenComposerInput | undefined } | undefined
+  inputOwner?: DesktopComposerInputOwner | undefined
+  surfaceRef: RefObject<HTMLDivElement | null>
 }) {
-  return source ? <ComposerSource {...props} {...source} /> : <AgentComposer {...props} value={value} onChange={onChange} />
+  const { tabId, regionId, sessionId } = inputOwner ?? {}
+  const observeSharedSurface = useCallback((element: HTMLDivElement | null) => {
+    surfaceRef.current = element
+    if (!element || !tabId || !regionId || !sessionId) return
+    const clearOwner = registerDesktopComposerInput(element, { tabId, regionId, sessionId })
+    return () => {
+      clearOwner()
+      if (surfaceRef.current === element) surfaceRef.current = null
+    }
+  }, [surfaceRef, tabId, regionId, sessionId])
+  return source ? <ComposerSource {...props} {...source} surfaceRef={inputOwner ? observeSharedSurface : surfaceRef} />
+    : <AgentComposer {...props} surfaceRef={surfaceRef} value={value} onChange={onChange} />
 }
 
 export function AgentSessionComposer({
@@ -557,6 +572,10 @@ export function AgentSessionComposer({
     submitFrozen,
     enabled: visible && moteComposer.active && session?.kind === 'agent' &&
       composerReference.hostId === session.control.hostId && composerReference.sessionId === session.control.agentSessionId } : undefined
+  const inputOwner = sourceProps?.enabled && moteMain && !moteDialogue?.unavailable && main?.status === 'ready' &&
+    main.identity?.hostId === moteWorkface?.workspace.hostId && main.identity?.moteId === moteWorkface?.topic.id &&
+    main.current && composerReference && sameMoteDefaultConversation(main.current, composerReference)
+    ? { tabId: composerReference.tabId, regionId: composerReference.regionId, sessionId } : undefined
 
   const control = session?.kind === 'agent' ? session.control : undefined
   const compositionOwner = useRef({})
@@ -661,7 +680,7 @@ export function AgentSessionComposer({
     {moteComposer ? aboveInput : null}
     {fileReferencesOpen && workspace && visible ? <ComposerFileReferences key={attachmentScope} workspace={workspace}
       onClose={() => setFileReferencesOpen(false)} onSelect={path => { void attachments.referencePaths([path]) }} /> : null}
-    <SessionComposerSurface source={sourceProps} surfaceRef={composerRef} key={sessionId}
+    <SessionComposerSurface source={sourceProps} inputOwner={inputOwner} surfaceRef={composerRef} key={sessionId}
       {...(!source && !moteComposer && control ? { onCompositionActivity: (active, interrupted) => {
         observeAgentInputComposition(compositionOwner.current, active ? control : null)
         if (interrupted) {

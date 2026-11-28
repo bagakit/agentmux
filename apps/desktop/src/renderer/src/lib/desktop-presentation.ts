@@ -138,6 +138,17 @@ const unknownInput = (): AgentMuxDesktopInput => ({ provenance: 'unknown', scope
 const unknownOverlays = (): AgentMuxDesktopOverlays => ({ provenance: 'unknown', settings: null, quickSwitcher: null })
 export type DesktopInputCapture = { element: HTMLElement | null; fact: AgentMuxDesktopInput }
 
+export type DesktopComposerInputOwner = { tabId: string; regionId: string; sessionId: string }
+const composerInputOwners = new WeakMap<HTMLElement, DesktopComposerInputOwner>()
+
+/** The selected Source's ref commits on the actual shared Composer, outside its original Region. */
+export function registerDesktopComposerInput(surface: HTMLElement, owner: DesktopComposerInputOwner): () => void {
+  composerInputOwners.set(surface, owner)
+  return () => {
+    if (composerInputOwners.get(surface) === owner) composerInputOwners.delete(surface)
+  }
+}
+
 /** One actual activeElement and its exact projection; no value, draft, selection text or bytes. */
 export function captureDesktopInput(tabs: Readonly<Record<string, WorkbenchTab>>): DesktopInputCapture {
   if (typeof document === 'undefined') return { element: null, fact: unknownInput() }
@@ -149,14 +160,19 @@ export function captureDesktopInput(tabs: Readonly<Record<string, WorkbenchTab>>
   const acceptsText = element && (element.isContentEditable || element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' ||
     Boolean((element as HTMLElement & { editContext?: unknown }).editContext))
   if (!element || element === inputDocument.body || !acceptsText) return { element: null, fact: { ...unknownInput(), provenance: 'observed', scope: 'none', ...windowFact } }
-  const regionId = element.closest<HTMLElement>('[data-workbench-region-id]')?.dataset.workbenchRegionId ?? null
-  const tabId = element.closest<HTMLElement>('[data-workbench-tab-id]')?.dataset.workbenchTabId ??
-    (regionId ? Object.values(tabs).find(tab => Object.hasOwn(tab.regions, regionId))?.id : null) ?? null
-  const surface = tabId && regionId ? tabs[tabId]?.regions[regionId] : undefined
   const floating = Boolean(element.closest('[data-pmo-teams-topic-floating]'))
   const overlay = Boolean(element.closest('[role="dialog"], .settings-page')) && !floating
   const ownerKind = element.closest('.xterm') ? 'terminal' : element.closest('.composer__editor') ? 'composer'
     : element.closest('.monaco-editor') ? 'editor' : overlay ? 'dialog' : 'other'
+  const composer = ownerKind === 'composer' ? element.closest<HTMLElement>('.composer') : null
+  const owner = composer ? composerInputOwners.get(composer) : undefined
+  const bound = owner && tabs[owner.tabId]?.regions[owner.regionId]
+  const matchedOwner = owner && bound?.kind === 'agent' && bound.sessionId === owner.sessionId ? owner : null
+  const regionId = owner ? matchedOwner?.regionId ?? null
+    : element.closest<HTMLElement>('[data-workbench-region-id]')?.dataset.workbenchRegionId ?? null
+  const tabId = owner ? matchedOwner?.tabId ?? null : element.closest<HTMLElement>('[data-workbench-tab-id]')?.dataset.workbenchTabId ??
+    (regionId ? Object.values(tabs).find(tab => Object.hasOwn(tab.regions, regionId))?.id : null) ?? null
+  const surface = tabId && regionId ? tabs[tabId]?.regions[regionId] : undefined
   return { element, fact: { provenance: 'observed', scope: floating ? 'floating' : overlay ? 'overlay' : identity && inputDocument !== document ? 'window' : 'main', ...windowFact,
     ownerKind, tabId, regionId, sessionId: surface?.kind === 'agent' || surface?.kind === 'terminal' ? surface.sessionId : null,
     connected: element.isConnected, visible: desktopElementVisible(element), inert: Boolean(element.closest('[inert]')) } }
