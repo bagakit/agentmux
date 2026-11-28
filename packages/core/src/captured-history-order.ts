@@ -107,6 +107,13 @@ function orderOfVersion(db: DatabaseSync, row: Record<string, unknown>, id: stri
   return orderOf(item, first)
 }
 
+const headOrderFacts = "json_extract(v.item_json,'$.id','$.agentSessionId','$.createdAt','$.inputOrigin')"
+
+function orderOfHead(row: Record<string, unknown>, id: string, first: number): OrderFact {
+  const [recordId, sessionId, createdAt, inputOrigin] = JSON.parse(String(row.facts))
+  if (recordId !== row.record_id || sessionId !== id) throw failure()
+  return orderOf({ createdAt, inputOrigin }, first)
+}
 
 function rootAt(db: DatabaseSync, id: string, epoch: string, through: number): CapturedOrderRoot {
   const row = db.prepare(`SELECT root_id FROM captured_order_roots
@@ -155,7 +162,8 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
     WHERE v.session_id=? AND v.epoch=?`).get(id, stream.epoch)
   if (source?.count !== stream.sequence || stream.sequence > 0 &&
     (source.first !== 1 || source.last !== stream.sequence || source.orphan !== 0)) throw failure()
-  const heads = db.prepare(`SELECT h.first_sequence,h.record_id,v.sequence,v.revision,v.item_json
+  const heads = db.prepare(`SELECT h.first_sequence,h.record_id,v.sequence,v.revision,
+    CASE WHEN v.item_json<>'null' THEN ${headOrderFacts} END AS facts
     FROM captured_record_heads h LEFT JOIN captured_record_versions v
       ON v.session_id=h.session_id AND v.epoch=h.epoch AND v.record_id=h.record_id AND v.sequence=h.latest_sequence
     WHERE h.session_id=? AND h.epoch=?`).iterate(id, stream.epoch)
@@ -164,7 +172,7 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
   for (const head of heads) {
     const first = head.first_sequence
     if (typeof first !== 'number' || !Number.isSafeInteger(first) || first <= 0 || first > stream.sequence) throw failure()
-    const order = orderOfVersion(db, head, id, stream.epoch, first)
+    const order = head.facts === null ? readWitness(db, id, stream.epoch, head, first) : orderOfHead(head, id, first)
     if (!order) throw failure()
     remember(id, stream.epoch, Number(head.sequence), String(head.record_id), String(head.revision), order)
     members.push(member(String(head.record_id), first, order))
@@ -284,12 +292,13 @@ function continueOrderSeed(db: DatabaseSync, id: string, stream: Capture, seed: 
   const scanned = seed?.scanned ?? 0
   const through = Math.min(scanned + MAX_ORDER_CATCH_UP, stream.sequence)
   const versions = db.prepare(`SELECT v.sequence,v.record_id,v.revision,h.first_sequence,h.latest_sequence,
-    CASE WHEN v.sequence=h.latest_sequence THEN json_extract(v.item_json,'$.id','$.agentSessionId','$.createdAt','$.inputOrigin') END AS facts
+    CASE WHEN v.sequence=h.latest_sequence THEN ${headOrderFacts} END AS facts
     FROM captured_record_versions v LEFT JOIN captured_record_heads h
       ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
     WHERE v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence`)
-  const prior = db.prepare(`SELECT w.lane,w.position,w.recorded_at AS recordedAt FROM captured_order_seed_members m
-    JOIN captured_order_witnesses w USING (session_id,epoch,sequence)
+  const head = db.prepare('SELECT record_id FROM captured_record_versions WHERE session_id=? AND epoch=? AND sequence=?')
+  const prior = db.prepare(`SELECT w.record_id,w.lane,w.position,w.recorded_at AS recordedAt FROM captured_order_seed_members m
+    LEFT JOIN captured_order_witnesses w USING (session_id,epoch,sequence)
     WHERE m.session_id=? AND m.epoch=? AND m.first_sequence=?`)
   const stage = db.prepare(`INSERT INTO captured_order_seed_members VALUES (?,?,?,?)
     ON CONFLICT(session_id,epoch,first_sequence) DO UPDATE SET sequence=excluded.sequence`)
@@ -301,11 +310,14 @@ function continueOrderSeed(db: DatabaseSync, id: string, stream: Capture, seed: 
     const sequence = ++confirmed, first = version.first_sequence, latest = version.latest_sequence
     if (version.sequence !== sequence || typeof first !== 'number' || first < 1 || first > sequence ||
       typeof latest !== 'number' || latest < sequence || latest > stream.sequence) throw failure()
-    if (latest !== sequence) continue
-    const [recordId, sessionId, createdAt, inputOrigin] = JSON.parse(String(version.facts))
-    if (recordId !== version.record_id || sessionId !== id) throw failure()
-    const fact = orderOf({ createdAt, inputOrigin }, first)
-    const previous = prior.get(id, stream.epoch, first) as OrderFact | undefined
+    if (latest !== sequence) {
+      if (first === sequence && head.get(id, stream.epoch, latest)?.record_id !== version.record_id) throw failure()
+      continue
+    }
+    const recordId = String(version.record_id)
+    const fact = orderOfHead(version, id, first)
+    const previous = prior.get(id, stream.epoch, first) as (OrderFact & { record_id: string | null }) | undefined
+    if (previous && previous.record_id !== recordId) throw failure()
     const replace = previous && (previous.lane !== fact.lane || previous.position !== fact.position)
       ? member(recordId, first, previous) : undefined
     changes.push({ member: member(recordId, first, fact), replace })
@@ -336,10 +348,10 @@ function cleanOrderSeed(db: DatabaseSync, id: string, stream: Capture): boolean 
 }
 
 /** Advance the optional original order without holding the foreground behind a full stream. */
-export function prepareCapturedOrder(db: DatabaseSync, id: string): { ready: boolean; pending: boolean } {
+export function prepareCapturedOrder(db: DatabaseSync, id: string, epoch: string): { ready: boolean; pending: boolean } {
   configureSessionDatabase(db)
   db.exec('BEGIN IMMEDIATE')
-  const stream = db.prepare("SELECT epoch,sequence FROM captured_streams WHERE session_id=? AND state='ready'").get(id) as Capture | undefined
+  const stream = db.prepare("SELECT epoch,sequence FROM captured_streams WHERE session_id=? AND epoch=? AND state='ready'").get(id, epoch) as Capture | undefined
   let ready = false, pending = false
   if (stream && stream.sequence > 0) {
     const cut = capturedOrderCut(db, id, stream)
@@ -385,7 +397,19 @@ export function advanceCapturedOrder(db: DatabaseSync, { id, stream, version, ch
   try {
     const cut = capturedOrderCut(db, id, stream)
     if (!cut) {
-      if (through === 1 && change) withProjection(projection => { prepareCapturedOrder(projection, id) })
+      if (through === 1 && change) withProjection(projection => {
+        configureSessionDatabase(projection)
+        projection.exec('BEGIN IMMEDIATE')
+        if (!capturedOrderCut(projection, id, stream)) {
+          projection.exec(orderingSchema)
+          const { item, firstSequence, sequence, revision } = version
+          const fact = orderOf(item, firstSequence)
+          witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
+          const tree = new CapturedOrderTree(projection, id, stream.epoch)
+          publishBaseline(projection, id, { epoch: stream.epoch, sequence }, tree.insert(null, member(item.id, firstSequence, fact)))
+        }
+        projection.exec('COMMIT')
+      })
       return
     }
     if (cut.indexed_through > through) throw failure()

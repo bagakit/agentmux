@@ -3767,11 +3767,13 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       if (result.recordDeletion!.phase === 'complete') return
       // Only known Session-owned indexed tables. Remaining original rows are the work queue;
       // no count scan, cursor ledger, file action or cross-target rewrite is needed.
-      for (const table of ['captured_order_roots', 'captured_order_tree_nodes', 'captured_order_cuts',
+      for (const table of ['captured_order_seed_members', 'captured_order_seeds', 'captured_order_roots', 'captured_order_tree_nodes', 'captured_order_cuts',
         'captured_process_headers', 'captured_record_versions', 'captured_record_heads', 'captured_input_pending',
         'captured_input_projection', 'captured_streams', 'prompt_admissions', 'future_intents']) {
         if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) continue
-        const deleted = this.db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE session_id=? LIMIT 128)`).run(id)
+        const key = table === 'captured_order_seed_members' ? 'epoch,first_sequence' : 'rowid'
+        const deleted = this.db.prepare(`DELETE FROM ${table} WHERE session_id=? AND (${key}) IN
+          (SELECT ${key} FROM ${table} WHERE session_id=? LIMIT 128)`).run(id, id)
         if (deleted.changes) { this.dirty = true; return }
       }
       const { interactionOperations: _responses, ...retained } = result
@@ -4538,26 +4540,45 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     let { value: opening, gaps } = await open();
     if ('page' in opening && !this.preparingCapturedOrder.has(agentSessionId)) {
       const work = opening.page[capturedOrderWork];
-      const prepared = work === 'pending' ? this.advanceOpeningOrder(agentSessionId) : undefined;
-      if (work === 'cleanup' || prepared?.pending) this.continueOpeningOrder(agentSessionId);
+      const epoch = opening.page.stream.epoch;
+      if (work) this.preparingCapturedOrder.add(agentSessionId);
+      const prepared = work === 'pending' ? await this.advanceOpeningOrder(agentSessionId, epoch) : undefined;
+      if (work === 'cleanup' || prepared?.pending) this.continueOpeningOrder(agentSessionId, epoch);
+      else this.preparingCapturedOrder.delete(agentSessionId);
       if (prepared?.ready) ({ value: opening, gaps } = await open());
     }
     return this.qualifyCapturedOpening(opening, gaps);
   }
 
-  private advanceOpeningOrder(id: string): ReturnType<typeof prepareCapturedOrder> | undefined {
+  private async advanceOpeningOrder(id: string, epoch: string): Promise<ReturnType<typeof prepareCapturedOrder> | undefined> {
     let prepared: ReturnType<typeof prepareCapturedOrder> | undefined;
-    try { this.withCapturedProjection(db => { prepared = prepareCapturedOrder(db, id); }); }
+    let release: (() => Promise<void>) | undefined;
+    try {
+      // Use the original writer's lease once. Optional projection must never
+      // make a different process fail to begin its authoritative transaction.
+      const unlock = await this.acquireLock(undefined, 1);
+      release = async () => { this.releaseCapturedProjection(); await unlock(); };
+      this.withCapturedProjection(db => {
+        this.assertRecordReadable(db, id);
+        prepared = prepareCapturedOrder(db, id, epoch);
+      });
+    }
     catch (cause) {
-      process.emitWarning(`Captured ordering preparation failed: ${String(cause)}`, { code: CAPTURE_ORDER_UNAVAILABLE });
+      if (!(cause instanceof AgentMuxError) || cause.code !== 'AGENT_SESSION_STORE_BUSY')
+        process.emitWarning(`Captured ordering preparation failed: ${String(cause)}`, { code: CAPTURE_ORDER_UNAVAILABLE });
+    } finally {
+      const finishRelease = release;
+      if (finishRelease) await finishRelease().catch(cause => {
+        this.pendingLockRelease = finishRelease;
+        process.emitWarning(`Captured ordering projection release failed: ${String(cause)}`, { code: CAPTURE_ORDER_UNAVAILABLE });
+      });
     }
     return prepared;
   }
 
-  private continueOpeningOrder(id: string): void {
-    this.preparingCapturedOrder.add(id);
-    setImmediate(() => {
-      if (this.advanceOpeningOrder(id)?.pending) this.continueOpeningOrder(id);
+  private continueOpeningOrder(id: string, epoch: string): void {
+    setImmediate(async () => {
+      if ((await this.advanceOpeningOrder(id, epoch))?.pending) this.continueOpeningOrder(id, epoch);
       else this.preparingCapturedOrder.delete(id);
     }).unref();
   }
