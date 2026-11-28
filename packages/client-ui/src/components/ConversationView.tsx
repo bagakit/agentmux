@@ -18,6 +18,7 @@ import { ConversationCoverage, type ConversationCoverageNotice } from './Convers
 import { CapturedProcessRecord } from './CapturedProcessRecord.js'
 import { ConversationOriginalRecords, ConversationOriginalRecordContent } from './ConversationOriginalRecords.js'
 import { conversationDeferredMountKey, useConversationRecordLayout, type ConversationPresentationPort } from '../lib/use-conversation-record-layout.js'
+import { conversationSelectedRange, useConversationReadingSelection } from '../lib/use-conversation-reading-selection.js'
 import type { AgentCapabilities, AgentMuxRunRef, AgentSessionHistorySource, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
 import { conversationMessageEvidence, conversationRecordTurnOutcome, type ConversationRecord } from '../lib/conversation-records.js'
 import { ConversationTurnFailure } from './ConversationTurnFailure.js'
@@ -155,6 +156,12 @@ export const ConversationView = memo(function ConversationView({
   }
   const showReading = (!page || page.agentSessionId === sessionId) &&
     (describedRecords.length > 0 || Boolean(layout.outline?.length || insertions?.length) || projection.coverage.length > 0)
+  // An active reader can start without a DOM root. Subscribe when its section mounts.
+  const selection = useConversationReadingSelection(layout.root, frame, showReading && reading.active !== false, () => {
+    if (layout.held || (presentation?.watchSelection && !conversationSelectedRange(layout.root.current?.ownerDocument.defaultView?.getSelection()))) {
+      presentation?.onRelease()
+    }
+  })
   const hasCapturedRecords = useMemo(() => showReading && describedRecords.some(record => record.original.kind === 'captured'),
     [showReading, describedRecords])
   const originals = useMemo(() => new Map(showReading
@@ -184,8 +191,8 @@ export const ConversationView = memo(function ConversationView({
   // A parked workface keeps its last protected records without observing the new foreground selection.
   const protectedRecords = useMemo(() => {
     if (parkedDetail) return parkedDetail.keys
-    return showAdditional ? new Set<string>() : protectedConversationDetailRecords(layout.root.current, additionalKeys, layout.selection)
-  }, [parkedDetail, showAdditional, layout.root, layout.selection, additionalKeys])
+    return showAdditional ? new Set<string>() : protectedConversationDetailRecords(layout.root.current, additionalKeys, selection)
+  }, [parkedDetail, showAdditional, layout.root, selection, additionalKeys])
   useLayoutEffect(() => {
     if (reading.active !== false) retainedDetail.current = { source: sourceKey, level: detailLevel, keys: protectedRecords }
   }, [reading.active, sourceKey, detailLevel, protectedRecords])

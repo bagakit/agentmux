@@ -5,7 +5,7 @@ import { useConversationBodyWork, conversationReadingNode, conversationScrollPar
 import { conversationRecordId, conversationRevision } from '@agentmux/core/conversation'
 import type { ConversationRecord } from './conversation-records.js'
 import { conversationPresentationKey, projectConversationRecordSequence, type ConversationSequence, type ConversationSequenceInsertion } from './conversation-record-sequence.js'
-import { conversationRangeIntersects, conversationSelectedRange, useConversationReadingSelection } from './use-conversation-reading-selection.js'
+import { conversationRangeIntersects, conversationSelectedRange } from './use-conversation-reading-selection.js'
 
 export type ConversationPresentationFrame = { outline?: readonly ConversationOutlineRow[] | undefined; records: readonly ConversationRecord[]; originalRecords: readonly ConversationRecord[] }
 /** Exact detail state remounts with its original versions; rendering and focus protection share this identity. */
@@ -211,10 +211,6 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
       }
     }
   })
-  const selection = useConversationReadingSelection(root, incoming, active, () => {
-    if ((held || presentation?.pending || presentation?.watchSelection)
-      && (held || presentation?.pending || !conversationSelectedRange(root.current?.ownerDocument.defaultView?.getSelection()))) presentation?.onRelease()
-  })
   useEffect(() => {
     if (!active) return
     const viewport = reason === 'anchor' || presentation?.pending && pendingReason.current === 'anchor' ? scrollParent(root.current) : null
@@ -227,5 +223,5 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
     return () => viewport.removeEventListener('scroll', update)
   }, [held, reason, document, active, presentation?.pending, presentation?.watchSelection, presentation?.onRelease])
   useLayoutEffect(() => () => { if (presentation) presentation.controller.current = null }, [presentation?.controller])
-  return { ...accepted.frame, sequence: accepted.sequence, root, selection, bodyWork, preserve, held: held || Boolean(presentation?.pending), reason: reason ?? (presentation?.pending ? pendingReason.current : null) }
+  return { ...accepted.frame, sequence: accepted.sequence, root, bodyWork, preserve, held: held || Boolean(presentation?.pending), reason: reason ?? (presentation?.pending ? pendingReason.current : null) }
 }
