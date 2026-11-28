@@ -40,8 +40,10 @@ try {
   const mutationId = process.argv.find(value => value.startsWith('--mutation='))?.slice('--mutation='.length)
   const variants = {
     'mobile-latest-overlap': { file: 'apps/mobile/src/conversation/conversation.css',
-      before: 'padding-block-end: var(--reading-overlay-clearance);\n  scroll-padding-block-end: var(--reading-overlay-clearance);',
-      after: '' },
+      before: 'margin-block-end: calc(var(--conversation-latest-height) + 2 * var(--sp-2));', after: '' },
+    'mobile-latest-tail-only': { file: 'apps/mobile/src/conversation/conversation.css',
+      before: 'margin-block-end: calc(var(--conversation-latest-height) + 2 * var(--sp-2));',
+      after: 'padding-block-end: calc(var(--conversation-latest-height) + 2 * var(--sp-2));\n  scroll-padding-block-end: calc(var(--conversation-latest-height) + 2 * var(--sp-2));' },
     'notice-details-inert': { file: 'packages/client-ui/src/components/feedback/Notice.tsx',
       before: 'return <details className=',
       after: 'return <details onClick={event => event.preventDefault()} className=' },
@@ -285,7 +287,9 @@ try {
   const built = await build({ absWorkingDir: root, entryPoints: [path.join(fixture, 'product-entry.tsx')], outdir: compiled, bundle: true,
     format: 'esm', platform: 'browser', target: 'esnext', jsx: 'automatic', logLevel: 'error', metafile: true, alias, plugins: [...overrides, clientSources, workspaceSources, workers, sourceProof],
     loader: { '.png': 'file', '.gif': 'file', '.svg': 'file', '.woff': 'file', '.woff2': 'file', '.ttf': 'file' }, define: { __AGENTMUX_MOBILE_SETUP_RETENTION__: JSON.stringify(retentionFixtures), __AGENTMUX_MOBILE_PROVIDER_CATALOG__: JSON.stringify(providerCatalog), __AGENTMUX_MOBILE_PROJECT_APPEARANCE__: JSON.stringify(projectAppearance), __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' } })
-  if (process.argv.includes('--tool-action-pressed')) {
+  // Both auxiliary journeys open the original tool payload and its JSON preview.
+  const needsMarkdownWorker = process.argv.includes('--auxiliary-density')
+  if (needsMarkdownWorker) {
     const worker = await build({ absWorkingDir: root, entryPoints: ['packages/client-ui/src/lib/markdown-render.worker.ts'],
       outfile: path.join(compiled, 'markdown-render.worker.js'), bundle: true, platform: 'browser', format: 'esm', target: 'esnext',
       metafile: true, logLevel: 'error', plugins: [clientSources, workspaceSources] })
@@ -338,7 +342,7 @@ try {
   if (subset === 'focus-availability') receipt.source[path.relative(root, path.join(fixture, 'focus-availability.cjs'))] = sha(await fs.readFile(path.join(fixture, 'focus-availability.cjs')))
   if (process.argv.includes('--positions-only')) receipt.captureMode = 'positions-only'
   let productPage = path.join(compiled, 'index.html')
-  if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read', 'topic-reload'].includes(subset) || process.argv.includes('--tool-action-pressed')) {
+  if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read', 'topic-reload'].includes(subset) || needsMarkdownWorker) {
     // A private HTTP origin supports persisted drafts and the shared Markdown Worker.
     privateServer = createServer(async (request, response) => {
       try {

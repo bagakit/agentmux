@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
   win.setContentSize(390, 844)
   result.environment.versions = process.versions
   win.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
-  if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read', 'mote-settings-placement', 'topic-reload'].includes(mode) || phase === 'tool-action-pressed') await win.loadURL(html)
+  if (html.startsWith('http://127.0.0.1:')) await win.loadURL(html)
   else if (mode === 'directory-corners') await win.loadFile(html, { query: { 'topic-organization': '1' } })
   else if (mode === 'mote-discussion-restore') await win.loadFile(html, { query: { 'mote-dialogue': '1', 'mote-thread-layout': '1' } })
   else if (['topic-organization', 'pending-delivery', 'mailbox-current-observation', 'agent-operation-details'].includes(mode) || topicDirectoryModes.includes(mode)) await win.loadFile(html, { query: { [mode]: '1' } })

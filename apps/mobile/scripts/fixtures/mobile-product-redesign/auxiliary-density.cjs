@@ -17,18 +17,31 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   const visibleAdditional = await read(`(()=>{const b=document.querySelector('.conversation-detail-summary > button');return b&&b.getAttribute('aria-expanded')==='false'})()`)
   if (visibleAdditional) await tap('.conversation-detail-summary > button', 'Read the already loaded additional records without changing saved detail level')
   await until('document.querySelectorAll(".native-process-observation > .wf-card--observation").length===3')
-  await until('document.querySelectorAll(".conversation-send-receipt[data-receipt-attention=true]").length===3')
-  const projection = await read(`(()=>{const s=[...document.querySelectorAll('.native-process-observation,.conversation-reply-observation,.conversation-send-receipt')].filter(n=>!n.closest('[hidden]'));return s.map(n=>({kind:n.matches('.native-process-observation')?'process':n.matches('.conversation-reply-observation')?'snapshot':'input',source:n.dataset.capturedReplyObservation||n.dataset.messageSourceKey||null,text:n.innerText}))})()`)
+  const terminalReceipt = '.conversation-send-receipt[data-receipt-confirmed=false][data-receipt-active=true] > button.conversation-receipt-mark[data-unconfirmed=true]:not([hidden])'
+  await until(`originalAuxiliaryReader.querySelectorAll('${terminalReceipt}').length===3`)
+  const projection = await read(`(() => {
+    const rows = originalAuxiliaryReader.querySelectorAll('.native-process-observation,.conversation-reply-observation,.conversation-send-receipt')
+    return [...rows].filter(n => !n.closest('[hidden]')).map(n => {
+      const mark = n.querySelector('${terminalReceipt}')
+      return { kind: n.matches('.native-process-observation') ? 'process' : n.matches('.conversation-reply-observation') ? 'snapshot' : 'input',
+        source: n.dataset.capturedReplyObservation || n.closest('[data-message-source-key]')?.dataset.messageSourceKey || null,
+        text: n.innerText, label: mark?.getAttribute('aria-label'), title: mark?.title,
+        unconfirmed: !!mark?.querySelector('[data-semantic-icon="conversation.delivery-unconfirmed"]')?.getClientRects().length }
+    })
+  })()`)
   assert.deepEqual(projection.map(row=>row.kind),['process','snapshot','input','process','snapshot','input','process','snapshot','input'],'The original Core projection keeps all three process/snapshot/submission groups')
   assert.ok(await read("[...document.querySelectorAll('.native-process-observation__issue')].some(node=>node.getClientRects().length&&node.innerText.includes('标记为失败'))"),'Recorded tool failure remains visible beside its original process')
-  assert.ok(projection.filter(row=>row.kind==='input').every(row=>row.text.includes('Agent 接收待核实')),'Every original terminal receipt retains its unconfirmed Agent acceptance')
+  assert.ok(projection.filter(row => row.kind === 'input').every(row =>
+    row.unconfirmed && row.label?.includes('已送入终端 · Agent 接收未确认') && row.title === row.label),
+    'Every original terminal receipt distinguishes terminal delivery from unconfirmed Agent acceptance')
   result.auxiliaryDensity = { original, projection, cases: [] }
   const firstSnapshot = '[data-captured-reply-observation="auxiliary-1-snapshot"]'
   for (const [width,height] of [[320,760],[390,760],[390,540]]) for (const appearance of ['dark','light']) {
     await resize(width,height);await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
     await settle()
     await read('document.querySelector(".mobile-conversation__reading").scrollTop=0')
-    const geometry = await read(`(()=>{const r=n=>n.getBoundingClientRect().toJSON(),style=n=>getComputedStyle(n),feed=document.querySelector('.mobile-conversation__reading');return{width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,reading:r(feed),sameEditor:document.querySelector(${JSON.stringify(editor)})===window.originalCaptureEditor,sameReader:feed===window.originalAuxiliaryReader,draft:document.querySelector(${JSON.stringify(editor)}).textContent,editorFont:style(document.querySelector(${JSON.stringify(editor)})).fontSize,process:[...feed.querySelectorAll('.native-process-observation > .wf-card--observation')].map(n=>({rect:r(n),marginStart:parseFloat(style(n).marginBlockStart),marginEnd:parseFloat(style(n).marginBlockEnd),head:r(n.querySelector('.wf-head'))})),snapshots:[...feed.querySelectorAll('.conversation-reply-observation')].map(n=>{const toggle=n.querySelector('.conversation-reply-observation__toggle'),preview=toggle.querySelector('.conversation-reply-observation__preview');return{id:n.dataset.capturedReplyObservation,toggle:r(toggle),preview:preview?r(preview):null,category:toggle.querySelector('[data-conversation-source-role=reply-observation]')?.textContent,ordinarySourceLabels:toggle.querySelectorAll('[data-conversation-source]').length,time:toggle.querySelector('time')?.textContent,expanded:toggle.getAttribute('aria-expanded')}}),auxiliaryActions:[...feed.querySelectorAll('.mobile-reading-action,.conversation-coverage > summary,.conversation-detail-summary > button,.conversation-send-receipt > .message-disclosure > summary')].filter(n=>n.getClientRects().length&&!n.closest('[hidden]')).map(n=>({label:n.textContent,rect:r(n)}))}})()`)
+    const geometry = await read(`(()=>{const r=n=>n.getBoundingClientRect().toJSON(),style=n=>getComputedStyle(n),feed=document.querySelector('.mobile-conversation__reading');return{width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,reading:r(feed),sameEditor:document.querySelector(${JSON.stringify(editor)})===window.originalCaptureEditor,sameReader:feed===window.originalAuxiliaryReader,draft:document.querySelector(${JSON.stringify(editor)}).textContent,editorFont:style(document.querySelector(${JSON.stringify(editor)})).fontSize,process:[...feed.querySelectorAll('.native-process-observation > .wf-card--observation')].map(n=>({rect:r(n),marginStart:parseFloat(style(n).marginBlockStart),marginEnd:parseFloat(style(n).marginBlockEnd),head:r(n.querySelector('.wf-head'))})),snapshots:[...feed.querySelectorAll('.conversation-reply-observation')].map(n=>{const toggle=n.querySelector('.conversation-reply-observation__toggle'),preview=toggle.querySelector('.conversation-reply-observation__preview');return{id:n.dataset.capturedReplyObservation,toggle:r(toggle),preview:preview?r(preview):null,category:toggle.querySelector('[data-conversation-source-role=reply-observation]')?.textContent,ordinarySourceLabels:toggle.querySelectorAll('[data-conversation-source]').length,time:toggle.querySelector('time')?.textContent,expanded:toggle.getAttribute('aria-expanded')}}),auxiliaryActions:[...feed.querySelectorAll('.mobile-reading-action,.conversation-coverage > summary,.conversation-detail-summary > button,${terminalReceipt}')].filter(n=>n.getClientRects().length&&!n.closest('[hidden]')).map(n=>({label:n.getAttribute("aria-label")||n.textContent,rect:r(n)}))}})()`)
+    result.auxiliaryDensity.cases.push({width,height,appearance,...geometry})
     assert.equal(geometry.documentWidth,geometry.width,'Auxiliary mixed history has no horizontal overflow')
     assert.ok(geometry.process.length===3&&geometry.process.every(row=>row.marginStart===0&&row.marginEnd===0),'Auxiliary process rows avoid stacked outer margins')
     assert.ok(geometry.snapshots.length===3&&geometry.snapshots.every(row=>row.toggle.width>=44&&row.toggle.height>=44),'Auxiliary snapshot keeps a 44px touch target')
@@ -36,7 +49,6 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     assert.ok(geometry.snapshots.every(row=>row.category==='回复快照'&&row.time&&row.expanded==='false'),'The original snapshot category, time and collapsed original remain discoverable')
     assert.ok(geometry.process.every(row=>row.head.height>=44)&&geometry.auxiliaryActions.every(row=>row.rect.height>=44),'All original auxiliary reading actions keep their 44px touch height')
     assert.equal(geometry.sameEditor,true);assert.equal(geometry.sameReader,true);assert.equal(geometry.draft,draft);assert.equal(geometry.editorFont,'16px')
-    result.auxiliaryDensity.cases.push({width,height,appearance,...geometry})
     await capture(`auxiliary-${width}-${height}-${appearance}-mixed`)
     const process = await read(`(() => {
       const toggle = document.querySelector('.native-process-observation .wf-head[aria-expanded="false"]')
@@ -88,7 +100,11 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await read("document.querySelector('.native-process-observation .wf-tool-row--observation[data-expandable]').setAttribute('data-capture-original-tool', 'first')")
   await tap('[data-capture-original-tool=first]', 'Read the exact original process input and output')
   await until('document.querySelector(".native-process-observation").innerText.includes("第 1 组原工具输出，完整依据未删。")')
-  assert.ok(await read(`document.querySelector('.native-process-observation').innerText.includes('original/group-1-1.md')`),'The original process expands without replacing its records')
+  const preview = '.native-process-observation__step:has([data-capture-original-tool=first]) .conversation-tool-payload__code pre[data-language=json] > code'
+  await until(`document.querySelector('${preview} .hljs-string')?.checkVisibility()`)
+  const json = await read(`document.querySelector('${preview}').innerText`)
+  assert.deepEqual(JSON.parse(json), { path: 'original/group-1-1.md' }, 'The highlighted JSON belongs to the original tool input')
+  result.operations.push({ action: 'original-tool-json-preview', json })
   await capture('auxiliary-process-original-390-short-light')
   await tap(process, 'Close the original process after reading it')
   for (const appearance of ['dark','light']) {
@@ -102,12 +118,14 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await until(`document.querySelector(${JSON.stringify(latest)})?.getAttribute('aria-label')==='滚动到最新'`)
     const geometry = await read(`(() => {
       const feed = window.originalAuxiliaryReader, action = document.querySelector('.mobile-reading-latest')
-      const hit = action.getBoundingClientRect(), reader = feed.getBoundingClientRect()
+      const hit = action.getBoundingClientRect(), reader = feed.parentElement.getBoundingClientRect()
       return { ownerHeight: feed.parentElement.clientHeight, feedHeight: feed.clientHeight, target: hit.toJSON(),
+        feedBottom: feed.getBoundingClientRect().bottom,
         inside: hit.bottom <= reader.bottom && hit.top >= reader.top && hit.right <= reader.right && hit.left >= reader.left,
         hit: action.contains(document.elementFromPoint(hit.x+hit.width/2,hit.y+hit.height/2)) }
     })()`)
-    assert.equal(geometry.feedHeight,geometry.ownerHeight,'The visible return action takes no height from the original reading surface')
+    assert.ok(geometry.feedBottom <= geometry.target.top, 'The return action clears the scrolling text')
+    assert.ok(geometry.ownerHeight - geometry.feedHeight < 2 * geometry.target.height, 'The return action reserves only one row')
     assert.ok(geometry.inside && geometry.hit && geometry.target.height >= 44 && geometry.target.width >= 44)
     if (appearance === 'dark') {
       await tap(latest, 'Return inside the same original reading surface')
@@ -120,14 +138,15 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await settle()
     const tail = await read(`(() => {
       const feed = window.originalAuxiliaryReader
-      const action = [...feed.querySelectorAll('.conversation-send-receipt > .message-disclosure > summary')].at(-1)
-      const glyph = action.querySelector('.message-disclosure__action svg') ?? action.querySelector('.message-disclosure__action')
+      const action = [...feed.querySelectorAll('${terminalReceipt}')].at(-1)
+      const glyph = action.querySelector('[data-semantic-icon="conversation.delivery-unconfirmed"]')
       const rect = glyph.getBoundingClientRect(), hit = document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)
-      return { height: feed.clientHeight, target: action.textContent.trim(), rect:rect.toJSON(), hit:hit?.tagName, hitClass:hit?.className, reachable: action.contains(hit) }
+      return { height: feed.clientHeight, target: action.getAttribute('aria-label'), rect:rect.toJSON(), hit:hit?.tagName, hitClass:hit?.className, reachable: action.contains(hit) }
     })()`)
     result.operations.push({action:'return-to-original-tail',width,height,appearance,geometry,tail})
-    assert.equal(tail.height,geometry.feedHeight)
+    assert.equal(tail.height,geometry.ownerHeight, 'The original reading surface regains its full height')
     assert.ok(tail.reachable,'The trailing edge of the last action is clickable at the actual tail')
+    await capture(`auxiliary-${width}-${height}-${appearance}-returned`)
   }
   const final=await read(`(()=>{const f=mobileProductScene.facts();return{...f,sameEditor:document.querySelector(${JSON.stringify(editor)})===window.originalCaptureEditor,sameReader:document.querySelector('.mobile-conversation__reading')===window.originalAuxiliaryReader,preferences:Object.fromEntries(Object.entries(localStorage).filter(([key])=>/conversation|detail|reading/i.test(key)))}})()`)
   assert.equal(final.record.selectedSessionId,original.sid);assert.deepEqual(final.record.presentation.identity,original.identity)
