@@ -142,7 +142,7 @@ it.each([true, false])('Stable repairs original focus only while visible=%s', as
   const container = document.createElement('div'), homeId = 'private-reading-home', nextId = 'private-reading-next'
   document.body.append(container); const root = createClientUiRoot(container)
   const tree = (targetId: string | null) => createElement(Fragment, null,
-    createElement(WorkbenchSlot, { id: targetId ?? homeId }),
+    createElement(WorkbenchSlot, { id: targetId ?? homeId, generation: targetId ?? homeId }),
     createElement(StableWorkbenchView, { homeId, targetId, active: true, visible, retainedRegionId: null },
       createElement('p', { contentEditable: true }, 'Original unsent reading')))
   let restoreRemoval: ReturnType<typeof vi.spyOn> | undefined
