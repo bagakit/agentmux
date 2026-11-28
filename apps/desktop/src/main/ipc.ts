@@ -176,6 +176,7 @@ import { readBrowserOperationResult, type BrowserResultReadOptions } from '@agen
 import { executeBrowserTaskControl } from './browser-task-control.js'
 import { createBrowserAutomationGate } from './browser-automation-gate.js'
 import { mintAgentSessionId, runProcess } from '@agentmux/core'
+import { readCliCatalog, readCliHelp } from './cli-reference.js'
 import { registerNativeDesktopIpc } from './native-desktop-ipc.js'
 import { registerMeshMapLocationIpc } from './mesh-map-location-ipc.js'
 import { registerScreenshotShortcut } from './screenshot-shortcut.js'
@@ -1186,6 +1187,8 @@ export async function registerIpc(args: {
     lastRecoveryCheck: args.runtimeIdentityRecovery?.lastCheck() ?? null, lastLocalRouteRead,
     savedDevices: () => workbenchUserState.meshDiagnosticSettings()
   }, signal)
+  handle('ui:readCliCatalog', readCliCatalog)
+  handle('ui:readCliHelp', readCliHelp)
   handleWithEvent('ui:readMeshLocalDiagnostics', () => localMeshReport())
   const hostRuntimeReads = registerHostRuntimeObservationIpc({ handle: handleWithEvent,
     call: callUserRpc })

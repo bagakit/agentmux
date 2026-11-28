@@ -2141,6 +2141,8 @@ export type AgentMuxDesktopApi = {
     readWorkbenchState(): Promise<string | null>
     readWorkbenchInputArchive(query: import('./workbench-user-state').WorkbenchInputArchiveQuery): Promise<import('./workbench-user-state').WorkbenchInputArchivePage>
     readStorageRecovery(): Promise<import('./storage-recovery').DesktopStorageRecoveryRead>
+    readCliCatalog(): Promise<readonly import('@agentmux/core/cli-help').AgentMuxCliHelpEntry[]>
+    readCliHelp(path: string, full: boolean): Promise<string | undefined>
     readMeshLocalDiagnostics(): Promise<string>
     readLocalRuntimeRecovery(): Promise<LocalRuntimeRecoveryStatus>
     retryLocalRuntimeRecovery(): Promise<LocalRuntimeRecoveryStatus>

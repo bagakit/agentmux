@@ -14,3 +14,10 @@
 
 .documentation-guide { min-height: 0; overflow: auto; padding: 0 var(--sp-4) var(--sp-4); overflow-wrap: anywhere; }
 .documentation-guide .md-document { max-width: 78ch; }
+.documentation-protocols:not([hidden]) { display: contents; }
+.documentation-switch { display: inline-flex; align-items: center; gap: var(--sp-2); align-self: center; }
+@media (max-width: 620px) {
+  .documentation-dialog__header { flex-wrap: wrap; }
+  .documentation-dialog__header > div { flex-basis: calc(100% - 90px); }
+  .documentation-switch { order: 1; margin-left: calc(36px + var(--sp-3)); }
+}
