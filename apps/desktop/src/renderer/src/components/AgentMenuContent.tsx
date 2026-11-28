@@ -142,17 +142,14 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
   })
   if (!entries.length) return null
 
-  return <>
-    <Menu.Separator className="tab-context-menu__separator" />
-    <Menu.Group aria-label="Derived actions" className="agent-menu-derive">
-      <DeriveHeading />
-      <DerivePanel entries={entries} lockedPreviewId={editorId}
-        notice={sourceChanged ? <p role="status">The original Agent or Run changed. Reopen the menu to derive from its current source.</p> : undefined}
-        footer={canControl && onCustomize ? <Menu.Item className="tab-context-menu__item tab-context-menu__item--quiet" data-derived-customize="" onSelect={onCustomize}>
-          <Customize size={14} /><span>Customize…</span>
-        </Menu.Item> : null} />
-    </Menu.Group>
-  </>
+  return <Menu.Group aria-label="Derived actions" className="agent-menu-derive">
+    <DeriveHeading />
+    <DerivePanel entries={entries} lockedPreviewId={editorId}
+      notice={sourceChanged ? <p role="status">The original Agent or Run changed. Reopen the menu to derive from its current source.</p> : undefined}
+      footer={canControl && onCustomize ? <Menu.Item className="tab-context-menu__item tab-context-menu__item--quiet" data-derived-customize="" onSelect={onCustomize}>
+        <Customize size={14} /><span>Customize…</span>
+      </Menu.Item> : null} />
+  </Menu.Group>
 }
 
 /** One Agent menu body for cards, Region context menus and Header More. */

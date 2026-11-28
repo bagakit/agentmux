@@ -164,7 +164,7 @@ button.launcher-mote__target:hover { color: var(--text); background: var(--surfa
 .mote-task-action { min-width: 0; }
 .mote-task-action > details pre, .mote-task-action__result pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mote-task-action--vertical { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--fs-meta); }
-.mote-task-action__recipient { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--text-3); }
+.mote-task-action__recipient { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; padding-inline: var(--sp-4); color: var(--text-3); }
 .mote-task-action__recipient > span { flex: none; }
 .mote-task-action__recipient .launcher-mote__target { border: 0; border-radius: var(--radius-sm); padding: var(--sp-1) var(--sp-2); min-height: 26px; max-width: 100%; }
 .mote-task-action--vertical > p, .mote-task-action--vertical .mote-task-action__result { margin: 0; overflow-wrap: anywhere; }

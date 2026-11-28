@@ -22,19 +22,20 @@
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  min-block-size: 28px;
-  padding-inline: var(--sp-4);
-}
-
-.derive-panel__label {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4) var(--sp-1);
   color: var(--text-3);
   font-size: var(--fs-micro);
-  font-weight: 550;
-  line-height: 1.45;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.derive-panel__heading::after {
+  content: '';
+  flex: 1;
+  border-block-start: 1px solid var(--wash-2);
 }
 
 .derive-panel__reading {

@@ -198,8 +198,10 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
     </div>
   }
   const content = <div ref={root} className={`mote-task-action mote-task-action--${orientation}`} data-mote-task-action aria-busy={busy || undefined}>
-    {orientation === 'vertical' ? <><DeriveHeading><div className="mote-task-action__recipient">
-      <span>{sourceCount === 1 ? '1 Agent' : `${sourceCount ?? 0} Agents`}</span><span aria-hidden="true">→</span>{chooser}</div></DeriveHeading>
+    {orientation === 'vertical' ? <><DeriveHeading />
+      <div className="mote-task-action__recipient">
+        <span>{sourceCount === 1 ? '1 Agent' : `${sourceCount ?? 0} Agents`}</span><span aria-hidden="true">→</span>{chooser}
+      </div>
       {recipient.kind === 'new-agent' ? newAgent?.details : null}
       {actions.length ? <DerivePanel lockedPreviewId={editorAction?.id}
         entries={actions.map(action => ({ id: action.id, label: action.label, control: actionButton(action), preview: () => previewAction(action) }))} />

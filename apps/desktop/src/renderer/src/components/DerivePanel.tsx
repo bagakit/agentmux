@@ -7,11 +7,8 @@ import '../styles/derive-panel.css'
 export const DERIVE_OFFICIAL_ICONS = { 'take-over': 'action.take-over', fork: 'action.fork-conversation', 'pass-on-experience': 'action.pass-on-experience' } as const
 export const deriveTriggerProps = { 'data-derive-trigger': '', 'aria-keyshortcuts': 'ArrowRight' } as const
 
-export function DeriveHeading({ children }: { children?: ReactNode }) {
-  return <div className="derive-panel__heading">
-    <span className="derive-panel__label"><SemanticIcon name="object.derived-actions" size={12} aria-hidden="true" />Derive</span>
-    {children}
-  </div>
+export function DeriveHeading() {
+  return <div className="derive-panel__heading">Derive</div>
 }
 
 export type DerivePanelEntry = { id: string; label: string; control: ReactNode; preview(): ReactNode }
