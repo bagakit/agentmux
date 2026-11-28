@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { agentPromptCondition, AgentProviderRegistry, AgentMuxControlServer, AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core'
 import { promptReactionDefinitions, promptReactionMessage, PROMPT_REACTION_STARTERS, type ConversationReplySource } from '@agentmux/core/prompt-reaction'
 import { composeAgentPrompt } from '@agentmux/core/agent-outbound-message'
+import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import { ConversationMessage } from '@agentmux/client-ui/components/ConversationMessage'
 import { ConversationReactionActions } from '@agentmux/client-ui/components/ConversationReactionActions'
 import { StaticConversationView as ConversationView } from './helpers/conversation-static-fixture'
@@ -45,7 +46,10 @@ const inspect = (keyword: string) => executeSettingsResourcesControl({schemaVers
 async function mount() {await dom.render(<Reply />)}
 async function press() {await dom.click('[aria-label="回复：认可"]')}
 function queued(){return useAppStore.getState().agentSteerQueues['agent-1']!}
-function waitPermission(){useAppStore.setState({sessions:[{...composerSession(), pendingInteraction:{kind:'permission',requestId:'q',agentSessionId:'agent-1',run:{runId:'run-agent-1'}, source:'hook',title:'Explicit approval',options:[]} } as never]})}
+function waitPermission(target = composerSession()) {
+ useAppStore.setState({sessions:[{...target,pendingInteraction:{kind:'permission',id:'original-permission',agentSessionId:target.control.agentSessionId,
+  evidence:{run:target.control.run,source:'native-hook',observedAt:_newTailFixtureEpoch(0, 0, 1)},title:'Explicit approval',options:[]}}]})
+}
 async function external(changes: Record<string, string | null>){return await executeSettingsResourcesControl({schemaVersion:AGENTMUX_CONTROL_SCHEMA_VERSION,requestId:'external',operation:'settings.resource.update',resource:'prompts',id:definition.id,changes},fixture.owner)}
 
 describe('Saved Prompt → explicit lookup → exact reply card → original user queue', () => {
@@ -76,8 +80,10 @@ describe('Saved Prompt → explicit lookup → exact reply card → original use
   const publicFlow=await reactionPublicClientFixture('agent-1','run-agent-1')
   const unlisten=publicFlow.client.onEvent(event=>useAppStore.getState().applyEvent({type:'core',hostId:'local',event}))
   try {
-   const target=composerSession('agent-1','traex')
-   useAppStore.setState({sessions:[{...target,pendingInteraction:{kind:'permission',id:'original-permission',agentSessionId:'agent-1',evidence:{run:{runId:'run-agent-1'},source:'native-hook',observedAt:_newTailFixtureEpoch(0, 0, 1)},title:'Explicit approval',options:[]}}]})
+   const session = composerSession('agent-1','traex')
+   const target = {...session, capabilities:{...session.capabilities,promptExecution:{immediate:'terminal-submit' as const}}}
+   waitPermission(target)
+   const respond = vi.spyOn(api.sessions, 'respondInteraction')
    vi.spyOn(api.sessions,'refresh').mockImplementation(async()=>({...target,promptSubmissionPredecessor:agentPromptCondition(publicFlow.client.agentSession('agent-1')).afterSubmissionId}))
    vi.spyOn(api.sessions,'inspectInput').mockImplementation(async (_control, key) => publicFlow.client.inspectAgentInput({key}))
    const submitted=vi.spyOn(api.sessions,'submitPrompt').mockImplementation(async(control,prompt,operationId,condition,_choice,human,agentMuxNote,sourceChannel)=>{
@@ -87,14 +93,19 @@ describe('Saved Prompt → explicit lookup → exact reply card → original use
    })
    await mount();await press();await useAppStore.getState().flushAgentSteerQueue('agent-1')
    const original=structuredClone(queued()[0]!)
-   expect(original).toMatchObject({directInputBinding:{expectedRun:target.control.run,admissionIntent:{kind:'manual-actor'}},directInputControl:target.control})
+   expect(original).toMatchObject({runId:target.control.run.runId,reaction:{code:'ok',replySource:reply}})
    expect(submitted).not.toHaveBeenCalled()
-   useAppStore.setState({sessions:[target]})
-   await useAppStore.getState().flushAgentSteerQueue('agent-1')
+   expect(respond).not.toHaveBeenCalled()
+   expect(publicFlow.writes).toEqual([])
+   await act(async () => {
+    useAppStore.setState({sessions:[target]})
+    await useAppStore.getState().flushAgentSteerQueue('agent-1')
+    await publicFlow.settle()
+   })
    expect(submitted).toHaveBeenCalledTimes(1)
-   expect(submitted.mock.calls[0]!.slice(0,4)).toEqual([target.control,original.text,original.operationId,original.directInputBinding])
-   await publicFlow.settle()
-   const receipt=await publicFlow.client.inspectAgentInput({key:{kind:'prompt',agentSessionId:'agent-1',expectedRun:{runId:'run-agent-1'},submissionId:submitted.mock.calls[0]![2]}})
+   expect(submitted.mock.calls[0]!.slice(0,4)).toEqual([target.control,definition.body,original.operationId,
+    {expectedRun:target.control.run,admissionIntent:{kind:'manual-actor'}}])
+   const receipt=await publicFlow.client.inspectAgentInput({key:{kind:'prompt',agentSessionId:'agent-1',expectedRun:target.control.run,submissionId:original.operationId}})
    expect(receipt,JSON.stringify(receipt)).toMatchObject({status:'terminal-confirmed'})
    const all=(await publicFlow.store.loadTimeline('agent-1')).items;expect(all).toHaveLength(2)
    const items=all.filter(item=>item.kind==='user_message')
@@ -104,8 +115,13 @@ describe('Saved Prompt → explicit lookup → exact reply card → original use
    expect(all.find(item=>item.kind==='system_message')!.content).toContain('<amux:reaction ok />')
    const reloaded=new (await import('@agentmux/core')).AgentMuxFileAgentSessionStore(publicFlow.store.path)
    expect((await reloaded.loadTimeline('agent-1')).items).toEqual(all)
-   expect(publicFlow.writes.join('')).toContain(definition.body)
-   expect(publicFlow.writes.join('')).toContain('reply-original')
+   expect(publicFlow.writes).toHaveLength(1)
+   const wire = publicFlow.writes[0]!
+   const frozen = receipt?.admission?.admission?.intent
+   expect(frozen?.messageId).toEqual(expect.any(String))
+   expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({kind:'content',declaredHumanMessageId:frozen!.messageId})
+   expect(wire).toContain(definition.body)
+   expect(wire).toContain('reply-original')
    expect(useAppStore.getState().agentSteerQueues['agent-1']).toMatchObject([{archived:true,inputReceipt:{status:'terminal-confirmed'}}])
    expect(dom.draft()).toBe('Keep my draft')
   } finally {unlisten();await publicFlow.close()}
@@ -182,7 +198,7 @@ describe('Saved Prompt → explicit lookup → exact reply card → original use
   await press(); expect(queued()).toHaveLength(1)
   expect(queued()[0]).toMatchObject({text:definition.body,origin:'manual',reaction:{code:'ok',replySource:reply},promptCondition:null,runId:'run-agent-1'})
   expect(queued()[0]!.agentMuxNote).toContain('"nativeSessionId":"original-native"')
-  expect(queued()[0]!.agentMuxNote).toContain('not permission approval')
+  expect(queued()[0]!.agentMuxNote).toContain('<amux:reaction ok />')
   expect(dom.draft()).toBe('Keep my draft')
   expect(submit).not.toHaveBeenCalled()
   expect(dom.container.querySelector('[role="status"] .conversation-reactions__sr')).not.toBeNull()
@@ -191,12 +207,16 @@ describe('Saved Prompt → explicit lookup → exact reply card → original use
  it('freezes a pending reaction at the click Run and never retargets it when the interaction clears after Run replacement',async()=>{
   waitPermission();await mount();await press()
   const original=structuredClone(queued()[0]!),target=composerSession()
-  expect(original).toMatchObject({directInputBinding:{expectedRun:target.control.run,admissionIntent:{kind:'manual-actor'}},directInputControl:target.control,reaction:{code:'ok',replySource:reply}})
+  expect(original).toMatchObject({runId:target.control.run.runId,reaction:{code:'ok',replySource:reply}})
   const submit=vi.spyOn(api.sessions,'submitPrompt'),inspect=vi.spyOn(api.sessions,'inspectInput')
   await act(async()=>useAppStore.setState({sessions:[{...target,control:{...target.control,run:{runId:'replacement-after-click'}}}]}))
   await useAppStore.getState().flushAgentSteerQueue('agent-1')
+  expect(queued()).toEqual([original])
+  const [retry] = await Promise.allSettled([useAppStore.getState().sendQueuedAgentSteer('agent-1',original.operationId)])
   expect(submit).not.toHaveBeenCalled();expect(inspect).not.toHaveBeenCalled()
-  expect(queued()).toEqual([original]);expect(dom.draft()).toBe('Keep my draft')
+  expect(retry).toMatchObject({status:'rejected',reason:{code:'STALE_AGENT_SESSION'}})
+  expect(queued()).toMatchObject([{...original,status:'deferred',errorCode:'STALE_AGENT_SESSION'}])
+  expect(dom.draft()).toBe('Keep my draft')
  })
  it('freezes queued meaning across Settings edits and remounts instead of silently accepting the same outstanding reply again',async()=>{
   waitPermission();await mount();await press();const original=structuredClone(queued()[0]);await external({body:'new meaning'})
