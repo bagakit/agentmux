@@ -133,7 +133,8 @@
     "recall-version-excerpts": "apps/desktop/test/note-version-summary.test.ts",
     "workflow-reviewer-selection": "apps/desktop/test/goal-workflow-settings.test.tsx",
     "workflow-delivery-review": "apps/desktop/test/goal-plan-delivery-workflow.test.tsx",
-    "a2a-pending-sent-receipt": "apps/desktop/test/mailbox-a2a.test.tsx"
+    "a2a-pending-sent-receipt": "apps/desktop/test/mailbox-a2a.test.tsx",
+    "recall-history-receipt": "apps/desktop/test/note-file-session.test.ts"
   },
   "coverage": {
     "performance": [
@@ -196,7 +197,8 @@
       "recall-version-history",
       "recall-version-excerpts",
       "workflow-reviewer-selection",
-      "a2a-pending-sent-receipt"
+      "a2a-pending-sent-receipt",
+      "recall-history-receipt"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -295,7 +297,8 @@
       "managed-session-recovery",
       "recall-version-history",
       "workflow-delivery-review",
-      "a2a-pending-sent-receipt"
+      "a2a-pending-sent-receipt",
+      "recall-history-receipt"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
