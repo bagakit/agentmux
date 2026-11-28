@@ -29,17 +29,18 @@ function viewportHarness() {
   let proposed = { cols: 100, rows: 30 }
   let grid = { ...proposed }
   const proposeGrid = vi.fn(() => proposed)
-  const resize = vi.fn(async (size: TerminalGridSize) => size)
+  const resize = vi.fn(async (size: TerminalGridSize): Promise<TerminalGridSize | false> => size)
+  const onResizeSuccess = vi.fn()
   const sync = new TerminalViewportSynchronizer({
     proposeGrid,
     fit: () => { grid = proposed },
     applyOwnerGrid: size => { grid = size },
     readGrid: () => grid,
-    resize, requestFrame: frames.request, cancelFrame: frames.cancel,
+    resize, onResizeSuccess, requestFrame: frames.request, cancelFrame: frames.cancel,
     measureViewport: () => ({ width: proposed.cols * 10, height: proposed.rows * 20 })
   })
   return {
-    frames, sync, proposeGrid, resize,
+    frames, sync, proposeGrid, resize, onResizeSuccess,
     requests: () => resize.mock.calls.map(([size]) => size),
     propose(cols: number) { proposed = { cols, rows: 30 } },
     delayNextResize() {
@@ -122,6 +123,48 @@ describe('TerminalViewportSynchronizer', () => {
       { cols: 100, rows: 30 }, { cols: 100, rows: 29 },
       { cols: 100, rows: 30 }, { cols: 100, rows: 30 }
     ])
+  })
+
+  it('shares a redraw while the parser already sees its temporary owner size', async () => {
+    const view = viewportHarness()
+    await view.sync.startLiveSynchronization()
+    const release = view.delayNextResize()
+    const first = view.sync.requestContentRedraw()
+    view.sync.acceptOwnerSize({ cols: 100, rows: 29 })
+    const second = view.sync.requestContentRedraw()
+    release()
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true])
+    expect(view.requests()).toEqual([
+      { cols: 100, rows: 30 }, { cols: 100, rows: 29 }, { cols: 100, rows: 30 }
+    ])
+    expect(view.onResizeSuccess).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['layout', 'control'])('retries an undelivered final grid on the next %s observation', async trigger => {
+    const view = viewportHarness()
+    await view.sync.startLiveSynchronization()
+    expect(view.frames.runNext()).toBe(true)
+    await view.sync.startLiveSynchronization()
+    expect(view.frames.count()).toBe(0)
+    view.resize.mockImplementationOnce(async size => { view.sync.acceptOwnerSize(size); return size })
+      .mockResolvedValueOnce(false)
+    await expect(view.sync.requestContentRedraw()).resolves.toBe(false)
+    expect(view.onResizeSuccess).toHaveBeenCalledTimes(1)
+    if (trigger === 'control') await view.sync.startLiveSynchronization()
+    else view.sync.observeViewport()
+    expect(view.frames.runNext()).toBe(true)
+    expect(view.requests()).toEqual([
+      { cols: 100, rows: 30 }, { cols: 100, rows: 29 },
+      { cols: 100, rows: 30 }, { cols: 100, rows: 30 }
+    ])
+  })
+
+  it.each([29, 30])('does not report a redraw when both owner receipts stay at %i rows', async rows => {
+    const view = viewportHarness()
+    await view.sync.startLiveSynchronization()
+    view.resize.mockResolvedValue({ cols: 100, rows })
+    await expect(view.sync.requestContentRedraw()).resolves.toBe(false)
+    expect(view.onResizeSuccess).toHaveBeenCalledTimes(1)
   })
 
   it('retains first replay repaint when the initial resize settles while hidden', async () => {
