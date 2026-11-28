@@ -197,8 +197,7 @@ describe('explicit managed Hook installation', () => {
         provider.catalog.hookStrategy.kind === 'native' &&
         provider.catalog.hookStrategy.installation === 'explicit-managed'
     )
-    // The catalog's thirteen Providers include one launch-carried, one unmanaged and one
-    // no-Hook strategy. Only the ten explicit-managed Providers own file mutations here.
+    // Only the ten explicit-managed Providers own file mutations here.
     expect(Object.fromEntries(BUILT_IN_AGENT_PROVIDERS.map(provider => [provider.id, provider.catalog.hookStrategy])))
       .toEqual({
         codex: { kind: 'native', installation: 'launch-carried' },
@@ -213,7 +212,10 @@ describe('explicit managed Hook installation', () => {
         pi: { kind: 'native', installation: 'explicit-managed' },
         opencode: { kind: 'native', installation: 'explicit-managed' },
         kimi: { kind: 'native', installation: 'unmanaged' },
-        traex: { kind: 'none' }
+        traex: { kind: 'none' },
+        dsh: { kind: 'none' },
+        kiro: { kind: 'none' },
+        omp: { kind: 'none' }
       })
     expect(managed).toHaveLength(10)
 
