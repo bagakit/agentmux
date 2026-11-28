@@ -52,6 +52,36 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
       label: edge.getAttribute('aria-label'), creation: !!document.querySelector('[data-focus-creation-from]'),
     }
   })()`)
+  const gutters = () => read(`(() => {
+    const board = document.querySelector('.focus-project-lanes__rows')
+    const lanes = [...board.querySelectorAll('.focus-project-lanes__groups')]
+    const rows = [], columns = [], groups = [], positions = []
+    const measure = (elements, rowGaps, columnGaps) => {
+      const boxes = [...elements].map(element => element.getBoundingClientRect()).filter(box => box.width && box.height)
+      for (const [index, a] of boxes.entries()) for (const b of boxes.slice(index + 1)) {
+        if (Math.abs(a.top - b.top) < 1) columnGaps.push(Math.max(b.left - a.right, a.left - b.right))
+        if (Math.abs(a.left - b.left) < 1) rowGaps.push(Math.max(b.top - a.bottom, a.top - b.bottom))
+      }
+    }
+    for (const lane of lanes) {
+      measure(lane.children, [], groups)
+      for (const grid of lane.querySelectorAll('.focus-context-group__cards')) {
+        const cards = [...grid.children].filter(element => element.hasAttribute('data-focus-card-key'))
+        measure(cards, rows, columns)
+        positions.push(...cards.map(card => {
+          const {x,y,width,height} = card.getBoundingClientRect()
+          return [card.dataset.focusCardKey,x,y,width,height]
+        }))
+      }
+    }
+    const minimum = values => values.length ? Math.min(...values) : null
+    return { row: minimum(rows), column: minimum(columns), group: minimum(groups), positions }
+  })()`)
+  const expectGutters = ({ row, column, group }) => {
+    for (const [label, gap] of Object.entries({row, column, group})) {
+      if (gap !== null) assert.ok(gap >= 7.5, 'Actual Cards ' + label + ' gap is ' + gap + 'px')
+    }
+  }
   const expectDirectionalInk = edge => {
     assert.ok(edge.continuous, 'Paint a solid terminal over the dashed relationship')
     assert.deepEqual(edge.sameDirection, edge.reverse ? [true, true] : [true], 'The painted terminals share both the tip and direction of their original arrow')
@@ -152,6 +182,9 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   const reads = await read('window.cardRelationsProof.reads()')
   assert.deepEqual(reads, [{ hostId: 'local', agentSessionId: 'working', options: { latest: true, limit: 50 } }])
   assert.ok(await read('window.cardRelationsProof.coordinatorReads()') <= 1, 'An original Runtime witness avoids repeated Coordinator lookups')
+  const wideGutters = await gutters()
+  expectGutters(wideGutters)
+  assert.ok(wideGutters.row && wideGutters.column, 'Wide Cards exercise real neighboring rows and columns')
   const normalCost = await measureInteraction(0), extraCost = await measureInteraction(240)
   assert.equal(extraCost.measuredOffscreen, 0, 'Scrolling and pointer hit tests do not measure offscreen text')
   assert.equal(extraCost.visiblePaths, normalCost.visiblePaths)
@@ -175,6 +208,7 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
       return x + pad < box.left || x - pad > box.right || y + pad < box.top || y - pad > box.bottom
     })
   })()`))
+  assert.deepEqual((await gutters()).positions, wideGutters.positions, 'Keyboard reading leaves original card positions fixed')
   await capture('focus-message-keyboard-dark.png', 'Keyboard preview shows per-direction counts for the original message participants')
   await read(`(() => {
     const observer = new MutationObserver(() => {
@@ -208,6 +242,11 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   await click(card('coverage'))
   await until('selection change reverses the message edge scope', async () => (await inspectMessage())?.from === 'coverage')
   expectDirectionalInk(await inspectMessage())
+  const narrowGutters = await gutters()
+  expectGutters(narrowGutters)
+  assert.ok(narrowGutters.row && narrowGutters.column, 'Narrow Cards exercise real neighboring rows and columns')
+  result.gutters = { wide: { row: wideGutters.row, column: wideGutters.column, group: wideGutters.group },
+    narrow: { row: narrowGutters.row, column: narrowGutters.column, group: narrowGutters.group } }
   await capture('focus-card-relations-narrow-light.png', 'Narrow light Focus Cards retain independent creation and communication lines')
   await read(`document.querySelector(${JSON.stringify(goal('coverage'))}).focus()`)
   const second = await expectMenu(['coverage-data'])
