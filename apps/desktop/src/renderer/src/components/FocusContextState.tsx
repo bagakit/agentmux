@@ -1,9 +1,11 @@
+import { useRef } from 'react'
 import { SemanticIcon, semanticIconComponent, type SemanticIconComponent } from '@agentmux/client-ui/icons'
 import { FocusStateMark } from '@agentmux/client-ui/components/FocusStateMark'
 import { focusRecoveryLabel } from '@agentmux/client-ui/agent-presentation'
 import { focusStateMarkKind } from '@agentmux/client-ui/focus-state-mark'
 import { useVisibleWork } from '@agentmux/client-ui/use-visible-work'
 import type { FocusBucket, FocusContext } from '../lib/focus-context'
+import { useWorkbenchNameTooltip, useWorkbenchTooltipFocus } from './WorkbenchNameTooltip'
 
 const ThemeStatusWorkingIcon = semanticIconComponent('status.working')
 const ThemeStatusCompletedIcon = semanticIconComponent('status.completed')
@@ -47,8 +49,22 @@ export function FocusContextStatus({ context, presentation = 'scan-card', animat
 }
 
 export function FocusRecoveryMark({ context }: { context: FocusContext }) {
+  if (context.recovery === 'pending') return <PendingResumeMark context={context} />
   return context.recovery ? <span className="focus-recovery-mark" data-recovery={context.recovery}
     title={context.recoveryDetail ?? focusRecoveryLabel[context.recovery]}>{focusRecoveryLabel[context.recovery]}</span> : null
+}
+
+function PendingResumeMark({ context }: { context: FocusContext }) {
+  const mark = useRef<HTMLSpanElement>(null)
+  const tooltip = useWorkbenchNameTooltip(focusRecoveryLabel.pending, context.recoveryDetail, false,
+    { placement: 'bottom-end', className: 'focus-recovery-tooltip' })
+  useWorkbenchTooltipFocus(mark, tooltip, false, context.id)
+  return <>
+    <span ref={mark} className="focus-recovery-mark" data-recovery="pending" {...tooltip.props}>
+      <SemanticIcon name="object.session-recovery" size={14} aria-hidden="true" />
+    </span>
+    {tooltip.content}
+  </>
 }
 
 function FocusWorkingMark() {

@@ -50,6 +50,8 @@
       "focus-addressing",
       "focus-addressing-restart",
       "focus-relation-terminal-capture",
+      "focus-task-and-resume-presentation",
+      "focus-resume-cards-and-list-capture",
       "focus-ticket-reading",
       "mote-quick-settings",
       "mesh-device-entry",
@@ -66,5 +68,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "a9d679ea1d72e50079f5e156a94115c8af1c3e18361afa4dee895de8f0639df9"
+  "revision": "edd30e1f21dafa210a88f9ed21ba6b8d841d546a1192bb0a3aaa563ee4a3b717"
 }

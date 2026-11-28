@@ -266,7 +266,9 @@
   font-size: var(--fs-micro);
   white-space: nowrap;
 }
+.focus-recovery-mark[data-recovery='pending'] { display: inline-grid; place-items: center; margin-inline-start: 0; min-inline-size: 20px; min-block-size: 20px; }
 .focus-recovery-mark[data-recovery='failed'] { color: var(--red); }
+.workbench-tab-name-tooltip.focus-recovery-tooltip { max-inline-size: min(260px, var(--tooltip-available-width, 100vw)); }
 .focus-context__state small { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .focus-project-lanes__axis .project-rail-row__icon { flex: none; }
 .focus-project-lanes__summary { flex: 1 1 0%; min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-micro); color: var(--text-3); }

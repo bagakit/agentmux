@@ -95,7 +95,8 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
   const status = <>
     <FocusContextStatus context={context} animate={active && visible} opacity={mandatoryAgentContextDetails(context, 'card') ? undefined : disclosure?.status} />
     {context.recovery && !context.access ? <button type="button" className="focus-context__recovery-route"
-      aria-label={`Open session to view recovery options for ${context.name}`} onClick={openSession}>
+      aria-label={`${focusRecoveryLabel[context.recovery]} · Open session to view recovery options for ${context.name}`}
+      aria-description={context.recoveryDetail} onClick={openSession}>
       <FocusRecoveryMark context={context} />
     </button> : context.recovery ? <FocusRecoveryMark context={context} /> : null}
     {shortIssue && !context.recovery ? <span className="focus-context__footer-status" title={context.detail}>{shortIssue}</span> : null}
