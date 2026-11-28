@@ -46,7 +46,7 @@ import { moteComposerSessionKey } from './MoteComposer'
 import { moteRolloverStart } from '../lib/mote-main-rollover'
 import { useLauncherState } from '../lib/launcher-state'
 import { AgentIdentity } from './AgentIdentity'
-import { ComposerFollowUps, type ComposerFollowUpSource } from './ComposerFollowUps'
+import { ComposerFollowUps, followUpInsertion, type ComposerFollowUpSource } from './ComposerFollowUps'
 import { composerFollowUpReading } from '../lib/composer-follow-up-reading'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { agentDisplayName } from '../lib/workbench-tabs'
@@ -400,21 +400,17 @@ export function AgentSessionComposer({
     ...composerFollowUpReading(followUp, originalHistory),
     async insert(prompt, isCurrent) {
       const editor = insertionRef.current
-      if (!editor) return false
-      let current = false
+      if (!editor) return
       try {
         await editor.insert(() => {
           const app = useAppStore.getState()
           const sessionNow = readSession(app)
-          current = isCurrent() && currentFollowUpScope.current === followUpScope && insertionRef.current === editor && !app.agentSteerInFlight?.[ownerKey] &&
+          const current = isCurrent() && currentFollowUpScope.current === followUpScope && insertionRef.current === editor && !app.agentSteerInFlight?.[ownerKey] &&
             (Boolean(source) || followUpTarget(sessionNow?.kind === 'agent' ? sessionNow : undefined)?.key === followUp.key)
-          if (!current) return null
-          return readDraft().text.trim() ? '\n\n' + prompt : prompt
-        }, { append: true })
-        return current
+          return current ? followUpInsertion(readDraft().text, prompt) : null
+        }, { append: true, focus: false })
       } catch (error) {
         feedback.report(error)
-        return false
       }
     }
   } : undefined

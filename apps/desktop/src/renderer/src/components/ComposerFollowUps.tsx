@@ -9,9 +9,17 @@ export type ComposerFollowUpSource = {
   scope: string
   read(signal: AbortSignal): Promise<FollowUpReply | undefined>
   observe?(onChange: (available: boolean) => void, signal: AbortSignal): Promise<{ dispose(): void }>
-  insert(text: string, isCurrent: () => boolean): Promise<boolean>
+  insert(text: string, isCurrent: () => boolean): Promise<void>
 }
 type FollowUpReply = NonNullable<AgentSessionHistoryReadPage['followUpReply']> & { revision: string }
+
+const singleLine = (text: string) => text.split(/\r\n?|\n|\u2028|\u2029/u).map(line => line.trim()).filter(Boolean).join(' ')
+
+export function followUpInsertion(draft: string, suggestion: string): string | null {
+  const line = singleLine(suggestion)
+  if (!line || singleLine(draft).includes(line)) return null
+  return draft && !draft.endsWith('\n') ? `\n${line}` : line
+}
 
 export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }) {
   const [reply, setReply] = useState<FollowUpReply>()
@@ -20,7 +28,7 @@ export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }
   const extraId = useId()
   const moreButton = useRef<HTMLButtonElement>(null)
   const current = useRef<{ signal: AbortSignal; generation: number } | null>(null)
-  const selecting = useRef(false)
+  const selections = useRef(Promise.resolve())
   const port = useEffectEvent(() => source)
   useEffect(() => {
     const controller = new AbortController()
@@ -61,18 +69,20 @@ export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }
   const choice = (text: string) => <button type="button" className="composer-follow-ups__choice"
     aria-label={`Add to draft: ${text}`} title="Add to draft" onClick={() => {
       const original = current.current
-      if (!original || original.signal.aborted || selecting.current) return
+      if (!original || original.signal.aborted) return
+      if (open) setExpanded(true)
       const generation = original.generation
       const isCurrent = () => !original.signal.aborted && original.generation === generation
-      selecting.current = true
-      void source.read(original.signal).then(async latest => {
+      selections.current = selections.current.then(async () => {
+        if (!isCurrent()) return
+        const latest = await source.read(original.signal)
         if (!isCurrent()) return
         if (latest?.recordId !== reply.recordId || latest.revision !== reply.revision) { setReply(latest); return }
-        if (await source.insert(text, isCurrent) && isCurrent()) close()
-      }).finally(() => { selecting.current = false })
+        await source.insert(text, isCurrent)
+      })
     }}><span dir="auto">{text}</span><InsertIcon size={14} aria-hidden="true" /></button>
   return <div className="composer-follow-ups__anchor">
-    <section className="composer-follow-ups" aria-label="Suggested follow-ups" data-expanded={open}
+    <section className="composer-follow-ups" aria-label="Suggested follow-ups" data-expanded={open} data-stack={extra.length}
       onPointerEnter={event => { if (event.pointerType === 'mouse' && extra.length) setPreview(true) }}
       onPointerLeave={() => setPreview(false)} onKeyDown={event => {
       if (event.key !== 'Escape' || !open) return
@@ -83,8 +93,9 @@ export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }
     }}>
       <div className="composer-follow-ups__row">
         {choice(first)}
-        {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label="More follow-up suggestions"
-          aria-expanded={open} aria-controls={extraId} onClick={() => { if (open) close(); else setExpanded(true) }}>
+        {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label={`${extra.length} more follow-up suggestions`}
+          aria-expanded={open} aria-controls={extraId} onClick={() => { if (expanded) close(); else setExpanded(true) }}>
+          <span aria-hidden="true">+{extra.length}</span>
           <MoreIcon size={12} aria-hidden="true" />
         </button> : null}
       </div>

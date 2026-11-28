@@ -2,7 +2,7 @@ import { closeHistory } from '@tiptap/pm/history'
 import { Selection } from '@tiptap/pm/state'
 import { selectionToInsertionEnd, type Editor, type JSONContent } from '@tiptap/core'
 
-type ComposerInsertOptions = { separate?: boolean; append?: boolean }
+type ComposerInsertOptions = { separate?: boolean; append?: boolean; focus?: boolean }
 export type ComposerInsert = (
   resolve: () => string | null | Promise<string | null>,
   options?: ComposerInsertOptions
@@ -67,7 +67,7 @@ export async function insertComposerContent(
     editor.view.dispatch(closeHistory(editor.state.tr))
     replaceComposerRange(editor, parse(`${prefix}${value}${suffix}`), range)
     editor.view.dispatch(closeHistory(editor.state.tr))
-    if (document.activeElement === focusOwner || editor.isFocused) editor.commands.focus()
+    if (options.focus !== false && (document.activeElement === focusOwner || editor.isFocused)) editor.commands.focus()
   } finally {
     editor.off('transaction', map)
   }
