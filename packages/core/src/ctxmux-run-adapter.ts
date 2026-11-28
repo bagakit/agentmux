@@ -14,6 +14,7 @@ import {
   Attachment,
   activateRuntime,
   CtxmuxActivationError,
+  CtxmuxActivationLaunchError,
   RuntimeActivation,
   type RuntimeActivationPending,
   type RuntimeActivationObservation,
@@ -897,8 +898,12 @@ export class CtxmuxRunAdapter {
           'The original Runtime and activation were kept; retry this connection.',
           controller.signal.aborted || options?.signal?.aborted ? 'CONTROL_CANCELLED' : 'CTXMUX_STARTUP_PENDING'), observation?.diagnostic ?? '')
       }
-      if (error instanceof CtxmuxActivationError) throw withCtxmuxStartupDiagnostic(new AgentMuxError(error.message,
-        error.code.startsWith('readiness_') ? 'CTXMUX_OWNER_IDENTITY_UNPROVEN' : 'CTXMUX_UNAVAILABLE'), error.pending?.observation.diagnostic ?? '')
+      if (error instanceof CtxmuxActivationError) {
+        const diagnostic = error.pending?.observation.diagnostic ??
+          (error instanceof CtxmuxActivationLaunchError ? error.stderr : undefined)
+        const code = error.code.startsWith('readiness_') ? 'CTXMUX_OWNER_IDENTITY_UNPROVEN' : 'CTXMUX_UNAVAILABLE'
+        throw withCtxmuxStartupDiagnostic(new AgentMuxError(error.message, code), diagnostic ?? '')
+      }
       throw error
     } finally { this.connectionObservations.delete(controller) }
   }
