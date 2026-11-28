@@ -485,7 +485,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   function chooseAnother() {
     if (busy || !activeRef.current || !closedRequest) return
     setPreviousRequest(closedRequest)
-    setCloseChoice(null)
+    setHandoff({ source: handoffSource, choices: [], stopRun: liveSourceRunId })
     const { coreRequest: _original, ...next } = workingSource
     setWorkingSource(next)
     setClosedRequest(null)
