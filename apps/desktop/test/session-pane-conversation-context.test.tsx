@@ -98,14 +98,15 @@ async function fixture(question = false) {
     linkOrigin={{ workspaceId: 'ws', tabGroupId: 'group', tabId: key, regionId: key }} />
   const render = (keys = ['one'], visible = true, hidden: readonly string[] = []) => act(async () => root.render(<ClientUiProvider platform={platform}>{keys.map(key => pane(key, visible && !hidden.includes(key)))}</ClientUiProvider>))
   return { ...f, host, root, session, calls, watches, read, render, sourceViews: () => watches.filter(entry => !entry.view && !entry.disposed),
+    sourceStarts: () => watches.filter(entry => !entry.view),
     exactViews: () => watches.filter(entry => entry.view && !entry.disposed), starts: () => calls.filter(input => !input.cursor && !input.view && !input.record && !input.anchor) }
 }
 
 it('uses the one real Activity Reader for current inputs and speaker updates, preserving body, selection, Copy and draft', async () => {
   const f = await fixture(); await f.render()
-  await until(() => f.host.textContent!.includes('Original readable reply.') && f.host.textContent!.includes('Original peer') && f.exactViews().length > 0)
+  await until(() => f.host.textContent!.includes('Original readable reply.') && f.host.textContent!.includes('Original peer') && f.exactViews().length > 0 && f.sourceStarts().length >= 1 && f.sourceViews().length === 0)
   expect(f.starts(), 'SessionPane must not start a second complete summary Reader').toHaveLength(1)
-  expect(f.watches.filter(entry => !entry.view)).toHaveLength(1); expect(f.sourceViews()).toHaveLength(0); expect(f.exactViews()).toHaveLength(1)
+  expect(f.sourceStarts()).toHaveLength(1); expect(f.sourceViews()).toHaveLength(0); expect(f.exactViews()).toHaveLength(1)
   const body = [...f.host.querySelectorAll<HTMLElement>('.log-turn__body')].find(node => node.textContent!.includes('Original readable reply.'))!
   expect(body).toBeDefined()
   const text = body.querySelector('.md-paragraph')?.firstChild ?? body.querySelector('.log-turn__text')!.firstChild!
@@ -122,8 +123,10 @@ it('uses the one real Activity Reader for current inputs and speaker updates, pr
 
 it('keeps separate actual workfaces and disposes only the departing Reader', async () => {
   const f = await fixture(); await f.render(['one', 'two'])
-  await until(() => f.exactViews().length === 2 && f.host.querySelectorAll('.activity-feed').length === 2)
-  expect(f.starts()).toHaveLength(2); expect(f.watches.filter(entry => !entry.view)).toHaveLength(2)
+  // The source observer can finish opening after its exact replacement.
+  await until(() => f.exactViews().length === 2 && f.host.querySelectorAll('.activity-feed').length === 2 &&
+    f.sourceStarts().length >= 2 && f.sourceViews().length === 0)
+  expect(f.starts()).toHaveLength(2); expect(f.sourceStarts()).toHaveLength(2)
   const remaining = f.host.querySelectorAll('.activity-feed')[1]!
   const parked = f.host.querySelector('.activity-feed')!
   await f.render(['one', 'two'], true, ['one'])
@@ -154,7 +157,7 @@ it('opens current answer context only after a real historical question is accept
   let historicalReady = false, failAnswers = true, historicalFrame: ConversationWindowSnapshot | undefined, pending: ConversationWindowAssembly | undefined
   f.read.mockImplementation(async (input, options) => {
     f.calls.push(input)
-    if (historicalReady && failAnswers && !input.cursor && !input.record && !input.view) throw new Error('Controlled current answer context unavailable')
+    if (historicalReady && failAnswers && !input.background && !input.cursor && !input.record && !input.view) throw new Error('Controlled current answer context unavailable')
     const page = await read(input, options)
     if ((input.record || input.cursor) && !historicalReady) {
       const consumed = consumeConversationWindowPage(page, pending)
@@ -166,7 +169,7 @@ it('opens current answer context only after a real historical question is accept
   try {
     await act(async () => useAppStore.setState({ conversationRevealIntent: {
       itemRef: { hostId: 'local', agentSessionId: f.session.id, source: { kind: 'native', ...page.source, recordId: question!.id } }, routeHostId: 'local',
-      reference: { displayWorkspaceId: 'ws', groupId: 'group', tabId: 'one', regionId: 'one' },
+      presentationSessionId: f.session.id, reference: { displayWorkspaceId: 'ws', groupId: 'group', tabId: 'one', regionId: 'one' },
       claimed: false, isCurrent: () => true, complete: () => {}
     } }))
     await until(() => historicalReady)
@@ -187,8 +190,12 @@ it('opens current answer context only after a real historical question is accept
     await until(() => f.host.querySelector('[aria-label="Native asynchronous question"]')?.getAttribute('data-question-state') === 'answered')
     expect(f.host.querySelector('[aria-label="Native asynchronous question"]')).toBe(card)
     expect(f.host.querySelector('.agent-question__answer')?.textContent).toBe(savedQuestionAnswer)
-    await until(() => f.sourceViews().length === 0 && f.exactViews().length === 2)
-    expect(f.starts()).toHaveLength(3); expect(f.watches.filter(entry => !entry.view)).toHaveLength(3)
+    // The separate retained latest frame is prepared in the background and owns no
+    // observer. Only successful current reads start a source → exact-view handoff.
+    await until(() => f.sourceStarts().length >= 2 && f.sourceViews().length === 0 && f.exactViews().length === 2)
+    expect(f.starts().filter(input => !input.background).map(input => input.processDetails)).toEqual(['outline', 'deferred', 'deferred'])
+    expect(f.starts().filter(input => input.background)).toMatchObject([{ retainLatest: true, nativeSource: savedQuestionSource }])
+    expect(f.sourceStarts()).toHaveLength(2)
     expect(f.sourceViews()).toHaveLength(0); expect(f.exactViews()).toHaveLength(2)
     expect(f.calls.every(input => input.agentSessionId === f.session.id)).toBe(true)
     await note({ kind: 'historical-question', initialLatestStarts: 1, finalLatestStarts: f.starts().length, failedContextAttempts: 1, successfulReaders: 2,
