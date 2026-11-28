@@ -59,7 +59,12 @@
     "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs",
     "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs",
     "retained-session-notification-cost": "apps/desktop/test/retained-consumer-notifications.test.tsx",
-    "original-input-difference": "apps/desktop/test/conversation-send-receipts.test.tsx"
+    "original-input-difference": "apps/desktop/test/conversation-send-receipts.test.tsx",
+    "terminal-history-batches": "apps/desktop/test/terminal-retained-history-recovery.test.ts",
+    "terminal-grid-recovery": "apps/desktop/test/terminal-viewport-sync.test.ts",
+    "terminal-refresh-continuity": "apps/desktop/test/terminal-reconnect-reading.test.tsx",
+    "runtime-handoff-inventory": "apps/desktop/test/package-runtime-upgrade-owner.test.ts",
+    "workbench-observation-budget": "apps/desktop/test/package-ui-observation-rpc.test.ts"
   },
   "coverage": {
     "performance": [
@@ -88,7 +93,11 @@
       "conversation-side-reference",
       "attention-question-draft-storage",
       "conversation-find-history",
-      "retained-session-notification-cost"
+      "retained-session-notification-cost",
+      "terminal-history-batches",
+      "terminal-grid-recovery",
+      "runtime-handoff-inventory",
+      "workbench-observation-budget"
     ],
     "fluency": [
       "normal-install-quit",
@@ -132,7 +141,9 @@
       "attention-question-draft",
       "conversation-find-history",
       "message-tool-workspace",
-      "original-input-difference"
+      "original-input-difference",
+      "terminal-grid-recovery",
+      "terminal-refresh-continuity"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -140,8 +151,9 @@
     "memory": [
       "resource-lifetime",
       "composer-image-preparation",
-      "timeline-return-cost"
+      "timeline-return-cost",
+      "terminal-history-batches"
     ]
   },
-  "revision": "c46b7efdf584e6a879713b0126b084711ba5bb2b75738a79e5dcc990ebca8821"
+  "revision": "db9476d44789cdefef609c1853671560cac6fb09f12edb01568962f8a9252519"
 }

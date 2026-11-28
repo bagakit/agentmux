@@ -19,7 +19,8 @@
     "conversation-side-reference": "apps/desktop/scripts/fixtures/conversation-side-reference/verify.mjs",
     "attention-question-draft": "apps/desktop/test/attention-request-panel.test.tsx",
     "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs",
-    "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs"
+    "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs",
+    "terminal-history-batches": "apps/desktop/test/terminal-retained-history-recovery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -31,7 +32,8 @@
       "conversation-block-png",
       "conversation-side-question",
       "conversation-side-reference",
-      "conversation-find-history"
+      "conversation-find-history",
+      "terminal-history-batches"
     ],
     "fluency": [
       "conversation-frames",
@@ -55,5 +57,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "14c983f618f170f809c879faf8376b5b083c3e7f581a7602a090b692e044fd76"
+  "revision": "ef13e06b01cdf32eac69c41b3e298464b14e631f013b46f2340c78a8d602badf"
 }
