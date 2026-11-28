@@ -3,46 +3,30 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { act } from 'react'
-import { createWorkspaceLayout, type WorkspaceLayout } from '@agentmux/layout'
-import { type Root } from 'react-dom/client'
-import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AppConfig, BrowserProfileSummary, SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts.js'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { BrowserProfileSummary } from '../src/shared/contracts.js'
 import type { BrowserAnnotation } from '../src/renderer/src/lib/browser-annotations.js'
-import type { WorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
+import { BrowserToolsPanel } from '../src/renderer/src/components/BrowserToolsPanel'
+import { BrowserProfileChip } from '../src/renderer/src/components/BrowserProfileChip'
+import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
+import { BrowserProfilesSettingsPane } from '../src/renderer/src/components/settings/BrowserProfilesSettingsPane'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
+import { api } from '../src/renderer/src/lib/api'
+import { useAppStore } from '../src/renderer/src/store'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
-const fixture = vi.hoisted(() => {
-  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  return { state: {
-    projectRailOpen: true, toolsOpen: true, mainSurface: 'survey', surveyZoneSelection: null, surveyToolsOpen: true,
-    setSurveyBrowserSelection: vi.fn(), setSurveyToolsOpen: vi.fn(), openLauncher: vi.fn(),
-    activeWorkspaceId: 'workspace-tools', toggleProjectRail: vi.fn(), toggleTools: vi.fn(),
-    layouts: {} as Record<string, WorkspaceLayout>, config: null as AppConfig | null,
-    sessions: [] as SessionSnapshot[], tabs: {} as Record<string, WorkbenchTab>,
-    browserAnnotationsByBrowserId: {} as Record<string, BrowserAnnotation[]>,
-    selectWorkspace: vi.fn(async (_workspaceId: string) => {}), createBrowser: vi.fn(async (_groupId: string, _launcher?: unknown, _url?: string) => {}), selectSession: vi.fn(),
-    deleteBrowserAnnotation: vi.fn(), clearBrowserAnnotations: vi.fn(), appendAgentComposerDraft: vi.fn()
-  } }
-})
-vi.mock('../src/renderer/src/store.js', () => ({
-  useAppStore: Object.assign((selector: (state: typeof fixture.state) => unknown) => selector(fixture.state),
-    { getState: () => fixture.state, getInitialState: () => fixture.state, subscribe: () => () => {} })
-}))
-import { BrowserToolsPanel } from '../src/renderer/src/components/BrowserToolsPanel.js'
-import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
-import { api } from '../src/renderer/src/lib/api.js'
-
-const workspace: WorkspaceRecord = { id: 'workspace-tools', hostId: 'local', name: 'Tools', kind: 'folder', path: _hygiene_fixturePath("repo") }
-const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'This Mac' }],
-  executors: {}, workspaces: [workspace], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: {
-    selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true
-  } } }
+const dom = composerDOM()
+const workspace = composerConfig.workspaces[0]!
+const openSettings = vi.fn()
+const deleteBrowserAnnotation = vi.fn(), clearBrowserAnnotations = vi.fn()
+const appendAgentComposerDraft = vi.fn(), selectSession = vi.fn()
 const browser = { id: 'browser-tools', browserId: 'browser-tools', regionId: 'region-tools', workspaceId: workspace.id,
   kind: 'browser' as const, navigationId: 'navigation-tools', profileId: 'default', title: 'Current page', url: 'https://example.test/',
   loading: false, canGoBack: true, canGoForward: false, viewport: 'responsive' as const, driving: false, appLinkPrompt: null, error: null }
-const profile: BrowserProfileSummary = { id: 'default', label: 'Default', createdAt: 1, isDefault: true, source: null }
-const workProfile: BrowserProfileSummary = { ...profile, id: 'work', label: 'Work', isDefault: false }
+const profile: BrowserProfileSummary = { id: 'default', revision: 'default-revision', label: 'Default', createdAt: 1, isDefault: true, source: null }
+const workProfile: BrowserProfileSummary = { ...profile, id: 'work', revision: 'work-revision', label: 'Work', isDefault: false }
 const annotation: BrowserAnnotation = { id: 'note-current', workspaceId: workspace.id, browserId: browser.id,
   navigationId: browser.navigationId, note: 'Current page note', selection: {
     browserId: browser.id, navigationId: browser.navigationId, pageTitle: browser.title, pageUrl: browser.url,
@@ -52,54 +36,59 @@ const annotation: BrowserAnnotation = { id: 'note-current', workspaceId: workspa
   } }
 const stale: BrowserAnnotation = { ...annotation, id: 'note-stale', navigationId: 'navigation-old', note: 'Old page note',
   selection: { ...annotation.selection, navigationId: 'navigation-old' } }
-function agent(id: string): Extract<SessionSnapshot, { kind: 'agent' }> {
-  return { id, kind: 'agent', providerId: 'codex', executorId: 'codex', hostId: 'local', workspacePath: workspace.path,
-    label: id, createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1, processState: 'running', latestOutputBytes: 0,
-    status: { state: 'working', source: 'native-hook', observedAt: 1 },
-    capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
-    control: { kind: 'agent', hostId: 'local', agentSessionId: id, run: { runId: `run-${id}` } } }
-}
-let container: HTMLDivElement
-let root: Root
 beforeEach(() => {
   vi.clearAllMocks()
-  fixture.state.config = structuredClone(config)
-  fixture.state.projectRailOpen = true
-  fixture.state.layouts = { [workspace.id]: createWorkspaceLayout('pane-tools', ['tab-tools']) }
-  fixture.state.tabs = { 'tab-tools': createWorkbenchTab('tab-tools', browser) }
-  fixture.state.openLauncher.mockImplementation(() => {
-    const launcher = createWorkbenchTab('new-page', { kind: 'launcher', workspaceId: workspace.id, regionId: 'new-page-region' })
-    fixture.state.tabs = { ...fixture.state.tabs, [launcher.id]: launcher }
-    fixture.state.layouts[workspace.id]!.groups[0]!.tabOrder.push(launcher.id)
-    return launcher.id
+  browserProfiles.reset()
+  useAppStore.setState({
+    activeWorkspaceId: workspace.id,
+    layouts: { [workspace.id]: createWorkspaceLayout('pane-tools', ['tab-tools']) },
+    tabs: { 'tab-tools': createWorkbenchTab('tab-tools', browser) },
+    sessions: [composerSession('agent-1'), composerSession('agent-2')],
+    browserAnnotationsByBrowserId: { [browser.id]: [annotation, stale] },
+    deleteBrowserAnnotation, clearBrowserAnnotations, appendAgentComposerDraft, selectSession
   })
-  fixture.state.sessions = [agent('agent-1'), agent('agent-2')]
-  fixture.state.browserAnnotationsByBrowserId = { [browser.id]: [annotation, stale] }
-  vi.spyOn(api.browser, 'listProfiles').mockResolvedValue([profile, workProfile])
-  vi.spyOn(api.browser, 'createProfile').mockResolvedValue({ ...workProfile, id: 'new-profile', label: 'Research' })
-  vi.spyOn(api.browser, 'detectProfileImportSources').mockResolvedValue([{ token: 'source-1', browserLabel: 'Source Browser', profileLabel: 'Source Profile' }])
-  vi.spyOn(api.browser, 'importProfile').mockResolvedValue({ ...workProfile, id: 'imported', label: 'Imported' })
-  vi.spyOn(api.browser, 'switchProfile').mockResolvedValue(browser)
-  vi.spyOn(api.config, 'save').mockImplementation(async next => { fixture.state.config = next; return next })
-  container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
+  vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1, profiles: [profile, workProfile], folders: [], views: [] })
+  vi.spyOn(api.config, 'save').mockImplementation(async next => next)
 })
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks() })
-async function mount() { await act(async () => root.render(<BrowserToolsPanel workspace={workspace} visible />)) }
+
+async function mount() {
+  await dom.render(<SettingsNavigation.Provider value={{ open: openSettings } as never}>
+    <BrowserToolsPanel workspace={workspace} visible />
+  </SettingsNavigation.Provider>)
+  return dom.container
+}
+async function profileSettings() {
+  await mount()
+  await dom.click('.browser-profiles__manage')
+  expect(openSettings).toHaveBeenCalledExactlyOnceWith('browser-profiles')
+  await dom.render(<BrowserProfilesSettingsPane active />)
+}
+async function openMenu(button: HTMLElement) {
+  expect(button).toBeDefined()
+  await dom.press('ArrowDown', {}, button)
+  expect(document.querySelector('[role="menu"]')).not.toBeNull()
+}
+async function openImport() {
+  await profileSettings()
+  await openMenu([...dom.container.querySelectorAll<HTMLButtonElement>('.settings-pane-toolbar button')]
+    .find(button => button.textContent?.trim() === 'Import…')!)
+}
 async function click(element: Element | null) {
-  expect(element).not.toBeNull(); await act(async () => (element as HTMLElement).click())
+  expect(element).not.toBeNull()
+  await act(async () => (element as HTMLElement).click())
 }
-async function select(element: HTMLSelectElement, value: string) {
-  await act(async () => { element.value = value; element.dispatchEvent(new Event('change', { bubbles: true })) })
-}
-async function input(element: HTMLInputElement, value: string) {
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, value)
-    element.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+function otherWorkspace() {
+  const elsewhere = { ...browser, id: 'browser-elsewhere', browserId: 'browser-elsewhere', regionId: 'region-elsewhere', workspaceId: 'elsewhere', profileId: 'work', title: 'Other workspace page' }
+  useAppStore.setState(state => ({
+    tabs: { ...state.tabs, 'tab-elsewhere': createWorkbenchTab('tab-elsewhere', elsewhere) },
+    browserAnnotationsByBrowserId: { ...state.browserAnnotationsByBrowserId,
+      [elsewhere.id]: [{ ...annotation, id: 'elsewhere-note', browserId: elsewhere.id, workspaceId: elsewhere.workspaceId, note: 'Not this Workspace' }] },
+    sessions: [...state.sessions, { ...composerSession('agent-elsewhere'), workspacePath: _hygiene_fixturePath("elsewhere") }]
+  }))
 }
 
 it('mounts original resource management with nonempty flat sections and no introduction or cards', async () => {
-  await mount()
+  const container = await mount()
   const content = container.querySelector('.browser-tools-panel')!
   expect(content).not.toBeNull()
   expect(content.querySelector('h2')).toBeNull()
@@ -109,7 +98,7 @@ it('mounts original resource management with nonempty flat sections and no intro
   const sections = [...content.querySelectorAll(':scope > section')]
   expect(sections.map(section => section.getAttribute('aria-label'))).toEqual(['Browser bar visibility', 'Browser Profiles', 'Browser annotations'])
   expect(content.querySelectorAll('input[type="checkbox"]')).toHaveLength(6)
-  expect(content.querySelectorAll('.browser-profiles__catalog article')).toHaveLength(2)
+  expect([...content.querySelectorAll('.browser-profiles__marks li')].map(item => item.getAttribute('title'))).toEqual(['Default · Default', 'Work'])
   expect(content.querySelectorAll('.browser-annotations__list article')).toHaveLength(2)
   const css = readFileSync(resolve('apps/desktop/src/renderer/src/styles/browser.css'), 'utf8')
   // Derive the scanned selectors from mounted sections; empty DOM or missing CSS cannot pass this gate.
@@ -122,12 +111,11 @@ it('mounts original resource management with nonempty flat sections and no intro
   expect(settings).not.toBeNull()
   expect(settings.open).toBe(false)
   expect(settings.querySelector('summary')?.getAttribute('aria-label')).toBe('Browser bar settings')
-  fixture.state.projectRailOpen = false
-  await mount()
 })
 
 it('keeps explicit save and its CAS expectation; failure and dirty draft remain visible when settings collapse', async () => {
-  await mount()
+  const container = await mount()
+  const config = useAppStore.getState().config!
   const settings = container.querySelector<HTMLDetailsElement>('.browser-tools-preferences details')!
   expect(settings).not.toBeNull()
   settings.open = true
@@ -146,61 +134,87 @@ it('keeps explicit save and its CAS expectation; failure and dirty draft remain 
   expect(save.disabled).toBe(false)
   settings.open = true
   await click(save)
-  expect(fixture.state.config!.browser.toolbar.screenshot).toBe(false)
+  expect(useAppStore.getState().config!.browser.toolbar.screenshot).toBe(false)
   expect(container.querySelector('.browser-tools-preferences > [role="alert"]')).toBeNull()
 })
 
-it('retains actual Profile create, detected-source import and current Browser Profile switch handlers', async () => {
-  await mount()
-  await input(container.querySelector('[aria-label="New Browser Profile name"]')!, 'Research')
-  await act(async () => container.querySelector('form.browser-profiles__create')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
-  expect(api.browser.createProfile).toHaveBeenCalledExactlyOnceWith('Research')
-  expect(container.querySelectorAll('.browser-profiles__catalog article')).toHaveLength(3)
-  await click(container.querySelector('.browser-profiles__import-open'))
-  const importer = container.querySelector('[aria-label="Import Browser Profile"]')!
-  await select(importer.querySelector('select')!, 'source-1')
-  await click(importer.querySelector('.primary-button'))
-  expect(api.browser.importProfile).toHaveBeenCalledExactlyOnceWith('source-1', 'Source Browser — Source Profile')
-  await select(container.querySelector('[aria-label="Profile for Current page"]')!, 'work')
-  expect(api.browser.switchProfile).toHaveBeenCalledExactlyOnceWith(browser.id, 'work')
+it('imports only the explicitly selected detected source through Profile settings', async () => {
+  const detect = vi.spyOn(api.browser, 'detectProfileImportSources').mockResolvedValue([
+    { token: 'other', browserLabel: 'Other', profileLabel: 'Unselected' },
+    { token: 'source-1', browserLabel: 'Source Browser', profileLabel: 'Source Profile' }
+  ])
+  const imported = vi.spyOn(api.browser, 'importProfile').mockResolvedValue({ ...workProfile, id: 'imported', label: 'Imported' })
+  await openImport()
+  expect(detect).toHaveBeenCalledOnce()
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  expect(items.map(item => item.textContent)).toEqual(['Other · Unselected', 'Source Browser · Source Profile'])
+  await click(items[1]!)
+  expect(imported).toHaveBeenCalledExactlyOnceWith('source-1', 'Source Browser Source Profile')
+})
+
+it('reports no detected source without allowing import', async () => {
+  const detect = vi.spyOn(api.browser, 'detectProfileImportSources').mockResolvedValue([])
+  const imported = vi.spyOn(api.browser, 'importProfile')
+  await openImport()
+  expect(detect).toHaveBeenCalledOnce()
+  const item = document.querySelector<HTMLElement>('[role="menuitem"]')!
+  expect(item.textContent).toContain('No supported browser found')
+  expect(item.hasAttribute('data-disabled')).toBe(true)
+  await click(item)
+  expect(imported).not.toHaveBeenCalled()
+})
+
+it('switches only the Browser owning the toolbar even with another Workspace open', async () => {
+  otherWorkspace()
+  const change = vi.spyOn(api.browser, 'switchProfile').mockResolvedValue({ ...browser, profileId: workProfile.id })
+  await dom.render(<BrowserProfileChip browserId={browser.id} regionId={browser.regionId} profileId={profile.id} control={undefined} noticeHost={null} />)
+  await openMenu(dom.container.querySelector('.browser-profile-chip')!)
+  await click(document.querySelector('[data-profile-id="work"]'))
+  expect(change).toHaveBeenCalledExactlyOnceWith(browser.id, workProfile.id)
+})
+
+it('protects a Profile in use only by a different Workspace', async () => {
+  otherWorkspace()
+  await profileSettings()
+  await click([...dom.container.querySelectorAll('[data-resource-row]')].find(row => row.querySelector('strong')?.textContent === 'Work')!)
+  expect(dom.container.querySelector('.browser-profile-editor__uses')?.textContent).toContain('Other workspace page')
+  await openMenu(dom.container.querySelector('[aria-label="More for Work"]')!)
+  const recycle = document.querySelector('.browser-profile-menu__delete')!
+  expect(recycle.textContent).toContain('Used by 1 Browser')
+  expect(recycle.hasAttribute('data-disabled')).toBe(true)
 })
 
 it('retains note deletion, clear and delivery of current notes to the explicitly selected Agent Composer', async () => {
-  await mount()
+  const container = await mount()
   const annotations = container.querySelector('.browser-annotations')!
   await click(annotations.querySelector('[aria-label="Delete annotation"]'))
-  expect(fixture.state.deleteBrowserAnnotation).toHaveBeenCalledExactlyOnceWith(browser.id, annotation.id)
-  await select(annotations.querySelector('select')!, 'agent-2')
-  await click(annotations.querySelector('.primary-button'))
-  expect(fixture.state.appendAgentComposerDraft).toHaveBeenCalledTimes(1)
-  expect(fixture.state.appendAgentComposerDraft.mock.calls[0]![0]).toBe('agent-2')
-  expect(fixture.state.appendAgentComposerDraft.mock.calls[0]![1]).toContain('Current page note')
-  expect(fixture.state.appendAgentComposerDraft.mock.calls[0]![1]).not.toContain('Old page note')
-  expect(fixture.state.selectSession).toHaveBeenCalledExactlyOnceWith('agent-2', 'pane-tools')
-  await click(annotations.querySelector('.small-button'))
-  expect(fixture.state.clearBrowserAnnotations).toHaveBeenCalledExactlyOnceWith(browser.id)
+  expect(deleteBrowserAnnotation).toHaveBeenCalledExactlyOnceWith(browser.id, annotation.id)
+  const target = annotations.querySelector('select')!
+  await act(async () => { target.value = 'agent-2'; target.dispatchEvent(new Event('change', { bubbles: true })) })
+  const buttons = [...annotations.querySelectorAll<HTMLButtonElement>('.browser-annotations__handoff button')]
+  await click(buttons.find(button => button.textContent?.includes('Add to Composer'))!)
+  expect(appendAgentComposerDraft).toHaveBeenCalledTimes(1)
+  expect(appendAgentComposerDraft.mock.calls[0]![0]).toBe('agent-2')
+  expect(appendAgentComposerDraft.mock.calls[0]![1]).toContain('Current page note')
+  expect(appendAgentComposerDraft.mock.calls[0]![1]).not.toContain('Old page note')
+  expect(selectSession).toHaveBeenCalledExactlyOnceWith('agent-2', 'pane-tools')
+  await click(buttons.find(button => button.textContent === 'Clear all')!)
+  expect(clearBrowserAnnotations).toHaveBeenCalledExactlyOnceWith(browser.id)
 })
 
-it('shows real unavailable import and Agent states without hiding notes or failing controls', async () => {
-  fixture.state.sessions = []
-  vi.mocked(api.browser.detectProfileImportSources).mockResolvedValue([])
-  await mount()
+it('keeps the notes visible without an available Agent and prevents delivery', async () => {
+  useAppStore.setState({ sessions: [] })
+  const container = await mount()
   expect(container.querySelectorAll('.browser-annotations__list article')).toHaveLength(2)
-  expect(container.querySelector<HTMLButtonElement>('.browser-annotations .primary-button')?.disabled).toBe(true)
-  await click(container.querySelector('.browser-profiles__import-open'))
-  expect(container.querySelector('[aria-label="Import Browser Profile"]')?.textContent).toContain('No supported Browser Profiles were detected')
-  expect(container.querySelector('[aria-label="Import Browser Profile"] .primary-button')).toBeNull()
+  const add = [...container.querySelectorAll<HTMLButtonElement>('.browser-annotations__handoff button')].find(button => button.textContent?.includes('Add to Composer'))!
+  expect(add.disabled).toBe(true)
+  await click(add)
+  expect(appendAgentComposerDraft).not.toHaveBeenCalled()
 })
 
-
-it('scopes notes and Profile switches to the current Workspace and keeps global Profile usage protection', async () => {
-  const elsewhere = { ...browser, id: 'browser-elsewhere', browserId: 'browser-elsewhere', regionId: 'region-elsewhere', workspaceId: 'elsewhere', profileId: 'work', title: 'Other workspace page' }
-  fixture.state.tabs.elsewhere = createWorkbenchTab('tab-elsewhere', elsewhere)
-  fixture.state.browserAnnotationsByBrowserId.elsewhere = [{ ...annotation, id: 'elsewhere-note', workspaceId: 'elsewhere', note: 'Not this Workspace' }]
-  fixture.state.sessions.push({ ...agent('agent-elsewhere'), workspacePath: _hygiene_fixturePath("elsewhere") })
-  await mount()
-  expect([...container.querySelectorAll('.browser-profiles__browsers label strong')].map(node => node.textContent)).toEqual(['Current page'])
-  expect(container.querySelector<HTMLButtonElement>('[aria-label="Delete Work"]')?.disabled).toBe(true)
+it('keeps notes and eligible Agents scoped to the current Workspace', async () => {
+  otherWorkspace()
+  const container = await mount()
   expect([...container.querySelectorAll('.browser-annotations__list article')].map(node => ({ stale: node.classList.contains('stale'), text: node.querySelector('small')?.textContent }))).toEqual([
     { stale: false, text: 'Current page note' }, { stale: true, text: 'Page changed · annotation is stale' }
   ])
