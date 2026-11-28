@@ -42,7 +42,7 @@ function details(oid = 'a'.repeat(40), parentOid = 'b'.repeat(40)): Extract<GitC
 }
 const commitDetails = vi.fn<(id: string, input: any) => Promise<GitCommitDetailsResult>>()
 const commitDiff = vi.fn(async () => ({ path: 'new.ts', old: { present: true, binary: false, text: 'fixed old' }, new: { present: true, binary: false, text: 'fixed new' }, binary: false, change: 'modified' }))
-const initialHistory = async (): Promise<GitHistoryResult> => ({ kind: 'ready', snapshot: { hostId: 'local', repoPath: _hygiene_fixturePath("repo"), selectedRef: null, roots: ['a'.repeat(40)], refs: [], checkedAt: _tailFixtureEpoch(0, 0, 1) }, commits: [details().commit], nextCursor: null, warnings: [] })
+const initialHistory = async (): Promise<GitHistoryResult> => ({ kind: 'ready', snapshot: { hostId: 'local', repoPath: _hygiene_fixturePath("repo"), selectedRef: null, roots: ['a'.repeat(40)], refs: [], checkedAt: _tailFixtureEpoch(0, 0, 1) }, commits: [details().commit], nextCursor: null })
 const history = vi.fn(initialHistory)
 let root: ReturnType<typeof createRoot> | undefined, element: HTMLDivElement
 const initial = useAppStore.getState()
@@ -62,7 +62,7 @@ async function click(selector: string) { const button = element.querySelector<HT
 beforeEach(() => {
   installGitHistoryViewport()
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300)
-  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function () { return Number.parseFloat(this.querySelector<HTMLElement>('.git-history-window')?.style.height ?? '0') + 24 })
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return Number.parseFloat(this.querySelector<HTMLElement>('.git-history-window')?.style.height ?? '0') + 24 })
   localStorage.clear(); commitDetails.mockReset().mockResolvedValue(details()); commitDiff.mockClear(); history.mockReset().mockImplementation(initialHistory)
   Object.assign(window, { agentmux: { git: { history, commitDetails, commitDiff, branchDiff: vi.fn() } } })
   useAppStore.setState({ config, loading: false, tabs: {}, layouts: { repo: createWorkspaceLayout('group', []) }, activeWorkspaceId: 'repo', editorRegionDiffs: {} })
@@ -135,7 +135,7 @@ it('retains the fixed selection on an owner mismatch and retries the same target
 it('keeps observed repository history separate from the original fixed review and refreshes only the tree', async () => {
   useAppStore.getState().openGitHistory('repo', details().snapshot)
   history.mockResolvedValueOnce({ kind: 'ready', snapshot: { hostId: 'local', repoPath: _hygiene_fixturePath("different-root"), selectedRef: null, roots: ['e'.repeat(40)], refs: [], checkedAt: _tailFixtureEpoch(0, 0, 1) },
-    commits: [{ ...details('e'.repeat(40)).commit, subject: 'New repository history' }], nextCursor: null, warnings: [] })
+    commits: [{ ...details('e'.repeat(40)).commit, subject: 'New repository history' }], nextCursor: null })
   await mount(true)
   await vi.waitFor(() => expect(element.querySelector('[data-sidebar]')?.textContent).toContain('New repository history'))
   expect(element.querySelector('[aria-label="Git repository review"]')?.textContent).not.toContain('New repository history')
@@ -203,7 +203,7 @@ function longPage(reference: string | null = null): Extract<GitHistoryResult, { 
     parents: [(index + 2).toString(16).padStart(40, '0')], subject: `Commit ${index}` }))
   const snapshot = { hostId: 'local', repoPath: _hygiene_fixturePath("repo"), selectedRef: reference, roots: [commits[0]!.oid],
     refs: [{ kind: 'local' as const, name: 'refs/heads/topic', oid: commits[0]!.oid }], checkedAt: _tailFixtureEpoch(0, 0, 1) }
-  return { kind: 'ready', snapshot, commits, nextCursor: { snapshot, offset: 100 }, warnings: [] }
+  return { kind: 'ready', snapshot, commits, nextCursor: { snapshot, offset: 100 } }
 }
 it('retains unloaded locate targets without automatically exhausting history', async () => {
   const page = longPage(), commit = details('f'.repeat(40))
@@ -296,4 +296,44 @@ it('shows rows when commit details open with an already read large commit', asyn
     result={large} loading={false} error={null} onReload={() => {}} onSelectParent={() => {}} onSelectFile={() => {}} />))
   await vi.waitFor(() => expect(element.querySelectorAll('.git-workbench__files button').length).toBeGreaterThan(0))
   expect(element.querySelectorAll('.git-workbench__files button').length).toBeLessThan(100)
+})
+
+it('reads a merge request only on submit, ignores superseded replies and keeps the original commit', async () => {
+  const original = details()
+  useAppStore.getState().openGitHistory('repo', original.snapshot, null, original.snapshot)
+  const lookup = vi.fn()
+  Object.assign(window.agentmux!.git, { review: lookup })
+  await mount()
+  await vi.waitFor(() => expect(element.querySelector('.git-workbench__message')?.textContent).toBe(original.commit.message))
+  const reads = commitDetails.mock.calls.length
+  await click('.git-remote-review > summary')
+  const input = element.querySelector<HTMLInputElement>('[aria-label="Merge request URL"]')!
+  const enter = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const url = 'https://reviews.example/team/tools/-/merge_requests/4'
+  await enter(url)
+  expect(lookup).not.toHaveBeenCalled()
+  let complete!: (value: unknown) => void
+  lookup.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+  await click('.git-remote-review form button')
+  expect(lookup).toHaveBeenCalledExactlyOnceWith({ workspaceId: workspace.id, expectedResource: { hostId: workspace.hostId, workspacePath: workspace.path }, url })
+  const reply = { url, hostId: workspace.hostId, workspacePath: workspace.path, repoPath: original.snapshot.repoPath,
+    title: 'Review title', state: 'opened', author: 'author', sourceBranch: 'my-work', targetBranch: 'main', headOid: 'f'.repeat(40), description: '', feedback: null }
+  await enter(url + '2')
+  await act(async () => complete(reply))
+  expect(element.querySelector('[aria-label="Remote review"]')).toBeNull()
+  lookup.mockResolvedValueOnce({ ...reply, url: url + '2' })
+  await click('.git-remote-review form button')
+  expect(element.querySelector('[aria-label="Remote review"]')?.textContent).toContain('Could not verify the discussion page')
+  lookup.mockResolvedValueOnce({ ...reply, url: url + '2', feedback: { clipped: false, notes: [{ author: 'A', body: 'Check the deleted line', resolved: false,
+    position: { side: 'old', path: 'old.ts', line: 7, headOid: 'b'.repeat(40) } }] } })
+  await click('.git-remote-review form button')
+  expect(element.querySelector('.git-remote-review article')?.textContent).toContain('Different revision bbbbbbbb')
+  await click('.git-remote-review > summary')
+  expect(element.querySelector('.git-workbench__message')?.textContent).toBe(original.commit.message)
+  expect(lookup).toHaveBeenCalledTimes(3)
+  expect(commitDetails).toHaveBeenCalledTimes(reads)
+  expect(api.files.write).not.toHaveBeenCalled()
 })

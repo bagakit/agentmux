@@ -20,8 +20,9 @@ const fixture = vi.hoisted(() => ({  path: '', api: undefined as unknown as Agen
   handlers: new Map<string, (event: IpcMainInvokeEvent, ...values: unknown[]) => unknown>(),
   invokes: [] as Array<{ channel: string; values: unknown[] }>,
   sender: { id: 1, isDestroyed: () => false, send: vi.fn(), on: vi.fn(), once: vi.fn(), off: vi.fn(), session: { flushStorageData: vi.fn() } } }))
-vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn() },
-  app: { getPath: () => fixture.path, getAppPath: () => fixture.path },
+vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+  app: { getPath: () => fixture.path, getAppPath: () => fixture.path, on: vi.fn(), off: vi.fn(), once: vi.fn(), removeListener: vi.fn() },
+  globalShortcut: { register: () => true, unregister: vi.fn() },
   contextBridge: { exposeInMainWorld: (_key: string, value: AgentMuxPreloadApi) => { fixture.api = value } },
   webFrame: { getZoomFactor: () => 1 },
   ipcMain: { handle: (channel: string, handler: (event: IpcMainInvokeEvent, ...values: unknown[]) => unknown) => fixture.handlers.set(channel, handler),
@@ -36,11 +37,20 @@ vi.mock('@agentmux/core', async importOriginal => ({ ...await importOriginal<typ
   AgentMuxControlServer: class { async start() {} async stop() {} } }))
 vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ list: async () => [], snapshot: async () => ({ demands: [] }), subscribe: () => () => {} }) }))
 vi.mock('@agentmux/connectors', async actual => ({ ...await actual<typeof import('@agentmux/connectors')>(), createConnectionServices: async () => ({ connections: {}, secrets: {}, close: async () => {} }) }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} } }))
+vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class {
+  storage = { setConfirmationHandler() {} }
+  cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }
+  extensions = { setConfirmationHandler() {} }
+  onChange() { return () => {} }
+  onEnvironmentApplicationChange() { return () => {} }
+  async cleanupApprovedTrash() {}
+  async initialize() {}
+  async dispose() {}
+} }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private-journal.json',
   BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} release() {} dispose() {} } }))
+vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { capsuleDocumentIds() { return [] } setPresentationWindowOwner() {} async flushProfileActivity() {} async release() {} dispose() {} } }))
 vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { dispose() {} } }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ notify: () => ({ status: 'shown' }), dispose() {} }) }))
 
@@ -59,23 +69,26 @@ async function git(...args: string[]) {
 beforeEach(async () => {
   fixture.handlers.clear(); fixture.invokes.length = 0
   root = await realpath(await mkdtemp(join(tmpdir(), 'agentmux-project-source-ipc-'))); fixture.path = root
+  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
+  vi.stubEnv('AGENTMUX_SPATIAL_STATE_STORE', join(root, 'state', 'spatial-state.json'))
   host = new LocalExecutionHost({ id: 'original-host' })
   await git('init', '-q'); await git('remote', 'add', 'origin', 'git@code.example:Team/project.git')
   const runtime = { resourceSampler: { setObservationSources: () => () => {} }, setContinuousProgressInputObserver: () => () => {},
-    observeCoreEvents: () => () => {}, observeInputOccupation: () => () => {},
+    validatePreparation: () => {}, discard: async () => {}, reserveExecutorConfigEdit: async () => () => {}, reportBindingSaveFailure: vi.fn(),
+    callOriginalCore: vi.fn(), recordOutboxInbox: vi.fn(), rpcClients: () => [], observeContinuousProgress: () => () => {}, observeCoreEvents: () => () => {}, observeInputOccupation: () => () => {},
     setTerminalViewColors: () => {}, prepare: async () => ({}), commit: () => {}, attach: () => () => {},
     executionHost: (id: string) => { expect(id).toBe('original-host'); return host } } as unknown as RuntimeController
   dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(fixture.sender), initialConfig: ({ ...structuredClone(DEFAULT_CONFIG), workspaces: [{ id: 'repo', hostId: 'original-host', path: root,
       name: 'Original project', kind: 'folder' }] }), window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: fixture.sender } as unknown as BrowserWindow, runtime,
-    configStore: { get: async () => ({ ...structuredClone(DEFAULT_CONFIG), workspaces: [{ id: 'repo', hostId: 'original-host', path: root,
+    applicationAccess: {} as never,
+    configStore: { save: async (value: unknown) => value, validate: (value: unknown) => value, get: async () => ({ ...structuredClone(DEFAULT_CONFIG), workspaces: [{ id: 'repo', hostId: 'original-host', path: root,
       name: 'Original project', kind: 'folder' }] }) } as unknown as ConfigStore,
-    scratchTopics: { setNameAudit: () => {} } as unknown as ScratchTopics, workspaceFiles: { listFiles: async () => [], dispose: async () => {} } as unknown as WorkspaceFiles,
-    progressLoops: { subscribe: () => () => {} } as unknown as Parameters<typeof registerIpc>[0]['progressLoops'],
+    scratchTopics: { setNameAudit: () => {} } as unknown as ScratchTopics, workspaceFiles: { listFiles: async () => [], readDirectory: async () => [], dispose: async () => {} } as unknown as WorkspaceFiles,
     workbenchWindows: { setNativeOwner: () => () => {} } as unknown as Parameters<typeof registerIpc>[0]['workbenchWindows'] })
   expect(fixture.handlers.has('git:projectIdentity')).toBe(true)
 })
 afterEach(async () => {
-  try { await dispose?.() } finally { dispose = undefined; if (root) await rm(root, { recursive: true, force: true }) }
+  try { await dispose?.() } finally { dispose = undefined; vi.unstubAllEnvs(); if (root) await rm(root, { recursive: true, force: true }) }
 })
 
 it('reads exact original repository identity through actual preload and registered Main, then releases only its IPC handler', async () => {
@@ -102,4 +115,24 @@ it('reads native worktrees through the registered preload/Main owner and rejects
   expect(fixture.invokes).toEqual([{ channel: 'git:worktrees', values: [input] }])
   await expect(fixture.api.git.worktrees({ ...input, expectedResource: { ...input.expectedResource, hostId: 'foreign' } }))
     .rejects.toMatchObject({ code: 'GIT_RESOURCE_MISMATCH' })
+})
+
+it('delivers an exact review through preload and registered IPC and rejects another workspace', async () => {
+  const url = 'https://reviews.example/team/tools/-/merge_requests/3'
+  const input = { workspaceId: 'repo', expectedResource: { hostId: 'original-host', workspacePath: root }, url }
+  const targetOid = '4'.repeat(40)
+  await git('remote', 'set-url', 'origin', 'https://reviews.example/team/tools.git')
+  const run = host.run.bind(host)
+  const service = vi.spyOn(host, 'run').mockImplementation(async (command, args, options) => {
+    if (command !== 'glab') return run(command, args, options)
+    const data = args.at(-1)?.includes('discussions') ? [] : { id: 5, iid: 3, web_url: url, title: 'Review',
+      project_id: 9, target_project_id: 9, source_branch: 'source', target_branch: 'base', author: { username: 'alice' }, state: 'opened', sha: targetOid }
+    return { exitCode: 0, stdout: JSON.stringify(data), stderr: '' }
+  })
+  try {
+    await expect(fixture.api.git.review(input)).resolves.toMatchObject({ url, hostId: 'original-host', headOid: targetOid, feedback: { notes: [] } })
+    expect(fixture.invokes).toEqual([{ channel: 'git:review', values: [input] }])
+    await expect(fixture.api.git.review({ ...input, workspaceId: 'foreign' })).rejects.toThrow('original Git Workspace')
+    expect(service.mock.calls.filter(([command]) => command === 'glab')).toHaveLength(2)
+  } finally { service.mockRestore() }
 })
