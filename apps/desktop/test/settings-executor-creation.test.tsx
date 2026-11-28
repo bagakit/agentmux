@@ -100,6 +100,62 @@ it('browses all actual catalog identities without probing or claiming installed 
   expect(useAppStore.getState().detectExecutors).toHaveBeenCalledOnce()
 })
 
+it('finds the exact template Provider by name, ID or command without editing drafts or probing other commands', async () => {
+  const original = Object.values(config.executors)[0]!.providerId
+  const target = catalog.find(entry => entry.id !== original && Object.values(config.executors).some(executor => executor.providerId === entry.id))!
+  expect(target).toBeDefined()
+  const entries = [
+    { ...target, label: 'Pine Studio', executable: 'quillctl' },
+    { ...target, id: 'shared-pine', label: 'Pine Notes', executable: 'notes' },
+    ...Array.from({ length: 120 }, (_, i) => ({ ...target, id: 'other-' + i, label: 'Other ' + i, executable: 'other' }))
+  ]
+  const lookup = vi.spyOn(api.providers, 'templateCatalog').mockResolvedValue(entries)
+  const save = vi.fn(async () => {})
+  await render(save)
+  await openProviders()
+  await fill(name(), 'Keep this local edit')
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Provider catalog"] input[type="search"]')!
+  const rows = () => [...dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Providers"] [data-resource-row]')]
+  const selected = () => rows().find(row => row.getAttribute('aria-selected') === 'true')?.dataset.resourceRow
+  expect(selected()).toBe('provider:' + original)
+  input.focus()
+  await fill(input, 'PINE')
+  expect(rows()).toHaveLength(2)
+  await dom.press('Enter', {}, input)
+  expect(document.activeElement).toBe(rows()[0])
+  await dom.press('ArrowRight', {}, rows()[0]!)
+  expect(document.activeElement).toBe(rows()[1])
+  await dom.press('Escape', {}, rows()[1]!)
+  expect(document.activeElement).toBe(input)
+  expect(selected()).toBe('provider:' + original)
+  await fill(input, 'shared-pine')
+  expect(rows().map(row => row.dataset.resourceRow)).toEqual(['provider:shared-pine'])
+  await fill(input, 'not-found')
+  await dom.press('Enter', {}, input)
+  expect(rows()).toHaveLength(0)
+  expect(dom.container.querySelector('[aria-label="Provider catalog"] [role="status"]')?.textContent).toContain('not-found')
+  await click('Clear provider filter')
+  expect(selected()).toBe('provider:' + original)
+  await fill(input, ' QUILLCTL ')
+  expect(rows().map(row => row.dataset.resourceRow)).toEqual(['provider:' + target.id])
+  await dom.press('Enter', { isComposing: true }, input)
+  expect(input.value).toBe(' QUILLCTL ')
+  expect(name().value).toBe('Keep this local edit')
+  await dom.press('Enter', {}, input)
+  expect(input.value).toBe('')
+  expect(selected()).toBe('provider:' + target.id)
+  expect(document.activeElement).toBe(rows().find(row => row.dataset.resourceRow === selected()))
+  const targetId = Object.keys(config.executors).find(id => config.executors[id]!.providerId === target.id)!
+  expect(editor().dataset.resourceEditor).toBe(targetId)
+  expect(name().value).toBe(config.executors[targetId]!.label)
+  await fill(input, original)
+  await dom.click(`[data-resource-row="provider:${original}"]`)
+  expect(name().value).toBe('Keep this local edit')
+  expect(lookup).toHaveBeenCalledOnce()
+  expect(useAppStore.getState().detectExecutors).toHaveBeenCalledOnce()
+  expect(save).not.toHaveBeenCalled()
+})
+
 it('a failed refresh preserves the exact last catalog and the authored Executor draft', async () => {
   await render(); await fill(name(), 'Keep this authored name'); await openProviders()
   vi.spyOn(api.providers, 'templateCatalog').mockRejectedValue(new Error('Read failed after earlier success'))
