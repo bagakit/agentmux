@@ -52,6 +52,8 @@ Run `node apps/desktop/scripts/capture-focus-source-unification.mjs --evidence .
 
 Two Agents share a five-node Goal with a branch and a join. The first has two Tickets and the second has one. A real click selects each card and opens its original workface. Pointer hover and keyboard focus show the corresponding Ticket titles and highlights in the same full DAG. The two Agents have a creation relationship and sent messages in both directions. The message window includes a delivery event for an existing message so the edge tooltip must count two outgoing messages and one incoming message. The fixture records the scoped message read and checks the retained Tabs, layouts and draft after selection, hover and keyboard disclosure.
 
+Switch to List and supply a second Goal whose plan state is unavailable. Both rows must retain the first Goal’s confirmed count with a plus sign and an accessible explanation. Check that the Ticket sprite paints and the button fits beside the main row and receives pointer input.
+
 Set `AGENTMUX_FOCUS_CARD_RELATION_MUTATION=omit-return-arrow` to remove the actual message path's return marker. The bidirectional path assertion must fail with the mutated Renderer source recorded in the receipt.
 
 The probe captures complete wide dark and narrower light Renderer views. It exercises the actual Focus controls, menu, SVG geometry and keyboard reader in private Electron. The original Goal plan, Host message events, creation records and terminal painting are controlled inputs. No installed App, user Runtime, message delivery or restart is exercised. An independent Agent assesses the complete images against the linked contracts.

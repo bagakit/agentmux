@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const { focus } = require('./task-layout-controls.cjs')
+const { focus, taskLayoutControls } = require('./task-layout-controls.cjs')
 
 module.exports = async function exerciseCardRelations({ win, read, until, settle, click, capture, result }) {
   const card = id => `${focus} button.focus-context[data-session-id="${id}"]`
@@ -313,6 +313,30 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   const second = await expectMenu(['coverage-data'])
   assert.ok(second.paneWidth < first.paneWidth && second.paneWidth <= 440, 'The actual split Focus pane has room for the Ticket preview at narrow density')
   await capture('focus-tickets-keyboard-narrow-light.png', 'Keyboard opens the second Agent’s one Ticket and the same full DAG in the narrow pane')
+  await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await until('keyboard preview closes before switching to List', () => read(`!document.querySelector(${JSON.stringify(menu)})`))
+  await taskLayoutControls({ read, until, click }).choose('list')
+  await read('window.cardRelationsProof.withIncompletePlan()')
+  await until('List exposes the partial Ticket count', () =>
+    read(`document.querySelector(${JSON.stringify(goal('working'))})?.textContent.includes('2+')`))
+  await settle()
+  const listUnits = await read(`[${JSON.stringify(goal('working'))}, ${JSON.stringify(goal('coverage'))}].map(selector => {
+    const button = document.querySelector(selector)
+    const mark = button.querySelector('[data-semantic-icon="object.goal-ticket"]')
+    const row = button.closest('[data-focus-card-key]')
+    const title = row.querySelector('.focus-context--list').getBoundingClientRect()
+    const box = button.getBoundingClientRect()
+    return { label: button.getAttribute('aria-label'), value: button.textContent,
+      ink: mark?.getBBox().width, fits: title.right <= box.left && box.right <= row.getBoundingClientRect().right,
+      hit: button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) }
+  })`)
+  for (const [index, unit] of listUnits.entries()) {
+    assert.equal(unit.value, `2·${2 - index}+`)
+    assert.ok(unit.ink > 0 && unit.fits && unit.hit, JSON.stringify(unit))
+    assert.match(unit.label, /total unconfirmed/)
+  }
+  result.listUnits = listUnits
+  await capture('focus-ticket-list-light.png', 'Narrow List with separate Goal and partially confirmed Ticket counts')
   assert.deepEqual(await read('window.taskLayoutProof.topology()'), before)
   result.relations = { counts, edge, narrowEdge, first, second, reads: await read('window.cardRelationsProof.reads()'),
     coordinatorReads: await read('window.cardRelationsProof.coordinatorReads()'), preservedTopologyAndDrafts: true }

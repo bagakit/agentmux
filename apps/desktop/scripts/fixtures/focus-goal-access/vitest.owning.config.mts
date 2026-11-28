@@ -6,6 +6,8 @@ import shared from '../workbench-identity/vitest.owning.config.mts'
 
 const root = resolve(import.meta.dirname, '../../../../..')
 const mutations = {
+  ticketUnit: ['apps/desktop/src/renderer/src/components/FocusGoalLinks.tsx', '<TicketIcon size={13} />', '<GoalIcon size={13} />'],
+  ticketPartial: ['apps/desktop/src/renderer/src/components/FocusGoalLinks.tsx', "ticketsIncomplete ? '+' : ''", "''"],
   scanChoice: ['apps/desktop/src/renderer/src/store.ts', "mainSurface === 'workbench' && state.activeWorkspaceId", "mainSurface !== 'survey' && mainSurface !== 'recall' && state.activeWorkspaceId"],
   goalHost: ['apps/desktop/src/renderer/src/lib/focus-goal-links.ts', 'exact = qualified.rows.get(demandRelationKey(subject.hostId, subject.agentSessionId))', "exact = qualified.rows.get(demandRelationKey('local', subject.agentSessionId))"],
   goalConsumer: ['apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', 'goalLinks={goalLinks.get(focusGoalCardKey(context.hostId, context.id))}', 'goalLinks={undefined}'],

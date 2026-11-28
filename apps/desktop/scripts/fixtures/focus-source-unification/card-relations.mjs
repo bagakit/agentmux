@@ -57,5 +57,12 @@ export function prepareCardRelations({ api, useAppStore, now, runtimeId }) {
       nextAfterSequence: null, nextBeforeSequence: selected.length ? 20 : null, events: selected,
     }
   }
-  window.cardRelationsProof = { reads: () => reads, coordinatorReads: () => coordinatorReads }
+  window.cardRelationsProof = {
+    reads: () => reads,
+    coordinatorReads: () => coordinatorReads,
+    withIncompletePlan() {
+      const pending = { ...goal, id: 'release-followup', title: '复查下一轮发布资料', planState: undefined }
+      useAppStore.setState({ demands: { [goal.id]: goal, [pending.id]: pending } })
+    }
+  }
 }

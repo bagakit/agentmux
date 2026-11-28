@@ -18,8 +18,6 @@ import { currentDemandIndex, currentDemandKey } from '../src/renderer/src/lib/go
 import * as linksOwner from '../src/renderer/src/lib/focus-goal-links'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
-import { SCRATCH_WORKSPACE_ID } from '../src/shared/contracts'
-import { fixturePath } from '../../../test/fixture-values.mjs'
 
 const dom = composerDOM(), workspace = composerConfig.workspaces[0]!
 const first = { ...composerSession('shared-session'), label: 'Original Agent', status: { state: 'running' as const, source: 'run-process' as const, observedAt: fixtureEpoch(0, 0, 1) } }
@@ -194,8 +192,12 @@ describe('actual Focus Goal relationships', () => {
         delegation('remote-deliver', 'deliver', other.control)]
     })
     useAppStore.setState({ demands: { [original.id]: original } }); await mount()
-    expect(trigger().querySelector('.focus-goal__ticket-count')?.textContent).toBe('1 Ticket')
-    expect(trigger(other.id).querySelector('.focus-goal__ticket-count')?.textContent).toBe('2 Tickets')
+    for (const [button, count] of [[trigger(), 1], [trigger(other.id), 2]] as const) {
+      expect(button.textContent).toBe(String(count))
+      expect([...button.querySelectorAll('svg')].map(icon => icon.dataset.semanticIcon)).toEqual(['object.goal', 'object.goal-ticket'])
+      expect(button.querySelector('.focus-goal__ticket-count')?.getAttribute('aria-hidden')).toBe('true')
+      expect(button.getAttribute('aria-label')).toContain(count === 1 ? '1 current Ticket' : '2 current Tickets')
+    }
     const before = useAppStore.getState()
     await inspect()
     expect([...menu().querySelectorAll('[data-focus-ticket-id]')].map(item => item.textContent)).toEqual(['Verify the resultIn progress'])
@@ -216,7 +218,10 @@ describe('actual Focus Goal relationships', () => {
     const original = goal('incomplete-tickets', { ...ticketPlan([ticket('exact-assignment', 'Verify deployment', first.control)],
       [ticketState('exact-assignment', 'working', 0, 'missing-attempt')]) })
     useAppStore.setState({ demands: { [original.id]: original } }); await mount()
-    expect(trigger().querySelector('.focus-goal__ticket-count')?.textContent).toBe('Tickets ?')
+    expect(trigger().querySelector('.focus-goal__ticket-count')?.textContent).toBe('?')
+    expect(trigger().querySelector('[data-semantic-icon="object.goal-ticket"]')).not.toBeNull()
+    expect(trigger().querySelector('.focus-goal__unknown')).toBeNull()
+    expect(trigger().getAttribute('aria-label')).toBe('1 Goal · Ticket count unconfirmed')
     expect(trigger(other.id)).toBeNull()
     await inspect()
     expect(menu().textContent).toContain('Ticket count unconfirmed')
@@ -224,18 +229,44 @@ describe('actual Focus Goal relationships', () => {
     expect(menu().querySelector('[data-focus-ticket-id]')).toBeNull()
   })
 
-  it('opens the precise original ticket from Focus and preserves the input workface', async () => {
+  it('separates the Goal and ticket totals, then removes only the ticket unit at confirmed zero', async () => {
+    const known = goal('known', ticketPlan([ticket('ready', 'Review changes', first.control)], [ticketState('ready', 'ready', 0)]))
+    const partial = goal('partial', ticketPlan([ticket('pending', 'Review rollout', first.control)],
+      [ticketState('pending', 'working', 0, 'unknown-attempt')]))
+    useAppStore.setState({ demands: { known, partial } })
+    await mount()
+    expect(trigger().textContent).toBe('2·1+')
+    expect(trigger().getAttribute('aria-label')).toBe('2 Goals · 1 confirmed current Ticket across these Goals · total unconfirmed')
+    expect(trigger().querySelectorAll('button, [tabindex]')).toHaveLength(0)
+    await act(async () => trigger().focus())
+    expect([...menu().querySelectorAll('.focus-goal__ticket-label')].map(label => label.textContent))
+      .toEqual(['1 current Ticket', 'Ticket count unconfirmed'])
+    const closed = goal('closed', { participations: [participation('closed-participation')],
+      ...ticketPlan([ticket('ready', 'Review changes', first.control)], [ticketState('ready', 'done', 0)]) })
+    await act(async () => useAppStore.setState({ demands: { closed } }))
+    expect(trigger().getAttribute('aria-label')).toBe('1 Goal')
+    expect(trigger().querySelector('[data-semantic-icon="object.goal"]')).not.toBeNull()
+    expect(trigger().querySelector('.focus-goal__ticket-count')).toBeNull()
+  })
+
+  function originalTicketSource() {
     const address = formatGoalAddress('original-plan', 'original-runtime', 'original-namespace')
     const reading = ticketPlan([ticket('verification', 'Verify artifacts', first.control)], [ticketState('verification', 'ready', 0)])
     const original = goal('original-plan', { address, ...reading })
-    const read = vi.spyOn(api.goals, 'execute').mockResolvedValue({
+    const result: Awaited<ReturnType<typeof api.goals.execute>> = {
       operation: 'demand.show', goalContinuations: [], demand: {
         id: original.id, title: original.title, description: original.description, status: original.status, priority: original.priority,
         source: original.source, projectId: null, projectName: null, createdAt: original.createdAt, updatedAt: original.updatedAt,
         address, ...reading, executorId: null, sessionIds: [], assigneeSessionIds: [], supervisorSessionId: null, participations: [],
         activities: [], decisions: [], tags: [], plannedStartAt: null, targetAt: null, parentDemandId: null
       }
-    })
+    }
+    return { address, original, result }
+  }
+
+  it('opens the precise original ticket from Focus and preserves the input workface', async () => {
+    const { address, original, result } = originalTicketSource()
+    const read = vi.spyOn(api.goals, 'execute').mockResolvedValue(result)
     try {
       useAppStore.setState({ demands: { [original.id]: original } }); await mount()
       const before = useAppStore.getState(); await inspect()
@@ -277,37 +308,46 @@ describe('actual Focus Goal relationships', () => {
   })
 
   it('reports a rejected disappearing Goal even after its old control unmounts and keeps the later workface healthy', async () => {
-    useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces,
-      { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: fixturePath('scratch-goals'), name: 'Topics', kind: 'folder' }] },
-      demands: { original: goal('original', { participations: [participation('original-discussion')] }) } }))
+    useAppStore.setState({ demands: { original: goal('original', { participations: [participation('original-discussion')] }) } })
     await mount(); await inspect()
-    let finish!: (topics: []) => void
-    vi.mocked(api.scratch.listTopics).mockImplementationOnce(() => new Promise<[]>(resolve => { finish = resolve }))
-    await act(async () => trigger().click()); expect(finish).toBeDefined()
-    await act(async () => useAppStore.setState({ demands: {} }))
-    expect(trigger()).toBeNull(); const before = useAppStore.getState()
-    await act(async () => finish([])); await settle()
-    expect(useAppStore.getState().error).not.toBeNull(); expect(useAppStore.getState().error).toContain('exact Goal')
+    const before = useAppStore.getState(), button = trigger()
+    // The projection changes after the last render, just before the click reaches the Goal owner.
+    await act(async () => {
+      useAppStore.setState({ demands: {} })
+      button.click()
+    })
+    expect(trigger()).toBeNull()
+    expect(useAppStore.getState().error).toContain('exact Goal')
     expect(useAppStore.getState().mainSurface).toBe('agents'); unchanged(before)
   })
 
-  it('reports the original rejected navigation receipt without repeating an old Goal over a later surface', async () => {
-    useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces,
-      { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: fixturePath('scratch-goals'), name: 'Topics', kind: 'folder' }] },
-      demands: { original: goal('original', { participations: [participation('original-discussion')] }) } }))
+  it('rejects late ticket navigation without repeating an old Goal over a later surface', async () => {
+    const { original, result } = originalTicketSource()
+    useAppStore.setState({ demands: { [original.id]: original } })
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const read = vi.spyOn(api.goals, 'execute').mockImplementationOnce(async () => { await pending; return result })
     const execute = vi.spyOn(useAppStore.getState(), 'executeControl')
-    await mount(); await inspect()
-    let finish!: (topics: []) => void
-    vi.mocked(api.scratch.listTopics).mockImplementationOnce(() => new Promise<[]>(resolve => { finish = resolve }))
-    await act(async () => trigger().click()); expect(finish).toBeDefined()
-    await act(async () => useAppStore.getState().setMainSurface('survey'))
-    const before = useAppStore.getState(); await act(async () => finish([])); await settle()
-    expect(useAppStore.getState().mainSurface).toBe('survey'); expect(useAppStore.getState().error).not.toBeNull(); expect(useAppStore.getState().error).not.toBe('')
-    const receipt = await execute.mock.results[0]!.value
-    expect(receipt.operation).toBe('focus')
-    if (receipt.operation !== 'focus') throw Error('Expected the original navigation receipt')
-    expect(receipt.issues).toContainEqual(expect.objectContaining({ step: 'navigation', code: 'NAVIGATION_CHANGED' }))
-    expect(useAppStore.getState().selectedDemandId).toBe(before.selectedDemandId); unchanged(before)
+    try {
+      await mount(); await inspect()
+      await act(async () => menu().querySelector<HTMLElement>('[data-focus-ticket-id="verification"]')!.click())
+      expect(read).toHaveBeenCalledWith(expect.objectContaining({ operation: 'demand.show', demandId: original.id }))
+      expect(useAppStore.getState().goalReadingEntry?.phase).toBe('pending')
+      await act(async () => useAppStore.getState().setMainSurface('survey'))
+      const before = useAppStore.getState()
+      await act(async () => release())
+      const receipt = await execute.mock.results[0]!.value
+      expect(receipt).toMatchObject({ operation: 'focus', navigation: { state: 'rejected' } })
+      expect(receipt.issues).toContainEqual(expect.objectContaining({ step: 'navigation', code: 'NAVIGATION_CHANGED' }))
+      expect(useAppStore.getState().mainSurface).toBe('survey')
+      expect(useAppStore.getState().error).toContain('newer navigation')
+      expect(useAppStore.getState().selectedDemandId).toBe(before.selectedDemandId)
+      unchanged(before)
+    } finally {
+      release()
+      execute.mockRestore()
+      read.mockRestore()
+    }
   })
 
   it('shares the original Region current-Goal navigation feedback without broadening current work to participation', async () => {
@@ -316,13 +356,11 @@ describe('actual Focus Goal relationships', () => {
     await dom.render(<RegionCurrentDemand hostId="local" agentSessionId={first.id} />)
     expect(dom.container.textContent).toContain('Original current'); expect(dom.container.textContent).not.toContain('Original discussion')
     const button = dom.container.querySelector<HTMLButtonElement>('button')!
-    let finish!: (topics: []) => void
-    useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces,
-      { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: fixturePath('scratch-goals'), name: 'Topics', kind: 'folder' }] } }))
-    vi.mocked(api.scratch.listTopics).mockImplementationOnce(() => new Promise<[]>(resolve => { finish = resolve }))
-    await act(async () => button.click()); expect(finish).toBeDefined()
-    await act(async () => useAppStore.setState({ demands: {} }))
-    await act(async () => finish([])); await settle()
+    await act(async () => {
+      useAppStore.setState({ demands: {} })
+      button.click()
+    })
+    expect(button.isConnected).toBe(false)
     expect(useAppStore.getState().error).not.toBeNull(); expect(useAppStore.getState().error).toContain('exact Goal')
     expect(useAppStore.getState().mainSurface).toBe('agents')
   })
