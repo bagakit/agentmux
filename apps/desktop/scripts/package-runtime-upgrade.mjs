@@ -709,15 +709,26 @@ async function readRunStatuses(sdk, socketPath, ids, runtime, observeMissing = f
   return statuses
 }
 
-async function assertRunsKept(plan, inspection, sdk, boundRuns = null) {
+async function assertRunsKept(plan, inspection, sdk, outgoing = null) {
   fail(sameRuntime(plan.before.runtime, inspection.runtime), 'Runtime/daemon identity changed during installation.')
   const originalRuns = plan.handoffRuns ?? plan.before.running
-  const statuses = await readRunStatuses(sdk, plan.old.socketPath, originalRuns.map(run => run.id), inspection.runtime, boundRuns !== null)
+  const statuses = await readRunStatuses(sdk, plan.old.socketPath, originalRuns.map(run => run.id), inspection.runtime, outgoing !== null)
   const kept = [], unconfirmed = []
+  let boundRuns
   for (const [index, current] of statuses.entries()) {
     const original = originalRuns[index]
     if (current.unavailable === 'run_not_found') {
-      fail(boundRuns !== null && !boundRuns.has(original.id), `Original Run ${original.id} is unconfirmed (run_not_found).`)
+      // Only the pre-signal exception for a missing Run needs negative binding evidence.
+      // Check the original sample once, never a new workbench after the old GUI has exited.
+      if (!boundRuns) {
+        const observed = outgoing && parseDesktopClientObservation(outgoing)
+        fail(observed && !observed.workbench.loading && matchesLocalRuntime(observed, inspection.runtime),
+          `Original Run ${original.id} is missing. Its original workbench and serving Runtime are unconfirmed.`)
+        const unresolved = unconfirmedRunRegions(observed.workbench)
+        fail(!unresolved.length, `Cannot exclude a binding to missing Run ${original.id} in Region ${unresolved.join(', ')}. Recheck the original workbench before retrying.`)
+        boundRuns = localWorkbenchRunIds(observed, true)
+      }
+      fail(!boundRuns.has(original.id), `Original Run ${original.id} is unconfirmed (run_not_found).`)
       unconfirmed.push({ runId: original.id, reason: current.unavailable })
       continue
     }
@@ -841,9 +852,13 @@ export async function observeUiClient(appPath) {
   return parseDesktopClientObservation(JSON.parse(stdout))
 }
 
-export function runningRegionsWithoutRun(workbench) {
-  return workbench.tabs.flatMap(tab => tab.regions.filter(region =>
-    (region.kind === 'agent' || region.kind === 'terminal') && region.processState === 'running' && !region.control)
+export function unconfirmedRunRegions(workbench) {
+  return workbench.tabs.flatMap(tab => tab.regions.filter(region => {
+    // An attached Agent can outlive the Session observation. Its SID alone cannot identify a Run.
+    if (region.kind === 'agent' && region.phase === 'attached')
+      return region.control?.kind !== 'agent' || region.control.agentSessionId !== region.sessionId
+    return (region.kind === 'agent' || region.kind === 'terminal') && region.processState === 'running' && !region.control
+  })
     .map(region => region.regionId))
 }
 
@@ -1077,11 +1092,7 @@ export async function finishRuntimeUpgrade(plan, currentApp, originalObservation
   let sent = false, lastError, candidateVersion
   const unconfirmedBeforeHandoff = []
   const confirmOriginalRuns = async inspection => {
-    const observed = originalObservation === null ? null : parseDesktopClientObservation(originalObservation)
-    const boundRuns = observed && !observed.workbench.loading && matchesLocalRuntime(observed, inspection.runtime) &&
-      runningRegionsWithoutRun(observed.workbench).length === 0
-      ? localWorkbenchRunIds(observed, true) : null
-    const { kept, unconfirmed } = await assertRunsKept(plan, inspection, plan.oldSdk, boundRuns)
+    const { kept, unconfirmed } = await assertRunsKept(plan, inspection, plan.oldSdk, originalObservation)
     plan.handoffRuns = kept
     unconfirmedBeforeHandoff.push(...unconfirmed)
   }

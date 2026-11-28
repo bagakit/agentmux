@@ -934,7 +934,7 @@ export async function installApplication(appPath, { intent = installIntent, home
   quit = quitInstalledApplication, launch: launchApp = relaunchInstalledApplication, preparedApplicationPath = null,
   coldRuntime = coldRuntimeRequested, reviewedRuntime, installationPath = canonicalInstallPath(homeDirectory), runtimeEnvironment } = {}) {
   const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
-    prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion, runningRegionsWithoutRun } = await import('./package-runtime-upgrade.mjs')
+    prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion, unconfirmedRunRegions } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
   assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
@@ -1284,7 +1284,7 @@ export async function installApplication(appPath, { intent = installIntent, home
         unconfirmed.push('Complete Survey continuity is unconfirmed because an original or restored stored preference observation is unavailable.')
       else if (observed.workbench.survey.pageReferences === undefined || before && before.workbench.survey.pageReferences === undefined)
         unconfirmed.push('Survey Page reference continuity is unconfirmed because an original or restored stored Page reference observation is unavailable.')
-      const unboundRegions = before ? runningRegionsWithoutRun(before.workbench) : []
+      const unboundRegions = before ? unconfirmedRunRegions(before.workbench) : []
       if (unboundRegions.length > 0)
         unconfirmed.push(`Run continuity is unconfirmed for Regions that had no confirmed Run before the update: ${unboundRegions.join(', ')}.`)
       if (workbenchContinuity?.sourceProjections.unconfirmedTabIds.length)
