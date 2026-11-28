@@ -227,19 +227,19 @@ for (const entry of ['live', 'history'] as const) {
   describe(`${entry} actual shared entry`, () => {
     it('copies exact same source and opens file/http through host seams', async () => {
       await mount(entry)
-      const file = host.querySelector<HTMLButtonElement>('.md-link--file')
+      const file = host.querySelector<HTMLAnchorElement>('.md-link--file')
       const http = [...host.querySelectorAll<HTMLButtonElement>('.md-link')].find(
         (button) => button.textContent === 'web'
       )
       expect(file).not.toBeNull()
       expect(http).toBeDefined()
       await act(async () => {
-        file!.click()
+        file!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 37, clientY: 41, altKey: true }))
         http!.click()
         copyButton().click()
       })
       expect(openFile).toHaveBeenCalledExactlyOnceWith('src/guide.ts', { line: 4 },
-        expect.objectContaining({ type: 'click', target: file, metaKey: false, ctrlKey: false }))
+        { clientX: 37, clientY: 41, altKey: true, metaKey: false, ctrlKey: false })
       expect(openHttp).toHaveBeenCalledExactlyOnceWith(
         'https://docs.example.test/read',
         expect.objectContaining({ metaKey: false, ctrlKey: false })
@@ -310,7 +310,7 @@ for (const entry of ['live', 'history'] as const) {
       await act(async () => rejectFirst(new Error('Older request rejected')))
       expect(localCopy!.getAttribute('data-copy-state')).toBe('copied')
       expect(copyButton().getAttribute('aria-label')).toBe('Copy message')
-      expect(host.querySelector('.log-turn__copy-error')?.textContent).toBe('Older request rejected')
+      expect(host.querySelector('.log-turn__copy-error')?.textContent).toBe('Older request rejected · Retry Copy')
     })
 
     it('allows a failed clipboard action to retry and then shows genuine acceptance', async () => {
@@ -456,8 +456,9 @@ it('retains the actual message body DOM node across copy and selection popover s
   expect(before?.isConnected).toBe(true)
 
   // 4. Explicitly discarding this note does not remount the body node
-  const cancel = dialog.querySelector<HTMLButtonElement>('.conversation-annotation-note__discard')!
-  await act(async () => cancel.click())
+  const cancel = [...dialog.querySelectorAll('button')].find(button => button.textContent?.trim() === '丢弃批注')
+  expect(cancel).toBeDefined()
+  await act(async () => cancel!.click())
   expect(document.querySelector('.log-turn__annotation')).toBeNull()
   expect(host.querySelector('.log-turn__body p')).toBe(before)
   expect(before?.isConnected).toBe(true)
