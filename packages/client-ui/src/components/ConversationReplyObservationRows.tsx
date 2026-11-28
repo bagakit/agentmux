@@ -6,6 +6,9 @@ import { SemanticIcon } from '../theme/icons.js'
 
 export const ConversationReplyObservationPosition = createContext<number | undefined>(undefined)
 
+type SnapshotGroup = { members: readonly string[]; head: string; expanded: boolean }
+type SnapshotPosition = { group: SnapshotGroup; position: number }
+
 function snapshotSource(record: ConversationRecord | undefined) {
   if (record?.role !== 'observation' || record.original.kind !== 'captured' ||
       record.original.item.status !== 'complete' || record.event?.diagnostics?.length || record.sources?.main.unread) return
@@ -22,36 +25,40 @@ export function ConversationReplyObservationRows<T>({ entries, recordFor, render
   locatedRecordId?: string | undefined
 }) {
   const id = useId()
-  const rememberedHeads = useRef<ReadonlyMap<string, string>>(new Map())
+  const previousGroups = useRef<ReadonlyMap<string, SnapshotPosition>>(new Map())
   const [openRecords, setOpenRecords] = useState<ReadonlySet<string>>(new Set())
-  const snapshots = entries.map(entry => {
-    const record = recordFor(entry), source = snapshotSource(record)
-    return record && source ? { key: conversationPresentationKey(record), source, visible: isRecordVisible?.(record) !== false } : undefined
-  })
-  const current = new Set(snapshots.flatMap(snapshot => snapshot ? [snapshot.key] : []))
-  const groups = new Map<string, { members: readonly string[]; position: number }>()
-  const heads = new Map<string, string>()
+  const snapshots = new Map<number, string>()
+  const current = new Set<string>()
+  const groups = new Map<string, SnapshotPosition>()
   let run: string[] = [], source: string | undefined
   function finishRun() {
     if (run.length > 1) {
       const members = new Set(run)
-      const head = run.map(key => rememberedHeads.current.get(key)).find(key => key !== undefined && members.has(key)) ?? run[0]!
-      run.forEach((key, index) => { groups.set(key, { members: run, position: index + 1 }); heads.set(key, head) })
+      const head = run.map(key => previousGroups.current.get(key)?.group.head)
+        .find(key => key !== undefined && members.has(key)) ?? run[0]!
+      const group = { members: run, head, expanded: run.some(key => openRecords.has(key)) }
+      run.forEach((key, index) => groups.set(key, { group, position: index + 1 }))
     }
     run = []
   }
-  for (const snapshot of snapshots) {
-    const next = snapshot?.visible ? snapshot.source : undefined
+  entries.forEach((entry, index) => {
+    const record = recordFor(entry), candidateSource = snapshotSource(record)
+    const next = record && candidateSource && isRecordVisible?.(record) !== false ? candidateSource : undefined
     if (source !== next) { finishRun(); source = next }
-    if (snapshot?.visible) run.push(snapshot.key)
-  }
+    if (record && candidateSource) {
+      const key = conversationPresentationKey(record)
+      snapshots.set(index, key)
+      current.add(key)
+      if (next) run.push(key)
+    }
+  })
   finishRun()
   useLayoutEffect(() => {
-    rememberedHeads.current = heads
+    previousGroups.current = groups
     if ([...openRecords].some(key => !current.has(key))) {
       setOpenRecords(previous => new Set([...previous].filter(key => current.has(key))))
     }
-  }, [heads, current, openRecords])
+  }, [groups, current, openRecords])
   const locatedSnapshot = locatedRecordId && current.has(locatedRecordId) ? locatedRecordId : undefined
   useLayoutEffect(() => {
     if (locatedSnapshot) setOpenRecords(previous => previous.has(locatedSnapshot) ? previous : new Set([...previous, locatedSnapshot]))
@@ -67,22 +74,22 @@ export function ConversationReplyObservationRows<T>({ entries, recordFor, render
   })
   const originalId = (key: string) => `${id}-${encodeURIComponent(key)}`
   return <>{entries.flatMap((entry, index) => {
-    const snapshot = snapshots[index]
-    if (!snapshot) return renderEntry(entry)
-    const { key } = snapshot, group = groups.get(key), members = group?.members
-    const expanded = members?.some(member => openRecords.has(member)) ?? true
+    const key = snapshots.get(index)
+    if (key === undefined) return renderEntry(entry)
+    const position = groups.get(key), group = position?.group
+    const expanded = group?.expanded ?? true
     const original = <div key={key} id={originalId(key)} hidden={!expanded} inert={!expanded}
       data-conversation-snapshot-original={group ? '' : undefined} onFocusCapture={() => setOpen([key], true)}>
-      <ConversationReplyObservationPosition.Provider value={group?.position}>{renderEntry(entry)}</ConversationReplyObservationPosition.Provider>
+      <ConversationReplyObservationPosition.Provider value={position?.position}>{renderEntry(entry)}</ConversationReplyObservationPosition.Provider>
     </div>
-    if (!members || members[0] !== key) return original
-    return [<div key={`${heads.get(key)}:reply-observations`} className="conversation-reply-observation">
+    if (!group || group.members[0] !== key) return original
+    return [<div key={`${group.head}:reply-observations`} className="conversation-reply-observation">
       <div className="conversation-reply-observation__controls">
         <button type="button" className="conversation-reply-observation__toggle" data-conversation-reply-snapshot-summary=""
-          data-conversation-reading-action="" aria-expanded={expanded} aria-controls={members.map(originalId).join(' ')}
-          onClick={() => setOpen(members, !expanded)}>
+          data-conversation-reading-action="" aria-expanded={expanded} aria-controls={group.members.map(originalId).join(' ')}
+          onClick={() => setOpen(group.members, !expanded)}>
           <span className="conversation-reply-observation__node"><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></span>
-          <span>{COLLECTED_REPLY_TITLE}</span><span>{members.length} 条</span>
+          <span>{COLLECTED_REPLY_TITLE}</span><span>{group.members.length} 条</span>
         </button>
       </div>
     </div>, original]
