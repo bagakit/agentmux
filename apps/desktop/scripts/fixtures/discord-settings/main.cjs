@@ -19,6 +19,11 @@ app.whenReady().then(async () => {
     // Drive this isolated Renderer without moving the person's OS focus.
     win.webContents.focus()
     async function capture(name) { await settle(); const file = name + '.png'; fs.writeFileSync(path.join(evidence, file), (await win.webContents.capturePage()).toPNG()); result.frames.push(file) }
+    if (channel === 'telegram') {
+      const tab = '[data-settings-target=telegram]'
+      await read(`document.querySelector('${tab}').scrollIntoView({block:'nearest'})`)
+      await until(`document.querySelector('${tab} img')?.naturalWidth > 0`)
+    }
     await capture(`${channel}-library-wide`)
     await click(`${pane} [data-enrollment-existing]`)
     await type(`${pane} [aria-label="Connection app secret"]`, `preview-masked-token`)

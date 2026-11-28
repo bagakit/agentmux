@@ -9,6 +9,7 @@ import { registerConnectorIpc } from '../src/main/connector-ipc.js'
 import { unwrapSessionInputOperationResult } from '../src/shared/session-input-result.js'
 import { telegramSettingsModule } from '../src/renderer/src/components/settings/modules/telegram.js'
 import { settingsCatalog, settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules.js'
+import { SettingsSearchResults } from '../src/renderer/src/components/settings/SettingsSearchResults.js'
 import { api } from '../src/renderer/src/lib/api'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture.js'
 import { useAppStore } from '../src/renderer/src/store'
@@ -77,16 +78,33 @@ async function mount(f: Awaited<ReturnType<typeof fixture>>) {
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelector('[data-enrollment-existing]')).not.toBeNull() })
 }
 
-it('the real Telegram settings contribution configures the native bot through secure IPC and the same Hosted RPC owner', async () => {
+it('renders the Telegram brand in Settings search and the connector catalog', async () => {
+  const presentation = settingsCatalog.channelPresentation({ domain: 'telegram.org', appId: '100' }, 'telegram')
+  expect(presentation).toMatchObject({ section: 'telegram', title: 'Telegram' })
+  const ConnectorIcon = presentation!.icon
+  await dom.render(<>
+    <SettingsSearchResults results={settingsCatalog.searchResults('telegram')} query="telegram" onChoose={() => {}} />
+    <div data-connector-icon><ConnectorIcon size={24} /></div>
+  </>)
+  const settingsIcon = dom.container.querySelector<HTMLImageElement>('[data-settings-search-section="telegram"] img')
+  const connectorIcon = dom.container.querySelector<HTMLImageElement>('[data-connector-icon] img')
+  expect(settingsIcon?.src).toMatch(/\/connector-icons\/telegram\.png$/u)
+  expect(connectorIcon?.src).toBe(settingsIcon?.src)
+  expect(connectorIcon?.getAttribute('width')).toBe('24')
+})
+
+it('renders the Telegram brand through bot setup and configures the bot through secure IPC and the same Hosted RPC owner', async () => {
   const f = await fixture()
   expect(settingsNavGroups('').find(group => group.id === 'conversation-channels')!.items.map(item => item.id)).toContain('telegram')
   expect(settingsCatalog.searchResults('telegram').map(result => result.module.id)).toContain('telegram')
   await mount(f); await dom.click('[data-enrollment-existing]')
+  expect(dom.container.querySelector<HTMLImageElement>('.connector-setup__mark img')?.src).toMatch(/\/connector-icons\/telegram\.png$/u)
   expect(dom.container.textContent).toContain('Bot token'); expect(dom.container.textContent).not.toContain('Credentials & Basic Info')
   expect(dom.container.querySelector('[aria-label="Connection app ID"]')).toBeNull()
   await fill('Connection app secret', '100:private-telegram-token')
   await dom.click('[data-connection-save]')
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.textContent).toContain('Application saved.') }, { timeout: 5_000 })
+  expect(dom.container.querySelector<HTMLImageElement>('.connector-setup__mark img')?.src).toMatch(/\/connector-icons\/telegram\.png$/u)
   const record = (await f.services.connections.list()).connections[0]!
   expect(record.config).toMatchObject({ adapterId: 'telegram', application: { domain: 'telegram.org', appId: '100' } })
   expect(record.config.credentialRef).not.toBe('100:private-telegram-token')
