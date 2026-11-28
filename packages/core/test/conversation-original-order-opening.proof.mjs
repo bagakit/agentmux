@@ -840,30 +840,38 @@ async function proveUncoveredLegacyOrder() {
     const covered = capturedStream(db, agentSessionId)
     db.exec(`CREATE TRIGGER old_projection_did_not_advance BEFORE UPDATE ON captured_order_cuts
       BEGIN SELECT RAISE(ABORT, 'test legacy unsaved projection'); END`)
+    await capture(store, 'first-known-before-missing', 11)
+    const known = await capture(store, 'last-known-before-missing', 12)
     const write = reply('legacy-later', 20)
     const unsupported = await store.applyTimelineMutation(write)
-    const current = await store.applyTimelineMutation({ ...write, type: 'upsert', item: {
-      ...write.item, content: 'later current version', updatedAt: 30
-    } })
+    const replacement = { ...write, type: 'upsert', item: { ...write.item, content: 'later current version', updatedAt: 30 } }
+    const current = await store.applyTimelineMutation(replacement)
     db.exec('DROP TRIGGER old_projection_did_not_advance')
     // A pre-existing store may have retired the old body without retaining its order fact.
     db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND epoch=? AND sequence=?")
       .run(agentSessionId, covered.epoch, unsupported.position.sequence)
     const original = originalRows(db)
+    const stream = capturedStream(db, agentSessionId)
+    for (let retry = 0; retry < 2; retry++) {
+      const receipt = await store.applyTimelineMutation(replacement)
+      assert.equal(receipt.changed, false)
+      assert.deepEqual(receipt.position, current.position)
+      assert.deepEqual(selectorIds(selectCapturedOrder(db, agentSessionId, stream, known.position.sequence, [], 2)),
+        ['last-known-before-missing', 'first-known-before-missing'])
+      assert.throws(() => selectCapturedOrder(db, agentSessionId, stream, unsupported.position.sequence, [], 2),
+        { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
+    }
     prepare(db)
     assert.deepEqual(originalRows(db), original)
-    const stream = capturedStream(db, agentSessionId)
     assert.deepEqual(selectorIds(selectCapturedOrder(db, agentSessionId, stream, covered.sequence, [], 2)), ['covered-at-opening'])
-    assert.throws(() => selectCapturedOrder(db, agentSessionId, stream, unsupported.position.sequence, [], 2),
-      { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
     const head = await complete(client, { ...reference, limit: 2, inputProjection: 'committed' })
     assert.equal(lastSource(head).sequence, current.position.sequence)
-    assert.deepEqual(ids(head), ['legacy-later', 'covered-at-opening'])
+    assert.deepEqual(ids(head), ['legacy-later', 'last-known-before-missing'])
     await capture(store, 'after-second-covered-range', 40)
     assert.deepEqual(selectorIds(selectCapturedOrder(db, agentSessionId, capturedStream(db, agentSessionId), covered.sequence, [], 2)),
       ['covered-at-opening'])
     console.log(JSON.stringify({ proof: 'legacy-unknown-order-range', covered: covered.sequence,
-      unknown: unsupported.position.sequence, current: current.position.sequence }))
+      verifiedPrefix: known.position.sequence, unknown: unsupported.position.sequence, current: current.position.sequence }))
   })
   await withIsolatedStore(async ({ store, db }) => {
     await capture(store, 'original-prefix', 1)
