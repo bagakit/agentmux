@@ -16,17 +16,21 @@ const enumeratedRestoreLookup = `  const row = anchor.kind === 'segment'
     ? [...viewport.querySelectorAll<HTMLElement>('[data-native-record-id]')].find(node => node.dataset.nativeRecordId === anchor.id)
     : [...viewport.querySelectorAll<HTMLElement>('[data-observation-id]')].find(node => node.dataset.observationId === anchor.id)
       ?.querySelector<HTMLElement>(':scope > .wf-head[aria-expanded="false"]')`
-if (mutation && !['ignore-selected-original', 'ignore-visible-cross-range', 'accept-group-endpoint', 'scan-known-anchor-candidates'].includes(mutation)) throw new Error('Unknown selected-anchor mutation')
+if (mutation && !['ignore-selected-original', 'ignore-visible-cross-range', 'accept-group-endpoint', 'scan-known-anchor-candidates', 'eager-reading-connect', 'layout-selection-read'].includes(mutation)) throw new Error('Unknown selected-anchor mutation')
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-selected-anchor-' + (mutation ?? 'base'), plugins: [...base.plugins ?? [], {
   name: 'selected-anchor-source-proof', enforce: 'pre', transform(source, id) {
-    if (!id.endsWith('/packages/client-ui/src/lib/conversation-reading-anchor.ts')) return
-    const from = mutation === 'scan-known-anchor-candidates' ? exactRestoreLookup : mutation === 'accept-group-endpoint'
+    const eager = mutation === 'eager-reading-connect'
+    if (!id.endsWith(eager ? '/packages/client-ui/src/lib/conversation-body-work.ts' : '/packages/client-ui/src/lib/conversation-reading-anchor.ts')) return
+    const from = eager ? '    this.schedule()\n  }\n  disconnect(): void {' : mutation === 'layout-selection-read' ? '  const range = conversationSelectedRange(root.ownerDocument.getSelection())'
+      : mutation === 'scan-known-anchor-candidates' ? exactRestoreLookup : mutation === 'accept-group-endpoint'
       ? 'selected && isLeaf(selected) && root.contains(selected)'
       : mutation === 'ignore-visible-cross-range'
       ? '  const selected = element?.closest<HTMLElement>(selector)'
       : '  visible: (node: HTMLElement) => boolean, candidates: () => Iterable<Element>): HTMLElement | null {'
     if (source.split(from).length !== 2) throw new Error('Missing unique selected-anchor owner')
-    const replacement = mutation === 'scan-known-anchor-candidates' ? enumeratedRestoreLookup : mutation === 'accept-group-endpoint' ? 'selected && root.contains(selected)'
+    const replacement = eager ? '    this.capture(); this.schedule()\n  }\n  disconnect(): void {'
+      : mutation === 'layout-selection-read' ? '  const selection = root.ownerDocument.getSelection()\n  const range = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null'
+      : mutation === 'scan-known-anchor-candidates' ? enumeratedRestoreLookup : mutation === 'accept-group-endpoint' ? 'selected && root.contains(selected)'
       : from + (mutation === 'ignore-visible-cross-range' ? '\n  if (!selected || !visible(selected)) return null;' : '\n  return null;')
     const code = mutation ? source.replace(from, replacement) : source
     const hash = (value: string) => createHash('sha256').update(value).digest('hex')

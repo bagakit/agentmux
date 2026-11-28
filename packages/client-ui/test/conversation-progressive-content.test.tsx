@@ -239,7 +239,10 @@ it('defers already expanded captured diff and JSON payloads through the same ori
   const original = host.querySelector('[data-captured-process-id="record-6"] pre')!
   await near([6], false)
   expect(original.isConnected).toBe(true)
-  await act(async () => host.querySelector<HTMLButtonElement>('[data-captured-process-id="record-6"] [aria-label="Copy tool input"]')!.click())
+  const rawInput = [...host.querySelectorAll<HTMLDetailsElement>('[data-captured-process-id="record-6"] details')]
+    .find(details => details.querySelector('summary')?.textContent === 'Original tool input')!
+  await act(async () => { rawInput.open = true; rawInput.dispatchEvent(new Event('toggle')) })
+  await act(async () => rawInput.querySelector<HTMLButtonElement>('[aria-label="Copy tool input"]')!.click())
   expect(copy.mock.calls.at(-1)?.[0]).toBe(items[6]!.toolInput)
 })
 
@@ -259,6 +262,17 @@ it('retains a native step opened by exact location after its controlled disclosu
   expect(document.getSelection()!.getRangeAt(0).startContainer).toBe(original)
   open = true; await draw()
   expect(shell(0).querySelector('strong')!.firstChild).toBe(original)
+})
+
+it('connects the original reading view before measuring any visible candidates', async () => {
+  const captureAnchor = vi.fn()
+  await render({ viewport: () => host, following: () => false, pinToBottom: () => {}, captureAnchor })
+  expect(captureAnchor).not.toHaveBeenCalled()
+  await near([60], false)
+  expect(captureAnchor).not.toHaveBeenCalled()
+  await near([60, 61])
+  expect(captureAnchor).toHaveBeenCalledTimes(1)
+  expect(body(0).dataset.conversationBodyPresented).toBe('false')
 })
 
 it('measures only nearby shells during ordinary scrolling and keeps far work pending', async () => {
@@ -351,12 +365,14 @@ it('retains a system body through its card disclosure without adding a grid colu
   page = { ...page, items: [{ id: 'record-0', kind: 'system-message', contentParts: [{ kind: 'text', text: '**Original system body**\n\n' + 'Complete original context. '.repeat(180) }] }] }
   host.scrollTop = 0
   await render()
-  await act(async () => shell(0).querySelector<HTMLButtonElement>('[aria-label="展开系统记录"]')!.click())
+  const toggle = shell(0).querySelector<HTMLButtonElement>('.log-turn__system-toggle')!
+  await act(async () => toggle.click())
   await near([0]); await frame()
   const original = shell(0).querySelector('strong')!.firstChild!
-  await act(async () => shell(0).querySelector<HTMLButtonElement>('[aria-label="收起系统记录"]')!.click())
+  await act(async () => toggle.click())
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
   expect(original.isConnected).toBe(true)
-  await act(async () => shell(0).querySelector<HTMLButtonElement>('[aria-label="展开系统记录"]')!.click())
+  await act(async () => toggle.click())
   expect(shell(0).querySelector('strong')!.firstChild).toBe(original)
 })
 
