@@ -169,6 +169,13 @@ export const messageNotificationJournalSchema = `
   CREATE TABLE IF NOT EXISTS a2a_settled_references (
     message_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL UNIQUE
   ) WITHOUT ROWID;
+  -- Only positions of released automatic attempts. Never copy the batch, its error or the body.
+  CREATE TABLE IF NOT EXISTS a2a_pending_notice_failures (
+    message_sequence INTEGER PRIMARY KEY, result_sequence INTEGER NOT NULL
+  );
+  CREATE TRIGGER IF NOT EXISTS a2a_pending_notice_reassigned AFTER UPDATE OF notification_id ON a2a_message_notifications
+    WHEN NEW.notification_id IS NOT NULL
+    BEGIN DELETE FROM a2a_pending_notice_failures WHERE message_sequence=NEW.message_sequence; END;
 `
 
 /** Derived unresolved reference links over original notices/results, including pre-existing journals. */

@@ -604,6 +604,16 @@ export class DurableAgentMuxMessageQueue {
       return { state: 'unassociated', notificationId, reason: 'notification-not-associated' }
     }
     if (!notice && this.referenceSettled(messageId)) return { state: 'automatic-settled' }
+    // A released attempt no longer owns input. Its reason can still explain a pending
+    // reference without issuing a new claim or reading the participant's event history.
+    if (!notice && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='a2a_pending_notice_failures'").get()) {
+      const previous = this.db.prepare(`SELECT json_extract(result.json,'$.reason') AS reason
+        FROM a2a_message_notifications m
+        JOIN a2a_pending_notice_failures f ON f.message_sequence=m.message_sequence
+        JOIN records result ON result.sequence=f.result_sequence
+        WHERE m.message_id=? AND m.notification_id IS NULL AND m.submitted=0`).get(messageId)
+      if (previous) return { state: 'pending', reason: `The last automatic notification was not applied. ${previous.reason}` }
+    }
     return notice ? { state: notice.state, notificationId: notice.notificationId, key: notice.key, mode: notice.mode,
       preparedAt: notice.preparedAt ?? null, resultRecordedAt: notice.resultRecordedAt ?? null,
       ...(notice.reason === undefined ? {} : { reason: notice.reason }) } : { state: 'pending' }
@@ -731,6 +741,11 @@ export class DurableAgentMuxMessageQueue {
     else if (record.state === 'not-applied') {
       // A refused coordination attempt makes its observation outstanding again for its owner.
       if (current.moteObservation) this.db.prepare('UPDATE mote_input_observations SET active=1 WHERE id=?').run(current.moteObservation.id)
+      if (current.idle && record.reason) this.db.prepare(`INSERT OR REPLACE INTO a2a_pending_notice_failures
+        SELECT message_sequence, ? FROM a2a_message_notifications m
+        WHERE notification_id=? AND submitted=0
+        AND NOT EXISTS (SELECT 1 FROM a2a_settled_references s WHERE s.message_id=m.message_id)`)
+        .run(record.sequence, record.notificationId)
       // A second explicit action may still own unknown input over these same references.
       // Follow only this exact MID's unfinished original references, never terminal history.
       const retain = this.db.prepare(`UPDATE a2a_message_notifications SET notification_id=(
@@ -1636,6 +1651,7 @@ export class DurableAgentMuxMessageQueue {
       if (!original || original.recipient_id !== record.recipientSessionId || original.reply_to !== record.sourceMessageId || original.delivery_mode !== 'reference')
         throw new AgentMuxError('The settlement does not match its original Inbox reply.', 'MESSAGE_RECIPIENT_MISMATCH')
       this.db.prepare('INSERT INTO a2a_settled_references VALUES (?, ?)').run(record.messageId, record.sequence)
+      this.db.prepare('DELETE FROM a2a_pending_notice_failures WHERE message_sequence=?').run(original.message_sequence!)
     } else if (record.kind === 'a2a-notification' || record.kind === 'a2a-notification-result') {
       this.applyNotificationRecord(record)
     } else if (record.kind === 'message-route') {
