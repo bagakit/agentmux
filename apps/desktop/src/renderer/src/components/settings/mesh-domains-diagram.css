@@ -1,0 +1,30 @@
+.mesh-domain-list { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--line-soft); }
+.mesh-domain-list__entry { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: space-between; padding: 12px 15px; background: var(--surface-1); }
+.mesh-domain-list__entry > div { display: grid; gap: 3px; min-width: 0; }
+.mesh-domain-list__entry strong { overflow-wrap: anywhere; }
+.mesh-domain-list__entry small { color: var(--text-3); }
+
+.mesh-domain-diagram { overflow: hidden; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-1); }
+.mesh-domain-diagram > header, .mesh-domain-diagram__paths { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center; padding: 12px 16px; }
+.mesh-domain-diagram > header { justify-content: space-between; border-bottom: 1px solid var(--line-soft); }
+.mesh-domain-diagram > header h3 { margin: 0; font-size: var(--fs-title); }
+.mesh-domain-diagram__key { display: flex; gap: 8px 16px; flex-wrap: wrap; color: var(--text-3); font-size: var(--fs-meta); }
+.mesh-domain-diagram__canvas { height: clamp(360px, 59vh, 680px); background: var(--surface-0); }
+.mesh-domain-diagram__canvas[data-compact] { height: clamp(460px, 70vh, 720px); }
+.mesh-domain-diagram__domain, .mesh-domain-diagram__device { width: 100%; height: 100%; display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border: 1px solid var(--line-soft); border-radius: 12px; }
+.mesh-domain-diagram__domain { background: var(--surface-1); border-top-color: var(--mesh-domain-color, var(--line-soft)); }
+.mesh-domain-diagram__device { justify-content: center; background: var(--surface-2); }
+.mesh-domain-diagram__device[data-kind='gateway'], .mesh-domain-diagram__device[data-kind='local'] { border-color: var(--mesh-domain-color, var(--green)); }
+.mesh-domain-diagram__device[data-kind='host'] { border-style: dashed; }
+.mesh-domain-diagram__device strong, .mesh-domain-diagram__device small { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mesh-domain-diagram__device strong { font-size: var(--fs-body); }
+.mesh-domain-diagram__device small { font-size: var(--fs-meta); }
+.mesh-domain-diagram__domain small, .mesh-domain-diagram__device small { color: var(--text-3); }
+.mesh-domain-diagram__link .react-flow__edge-path { stroke: var(--green); stroke-width: 1.65; }
+.mesh-domain-diagram__link--saved .react-flow__edge-path { stroke: var(--text-3); stroke-dasharray: 4 4; }
+.mesh-domain-diagram .react-flow__edge-textbg { fill: var(--surface-0); }
+.mesh-domain-diagram .react-flow__edge-text { fill: var(--text-2); }
+.mesh-domain-diagram .react-flow__handle { width: 5px; height: 5px; background: var(--text-3); border: 0; }
+.mesh-domain-diagram__paths { border-top: 1px solid var(--line-soft); }
+.mesh-domain-diagram__paths button { padding: 4px 8px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: 6px; font: inherit; cursor: pointer; }
+.mesh-domain-diagram__paths button[aria-pressed='true'] { border-color: var(--green); color: var(--text); }

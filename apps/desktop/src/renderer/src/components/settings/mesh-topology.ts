@@ -74,4 +74,20 @@ export function meshSelectionExists(model: MeshTopologyModel, selected: MeshTopo
   return selected.kind === 'peer' ? model.peers.some(peer => peer.id === selected.id) : selected.kind === 'route' ? model.routes.some(route => meshRouteId(route) === selected.id) : model.circuits.some(circuit => circuit.circuitId === selected.id)
 }
 export function meshPathEdges(path: readonly string[]) { return new Set(path.slice(1).map((id, index) => edgeId(path[index]!, id))) }
-export function meshPeerLabel(peer: MeshTopologyPeer) { return peer.publication?.displayName || (peer.own ? 'This Core' : peer.ingress[0]?.endpoint ?? shortMeshIdentity(peer.id)) }
+export function meshPeerLabel(peer: Pick<MeshTopologyPeer, 'id' | 'own' | 'publication' | 'ingress'>) {
+  return peer.publication?.displayName || (peer.own ? 'This Core' : peer.ingress[0]?.endpoint ?? shortMeshIdentity(peer.id))
+}
+
+export function meshDirectNeighborLabels(snapshot?: MeshNetworkInspection) {
+  const network = snapshot?.network
+  if (!network) return []
+  const peers = network.peers.filter(peer => peer.state === 'connected')
+  if (!peers.length) return []
+  const direct = new Set(peers.map(peer => peer.peerId))
+  const records = new Map(network.records.filter(record => direct.has(record.originPeerId)).map(record => [record.originPeerId, record.advertisedIngress]))
+  const publications = new Map(network.publishedNodes?.filter(node => direct.has(node.peerId)).map(node => [node.peerId, node]))
+  return peers.map(({ peerId }) => {
+    const publication = publications.get(peerId)
+    return meshPeerLabel({ id: peerId, own: false, ingress: records.get(peerId) ?? [], ...(publication ? { publication } : {}) })
+  })
+}

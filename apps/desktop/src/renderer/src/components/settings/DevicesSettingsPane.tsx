@@ -8,11 +8,46 @@ import { MeshDeviceAccess } from './MeshDeviceAccess'
 import { savedMeshDevices, verifySavedDeviceIdentity, visitSavedDeviceRoutes } from '../../lib/saved-mesh-devices'
 import { ClusterMachinesPane } from './ClusterMachinesPane'
 import { useSettingsObservation, useSettingsObservationActive } from './SettingsObservation'
-import { meshRouteId, meshPeerLabel, meshPeerState, meshTopologyModel } from './mesh-topology'
+import { meshRouteId, meshPeerLabel, meshPeerState, meshTopologyModel, shortMeshIdentity } from './mesh-topology'
+import { observeMeshDomains, retainDomainObservations, type MeshDomainDirectory } from './mesh-domain-observation'
 import type { SettingsPaneProps } from './settings-catalog'
 import { useAppStore } from '../../store'
 import { separateNodePublicationPrefix } from '../SettingsNavigation'
 import './cluster-settings.css'
+
+type DomainDeviceRoute = ReturnType<typeof meshTopologyModel>['routes'][number]
+
+function meshDomainDeviceRows(directory: MeshDomainDirectory) {
+  const rows = new Map<string, { label: string; connections: { domain: string; state: string; route?: DomainDeviceRoute; owner: MeshNetworkInspection['owner'] }[] }>()
+  for (const { summary, snapshot, issue } of directory.domains) {
+    if (!snapshot) continue
+    const model = meshTopologyModel(snapshot)
+    const names = new Map(model.peers.map(peer => [peer.id, meshPeerLabel(peer)]))
+    const routes = new Map<string, DomainDeviceRoute[]>()
+    for (const route of model.routes) {
+      if (!route.endpoint) continue
+      const local = routes.get(route.originPeerId) ?? []
+      local.push(route)
+      routes.set(route.originPeerId, local)
+    }
+    for (const peer of model.peers) {
+      if (peer.own) continue
+      const endpoints = routes.get(peer.id)
+      for (const route of endpoints ?? [undefined]) {
+        const identity = route?.endpoint
+        const id = route && identity ? JSON.stringify([identity.runtimeId, route.serverId, identity.daemonPublicKeyB64]) : JSON.stringify([summary.domain, peer.id])
+        const relays = route?.path.slice(1, -1).map(id => names.get(id) ?? shortMeshIdentity(id)) ?? []
+        const path = route ? relays.length ? `Mesh via ${relays.join(' → ')}` : 'Mesh direct' : 'No endpoint path observed'
+        const state = issue && route ? 'Last observed · ' + path : issue ? 'Observation unavailable' : path
+        const row = rows.get(id) ?? { label: meshPeerLabel(peer), connections: [] }
+        row.connections.push({ domain: summary.domain, state, owner: snapshot.owner,
+          ...(route && snapshot.network?.membership ? { route } : {}) })
+        rows.set(id, row)
+      }
+    }
+  }
+  return rows
+}
 
 export function DevicesSettingsPane({ config, active, onNavigate, navigationRequest }: SettingsPaneProps) {
   const links = useAppStore(state => state.meshDeviceLinks)
@@ -27,6 +62,8 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
   const [mesh, setMesh] = useState<{ separateRuntime: string | null; original?: MeshNetworkInspection; separate?: MeshNetworkInspection }>()
   const [meshSource, setMeshSource] = useState<'original' | 'separate'>('separate')
   const [meshIssue, setMeshIssue] = useState('')
+  const [domainDirectory, setDomainDirectory] = useState<MeshDomainDirectory>()
+  const [domainIssue, setDomainIssue] = useState('')
   const [meshOpening, setMeshOpening] = useState<{ routeId: string; pending: boolean; issue?: string }>()
   const [pairedChecks, setPairedChecks] = useState<ReadonlySet<string>>()
   const observing = useSettingsObservationActive(active)
@@ -45,6 +82,11 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
       const failure = separateMeshRuntime ? alternate : local
       setMeshIssue(failure.status === 'rejected' ? failure.reason instanceof Error ? failure.reason.message : String(failure.reason) : '')
     })()
+    const domains = observeMeshDomains(signal).then(next => {
+      if (!signal.aborted) { setDomainDirectory(previous => retainDomainObservations(previous, next)); setDomainIssue('') }
+    }).catch(cause => {
+      if (!signal.aborted) setDomainIssue(cause instanceof Error ? cause.message : String(cause))
+    })
     const routes = api.hostRoutes.call({ hostId: 'local' }, 'route.edges', {}, signal).then(({ edges }) => {
       if (!signal.aborted) { setRelayEdges(edges.filter(edge => edge.kind === 'relay')); setRelayIssue('') }
     }).catch(cause => {
@@ -61,7 +103,7 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
     }).then(() => {
       if (!signal.aborted) setPairedChecks(verified)
     })
-    await Promise.all([network, routes, pairing])
+    await Promise.all([network, domains, routes, pairing])
   }, [links.saved, separateMeshRuntime])
   const { reading, refresh } = useSettingsObservation(observing, observe)
   const currentSources = mesh?.separateRuntime === separateMeshRuntime ? mesh : undefined
@@ -89,19 +131,21 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
     routes.push(route)
     groupRoutes.set(route.originPeerId, routes)
   }
-  async function openGroupDevice(route: (typeof discovered.routes)[number]) {
-    const target = route.endpoint, networkId = matchingMesh?.network?.networkId
-    if (!target || !networkId || !matchingMesh) return
-    setMeshOpening({ routeId: meshRouteId(route), pending: true })
+  async function openGroupDevice(route: DomainDeviceRoute, scope?: { domain: string; owner: MeshNetworkInspection['owner'] }) {
+    const target = route.endpoint, networkId = scope?.domain ?? matchingMesh?.network?.networkId
+    const owner = scope?.owner ?? matchingMesh?.owner
+    if (!target || !networkId || !owner) return
+    const routeId = scope ? JSON.stringify([scope.domain, meshRouteId(route)]) : meshRouteId(route)
+    setMeshOpening({ routeId, pending: true })
     try {
-      const receipt = await api.mesh.call('mesh.group.link', { networkId, peerId: route.originPeerId, serverId: route.serverId, ...target }, {
-        expectedOwner: matchingMesh.owner, ...(observeSeparate && separateMeshRuntime ? { separateRuntimeId: separateMeshRuntime } : {}),
+      const receipt = await api.mesh.call('mesh.group.link', { networkId, ...(scope ? { domain: scope.domain } : {}), peerId: route.originPeerId, serverId: route.serverId, ...target }, {
+        expectedOwner: owner, ...(!scope && observeSeparate && separateMeshRuntime ? { separateRuntimeId: separateMeshRuntime } : {}),
       })
       const result = await api.ui.openMeshDevice(savedDeviceLinkTarget(receipt.url, target.runtimeId))
       if (result && 'unavailable' in result) throw new Error(result.unavailable)
       setMeshOpening(undefined)
     } catch (cause) {
-      setMeshOpening({ routeId: meshRouteId(route), pending: false, issue: cause instanceof Error ? cause.message : String(cause) })
+      setMeshOpening({ routeId, pending: false, issue: cause instanceof Error ? cause.message : String(cause) })
     }
   }
   const meshDevices = remotePeers.length || meshIssue || mainGroup || separateGroup ? <section className={group ? 'cluster-machine-details cluster-mesh-group' : 'cluster-machine-details'} aria-label={group ? 'Mesh group devices' : 'Discovered Mesh nodes'}>
@@ -139,8 +183,27 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
       })}
     </ul>
   </section> : null
+  const multipleDomains = domainDirectory && domainDirectory.domains.length > 1 ? domainDirectory : undefined
+  const domainRows = useMemo(() => multipleDomains ? [...meshDomainDeviceRows(multipleDomains)] : [], [multipleDomains])
   return <div className="cluster-workspace cluster-devices" data-cluster-page="devices">
-    {group ? meshDevices : null}
+    {multipleDomains ? <section className="cluster-machine-details cluster-mesh-group" aria-label="Devices across Mesh networks">
+      <header className="cluster-machine-detail-heading"><h4>Mesh devices</h4><Button onClick={() => onNavigate('hosts')}>View in Mesh</Button></header>
+      {domainIssue ? <details className="field-hint"><summary>Showing the last confirmed Mesh networks</summary>{domainIssue}</details> : null}
+      <ul className="cluster-machine-paths">{domainRows.map(([id, row]) => <li key={id} className="cluster-machine-path cluster-discovered-device">
+        <div className="cluster-discovered-device__identity"><strong>{row.label}</strong>
+          {row.connections.map(({ domain, state, route, owner }) => {
+            const key = JSON.stringify([domain, route && meshRouteId(route)])
+            const opening = meshOpening?.routeId === key ? meshOpening : undefined
+            return <div key={key} className="cluster-machine-path-actions"><small>{domain} · {state}</small>
+              {route ? <Button type="button" onClick={() => void openGroupDevice(route, { domain, owner })} disabled={meshOpening?.pending}
+                aria-label={`Remote View ${row.label} on ${domain}`}>{opening?.pending ? 'Opening…' : 'Remote View'}</Button> : null}
+              {opening?.issue ? <small role="status">{opening.issue}</small> : null}
+            </div>
+          })}
+        </div>
+      </li>)}</ul>
+    </section> : null}
+    {group ? (multipleDomains ? null : meshDevices) : null}
     <ClusterMachinesPane hosts={config.hosts} devices={devices} active={observing} reveal={navigationRequest} relayEdges={relayEdges} pairedChecks={pairedChecks}
       relayIssue={relayIssue} directoryReading={reading} refreshRevision={resourceRefresh} onRefreshDirectory={refresh}
       separateMeshRuntime={separateMeshRuntime} onSeparateNode={separateMeshRuntime ? () => onNavigate('network-node', separateNodePublicationPrefix + separateMeshRuntime) : undefined}
@@ -156,7 +219,7 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
         {relayLink ? <MeshDeviceAccess /> : null}
       </div> : null}
       onConnections={hostId => onNavigate('network-node', 'connection', hostId)} />
-    {!group ? meshDevices : null}
+    {!group && !multipleDomains ? meshDevices : null}
     {unreadableLinks > 0 ? <p role="status" className="field-hint">{unreadableLinks === 1
       ? 'A saved device link needs its original complete address.'
       : `${unreadableLinks} saved device links need their original complete addresses.`}</p> : null}

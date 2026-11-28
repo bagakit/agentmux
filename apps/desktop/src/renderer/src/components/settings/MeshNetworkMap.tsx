@@ -99,6 +99,7 @@ type MeshMapView = 'geography' | 'connections' | 'list'
 /** The source's current network observation; selecting and arranging never changes network policy. */
 type MeshMapProps = {
   snapshot?: MeshNetworkInspection | undefined; active?: boolean; actions?: ReactNode; reading?: boolean; stale?: boolean
+  initialPeerId?: string | undefined
   onGateway?: (() => void) | undefined; savedTargets?: GatewayTargets | undefined; savedIssue?: string | undefined
   hosts?: readonly HostConfig[]; onDevice?: ((hostId: string) => void) | undefined; localClient?: boolean
   devices?: readonly SavedDevice[]; onSavedDevice?: ((id: string) => void) | undefined; onEndpointLocation?: ((id: string) => void) | undefined
@@ -108,7 +109,7 @@ type MeshMapProps = {
   locations?: MeshMapLocations | undefined; onLocation?: ((hostId: string) => void) | undefined
 }
 export function MeshNetworkMap({ snapshot, active = true, reading = false, stale = false, hosts = NO_HOSTS, onGeographicViewChange, ...props }: MeshMapProps) {
-  const [view, setView] = useState<MeshMapView>(props.localClient ? 'geography' : 'connections')
+  const [view, setView] = useState<MeshMapView>(props.localClient && !props.initialPeerId ? 'geography' : 'connections')
   useEffect(() => { onGeographicViewChange?.(view === 'geography') }, [view, onGeographicViewChange])
   const [savedId, selectSaved] = useState<string>()
   const source = snapshot ? meshTopologySource(snapshot) : undefined
@@ -120,13 +121,17 @@ export function MeshNetworkMap({ snapshot, active = true, reading = false, stale
   return <MeshTopologyExplorer key={sourceBoundary.key} {...props} snapshot={snapshot} active={active}
     hosts={hosts} view={view} setView={setView} savedId={savedId} selectSaved={selectSaved} reading={reading} stale={stale} />
 }
-function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, localClient, view, setView, locations, peerLocations, observedLocations, onPeerLocation, onLocation, devices = NO_DEVICES, onSavedDevice, onEndpointLocation, savedId, selectSaved, onGateway, savedTargets, savedIssue, reading, stale }: MeshMapProps & {
+function MeshTopologyExplorer({ snapshot, initialPeerId, active, actions, hosts, onDevice, localClient, view, setView, locations, peerLocations, observedLocations, onPeerLocation, onLocation, devices = NO_DEVICES, onSavedDevice, onEndpointLocation, savedId, selectSaved, onGateway, savedTargets, savedIssue, reading, stale }: MeshMapProps & {
   view: MeshMapView; setView: (view: MeshMapView) => void
   active: boolean; reading: boolean; stale: boolean; hosts: readonly HostConfig[]
   savedId: string | undefined; selectSaved: (id: string | undefined) => void
 }) {
   const model = useMemo(() => meshTopologyModel(snapshot), [snapshot])
-  const [selected, select] = useState<MeshTopologySelection>()
+  const [selected, select] = useState<MeshTopologySelection | undefined>(() => {
+    if (!initialPeerId) return undefined
+    const routes = model.routes.filter(route => route.originPeerId === initialPeerId)
+    return routes.length === 1 ? { kind: 'route', id: meshRouteId(routes[0]!) } : { kind: 'peer', id: initialPeerId }
+  })
   const [revealNode, setRevealNode] = useState<{ id: string }>()
   const [narrow, setNarrow] = useState(false)
   const ownPeerId = model.peers.find(peer => peer.own)?.id
