@@ -99,6 +99,73 @@ it('an explicit wire fence is checked before an early Hosted subscription even w
   expect(f.inner.kernel.stop).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 describe('one public service borrowed by a long-lived Runtime Host', () => {
+  it.each(['request', 'reply'] as const)('preserves direct submission and its receipt under local observation %s backpressure', async direction => {
+    const f = await hostedFixture(['source-agent', 'recipient-agent', 'typing-agent'])
+    const h = await endpoint({ coreClients: f.coreClients, hostedRuntime: () => f.hosted })
+    const connections = vi.spyOn(Socket.prototype, 'connect')
+    const sockets = () => connections.mock.contexts.filter((_, index) =>
+      (connections.mock.calls[index]![0] as { path?: string })?.path === h.path) as Socket[]
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: h.path } })
+    cleanups.push(() => rpc.dispose())
+    const client = await connectHostedAgentMux({ rpc })
+    cleanups.push(() => client.dispose())
+    expect(sockets()).toHaveLength(1)
+    const observation = sockets()[0]!
+    const hostRequests = vi.spyOn(f.hosted, 'call')
+    if (direction === 'request') {
+      // Legal JSON whitespace fills the real Unix writer. The observation
+      // frame then leaves subsequent requests waiting for drain.
+      observation.cork()
+      observation.write(' '.repeat(observation.writableHighWaterMark))
+    } else observation.pause()
+    let held = true
+    const peer = rpc.call('runtime.owner.identity', {}).then(() => { held = false })
+    const pending: Promise<unknown>[] = [peer]
+    const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+    const queue = new DurableAgentMuxMessageQueue(f.client.agentMessageQueuePath())
+    const send = (agentSessionId: string, prompt: string) => {
+      const key = { kind: 'prompt' as const, agentSessionId, expectedRun: { runId: 'run-' + agentSessionId }, submissionId: 'operation-' + agentSessionId }
+      const receipt = client.submitAgentPrompt({ agentSessionId, expectedRun: key.expectedRun, operationId: key.submissionId,
+        prompt, execution: 'immediate', admissionIntent: { kind: 'manual-actor' }, authorHuman: true })
+      const settled = vi.fn()
+      void receipt.then(settled, settled)
+      pending.push(receipt)
+      return async () => {
+        await vi.waitFor(() => expect(settled).toHaveBeenCalledTimes(1))
+        await expect(receipt).resolves.toMatchObject({ key, ref: { key }, persistence: 'confirmed' })
+        expect(await queue.inspectInput({ key })).toMatchObject({ intent: { key, source: { kind: 'prompt', prompt } } })
+      }
+    }
+    try {
+      if (direction === 'request') await vi.waitFor(() => expect(observation.writableLength).toBeGreaterThan(observation.writableHighWaterMark))
+      else await vi.waitFor(() => expect(hostRequests.mock.calls.some(([method]) => method === 'runtime.owner.identity')).toBe(true))
+      const first = send('source-agent', 'First original')
+      await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+      await first()
+      expect(sockets()).toHaveLength(2)
+      const prompts = sockets()[1]!
+      prompts.cork()
+      const second = send('recipient-agent', 'x'.repeat(prompts.writableHighWaterMark))
+      try {
+        await vi.waitFor(() => expect(prompts.writableNeedDrain).toBe(true))
+        const keyboard = client.writeAgent({ agentSessionId: 'typing-agent', expectedRun: { runId: 'run-typing-agent' }, source: 'user', data: 'a' })
+        pending.push(keyboard)
+        await vi.waitFor(() => expect(f.rawInput).toHaveBeenCalledWith('run-typing-agent', 'a'))
+        await expect(keyboard).resolves.toMatchObject({ runId: 'run-typing-agent' })
+        expect(submit).toHaveBeenCalledTimes(1)
+      } finally { prompts.uncork() }
+      await second()
+      expect(submit).toHaveBeenCalledTimes(2)
+      expect(sockets()).toHaveLength(3)
+      expect(held).toBe(true)
+    } finally {
+      if (direction === 'request') observation.uncork()
+      else observation.resume()
+      await Promise.allSettled(pending)
+    }
+    await peer
+    expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  })
   it('confirms input to two original Runs while the local observation socket is held', async () => {
     const f = await hostedFixture(), h = await endpoint({ coreClients: f.coreClients, hostedRuntime: () => f.hosted })
     const connections = vi.spyOn(Socket.prototype, 'connect')
