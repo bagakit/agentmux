@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../src/renderer/src/components/settings/ToolkitScriptEditor', () => ({ default: () => <textarea /> }))
+import { configOwnerFixture } from './helpers/config-owner-fixture'
 import { SettingsPanel, visibleSettingsSections } from '../src/renderer/src/components/SettingsPanel'
 import { settingsNavGroups } from '../src/renderer/src/components/settings/settings-modules'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
@@ -11,6 +12,7 @@ import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingClose } fro
 import { useAppStore } from '../src/renderer/src/store'
 import { applyConfigEdit } from '../src/shared/config-edit'
 import type { AppConfig } from '../src/shared/contracts'
+import { configureGoalsCommonActions } from '../src/main/settings-preferences-control'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
@@ -20,6 +22,24 @@ async function section(id: string) { await dom.click(`nav [data-settings-target=
 const pane = (id: string) => dom.container.querySelector<HTMLElement>(`[data-settings-pane="${id}"]`)!
 const checkbox = () => pane('goals').querySelector<HTMLInputElement>('[aria-label="Collapse common actions"]')!
 async function save(id: string) { await dom.click(`[data-settings-pane="${id}"] [data-settings-save-bar] button`) }
+function commonActionsTransaction() {
+  return vi.spyOn(api.config, 'configureGoalsCommonActions').mockImplementation(async input => {
+    const { owner } = await configOwnerFixture(useAppStore.getState().config!)
+    return configureGoalsCommonActions(owner, input)
+  })
+}
+
+async function openDestination(sectionId: string, name: string) {
+  await section(sectionId)
+  const action = Array.from(pane(sectionId).querySelectorAll('button')).find(button => button.textContent?.trim() === name)
+  expect(action, name).toBeDefined()
+  await act(async () => {
+    const details = action!.closest('details')
+    if (details) details.open = true
+    action!.click()
+  })
+}
+
 function transaction() {
   return vi.spyOn(api.config, 'save').mockImplementation(async (next, expected) => {
     const saved = applyConfigEdit(useAppStore.getState().config!, expected!, next)
@@ -57,11 +77,11 @@ it('real Shell route to Environments and back preserves visited Space draft with
 it('named management buttons consume original surface/floating owner without changing saved config or healthy Runs', async () => {
   const close = vi.fn(), write = transaction(), initial = useAppStore.getState()
   await dom.render(<SettingsPanel onClose={close} initialSection="space" />)
-  await section('survey'); await dom.click('[data-settings-pane=survey] .small-button')
+  await openDestination('survey', 'Open Survey')
   expect(useAppStore.getState().mainSurface).toBe('survey')
   await section('space'); await dom.click('[data-workflows-manage=topics]')
   expect(useAppStore.getState().mainSurface).toBe('workbench')
-  await section('mote'); await dom.click('[data-settings-pane=mote] .small-button')
+  await openDestination('mote', 'Open Motes')
   expect(readPmoTeamsTopicFloatingState().open).toBe(true)
   requestPmoTeamsTopicFloatingClose()
   expect(close).toHaveBeenCalledTimes(3)
@@ -73,6 +93,7 @@ it('named management buttons consume original surface/floating owner without cha
 
 it('Space save reaches actual project rail and Goals save reaches actual collapsed common actions', async () => {
   transaction()
+  const write = commonActionsTransaction()
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="space" />)
   await dom.click('input[name=space-rail-density][value=dense]'); await save('space')
   expect(useAppStore.getState().config!.projectRailDensity).toBe('dense')
@@ -80,22 +101,25 @@ it('Space save reaches actual project rail and Goals save reaches actual collaps
   expect(dom.container.querySelector('[data-rail-density=dense]')).not.toBeNull()
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="goals" />)
   await dom.click('[aria-label="Collapse common actions"]'); await save('goals')
+  expect(write).toHaveBeenCalledTimes(1)
+  await act(async () => { await write.mock.results[0]!.value })
   expect(useAppStore.getState().config!.goalsCommonActions?.collapsed).toBe(true)
   await dom.render(<GoalsCommonActions />)
   expect(dom.container.querySelector('.goals-common')).not.toBeNull()
-  expect(dom.container.querySelector('[aria-label="展开常用操作"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Expand common actions"]')).not.toBeNull()
 })
 
 it('Goals saves only authored collapsed field and preserves concurrent empty or reordered items', async () => {
-  const write = transaction()
+  const write = commonActionsTransaction()
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="goals" />)
   await dom.click('[aria-label="Collapse common actions"]')
   await act(async () => useAppStore.setState({ config: { ...useAppStore.getState().config!, goalsCommonActions: { items: [], collapsed: false }, copyPathsAsAbsolute: true } }))
   expect(checkbox().checked).toBe(true)
   await save('goals')
+  expect(write).toHaveBeenCalledTimes(1)
+  await act(async () => { await write.mock.results[0]!.value })
   expect(useAppStore.getState().config!.goalsCommonActions).toEqual({ items: [], collapsed: true })
   expect(useAppStore.getState().config!.copyPathsAsAbsolute).toBe(true)
-  expect(write).toHaveBeenCalledTimes(1)
   await section('focus'); await section('goals')
   expect(checkbox().checked).toBe(true)
 })
@@ -112,7 +136,7 @@ it('same-field conflict and durable failure retain the edited choice and expose 
   expect(pane('space').querySelector<HTMLInputElement>('input[value=dense]')!.checked).toBe(true)
   expect(pane('space').querySelector('[role=alert]')?.textContent).toContain('changed since')
   expect(live.projectRailDensity).toBe('default')
-  vi.mocked(api.config.save).mockRejectedValue(new Error('Controlled durable save failed'))
+  vi.spyOn(api.config, 'configureGoalsCommonActions').mockRejectedValue(new Error('Controlled durable save failed'))
   await section('goals'); await dom.click('[aria-label="Collapse common actions"]'); await save('goals')
   expect(checkbox().checked).toBe(true)
   expect(pane('goals').querySelector('[role=alert]')?.textContent).toContain('Controlled durable save failed')
@@ -121,15 +145,17 @@ it('same-field conflict and durable failure retain the edited choice and expose 
 
 it('pending Save keeps later input dirty and uses the original expected value', async () => {
   let finish!: (saved: AppConfig) => void
-  const write = vi.spyOn(api.config, 'save').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  const write = vi.spyOn(api.config, 'configureGoalsCommonActions').mockImplementation(() => new Promise(resolve => { finish = resolve }))
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="goals" />)
   await dom.click('[aria-label="Collapse common actions"]'); await save('goals')
   expect(pane('goals').textContent).toContain('Saving changes')
   await dom.click('[aria-label="Collapse common actions"]')
-  const [submitted, expected] = write.mock.calls[0]!
-  expect(submitted.goalsCommonActions?.collapsed).toBe(true)
-  expect(expected?.goalsCommonActions).toBeUndefined()
-  await act(async () => { useAppStore.setState({ config: submitted }); finish(submitted) })
+  const [request] = write.mock.calls[0]!
+  expect(request.directory?.collapsed).toBe(true)
+  expect(request.expected).toBeNull()
+  const { owner } = await configOwnerFixture(useAppStore.getState().config!)
+  const saved = await configureGoalsCommonActions(owner, request)
+  await act(async () => finish(saved))
   expect(checkbox().checked).toBe(false)
   expect(pane('goals').textContent).toContain('Unsaved changes')
 })

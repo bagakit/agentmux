@@ -20,7 +20,11 @@ const edits: Record<string, [string, string, string]> = {
 assert.ok(!mutant || edits[mutant], 'Only a declared owning-source mutation is supported')
 const sha = (value: string) => createHash('sha256').update(value).digest('hex')
 export default defineConfig({ root, cacheDir: resolve(evidence, 'cache'),
-  define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, resolve: { alias: aliases },
+  define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, resolve: { alias: [
+    // The native config owner needs the generated headless terminal bundle.
+    { find: '@agentmux/terminal-semantics/headless', replacement: resolve(root, 'packages/terminal-semantics/dist/headless.js') },
+    ...aliases
+  ] },
   plugins: [{ name: 'settings-workview-actual-owner', enforce: 'pre', resolveId: installedDependency,
     transform(input, id) {
       if (id.includes('?') || !id.startsWith(root + '/apps/desktop/src/')) return
