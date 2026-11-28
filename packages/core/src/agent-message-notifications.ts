@@ -110,6 +110,16 @@ export class AgentMuxMessageNotifications {
     this.preparationRetries.delete(agentSessionId)
   }
 
+  private reportUnavailableRead(agentSessionId: string, error: unknown, run: AgentMuxAgentSession['run']): void {
+    // This identity merges only observations. It never grants input or settles a claim.
+    const failure = JSON.stringify([run.runId, error instanceof AgentMuxError ? error.code : null,
+      error instanceof Error ? error.message : String(error)])
+    if (this.unavailableReads.get(agentSessionId) !== failure) {
+      this.unavailableReads.set(agentSessionId, failure)
+      this.deps.unavailable(agentSessionId, error, run)
+    }
+  }
+
   private scheduleRetry(agentSessionId: string, retry: PreparationRetry): void {
     const delay = NATIVE_PREPARATION_RETRY_DELAYS_MS[retry.next]
     if (delay === undefined || this.disposed || !this.deps.connected()) return
@@ -156,7 +166,21 @@ export class AgentMuxMessageNotifications {
     if (!observing()) return
     if (!pending) { this.forgetRecipient(agentSessionId); return }
     if (!wake.changed && !retryDue) return
-    const current = await this.deps.read(agentSessionId)
+    let current: AutomaticInputOpportunity | null
+    try { current = await this.deps.read(agentSessionId) }
+    catch (error) {
+      if (!observing()) return
+      if (!retry || this.preparationRetries.get(agentSessionId) !== retry) throw error
+      // The read failed before any claim. A due check can follow one already
+      // queued change, but repeated changes cannot renew the same retry.
+      this.reportUnavailableRead(agentSessionId, error, { runId: retry.runId })
+      if (retryDue) {
+        const queued = this.drains.get(agentSessionId)?.wake
+        if (!wake.changed && queued?.changed) queued.retry = retry
+        else this.scheduleRetry(agentSessionId, retry)
+      }
+      return
+    }
     if (!observing() || (!wake.changed && this.preparationRetries.get(agentSessionId) !== retry)) return
     // A turn-end path is carried by its own callback, and a recipient without a path waits for an
     // explicit notification. Both are known capabilities of a healthy Agent, not failed observations.
@@ -167,14 +191,7 @@ export class AgentMuxMessageNotifications {
       if (!wake.changed) return
     }
     if ('unavailable' in current) {
-      const error = current.unavailable
-      // This identity merges only observations. It never grants input or settles a claim.
-      const failure = JSON.stringify([session.run.runId, error instanceof AgentMuxError ? error.code : null,
-        error instanceof Error ? error.message : String(error)])
-      if (this.unavailableReads.get(agentSessionId) !== failure) {
-        this.unavailableReads.set(agentSessionId, failure)
-        this.deps.unavailable(agentSessionId, error, session.run)
-      }
+      this.reportUnavailableRead(agentSessionId, current.unavailable, session.run)
       if (retryDue && retry.runId === session.run.runId) this.scheduleRetry(agentSessionId, retry)
       return
     }
