@@ -31,6 +31,7 @@ export type BrowserColdDescriptor = {
 }
 
 const ambiguousBrowserRegion = 'The exact saved Browser Region is unavailable or ambiguous. Keep the original page and retry its connection.'
+const unknownBrowserAgent = 'The saved Browser Agent association is unconfirmed. You can use the page. Open Browser activity → Check Agent association, or select Choose Agent to hand over control.'
 
 export function browserColdDescriptor(graph: AgentMuxSpatialGraph | null, id: string): BrowserColdDescriptor {
   if (!graph) throw new Error('Saved Browser ownership is unconfirmed. The original Region is kept; retry its connection.')
@@ -58,15 +59,14 @@ function readColdBrowserDescriptor(id: string, data: SpatialJson | undefined, pl
   }
   // The saved association is metadata, never restored input permission or a live Run.
   let agent: BrowserColdDescriptor['agent']
-  let warning: string | undefined = data.agent === undefined
-    ? 'The saved Browser Agent association is unconfirmed. The page remains usable; ask the original Agent to read this exact Browser through its Browser tools before returning control.' : undefined
+  let warning = data.agent === undefined ? unknownBrowserAgent : undefined
   if (data.agent === null) agent = null
   else if (data.agent !== undefined) {
     if (!data.agent || typeof data.agent !== 'object' || Array.isArray(data.agent) ||
       Object.keys(data.agent).some(key => !['hostId', 'agentSessionId'].includes(key)) ||
       typeof data.agent.hostId !== 'string' || !data.agent.hostId.trim() ||
       typeof data.agent.agentSessionId !== 'string' || !data.agent.agentSessionId.trim()) {
-      warning = 'The saved Browser Agent association is unconfirmed. The page remains usable; restore its original association before returning control.'
+      warning = unknownBrowserAgent
     } else agent = { hostId: data.agent.hostId, agentSessionId: data.agent.agentSessionId }
   }
   const privateMode = data.mode === 'private'

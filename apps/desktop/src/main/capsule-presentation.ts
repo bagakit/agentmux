@@ -25,7 +25,7 @@ export async function createCapsuleBrowserDocument(ports: { inspect(capsuleId: s
   } else address = new URL(input.url)
   if (address.origin !== endpoint.origin) throw new Error('The requested address is not the original Capsule endpoint.')
   return await ports.browsers.create(input.id, address.href, input.workspaceId, undefined, 'normal', input.viewport, {
-    capsule, capsuleOrigin: endpoint.origin, ...(input.operationId ? { capsuleOpenOperationIds: [input.operationId] } : {}) })
+    agent: null, capsule, capsuleOrigin: endpoint.origin, ...(input.operationId ? { capsuleOpenOperationIds: [input.operationId] } : {}) })
 }
 
 type OpenParams = CapsuleParamsMap['capsule.open']

@@ -2574,7 +2574,8 @@ export async function registerIpc(args: {
         address = remote ? remote.capsuleOrigin + '/' : formatAmuxObjectLink(target.resource)
       } else remote = await remoteCapsules.document(address, capsuleId)
       if (remote) {
-        return await browsers.create(id, address, verifiedWorkspaceId, undefined, 'normal', viewport, { ...remote, ...(capsuleOpenOperationId ? { capsuleOpenOperationIds: [capsuleOpenOperationId] } : {}) })
+        return await browsers.create(id, address, verifiedWorkspaceId, undefined, 'normal', viewport, {
+          ...remote, agent: null, ...(capsuleOpenOperationId ? { capsuleOpenOperationIds: [capsuleOpenOperationId] } : {}) })
       }
       return await createCapsuleBrowserDocument({ inspect: capsuleId => capsuleClient.call('capsule.inspect', { capsuleId }), browsers },
         { id, url: address, workspaceId: verifiedWorkspaceId, rememberedProfileId, mode, viewport, capsuleId, operationId: capsuleOpenOperationId })
