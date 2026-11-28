@@ -231,7 +231,7 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 
 - 不用 `display: none`：被 `display: none` 的子树量不到尺寸，切回时要先重新 fit 一次才能显示正确的行列数。
 - 每个 region 都是 `position: absolute; inset: 0`：隐藏格不占文档流，不会把活动格挤变形。
-- xterm 实例保持存活，切回时没有需要重放的内容，也就不会出现恢复态。
+- 已挂载的 xterm 实例保持存活，切回可直接继续阅读。恢复后台 Tab 时，[SessionPane](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 在已确认退出的普通终端首次可见时才挂载历史读窗，按原 Run 读取。进程仍在运行或未确认时继续沿原附着路径。加载顺序见[冷启动按需恢复](../design/behavior/session-recovery.md#冷启动按需恢复p0-末位)。
 - `inert` 让隐藏格退出可交互树：Tab 键走不到，页内搜索也不会命中。
 - 切换显示 Workspace 同样只隐藏不卸载：[App.tsx](../../apps/desktop/src/renderer/src/App.tsx) 给非当前的工作面槽加 `.workspace-workbench-slot--parked`（整个工作面区域不可见时给外层加 `.workspace-workbench-registry--parked`），并设 `aria-hidden` 与 `inert`；[workbench-tabs.css](../../apps/desktop/src/renderer/src/styles/workbench-tabs.css) 让它们 `visibility: hidden` 并绝对定位叠放。这些停放槽与非活动 Region 一起使用 `clip-path: inset(50%)` 与 `content-visibility: hidden`（workbench.css），保留 DOM 与可测量的盒子，浏览器可跳过其后代的布局与绘制，后代动画暂停。
 
