@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 
 const root = resolve(import.meta.dirname, '../../..')
 const sourcePath = resolve(root, 'apps/desktop/scripts/browser-feedback-frame-binding-receipt.mjs')
-const testPath = resolve(root, 'apps/desktop/scripts/fixtures/browser-operation-feedback/frame-binding-receipt.test.mjs')
+const testPath = resolve(root, 'apps/desktop/scripts/fixtures/browser-operation-feedback/frame-binding-receipt.node-test.mjs')
 const output = resolve(process.argv[2])
 await mkdir(output, { recursive: true })
 const source = await readFile(sourcePath, 'utf8'), hash = bytes => createHash('sha256').update(bytes).digest('hex')

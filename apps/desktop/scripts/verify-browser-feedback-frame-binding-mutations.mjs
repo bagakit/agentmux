@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 const root = resolve(import.meta.dirname, '../../..')
 const source = join(root, 'apps/desktop/scripts/fixtures/browser-operation-feedback/frame-pixels.mjs')
-const test = join(root, 'apps/desktop/scripts/fixtures/browser-operation-feedback/frame-pixels.test.mjs')
+const test = join(root, 'apps/desktop/scripts/fixtures/browser-operation-feedback/frame-pixels.node-test.mjs')
 const out = resolve(process.argv[2] ?? join(root, "docs/reviews/evidence/browser-operation-feedback-frame-binding/source-attempt-1"))
 const original = await readFile(source, 'utf8'), sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const own = await mkdtemp(join(tmpdir(), 'amx-feedback-frame-source-'))

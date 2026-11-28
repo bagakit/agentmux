@@ -61,12 +61,12 @@ try {
     'apps/host/src/mote-directories.ts', 'apps/host/src/mote-directory-identity.mjs', 'apps/host/src/mote-directory-maintenance.mjs',
     'apps/desktop/scripts/migrate-topic-directories.mjs', 'apps/desktop/test/scratch-topic-directories.test.ts',
     'apps/desktop/test/space-role-soul-session.test.ts', 'apps/desktop/test/mote-conversation-identity.test.tsx',
-    'apps/desktop/test/file-explorer-open-as-project.integration.test.tsx', 'apps/desktop/test/topic-directory-migration.native.test.mjs', 'apps/desktop/test/rpc-client-observations.test.ts']) {
+    'apps/desktop/test/file-explorer-open-as-project.integration.test.tsx', 'apps/desktop/test/topic-directory-migration.native.node-test.mjs', 'apps/desktop/test/rpc-client-observations.test.ts']) {
     receipt.inputs[file] = hash(await readFile(join(repository, file)))
   }
   await run('native-build', ['apps/desktop/scripts/build-workspace-move-helper.mjs'])
   if (mode === '--restart') {
-    await run('two-process-native', ['--test', '--test-reporter=tap', 'apps/desktop/test/topic-directory-migration.native.test.mjs'], text => {
+    await run('two-process-native', ['--test', '--test-reporter=tap', 'apps/desktop/test/topic-directory-migration.native.node-test.mjs'], text => {
       assert.match(text, /# fail 0/); assert.match(text, /# tests [1-9]/); assert.match(text, /# skipped 0/)
     })
   } else {

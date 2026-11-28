@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 const root = resolve(new URL('../../../../..', import.meta.url).pathname), hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const entryPath = join(root, 'apps/desktop/scripts/verify-browser-input-history-native-receipt.mjs')
 const helperPath = join(root, 'apps/desktop/scripts/browser-input-history-component-evidence.mjs')
-const testPath = join(root, 'apps/desktop/scripts/fixtures/browser-input-history/component-native-consumer.test.mjs')
+const testPath = join(root, 'apps/desktop/scripts/fixtures/browser-input-history/component-native-consumer.node-test.mjs')
 const entry = await readFile(entryPath, 'utf8'), helper = await readFile(helperPath, 'utf8')
 const scratch = await mkdtemp(join(tmpdir(), 'agentmux-history-component-consumer-mutants-'))
 assert.ok(process.argv.length <= 4 && (!process.argv[3] || process.argv[3] === '--visual-only'), 'Only an output directory and --visual-only are accepted')

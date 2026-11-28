@@ -69,7 +69,7 @@ const checks = [
   { symbol: 'originalTopicAddress', definition: addresses, caller: 'apps/desktop/src/renderer/src/components/SpaceTopicsTree.tsx', anchor: 'originalTopicAddress(' }
 ]
 const files = [...new Set(['packages/identity/dist/runtime-source.js', schema, 'apps/host/src/mote-directory-identity.d.mts', scratch, directories, addresses,
-  observer, contentIdentity, ipc, test, config, 'apps/host/native/workspace-move.c', 'apps/desktop/test/topic-directory-migration.native.test.mjs',
+  observer, contentIdentity, ipc, test, config, 'apps/host/native/workspace-move.c', 'apps/desktop/test/topic-directory-migration.native.node-test.mjs',
   'apps/desktop/scripts/migrate-topic-directories.mjs', 'apps/desktop/scripts/verify-topic-directory-migration-mutations.mjs',
   'apps/desktop/scripts/verify-mote-topic-directories-mutations.mjs', 'apps/desktop/scripts/verify-mote-directory-identity.mjs', ...checks.flatMap(check => [check.definition, check.caller])])]
 const originals = Object.fromEntries(await Promise.all(files.map(async file => [file, await readFile(join(base, file))])))
@@ -144,7 +144,7 @@ try {
       redExit: red.code, restoredExit: restored.code })
     console.log(variant.id + ': assertion RED / restored GREEN')
   }
-  const native = await run('native-original', ['--test', '--test-reporter=spec', 'apps/desktop/test/topic-directory-migration.native.test.mjs'], base)
+  const native = await run('native-original', ['--test', '--test-reporter=spec', 'apps/desktop/test/topic-directory-migration.native.node-test.mjs'], base)
   green(native, 10)
   receipt.native = await runTopicDirectoryMigrationMutations({ repository: base, outputDirectory: attempt })
   const require = createRequire(join(base, 'package.json')), ts = require('typescript')

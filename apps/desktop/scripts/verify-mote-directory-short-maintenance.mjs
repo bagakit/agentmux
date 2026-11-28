@@ -111,7 +111,7 @@ try {
   for (const path of ['apps/desktop/src', 'apps/host/src', 'packages/core/src']) await tree(path)
   const copyTrees = ['apps/desktop/src', 'apps/desktop/test/fixtures', 'apps/host/src', 'apps/host/scripts', 'apps/host/native', 'packages/core/src', 'packages/core/test/helpers']
   await bind('packages/identity/dist/runtime-source.js')
-  const copyFiles = [test, oldTest, 'apps/desktop/test/mote-primary-directory.test.ts', 'apps/desktop/test/topic-directory-migration.native.test.mjs',
+  const copyFiles = [test, oldTest, 'apps/desktop/test/mote-primary-directory.test.ts', 'apps/desktop/test/topic-directory-migration.native.node-test.mjs',
     'apps/host/native/workspace-move.c', 'apps/desktop/scripts/migrate-topic-directories.mjs', 'apps/desktop/scripts/migrate-topic-directories.d.mts',
     'apps/desktop/scripts/build-workspace-move-helper.mjs', 'apps/desktop/scripts/verify-mote-directory-short-maintenance.mjs',
     'apps/desktop/scripts/verify-mote-directory-short-name.mjs', 'apps/desktop/package.json', 'apps/host/package.json', 'packages/core/package.json', 'tsconfig.base.json', 'vitest.setup.ts']
@@ -194,7 +194,7 @@ try {
   if (priorNative?.code === 0) {
     const bytes = await readFile(join(priorDirectory, priorNative.log)); assert.equal(hash(bytes), priorNative.logSha256)
     await writeFile(join(attempt, priorNative.log), bytes); receipt.runs.push({ ...priorNative, reusedExactSource: true })
-  } else green(await run('original-native-baseline', ['--test', '--test-reporter=spec', 'apps/desktop/test/topic-directory-migration.native.test.mjs']), 10)
+  } else green(await run('original-native-baseline', ['--test', '--test-reporter=spec', 'apps/desktop/test/topic-directory-migration.native.node-test.mjs']), 10)
   if (prior?.sourceQualified) {
     assert.equal(prior.types?.diagnosticCount, 0); assert.ok(Object.keys(prior.types.source).length)
     for (const [file, digest] of Object.entries(prior.types.source)) assert.equal(hash(await readFile(join(base, file))), digest, 'Actual type graph changed: ' + file)

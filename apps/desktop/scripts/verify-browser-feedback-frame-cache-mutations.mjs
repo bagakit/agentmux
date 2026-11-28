@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 const root = resolve(import.meta.dirname, '../../..'), source = join(root, 'apps/desktop/scripts/fixtures/browser-operation-feedback/frame-state.mjs')
-const test = join(root, 'apps/desktop/scripts/fixtures/browser-operation-feedback/frame-state.test.mjs')
+const test = join(root, 'apps/desktop/scripts/fixtures/browser-operation-feedback/frame-state.node-test.mjs')
 const out = join(root, "docs/reviews/evidence/browser-operation-feedback-frame-binding/source-cache")
 const original = await readFile(source, 'utf8'), sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const own = await mkdtemp(join(tmpdir(), 'amx-feedback-frame-cache-')), path = join(own, 'frame-state.mjs')

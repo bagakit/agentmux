@@ -16,7 +16,7 @@ describe('package installation boundary', () => {
     expect(packager).toContain('previous_install_trashed=')
     expect(packager).toContain('Could not install candidate or restore the previous application')
     expect(packager).not.toMatch(/rm\(destination,\s*\{\s*recursive:\s*true/)
-    // The Desktop prebuild covers declared workspace dependencies (desktop-build-closure.test.mjs).
+    // The Desktop prebuild covers declared workspace dependencies (desktop-build-closure.node-test.mjs).
     const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
     expect(manifest.dependencies['@agentmux/demand']).toBe('workspace:*')
     const candidateCopy = packager.indexOf("await run('cp', ['-cR', electronApp, stagedApp]")

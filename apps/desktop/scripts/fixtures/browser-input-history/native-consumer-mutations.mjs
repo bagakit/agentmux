@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 
 const root = resolve(new URL('../../../../..', import.meta.url).pathname)
 const sourcePath = resolve(root, 'apps/desktop/scripts/verify-browser-input-history-native-receipt.mjs')
-const testPath = resolve(root, 'apps/desktop/scripts/fixtures/browser-input-history/native-consumer.test.mjs')
+const testPath = resolve(root, 'apps/desktop/scripts/fixtures/browser-input-history/native-consumer.node-test.mjs')
 const output = resolve(process.argv[2] ?? "docs/reviews/evidence/browser-input-history-native-consumer-source/attempt-1")
 const source = await readFile(sourcePath, 'utf8'), hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const helperPath = resolve(root, 'apps/desktop/scripts/browser-input-history-component-evidence.mjs'), helper = await readFile(helperPath)
