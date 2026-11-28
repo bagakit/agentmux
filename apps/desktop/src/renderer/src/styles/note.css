@@ -29,12 +29,14 @@
 .note-unread-source { display: flex; align-items: center; gap: 12px; margin-top: 5px; }
 .note-unread-source > span { flex: 1; min-width: 0; }
 .note-editor { display: flex; flex-direction: column; min-height: 100%; max-width: var(--note-content-width, 760px); margin: 0 auto; padding: var(--sp-8); color: var(--text); }
-.note-original-editor .note-editor { min-height: 0; padding-bottom: var(--sp-3); }
+.note-original-editor .note-editor { min-height: 0; padding-block: var(--sp-4) var(--sp-3); }
 .note-original-editor .note-block-content { min-height: 96px; padding-bottom: var(--sp-2); }
 .note-original-editor .note-editor[data-note-empty="false"] .note-block-content { min-height: 0; }
-.note-editor__tools { flex: none; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-4); min-width: 0; margin-bottom: var(--sp-6); }
-.note-editor__tool-group { display: flex; align-items: center; gap: var(--sp-1); flex: none; }
-.note-editor__tool-group + .note-editor__tool-group { padding-left: var(--sp-3); border-left: 1px solid var(--line-soft); }
+.note-editor__tools { flex: none; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; margin-bottom: var(--sp-4); }
+.note-editor__tool-group { display: flex; align-items: center; flex: none; }
+.note-editor__tool-group + .note-editor__tool-group { padding-left: var(--sp-2); border-left: 1px solid var(--line-soft); }
+.note-editor__tools .note-rich-insert { flex-basis: 80px; width: 80px; background-color: transparent; border-color: transparent; }
+.note-editor__tools .note-rich-insert:is(:hover, :focus-visible) { background-color: var(--surface-2); border-color: var(--line); }
 .note-editor__body { flex: 1; min-width: 0; }
 .note-tool, .note-text-button { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); cursor: pointer; }
 .note-tool { flex: none; min-width: 28px; height: 28px; justify-content: center; padding: 0 var(--sp-2); }
@@ -80,8 +82,7 @@
 .note-invalid > .note-inline-link { min-height: 28px; }
 @container (max-width: 420px) {
   .note-editor { padding: var(--sp-5) var(--sp-4); }
-  .note-editor__tools { gap: var(--sp-3); margin-bottom: var(--sp-6); }
-  .note-editor__tool-group + .note-editor__tool-group { padding-left: var(--sp-2); }
+  .note-editor__tools { gap: var(--sp-1); }
   .note-reference-picker__row { flex-wrap: wrap; }
   .note-reference-picker__row > span { flex-basis: 100%; }
 }
@@ -93,7 +94,7 @@
 .note-editor[data-note-empty="true"] .note-block-content > p { position: relative; padding-bottom: 22px; }
 .note-editor[data-note-empty="true"] .note-block-content > p > .note-block-author { position: absolute; inset-block-start: calc(var(--note-font-size, var(--fs-prose)) * 1.85 + 4px); inset-inline-start: 0; margin-inline-start: 0; }
 
-.notebook-page-heading { max-width: var(--note-content-width, 760px); margin: 0 auto; padding: var(--sp-8) var(--sp-8) 0; }
+.notebook-page-heading { max-width: var(--note-content-width, 760px); margin: 0 auto; padding: var(--sp-6) var(--sp-8) 0; }
 .notebook-page-topline { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
 .notebook-breadcrumb { display: flex; flex: 1; align-items: center; gap: var(--sp-2); min-width: 0; border: 0; border-radius: var(--radius-sm); background: transparent; padding: var(--sp-2) 0; color: var(--text-3); font: var(--fs-meta)/1.5 var(--font-sans); cursor: pointer; }
 .notebook-breadcrumb > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -104,7 +105,7 @@
 .notebook-page-actions { display: flex; flex: none; align-items: center; gap: var(--sp-2); color: var(--text-3); }
 .notebook-page-actions .note-text-button { min-height: 28px; padding: 0 var(--sp-2); font: var(--fs-meta)/1.5 var(--font-sans); color: var(--text-3); }
 .notebook-page-actions .note-text-button:hover, .notebook-page-actions .note-text-button[aria-expanded="true"] { color: var(--text); background: var(--wash-1); }
-.note-participants .notebook-follow-action[aria-pressed="true"] { color: var(--text-2); }
+.notebook-page-actions .notebook-follow-action[aria-pressed="true"] { color: var(--text-2); }
 .notebook-follow-action[aria-pressed="true"] svg { fill: currentColor; fill-opacity: .12; }
 /* Saved editors and persistent followers share one secondary identity row. */
 .note-participants { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-3); min-width: 0; color: var(--text-3); }
@@ -117,7 +118,7 @@
 .note-participants__avatar .conversation-avatar { flex: none; }
 .note-participants__overflow { box-sizing: border-box; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 3px; background: var(--surface-1); color: var(--text-2); font: var(--fs-micro)/1 var(--font-sans); font-variant-numeric: tabular-nums; }
 .note-participants__uncertainty { flex: none; color: var(--text-3); }
-.note-participants .notebook-follow-action { margin-left: auto; padding: 0; min-height: 28px; color: var(--text-3); font: var(--fs-meta)/1.5 var(--font-sans); }
+.notebook-page-actions .note-participants__trigger { justify-content: center; min-width: 28px; min-height: 28px; }
 .note-participants__list { display: grid; gap: var(--sp-4); max-height: 280px; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-3) 2px 2px 0; margin: 0; list-style: none; }
 .note-participants__list li { display: flex; align-items: flex-start; gap: var(--sp-3); min-width: 0; }
 .note-participants__list .conversation-avatar { flex: none; margin-top: 1px; }
@@ -149,6 +150,10 @@
 .notebook-history small { font-size: 10px; color: var(--text-3); }
 .notebook-history-dot { margin-top: 5px; width: 5px; height: 5px; border: 1px solid var(--text-3); border-radius: 50%; flex: none; }
 @container (max-width: 420px) { .notebook-page-heading { padding: var(--sp-5) var(--sp-4) 0; } .notebook-page-actions { gap: var(--sp-1); } }
+@container (max-width: 320px) {
+  .notebook-page-actions .notebook-follow-action { min-width: 28px; justify-content: center; }
+  .notebook-follow-action > span { display: none; }
+}
 .note-editor { position: relative; }
 .note-inline-link-node { display: inline; }
 .note-inline-link { display: inline; padding: 0; border: 0; border-radius: 2px; background: transparent; color: var(--green); font: inherit; line-height: inherit; overflow-wrap: anywhere; text-align: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--green) 40%, transparent); text-underline-offset: 3px; cursor: pointer; }

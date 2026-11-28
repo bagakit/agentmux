@@ -1,4 +1,4 @@
-import { type ReactNode, type Ref } from 'react'
+import { type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { notebookFingerprint, type NotebookActor, type NoteResource } from '@agentmux/core/notebook-catalog'
 import type { FileDocument } from '../../../shared/contracts'
@@ -51,13 +51,13 @@ function Participant({ actor, self, detail, compact = false }: NoteParticipant &
 }
 
 /** A bounded summary, never a presence or online indicator. The full roster stays reachable. */
-export function NoteParticipantStack({ group, participants, unknown, self, expanded, onOpen, triggerRef }: {
+export function NoteParticipantStack({ group, participants, unknown, self, expanded, onOpen }: {
   group: 'Editors' | 'Followers'; participants: readonly NoteParticipant[]; unknown?: string | undefined; self: NotebookActor | null
-  expanded: boolean; onOpen: () => void; triggerRef: Ref<HTMLButtonElement>
+  expanded: boolean; onOpen: (trigger: HTMLButtonElement) => void
 }) {
-  return <button ref={triggerRef} type="button" className="note-participants__trigger" aria-label={`Page ${group.toLowerCase()}`} aria-expanded={expanded} title={unknown}
-    aria-description={unknown && !participants.length ? unknown : `${participants.length} ${group.toLowerCase()}${unknown ? ' confirmed; some authors are unknown' : ''}`} onClick={onOpen}>
-    <span className="note-participants__group">{group}</span>
+  return <button type="button" className="note-participants__trigger" aria-label={`Page ${group.toLowerCase()}`} aria-expanded={expanded} title={unknown}
+    aria-description={unknown && !participants.length ? unknown : `${participants.length} ${group.toLowerCase()}${unknown ? ' confirmed; some authors are unknown' : ''}`} onClick={event => onOpen(event.currentTarget)}>
+    {participants.length || !unknown ? <span className="note-participants__group">{group}</span> : null}
     {participants.length ? <span className="note-participants__stack">{participants.slice(0, 3).map(participant => <span className="note-participants__avatar" key={notebookFingerprint(participant.actor)}><Participant {...participant} self={self} compact /></span>)}
       {participants.length > 3 ? <span className="note-participants__overflow" aria-label={`${participants.length - 3} more ${group.toLowerCase()}`}>+{participants.length - 3}</span> : null}</span> : null}
     {unknown ? <UnknownIcon className="note-participants__uncertainty" size={12} /> : null}

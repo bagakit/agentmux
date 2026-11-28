@@ -24,7 +24,8 @@ const ThemeNavigationDisclosureIcon = semanticIconComponent('navigation.disclosu
 const ThemeActionMoveToFolderIcon = semanticIconComponent('action.move-to-folder')
 const ThemeObjectLinkIcon = semanticIconComponent('object.link')
 const ThemeObjectHistoryIcon = semanticIconComponent('object.history')
-const ThemeActionMoreIcon = semanticIconComponent('action.more')
+const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
+const ThemeObjectTeamIcon = semanticIconComponent('object.team')
 const ThemeActionRestoreIcon = semanticIconComponent('action.restore')
 const ThemeActionArchiveIcon = semanticIconComponent('action.archive')
 const ThemeActionSaveIcon = semanticIconComponent('action.save')
@@ -54,12 +55,14 @@ export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, sa
   const originalTitle = sourceTitle ?? page.title
   const operation = useNotebookOperation(), [title, setTitle] = useState(originalTitle), [editing, setEditing] = useState(false)
   const [panel, setPanel] = useState<'move' | 'sources' | 'history' | 'followers' | 'editors' | null>(null)
-  const optionsTrigger = useRef<HTMLButtonElement>(null), followersTrigger = useRef<HTMLButtonElement>(null), editorsTrigger = useRef<HTMLButtonElement>(null)
+  const optionsTrigger = useRef<HTMLButtonElement>(null), participantTrigger = useRef<HTMLButtonElement | null>(null)
   const participantPanel = useRef<HTMLElement>(null)
   useEffect(() => { if (visible && (panel === 'editors' || panel === 'followers')) participantPanel.current?.focus({ preventScroll: true }) }, [panel, visible])
   const followOperation = useNotebookOperation()
   const [self, setSelf] = useState<NotebookActor | null>(null), [actorIssue, setActorIssue] = useState<string | null>(null)
   const followers = page.followers ?? []
+  const editors = savedEditors?.editors ?? []
+  const unknownEditors = savedEditors ? savedEditors.unknown : 'Saved block authors are not confirmed for this file and revision.'
   const following = self !== null && followers.some(f => f.actor.kind === self.kind && f.actor.id === self.id)
   async function refreshActor() {
     try { setSelf(await api.notebooks.actor()); setActorIssue(null) }
@@ -125,8 +128,15 @@ export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, sa
   }
   function closePanel() {
     setPanel(null)
-    if (visible) (panel === 'followers' ? followersTrigger : panel === 'editors' ? editorsTrigger : optionsTrigger).current?.focus({ preventScroll: true })
+    const trigger = panel === 'followers' || panel === 'editors' ? participantTrigger.current : null
+    if (visible) (trigger?.isConnected ? trigger : optionsTrigger.current)?.focus({ preventScroll: true })
   }
+  function toggleRoster(kind: 'editors' | 'followers', trigger: HTMLButtonElement | null) {
+    participantTrigger.current = trigger
+    setPanel(panel === kind ? null : kind)
+  }
+  const editorSummary = <NoteParticipantStack group="Editors" participants={editors} unknown={unknownEditors} self={self}
+    expanded={panel === 'editors'} onOpen={trigger => toggleRoster('editors', trigger)} />
   const panelHeading = (title: string) => <div className="notebook-page-panel-heading"><h3>{title}</h3><button type="button" className="note-text-button" aria-label={`Close ${title.toLowerCase()}`} onClick={closePanel}>Close</button></div>
   return <header className="notebook-page-heading" aria-label="Page details">
     <div className="notebook-page-topline"><button className="notebook-breadcrumb" title={book?.name ?? page.notebookId} onClick={() => {
@@ -134,14 +144,20 @@ export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, sa
       void presentKnowledgeSurface('recall', useAppStore.getState().setMainSurface, { inputPolicy: 'target', sourceDocument })
     }}><span>{book?.name ?? page.notebookId}</span><ThemeNavigationDisclosureIcon size={12} /></button>
     <div className="notebook-page-actions">
-      <Menu.Root modal={false} open={visible && menuOpen} onOpenChange={setMenuOpen}><Menu.Trigger asChild><button ref={optionsTrigger} type="button" className="note-text-button" aria-label="Page options" title="Page options"><ThemeActionMoreIcon size={15} /></button></Menu.Trigger>
-        <Menu.Portal><Menu.Content className="tab-context-menu" align="end" sideOffset={4} collisionPadding={8} onCloseAutoFocus={event => { if (!visible) event.preventDefault() }}>
+      {!editors.length ? editorSummary : null}
+      <button type="button" className="note-text-button notebook-follow-action" aria-label={following ? 'Unfollow page' : 'Follow page'} title={following ? 'Unfollow page' : 'Follow page'} aria-pressed={self === null ? undefined : following}
+        disabled={followOperation.busy || Boolean(followOperation.issue)} onClick={() => void followOperation.run({ kind: following ? 'unfollow' : 'follow', noteId: page.noteId })}>
+        <ThemeObjectBookmarkIcon size={13} /><span>{following ? 'Following' : 'Follow'}</span>
+      </button>
+      <Menu.Root modal={false} open={visible && menuOpen} onOpenChange={setMenuOpen}><Menu.Trigger asChild><button ref={optionsTrigger} type="button" className="note-text-button" aria-label="Page options" title="Page options">Page<ThemeNavigationDownIcon size={13} /></button></Menu.Trigger>
+        <Menu.Portal><Menu.Content className="tab-context-menu" align="end" sideOffset={4} collisionPadding={8} onCloseAutoFocus={event => { if (!visible || participantPanel.current === sourceDocument.activeElement) event.preventDefault() }}>
           <Menu.Group aria-label="Page organization"><Menu.Item className="tab-context-menu__item" aria-label="Move page" onSelect={() => openPanel('move')}><ThemeActionMoveToFolderIcon size={14} /><span>Move page</span></Menu.Item></Menu.Group>
           <Menu.Separator className="tab-context-menu__separator" />
           <Menu.Group aria-label="Page information">
             <Menu.Item className="tab-context-menu__item" onSelect={() => void copyRecallLink(page.noteId, undefined, page.resource)}><ThemeObjectLinkIcon size={14} /><span>Copy Note link</span></Menu.Item>
             <Menu.Item className="tab-context-menu__item" aria-label="Page sources" onSelect={() => openPanel('sources')}><ThemeObjectLinkIcon size={14} /><span>Sources{page.sources.length ? ` · ${page.sources.length}` : ''}</span></Menu.Item>
             <Menu.Item className="tab-context-menu__item" aria-label="Page activity" onSelect={() => openPanel('history')}><ThemeObjectHistoryIcon size={14} /><span>Page activity</span></Menu.Item>
+            {!followers.length ? <Menu.Item className="tab-context-menu__item" aria-label="Page followers" onSelect={() => toggleRoster('followers', optionsTrigger.current)}><ThemeObjectTeamIcon size={14} /><span>Followers</span></Menu.Item> : null}
           </Menu.Group>
           <Menu.Separator className="tab-context-menu__separator" />
           <Menu.Group aria-label="Page lifecycle">
@@ -156,15 +172,10 @@ export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, sa
     <TextInput className="notebook-page-title" aria-label="Page title" title={title} value={title} placeholder="Untitled note" disabled={operation.busy || Boolean(operation.issue)}
       onFocus={() => setEditing(true)} onChange={event => setTitle(event.target.value)} onBlur={() => { setEditing(false); if (cancelTitle.current) { cancelTitle.current = false; return } void rename() }}
       onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } if (event.key === 'Escape') { cancelTitle.current = true; setTitle(originalTitle); event.currentTarget.blur() } }} />
-    <div className="note-participants" aria-label="Note participants">
-      <NoteParticipantStack group="Editors" participants={savedEditors?.editors ?? []} unknown={savedEditors?.unknown ?? (savedEditors ? undefined : 'Saved block authors are not confirmed for this file and revision.')} self={self}
-        triggerRef={editorsTrigger} expanded={panel === 'editors'} onOpen={() => setPanel(panel === 'editors' ? null : 'editors')} />
-      <NoteParticipantStack group="Followers" participants={followers} self={self} triggerRef={followersTrigger} expanded={panel === 'followers'} onOpen={() => setPanel(panel === 'followers' ? null : 'followers')} />
-      <button type="button" className="note-text-button notebook-follow-action" aria-label={following ? 'Unfollow page' : 'Follow page'} aria-pressed={self === null ? undefined : following}
-        disabled={followOperation.busy || Boolean(followOperation.issue)} onClick={() => void followOperation.run({ kind: following ? 'unfollow' : 'follow', noteId: page.noteId })}>
-        <ThemeObjectBookmarkIcon size={13} /><span>{following ? 'Following' : 'Follow'}</span>
-      </button>
-    </div>
+    {editors.length || followers.length ? <div className="note-participants" aria-label="Note participants">
+      {editors.length ? editorSummary : null}
+      {followers.length ? <NoteParticipantStack group="Followers" participants={followers} self={self} expanded={panel === 'followers'} onOpen={trigger => toggleRoster('followers', trigger)} /> : null}
+    </div> : null}
     {sourceTitle !== undefined && sourceTitle !== page.title ? <div className="notebook-change-issue" role="status">
       {sourceDirty ? <>Draft title differs from the page list. Page list title: {page.title}. This draft is not saved yet.</>
         : <>Saved file title differs from the page list. Page list title: {page.title}.</>}
@@ -179,8 +190,8 @@ export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, sa
       {panelHeading('Editors')}
       <p>Creators and most recent editors of the saved blocks. This is not a complete edit history or a list of people currently viewing this page.</p>
       {sourceDirty ? <p>This draft is not saved yet. Editors shown here belong to the saved version.</p> : null}
-      {savedEditors?.unknown || !savedEditors ? <p role="status">{savedEditors?.unknown ?? 'Saved block authors are not confirmed for this file and revision.'}</p> : null}
-      <NoteParticipantList participants={(savedEditors?.editors ?? []).map(editor => ({ actor: editor.actor, detail: `Created ${editor.createdBlocks} · Last edited ${editor.lastEditedBlocks}` }))} self={self} />
+      {unknownEditors ? <p role="status">{unknownEditors}</p> : null}
+      <NoteParticipantList participants={editors.map(editor => ({ actor: editor.actor, detail: `Created ${editor.createdBlocks} · Last edited ${editor.lastEditedBlocks}` }))} self={self} />
       {onCheckOriginal ? <button type="button" className="note-text-button" onClick={onCheckOriginal}>Check saved authors</button> : null}
     </section> : null}
     {panel === 'followers' ? <section className="notebook-page-panel notebook-followers note-participants__panel" ref={participantPanel} aria-label="Note followers" tabIndex={-1} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePanel() } }}>

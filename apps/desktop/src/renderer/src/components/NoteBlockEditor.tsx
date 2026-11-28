@@ -362,6 +362,10 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
         editor.state.doc.descendants((node, pos) => { if (node.attrs.blockId === blockId) { blockPosition = pos; position = node.isTextblock ? pos + 1 : pos; textblock = node.isTextblock; return false } })
         if (position === null) return false
         if (reveal && !desktopElementVisible(editor.view.dom)) return false
+        // Passive restoration knows only the block. A retained text selection
+        // inside that exact block is more precise, even while Source has focus.
+        const current = editor.state.selection
+        if (!focus && !reveal && textblock && isTextSelection(current) && current.$from.parent.attrs.blockId === blockId) return true
         let unfolded = false
         if (reveal) {
           const at = editor.state.doc.resolve(position)
