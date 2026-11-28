@@ -7,6 +7,7 @@ import { getDeviceWorkface } from '@mobile/recovery/device-workface'
 import type { MobileConnection } from '@mobile/conversation/use-hosted-conversation'
 import { AgentMuxError } from '../../../../../packages/core/src/errors'
 import { tierReadingInput, tierReadingReceipt } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
+import { originalCursorForms } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/earlier-frame.mjs'
 import { mountThemeRuntime } from '@agentmux/client-ui/theme'
 import '@agentmux/client-ui/styles.css'
 import '@mobile/mobile.css'
@@ -86,9 +87,9 @@ async function connect() {
       const started = performance.now(), input = tierReadingInput(args[0], setup.scene)
       const published = method === 'readAgentConversation' && typeof input.cursor === 'string' && input.cursor
         ? conversationReads.findLast(read => read.complete && read.hostId === input.hostId &&
-          read.agentSessionId === input.agentSessionId && read.olderCursor === input.cursor) : undefined
+          read.agentSessionId === input.agentSessionId && originalCursorForms(read.olderCursor).includes(input.cursor)) : undefined
       const earlierWindow = published ? { hostId: published.hostId, agentSessionId: published.agentSessionId,
-        windowId: published.windowId, revision: published.revision, olderCursor: published.olderCursor } : null
+        windowId: published.windowId, revision: published.revision, cursors: originalCursorForms(published.olderCursor) } : null
       const page = await Reflect.apply(original, client, [input, args[1]]) as Awaited<ReturnType<typeof original>>
       conversationReads.push({ method, started, finished: performance.now(), hostId: page.hostId, agentSessionId: page.agentSessionId,
         requestCursor: input.cursor ?? null, earlierWindow,

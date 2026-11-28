@@ -45,17 +45,15 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
   const until=async(code,label=code)=>{for(let i=0;i<240;i++){const result=await read(code);if(result)return result;await pause(35)}throw Error('Original Mobile condition absent: '+label)}
   const sample=async name=>{await pause(80);const state=await read(`(()=>{const feed=document.querySelector('.mobile-conversation__reading'),bounds=feed.getBoundingClientRect();return {facts:mobileReading.facts(),nodes:feed.querySelectorAll('*').length,bodies:feed.querySelectorAll('.log-turn__body:not(.conversation-progressive-body__placeholder)').length,markdown:feed.querySelectorAll('[data-markdown-root],.md-paragraph').length,scroll:{top:feed.scrollTop,height:feed.scrollHeight,client:feed.clientHeight},visible:[...feed.querySelectorAll('[data-native-record-id]')].filter(n=>{const r=n.getBoundingClientRect();return r.bottom>bounds.top&&r.top<bounds.bottom}).map(n=>n.getAttribute('data-native-record-id')),editor:document.querySelector('[contenteditable=true]')?.textContent,overflow:document.querySelector('.mobile-app').scrollWidth>document.querySelector('.mobile-app').clientWidth}})()`);result.samples.push({name,...state});return state}
   const capture=async name=>{const file=`${scene}-${phase}-mobile-${name}.png`;await writeFile(join(evidence,file),(await win.webContents.capturePage()).toPNG());result.images.push(file)}
-  const tap=async (selector,{skipDisabled=false}={})=>{
-    await read(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({block:'nearest'})`)
-    const point=await read(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});if(!node)throw Error('Original control missing');const r=node.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;const hit=document.elementFromPoint(x,y);if(hit!==node&&!node.contains(hit))throw Error('Original control covered');return{x,y,disabled:!!node.disabled}})()`)
-    if(skipDisabled&&point.disabled)return false
+  const tap=async (selector,block='nearest')=>{
+    await read(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({block:${JSON.stringify(block)}})`)
+    const point=await until(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});if(!node)return null;const r=node.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;const hit=document.elementFromPoint(x,y);return hit===node||node.contains(hit)?{x,y,disabled:!!node.disabled}:null})()`, 'The original control accepts a native hit: '+selector)
     assert.equal(point.disabled,false)
     await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y,radiusX:1,radiusY:1,force:1,id:1}]})
     await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await pause(90)
-    result.operations.push({type:'tap',selector});return true
+    result.operations.push({type:'tap',selector})
   }
-  const button=async (label,options)=>{const id=await read(`(()=>{const n=[...document.querySelectorAll('.mobile-conversation button')].find(n=>n.getClientRects().length&&(n.textContent.trim()===${JSON.stringify(label)}||n.getAttribute('aria-label')===${JSON.stringify(label)}));if(!n)throw Error('Original named button absent: '+${JSON.stringify(label)});n.dataset.mobileProofControl='active';return '[data-mobile-proof-control=active]'})()`);try{return await tap(id,options)}finally{await read(`document.querySelector('[data-mobile-proof-control=active]')?.removeAttribute('data-mobile-proof-control')`)}}
-  const wheel=async dy=>{const p=await read(`(()=>{const r=document.querySelector('.mobile-conversation__reading').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseWheel',...p,deltaY:dy,deltaX:0});await pause(100)}
+  const button=async label=>{const id=await read(`(()=>{const n=[...document.querySelectorAll('.mobile-conversation button')].find(n=>n.getClientRects().length&&(n.textContent.trim()===${JSON.stringify(label)}||n.getAttribute('aria-label')===${JSON.stringify(label)}));if(!n)throw Error('Original named button absent: '+${JSON.stringify(label)});n.dataset.mobileProofControl='active';return '[data-mobile-proof-control=active]'})()`);try{await tap(id)}finally{await read(`document.querySelector('[data-mobile-proof-control=active]')?.removeAttribute('data-mobile-proof-control')`)}}
   try {
     win.webContents.on('console-message',event=>{if(event.level==='error')result.errors.push({kind:'console',message:event.message})})
     win.webContents.on('preload-error',(_event,_path,error)=>result.errors.push({kind:'preload',message:error.message,stack:error.stack}))
@@ -122,32 +120,22 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     }
     await capture('current')
     for(let demand=0;demand<3;demand++){
+      await until(`document.querySelector('.mobile-reading-action')?.disabled===false`, 'The original Earlier control is ready')
       const before=await read(`(()=>{const receipts=mobileReading.facts().conversationReads,source=receipts.findLast(r=>r.hostId==='local'&&r.agentSessionId===${JSON.stringify(mobile.agentSessionId)}&&r.complete);return {ids:[...document.querySelectorAll('[data-native-record-id]')].map(n=>n.dataset.nativeRecordId),started:performance.now(),windowId:source?.windowId,revision:source?.revision,olderCursor:source?.olderCursor,receiptCount:receipts.length}})()`)
       assert.equal(typeof before.olderCursor,'string','The original accepted source supplies the next older cursor')
-      await wheel(-900);await wheel(-900)
-      let clicked=false,progress=null
-      for(let attempt=0;attempt<240;attempt++){
-        const state=await read(`(()=>{
+      await button('更早消息')
+      const progress=await until(`(()=>{
           const before=${JSON.stringify(before)},facts=mobileReading.facts(),ids=[...document.querySelectorAll('[data-native-record-id]')].map(n=>n.dataset.nativeRecordId);
           const own=r=>r.hostId==='local'&&r.agentSessionId===${JSON.stringify(mobile.agentSessionId)};
           const receipts=facts.conversationReads.slice(before.receiptCount);
           const receipt=receipts.find(r=>own(r)&&r.method==='readAgentConversation'&&r.finished>before.started&&
             r.earlierWindow&&own(r.earlierWindow)&&r.earlierWindow.windowId===before.windowId&&r.earlierWindow.revision>=before.revision&&
-            r.requestCursor===r.earlierWindow.olderCursor&&r.windowId===r.earlierWindow.windowId&&r.revision>=r.earlierWindow.revision);
+            r.earlierWindow.cursors.includes(r.requestCursor)&&r.windowId===r.earlierWindow.windowId&&r.revision>=r.earlierWindow.revision);
           const complete=receipt&&receipts.find(r=>own(r)&&r.windowId===receipt.windowId&&r.revision===receipt.revision&&r.complete);
           const originalId=receipt&&receipts.filter(r=>own(r)&&r.windowId===receipt.windowId&&r.revision===receipt.revision).flatMap(r=>r.nativeIds).find(id=>!before.ids.includes(id)&&ids.includes(id));
-          const pending=facts.reads.filter(r=>!r.finished&&r.method==='runtime.invoke'&&['readAgentConversation','readConversationChanges'].includes(r.params?.invocation?.method)&&r.params.invocation.args[0].hostId==='local'&&r.params.invocation.args[0].agentSessionId===${JSON.stringify(mobile.agentSessionId)}).map(r=>({method:r.params.invocation.method,started:r.started}));
-          const button=[...document.querySelectorAll('.mobile-reading-action')].find(n=>n.textContent==='更早消息');
-          return {readable:!!complete&&!!originalId,receipt:complete&&originalId?{windowId:receipt.windowId,revision:receipt.revision,requestCursor:receipt.requestCursor,originalId}:null,pending,exists:!!button,disabled:button?button.disabled:null};
-        })()`)
-        result.earlierDemand={demand,before,clicked,state}
-        if(state.readable){progress=state.receipt;break}
-        assert.equal(state.exists,true,'The controlled original source provides three earlier pages')
-        if(!clicked&&!state.pending.length&&!state.disabled)clicked=await button('更早消息',{skipDisabled:true})
-        await pause(35)
-      }
-      assert.ok(progress,'This earlier demand must finish its original source read and present a new original native record')
-      result.operations.push({type:'earlier-readable',demand,mode:clicked?'manual':'already-reading',receipt:progress,latency:await read('performance.now()')-before.started})
+          return complete&&originalId?{windowId:receipt.windowId,revision:receipt.revision,requestCursor:receipt.requestCursor,originalId}:null;
+        })()`, 'The Earlier tap finishes its original source read and presents a new original record')
+      result.operations.push({type:'earlier-readable',demand,mode:'manual',receipt:progress,latency:await read('performance.now()')-before.started})
       await sample('earlier-'+demand)
     }
     await capture('earlier')
@@ -158,10 +146,10 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
       const own=r=>r.hostId==='local'&&r.agentSessionId===${JSON.stringify(mobile.agentSessionId)};
       const complete=receipts.findLast(r=>own(r)&&r.complete);
       if(!complete)return null;
-      const frame=receipts.filter(r=>own(r)&&r.windowId===complete.windowId&&r.revision===complete.revision);
+      const acceptedOriginal=receipts.some(r=>own(r)&&r.windowId===complete.windowId&&r.revision<=complete.revision&&r.nativeIds.includes(${JSON.stringify(latestNativeId)}));
       const feed=document.querySelector('.mobile-conversation__reading'),presented=[...feed.querySelectorAll('[data-native-record-id]')].some(n=>n.dataset.nativeRecordId===${JSON.stringify(latestNativeId)});
       const pending=facts.reads.some(r=>!r.finished&&r.method==='runtime.invoke'&&['readAgentConversation','readConversationChanges'].includes(r.params?.invocation?.method)&&r.params.invocation.args[0].hostId==='local'&&r.params.invocation.args[0].agentSessionId===${JSON.stringify(mobile.agentSessionId)});
-      return !pending&&presented&&feed.scrollHeight-feed.clientHeight-feed.scrollTop<=2&&frame.some(r=>r.nativeIds.includes(${JSON.stringify(latestNativeId)}))?{windowId:complete.windowId,revision:complete.revision,complete:complete.complete,nativeCut:complete.nativeCut,anchor:complete.anchor,navigation:complete.navigation,originalId:${JSON.stringify(latestNativeId)},mode:receipts.slice(${beforeCurrent.receiptCount}).some(r=>own(r)&&r.requestCursor===null)?'refreshed':'retained-live-frame',tailDistance:feed.scrollHeight-feed.clientHeight-feed.scrollTop}:null;
+      return !pending&&presented&&feed.scrollHeight-feed.clientHeight-feed.scrollTop<=2&&acceptedOriginal?{windowId:complete.windowId,revision:complete.revision,complete:complete.complete,nativeCut:complete.nativeCut,anchor:complete.anchor,navigation:complete.navigation,originalId:${JSON.stringify(latestNativeId)},mode:receipts.slice(${beforeCurrent.receiptCount}).some(r=>own(r)&&r.requestCursor===null)?'refreshed':'retained-live-frame',tailDistance:feed.scrollHeight-feed.clientHeight-feed.scrollTop}:null;
     })()`
     await until(`!!${currentProgress}`,'the actual Current action presents its complete original current frame at the tail')
     const current=await read(currentProgress)
@@ -196,13 +184,34 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     await read('getSelection().removeAllRanges()')
     await until(`[...document.querySelectorAll('.mobile-conversation__reading [data-native-record-id]')].some(n=>n.dataset.nativeRecordId===${JSON.stringify(recordId)})`,'the original appended native record is presented after the selection releases')
     result.operations.push({type:'append-presented',recordId,windowId:appendReceipt.windowId,revision:appendReceipt.revision})
-    const copy=await read(`(()=>{const b=originalMobileSelection.body.closest('[data-message-id]')?.querySelector('[aria-label="Copy message"]');if(!b)return false;b.dataset.mobileProofCopy='true';return true})()`)
-    assert.equal(copy,true,'An actual original message exposes whole-body Copy')
+    const copyMenu=await read(`(()=>{
+      const trigger=originalMobileSelection.body.closest('[data-message-id]')?.querySelector('.conversation-actions-trigger');
+      if(!trigger)return false;
+      trigger.dataset.mobileProofCopyMenu='true';return true;
+    })()`)
+    assert.equal(copyMenu,true,'The original long message has its own touch action menu')
+    await tap('[data-mobile-proof-copy-menu=true]','center')
+    await until(`(()=>{
+      const trigger=document.querySelector('[data-mobile-proof-copy-menu=true]');
+      const panel=trigger?.getAttribute('aria-controls')&&document.getElementById(trigger.getAttribute('aria-controls'));
+      const copy=[...(panel?.querySelectorAll('[role="menuitem"]')??[])].find(item=>item.textContent.trim()==='复制完整消息');
+      if(!copy)return null;
+      copy.dataset.mobileProofCopy='true';return true;
+    })()`, 'The exact original touch menu offers whole-message Copy')
+    const copiesBefore=await read('mobileReading.facts().copies.length')
     await tap('[data-mobile-proof-copy=true]')
-    await until(`document.querySelector('[data-mobile-proof-copy=true]')?.getAttribute('aria-label') === 'Message copied'`,'actual copy confirmation')
+    await until(`mobileReading.facts().copies.length===${copiesBefore}+1&&document.querySelector('[data-mobile-proof-copy-menu=true]')?.getAttribute('aria-expanded')==='false'`,'The original menu closes and confirms one copy')
     const copied=await read('mobileReading.facts().copies.at(-1)');assert.ok(copied.includes(selected.text));result.operations.push({type:'copy',characters:copied.length,selectedOriginalIncluded:true,privateClipboardSink:true})
-    const group=await read(`(()=>{const n=document.querySelector('.conversation-record-process .wf-head');if(!n)return false;n.dataset.mobileProofProcess='true';return true})()`)
-    if(group){await tap('[data-mobile-proof-process=true]');await sample('expanded-process');await capture('expanded-process')}
+    const group=await read(`(()=>{
+      const feed=document.querySelector('.mobile-conversation__reading');
+      const heading=[...feed.querySelectorAll('.wf-head[aria-expanded="false"]')].find(node=>node.checkVisibility()&&!node.closest('[inert]'));
+      if(!heading)return false;
+      heading.dataset.mobileProofProcess='true';return true;
+    })()`)
+    assert.equal(group,true,'The original reading frame offers a reachable folded process')
+    await tap('[data-mobile-proof-process=true]','center')
+    await until(`document.querySelector('[data-mobile-proof-process=true]')?.getAttribute('aria-expanded')==='true'`,'A native touch opens the original process')
+    await sample('expanded-process');await capture('expanded-process')
     await tap('.mobile-reading-latest')
     await until(`(()=>{const feed=document.querySelector('.mobile-conversation__reading');return feed.scrollHeight-feed.clientHeight-feed.scrollTop<=2})()`,'the actual Current action returns the accepted live window to its tail')
     await sample('returned-current');await capture('returned-current')
