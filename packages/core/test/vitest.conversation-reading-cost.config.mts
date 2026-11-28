@@ -8,9 +8,20 @@ const root = resolve(import.meta.dirname, '../../..')
 export default defineConfig({ ...original, cacheDir: '.cache/conversation-reading-cost', resolve: { alias: { ...conversationSourceAliases, '@agentmux/core/conversation': resolve(root, 'packages/core/src/conversation.ts') } }, plugins: [...original.plugins ?? [], {
   name: 'actual-conversation-work-counters', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (!['packages/core/src/conversation-outline.ts', 'packages/core/src/conversation-reader.ts', 'packages/core/src/conversation-changes.ts', 'packages/core/src/native-jsonl-history-reader.ts', 'packages/conversation/src/conversation-stream.ts'].includes(path)) return
+    if (!['packages/core/src/conversation.ts', 'packages/core/src/session-user-messages.ts', 'packages/core/src/conversation-outline.ts', 'packages/core/src/conversation-reader.ts', 'packages/core/src/conversation-changes.ts', 'packages/core/src/native-jsonl-history-reader.ts', 'packages/conversation/src/conversation-stream.ts'].includes(path)) return
     let code = source
     const counter = (field: string) => `const probe = Reflect.get(globalThis, '__amuxConversationCost'); if (probe) probe.${field}++;`
+    if (path.endsWith('/conversation.ts')) {
+      const target = 'const original = record.original, item = original.item'
+      if (code.split(target).length !== 2) throw Error('Missing unique reading record adapter')
+      code = code.replace(target, counter('adaptations') + '\n    ' + target)
+    }
+    if (path.endsWith('/session-user-messages.ts')) {
+      for (const target of ['const content = sessionUserMessageText(item.contentParts, item.questionAnswers)', 'const questionAnswers = readCapturedHumanQuestionReply(item)?.answers']) {
+        if (code.split(target).length !== 2) throw Error('Missing unique source input body projection')
+        code = code.replace(target, counter('inputBodies') + '\n      ' + target)
+      }
+    }
     if (path.endsWith('conversation-reader.ts')) {
       const target = '): HistoryNavigation {'
       if (source.split(target).length !== 2) throw Error('Missing unique actual navigation owner')
@@ -51,6 +62,9 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
     }
     const mutation = process.env.AGENTMUX_READING_COST_MUTATION
     const edits: Record<string, [string,string,string]> = {
+      'readapt-retained-records': ['packages/core/src/conversation.ts', 'const cached = accepted && windowContributions.get(unit)', 'const cached = false'],
+      'reproject-retained-users': ['packages/core/src/conversation.ts', 'const fresh = units.flatMap((unit, index) => readings[index] ? [] : unit.records.filter(isCompleteConversationRecord))', 'const fresh = records'],
+      'share-sdk-window': ['packages/core/src/conversation.ts', 'const accepted = acceptedSnapshots.has(snapshot)', 'const accepted = true'],
       'rebind-outline-span': ['packages/core/src/conversation-outline.ts', 'span = known', 'span = { ...known, checkpoint, coverage, order }'],
       'reuse-revised-outline-group': ['packages/core/src/conversation-outline.ts', 'known.members[members.length - 1 - i] === unit', 'known.members[members.length - 1 - i].event.id === unit.event.id'],
       'reuse-outline-cut': ['packages/core/src/conversation-reader.ts', 'conversationRevision([frontier, snapshot.revision])', 'conversationRevision(frontier)'],

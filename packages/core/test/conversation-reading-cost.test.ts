@@ -7,15 +7,15 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
-import { CONVERSATION_MAX_WINDOW_RECORDS, consumeConversationWindowPage, requestRelativeConversationView,
+import { CONVERSATION_MAX_WINDOW_RECORDS, consumeConversationWindowPage, projectConversationReading, projectConversationSummary, projectConversationWindow, requestRelativeConversationView,
   type AgentConversationReadPage, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
 import type { AgentTimelineItem } from '../src/types.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
 const samples: unknown[] = []
-type Probe = { eventBodies: number; groupSignatures: number; groupMeasurements: number; nativeBytes: number; navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number; bodyMeasurements: number; assemblyMeasurements: number }
-const probe = (): Probe => ({ eventBodies: 0, groupSignatures: 0, groupMeasurements: 0, nativeBytes: 0, navigationCalls: 0, locatorRecords: 0, revisionCalls: 0, wireMeasurements: 0, bodyMeasurements: 0, assemblyMeasurements: 0 })
+type Probe = { adaptations: number; inputBodies: number; eventBodies: number; groupSignatures: number; groupMeasurements: number; nativeBytes: number; navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number; bodyMeasurements: number; assemblyMeasurements: number }
+const probe = (): Probe => ({ adaptations: 0, inputBodies: 0, eventBodies: 0, groupSignatures: 0, groupMeasurements: 0, nativeBytes: 0, navigationCalls: 0, locatorRecords: 0, revisionCalls: 0, wireMeasurements: 0, bodyMeasurements: 0, assemblyMeasurements: 0 })
 afterEach(async () => {
   for (const close of closes.splice(0).reverse()) await close()
   vi.restoreAllMocks(); Reflect.deleteProperty(globalThis, '__amuxConversationCost')
@@ -521,4 +521,106 @@ it('reuses an adjacent outline at the same cut and replaces just the span that g
   expect(steps.units.map(unit => unit.records[0]!.reference!.source.recordId)).toEqual(['two', 'one'])
   const replay = completeOutlinePage(await inspect({ ...input, view: extended.window.view! }))
   expect(replay.outline).toEqual(extended.outline)
+})
+
+it.each([2, 100])('adapts one appended user body over %i retained reading records', async total => {
+  const f = await fixture(total, 0)
+  const cold = probe(); Reflect.set(globalThis, '__amuxConversationCost', cold)
+  const prior = projectConversationWindow(f.snapshot)
+  expect(prior.inputs).toHaveLength(total / 2)
+  expect(cold.adaptations).toBe(total)
+  expect(prior.originalRecords).toHaveLength(total)
+  expect(cold.adaptations).toBe(2 * total)
+  expect(cold.inputBodies).toBe(total / 2)
+
+  await appendFile(f.path, jsonl([native('one-new-input', 'one new body')]))
+  const page = await f.rpc.call('agent.conversation.changes', { ...f.ref, view: requestRelativeConversationView(f.snapshot.window.view!),
+    checkpoint: f.snapshot.window.checkpoint, limit: 100, maxBytes: 1024 * 1024 })
+  expect(page.update).toMatchObject({ kind: 'relative' })
+  const next = completeOutlinePage(page, f.snapshot)
+  const cost = probe(); Reflect.set(globalThis, '__amuxConversationCost', cost)
+  const updated = projectConversationWindow(next)
+  const eventRows = cost.adaptations
+  expect(updated.originalRecords).toHaveLength(total + 1)
+  samples.push({ phase: 'window-adapter', total, eventRows, ...cost })
+  expect({ inputBodies: cost.inputBodies, eventRows, adaptations: cost.adaptations }).toEqual({ inputBodies: 1, eventRows: 1, adaptations: 2 })
+  expect(updated.inputs.find(input => input.rawId === 'one-new-input')?.content).toBe('one new body')
+  const reused = (before: readonly object[], after: readonly object[]) => {
+    const accepted = new Set(after)
+    return before.filter(value => accepted.has(value)).length
+  }
+  expect(reused(prior.records, updated.records)).toBe(total)
+  expect(reused(prior.inputs, updated.inputs)).toBe(total / 2)
+  expect(reused(prior.originalRecords, updated.originalRecords)).toBe(total)
+})
+
+it('isolates mutable SDK copies and free reading from accepted window rows, including a later first original read', async () => {
+  const f = await fixture(2, 0)
+  const prior = projectConversationWindow(f.snapshot)
+  const first = prior.inputs[0]!
+  expect(Reflect.set(first, 'content', 'tamper')).toBe(false)
+  expect(Reflect.set(first.contentParts[0]!, 'text', 'tamper')).toBe(false)
+  expect(Reflect.set(prior.records[0]!.source, 'recordId', 'tamper')).toBe(false)
+  prior.historyPage!.source.nativeSessionId = 'tamper'
+  const mutable = structuredClone(f.snapshot)
+  const unowned = projectConversationWindow(mutable)
+  unowned.inputs[0]!.content = 'other text'
+  const local = mutable.units.flatMap(unit => unit.records).find(record => record.original.kind === 'native')!
+  if (local.original.kind !== 'native') throw Error('Missing user original')
+  local.original.item.contentParts = [{ kind: 'text', text: 'edited SDK source' }]
+  expect(projectConversationWindow(mutable).inputs[0]!.content).toBe('edited SDK source')
+  const route = projectConversationWindow({ ...f.snapshot, hostId: 'another-route' })
+  expect(route.inputs[0]!.hostId).toBe('another-route')
+  expect(route.inputs[0]!.id).not.toBe(first.id)
+
+  await appendFile(f.path, jsonl([native('tail-input')]))
+  const next = completeOutlinePage(await f.rpc.call('agent.conversation.changes', { ...f.ref,
+    checkpoint: f.snapshot.window.checkpoint, view: requestRelativeConversationView(f.snapshot.window.view!) }), f.snapshot)
+  const reading = projectConversationWindow(next)
+  expect(reading.inputs[0]).toBe(first)
+  const originals = reading.originalRecords
+  expect(originals.map(row => row.rawId)).toEqual(reading.timeline.records.map(source => source.original.item.id))
+  const original = originals.find(row => row.rawId === first.rawId)!
+  expect(original.input?.content).toBe('native-0')
+  expect(original.source).toMatchObject({ nativeSessionId: 'native-main' })
+  expect(prior.originalRecords.find(row => row.rawId === first.rawId)).toBe(original)
+  const source = { ...f.ref, historyPage: reading.historyPage, timeline: reading.captured, routeHostId: f.ref.hostId }
+  const free = projectConversationReading(source)
+  expect(free.inputs[0]).not.toBe(first)
+  free.inputs[0]!.content = 'free projection'
+  const summary = projectConversationSummary(source).find(row => row.rawId === first.rawId)!
+  expect(summary).not.toHaveProperty('input')
+  expect(summary).not.toHaveProperty('event')
+  expect(summary.content).toBe(first.content)
+  expect(first.content).toBe('native-0')
+})
+
+it('keeps the current deferred frontier while reusing captured user rows and reading a changed version', async () => {
+  const { store, ref, write, inspect, rpc } = await outlineFixture()
+  await write('step', 1, 'step')
+  await store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: { id: 'captured-input',
+    agentSessionId: ref.agentSessionId, title: 'message', kind: 'user_message', status: 'complete', source: 'user', content: 'initial', createdAt: 2, updatedAt: 2 } })
+  const input = { ...ref, processDetails: 'deferred' as const }
+  let base = completeOutlinePage(await inspect(input))
+  const before = projectConversationWindow(base)
+  const advance = async () => {
+    base = completeOutlinePage(await rpc.call('agent.conversation.changes', { ...input, checkpoint: base.window.checkpoint,
+      view: requestRelativeConversationView(base.window.view!) }), base)
+    return projectConversationWindow(base)
+  }
+  await write('new-tail', 3)
+  const cost = probe(); Reflect.set(globalThis, '__amuxConversationCost', cost)
+  const after = await advance()
+  expect(after.inputs[0]).toBe(before.inputs[0])
+  expect(after.inputs[0]!.content).toBe('initial')
+  expect(cost.inputBodies).toBe(0)
+  expect(after.records[0]!.deferred?.frontier).toBe(base.window.checkpoint)
+  expect(after.records[0]!.deferred?.frontier).not.toEqual(before.records[0]!.deferred?.frontier)
+  expect(after.originalRecords.map(record => record.rawId)).toEqual(['captured-input', 'new-tail'])
+  await store.applyTimelineMutation({ type: 'update', agentSessionId: ref.agentSessionId, itemId: 'captured-input', updatedAt: 4, content: 'revised' })
+  const changed = await advance()
+  expect(changed.inputs[0]!.content).toBe('revised')
+  expect(changed.originalRecords[0]!.input?.content).toBe('revised')
+  expect(cost.inputBodies).toBe(1)
+  expect(before.inputs[0]!.content).toBe('initial')
 })
