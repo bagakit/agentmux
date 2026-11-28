@@ -326,6 +326,8 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 两种模式共用私有 CLI、原 Identity runtime 构建配方和同一份 Headless Terminal 载荷。临时状态、编译产物和测试进程由同次验证清理。此入口覆盖因果依赖和原位置回执，已安装 App、默认浏览器关联、Native 首帧和网络正文加载另有实测入口。
 
+在 macOS 上运行 `node apps/desktop/scripts/verify-browser-profile-survey-workface.mjs --case survey-opening-latency`，测量真实 Electron 内从 Main 收到系统 URL，或从 Survey 点击已保存页，到准确 Browser 画面与网页接受输入的时间。回执分别记录冷启动、热开新页、原页复用和操作回执时间。两次启动共享测试工作面。排队的系统链接应在工作面恢复期间就开始加载 Survey 模块。重启时延迟独立的旧名称回执，要求原网页先画出、名称交接随后照常返回。用同一命令分别加 `--mutation ignore-queued-survey-page` 和 `--mutation await-startup-names` 验证两条断言。系统 URL 样本从 Main 入口计时，macOS 外部应用和 LaunchServices 的分发时间需另外测量。
+
 ## Provider 输入边界回归
 
 行为真值只归[输入环境判定与复用边界](../design/behavior/agent-capabilities-and-messaging.md#输入环境判定与复用边界)；本节规定如何验证，不另定义输入许可或 Provider 能力。
