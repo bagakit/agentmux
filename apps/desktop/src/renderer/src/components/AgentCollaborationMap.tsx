@@ -1,6 +1,7 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { retainedFocusContext } from '../lib/focus-context'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { createCollaborationAreasSelector } from '../lib/collaboration-areas'
@@ -16,7 +17,7 @@ import { agentRegionExecution, useAppStore } from '../store'
 import { workspaceForSession, topicIdForSession } from '../lib/workbench-tabs'
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
-import { collaborationAgents, collaborationHistoryMember, collaborationSubjectKey, createCollaborationProjector, visibleCollaboration, type CollaborationAgent, type CollaborationArea, type CollaborationEvidence, type CollaborationRelation, type CollaborationSubject } from '../lib/agent-collaboration'
+import { collaborationAgents, collaborationDerivations, collaborationHistoryMember, collaborationSubjectKey, createCollaborationProjector, visibleCollaboration, type CollaborationAgent, type CollaborationArea, type CollaborationEvidence, type CollaborationRelation, type CollaborationSubject } from '../lib/agent-collaboration'
 import { useCollaborationReading, type CollaborationSource } from '../lib/use-collaboration-reading'
 import { createFocusContextIdentitySelector } from '../lib/focus-context-identity'
 import { createFocusGoalLinksSelector } from '../lib/focus-goal-links'
@@ -27,25 +28,33 @@ import { collaborationRelationSummary } from '../lib/collaboration-relation-pres
 import { CollaborationRelationKey } from './CollaborationRelationMark'
 import { MailboxA2A } from './MailboxA2A'
 import type { CollaborationMapTarget } from '../lib/collaboration-map-navigation'
-import { useFocusHistorySources } from '../lib/focus-history-sources'
+import { useFocusHistorySources, type FocusHistoryCatalogue } from '../lib/focus-history-sources'
+import type { FocusAgentCreations } from '../lib/focus-agent-creations'
 import { useCollaborationIdentities, resolveCollaborationIdentities } from '../lib/use-collaboration-identities'
 import { CollaborationMapToolbar } from './CollaborationMapToolbar'
 import { collaborationAgentPresentation, collaborationAgentName } from '../lib/collaboration-map-presentation'
 
-const allKinds = ['communication', 'creation', 'supervision'] as const
+const allKinds = ['communication', 'creation', 'derivation', 'supervision'] as const
 
-export function AgentCollaborationMap({ request, active = true, onOpen, onViewInFocus }: { request: CollaborationMapTarget | null; active?: boolean; onOpen(context: FocusContext, reference?: WorkbenchProjectionSelection): void
-  onViewInFocus(subject: { hostId: string; agentSessionId: string }, presentationSessionId?: string): void }) {
-  return request ? <CollaborationReadingMap request={request} visible={active} onOpen={onOpen} onViewInFocus={onViewInFocus} /> : null
+type MapAddressing = { history: FocusHistoryCatalogue; scope: ReadonlySet<string> | undefined; creation: FocusAgentCreations; tools: HTMLElement | null;
+  selected: CollaborationSubject | undefined; onSelect(id: string): void; locate: { agentId: string; token: object } | undefined }
+type MapActions = { onOpen(context: FocusContext, reference?: WorkbenchProjectionSelection): void;
+  onViewInFocus(subject: CollaborationSubject, presentationSessionId?: string): void }
+export function AgentCollaborationMap({ request, active = true, addressing, ...actions }: MapActions & {
+  request: CollaborationMapTarget | null; active?: boolean; addressing?: MapAddressing
+}) {
+  return request ? <CollaborationReadingMap request={request} visible={active} addressing={addressing} {...actions} /> : null
 }
 
-function CollaborationReadingMap({ request, visible, onOpen, onViewInFocus }: { request: CollaborationMapTarget; visible: boolean; onOpen(context: FocusContext, reference?: WorkbenchProjectionSelection): void
-  onViewInFocus(subject: { hostId: string; agentSessionId: string }, presentationSessionId?: string): void }) {
+function CollaborationReadingMap({ request, visible, addressing, onOpen, onViewInFocus }: MapActions & {
+  request: CollaborationMapTarget; visible: boolean; addressing: MapAddressing | undefined
+}) {
   const active = useWorkbenchPresentationActive(), workbenchDocument = useWorkbenchDocument()
   const [documentVisible, setDocumentVisible] = useState(!workbenchDocument.hidden)
   useEffect(() => { const update = () => setDocumentVisible(!workbenchDocument.hidden); workbenchDocument.addEventListener('visibilitychange', update); return () => workbenchDocument.removeEventListener('visibilitychange', update) }, [workbenchDocument])
   const enabled = active && documentVisible && visible
-  const history = useFocusHistorySources(enabled)
+  const ownHistory = useFocusHistorySources(enabled && !addressing)
+  const history = addressing?.history ?? ownHistory
   type Facts = WorkspaceAgentScopeState & { names: ReturnType<typeof useAppStore.getState>['agentNames'] }
   const retainedFacts = useRef<Facts | null>(null)
   const facts = useAppStore(useShallow(state => {
@@ -56,6 +65,10 @@ function CollaborationReadingMap({ request, visible, onOpen, onViewInFocus }: { 
     return retainedFacts.current
   }))
   const subjectKey = request.kind === 'focus' ? collaborationSubjectKey(request.subject) : undefined
+  const addressedKey = addressing?.selected && collaborationSubjectKey(addressing.selected)
+  const memberScope = addressing?.scope
+  const inScope = useCallback((id: string) => !memberScope || memberScope.has(id) || subjectKey === id, [memberScope, subjectKey])
+  const focusAddress = addressing?.onSelect
   const [visibleIds, setVisibleIds] = useState<readonly string[]>([])
   const reportVisible = useCallback((ids: readonly string[]) => setVisibleIds(previous => previous.length === ids.length && previous.every((id, index) => id === ids[index]) ? previous : ids), [])
   const [peeked, setPeeked] = useState<string | null>(null)
@@ -63,6 +76,7 @@ function CollaborationReadingMap({ request, visible, onOpen, onViewInFocus }: { 
   const previewAgent = useCallback((id: string | null) => { clearTimeout(previewTimer.current); if (id) setPeeked(id); else previewTimer.current = setTimeout(() => setPeeked(null), 220) }, [])
   useEffect(() => () => clearTimeout(previewTimer.current), [])
   const [sourcesOpen, setSourcesOpen] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(Boolean(subjectKey))
   const [locate, setLocate] = useState<{ token: object; agentId?: string; areaIds?: readonly string[] }>()
   const [selection, setSelection] = useState<CollaborationSelection>(subjectKey ? { kind: 'agent', id: subjectKey } : null)
   const [kinds, setKinds] = useState<ReadonlySet<CollaborationRelation['kind']>>(new Set(allKinds))
@@ -95,16 +109,34 @@ function CollaborationReadingMap({ request, visible, onOpen, onViewInFocus }: { 
     return result
   }, [scope.areas])
   useEffect(() => {
-    setSelection(subjectKey ? { kind: 'agent', id: subjectKey } : null)
+    const target = subjectKey ?? addressedKey
+    setSelection(target ? { kind: 'agent', id: target } : null)
+    setDetailsOpen(Boolean(subjectKey))
+    if (subjectKey) focusAddress?.(subjectKey)
     setLocate({ token: request, ...(subjectKey ? { agentId: subjectKey } : { areaIds: scope.current }) })
   }, [request])
-  const wanted = useMemo(() => new Set([...visibleIds, ...(peeked ? [peeked] : []), ...(selection?.kind === 'agent' ? [selection.id] : [])]), [visibleIds, selection, peeked])
+  useEffect(() => {
+    if (addressedKey) setSelection(current => current?.kind === 'relation' || current?.id === addressedKey ? current : { kind: 'agent', id: addressedKey })
+  }, [addressedKey])
+  const requestedLocate = addressing?.locate
+  useEffect(() => {
+    if (!requestedLocate) return
+    setLocate(requestedLocate)
+    setSelection({ kind: 'agent', id: requestedLocate.agentId })
+    setDetailsOpen(true)
+    setSourcesOpen(false)
+  }, [requestedLocate])
+  const wanted = useMemo(() => new Set([...visibleIds, ...(peeked ? [peeked] : []), ...(detailsOpen && selection?.kind === 'agent' ? [selection.id] : [])].filter(inScope)),
+    [visibleIds, detailsOpen, selection, peeked, inScope])
   const subjects = useMemo(() => [...wanted].flatMap(id => { const subject = (catalog.agents.get(id) ?? areaReferences.get(id))?.subject; return subject ? [subject] : subjectKey === id && request.kind === 'focus' ? [request.subject] : [] }), [wanted, catalog, areaReferences, request, subjectKey])
   const activityScope = useRef<ReadonlySet<string>>(new Set())
   const reading = useCollaborationReading(subjects, enabled, activityScope)
   const project = useMemo(createCollaborationProjector, [])
   const recordedFacts = useMemo(() => project(reading.facts, history.sources), [project, reading.facts, history.sources])
-  const recorded = useMemo(() => ({ ...recordedFacts, agents: new Map([...areaReferences, ...recordedFacts.agents]) }), [recordedFacts, areaReferences])
+  const derivations = useMemo(() => collaborationDerivations(addressing?.creation), [addressing?.creation])
+  const recorded = useMemo(() => ({ agents: new Map([...areaReferences, ...derivations.agents, ...recordedFacts.agents]),
+    relations: derivations.relations.length ? [...recordedFacts.relations, ...derivations.relations] : recordedFacts.relations
+  }), [recordedFacts, areaReferences, derivations])
   const metadata = useCollaborationIdentities(recorded.agents, wanted, catalog.agents, enabled, facts.config?.hosts)
   const resolved = useMemo(() => resolveCollaborationIdentities(recorded, metadata.reads, catalog.agents), [recorded, metadata.reads, catalog.agents])
   const descriptors = useMemo(() => new Map([...resolved.sources, ...catalog.history]), [resolved.sources, catalog.history])
@@ -168,9 +200,11 @@ function CollaborationReadingMap({ request, visible, onOpen, onViewInFocus }: { 
   const areas = useMemo<readonly CollaborationArea[]>(() => {
     const placed = new Set(affiliation.areas.flatMap(area => area.members)), unplaced: string[] = [], unresolved: string[] = []
     for (const [id, agent] of agents) if (!placed.has(id)) (agent.subject ? unplaced : unresolved).push(id)
-    return [...affiliation.areas, ...(unplaced.length ? [{ id: 'retained-unplaced', name: 'Area unconfirmed', kind: 'unplaced' as const, members: unplaced }] : []),
+    const all = [...affiliation.areas, ...(unplaced.length ? [{ id: 'retained-unplaced', name: 'Area unconfirmed', kind: 'unplaced' as const, members: unplaced }] : []),
       ...(unresolved.length ? [{ id: 'unresolved-references', name: 'Unresolved references', kind: 'unplaced' as const, members: unresolved }] : [])]
-  }, [affiliation.areas, agents])
+    if (!memberScope) return all
+    return all.map(area => ({ ...area, members: area.members.filter(inScope) }))
+  }, [affiliation.areas, agents, memberScope, inScope])
   // The notification scope follows original displayed identities; it never expands history/body demand.
   activityScope.current = useMemo(() => new Set([...agents.values()].flatMap(agent => agent.subject ? [collaborationSubjectKey(agent.subject)] : [])), [agents])
   const resolvedSelection = selection ? { ...selection, id: resolved.aliases.get(selection.id) ?? selection.id } : null
@@ -198,15 +232,19 @@ function CollaborationReadingMap({ request, visible, onOpen, onViewInFocus }: { 
   const sourceIssues = issues + metadataIssues.length + Number(Boolean(scope.issue)) + areas.filter(area => area.issue).length
   const loading = history.loading || reading.sources.some(source => source.loading.length) || [...metadata.reads.values()].some(read => read.loading)
   const mapPresentation = useMemo(() => ({ active: enabled, retainedRegionId: null }), [enabled])
-  const locateAgent = useCallback((id: string) => { setSelection({ kind: 'agent', id }); setLocate({ token: {}, agentId: id }); setSourcesOpen(false); setNavigation(null) }, [])
-  const select = useCallback((value: CollaborationSelection) => { setSelection(value); setSourcesOpen(false); setNavigation(null) }, [])
+  const select = useCallback((value: CollaborationSelection) => {
+    setSelection(value); setDetailsOpen(Boolean(value)); setSourcesOpen(false); setNavigation(null)
+    if (value?.kind === 'agent' && agents.get(value.id)?.subject) focusAddress?.(value.id)
+  }, [agents, focusAddress])
+  const locateAgent = useCallback((id: string) => { select({ kind: 'agent', id }); setLocate({ token: {}, agentId: id }) }, [select])
   const agentRelations = selectedAgent ? relations.filter(relation => relation.source === selectedAgent.id || relation.target === selectedAgent.id) : []
-  return <WorkbenchPresentationContext.Provider value={mapPresentation}><section className="collaboration-map" data-desktop-focus-view="map" aria-label="Agent map" hidden={!visible} inert={!visible}>
-      <CollaborationMapToolbar active={enabled} agents={projection.agents} selectedKinds={kinds} onToggleKind={kind => setKinds(previous => { const next = new Set(previous); if (!next.delete(kind)) next.add(kind); return next })}
+  const toolbar = <CollaborationMapToolbar embedded={Boolean(addressing)} active={enabled} agents={projection.agents} selectedKinds={kinds} onToggleKind={kind => setKinds(previous => { const next = new Set(previous); if (!next.delete(kind)) next.add(kind); return next })}
         onLocate={locateAgent} sourcesOpen={sourcesOpen} onSources={() => { setSourcesOpen(value => !value); setNavigation(null) }} issues={sourceIssues} loading={loading} connections={relations.length} participants={subjects.length}
         onRefresh={() => { history.refresh(); for (const [id] of metadataIssues) metadata.retry(id); for (const subject of subjects) reading.act(subject, 'refresh') }} />
+  return <WorkbenchPresentationContext.Provider value={mapPresentation}><section className="collaboration-map" data-desktop-focus-view="map" aria-label="Agent map" hidden={!visible} inert={!visible}>
+      {addressing ? addressing.tools && createPortal(toolbar, addressing.tools) : toolbar}
       <div className="collaboration-map__body"><div className="collaboration-map__world"><AgentCollaborationGraph active={enabled} locate={locate} context={{ name: request.kind === 'focus' ? request.name : scope.title, onLocate: () => setLocate({ token: {}, ...(subjectKey ? { agentId: subjectKey } : { areaIds: scope.current }) }) }} onVisibleAgents={reportVisible} peeked={peeked} onPreviewAgent={previewAgent} agents={projection.agents} areas={areas} relations={relations} pulses={enabled ? reading.pulses : []} selection={resolvedSelection} onSelect={select} onOpen={open} identities={identities} goals={goals} /></div>
-        <aside className="collaboration-inspector" aria-label="Collaboration details" hidden={!selection && !sourcesOpen && !navigation}><button type="button" className="icon-button collaboration-inspector__close" aria-label="Close map details" onClick={() => { setSelection(null); setSourcesOpen(false); setNavigation(null) }}><SemanticIcon name="action.close" size={14} /></button>
+        <aside className="collaboration-inspector" aria-label="Collaboration details" hidden={!detailsOpen && !sourcesOpen && !navigation}><button type="button" className="icon-button collaboration-inspector__close" aria-label="Close map details" onClick={() => { setDetailsOpen(false); setSourcesOpen(false); setNavigation(null) }}><SemanticIcon name="action.close" size={14} /></button>
           {scope.issue || areas.some(area => area.issue) ? <section className="collaboration-area-issues" aria-label="Area membership issues" role="status">{scope.issue ? <p>{scope.issue}</p> : null}{areas.filter(area => area.issue).map(area => <p key={area.id}><strong>{area.name}</strong> · {area.issue}</p>)}</section> : null}
           {navigation ? <section className="collaboration-navigation" aria-label="Original workface locations"><h4>{navigation.context.name}</h4>{navigation.locations.length ? <><p>Choose a workface.</p>{navigation.locations.map(location => <Button key={JSON.stringify(location)} type="button" onClick={() => {
             const current = collaborationWorkfaces(useAppStore.getState(), navigation.context, agentRegionExecution)
@@ -237,9 +275,9 @@ function CollaborationReadingMap({ request, visible, onOpen, onViewInFocus }: { 
           </> : selectedRelation ? <>
             <div className="collaboration-inspector__heading"><span className="collaboration-inspector__eyebrow">Relation</span><h3>{collaborationRelationSummary(selectedRelation.kind, selectedRelation.evidence).title}</h3></div>
             <div className="collaboration-endpoints">{[selectedRelation.source, selectedRelation.target].map((id, index) => <button key={`${id}-${index}`} type="button" onClick={() => locateAgent(id)} title="Locate Agent in map"><small>{index ? 'To' : 'From'}</small><span>{collaborationAgentName(projection.agents.get(id))}</span><SemanticIcon name="action.locate" size={13} /></button>)}</div>
-            <p>{selectedRelation.evidence.length} recorded {selectedRelation.kind === 'communication' ? 'message' : selectedRelation.kind === 'creation' ? 'creation' : 'request'}{selectedRelation.evidence.length === 1 ? '' : 's'}</p>
+            <p>{selectedRelation.evidence.length} recorded {selectedRelation.kind === 'communication' ? 'message' : selectedRelation.kind === 'supervision' ? 'request' : selectedRelation.kind}{selectedRelation.evidence.length === 1 ? '' : 's'}</p>
             {selection?.relatedIds && selection.relatedIds.length > 1 ? <div aria-label="Grouped connections">{selection.relatedIds.map(id => projection.relations.find(relation => relation.id === id)).filter((relation): relation is CollaborationRelation => Boolean(relation)).map(relation => <RelationButton key={relation.id} relation={relation} agents={projection.agents} onSelect={select} />)}</div> : null}
-            <div className="collaboration-evidence">{selectedRelation.evidence.map(evidence => <Evidence key={evidence.id} evidence={evidence} active={enabled && !sourcesOpen} />)}</div>
+            <div className="collaboration-evidence">{selectedRelation.evidence.map(evidence => <Evidence key={evidence.id} evidence={evidence} active={enabled && detailsOpen && !sourcesOpen} />)}</div>
           </> : null}</div>
         </aside>
       </div>
@@ -264,7 +302,7 @@ function Source({ source, onAction }: { source: CollaborationSource; onAction(ac
 function Evidence({ evidence, active }: { evidence: CollaborationEvidence; active: boolean }) {
   const [read, setRead] = useState(false)
   const hostId = evidence.subject.hostId, agentSessionId = evidence.subject.agentSessionId
-  const incarnation = evidence.kind === 'creation' ? null : evidence.incarnation
+  const incarnation = evidence.kind === 'communication' || evidence.kind === 'supervision' ? evidence.incarnation : null
   const sender = evidence.kind === 'communication' ? evidence.message.senderSessionId : null
   const recipient = evidence.kind === 'communication' ? evidence.message.recipientSessionId : null
   const threadId = evidence.kind === 'communication' ? evidence.message.threadId : null
@@ -281,6 +319,10 @@ function Evidence({ evidence, active }: { evidence: CollaborationEvidence; activ
     return result.message
   }, [bodyOwner, hostId, agentSessionId, incarnation, sender, recipient, threadId])
   if (evidence.kind === 'creation') return <article><strong>{evidence.record.agentSessionId}</strong><p>{collaborationRelationSummary('creation', [evidence]).title} · Source: {evidence.record.creation.createdBy.agentSessionId}</p><small>Recorded {evidence.record.phase} · {new Date(evidence.record.createdAt).toLocaleString()}</small><p>Creation provenance · task ownership is separate.</p></article>
+  if (evidence.kind === 'derivation') return <article><strong>{evidence.subject.agentSessionId}</strong>
+    <p>Derived from <code>{evidence.parent.agentSessionId}</code></p>
+    <p>Creation operation <code>{evidence.parent.createOperationId}</code></p>
+  </article>
   const mid = evidence.kind === 'communication' ? evidence.message.messageId : evidence.events[0]?.messages[0]?.messageId
   return <article><code>{mid}</code>{evidence.kind === 'supervision' ? <p>{'Supervision recorded'}</p> : null}
     <ol>{evidence.events.map(event => <li key={event.sequence}><span>{event.kind}{event.state ? ` · ${event.state}` : ''}{event.eventKind ? ` · ${event.eventKind}` : ''}</span>{event.at ? <time>{new Date(event.at).toLocaleTimeString()}</time> : null}{event.reason ? <p>{event.reason}</p> : null}</li>)}</ol>

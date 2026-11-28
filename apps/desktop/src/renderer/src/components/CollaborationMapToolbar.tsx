@@ -11,19 +11,17 @@ import { CollaborationRelationKey } from './CollaborationRelationMark'
 import type { CollaborationAgent, CollaborationRelation } from '../lib/agent-collaboration'
 import { collaborationAgentName } from '../lib/collaboration-map-presentation'
 
-const kinds = ['communication', 'creation', 'supervision'] as const
+const kinds = ['communication', 'creation', 'derivation', 'supervision'] as const
 
-export function CollaborationMapToolbar({ active, agents, selectedKinds, onToggleKind, onLocate, sourcesOpen, onSources, issues, loading, connections, participants, onRefresh }: {
-  active: boolean; agents: ReadonlyMap<string, CollaborationAgent>; selectedKinds: ReadonlySet<CollaborationRelation['kind']>
+export function CollaborationMapToolbar({ embedded, active, agents, selectedKinds, onToggleKind, onLocate, sourcesOpen, onSources, issues, loading, connections, participants, onRefresh }: {
+  embedded?: boolean; active: boolean; agents: ReadonlyMap<string, CollaborationAgent>; selectedKinds: ReadonlySet<CollaborationRelation['kind']>
   onToggleKind(kind: CollaborationRelation['kind']): void; onLocate(id: string): void
   sourcesOpen: boolean; onSources(): void; issues: number; loading: boolean; connections: number; participants: number; onRefresh(): void
 }) {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const status = `${agents.size} Agents · ${connections} connections · ${participants} participants observed${loading ? ' · Reading…' : ''}${issues ? ` · ${issues} source issues` : ''}`
-  return <header className="collaboration-map__header">
-    <TopRowLeadingChrome /><FocusViewSwitch />
-    <div className="collaboration-map__tools">
-      <MapSearch agents={agents} active={active} onLocate={onLocate} />
+  const tools = <div className="collaboration-map__tools">
+      {!embedded ? <MapSearch agents={agents} active={active} onLocate={onLocate} /> : null}
       <Menu.Root open={active && filtersOpen} onOpenChange={setFiltersOpen}>
         <Menu.Trigger asChild><Button type="button" className="collaboration-map__filter" aria-label="Filter map relations" title="Filter map relations" data-active={selectedKinds.size !== kinds.length || undefined}>
           <SemanticIcon name="action.filter" size={14} /><span>Relations</span>{selectedKinds.size !== kinds.length ? <small>{selectedKinds.size}</small> : null}
@@ -41,7 +39,7 @@ export function CollaborationMapToolbar({ active, agents, selectedKinds, onToggl
       </Button>
       <IconButton type="button" aria-label="Refresh graph sources" title="Refresh graph sources" onClick={onRefresh}><SemanticIcon name="action.refresh" size={14} /></IconButton>
     </div>
-  </header>
+  return embedded ? tools : <header className="collaboration-map__header"><TopRowLeadingChrome /><FocusViewSwitch />{tools}</header>
 }
 
 function MapSearch({ agents, active, onLocate }: { agents: ReadonlyMap<string, CollaborationAgent>; active: boolean; onLocate(id: string): void }) {

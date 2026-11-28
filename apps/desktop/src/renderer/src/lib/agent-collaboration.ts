@@ -3,6 +3,8 @@ import type { SessionHistoryReference, SessionHistorySourceReference } from '../
 import type { FocusContext } from './focus-context'
 import type { WorkspaceAgentMember } from './workspace-agent-scope'
 import type { SpaceIconTarget } from './space-object-appearance'
+import type { AgentMuxAgentParent } from '@agentmux/core/agent-derived-actions'
+import type { FocusAgentCreations } from './focus-agent-creations'
 
 export type CollaborationSubject = SessionHistoryReference
 export const collaborationSubjectKey = (subject: CollaborationSubject) => JSON.stringify([subject.hostId, subject.agentSessionId])
@@ -23,11 +25,34 @@ export type CollaborationChanges = {
 export type CollaborationEvidence =
   | { kind: 'communication'; id: string; subject: CollaborationSubject; incarnation: string | null; message: AgentMuxMessageEventReference; events: readonly AgentMuxMessageEvent[] }
   | { kind: 'creation'; id: string; subject: CollaborationSubject; record: AgentMuxSpawnRecord }
+  | { kind: 'derivation'; id: string; subject: CollaborationSubject; parent: AgentMuxAgentParent }
   | { kind: 'supervision'; id: string; subject: CollaborationSubject; incarnation: string | null; events: readonly AgentMuxMessageEvent[] }
 export type CollaborationRelation = {
   id: string; source: string; target: string; kind: CollaborationEvidence['kind']; evidence: CollaborationEvidence[]
 }
 export type CollaborationAgent = { id: string; subject: CollaborationSubject | null; reference?: SessionHistorySourceReference; sessionId: string; context?: FocusContext; providerId?: string; executorId?: string; provenance?: string; name?: string; tier?: 'active' | 'idle' | 'closed' | 'unknown'; lastActivityAt?: number | null; retiredAt?: number }
+
+/** Draw the direct derivations already qualified for Focus without rewriting the authenticated spawn records. */
+export function collaborationDerivations(creation?: FocusAgentCreations) {
+  const agents = new Map<string, CollaborationAgent>(), relations: CollaborationRelation[] = []
+  const original = (context: FocusContext) => ({ hostId: context.control?.hostId ?? context.hostId,
+    agentSessionId: context.control?.agentSessionId ?? context.id })
+  for (const { parent, child, creatorContext } of creation?.parents.values() ?? []) {
+    if (parent.kind === 'spawn') continue
+    const subject = original(child), target = collaborationSubjectKey(subject)
+    const creator = creatorContext ? original(creatorContext) : parent.owner.kind === 'local'
+      ? { hostId: subject.hostId, agentSessionId: parent.agentSessionId } : null
+    const source = creator ? collaborationSubjectKey(creator)
+      : JSON.stringify(['runtime-reference', parent.owner.kind === 'runtime' ? parent.owner.runtimeId : '', parent.agentSessionId])
+    if (source === target) continue
+    if (!agents.has(source)) agents.set(source, creator ? { id: source, subject: creator, sessionId: creator.agentSessionId }
+      : { id: source, subject: null, sessionId: parent.agentSessionId,
+        ...(parent.owner.kind === 'runtime' ? { reference: { runtimeId: parent.owner.runtimeId, agentSessionId: parent.agentSessionId } } : {}) })
+    const id = JSON.stringify(['derivation', source, target])
+    relations.push({ id, source, target, kind: 'derivation', evidence: [{ id: parent.createOperationId, kind: 'derivation', subject, parent }] })
+  }
+  return { agents, relations }
+}
 
 /** Original owner + Session is identity. Display context IDs and area membership are not. */
 export function collaborationAgents(contexts: readonly FocusContext[]): Map<string, CollaborationAgent> {

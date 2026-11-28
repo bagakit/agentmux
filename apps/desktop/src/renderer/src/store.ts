@@ -5216,6 +5216,7 @@ type PersistedAppState = {
   surveyExplorationNames?: Record<string, string>
   noteBlockSelections?: Record<string, NoteBlockTarget>
   noteCanvasLayouts?: Record<string, NoteCanvasLayout>
+  focusView?: AppState['focusView']
   focusTaskLayout?: AppState['focusTaskLayout']
   focusTimelineNameWidth?: number
   surveySidebarCollapsed?: boolean
@@ -5288,6 +5289,7 @@ export type RestoredUiState = Pick<
   | 'gitCommitDrafts'
   | 'projectRailWidth'
   | 'toolDockWidth'
+  | 'focusView'
   | 'focusTaskLayout'
   | 'focusTimelineNameWidth'
   | 'focusTimelineHeight'
@@ -5394,6 +5396,7 @@ export function restorePersistedUiState(
     | 'gitCommitDrafts'
     | 'projectRailWidth'
   | 'toolDockWidth'
+  | 'focusView'
   | 'focusTaskLayout'
   | 'focusTimelineNameWidth'
   | 'focusTimelineHeight'
@@ -5423,6 +5426,7 @@ export function restorePersistedUiState(
     mountedSpaceInputs: persisted.mountedSpaceInputs === undefined ? {} : persisted.mountedSpaceInputs,
     workspaceAgentOrder: restoreWorkspaceAgentOrder(persisted.workspaceAgentOrder),
     workbenchSpaceSelection,
+    focusView: persisted.focusView === 'map' ? 'map' : 'list',
     focusTaskLayout: persisted.focusTaskLayout === 'list' ? 'list' : 'cards',
     focusTimelineNameWidth: clampFocusTimelineNameWidth(persisted.focusTimelineNameWidth),
     focusTimelineHeight: clampFocusTimelineHeight(persisted.focusTimelineHeight),
@@ -5575,6 +5579,7 @@ function workbenchSaveSources(state: AppState) {
     surveySidebarCollapsed: state.surveySidebarCollapsed,
     surveySidebarWidth: state.surveySidebarWidth,
     agentFocus: state.agentFocus,
+    focusView: state.focusView,
     focusTaskLayout: state.focusTaskLayout,
     focusTimelineNameWidth: state.focusTimelineNameWidth,
     focusTimelineHeight: state.focusTimelineHeight,

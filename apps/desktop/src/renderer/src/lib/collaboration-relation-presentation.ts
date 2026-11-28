@@ -1,6 +1,6 @@
 import type { CollaborationEvidence, CollaborationRelation } from './agent-collaboration'
 
-export const COLLABORATION_LABELS = { communication: 'Messages', creation: 'Creation', supervision: 'Dispatch' } as const
+export const COLLABORATION_LABELS = { communication: 'Messages', creation: 'Creation', derivation: 'Derivation', supervision: 'Dispatch' } as const
 
 /** A preparation record is provenance, not evidence of a completed or running operation. */
 export function collaborationRelationSummary(kind: CollaborationRelation['kind'], evidence: readonly CollaborationEvidence[]) {

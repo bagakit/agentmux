@@ -1,5 +1,4 @@
 import { SpaceSourceReaders } from './components/SpaceSourceReaders'
-import { AgentCollaborationMap } from './components/AgentCollaborationMapEntry'
 import { workbenchDocuments, subscribeWorkbenchWindows, workbenchDocumentIdentity, isWorkbenchSurfaceDetached, useWorkbenchSurfaceDocument, useWorkbenchDocumentVisibility, workbenchSurfaceDocument } from './lib/workbench-window-registry'
 import { useWorkbenchWindows, WorkbenchWindowNotices, focusWorkbenchWindow } from './lib/workbench-windows'
 import { GitHistoryProvider } from './features/git/history/GitHistoryContext'
@@ -203,10 +202,6 @@ function DesktopApp() {
 
   const mainSurface = useAppStore((state) => state.mainSurface)
   const focusMode = useAppStore(state => state.focusView)
-  const mapTarget = useAppStore(state => state.collaborationMapTarget)
-  const mapVisible = mainSurface === 'agents' && focusMode === 'map' && !settingsOpen
-  const [mapVisited, setMapVisited] = useState(focusMode === 'map')
-  useEffect(() => { if (mapVisible) setMapVisited(true) }, [mapVisible])
   const presentationRef = useRef<DesktopAppPresentationOwner>({ loading: true,
     overlays: { settings: false, quickSwitcher: false },
     floating: null })
@@ -290,9 +285,10 @@ function DesktopApp() {
     if (mainSurface !== 'survey' && mainSurface !== 'recall') previousWorkSurface.current = mainSurface
     else if (!previous[mainSurface] && previousDetached.current[mainSurface]) useAppStore.getState().setMainSurface(previousWorkSurface.current)
   }, [mainSurface, surveyDetached, recallDetached])
-  const focusVisible = mainSurface === 'agents' && focusMode === 'list' && !settingsOpen
+  const focusSurfaceVisible = mainSurface === 'agents' && !settingsOpen
+  const focusVisible = focusSurfaceVisible && focusMode === 'list'
   const goalsVisible = mainSurface === 'board' && !settingsOpen
-  const focusEntry = useDeferredSurface('focus', !loading && focusVisible, loadFocus)
+  const focusEntry = useDeferredSurface('focus', !loading && focusSurfaceVisible, loadFocus)
   const recallEntry = useDeferredSurface('recall', !loading && recallVisible, loadRecall)
   const surveyEntry = useDeferredSurface('survey', !loading && surveyVisible, loadSurvey)
   const goalsEntry = useDeferredSurface('goals', !loading && goalsVisible, loadGoals)
@@ -305,7 +301,7 @@ function DesktopApp() {
       : mainSurface === 'board' ? Boolean(GoalsSurface) : true
   const surveyBindings = useAppStore(state => state.spaceZoneBindings)
   const surveyTopicSnapshots = useAppStore(state => state.scratchTopicSnapshots)
-  const spatialDirectoryVisible = observeSurvey || observeRecall || focusVisible || moteFloating.open || Boolean(moteFloating.preview)
+  const spatialDirectoryVisible = observeSurvey || observeRecall || focusSurfaceVisible || moteFloating.open || Boolean(moteFloating.preview)
   const surveySessionIds = useMemo(() => spatialDirectoryVisible ? [...new Set(Object.values(tabs).flatMap(tab =>
     Object.values(tab.regions).flatMap(surface => isSessionSurface(surface) ? [surface.sessionId] : [])))] : [], [spatialDirectoryVisible, tabs])
   // The spatial directory reads execution identity, never status/output clocks.
@@ -401,17 +397,18 @@ function DesktopApp() {
   const selectFocusContext = useCallback((id: string, reference?: WorkbenchProjectionSelection, click?: WorkfaceClickTiming) => {
     const selected = useAppStore.getState().focusExecutionSession(id, reference, { placeRunning: !spatialDirectory.issue })
     setFocusWorkfaceView(selected ? 'tab' : 'unconfirmed')
-    if (!click || !selected) return
+    if (!click || !selected) return selected
     const state = useAppStore.getState()
     const selection = mainRegionReference(state.workbenchSpaceSelection)
-    if (!selection) return
+    if (!selection) return selected
     const surface = state.tabs[selection.tabId]?.regions[selection.regionId]
-    if (!surface || !isSessionSurface(surface) || surface.sessionId !== id) return
+    if (!surface || !isSessionSurface(surface) || surface.sessionId !== id) return selected
     const target = { ...selection, presentationId: FOCUS_WORKBENCH_PRESENTATION_ID }
     const mode = surface.kind === 'terminal' ? 'terminal' : effectiveSessionViewMode(state, id)
     const observation = tabSwitchObservation.begin(target, mode, click.eventTimestamp, click.start, 'focus-card-click')
     tabSwitchObservation.selected(target, 'selection-owner')
     tabSwitchObservation.actionEnded(observation, 'returned')
+    return selected
   }, [spatialDirectory.issue])
   const selectFocusCard = useCallback((id: string, click: WorkfaceClickTiming) =>
     selectFocusContext(id, undefined, click), [selectFocusContext])
@@ -1009,11 +1006,10 @@ function DesktopApp() {
                     : recallVisible ? <SurfaceLoadNotice name="Recall" detached={recallDetached} failure={recallEntry?.status === 'failed' ? recallEntry : undefined} /> : null}
                 </WorkbenchSurfaceHost>
               </div>
-              {FocusSurface ? <FocusSurface visible={focusVisible} workspaceOpen={focusWorkfaceView !== 'closed' && Boolean(workbenchSpaceSelection || focusWorkfaceView === 'unconfirmed')} onCloseWorkspace={() => setFocusWorkfaceView('closed')} onSelectContext={selectFocusContext} onSelectCard={selectFocusCard} onSelectLocation={focusWorkfaceView === 'unconfirmed' ? undefined : selectFocusReference} onOpenWorkface={selectFocusReference} regionOnly={focusRegionOnly} onToggleRegion={() => setFocusWorkfaceView(value => value === 'region' ? 'tab' : 'region')} presentation={focusPresentation} currentReference={timelineCurrentReference} directoryIssue={spatialDirectory.issue} viewTargets={viewTargets} />
-                : focusVisible ? <SurfaceLoadNotice name="Focus" failure={focusEntry?.status === 'failed' ? focusEntry : undefined} /> : null}
+              {FocusSurface ? <FocusSurface visible={focusSurfaceVisible} workspaceOpen={focusWorkfaceView !== 'closed' && Boolean(workbenchSpaceSelection || focusWorkfaceView === 'unconfirmed')} onCloseWorkspace={() => setFocusWorkfaceView('closed')} onSelectContext={selectFocusContext} onSelectCard={selectFocusCard} onSelectLocation={focusWorkfaceView === 'unconfirmed' ? undefined : selectFocusReference} onOpenWorkface={selectFocusReference} regionOnly={focusRegionOnly} onToggleRegion={() => setFocusWorkfaceView(value => value === 'region' ? 'tab' : 'region')} presentation={focusPresentation} currentReference={timelineCurrentReference} directoryIssue={spatialDirectory.issue} viewTargets={viewTargets} />
+                : focusSurfaceVisible ? <SurfaceLoadNotice name="Focus" failure={focusEntry?.status === 'failed' ? focusEntry : undefined} /> : null}
               {mainSurface === 'board' ? GoalsSurface ? <GoalsSurface />
                 : goalsVisible ? <SurfaceLoadNotice name="Goals" failure={goalsEntry?.status === 'failed' ? goalsEntry : undefined} /> : null : null}
-              {mapVisited || mapVisible ? <AgentCollaborationMap request={mapTarget} active={mapVisible} onViewInFocus={(subject, presentationSessionId) => useAppStore.getState().revealFocusAgent(subject, presentationSessionId)} onOpen={(context, reference) => { if (useAppStore.getState().focusExecutionSession(context.id, reference)) useAppStore.getState().setMainSurface('workbench') }} /> : null}
               {config && mountedWorkspaceIds.length > 0 ? (
                 <div
                   className={`workspace-workbench-registry ${workbenchVisible || focusTab ? '' : 'workspace-workbench-registry--parked'}`}

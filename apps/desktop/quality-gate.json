@@ -12,6 +12,8 @@
     "focus-ticket-reading": "apps/desktop/test/focus-goal-relations.test.tsx",
     "focus-message-reading": "apps/desktop/test/focus-card-message-connections.test.tsx",
     "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs",
+    "focus-addressing": "apps/desktop/test/collaboration-focus-product.test.tsx",
+    "focus-addressing-restart": "apps/desktop/scripts/fixtures/focus-source-unification/task-layout-main.cjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
     "workbench-diagnostics": "apps/desktop/test/workbench-diagnostics.test.tsx",
@@ -41,6 +43,8 @@
       "terminal-input-response",
       "conversation-fluency-gate",
       "focus-card-order",
+      "focus-addressing",
+      "focus-addressing-restart",
       "focus-ticket-reading",
       "mote-quick-settings",
       "mesh-device-entry",
@@ -57,5 +61,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "a5fde6632d60d07b90a98ac582a57808ffd4836beaf92e40f581681933160776"
+  "revision": "14a423a175b9fbdb6771c116aa403808c8d969e048a765b5ec84bc4aefb0d469"
 }

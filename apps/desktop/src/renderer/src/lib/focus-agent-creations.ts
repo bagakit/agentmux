@@ -10,8 +10,10 @@ const runtimeKey = (runtimeId: string, sessionId: string) => JSON.stringify([run
 
 type Creation = {
   creator: string | null
+  creatorContext: FocusContext | null
   creatorName: string
   kind: AgentMuxAgentParent['kind']
+  parent: AgentMuxAgentParent
   originalCreator: string
   child: FocusContext
 }
@@ -89,7 +91,8 @@ export function focusAgentCreations(sources: readonly AgentSessionHistoryDescrip
     const originalCreator = JSON.stringify([creator.owner.kind === 'local' ? ['host', source.hostId] : ['runtime', creator.owner.runtimeId],
       creator.agentSessionId, creator.run?.runId ?? null])
     const owner = creator.owner.kind === 'local' ? source.hostId : creator.owner.runtimeId
-    const evidence = { kind: creator.kind, creator: creatorKey, creatorName: parent?.name ?? `${creator.agentSessionId} · ${owner}`, originalCreator, child }
+    const evidence = { kind: creator.kind, parent: creator, creator: creatorKey, creatorContext: parent ?? null,
+      creatorName: parent?.name ?? `${creator.agentSessionId} · ${owner}`, originalCreator, child }
     tracked.set(key, previous === undefined ? evidence : previous && previous.creator === creatorKey &&
       previous.originalCreator === originalCreator ? previous : null)
   }

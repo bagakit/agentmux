@@ -2,7 +2,7 @@ import type { Graph, Subgraph, Viz } from '@viz-js/viz'
 import { CollaborationBoundsIndex, collaborationBoundsOverlap as overlap, type CollaborationBounds } from './collaboration-spatial-index'
 import { refineCollaborationNeighborhood } from './collaboration-layout-refinement'
 
-export type CollaborationLayoutKind = 'communication' | 'creation' | 'supervision'
+export type CollaborationLayoutKind = 'communication' | 'creation' | 'derivation' | 'supervision'
 export type CollaborationLayoutConnection = { id: string; source: string; target: string; kind: CollaborationLayoutKind; strength?: number }
 export type CollaborationLayoutInput = {
   areas: readonly { id: string; name: string; members: readonly string[]; folded: boolean; parentId?: string | null }[]
@@ -438,7 +438,10 @@ function pointAt(box: Obstacle, peer: Obstacle, kind: CollaborationLayoutKind, o
   // The same physical lane is used at both facing ends, including reciprocal roles.
   const bearing = Math.atan2(vertical ? dx : dy, Math.abs(vertical ? dy : dx)) / Math.PI
   const radial = .1 * (1 - Math.exp(-Math.hypot(dx, dy) / 512))
-  const fraction = (kinds.indexOf(kind) * 2 + (outgoing === (side === 'right' || side === 'bottom') ? .5 : 1.5) + bearing * .8 + radial) / 6
+  const leading = outgoing === (side === 'right' || side === 'bottom')
+  // Derivations run alongside creation without shifting the ports of existing relations.
+  const lane = kind === 'derivation' ? (leading ? 2.15 : 3.85) : kinds.indexOf(kind) * 2 + (leading ? .5 : 1.5)
+  const fraction = (lane + bearing * .8 + radial) / (kinds.length * 2)
   return side === 'top' || side === 'bottom'
     ? { x: box.x + fraction * box.width, y: box.y + (side === 'bottom' ? box.height : 0) }
     : { x: box.x + (side === 'right' ? box.width : 0), y: box.y + fraction * box.height }
