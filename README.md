@@ -5,7 +5,7 @@
 **Run coding agents side by side. Pick up where you left off.**
 
 AgentMux runs Codex, Claude Code, Gemini and other CLIs on your machine.<br>
-Open Focus to see who needs you. Close the workbench and your agents keep running.
+See who needs you in Focus. Agents keep running after you close the app.
 
 ![Providers](https://img.shields.io/badge/agents-multi--provider-8de3ae?style=flat-square&labelColor=30363d)
 ![amux](https://img.shields.io/badge/amux-CLI-8de3ae?style=flat-square&labelColor=30363d)
