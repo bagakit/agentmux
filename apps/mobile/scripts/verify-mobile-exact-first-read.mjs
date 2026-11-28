@@ -4,8 +4,34 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../..'), directory = resolve(root, '.tmp/mobile-exact-first-read')
+const firstReadSuite = 'mobile-exact-first-read.test.tsx'
+const readsBeforeDirectory = 'actual main reads its original conversation and editable draft before the complete Host directory'
+const distinguishesEmptyDirectory = 'the original Focus and Composer distinguish a pending directory from a confirmed empty Host without a Session event'
+const mutationCases = new Map([
+  ['wait-whole-directory', readsBeforeDirectory],
+  ['directory-closes-conversation', readsBeforeDirectory],
+  ['focus-misses-empty-ready', distinguishesEmptyDirectory],
+  ['references-miss-empty-ready', distinguishesEmptyDirectory]
+])
+const relatedCases = new Map([
+  ['connection-admission.test.tsx', 'an explicit Host capability rejection stops this attempt and requests authorization confirmation'],
+  ['mobile-recovery-connection.test.tsx', 'Mobile recovery usability connection retains the original connection after directory loss and refuses a genuinely denied exact read'],
+  ['mobile-update-connection.test.tsx', 'on a new document refuses a replaced identity, then reconnects the exact original key without generating a replacement'],
+  ['mobile-update-workface.test.tsx', 'shows the original offline conversation and device draft after matching the local handoff'],
+  ['short-connection-entry.test.tsx', 'actual main refuses explicit other key without borrowing its saved Mac or changing its draft']
+])
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const json = async file => JSON.parse(await readFile(resolve(root, file), 'utf8'))
+function suiteAssertions(report, file) {
+  const path = `apps/mobile/test/${file}`
+  // Evidence can come from another checkout of the same sources.
+  const suites = report.testResults.filter(suite => suite.name === path || suite.name.endsWith('/' + path))
+  assert.equal(suites.length, 1, 'Expected Mobile suite: ' + path)
+  return suites[0].assertionResults
+}
+function requirePassed(tests, scenario) {
+  assert.ok(tests.some(test => test.fullName === scenario && test.status === 'passed'), 'Expected passing Mobile scenario: ' + scenario)
+}
 async function current(source) {
   assert.ok(Object.keys(source).length > 0, 'Evidence needs nonempty original inputs')
   for (const [file, digest] of Object.entries(source)) assert.equal(sha(await readFile(resolve(root, file))), digest, 'Current original source: ' + file)
@@ -20,32 +46,39 @@ try {
   const authorBytes = await artifact(await json('.tmp/mobile-exact-first-read/author/latest.json'))
   const author = JSON.parse(authorBytes)
   assert.equal(author.passed, true); await current(author.source)
-  assert.deepEqual(author.rounds.map(round => round.name), ['baseline', 'wait-whole-directory', 'directory-closes-conversation', 'focus-misses-empty-ready', 'references-miss-empty-ready', 'restored'])
+  assert.deepEqual(author.rounds.map(round => round.name), ['baseline', ...mutationCases.keys(), 'restored'])
   for (const round of author.rounds) {
     const data = JSON.parse(await artifact(round.report))
     const rows = (await artifact(round.loaded)).toString().trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(row => row.phase === 'evaluated')
     const graph = (await artifact(round.graph)).toString().trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
     await artifact(round.log)
-    const tests = data.testResults.flatMap(file => file.assertionResults).filter(test => ['passed', 'failed'].includes(test.status))
-    assert.ok(tests.length > 0 && rows.length > 0 && graph.length > 0)
+    const tests = suiteAssertions(data, firstReadSuite)
+    assert.ok(rows.length > 0 && graph.length > 0)
     assert.ok(data.testResults.every(file => !file.message), 'No collection failures')
     for (const row of graph) assert.equal(sha(await readFile(resolve(root, row.file))), row.sha256)
     for (const row of rows) assert.equal(sha(await readFile(resolve(root, row.file))), row.originalSHA256)
-    if (round.mutation) {
-      assert.equal(round.exitCode, 1); assert.equal(tests.length, 1); assert.equal(data.numFailedTests, 1)
-      assert.match(tests[0].failureMessages.join('\n'), /AssertionError:/)
+    const scenario = mutationCases.get(round.name)
+    if (scenario) {
+      assert.equal(round.mutation, round.name)
+      assert.equal(round.exitCode, 1); assert.equal(data.numFailedTests, 1)
+      const failed = tests.find(test => test.fullName === scenario && test.status === 'failed')
+      assert.ok(failed, 'Expected failing Mobile scenario: ' + scenario)
+      assert.match(failed.failureMessages.join('\n'), /AssertionError:/)
       assert.ok(rows.some(row => row.mutation === round.mutation && row.loadedSHA256 !== row.originalSHA256), 'The changed original producer executed')
     } else {
-      assert.equal(round.exitCode, 0); assert.equal(tests.length, 2); assert.equal(data.numFailedTests, 0)
-      assert.ok(tests.every(test => test.status === 'passed'))
+      assert.equal(round.exitCode, 0); assert.equal(data.numFailedTests, 0)
+      requirePassed(tests, readsBeforeDirectory)
+      requirePassed(tests, distinguishesEmptyDirectory)
       for (const file of ['apps/mobile/src/main.tsx', 'apps/mobile/src/MobileApp.tsx', 'packages/core/src/relay-hosted.ts', 'packages/core/src/hosted-client.ts']) {
         assert.ok(rows.some(row => row.file === file), 'Actual original consumer executed: ' + file)
       }
     }
   }
   const related = JSON.parse(await artifact(author.related.report)); await artifact(author.related.loaded); await artifact(author.related.log)
-  assert.equal(author.related.exitCode, 0); assert.equal(related.numFailedTests, 0); assert.equal(related.numPassedTests, 34)
+  assert.equal(author.related.exitCode, 0); assert.equal(related.numFailedTests, 0)
   assert.equal(related.numPendingTests, 0)
+  assert.ok(related.testResults.every(file => !file.message), 'No related collection failures')
+  for (const [file, scenario] of relatedCases) requirePassed(suiteAssertions(related, file), scenario)
   const build = await json('.tmp/mobile-exact-first-read/build.json')
   assert.equal(build.passed, true); assert.equal(build.typecheck.exitCode, 0); await current(build.source)
   assert.ok(build.staticChunks.length > 0 && !build.staticChunks.includes(build.appDynamicChunk))
