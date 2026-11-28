@@ -13,7 +13,8 @@ export function FocusLaneGroups({ counts, metrics, list = false, replyLines = 2,
   const { width, padding, gap, cardGap } = metrics
   const layout = useMemo(() => allocateFocusLaneColumns([attention, working, results, idle], { width, padding, gap, cardGap, replyLines }, previous.current, list), [list, attention, working, results, idle, width, padding, gap, cardGap, replyLines])
   useLayoutEffect(() => { if (!list) previous.current = layout }, [layout, list])
-  return <div ref={groupsRef} className="focus-project-lanes__groups" data-focus-card-slots={layout.slots} data-focus-max-rows={layout.maxRows}
+  return <div ref={groupsRef} className="focus-project-lanes__groups" data-focus-lane-layout={list ? 'list' : 'cards'}
+    data-focus-card-slots={layout.slots} data-focus-max-rows={layout.maxRows}
     onPointerDownCapture={event => {
       if (event.button === 0) pressedSession.current = (event.target as Element).closest<HTMLElement>('.focus-context[data-session-id]')?.dataset.sessionId
     }}

@@ -731,7 +731,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     waitForLaneGrid.current = start
     start()
     return () => { active = false; waitForLaneGrid.current = null; observer?.disconnect() }
-  }, [visible, documentActive, hasBoardCards, hasBoardLanes])
+  }, [visible, documentActive, hasBoardCards, hasBoardLanes, list])
   const projectOptions = useMemo(() => {
     const options = [...new Map([...filterLanes.map(lane => ({ id: focusLaneProjectKey(lane), name: lane.labels[0]!, hostId: lane.hostId })),
       ...retainedProjects.map(item => ({ id: item.key, name: item.name, hostId: item.hostId }))].map(item => [item.id, item])).values()]
