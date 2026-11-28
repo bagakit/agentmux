@@ -1,4 +1,5 @@
 import type { AgentMuxRunAttachmentRequest } from './types.js'
+import { HostedAttachmentOpening, type HostedAttachment } from './hosted-attachment-transfer.js'
 import { parseCreationInspection } from './agent-creation-inspection.js'
 import { parseCreationResolveInput } from './agent-creation-resolution.js'
 import { parseTerminalCreationRetire, parseTerminalCreationInspect, parseTerminalCreationInspection } from './terminal-creation.js'
@@ -729,6 +730,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     if (!replayOnly) openingReaders.set(key, admission)
     const transfer = new AgentMuxHostedTransferReader()
     let transferId = '', initialSeen = false, cursor = afterByte, failure: unknown, subscription: AgentMuxHostedSubscription | undefined
+    let opening: HostedAttachmentOpening | undefined
     let observedOwner: AgentMuxRuntimeOwnerIdentity | undefined
     let resolve!: (value: AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }) => void, reject!: (error: unknown) => void
     const ready = new Promise<AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }>((yes, no) => { resolve = yes; reject = no })
@@ -752,6 +754,18 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         attachmentUnavailable(reading, error, 'The independent reread did not complete') }).finally(() => { delete reading.recovering })
     }
     let transferProgressAt = performance.now()
+    const acceptAttachment = (result: HostedAttachment) => {
+      const attachment = 'attachment' in result ? result.attachment : result
+      const matchingSession = target.kind === 'agent-session'
+        ? 'session' in result && result.session.agentSessionId === target.agentSessionId && result.session.run.runId === attachment.run.runId
+        : !('session' in result)
+      if (!matchingSession || !matchesHostedRun(target, attachment.run) || runId !== undefined && attachment.run.runId !== runId) {
+        throw new AgentMuxError('Attachment belongs to another Session or Run.', 'STALE_AGENT_SESSION_BINDING')
+      }
+      if ('session' in result) emit({ type: 'agent-session', session: result.session })
+      runId = attachment.run.runId
+      cursor = attachment.run.latestOutputBytes; initialSeen = true; opening = undefined; resolve(result)
+    }
     const checkProgress = () => {
       const remaining = 60_000 - (performance.now() - transferProgressAt)
       if (remaining > 0) timer = setTimeout(checkProgress, remaining)
@@ -773,7 +787,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
             try {
               if (value.type === 'error') throw new AgentMuxError(value.error.message, value.error.code)
               if (value.type !== 'snapshot') return
-              if (!initialSeen && value.data.transferId !== transferId) throw new AgentMuxError('Attachment initial transfer changed identity.', 'CONTROL_PROTOCOL_ERROR')
+              if (!initialSeen && !opening && value.data.transferId !== transferId) throw new AgentMuxError('Attachment initial transfer changed identity.', 'CONTROL_PROTOCOL_ERROR')
               const received = transfer.accept(value.data) as AgentMuxHostedStreamValue | undefined
               if (!received) {
                 // Only validated, ordered bytes of this initial transfer count as
@@ -782,18 +796,17 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
                 return
               }
               if (received.kind === 'initial') {
-                if (initialSeen) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
-                const result = received.value as AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }
-                const attachment = 'attachment' in result ? result.attachment : result
-                const matchingSession = target.kind === 'agent-session'
-                  ? 'session' in result && result.session.agentSessionId === target.agentSessionId && result.session.run.runId === attachment.run.runId
-                  : !('session' in result)
-                if (!matchingSession || !matchesHostedRun(target, attachment.run) || runId !== undefined && attachment.run.runId !== runId) {
-                  throw new AgentMuxError('Attachment belongs to another Session or Run.', 'STALE_AGENT_SESSION_BINDING')
-                }
-                if ('session' in result) emit({ type: 'agent-session', session: result.session })
-                runId = attachment.run.runId
-                cursor = attachment.run.latestOutputBytes; initialSeen = true; resolve(result)
+                if (initialSeen || opening) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
+                acceptAttachment(received.value as HostedAttachment)
+              } else if (received.kind === 'attachment-opening') {
+                if (initialSeen || opening) throw new AgentMuxError('Attachment repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
+                opening = new HostedAttachmentOpening(received)
+                transferProgressAt = performance.now()
+              } else if (received.kind === 'attachment-restore' || received.kind === 'attachment-replay' || received.kind === 'attachment-complete') {
+                if (!opening || initialSeen) throw new AgentMuxError('Attachment part has no original opening.', 'CONTROL_PROTOCOL_ERROR')
+                const result = opening.accept(received)
+                transferProgressAt = performance.now()
+                if (result) acceptAttachment(result)
               } else if (received.kind === 'event') {
                 if (!initialSeen) throw new AgentMuxError('Attachment mutation preceded its initial observation.', 'CONTROL_PROTOCOL_ERROR')
                 let event = received.event

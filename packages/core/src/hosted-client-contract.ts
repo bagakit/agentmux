@@ -281,6 +281,7 @@ export type AgentMuxHostedBootstrap<P extends AgentMuxHostedSessionProjection = 
 export type AgentMuxHostedTransferChunk = { transferId: string; index: number; dataBase64: string; final: boolean }
 export type AgentMuxHostedStreamValue =
   | { kind: 'initial'; value: unknown }
+  | import('./hosted-attachment-transfer.js').HostedAttachmentFrame
   // A Native restored transition carries the current owner facts on the same ordered stream.
   | { kind: 'event'; event: AgentMuxClientEvent; owner?: AgentMuxRuntimeOwnerIdentity }
   | { kind: 'history'; observation: AgentSessionHistoryObservation }

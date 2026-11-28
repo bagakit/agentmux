@@ -29,6 +29,7 @@ import { matchesHostedRun, AGENTMUX_HOSTED_METHODS, AGENTMUX_HOSTED_PREPARATION,
   type AgentMuxHostedStreamEvent, type AgentMuxHostedTransferChunk,
   type AgentMuxRuntimeOwnerIdentity, type AgentMuxRuntimeFence, type AgentMuxHostedAttachmentTarget } from './hosted-client-contract.js'
 import { decodeHostedValue, encodeHostedValue, hostedTransfer, parseHostedMessageQueuePath, parseHostedAgentSessionRead, AGENTMUX_HOSTED_TRANSFER_MAX_BYTES } from './hosted-value.js'
+import { splitHostedAttachment, type HostedAttachment, type HostedAttachmentFrame } from './hosted-attachment-transfer.js'
 import { parseHostEnvironmentSelector } from './host-environment.js'
 
 type Emit = (event: AgentMuxHostedStreamEvent) => void | Promise<void>
@@ -41,11 +42,11 @@ type Reader = { enqueue(chunks: AgentMuxHostedTransferChunk[], metadata?: AgentM
   readonly initialId: string; readonly closed: boolean; readonly eventDestination?: Reader; readonly sessions: AgentMuxHostedSessionProjection }
 type InitialReader = Reader & { metadataIds(): readonly string[]; coverMetadata(id: string, retain: (queued: readonly AgentMuxClientEvent[]) => AgentMuxClientEvent | null): void;
   write(chunks: AgentMuxHostedTransferChunk[]): Promise<void>;
-  begin(initial: unknown): void; readonly opening: boolean }
+  begin(initial: unknown, parts?: Iterable<HostedAttachmentFrame>): void; readonly opening: boolean }
 function reader(emit: Emit, initial: unknown, onFailure: () => void, opening = false, sessions: AgentMuxHostedSessionProjection = 'full'): InitialReader {
   const initialId = mintObjectId()
   let closed = false, started = false, pumping = false, queuedBytes = 0, initialReady = false
-  const queue: Array<{ chunks: AgentMuxHostedTransferChunk[]; metadata?: AgentMuxClientEvent | undefined; done?: () => void }> = []
+  const queue: Array<{ chunks: AgentMuxHostedTransferChunk[]; parts?: Iterable<HostedAttachmentFrame>; metadata?: AgentMuxClientEvent | undefined; done?: () => void }> = []
   const metadataId = (event?: AgentMuxClientEvent) => event?.type === 'agent-session' ? event.session.agentSessionId
     : event?.type === 'run-removed' ? event.agentSessionId : undefined
   const size = (chunks: AgentMuxHostedTransferChunk[]) => chunks.reduce((sum, chunk) => sum + chunk.dataBase64.length, 0)
@@ -54,9 +55,17 @@ function reader(emit: Emit, initial: unknown, onFailure: () => void, opening = f
     pumping = true
     try {
       while (!closed && queue.length) {
-        const { chunks, done } = queue.shift()!
+        const { chunks, parts, done } = queue.shift()!
         queuedBytes -= size(chunks)
-        try { for (const data of chunks) { if (closed) break; await emit({ type: 'snapshot', data }) } }
+        try {
+          for (const data of chunks) { if (closed) break; await emit({ type: 'snapshot', data }) }
+          // Pull one bounded value at a time under the same physical write
+          // backpressure. Queued live output cannot pass the opening cut.
+          if (parts) for (const part of parts) {
+            if (closed) break
+            for (const data of hostedTransfer(part, mintObjectId())) { if (closed) break; await emit({ type: 'snapshot', data }) }
+          }
+        }
         finally { done?.() }
       }
     } catch (error) { output.fail(error) }
@@ -88,11 +97,11 @@ function reader(emit: Emit, initial: unknown, onFailure: () => void, opening = f
         queuedBytes += size(chunks); queue.splice(insertion, 0, { chunks, metadata: observation })
       }
     },
-    begin(value) {
+    begin(value, parts) {
       if (closed) return
       if (initialReady) throw new AgentMuxError('This reader already owns its initial cut.', 'CONTROL_PROTOCOL_ERROR')
-      const chunks = hostedTransfer({ kind: 'initial', value }, initialId)
-      queuedBytes += size(chunks); queue.unshift({ chunks }); initialReady = true
+      const chunks = hostedTransfer(parts ? value : { kind: 'initial', value }, initialId)
+      queuedBytes += size(chunks); queue.unshift({ chunks, ...(parts ? { parts } : {}) }); initialReady = true
       if (queuedBytes > AGENTMUX_HOSTED_TRANSFER_MAX_BYTES * 2) {
         output.fail(new AgentMuxError('This reader fell behind while opening; the original owner and Run remain live.', 'RUNTIME_READER_BUDGET_EXCEEDED'))
       } else void pump()
@@ -120,6 +129,16 @@ function reader(emit: Emit, initial: unknown, onFailure: () => void, opening = f
 }
 /** One original Hosted wire queue, also used by scoped Space reader composition. */
 export { reader as createHostedTransferQueue }
+function attachmentReader(emit: Emit, value: HostedAttachment, onFailure: () => void): Reader {
+  const output = reader(emit, undefined, onFailure, true)
+  try { output.begin(value) }
+  catch (error) {
+    if (!(error instanceof AgentMuxError) || error.code !== 'RUNTIME_READER_BUDGET_EXCEEDED') throw error
+    const { opening, parts } = splitHostedAttachment(value)
+    output.begin(opening, parts)
+  }
+  return output
+}
 function record(value: unknown, fields?: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new AgentMuxError('Invalid hosted RPC input.', 'INVALID_CONTROL_REQUEST')
   if (fields && Object.keys(value).some(key => !fields.includes(key))) throw new AgentMuxError('Unknown hosted RPC field.', 'INVALID_CONTROL_REQUEST')
@@ -738,7 +757,7 @@ export class AgentMuxHostedRuntimeService {
       if (this.consumers.get(id) !== original) throw new AgentMuxError('Replay consumer closed during observation admission.', 'CONTROL_CANCELLED')
       let consumer!: Reader
       const dispose = async () => { consumer.close(); original.readers.delete(dispose); this.pruneConsumer(id, original) }
-      consumer = reader(emit, session ? { session: session, attachment } : attachment, () => { void dispose() })
+      consumer = attachmentReader(emit, session ? { session, attachment } : attachment, () => { void dispose() })
       original.readers.add(dispose)
       return { initial: { owner, transferId: consumer.initialId }, start: async () => {
         await consumer.start(); if (!consumer.closed) await emit({ type: 'end', data: { runId, reason: 'replay-complete' } })
@@ -765,7 +784,7 @@ export class AgentMuxHostedRuntimeService {
         typeof p.operationId === 'string' ? p.operationId : undefined, destination, p.fence as AgentMuxRuntimeFence, context.signal)
       if (failed !== undefined) throw failed
       if (this.consumers.get(id) !== original || original.events?.closed) throw new AgentMuxError('Consumer closed during Attachment admission.', 'CONTROL_CANCELLED')
-      output = reader(emit, acquired.value, () => { void dispose().catch(error => this.releaseUnconfirmed(error)) })
+      output = attachmentReader(emit, acquired.value, () => { void dispose().catch(error => this.releaseUnconfirmed(error)) })
       for (const chunks of pending) output.enqueue(chunks)
       pending.length = 0; original.readers.add(dispose)
       const observedOwner = this.owner()
