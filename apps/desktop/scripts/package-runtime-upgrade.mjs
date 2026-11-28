@@ -256,7 +256,7 @@ async function kernelOwnerIdentity(pid) {
 async function readRuntimeVersion(daemonPath) {
   const started = Date.now(), pending = exec(daemonPath, ['--version'], { maxBuffer: 4096 })
   let interruption = null
-  const progress = () => process.stdout.write(`runtime_version_wait=${JSON.stringify({ candidate: daemonPath, pid: pending.child.pid ?? null, waitedMs: Date.now() - started })}\n`)
+  const progress = () => (process.argv[2] === '--align-installed' ? process.stderr : process.stdout).write(`runtime_version_wait=${JSON.stringify({ candidate: daemonPath, pid: pending.child.pid ?? null, waitedMs: Date.now() - started })}\n`)
   const cancel = signal => {
     if (interruption) return
     interruption = signal
@@ -994,7 +994,7 @@ export async function confirmUiTerminalRebindings(plan, confirmation, originalOb
 /** Preflight before closing the GUI. Never signals or starts a Runtime. */
 export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly = false, runtimeEnvironment, reviewedOutgoingArtifact, coldConversion } = {}) {
   const candidate = await artifact(candidateApp, runtimeEnvironment)
-  let old = currentApp ? await artifact(currentApp, runtimeEnvironment) : null
+  let old = currentApp === candidateApp ? candidate : currentApp ? await artifact(currentApp, runtimeEnvironment) : null
   if (coldConversion) {
     fail(!coldOnly, 'A verified cold conversion uses the original Runtime, not a fresh Runtime installation.')
     // An earlier App install can already contain the candidate while the
@@ -1050,9 +1050,10 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
   assertServingOwner(observed, owner)
   fail(observed.imageIdentity.cdHash === owner.imageIdentity.cdHash, 'The serving Runtime image changed during upgrade preparation.')
   const [outgoing, incoming] = await handoffFormats(old, candidate)
-  fail(outgoing === incoming,
+  if (outgoing !== incoming) throw Object.assign(new Error(
     `Runtime handoff is unsupported: ${outgoing} -> ${incoming}. ` +
-    'The existing application, healthy Runs and durable state were kept. Review a cold restart before switching formats.')
+    'The existing application, healthy Runs and durable state were kept. Review a cold restart before switching formats.'),
+    { code: 'HANDOFF_FORMAT_MISMATCH' })
   const temporary = await mkdtemp(join(tmpdir(), 'agentmux-install-sdk-'))
   try {
     const oldSdk = await extractSdk(old, join(temporary, 'old'))
@@ -1087,9 +1088,28 @@ async function writeUpgradedReceipt(plan, owner, runtime) {
   } finally { await rm(temporary, { force: true }) }
 }
 
-/** Call only after the candidate occupies the canonical App path, before GUI launch. */
+// A matching listener never pays for SDK extraction, Run enumeration or a handoff.
+export async function alignInstalledRuntime(appPath, runtimeEnvironment) {
+  const image = await inspectInstalledRuntimeImage(appPath, runtimeEnvironment)
+  if (image.status !== 'different') return image
+  let plan
+  try {
+    plan = await prepareRuntimeUpgrade(appPath, appPath, { runtimeEnvironment })
+    if (!plan) return { status: 'absent' }
+    if (plan.old.daemonCdHash === plan.candidate.daemonCdHash) return { status: 'current' }
+    if (plan.old.manifest.product.protocol !== plan.candidate.manifest.product.protocol) return { status: 'incompatible' }
+    return await finishRuntimeUpgrade(plan, appPath)
+  } catch (error) {
+    return { status: error.code === 'HANDOFF_FORMAT_MISMATCH' ? 'incompatible' : 'unknown', reason: error.message }
+  } finally { await closeRuntimeUpgrade(plan) }
+}
+
+/** Only the candidate occupying the canonical App path can take over. */
 export async function finishRuntimeUpgrade(plan, currentApp, originalObservation = null) {
-  let sent = false, lastError, candidateVersion
+  let sent = false, claimed = false, confirmedUpgrade = false, lastError, candidateVersion
+  // The outgoing instance and image own one irreversible request. A timeout
+  // or a second launch seeing the old image is not evidence of rejection.
+  const pending = plan.receiptPath + '.handoff'
   const unconfirmedBeforeHandoff = []
   const confirmOriginalRuns = async inspection => {
     const { kept, unconfirmed } = await assertRunsKept(plan, inspection, plan.oldSdk, originalObservation)
@@ -1106,6 +1126,14 @@ export async function finishRuntimeUpgrade(plan, currentApp, originalObservation
     const declared = await daemonDeclaration(current)
     const candidateImage = declared.image
     candidateVersion = declared.declaration
+    try {
+      await writeFile(pending, plan.candidate.manifestSha256, { flag: 'wx', mode: 0o600, flush: true })
+      claimed = true
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      return { status: 'unknown', signalSent: false, candidateVersion, unconfirmedBeforeHandoff,
+        error: 'An earlier handoff for this Runtime instance is unconfirmed. No additional signal was sent.' }
+    }
     const signalOwner = await processOwner(plan.old.socketPath, plan.old)
     assertServingOwner(plan.owner, signalOwner)
     process.kill(signalOwner.pid, 'SIGHUP')
@@ -1128,6 +1156,7 @@ export async function finishRuntimeUpgrade(plan, currentApp, originalObservation
           runtimeId: after.runtime.runtimeId, daemonInstanceId: after.runtime.daemonInstanceId,
           protocol: after.protocol, originalRuns: kept.length, unconfirmedBeforeHandoff, stateDirectory: upgradedOwner.state.directory,
           daemonPath: upgradedOwner.executable, candidateVersion, previousOwnerReceipt: plan.ownerReceipt }
+        confirmedUpgrade = true
         try { await writeUpgradedReceipt(plan, upgradedOwner, after.runtime) }
         catch (error) { return { ...confirmed, ownerReceiptError: error.message } }
         return confirmed
@@ -1150,6 +1179,10 @@ export async function finishRuntimeUpgrade(plan, currentApp, originalObservation
     } catch (confirmationError) {
       return { status: 'unknown', signalSent: false, candidateVersion, unconfirmedBeforeHandoff, error: lastError.message, confirmationError: confirmationError.message }
     }
+  } finally {
+    if (claimed && (!sent || confirmedUpgrade)) await rm(pending, { force: true }).catch(error => {
+      console.warn('The original Runtime handoff record could not be released.', error)
+    })
   }
 }
 
@@ -1196,7 +1229,17 @@ export async function confirmColdRuntimeConversion(plan, currentApp) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === script) {
-  if (process.argv[2] === '--inspect-ui') {
+  if (process.argv[2] === '--align-installed' || process.argv[2] === '--check-installed') {
+    const appPath = resolve(dirname(script), '../../../../..')
+    const identity = JSON.parse(await readFile(join(appPath, 'Contents/Resources/app/package-identity.json'), 'utf8'))
+    fail(identity.sourceCommit === process.argv[3] && identity.sourceTree === process.argv[4] && identity.sourceTree,
+      'The installed application changed after launch.')
+    const result = process.argv[2] === '--align-installed'
+      ? await alignInstalledRuntime(appPath, process.env) : await inspectInstalledRuntimeImage(appPath, process.env)
+    if (result.reason || result.error) console.warn(result.reason ?? result.error)
+    const paths = await import(pathToFileURL(join(appPath, coreRelative, 'dist/runtime-paths.js')).href)
+    process.stdout.write(JSON.stringify({ status: result.status, bundled: paths.ctxmuxArtifactSource().commit }))
+  } else if (process.argv[2] === '--inspect-ui') {
   const { connectAgentMuxRpc } = await import(pathToFileURL(process.argv[3]).href)
   const client = await connectAgentMuxRpc()
   try {
