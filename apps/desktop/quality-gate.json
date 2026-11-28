@@ -80,6 +80,11 @@
     "toolkit-reconnect": "apps/desktop/test/toolkit-tui-owner.test.ts",
     "toolkit-original-run": "apps/desktop/test/toolkit-tui-runtime.test.ts",
     "window-ipc-lifetime": "apps/desktop/test/ipc-sender-trust.test.ts",
+    "mote-shared-composer-input": "apps/desktop/test/desktop-mote-composer-input.test.tsx",
+    "mote-hover-ownership": "apps/desktop/test/mote-hover-settings-ownership.test.tsx",
+    "native-focus-navigation": "apps/desktop/scripts/verify-desktop-focus-navigation.mjs",
+    "floating-geometry": "apps/desktop/test/mote-floating-resize.test.tsx",
+    "mote-fragment-writes": "apps/desktop/test/workbench-auxiliary.test.tsx",
     "borrowed-region-focus": "apps/desktop/test/desktop-focus-navigation.test.tsx",
     "reviewed-file-deletion": "apps/desktop/test/file-path-client-projection.test.ts",
     "reviewed-git-discard": "apps/desktop/test/changes-panel-themed-controls.test.tsx",
@@ -209,6 +214,8 @@
       "map-reader-continuity",
       "terminal-copy-scope",
       "borrowed-region-focus",
+      "mote-fragment-writes",
+      "mote-shared-composer-input",
       "recall-rosters",
       "candidate-declaration-reads",
       "completion-lookup",
@@ -318,6 +325,9 @@
       "device-access-direction",
       "work-settings-navigation",
       "topic-directory-access",
+      "mote-hover-ownership",
+      "native-focus-navigation",
+      "floating-geometry",
       "borrowed-region-focus",
       "mote-native-restart",
       "browser-toolbar-native-recovery",
@@ -359,5 +369,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "991651a75b60b8fcf69667f66f3c4ca64fdd1fa928a4076cae21f1feb08a16c3"
+  "revision": "6eb46a32de3e79a7a20d16d68b9892a2d84717344f350b37b4b15efd04dc6cd9"
 }
