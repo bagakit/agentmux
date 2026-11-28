@@ -1066,8 +1066,7 @@ export async function installApplication(appPath, { intent = installIntent, home
         process.stdout.write(`runtime_handoff=${JSON.stringify(handoff)}\n`)
         native = { status: handoff.status === 'upgraded' ? 'committed' : handoff.status === 'old-confirmed' ? 'unchanged' : 'unknown', handoff }
         if (handoff.status === 'old-confirmed') {
-          // The original protocol and exact owner/Run facts are positively confirmed.
-          // Keep the candidate in next; restore the old client for that live service.
+          // The handoff was never signalled and the old owner and Runs were confirmed.
           assert(previousInstall, 'The original application is unavailable for the confirmed old Runtime.')
           await rename(destination, next)
           await rename(previousInstall, destination)

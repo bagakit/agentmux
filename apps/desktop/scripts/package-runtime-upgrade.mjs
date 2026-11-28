@@ -833,16 +833,17 @@ export async function finishRuntimeUpgrade(plan, currentApp) {
     throw lastError
   } catch (error) {
     lastError = error
-    // Old SDK success, old executable and exact process/Run facts are an
-    // independent positive proof. Timeout alone is never a rollback oracle.
+    // The old image can keep serving during the handoff's history audit.
+    // Once signalled, seeing it again cannot authorize restoring the old App.
+    if (sent) return { status: 'unknown', signalSent: true, candidateVersion, error: lastError.message }
     try {
       const oldOwner = await processOwner(plan.old.socketPath, plan.old)
       assertServingOwner(plan.owner, oldOwner)
       const old = await inspect(plan.oldSdk, plan.old.socketPath)
       await assertRunsKept(plan, old, plan.oldSdk)
-      return { status: 'old-confirmed', signalSent: sent, protocol: old.protocol, daemonPid: oldOwner.pid, candidateVersion, error: lastError.message }
+      return { status: 'old-confirmed', signalSent: false, protocol: old.protocol, daemonPid: oldOwner.pid, candidateVersion, error: lastError.message }
     } catch (confirmationError) {
-      return { status: 'unknown', signalSent: sent, candidateVersion, error: lastError.message, confirmationError: confirmationError.message }
+      return { status: 'unknown', signalSent: false, candidateVersion, error: lastError.message, confirmationError: confirmationError.message }
     }
   }
 }
