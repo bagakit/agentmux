@@ -11,11 +11,11 @@ const Close = semanticIconComponent('action.close')
 /** Exact layout stays direct, with the move destinations together one level below it. */
 export function AgentWorkfaceMenu({ entries, mode = 'agent' }: {
   entries: readonly RegionMenuEntry[]
-  mode?: 'agent' | 'terminal' | 'layout'
+  mode?: 'agent' | 'terminal'
 }) {
   const Menu = useContext(WorkbenchMenuScope)
   const layout = entries.find(entry => entry.kind === 'layout')
-  const moves = mode === 'layout' ? [] : entries.filter(entry => entry.kind === 'swaps' || entry.kind === 'promote' || entry.kind === 'window')
+  const moves = entries.filter(entry => entry.kind === 'swaps' || entry.kind === 'promote' || entry.kind === 'window')
   const destinations = moves.map((entry, index) => entry.kind === 'swaps' && mode === 'agent'
     ? <RegionSwapMenuRows key={entry.kind} entries={entry.entries} Item={Menu.Item} />
     : <RegionMenuEntryView key={entry.kind} entry={entry} index={index} Item={Menu.Item} Separator={Menu.Separator}

@@ -39,6 +39,10 @@ export function TerminalMenuTools(props: TerminalMenuToolProps) {
     { name: 'Scroll to bottom', label: 'Scroll to bottom', icon: <Bottom size={16} />, onSelect: props.onScrollToBottom },
     { name: 'Clear terminal', label: `Clear terminal · ${chords.clear}`, icon: <Clear size={16} />, onSelect: props.onClear }
   ]
+  const info = hint || props.historyBoundary ? <WorkbenchMenuSubmenu label="Terminal info" icon={<Information size={14} />}>
+    {hint ? <Menu.Label className="tab-context-menu__hint" role="note">{hint}</Menu.Label> : null}
+    {props.historyBoundary ? <Menu.Label className="tab-context-menu__hint" role="note">{props.historyBoundary}</Menu.Label> : null}
+  </WorkbenchMenuSubmenu> : null
   const renderRow = (id: string, label: string, actions: Action[]) => <WorkbenchActionRows
     Group={Menu.Group} Label={Menu.Label} rows={[{ id, label, clusters: [actions] }]} itemKey={action => action.name}
     renderItem={(action, attributes) => <Menu.Item {...attributes} className="tab-context-menu__item workbench-menu-row__item"
@@ -53,11 +57,10 @@ export function TerminalMenuTools(props: TerminalMenuToolProps) {
       </Menu.Item>)}
     </Menu.Group>
     {renderRow('terminal-output', 'Output', output)}
-    {props.pathActions.map(action => <Menu.Item key={action.key} className="tab-context-menu__item"
-      title={action.title} onSelect={action.onSelect}><action.icon size={14} /><span>{action.label}</span></Menu.Item>)}
-    {hint || props.historyBoundary ? <WorkbenchMenuSubmenu label="Terminal info" icon={<Information size={14} />}>
-      {hint ? <Menu.Label className="tab-context-menu__hint" role="note">{hint}</Menu.Label> : null}
-      {props.historyBoundary ? <Menu.Label className="tab-context-menu__hint" role="note">{props.historyBoundary}</Menu.Label> : null}
-    </WorkbenchMenuSubmenu> : null}
+    {props.pathActions.length || info ? <div className="terminal-menu-tools__context">
+      {props.pathActions.map(action => <Menu.Item key={action.key} className="tab-context-menu__item"
+        title={action.title} onSelect={action.onSelect}><action.icon size={14} /><span>{action.label}</span></Menu.Item>)}
+      {info}
+    </div> : null}
   </div>
 }

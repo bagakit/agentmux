@@ -13,7 +13,7 @@ import { SettingsNavigation } from './SettingsNavigation'
 import { createPortal } from 'react-dom'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { RegionCopyLinkRow, regionCopyLinkActions, RegionMenuEntryView, useRegionMenuEntries, useRegionMenuObservation, type RegionContextContribution } from './RegionContextMenu'
-import { AgentMenuContent, AgentMenuIdentity } from './AgentMenuContent'
+import { AgentMenuContent } from './AgentMenuContent'
 import { AgentWorkfaceMenu } from './AgentWorkfaceMenu'
 import { AgentRegionContextMenu } from './AgentRegionContextMenu'
 import type { CurrentForkMenuAction } from './AgentCurrentForkControls'
@@ -133,7 +133,6 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
       : entries.some(entry => entry.kind === 'action') ? <RegionCopyLinkRow entries={entries}
         Item={Menu.Item} Group={Menu.Group} Label={Menu.Label} labelPresentation="tooltip" /> : null
   const contextual = menuObservation.contextualMenu
-  const contextLinks = menuLinks(ContextMenu, contextual)
   const content = (Menu: typeof ContextMenu | typeof DropdownMenu, links: ReactNode) => <AgentMenuContent
     name={name} executorLabel={executorLabel} sessionId={nativeSession?.control.agentSessionId ?? sessionId}
     sessionKind={sessionKind} executionHost={executionHost} readOnly={readOnly} deriveControl={deriveControl}
@@ -202,12 +201,12 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     {sessionKind === 'agent' && menuObservation.setAgentMenuAvailable ? <WorkbenchMenuScope.Provider value={ContextMenu}>
       <WorkbenchMenuSubmit.Provider value={submitMenu}>
         <AgentRegionContextMenu regionId={regionId} sessionId={sessionId} tools={contextual?.tools}
-          identity={<AgentMenuIdentity name={name} executionHost={executionHost} readOnly={readOnly} links={contextLinks} />}
-          layout={<AgentWorkfaceMenu entries={entries} mode="layout" />} actions={content(ContextMenu, contextLinks)}
           onCloseAutoFocus={event => {
             closeMenuFocus(event)
             menuObservation.onContextCloseAutoFocus?.(event)
-          }} />
+          }}>
+          {content(ContextMenu, menuLinks(ContextMenu, contextual))}
+        </AgentRegionContextMenu>
       </WorkbenchMenuSubmit.Provider>
     </WorkbenchMenuScope.Provider> : null}
   </header>

@@ -171,7 +171,7 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
   </Menu.Group>
 }
 
-export function AgentMenuIdentity({ name, executionHost, readOnly = false, links }: {
+function AgentMenuIdentity({ name, executionHost, readOnly = false, links }: {
   name: string; executionHost: RegionExecutionHost; readOnly?: boolean; links: ReactNode
 }) {
   const Menu = useContext(WorkbenchMenuScope)

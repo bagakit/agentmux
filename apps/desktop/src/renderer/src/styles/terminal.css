@@ -296,8 +296,10 @@
 }
 .terminal-context-source { display: contents; }
 
-/* Text operations stay recognizable before the contextual Agent actions. */
 .terminal-menu-tools__text { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-1); }
+.terminal-menu-tools__context { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.terminal-menu-tools__context > .tab-context-menu__item { flex: 1 1 auto; min-width: 0; }
+.terminal-menu-tools__context > .tab-context-menu__item > span:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
 
 /* Keep the left corner free for attachment notices and the grid unchanged. */
 .terminal-recovery-notice {
