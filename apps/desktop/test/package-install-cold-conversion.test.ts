@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createPackageIdentity, readPackageIdentity } from '../scripts/package-identity.mjs'
-import { sealColdRuntimeDirectory } from '../scripts/package-cold-runtime-conversion.mjs'
+import { discardColdRuntimeCopy, sealColdRuntimeDirectory } from '../scripts/package-cold-runtime-conversion.mjs'
 import { repairInstalledRuntime } from '../scripts/repair-installed-runtime.mjs'
 import { ctxmuxOwnerReceiptPath } from '../../../packages/core/src/runtime-paths.js'
 
@@ -18,7 +18,7 @@ const vendor = join(native, 'vendor/ctxmux', platform)
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const versions = [process.env.AGENTMUX_TEST_COLD_OLD_ARTIFACT, process.env.AGENTMUX_TEST_COLD_NEW_ARTIFACT]
 const gui = vi.hoisted(() => ({ pid: 0, failureAfterExchange: '', failAfterLaunch: false, failHostStop: false,
-  failAppInstallAt: '', workspace: 'original-workspace' }))
+  failAppInstallAt: '', workspace: 'original-workspace', beforeDiscardRename: undefined as undefined | (() => Promise<void>) }))
 const hostStopFailure = 'Private Semantic Host shutdown failed.'
 const appInstallFailure = 'Private candidate App directory installation failed.'
 const originalLaunchFailure = 'Private original App relaunch failed.'
@@ -64,6 +64,9 @@ vi.mock('node:fs/promises', async original => {
     ...actual,
     rename: async (...args: Parameters<typeof actual.rename>) => {
       const [source, destination] = args.map(String)
+      if (destination.startsWith(join(dirname(source), '.repair-discard-'))) {
+        await gui.beforeDiscardRename?.()
+      }
       if (destination === gui.failAppInstallAt && source.startsWith(join(dirname(destination), '.AgentMux.install-'))) {
         throw new Error(appInstallFailure)
       }
@@ -104,6 +107,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     gui.failAfterLaunch = false
     gui.failHostStop = false
     gui.failAppInstallAt = ''
+    gui.beforeDiscardRename = undefined
     gui.workspace = 'original-workspace'
     vi.restoreAllMocks()
     for (const child of processes) await stop(child)
@@ -265,7 +269,26 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       runtimeId: f.original.runtimeId, originalRuns: 1, previousStateDirectory: f.converted
     } })
     await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
+    await expect(discardColdRuntimeCopy(f.converted, f.review.coldConversion.target.stateSha256))
+      .rejects.toThrow('differs from the prepared copy')
     expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
+  }, 30_000)
+
+  it('keeps a cancelled conversion locked against installation until its copy is detached', async () => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const beforeDetach = vi.fn(async () => {
+      await expect(f.install()).rejects.toThrow('still has a Native writer')
+      await f.expectNoCutover()
+    })
+    gui.beforeDiscardRename = beforeDetach
+    await discardColdRuntimeCopy(f.converted, f.review.coldConversion.target.stateSha256)
+    expect(beforeDetach).toHaveBeenCalledOnce()
+    await expect(lstat(f.converted)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await sealColdRuntimeDirectory(f.state)).toBe(f.sourceSeal)
+    await daemon(f.sourceApp, f.socket, f.state)
+    const client = new f.old.CtxmuxClient({ socketPath: f.socket })
+    expect((await client.runtimeInfo()).runtimeId).toBe(f.original.runtimeId)
+    await expectReplay(client, f.run.id)
   }, 30_000)
 
   it.each([
