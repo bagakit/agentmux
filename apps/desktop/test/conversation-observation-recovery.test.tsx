@@ -27,19 +27,24 @@ const wait = (assertion: () => void) => vi.waitFor(async () => { await pause(); 
 async function fixture() {
   const f = await nativeHistoryFixture('claude', jsonl([row('first-original'), row('last-original')]))
   closes.push(f.close)
-  const originalChanges = f.client['nativeHistoryChangesPage']
-  const changesDescriptor = Object.getOwnPropertyDescriptor(f.client, 'nativeHistoryChangesPage')
-  const nativeCheckpoint = vi.fn<typeof originalChanges>((...args) => originalChanges.call(f.client, ...args))
-  f.client['nativeHistoryChangesPage'] = (...args) => args[1].tail
-    ? nativeCheckpoint(...args) : originalChanges.call(f.client, ...args)
-  closes.push(() => {
-    if (changesDescriptor) Object.defineProperty(f.client, 'nativeHistoryChangesPage', changesDescriptor)
-    else Reflect.deleteProperty(f.client, 'nativeHistoryChangesPage')
+  // A view-qualified watch reuses the accepted cut. Inject retained coverage at
+  // this boundary and keep the real qualified watch, transport and callbacks.
+  const reader = f.client['conversationReadState']
+  const observation = reader.observation.bind(reader)
+  const nativeCheckpoint = vi.spyOn(reader, 'observation')
+  const failCheckpoint = (error: AgentMuxError) => nativeCheckpoint.mockImplementationOnce((...args) => {
+    const original = observation(...args)
+    return { ...original, coverage: original.coverage.map(entry => entry.source.kind === 'native'
+      ? { ...entry, current: 'unavailable', gaps: [...entry.gaps, { code: error.code, message: error.message }] } : entry) }
   })
-  const native = f.client.observeSessionHistory.bind(f.client)
+  const native = f.client['watchSessionHistory'].bind(f.client)
+  const watch = vi.fn<typeof native>(native)
+  f.client['watchSessionHistory'] = watch
+  closes.push(() => { Reflect.deleteProperty(f.client, 'watchSessionHistory') })
   const streams: Array<{ end(): void; closed: AbortSignal }> = [], order: string[] = []
   let rejectNext = false, closeNext = false
-  vi.spyOn(f.client, 'observeSessionHistory').mockImplementation(async (...args) => {
+  watch.mockImplementation(async (...args) => {
+    if (!args[3]) return native(...args)
     if (rejectNext) { rejectNext = false; throw new AgentMuxError('The exact native observer is still unavailable.', 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE') }
     const handle = await native(...args), controller = new AbortController()
     const index = streams.length
@@ -59,7 +64,8 @@ async function fixture() {
   const callbacks: Array<Parameters<typeof api.conversation.observeConversation>[1]> = []
   const publicObserve = vi.mocked(api.conversation.observeConversation).getMockImplementation()!
   vi.mocked(api.conversation.observeConversation).mockImplementation((input, listener, options) => {
-    callbacks.push(listener); return publicObserve(input, listener, options)
+    if (input.view) callbacks.push(listener)
+    return publicObserve(input, listener, options)
   })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div'); document.body.append(host); const root = createClientUiRoot(host)
@@ -72,8 +78,8 @@ async function fixture() {
     return <><output data-observation-error>{view.observationError?.message}</output>{reading ? <ConversationView sessionId={ref.agentSessionId} executionHostId="local" active page={reading.historyPage} timeline={reading.timeline} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</>
   }
   await act(async () => root.render(<Consumer />))
-  await wait(() => { expect(view.snapshot).toBeTruthy(); expect(view.loading).toBe(false); expect(view.inspect().dirty).toBe(false); expect(host.textContent).toContain('last-original') })
-  return { f, host, order, streams, callbacks, nativeCheckpoint, closeNext: () => { closeNext = true }, view: () => view, rejectNext: () => { rejectNext = true } }
+  await wait(() => { expect(view.snapshot).toBeTruthy(); expect(view.inspect().watch.bound).toBe(true); expect(view.loading).toBe(false); expect(view.inspect().dirty).toBe(false); expect(host.textContent).toContain('last-original') })
+  return { f, host, order, streams, callbacks, failCheckpoint, watch, closeNext: () => { closeNext = true }, view: () => view, rejectNext: () => { rejectNext = true } }
 }
 async function captured(x: Awaited<ReturnType<typeof fixture>>, id: string) {
   await Reflect.get(x.f.client, 'persistAndPublishTimeline').call(x.f.client,
@@ -180,7 +186,7 @@ it('checkpoint coverage cannot revoke a successfully recovered observer and disp
   const x = await fixture(), old = x.callbacks.at(-1)!, snapshot = x.view().snapshot!, source = snapshot.scope.sources.find(source => source.kind === 'native')!
   await act(async () => x.streams.at(-1)!.end())
   await wait(() => expect(x.view().observationError).toBeTruthy())
-  x.nativeCheckpoint.mockRejectedValueOnce(new AgentMuxError('Original checkpoint temporarily unavailable.', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
+  x.failCheckpoint(new AgentMuxError('Original checkpoint temporarily unavailable.', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
   await act(async () => { await x.view().retry() })
   await wait(() => expect(x.view().observationError).toBeNull())
   const count = x.streams.length
@@ -193,7 +199,7 @@ it('checkpoint coverage cannot revoke a successfully recovered observer and disp
 
 it('the opening retains checkpoint failure together with the current native observation failure', async () => {
   const x = await fixture()
-  x.nativeCheckpoint.mockRejectedValueOnce(new AgentMuxError('Exact checkpoint failure.', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
+  x.failCheckpoint(new AgentMuxError('Exact checkpoint failure.', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
   x.rejectNext()
   const handle = await api.conversation.observeConversation({ hostId: 'local', agentSessionId: x.f.session.agentSessionId, view: x.view().snapshot!.window.view! }, () => {})
   closes.push(() => handle.dispose())
@@ -203,7 +209,7 @@ it('the opening retains checkpoint failure together with the current native obse
 
 it('unsupported automatic observation retains accurate capability coverage and the readable native body', async () => {
   const x = await fixture()
-  vi.mocked(x.f.client.observeSessionHistory).mockRejectedValueOnce(new AgentMuxError('Automatic observation is unsupported.', 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED'))
+  x.watch.mockRejectedValueOnce(new AgentMuxError('Automatic observation is unsupported.', 'AGENT_SESSION_HISTORY_OBSERVATION_UNSUPPORTED'))
   const handle = await api.conversation.observeConversation({ hostId: 'local', agentSessionId: x.f.session.agentSessionId, view: x.view().snapshot!.window.view! }, () => {})
   closes.push(() => handle.dispose())
   expect(handle.coverage.find(value => value.source.kind === 'native')!.current).toBe('unsupported')
