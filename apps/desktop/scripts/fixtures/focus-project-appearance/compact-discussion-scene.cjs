@@ -26,7 +26,9 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
     const row = columns?.querySelector('[data-derive-previewing] > .tab-context-menu__item')
     if (!heading || !row) return null
     const style = getComputedStyle(row), title = getComputedStyle(heading)
-    return { width: menu.offsetWidth, columns: getComputedStyle(columns).gridTemplateColumns, heading: [title.paddingInlineStart, title.minBlockSize],
+    return { width: menu.offsetWidth, columns: getComputedStyle(columns).gridTemplateColumns,
+      heading: [title.paddingInlineStart, heading.getBoundingClientRect().height, title.fontSize, title.textTransform,
+        getComputedStyle(heading, '::after').borderBlockStartWidth],
       row: [style.fontSize, style.lineHeight, style.columnGap, style.minHeight, style.borderRadius, style.backgroundColor, style.color] }
   })()`)
   const openAgentMenu = async selector => {
