@@ -234,21 +234,7 @@ async function hiddenOutput(data: string, startByte: number) {
   })
 }
 
-it('[terminal-row-visibility] applies visibility to the original terminal while retaining output delivery', async () => {
-  await render(false)
-  const terminal = fixture.terminals[0]!
-  expect(terminal.options.renderRowsEnabled).toBe(false)
-  await hiddenOutput('latest', 7)
-  await render(true)
-  expect(terminal.options.renderRowsEnabled).toBe(true)
-  expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('before latest')
-  await render(false)
-  expect(terminal.options.renderRowsEnabled).toBe(false)
-  expect(fixture.terminals).toEqual([terminal])
-  expect(fixture.attach).toHaveBeenCalledOnce()
-  expect(fixture.detach).not.toHaveBeenCalled()
-})
-
+// This is the only cold import in this module. Exercise it before any visible mount.
 it('loads WebGL only on first display and ignores a late module while the original view is hidden', async () => {
   let finishImport!: () => void
   fixture.webglImportGate = new Promise(resolve => { finishImport = resolve })
@@ -280,8 +266,29 @@ it('loads WebGL only on first display and ignores a late module while the origin
   }
 })
 
+it('[terminal-row-visibility] applies visibility to the original terminal while retaining output delivery', async () => {
+  await render(false)
+  const terminal = fixture.terminals[0]!
+  expect(terminal.options.renderRowsEnabled).toBe(false)
+  await hiddenOutput('latest', 7)
+  await render(true)
+  expect(terminal.options.renderRowsEnabled).toBe(true)
+  expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('before latest')
+  await render(false)
+  expect(terminal.options.renderRowsEnabled).toBe(false)
+  expect(fixture.terminals).toEqual([terminal])
+  expect(fixture.attach).toHaveBeenCalledOnce()
+  expect(fixture.detach).not.toHaveBeenCalled()
+})
+
 it('startup loading consumes the actual TerminalView visible fact before CSS observation', async () => {
   fixture.attach.mockImplementation(() => new Promise(() => {}))
+  let deliver!: IntersectionObserverCallback
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) { deliver = callback }
+    observe() {}
+    disconnect() {}
+  })
   const styles = vi.spyOn(window, 'getComputedStyle')
   const loadingReads = () => styles.mock.calls.filter(([node]) => node.matches('.full-page-loading, .full-page-loading__activity'))
   const terminal = (index: number, visible: boolean) => <TerminalView key={index} session={session} themeId="graphite"
@@ -294,6 +301,8 @@ it('startup loading consumes the actual TerminalView visible fact before CSS obs
     expect(rootContainer.querySelectorAll('[data-icon-animation="wait"]')).toHaveLength(0)
     await act(async () => root!.render(<>{terminal(0, true)}</>))
     expect(rootContainer.querySelectorAll('.full-page-loading')).toHaveLength(1)
+    expect(loadingReads()).toHaveLength(0)
+    await act(async () => deliver([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver))
     expect(loadingReads().length).toBeGreaterThan(0)
     expect(rootContainer.querySelector('[data-icon-animation="wait"]')).not.toBeNull()
   } finally { styles.mockRestore() }
@@ -618,7 +627,8 @@ it('mounts an initially hidden terminal without allocating a GPU context or obse
   expect(fixture.webgl).toHaveLength(0)
   expect(observe).not.toHaveBeenCalled()
   expect(fixture.attach).toHaveBeenCalledExactlyOnceWith(session.control, 0)
-  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 1, terminalListeners: 10 })
+  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 2, terminalListeners: 10 })
+  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalWebglAddons: 0, terminalWebglAddonViews: 0 })
   await render(true)
   expect(fixture.terminals).toHaveLength(1)
   expect(fixture.webgl).toHaveLength(1)
@@ -765,8 +775,7 @@ it('keeps an actual parser rejection original when its separate write observer a
     writer = vi.spyOn(terminal, 'write').mockImplementationOnce(() => { throw parserFailure })
     observer = vi.spyOn(rendererPerformance, 'terminalWrite').mockImplementationOnce(() => { throw observerFailure })
     await act(async () => { fixture.receive!(liveOutput(' once', 7)); await yieldTerminalWork() })
-    await act(async () => { await control.refresh!() })
-    expect(failures).toContain(parserFailure)
+    await act(async () => { await vi.waitFor(() => expect(failures).toContain(parserFailure)) })
     expect(terminal.completed.slice(baseline)).toEqual([])
     expect(fixture.refreshAttachment).not.toHaveBeenCalled()
     expect(rootContainer.textContent).toContain(parserFailure.message)
@@ -778,6 +787,14 @@ it('keeps an actual parser rejection original when its separate write observer a
     if (destination) appendFileSync(destination, JSON.stringify({ phase: 'unconfirmed-parser-negative-control',
       originalErrorRetained: failures.includes(parserFailure), parserCallbacks: terminal.completed.length - baseline,
       attachmentRequests: fixture.refreshAttachment.mock.calls.length, noReplay: true, originalRun: session.control.run.runId }) + '\n')
+
+    // An explicit refresh must still reach the original lease at the last confirmed byte.
+    fixture.refreshAttachment.mockRejectedValueOnce(new Error('Original attachment unavailable'))
+    await act(async () => { await control.refresh!() })
+    expect(fixture.refreshAttachment).toHaveBeenCalledExactlyOnceWith(session.control, 'attachment-retained', 7)
+    expect(rootContainer.textContent).toContain('Original attachment unavailable')
+    expect(terminal.completed.slice(baseline)).toEqual([])
+    expect(fixture.detach).not.toHaveBeenCalled()
   } finally { writer?.mockRestore(); observer?.mockRestore(); recorder.mockRestore() }
 })
 
@@ -1427,7 +1444,10 @@ it.each(['listener', 'addon', 'both', 'undefined'] as const)(
     expect(gpu.contextLossDisposed).toHaveBeenCalledTimes(1)
     expect(gpu.disposed).toHaveBeenCalledTimes(1)
     expect(entries.map(entry => entry.isDisposed)).toEqual(fault === 'listener' ? [] : [true])
-    expect(owners.terminalAddons).toBe(fault === 'listener' ? 1 : 2)
+    const unreleased = fault === 'listener' ? 0 : 1
+    expect(owners.terminalAddons).toBe(2 + unreleased)
+    expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1,
+      terminalWebglAddons: unreleased, terminalWebglAddonViews: unreleased })
     // This old callback cannot retry a disposed native body or turn unknown release into success.
     expect(() => gpu.loseContext()).not.toThrow()
     expect(gpu.contextLossDisposed).toHaveBeenCalledTimes(1)
@@ -1487,7 +1507,8 @@ it('keeps a replacement GPU alive when a retired context listener fires again', 
   current.loseContext()
   expect(current.disposed).toHaveBeenCalledTimes(1)
   expect(current.contextLossDisposed).toHaveBeenCalledTimes(1)
-  expect(terminalResourceOwnerCounts().terminalAddons).toBe(1)
+  expect(terminalResourceOwnerCounts().terminalAddons).toBe(2)
+  expect(terminalAddonOwnerCounts().terminalWebglAddons).toBe(0)
   terminal.input('HEALTHY_AFTER_RETIRED_CONTEXT', true)
   expect(fixture.write).toHaveBeenCalledWith(session.control, 'HEALTHY_AFTER_RETIRED_CONTEXT', 'terminal-protocol', expect.anything())
   expect(fixture.terminals).toHaveLength(1)
