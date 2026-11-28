@@ -17,6 +17,8 @@
     "focus-addressing": "apps/desktop/test/collaboration-focus-product.test.tsx",
     "focus-addressing-restart": "apps/desktop/scripts/fixtures/focus-source-unification/task-layout-main.cjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
+    "mote-settings-disclosure": "apps/desktop/test/mote-quick-mode.test.tsx",
+    "mote-settings-renderer": "apps/desktop/scripts/verify-mote-initialization-renderer.mjs",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
     "mesh-connection-graph": "apps/desktop/test/mesh-topology.test.tsx",
     "mesh-settings-recovery": "apps/desktop/test/mesh-settings-persistence.test.tsx",
@@ -62,6 +64,7 @@
   "coverage": {
     "performance": [
       "local-render-work",
+      "mote-settings-disclosure",
       "focus-consumer-cost",
       "focus-fork-receipt",
       "focus-ticket-reading",
@@ -101,6 +104,7 @@
       "focus-resume-cards-and-list-capture",
       "focus-ticket-reading",
       "mote-quick-settings",
+      "mote-settings-renderer",
       "mesh-device-entry",
       "mesh-connection-graph",
       "mesh-settings-recovery",
@@ -139,5 +143,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "d4081384383f22fe48042880449a02bfc72b95323070ba2c6cdbe14f89b7c3d1"
+  "revision": "00f6523ee9ac8de8485a3d4960f0118576e0952a3adf4f7e8d4a8d24dd66e83c"
 }

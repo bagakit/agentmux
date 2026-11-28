@@ -2,12 +2,16 @@ import { useMemo } from 'react'
 import type { MotePresenceReading } from '@agentmux/core/mote-preferences'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
-import { topicSpaceIconTarget } from '../lib/space-object-appearance'
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../store'
-import { SpaceObjectIcon } from './SpaceObjectIcon'
+import { IconButton } from '@agentmux/client-ui/components/IconButton'
+import { MoteSettingsPortrait } from './MoteSettingsSections'
 import { moteHeartbeatPresentation } from '../lib/mote-heartbeat-presentation'
 import { originalMoteHeartbeatReport, type MoteHeartbeatReports } from '../lib/mote-heartbeat-report'
 import { moteConnectionTarget } from '../lib/mote-connection-default'
+
+const Refresh = semanticIconComponent('action.refresh')
+const Info = semanticIconComponent('status.info')
 
 function Stamp({ value }: { value: number }) {
   return <time dateTime={new Date(value).toISOString()}>{new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
@@ -24,8 +28,6 @@ export function MoteHeartbeatStatus({ scope, reading, reports, onOpenPath, loadi
 }) {
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const resourceTarget = useMemo(() => moteConnectionTarget(scope, bindings), [scope, bindings])
-  const target = useMemo(() => topicSpaceIconTarget(scope.workspace, scope.topic, bindings), [scope.workspace, scope.topic, bindings])
-  const icon = useAppStore(state => target ? state.spaceObjectIcons[target.key] ?? null : null)
   const schedule = reading?.schedule
   const input = reading?.input, ref = schedule?.lastInputRef
   const report = originalMoteHeartbeatReport(ref, schedule?.loopId, reports)
@@ -49,13 +51,17 @@ export function MoteHeartbeatStatus({ scope, reading, reports, onOpenPath, loadi
     </div>
   return <section className="mote-heartbeat" data-mote-maintenance-status={status} data-settings={settings || undefined} aria-label="Mote heartbeat" aria-busy={loading || undefined}>
     {settings ? <header className="mote-heartbeat__settings-status" role="status">
-      <h3>{title}</h3>
-      {status === 'active' && schedule && schedule.lastOutcome !== 'unknown' ? <span>Next check <Stamp value={schedule.nextCheckAt} /></span> : null}
-      {pauseExplanation}
+      <Info size={15} aria-hidden />
+      <div><h3>{status === 'unbound' ? 'Checks are waiting for a main Agent' : title}</h3>
+        {status === 'active' && schedule && schedule.lastOutcome !== 'unknown' ? <span>Next check <Stamp value={schedule.nextCheckAt} /></span> : null}
+        {pauseExplanation}
+      </div>
+      <IconButton type="button" aria-label="Refresh actual schedule" title="Refresh actual schedule" disabled={loading} onClick={onRefresh}>
+        <Refresh size={14} aria-hidden />
+      </IconButton>
     </header> : <>
     <header className="mote-heartbeat__identity">
-      <span className="mote-heartbeat__portrait"><SpaceObjectIcon kind="mote" name={scope.topic.title} manualIcon={icon} avatarObjectKey={target?.key}
-        avatarWorkspaceId={scope.workspace.id} avatarTopicId={scope.topic.id} visible={visible} /></span>
+      <MoteSettingsPortrait scope={scope} visible={visible} />
       <div><h3>{scope.topic.title}</h3><span className="mote-heartbeat__eyebrow">{title}</span></div>
     </header>
     <p className="mote-heartbeat__purpose">Keeps an eye on your goals, work and unfinished commitments.</p>
@@ -63,7 +69,7 @@ export function MoteHeartbeatStatus({ scope, reading, reports, onOpenPath, loadi
     {controls ? <div className="mote-heartbeat__controls">{controls}</div> : null}
     {report && !settings ? <p className="mote-heartbeat__report-summary"><span>Agent report</span>{report.report.summary}</p> : null}
     {guidance ? <p className="mote-heartbeat__guidance-status">{!unavailable && guidance.adoptedRevision === guidance.availableRevision ? 'Current work cycle adopted' : 'Work cycle adoption not confirmed'}</p> : null}
-    <div className="mote-heartbeat__actions">{actions}<Button type="button" disabled={loading} onClick={onRefresh}>{loading ? 'Reading…' : 'Refresh actual schedule'}</Button></div>
+    <div className="mote-heartbeat__actions">{actions}{!settings ? <Button type="button" disabled={loading} onClick={onRefresh}>{loading ? 'Reading…' : 'Refresh actual schedule'}</Button> : null}</div>
     {!settings ? readout : null}
     {ref ? <details className="mote-heartbeat__report"><summary>{report ? 'Report and saved Ideas' : 'Work report not confirmed'}</summary>
       {report ? <>{settings ? <p>{report.report.summary}</p> : null}<p className="mote-heartbeat__attribution">Reported by this Mote’s Agent · separate from input completion</p>

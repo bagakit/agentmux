@@ -383,6 +383,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     displayWorkspaceId: 'displayWorkspaceId' in selected ? selected.displayWorkspaceId : selected.workspaceId,
     groupId: selected.groupId, tabId: selected.tabId, regionId: selected.regionId
   } : null
+  const openSettingsFile = scope ? (path: string) => openMoteMaterial(scope, path, { reference: selectedReference, floating }) : undefined
   const newDiscussion = scope ? <MoteFirstCooperation scope={scope} reference={selectedReference} disclosure /> : null
   const conversations = scope ? <MoteCooperation scope={scope} active={visible} reference={selectedReference} presentation={floating ? 'attention' : 'navigation'} onSelect={showThread} onMembers={reportMembers}
     conversation={floating ? undefined : { mode: section === 'discussion' ? 'main' : memberIntent ? 'member' : 'threads', original: currentLocal.original,
@@ -394,7 +395,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const body = <MoteComposerPresentation value={context} dialogue={dialogue}
     publishKey={floating && surfaceVisible && scope ? motePresentationContextKey(scope.topic.id, conversationEntry) : undefined}>
     <div className={`${floating ? 'mote-workface' : 'workbench-context-frame'}${scope ? ' mote-composer-workface' : ''}`} data-mote-workface={scope?.topic.id} data-mote-section={calendarOpen ? 'calendar' : section} data-mote-workface-presentation={scope ? presentation : undefined}>
-      {floating && scope ? <MotePageNavigation surface="floating" scope={scope} active={surfaceVisible}
+      {floating && scope ? <MotePageNavigation surface="floating" scope={scope} active={surfaceVisible} onOpenPath={openSettingsFile}
         value={calendarOpen ? 'calendar' : conversationPage} onChange={next => {
           if (next === 'calendar' || calendarOpen && next === conversationPage) {
             setLocal({ ...currentLocal, calendarVisit: next === 'calendar' ? 'open' : 'returned' })
@@ -453,7 +454,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       </div>
       {scope ? <ComposerSurface className="mote-composer-surface" /> : null}
       {scope && historyAvailable && history?.owner === owner ? <MoteMainHistory name={scope.topic.title} initialSource={history.source} invoker={history.invoker} onClose={() => setHistory(null)} /> : null}
-      {settings && scope ? <MoteQuickModeDialog scope={scope} reference={reference} onOpenPath={path => openMoteMaterial(scope, path)} onClose={() => setSettings(false)} onContinue={showDiscussion} returnFocus={() => settingsInvoker.current?.isConnected ? settingsInvoker.current : null} /> : null}
+      {settings && scope && openSettingsFile ? <MoteQuickModeDialog scope={scope} reference={reference} onOpenPath={openSettingsFile} onClose={() => setSettings(false)} onContinue={showDiscussion} returnFocus={() => settingsInvoker.current?.isConnected ? settingsInvoker.current : null} /> : null}
     </div>
   </MoteComposerPresentation>
   return scope ? <DesktopMoteComposerHost scope={scope} sourceKey={composerSource} reference={currentMain} active={composerActive}

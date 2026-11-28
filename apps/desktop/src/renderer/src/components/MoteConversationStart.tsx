@@ -161,7 +161,7 @@ export function MoteConversationStart({ scope, active, mode, onConfigure, onOpen
         statusText={rolloverRefused ? '这次轮转未获接受，原文已保留。送达尚未确认。' : undefined}
         action={{ label: request ? '核对这条消息' : '核对状态', disabled: Boolean(state.checking),
           onClick: () => { if (request) state.inspect(request); else state.refresh() } }} /> : undefined}
-      actions={<button type="button" className="mote-start__settings" onClick={event => onConfigure(event.currentTarget)} aria-label="Mote 快捷配置">设置</button>}
+      actions={<button type="button" className="mote-start__settings" onClick={event => onConfigure(event.currentTarget)} aria-label="Mote 设置">设置</button>}
       notice={<>{mode === 'new' && !pending && !automatic ? <p>新一轮只接收你明确发送的新消息；旧对话和未确认的消息留在原处，不会重发。</p> : null}
         {state.issue && !(rolloverRefused && state.result?.operationId === request) && <p role="status">{state.issue}
         {state.reading?.preferences.status === 'ready' && !state.reading.executor && (mode === 'new' || !state.reading.dialogue.main.current)

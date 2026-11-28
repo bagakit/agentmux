@@ -12,6 +12,7 @@ type Props = {
   active: boolean
   leading?: ReactNode
   actions?: ReactNode
+  onOpenPath?: ((path: string) => Promise<unknown>) | undefined
 } & (
   | { surface: 'space'; value: SpacePage; onChange(page: SpacePage): void }
   | { surface: 'floating'; value: CommonPage; onChange(page: CommonPage): void }
@@ -53,7 +54,7 @@ export function MotePageNavigation(props: Props) {
   return <header className={'mote-page-bar ' + (space ? 'mote-space-frame__header' : 'mote-workface__navigation')} hidden={!props.active}>
     <div className="mote-page-bar__identity">
       {props.leading}
-      <MoteConversationIdentity scope={props.scope} visible={props.active} />
+      <MoteConversationIdentity scope={props.scope} visible={props.active} onOpenPath={props.onOpenPath} />
     </div>
     <div ref={pages} className={'mote-page-bar__pages' + (space ? ' mote-space-frame__navigation' : '')}>
       <SurfaceModeSwitch<SpacePage> value={props.value} options={options} onChange={select}

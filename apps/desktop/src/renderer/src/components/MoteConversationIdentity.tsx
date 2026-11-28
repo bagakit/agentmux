@@ -6,7 +6,7 @@ import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { MoteHeartbeatLamp } from './MoteHeartbeatLamp'
 
 /** The Mote's own saved identity, outside the changing conversation body. */
-export function MoteConversationIdentity({ scope, visible }: { scope: MoteWorkfaceScope; visible: boolean }) {
+export function MoteConversationIdentity({ scope, visible, onOpenPath }: { scope: MoteWorkfaceScope; visible: boolean; onOpenPath?: ((path: string) => Promise<unknown>) | undefined }) {
   const bindings = useAppStore(state => state.spaceZoneBindings)
   const target = topicSpaceIconTarget(scope.workspace, scope.topic, bindings)
   const appearance = useAppStore(state => target ? state.spaceObjectIcons[target.key] ?? null : null)
@@ -23,5 +23,5 @@ export function MoteConversationIdentity({ scope, visible }: { scope: MoteWorkfa
         moteAvailability={!visible ? 'static' : confirmed && !current ? 'no-agent' : 'restoring'} />
     </span>
     <span className="mote-conversation-identity__name mote-space-frame__name" title={name}>{name}</span>
-  </div><MoteHeartbeatLamp key={JSON.stringify([scope.workspace.hostId, scope.topic.id, scope.rootPath])} scope={scope} visible={visible} /></>
+  </div><MoteHeartbeatLamp key={JSON.stringify([scope.workspace.hostId, scope.topic.id, scope.rootPath])} scope={scope} visible={visible} onOpenPath={onOpenPath} /></>
 }

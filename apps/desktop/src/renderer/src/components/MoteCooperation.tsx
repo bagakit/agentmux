@@ -264,7 +264,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
       {!attentionOnly && !members.length && spaceId ? <p className="mote-cooperation__empty">这个 Mote 还没有 Agent，从原讨论开始。</p> : null}
       {search && !shown.length ? <p className="mote-cooperation__empty" role="status">没有匹配的对话。<button type="button" onClick={() => setQuery('')}>清除查找</button></p> : null}
     </div> : null
-  const editDialog = editing ? <MoteQuickModeDialog scope={scope} reference={reference} onOpenPath={path => openMoteMaterial(scope, path)}
+  const editDialog = editing ? <MoteQuickModeDialog scope={scope} reference={reference} onOpenPath={path => openMoteMaterial(scope, path, { reference })}
       onClose={() => setEditing(false)} returnFocus={() => trigger.current} /> : null
   if (presentation === 'threads') {
     const choices = ordered.map(member => {
@@ -328,7 +328,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
           {membersPanel}
           {!attentionOnly ? <footer className="mote-cooperation__popover-actions">
             {conversation ? <button type="button" className="mote-cooperation__return" onClick={() => { setExpanded(false); conversation.onWorkspace() }}>{conversation.original ? '返回对话' : '原工作区'}<Forward size={13} /></button> : null}
-            <button type="button" className="mote-cooperation__return" onClick={() => { setExpanded(false); setEditing(true) }}><Settings size={14} />协作设置</button>
+            <button type="button" className="mote-cooperation__return" onClick={() => { setExpanded(false); setEditing(true) }}><Settings size={14} />Mote 设置</button>
             {actions}
           </footer> : null}
         </Dialog.Content>

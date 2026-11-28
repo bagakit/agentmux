@@ -21,7 +21,8 @@ import { executorsForHost } from '../lib/executors'
 import { executorDetectionLabel } from '../lib/executor-detection'
 import { fileNavigationSelection, useAppStore } from '../store'
 import { MoteBehaviorAction } from './MoteBehaviorDialog'
-import { MoteExecutorPriority } from '@agentmux/client-ui/components/MoteExecutorPriority'
+import { Switch } from '@agentmux/client-ui/input'
+import { MoteExecutorSettings, MoteSettingsFiles, MoteSettingsPortrait } from './MoteSettingsSections'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { api } from '../lib/api'
 import { moteConnectionTarget } from '../lib/mote-connection-default'
@@ -36,8 +37,10 @@ import { agentPromptSubmissionOutcome } from '@agentmux/core/mote-dialogue'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import { sameMoteHeartbeatReference } from '../lib/mote-heartbeat-report'
 
-const ThemeActionQuickModeIcon = semanticIconComponent('action.quick-mode')
-const ThemeActionEditIcon = semanticIconComponent('action.edit')
+const Settings = semanticIconComponent('object.settings')
+const Next = semanticIconComponent('navigation.next')
+const Heartbeat = semanticIconComponent('object.heartbeat')
+const Interval = semanticIconComponent('object.schedule')
 const ThemeObjectAgentIcon = semanticIconComponent('object.agent')
 const ThemeObjectConversationIcon = semanticIconComponent('object.conversation')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
@@ -60,7 +63,7 @@ export function MoteQuickMode({ scope, reference, onOpenPath, active }: {
   onOpenPath(path: string): Promise<unknown>
 }) {
   const ownerDocument = useWorkbenchDocument()
-  const [editing, setEditing] = useState(false), invoker = useRef<HTMLElement | null>(null)
+  const [editing, setEditing] = useState<'settings' | 'priority' | 'care' | null>(null), invoker = useRef<HTMLElement | null>(null)
   const saved = scope.topic.quickMode, defaults = saved?.status === 'saved' ? saved.defaults : {}
   const resolved = useMoteDefaultConversation(scope.topic, scope.workspace.id, active)
   const executorLabel = useMoteHostExecutors(scope.workspace.hostId).find(item => item.id === defaults.executorId)?.label ?? defaults.executorId
@@ -70,24 +73,30 @@ export function MoteQuickMode({ scope, reference, onOpenPath, active }: {
       ? defaults.executorId ? 'Will start when you message' : 'Set an Executor to start'
       : 'Not yet confirmed'
   const heartbeat = useMoteHeartbeatReading(scope, active)
-  const edit = () => { invoker.current = ownerDocument.activeElement as HTMLElement; setEditing(true) }
-  return <section className="mote-quick-mode" aria-label="Quick mode">
-    <div className="mote-details__section-actions"><span><ThemeActionQuickModeIcon size={13} />Quick mode</span><MoteBehaviorAction label="Edit quick mode" onClick={edit}><ThemeActionEditIcon size={14} /></MoteBehaviorAction></div>
-    <button className="mote-quick-mode__row" type="button" onClick={edit}><ThemeObjectAgentIcon size={14} /><span>Executor priority</span><strong title={defaults.executorId}>{executorLabel ?? 'Set Executors'}{moteExecutorPriority(defaults).length > 1 ? ` +${moteExecutorPriority(defaults).length - 1}` : ''}</strong></button>
+  const edit = (view: 'settings' | 'priority' | 'care') => { invoker.current = ownerDocument.activeElement as HTMLElement; setEditing(view) }
+  return <section className="mote-quick-mode" aria-label="Cooperation preferences">
+    <div className="mote-details__section-actions">
+      <button type="button" className="mote-details__navigation" aria-label="Mote settings" aria-haspopup="dialog" onClick={() => edit('settings')}>
+        <span><Settings size={14} />Mote settings</span><Next size={14} />
+      </button>
+    </div>
+    <button className="mote-quick-mode__row" type="button" aria-haspopup="dialog" onClick={() => edit('priority')}><ThemeObjectAgentIcon size={14} /><span>Executor priority</span><strong title={defaults.executorId}>{executorLabel ?? 'Set Executors'}{moteExecutorPriority(defaults).length > 1 ? ` +${moteExecutorPriority(defaults).length - 1}` : ''}</strong><Next size={14} /></button>
     <div className="mote-quick-mode__row mote-quick-mode__current"><ThemeObjectConversationIcon size={14} /><span>Current conversation</span><strong title={currentConversation}>{currentConversation}</strong></div>
     <MoteHeartbeatStatus scope={scope} reading={heartbeat.saved?.maintenance} reports={heartbeat.saved?.reports} onOpenPath={onOpenPath} loading={heartbeat.loading} unavailable={heartbeat.unavailable} issue={heartbeat.issue} visible={active} onRefresh={heartbeat.refresh}
-      actions={<Button type="button" onClick={edit}>Configure heartbeat</Button>} />
+      actions={<Button type="button" onClick={() => edit('care')}>Configure heartbeat</Button>} />
     {resolved.issue ? <p role="status" className="mote-details__issue">{resolved.issue}</p> : null}
     {editing ? <MoteQuickModeDialog key={scope.workspace.hostId + scope.topic.id + scope.rootPath} scope={scope} reference={reference} onOpenPath={onOpenPath}
-      onClose={() => { setEditing(false); heartbeat.refresh() }} returnFocus={() => invoker.current?.isConnected ? invoker.current : null} /> : null}
+      focusHeartbeat={editing === 'care'} expandPriority={editing === 'priority'}
+      onClose={() => { setEditing(null); heartbeat.refresh() }} returnFocus={() => invoker.current?.isConnected ? invoker.current : null} /> : null}
   </section>
 }
 
-export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, returnFocus, onContinue, focusHeartbeat = false, originalHeartbeat, view }: {
+export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, returnFocus, onContinue, focusHeartbeat = false, expandPriority = false, originalHeartbeat, view }: {
   scope: MoteWorkfaceScope; reference?: WorkbenchProjectionSelection | null | undefined
   onOpenPath(path: string): Promise<unknown>; onClose(): void; returnFocus(): HTMLElement | null
   onContinue?: (() => void) | undefined
   focusHeartbeat?: boolean
+  expandPriority?: boolean
   view?: 'care'
   originalHeartbeat?: { ownerHostId: string; schedule: ContinuousProgressLoop } | undefined
 }) {
@@ -333,6 +342,10 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
   }
   const continueToConversation = onContinue ?? (space?.topicId === scope.topic.id ? () => space.select('discussion') : undefined)
   const confirmedSettings = saved && !saved.issue
+  const savedPresence = saved?.defaults.presence ?? DEFAULT_MOTE_PRESENCE
+  const changed = confirmedSettings && (presence.enabled !== savedPresence.enabled ||
+    minutes !== String(savedPresence.intervalMs / 60000) ||
+    JSON.stringify(moteExecutorPriority(draft)) !== JSON.stringify(moteExecutorPriority(saved.defaults)))
   const originalMain = confirmedSettings ? saved.defaults.conversation : scope.topic.quickMode?.status === 'saved' ? scope.topic.quickMode.defaults.conversation : undefined
   const mainSession = useAppStore(state => {
     if (!originalMain) return undefined
@@ -403,8 +416,14 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
     }
   }
   const guidance = maintenance?.guidance
+  const openFile = (file: string) => {
+    void onOpenPath(scope.rootPath + '/' + file).then(opened => {
+      if (opened) onClose()
+      else setIssue(`Could not confirm that ${file} opened. Your draft is kept. Try opening the file again.`)
+    }).catch(cause => setIssue(presentError(cause)))
+  }
   const heartbeat = (
-        <fieldset tabIndex={-1} className="mote-quick-mode__presence mote-quick-mode__heartbeat"><legend>{originalHeartbeat || careOnly ? 'Schedule' : 'Automatic care'}</legend>
+        <fieldset tabIndex={-1} className="mote-quick-mode__heartbeat"><legend className="mote-settings__heading">{originalHeartbeat || careOnly ? 'Schedule' : 'Automatic care'}</legend>
           <MoteHeartbeatStatus scope={scope} reading={maintenance} reports={liveHeartbeat.saved?.reports} onOpenPath={onOpenPath} unavailable={originalHeartbeat ? loading || Boolean(issue) : !moteHeartbeatReadingMatchesSource(saved)} loading={loading} onRefresh={() => { liveHeartbeat.refresh(); setAttempt(value => value + 1) }} settings={!originalHeartbeat}
             actions={<>{!originalHeartbeat && !pendingRequest?.input.action && guidance?.adoptedRevision !== guidance?.availableRevision && guidance ? <Button type="button" title="Applies to future checks. Keeps the interval and pause." disabled={busy || loading} onClick={() => void adopt()}>Use updated guidance</Button> : null}{!originalHeartbeat && pendingRequest?.input.action ? <Button type="button" variant="primary" disabled={busy || loading} onClick={() => void adopt()}>Check original adoption</Button> : null}{!originalHeartbeat && resumeRequest.current ? <Button type="button" disabled={resuming} onClick={() => void resumeHeartbeat()}>{resuming ? 'Checking original schedule…' : resumeLabel}</Button>
               : maintenance?.schedule?.lastOutcome === 'unknown' ? <>{!checkedMissingKey ? <Button type="button" variant="primary" disabled={resuming} onClick={() => void inspectHeartbeat()}>{resuming ? 'Checking…' : 'Check original delivery'}</Button> : null}
@@ -416,15 +435,19 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
             detailsActions={<>{originalInput && !originalInput.input && !originalInput.record ? <p>The original input was not observed in this read. That does not prove it was never sent.</p> : originalInput?.input ? <><p>{originalInputExplanation(originalInput.input.status, originalInput.input.control.waiting).title}</p>{!originalHeartbeat ? <OriginalInputWaitingControl hostId={originalInput.hostId} receipt={originalInput.input} onRefresh={inspectHeartbeat} /> : null}</> : originalInput?.record ? <p>{originalInputExplanation(agentPromptSubmissionOutcome(originalInput.record)).title}</p> : null}
               {originalInput?.record ? <p>{originalInput.record.semanticIdle ? 'The original input returned idle. This does not confirm completed work.' : 'Native processing is not confirmed by this receipt.'}</p> : null}
               {!originalHeartbeat && !checkedMissingKey && maintenance?.schedule?.lastOutcome === 'unknown' && presence.enabled ? <><p>Resuming can send a due check immediately. It preserves any retained original input and does not confirm whether an earlier unknown delivery was sent.</p><Button type="button" disabled={resuming} onClick={() => void resumeHeartbeat()}>{resumeRequest.current ? resumeLabel : 'Resume saved heartbeat'}</Button></> : null}</>}
-            controls={originalHeartbeat ? undefined : <><div className="mote-quick-mode__care-settings"><label><input type="checkbox" aria-label="Enable automatic Mote maintenance" checked={presence.enabled}
-            onChange={event => update({ ...form.current, presence: { ...presence, enabled: event.target.checked } })} />Automatic care</label>
-          <label className="mote-quick-mode__interval" htmlFor={id + '-interval'}>Every
+            controls={originalHeartbeat ? undefined : <>
+          <label className="mote-settings__row"><Heartbeat size={15} aria-hidden /><span>Check in automatically</span>
+            <Switch aria-label="Check in automatically" checked={presence.enabled}
+              onChange={event => update({ ...form.current, presence: { ...presence, enabled: event.target.checked } })} /></label>
+          <label className="mote-settings__row mote-quick-mode__interval" htmlFor={id + '-interval'}>
+            <Interval size={15} aria-hidden /><span>Check interval<small>Default {DEFAULT_MOTE_PRESENCE.intervalMs / 60000} min</small></span>
           <input id={id + '-interval'} aria-label="Heartbeat interval (minutes)" type="number" inputMode="numeric" min="1" step="1" value={minutes}
             onChange={event => { const value = event.target.value; setMinutes(value); edited.current = true
               const intervalMs = moteMinutesToMs(value, { wholeMinutes: true })
               if (intervalMs !== null) update({ ...form.current, presence: { ...presence, intervalMs } })
               else update({ ...form.current })
-            }} /> min</label></div><p className="mote-details__hint">Default 30 min. Saving keeps any current pause.</p></>} />
+            }} /> min</label></>} />
+          {!originalHeartbeat && maintenance?.schedule?.status === 'paused' ? <p className="mote-details__hint">Saving keeps the current pause.</p> : null}
         </fieldset>
   )
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}><DocumentOverlayPortal component={Dialog.Portal}>
@@ -433,32 +456,45 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
       onOpenAutoFocus={event => { event.preventDefault(); content.current?.querySelector<HTMLElement>(heartbeatFirst ? '.mote-quick-mode__heartbeat' : '.mote-behavior-header h2')?.focus() }}
       onCloseAutoFocus={event => { event.preventDefault(); const node = returnFocus(), active = ownerDocument.activeElement
         if (node?.isConnected && (active === ownerDocument.body || active === node || !active?.isConnected || content.current?.contains(active))) node.focus({ preventScroll: true }) }}>
-      <header className="mote-behavior-header"><div><Dialog.Title tabIndex={-1}>{originalHeartbeat ? 'Original heartbeat' : careOnly ? 'Automatic care' : 'Quick mode'}</Dialog.Title>
-        <Dialog.Description>{scope.topic.title} · {originalHeartbeat ? 'From this reminder' : loading ? 'Reading saved settings' : confirmedSettings ? 'Saved settings loaded' : 'Saved settings unconfirmed'}</Dialog.Description></div>
-        <MoteBehaviorAction label={careOnly ? 'Close automatic care' : 'Close quick mode'} onClick={onClose}><ThemeActionCloseIcon size={16} /></MoteBehaviorAction></header>
-      <div className="mote-quick-mode-dialog__body">
-        <div className="mote-quick-mode__sections">
-        {heartbeatFirst ? heartbeat : null}
-        {!originalHeartbeat && !careOnly ? <section className="mote-quick-mode__conversation" aria-label="Conversation settings">
-        <h3>Conversation</h3>
-        <div className="mote-quick-mode__main" data-run-state={originalMain ? originalRunState ?? 'unknown' : undefined}>
-          <div><small>Current conversation</small><strong title={originalMain?.sessionId}>{currentConversation}</strong>
-          {originalMain ? <span className="mote-quick-mode__run-state">{confirmedSettings ? mainStatus : 'Last confirmed conversation'}</span> : null}</div>
-          {originalMain && continueToConversation ? <Button type="button" onClick={() => { onClose(); continueToConversation() }}>Open discussion</Button> : null}
+      <header className="mote-behavior-header">
+        {!originalHeartbeat ? <MoteSettingsPortrait scope={scope} /> : null}
+        <div>
+          <Dialog.Title tabIndex={-1}>{originalHeartbeat ? 'Original heartbeat' : careOnly ? 'Automatic care' : 'Mote settings'}</Dialog.Title>
+          <Dialog.Description>
+            <span title={scope.topic.title}>{scope.topic.title}</span>
+            {originalHeartbeat ? ' · From this reminder' : loading ? ' · Reading settings…' : !confirmedSettings ? ' · Settings unconfirmed'
+              : changed ? ' · Unsaved changes' : <span className="sr-only"> · Saved settings loaded</span>}
+          </Dialog.Description>
         </div>
-        <MoteExecutorPriority defaults={draft} choices={priorityChoices}
-          missingChoiceDescription={executorChoices ? 'Configuration unavailable' : undefined} onChange={update} />
+        <MoteBehaviorAction label={careOnly ? 'Close automatic care' : originalHeartbeat ? 'Close original heartbeat' : 'Close Mote settings'} onClick={onClose}><ThemeActionCloseIcon size={16} /></MoteBehaviorAction>
+      </header>
+      <div className="mote-quick-mode-dialog__body">
+        {heartbeatFirst ? heartbeat : null}
+        {!originalHeartbeat && !careOnly ? <section aria-label="Conversation settings">
+          <h3 className="mote-settings__heading">Conversation</h3>
+          <div className="mote-settings__group">
+            <MoteExecutorSettings defaults={draft} choices={priorityChoices} startExpanded={expandPriority || !draft.executorId}
+              missingChoiceDescription={executorChoices ? 'Configuration unavailable' : undefined} onChange={update} />
+            <div className="mote-settings__row mote-quick-mode__main" data-run-state={originalMain ? originalRunState ?? 'unknown' : undefined}>
+              <ThemeObjectConversationIcon size={15} aria-hidden />
+              <div><span>Current conversation</span><strong title={originalMain?.sessionId}>{currentConversation}</strong>
+                {originalMain ? <span className="mote-quick-mode__run-state">{confirmedSettings ? mainStatus : 'Last confirmed conversation'}</span> : null}
+              </div>
+              {originalMain && continueToConversation ? <Button type="button" onClick={() => { onClose(); continueToConversation() }}>Open discussion</Button> : null}
+            </div>
+          </div>
         </section> : null}
         {!heartbeatFirst ? heartbeat : null}
-        </div>
         {loading ? <p role="status" className="mote-details__hint">{originalHeartbeat ? 'Reading the original arrangement…' : 'Reading MOTE.md…'}</p> : null}
         {!careOnly && !loading && saved && !saved.issue && (!saved.choices || saved.choices.executors === null) ? <p role="status" className="mote-details__hint">Reading the remaining choices. Your saved settings can still be edited.</p> : null}
         {saved?.choices?.issues ? <div role="status" className="mote-details__issue">{Object.values(saved.choices.issues).join(' ')}<Button type="button" onClick={() => setAttempt(value => value + 1)}>Reread choices</Button></div> : null}
         {inputIssue ? <div role="status" className="mote-details__issue">{inputIssue}<Button type="button" onClick={() => void initializeLauncherState().catch(() => {})}>Reread draft</Button></div> : null}
         {draftRestoreIssue ? <p role="status" className="mote-details__issue">The saved original request could not be decoded. Its stored input and your Agent are kept; no replacement request will be sent.</p> : null}
         {issue ? <div role="status" className="mote-details__issue">{issue}<Button type="button" onClick={() => setAttempt(value => value + 1)}>Reread</Button></div> : null}
+        {!originalHeartbeat && !careOnly ? <MoteSettingsFiles onOpen={openFile} /> : null}
       </div>
-      <footer className="mote-quick-mode-dialog__footer">{originalHeartbeat ? <Button type="button" onClick={onClose}>Close</Button> : <><IconButton type="button" title="Inspect MOTE.md" aria-label="Inspect MOTE.md" onClick={() => void onOpenPath(scope.rootPath + '/' + MOTE_QUICK_MODE_PATH).then(opened => { if (opened) onClose() }).catch(cause => setIssue(presentError(cause)))}><ThemeFileTextIcon size={15} /></IconButton>
+      <footer className="mote-quick-mode-dialog__footer">{originalHeartbeat ? <Button type="button" onClick={onClose}>Close</Button> : <>
+        {careOnly ? <IconButton type="button" title="Inspect MOTE.md" aria-label="Inspect MOTE.md" onClick={() => openFile(MOTE_QUICK_MODE_PATH)}><ThemeFileTextIcon size={15} /></IconButton> : null}
         {pendingRequest?.input.action ? <><span>Check the pending guidance update under Automatic care.</span><Button type="button" onClick={onClose}>Cancel</Button></> : <><span>Saving sends no message.</span><Button type="button" onClick={onClose}>Cancel</Button><Button type="button" variant="primary" disabled={loading || busy || !saved || Boolean(saved.issue) || draftRestoreIssue} onClick={() => void save()}>{busy ? 'Saving…' : pendingRequest ? 'Check original save' : firstConversation ? 'Save and continue' : 'Save'}</Button></>}</>}</footer>
     </Dialog.Content>
   </DocumentOverlayPortal></Dialog.Root>

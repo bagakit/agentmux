@@ -5,11 +5,11 @@ import { moteHeartbeatReadingPresentation } from '../lib/mote-heartbeat-presenta
 import { MoteQuickModeDialog } from './MoteQuickMode'
 import { MoteHeartbeatGlyph } from './MoteHeartbeatGlyph'
 import { useWorkbenchDocument } from '../lib/workbench-document'
-import { useAppStore } from '../store'
+import { openMoteMaterial } from '../lib/mote-materials-actions'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 
 /** The Mote's automatic-care arrangement, separate from its avatar and Agent status. */
-export function MoteHeartbeatLamp({ scope, visible }: { scope: MoteWorkfaceScope; visible: boolean }) {
+export function MoteHeartbeatLamp({ scope, visible, onOpenPath }: { scope: MoteWorkfaceScope; visible: boolean; onOpenPath?: ((path: string) => Promise<unknown>) | undefined }) {
   const reading = useMoteHeartbeatReading(scope, visible), document = useWorkbenchDocument()
   const state = moteHeartbeatReadingPresentation(reading.saved, reading.unavailable)
   const [open, setOpen] = useState(false), invoker = useRef<HTMLElement | null>(null), button = useRef<HTMLButtonElement | null>(null)
@@ -30,7 +30,7 @@ export function MoteHeartbeatLamp({ scope, visible }: { scope: MoteWorkfaceScope
       <span className="mote-heartbeat-lamp__signal" aria-hidden="true"><MoteHeartbeatGlyph key={visible ? key : ''} state={state.state} deliveryCue={reading.deliveryCue} /></span>
       <span className="mote-heartbeat-lamp__label">{state.label}</span>
     </button>
-    {open && visible ? <MoteQuickModeDialog key={original ? JSON.stringify([original.loopId, original.pause?.episodeId, original.pendingCompletion?.operationId]) : 'current'} scope={scope} onOpenPath={path => useAppStore.getState().openFile(path, undefined, undefined, scope.workspace.id)} focusHeartbeat onClose={close}
+    {open && visible ? <MoteQuickModeDialog key={original ? JSON.stringify([original.loopId, original.pause?.episodeId, original.pendingCompletion?.operationId]) : 'current'} scope={scope} onOpenPath={onOpenPath ?? (path => openMoteMaterial(scope, path))} focusHeartbeat onClose={close}
       originalHeartbeat={original && reading.target ? { ownerHostId: reading.target.expectedResource.hostId, schedule: original } : undefined}
       returnFocus={() => invoker.current?.isConnected ? invoker.current : button.current} /> : null}
   </>
