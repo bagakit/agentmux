@@ -45,7 +45,6 @@ import { installCollaborationCanvasGeometry } from './helpers/collaboration-canv
 import { installCollaborationLayoutLoopback } from './helpers/collaboration-layout-loopback'
 import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
 import { workbenchProjectionSlotId, workbenchRegionProjectionSlotId } from '../src/renderer/src/lib/workbench-projection'
-import { workbenchDisplayReferenceMatches } from '../src/renderer/src/lib/workbench-resource-display'
 import { moteWorkbenchProjection } from '../src/renderer/src/lib/mote-workbench-projection'
 import { openHostGoalTransport } from './helpers/host-goal-transport'
 import type { SettingsNavigationRequest } from '../src/renderer/src/components/SettingsNavigation'
@@ -806,16 +805,6 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(parent?.id).toBeTruthy(); expect(occurrence).toBeTruthy()
     expect(secondary.dataset.workbenchViewReference).toBe(workbenchRegionProjectionSlotId('view', {
       displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'primary-input-group', tabId: tab.id, regionId: 'primary-input-region' }))
-    const facts = (phase: string) => process.stdout.write('mode-switch-pending-facts ' + JSON.stringify({ phase, outcome,
-      inputConnected: input.isConnected, activeSameInput: document.activeElement === input,
-      activeRegionId: document.activeElement?.closest('[data-workbench-region-id]')?.getAttribute('data-workbench-region-id') ?? null,
-      secondaryConnected: secondary.isConnected, secondaryParentId: secondary.parentElement?.id, secondaryParentUnchanged: secondary.parentElement === parent,
-      secondaryIsPrimary: Boolean(secondary.dataset.workbenchPrimaryTabId),
-      primaryParentId: primary.parentElement?.id, primaryParentUnchanged: primary.parentElement === primaryParent,
-      primaryReference: primary.dataset.workbenchPrimaryReference, primaryInMote: floating.contains(primary),
-      policy: useAppStore.getState().workbenchNavigationInputPolicy, selection: useAppStore.getState().workbenchSpaceSelection,
-      nonce: useAppStore.getState().regionCaretFocus }) + '\n')
-    facts('before')
     const selection = document.getSelection()!, range = document.createRange()
     range.setStart(input.firstChild!.firstChild!, 3); range.collapse(true); selection.removeAllRanges(); selection.addRange(range)
     const caret = { node: selection.anchorNode, offset: selection.anchorOffset }
@@ -832,6 +821,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     let pending: Promise<AgentMuxControlResult> | undefined
     const originalInputIsKept = () => {
       expect(document.activeElement).toBe(input); expect(secondary.parentElement).toBe(parent)
+      expect(primary.parentElement).toBe(primaryParent)
       expect(primary.dataset.workbenchPrimaryReference).toBe(occurrence); expect(floating.contains(secondary)).toBe(true)
       expect(selection.anchorNode).toBe(caret.node); expect(selection.anchorOffset).toBe(caret.offset)
       expect(input.textContent).toBe('Primary unsent draft'); expect(useAppStore.getState().agentComposerDrafts[mote.id]).toBe('Primary unsent draft')
@@ -847,7 +837,6 @@ describe('actual Desktop navigation and content-free observation owners', () => 
       expect(useAppStore.getState().workbenchNavigationInputPolicy).toBe('target')
       expect(useAppStore.getState().workbenchSpaceSelection?.regionId).toBe('target-region')
       expect(useAppStore.getState().regionCaretFocus?.regionId).toBe('target-region')
-      facts('pending')
       originalInputIsKept()
       if (outcome === 'transferred') { targetRegion.removeAttribute('inert'); await settle() }
       let result!: AgentMuxControlResult
@@ -874,7 +863,6 @@ describe('actual Desktop navigation and content-free observation owners', () => 
       for (const call of lifecycle) expect(call).not.toHaveBeenCalled()
     } finally {
       if (pending) await act(async () => { await pending })
-      facts('after-cleanup')
       if (!wasInert) targetRegion.removeAttribute('inert')
       input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '组' }))
       document.removeEventListener('focusin', onFocus); document.removeEventListener('focusout', onFocus)
@@ -924,8 +912,9 @@ describe('actual Desktop navigation and content-free observation owners', () => 
       // Explicit input reaches the exact Space occurrence while both original
       // content presentations retain their hosts and drafts.
       focus.mockRestore(); blur.mockRestore()
+      await act(async () => outside.focus())
+      expect(document.activeElement).toBe(outside)
       const transferred = await physicalControl('target')
-      process.stdout.write('explicit-primary-transfer-facts ' + JSON.stringify({ input: transferred.input, primaryInMote: floating.contains(primary), actualSameSpaceInput: document.activeElement === homeInput, actualSameMoteInput: document.activeElement === input, primaryReference: primary.dataset.workbenchPrimaryReference }) + '\n')
       expect(transferred.input).toMatchObject({ policy: 'target', outcome: 'transferred',
         after: { scope: 'main', ownerKind: 'composer', tabId: tab.id, regionId: 'primary-input-region', sessionId: mote.id } })
       expect(transferred.presentation.state).toBe('main-visible'); expect(transferred.partial).toBe(false)
@@ -955,6 +944,20 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     } finally {
       document.removeEventListener('focusin', onFocus); document.removeEventListener('focusout', onFocus)
     }
+  })
+  it('transfers an explicit Activity input request from another editor to the exact original Region', async () => {
+    await act(async () => useAppStore.getState().setViewMode(target.id, 'activity')); await settle()
+    const selector = '[data-workbench-region-id="target-region"] .composer__editor [role="textbox"]'
+    const priorInput = document.querySelector<HTMLElement>(selector)
+    expect(document.activeElement).toBe(outside)
+    const receipt = await control({ kind: 'space', regionId: 'target-region' }, 'target')
+    const after = document.querySelector<HTMLElement>(selector)
+    expect(after).toBeTruthy()
+    if (priorInput) expect(after).toBe(priorInput)
+    expect(document.activeElement).toBe(after)
+    expect(receipt).toMatchObject({ partial: false, presentation: { state: 'main-visible' }, input: {
+      outcome: 'transferred', after: { scope: 'main', ownerKind: 'composer', tabId: targetTab.id, regionId: 'target-region', sessionId: target.id }
+    } })
   })
   it('keeps the original borrowed Mote Composer, draft and composition through Space/Goal/Surface navigation', async () => {
     const mote = { ...agent('mote-agent', 'scratch'), workspacePath: _hygiene_fixturePath("scratch/topic--launcher--leader") }
@@ -1029,9 +1032,14 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     const close = document.querySelector<HTMLButtonElement>('[data-pmo-teams-topic-floating] [aria-label="Close Mote"]')
     expect(close).toBeTruthy()
     await act(async () => close!.click()); await settle()
-    expect(home!.querySelector('[data-workbench-borrowed-view-notice]')).toBeNull()
-    expect(home!.querySelector('[data-workbench-region-id="mote-region"] [role="textbox"]')).toBe(originalNode)
-    expect(document.querySelectorAll('[data-workbench-region-id="mote-region"]')).toHaveLength(1)
+    const returnedHome = document.getElementById(home!.id)
+    expect(returnedHome).not.toBeNull()
+    expect(returnedHome!.querySelector('[data-workbench-borrowed-view-notice]')).toBeNull()
+    expect(returnedHome!.querySelector('[data-workbench-region-id="mote-region"] [role="textbox"]')).toBe(originalNode)
+    const primaryEditors = [...document.querySelectorAll<HTMLElement>(
+      '[data-workbench-primary-tab-id="mote-tab"] [data-workbench-region-id="mote-region"] [role="textbox"]')]
+    expect(primaryEditors).toEqual([originalNode])
+    expect(originalNode!.isConnected).toBe(true)
     expect(originalNode!.textContent).toBe('Original Mote draft')
     expect(launch).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled()
   })
@@ -1044,6 +1052,19 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     if (heldSource === 'same-tab') split = addWorkbenchRegion(split, 'mote-right-region', 'left',
       { kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, regionId: 'mote-peer-region', sessionId: left.id })
     const tab = { ...split, layout: { ...split.layout, activeRegionId: 'mote-left-region' }, topicId: PMO_TEAMS_TOPIC_ID }
+    const peerTab = heldSource === 'same-tab' ? { ...createWorkbenchTab('mote-other-group-tab', {
+      kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, regionId: 'mote-other-group-region', sessionId: right.id
+    }), topicId: PMO_TEAMS_TOPIC_ID } : null
+    const splitLayout = createWorkspaceLayout('mote-split-group', [tab.id])
+    if (peerTab) {
+      const peerGroup = createWorkspaceLayout('mote-other-group', [peerTab.id])
+      splitLayout.root = { type: 'split', direction: 'horizontal', ratio: 0.5, first: splitLayout.root, second: peerGroup.root }
+      splitLayout.groups.push(...peerGroup.groups)
+    }
+    const splitSlot = workbenchProjectionSlotId('mote-floating-tab-slot', {
+      displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'mote-split-group', tabId: tab.id
+    })
+    const splitEditors = () => [...document.getElementById(splitSlot)!.querySelectorAll<HTMLElement>('[data-workbench-region-id] [role="textbox"]')]
     const topic = { id: PMO_TEAMS_TOPIC_ID, title: 'Private split Mote', summary: '', collaborators: [], directoryPath: left.workspacePath,
       topicPath: `${left.workspacePath}/topic.md`, soul: { path: `${left.workspacePath}/SOUL.md`, content: '# Private identity', version: 'v1' } }
     const empty = { id: 'view:empty-topic', title: 'Private empty Topic', summary: '', collaborators: [],
@@ -1051,47 +1072,26 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([topic, empty]); vi.spyOn(api.scratch, 'ensureTopic').mockResolvedValue(topic)
     await act(async () => useAppStore.setState(state => ({ config: { ...config, workspaces: [...config.workspaces,
       { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', path: _hygiene_fixturePath("scratch"), kind: 'folder' }] },
-      sessions: [...state.sessions, left, right], tabs: { ...state.tabs, [tab.id]: tab },
-      layouts: { ...state.layouts, [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('mote-split-group', [tab.id]) },
+      sessions: [...state.sessions, left, right], tabs: { ...state.tabs, [tab.id]: tab, ...(peerTab ? { [peerTab.id]: peerTab } : {}) },
+      layouts: { ...state.layouts, [SCRATCH_WORKSPACE_ID]: splitLayout },
       viewModes: { ...state.viewModes, [left.id]: 'activity', [right.id]: 'activity' },
       agentComposerDrafts: { ...state.agentComposerDrafts, [left.id]: 'Left original draft', [right.id]: 'Right original draft' } })))
     await act(async () => useAppStore.getState().selectWorkspace(SCRATCH_WORKSPACE_ID)); await settle()
     await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTabId: tab.id })); await settle()
     await showSecondActivityPresentation(tab.id, 'mote-split-group', 'mote-left-region')
-    process.stdout.write('split-second-external-setup ' + JSON.stringify({ heldSource, mainSurface: useAppStore.getState().mainSurface, survey: useAppStore.getState().surveyZoneSelection, modes: useAppStore.getState().viewModes, surveyText: document.querySelector('.global-survey-surface')?.textContent, surveySlots: [...document.querySelectorAll<HTMLElement>('.global-survey-surface [data-workbench-tab-id]')].map(slot => ({tabId: slot.dataset.workbenchTabId, id: slot.id, group: slot.dataset.workbenchGroupId, regions: [...slot.querySelectorAll<HTMLElement>('[data-workbench-region-id]')].map(region => region.dataset.workbenchRegionId)})), primaries: [...document.querySelectorAll<HTMLElement>('[data-workbench-primary-tab-id]')].filter(one => one.dataset.workbenchPrimaryTabId === tab.id).map(one => ({parent:one.parentElement?.id,reference:one.dataset.workbenchPrimaryReference})) }) + '\n')
-    const originalEditors = [...document.querySelectorAll<HTMLElement>('[data-pmo-teams-topic-floating] [data-workbench-region-id] [role="textbox"]')]
+    const peerInput = () => document.getElementById(workbenchProjectionSlotId('mote-floating-tab-slot', {
+      displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'mote-other-group', tabId: 'mote-other-group-tab'
+    }))?.querySelector<HTMLElement>('[data-workbench-region-id="mote-other-group-region"] [role="textbox"]')
+    const originalPeerInput = peerInput()
+    if (peerTab) expect(originalPeerInput).toBeTruthy()
+    const originalEditors = splitEditors()
     expect(originalEditors).toHaveLength(heldSource === 'same-tab' ? 3 : 2)
     const originalRight = originalEditors.find(editor => editor.closest('[data-workbench-region-id]')?.getAttribute('data-workbench-region-id') === 'mote-right-region')!
     const originalView = originalRight.closest<HTMLElement>('.retained-workbench-view')!, originalParent = originalView.parentElement
-    const placementFacts = (phase: string) => {
-      const state = useAppStore.getState(), currentTab = state.tabs[tab.id]!, held = readPmoTeamsTopicFloatingState()!
-      const catalog = spatialCatalog(state, [topic, empty]), activeReference = held.reference && { ...held.reference, regionId: currentTab.layout.activeRegionId }
-      const projected = moteWorkbenchProjection(catalog, state.tabs, held, () => {}, state.layouts)
-      process.stdout.write('split-mote-placement-facts ' + JSON.stringify({ phase, heldSource,
-      targetTabId: held.targetTabId, targetTopicId: held.targetTopicId, actualTabTopicId: currentTab.topicId,
-      currentActiveRegionId: currentTab.layout.activeRegionId, tabEntities: catalog.tabs.filter(entity => entity.tabId === tab.id),
-      activeReference, activeParentMatches: Boolean(activeReference && workbenchDisplayReferenceMatches(state.layouts[activeReference.displayWorkspaceId], activeReference)),
-      exactActiveLocations: catalog.locations.filter(location => activeReference && location.displayWorkspaceId === activeReference.displayWorkspaceId &&
-        location.groupId === activeReference.groupId && location.tabId === activeReference.tabId && location.regionId === activeReference.regionId),
-      projectionEntity: projected.projection?.entity ?? null, projectionIssue: projected.issue,
-      held: readPmoTeamsTopicFloatingState()?.reference, regions: Object.keys(useAppStore.getState().tabs[tab.id]!.regions),
-      originalRightConnected: originalRight.isConnected, originalViewConnected: originalView.isConnected,
-      originalViewParent: originalView.parentElement?.id, originalParentUnchanged: originalView.parentElement === originalParent,
-      viewReference: originalView.dataset.workbenchViewReference, primaryReference: originalView.dataset.workbenchPrimaryReference,
-      actualRightCount: document.querySelectorAll('[data-pmo-teams-topic-floating] [data-workbench-region-id="mote-right-region"] [role="textbox"]').length,
-      floatingSlots: [...document.querySelectorAll<HTMLElement>('[data-pmo-teams-topic-floating] [data-workbench-tab-id]')].map(slot => ({ id: slot.id,
-        tabId: slot.dataset.workbenchTabId, regions: [...slot.querySelectorAll<HTMLElement>('[data-workbench-region-id]')].map(region => region.dataset.workbenchRegionId) })),
-      primaries: [...document.querySelectorAll<HTMLElement>('[data-workbench-primary-tab-id]')].filter(host => host.dataset.workbenchPrimaryTabId === tab.id)
-        .map(host => ({ parent: host.parentElement?.id, reference: host.dataset.workbenchPrimaryReference,
-          regions: [...host.querySelectorAll<HTMLElement>('[data-workbench-region-id]')].map(region => region.dataset.workbenchRegionId) }))
-    }) + '\n')
-    }
-    placementFacts('before-control')
     originalEditors.find(editor => editor.closest('[data-workbench-region-id]')?.getAttribute('data-workbench-region-id') === 'mote-left-region')!.focus()
     const heldRegionId = heldSource === 'same-tab' ? 'mote-left-region' : 'target-region'
     await control(heldSource === 'none' ? { kind: 'space', spaceId: directoryIdentity('local', empty.directoryPath) }
       : { kind: 'space', regionId: heldRegionId })
-    placementFacts('after-control')
     if (heldSource === 'same-tab') {
       // The real second presentation stays visible through the original public Surface owner.
       // This preserves the already-selected Space address while the unrelated Region moves.
@@ -1106,15 +1106,24 @@ describe('actual Desktop navigation and content-free observation owners', () => 
       await settle(); expect(moved.operation).toBe('space.mv')
       if (moved.operation !== 'space.mv') throw new Error('Wrong operation')
       expect(moved.outcome).toBe('moved')
-      placementFacts('after-move')
+      if (peerTab) {
+        expect(readPmoTeamsTopicFloatingState()?.reference?.regionId).toBe(heldRegionId)
+        expect(peerInput()).toBe(originalPeerInput)
+        expect(originalPeerInput!.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
+      }
     }
     const leftRegionId = heldSource === 'same-tab' ? 'mote-peer-region' : 'mote-left-region'
-    const editors = [...document.querySelectorAll<HTMLElement>('[data-pmo-teams-topic-floating] [data-workbench-region-id] [role="textbox"]')]
+    const editors = splitEditors()
     expect(editors).toHaveLength(2)
     const leftEditor = editors.find(editor => editor.closest('[data-workbench-region-id]')?.getAttribute('data-workbench-region-id') === leftRegionId)!
     const rightEditor = editors.find(editor => editor.closest('[data-workbench-region-id]')?.getAttribute('data-workbench-region-id') === 'mote-right-region')!
     expect(leftEditor).toBeTruthy(); expect(rightEditor).toBeTruthy(); leftEditor.focus()
     const rightView = rightEditor.closest<HTMLElement>('.retained-workbench-view')!, rightParent = rightView.parentElement
+    if (heldSource !== 'none') {
+      expect(rightEditor).toBe(originalRight)
+      expect(rightView).toBe(originalView)
+      expect(rightParent).toBe(originalParent)
+    }
     expect(rightView.dataset.workbenchPrimaryTabId).toBeUndefined()
     expect(rightParent?.id).toBe(workbenchProjectionSlotId('mote-floating-tab-slot', {
       displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'mote-split-group', tabId: tab.id }))
@@ -1128,30 +1137,11 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(before.tabs[tab.id]?.layout.activeRegionId).toBe(leftRegionId)
     const launch = vi.spyOn(api.sessions, 'launchAgent'), stop = vi.spyOn(api.sessions, 'stop')
     const prewarm = vi.spyOn(before, 'prewarmTerminal'), detect = vi.spyOn(api.executors, 'detect')
-    const localFocus = vi.spyOn(before, 'focusRegion')
-    const pointerFacts = (phase: string) => {
-      const current = useAppStore.getState()
-      const host = rightEditor.closest<HTMLElement>('.retained-workbench-view')
-      process.stdout.write('split-mote-pointer-facts ' + JSON.stringify({ phase, heldSource,
-        floating: readPmoTeamsTopicFloatingState(), activeRegionId: current.tabs[tab.id]?.layout.activeRegionId,
-        pmo: current.agentFocus.pmo, sourceSelection: current.workbenchSpaceSelection, retained: current.retainedSpatialFocus,
-        localFocusCalls: localFocus.mock.calls, exactRightInputConnected: rightEditor.isConnected,
-        exactRightActive: document.activeElement === rightEditor, hostParentId: host?.parentElement?.id,
-        exactViewUnchanged: host === rightView, exactParentUnchanged: host?.parentElement === rightParent,
-        nativeReference: rightEditor.closest('[data-workbench-region-reference]')?.getAttribute('data-workbench-region-reference'),
-        viewReference: rightEditor.closest('[data-workbench-view-reference]')?.getAttribute('data-workbench-view-reference'),
-        primaryReference: rightEditor.closest('[data-workbench-primary-reference]')?.getAttribute('data-workbench-primary-reference'),
-        rawReferences: spatialCatalog(current, [topic, empty]).locations.filter(location => location.tabId === tab.id)
-      }) + '\n')
-    }
-    pointerFacts('before')
     await act(async () => {
       rightEditor.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
       rightEditor.focus() // Only the native pointer default action is a happy-dom leaf.
     }); await settle()
     const current = useAppStore.getState()
-    pointerFacts('after')
-    placementFacts('after-pointer')
     expect(current.workbenchSpaceSelection).toEqual(address); expect(current.workbenchNavigationInputPolicy).toBe('preserve')
     expect(current.activeWorkspaceId).toBe(before.activeWorkspaceId); expect(current.mainSurface).toBe(before.mainSurface)
     // Core spatial ACK may hydrate equal objects; all Group/Tab IDs, selection and geometry stay exact.
@@ -1167,6 +1157,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(leftEditor.closest('[data-workbench-region-id]')?.classList.contains('workbench-region--active')).toBe(false)
     expect(document.activeElement).toBe(rightEditor); expect(leftEditor.isConnected).toBe(true); expect(rightEditor.isConnected).toBe(true)
     expect(rightEditor.closest('.retained-workbench-view')).toBe(rightView); expect(rightView.parentElement).toBe(rightParent)
+    if (peerTab) expect(peerInput()).toBe(originalPeerInput)
     expect(rightView.dataset.workbenchPrimaryTabId).toBeUndefined()
     expect(rightView.dataset.workbenchViewReference).toBe(workbenchRegionProjectionSlotId('view', {
       displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'mote-split-group', tabId: tab.id, regionId: 'mote-right-region' }))
@@ -1445,69 +1436,50 @@ it('keeps both original Mote regions after human Focus navigation cancels a pend
   expect(primaries).toHaveLength(1)
   const primary = primaries[0]!, primaryParent = primary.parentElement, secondaryParent = left.host.parentElement
   const beforeDrafts = useAppStore.getState().agentComposerDrafts
-  const facts = (phase: string) => process.stdout.write('manual-mote-facts ' + JSON.stringify({ phase,
-    policy: useAppStore.getState().workbenchNavigationInputPolicy, mainSurface: useAppStore.getState().mainSurface,
-    nonce: useAppStore.getState().regionCaretFocus, draftSame: useAppStore.getState().agentComposerDrafts[mote.id] === beforeDrafts[mote.id],
-    originalPrimary: { connected: primary.isConnected, parentId: primary.parentElement?.id, parentSame: primary.parentElement === primaryParent,
-      marker: primary.dataset.workbenchPrimaryReference, inMote: floating.contains(primary) },
-    regions: [left, right].map(one => { const current = read(one.id); return { id: one.id, sameRegion: current.region === one.region,
-      sameInput: current.input === one.input, oldRegionConnected: one.region.isConnected, oldInputConnected: one.input.isConnected,
-      oldValue: one.input.textContent, originalValue: one.value, currentValue: current.input.textContent,
-      oldHostConnected: one.host.isConnected, oldHostParentId: one.host.parentElement?.id, oldHostParentSame: one.host.parentElement === secondaryParent,
-      oldCommittedOccurrence: one.host.dataset.workbenchViewReference, currentCommittedOccurrence: current.host.dataset.workbenchViewReference,
-      currentIsPrimary: current.host.dataset.workbenchPrimaryTabId === tab.id } }),
-    actualInputTag: document.activeElement?.tagName, actualInputAria: document.activeElement?.getAttribute('aria-label') }) + '\n')
   const targetInput = document.querySelector<HTMLTextAreaElement>('[data-workbench-region-id="target-region"] .xterm-helper-textarea')!
   const targetRegion = targetInput.closest<HTMLElement>('[data-workbench-region-id]')!; targetRegion.setAttribute('inert','')
   const lifecycle=[vi.spyOn(api.sessions,'launchAgent'),vi.spyOn(api.sessions,'stop'),vi.spyOn(api.sessions,'submitPrompt')]
   let pending: Promise<AgentMuxControlResult> | undefined
   try {
-    facts('before')
     await act(async () => { pending=useAppStore.getState().executeControl(parseAgentMuxControlRequest({ schemaVersion:5,requestId:crypto.randomUUID(),
       operation:'focus',target:{kind:'space',regionId:'target-region'},inputPolicy:'target' })); await Promise.resolve() }); await settle()
-    expect(useAppStore.getState().regionCaretFocus?.regionId).toBe('target-region');facts('pending')
+    expect(useAppStore.getState().regionCaretFocus?.regionId).toBe('target-region')
     const buttons=document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Primary surfaces"] button.surface-navigation__focus')
     expect(buttons).toHaveLength(1);expect(buttons[0]!.disabled).toBe(false)
-    await act(async () => buttons[0]!.click());await settle()
-    const search=document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!;expect(search).toBeTruthy();search.focus()
+    await act(async () => buttons[0]!.click())
+    const search = await vi.waitFor(async () => {
+      await act(async () => {})
+      const input = document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')
+      expect(input).not.toBeNull()
+      expect(input!.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
+      return input!
+    }, { timeout: 5_000 })
+    search.focus()
     let result!:AgentMuxControlResult;await act(async()=>{result=await pending!});expect(result.operation).toBe('focus')
     if(result.operation!=='focus')throw Error('Wrong operation')
     expect(result.navigation.state).toBe('unconfirmed');expect(result.navigation.selection.surface).toBe('focus');expect(result.input.outcome).not.toBe('transferred')
     targetRegion.removeAttribute('inert');await settle()
     expect(document.activeElement).toBe(search);expect(search.isConnected).toBe(true);expect(useAppStore.getState().regionCaretFocus).toBeNull()
-    expect(useAppStore.getState().workbenchNavigationInputPolicy).toBeNull();facts('after-human')
+    expect(useAppStore.getState().workbenchNavigationInputPolicy).toBeNull()
     for(const one of [left,right]) { const current=read(one.id);expect(current.region).toBe(one.region);expect(current.input).toBe(one.input)
       expect(one.region.isConnected).toBe(true);expect(one.input.isConnected).toBe(true);expect(current.input.textContent).toBe(one.value) }
     expect(useAppStore.getState().agentComposerDrafts).toEqual(beforeDrafts)
     for(const call of lifecycle)expect(call).not.toHaveBeenCalled()
+    expect(primary.parentElement).toBe(primaryParent)
+    expect(left.host.parentElement).toBe(secondaryParent)
     const beforeReturnParent = search.parentElement
-    const observeFocusReturn = (phase: string) => ({ phase,
-      capturedExists: Boolean(search), capturedWasFocusInput: search.matches('[aria-label="Search contexts"]'),
-      currentSearchCount: document.querySelectorAll('[aria-label="Search contexts"]').length,
-      capturedIsCurrentSearch: document.querySelector('[aria-label="Search contexts"]') === search,
-      capturedConnected: search.isConnected, capturedParentSame: search.parentElement === beforeReturnParent,
-      capturedParentClass: search.parentElement?.className,
-      capturedHidden: Boolean(search.closest('[hidden], [aria-hidden="true"]')), capturedInert: Boolean(search.closest('[inert]')),
-      activeSameCaptured: document.activeElement === search, activeTag: document.activeElement?.tagName,
-      activeRegionId: document.activeElement?.closest('[data-workbench-region-id]')?.getAttribute('data-workbench-region-id'),
-      activeEditable: document.activeElement instanceof HTMLElement && (document.activeElement.isContentEditable || document.activeElement.matches('input,textarea')),
-      policy: useAppStore.getState().workbenchNavigationInputPolicy, mainSurface: useAppStore.getState().mainSurface,
-      nonce: useAppStore.getState().regionCaretFocus })
-    process.stdout.write('focus-return-facts ' + JSON.stringify(observeFocusReturn('before-return')) + '\n')
     const returnFocusEvents: string[] = []
     const observeEditableFocus = (event: Event) => { const element = event.target; if(element instanceof HTMLElement &&
       (element.isContentEditable || element.matches('input,textarea'))) returnFocusEvents.push(element.tagName) }
     document.addEventListener('focusin',observeEditableFocus)
     try {
       const returned = await control({ kind:'space', regionId:'target-region' })
-      const afterReturn = observeFocusReturn('after-return')
-      process.stdout.write('focus-return-facts ' + JSON.stringify({ ...afterReturn, returned, editableFocusIn:returnFocusEvents }) + '\n')
-      expect(afterReturn.capturedExists).toBe(true);expect(afterReturn.capturedWasFocusInput).toBe(true)
-      expect(afterReturn.currentSearchCount).toBe(1);expect(afterReturn.capturedIsCurrentSearch).toBe(true)
-      expect(afterReturn.capturedConnected).toBe(true);expect(afterReturn.capturedParentSame).toBe(true)
-      expect(afterReturn.capturedHidden).toBe(true);expect(afterReturn.capturedInert).toBe(true)
-      if (afterReturn.activeEditable) expect(afterReturn.activeSameCaptured).toBe(true)
-      expect(afterReturn.nonce).toBeNull()
+      expect([...document.querySelectorAll('[aria-label="Search contexts"]')]).toEqual([search])
+      expect(search.isConnected).toBe(true); expect(search.parentElement).toBe(beforeReturnParent)
+      expect(search.closest('[hidden], [aria-hidden="true"]')).toBeTruthy(); expect(search.closest('[inert]')).toBeTruthy()
+      const active = document.activeElement
+      if (active instanceof HTMLElement && (active.isContentEditable || active.matches('input,textarea'))) expect(active).toBe(search)
+      expect(useAppStore.getState().regionCaretFocus).toBeNull()
       expect(returned.navigation.state).toBe('applied');expect(returned.presentation.state).toBe('main-visible')
       expect(returned.input.policy).toBe('preserve');expect(returned.input.outcome).toBe('unavailable');expect(returned.partial).toBe(true)
       expect(returned.input.before).toEqual({provenance:'observed',scope:'main',ownerKind:'other',tabId:null,regionId:null,
