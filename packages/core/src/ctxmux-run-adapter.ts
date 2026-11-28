@@ -28,6 +28,7 @@ import {
   RUNTIME_CAPABILITY_NATIVE_RECOVERABLE_INPUT,
   RUNTIME_CAPABILITY_NATIVE_RECOVERABLE_STOP,
   RUNTIME_CAPABILITY_NATIVE_START,
+  RUNTIME_CAPABILITY_NATIVE_LIST_LIVE,
   RUNTIME_CAPABILITY_NATIVE_TERMINAL_READ_POSITION,
   RUNTIME_CAPABILITY_PERSISTENT_STATE,
   RUNTIME_CAPABILITY_PLANNED_EXEC_UPGRADE_CONTINUITY,
@@ -1228,8 +1229,8 @@ export class CtxmuxRunAdapter {
   }
 
   private async listRunningRunIds(): Promise<string[]> {
-    const client = this.requireClient() as CtxmuxClient & { listLive?: () => ReturnType<CtxmuxClient['list']> }
-    if (this.runtime?.capabilities['native.list_live'] === 1 && client.listLive) {
+    const client = this.requireClient()
+    if (this.runtime?.capabilities[RUNTIME_CAPABILITY_NATIVE_LIST_LIVE] === 1) {
       return (await client.listLive()).map(run => run.id)
     }
     // Earlier protocol-25 owners still serve their original Runs. Keep one thin page at a time.
