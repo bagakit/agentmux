@@ -21,7 +21,7 @@
 .derive-panel__heading {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-4) var(--sp-1);
   color: var(--text-3);
   font-size: var(--fs-micro);
@@ -32,9 +32,15 @@
   user-select: none;
 }
 
+.derive-panel__heading > svg {
+  flex: none;
+  color: var(--text-2);
+}
+
 .derive-panel__heading::after {
   content: '';
   flex: 1;
+  margin-inline-start: var(--sp-1);
   border-block-start: 1px solid var(--wash-2);
 }
 

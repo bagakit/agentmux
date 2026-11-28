@@ -13,7 +13,7 @@ import type { CurrentForkMenuAction } from './AgentCurrentForkControls'
 import { WorkbenchMenuScope } from './WorkbenchMenuScope'
 import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 
-const Customize = semanticIconComponent('object.derived-actions')
+const Customize = semanticIconComponent('object.settings')
 const Edit = semanticIconComponent('action.edit')
 const History = semanticIconComponent('object.history')
 const Information = semanticIconComponent('status.info')
