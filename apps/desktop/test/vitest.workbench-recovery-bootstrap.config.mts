@@ -28,6 +28,6 @@ export default defineConfig({ ...base, cacheDir: resolve(root, '.tmp/workbench-r
       JSON.stringify({ path,
         sha256: createHash('sha256').update(readFileSync(path)).digest('hex'), compiledSHA256: createHash('sha256').update(code).digest('hex'), mutation: code === source ? null : mutation }) + '\n', { mode: 0o600 })
     return code === source ? undefined : { code, map: null }
-  } }], test: { ...base.test, include: ['apps/desktop/test/workbench-recovery-bootstrap.test.ts'],
+  } }], test: { ...base.test, include: ['apps/desktop/test/workbench-recovery-bootstrap.test.ts', 'apps/desktop/test/workbench-recovery-main.test.ts'],
     maxWorkers: 1, fileParallelism: false, passWithNoTests: false, testTimeout: 40_000 }
 })
