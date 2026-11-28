@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react'
 import { CONVERSATION_MAX_WINDOW_RECORDS, conversationRecordId, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 
 type Direction = 'earlier' | 'newer'
-type ReadableReserve = { distance: number; target: number; extent?: number }
+type ReadableReserve = { distance: number; target: number; extent: number }
 type Demand = { direction: Direction; remaining: number; waiting: boolean; accepted: ConversationWindowSnapshot | null; force: boolean; allowWindowShift: boolean; reserveBefore: ReadableReserve | null }
 
 export function conversationDirectionCursor(frame: ConversationWindowSnapshot | null | undefined, direction: 'older' | 'newer') {
@@ -64,7 +64,7 @@ export function useConversationReadAhead(input: {
     // Another gesture can continue; the completed layout alone cannot.
     const previous = next.reserveBefore
     if (!next.allowWindowShift && next.accepted && reserve && previous && reserve.distance <= previous.distance + 1 &&
-        (reserve.extent ?? 0) <= (previous.extent ?? 0) + 1) {
+        reserve.extent <= previous.extent + 1) {
       demand.current = null
       return
     }

@@ -27,9 +27,12 @@ export function useMobileReadingGesture(reading: Reading, identity: string, acti
   const ahead = useConversationReadAhead({
     identity, active, loading: reading.reading, frame,
     canRead,
-    readableReserve: direction => feed.current && feed.current.clientHeight > 0
-      ? { distance: Math.max(0, edgeDistance(feed.current, direction)), target: feed.current.clientHeight * 3 }
-      : null,
+    readableReserve: direction => {
+      const node = feed.current
+      return node && node.clientHeight > 0
+        ? { distance: Math.max(0, edgeDistance(node, direction)), target: node.clientHeight * 3, extent: node.scrollHeight }
+        : null
+    },
     read: (direction, _continuation, allowWindowShift) => {
       if (!frame) return null
       const preserveCurrent = !allowWindowShift
