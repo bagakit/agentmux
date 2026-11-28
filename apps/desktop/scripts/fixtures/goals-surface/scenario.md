@@ -10,6 +10,8 @@
 
 默认看板样例还覆盖待本人验收。按 Needs you 找到明确写出下一步的卡片，打开后核对当前报告取得焦点，阅读接受动作和标准入口，返回后焦点仍在原卡片。宽窄窗都不得触发实际验收写入。
 
+`AGENTMUX_GOAL_TICKET_DISCOVERY_CAPTURE=1` 配合 `--goal-claim-workbench-only` 覆盖[活跃任务与认领](../../../../../docs/design/behavior/goal-plans-and-tickets.md#活跃任务与认领)和[活跃 Ticket](../../../../../docs/design/presentation/goals.md#活跃-ticket)。从 Goals 清单按 Needs you，切到 Tickets，单独重试 Studio，展开已确认的来源，刷新本机观察计划进度，再从同名项目选中 Build Mac，阅读原 Goal 结果、当前 Ticket 交付和地址。1260px 暗色记录浏览器实际过渡的中间帧与终态，620px 亮色核对减少动态效果和窄窗换行。来源、报告与故障由 preview API 提供，真实 Renderer 的阅读操作不验证跨机传输或写入。
+
 同一看板样例对比 `Needs closeout`、保留期内的 `Finished` 和到期历史。切到 Finished 筛选后，历史紧接当前卡片。宽窄窗读取卡片的核验缺口、次级日期及原结案日期。
 
 待结案样例核对卡片和详情的 `Hand off to Mote` 入口，以及一张已经送达、正在等待核验的旧 Goal。后者保留原年龄和进行中事实，在待结案列显示送达回执，详情沿同一层级呈现日期。用真实指针输入采集悬停、按压中间帧与按下状态，核对命中范围稳定，窄窗减少动态效果时仍有色差反馈和可见焦点。松手移到按钮外，避免发出交接。原交接、未知回执恢复和授权结案由挂载后的 Host 与 CLI 用例验证。控件要求见[《当前结论与明确动作》](../../../../../docs/design/presentation/goals.md#当前结论与明确动作)。
