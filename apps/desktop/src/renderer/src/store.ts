@@ -47,6 +47,7 @@ import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOp
 import { retainedSessionRecordDelete, sessionRecordDeleteKey, sameSessionRecordDelete } from './lib/session-record-delete'
 import type { AgentSessionRecordDeleteInput } from '@agentmux/core/agent-session-record'
 import { readingProjection, sameReadingPosition, type FileViewReadingBinding, type FileViewReadingProjection, type FileViewReadings } from './lib/file-view-reading'
+import { checkpointSideQuestionDrafts } from './lib/side-question-draft'
 import { encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, type FileViewReadingOwner } from '../../shared/workbench-user-state'
 import { isStandaloneBrowserObjectRequest, unsupportedDesktopBrowserObject } from '../../shared/browser-object-host-policy.js'
 import type { AgentOperationReferences } from './lib/agent-operation'
@@ -17186,16 +17187,21 @@ export async function checkpointFileViewReading(): Promise<void> {
 
 /** Capture current workfaces and await native spatial/user-document writers. */
 export async function prepareRendererUpdate(intent: 'reload' | 'quit' = 'reload'): Promise<void> {
+  const sideQuestion = checkpointSideQuestionDrafts().then(() => null, error => error as unknown)
   // No writes have been admitted during cold hydration. Quitting must preserve that durable record,
   // without qualifying an empty loading projection as an original workbench.
   if (intent === 'quit' && !workbenchWriteFence.isOpen()) {
     if (rootAuthoredRevision > rootConfirmedAuthoredRevision || auxiliaryUserDataPending()) throw new Error('Current Desktop input is not yet saved because original storage is unreadable. Original work and healthy Runs remain available; retry saving before Quit.')
+    const sideQuestionError = await sideQuestion
+    if (sideQuestionError) throw sideQuestionError
     return
   }
   if (useAppStore.getState().loading) throw new Error('The interface is still loading; retry the update when ready.')
   if (Object.values(useAppStore.getState().savingDocuments).some(Boolean)) throw new Error('A file save is in progress; retry the update after it completes.')
   await Promise.all([checkpointFileViewReading(), checkpointTerminalViewReadings()])
   await requestWorkbenchStorageFlush(true, true)
+  const sideQuestionError = await sideQuestion
+  if (sideQuestionError) throw sideQuestionError
 }
 
 

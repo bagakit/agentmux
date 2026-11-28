@@ -1829,6 +1829,15 @@ export async function registerIpc(args: {
   handleWithEvent('ui:writeFileViewReading', (_event, record: import('../shared/workbench-user-state').FileViewReadingRecord) => ipcResult(() => {
     return workbenchUserState.writeFileViewReading(record)
   }))
+  handleWithEvent('ui:readSideQuestionDraft', (event, owner: import('../shared/side-question-draft').SideQuestionDraftOwner) => ipcResult(() => {
+    assertAppDocumentSender(event, contents, args.appDocumentSources())
+    return workbenchUserState.readSideQuestionDraft(owner)
+  }))
+  handleWithEvent('ui:writeSideQuestionDraft', (event, owner: import('../shared/side-question-draft').SideQuestionDraftOwner,
+    expected: string | null, value: import('../shared/side-question-draft').SavedSideQuestionDraft | null) => ipcResult(() => {
+    assertAppDocumentSender(event, contents, args.appDocumentSources())
+    return workbenchUserState.writeSideQuestionDraft(owner, expected, value)
+  }))
   handleWithEvent('workbenchClose:call', async (event, method: SpaceCloseMethod, value: unknown): ReturnType<import('../shared/contracts.js').AgentMuxPreloadApi['workbenchClose']['call']> => ipcResult(async () => {
     if (!Object.hasOwn(SPACE_CLOSE_METHODS, method)) throw new AgentMuxError('Choose one original workface close operation.', 'INVALID_CONTROL_REQUEST')
     const actor = { kind: 'user' as const, id: `local-user:${process.getuid?.() ?? 'current'}` }

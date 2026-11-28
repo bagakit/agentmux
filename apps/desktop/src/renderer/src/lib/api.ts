@@ -4,6 +4,7 @@ import { createRendererSpaceMount } from './space-mount-api'
 import { createRendererNodePublishing } from './node-publishing-client'
 import { createPreviewWorkbenchClose } from './preview-workbench-close'
 import { createRendererHostRoutes } from './host-routes-client'
+import { sideQuestionDraftKey, type SavedSideQuestionDraft } from '../../../shared/side-question-draft'
 import { createRendererSessionRecovery } from './session-recovery-api'
 import { SCREENSHOT_SHORTCUT, SCREENSHOT_SHORTCUT_ALTERNATE, screenshotShortcutAccelerator } from '../../../shared/screenshot-shortcut'
 import { createConversationReadApi } from './conversation-read-api'
@@ -416,6 +417,7 @@ async function mockHistorySources(options?: { observation: true; hostId?: string
   return options?.observation ? { sources, warnings: [] } : sources
 }
 
+const previewSideQuestionDrafts = new Map<string, SavedSideQuestionDraft>()
 const mockApi: AgentMuxDesktopApi = {
   sourceFiles: { resolve: async () => ({ status: 'unconfirmed', issue: { code: 'SOURCE_FILES_UNAVAILABLE', message: 'The original Source Files owner is unavailable in this preview. Existing buffers are retained.' } }), call: async () => { throw new Error('The original Source Files owner is unavailable.') }, watch: async () => { throw new Error('The original Source Files observer is unavailable.') } },
   clientIncidents: { open: async () => null, report: async () => ({ accepted: false }) },
@@ -927,6 +929,14 @@ const mockApi: AgentMuxDesktopApi = {
     writeTerminalRegionReading: async () => {},
     readFileViewReading: async () => null,
     writeFileViewReading: async () => null,
+    readSideQuestionDraft: async owner => previewSideQuestionDrafts.get(sideQuestionDraftKey(owner)) ?? null,
+    writeSideQuestionDraft: async (owner, expected, value) => {
+      const key = sideQuestionDraftKey(owner)
+      if ((previewSideQuestionDrafts.get(key)?.revision ?? null) !== expected) throw new Error('The saved side question changed.')
+      if (value) previewSideQuestionDrafts.set(key, value)
+      else previewSideQuestionDrafts.delete(key)
+      return value?.revision ?? null
+    },
     readWorkbenchState: async () => null,
     readWorkbenchInputArchive: async () => ({ entries: [], nextCursor: null }),
     readStorageRecovery: async () => { throw new Error('Storage recovery status requires the original Desktop Host.') },

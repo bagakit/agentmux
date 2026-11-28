@@ -20,6 +20,7 @@ import { agentNewTabDestinations, requireAgentNewTabDestination, type AgentNewTa
 import { spatialCatalog } from '../lib/space-agent-control'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { uniqueSessionPresentation } from '../lib/session-presentation'
+import type { SideQuestionDraft, SideQuestionDraftOwner } from '../../../shared/side-question-draft'
 
 const ConversationForkIcon = semanticIconComponent('action.fork-conversation')
 const DerivedActionIcon = semanticIconComponent('action.derived-action')
@@ -28,19 +29,25 @@ const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 
 
 type ForkState = { review: CurrentForkReview | null; displayId?: string | null; operationId: string | null; busy: boolean; dispatching: boolean;
-  report: AgentMuxSpaceMutationReport | null; notice: string | null; operation: AgentOperationFeedback | null; destinations?: ReturnType<typeof agentNewTabDestinations> }
+  report: AgentMuxSpaceMutationReport | null; notice: string | null; operation: AgentOperationFeedback | null; destinations?: ReturnType<typeof agentNewTabDestinations>;
+  retainSideQuestion?: () => Promise<() => void> }
 const emptyState = (): ForkState => ({ review: null, operationId: null, busy: false, dispatching: false, report: null, notice: null, operation: null })
 const creationSettled = (report: AgentMuxSpaceMutationReport | null | undefined) => report?.outcome === 'opened' || report?.outcome === 'retired' ||
   Boolean(report?.outcome === 'partial' && report.agent && report.to && report.save.layoutApplied)
+const sideQuestionSettled = (report: AgentMuxSpaceMutationReport | null | undefined) =>
+  report?.agent?.initialPrompt === 'confirmed' && creationSettled(report)
+const retainedRetiredQuestion = (report: AgentMuxSpaceMutationReport | null | undefined) =>
+  report?.outcome === 'retired' && !sideQuestionSettled(report) ? '侧问会话已关闭，首条问题的接纳仍未确认。原问题已保留。' : null
 type Controls = { reason: string | null; readOnly: boolean; unsettled: boolean; state: ForkState; derived?: CurrentForkReview['derived'] | undefined; begin(): void; inspect(): void }
 
 export type CurrentForkMenuAction = { control: ReactNode; reason: string | null }
 export type ConversationSideQuestionControls = {
   available: boolean
+  draftOwner?: SideQuestionDraftOwner | undefined
   prepare(): CurrentForkReview | null
-  review(original: CurrentForkReview, annotation: ConversationAnnotation): string | null
+  review(original: CurrentForkReview, annotation: ConversationAnnotation, retain: () => Promise<() => void>): string | null
   operation: { id: string; phase: 'review' | 'pending' | 'unconfirmed' | 'settled' | 'failed'; notice: string | null } | null
-  inspect(): void
+  inspect(draft: SideQuestionDraft): Promise<{ settled: boolean; notice: string | null } | null>
 }
 
 function forkControlsCleanup(mounted: { current: boolean }): () => void {
@@ -108,7 +115,8 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
     const previous = held?.report ?? (stateRef.current.operationId === operation.operationId ? stateRef.current.report : null)
     // Successful decoration may already be dismissed. Its original receipt still
     // fences an older unknown reply and a retired child never becomes live again.
-    if (previous?.outcome === 'retired' || previous?.agent &&
+    if (previous?.outcome === 'retired' && (report.outcome !== 'retired' ||
+      (sideQuestionSettled(previous) && !sideQuestionSettled(report))) || previous?.agent &&
       (previous.outcome === 'opened' || previous.outcome === 'partial') && report.outcome !== 'opened' && report.outcome !== 'retired') {
       if (held) settleAgentCreation(operation, previous)
       return previous
@@ -117,7 +125,7 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
     return observedOperation(operation)?.report ?? null
   }
   async function select(destination: OpenDestination, newTab?: AgentNewTabDestination) {
-    const review = stateRef.current.review
+    const { review, retainSideQuestion } = stateRef.current
     if (!review || stateRef.current.busy || stateRef.current.dispatching || readOnly) return
     const operation: AgentOperationFeedback = { kind: 'fork', operationId: review.operationId,
       subject: { hostId: review.hostId, agentSessionId: review.source.agentSessionId, regionId: review.origin.regionId },
@@ -126,6 +134,7 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
     beginAgentOperation(operation)
     update({ ...stateRef.current, review: null, operation, busy: true, notice: null })
     let dispatched = false
+    let restoreUnsentDraft: (() => void) | undefined
     try {
       requireOriginalRegion(review)
       const target = review.placement === 'session'
@@ -143,49 +152,65 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
         Boolean(review.origin.tabId && current.tabs[review.origin.tabId]?.layout.activeRegionId === review.origin.regionId)
       const confirmedDestination = review.placement === 'session' && newTab ? requireAgentNewTabDestination(newTab, inspected.catalog, current.layouts, { hostId: review.hostId }) : undefined
       const request = currentForkRequest(review, currentSession(review), inspected.catalog, destination, focus, confirmedDestination)
+      if (retainSideQuestion) {
+        restoreUnsentDraft = await retainSideQuestion()
+        requireOriginalRegion(review)
+      }
       dispatched = true
       publish(review.operationId, { busy: false, dispatching: true })
       const result = await current.executeControl(request)
-      if (result.operation !== 'agent.open') throw new Error('Fork returned an unrelated receipt. Inspect its original operation.')
+      if (result.operation !== 'agent.open' || review.sideQuestion && result.requestId !== review.operationId) {
+        throw new Error('Fork returned an unrelated receipt. Inspect its original operation.')
+      }
       const report = acceptReport(operation, result)
       publish(review.operationId, { report, notice: observedOperation(operation)?.message ?? null })
     } catch (cause) {
+      if (!dispatched) restoreUnsentDraft?.()
       const notice = `${presentError(cause)}${dispatched ? ' Inspect this operation; do not repeat creation.' : ' Fork was not dispatched.'}`
       const held = observedOperation(operation)
       updateAgentOperation(operation, { phase: held?.report?.agent ? held.phase : dispatched ? 'unconfirmed' : 'failed', message: notice })
       publish(review.operationId, { notice, ...(!dispatched ? { operationId: null, busy: false } : {}) })
     } finally { publish(review.operationId, dispatched ? { dispatching: false } : { busy: false }) }
   }
-  async function inspect() {
-    const { operationId, operation } = stateRef.current
-    if (!operationId || !operation || stateRef.current.busy || readOnly) return
-    beginAgentOperation({ ...operation, phase: 'unconfirmed', ...(stateRef.current.report ? { report: stateRef.current.report } : {}) })
+  async function inspect(requested?: AgentOperationFeedback) {
+    const { report: currentReport, ...current } = stateRef.current
+    const operation = requested ?? current.operation
+    const operationId = requested?.operationId ?? current.operationId
+    const shown = operationId === current.operationId
+    if (!operationId || !operation || shown && current.busy || readOnly) return null
+    const heldReport = shown ? currentReport : observedOperation(operation)?.report
+    beginAgentOperation({ ...operation, phase: 'unconfirmed', ...(heldReport ? { report: heldReport } : {}) })
     const revision = receiptRevision.current, observed = observedOperation(operation)
-    update({ ...stateRef.current, busy: true, notice: null })
+    publish(operationId, { busy: true, notice: null })
     try {
       const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: `fork-check:${mintObjectId()}`,
         operation: 'space.inspect', target: { requestId: operationId } })
-      if (result.operation !== 'space.inspect') throw new Error('Operation inspection returned an unrelated result.')
+      if (result.operation !== 'space.inspect' || result.request && (result.request.requestId !== operationId ||
+        result.request.report && result.request.report.requestId !== operationId)) throw new Error('Operation inspection returned an unrelated result.')
       // Both menu and card inspections are fenced behind a newer original-operation receipt.
-      if (receiptRevision.current !== revision || observedOperation(operation) !== observed) return
+      if (shown && receiptRevision.current !== revision || observedOperation(operation) !== observed) return null
       const report = result.request?.report ? acceptReport(operation, result.request.report) : null
       const notice = result.request?.known ? report ? null : 'The original operation is known; its result remains unconfirmed.'
         : 'The original operation has not been observed. Creation has not been repeated.'
       if (!report) updateAgentOperation(operation, { phase: observed?.report?.agent ? observed.phase : 'unconfirmed', message: notice ?? undefined })
       publish(operationId, { report: report ?? observed?.report ?? null, notice })
+      const original = report ?? observed?.report
+      return { settled: Boolean(sideQuestionSettled(original)), notice: retainedRetiredQuestion(original) ?? notice }
     } catch (cause) {
-      if (receiptRevision.current === revision && observedOperation(operation) === observed) {
+      if ((!shown || receiptRevision.current === revision) && observedOperation(operation) === observed) {
         updateAgentOperation(operation, { phase: observed?.report?.agent ? observed.phase : 'unconfirmed', message: presentError(cause) })
         publish(operationId, { notice: presentError(cause) })
+        return { settled: false, notice: presentError(cause) }
       }
+      return null
     } finally { publish(operationId, { busy: false }) }
   }
-  function openReview(review: CurrentForkReview, displayId: string | null = null) {
+  function openReview(review: CurrentForkReview, displayId: string | null = null, retainSideQuestion?: () => Promise<() => void>) {
     const pending = stateRef.current
     const report = pending.operation ? observedOperation(pending.operation)?.report ?? pending.report : pending.report
     if (readOnly || pending.busy || pending.operationId && !pending.review && !creationSettled(report)) return false
     const current = useAppStore.getState()
-    update({ ...emptyState(), operationId: review.operationId, review, displayId, ...(review.placement === 'session' ? {
+    update({ ...emptyState(), operationId: review.operationId, review, displayId, ...(retainSideQuestion ? { retainSideQuestion } : {}), ...(review.placement === 'session' ? {
       destinations: agentNewTabDestinations(spatialCatalog(current, scratchTopicsForConfig(current.config, current.scratchTopicSnapshots) ?? []), current.layouts, { hostId: review.hostId })
     } : {}) })
     return true
@@ -208,18 +233,29 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
   }
   function sideQuestionAt(origin: OpenHttpLinkOrigin, displayId: string | null = null): ConversationSideQuestionControls {
     const report = sharedOperation?.report ?? state.report
-    const settled = report?.outcome === 'retired' || report?.agent?.initialPrompt === 'confirmed' && creationSettled(report)
+    const draftOwner = session && !readOnly && (!origin.sessionId || origin.sessionId === session.id) &&
+      origin.workspaceId && origin.tabGroupId && origin.tabId && origin.regionId ? {
+        hostId: session.control.hostId, agentSessionId: session.control.agentSessionId,
+        workspaceId: origin.workspaceId, tabGroupId: origin.tabGroupId, tabId: origin.tabId, regionId: origin.regionId
+      } : undefined
+    const settled = sideQuestionSettled(report)
     const operation = state.review?.sideQuestion ? { id: state.review.operationId, phase: 'review' as const, notice: null }
       : state.operation ? { id: state.operation.operationId,
         phase: state.busy || state.dispatching ? 'pending' as const : settled
-          ? 'settled' as const : state.operationId ? 'unconfirmed' as const : 'failed' as const, notice: state.notice }
+          ? 'settled' as const : state.operationId ? 'unconfirmed' as const : 'failed' as const, notice: retainedRetiredQuestion(report) ?? state.notice }
         : null
-    return { available: Boolean(session && !currentForkUnavailableReason(session, origin, readOnly)),
-      operation, inspect: () => { void inspect() }, prepare() {
-      if (!session || currentForkUnavailableReason(session, origin, readOnly)) return null
+    return { available: Boolean(draftOwner && session && !currentForkUnavailableReason(session, origin, readOnly)), draftOwner,
+      operation, inspect(draft) {
+        if (!draftOwner || draft.source.agentSessionId !== draftOwner.agentSessionId) return Promise.resolve(null)
+        const operationId = draft.operationId
+        return inspect({ kind: 'fork', operationId, phase: 'unconfirmed', startedAt: Date.now(), subject: {
+          hostId: draftOwner.hostId, agentSessionId: draftOwner.agentSessionId, regionId: draftOwner.regionId
+        } })
+      }, prepare() {
+      if (!draftOwner || !session || currentForkUnavailableReason(session, origin, readOnly)) return null
       const review = reviewCurrentFork(session, origin, mintObjectId())
       return currentForkSourceMatches(review, currentSession(review)) ? { ...review, sideQuestion: true } : null
-    }, review(original, annotation) {
+    }, review(original, annotation, retain) {
       if (!currentForkSourceMatches(original, currentSession(original))) return '原会话、运行或原生身份已变化。请核对当前对话。'
       if (original.origin.tabId !== origin.tabId || original.origin.regionId !== origin.regionId ||
         original.origin.workspaceId !== origin.workspaceId || original.origin.tabGroupId !== origin.tabGroupId) return '原对话的位置已变化。请核对当前对话。'
@@ -227,7 +263,7 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
         subject: { hostId: original.hostId, agentSessionId: original.source.agentSessionId, regionId: origin.regionId } })
       if (attempted && attempted.phase !== 'failed') return '侧问已提交。请在 Derive 中检查原请求的回执。'
       const instruction = formatConversationQuote({ ...annotation, sourceSessionId: original.source.agentSessionId })
-      return openReview({ ...original, derived: { id: 'side-question', label: '侧问', instruction } }, displayId)
+      return openReview({ ...original, derived: { id: 'side-question', label: '侧问', instruction } }, displayId, retain)
         ? null : '还有一个原分叉请求待确认。请从 Derive 菜单检查它的回执。'
     } }
   }

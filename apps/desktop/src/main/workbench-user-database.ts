@@ -367,6 +367,32 @@ export class WorkbenchUserDatabase {
     })
   }
 
+  async readSideQuestionDraft(key: string): Promise<unknown> {
+    return this.use(database => {
+      const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").get(key)
+      return row ? JSON.parse(String(row.body)) : null
+    }, true)
+  }
+
+  async writeSideQuestionDraft(key: string, expected: string | null, body: string | null): Promise<{ before: string; after: string }> {
+    return this.use(database => {
+      const before = transaction(database, () => {
+        const original = this.fileStamp()
+        const row = database.prepare("SELECT json_extract(body, '$.revision') AS revision FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").get(key)
+        if (row && typeof row.revision !== 'string' || (row ? row.revision : null) !== expected) throw issue('This side question changed in another view. Its saved text is retained.', 'SIDE_QUESTION_DRAFT_CONFLICT')
+        const changed = body === null ? database.prepare("DELETE FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").run(key)
+          : database.prepare(`INSERT INTO document_rows VALUES ('sideQuestionDraft', ?, ?)
+          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(key, body)
+        // Backups may reuse a prior immutable snapshot when this source's
+        // revision is unchanged. The root document's receipt stays independent.
+        if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', 'sideQuestionDraft', ?)
+          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(JSON.stringify(randomUUID()))
+        return original
+      })
+      return { before, after: this.fileStamp() }
+    })
+  }
+
   /** Read the requested Cluster settings without loading drafts or opening a writer. */
   private async readSavedMeshFields(names: readonly ('meshGatewayRuntimeId' | 'meshDeviceLinks')[]) {
     const presence = await this.presence()
@@ -553,7 +579,11 @@ export class WorkbenchUserDatabase {
     const { incarnation } = await this.readMetadata()
     await snapshotRecoverySqlite(this.path, destination)
     const snapshot = databaseAt(destination, incarnation)
-    try { return metadata(snapshot).contentDigest } finally { snapshot.close() }
+    try {
+      const root = metadata(snapshot).contentDigest
+      const sideQuestion = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'recoveryRevisions' AND name = 'sideQuestionDraft'").get()?.body
+      return typeof sideQuestion === 'string' ? digest(JSON.stringify([root, sideQuestion])) : root
+    } finally { snapshot.close() }
   }
 }
 

@@ -4,7 +4,7 @@ import type { SpaceObjectImageTarget } from '@agentmux/core/object-avatar'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, open, readFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { durableWriteFile, DurableWriteError, restoreMissingRecoveryFile } from '@agentmux/core'
+import { durableWriteFile, DurableWriteError, parseAgentForkSource, restoreMissingRecoveryFile } from '@agentmux/core'
 import type { RecoverySource, RecoveryRestoreMember } from '@agentmux/core'
 import { captureWorkbenchRecoveryFiles, inspectWorkbenchRecoveryFiles } from './workbench-recovery-source.js'
 import { confirmExistingWorkbenchRecoveryMember, holdRecoveredWorkbenchDocument, prepareWorkbenchRecoveryMembers, readWorkbenchRecoveryBytes, readWorkbenchRecoveryMember, recoveryUnavailable, workbenchRecoveryIssue } from './workbench-recovery-restore.js'
@@ -18,6 +18,7 @@ export type { WorkbenchUserStateFailure, WorkbenchUserStateReceipt, WorkbenchUse
 import { terminalRegionReadingRecord, type TerminalRegionReadingRecord } from '../shared/workbench-user-state.js'
 import { captureFileViewReadingOwner, encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, parseWorkbenchInputArchiveQuery,
   type FileViewReadingOwner, type FileViewReadingRecord, type FileViewReadingReceipt } from '../shared/workbench-user-state.js'
+import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../shared/side-question-draft.js'
 
 type UserStateIo = {
   read?: (path: string, encoding: 'utf8') => Promise<string>
@@ -27,6 +28,19 @@ type UserStateIo = {
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const size = (value: string) => Buffer.byteLength(value)
+function readSideQuestion(value: unknown, owner: SideQuestionDraftOwner): SavedSideQuestionDraft {
+  const record = value as SavedSideQuestionDraft | null
+  const draft = record?.draft
+  if (!record || typeof record.revision !== 'string' || !record.revision || !draft || typeof draft.operationId !== 'string' || !draft.operationId ||
+    typeof draft.quote !== 'string' || !draft.quote.trim() || typeof draft.messageId !== 'string' || !draft.messageId ||
+    typeof draft.question !== 'string' || typeof draft.started !== 'boolean' || draft.started && !draft.question.trim()) {
+    throw new Error('The original side-question draft cannot be read. Its saved text is retained.')
+  }
+  const source = parseAgentForkSource(draft.source)
+  if (source.agentSessionId !== owner.agentSessionId) throw new Error('The saved side question belongs to a different conversation.')
+  return { revision: record.revision, draft: { operationId: draft.operationId, source, messageId: draft.messageId,
+    quote: draft.quote, question: draft.question, started: draft.started } }
+}
 async function documentFilePresent(path: string): Promise<boolean> {
   const file = await lstat(path).catch(error => { if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw error })
   if (file && !file.isFile()) throw recoveryUnavailable('DESKTOP_RECOVERY_TARGET_UNCONFIRMED')
@@ -341,6 +355,33 @@ export class WorkbenchUserStateStore {
       if (typeof regionId !== 'string' || !regionId || regionId.length > 512) throw new Error('An exact terminal Region is required.')
       this.confirmedDatabaseFile = await this.database.writeRegionReading(
         regionId, value === null ? null : JSON.stringify(terminalRegionReadingRecord(value)), this.confirmedDatabaseFile)
+    })
+  }
+
+  readSideQuestionDraft(owner: SideQuestionDraftOwner): Promise<SavedSideQuestionDraft | null> {
+    const key = sideQuestionDraftKey(owner)
+    return this.queue(async () => {
+      if (!await this.openRoot()) return null
+      const original = await this.database.readSideQuestionDraft(key)
+      return original === null ? null : readSideQuestion(original, owner)
+    })
+  }
+
+  writeSideQuestionDraft(owner: SideQuestionDraftOwner, expected: string | null, value: SavedSideQuestionDraft | null): Promise<string | null> {
+    const key = sideQuestionDraftKey(owner)
+    if (expected !== null && (typeof expected !== 'string' || !expected)) throw new Error('The original side-question draft revision is invalid.')
+    const record = value === null ? null : readSideQuestion(value, owner)
+    return this.queue(async () => {
+      if (!await this.openRoot()) {
+        if (expected !== null) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_UNAVAILABLE')
+        if (record === null) return null
+        const empty = JSON.stringify({ version: 1, state: {} })
+        await this.confirmReceipt(await this.database.create(empty, decodeWorkbenchUserState(empty)))
+      }
+      const stamp = await this.database.writeSideQuestionDraft(key, expected, record === null ? null : JSON.stringify(record))
+      // Preserve the root writer's separate view of a competing root write.
+      if (this.confirmedDatabaseFile === stamp.before) this.confirmedDatabaseFile = stamp.after
+      return record?.revision ?? null
     })
   }
 

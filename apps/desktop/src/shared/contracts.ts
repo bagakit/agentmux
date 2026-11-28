@@ -2112,6 +2112,9 @@ export type AgentMuxDesktopApi = {
     writeTerminalRegionReading(regionId: string, value: import('./workbench-user-state').TerminalRegionReadingRecord | null): Promise<void>
     readFileViewReading(owner: import('./workbench-user-state').FileViewReadingOwner): Promise<import('./workbench-user-state').FileViewReadingRecord | null>
     writeFileViewReading(record: import('./workbench-user-state').FileViewReadingRecord): Promise<import('./workbench-user-state').FileViewReadingReceipt | null>
+    readSideQuestionDraft(owner: import('./side-question-draft').SideQuestionDraftOwner): Promise<import('./side-question-draft').SavedSideQuestionDraft | null>
+    writeSideQuestionDraft(owner: import('./side-question-draft').SideQuestionDraftOwner, expected: string | null,
+      value: import('./side-question-draft').SavedSideQuestionDraft | null): Promise<string | null>
     readWorkbenchState(): Promise<string | null>
     readWorkbenchInputArchive(query: import('./workbench-user-state').WorkbenchInputArchiveQuery): Promise<import('./workbench-user-state').WorkbenchInputArchivePage>
     readStorageRecovery(): Promise<import('./storage-recovery').DesktopStorageRecoveryRead>

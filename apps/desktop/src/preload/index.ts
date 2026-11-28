@@ -538,6 +538,8 @@ const api: AgentMuxPreloadApi = {
     writeTerminalRegionReading: (regionId, value) => ipcRenderer.invoke('ui:writeTerminalRegionReading', regionId, value).then(unwrapIpcResult<void>),
     readFileViewReading: owner => ipcRenderer.invoke('ui:readFileViewReading', owner).then(unwrapIpcResult<import('../shared/workbench-user-state').FileViewReadingRecord | null>),
     writeFileViewReading: record => ipcRenderer.invoke('ui:writeFileViewReading', record).then(unwrapIpcResult<import('../shared/workbench-user-state').FileViewReadingReceipt | null>),
+    readSideQuestionDraft: owner => ipcRenderer.invoke('ui:readSideQuestionDraft', owner).then(unwrapIpcResult<import('../shared/side-question-draft').SavedSideQuestionDraft | null>),
+    writeSideQuestionDraft: (owner, expected, value) => ipcRenderer.invoke('ui:writeSideQuestionDraft', owner, expected, value).then(unwrapIpcResult<string | null>),
     readWorkbenchState: () => ipcRenderer.invoke('ui:readWorkbenchState'),
     readWorkbenchInputArchive: query => ipcRenderer.invoke('ui:readWorkbenchInputArchive', query)
       .then(unwrapIpcResult<import('../shared/workbench-user-state').WorkbenchInputArchivePage>),

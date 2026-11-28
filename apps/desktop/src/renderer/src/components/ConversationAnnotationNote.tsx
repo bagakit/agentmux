@@ -17,6 +17,7 @@ import { WindowOverlayPortal } from './WindowOverlayHost'
 import type { ConversationSideQuestionControls } from './AgentCurrentForkControls'
 import type { CurrentForkReview } from '../lib/agent-current-fork'
 import { selectedConversationMessageId, type ConversationQuoteBack } from '../lib/conversation-side-question'
+import { useSideQuestionDraft } from '../lib/side-question-draft'
 
 const ThemeActionCreateConversationIcon = semanticIconComponent('action.create-conversation')
 const ThemeStatusCopiedIcon = semanticIconComponent('status.copied')
@@ -33,7 +34,6 @@ export type ConversationAnnotationNoteHandle = {
   select(target: ConversationAnnotationSelection, sourceSessionId: string): void
 }
 type Edit = { key: string; target: ConversationAnnotationSelection; sessionId: string; origin?: OpenHttpLinkOrigin }
-type SideDraft = { original: CurrentForkReview; edit: Edit; question: string }
 type Position = { x: number; y: number; height: number; width: number }
 
 function sameRange(left: Range, right: Range): boolean {
@@ -76,7 +76,9 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
   const [edit, setEdit] = useState<Edit | null>(null)
   const [note, setNote] = useState('')
   const [opened, setOpened] = useState<'annotation' | 'side-question' | null>(null)
-  const [sideDraft, setSideDraft] = useState<SideDraft | null>(null)
+  const { entry: sideEntry, draft: sideDraft, issue: sideSaveIssue } = useSideQuestionDraft(sideQuestion?.draftOwner, active && onAnnotate !== undefined)
+  const [sideAnchor, setSideAnchor] = useState<{ operationId: string; edit: Edit } | null>(null)
+  const [sideCheck, setSideCheck] = useState<{ operationId: string; pending: boolean; notice: string | null } | null>(null)
   const [sideError, setSideError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -88,12 +90,15 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const focusRequested = useRef<{ origin: Element | null } | null>(null)
   const current = useRef({ edit, note, pending }); current.current = { edit, note, pending }
+  const currentSideEntry = useRef(sideEntry); currentSideEntry.current = sideEntry
   const available = active && onAnnotate !== undefined
-  const sideOperation = sideQuestion?.operation?.id === sideDraft?.original.operationId ? sideQuestion?.operation : null
-  const writingSide = !selection && sideDraft?.edit.sessionId === sessionId && opened === 'side-question' && sideOperation?.phase !== 'review' && sideOperation?.phase !== 'settled'
+  const sideOperation = sideQuestion?.operation?.id === sideDraft?.operationId ? sideQuestion?.operation : null
+  const writingSide = !selection && sideDraft !== null && opened === 'side-question' && sideOperation?.phase !== 'review' && sideOperation?.phase !== 'settled'
   const editing = !selection && edit?.sessionId === sessionId && opened === 'annotation'
-  const anchor = selection?.sessionId === sessionId ? selection : writingSide ? sideDraft.edit : edit?.sessionId === sessionId ? edit : null
-  const showing = available && anchor !== null && (selection !== null || editing || writingSide)
+  const anchor = selection?.sessionId === sessionId ? selection : writingSide
+    ? sideAnchor?.operationId === sideDraft?.operationId ? sideAnchor?.edit ?? null : null
+    : edit?.sessionId === sessionId ? edit : null
+  const showing = available && (writingSide || anchor !== null && (selection !== null || editing))
   const availableRef = useRef(showing); availableRef.current = showing
 
   useImperativeHandle(ref, () => ({
@@ -121,40 +126,47 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
   useLayoutEffect(() => {
     if (available) return
     focusRequested.current = null
-    const nativeSelection = window.getSelection()
-    if (selection && nativeSelection?.rangeCount && sameRange(nativeSelection.getRangeAt(0), selection.target.range)) nativeSelection.removeAllRanges()
+    if (selection) {
+      const nativeSelection = window.getSelection()
+      if (nativeSelection?.rangeCount && sameRange(nativeSelection.getRangeAt(0), selection.target.range)) nativeSelection.removeAllRanges()
+    }
     setSelection(null); setPosition(null); setRects([])
     if (edit && !note.trim() && !pending) { setEdit(null); if (opened === 'annotation') setOpened(null); setError(null) }
   }, [available, edit, note, opened, pending, selection])
 
   useEffect(() => {
     if (sideOperation?.phase !== 'settled') return
-    setSideDraft(null); setSideError(null)
+    sideEntry?.edit(null); setSideError(null)
     setOpened(value => value === 'side-question' ? null : value)
-  }, [sideOperation?.phase])
+  }, [sideOperation?.phase, sideEntry])
+
+  useEffect(() => {
+    setSideAnchor(null); setSideCheck(null); setSideError(null)
+    setOpened(value => value === 'side-question' ? null : value)
+  }, [sideEntry])
 
   useLayoutEffect(() => {
     if (selection && selection.sessionId !== sessionId) setSelection(null)
   }, [selection, sessionId])
 
   useLayoutEffect(() => {
-    if (!anchor || !showing) { setRects([]); setPosition(null); return }
+    if (!showing) { setRects([]); setPosition(null); return }
     let disposed = false, revision = 0
-    const target = anchor.target
+    const target = anchor?.target
     const update = async () => {
       if (disposed || !availableRef.current) return
       const request = ++revision, region = regionRef.current, surface = surfaceRef.current
       if (!region?.isConnected || !surface) return
-      const next = visibleRects(target, region)
+      const next = target ? visibleRects(target, region) : []
       setRects(previous => previous.length === next.length && previous.every((r, i) =>
         r.left === next[i]!.left && r.top === next[i]!.top && r.width === next[i]!.width && r.height === next[i]!.height) ? previous : next)
       const bounds = region.getBoundingClientRect()
-      const viewport = target.contextElement.closest<HTMLElement>('.activity-feed')?.getBoundingClientRect() ?? bounds
+      const viewport = target?.contextElement.closest<HTMLElement>('.activity-feed')?.getBoundingClientRect() ?? bounds
       const left = Math.max(0, bounds.left, viewport.left), right = Math.min(window.innerWidth, bounds.right, viewport.right)
       const top = Math.max(0, bounds.top, viewport.top), bottom = Math.min(window.innerHeight, bounds.bottom, viewport.bottom)
       const clip = { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) }
       if (clip.width < 32 || clip.height < 32) { setPosition(null); return }
-      if (!next.length) {
+      if (!target || !next.length) {
         // A written draft remains reachable without pretending its old Range is visible.
         setPosition(selection ? null : { x: left + 8, y: top + 8, width: clip.width - 16, height: clip.height - 16 })
         return
@@ -176,24 +188,24 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
     const refresh = () => { void update() }, region = regionRef.current
     if (!region) return
     const surface = surfaceRef.current
-    const stop = surface && target.contextElement.isConnected ? autoUpdate(target.contextElement, surface, refresh,
+    const stop = surface && target?.contextElement.isConnected ? autoUpdate(target.contextElement, surface, refresh,
       { ancestorScroll: false, ancestorResize: false }) : undefined
     region.addEventListener('scroll', refresh, true); window.addEventListener('resize', refresh)
-    const resize = new ResizeObserver(refresh), viewport = target.contextElement.closest<HTMLElement>('.activity-feed')
-    if (viewport) resize.observe(viewport)
+    const resize = new ResizeObserver(refresh), viewport = target?.contextElement.closest<HTMLElement>('.activity-feed')
+    resize.observe(viewport ?? region)
     if (surface) resize.observe(surface)
-    const observer = new MutationObserver(changes => {
+    const observer = target && new MutationObserver(changes => {
       if (changes.some(change => change.type === 'attributes' || change.type === 'characterData' ||
         [...change.removedNodes].some(node => node === target.contextElement || node.contains(target.contextElement)) ||
         target.contextElement.contains(change.target))) refresh()
     })
-    observer.observe(target.contextElement, { subtree: true, childList: true, characterData: true })
-    for (let ancestor = target.contextElement.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      observer.observe(ancestor, { attributes: true, attributeFilter: ['hidden', 'inert', 'style', 'class'], childList: true })
+    if (target) observer?.observe(target.contextElement, { subtree: true, childList: true, characterData: true })
+    for (let ancestor = target?.contextElement.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      observer?.observe(ancestor, { attributes: true, attributeFilter: ['hidden', 'inert', 'style', 'class'], childList: true })
       if (ancestor === region) break
     }
     refresh()
-    return () => { disposed = true; stop?.(); observer.disconnect(); resize.disconnect()
+    return () => { disposed = true; stop?.(); observer?.disconnect(); resize.disconnect()
       region.removeEventListener('scroll', refresh, true); window.removeEventListener('resize', refresh) }
   }, [anchor, showing, regionRef, selection !== null])
 
@@ -229,15 +241,22 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
     setSelection(null); setOpened('annotation'); setPosition(null)
   }
 
-  function showSideQuestion() {
+  async function showSideQuestion() {
+    if (!sideEntry) return
     if (!sideDraft) {
+      await sideEntry.load()
+      if (sideEntry !== currentSideEntry.current || selection !== selectionRef.current) return
+    }
+    if (!sideEntry.get().draft) {
       const original = sideQuestion?.prepare()
       if (!selection || !original || (selection.target.reference &&
         (selection.target.reference.hostId !== original.hostId || selection.target.reference.agentSessionId !== original.source.agentSessionId))) {
         setError('原会话身份暂未确认，选中的原文仍可复制或批注。')
         return
       }
-      setSideDraft({ edit: selection, original, question: '' }); setSideError(null)
+      sideEntry.edit({ operationId: original.operationId, source: original.source,
+        messageId: selectedConversationMessageId(selection.target), quote: selection.target.quote, question: '', started: false })
+      setSideAnchor({ operationId: original.operationId, edit: selection }); setSideError(null)
     }
     focusRequested.current = { origin: document.activeElement }
     setSelection(null); setOpened('side-question'); setPosition(null)
@@ -245,17 +264,29 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
 
   function refreshSideSource() {
     const next = sideQuestion?.prepare()
-    if (!sideDraft || !next || next.hostId !== sideDraft.original.hostId || next.source.agentSessionId !== sideDraft.original.source.agentSessionId) {
+    if (!sideEntry || !sideDraft || sideDraft.started || !next || next.hostId !== sideEntry.owner.hostId || next.source.agentSessionId !== sideEntry.owner.agentSessionId) {
       setSideError('原会话身份仍未确认。原文与问题已保留，请回到原会话后继续。')
       return
     }
-    setSideDraft({ ...sideDraft, original: next }); setSideError(null)
+    sideEntry.edit({ ...sideDraft, source: next.source }); setSideError(null)
   }
 
   function reviewSideQuestion() {
-    if (!sideDraft || !sideDraft.question.trim() || !sideQuestion) return
-    const { original, edit, question } = sideDraft
-    setSideError(sideQuestion.review(original, { messageId: selectedConversationMessageId(edit.target), quote: edit.target.quote, note: question }))
+    if (!sideEntry || !sideDraft || sideDraft.started || !sideDraft.question.trim() || !sideQuestion) return
+    const { operationId, source, messageId, quote, question } = sideDraft
+    const { hostId, agentSessionId: _agentSessionId, ...display } = sideEntry.owner
+    const original: CurrentForkReview = { operationId, source, hostId, origin: { ...display, sessionId }, placement: 'region', sideQuestion: true }
+    setSideError(sideQuestion.review(original, { messageId, quote, note: question }, () => sideEntry.start(sideDraft)))
+  }
+
+  async function inspectSideQuestion() {
+    if (!sideEntry || !sideDraft?.started || !sideQuestion || sideCheck?.pending) return
+    const { operationId } = sideDraft
+    setSideCheck({ operationId, pending: true, notice: null })
+    const result = await sideQuestion.inspect(sideDraft)
+    if (sideEntry !== currentSideEntry.current || sideEntry.get().draft?.operationId !== operationId) return
+    setSideCheck({ operationId, pending: false, notice: result?.notice ?? null })
+    if (result?.settled) { sideEntry.edit(null); close() }
   }
 
   function returnQuote() {
@@ -302,7 +333,9 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
     </Button>
     {send}
   </ComposerEditFooter>
-  const sidePending = sideOperation?.phase === 'pending' || sideOperation?.phase === 'unconfirmed'
+  const sidePending = sideDraft?.started || sideOperation?.phase === 'pending' || sideOperation?.phase === 'unconfirmed'
+  const check = sideCheck?.operationId === sideDraft?.operationId ? sideCheck : null
+  const retrySideSave = () => { void sideEntry?.retry().catch(() => {}) }
   return <>
     <WindowOverlayPortal layer="window-chrome">
       {available && (editing || writingSide) ? rects.map((rect, index) => <span key={index} className="conversation-annotation-underline" aria-hidden="true"
@@ -314,7 +347,7 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() } }}>
           <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { if (selection) beginEdit(selection) }}><ThemeActionCreateConversationIcon size={14} aria-hidden="true" />批注</button>
           <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { void copy() }}>{copied ? <ThemeStatusCopiedIcon size={14} aria-hidden="true" /> : <ThemeActionCopyIcon size={14} aria-hidden="true" />}{copied ? '已复制' : '复制'}</button>
-          {sideQuestion?.available || sideDraft ? <button type="button" onMouseDown={event => event.preventDefault()} onClick={showSideQuestion}><ThemeActionForkIcon size={14} aria-hidden="true" />{sideDraft ? '继续侧问' : '侧问'}</button> : null}
+          {sideQuestion?.available || sideDraft ? <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { void showSideQuestion() }}><ThemeActionForkIcon size={14} aria-hidden="true" />{sideDraft ? '继续侧问' : '侧问'}</button> : null}
           {quoteBack?.available(selection.target) ? <button type="button" onMouseDown={event => event.preventDefault()} onClick={returnQuote}><ThemeActionAddToDraftIcon size={14} aria-hidden="true" />引用回原对话</button> : null}
           {error ? <span role="alert">{error}</span> : null}
       </div> : null}
@@ -342,21 +375,23 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
         onKeyDown={event => { if (event.key === 'Escape' && !isImeOwnedKeyboardEvent(event)) { event.preventDefault(); event.stopPropagation(); close() } }}>
         <header className="conversation-annotation-note__header"><strong>侧问</strong><IconButton className="conversation-annotation-note__close" aria-label="关闭侧问" title="关闭侧问 · 保留问题" onClick={close}><ThemeActionCloseIcon size={14} aria-hidden="true" /></IconButton></header>
         {!rects.length ? <span className="conversation-annotation-note__location" role="status">原选区位置暂不可用，问题已保留。</span> : null}
-        <details className="conversation-annotation-note__passage"><summary aria-label="选中的原文"><span className="conversation-annotation-note__preview">{sideDraft.edit.target.quote}</span><ThemeNavigationDownIcon size={12} aria-hidden="true" /></summary><blockquote className="log-turn__annotation-quote" tabIndex={0} aria-label="选中的原文">{sideDraft.edit.target.quote}</blockquote></details>
-        <FormRow layout="stacked" label="问题" error={sideError ?? (sideOperation?.phase === 'failed' ? sideOperation.notice : null)}>
-          {field => <ComposerTextarea {...field} ref={inputRef} variant="compact" value={sideDraft.question} onValueChange={question => setSideDraft({ ...sideDraft, question })} readOnly={sidePending} rows={2} />}
+        <details className="conversation-annotation-note__passage"><summary aria-label="选中的原文"><span className="conversation-annotation-note__preview">{sideDraft.quote}</span><ThemeNavigationDownIcon size={12} aria-hidden="true" /></summary><blockquote className="log-turn__annotation-quote" tabIndex={0} aria-label="选中的原文">{sideDraft.quote}</blockquote></details>
+        <FormRow layout="stacked" label="问题" error={sideSaveIssue ?? sideError ?? (sideOperation?.phase === 'failed' ? sideOperation.notice : null)}>
+          {field => <ComposerTextarea {...field} ref={inputRef} variant="compact" value={sideDraft.question} onValueChange={question => sideEntry?.edit({ ...sideDraft, question })} readOnly={sidePending} rows={2} />}
         </FormRow>
-        {sidePending ? <p role="status">{sideOperation?.notice ?? (sideOperation?.phase === 'pending' ? '正在检查并打开侧问。' : '侧问结果尚未确认。')}
-          {' '}请求 {sideOperation?.id}</p> : null}
-        <ComposerEditFooter leading={!sidePending ? <Button variant="danger" onClick={() => { close(); setSideDraft(null); setSideError(null) }}>丢弃侧问</Button> : undefined}>
-          {sidePending ? <Button disabled={sideOperation?.phase === 'pending'} onClick={sideQuestion?.inspect}>检查原请求</Button>
+        {sidePending ? <p role="status">{check?.notice ?? sideOperation?.notice ?? (sideOperation?.phase === 'pending' || check?.pending ? '正在检查侧问。' : '侧问结果尚未确认。')}
+          {' '}请求 {sideDraft.operationId}</p> : null}
+        <ComposerEditFooter leading={!sidePending ? <Button variant="danger" onClick={() => { close(); sideEntry?.edit(null); setSideError(null) }}>丢弃侧问</Button> : undefined}>
+          {sideSaveIssue ? <Button onClick={retrySideSave}>重试保存</Button> : null}
+          {sidePending ? <Button disabled={sideOperation?.phase === 'pending' || check?.pending} onClick={() => { void inspectSideQuestion() }}>检查原请求</Button>
             : <>{sideError || sideOperation?.phase === 'failed' ? <Button onClick={refreshSideSource}>核对当前对话</Button> : null}
               <Button variant="primary" disabled={!sideDraft.question.trim()} onClick={reviewSideQuestion}>预览侧问</Button></>}
         </ComposerEditFooter>
       </div> : null}
     </WindowOverlayPortal>
     {available && edit?.sessionId === sessionId && !opened && !selection ? <div className="conversation-annotation-recovery" role="status">批注草稿已保留。<Button type="button" onClick={() => { focusRequested.current = { origin: document.activeElement }; setOpened('annotation') }}>继续批注</Button></div> : null}
-    {available && sideDraft?.edit.sessionId === sessionId && !opened && !selection && sideOperation?.phase !== 'settled' ? <div className="conversation-annotation-recovery" role="status">{sidePending ? '侧问请求已保留。' : '侧问草稿已保留。'}<Button type="button" onClick={showSideQuestion}>继续侧问</Button></div> : null}
+    {available && sideDraft && !opened && !selection && sideOperation?.phase !== 'settled' ? <div className="conversation-annotation-recovery" role="status">{sidePending ? '侧问请求已保留。' : '侧问草稿已保留。'}<Button type="button" onClick={() => { void showSideQuestion() }}>继续侧问</Button></div> : null}
+    {available && sideSaveIssue && !writingSide && !selection ? <div className="conversation-annotation-recovery" role="status">{sideSaveIssue}<Button onClick={retrySideSave}>重试保存</Button></div> : null}
     {status ? <span className="conversation-annotation-status" role="status">{status}</span> : null}
   </>
 }
