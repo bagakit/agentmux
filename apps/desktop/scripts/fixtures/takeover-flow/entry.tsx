@@ -32,7 +32,7 @@ import '../../../src/renderer/src/styles/index.css'
 declare global {
   interface Window {
     takeoverFlowNative: {
-      boot(): Promise<{ mode: 'first' | 'second'; topics: ScratchTopicSnapshot[] | null }>
+      boot(): Promise<{ mode: 'first' | 'second'; subset?: string; topics: ScratchTopicSnapshot[] | null }>
       saveTopics(topics: ScratchTopicSnapshot[]): Promise<void>
       spatialRead(): ReturnType<typeof api.spatial.read>
       spatialCommit(input: Parameters<typeof api.spatial.commit>[0]): ReturnType<typeof api.spatial.commit>
@@ -149,6 +149,12 @@ api.sessions.launchAgent = async () => { forbidden.push('renderer-creator'); thr
 api.sessions.stop = async () => { forbidden.push('stop'); throw Error('This visual scene cannot stop an Agent') }
 api.sessions.write = async () => { forbidden.push('input'); throw Error('This visual scene cannot send Agent input') }
 const records = new Map<string, { input: AgentMuxRpcParams<'agent.open'>; report: AgentMuxRpcResult<'agent.open'> | null }>()
+const exitFixtureKey = 'takeover-flow/first-run-exit'
+if (boot.subset === 'first-run-exit' && boot.mode === 'second') {
+  const saved = JSON.parse(localStorage.getItem(exitFixtureKey) ?? 'null')
+  if (!saved?.input?.operationId || !saved.report?.agent?.takeoverRecipient) throw Error('The original public receipt was not retained')
+  records.set(saved.input.operationId, saved)
+}
 let held: { operationId: string; resolve(value: AgentMuxRpcResult<'agent.open'>): void; reject(error: Error): void } | null = null
 const creations = new Map<string, ReturnType<typeof createdSession>>()
 function createdSession(id: string, operationId: string) {
@@ -268,6 +274,18 @@ Object.assign(window, { takeoverFlowProbe: { ready: true,
           expectedResource: { hostId: scratch.hostId, workspaceId: scratch.id, workspacePath: scratch.path } } } })
   },
   theme(light: boolean) { const appearance = { ...config.appearance, appAppearance: light ? 'light' as const : 'dark' as const }; updateThemeSelection(appearance, window); useAppStore.setState(state => ({ config: { ...state.config!, appearance } })) },
+  endFirstRun() {
+    if (!held || boot.subset !== 'first-run-exit') throw Error('The original exit fixture has no submitted operation')
+    const { operationId, resolve } = held, record = records.get(operationId)!, value = report(operationId, 'opened')
+    if (!value.agent?.runId) throw Error('The original Run is unavailable')
+    value.agent.createdRun = { runId: value.agent.runId }
+    value.agent.takeoverRecipient = { run: { runId: value.agent.runId, state: 'exited', exitCode: 1 },
+      initialInput: 'launch-carried', nativeIdentity: 'unconfirmed' }
+    record.report = value
+    localStorage.setItem(exitFixtureKey, JSON.stringify(record))
+    held = null
+    resolve(value)
+  },
   complete(main = false) {
     if (!held) throw Error('No original request')
     const { operationId, resolve } = held, original = records.get(operationId)!

@@ -85,6 +85,71 @@ it('the CLI closes only the opted-in source Run after receiving the handoff and 
   expect((await f.spatial.read())!.graph.resources['region:original-region']).toMatchObject({ draft: 'Keep the unsent original.' })
 })
 
+it.each(['Stop', 'Automation'] as const)('rechecks a previously opened Takeover after first Run exit and holds outstanding %s', async effect => {
+  const transfer = vi.fn(async (_input: unknown, _advance?: unknown) => null)
+  const f = await createTakeoverOwnerFixture(cleanup, { motePorts: () => ({ schedules: { takeoverAutomation: transfer } as never }) })
+  const operationId = 'exit-before-handoff', closeOperationId = 'keep-source-running', automationOperationId = 'keep-source-automation'
+  const input = { operationId, content: { kind: 'takeover-agent' as const, executorId: 'codex', source: {
+    hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRun: f.source.run,
+    expectedRuntimeId: f.owner.runtimeId, organization: null, closeOperationId, ...(effect === 'Automation' ? { automationOperationId } : {}),
+  } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true }, focus: false }
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  if (effect === 'Stop') stop.mockRejectedValueOnce(Error('The original Stop owner is temporarily unavailable'))
+  const opened = await f.rpc.call('agent.open', input)
+  expect(opened).toMatchObject({ outcome: 'opened', agent: { takeoverRecipient: { run: { state: 'running' }, initialInput: 'launch-carried' } } })
+  if (effect === 'Automation') expect(transfer.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ assertCurrent: expect.any(Function) }))
+  else expect(stop).toHaveBeenCalledOnce()
+  // The original handoff returned no transfer receipt, so it never dispatched Stop.
+  const runId = opened.agent!.runId!, status = f.inner.kernel.status.getMockImplementation()
+  f.inner.kernel.status.mockImplementation(async (id: string) => {
+    const run = await status(id)
+    return id === runId ? { ...run, state: { type: 'exited', code: 1, signal: null } } : run
+  })
+  transfer.mockClear()
+  stop.mockClear()
+  const before = await f.spatial.read()
+  const { request } = await f.rpc.call('space.inspect', { target: { operationId } })
+  expect(request?.report).toMatchObject({ agent: { agentSessionId: opened.agent!.agentSessionId, takeoverRecipient: {
+    run: { runId, state: 'exited', exitCode: 1 }, initialInput: 'launch-carried', nativeIdentity: 'unconfirmed',
+  } } })
+  expect(await f.spatial.read()).toEqual(before)
+  const repeated = await f.rpc.call('agent.open', input)
+  expect(repeated.agent?.agentSessionId).toBe(opened.agent!.agentSessionId)
+  expect(transfer.mock.calls.map(call => call[1])).toEqual(effect === 'Automation' ? [undefined, undefined] : [])
+  expect(repeated.sourceStop).toBeUndefined()
+  expect(stop).not.toHaveBeenCalled()
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  expect(f.started).toHaveLength(1)
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+})
+
+it('keeps Takeover reinspection scoped to the same Sessions and Run as unrelated saved data grows', async () => {
+  const f = await fixture(), operationId = 'bounded-receiver-observation'
+  const result = await f.rpc.call('agent.open', { operationId, content: { kind: 'takeover-agent', executorId: 'codex',
+    source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: null } },
+    destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true }, focus: false })
+  const metadata = vi.spyOn(f.store, 'readMetadata'), compare = vi.spyOn(f.store, 'compareAndSwapMetadata')
+  const status = f.inner.kernel.status, list = f.inner.kernel.list
+  async function readCost() {
+    metadata.mockClear(); compare.mockClear(); status.mockClear(); list.mockClear()
+    const observation = await f.rpc.call('space.inspect', { target: { operationId } })
+    expect(observation.request?.report?.agent?.takeoverRecipient?.run.runId).toBe(result.agent?.runId)
+    expect(status.mock.calls).toEqual([[result.agent?.runId]])
+    expect(list).not.toHaveBeenCalled()
+    expect(compare).not.toHaveBeenCalled()
+    expect(metadata.mock.calls.length).toBeGreaterThan(0)
+    return metadata.mock.calls.map(([id]) => id)
+  }
+  const small = await readCost(), before = await f.spatial.read()
+  const neighbor = (await f.store.readMetadata('neighbor'))!
+  for (let index = 0; index < 24; index++) {
+    const agentSessionId = `unrelated-${index}`
+    await f.store.compareAndSwap(null, { ...neighbor, agentSessionId, run: { runId: `run-${agentSessionId}` } })
+  }
+  expect(await readCost()).toEqual(small)
+  expect(await f.spatial.read()).toEqual(before)
+})
+
 it.each(['handoff-unconfirmed', 'run-replaced', 'stop-reply-lost'] as const)('an opted-in takeover preserves the original on %s and observation stays read-only', async scenario => {
   const f = await fixture()
   const operationId = 'bounded-takeover', closeOperationId = 'close-original'

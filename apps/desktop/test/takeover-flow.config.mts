@@ -4,6 +4,7 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 const mutations = {
+  'reuse-exited-takeover': ['lib/session-takeover.ts', 'previousRequestId = exited.operationId', 'previousRequestId = undefined'],
   'handoff-launcher-art': ['components/DerivedActionPage.tsx', "resolveBrandHero('derived', realm)", "resolveBrandHero('banner', realm)"],
   'ignore-saved-result': ['lib/session-takeover.ts', "const historyReceipt = source.kind === 'saved'", "const historyReceipt = false && source.kind === 'saved'"],
   'resume-default-missing': ['components/SessionTakeoverSurface.tsx', 'return exact.length === 1 ? exact[0]!.destination : undefined', 'return undefined'],

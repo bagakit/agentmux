@@ -41,6 +41,15 @@ const pendingInteraction: Extract<SessionSnapshot, { kind: 'agent' }>['pendingIn
 }
 
 describe('composerSubmitMode', () => {
+  it('keeps the draft and input available when the ended Agent’s original identity is unconfirmed', () => {
+    const mode = composerSubmitMode(agentSession({ processState: 'exited', status: {
+      state: 'error', source: 'run-process', observedAt: 2,
+      continuity: 'unavailable', continuityReason: 'native-handle-unavailable',
+    } }))
+    expect(mode).toEqual({ canType: true, canSubmit: true, workingTurn: false,
+      placeholder: 'Your draft is kept. The original conversation is unconfirmed…' })
+  })
+
   it('keeps the working-turn fact independent of submit eligibility', () => {
     // The bug this whole module exists to fix: one !isWorking flag decided both questions, so a running
     // Agent could only be interrupted, never steered. These are different questions and must not agree.

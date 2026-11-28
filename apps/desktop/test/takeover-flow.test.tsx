@@ -373,6 +373,63 @@ it('the actual shared picker sends typed Takeover through SDK/Core/Host, with th
   expect(graph.resources['region:original-region']).toMatchObject({ draft: 'Keep the unsent original.' })
 })
 
+it.each(['exited', 'interrupted'] as const)('starts one explicit successor when the earlier Takeover first Run is %s', async state => {
+  const nativeStatus = f.inner.kernel.status.getMockImplementation()
+  const end = state === 'exited' ? { type: 'exited', code: 13, signal: null } : { type: 'interrupted', reason: 'daemon_restart' }
+  f.inner.kernel.status.mockImplementation(async (runId: string) => {
+    const run = await nativeStatus(runId)
+    return runId === 'fixture-run-0' ? { ...run, state: end } : run
+  })
+  const originalDestination = destination()
+  const start = async () => act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  const optIn = async () => act(async () => {
+    for (const option of document.querySelectorAll<HTMLInputElement>('.session-takeover__handoff-options input')) option.click()
+  })
+  const button = (label: string) => [...document.querySelectorAll('button')].find(element => element.textContent?.trim() === label)
+  const expectSuccessorChoice = () => vi.waitFor(() => expect(button('Start another Takeover'), document.querySelector('.session-takeover')?.textContent).toBeDefined(), { timeout: 8000 })
+  const reopen = async (key: string) => dom.render(<SessionTakeoverSurface key={key} source={{ ...source, destination: originalDestination }} active onClose={() => {}} />)
+  await reopen('first')
+  if (state === 'interrupted') await optIn()
+  await start()
+  await expectSuccessorChoice()
+  expect(document.body.textContent).toContain('Whether the previous Agent received the handoff is unconfirmed.')
+  expect(button('Open exited Agent')).toBeDefined()
+  const first = retained()
+  if (state === 'interrupted') expect(first.report?.agent?.takeover?.source).toEqual(expect.objectContaining({ closeOperationId: expect.any(String), automationOperationId: expect.any(String) }))
+  expect(first.report?.agent?.takeoverRecipient).toMatchObject({ run: { runId: 'fixture-run-0', state }, initialInput: 'launch-carried', nativeIdentity: 'unconfirmed' })
+  expect(f.started).toHaveLength(1)
+  await act(async () => button('Check original attempt')!.click())
+  await vi.waitFor(() => expect(button('Start another Takeover')?.disabled).toBe(false), { timeout: 8000 })
+  expect(api.spatial.openAgent).toHaveBeenCalledTimes(1)
+  await act(async () => button('Start another Takeover')!.click())
+  expect(api.spatial.openAgent).toHaveBeenCalledTimes(1)
+  await start()
+  await vi.waitFor(() => expect(retainedOperations().some(item => item.operationId !== first.operationId && item.phase === 'succeeded')).toBe(true), { timeout: 8000 })
+  const successor = retainedOperations().find(item => item.operationId !== first.operationId)!
+  expect(successor.takeoverSource.coreRequest).not.toHaveProperty('moteMain')
+  expect(successor.report?.agent?.takeover?.source).toMatchObject({ agentSessionId: f.source.agentSessionId, run: f.source.run })
+  expect(successor.report?.agent?.takeover?.source).not.toHaveProperty('closeOperationId')
+  expect(successor.report?.agent?.takeover?.source).not.toHaveProperty('automationOperationId')
+  expect(successor.report?.agent?.agentSessionId).not.toBe(first.report?.agent?.agentSessionId)
+  expect(f.started).toHaveLength(2)
+  // Reopen with no local operation cache; Core still owns both existing creation IDs.
+  await act(async () => useAppStore.setState({ agentOperations: {} }))
+  await reopen('reopened')
+  if (state === 'interrupted') await optIn()
+  await start()
+  await expectSuccessorChoice()
+  await act(async () => button('Start another Takeover')!.click())
+  await start()
+  await vi.waitFor(() => expect(retainedOperations().find(item => item.operationId === successor.operationId)?.report?.agent?.agentSessionId).toBe(successor.report?.agent?.agentSessionId), { timeout: 8000 })
+  expect(f.started).toHaveLength(2)
+  expect(api.spatial.openAgent).toHaveBeenCalledTimes(2)
+  expect(dom.draft(original.id)).toBe('Keep the unsent original.')
+  expect((await f.client.readAgentSession(first.report!.agent!.agentSessionId))?.run.runId).toBe('fixture-run-0')
+  expect((await f.spatial.read())!.graph.regions.filter(region => region.kind === 'agent').map(region => region.agentSessionId)).toEqual(expect.arrayContaining([
+    f.source.agentSessionId, first.report?.agent?.agentSessionId, successor.report?.agent?.agentSessionId,
+  ]))
+})
+
 it('shows the Takeover nature as unconfirmed when its preview read fails and still submits the exact choice', async () => {
   vi.mocked(api.spatial.owner).mockRejectedValueOnce(new Error('Original preview observation unavailable'))
   await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)

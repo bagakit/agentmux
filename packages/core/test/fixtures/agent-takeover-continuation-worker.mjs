@@ -15,6 +15,7 @@ const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(joi
 client.creationAuthority = new AgentMuxCreationAuthority({ stateDirectory: join(root, 'creation-authority'), runtimeId })
 client.hostExecutorOwner = new AgentMuxHostExecutorOwner({ path: join(root, 'executors.json'), runtimeId, catalog: () => client.catalog() })
 await client.registry.load('local'); client.connected = true
+const retained = await client.readAgentSession(await client.resolveAgentCreationSessionId(request.operationId))
 const provider = client.providers.get('codex')
 client.providers.replace({ ...provider, prepareManagedLaunch: async plan => ({ plan }) })
 const starts = [], run = (runId, spec) => ({ runId, lifecycleOperationId: spec?.operationKey ?? null, workspacePath: spec?.cwd ?? root,
@@ -23,7 +24,8 @@ const starts = [], run = (runId, spec) => ({ runId, lifecycleOperationId: spec?.
 let inputs = 0, stops = 0
 Object.assign(client.kernel, { isConnected: () => true, connect: async () => {}, identity: () => ({ daemonInstanceId: 'fixture-runtime', protocolVersion: 1, buildIdentity: 'fixture' }),
   start: async spec => { const runId = 'restarted-takeover-run'; starts.push(spec); return run(runId, spec) },
-  list: async () => starts.map(spec => run('restarted-takeover-run', spec)), status: async id => run(id, starts[0]),
+  list: async () => starts.map(spec => run('restarted-takeover-run', spec)), status: async id => id === retained?.run.runId
+    ? { ...run(id, { cwd: retained.workspacePath }), state: { type: 'exited', code: 1, signal: null } } : run(id, starts[0]),
   input: async () => { inputs++; throw Error('Continuation cannot replay input.') }, stop: async () => { stops++; throw Error('Continuation cannot stop an Agent.') } })
 client.kernel.creationRuntimeIdentity = () => ({ runtimeId: 'original-fixture-native', instanceId: 'fixture-runtime', protocolVersion: 1, buildIdentity: 'fixture' })
 client.kernel.prepareStart = ({ program, args, cwd, env, cols, rows }) => defineRun(program, { args, cwd, env, initialSize: { cols: cols ?? 80, rows: rows ?? 24 } })

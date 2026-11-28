@@ -16,7 +16,9 @@ export async function runTakeoverFlow(requestedEvidence, handoffOnly = false) {
 const evidence = requestedEvidence ? resolve(root, requestedEvidence) : join(root, '.tmp/takeover-flow', 'visual-' + randomUUID())
 const temporary = await mkdtemp(join(tmpdir(), 'amux-takeover-flow-')), compiled = join(temporary, 'renderer')
 const mutation = process.env.AMUX_PROMOTION_STAGE_MUTANT
+const firstRunExit = process.env.AMUX_TAKEOVER_FIRST_RUN_EXIT === '1'
 assert.ok(!mutation || mutation === 'viewport')
+assert.ok(!firstRunExit || !mutation && !handoffOnly)
 const hash = value => createHash('sha256').update(value).digest('hex'), inputs = {}, logs = []
 const record = async id => { const file = id.split('?')[0]; if (file.startsWith(root + '/') && !file.includes('/node_modules/') && existsSync(file)) inputs[relative(root, file)] = hash(await readFile(file)) }
 const receipt = { schema: 'agentmux.takeover-flow-native.v1', qualification: 'public-takeover-renderer-recovery-v1',
@@ -64,14 +66,21 @@ try {
     assert.ok(Object.keys(inputs).some(path => path.endsWith('/' + file)), 'The actual flow consumer is compiled: ' + file)
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   for (const mode of handoffOnly ? ['first'] : ['first', 'second']) {
-    const outcome = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), join(compiled, 'index.html'), temporary, evidence, mode, spatialModule, ...(handoffOnly ? ['handoff-only'] : [])],
+    const outcome = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), join(compiled, 'index.html'), temporary, evidence, mode, spatialModule, ...(firstRunExit ? ['first-run-exit'] : handoffOnly ? ['handoff-only'] : [])],
       { temporaryRoot: temporary, cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(mode + ': ' + line) })
     const actual = JSON.parse(await readFile(join(evidence, mode + '-actual.json'), 'utf8'))
     receipt.processes.push({ mode, outcome, actual })
     assert.equal(outcome.exitCode, 0, JSON.stringify(actual.error)); assert.equal(actual.passed, true)
     receipt.frames.push(...await Promise.all(actual.frames.map(async frame => ({ ...frame, sha256: hash(await readFile(join(evidence, frame.file))) }))))
   }
-  if (handoffOnly) {
+  if (firstRunExit) {
+    receipt.qualification = 'takeover-first-run-exit-renderer-restart-v1'
+    receipt.boundary = 'Two real Electron processes share the actual spatial store and private Chromium profile. The exact recipient exit is supplied by a controlled public receipt. Core admission and exit evidence have a separate product-path test.'
+    assert.notEqual(receipt.processes[0].actual.processId, receipt.processes[1].actual.processId)
+    assert.equal(receipt.processes[1].actual.restart.noWorkfaceReseed, true)
+    assert.equal(receipt.processes[1].actual.restart.noReplay, true)
+    assert.equal(receipt.frames.length, 3)
+  } else if (handoffOnly) {
     receipt.boundary = 'Production Derive Take over and Derived actions settings rendered in a private Electron process. The original Agent remains intact and no execution is submitted.'
     assert.ok(receipt.frames.some(frame => frame.file === '00-handoff-settings-narrow.png'))
     assert.ok(receipt.frames.some(frame => frame.file === '00-handoff-settings-wide.png'))

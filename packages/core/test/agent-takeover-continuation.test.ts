@@ -236,7 +236,12 @@ it('independent Host and Core processes continue the original C after restart an
   expect(first.pid).not.toBe(process.pid); expect(second.pid).not.toBe(first.pid)
   expect(first.before).toMatchObject({ controls: 0, sameGraph: true, sameSource: true })
   expect(first.open).toMatchObject({ outcome: 'opened', agent: { agentSessionId: record.agentSessionId, takeover: record.takeover } }); expect(first.starts).toBe(1)
-  expect(second.before).toMatchObject({ controls: 0, sameGraph: true, sameSource: true }); expect(second.open.agent).toEqual(first.open.agent)
+  expect(second.before).toMatchObject({ controls: 0, sameGraph: true, sameSource: true })
+  const { takeoverRecipient: firstRun, ...firstAgent } = first.open.agent
+  const { takeoverRecipient: restartedRun, ...restartedAgent } = second.open.agent
+  expect(restartedAgent).toEqual(firstAgent)
+  expect(firstRun).toMatchObject({ run: { runId: firstAgent.runId, state: 'running' }, initialInput: 'launch-carried' })
+  expect(restartedRun).toMatchObject({ run: { runId: firstAgent.runId, state: 'exited', exitCode: 1 }, initialInput: 'launch-carried', nativeIdentity: 'unconfirmed' })
   expect(second.starts).toBe(0); expect(second.inputs).toBe(0); expect(second.stops).toBe(0); expect(second.sourceUnchanged).toBe(true)
   expect(second.operation.takeoverSourceAgentMuxNote).toBe(record.takeoverSourceAgentMuxNote); expect(second.operation.address).toEqual(record.address)
   expect(first.creation).toEqual(second.creation); expect(f.started).toHaveLength(0); expect(creator).toHaveBeenCalledTimes(1)

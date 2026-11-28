@@ -8,7 +8,7 @@ app.whenReady().then(async()=>{try{
  const {AgentMuxSpatialStateStore}=await import(pathToFileURL(spatialModule).href)
  spatial=new AgentMuxSpatialStateStore(path.join(temporary,'spatial-state.json'))
  const topicInputs=path.join(temporary,'controlled-topics.json')
- ipcMain.handle('takeover-flow:boot',async()=>({mode,topics:await fs.readFile(topicInputs,'utf8').then(JSON.parse).catch(error=>{if(error.code==='ENOENT')return null;throw error})}))
+ ipcMain.handle('takeover-flow:boot',async()=>({mode,subset,topics:await fs.readFile(topicInputs,'utf8').then(JSON.parse).catch(error=>{if(error.code==='ENOENT')return null;throw error})}))
  ipcMain.handle('takeover-flow:topics',async(_event,value)=>{assert.equal(mode,'first');await fs.writeFile(topicInputs,JSON.stringify(value));return true})
  ipcMain.handle('takeover-flow:spatial-read',()=>spatial.read())
  ipcMain.handle('takeover-flow:spatial-commit',(_event,value)=>spatial.commit(value))
@@ -24,6 +24,50 @@ app.whenReady().then(async()=>{try{
  const frame=async(file,label,delay=300)=>{await paint();await new Promise(done=>setTimeout(done,delay));const geometry=await read(`(()=>{const e=document.querySelector('.session-takeover'),r=e?.getBoundingClientRect();return{width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,stage:r?{x:r.x,y:r.y,right:r.right,bottom:r.bottom}:null,facts:takeoverFlowProbe.facts()}})()`);assert.ok(geometry.documentWidth<=geometry.width+1,'No document overflow');if(geometry.stage){assert.ok(geometry.stage.x>=-1&&geometry.stage.right<=geometry.width+1);assert.ok(geometry.stage.y>=-1&&geometry.stage.bottom<=geometry.height+1)}if(await read('Boolean(document.querySelector(".session-takeover__promotion-art"))'))assert.equal(await read(`(()=>{const img=document.querySelector('.session-takeover__promotion-art'), bounds=img.getBoundingClientRect(), hero=img.parentElement.getBoundingClientRect();return getComputedStyle(img).objectFit==='contain'&&bounds.height>0&&bounds.top>=hero.top-1&&bounds.bottom<=hero.bottom+1&&bounds.right<=hero.right+1})()`),true,'The complete artwork fits inside its banner');assert.deepEqual(geometry.facts.forbidden,[]);await fs.writeFile(path.join(evidence,file),(await win.webContents.capturePage()).toPNG());report.frames.push({file,label,geometry})}
  await win.loadFile(html);win.showInactive();win.webContents.debugger.attach('1.3')
  await wait('Boolean(window.takeoverFlowProbe?.ready&&document.querySelector(".agent-region-header__more"))')
+ if(subset==='first-run-exit'){
+   const restored=await read('takeoverFlowProbe.facts()')
+   const previous=mode==='second' ? JSON.parse(await fs.readFile(path.join(evidence,'first-actual.json'),'utf8')) : null
+   if(previous){
+     assert.equal(restored.noWorkfaceReseed,true)
+     for(const key of ['sessions','source','layouts','draft'])assert.deepEqual(restored[key],previous.finalFacts[key])
+     assert.deepEqual(restored.calls,[])
+   }
+   await click(`document.querySelector('.agent-region-header__more')`)
+   await wait('Boolean(document.querySelector("[data-agent-promotion]"))')
+   await text('Take over')
+   await wait('Boolean(document.querySelector(".session-takeover"))')
+   const executor=`document.querySelector('button.agent-pick[data-executor-id="codex"]')`
+   const calls=()=>read('takeoverFlowProbe.facts().calls.filter(call=>call.method==="agent.open")')
+   await click(executor)
+   if(previous){
+     await wait('document.querySelector(".session-takeover h3")?.textContent.includes("first run ended")')
+     assert.deepEqual(await calls(),[])
+     await frame('02-restored-exit.png','The original attempt is observed after a real Desktop restart')
+     await text('Start another Takeover')
+     assert.deepEqual(await calls(),[])
+     await click(executor)
+     await wait('takeoverFlowProbe.facts().calls.some(call=>call.method==="agent.open")')
+     const [successor]=await calls()
+     assert.notEqual(successor.input.operationId,previous.operationId)
+     assert.equal(successor.input.moteMain,undefined)
+     assert.equal(successor.input.content.source.closeOperationId,undefined)
+     assert.equal(successor.input.content.source.automationOperationId,undefined)
+     report.restart={noWorkfaceReseed:true,noReplay:true,originalRequest:previous.operationId,successor:successor.input.operationId}
+   }else{
+     await wait('takeoverFlowProbe.facts().calls.some(call=>call.method==="agent.open")')
+     const [launch]=await calls()
+     report.operationId=launch.input.operationId
+     await read('takeoverFlowProbe.endFirstRun()')
+     await wait('document.querySelector(".session-takeover h3")?.textContent.includes("first run ended")')
+     await frame('00-first-run-exit-dark.png','The exit, previous input and actions are visible in the original workface')
+     await size(540,760);await read('takeoverFlowProbe.theme(true)')
+     await frame('01-first-run-exit-light.png','The original inspection and new Takeover remain accessible on a narrow light workface')
+     report.finalFacts=await read('takeoverFlowProbe.facts()')
+     assert.equal(await read('takeoverFlowProbe.checkpoint().then(()=>true)'),true)
+   }
+   report.passed=true
+   return
+ }
  if(mode==='first'){
  const before=await read('takeoverFlowProbe.facts()')
  await click(`document.querySelector('.agent-region-header__more')`);await wait('Boolean(document.querySelector("[data-agent-promotion]"))')
