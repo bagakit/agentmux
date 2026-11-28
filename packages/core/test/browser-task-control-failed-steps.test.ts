@@ -30,7 +30,7 @@ describe('browser.task run carries recorded failed steps', () => {
   })
 
   it('documents the testing steps and their failure semantics in browser task help', () => {
-    const help = agentMuxCommandHelp('browser.task')
+    const help = agentMuxCommandHelp('browser.task', 'full')
     for (const phrase of ['`wait`', '`assert`', '`press`', '`hover`', '`scroll`', '`retry` 0–3', '`onFail` stop, continue or goto', '`failedSteps`', 'never `completed`', 'stopped and unknown results are not handled']) expect(help).toContain(phrase)
   })
 })

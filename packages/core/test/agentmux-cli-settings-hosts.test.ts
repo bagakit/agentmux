@@ -86,10 +86,12 @@ it('documents explicit Test without a live owner, while ordinary list and Test s
   const help = await run(['--help'], undefined, offline)
   expect(help.code).toBe(0); expect(help.stdout).toContain('settings hosts test <id>')
   expect(help.stdout).toContain('settings hosts test <id>|--input <file|->')
-  const leaf = await exec(process.execPath, [cli, 'settings', '--help'], {
+  expect(help.stdout).toContain('amux --help --full settings')
+  const manual = await exec(process.execPath, [cli, '--help', '--full', 'settings'], {
     env: { ...objectCliEnvironment(root), NODE_NO_WARNINGS: '1', AGENTMUX_RUNTIME_DIRECTORY: offline }
   })
-  expect(leaf.stdout).toContain('check-failed'); expect(leaf.stdout).toContain('Exit 0')
+  expect(manual.stderr).toBe('')
+  expect(manual.stdout).toContain('check-failed'); expect(manual.stdout).toContain('Exit 0')
   for (const args of [['ls'], ['test', 'saved'], ['test', '--input', '-']]) {
     const result = await run(args, args.includes('-') ? '{}' : undefined, offline)
     expect(result.code).not.toBe(0); expect(JSON.parse(result.stderr).error.code).toBe('CONTROL_UNAVAILABLE')

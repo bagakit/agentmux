@@ -77,6 +77,6 @@ it('generates actual CLI help and skill discovery with the theme icon catalog co
   expect(help.code, help.stderr).toBe(0); expect(help.stdout).toContain('semantic icon catalog')
   const skill = await runCompiledObjectCli(['settings', '--skill'], env)
   expect(skill.code, skill.stderr).toBe(0); expect(skill.stdout).toContain('Read amux settings --help')
-  const resources = await runCompiledObjectCli(['settings', '--help'], env)
+  const resources = await runCompiledObjectCli(['--help', '--full', 'settings'], env)
   expect(resources.code, resources.stderr).toBe(0); expect(resources.stdout).toContain('iconCatalog: groups with labels/descriptions')
 })

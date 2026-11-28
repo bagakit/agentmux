@@ -73,7 +73,7 @@ async function run() {
   control = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], execute: async request => request.operation.startsWith('browser.task.')
     ? executeBrowserTaskControl(request, manager, true)
     : projectBrowserControlResult(await execute(request, api, () => {}, () => ({ sessions: [] }), () => { throw Error('No forged Agent') })) }); await control.start()
-  const discovery = await cli(['browser', 'run', '--help']); assert.equal(discovery.code, 0); assert.match(discovery.stdout, /drag\(sourceRef, destinationRef\)/)
+  const discovery = await cli(['--help', '--full', 'browser', 'run']); assert.equal(discovery.code, 0); assert.match(discovery.stdout, /drag\(sourceRef, destinationRef\)/)
   const invoke = async (label: string, code: string) => { console.log('drag-proof:start', label); const result = await cli(['browser', 'run', '--browser', 'page', '--operation-id', label], code); const report = JSON.parse(result.stdout).result; receipt.cases.push({ label, code: result.code, report }); await writeFile(join(root, 'progress.json'), JSON.stringify(receipt)); console.log('drag-proof:done', label); return report }
   const html5 = await invoke('native-html5', script('Parcel', 'Basket'))
   assert.equal(html5.outcome.kind, 'completed', JSON.stringify(html5)); const dropped = await contents.executeJavaScript('proof'); assert.equal(dropped.drops, 1, 'HTML5 native drop must reach original destination exactly once')

@@ -13,7 +13,7 @@ describe('Goal plan guidance reaches its readers', () => {
     expect(positions.every(position => position >= 0)).toBe(true)
     expect(positions).toEqual([...positions].sort((a, b) => a - b))
     expect(positions.at(-1)).toBeLessThan(skill.indexOf('## Plan and review'))
-    const details = prose(agentMuxCommandHelp('goal.plan')!)
+    const details = prose(agentMuxCommandHelp('goal.plan', 'full')!)
     expect(details).toContain('goal plan review --input FILE')
     expect(details).toContain('Node states stay unknown while the derivation is unavailable')
     expect(details).toContain('A dependent task becomes ready once all its dependencies pass')

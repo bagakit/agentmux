@@ -80,7 +80,7 @@ async function run() {
   control = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], execute: async request => request.operation.startsWith('browser.task.')
     ? executeBrowserTaskControl(request, manager, true)
     : projectBrowserControlResult(await execute(request, api, () => {}, () => ({ sessions: [] }), () => { throw Error('No forged Agent') })) }); await control.start()
-  const discovery = await cli(['browser', 'run', '--help']); assert.equal(discovery.code, 0); assert.ok(discovery.stdout.includes('longPress(ref')&&discovery.stdout.includes('pinch(ref'),'Current CLI help must discover the concrete touch signatures')
+  const discovery = await cli(['--help', '--full', 'browser', 'run']); assert.equal(discovery.code, 0); assert.ok(discovery.stdout.includes('longPress(ref')&&discovery.stdout.includes('pinch(ref'),'Current CLI help must discover the concrete touch signatures')
   const invoke = async (label: string, code: string) => { console.error('touch-proof:start', label); const result = await cli(['browser', 'run', '--browser', 'page', '--operation-id', label], code); const report = JSON.parse(result.stdout).result; receipt.cases.push({ label, code: result.code, report }); await writeFile(join(root, 'progress.json'), JSON.stringify(receipt)); console.error('touch-proof:done', label); return report }
   const originalEvents = async () => await contents.executeJavaScript('proof')
   const tap = await invoke('native-tap', gesture('tap')); receipt.tapPage = await originalEvents(); assert.equal(tap.outcome.kind, 'completed', JSON.stringify(tap))

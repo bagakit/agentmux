@@ -18,6 +18,7 @@ let root: string
 beforeAll(async () => { root = await mkdtemp(join(tmpdir(), 'oh-')) })
 afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }) })
 const run = (args: readonly string[]) => runCompiledObjectCli(args, objectCliEnvironment(root))
+const roots = [...new Set(AGENTMUX_CLI_COMMANDS.map(command => command.method.split('.')[0]!))]
 
 describe('compiled object-first CLI help and discovery', () => {
   it('matches the most specific registered path and renders nested leaf help', async () => {
@@ -78,28 +79,31 @@ describe('compiled object-first CLI help and discovery', () => {
     } finally { calls.mockRestore(); await owner.stop() }
   })
 
-  it('discovers registered roots and every exact leaf without unfolding unrelated branches', async () => {
+  it('discovers registered roots without unfolding unrelated branches', async () => {
     const result = await run(['--help'])
     expect(result.code, result.stderr).toBe(0)
-    expect(AGENTMUX_CLI_COMMANDS.length).toBeGreaterThan(0)
-    for (const command of AGENTMUX_CLI_COMMANDS) {
-      const spelling = command.method.replaceAll('.', ' ')
-      expect(result.stdout).toContain('amux ' + command.method.split('.')[0])
-      const leaf = await run(['--help', ...command.method.split('.')])
-      expect(leaf.code, command.method + ': ' + leaf.stderr).toBe(0)
-      expect(leaf.stdout).toContain('Usage: amux ' + spelling)
-      expect(leaf.stdout).toContain(command.summary)
-    }
+    expect(roots.length).toBeGreaterThan(0)
+    for (const module of roots) expect(result.stdout).toContain('amux ' + module)
     expect(result.stdout).not.toContain('amux agent native history resource')
     expect(agentMuxCommandHelp('agent')).toContain('amux agent native')
     expect(agentMuxCommandHelp('agent')).not.toContain('amux agent native history resource')
     expect(agentMuxCommandHelp('agent.native')).toContain('amux agent native history')
-    const groups = [...new Set(AGENTMUX_CLI_COMMANDS.filter(command => command.method.includes('.')).map(command => command.method.split('.')[0]!))]
-    expect(groups.length).toBeGreaterThan(0)
-    for (const group of groups) {
-      const help = await run([group, '--help'])
+  })
+
+  it.each(roots)('discovers every exact leaf through the compiled %s module', async module => {
+    const commands = AGENTMUX_CLI_COMMANDS.filter(command => command.method.split('.')[0] === module)
+    expect(commands.length).toBeGreaterThan(0)
+    if (commands.some(command => command.method.includes('.'))) {
+      const help = await run([module, '--help'])
       expect(help.code, help.stderr).toBe(0)
-      expect(help.stdout).toContain('amux ' + group + ' ')
+      expect(help.stdout).toContain('amux ' + module + ' ')
+    }
+    for (const command of commands) {
+      const spelling = command.method.replaceAll('.', ' ')
+      const leaf = await run(['--help', ...command.method.split('.')])
+      expect(leaf.code, command.method + ': ' + leaf.stderr).toBe(0)
+      expect(leaf.stdout).toContain('Usage: amux ' + spelling)
+      expect(leaf.stdout).toContain(command.summary)
     }
   }, 120_000)
 
@@ -110,18 +114,19 @@ describe('compiled object-first CLI help and discovery', () => {
     expect(result.stdout).toMatch(/^---\nname: amux\n/u)
     expect(result.stdout).not.toMatch(/\bagentmux[ \t]+/u)
     expect(AGENTMUX_CLI_COMMANDS.length).toBeGreaterThan(0)
-    const roots = [...new Set(AGENTMUX_CLI_COMMANDS.map(command => command.method.split('.')[0]!))]
     expect(roots.length).toBeGreaterThan(0)
     for (const root of roots) expect(result.stdout).toContain(`amux ${root} --skill`)
-    for (const old of ['amux pmo ', 'amux list ', 'amux demand ', 'amux open ', 'amux focus ', 'amux send ', 'amux roles ', 'amux toolkit add ', 'amux settings get ']) {
+    for (const old of ['amux pmo ', 'amux list ', 'amux demand ', 'amux open ', 'amux send ', 'amux roles ', 'amux toolkit add ', 'amux settings get ']) {
       expect(result.stdout).not.toContain(old)
     }
+    expect(result.stdout).toContain('amux focus --skill')
+    expect(agentMuxCommandHelp('focus')).toContain('amux focus read')
     expect(result.stdout).not.toContain('--request-id')
     const agent = await run(['agent', '--skill'])
     expect(agent.code, agent.stderr).toBe(0)
     expect(agent.stdout).toContain('agent open --help')
-    expect(agentMuxCommandHelp('agent.open')).toContain('--project PROJECT')
-    expect(agentMuxCommandHelp('agent.open')).toContain('--source-workspace WORKSPACE')
+    expect(agentMuxCommandHelp('agent.open', 'full')).toContain('--project PROJECT')
+    expect(agentMuxCommandHelp('agent.open', 'full')).toContain('--source-workspace WORKSPACE')
     expect(result.stdout).not.toContain(AGENTMUX_AGENT_MESSAGING_GUIDANCE)
     expect(agentMuxCommandHelp('agent.send')).not.toContain(AGENTMUX_AGENT_MESSAGING_GUIDANCE)
     expect(agentMuxModuleSkill('message')).toContain(AGENTMUX_AGENT_MESSAGING_GUIDANCE)
@@ -136,13 +141,13 @@ describe('compiled object-first CLI help and discovery', () => {
     expect(result.stdout).toContain('Reader cancellation only detaches that reader')
     expect(result.stdout).toContain('Observation failure does not end a healthy Agent')
     expect(agentMuxCommandHelp('file.open')).toContain('Selection, presentation and input focus')
-    expect(agentMuxCommandHelp('agent.open')).toContain('No existing Tab anchor')
-    expect(agentMuxCommandHelp('agent.open')).toContain('Project is an execution resource')
+    expect(agentMuxCommandHelp('agent.open', 'full')).toContain('No existing Tab anchor')
+    expect(agentMuxCommandHelp('agent.open', 'full')).toContain('Project is an execution resource')
     expect(agentMuxCommandHelp('space.mv')).toContain('Session, Run, Host and cwd')
   })
 
   it('discloses Browser program APIs and result/transfer recovery only at the program entry', async () => {
-    const browser = agentMuxCommandHelp('browser.run')!
+    const browser = agentMuxCommandHelp('browser.run', 'full')!
     const module = await run(['browser', '--skill'])
     expect(module.code, module.stderr).toBe(0)
     expect(module.stdout.trim()).toBe(agentMuxModuleSkill('browser')!.trim())
@@ -160,7 +165,12 @@ describe('compiled object-first CLI help and discovery', () => {
     expect(browser).toContain('uploadFiles')
     expect(browser).toContain('browser inspect --operation-id')
     expect(module.stdout).toContain('browser run --help')
-    expect(module.stdout).not.toContain('withinRef')
+    expect(module.stdout).toContain('A saved schema cannot retain an ephemeral withinRef')
+    expect(module.stdout).toContain('amux --help --full browser run')
+    const snapshotOption = "`withinRef` (an issued ref's actual document)"
+    expect(browser).toContain(snapshotOption)
+    expect(module.stdout).not.toContain(snapshotOption)
+    expect(agentMuxCommandHelp('browser.run')).not.toContain(snapshotOption)
     expect(agentMuxCommandHelp('browser.inspect')).not.toContain('withinRef')
   })
 

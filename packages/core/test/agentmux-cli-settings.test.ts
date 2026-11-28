@@ -155,8 +155,15 @@ describe('settings CLI over the public Control socket', () => {
     } else {
       expect(output.stdout).toContain('Read amux settings --help')
     }
-    expect(output.stdout).not.toContain('client.mode')
-    expect(output.stdout).not.toContain(privateValue)
+    expect(output.stdout).toContain('amux --help --full settings')
+    const manual = await run(['--help', '--full', 'settings'])
+    expect(manual.code).toBe(0); expect(manual.stderr).toBe('')
+    expect(manual.stdout).toContain('current Unix user')
+    expect(manual.stdout).toContain('does not establish human approval')
+    for (const page of [output, manual]) {
+      expect(page.stdout).not.toContain('client.mode')
+      expect(page.stdout).not.toContain(privateValue)
+    }
     expect(seen).toEqual([])
   })
 

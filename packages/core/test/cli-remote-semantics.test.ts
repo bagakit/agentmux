@@ -140,12 +140,27 @@ it('actual compiled CLI SSH carrier reaches the official stdio leaf and original
   expect(args.at(-1)).toContain(`'unix:${h.source.path}'`); keepRun(h)
 })
 it('compiled help, command help and skill share exact service-relative remote semantics', async () => {
-  const h = await originalOwner()
-  for (const args of [['--help'], ['--help', 'agent', 'context'], ['agent', '--help']]) {
-    const reply = await h.cli(`unix:${join(h.root, 'absent.sock')}`, args)
-    expect(reply.code).toBe(0)
-    for (const text of ["local means the receiving Core service's own machine", 'routeHostId', 'sourceHostId', 'same endpoint',
-      'connection=not-attempted', 'connection=responded', 'ssh://user@build-node/', 'system endpoint --stdio']) expect(reply.stdout).toContain(text)
+  const h = await originalOwner(), offline = `unix:${join(h.root, 'absent.sock')}`
+  const read = async (...args: string[]) => {
+    const reply = await h.cli(offline, args)
+    expect(reply.code, reply.stderr).toBe(0)
+    expect(reply.stderr).toBe('')
     expect(reply.stdout).not.toMatch(/\bfarm\b/i)
+    return reply.stdout
   }
-})
+  for (const args of [['--help'], ['--help', 'agent', 'context'], ['agent', '--help']]) {
+    expect(await read(...args)).toContain('amux system endpoint --help')
+  }
+  const endpoint = await read('system', 'endpoint', '--help')
+  expect(endpoint).toContain('Usage: amux system endpoint [--stdio | --inspect]')
+  expect(endpoint).toContain('Only --inspect accepts --source-host')
+  expect(endpoint).toContain('amux --help --full system endpoint')
+  expect(await read('system', '--skill')).toContain('amux --help --full system endpoint')
+  const manual = await read('--help', '--full', 'system', 'endpoint')
+  for (const text of ["local means the receiving Core service's own machine", 'routeHostId', 'sourceHostId', 'same endpoint',
+    'connection=not-attempted', 'connection=responded', 'ssh://user@build-node/', 'system endpoint --stdio',
+    '--source-host and --endpoint', 'are mutually exclusive', 'Direct endpoint selection never falls back or replays an unknown operation']) {
+    expect(manual).toContain(text)
+  }
+  keepRun(h)
+}, 15_000)

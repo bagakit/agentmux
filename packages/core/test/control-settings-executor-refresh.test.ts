@@ -1,16 +1,13 @@
 import { fixturePath } from './helpers/fixture-values.js'
-import { execFile } from 'node:child_process'
+import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { AgentMuxControlServer, parseAgentMuxControlReceipt, parseAgentMuxControlRequest } from '../src/control-host.js'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION, AGENTMUX_CONTROL_MAX_MESSAGE_BYTES,
   isLongAgentMuxControlOperation, type AgentMuxControlRequest } from '../src/control.js'
 import { settingsCliCommand as parseSettingsCommand } from './helpers/settings-command.js'
 
-const exec = promisify(execFile), cli = fileURLToPath(new URL('../bin/amux', import.meta.url))
 const envelope = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'refresh', operation: 'settings.executors.refresh' } as const
 let root: string, server: AgentMuxControlServer
 const seen: AgentMuxControlRequest[] = []
@@ -26,19 +23,15 @@ beforeEach(async () => {
   await server.start()
 })
 afterEach(async () => { await server?.stop(); if (root) await rm(root, { recursive: true }) })
-async function run(args: string[], offline = false) {
-  try {
-    return { code: 0, ...await exec(process.execPath, [cli, ...args], { timeout: 5_000,
-      env: { ...process.env, AGENTMUX_RUNTIME_DIRECTORY: offline ? join(root, 'absent') : root,
-        AGENTMUX_ENV: undefined, AGENTMUX_AGENT_SESSION_ID: undefined, AGENTMUX_AGENT_CAPABILITY: undefined } }) }
-  } catch (error) { return error as { code: number; stdout: string; stderr: string } }
+function run(args: string[], offline = false) {
+  return runCompiledObjectCli(args, objectCliEnvironment(offline ? join(root, 'absent') : root))
 }
 
 it('built CLI sends the two exact IDs without a managed Agent or View; positional --help remains data', async () => {
   const pairs = [['first', 'local'], ['second', 'remote'], ['--help', '--help'], [' a ', '--input']]
   for (const [executorId, hostId] of pairs) {
     const receipt = await run(['settings', 'executors', 'refresh', executorId!, '--host', hostId!])
-    expect(receipt.code).toBe(0)
+    expect(receipt.code, receipt.stderr).toBe(0)
     expect(JSON.parse(receipt.stdout).result).toEqual({ input: { executorId, providerId: 'generic-provider', command: 'literal command',
       host: { id: hostId, connection: 'client-owned route' } }, availability: 'check-failed', cause: { code: 'EIO', message: 'controlled read failed <kept>\n' } })
   }
@@ -56,14 +49,14 @@ it('rejects absent, guessed, draft, duplicate and extra arguments before reachin
   expect(seen).toEqual([])
 })
 
-it('help and skill discover Refresh offline, while the actual operation returns CONTROL_UNAVAILABLE', async () => {
+it('brief and full help discover Refresh offline, while the actual operation returns CONTROL_UNAVAILABLE', async () => {
   const help = await run(['--help', 'settings', 'executors', 'refresh'], true)
   expect(help.code).toBe(0); expect(help.stdout).toContain('refresh <executor-id> --host <host-id>')
   expect(help.stdout).toContain('cause.code/message'); expect(help.stdout).toContain('Exit 0')
   const group = await run(['settings', 'executors', '--help'], true)
   expect(group.code).toBe(0); expect(group.stdout).toContain('refresh <executor-id> --host <host-id>')
-  const skill = await run(['settings', '--help'], true)
-  expect(skill.code).toBe(0); expect(skill.stdout).toContain('settings executors refresh <executor-id> --host <host-id>')
+  const reference = await run(['--help', '--full', 'settings'], true)
+  expect(reference.code).toBe(0); expect(reference.stdout).toContain('settings executors refresh <executor-id> --host <host-id>')
   const offline = await run(['settings', 'executors', 'refresh', 'first', '--host', 'local'], true)
   expect(offline.code).not.toBe(0); expect(JSON.parse(offline.stderr).error.code).toBe('CONTROL_UNAVAILABLE')
   expect(seen).toEqual([])

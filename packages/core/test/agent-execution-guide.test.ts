@@ -23,15 +23,15 @@ it('projects the original Markdown body exactly and connects it to both register
   expect(body.length).toBeGreaterThan(1000)
   expect(AGENT_EXECUTION_GUIDE).toBe(body)
   for (const path of ['agent.open', 'agent.execution']) {
-    const help = agentMuxCommandHelp(path)
+    const help = agentMuxCommandHelp(path, 'full')
     expect(help).not.toBeNull()
     expect(help!.length).toBeGreaterThan(body.length)
     expect(help).toContain(body)
   }
 })
 
-it.each(['open', 'execution'])('prints the same complete guide through the actual amux agent %s --help command', async action => {
-  const result = await exec(process.execPath, [resolve(core, 'bin/amux'), 'agent', action, '--help'], {
+it.each(['open', 'execution'])('prints the same complete guide through the actual amux --help --full agent %s command', async action => {
+  const result = await exec(process.execPath, [resolve(core, 'bin/amux'), '--help', '--full', 'agent', action], {
     cwd: core, env: { ...process.env, AGENTMUX_CONTROL_ENDPOINT: '/unavailable-guide-read-must-stay-offline' }
   })
   expect(result.stdout.length).toBeGreaterThan(AGENT_EXECUTION_GUIDE.length)

@@ -92,16 +92,19 @@ async function capture(directory) {
   for (const entry of catalog) for (const name of ['root', 'summary', 'roles', 'when', 'readCommand'])
     assert(typeof entry[name] === 'string' && entry[name].trim(), `Missing ${entry.root} ${name}`)
   assert(commands.AGENTMUX_CLI_COMMANDS.length > catalog.length, 'Leaf coverage cannot be empty')
+  const paths = [...new Set(commands.AGENTMUX_CLI_COMMANDS.flatMap(({ method }) =>
+    method.split('.').map((_, index, parts) => parts.slice(0, index + 1).join('.'))))]
   const identity = { goalId: 'baseline-goal', agentSessionId: 'baseline-session', runId: 'baseline-run',
     source: { kind: 'delegation', operationId: 'baseline-operation', messageId: 'baseline-message',
       sourceMessageId: 'baseline-source-message', threadId: 'baseline-thread' } }
   return {
     catalog, base: modules.agentMuxBaseSkill(), cliHelp: help.AGENTMUX_CLI_HELP,
     modules: Object.fromEntries(catalog.map(x => [x.root, modules.agentMuxModuleSkill(x.root)])),
-    commandMetadata: commands.AGENTMUX_CLI_COMMANDS.map(({ method, rpcMethod, usage, summary, details,
+    commandMetadata: commands.AGENTMUX_CLI_COMMANDS.map(({ method, rpcMethod, usage, summary, details, fullDetails,
       flags, positionalData, stream, local, documentOutput }) => ({ method, rpcMethod, usage, summary,
-      details, flags, positionalData, stream, local, documentOutput })),
-    commandHelp: Object.fromEntries(commands.AGENTMUX_CLI_COMMANDS.map(x => [x.method, help.agentMuxCommandHelp(x.method)])),
+      details, fullDetails, flags, positionalData, stream, local, documentOutput })),
+    commandHelp: Object.fromEntries(paths.map(path => [path, help.agentMuxCommandHelp(path)])),
+    fullHelp: Object.fromEntries(paths.map(path => [path, help.agentMuxCommandHelp(path, 'full')])),
     launch: {
       withRequest: outbound.composeAgentLaunchPrompt('  baseline user request\n原文  ', true, 'baseline extra context'),
       awaitRequest: outbound.composeAgentLaunchPrompt(undefined, true),
@@ -280,15 +283,14 @@ async function packageProof(root, expected) {
     await read(['--skill'], expected.base)
     await read(['--help'], expected.cliHelp)
     for (const module of expected.catalog) await read([module.root, '--skill'], expected.modules[module.root])
-    const leaves = ['agent.open', 'agent.native', 'browser.run', 'browser.task', 'browser.targets',
-      'goal.create', 'system.endpoint', 'notebook', 'settings', 'toolkit', 'git', 'device']
-    for (const path of leaves) {
-      const text = expected.commandHelp[path]
-      // Group-only help has no exact registry item, so read it from the compiled owner.
-      const help = text ?? (await import(pathToFileURL(join(installed, 'dist/agentmux-cli-help.js')).href)).agentMuxCommandHelp(path)
-      assert(help, `Missing command help for ${path}`)
-      await read(['--help', ...path.split('.')], help)
+    const extended = Object.keys(expected.fullHelp).filter(path => expected.fullHelp[path] !== expected.commandHelp[path])
+    assert(extended.length > 0, 'Extended help coverage cannot be empty')
+    for (const path of new Set([...extended, 'agent.open', 'agent.native', 'browser.run', 'browser.task', 'browser.targets',
+      'goal.create', 'system.endpoint', 'notebook', 'settings', 'toolkit', 'git', 'device'])) {
+      assert(expected.commandHelp[path], `Missing command help for ${path}`)
+      await read(['--help', ...path.split('.')], expected.commandHelp[path])
     }
+    for (const path of extended) await read(['--help', '--full', ...path.split('.')], expected.fullHelp[path])
     const manual = await exec(process.execPath, ['--disable-warning=ExperimentalWarning', cli, '--endpoint', `unix:${socketPath}`, 'mote', 'playbook', 'pmo'], {
       cwd: consumer, env, maxBuffer: 8 * 1024 * 1024
     })
@@ -458,11 +460,11 @@ async function mutationProof(root, original) {
       expected: original.messaging.AGENTMUX_AGENT_MESSAGING_GUIDANCE },
     { label: 'goal-executor-contract-disconnected', file: 'guides/shared/goal/contract.md',
       directive: '../goal/executor.md "amux:include"',
-      read: output => output.commandHelp['goal.delegations'], cli: ['goal', 'delegations', '--help'],
+      read: output => output.fullHelp['goal.delegations'], cli: ['--help', '--full', 'goal', 'delegations'],
       expected: original.goal.executorGuide },
     { label: 'browser-registry-directory-disconnected', file: 'guides/actions/browser-run.md',
       directiveTitle: 'amux:generated browser-capability-directory',
-      read: output => output.commandHelp['browser.run'], cli: ['--help', 'browser', 'run'] },
+      read: output => output.fullHelp['browser.run'], cli: ['--help', '--full', 'browser', 'run'] },
   ]
   for (const item of consumerCases) {
     const destination = await fixture(item.label), path = join(destination, item.file)

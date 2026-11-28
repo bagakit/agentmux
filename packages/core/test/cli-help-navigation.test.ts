@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest'
+import { AGENT_EXECUTION_GUIDE } from '../src/agent-execution-guide.js'
+import { AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE } from '../src/agentmux-cli-browser-guide.js'
+import { AGENTMUX_CLI_COMMANDS, agentMuxCliMatch } from '../src/agentmux-cli-commands.js'
+import { CLI_GROUP_SUMMARIES } from '../src/agentmux-cli-group-summaries.js'
+import { AGENTMUX_CLI_HELP, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { AGENTMUX_NOTE_GUIDE } from '../src/agentmux-cli-note-guide.js'
+import { AGENTMUX_SETTINGS_RESOURCE_GUIDE } from '../src/agentmux-cli-resource-guide.js'
+import { AGENT_OPEN_WORKFLOW } from '../src/agentmux-cli-shared-guides.js'
+import { guideActionsSystemEndpoint, guideSharedGoalExecutor, guideSharedGoalPlan } from '../src/generated/agentmux-guides.js'
+import { goalRoleGuidanceContract } from '../src/goal-role-guidance.js'
+import { guideText } from '../src/guide-text.js'
+import { ObjectCliProbe } from './helpers/object-cli-rpc.js'
+
+const commands = new Map(AGENTMUX_CLI_COMMANDS.map(command => [command.method, command]))
+const children = new Map<string, Set<string>>()
+for (const method of commands.keys()) {
+  const parts = method.split('.')
+  for (let i = 1; i < parts.length; i++) {
+    const parent = parts.slice(0, i).join('.')
+    if (!children.has(parent)) children.set(parent, new Set())
+    children.get(parent)!.add(parts.slice(0, i + 1).join('.'))
+  }
+}
+const groups = [...children.keys()].filter(path => path.includes('.') && !commands.has(path))
+const manuals: Record<string, string> = {
+  'agent.open': AGENT_OPEN_WORKFLOW,
+  'agent.execution': AGENT_EXECUTION_GUIDE,
+  'browser.run': AGENTMUX_BROWSER_PROGRAM_GUIDE,
+  'browser.targets': AGENTMUX_BROWSER_TARGET_GUIDE,
+  'browser.task': AGENTMUX_BROWSER_TASK_GUIDE,
+  'goal.plan': guideText(guideSharedGoalPlan),
+  'goal.report': guideText(guideSharedGoalExecutor),
+  'system.endpoint': guideText(guideActionsSystemEndpoint),
+  'goal.delegations': goalRoleGuidanceContract(),
+  notebook: AGENTMUX_NOTE_GUIDE,
+  settings: AGENTMUX_SETTINGS_RESOURCE_GUIDE
+}
+const expanded = new Set([...Object.keys(manuals), ...AGENTMUX_CLI_COMMANDS.filter(c => c.fullDetails).map(c => c.method)])
+
+describe('CLI help navigation', () => {
+  it('gives every registered intermediate group a distinct purpose and shows only direct children', () => {
+    expect(groups.length).toBeGreaterThan(0)
+    expect(Object.keys(CLI_GROUP_SUMMARIES).sort()).toEqual([...groups].sort())
+    const purposes = Object.values(CLI_GROUP_SUMMARIES)
+    expect(new Set(purposes).size).toBe(groups.length)
+    for (const group of groups) {
+      const purpose = CLI_GROUP_SUMMARIES[group]!
+      expect(purpose.trim(), group).toMatch(/^\S+ \S+ .+/u)
+      expect(purpose, group).not.toMatch(/subcommands|--help|description unavailable|\n/iu)
+      expect(agentMuxCommandHelp(group)?.split('\n')[0], group).toBe(purpose)
+    }
+    for (const [parent, paths] of children) {
+      const help = agentMuxCommandHelp(parent)!
+      const index = help.split('\n\nSubcommands:\n')[1]?.split('\n\n')[0]
+      expect(index, parent).toBeTruthy()
+      const rows = index!.split(/\n(?=  amux )/u)
+      expect(rows, parent).toHaveLength(paths.size)
+      for (const [i, path] of [...paths].entries()) {
+        const row = rows[i]!
+        const [usage, summary] = row.split('\n')
+        expect((usage + ' ').startsWith('  amux ' + path.replaceAll('.', ' ') + ' '), path).toBe(true)
+        expect(summary?.trim(), path).toBe(commands.get(path)?.summary ?? '[group] ' + CLI_GROUP_SUMMARIES[path])
+        expect(row.split('\n'), path).toHaveLength(2)
+      }
+    }
+  })
+
+  it('keeps registered syntax and essential details visible and every complete original reference one step away', () => {
+    expect(AGENTMUX_CLI_HELP).toContain('amux --help --full')
+    expect(expanded.has('agent.conversation.inspect')).toBe(true)
+    for (const path of expanded) {
+      const command = commands.get(path)
+      const brief = agentMuxCommandHelp(path)!
+      const full = agentMuxCommandHelp(path, 'full')!
+      expect(brief.split('\n\n')[1], path).toBe('Full reference: amux --help --full ' + path.replaceAll('.', ' '))
+      for (const reference of [manuals[path], command?.fullDetails]) {
+        if (!reference) continue
+        expect(full, path).toContain(reference)
+        expect(brief, path).not.toContain(reference)
+      }
+      expect(brief.length, path).toBeLessThan(full.length)
+      if (command) {
+        expect(brief).toContain(command.usage)
+        if (command.details) expect(brief).toContain(command.details)
+        for (const key of Object.keys(command.flags ?? {})) expect(brief, path).toContain(key)
+      }
+    }
+    expect(agentMuxCommandHelp('agent')!).not.toContain(commands.get('agent.open')!.usage)
+    expect(agentMuxCommandHelp('browser.run')).toContain('browser inspect --operation-id ID')
+    expect(agentMuxCommandHelp('browser.targets')).toContain('Association grants no input authority')
+    expect(agentMuxCommandHelp('system.endpoint')).toContain('Only --inspect accepts --source-host')
+    expect(agentMuxCommandHelp('goal.report')).toContain('sourceMessageId')
+    expect(agentMuxCommandHelp('settings')).toContain('does not establish human approval')
+    expect(agentMuxCommandHelp('agent.open')).toContain('space inspect --operation-id ID')
+  })
+
+  it('reads all expanded references offline through the compiled entry with incomplete caller credentials', async () => {
+    const probe = new ObjectCliProbe()
+    await probe.start()
+    try {
+      for (const path of expanded) {
+        const parts = path.split('.')
+        for (const mode of ['brief', 'full'] as const) {
+          const args = mode === 'brief' ? [...parts, '--help'] : ['--help', '--full', ...parts]
+          const result = await probe.run(['--endpoint', 'unix:' + probe.socketPath, ...args], '',
+            { AGENTMUX_AGENT_SESSION_ID: 'original-without-capability' })
+          expect(result.code, result.stderr).toBe(0)
+          expect(result.stdout.trimEnd(), path).toBe(agentMuxCommandHelp(path, mode)!.trimEnd())
+        }
+      }
+      expect(probe.requests).toEqual([])
+    } finally { await probe.stop() }
+  }, 30_000)
+
+  it('reaches pure subgroups below executable ancestors and rejects bare dotted commands and extra data', async () => {
+    const nested = groups.filter(path => agentMuxCliMatch(path.split('.')))
+    expect(nested.length).toBeGreaterThan(0)
+    const probe = new ObjectCliProbe()
+    await probe.start()
+    try {
+      const run = (args: string[]) => probe.run(['--endpoint', 'unix:' + probe.socketPath, ...args])
+      for (const path of nested) {
+        const parts = path.split('.')
+        for (const suffix of [[], ['--help'], ['-h']]) {
+          const result = await run([...parts, ...suffix])
+          expect(result.code, result.stderr).toBe(0)
+          expect(result.stdout.trimEnd()).toBe(agentMuxCommandHelp(path)!.trimEnd())
+        }
+        const extra = await run([...parts, '--some-input', 'data', '--help'])
+        expect(extra.code).toBe(1)
+        expect(JSON.parse(extra.stderr).error.code).toBe('INVALID_CLI_ARGUMENT')
+      }
+      for (const args of [['agent.stop'], ['agent.open'], ['--help', '--full'], ['--help', '--full', 'missing'],
+        ['browser', 'run', '--full', '--help']]) {
+        const result = await run(args)
+        expect(result.code, args.join(' ')).toBe(1)
+        expect(JSON.parse(result.stderr).error.code).toBe('INVALID_CLI_ARGUMENT')
+      }
+      const explicit = await run(['--help', 'agent.open'])
+      expect(explicit.stdout.trimEnd()).toBe(agentMuxCommandHelp('agent.open')!.trimEnd())
+      expect(probe.requests).toEqual([])
+    } finally { await probe.stop() }
+  }, 30_000)
+
+  it('leaves --full and --help in positional and option values on the original compiled command route', async () => {
+    const probe = new ObjectCliProbe()
+    await probe.start()
+    try {
+      for (const literal of ['--full', '--help']) {
+        const result = await probe.run(['--endpoint', 'unix:' + probe.socketPath, 'settings', 'executors', 'refresh',
+          literal, '--host', literal])
+        expect(result.code, result.stderr).toBe(1)
+        expect(JSON.parse(result.stderr)).toMatchObject({ operation: 'settings.executors.refresh', error: { code: 'CLI_ROUTE_PROBE' } })
+        expect(probe.requests.at(-1)).toMatchObject({ method: 'settings.executors.refresh', params: { executorId: literal, hostId: literal } })
+      }
+      expect(probe.requests).toHaveLength(2)
+    } finally { await probe.stop() }
+  }, 15_000)
+})

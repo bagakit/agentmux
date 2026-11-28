@@ -64,7 +64,7 @@ describe('local progressive AgentMux module skills', () => {
     for (const command of AGENTMUX_CLI_COMMANDS) {
       const help = agentMuxCommandHelp(command.method)
       expect(help, command.method).toContain(command.summary)
-      const owner = command.method.startsWith('space.mote.group.') ? 'mote' : command.method.split('.')[0]
+      const owner = /^space\.mote\.(group|direct)\./u.test(command.method) ? 'mote' : command.method.split('.')[0]
       expect(help, command.method).toContain(`Module guide (local, read-only): amux ${owner} --skill`)
     }
   })
@@ -89,15 +89,15 @@ describe('local progressive AgentMux module skills', () => {
     expect(agent).not.toContain(NATIVE_RESUME_GUIDE)
     expect(agent).not.toContain(AGENT_OPEN_WORKFLOW)
     expect(agentMuxCommandHelp('agent.native')).toContain(NATIVE_RESUME_GUIDE)
-    expect(agentMuxCommandHelp('agent.open')).toContain(AGENT_OPEN_WORKFLOW)
+    expect(agentMuxCommandHelp('agent.open', 'full')).toContain(AGENT_OPEN_WORKFLOW)
     const browser = agentMuxModuleSkill('browser')!
     for (const route of ['amux browser targets --help', 'amux browser run --help', 'amux browser task --help', 'amux space --skill'])
       expect(browser).toContain(route)
     for (const guide of [AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE])
       expect(browser).not.toContain(guide)
-    expect(agentMuxCommandHelp('browser.targets')).toContain(AGENTMUX_BROWSER_TARGET_GUIDE)
-    expect(agentMuxCommandHelp('browser.task')).toContain(AGENTMUX_BROWSER_TASK_GUIDE)
-    const program = agentMuxCommandHelp('browser.run')!
+    expect(agentMuxCommandHelp('browser.targets', 'full')).toContain(AGENTMUX_BROWSER_TARGET_GUIDE)
+    expect(agentMuxCommandHelp('browser.task', 'full')).toContain(AGENTMUX_BROWSER_TASK_GUIDE)
+    const program = agentMuxCommandHelp('browser.run', 'full')!
     expect(program).toContain(AGENTMUX_BROWSER_PROGRAM_GUIDE)
     for (const effect of ['observe', 'act', 'wait', 'navigate'] as const)
       for (const name of browserPageCapabilityNames(effect)) expect(program).toContain(name)
@@ -127,7 +127,7 @@ describe('local progressive AgentMux module skills', () => {
   it('actual Note discovery exposes safe editing before detailed shared-file contracts', async () => {
     const [entry, note, file] = await Promise.all([
       run(['--endpoint', endpoint, 'notebook', '--skill']),
-      run(['--endpoint', endpoint, 'notebook', '--help']),
+      run(['--endpoint', endpoint, '--help', '--full', 'notebook']),
       run(['--endpoint', endpoint, 'file', '--skill'])
     ])
     for (const result of [entry, note, file]) expect(result.code, result.stderr).toBe(0)
@@ -177,7 +177,7 @@ describe('local progressive AgentMux module skills', () => {
   it('actual Goal and Browser reads succeed against a dead endpoint before credential or Runtime checks', async () => {
     const dead = `unix:${join(root, 'never-started.sock')}`
     const goal = await run(['--endpoint', dead, 'goal', '--skill'])
-    const delegations = await run(['--endpoint', dead, 'goal', 'delegations', '--help'])
+    const delegations = await run(['--endpoint', dead, '--help', '--full', 'goal', 'delegations'])
     const browser = await run(['--endpoint', dead, 'browser', '--skill'])
     expect(goal.code, goal.stderr).toBe(0)
     expect(delegations.code, delegations.stderr).toBe(0)
@@ -185,9 +185,9 @@ describe('local progressive AgentMux module skills', () => {
     expect(goal.stdout).toContain('goal delegations --help')
     expect(delegations.stdout).toContain(goalRoleGuidanceContract())
     expect(browser.stdout).toContain('amux browser run --help')
-    const program = await run(['--endpoint', dead, '--help', 'browser', 'run'])
+    const program = await run(['--endpoint', dead, '--help', '--full', 'browser', 'run'])
     expect(program.code, program.stderr).toBe(0)
-    expect(program.stdout.trim()).toBe(agentMuxCommandHelp('browser.run')!.trim())
+    expect(program.stdout.trim()).toBe(agentMuxCommandHelp('browser.run', 'full')!.trim())
     expect(program.stdout).toContain('readResult')
     expect(program.stdout).toContain('browser inspect --operation-id')
     expect(connections).toBe(0)
@@ -214,7 +214,7 @@ describe('local progressive AgentMux module skills', () => {
         'global installed skills or permissions', 'amux notebook --skill',
         'create an ordinary Markdown note through Files', 'label a proposal',
         'amux schedule --skill', 'amux schedule create --help',
-        'one finite reminder with a clear purpose', 'A reminder delivered is not work completed'
+        'one finite reminder for your exact Session with a clear purpose and deadline', 'A reminder delivered is not work completed'
       ]) expect(mote.stdout, duty).toContain(duty)
 
       const pmo = await run(['--endpoint', selectedEndpoint, 'mote', 'playbook', 'pmo'])
@@ -226,11 +226,14 @@ describe('local progressive AgentMux module skills', () => {
         'Keep that original ID', 'Registration does not\ncreate a directory or instructions',
         'initial-instruction path', 'bind the actual Executor and Session',
         'Implement personally only when the user explicitly asks',
-        'collect\nthe original delegated reports', 'manual names, manual clears, launch names',
+        'collect\nthe original delegated reports', 'Follow `amux name --skill`',
         'do not complete\nthe business Goal', 'amux goal --skill'
       ]) expect(manual, duty).toContain(duty)
       expect(manual).toContain(goalRoleGuidance({ role: 'manager' }))
       expect(manual).not.toContain('## Executor responsibilities')
+      const naming = await run(['--endpoint', selectedEndpoint, 'name', '--skill'])
+      expect(naming.code, naming.stderr).toBe(0)
+      expect(naming.stdout).toContain('protects `manual` names, manual `clear`, `launch` names and `retained`')
     }
     expect(connections).toBe(0)
     expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
@@ -243,7 +246,9 @@ describe('local progressive AgentMux module skills', () => {
       'schedule create --data <FILE|->', 'afterMs:', '90000 for 90 seconds',
       'It cannot enable checkIn', 'fixes nextCheckAt as its absolute deadline',
       'keeps that deadline', 'Pause suspends delivery, not time',
-      'One confirmed input delivery ends a countdown', 'App exit, sleep or offline delivery is not promised',
+      'One confirmed input delivery ends a countdown', 'The original Host owns scheduling independently of Desktop windows',
+      'the target Runtime must remain available', 'sleep or offline delivery is not promised',
+      'Desktop does not transfer that responsibility to a window or confirm delivery',
       'Inspect original schedule facts after an unknown result', 'Repeating the same operationId'
     ]) expect(result.stdout, duty).toContain(duty)
     expect(connections).toBe(0)
@@ -277,7 +282,8 @@ describe('local progressive AgentMux module skills', () => {
 
   it('PMO operational references use the actual registered command syntax', () => {
     const manual = agentMuxPmoPlaybook().document
-    const lines = manual.split('\n').filter(line => line.startsWith('amux '))
+    // Keep all indented syntax alternatives with their registered command.
+    const lines = manual.match(/^amux [^\n]*(?:\n[ \t]+\| [^\n]*)*/gmu) ?? []
     expect(lines.length).toBeGreaterThan(0)
     const referenced = new Set<string>()
     for (const line of lines) {

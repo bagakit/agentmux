@@ -180,19 +180,26 @@ describe('Browser settings built CLI consumes the public Control owner without a
   ])('prints honest offline help at syntax position %j', async (...args) => {
     await server.stop(); const output = await run(args)
     expect(output.code).toBe(0); expect(output.stderr).toBe('')
-    expect(output.stdout).toContain('current Unix user'); expect(output.stdout).toContain('expands browser access')
-    expect(output.stdout).toContain('does not establish human approval'); expect(output.stdout).toContain('CONTROL_UNAVAILABLE')
-    expect(output.stdout).toContain('exactly {"scheme": string}'); expect(output.stdout).toContain('There is no choice setter')
+    expect(output.stdout).toContain('amux settings browser-links ls')
+    expect(output.stdout).toContain('amux --help --full settings')
+    const manual = await run(['--help', '--full', 'settings'])
+    expect(manual.code).toBe(0); expect(manual.stderr).toBe('')
+    expect(manual.stdout).toContain('current Unix user'); expect(manual.stdout).toContain('expands browser access')
+    expect(manual.stdout).toContain('does not establish human approval'); expect(manual.stdout).toContain('CONTROL_UNAVAILABLE')
+    expect(manual.stdout).toContain('exactly {"scheme": string}'); expect(manual.stdout).toContain('There is no choice setter')
     expect(seen).toEqual([])
   })
 
   it('includes links and configuration authority in settings discovery and Agent instructions', async () => {
     for (const args of [['settings', '--help'], ['settings', 'set', '--help'], ['settings', '--skill']]) {
-      const output = await run(args); expect(output.code).toBe(0)
-      expect(output.stdout).toContain('current Unix user'); expect(output.stdout).toContain('does not establish human approval')
+      const output = await run(args)
+      expect(output.code).toBe(0); expect(output.stderr).toBe('')
+      expect(output.stdout).toContain('amux --help --full settings')
     }
-    const skill = await run(['settings', '--skill'])
-    expect(skill.stdout).toContain('settings browser-links forget --input <file|->'); expect(seen).toEqual([])
+    const manual = await run(['--help', '--full', 'settings'])
+    expect(manual.code).toBe(0); expect(manual.stderr).toBe('')
+    expect(manual.stdout).toContain('current Unix user'); expect(manual.stdout).toContain('does not establish human approval')
+    expect(manual.stdout).toContain('settings browser-links forget --input <file|->'); expect(seen).toEqual([])
   })
 
   it('reports an offline owner for list and literal help forget without a local write fallback', async () => {

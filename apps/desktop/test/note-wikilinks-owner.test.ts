@@ -75,11 +75,20 @@ it('canonicalizes actual CLI Files saves, reads the same inline page/block targe
   expect(graph.references[0]).toMatchObject({ source: { noteId: 'source', blockId: 'source-block' }, occurrence: { kind: 'stored', referenceId: links[0]!.attrs!.referenceId }, mode: 'link', target: { kind: 'page', noteId: 'target' }, resolution: 'resolved' })
   expect(graph.references[1]!.target).toEqual({ kind: 'block', noteId: 'target', blockId: 'heading-stable' }); expect(graph.references[3]!.target).toEqual({ kind: 'unbound', text: 'Unknown page' })
   expect(await f.cli(['notebook', 'resolve', '--link', '[[Research #Decision]]'])).toMatchObject({ result: { status: 'resolved', target: { noteId: 'target', blockId: 'heading-stable' } } })
-  const skill = await runCompiledObjectCli(['notebook', '--skill'], f.env)
-  expect(skill.code).toBe(0)
+})
+
+it('discovers the full wiki link reference through offline notebook CLI help', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-wiki-help-'))
+  roots.push(root)
+  const env = objectCliEnvironment(root)
+  const skill = await runCompiledObjectCli(['notebook', '--skill'], env)
+  expect(skill.code, skill.stderr).toBe(0)
   expect(skill.stdout).toContain('amux notebook --help')
-  const help = await runCompiledObjectCli(['notebook', '--help'], f.env)
-  expect(help.code).toBe(0)
+  const brief = await runCompiledObjectCli(['notebook', '--help'], env)
+  expect(brief.code, brief.stderr).toBe(0)
+  expect(brief.stdout).toContain('amux --help --full notebook')
+  const help = await runCompiledObjectCli(['--help', '--full', 'notebook'], env)
+  expect(help.code, help.stderr).toBe(0)
   for (const example of ['note:targetNote#targetBlock', 'notebook resolve', 'saved unbound occurrence', 'canonical content']) {
     expect(help.stdout).toContain(example)
   }
