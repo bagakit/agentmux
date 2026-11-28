@@ -12,10 +12,25 @@ become a business signer, local user or managed Agent.
 [inspect settings](../../dist/agentmux-cli-commands.js "amux:generated command:settings.mesh.inspect")
 [configure settings](../../dist/agentmux-cli-commands.js "amux:generated command:settings.mesh.configure")
 [diagnose this Mac](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.diagnose")
+[list Mesh domains](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.networks")
 [inspect network](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.inspect")
 [select ingress](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.link")
 [share a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code")
 [read a peer code](../../dist/agentmux-cli-commands.js "amux:generated command:mesh.code.read")
+
+## Independent Mesh domains
+
+One original Core can participate in multiple Mesh domains. Use `amux mesh networks` on
+its original operator transport to list the configured domains and each domain's current
+application state. Use `--domain ID` with settings, topology, link and group commands to
+select one exact domain. JSON-RPC uses the corresponding `domain` parameter.
+
+To add a domain alongside a running one, start with `amux settings mesh inspect --domain ID`
+for the new domain's revision and independent settings. Use the same domain in the save or
+signed group application. Confirm the resulting route with `amux mesh inspect --domain ID`.
+Each domain has its own peers, publisher grants and allowed device keys. A device's already
+admitted Mesh connection scopes its inspection and link reads to that domain. An added
+domain serving as a gateway needs its own `listen` binding and advertised ingress.
 
 ## Signed Mesh groups
 
