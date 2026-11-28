@@ -10,15 +10,15 @@ const edits: Record<string, [string, string, string]> = {
   'terminal-disconnected': ['components/TerminalView.tsx', '() => switchReaderRef.current?.() ?? null', '() => null'],
   'coarse-occurrence': ['lib/tab-switch-observation.ts', 'active.record.target.groupId === target.groupId', 'true'],
   'unbounded-records': ['lib/tab-switch-observation.ts', 'if (records.length === 16) records.shift()', '/* mutant: retain all clicks */'],
-  'departed-callback': ['lib/tab-switch-observation.ts', 'if (epoch !== frameGeneration || !active || active.record.id !== generation || active.record.state !== \'pending\') return', "if (!active || active.record.id !== generation || active.record.state !== 'pending') return"]
+  'departed-callback': ['lib/tab-switch-observation.ts', 'if (frame !== null) cancelFrame(frame); frame = null', 'frame = null']
 }
 export default defineConfig({ ...base, root, plugins: [{ name: 'production-tab-switch-mutations', enforce: 'pre', transform(code, id) {
   const mutant = process.env.AGENTMUX_TAB_SWITCH_MUTANT, edit = edits[mutant ?? '']
   if (edit && relative(root, id.split('?')[0]!) === 'apps/desktop/src/renderer/src/' + edit[0]) {
     const count = code.split(edit[1]).length - 1
-    assert.equal(count, mutant === 'departed-callback' ? 2 : 1, 'Must consume exact production anchors')
+    assert.equal(count, 1, 'Must consume exact production anchor')
     process.stderr.write(`MUTATION_APPLIED=${mutant}\n`)
-    return { code: code.replaceAll(edit[1], edit[2]), map: null }
+    return { code: code.replace(edit[1], edit[2]), map: null }
   }
 } }], test: { ...base.test, include: ['apps/desktop/test/tab-switch-*.test.*', 'apps/desktop/test/focus-agent-navigation.test.tsx', 'apps/desktop/test/terminal-webgl-visibility.test.tsx',
   'apps/desktop/test/renderer-performance.test.tsx', 'packages/core/test/renderer-tab-switch-codec.test.ts',
