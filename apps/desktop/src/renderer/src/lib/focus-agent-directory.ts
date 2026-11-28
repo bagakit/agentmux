@@ -143,7 +143,9 @@ export function createFocusAgentDirectorySelector() {
     for (const [, source] of sourceOnly) {
       const { runtimeId, agentSessionId, hostId } = source
       const key = JSON.stringify([hostId, agentSessionId]), old = rows.get(key)
-      const isPinned = !!runtimeId && pinned.has(JSON.stringify(['runtime', runtimeId, agentSessionId]))
+      const route = runtimeId && sources.routeByRuntime.get(runtimeId)
+      const isPinned = Boolean(runtimeId && pinned.has(JSON.stringify(['runtime', runtimeId, agentSessionId])) ||
+        route && pinned.has(JSON.stringify(['host', route, agentSessionId])))
       const reference = qualifiedReference(runtimeId, agentSessionId)
       const hostLabel = publishedAlias(runtimeId) ?? source.hostLabel
       const identity = [source.name, source.providerId, source.projectName, source.workspacePath, source.recap, source.lastActivityAt,

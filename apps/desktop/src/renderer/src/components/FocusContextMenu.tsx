@@ -8,7 +8,7 @@ import type { FocusContext } from '../lib/focus-context'
 import { agentRosterMenuActions } from '../lib/agent-roster-menu'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useAppStore } from '../store'
-import { focusAgentPinKey, resolveFocusAgentPins, setFocusAgentPinMode, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
+import { existingFocusAgentPin, focusAgentPinKeys, resolveFocusAgentPins, setFocusAgentPinMode, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import { AgentMenuIdentityActions } from './AgentMenuIdentityActions'
 import { createRegionCopyModel, regionCopyLinkActions, RegionMenuEntryView } from './RegionContextMenu'
 import { AgentSessionReadingSurface } from './AgentSessionReadingSurface'
@@ -49,15 +49,18 @@ export function FocusContextMenu(props: Parameters<typeof LocalFocusContextMenu>
 const UnpinFromFocus = semanticIconComponent('action.unpin')
 const pinChoices = ['unpinned', ...FOCUS_AGENT_PIN_MODES] as const
 
-function FocusAgentPinItem({ group, pinKey, onUnpin }: { group: FocusAgentPinGroup; pinKey: string; onUnpin?: (() => void) | undefined }) {
-  const mode = useAppStore(state => resolveFocusAgentPins(state.pinnedItems[group.scope] ?? [], group.originalPins).find(pin => pin.key === pinKey)?.mode ?? 'unpinned')
+function FocusAgentPinItem({ group, pinKeys, onUnpin }: { group: FocusAgentPinGroup; pinKeys: readonly string[]; onUnpin?: (() => void) | undefined }) {
+  const saved = useAppStore(state => state.pinnedItems[group.scope])
+  const current = existingFocusAgentPin(resolveFocusAgentPins(saved ?? [], group.originalPins), pinKeys)
+  const pinKey = current?.key ?? pinKeys[0]!
+  const mode = current?.mode ?? 'unpinned'
   const defaultMode = useAppStore(state => resolveFocusAgentPinMode(state.config?.focus?.defaultAgentPinMode))
   const row = useRef<HTMLDivElement>(null)
   function select(value: FocusAgentPinMode | 'unpinned') {
     if (value === mode) return
     if (value === 'unpinned') {
       onUnpin?.()
-      setFocusAgentPinMode(group, pinKey, null)
+      setFocusAgentPinMode(group, pinKeys, null)
     } else {
       const doc = row.current?.ownerDocument
       if (value === 'pinned-only' || onUnpin) doc?.defaultView?.requestAnimationFrame(() => {
@@ -65,7 +68,7 @@ function FocusAgentPinItem({ group, pinKey, onUnpin }: { group: FocusAgentPinGro
         const selector = `[data-focus-pin-group="${CSS.escape(group.scope)}"] [data-focus-agent-pin="${CSS.escape(pinKey)}"] button.focus-context`
         doc.querySelector<HTMLButtonElement>(selector)?.focus({ preventScroll: true })
       })
-      setFocusAgentPinMode(group, pinKey, value)
+      setFocusAgentPinMode(group, pinKeys, value)
     }
   }
   const items = pinChoices.map(value => {
@@ -90,7 +93,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
   onUnpin?: (() => void) | undefined
 }) {
   const active = useWorkbenchPresentationActive()
-  const pinKey = open && pinGroup ? focusAgentPinKey(context) : undefined
+  const pinKeys = open && pinGroup ? focusAgentPinKeys(context, pinGroup.runtimeByHost) : undefined
   const settings = useContext(SettingsNavigation)
   const activeRef = useRef(active); activeRef.current = active
   const sessionId = context.id
@@ -228,7 +231,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
                 Sub={ContextMenu.Sub} SubTrigger={ContextMenu.SubTrigger} SubContent={ContextMenu.SubContent} Portal={ContextMenu.Portal} /> : null,
               identityActions: <><ContextMenu.Item className="tab-context-menu__item" onSelect={() => {
               actionOwnsFocus.current = true; onRename()
-            }}><ThemeActionEditIcon size={14} /><span>Rename Agent</span></ContextMenu.Item>{pinKey && pinGroup ? <FocusAgentPinItem group={pinGroup} pinKey={pinKey} onUnpin={onUnpin} /> : null}</> }} />
+            }}><ThemeActionEditIcon size={14} /><span>Rename Agent</span></ContextMenu.Item>{pinKeys?.[0] && pinGroup ? <FocusAgentPinItem group={pinGroup} pinKeys={pinKeys} onUnpin={onUnpin} /> : null}</> }} />
         </WorkbenchMenuSubmit.Provider></WorkbenchMenuScope.Provider>
       </ContextMenu.Content>
     </DocumentOverlayPortal> : null}
@@ -241,7 +244,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
 /** The common menu body consumes source-qualified capabilities; no local Session lookup. */
 function SourceFocusContextMenu({ context, children, open, onOpenChange, onRename, onRestoreFocus, pinGroup, onUnpin }: Parameters<typeof LocalFocusContextMenu>[0]) {
   const access = context.access!, active = useWorkbenchPresentationActive()
-  const pinKey = open && pinGroup ? focusAgentPinKey(context) : undefined
+  const pinKeys = open && pinGroup ? focusAgentPinKeys(context, pinGroup.runtimeByHost) : undefined
   const [reading, setReading] = useState(false)
   const trigger = useRef<HTMLElement | null>(null), actionOwnsFocus = useRef(false)
   return <><ContextMenu.Root modal={false} open={active && open} onOpenChange={onOpenChange}>
@@ -271,7 +274,7 @@ function SourceFocusContextMenu({ context, children, open, onOpenChange, onRenam
           onCloseWorkface={access.close ? () => { actionOwnsFocus.current = true; access.close?.() } : undefined}
           extensions={{ workspace: <ContextMenu.Item className="tab-context-menu__item" onSelect={() => access.open()}>View in Space</ContextMenu.Item>,
             identityActions: <>{access.rename && access.nameRevision !== undefined ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => { actionOwnsFocus.current = true; onRename() }}><ThemeActionEditIcon size={14} /><span>Rename Agent</span></ContextMenu.Item> : null}
-              {pinKey && pinGroup ? <FocusAgentPinItem group={pinGroup} pinKey={pinKey} onUnpin={onUnpin} /> : null}</>,
+              {pinKeys?.[0] && pinGroup ? <FocusAgentPinItem group={pinGroup} pinKeys={pinKeys} onUnpin={onUnpin} /> : null}</>,
             observation: access.observation !== 'current' || access.issue ? <ContextMenu.Label className="agent-region-menu__notice">
               <InformationIcon size={14} /><span>{focusSourceObservationLabel(access.observation)}</span>
             </ContextMenu.Label> : undefined,

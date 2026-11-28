@@ -584,7 +584,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const originalPins = groupPinPreferences[FOCUS_AGENT_PIN_SCOPE] ?? EMPTY_FOCUS_AGENT_PINS
   const previousPinGroups = useRef<ReadonlyMap<string, FocusAgentPinGroup>>(new Map())
   const pinGroups = useMemo(() => {
-    const inherited = originalFocusPinGroups(originalPins, executionRows, collectedLanes)
+    const inherited = originalFocusPinGroups(originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost)
     const next = new Map<string, FocusAgentPinGroup>()
     for (const lane of collectedLanes) {
       const group = focusScanPreferenceKey(lane)
@@ -592,11 +592,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       const scope = focusAgentPinScope(group)
       const pins = inherited.get(scope) ?? EMPTY_FOCUS_AGENT_PINS
       const previous = previousPinGroups.current.get(scope)
-      next.set(scope, previous && shallow(previous.originalPins, pins) ? previous : { scope, originalPins: pins })
+      next.set(scope, previous && previous.runtimeByHost === sourceFacts.runtimeByHost && shallow(previous.originalPins, pins) ? previous : { scope, originalPins: pins, runtimeByHost: sourceFacts.runtimeByHost })
     }
     previousPinGroups.current = next
     return next
-  }, [originalPins, executionRows, collectedLanes])
+  }, [originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost])
   const orderedLanes = useFocusProjectOrder(collectedLanes, visible, boardRowsRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
   const boardLanes = filterFocusScanLanes(orderedLanes,
     lane => filters.projects.length === 0 || focusMatchesProject(focusLaneProjectKey(lane), filters.projects), filteredIds)
@@ -918,7 +918,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const saved = scope ? groupPinPreferences[scope] ?? EMPTY_FOCUS_AGENT_PINS : EMPTY_FOCUS_AGENT_PINS
     const savedPins = pinGroup && (saved.length || pinGroup.originalPins.length) ? resolveFocusAgentPins(saved, pinGroup.originalPins) : []
     const sorted = [...contexts].sort(compareSearchCards)
-    const { entries, ordinary } = focusLanePinEntries(savedPins, sorted)
+    const { entries, ordinary } = focusLanePinEntries(savedPins, sorted, pinGroup?.runtimeByHost)
     const includesScan = (id: string) => lane.id === id || lane.zones?.some(zone => zone.id === id)
     const searchKey = activeSearchItem?.kind === 'execution' && includesScan(activeSearchItem.scanId) ? activeSearchItem.key : undefined
     const revealHere = !agentReveal || (revealScanId !== undefined && includesScan(revealScanId))

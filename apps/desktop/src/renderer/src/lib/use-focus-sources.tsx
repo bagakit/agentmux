@@ -815,7 +815,7 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
       }
     }
     presentations.current = { rows: next, config, runtimes, layouts, actions }
-    return { directoryReadings, contexts: rows.length ? rows : NO_SOURCE_CONTEXTS, identities: identities.size ? identities : NO_SOURCE_IDENTITIES, aliases, issues, readers: <Fragment>{readers}</Fragment> }
+    return { directoryReadings, runtimeByHost: runtimes, contexts: rows.length ? rows : NO_SOURCE_CONTEXTS, identities: identities.size ? identities : NO_SOURCE_IDENTITIES, aliases, issues, readers: <Fragment>{readers}</Fragment> }
   }, [sources, observations, metadata, candidates, mountedCandidates, mountedSourceKeys, ordinaryContexts, runtimes, facts, historyNames, refreshes, layouts, config, visible, clock, publish, refresh, actions, locationDemands, originalLocations, publishLocations])
   useEffect(() => {
     if (!visible) return

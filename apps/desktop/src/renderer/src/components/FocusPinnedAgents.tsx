@@ -1,7 +1,7 @@
 import { useRef, type ComponentProps, type RefObject } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { setFocusAgentPinMode, type FocusLanePinEntry, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
+import { focusAgentPinKeys, setFocusAgentPinMode, type FocusLanePinEntry, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import type { FocusContext } from '../lib/focus-context'
 import { FocusContextCards } from './FocusContextCards'
 import { FocusGroupLabel } from './FocusContextState'
@@ -25,12 +25,12 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, car
       target?.focus({ preventScroll: true })
     })
   }
-  function renderPin({ key, mode, context }: FocusLanePinEntry) {
+  function renderPin({ mode, context }: FocusLanePinEntry) {
     return <IconButton type="button" className="focus-agent-pin__remove" aria-label={`Unpin ${context.name} from ${name}`} aria-description={focusAgentPinLabels[mode]} title={`${focusAgentPinLabels[mode]} · Unpin from group`}
       onClick={event => {
         const origin = event.currentTarget
         if (origin.ownerDocument.activeElement === origin) restoreAfterRemoval(origin)
-        setFocusAgentPinMode(group, key, null)
+        setFocusAgentPinMode(group, focusAgentPinKeys(context, group.runtimeByHost), null)
       }}>
       <FocusAgentPinMark mode={mode} /><Unpin size={14} aria-hidden="true" />
     </IconButton>

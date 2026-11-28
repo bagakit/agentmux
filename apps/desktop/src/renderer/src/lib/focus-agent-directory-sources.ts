@@ -73,5 +73,9 @@ export function focusAgentDirectorySources(state: AppState) {
         projectName: workspace?.name ?? snapshot.scope.space?.name ?? '', workspacePath, providerId: session?.providerId, lastActivityAt, recap: reading?.recap ?? null })
     }
   }
-  return { members, runtimeByHost }
+  const routeByRuntime = new Map<string, string | null>()
+  for (const [hostId, runtimeId] of runtimeByHost) {
+    routeByRuntime.set(runtimeId, routeByRuntime.has(runtimeId) ? null : hostId)
+  }
+  return { members, runtimeByHost, routeByRuntime }
 }

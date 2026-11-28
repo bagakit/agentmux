@@ -4,7 +4,7 @@ import { FOCUS_EXCERPT_MAX, FOCUS_PAGE_DEFAULT, focusContextReferenceKey, parseF
   type AgentMuxFocusMember, type AgentMuxFocusScope, type AgentMuxFocusSource, type FocusMethod, type FocusParams, type FocusResults } from '@agentmux/core/focus-control'
 import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from './focus-agent-directory'
 import { focusAgentSourceRoutes } from './focus-agent-directory-sources'
-import { focusAgentPinKey, savedFocusAgentPinKeys } from './focus-agent-pins'
+import { focusAgentPinKeys, savedFocusAgentPinKeys } from './focus-agent-pins'
 import type { AppState } from '../store'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import { createFocusProjectionSelector } from './focus-context'
@@ -165,13 +165,10 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
     const reference = value as { hostId: string; contextId: string }, context = pageContexts.get(key)
     const observed = Boolean(context && group?.references.has(key)), availability = observed ? 'observed' : context ? 'changed' : 'unconfirmed'
     const identity = context ? identities.get(key) : undefined
-    const pinKey = context && focusAgentPinKey(context)
-    const control = context?.access ? undefined : context?.control
-    const runtimeId = control && runtimeByHost?.get(control.hostId)
-    const pinned = Boolean(pinKey && pinKeys?.has(pinKey) || runtimeId && control &&
-      pinKeys?.has(JSON.stringify(['runtime', runtimeId, control.agentSessionId])))
+    const keys = context ? focusAgentPinKeys(context, runtimeByHost) : []
+    const pinned = keys.some(key => pinKeys?.has(key))
     return { reference, availability, name: context?.name ?? null, kind: context?.kind ?? null,
-      ...(pinned || observed && pinKey && !state.loading ? { pinned } : {}),
+      ...(pinned || observed && keys.length && !state.loading ? { pinned } : {}),
       state: context ? { process: context.processState, semantic: context.activitySemantic ?? null, label: context.stateLabel, unobserved: context.runUnobserved ?? false } : null,
       agent: context?.control ? { hostId: context.control.hostId, agentSessionId: context.control.agentSessionId, run: { runId: context.control.run.runId } } : null,
       excerpt: context ? { text: context.detail.slice(0, FOCUS_EXCERPT_MAX), truncated: context.detail.length > FOCUS_EXCERPT_MAX } : null,
