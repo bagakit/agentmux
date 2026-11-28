@@ -1361,6 +1361,20 @@ export class DurableAgentMuxMessageQueue {
     return this.readInputSnapshot(async () => this.selectedInput(selector))
   }
 
+  /** Exact history projection of an already confirmed member. This read grants no durability or dispatch. */
+  async readConversationInput(keyValue: AgentPromptInputKey, signal?: AbortSignal): Promise<{
+    entry: AgentInputJournalEntry
+    restorationHeld: boolean
+    origin: import('./agent-input-conversation.js').AgentInputJournalCut
+  } | null> {
+    const key = validateAgentPromptInputKey(keyValue)
+    return this.readInputSnapshot(async () => {
+      const entry = this.selectedInput({ key })
+      return entry && { entry, restorationHeld: this.inputRestorationHeld(key), origin: {
+        queueId: this.queueId, incarnation: String(this.db.prepare('SELECT incarnation FROM metadata').get()!.incarnation), sequence: entry.sequence } }
+    }, signal)
+  }
+
   async inspectInputForIntake(selector: AgentInputSelector): Promise<AgentInputJournalEntry | null> {
     try { return await this.inspectInput(selector) }
     catch (error) {

@@ -5,6 +5,7 @@
     "bounded-reading": "packages/core/test/conversation-reading-cost.test.ts",
     "wire-budget": "packages/core/test/conversation-page-budget.test.ts",
     "input-image-io": "packages/core/test/agent-input-image.test.ts",
+    "foreground-human-input-receipts": "packages/core/test/saved-input-conversation.test.ts",
     "persistent-write-cost": "packages/core/test/agent-session-local-persistence.test.ts",
     "reader-release": "packages/core/test/conversation-reader-lifetime.test.ts",
     "exact-frontstage-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
@@ -38,6 +39,7 @@
       "bounded-reading",
       "wire-budget",
       "input-image-io",
+      "foreground-human-input-receipts",
       "input-entity-adoption",
       "startup-input-adoption",
       "mesh-domain-independent-reads",
@@ -52,6 +54,7 @@
       "pending-interaction-metadata"
     ],
     "fluency": [
+      "foreground-human-input-receipts",
       "exact-frontstage-response",
       "local-input-reader-isolation",
       "mesh-domain-adoption-and-recovery",
@@ -65,6 +68,7 @@
       "permission-owner"
     ],
     "disk": [
+      "foreground-human-input-receipts",
       "exact-takeover-recipient-observation",
       "takeover-receipt-restart",
       "persistent-write-cost",
@@ -75,6 +79,7 @@
       "pending-interaction-metadata"
     ],
     "memory": [
+      "foreground-human-input-receipts",
       "reader-release",
       "independent-live-conversation",
       "native-receipt-lifetime",

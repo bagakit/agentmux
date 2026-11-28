@@ -1373,6 +1373,9 @@ export class AgentMuxClient {
   private readonly inputConversationTails = new Map<string, Promise<import('./agent-input-conversation.js').AgentInputJournalCut>>()
   private readonly inputConversationRecovered = new Map<string, IncompleteInputScan | null>()
   private readonly inputConversationWrites = new Map<string, Promise<void>>()
+  private readonly pendingHumanInputProjections = new Map<string, AgentPromptInputKey>()
+  private readonly humanInputProjectionLifetime = new AbortController()
+  private humanInputProjectionWork: Promise<void> | undefined
   private inputWaitingDisposed = false
   private readonly inputWaitingUnsubscribe: () => void
   private readonly externalConversationAuthority: AgentExternalConversationAuthorityPort | undefined
@@ -2811,6 +2814,8 @@ export class AgentMuxClient {
 
   async dispose(): Promise<void> {
     for (const creation of this.activeCreations.values()) creation.controller.abort()
+    this.humanInputProjectionLifetime.abort()
+    this.pendingHumanInputProjections.clear()
     // Diagnostic IO keeps its own writer lock until settlement. It must not delay
     // healthy business ownership transfer or acquiring the new Core lease.
     void this.startupDiagnostics.dispose()
@@ -2829,6 +2834,7 @@ export class AgentMuxClient {
     // settle through its original bounded Native owner before disposing it.
     await this.inputWaitingRestore
     await Promise.allSettled([...this.inputWaitingRecipients.values()].map(value => value.pending))
+    await this.humanInputProjectionWork
     this.cancelReconnect()
     this.reopensDisposed = true
     for (const watch of this.terminalFrontendWatches.values()) watch.controller.abort()
@@ -8800,7 +8806,8 @@ export class AgentMuxClient {
     finally { if (this.inputConversationWrites.get(id) === tail) this.inputConversationWrites.delete(id) }
   }
 
-  private async writeInputConversationRecord(saved: AgentInputJournalEntry, recordedAt: number, inputOrigin: import('./agent-input-conversation.js').AgentInputJournalCut): Promise<void> {
+  private async writeInputConversationRecord(saved: AgentInputJournalEntry, recordedAt: number, inputOrigin: InputJournalCut,
+    observation?: AgentInputSubmissionReceipt, signal?: AbortSignal): Promise<void> {
     const source = saved.intent.source, key = saved.intent.key
     let body: string, author: Pick<AgentTimelineItem, 'authorHuman' | 'authorExternal' | 'sourceChannel' | 'sourceDevice'>, recordId: string
     if (source.kind === 'prompt' && source.authorHuman === true && key.kind === 'prompt') {
@@ -8826,7 +8833,7 @@ export class AgentMuxClient {
         'The saved input conflicts with its original public conversation record.', 'AGENT_TIMELINE_ID_CONFLICT')
       if (original && author.authorHuman && !original.inputRef)
         throw new AgentMuxError('The original human input record has no saved Run reference. Its source and body are retained.', 'AGENT_INPUT_READ_UNCONFIRMED')
-      const session = await this.historyDescriptor(key.agentSessionId), at = Math.max(Date.now(), original?.updatedAt ?? recordedAt)
+      const at = Math.max(Date.now(), original?.updatedAt ?? recordedAt)
       const item: AgentTimelineItem = { ...original, id: recordId, agentSessionId: key.agentSessionId, kind: 'user_message', source: 'user', status: 'recorded',
         createdAt: original?.createdAt ?? recordedAt, updatedAt: at, title: original?.title ?? (author.authorExternal ? 'External message' : 'User input'), content: body,
         publicContent: 'confirmed', ...author, inputRef: key, inputOrigin,
@@ -8840,16 +8847,25 @@ export class AgentMuxClient {
         const { createdAt: _createdAt, updatedAt: _updatedAt, ...nextFacts } = item
         if (isDeepStrictEqual(originalFacts, nextFacts)) return
       }
+      signal?.throwIfAborted()
+      const session = await this.historyDescriptor(key.agentSessionId)
       await this.persistAndPublishTimeline({ type: 'upsert', agentSessionId: key.agentSessionId, item },
-        { source: 'user', observedAt: at, run: key.expectedRun }, session.hostId)
+        { source: 'user', observedAt: at, run: key.expectedRun }, session.hostId, signal)
     }
     if (author.authorExternal) await this.serializeInputConversationWrite(JSON.stringify(['external-record', key.agentSessionId]), write)
     else await write()
   }
 
-  private async publishInputReceipt(receipt: AgentInputSubmissionReceipt): Promise<void> {
+  private async publishInputReceipt(receipt: AgentInputSubmissionReceipt, humanPrompt = false): Promise<void> {
     this.publisher.publish({ type: 'agent-input', receipt })
     this.moteInputs.changed(receipt.key.agentSessionId)
+    if (humanPrompt && receipt.key.kind === 'prompt') {
+      if (receipt.persistence === 'confirmed' && !this.humanInputProjectionLifetime.signal.aborted) {
+        this.pendingHumanInputProjections.set(agentInputJournalKey(receipt.key), receipt.key)
+        this.humanInputProjectionWork ??= this.projectPendingHumanInputs()
+      }
+      return
+    }
     try {
       const saved = await this.messageQueue.inspectInput({ key: receipt.key })
       if (saved && (saved.intent.source.kind === 'message' || saved.intent.source.authorHuman === true)) {
@@ -8859,6 +8875,34 @@ export class AgentMuxClient {
         await this.writeInputConversation(saved, saved.recordedAt, { ...cut, sequence: saved.sequence })
       }
     } catch (error) { this.publishInputConversationFailure(receipt.key, error) }
+  }
+
+  private async projectPendingHumanInputs(): Promise<void> {
+    const signal = this.humanInputProjectionLifetime.signal
+    try {
+      while (this.pendingHumanInputProjections.size) {
+        await yieldRecordWriter()
+        const next = this.pendingHumanInputProjections.entries().next().value
+        if (!next) break // Disposal released queued hints. The durable input still owns recovery.
+        const [id, key] = next
+        // A receipt arriving while this item is being written can queue a new read.
+        this.pendingHumanInputProjections.delete(id)
+        try {
+          await this.serializeInputConversationWrite(id, async () => {
+            signal.throwIfAborted()
+            const observed = await this.messageQueue.readConversationInput(key, signal)
+            signal.throwIfAborted()
+            if (!observed || !isDeepStrictEqual(observed.entry.intent.key, key) ||
+                observed.entry.intent.source.kind !== 'prompt' || observed.entry.intent.source.authorHuman !== true) throw new AgentMuxError(
+              'The original saved human input is unavailable for conversation history. Inspect or reopen the original conversation.', 'AGENT_INPUT_READ_UNCONFIRMED')
+            // The enqueue already confirmed original membership. The later control snapshot
+            // reports what history can currently see, without confirming another write.
+            const receipt = await this.readInputAdmission(observed.entry, 'observed', observed.restorationHeld, false)
+            await this.writeInputConversationRecord(observed.entry, observed.entry.recordedAt, observed.origin, receipt, signal)
+          })
+        } catch (error) { if (!signal.aborted) this.publishInputConversationFailure(key, error) }
+      }
+    } finally { this.humanInputProjectionWork = undefined }
   }
 
   private publishInputConversationFailure(key: AgentPromptInputKey, error: unknown): void {
@@ -8913,7 +8957,7 @@ export class AgentMuxClient {
       this.inputWaitingContexts.delete(agentInputJournalKey(ref.key))
     }
     const projection = await this.inspectAgentInput({ key: ref.key })
-    if (projection) await this.publishInputReceipt(projection)
+    if (projection) await this.publishInputReceipt(projection, saved.intent.source.kind === 'prompt' && saved.intent.source.authorHuman === true)
     return receipt
   }
 
@@ -9163,7 +9207,7 @@ export class AgentMuxClient {
         previous: waiting, signal: AbortSignal.any([observed.controller.signal, context.controller.signal])
       })) {
         const receipt = await this.inspectAgentInput({ key: context.ref.key })
-        if (receipt) await this.publishInputReceipt(receipt)
+        if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
       }
     }).catch(error => { if (!observed.controller.signal.aborted && !context.controller.signal.aborted) this.publishInputStartupFailure(session, error) })
   }
@@ -9321,7 +9365,7 @@ export class AgentMuxClient {
     const receipt = admission.committed
       ? await this.readInputAdmission(admission.committed, admission.confirmPersistence ? 'observed' : 'confirmed', false, false)
       : (await this.inspectAgentInput({ key: ref.key }))!
-    await this.publishInputReceipt(receipt)
+    await this.publishInputReceipt(receipt, input.authorHuman === true)
     return receipt
   }
 
@@ -9428,7 +9472,7 @@ export class AgentMuxClient {
             // Keep the durable ref. An explicit rejoin can rebuild its
             // observation without holding a stalled live grant.
             const receipt = await this.inspectAgentInput({ key: context.ref.key }).catch(() => null)
-            if (receipt) await this.publishInputReceipt(receipt)
+            if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
           } finally {
             context.active = false
           }
@@ -9460,7 +9504,7 @@ export class AgentMuxClient {
     if (!sameWait || claim || saved.control.state !== 'enabled' && !(context.continueGate && saved.control.state === 'dispatch-authorized' && saved.control.handoff)) {
       release()
       const receipt = context.storageRetries && saved ? await this.inspectAgentInput({ key }).catch(() => null) : null
-      if (receipt) await this.publishInputReceipt(receipt)
+      if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
       return
     }
     const continuation = this.isRetainedHumanInput(saved.intent) || context.messageContinuation === true || context.scheduledThreadContinuation === true
@@ -9514,7 +9558,7 @@ export class AgentMuxClient {
           if (context.controller.signal.aborted) throw error
           await waiting({ phase: 'authorization', reason: 'author-authorization-needed', wake: 'explicit-rejoin', failure: deliveryFailure(error) })
           const receipt = await this.inspectAgentInput({ key })
-          if (receipt) await this.publishInputReceipt(receipt)
+          if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
           return
         }
         preparationPhase = 'input-coordination'
@@ -9568,7 +9612,7 @@ export class AgentMuxClient {
               await waiting(startup)
               this.observeWaitingInputStartup(context, current, saved.intent.admissionIntent, startup)
               const receipt = await this.inspectAgentInput({ key })
-              if (receipt) await this.publishInputReceipt(receipt)
+              if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
               return
             }
             if (terminalStartup) {
@@ -9628,7 +9672,7 @@ export class AgentMuxClient {
       }
     }
     const receipt = await this.inspectAgentInput({ key })
-    if (receipt) await this.publishInputReceipt(receipt)
+    if (receipt) await this.publishInputReceipt(receipt, context.input.authorHuman === true)
   }
 
   /** Read the original failed invocation, including while its Agent or Runtime is unavailable. */
@@ -10023,7 +10067,8 @@ export class AgentMuxClient {
       const automatic = input.expectedCompletionId !== undefined || input.expectedFutureIntent !== undefined || restoredFrom !== undefined
       const declaredTrigger = inputControl?.recoveryInput && delivered.userContent === AMUX_CONTINUE_MARKER ? 'continuation'
         : delivered.declaredTrigger ?? (automatic && delivered.systemContext ? readAmuxTriggerNote(delivered.systemContext)?.kind : undefined)
-      await this.recordPromptMessageAfterSideEffect(session, operationId, 'Prompt', delivered, 'complete', inputControl?.sourceKey ?? inputKey, undefined, declaredTrigger)
+      await this.recordPromptMessageAfterSideEffect(session, operationId, 'Prompt', delivered, 'complete', inputControl?.sourceKey ?? inputKey,
+        inputControl?.sourceKey?.kind === 'prompt' ? 'controlled-prompt' : undefined, declaredTrigger)
     } finally { releasePreparationObservation?.() }
   }
 
@@ -12310,7 +12355,7 @@ export class AgentMuxClient {
     message: AgentPromptMessageContent,
     status: 'complete' | 'failed' = 'complete',
     inputRef?: AgentPromptInputKey,
-    inputOwner?: 'launch',
+    inputOwner?: 'launch' | 'controlled-prompt',
     declaredTrigger?: AmuxTriggerKind
   ): Promise<void> {
     const now = Date.now()
@@ -12341,6 +12386,8 @@ export class AgentMuxClient {
     // The continuity owner already holds its original launch producer. It is not
     // a journal input, and an unrelated journal observation cannot gate its body.
     if (message.userContent && message.authorHuman && inputRef?.kind === 'prompt' && inputOwner !== 'launch') {
+      // The controlled input lane publishes its settled original receipt after releasing the live wait.
+      if (inputOwner === 'controlled-prompt') return
       try {
         const saved = await this.messageQueue.inspectInput({ key: inputRef })
         if (saved?.intent.source.kind === 'prompt' && saved.intent.source.authorHuman === true) {
