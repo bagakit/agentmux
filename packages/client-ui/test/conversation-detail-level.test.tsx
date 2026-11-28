@@ -31,6 +31,17 @@ async function draw(level: ConversationDetailLevel, value = frame()) {
 }
 function node(id: string) { const row = host.querySelector<HTMLElement>(`[data-native-record-id="${id}"],[data-timeline-id="${id}"]`); expect(row, id).not.toBeNull(); return row! }
 const shown = (node: Element) => !node.closest('[hidden],[inert]')
+function watchArrayEntries<T>(items: T[], observed: (item: T) => boolean) {
+  let reads = 0
+  const value = new Proxy(items, {
+    get(target, key, receiver) {
+      const item = Reflect.get(target, key, receiver)
+      if (typeof key === 'string' && /^\d+$/.test(key) && observed(item)) reads++
+      return item
+    }
+  })
+  return { value, reads: () => reads, reset: () => { reads = 0 } }
+}
 async function openUsageProcess() {
   const usage = [...host.querySelectorAll<HTMLButtonElement>('.wf-head')].find(head => head.textContent?.includes('输出 37 tokens'))!
   if (usage.getAttribute('aria-expanded') === 'false') await act(async () => usage.click())
@@ -75,15 +86,21 @@ it('switches the real shared consumer without hiding turn usage, deleting loaded
 it.each([4, 64])('does not reindex %i unrelated originals when opening local details', async historySize => {
   const history = Array.from({ length: historySize }, (_, index) =>
     item(`retained-${index}`, { kind: 'assistant-message', messagePhase: 'final' }))
-  const value = frame([system, answer, ...history], [])
+  const progress = (id: string) => item(id, { kind: 'assistant-message', messagePhase: 'progress' })
+  const firstProgress = progress('first-progress')
+  const value = frame([system, answer, ...history, firstProgress], [])
+  const historyRecords = watchArrayEntries(value.records, record => record.rawId.startsWith('retained-'))
+  const questionPage = watchArrayEntries(value.page.items, item => item.id.startsWith('retained-'))
   let indexReads = 0
   const originalRecords = value.originalRecords.map(original => original.rawId.startsWith('retained-') ? {
     ...original,
     get records() { indexReads++; return original.records }
   } : original)
-  const accepted = { ...value, originalRecords }
+  const accepted = { ...value, records: historyRecords.value, page: { ...value.page, items: questionPage.value }, originalRecords }
   await draw('simple', accepted)
   expect(indexReads).toBeGreaterThanOrEqual(historySize)
+  expect(historyRecords.reads()).toBeGreaterThanOrEqual(historySize)
+  expect(questionPage.reads()).toBeGreaterThanOrEqual(historySize)
   const answerRow = node('answer'), text = answerRow.querySelector('p')!.firstChild!
   const range = document.createRange()
   range.selectNodeContents(text)
@@ -91,19 +108,27 @@ it.each([4, 64])('does not reindex %i unrelated originals when opening local det
   const control = host.querySelector<HTMLButtonElement>('.conversation-detail-summary button')!
   expect(control.getAttribute('aria-expanded')).toBe('false')
   indexReads = 0
+  historyRecords.reset()
+  questionPage.reset()
   await act(async () => control.click())
   expect(control.getAttribute('aria-expanded')).toBe('true')
   expect(node('answer')).toBe(answerRow)
   expect(getSelection()!.getRangeAt(0)).toBe(range)
   expect(indexReads, 'Local details must not rebuild the accepted original index').toBe(0)
+  expect.soft(historyRecords.reads(), 'Local details must not rescan the accepted display records').toBe(0)
+  expect.soft(questionPage.reads(), 'Local details must not rescan the accepted question page').toBe(0)
 
+  const nextProgress = progress('next-progress')
   const next = item('next', { kind: 'assistant-message', messagePhase: 'final' })
   const linked = { ...snapshot('next-hook'), content: 'Original linked snapshot',
     conversation: { sameEvent: { hostId: 'local', agentSessionId: sid, source: { kind: 'native' as const, ...source, recordId: next.id } } } }
-  const updated = frame([system, answer, ...history, next], [linked])
-  const nextOriginals = updated.originalRecords.filter(original => original.rawId === next.id || original.rawId === linked.id)
+  const updated = frame([system, answer, ...history, firstProgress, nextProgress, next], [linked])
+  const nextOriginals = updated.originalRecords.filter(original => [nextProgress.id, next.id, linked.id].includes(original.rawId))
   await draw('simple', { ...updated, originalRecords: [...originalRecords, ...nextOriginals] })
   expect(indexReads).toBeGreaterThanOrEqual(historySize)
+  expect(node(firstProgress.id).querySelector('[data-message-continuation]')).toBeNull()
+  expect(node(nextProgress.id).querySelector('[data-message-continuation="true"]'),
+    'A new accepted progress message must continue the preceding message').not.toBeNull()
   const original = host.querySelector<HTMLDetailsElement>('[data-original-contribution]')
   expect(original, 'The accepted frame must expose its new linked contribution').not.toBeNull()
   await act(async () => { original!.open = true; original!.dispatchEvent(new Event('toggle')) })

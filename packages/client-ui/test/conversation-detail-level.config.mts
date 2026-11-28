@@ -15,7 +15,11 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-detail-lev
         : mutant === 'rebuild-original-index' && file.endsWith('/components/ConversationView.tsx')
           ? [' : []), [showReading, layout.originalRecords])', ' : []))']
           : mutant === 'keep-old-original-index' && file.endsWith('/components/ConversationView.tsx')
-            ? [' : []), [showReading, layout.originalRecords])', ' : []), [showReading])'] : null
+            ? [' : []), [showReading, layout.originalRecords])', ' : []), [showReading])']
+            : mutant === 'rescan-progress' && file.endsWith('/components/ConversationView.tsx')
+              ? ['}, [showReading, describedRecords])', '})']
+              : mutant === 'rescan-question-page' && file.endsWith('/components/ConversationView.tsx')
+                ? [' : []), [showReading, page, sessionId, reading.executionHostId, questionAnswerContext])', ' : []))'] : null
     if (edit) {
       const [before, after] = edit
       assert.equal(source.split(before).length, 2); loaded = source.replace(before, after)
