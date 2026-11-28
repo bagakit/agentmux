@@ -26,6 +26,16 @@ export default defineConfig({ ...base,
         if (source.split(anchor).length !== 2) throw Error('Missing native public save receipt mutation anchor')
         source = source.replace(anchor, '    clientStateWritten = false')
       }
+      if (mutation === 'open-before-recovery-projection') {
+        const anchor = '        if (warning) throw warning\n        openPersistWrites()'
+        if (source.split(anchor).length !== 2) throw Error('Missing original workbench recovery admission mutation anchor')
+        source = source.replace(anchor, '        openPersistWrites()\n        if (warning) throw warning')
+      }
+      if (mutation === 'bootstrap-shell-before-recovery') {
+        const anchor = ' && (!persistWarning || ownedSpatial.current)'
+        if (source.split(anchor).length !== 2) throw Error('Missing unread legacy workbench seed mutation anchor')
+        source = source.replace(anchor, '')
+      }
       return { code: source, map: null }
     }
     if (mutation === 'checkpoint-waits-for-drain' && file === 'apps/desktop/src/renderer/src/lib/persisted-ui-writer.ts') {

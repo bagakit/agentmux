@@ -405,10 +405,6 @@ describe('store.ts auxiliary fence and queue ownership guards', () => {
     // 手抄——而它会与 lib 那份独立漂移（漏改一处不会红，正是这个缺陷此前的形状）。
     expect(source).not.toMatch(/if\s*\(\s*!\s*\w*[wW]rites\w*\s*\)/)
 
-    // 开闸只能有一个入口。散着直接改标志的写法会绕过这一处，让「谁放行了写入」重新变成 N 处判断。
-    const openCalls = source.match(/openPersistWrites\(\)/g) ?? []
-    // 一处定义 + 启动路径上两个开启点（兜底外壳装好、启动整体失败）。读成功那次已折进投影路径，不再单独开闸。
-    expect(openCalls.length).toBe(3)
-    expect(source).not.toMatch(/workbenchWriteFence\.openWrites\(\)[\s\S]{0,40}workbenchWriteFence\.openWrites\(\)/)
+    // Publication order is proved at startup and at the original native storage retry consumer.
   })
 })

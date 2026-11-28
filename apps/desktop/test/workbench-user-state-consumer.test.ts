@@ -24,7 +24,7 @@ beforeEach(async () => { vi.resetModules(); window.localStorage.clear(); root = 
 afterEach(async () => { dispose?.(); dispose = undefined; vi.restoreAllMocks(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }) })
 
 async function fixture(initial = 'Original unsent draft', unreadable = false, question?: { attempt: DesktopQuestionReplyAttempt; beforeSnapshot?: boolean },
-  queues?: AgentSteerQueueEntry[]) {
+  queues?: AgentSteerQueueEntry[], withSpatialGraph = true) {
   const { useAppStore: store } = await import('../src/renderer/src/store')
   const { api } = await import('../src/renderer/src/lib/api')
   const { createWorkbenchTab } = await import('../src/renderer/src/lib/workbench-tabs')
@@ -41,7 +41,7 @@ async function fixture(initial = 'Original unsent draft', unreadable = false, qu
   store.setState({ config, tabs: { [tab.id]: tab }, layouts: { 'original-workspace': createWorkspaceLayout('original-group', [tab.id]) },
     sessions: [session], activeWorkspaceId: 'original-workspace', agentComposerDrafts: {} })
   const spatial = new AgentMuxSpatialStateStore(join(root, 'spatial-state.json'))
-  await spatial.commit({ expectedRevision: 0, graph: desktopSpatialGraph(store.getState(), []) })
+  if (withSpatialGraph) await spatial.commit({ expectedRevision: 0, graph: desktopSpatialGraph(store.getState(), []) })
   const user = new WorkbenchUserStateStore(join(root, 'workbench-user-state.json'))
   if (question) {
     const key = questionReplyKey(session.id, question.attempt.input)
@@ -472,22 +472,63 @@ it.each(['composer', 'queue', 'editor'])('fenced Quit keeps actual %s input whil
 })
 
 
-it('repairing the original read merges disjoint real early edits before opening the original writer', async () => {
+it('retrying original storage in this window preserves the live workface and merges current and saved input before writing', async () => {
   const f = await fixture('Original protected bytes', true)
+  const { retryOriginalWorkbenchStorage, updateMeshSettingsDraft, prepareRendererUpdate } = await import('../src/renderer/src/store')
+  const { useLauncherState } = await import('../src/renderer/src/lib/launcher-state')
+  const { agentBookmarks, agentBookmarkKey } = await import('../src/renderer/src/lib/agent-bookmarks')
+  const { meshForm } = await import('../src/renderer/src/lib/mesh-settings-draft')
+  const meshBaseline = (runtimeId: string) => ({ owner: { runtimeId, ownerInstanceId: 'original-owner' }, identity: null,
+    revision: 'original-revision', configuration: { role: 'disabled' as const, networkId: runtimeId,
+      members: [], peers: [], advertisedIngress: [], publishers: [], endpointAccess: { allowedClientKeys: [] } }, operation: null })
+  const baseline = meshBaseline('current-mesh'), meshOriginal = meshBaseline('original-mesh')
+  const originalBookmark = { hostId: 'local', agentSessionId: 'original-agent', presentationId: 'original-agent',
+    key: agentBookmarkKey('local', 'original-agent'), label: 'Original bookmark', workspaceName: 'Original workspace',
+    bounds: { x: 0, y: 0, width: 300, height: 200 } }
+  await f.user.write(JSON.stringify({ state: { agentComposerDrafts: { 'original-region': 'Original protected bytes' },
+    meshSettingsDrafts: { 'original-mesh': { baseline: meshOriginal, form: meshForm(meshOriginal.configuration), linkInput: 'Original saved offer' } } }, version: 1,
+    desktopFragments: {
+      launcher: JSON.stringify({ state: { drafts: { 'other-launcher': { prompt: 'Original Launcher draft' } } }, version: 0 }),
+      agentBookmarks: JSON.stringify({ version: 1, bookmarks: [originalBookmark] })
+    } }))
+  await vi.waitFor(() => expect(f.store.getState().sessions.find(value => value.id === f.session.id)?.processState).toBe('running'))
+  const live = f.store.getState()
+  const read = vi.mocked(f.api.ui.readWorkbenchState)
+  const beforeRetry = read.mock.calls.length
+  const submit = vi.spyOn(f.api.sessions, 'submitPrompt')
   f.store.getState().setAgentComposerDraft('new-original-region', 'New authored text during failed read')
-  f.repairRead(); dispose?.(); dispose = await f.store.getState().initialize()
-  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  useLauncherState.getState().setDraft('current-launcher', 'prompt', 'Current Launcher draft')
+  await updateMeshSettingsDraft('current-mesh', () => ({ baseline, form: meshForm(baseline.configuration), linkInput: 'Current incomplete offer' }))
+  const stillFailing = retryOriginalWorkbenchStorage()
+  expect(retryOriginalWorkbenchStorage()).toBe(stillFailing)
+  await expect(stillFailing).rejects.toThrow('Original read unavailable')
+  expect(read.mock.calls.length).toBe(beforeRetry + 1)
+  expect(f.api.ui.writeWorkbenchState).not.toHaveBeenCalled()
+  expect(f.store.getState().tabs['original-tab']).toBe(live.tabs['original-tab'])
+
+  f.repairRead()
+  await retryOriginalWorkbenchStorage()
+  expect(f.store.getState().tabs['original-tab']).toBe(live.tabs['original-tab'])
+  expect(f.store.getState().layouts['original-workspace']).toBe(live.layouts['original-workspace'])
+  expect(f.store.getState().sessions.find(value => value.id === f.session.id)?.control).toEqual(f.session.control)
+  await vi.waitFor(() => expect(agentBookmarks.get().bookmarks).toEqual([originalBookmark]))
+  await vi.waitFor(() => expect(useLauncherState.getState().drafts).toMatchObject({
+    'current-launcher': { prompt: 'Current Launcher draft' }, 'other-launcher': { prompt: 'Original Launcher draft' } }))
   await prepareRendererUpdate('quit')
-  expect(JSON.parse((await f.user.read())!).state.agentComposerDrafts).toEqual({
+  const saved = JSON.parse((await f.user.read())!).state
+  expect(saved.agentComposerDrafts).toEqual({
     'original-region': 'Original protected bytes', 'new-original-region': 'New authored text during failed read' })
+  expect(saved.meshSettingsDrafts).toMatchObject({ 'original-mesh': { linkInput: 'Original saved offer' }, 'current-mesh': { linkInput: 'Current incomplete offer' } })
+  expect(submit).not.toHaveBeenCalled()
   expect(f.api.sessions.stop).not.toHaveBeenCalled()
 })
 
 it('repairing an overlapping unread input preserves both the original file and current authored draft', async () => {
   const f = await fixture('Unknown original saved text', true), original = (await f.user.read())!
   f.store.getState().setAgentComposerDraft('original-region', 'Current new text cannot silently replace unseen text')
-  f.repairRead(); dispose?.(); dispose = await f.store.getState().initialize()
-  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  f.repairRead()
+  const { prepareRendererUpdate, retryOriginalWorkbenchStorage } = await import('../src/renderer/src/store')
+  await expect(retryOriginalWorkbenchStorage()).rejects.toThrow('differs from an edit')
   await expect(prepareRendererUpdate('quit')).rejects.toThrow('Current Desktop input is not yet saved')
   // Independently readable fragments may checkpoint this same document. The
   // original root input remains exact while the conflicting current edit stays live.
@@ -496,5 +537,33 @@ it('repairing an overlapping unread input preserves both the original file and c
   expect(saved).toEqual(held)
   expect(savedQueue).toEqual(originalQueue)
   expect(f.store.getState().agentComposerDrafts['original-region']).toBe('Current new text cannot silently replace unseen text')
+  expect(f.api.sessions.stop).not.toHaveBeenCalled()
+})
+
+it('the original legacy layout can seed Core after a failed read without saving a disposable shell', async () => {
+  const f = await fixture('Original protected bytes', true, undefined, undefined, false)
+  const { retryOriginalWorkbenchStorage, prepareRendererUpdate } = await import('../src/renderer/src/store')
+  const { createWorkbenchTab, addWorkbenchRegion } = await import('../src/renderer/src/lib/workbench-tabs')
+  const { projectPersistedWorkbench } = await import('../src/renderer/src/lib/workbench-persistence')
+  const workspaceId = 'original-workspace'
+  let tab = createWorkbenchTab('legacy-tab', { kind: 'agent', phase: 'attached', regionId: 'legacy-agent', workspaceId, sessionId: f.session.id })
+  tab = addWorkbenchRegion(tab, 'legacy-agent', 'right', { kind: 'launcher', regionId: 'legacy-launcher', workspaceId })
+  const layout = createWorkspaceLayout('legacy-group', [tab.id])
+  const restoredWorkbench = projectPersistedWorkbench({ tabs: { [tab.id]: tab }, layouts: { [workspaceId]: layout } })
+  await f.user.write(JSON.stringify({ version: 1, state: { restoredWorkbench } }))
+  expect(await f.spatial.readForLayout()).toBeNull()
+  expect(f.store.getState().tabs[tab.id]).toBeUndefined()
+  f.repairRead()
+  await retryOriginalWorkbenchStorage()
+  expect(f.store.getState().tabs[tab.id]).toEqual(tab)
+  expect(f.store.getState().layouts[workspaceId]).toEqual(layout)
+  await prepareRendererUpdate('quit')
+  const graph = (await f.spatial.readForLayout())?.graph
+  expect(graph?.tabs).toEqual([expect.objectContaining({ tabId: tab.id })])
+  expect(graph?.regions).toEqual(expect.arrayContaining([
+    expect.objectContaining({ regionId: 'legacy-agent', agentSessionId: f.session.id }),
+    expect.objectContaining({ regionId: 'legacy-launcher', kind: 'launcher' })
+  ]))
+  expect(graph?.layouts[workspaceId]).toEqual(layout)
   expect(f.api.sessions.stop).not.toHaveBeenCalled()
 })
