@@ -239,7 +239,7 @@ try {
       const images = scene === tierGapScene ? ['current', 'tier-original', 'mobile-current', 'mobile-tier-original']
         : tiered ? ['current', 'tier-heads', 'tier-original', 'mobile-current', 'mobile-tier-heads', 'mobile-tier-original'] : directionInput ? ['current', 'original-readable', 'narrow', ...(phase === 'seed' ? ['keyboard-earlier', 'touch-earlier', ...(scene === 'dense' ? ['bounded-return'] : [])] : [])]
         : terminalNeighbor ? ['current', 'terminal-neighbor'] : readingPattern ? ['current', 'ordinary-append'] : continuity ? [] : scene === 'surfaces' ? ['current', 'system', 'collaboration', 'captured-diff', 'captured-original', 'compact-mailbox', 'compact-mailbox-narrow', 'pending-terminal', 'narrow']
-        : scene === 'integrity' ? ['current', 'find-loaded', 'find-code', 'ruler-captured', 'ruler-reopened', 'find-captured', 'narrow']
+        : scene === 'integrity' ? ['current', 'find-loaded', 'find-code', 'group-captured', 'group-reopened', 'find-captured', 'narrow']
           : ['current', 'earlier', 'selected', 'narrow']
       for (const name of images) receipt.visualPaths.push({ path: path.relative(root, path.join(runEvidence, `${scene}-${phase}-${name}.png`)), sha256: hash(await fs.readFile(path.join(runEvidence, `${scene}-${phase}-${name}.png`))) })
     }

@@ -178,8 +178,8 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
           result.preparation = { kind: 'records-appended-without-turn-end', elapsedMs: performance.now() - preparationStarted,
             original: value, turnId: null, rows: seeded.length, boundary: 'No seeded native terminal turn; no completion or semantic convergence is claimed.' }
         }
-        if (scene === 'integrity') await store.applyTimelineMutation({ type: 'append', agentSessionId: session.id,
-          item: integrityCaptured(session.id, Date.now()) })
+        if (scene === 'integrity') for (const item of integrityCaptured(session.id))
+          await store.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item })
         return value
       }
       case 'attach': return await runtime.attachSession(event.sender.id, args[0], args[1] ?? 0, config)

@@ -16,6 +16,7 @@ import { projectPersistedWorkbench } from '../../../src/renderer/src/lib/workben
 import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { draft, surfacePending, sceneRows, appendRow } from './scene.mjs'
+import { integrityReadReceipt } from './integrity.mjs'
 import { tierScenes, tierGapScene, tierReadingInput, tierReadingReceipt } from './tiered-reading.mjs'
 import { acceptedEarlierWindow, earlierRequestWindow } from './earlier-frame.mjs'
 import { observeReadingTasks, POST_EARLIER_OBSERVATION_MS } from './task-observation.mjs'
@@ -150,6 +151,7 @@ for (const method of ['readAgentConversation', 'readConversationChanges'] as con
       mark('read-end', { method, input, window: result.window })
       if (released?.pending === pending) released.returned = { id: result.window.id, revision: result.window.revision }
       reads.push({ method, started, ended: performance.now(), input, window: result.window, records: result.items?.length,
+        ...(setup.scene === 'integrity' ? { integrity: integrityReadReceipt(result) } : {}),
         ...(tierScenes.includes(setup.scene) || setup.scene === tierGapScene ? { tier: tierReadingReceipt(input, result, started) } : {}) })
       return result
     } finally { pendingCalls.delete(pending) }

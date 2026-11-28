@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict'
 import { integrityCode } from './scene.mjs'
+import { fixtureEpoch } from '../../../../../test/fixture-values.mjs'
 
 export const integrityPayload = 'integrity captured original payload'
 export const integrityCapturedId = 'integrity-captured-tool'
-export function integrityCaptured(agentSessionId, recordedAt) {
-  return { id: integrityCapturedId, agentSessionId, kind: 'tool_call', status: 'complete', source: 'agentmux',
+const beforeCapturedId = 'integrity-captured-before', afterCapturedId = 'integrity-captured-after'
+const integrityRecordedAt = fixtureEpoch(1, 96, 500)
+export function integrityCaptured(agentSessionId) {
+  const message = (id, content, at) => ({ id, agentSessionId, kind: 'user_message', status: 'complete', source: 'user',
+    title: content, content, createdAt: at, updatedAt: at })
+  const tool = { id: integrityCapturedId, agentSessionId, kind: 'tool_call', status: 'complete', source: 'agentmux',
     title: 'Original captured reading target', toolName: 'controlled_read', toolInput: '{"original":true}',
-    toolOutput: integrityPayload, createdAt: recordedAt, updatedAt: recordedAt }
+    toolOutput: integrityPayload, createdAt: integrityRecordedAt, updatedAt: integrityRecordedAt }
+  return [message(beforeCapturedId, '请核对下一条原始过程记录。', integrityRecordedAt - 1), tool,
+    message(afterCapturedId, '请保留刚才的过程和来源。', integrityRecordedAt + 1)]
+}
+
+export function integrityReadReceipt(page) {
+  const groups = page.items.flatMap(entry => entry.kind === 'group' && entry.group.sources.includes('captured') ? [entry.group] : [])
+  const records = page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : [])
+    .filter(record => record.reference?.source.kind === 'captured' && record.reference.source.recordId === integrityCapturedId)
+    .map(({ reference, revision, original }) => ({ reference, revision, kind: original.kind }))
+  return { groups, records }
 }
 
 /** The existing private App and original Core records; all actions use native
@@ -92,49 +107,107 @@ export async function exerciseIntegrity({ read, click, shot, until, native, appe
     await ready(`!![...document.querySelectorAll('[role="menuitemradio"]')].find(n=>n.textContent==='All · bounded reading')`)
     await click(`[...document.querySelectorAll('[role="menuitemradio"]')].find(n=>n.textContent==='All · bounded reading')`)
     await ready(`document.querySelector('[aria-label="History window: All"]')&&(()=>{const c=readingProof.consumer();return c&&!c.loading&&!c.inFlight&&!c.watch.binding})()`, 'The original bounded all-time ruler settles without inventing a time domain')
-    const group = `([...document.querySelectorAll('[data-conversation-process-members]')].find(n=>JSON.parse(n.dataset.conversationProcessMembers).some(m=>m.sources.some(reference=>reference.source.kind==='captured'&&reference.source.recordId===${JSON.stringify(integrityCapturedId)}))))`
-    const initial = await read(`(()=>{const n=${group};if(!n)return null;n.dataset.integrityProcessGroup='true';return {expanded:n.querySelector('.wf-head').getAttribute('aria-expanded'),mounted:!!n.querySelector('[data-captured-process-id="${integrityCapturedId}"]')}})()`)
-    assert.deepEqual(initial, { expanded: 'false', mounted: false }, 'The captured original starts in an unread folded process group')
-    const reveal = async () => {
-      await read(`document.querySelector('.activity-ruler__track').focus({preventScroll:true})`)
-      await key('Home', 'Home', 36)
-      await key('End', 'End', 35)
-      const count = await read(`Number(document.querySelector('.activity-ruler__track').getAttribute('aria-valuemax'))`)
-      assert.ok(Number.isInteger(count) && count > 1)
-      for (let step = 0; step < count; step++) {
-        await read('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
-        const shown = await read(`(()=>{const n=document.querySelector('[data-captured-process-id="${integrityCapturedId}"]'),g=document.querySelector('[data-integrity-process-group]'),f=document.querySelector('.activity-feed');if(!n)return null;const r=n.getBoundingClientRect(),v=f.getBoundingClientRect();return g.querySelector('.wf-head').getAttribute('aria-expanded')==='true'&&n.querySelector('.wf-tool-row').getAttribute('aria-expanded')==='true'&&n.textContent.includes(${JSON.stringify(integrityPayload)})&&r.height>0&&r.bottom>v.top&&r.top<v.bottom?{id:n.dataset.capturedProcessId,body:n.querySelector('.wf-native-process__body').textContent,source:n.dataset.messageSourceKey,selected:document.querySelector('.activity-ruler__track').getAttribute('aria-valuenow'),navigationSteps:${step + 1}}:null})()`)
-        if (shown) return shown
-        await key('ArrowLeft', 'ArrowLeft', 37)
-      }
-      assert.fail('Native ruler navigation did not reveal the exact previously folded captured payload')
-    }
-    const first = await reveal()
-    await read(`window.integrityCapturedOriginal=document.querySelector('[data-captured-process-id="${integrityCapturedId}"]')`)
-    await shot('ruler-captured')
-    await click(`document.querySelector('[data-integrity-process-group] .wf-head')`)
-    assert.equal(await read(`document.querySelector('[data-integrity-process-group] .wf-head').getAttribute('aria-expanded')`), 'false')
-    const reopened = await reveal()
-    const sameNode = await read(`document.querySelector('[data-captured-process-id="${integrityCapturedId}"]')===integrityCapturedOriginal`)
+    const locate = selector => `document.querySelector(${JSON.stringify(selector)})`
+    const track = locate('.activity-ruler__track')
+    await read(`${track}.focus({preventScroll:true})`)
+    await key('Home', 'Home', 36)
+    const start = await read(`${track}.getAttribute('aria-valuenow')`)
+    await key('End', 'End', 35)
+    const end = await read(`({value:${track}.getAttribute('aria-valuenow'),max:${track}.getAttribute('aria-valuemax'),focused:document.activeElement===${track}})`)
+    assert.ok(Number(end.max) > 1 && end.value === end.max && end.value !== start && end.focused, 'Native keyboard navigation traverses the already accepted ruler points and keeps focus')
+    result.ruler = { start, end }
+
+    const groupCandidates = await read(`(() => {
+      const accepted = readingProof.consumer()?.accepted;
+      const groups = new Map(readingProof.reads.filter(read => read.window.id === accepted?.id && read.window.revision <= accepted.revision)
+        .flatMap(read => read.integrity.groups.map(group => [group.id, group])));
+      const feed = document.querySelector('.activity-feed');
+      const record = id => [...feed.querySelectorAll('[data-message-source-key]')].find(node =>
+        node.dataset.messageSourceKey === JSON.stringify([readingProof.ids.sessionId, 'captured', id]));
+      const before = record(${JSON.stringify(beforeCapturedId)}), after = record(${JSON.stringify(afterCapturedId)});
+      if (!before || !after) throw Error('Both original messages must bound the unread captured group');
+      return [...feed.querySelectorAll('[data-conversation-process-group]')].flatMap(node => {
+        const group = groups.get(node.dataset.conversationProcessGroup);
+        return group && (before.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          (node.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING) ? [group] : [];
+      });
+    })()`)
+    assert.equal(groupCandidates.length, 1, 'The two original messages delimit exactly one accepted captured group')
+    const [issued] = groupCandidates
+    const group = `[data-conversation-process-group=${JSON.stringify(issued.id)}]`
+    const heading = locate(group + ' .wf-head'), step = `[data-deferred-process-id="${integrityCapturedId}"]`
+    const stepNode = locate(group + ' ' + step), toggle = locate(group + ' ' + step + ' > button')
+    const beforeDisclosure = await read(`(() => {
+      if (readingProof.events.some(event => event.type === 'read-start' &&
+        (event.detail.input.processDetails === 'deferred' || event.detail.input.anchor)))
+        throw Error('The original process headers and body must remain unread until disclosure');
+      return readingProof.events.length;
+    })()`)
+    if (!await read(`${heading}?.checkVisibility() === true`))
+      await click(locate('.conversation-detail-summary > button[aria-expanded="false"]'))
+    const initial = await read(`({expanded:${heading}?.getAttribute('aria-expanded'),headers:${locate(group)}.querySelectorAll('[data-deferred-process-id]').length,
+      original:${locate(group)}.textContent.includes(${JSON.stringify(integrityPayload)})})`)
+    assert.deepEqual(initial, { expanded: 'false', headers: 0, original: false }, 'The original parent summary is still folded and has mounted no step or body')
+    await click(heading)
+    await ready(`${stepNode}?.isConnected && ${toggle}?.getAttribute('aria-expanded') === 'false'`, 'Disclosure reads the original step header without its body')
+    assert.equal(await read(`document.activeElement===${heading}`), true, 'Process disclosure retains the native group control focus')
+    const header = await read(`readingProof.reads.findLast(read => read.window.group?.id === ${JSON.stringify(issued.id)} && read.window.complete && read.integrity.records.length === 1)`)
+    assert.ok(header, 'The group response identifies the exact captured original')
+    assert.deepEqual(header.window.group, { id: issued.id, revision: issued.revision, count: issued.count, offset: 0 })
+    assert.equal(header.input.cursor, issued.read)
+    assert.equal(header.input.processDetails, 'deferred')
+    assert.equal(header.integrity.records[0].kind, 'deferred')
+    const reference = { hostId: 'local', agentSessionId: await read('readingProof.ids.sessionId'), source: { kind: 'captured', recordId: integrityCapturedId } }
+    assert.deepEqual(header.integrity.records[0].reference, reference)
+    const requests = () => read(`readingProof.events.slice(${beforeDisclosure}).filter(event=>event.type==='read-start').map(event=>event.detail)`)
+    const request = (input) => ({ method: 'readAgentConversation', input })
+    assert.deepEqual(await requests(), [request(header.input)], 'Revealing a header starts only the original group request and no body read')
+
+    const view = `(() => {
+      const node=${stepNode},body=node?.querySelector('.wf-native-process__body'),feed=${locate('.activity-feed')};
+      const r=body?.getBoundingClientRect(),v=feed.getBoundingClientRect();
+      return body?.checkVisibility()&&r.height>0&&r.bottom>v.top&&r.top<v.bottom&&body.textContent.includes(${JSON.stringify(integrityPayload)})
+        ? {body:body.textContent,source:node.dataset.messageSourceKey} : null;
+    })()`
+    await click(toggle)
+    const first = await ready(view, 'The exact captured original payload is visible in its own expanded step')
+    const original = await read(`readingProof.reads.findLast(read => read.window.anchor?.record.source.recordId === ${JSON.stringify(integrityCapturedId)})`)
+    assert.deepEqual(original.input.anchor, { record: reference, revision: header.integrity.records[0].revision, frontier: header.window.checkpoint })
+    assert.deepEqual(original.window.anchor, original.input.anchor)
+    assert.equal(await read(`document.activeElement===${toggle}`), true, 'Opening the original payload preserves its step control focus')
+    await read(`window.integrityCapturedOriginal=${stepNode}`)
+    await shot('group-captured')
+    await click(heading)
+    await ready(`${heading}.getAttribute('aria-expanded') === 'false'`)
+    await click(heading)
+    const reopened = await ready(view, 'Reopening the same process restores its previously presented original')
+    const sameNode = await read(`${stepNode}===integrityCapturedOriginal`)
     assert.equal(sameNode, true)
-    await shot('ruler-reopened')
+    assert.deepEqual(reopened, first)
+    await shot('group-reopened')
     await read(`document.querySelector('.reading-find__content').focus({preventScroll:true})`)
     await key('f', 'KeyF', 70, 4)
     await ready(`document.activeElement===document.querySelector('.reading-find__tools input')`)
     const payloadCount = await query(integrityPayload)
     assert.equal(payloadCount.total, 1, 'The shared captured payload is searchable once under its original record')
     await key('Enter', 'Enter', 13)
-    await ready(`(()=>{const h=[...CSS.highlights].find(([name])=>name.endsWith('-current'));return h&&[...h[1]].some(r=>r.toString()===${JSON.stringify(integrityPayload)}&&r.startContainer.parentElement.closest('[data-captured-process-id="${integrityCapturedId}"]'))})()`, 'Find highlights the exact captured tool payload')
+    await ready(`(()=>{const h=[...CSS.highlights].find(([name])=>name.endsWith('-current'));return h&&[...h[1]].some(r=>r.toString()===${JSON.stringify(integrityPayload)}&&r.startContainer.parentElement.closest(${JSON.stringify(step)})===integrityCapturedOriginal)})()`, 'Find highlights the exact captured tool payload')
     await shot('find-captured')
     await key('Escape', 'Escape', 27)
-    await ready(`!document.querySelector('.reading-find__tools')`)
-    result.captured = { initial, first, reopened, sameNode, payloadCount }
-    const beforeReturn = await read(tailGeometry)
+    await ready(`!document.querySelector('.reading-find__tools')&&document.activeElement===integrityOpener`)
+    assert.deepEqual(await requests(), [request(header.input), request(original.input)], 'Opening, reopening, and finding the captured record reads only its group and its exact original')
+    result.captured = { initial, first, reopened, sameNode, payloadCount, group: header.window.group, anchor: original.window.anchor }
+    const beforeReturn = await read(`({ ...${tailGeometry}, eventIndex: readingProof.events.length })`)
     const wheel = await read(`(()=>{const f=document.querySelector('.activity-feed'),r=f.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,deltaY:-f.clientHeight}})()`)
     await native('Input.dispatchMouseEvent', { type: 'mouseMoved', x: wheel.x, y: wheel.y })
     await native('Input.dispatchMouseEvent', { type: 'mouseWheel', ...wheel, deltaX: 0 })
-    const away = await ready(`(()=>{const t=${tailGeometry},n=document.querySelector('.activity-feed__jump');return t.scrollTop<${beforeReturn.scrollTop}&&t.tailDistance>2&&n?.isConnected&&n.checkVisibility()&&!n.disabled&&n.getAttribute('aria-disabled')!=='true'?t:null})()`, 'Native upward reading exposes the original Current control')
-    result.returnToCurrent = { before: beforeReturn, wheel, away }
+    const motion = await ready(`readingProof.events.slice(${beforeReturn.eventIndex}).find(event =>
+      (event.type==='scroll'||event.type==='wheel'&&event.detail.trusted&&event.detail.deltaY===${wheel.deltaY}) &&
+      event.top<${beforeReturn.scrollTop}&&event.height===${beforeReturn.scrollHeight})`, 'The native wheel moves the original viewport before the long body changes its height')
+    // Presenting a long earlier body can advance scrollTop while keeping the
+    // reader away from the same tail. Compare distance in the current layout.
+    const away = await ready(`(()=>{const t=${tailGeometry},n=document.querySelector('.activity-feed__jump');return t.tailDistance>${Math.max(0, beforeReturn.tailDistance)}+2&&n?.isConnected&&n.checkVisibility()&&!n.disabled&&n.getAttribute('aria-disabled')!=='true'?t:null})()`, 'Native upward reading exposes the original Current control')
+    result.returnToCurrent = { before: beforeReturn, wheel, motion, away }
     await click('document.querySelector(".activity-feed__jump")')
     await ready(`(()=>{const t=${tailGeometry};return !t.consumer?.held&&t.tailDistance<=2})()`, 'Current returns the original accepted reading window to its tail')
     result.current = await read(tailGeometry)
