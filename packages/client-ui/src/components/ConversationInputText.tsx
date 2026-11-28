@@ -54,11 +54,11 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   const matching = prefix?.declaredContexts?.findIndex(context => context.inputContext && browserInputContextJson(context.inputContext) === recorded) ?? -1
   const reading = originals ?? (prefix?.protocol ? <ConversationAmuxProtocol declaration={prefix.protocol} />
     : prefix?.packet ? prefix.packet.parts.map((part, index) => part.kind === 'text'
-      ? <Markdown {...markdown} primaryMessageBody={primaryMessageBody} embedIdentity={markdown.embedIdentity ? JSON.stringify([markdown.embedIdentity, 'packet', index]) : undefined} key={index} className="log-turn__packet-text" content={part.text} />
+      ? <Markdown {...markdown} exportBlocks primaryMessageBody={primaryMessageBody} embedIdentity={markdown.embedIdentity ? JSON.stringify([markdown.embedIdentity, 'packet', index]) : undefined} key={index} className="log-turn__packet-text" content={part.text} />
       : <blockquote key={index} className="log-turn__citation"><span className="log-turn__citation-from">{part.from}</span>
         {part.reference ? <code className="log-turn__citation-ref">{part.reference}</code> : null}
-        <Markdown {...markdown} embedIdentity={markdown.embedIdentity ? JSON.stringify([markdown.embedIdentity, 'packet', index]) : undefined} className="log-turn__packet-text" content={part.text} />
-      </blockquote>) : body ? <Markdown {...markdown} primaryMessageBody={primaryMessageBody} content={body} /> : null)
+        <Markdown {...markdown} exportBlocks embedIdentity={markdown.embedIdentity ? JSON.stringify([markdown.embedIdentity, 'packet', index]) : undefined} className="log-turn__packet-text" content={part.text} />
+      </blockquote>) : body ? <Markdown {...markdown} exportBlocks primaryMessageBody={primaryMessageBody} content={body} /> : null)
   const a2a = prefix?.kind === 'references' || prefix?.declaredMessageId !== undefined
   const a2aDetails = a2a && !directEnvelope && !a2aProtocolInMessageDetails ? <ConversationA2AProtocolDetails prefix={prefix} raw={text} showReferences={!originals} /> : null
   const trigger = !a2a && (declaredTrigger ?? prefix?.declaredTrigger)

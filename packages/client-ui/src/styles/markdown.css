@@ -221,3 +221,9 @@ th.md-html-cell { color: var(--text-2); font-weight: 620; }
 /* Code follows the document text size so the reading size scales headings, code and tables together. */
 .md-document .md-code, .md-document .md-block-code code { font-size: .92em; }
 .md-document .md-code-toolbar { font-size: .85em; }
+
+.md-export-block { display: grid; grid-template-columns: minmax(0, auto) auto; justify-content: start; align-items: start; gap: var(--sp-1); min-width: 0; }
+.md-png-action { min-inline-size: 24px; min-block-size: 24px; padding: 0; }
+.md-export-block > .md-png-action { margin-block-start: var(--sp-1); }
+.md-code-toolbar ~ .file-diagram-preview { grid-area: 1 / 1; min-width: 0; }
+@media (pointer: coarse) { .md-png-action { min-inline-size: 44px; min-block-size: 44px; } }

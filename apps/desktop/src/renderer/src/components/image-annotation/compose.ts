@@ -115,7 +115,11 @@ export async function composeScreenshot(input: {
   crop?: NormalizedRect | null
   document?: Document
 }): Promise<BrowserPng> {
-  const composite = renderComposite(input)
+  return encodeScreenshotCanvas(renderComposite(input))
+}
+
+/** Encode an already composed image under the same native PNG transport budget. */
+export async function encodeScreenshotCanvas(composite: HTMLCanvasElement): Promise<BrowserPng> {
   for (const step of SCREENSHOT_DOWNSCALE_STEPS) {
     const output = downscale(composite, step)
     const dataUrl = await pngDataUrl(output)

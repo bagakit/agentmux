@@ -12,6 +12,11 @@ export type ClientUiIconName = 'neutral' | 'working' | 'failed'
 export type ObjectLinkReference = { uri: string; target: AmuxObjectLinkTarget; label?: string }
 export type CapsuleEmbedInput = { uri: string; capsuleId: string; title: string; visible: boolean; presentationKey?: string | undefined }
 export type MarkdownDiagramInput = { code: string; language: 'mermaid' | 'dot' | 'gv' | 'drawio' | 'plantuml'; visible: boolean }
+export type MarkdownPngBlock =
+  | { kind: 'table'; rows: string[][]; align: readonly ('left' | 'right' | 'center' | null)[] }
+  | { kind: 'code'; source: string; language: string; highlighted?: string | undefined }
+  | { kind: 'mermaid'; source: string }
+export type MarkdownPngRequest = { block: MarkdownPngBlock; trigger: HTMLButtonElement }
 export type BrowserSelectionImageInput = { reference: BrowserInputImageReference; visible: boolean; interactive: boolean }
 export type NoteImageInput = { resource: NoteResource | null; src: string; alt: string; title?: string }
 /** Accepted conversation provenance and its original client route are independent facts. */
@@ -75,6 +80,8 @@ export type ClientUiPlatform = ClientUiOverlayHost & {
   renderObjectLink?(reference: ObjectLinkReference): ReactNode
   /** Explicit block-level Capsule embedding; the host owns native document isolation and lifecycle. */
   renderCapsuleEmbed?(input: CapsuleEmbedInput): ReactNode
+  /** Explicit snapshot of the selected reading block. The host owns preview and output. */
+  previewMarkdownPng?(request: MarkdownPngRequest): void
   /** Optional transient diagram presentation. The host owns cancelable, isolated computation. */
   renderMarkdownDiagram?(input: MarkdownDiagramInput): ReactNode
   /** Original Note resource owns relative image reads; no inferred local filesystem. */
@@ -118,6 +125,10 @@ export function useA2AMessageReader(): ClientUiPlatform['readA2AMessage'] {
 /** Standalone Markdown also works without a host adapter, retaining its original text. */
 export function useObjectLinkRenderer(): ClientUiPlatform['renderObjectLink'] {
   return useContext(PlatformContext)?.renderObjectLink
+}
+
+export function useMarkdownPngPreview(): ClientUiPlatform['previewMarkdownPng'] {
+  return useContext(PlatformContext)?.previewMarkdownPng
 }
 
 export function useMarkdownDiagramRenderer(): ClientUiPlatform['renderMarkdownDiagram'] {

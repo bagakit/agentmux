@@ -366,7 +366,7 @@ const GroupMessageBody = memo(function GroupMessageBody({ message, members, open
 }) {
   const recipients = message.participation ? [] : message.deliveries.filter(delivery => !delivery.participation).map(delivery => delivery.moteId)
   const decorate = (body: string) => <MoteGroupMessageText body={body} recipients={recipients} members={members} />
-  return <AgentMarkdown content={message.body} inputMode={message.author.kind === 'human'} className="mote-group__markdown" primaryMessageBody visible={visible}
+  return <AgentMarkdown content={message.body} exportBlocks inputMode={message.author.kind === 'human'} className="mote-group__markdown" primaryMessageBody visible={visible}
     decorateText={decorate} {...(openHttpLink ? { openHttpLink } : {})} />
 })
 

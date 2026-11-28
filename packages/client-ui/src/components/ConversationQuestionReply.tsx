@@ -12,7 +12,7 @@ type Props = Omit<ComponentProps<typeof AgentMarkdown>, 'content'> & {
 export const ConversationQuestionReply = memo(function ConversationQuestionReply({ answers, originalText, ...reading }: Props) {
   return <div className="log-turn__question-reply" data-recorded-question-reply>
     {answers.map((answer, index) => <div key={JSON.stringify([answer.questionId, index])} data-question-id={answer.questionId}>
-      <div className="log-turn__text"><AgentMarkdown {...reading} content={answer.answer} /></div>
+      <div className="log-turn__text"><AgentMarkdown {...reading} exportBlocks content={answer.answer} /></div>
       {answer.prompt ? <details className="log-turn__reply-detail">
         <summary><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />关联问题</summary>
         <p>{answer.prompt}</p>

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useMarkdownCopyText, useMarkdownDiagramRenderer, type MarkdownDiagramInput } from '../platform.js'
+import { useMarkdownCopyText, useMarkdownDiagramRenderer, type MarkdownDiagramInput, type ClientUiPlatform } from '../platform.js'
+import { MarkdownPngButton } from './MarkdownPngButton.js'
 import { ContentCopyButton } from './ContentCopyButton.js'
 import { useVisibleWork } from '../lib/use-visible-work.js'
 import { requestMarkdownRender } from '../lib/markdown-render-job.js'
@@ -13,7 +14,7 @@ export function markdownDiagramLanguage(language?: string | null): MarkdownDiagr
   return normalized === 'mermaid' || normalized === 'dot' || normalized === 'gv' || normalized === 'drawio' || normalized === 'plantuml' ? normalized : normalized === 'puml' ? 'plantuml' : null
 }
 
-export function MarkdownCodeBlock({ code, language, visible = true, readOnly = false }: { code: string; language?: string | null; visible?: boolean; readOnly?: boolean }) {
+export function MarkdownCodeBlock({ code, language, visible = true, readOnly = false, previewPng }: { code: string; language?: string | null; visible?: boolean; readOnly?: boolean; previewPng?: ClientUiPlatform['previewMarkdownPng'] }) {
   const { ref, visible: inView } = useVisibleWork<HTMLDivElement>(visible)
   const renderDiagram = useMarkdownDiagramRenderer()
   const copyText = useMarkdownCopyText()
@@ -48,10 +49,13 @@ export function MarkdownCodeBlock({ code, language, visible = true, readOnly = f
   const markup = useMemo(() => html === undefined ? undefined : { __html: html }, [html])
   useLayoutEffect(() => { committed.current = { owner, html } })
   const reading = useHorizontalReading<HTMLPreElement>(inView, html ?? code)
+  const exportButton = previewPng && (!diagram || diagram === 'mermaid') ? <MarkdownPngButton kind={diagram ?? 'code'} onExport={previewPng}
+    block={() => diagram === 'mermaid' ? { kind: 'mermaid', source: code } : { kind: 'code', source: code, language: language?.trim() || '', highlighted: html }} /> : null
   return <div ref={ref} className="md-code-container" data-reading-find-boundary={diagram && renderDiagram && visible && !readOnly ? true : undefined}>
-    {!diagram && !readOnly && copyText ? <div className="md-code-toolbar">
+    {!readOnly && (exportButton || !diagram && copyText) ? <div className="md-code-toolbar">
       {language?.trim() ? <span className="md-code-toolbar__language" title={language.trim()}>{language.trim()}</span> : null}
-      <ContentCopyButton text={code} identity={language} label="Copy code" className="md-code-toolbar__copy" />
+      {!diagram && copyText ? <ContentCopyButton text={code} identity={language} label="Copy code" className="md-code-toolbar__copy" /> : null}
+      {exportButton}
     </div> : null}
     {inView && diagram && renderDiagram ? renderDiagram({ code, language: diagram, visible: inView }) :
       <pre className="md-block-code md-horizontal-reading" {...reading} aria-label={reading.tabIndex === 0 ? 'Scrollable code' : undefined} {...(language ? { 'data-language': language } : {})}>

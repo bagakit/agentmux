@@ -1,0 +1,9 @@
+.markdown-png-preview {
+  pointer-events: auto; position: fixed; margin: auto; box-sizing: border-box; padding: 0;
+  width: min(960px, calc(100vw - 24px)); height: min(680px, calc(100dvh - 24px));
+  color: var(--text); background: var(--surface-0); border: 1px solid var(--line);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-menu); overflow: hidden;
+}
+.markdown-png-preview::backdrop { background: rgb(11 20 16 / .5); }
+.markdown-png-preview__loading { height: 100%; display: grid; align-content: center; justify-items: center; gap: var(--sp-3); padding-inline: var(--sp-5); }
+.markdown-png-preview__loading > div { display: flex; gap: var(--sp-2); }

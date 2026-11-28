@@ -11,8 +11,9 @@ import { parseHttpLinkUrl } from '../lib/link-url.js'
 import { MarkdownOutline } from './MarkdownOutline.js'
 import { MarkdownReadingLayoutControl, type MarkdownReadingLayout } from './MarkdownReadingLayout.js'
 import { objectLinkReference, splitObjectLinkReferences } from '../lib/object-link-reference.js'
-import { useObjectLinkRenderer, useMarkdownDiagramRenderer, useCapsuleEmbedRenderer, type ClientUiPlatform } from '../platform.js'
+import { useObjectLinkRenderer, useMarkdownDiagramRenderer, useMarkdownPngPreview, useCapsuleEmbedRenderer, type ClientUiPlatform } from '../platform.js'
 import { MarkdownCodeBlock, markdownDiagramLanguage } from './MarkdownCodeBlock.js'
+import { MarkdownPngButton } from './MarkdownPngButton.js'
 import { MarkdownMath } from './MarkdownMath.js'
 import { ConversationImageCollection } from './ConversationImageCollection.js'
 import { markdownImageReferences, pastedMarkdownImageReference } from '../lib/conversation-image-references.js'
@@ -62,6 +63,7 @@ type InlineContext = {
   readOnly: boolean
   readOnlyImages: boolean
   visible: boolean
+  previewPng?: ClientUiPlatform['previewMarkdownPng']
   hasDiagramRenderer: boolean
   embedCapsules: boolean
   embedIdentity?: string | undefined
@@ -221,14 +223,25 @@ function textOnlyLinkLabel(nodes: InlineNode[]): boolean {
     (node.kind === 'strong' || node.kind === 'emphasis' || node.kind === 'strike' || node.kind === 'html-mark') && textOnlyLinkLabel(node.children))
 }
 
+function tableCellText(nodes: InlineNode[]): string {
+  return nodes.map(node => 'children' in node ? tableCellText(node.children) : 'text' in node ? node.text :
+    node.kind === 'break' ? '\n' : node.kind === 'image' ? node.alt || node.href : String(node.number)).join('')
+}
+
 function MarkdownTable({ node, context }: { node: Extract<BlockNode, { kind: 'table' }>; context: InlineContext }) {
   const viewport = useVisibleWork<HTMLTableElement>(context.visible && !context.readOnly)
   const reading = useHorizontalReading<HTMLDivElement>(viewport.visible, node)
-  return <div className="md-table-scroll md-horizontal-reading" {...reading} aria-label={reading.tabIndex === 0 ? 'Scrollable table' : undefined}>
+  const table = <div className="md-table-scroll md-horizontal-reading" {...reading} aria-label={reading.tabIndex === 0 ? 'Scrollable table' : undefined}>
     <table ref={viewport.ref} className="md-table"><thead><tr>{node.header.map((cell, index) => <th key={index}
       {...(node.align[index] ? { 'data-align': node.align[index] } : {})}><Inline nodes={cell} context={context} /></th>)}</tr></thead>
       <tbody>{node.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, index) => <td key={index}
         {...(node.align[index] ? { 'data-align': node.align[index] } : {})}><Inline nodes={cell} context={context} /></td>)}</tr>)}</tbody></table>
+  </div>
+  if (!context.previewPng) return table
+  return <div className="md-export-block">{table}
+    <MarkdownPngButton kind="table" onExport={context.previewPng} block={() => ({
+      kind: 'table', align: node.align, rows: [node.header, ...node.rows].map(row => row.map(cell => tableCellText(cell)))
+    })} />
   </div>
 }
 
@@ -351,7 +364,7 @@ function Block({ node, context, path, topLevel = false }: { node: BlockNode; con
       <Inline nodes={node.children} context={context} /></Heading>
       {context.embedCapsules ? <MarkdownCapsuleReferences references={capsuleBlockReferences(node.children)} context={context} path={path} /> : null}</>
   }
-  if (node.kind === 'code') return <MarkdownCodeBlock code={node.text} language={node.language} visible={context.visible && !context.readOnly} readOnly={context.readOnly} />
+  if (node.kind === 'code') return <MarkdownCodeBlock code={node.text} language={node.language} visible={context.visible && !context.readOnly} readOnly={context.readOnly} previewPng={context.previewPng} />
   if (node.kind === 'math') return <MarkdownMath expression={node.text} source={node.source} display visible={context.visible && !context.readOnly} />
   if (node.kind === 'list') {
     const Tag = node.ordered ? 'ol' : 'ul'
@@ -416,6 +429,8 @@ type AgentMarkdownProps = {
   renderImage?: RenderMarkdownImage
   /** Reveal one explicitly located original body, without changing semantic disclosures. */
   reveal?: boolean
+  /** Conversation blocks may use a supplied host image export. */
+  exportBlocks?: boolean
   /** Inline message prose or answer text participates in the active reader's tail priority. */
   primaryMessageBody?: boolean
   /** Document reading layout owned by the Host; only an interactive file document offers it. */
@@ -430,6 +445,7 @@ export function AgentMarkdown(props: AgentMarkdownProps) {
     workspaceRoot = '', homeDir = '', sourcePath, documentMode = false, inputMode = false, readOnly = false,
     readOnlyImages = false, renderWorkspaceImage, renderImage, outline = false, visible = true, reveal = false, embedIdentity, readingLayout, renderCard } = props
   const renderObjectLink = useObjectLinkRenderer()
+  const previewPng = useMarkdownPngPreview()
   const hasDiagramRenderer = Boolean(useMarkdownDiagramRenderer())
   const embedCapsules = Boolean(useCapsuleEmbedRenderer() && embedIdentity && !readOnly && !documentMode)
   const opensHttpLinks = Boolean(openHttpLink && !readOnly)
@@ -450,7 +466,7 @@ export function AgentMarkdown(props: AgentMarkdownProps) {
       return value
     }
   }, [content, parseMode, opensHttpLinks, embedCapsules, previewCards])
-  const context: InlineContext = { openHttpLink, workspaceRoot, homeDir, documentMode, inputMode: isInput, readOnly, readOnlyImages, visible, hasDiagramRenderer, embedCapsules, embedIdentity, decorateText: props.decorateText, renderCard,
+  const context: InlineContext = { openHttpLink, workspaceRoot, homeDir, documentMode, inputMode: isInput, readOnly, readOnlyImages, visible, previewPng: props.exportBlocks && !readOnly && !documentMode ? previewPng : undefined, hasDiagramRenderer, embedCapsules, embedIdentity, decorateText: props.decorateText, renderCard,
     ...(!readOnly && !documentMode && renderObjectLink ? { renderObjectLink } : {}),
     ...(sourcePath ? { sourcePath } : {}), ...(!readOnly && openWorkspaceFile ? { openWorkspaceFile } : {}),
     ...((!readOnly || readOnlyImages) && readPastedImage ? { readPastedImage } : {}), ...(!readOnly && renderWorkspaceImage ? { renderWorkspaceImage } : {}),

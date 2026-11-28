@@ -1,8 +1,8 @@
-import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
+import { ClientUiProvider, type ClientUiPlatform, type MarkdownPngRequest } from '@agentmux/client-ui/platform'
 import type { ConversationSenderDetails } from '@agentmux/client-ui/conversation-speaker'
 import { resolveConversationDetailLevel } from '@agentmux/client-ui/conversation-detail-level'
 import { resolveConversationShowSendReceipts, resolveConversationConfirmedSendReceipt } from '@agentmux/client-ui/conversation-send-receipts'
-import { lazy, Suspense, useContext, useMemo, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { desktopElementVisible } from '../lib/desktop-presentation'
@@ -25,6 +25,7 @@ import { terminalLinkModifierOpensSystemBrowser } from '../lib/terminal-link-ges
 import type { ConnectionApplication } from '@agentmux/core/connections'
 import { SettingsNavigation } from './SettingsNavigation'
 
+const MarkdownPngPreview = lazy(() => import('./MarkdownPngPreview').then(module => ({ default: module.MarkdownPngPreview })))
 const DiagramFilePreview = lazy(() => import('./file-preview/DiagramFilePreview').then(module => ({ default: module.DiagramFilePreview })))
 const DotFilePreview = lazy(() => import('@agentmux/editor-extensions/ui/DotFilePreview').then(module => ({ default: module.DotFilePreview })))
 const DrawioFilePreview = lazy(() => import('./file-preview/DiagramFilePreview').then(module => ({ default: module.DrawioFilePreview })))
@@ -118,17 +119,22 @@ const desktopPlatform: ClientUiPlatform = {
 
 /** Electron IO, the Desktop identity surface and its workface focus policy stay in this client. */
 export function DesktopClientUiProvider({ children, document: presentationDocument }: { children: ReactNode; document?: Document }) {
+  const [png, setPng] = useState<MarkdownPngRequest | null>(null)
   const detailLevel = useAppStore(state => state.config?.appearance.conversationDetailLevel)
   const selfName = useAppStore(state => state.config?.profile?.displayName?.trim())
   const showSendReceipts = useAppStore(state => state.config?.appearance.conversationShowSendReceipts)
   const confirmedSendReceipt = useAppStore(state => state.config?.appearance.conversationConfirmedSendReceipt)
   const contextDocument = useWorkbenchDocument()
   const ownerDocument = presentationDocument ?? contextDocument
-  const platform = useMemo<ClientUiPlatform>(() => ({ ...desktopPlatform, ownerDocument, conversationDetailLevel: resolveConversationDetailLevel(detailLevel),
+  const platform = useMemo<ClientUiPlatform>(() => ({ ...desktopPlatform, ...(typeof __AGENTMUX_WEB_PREVIEW__ === 'undefined' || !__AGENTMUX_WEB_PREVIEW__ ? { previewMarkdownPng: setPng } : {}), ownerDocument, conversationDetailLevel: resolveConversationDetailLevel(detailLevel),
     ...(selfName ? { conversationSelfName: selfName } : {}),
     conversationShowSendReceipts: resolveConversationShowSendReceipts(showSendReceipts),
     conversationConfirmedSendReceipt: resolveConversationConfirmedSendReceipt(confirmedSendReceipt),
     overlayContainer: () => resolveOverlayContainer(undefined, ownerDocument)
   }), [ownerDocument, detailLevel, selfName, showSendReceipts, confirmedSendReceipt])
-  return <CapsuleQuestionEditorsContext.Provider value={capsuleQuestionEditors}><ClientUiProvider platform={platform}>{children}</ClientUiProvider></CapsuleQuestionEditorsContext.Provider>
+  return <CapsuleQuestionEditorsContext.Provider value={capsuleQuestionEditors}><ClientUiProvider platform={platform}>{children}
+    {png ? <Suspense fallback={<span role="status">Preparing PNG preview…</span>}>
+      <MarkdownPngPreview request={png} onClose={() => setPng(null)} />
+    </Suspense> : null}
+  </ClientUiProvider></CapsuleQuestionEditorsContext.Provider>
 }
