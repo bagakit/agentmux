@@ -39,6 +39,7 @@ describe('Original captured transaction metadata', () => {
             expect(event).toBeDefined();
             const projected = applyAgentTimelineEvent(reading, event);
             expect(projected.gap).toBe(false);
+            expect(projected.inputsChanged).toBe(false);
             reading = projected.snapshot;
             const actual = await f.store.loadTimeline(sid);
             expect(reading).toEqual({ ...actual, sourceHostId: host });
@@ -56,6 +57,22 @@ describe('Original captured transaction metadata', () => {
         if (kind === 'file') {
             const reopened = new AgentMuxFileAgentSessionStore(f.path);
             expect(await reopened.loadTimeline(sid)).toEqual(await f.store.loadTimeline(sid));
+        }
+    });
+    it('reports both directions of a committed kind change and updates without a kind', async () => {
+        const f = await fixture('memory');
+        let reading = { ...await f.store.loadTimeline(sid), sourceHostId: host };
+        for (const [index, kind] of (['user_message', 'assistant_message', 'assistant_message', 'user_message', 'update'] as const).entries()) {
+            const updatedAt = _historyFixtureEpoch(0, 0, index + 1), content = `Observed revision ${index}`;
+            const commit = await f.store.applyTimelineMutation(kind === 'update'
+                ? { type: 'update', agentSessionId: sid, itemId: item().id, updatedAt, content }
+                : { type: 'upsert', agentSessionId: sid, item: item(item().id, { kind, updatedAt, content }) });
+            const event = emitted(commit)[0]!, result = applyAgentTimelineEvent(reading, event);
+            expect(result.gap).toBe(false);
+            expect(result.inputsChanged).toBe(index !== 2);
+            expect(result.snapshot.items[0]!.content).toBe(content);
+            expect(applyAgentTimelineEvent(result.snapshot, event).inputsChanged).toBe(false);
+            reading = { ...result.snapshot, sourceHostId: host };
         }
     });
     it('keeps independent numeric revision and sequence after original legacy handover', async () => { const f = await fixture('file', true), before = { ...await f.store.loadTimeline(sid), sourceHostId: host }, commit = await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: item() }); expect(commit.revision).toBe(32); expect(commit.stream.sequence).toBe(1); expect(applyAgentTimelineEvent(before, emitted(commit)[0]!).gap).toBe(false); });
