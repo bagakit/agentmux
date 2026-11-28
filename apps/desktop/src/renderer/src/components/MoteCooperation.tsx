@@ -25,6 +25,9 @@ import { resolveMoteDefaultConversation, moteDefaultCatalog, useMoteDefaultConve
 import { MoteConversationBrowser } from './MoteConversationBrowser'
 import { MoteThreadHeading } from './MoteThreadNavigation'
 import { FocusListLine } from './FocusListLine'
+import { FocusTaskListContent } from './FocusTaskListContent'
+import { agentContextForSession } from '../lib/focus-context'
+import { originalSessionNameMetadata } from '../lib/session-name-metadata'
 import { MoteSessionConversation } from './MoteSessionConversation'
 import '../styles/mote-cooperation.css'
 import { agentActivityRemainingMs } from '@agentmux/core/agent-status'
@@ -81,6 +84,12 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   const sessions = useObservedAppStore('workbenchTab', active, consumer, useShallow(state => {
     return Object.fromEntries(members.map(member => [member.key, moteMemberSnapshot(member, facts.tabs, state.sessions)]))
   }))
+  const threadSessionIds = useMemo(() => Object.values(sessions).flatMap(session => session ? [session.id] : []), [sessions])
+  const threadConsumer = useMemo(() => ({ sessionIds: presentation === 'threads' && active ? threadSessionIds : [], navigation: false, sessionActivityTime: true }),
+    [active, presentation, threadSessionIds])
+  const threadFacts = useObservedAppStore('workbenchTab', active, threadConsumer, useShallow(state => presentation === 'threads' && active ? {
+    names: state.agentNames, timelines: state.timelines, metadata: state.sessionNameMetadata
+  } : null))
   const defaults = useMoteDefaultConversation(scope.topic, scope.workspace.id, active)
   const saved = scope.topic.quickMode?.status === 'saved' ? scope.topic.quickMode.defaults.conversation : undefined
   const dialogue = useMoteDialogueView()
@@ -259,19 +268,31 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
       onClose={() => setEditing(false)} returnFocus={() => trigger.current} /> : null
   if (presentation === 'threads') {
     const choices = ordered.map(member => {
-      const observed = sessions[member.key], request = requestFor(member), name = title(member)
+      const observed = sessions[member.key], request = requestFor(member)
+      let confirmed = observed
+      if (observed?.pendingInteraction && !request) {
+        const { pendingInteraction: _stale, ...session } = observed
+        confirmed = session
+      }
+      const context = confirmed && threadFacts ? agentContextForSession(
+        confirmed, threadFacts.timelines[confirmed.id], threadFacts.names[confirmed.id], undefined, scope.topic.id,
+        originalSessionNameMetadata(threadFacts.metadata, confirmed.control)?.promptTitle
+      ) : null
+      const name = context?.name ?? title(member)
       const hostId = member.hostId ?? observed?.control.hostId
-      const detail = request ? request.kind === 'permission' ? request.title || '请求权限' : '等你回答' : observed ? sessionStatusLabel(observed) : '状态未确认'
       const takeover = observed?.creation?.takeover
       const promotedHere = takeover?.nature === 'promotion' && takeover.destination.organization?.reference.spaceId === spaceId
       const origin = promotedHere ? takeover.source.organization : null
       const provenance = promotedHere
         ? origin?.kind === 'project' ? `晋升接手 · 原项目 ${origin.title}` : '晋升接手'
         : null
+      const relationship = [isPrimary(member) ? '最后确认的主 Agent' : null, provenance].filter(Boolean).join(' · ')
       return { id: member.key, title: name,
-        row: <span data-mote-member={member.agentSessionId} data-member-host={hostId ?? ''}><FocusListLine title={name}
-          identity={observed ? <ResolvedAgentAvatar label={observed.label} providerId={observed.providerId} state={observed.status.state} size={22} /> : <Team size={18} />}
-          supporting={<span className="focus-task-list__summary">{[isPrimary(member) ? '最后确认的主 Agent' : null, provenance, detail].filter(Boolean).join(' · ')}</span>} /></span>,
+        row: <span data-mote-member={member.agentSessionId} data-member-host={hostId ?? ''}>
+          {context ? <FocusTaskListContent context={context} visible={active} /> : <FocusListLine title={name} identity={<Team size={18} />}
+            supporting={<span className="focus-task-list__summary">状态未确认</span>} />}
+          {relationship ? <span className="focus-task-list__detail">{relationship}</span> : null}
+        </span>,
         actions: member.locations.length === 1 ? <Button type="button" onClick={() => open(member.locations[0]!)}>在工作区打开</Button>
           : <details className="mote-conversation-browser__locations"><summary>原工作位置</summary>{member.locations.map((location, index) => <Button type="button" key={JSON.stringify(location)} onClick={() => open(location)}>位置 {index + 1}</Button>)}{!member.locations.length ? <span>原位置未确认</span> : null}</details>,
         conversation: (visible: boolean) => hostId ? <MoteSessionConversation hostId={hostId} agentSessionId={observed?.control.agentSessionId ?? member.agentSessionId} identity={'mote-member:' + member.key} active={visible} />
