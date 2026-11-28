@@ -6,7 +6,8 @@ import { defineConfig } from 'vitest/config'
 const root = resolve(import.meta.dirname, '../../..')
 const targets = {
  'raw-input-projection': { path: 'apps/desktop/src/renderer/src/lib/session-user-messages.ts', from: 'view.reading?.inputs ?? []', to: 'view.reading?.records.flatMap(record => record.input ? [record.input] : []) ?? []' },
- 'forget-coalescence': { path: 'packages/core/src/conversation.ts', from: 'next.event.coalesces?.some(edge => edge.fromEventIds.includes(prior.event.id))', to: 'false' }
+ 'forget-coalescence': { path: 'packages/core/src/conversation.ts', from: 'next.event.coalesces?.some(edge => edge.fromEventIds.includes(prior.event.id))', to: 'false' },
+ 'eager-source-projection': { path: 'apps/desktop/src/renderer/src/lib/session-user-messages.ts', from: 'get sourceMessages() { return readSourceMessages() }', to: 'sourceMessages: readSourceMessages()' }
 }
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-input-entity-recap',
  plugins: [...base.plugins ?? [], { name: 'conversation-input-entity-source-proof', enforce: 'pre', transform(source, id) {
@@ -21,6 +22,11 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-input-enti
     if (source.split(edit.from).length !== 2) throw Error('Missing unique input entity mutation target')
     code = source.replace(edit.from, edit.to)
    }
+  }
+  if (path === 'packages/core/src/conversation.ts') {
+   const original = '    const original = record.original, item = original.item'
+   if (code.split(original).length !== 2) throw Error('Missing unique record projection')
+   code = code.replace(original, "    if (mode === 'reading' && !event) Reflect.get(globalThis, '__amuxObserveOriginalInputProjection')?.()\n" + original)
   }
   const hash = (value: string) => createHash('sha256').update(value).digest('hex')
   if (process.env.AGENTMUX_INPUT_ENTITY_LOADED) appendFileSync(process.env.AGENTMUX_INPUT_ENTITY_LOADED,

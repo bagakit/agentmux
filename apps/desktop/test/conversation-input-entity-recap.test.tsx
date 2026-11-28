@@ -83,6 +83,8 @@ async function opened(scene: Awaited<ReturnType<typeof seed>>) {
 }
 
 it('the real Agent hover consumes one entity while both exact original records and native resource references remain available', async () => {
+ const adaptOriginal = vi.fn()
+ vi.stubGlobal('__amuxObserveOriginalInputProjection', adaptOriginal)
  const scene = await seed([native('native-original', prose, true)], true), { panel, onOpen } = await opened(scene)
  await wait(() => expect(rows(panel)).toHaveLength(1))
  let reading!: ReturnType<typeof useSessionUserMessages>
@@ -96,6 +98,11 @@ it('the real Agent hover consumes one entity while both exact original records a
  const entity = reading.messages[0] as typeof reading.messages[number] & { event: { id: string }; records: Array<{ original: { item: { id: string } } }> }
  expect(entity.event, 'The shared reader must retain the authoritative message entity').toBeDefined()
  expect(entity.id).toBe(reading.conversation.reading!.records[0]!.id)
+ expect(adaptOriginal, 'Reading input entities must not project individual source records').not.toHaveBeenCalled()
+ const originals = reading.sourceMessages
+ expect(originals.map(message => message.rawId).sort()).toEqual(['native-original', 'submission-original'])
+ expect(reading.sourceMessages).toBe(originals)
+ expect(adaptOriginal).toHaveBeenCalledTimes(2)
  expect(entity.source).toEqual({ kind: 'native', providerId: 'claude', nativeSessionId: 'native-main', recordId: 'native-original' })
  expect(entity.contentParts.some(part => part.kind === 'resource' && part.resourceType === 'image')).toBe(true)
  const resource = entity.contentParts.find(part => part.kind === 'resource' && part.resourceType === 'image')!
