@@ -210,6 +210,7 @@ export function advanceCapturedOrder(db: DatabaseSync, { id, stream, change }: C
     const cut = capturedOrderCut(db, id, stream)
     if (!cut || cut.indexed_through === through) return
     if (cut.indexed_through > through) throw failure()
+    let unknownOrder = false
     withProjection(projection => {
       projection.exec('SAVEPOINT advance_captured_order')
       const tree = new CapturedOrderTree(projection, id, stream.epoch)
@@ -221,10 +222,11 @@ export function advanceCapturedOrder(db: DatabaseSync, { id, stream, change }: C
         advanceCoverage(projection, id, stream.epoch, cut, through)
       } else {
         const sequence = Math.min(through, cut.indexed_through + MAX_ORDER_CATCH_UP)
-        if (catchUpCapturedOrder(projection, id, { epoch: stream.epoch, sequence }, cut, tree, root)) throw failure()
+        unknownOrder = catchUpCapturedOrder(projection, id, { epoch: stream.epoch, sequence }, cut, tree, root)
       }
       projection.exec('RELEASE advance_captured_order')
     })
+    if (unknownOrder) throw failure()
   } catch (cause) {
     const detail = cause instanceof AgentMuxError && cause.detail ? cause.detail : String(cause)
     process.emitWarning(`Captured ordering maintenance failed for ${id} at ${stream.epoch}/${through}: ${detail}`,
