@@ -322,10 +322,26 @@ it.each([0, 100, 1000])('initial hidden Focus preserves inputs and consumes the 
 
 it.each([0, 100, 1000])('visible Focus with no Topic Context never builds a Collection directory index (%i extra sources)', async noise => {
   seed(noise); useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id.startsWith('outside-')) }))
+  const original = useAppStore.getState().tabs['cost-original-tab']!
+  const origins = vi.spyOn(focusOrigin, 'focusLaneOrigins')
   observed.reset(); await render(); expect(card('outside-board')).toBeTruthy(); expect(observed.counts.renders).toBeGreaterThan(0)
   expect(reads()).toBe(0); expect(observed.counts.index).toBe(0)
-  expect(observed.counts.categoryComparisons).toBe(0)
+  expect(observed.counts.categoryFindCalls).toBe(0)
+  // The cold shared navigation catalog still projects the complete Category directory.
+  expect(observed.counts.menuCategories).toBeLessThanOrEqual(3 * categories.length)
+  expect(workbenchSelectionCatalog(useAppStore.getState()).tabs.find(tab => tab.tabId === original.id)?.zoneId).toBe(original.space!.zoneId)
   console.log('FOCUS_COST ' + JSON.stringify({ phase: 'no-topic', noise, counts: observed.snapshot() }))
+
+  origins.mockClear(); observed.reset()
+  await act(async () => useAppStore.setState({ surveyCollectedZones: { [original.space!.zoneId]: true } }))
+  expect(origins).toHaveBeenCalled()
+  expect(origins.mock.calls.at(-1)?.[2]).toContainEqual({ zoneId: original.space!.zoneId, name: 'Agent' })
+  expect(observed.counts.menuCategories).toBe(0)
+  expect(card('outside-board')).toBeTruthy()
+
+  const { space, ...legacyTab } = original
+  await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs, [original.id]: legacyTab } })))
+  expect(workbenchSelectionCatalog(useAppStore.getState()).tabs.find(tab => tab.tabId === original.id)?.zoneId).toBe(space!.zoneId)
 })
 
 it('actual related Agent state, Topic title, Topic membership and Category membership each reach the original consumer', async () => {
@@ -635,6 +651,7 @@ it.each([8, 32, 128])('held merging visits Topic entries linearly and preserves 
 
 it('opened actual Category menu performs nonzero guarded lookup and the original clipboard action', async () => {
   seed(100); await render(); const heading = lane('alpha').querySelector<HTMLElement>('.focus-project-lanes__axis')!
+  expect(observed.counts.categoryFindCalls).toBe(0)
   observed.reset()
   await act(async () => { heading.focus(); heading.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, shiftKey: true, key: 'F10' })) })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
