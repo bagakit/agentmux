@@ -146,9 +146,11 @@ export const ConversationView = memo(function ConversationView({
       return { scope: sourceKey, values: new Map(previous.scope === sourceKey ? previous.values : []).set(id, open) }
     })
   }
-  if (page && page.agentSessionId !== sessionId) return null
-  if (describedRecords.length === 0 && !layout.outline?.length && !insertions?.length && projection.coverage.length === 0) return null
-  const originals = new Map(layout.originalRecords.map(record => [record.records![0]!.id, record]))
+  const showReading = (!page || page.agentSessionId === sessionId) &&
+    (describedRecords.length > 0 || Boolean(layout.outline?.length || insertions?.length) || projection.coverage.length > 0)
+  const originals = useMemo(() => new Map(showReading
+    ? layout.originalRecords.map(record => [record.records![0]!.id, record]) : []), [showReading, layout.originalRecords])
+  if (!showReading) return null
   const continuedProgress = new Set<string>()
   let previousProgress: { author: string; turn?: string } | undefined
   for (const record of describedRecords) {
