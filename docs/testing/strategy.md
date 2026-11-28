@@ -260,6 +260,14 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 - **受 Radix `Presence` 管理的入场动画只在 `[data-state='open']` 生效。** 守护测试 `apps/desktop/test/presence-exit-animation.test.ts` 从 Desktop 与共享 UI 包的实际组件源码推导受管节点，集合必须非空，不维护手抄类名，同时保留入场动画的断言，不能靠删动效满足。静态守护不能证明退出动画完成；有意的退出动画须由真实 Native Renderer 证明完成与卸载。
 - **受控表单控件必须有写回口，或显式声明永不接受输入。** 判据直接取自 React 运行时的规则：给了 `value`／`checked`，却既没有 `onChange`／`onInput`，也没有无条件的 `readOnly`／`disabled`，React 会报 "without an `onChange` handler … read-only"。受控取值与写回口按定义成对，同样没有例外清单；`defaultValue`、`readOnly`、`disabled` 本身就是判据的另一半。只有无条件的 `disabled` 才算自洽：形如 `disabled={busy !== null}` 的条件禁用在空闲时仍不可写。守护测试 `apps/desktop/test/controlled-input-is-writable.test.tsx` 静态扫描每个组件文件，并把 React 的这句告警接成断言。只用 `renderToStaticMarkup` 的测试不运行 effect、不派发 DOM 事件，抓不到这类交互失效：曾有启动对话框的两个名字输入框删掉 `onChange` 后永久不可写，相关组件测试与 `tsc --noEmit` 仍全绿。事故中的输入框正带着 `disabled={busy !== null}`；若把任何 disabled 算作自洽，这次变异仍会全绿。
 
+## 模块质量门禁
+
+每个由 `pnpm-workspace.yaml` 发现的模块在自身根目录维护 `quality-gate.json`。`checks` 用稳定名称指向真实测试、验证脚本，或 `package.json#scripts.<name>`。引用相对于仓库根，可指向实际验收该模块的跨模块消费者。`coverage` 分别记录 `performance`、`fluency`、`disk`、`memory`。每项列出对应的检查名称，或说明 `notApplicable` 的理由。已有适用维度缺少测试时写 `gap` 和缺失证据，沿[验收分级](#任务验收与假绿防护)确定发布影响。新增或改动的高风险能力须补足相应验收。
+
+每次迭代开始时按 [定向成本方法](#资源与故障证据)审视受影响的维度，沿现有任务验收写清场景、负载、成本判据和命令。完成后核对清单的检查与覆盖，运行 `pnpm verify:quality-gates --update <模块目录>` 并提交该文件。已沿用的检查也要显式刷新。检查命令打印过期的模块；多个模块共同引用的验证入口变更后，各自复核更新。
+
+`pnpm verify:quality-gates` 是本机与 Verify CI 共用的入口。它检查模块是否有清单、命名检查的仓库内路径和脚本成员是否有效，以及 `revision` 是否对应当前内容。指纹由模块文件的 Git 内容身份、检查引用与验收维度生成；忽略构建产物随 Git 排除规则处理。链接到包脚本时使用该脚本的文本。具名验证的实际执行、收集非空、缺口是否可接受，以及结果对应的候选版本，继续由原验证和回执负责。
+
 ## 任务验收与假绿防护
 
 实现 task 判 done 须同时有变异测试和真实产品调用链证明。变异是改坏实际实现，确认对应测试变红；不能只改测试制造红灯。授权变异遵循[授权边界验收](#授权边界验收)。调用链从受影响实现追到 owning 入口及实际产品消费者，核对调用条件、参数和结果，而不是以文件边界或符号是否导出判断。私有 helper 经同文件 owner、原生 helper 协议或模块入口接到实际消费者，可以构成该链；不为取得跨文件命中额外导出、拆文件或增加包装。可用 `rg -n "<symbol>" packages apps` 定位，再沿入口核对生产路径；测试、生成物、接口声明或仅有内部自调用不能单独代替产品消费。没有真实产品路径时仍是竖切未闭合，如实标 blocked。修复用户现场报错的 task 还须把两件事分开取证：用户现场错误的原因，取自现场的原始错误、日志或状态；隔离环境里复现并修好的问题，取自复现条件与修复后的测试结果。隔离环境复现出相同报错，不等于找到了现场原因；隔离复现或局部测试通过，也不能代替用户现场错误已消失的证明，缺少现场证据时写明现场错误是否消失仍未确认。
