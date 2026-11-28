@@ -41,7 +41,7 @@ const changedModule = (rows, mutation) => rows.some(row => row.file === mutation
 async function run(name, mutation, pattern) {
   const resultPath = join(output, name + '.json'), loadedPath = join(output, name + '-loaded.jsonl')
   const listenerTrace = join(output, name + '-listener.jsonl')
-  const env = { ...process.env, SURVEY_OPENING_CLI: join(temporary, 'cli.mjs'), SURVEY_OPENING_LOADED: loadedPath,
+  const env = { ...process.env, AGENTMUX_TEST_OBJECT_CLI: join(temporary, 'cli.mjs'), SURVEY_OPENING_LOADED: loadedPath,
     SURVEY_OPENING_IDENTITY_RUNTIME: identityRuntime, SURVEY_OPENING_TERMINAL_HEADLESS: terminalHeadless,
     SURVEY_COMPOSITION_LISTENER_TRACE: listenerTrace, SYSTEM_OPEN_RECEIPT: join(output, name + '-cases.jsonl'),
     ...(mutation ? { SURVEY_OPENING_MUTATION: JSON.stringify(mutation) } : {}) }

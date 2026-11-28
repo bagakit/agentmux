@@ -11,9 +11,8 @@ const initial = useAppStore.getState()
 let fixture: Awaited<ReturnType<typeof startWorkfaceFixture>>
 beforeEach(async () => {
   vi.restoreAllMocks(); localStorage.clear(); useAppStore.setState(initial, true)
-  const cliEntry = process.env.SURVEY_OPENING_CLI
-  if (!cliEntry) throw new Error('The current-source private CLI is required')
-  fixture = await startWorkfaceFixture(cliEntry)
+  if (!process.env.AGENTMUX_TEST_OBJECT_CLI) throw new Error('The current-source private CLI is required')
+  fixture = await startWorkfaceFixture()
   useAppStore.setState({ surveyPageReferences: [], surveyPageReadRecovery: null, surveyCollectedZones: {}, surveyProfileView: { kind: 'default' } })
 })
 afterEach(async () => {

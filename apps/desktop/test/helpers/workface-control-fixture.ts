@@ -56,7 +56,8 @@ export function protectedFacts() {
     regionCaretFocus: state.regionCaretFocus, selection: state.workbenchSpaceSelection,
     retainedSpatialFocus: state.retainedSpatialFocus, inputPolicy: state.workbenchNavigationInputPolicy })
 }
-export async function startWorkfaceFixture(cliEntry = join(process.cwd(), 'packages/core/bin/amux')) {
+export async function startWorkfaceFixture() {
+  const cliEntry = process.env.AGENTMUX_TEST_OBJECT_CLI ?? join(process.cwd(), 'packages/core/bin/amux')
   const workbench = arrangedWorkbench()
   useAppStore.setState({ config, sessions: [agent(targetSid), agent(neighborSid)], ...workbench, loading: false,
     activeWorkspaceId: 'display', mainSurface: 'board', agentFocus: { execution: { sessionId: neighborSid, history: [{ sessionId: neighborSid, focusedAt: 1 }] }, pmo: { sessionId: null } },
