@@ -5,7 +5,7 @@ import type { ConnectionOffer } from '@agentmux/relay/offer'
 const key = 'agentmux.mobile-update.identity.v1'
 export const mobileUpdateFragment = '#amux-update'
 export function reloadOfferIdentity(offer: ConnectionOffer): string {
-  return JSON.stringify([offer.v, offer.serverId, offer.daemonPublicKeyB64, offer.relay.endpoint, offer.relay.useTls])
+  return JSON.stringify([offer.v, offer.serverId, offer.daemonPublicKeyB64, offer.relay.endpoint, offer.relay.useTls, ...(offer.originPeerId ? [offer.originPeerId] : [])])
 }
 function fingerprint(identity: KeyPair, offer: string, recordId: string | null): string {
   const bytes = new Uint8Array(identity.publicKey.length + identity.secretKey.length)
