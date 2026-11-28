@@ -865,7 +865,45 @@ it('a detached loaded tail accepts the complete append without silently granting
  expect(currentButton()).toBeNull(); expect(requests).toHaveLength(before)
 })
 
-it.each(['same display text', 'foreign source', 'duplicate original position'] as const)('a real %s public read failure retains the original frame and explicit Retry without granting range-bound permission', async failure => {
+it('a real foreign source public read failure retains the displayed revision until the original view can be recovered', async () => {
+ await render(); await followAt(900)
+ const before = sample()!.accepted!, beforeIds = ids()
+ const body = container.querySelector('[data-native-record-id="original-59"]')!
+ const changes = vi.mocked(api.conversation.readConversationChanges), originalChanges = changes.getMockImplementation()!
+ const read = vi.mocked(api.conversation.readAgentConversation), originalRead = read.getMockImplementation()!
+ const release = Promise.withResolvers<void>()
+ let foreignSent = false
+ let recovery: Awaited<ReturnType<typeof read>> | undefined
+ changes.mockImplementation(async (...args) => {
+  const page = await originalChanges(...args)
+  if (foreignSent || !page.items.length) return page
+  foreignSent = true
+  return { ...page, sourceHostId: 'foreign-original-host' }
+ })
+ read.mockImplementation(async (...args) => {
+  const page = await originalRead(...args)
+  if (foreignSent && args[0].view && !recovery) {
+   recovery = page
+   await release.promise
+  }
+  return page
+ })
+ try {
+  await publish(60, 2)
+  await vi.waitFor(() => expect(recovery).toMatchObject({ sourceHostId: 'local', window: { id: before.id, itemCount: 62 } }))
+  expect(recovery!.window.revision).toBeGreaterThan(before.revision)
+  expect(sample()?.accepted).toMatchObject({ id: before.id, revision: before.revision, recordCount: 60 })
+  expect(ids()).toEqual(beforeIds)
+  expect(body.isConnected).toBe(true)
+
+  await act(async () => release.resolve())
+  await waitReading(() => expect(sample()).toMatchObject({ accepted: { id: before.id, recordCount: 62 }, error: null }))
+  expect(ids()).toEqual([...beforeIds, 'original-60', 'original-61'])
+  expect(container.querySelector('[data-native-record-id="original-59"]')).toBe(body)
+ } finally { release.resolve() }
+})
+
+it.each(['same display text', 'duplicate original position'] as const)('a real %s public read failure retains the original frame and explicit Retry without granting range-bound permission', async failure => {
  await render(); await followAt(900)
  const before = inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]!.accepted!
  const body = container.querySelector('[data-native-record-id="original-59"]')!
@@ -877,7 +915,6 @@ it.each(['same display text', 'foreign source', 'duplicate original position'] a
   if (failing && failure === 'same display text') throw new Error(rangeNotice)
   const page = await original(...args)
   if (!failing) return page
-  if (failure === 'foreign source') return { ...page, sourceHostId: 'foreign-original-host' }
   expect(page.items.length).toBeGreaterThan(0)
   return { ...page, items: [...page.items, page.items[0]!], window: { ...page.window, itemCount: page.window.itemCount + 1 } }
  })
