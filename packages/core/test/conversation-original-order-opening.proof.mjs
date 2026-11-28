@@ -814,7 +814,7 @@ async function proveUnconfirmedRoots() {
     await capture(store, 'certified-prefix', 1)
     prepare(db)
     let original = capturedStream(db, agentSessionId)
-    for (const table of ['captured_order_tree_nodes', 'captured_order_roots', 'captured_order_cuts']) {
+    for (const table of ['captured_order_tree_nodes', 'captured_order_roots', 'captured_order_cuts', 'captured_order_witnesses']) {
       db.exec(`CREATE TRIGGER fail_single_projection_write BEFORE ${table === 'captured_order_cuts' ? 'UPDATE' : 'INSERT'} ON ${table}
         BEGIN SELECT RAISE(IGNORE); END`)
       try {
