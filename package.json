@@ -27,6 +27,7 @@
     "test:nightly": "pnpm test:native && pnpm test:security && pnpm test:fuzz && pnpm test:reliability && pnpm test:resources",
     "benchmark:daemon-cutover": "pnpm --filter @agentmux/core benchmark:daemon-cutover",
     "benchmark:daemon-cutover:smoke": "pnpm --filter @agentmux/core benchmark:daemon-cutover:smoke",
+    "lint:test-source-assertions": "node scripts/lint-test-source-assertions.mjs",
     "check": "pnpm typecheck && pnpm test && pnpm build",
     "verify:survey-opening": "node apps/desktop/scripts/verify-survey-opening.mjs",
     "update:renderer": "pnpm --config.enable-pre-post-scripts=true --filter @agentmux/desktop build && node apps/desktop/scripts/update-renderer.mjs",
