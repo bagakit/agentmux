@@ -14,6 +14,7 @@ import { ComposerResubmitGuard, RESUBMIT_WINDOW_MS } from '../src/renderer/src/l
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { useAppStore } from '../src/renderer/src/store'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, type RuntimeEndpointWarning, type RuntimeEvent } from '../src/shared/contracts'
 import { useWorkspaceZoneContext } from '../src/renderer/src/lib/workspace-zone-context'
 import { useLauncherMotePreferences } from '../src/renderer/src/lib/workbench-session-subscriptions'
 import { workbenchNavigationTabs } from '../src/renderer/src/lib/workbench-navigation-catalog'
@@ -1077,6 +1078,115 @@ it.each([1, 29])('retained receipt selectors ignore unrelated input, status and 
     await act(async () => useAppStore.setState({ noticeReadReceipts: { [target.id]: { local: 'read' } } }))
     expect(reads).toEqual({ local: 0, shared: 0 })
   } finally { Reflect.deleteProperty(globalThis, '__agentmuxReceiptSelection') }
+})
+
+function directoryObservation(hostId: string, warning: RuntimeEndpointWarning | null): RuntimeEvent {
+  return { type: 'core', hostId, endpointObservation: { step: 'Reading Session directory', warning },
+    event: { type: 'session-observation-state', observation: { state: warning ? 'unavailable' : 'ready', hasSnapshot: true },
+      evidence: { source: 'agentmux', observedAt: Date.now() } } }
+}
+
+it.each([1, 29])('cleared endpoint observations leave %i mounted pairs and the save writer idle', async count => {
+  const { target, first, show, checkOriginal } = await retainedNoticeScene(count)
+  const ready = directoryObservation(target.hostId, null)
+  const original = useAppStore.getState().runtimeEndpointWarnings
+  expect(original).toEqual([])
+  const write = vi.spyOn(useAppStore.persist.getOptions().storage!, 'setItem')
+  const publish = (event: RuntimeEvent) => act(async () => useAppStore.getState().applyEvent(event))
+  const checkIdle = async (event: RuntimeEvent) => {
+    const prior = useAppStore.getState(), before = checks()
+    await publish(event)
+    const after = checks()
+    const cost = { pane: after.pane - before.pane, composer: after.composer - before.composer,
+      commits: after.commits - before.commits, writes: write.mock.calls.length }
+    console.log('ENDPOINT_CLEAR ' + JSON.stringify({ count, ...cost }))
+    expect(cost).toEqual({ pane: 0, composer: 0, commits: 0, writes: 0 })
+    expect(useAppStore.getState()).toBe(prior)
+  }
+  await checkIdle(ready)
+  const issue: RuntimeEndpointWarning = { hostId: target.hostId, scope: 'observation', step: ready.endpointObservation!.step,
+    availability: 'unverified', code: 'HOSTED_SESSION_OBSERVATION_UNCONFIRMED', message: 'Directory incomplete', recovery: 'Refresh' }
+  const failure = directoryObservation(target.hostId, issue)
+  const beforeFailure = checks()
+  await publish(failure)
+  expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([issue])
+  expect(checks().commits).toBe(beforeFailure.commits)
+  await checkIdle(directoryObservation('another-host', null))
+  const restored: RuntimeEvent = { type: 'core', hostId: target.hostId, endpointObservation: { step: 'Core to ctxmux connection', warning: null },
+    event: { type: 'connection-observation', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
+      evidence: { source: 'agentmux', observedAt: Date.now() } } }
+  await checkIdle(restored)
+  await publish(ready)
+  expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([])
+  await publish(failure)
+  expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([issue])
+  expect(checks().commits).toBe(beforeFailure.commits)
+  expect(write).not.toHaveBeenCalled()
+  await act(async () => useAppStore.getState().setAgentComposerDraft(first.id, 'Save this unrelated draft'))
+  expect(write).toHaveBeenCalled()
+  await show(true)
+  checkOriginal()
+})
+
+it('the unobserved local Region rechecks its original Native repair on exact endpoint changes', async () => {
+  const session = composerSession('original'), tabId = 'tab-original', regionId = 'region-original'
+  const target = { tabId, regionId, agentSessionId: session.id }
+  const tab = createWorkbenchTab(tabId, { kind: 'agent', phase: 'attached', regionId, workspaceId: 'workspace', sessionId: session.id })
+  useAppStore.setState({ sessions: [], tabs: { [tabId]: tab }, pendingAgentLaunches: {}, runtimeEndpointWarnings: [],
+    recoveryCandidates: [{ ...session, agentSessionId: session.id, run: session.control.run }],
+    agentComposerDrafts: { [session.id]: 'Keep this draft' } })
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(async input => input?.observation ? { sources: [], warnings: [] } : [])
+  vi.spyOn(api.sessions, 'onEvent').mockReturnValue(() => {})
+  const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValue(null)
+    .mockResolvedValueOnce(null).mockResolvedValueOnce({ state: 'available', sourceSchema: 6 })
+  const request = vi.spyOn(api.ui, 'requestNativeRuntimeRepair')
+  await dom.render(<SessionPane sessionId={session.id} surfaceKind="agent" interactiveResize={false} visible
+    linkOrigin={{ tabId, regionId, workspaceId: 'workspace' }} />)
+  expect(read).toHaveBeenCalledExactlyOnceWith(target)
+  const observe = (hostId: string, failed: boolean) => {
+    const step = 'Core to ctxmux connection'
+    const observationOrigin = { kind: 'runtime-connection' as const, boundary: 'core-ctxmux' as const }
+    const diagnostic = { code: 'RUNTIME_UNAVAILABLE', message: 'Unconfirmed connection' }
+    return act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId,
+      event: { type: 'connection-observation', state: 'restored', observationOrigin, ...(failed ? { diagnostic } : {}),
+        evidence: { source: 'agentmux', observedAt: Date.now() } },
+      endpointObservation: { step, warning: failed ? { ...diagnostic, observationOrigin, hostId, step, scope: 'observation',
+        availability: 'connected', recovery: 'Refresh' } : null } }))
+  }
+  await observe('other', true)
+  expect(read).toHaveBeenCalledTimes(1)
+  await observe('local', true)
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(read).toHaveBeenLastCalledWith(target)
+  expect(dom.container.querySelector('[data-native-runtime-repair]')).not.toBeNull()
+  await observe('other', false)
+  expect(read).toHaveBeenCalledTimes(2)
+  await observe('local', false)
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(read).toHaveBeenLastCalledWith(target)
+  expect(dom.container.querySelector('[data-native-runtime-repair]')).toBeNull()
+  expect(request).not.toHaveBeenCalled()
+  expect(dom.draft(session.id)).toBe('Keep this draft')
+})
+
+it('distinguishes unknown endpoint warnings and clears the old observation source only with exact evidence', () => {
+  const hostId = 'local', step = 'Core to ctxmux connection'
+  const apply = useAppStore.getState().applyEvent
+  const restored: RuntimeEvent = { type: 'core', hostId, event: { type: 'connection-observation', state: 'restored',
+    observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' }, evidence: { source: 'agentmux', observedAt: Date.now() } } }
+  useAppStore.setState({ runtimeEndpointWarnings: undefined })
+  apply(restored)
+  expect(useAppStore.getState().runtimeEndpointWarnings).toBeUndefined()
+  apply({ ...restored, endpointObservation: { step, warning: null } })
+  expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([])
+  const gap: RuntimeEndpointWarning = { hostId, step: CONNECTION_OBSERVATION_SOURCE_STEP, scope: 'observation',
+    code: 'CONTROL_PROTOCOL_ERROR', message: 'Unconfirmed source', recovery: 'Refresh' }
+  const other = { ...gap, hostId: 'other' }, endpoint = { hostId, step, code: gap.code, message: gap.message, recovery: gap.recovery }
+  useAppStore.setState({ runtimeEndpointWarnings: [other, gap, endpoint, { ...gap, step }] })
+  apply({ ...restored, endpointObservation: { step, warning: null } })
+  expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([other, gap, endpoint])
+  apply({ ...restored, endpointObservation: { step, warning: null, resolvedSteps: [CONNECTION_OBSERVATION_SOURCE_STEP] } })
+  expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([other, endpoint])
 })
 
 it.each([1, 29])('retained Pane intents ignore unrelated publications with %i mounted pairs', async count => {

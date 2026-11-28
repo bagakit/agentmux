@@ -6,6 +6,10 @@ import { defineConfig } from 'vitest/config'
 import base from './vitest.mote-context.config.mts'
 
 const configurationInverses = {
+  'republish-cleared-warning': ['store.ts', 'warnings?.length === retained.length ? warnings : retained', 'retained'],
+  'ignore-local-native-warning': ['components/SessionPane.tsx', "unobservedIdentity && executionHostId === 'local' &&", 'false &&'],
+  'restore-unused-host-warning': ['components/SessionPane.tsx', 'const localNativeWarning = useObservedAppStore',
+    "useObservedAppStore('sessionPane', observationVisible, consumerScope, state => (state.runtimeEndpointWarnings ?? []).some(warning => warning.hostId === executionHostId && warning.availability !== 'connected'))\n  const localNativeWarning = useObservedAppStore"],
   'direct-local-receipts': ['lib/use-service-notices.ts', "const receipts = useObservedAppStore('noticeReceipts', true, RECEIPT_SCOPE,", 'const receipts = useAppStore('],
   'direct-shared-receipts': ['lib/use-service-notices.ts', "const shared = useObservedAppStore('noticeReceipts', true, RECEIPT_SCOPE,", 'const shared = useAppStore('],
   'direct-reveal': ['components/SessionPane.tsx', "const incomingReveal = useObservedAppStore('sessionPane', observationVisible, consumerScope,", 'const incomingReveal = useAppStore('],
