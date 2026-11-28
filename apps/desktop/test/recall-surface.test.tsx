@@ -360,15 +360,28 @@ async function openNotebookMenu() {
   const trigger = dom.container.querySelector<HTMLElement>('[aria-label="Switch notebook"]')!
   expect(trigger).not.toBeNull()
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-  await vi.waitFor(() => expect(document.querySelector('[aria-label="Choose notebook"]')).not.toBeNull())
+  await vi.waitFor(() => {
+    const menu = document.querySelector('[aria-label="Choose notebook"]')
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(menu?.contains(document.activeElement)).toBe(true)
+  })
+  return trigger
 }
 async function openNotebookCreation() {
   await openNotebookMenu()
   await act(async () => document.querySelector<HTMLElement>('[aria-label="New notebook"]')!.click())
 }
 async function switchNotebook(name: string) {
-  await openNotebookMenu()
+  const trigger = await openNotebookMenu()
   await act(async () => document.querySelector<HTMLElement>(`[aria-label="Switch to notebook: ${name}"]`)!.click())
+  // The menu returns focus after unmount. Opening Actions before that handoff
+  // can dismiss it when focus moves back to the notebook selector.
+  await vi.waitFor(() => {
+    expect(trigger.title).toBe(name)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelector('[aria-label="Choose notebook"]')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
 }
 
 async function startNotebookWithPage() {
@@ -429,8 +442,13 @@ async function openNotebookActions() {
   const trigger = dom.container.querySelector<HTMLButtonElement>('[aria-label="Notebook actions"]')!
   expect(trigger).not.toBeNull()
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-  await vi.waitFor(() => expect(document.querySelector('.recall-notebook-actions-menu')).not.toBeNull())
-  return document.querySelector<HTMLElement>('.recall-notebook-actions-menu')!
+  return vi.waitFor(() => {
+    const menu = document.querySelector<HTMLElement>('.recall-notebook-actions-menu')
+    expect(trigger.getAttribute('aria-expanded'), trigger.title).toBe('true')
+    expect(menu?.getAttribute('aria-label')).toBe(trigger.title)
+    expect(menu?.contains(document.activeElement)).toBe(true)
+    return menu!
+  })
 }
 async function requestDeleteNotebook() {
   expect(document.querySelector('[aria-label="Delete notebook"]')).toBeNull()
@@ -952,6 +970,16 @@ it('deletes the selected Notebook only after confirmation and retains the origin
 })
 
 it('reconciles the same Notebook deletion after a lost reply without removing later navigation', async () => {
+  async function dismissDeletion() {
+    const trigger = dom.container.querySelector<HTMLButtonElement>('[aria-label="Notebook actions"]')!
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelector('.recall-notebook-actions-menu')).toBeNull()
+    await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+    await vi.waitFor(() => {
+      expect(document.querySelector('.confirmation-dialog')).toBeNull()
+      expect(document.activeElement).toBe(trigger)
+    })
+  }
   noteTransport(); await renderApp(); await enterSurvey(); await createNotebook('Disposable book')
   const id = useAppStore.getState().recallNotebookId!, original = vi.mocked(api.notebooks.apply).getMockImplementation()!
   vi.mocked(api.notebooks.apply).mockImplementationOnce(async input => { await original(input); throw new Error('Deletion reply lost') })
@@ -959,7 +987,7 @@ it('reconciles the same Notebook deletion after a lost reply without removing la
   await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog [role="status"]')?.textContent).toContain('Deletion reply lost'))
   const first = vi.mocked(api.notebooks.apply).mock.calls.at(-1)![0]
   expect(first.change).toEqual({ kind: 'delete', notebookId: id })
-  await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+  await dismissDeletion()
   expect(dom.container.querySelector('.notebook-change-issue')?.textContent).toContain('Disposable book')
   await switchNotebook('随手记')
   const defaultMenu = await openNotebookActions()
@@ -969,7 +997,7 @@ it('reconciles the same Notebook deletion after a lost reply without removing la
   expect(check).not.toBeNull()
   await act(async () => check!.click())
   expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Disposable book')
-  await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+  await dismissDeletion()
   expect(vi.mocked(api.notebooks.apply).mock.calls.at(-1)![0]).toEqual(first)
   const { changeNotebook } = await import('../src/renderer/src/lib/notebook-library')
   await act(async () => { await changeNotebook({ kind: 'create', notebookId: 'later-book', name: 'Later choice' }, 'later-book-create'); useAppStore.getState().setRecallNotebook('later-book') })
@@ -980,13 +1008,17 @@ it('reconciles the same Notebook deletion after a lost reply without removing la
   expect(retained.textContent).toContain('Disposable book')
   await act(async () => retained.click())
   expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Disposable book')
-  await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+  await dismissDeletion()
   await dom.click('[aria-label="Hide Recall items"]')
   await dom.click('[aria-label="Check notebook deletion"]')
   expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Disposable book')
   await confirmDeleteNotebook()
   await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')).toBeNull())
   expect(vi.mocked(api.notebooks.apply).mock.calls.at(-1)![0].operationId).toBe(first.operationId)
+  const deletions = vi.mocked(api.notebooks.apply).mock.calls.map(([input]) => input).filter(input => input.change.kind === 'delete')
+  expect(deletions.map(({ operationId, change }) => ({ operationId, change }))).toEqual([
+    { operationId: first.operationId, change: first.change }, { operationId: first.operationId, change: first.change }
+  ])
   expect(useAppStore.getState().recallNotebookId).toBe('later-book')
   expect((await api.notebooks.read()).notebooks[id]).toBeUndefined(); healthy()
 })
