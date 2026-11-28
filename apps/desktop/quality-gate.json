@@ -87,7 +87,9 @@
     "remote-application-receipts": "apps/desktop/test/remote-application-access.test.tsx",
     "recovery-input": "apps/desktop/test/session-recovery-actions.test.tsx",
     "restart-target": "apps/desktop/test/session-restart.test.tsx",
-    "file-thumbnail-lifetime": "apps/desktop/test/file-preview-pane.test.tsx"
+    "file-thumbnail-lifetime": "apps/desktop/test/file-preview-pane.test.tsx",
+    "native-context-readings": "apps/desktop/test/agent-context-headroom.test.tsx",
+    "narrow-browser-toolbar": "apps/desktop/test/browser-toolbar-overflow.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -128,7 +130,8 @@
       "knowledge-draft-storage",
       "launcher-render-scope",
       "recovery-input",
-      "file-thumbnail-lifetime"
+      "file-thumbnail-lifetime",
+      "native-context-readings"
     ],
     "fluency": [
       "normal-install-quit",
@@ -188,7 +191,9 @@
       "phone-network",
       "browser-control",
       "remote-application-receipts",
-      "restart-target"
+      "restart-target",
+      "native-context-readings",
+      "narrow-browser-toolbar"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -203,5 +208,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "9662c97107b86355890933bbbc8926265894138d1ecd5cc3ab18f780967e9fa4"
+  "revision": "fe29101608ac7d7d5e588a975d97badea7a5a13b444e04b41e0b956835089e3c"
 }
