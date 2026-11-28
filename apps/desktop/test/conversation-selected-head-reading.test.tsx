@@ -125,9 +125,10 @@ it('actual Activity earlier read keeps a selected unchanged head and commits its
   const viewport = host.querySelector<HTMLElement>('.activity-feed')!, selected = selectHead(viewport)
   await act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Earlier')!.click())
   await vi.waitFor(async()=>{await act(async()=>{});expect(host.textContent).toContain('earlier-user')});expect(read).toHaveBeenCalledTimes(2)
-  expect(read.mock.calls.at(-1)).toEqual([
+  const [session, query, origin, purpose, context, priority, deferIfBusy = false] = read.mock.calls.at(-1)!
+  expect([session, query, origin, purpose, context, priority, deferIfBusy]).toEqual([
     reference.agentSessionId, expect.objectContaining({ limit: 100, cursor: 'original-earlier-cursor' }), source, 'conversation',
-    expect.objectContaining({ descriptor: expect.objectContaining(reference) }), 'interactive'
+    expect.objectContaining({ descriptor: expect.objectContaining(reference) }), 'interactive', false
   ])
   expect(raw).not.toHaveBeenCalled();expect(f.controls.map(control=>control.mock.calls.length)).toEqual([0,0,0,0,0,0])
   expect(host.textContent).toContain('earlier-user')
