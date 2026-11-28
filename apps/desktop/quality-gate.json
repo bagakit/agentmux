@@ -174,7 +174,8 @@
     "mote-thread-recovery": "apps/desktop/test/mote-human-input-contract.test.tsx",
     "focus-former-names": "apps/desktop/test/focus-context-card-interaction.test.tsx",
     "visible-next-screen": "apps/desktop/scripts/verify-conversation-continuity-costs.node-test.mjs",
-    "continuous-direction": "apps/desktop/scripts/fixtures/conversation-progressive-reading/directional-input.test.mjs"
+    "continuous-direction": "apps/desktop/scripts/fixtures/conversation-progressive-reading/directional-input.test.mjs",
+    "history-text-anchor": "apps/desktop/test/conversation-earlier-anchor.test.ts"
   },
   "coverage": {
     "performance": [
@@ -386,7 +387,8 @@
       "channel-bot-selection",
       "focus-former-names",
       "visible-next-screen",
-      "continuous-direction"
+      "continuous-direction",
+      "history-text-anchor"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -402,5 +404,5 @@
       "focus-former-names"
     ]
   },
-  "revision": "dfd290d04b72fd3b28d00790b2e9f4d16cb7baf34088162ce06ba0d0434f49d4"
+  "revision": "b43f24cb6b893fc0feab9dddc4c4b2d1df8024505e080db9902066fb9407ca54"
 }

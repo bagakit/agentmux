@@ -88,7 +88,8 @@
       "terminal-live-queue",
       "history-passage",
       "draft-image-identity",
-      "expired-view-catch-up"
+      "expired-view-catch-up",
+      "reading-activation-cost"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -97,5 +98,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "74b7854ca3dde3ce55d556ab8b400bb858f326d3622aa424946010f1ea3e2e48"
+  "revision": "73c14ba8686cfbc8a6e3b509fcd1aa6df8c82bfac3328bbb209470fcf84fc548"
 }
