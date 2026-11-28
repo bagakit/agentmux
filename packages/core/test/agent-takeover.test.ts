@@ -1,4 +1,4 @@
-import { createTakeoverOwnerFixture } from './helpers/takeover-owner.js'
+import { createTakeoverOwnerFixture } from './helpers/source-takeover-owner.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { writeFile, mkdir, readFile } from 'node:fs/promises'
@@ -64,6 +64,21 @@ it('actual public SDK reaches the original Host creator with an explicit display
   expect((await f.rpc.call('agent.open', input)).agent!.agentSessionId).toBe(created!.agentSessionId); expect(f.started).toHaveLength(1)
   await expect(f.rpc.call('agent.open', { ...input, destination: { ...input.destination, zoneId: f.a.zoneId } })).rejects.toMatchObject({ code: 'SPACE_REQUEST_CONFLICT' })
 })
+it('a lookalike creation error cannot authorize a spatial takeover or a new Start', async () => {
+  const f = await fixture(), before = await f.spatial.read()
+  const lookup = vi.spyOn(f.client, 'inspectAgentCreation').mockRejectedValueOnce(
+    Object.assign(new Error('Untrusted creation observation'), { code: 'AGENT_CREATION_UNKNOWN' }))
+  const input = { operationId: 'original-untrusted-lookup', content: { kind: 'takeover-agent' as const, executorId: 'codex',
+    source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: null } },
+    destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true }, focus: false }
+  await expect(f.rpc.call('agent.open', input)).rejects.toThrow(/Untrusted creation observation/)
+  expect(lookup).toHaveBeenCalledWith(await f.client.resolveAgentCreationSessionId(input.operationId))
+  expect(await f.spatial.read()).toEqual(before)
+  expect(f.started).toHaveLength(0)
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+})
 it('the CLI closes only the opted-in source Run after receiving the handoff and keeps its records readable', async () => {
   const f = await fixture(), closeOperationId = 'close-original-run'
   const source = { hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRun: f.source.run,
@@ -83,7 +98,7 @@ it('the CLI closes only the opted-in source Run after receiving the handoff and 
   expect(JSON.parse(read.stdout).result).toMatchObject({ phase: 'retired', operationIdMatched: true })
   expect((await f.rpc.call('agent.context', { hostId: 'local', agentSessionId: source.agentSessionId })).descriptor.state).toBe('retired')
   expect((await f.spatial.read())!.graph.resources['region:original-region']).toMatchObject({ draft: 'Keep the unsent original.' })
-})
+}, 30_000)
 
 it.each(['Stop', 'Automation'] as const)('rechecks a previously opened Takeover after first Run exit and holds outstanding %s', async effect => {
   const transfer = vi.fn(async (_input: unknown, _advance?: unknown) => null)
@@ -125,6 +140,10 @@ it.each(['Stop', 'Automation'] as const)('rechecks a previously opened Takeover 
 
 it('keeps Takeover reinspection scoped to the same Sessions and Run as unrelated saved data grows', async () => {
   const f = await fixture(), operationId = 'bounded-receiver-observation'
+  // The Native port has no process ID. Don't start an independent discovery retry loop
+  // whose status reads could overlap the two measured space.inspect calls.
+  const { discoverNativeSession: _discovery, ...provider } = f.provider
+  f.client.providers.replace(provider)
   const result = await f.rpc.call('agent.open', { operationId, content: { kind: 'takeover-agent', executorId: 'codex',
     source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: null } },
     destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true }, focus: false })

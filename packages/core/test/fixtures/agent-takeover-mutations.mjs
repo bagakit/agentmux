@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 export const takeoverMutations = {
-  'skip-handoff-close': { path: 'packages/core/src/public-rpc-service.ts', before: 'await this.closeTakeoverSource(report, request.content.source, operationContext)', after: 'report', test: 'the CLI closes only the opted-in' },
+  'trust-lookalike-creation-error': { path: 'apps/host/src/spatial-agent-control.ts', before: "if (!(error instanceof AgentMuxError) || error.code !== 'AGENT_CREATION_UNKNOWN') throw error", after: "if (error.code !== 'AGENT_CREATION_UNKNOWN') throw error", test: 'a lookalike creation error' },
+  'skip-handoff-close': { path: 'packages/core/src/public-rpc-service.ts', before: 'return this.closeTakeoverSource(transferred, request, context)', after: 'return transferred', test: 'the CLI closes only the opted-in' },
   'hide-source-stop-after-recipient-retired': { path: 'packages/core/src/public-rpc-service.ts', before: 'if (!canStopSource && !retiredRecipient && !recipientExited) return report', after: 'if (!canStopSource && !recipientExited) return report', test: 'recipient retirement keeps source Stop evidence independent' },
   'advance-source-stop-after-first-run-exit': { path: 'packages/core/src/public-rpc-service.ts', before: '!agent.creationPersistence && !recipientExited', after: '!agent.creationPersistence', test: 'holds outstanding Stop' },
   'advance-automation-after-first-run-exit': { path: 'packages/core/src/public-rpc-service.ts', before: '!takeoverRecipientExited(agent.takeoverRecipient)', after: 'true', test: 'holds outstanding Automation' },
@@ -12,14 +13,14 @@ export const takeoverMutations = {
   'local-c-caller-unchecked': { path: 'packages/core/src/client.ts', before: 'return await this.createConfiguredHostAgentWithDelivery({ ...input, takeover: original.takeover }, caller)', after: 'return await this.createConfiguredHostAgentWithDelivery({ ...input, takeover: original.takeover })', test: 'trusted spatial composition preserves real caller' },
   'healthy-c-reenters-creator': { path: 'apps/host/src/spatial-agent-control.ts', before: "if (observed.agent || observed.outcome === 'retired' || previous.execution.hostId", after: "if (observed.outcome === 'retired' || previous.execution.hostId", test: 'already confirmed original Agent remains a read' },
   'display-hides-club': { path: 'packages/core/src/agent-takeover.ts', before: "const spaces = new Set(address.zoneId ? graph.bindings.filter(value => value.zoneId === address.zoneId).map(value => value.spaceId) : address.spaceId ? [address.spaceId] : [])", after: "const spaces = new Set(address.spaceId ? [address.spaceId] : [])", test: 'category display selector' },
-  'skip-final-policy': { path: 'apps/host/src/spatial-agent-control.ts', before: 'if (takeoverRequiresPromotion(admission.graph, admission.record.address, takeover.preparation.source)) await assertPromotionEnabled(options.configurationPath)', after: 'if (false) await assertPromotionEnabled(options.configurationPath)', test: 'final admission rechecks exact policy' },
+  'skip-final-policy': { path: 'apps/host/src/spatial-agent-control.ts', before: 'if (currentTarget || takeoverRequiresPromotion(admission.graph, admission.record.address, source)) await assertPromotionEnabled(options.configurationPath)', after: 'if (false) await assertPromotionEnabled(options.configurationPath)', test: 'final admission rechecks exact policy' },
   'unqualified-source': { path: 'packages/core/src/agent-takeover.ts', before: "const zones = new Set(graph.bindings.filter(value => value.spaceId === reference.spaceId).map(value => value.zoneId))", after: "return takeoverOrganization(graph.spaces.find(value => value.spaceId === reference.spaceId), reference.runtimeId); const zones = new Set(graph.bindings.filter(value => value.spaceId === reference.spaceId).map(value => value.zoneId))", test: 'unrelated real Project' },
-  'public-raw-fact': { path: 'packages/core/src/client.ts', before: "if ('takeover' in input) throw new AgentMuxError('Takeover provenance is read only from its original spatial admission.', 'INVALID_CONTROL_REQUEST')", after: 'if (false) throw new Error()', test: 'public execution and direct/Hosted' },
+  'public-raw-fact': { path: 'packages/core/src/client.ts', before: "async createHostAgentWithDelivery(input: AgentMuxHostAgentCreateInput) {\n    if ('takeover' in input || 'derivation' in input)", after: "async createHostAgentWithDelivery(input: AgentMuxHostAgentCreateInput) {\n    if ('derivation' in input)", test: 'public execution and direct/Hosted' },
   'incoming-uses-old-sid': { path: 'packages/core/src/spatial-state.ts', before: "[['incoming', value.execution.runtimeId ?? '', value.agentSessionId]]", after: "[['incoming', value.execution.runtimeId ?? '', value.takeover.source.agentSessionId ?? '']]", test: 'actual CLI opens' },
   'unbound-takeover-recipient': { path: 'packages/core/src/public-rpc-service.ts', before: "input.direction !== 'incoming' || input.subject.agentSessionId !== caller.agentSessionId ||", after: "input.direction !== 'incoming' ||", test: 'the authenticated recipient reads its exact incoming Takeover' },
   'cross-core-is-local': { path: 'packages/core/src/public-rpc-service.ts', before: 'const sameCore = (request.content.agentTarget?.runtimeId ?? current.runtimeId) === identity.runtimeId', after: 'const sameCore = true', test: 'separate execution Core' },
   'source-runtime-ignored': { path: 'packages/core/src/public-rpc-service.ts', before: 'if (origin.expectedRuntimeId !== undefined && origin.expectedRuntimeId !== identity.runtimeId)', after: 'if (false)', test: 'exact source Runtime pin' },
-  'restore-drops-provenance': { path: 'packages/core/src/agent-session-store.ts', before: '...(creation.takeover === undefined ? {} : { takeover: parseAgentTakeoverProvenance(creation.takeover) }),', after: '', test: 'independent reader processes' }
+  'restore-drops-provenance': { path: 'packages/core/src/agent-session-codec.ts', before: '...(creation.takeover === undefined ? {} : { takeover: parseAgentTakeoverProvenance(creation.takeover) }),', after: '', test: 'independent reader processes' }
 }
 export function takeoverSource(relativePath, original, mutant) {
   const selected = mutant && takeoverMutations[mutant]
@@ -27,8 +28,7 @@ export function takeoverSource(relativePath, original, mutant) {
   let loaded = original
   if (selected?.path === relativePath) {
     const count = original.split(selected.before).length - 1
-    // The same public rejection guards both original public creators; mutate the first exact owner.
-    if (count !== (mutant === 'public-raw-fact' ? 3 : 1)) throw new Error('Takeover mutation did not match its exact original owner: ' + mutant)
+    if (count !== 1) throw new Error('Takeover mutation did not match its exact original owner: ' + mutant)
     loaded = original.replace(selected.before, selected.after)
   }
   const sha = value => createHash('sha256').update(value).digest('hex')

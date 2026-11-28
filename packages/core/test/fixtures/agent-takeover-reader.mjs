@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, AgentMuxSpatialStateStore, AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
@@ -21,6 +22,7 @@ let rpc
 try {
   await server.start(); rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   const creation = (await client.readAgentSession(sid))?.creation
+  assert.ok(creation?.takeover?.source, 'The restarted Core must restore the original Takeover source.')
   const incoming = await rpc.call('agent.takeover.ls', { expectedRuntimeId: runtimeId, direction: 'incoming', subject: { runtimeId, agentSessionId: sid } })
   const outgoing = await rpc.call('agent.takeover.ls', { expectedRuntimeId: runtimeId, direction: 'outgoing', subject: { runtimeId: creation.takeover.source.runtimeId, agentSessionId: creation.takeover.source.agentSessionId } })
   const known = await rpc.call('space.inspect', { target: { operationId } })
