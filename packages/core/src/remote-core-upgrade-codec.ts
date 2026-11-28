@@ -1,6 +1,12 @@
+import { createHash } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
 import type { RemoteCoreCurrentObservation, RemoteCoreUpgradeCandidate, RemoteCoreUpgradeCheck, RemoteCoreUpgradeExpected, RemoteCoreUpgradeHost, RemoteCoreUpgradeReceipt,
   RemoteCoreMaintenanceOwner, RemoteCoreMaintenanceObservation, RemoteCoreUpgradeNativeRun, RemoteCoreNativeReplacement } from './remote-core-upgrade.js'
+
+export function remoteCoreUpgradeTargetDigest(host: RemoteCoreUpgradeHost): string {
+  return createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.entries(host).filter(([key]) => key !== 'label').sort(([a], [b]) => a.localeCompare(b))))).digest('hex')
+}
+
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new AgentMuxError('Upgrade DTO has invalid fields.', 'CONTROL_PROTOCOL_ERROR')
   return value as Record<string, unknown>

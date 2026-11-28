@@ -12,7 +12,7 @@ import { assertAgentMuxRuntimeCompatibility } from './ctxmux-run-adapter.js'
 import type { AgentMuxRunState, AgentMuxRuntimeCompatibilityInput } from './types.js'
 import { createPortableCoreArtifact, type PortableCoreArtifact } from './portable-core-artifact.js'
 import { INSPECT_CORE_OWNER, READ_CORE_MAINTENANCE, OWNER_GONE, STAGE_CORE, START_CORE, RELEASE_CORE_SERVICE_START, SELECT_CORE_RELEASE, REPLACE_NATIVE } from './remote-core-upgrade-programs.js'
-import { parseRemoteCoreUpgradeExpected, parseRemoteCoreMaintenanceObservation, parseRemoteCoreMaintenanceShutdown } from './remote-core-upgrade-codec.js'
+import { remoteCoreUpgradeTargetDigest, parseRemoteCoreUpgradeExpected, parseRemoteCoreMaintenanceObservation, parseRemoteCoreMaintenanceShutdown } from './remote-core-upgrade-codec.js'
 
 export type RemoteCoreUpgradeHost = { id: string; kind: 'local'; label: string; tailcat?: { enabled: boolean; keyFile: string; allowedClients: string[] } } | {
   id: string; kind: 'ssh'; label: string; hostname: string; user?: string; port?: number; identityFile?: string
@@ -88,9 +88,7 @@ export type RemoteCoreUpgradeOptions = {
   executionHost?: (host: RemoteCoreUpgradeHost) => ExecutionHost
   artifact?: () => Promise<PortableCoreArtifact>
 }
-export function remoteCoreUpgradeTargetDigest(host: RemoteCoreUpgradeHost): string {
-  return createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.entries(host).filter(([key]) => key !== 'label').sort(([a], [b]) => a.localeCompare(b))))).digest('hex')
-}
+export { remoteCoreUpgradeTargetDigest }
 const UNREADABLE_OPERATION = 'CORE_UPGRADE_OPERATION_UNREADABLE'
 /** Free space kept beyond the state copy: the WAL ceiling of the Native that starts next. */
 const NATIVE_REPLACEMENT_RESERVE_BYTES = 16 * 1024 * 1024

@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-business-codec.js'
-import { parseRemoteCoreHost, parseRemoteCoreUpgradeExpected, parseRemoteCoreUpgradeReceipt } from './remote-core-upgrade-codec.js'
+import { remoteCoreUpgradeTargetDigest, parseRemoteCoreHost, parseRemoteCoreUpgradeExpected, parseRemoteCoreUpgradeReceipt } from './remote-core-upgrade-codec.js'
 import { parseRemoteCoreInstallExpected, parseRemoteCoreInstallReceipt } from './remote-core-install-codec.js'
-import { remoteCoreUpgradeTargetDigest, type RemoteCoreUpgradeExpected, type RemoteCoreUpgradeHost, type RemoteCoreUpgradeReceipt } from './remote-core-upgrade.js'
+import type { RemoteCoreUpgradeExpected, RemoteCoreUpgradeHost, RemoteCoreUpgradeReceipt } from './remote-core-upgrade.js'
 import type { RemoteCoreInstallExpected, RemoteCoreInstallReceipt } from './remote-core-install.js'
 
 export const AGENTMUX_RPC_HOST_MAINTENANCE_METHODS = {
