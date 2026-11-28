@@ -23,7 +23,8 @@ const actions: Record<string, Record<string, unknown>> = {
   retry: { label: 'Try another approach', base: 'fork', instruction: 'Try a different design.' },
   ask: { label: 'Explain', base: 'new-agent', instruction: 'Explain the work in plain words.' },
   combine: { label: 'Combine results', base: 'new-agent', instruction: 'Combine the results.', executorId: 'codex', sourceCount: 'multiple' },
-  summarize: { label: 'Summarize results', base: 'new-agent', instruction: 'Summarize the results.', executorId: 'codex', sourceCount: 'both' }
+  summarize: { label: 'Summarize results', base: 'new-agent', instruction: 'Summarize the results.', executorId: 'codex', sourceCount: 'both',
+    allowedExecutorIds: ['codex'], skipDerivePage: true }
 }
 const destination = ['--space', 'space', '--zone', 'zone', '--new-tab']
 const created = { agentSessionId: 'derived-session', run: { runId: 'derived-run' }, providerId: 'codex', executorId: 'codex', workspacePath: source.workspacePath }
@@ -129,6 +130,12 @@ describe('agent open --derive', () => {
       const refusal = await run('agent', 'open', '--derive', 'combine', '--from-session', source.agentSessionId, ...destination).catch(error => error)
       expect(refusal.code).toBe(1)
       expect(JSON.parse(refusal.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_DERIVED_ACTION' } })
+      expect(h.opened).toHaveLength(0)
+      const scoped = await run('settings', 'derived-actions', 'inspect', 'summarize')
+      expect(JSON.parse(scoped.stdout)).toMatchObject({ ok: true, result: { item: { value: { allowedExecutorIds: ['codex'], executorId: 'codex', skipDerivePage: true } } } })
+      const outside = await run('agent', 'open', '--derive', 'summarize', '--from-session', source.agentSessionId, '--executor', 'claude', ...destination).catch(error => error)
+      expect(outside.code).toBe(1)
+      expect(JSON.parse(outside.stderr)).toMatchObject({ ok: false, error: { code: 'INVALID_DERIVED_ACTION' } })
       expect(h.opened).toHaveLength(0)
       const accepted = await run('agent', 'open', '--derive', 'summarize', '--from-session', source.agentSessionId, '--operation-id', 'derive-cli-once', ...destination)
       expect(JSON.parse(accepted.stdout)).toMatchObject({ ok: true, operationId: 'derive-cli-once', result: { agent: { agentSessionId: created.agentSessionId } } })

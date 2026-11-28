@@ -74,3 +74,15 @@ it('is published as a Core subpath export', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { exports: Record<string, { import: string }> }
   expect(pkg.exports['./agent-derived-actions']?.import).toBe('./dist/agent-derived-actions.js')
 })
+
+it('validates exact Executor ranges and requires an allowed default to skip the page', () => {
+  const action = { label: 'Review', base: 'new-agent', instruction: 'Review the changes.' }
+  const scope = { allowedExecutorIds: ['primary', 'secondary'], executorId: 'primary', skipDerivePage: true }
+  expect(parseAgentDerivedActionFields({ ...action, ...scope })).toEqual({ ...action, ...scope })
+  expect(parseAgentDerivedActionFields({ ...action, skipDerivePage: false })).toEqual(action)
+  for (const fields of [{ allowedExecutorIds: [] }, { allowedExecutorIds: ['primary', 'primary'] },
+    { allowedExecutorIds: ['other'], executorId: 'primary' }, { skipDerivePage: true },
+    { ...scope, base: 'fork' }]) {
+    expect(() => parseAgentDerivedActionFields({ ...action, ...fields })).toThrow(expect.objectContaining({ code: 'INVALID_DERIVED_ACTION' }))
+  }
+})
