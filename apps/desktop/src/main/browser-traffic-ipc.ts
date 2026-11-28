@@ -7,7 +7,7 @@ export function registerBrowserTrafficIpc(ports: {
   handle<Args extends unknown[], Result>(channel: string, listener: (event: IpcMainInvokeEvent, ...args: Args) => Result | Promise<Result>): void
   browsers: Pick<BrowserViewManager, 'trafficTargets' | 'openTrafficCapture'>
   changed(): void
-}): void {
+}): () => Promise<void> {
   const owner = new BrowserTraffic({ targets: () => ports.browsers.trafficTargets(),
     attach: (id, signal) => ports.browsers.openTrafficCapture(id, signal), changed: ports.changed })
   ports.handle('browser:trafficTargets', () => owner.targets())
@@ -23,5 +23,10 @@ export function registerBrowserTrafficIpc(ports: {
     if (choice.canceled || !choice.filePath) return null
     return await writeNewCliFile(choice.filePath, JSON.stringify(har) + '\n')
   })
-  app.once('will-quit', () => owner.shutdown())
+  const shutdown = () => void owner.shutdown().catch(error => console.warn('Browser traffic shutdown remains unconfirmed', error))
+  app.once('will-quit', shutdown)
+  return async () => {
+    app.off('will-quit', shutdown)
+    await owner.shutdown()
+  }
 }

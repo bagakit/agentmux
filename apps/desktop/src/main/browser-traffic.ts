@@ -93,8 +93,8 @@ export class BrowserTraffic {
       _capture: { captureId, sources, startedAt: capture.startedAt, endedAt: capture.endedAt, content: 'metadata-only' } } }
   }
 
-  shutdown(): void {
-    if (this.capture && this.capture.endedAt === null) void this.stop(this.capture.id)
+  async shutdown(): Promise<void> {
+    if (this.capture?.endedAt === null) await this.stop(this.capture.id)
   }
 
   private require(id: string): Capture {

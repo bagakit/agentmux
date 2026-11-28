@@ -2938,7 +2938,7 @@ export async function registerIpc(args: {
     await ensureBrowser(id)
     return await browsers.locateTaskAssetStep(id, assetId, revision, stepId)
   })
-  registerBrowserTrafficIpc({ handle: handleWithEvent, browsers,
+  const disposeBrowserTraffic = registerBrowserTrafficIpc({ handle: handleWithEvent, browsers,
     changed: () => { if (!contents.isDestroyed()) contents.send(BROWSER_TRAFFIC_CHANGED_CHANNEL) } })
   registerBrowserTaskParallelIpc({ handle: handleWithEvent, browsers, authorize: (id, profileId) => browserAutomation(id, undefined, profileId) })
   handleWithEvent('browser:runTaskBatch', async (event, input: BrowserTaskBatchInput) => {
@@ -3201,6 +3201,7 @@ export async function registerIpc(args: {
       { owner: 'resource-observation', dispose: () => releaseResourceObservation() },
       { owner: 'notifier', dispose: () => notifier.dispose() },
       { owner: 'browser-native-input', dispose: () => { browsers.onNativeInput = undefined } },
+      { owner: 'browser-traffic', dispose: disposeBrowserTraffic },
       { owner: 'browser-history-retry', dispose: () => clearInterval(browserHistoryRetry) },
       { owner: 'native-chrome', dispose: () => nativeChrome.dispose() },
       { owner: 'external-browsers', dispose: () => externalBrowsers.dispose() },
