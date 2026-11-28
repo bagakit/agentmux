@@ -23,6 +23,7 @@ const imageBody = `看看这个头像。\n\n${imageToken}\n\n我想保留这组�
 const imageData = previewImage.slice(previewImage.indexOf(',') + 1)
 const imageBytes = Uint8Array.from(atob(imageData), character => character.charCodeAt(0))
 const image = { mimeType: 'image/png' as const, byteLength: imageBytes.length, revision: fileUploadRevision(imageBytes) }
+const pngHeader = new DataView(imageBytes.buffer)
 const selection = [{ start: imageBody.indexOf(imageToken), end: imageBody.indexOf(imageToken) + imageToken.length,
   bodyRevision: fileUploadRevision(new TextEncoder().encode(imageBody)), upload: { ...image, hostId, agentSessionId: sessionId,
     expectedRun: inputKey.expectedRun, operationId: 'gallery-avatar', name: 'avatar-preview.png' } }]
@@ -31,7 +32,8 @@ const readHistoryResource = async (request: AgentSessionHistoryResourceRequest) 
   if (request.recordId !== acceptedRecord.source.recordId || request.partIndex !== 1 || request.expectedReference !== previewImage) {
     throw new Error('This gallery contains one original image.')
   }
-  return { ...request, reference: previewImage, result: { status: 'read' as const, mimeType: image.mimeType, dataBase64: imageData } }
+  return { ...request, reference: previewImage, result: { status: 'read' as const, mimeType: image.mimeType, dataBase64: imageData,
+    byteLength: image.byteLength, width: pngHeader.getUint32(16), height: pngHeader.getUint32(20) } }
 }
 const phases = [
   { value: 'waiting', label: '等待' },
