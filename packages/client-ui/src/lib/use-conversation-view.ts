@@ -754,7 +754,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // that gap would remove records the reader already had.
           if (sourceError && prior && (kind === 'reopen' || kind === 'latest') && wouldLoseReadRecords(prior, complete)) throw sourceError
           const cancellable = Boolean((selection.record || supplement) && readOptions.signal)
-          const publishBeforeWatch = kind === 'latest' && (!prior || latestOfAcceptedSource || Boolean(supplement)) && !selection.record && !request.anchor && !continuation ||
+          // Rebuilding the same current source already passed scope and coverage checks.
+          // Its new view can use the first-page handoff and catch up from this cut.
+          const publishBeforeWatch = kind === 'reopen' && !priorHistorical ||
+            kind === 'latest' && (!prior || latestOfAcceptedSource || Boolean(supplement)) && !selection.record && !request.anchor && !continuation ||
             Boolean(openingCursor && firstViewWatch?.viewId !== complete.window.id)
           const presentedView = !cancellable && committed.current.snapshot?.window.id === complete.window.id
           const recoverWatch = recoverObservation || kind === 'resume'
