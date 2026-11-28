@@ -1,4 +1,5 @@
-import { useContext } from 'react'
+import { useContext, useState, type ReactElement } from 'react'
+import { SearchInput } from '@agentmux/client-ui/input'
 import type { ConnectionRecord } from '@agentmux/core/connections'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { SettingsNavigation } from '../SettingsNavigation'
@@ -21,10 +22,10 @@ export function ConnectionBotList({ records, readings, listIssue, onManage }: {
     <ConnectionIcon size={28} /><strong>Your first bot starts here</strong>
     <p>Add a bot above, then connect it to an Agent’s conversation. A Mote is optional.</p>
   </div>
-  return <div className="connector-bot-list">{records.map(record => {
+  const cards = records.map(record => {
     const presentation = navigation?.channelPresentation(record.config.application, record.config.adapterId)
     const Icon = presentation?.icon ?? BotIcon
-    return <article className="connector-record" key={record.config.connectionId} data-connection={record.config.connectionId}>
+    const card = <article className="connector-record" key={record.config.connectionId} data-connection={record.config.connectionId}>
       <button type="button" className="connector-record__open" aria-label={`Manage ${record.config.label} · ${record.config.application.appId}${record.config.application.issuer === undefined ? '' : ' · ' + record.config.application.issuer}`} onClick={() => onManage(record)}>
         <span className="connector-record__heading"><span className="connector-record__mark"><Icon size={22} /></span><span><strong className="connector-record__name">{record.config.label}</strong><small>{presentation?.title ?? record.config.application.domain}</small></span></span>
         {readings ? <ConnectionIdentityFacts record={record} readings={readings} compact /> : <span className="connector-record__facts">
@@ -36,5 +37,30 @@ export function ConnectionBotList({ records, readings, listIssue, onManage }: {
         <span className="connector-record__action">Manage bot <NextIcon size={12} /></span>
       </button>
     </article>
-  })}</div>
+    return { config: record.config, card }
+  })
+  return cards.length === 1 ? <div className="connector-bot-list">{cards[0]!.card}</div> : <FilteredBots cards={cards} />
+}
+
+/** Keep typing local to the already rendered cards, including the original Manage action. */
+function FilteredBots({ cards }: { cards: { config: ConnectionRecord['config']; card: ReactElement }[] }) {
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLowerCase()
+  const shown = needle ? cards.filter(({ config: { label, application } }) =>
+    [label, application.appId, application.issuer].some(value => value?.toLowerCase().includes(needle))) : cards
+  return <>
+    <div className="connector-bot-filter">
+      <SearchInput aria-label="Find saved bots" placeholder="Bot name, App ID or service instance" clearLabel="Clear bot search"
+        value={query} onValueChange={setQuery} onKeyDown={event => {
+          if (event.key === 'Escape' && query) {
+            event.preventDefault()
+            event.stopPropagation()
+            setQuery('')
+          }
+        }} />
+      {needle && shown.length > 0 ? <span role="status">{shown.length} of {cards.length}</span> : null}
+    </div>
+    {shown.length ? <div className="connector-bot-list">{shown.map(item => item.card)}</div>
+      : <p className="settings-group-note" role="status">No matching saved bots. Try another name, App ID or service instance.</p>}
+  </>
 }

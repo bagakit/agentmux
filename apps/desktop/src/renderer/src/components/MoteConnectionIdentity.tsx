@@ -162,6 +162,14 @@ function MoteConnectionPanelBody({ active = true, hostingTarget, target, topicId
   const pending = !!attempt && (!attempt.receipt || attempt.receipt.status === 'unconfirmed') || !newChoice && retained.some(item => item.phase === 'may-have-dispatched')
   const current = snapshot?.saved.values?.connection
   const currentChoice = current && snapshot && !snapshot.connectionIssue ? moteConnectionChoice(current, snapshot.connections) : null
+  const labelCounts = new Map<string, number>()
+  for (const { config } of snapshot?.connections ?? []) labelCounts.set(config.label, (labelCounts.get(config.label) ?? 0) + 1)
+  function description({ config: { label, adapterId, application } }: ConnectionRecord, status: string, selected = false) {
+    const duplicate = (labelCounts.get(label) ?? 0) > 1
+    if (selected && !duplicate) return status
+    const platform = settings?.channelPresentation(application, adapterId)?.title ?? application.domain
+    return [platform, ...(duplicate ? [application.appId, application.issuer] : []), status].filter(Boolean).join(' · ')
+  }
   const selectedRecord = snapshot?.connections.find(item => choiceKey(item.config) === selection)
   const observation = selectedRecord ? connectionIdentityObservation(selectedRecord) : null
   const savedBotIssue = current ? snapshot?.connectionIssue ?? currentChoice?.issue : null
@@ -176,9 +184,9 @@ function MoteConnectionPanelBody({ active = true, hostingTarget, target, topicId
               options={[{ value: '', label: 'No default bot' }, ...snapshot.connections.map(item => ({
                 value: choiceKey(item.config), label: item.config.label,
                 disabled: !item.config.enabled || connectionNeedsInitialSetup(item),
-                description: (settings?.channelPresentation(item.config.application, item.config.adapterId)?.title ?? item.config.application.domain) + ' · ' + connectionIdentityObservation(item).label
+                description: description(item, connectionIdentityObservation(item).label)
               }))]} />
-            {observation ? <p className="mote-details__hint" data-connection-observation>{observation.label}</p> : null}
+            {observation && selectedRecord ? <p className="mote-details__hint" data-connection-observation>{description(selectedRecord, observation.label, true)}</p> : null}
             <div className="mote-bot-actions">
               <Button type="button" variant="primary" onClick={() => void save()} disabled={busy || pending || snapshot.saved.status !== 'ready' || !selection && !current}>
                 {busy ? 'Saving choice…' : selection ? 'Use this bot' : 'Remove default bot'}
