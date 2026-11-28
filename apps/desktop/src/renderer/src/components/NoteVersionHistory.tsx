@@ -14,6 +14,8 @@ import type { NoteHistorySelection } from '../../../shared/note-file-editing'
 
 const ReadonlyDiffEditor = lazy(() => import('./ReadonlyDiffEditor').then(module => ({ default: module.ReadonlyDiffEditor })))
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
+const PreviousIcon = semanticIconComponent('navigation.previous')
+const NextIcon = semanticIconComponent('navigation.next')
 const HistoryIcon = semanticIconComponent('object.history')
 const RefreshIcon = semanticIconComponent('action.refresh')
 type Timeline = { target: NoteHistoryTarget; entries: NoteHistoryEntry[]; saved?: { content: string; revision: string }; hasMore: boolean; reason?: string; readOnly?: true }
@@ -108,10 +110,18 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
   }, [tabId, regionId, noteId, position, active, refresh, originalMain, legacy])
   useEffect(() => {
     if (!active) { restoreActivityFocus.current = false; return }
-    if (selected) backButton.current?.focus()
+    if (selected) {
+      const nav = backButton.current?.parentElement
+      if (!nav?.contains(nav.ownerDocument.activeElement)) backButton.current?.focus()
+    }
     else if (restoreActivityFocus.current) {
       restoreActivityFocus.current = false
-      if (activityOpener.current?.isConnected) activityOpener.current.focus()
+      const row = activityOpener.current
+      if (row?.isConnected) {
+        const group = row.closest('details')
+        if (group) group.open = true
+        row.focus()
+      }
     }
   }, [selected, active])
   useEffect(() => { if (active && action) confirmationPanel.current?.focus() }, [action, active])
@@ -184,12 +194,13 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
     }
     setSummarizing(false)
   }
-  async function showVersion(entry: NoteHistoryEntry, opener: HTMLButtonElement) {
+  async function showVersion(entry: NoteHistoryEntry) {
     if (!timeline || !active || working || running.current !== null) return
     const ticket = epoch.current, request = ++previewRequest.current, target = timeline.target
-    activityOpener.current = opener; restoreActivityFocus.current = false
+    restoreActivityFocus.current = false
     setSummarizing(false)
-    setCompareSaved(false); setSelected(entry); setPreview(null); setPreviewIssue(null); setPreviewing(entry.eventId); setAction(null)
+    if (!selected) setCompareSaved(false)
+    setSelected(entry); setPreview(null); setPreviewIssue(null); setPreviewing(entry.eventId); setAction(null)
     try {
       const original = await readVersion(target, entry)
       if (!current(ticket) || previewRequest.current !== request) return
@@ -229,6 +240,9 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
     : preview?.summary, [preview, reference])
   if (!active) return null
   const detailEntry = preview?.entry ?? selected
+  const selectedIndex = selected && timeline ? timeline.entries.findIndex(row => row.eventId === selected.eventId) : -1
+  const newerEntry = timeline && selectedIndex > 0 ? timeline.entries[selectedIndex - 1] : undefined
+  const olderEntry = timeline && selectedIndex >= 0 ? timeline.entries[selectedIndex + 1] : undefined
   const activity = activities.find(([id]) => id === detailEntry?.batchId)?.[1]
   const undoEntries = action && 'batchId' in action ? activities.find(([id]) => id === action.batchId)?.[1] : undefined
   const confirmation = action ? <section ref={confirmationPanel} tabIndex={-1} className="note-version-history__confirm" aria-label="Confirm history change">
@@ -266,7 +280,8 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
               <span className="note-version-history__activity-meta">{author(latest.actor)}<span>{entries.length} loaded {entries.length === 1 ? 'revision' : 'revisions'}</span></span>
               {latest.status !== 'committed' ? <small>{statusLabel[latest.status]}</small> : null}</span></summary>
             <div className="note-version-history__revisions">{entries.map(entry => <button type="button" className="note-version-history__revision" key={entry.eventId}
-              disabled={working || previewing === entry.eventId} aria-label={`Preview version ${entry.sequence}`} aria-describedby={`history-${regionId}-${entry.sequence}`} onClick={event => void showVersion(entry, event.currentTarget)}>
+              disabled={working || previewing === entry.eventId} aria-label={`Preview version ${entry.sequence}`} aria-describedby={`history-${regionId}-${entry.sequence}`} onClick={() => void showVersion(entry)}
+              ref={node => { if (node && selected?.eventId === entry.eventId) activityOpener.current = node }}>
               <span id={`history-${regionId}-${entry.sequence}`}>
                 <span className="note-version-history__version">Version {entry.sequence}</span> · <EventTime at={entry.at} timeOnly />
                 {entry.status === 'committed' && entry.revision === timeline.saved?.revision ? ' · Matches saved copy' : null}
@@ -291,8 +306,17 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
       </> : null}
       </div>
       {selected && detailEntry ? <section className="note-version-history__preview" aria-label="Version preview">
-        <button ref={backButton} type="button" className="note-text-button" disabled={working} onClick={backToActivities}>Back to activities</button><small className="note-version-history__viewing">Viewing only</small>
-        <div className="note-version-history__heading"><h3>Version {detailEntry.sequence} · {operationLabel(detailEntry)} · {statusLabel[detailEntry.status]}</h3><div className="note-version-history__activity-meta">{author(detailEntry.actor)}<EventTime at={detailEntry.at} /></div></div>
+        <nav className="note-version-history__browse" aria-label="Browse versions">
+          <button ref={backButton} type="button" className="note-text-button" disabled={working} onClick={backToActivities}>Back to activities</button>
+          <button type="button" className="note-text-button" disabled={working || !newerEntry}
+            onClick={() => newerEntry && void showVersion(newerEntry)}><PreviousIcon size={12} />Newer</button>
+          {olderEntry || !timeline?.hasMore
+            ? <button type="button" className="note-text-button" disabled={working || !olderEntry}
+                onClick={() => olderEntry && void showVersion(olderEntry)}>Older<NextIcon size={12} /></button>
+            : <button type="button" className="note-text-button" disabled={working || loading}
+                onClick={() => void older()}>{loading ? 'Reading…' : 'Load older'}</button>}
+        </nav>
+        <div className="note-version-history__heading" aria-live="polite"><h3>Version {detailEntry.sequence} · {operationLabel(detailEntry)} · {statusLabel[detailEntry.status]}</h3><div className="note-version-history__activity-meta">{author(detailEntry.actor)}<EventTime at={detailEntry.at} /><span>Viewing only</span></div></div>
         {previewing ? <p role="status">Reading saved version…</p> : null}
         {previewIssue ? <p className="note-version-history__issue" role="status">{previewIssue}</p> : null}
         {preview && summary ? <>

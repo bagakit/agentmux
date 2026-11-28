@@ -214,7 +214,10 @@
 .note-version-history__empty h3 { margin: 0; color: var(--text-2); font: 500 var(--fs-body)/1.5 var(--font-sans); }
 .note-version-history__empty p { margin: 0; }
 .note-version-history__preview { min-width: 0; }
-.note-version-history .note-version-history__viewing { display: inline; margin-left: var(--sp-3); }
+.note-version-history__browse { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1); }
+.note-version-history__browse > .note-text-button { padding-inline: var(--sp-2); gap: var(--sp-1); }
+.note-version-history__browse > button:first-child { margin-right: auto; }
+.note-version-history__browse > button:disabled { opacity: .55; cursor: default; }
 .note-version-history__modes { display: flex; gap: 2px; padding: 3px; background: var(--wash-1); border-radius: var(--radius-sm); width: fit-content; max-width: 100%; margin-block: var(--sp-3); }
 .note-version-history__modes button { border: 0; border-radius: var(--radius-sm); padding: var(--sp-2) var(--sp-3); background: transparent; color: var(--text-2); font: 500 var(--fs-meta)/1.4 var(--font-sans); cursor: pointer; }
 .note-version-history__modes button[aria-pressed=true] { color: var(--text); background: var(--surface-1); box-shadow: 0 0 0 1px var(--line); }
