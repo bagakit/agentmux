@@ -22,9 +22,11 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
   // closeWorktreeGraph once so public Files retain their exact original owner.
   const closingZones = new Set(previous?.zones.filter(zone => closingWorkspaces.has(zone.workspaceId)).map(zone => zone.zoneId));
   const categories = [...new Map([...(previous ? categoriesFromSpatial(previous) : []), ...(state.topicCategories ?? [])].map(category => [category.spaceId, category])).values()];
-  const ordinaryTabs = Object.fromEntries(Object.entries(state.tabs).filter(([, tab]) => !tab.source));
+  const tabs = Object.entries(state.tabs);
+  const ordinaryTabs = Object.fromEntries(tabs.filter(([, tab]) => !tab.source));
+  const sourceWorkspaces = new Set(tabs.flatMap(([, tab]) => tab.source?.workspaceId ? [tab.workspaceId] : []));
   const ordinaryLayouts = Object.fromEntries(Object.entries(state.layouts).filter(([workspaceId]) => !isOriginalSourceWorkspaceProjection(workspaceId) &&
-    !Object.values(state.tabs).some(tab => tab.source?.workspaceId && tab.workspaceId === workspaceId)));
+    !sourceWorkspaces.has(workspaceId)));
   const catalog = spatialCatalog({ ...state, tabs: ordinaryTabs, layouts: ordinaryLayouts, topicCategories: categories }, topics);
   const { locations: _, ...facts } = catalog;
   if (state.projectGroups === undefined && previous?.projectGroups) facts.projectGroups = previous.projectGroups;
@@ -498,15 +500,13 @@ export class DesktopSpatialPersistence {
     queueMicrotask(() => { void this.flush().catch(error => { if (!(error instanceof SpatialReplyOverdueError)) this.warn(error); }); });
   }
   /**
-   * Merge `local` onto the current document and commit it. Another writer may commit between the read and
-   * the commit; a refused stale revision is merged again against the newer document, a bounded number of
-   * times, before the failure is reported. The attempted graph is recorded as the unconfirmed intermediate,
-   * so the next pass is exact both when another writer won the race (Core applied nothing) and when our
-   * write landed and only its reply was lost: a value already present on the remote side counts as agreement.
+   * Commit against the last confirmed revision. Core checks it under the spatial write lock.
+   * A conflicting revision reads and merges the original document. A lost reply retains the attempted
+   * graph and reads the original document before the next commit, so later edits reconcile against it.
    */
   private async commitMerged(local: AgentMuxSpatialGraph, baseline: AgentMuxSpatialState, removals: ReadonlySet<string>,
     groupRemovals: ReadonlySet<string>): Promise<{ next: AgentMuxSpatialState; merged: SpatialMerge }> {
-    let remote = await this.awaitReply(this.port.read());
+    let remote = this.unconfirmed ? await this.awaitReply(this.port.read()) : baseline;
     for (let attempt = 1; ; attempt++) {
       if (!remote) throw new Error('The durable spatial document is unavailable. Pending work is retained.');
       const uncertain = this.unconfirmed;
@@ -521,7 +521,9 @@ export class DesktopSpatialPersistence {
           ...(groupRemovals.size ? { removedProjectGroupIds: [...groupRemovals] } : {}) }));
         return { next, merged };
       } catch (error) {
-        this.unconfirmed = { baseline: remote, input: local, graph: merged.graph };
+        if (!(error instanceof Error && 'code' in error && error.code === 'SPATIAL_STATE_CONFLICT')) {
+          this.unconfirmed = { baseline: remote, input: local, graph: merged.graph };
+        }
         // Only a document that has moved on is worth merging again right away; anything else is reported, and
         // the next successful read supplies the baseline. An unconfirmed projection is never applied.
         const newer = attempt < STALE_REVISION_ATTEMPTS ? await this.awaitReply(this.port.read()).catch(() => null) : null;

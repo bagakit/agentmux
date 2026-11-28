@@ -943,8 +943,9 @@ export class AgentMuxSpatialStateStore {
         if (JSON.stringify(proposed.labels) !== JSON.stringify(original.labels) ||
             (proposed.records.length > 0 && JSON.stringify(proposed.records) !== JSON.stringify(original.records)))
           throw new AgentMuxError('Names and their records are owned by label mutations. Refresh the graph and keep the layout edit.', 'NAME_AUTHORITY_CONFLICT');
+        const originalTabs = new Map(current.graph.tabs.map(tab => [tab.tabId, tab]));
         for (const tab of graph.tabs) {
-          const old = current.graph.tabs.find(entry => entry.tabId === tab.tabId);
+          const old = originalTabs.get(tab.tabId);
           const owned = original.labels[nameTargetKey({ kind: 'tab', id: tab.tabId })];
           if ((owned && owned.value !== tab.name) || (old && old.name !== tab.name))
             throw new AgentMuxError('Use the exact Tab label mutation; a layout snapshot cannot rename it or reuse its identity with another name.', 'NAME_AUTHORITY_CONFLICT');

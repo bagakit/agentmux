@@ -513,7 +513,7 @@ const mockApi: AgentMuxDesktopApi = {
     }
   },
   spatial:{owner:async()=>{throw new Error('The original spatial Core identity is unavailable in this web preview.')},inspectOperation:async()=>{throw new Error('Inspect the original spatial operation in the Desktop with its original Core owner.')},ensureLink:async()=>{throw new Error('Public Mote addresses require the original Core spatial owner.')},openAgent:async()=>{throw new Error('Agent creation requires the original semantic Host.')},read:async()=>structuredClone(mockSpatialState),commit:async input=>{
-    if((mockSpatialState?.revision??0)!==input.expectedRevision) throw new Error('Spatial state changed.')
+    if((mockSpatialState?.revision??0)!==input.expectedRevision) throw Object.assign(new Error('Spatial state changed.'), { code: 'SPATIAL_STATE_CONFLICT' })
     mockSpatialState={schemaVersion:1,revision:input.expectedRevision+1,graph:structuredClone(input.graph)}
     for(const listener of mockSpatialListeners)listener(structuredClone(mockSpatialState));return structuredClone(mockSpatialState)
   },renameLabel:async()=>{throw new Error('Display name persistence requires the real spatial owner.')},
@@ -1797,13 +1797,17 @@ const mockApi: AgentMuxDesktopApi = {
   mockApi.browser = unwrapIpcResultMethods<AgentMuxDesktopApi['browser'], typeof BROWSER_PROFILE_RESULT_METHODS[number]>({ ...plain, ...wrapped } as never, BROWSER_PROFILE_RESULT_METHODS)
 }
 
+export function createRendererSpatialApi(preload: AgentMuxPreloadApi['spatial']): AgentMuxDesktopApi['spatial'] {
+  return unwrapIpcResultMethods<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>(preload, ['openAgent', 'commit'])
+}
+
 function requireDesktopApi(): AgentMuxDesktopApi {
   if (!window.agentmux) throw new Error('AgentMux preload API is unavailable')
   const preload: AgentMuxPreloadApi = window.agentmux
   return {
     ...preload,
     topics: { call: (method, params) => preload.topics.call(method, params).then(unwrapIpcResult) },
-    spatial: { ...preload.spatial, openAgent: (...args) => preload.spatial.openAgent(...args).then(unwrapIpcResult) },
+    spatial: createRendererSpatialApi(preload.spatial),
     moteGroup: { call: (method, input) => preload.moteGroup.call(method, input).then(unwrapIpcResult) },
     toolkit: createToolkitConfigurationApi(preload.toolkit),
     applications: { call: async (method, params) => unwrapSessionInputOperationResult(await preload.applications.call(method, params)) },
