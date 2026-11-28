@@ -68,6 +68,12 @@ export function createMoteGroupCapture(catalog: AgentMuxSpaceCatalog) {
       throw new Error('A group binding is not a presentation Space binding')
     if (method === 'space.mote.group.list') return { groups: !params.moteId || members.some(member => member.moteId === params.moteId) ? [original] : [], nextBeforeSequence: null }
     if (method === 'space.mote.group.inspect' && params.groupId === original.id) return { group: original, messages, nextBeforeSequence: null, viewerId: 'phone-viewer' }
+    if (method === 'space.mote.group.progress' && params.groupId === original.id)
+      return { groupId: original.id, messages: (params.messageIds as string[]).map(id => {
+        const message = messages.find(entry => entry.id === id)
+        if (!message) throw new Error('Expected an original Group message')
+        return { id, deliveries: message.deliveries }
+      }) }
     return undefined
   }
 }

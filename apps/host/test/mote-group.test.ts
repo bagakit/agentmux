@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as core from '@agentmux/core'
@@ -842,6 +843,88 @@ it('reads saved Group history while a live Core receipt is still pending', async
   } finally { clearTimeout(timer); held.resolve(); await live.catch(() => {}) }
   expect((await live).messages[0]?.deliveries[0]?.status).toBe('accepted')
 })
+
+it('reads bounded original message progress through the owner and public CLI', async () => {
+  const f = await fixture(undefined, ['unrelated-agent'])
+  const { rpc, port } = await f.start()
+  const original = f.target('mote-a')
+  const { group } = await rpc.call('space.mote.group.create', {
+    name: 'Original Group progress', operationId: 'progress-group', members: [original],
+  })
+  const post = async (operationId: string, recipientIds: string[]) => (await rpc.call('space.mote.group.send', {
+    groupId: group.id, operationId, body: 'Original public message ' + operationId, recipientIds, receiptProjection: 'stored',
+  })).message
+  const first = await post('progress-first', [original.spaceId])
+  const second = await post('progress-second', [original.spaceId])
+  const inspect = () => rpc.call('space.mote.group.inspect', { groupId: group.id })
+  await waitForDelivery(async () => expect((await inspect()).messages.map(message => message.deliveries[0]?.status)).toEqual(['accepted', 'accepted']))
+  const query = { groupId: group.id, messageIds: [second.id, first.id] }
+  const scope = new AsyncLocalStorage<string[]>()
+  let operations: string[] = []
+  const call = port.call.bind(port)
+  vi.spyOn(port, 'call').mockImplementation((method, input, context) => method === 'space.mote.group.progress'
+    ? scope.run(operations, () => call(method, input, context)) : call(method, input, context))
+  const inspectInput = f.client.inspectAgentInput.bind(f.client)
+  vi.spyOn(f.client, 'inspectAgentInput').mockImplementation((selector, caller) => {
+    if ('key' in selector) scope.getStore()?.push(selector.key.submissionId)
+    return inspectInput(selector, caller)
+  })
+  const summaryReads = vi.spyOn(MoteGroupStore.prototype, 'inspect')
+  const expectedOperations = [first.deliveries[0]!.operationId, second.deliveries[0]!.operationId].sort()
+  const check = async (read: () => Promise<unknown>) => {
+    operations = []
+    summaryReads.mockClear()
+    const sentCount = f.send.mock.calls.length
+    expect(await read()).toEqual({ groupId: group.id, messages: [second, first].map(message => ({
+      id: message.id, deliveries: [expect.objectContaining({ status: 'accepted', operationId: message.deliveries[0]!.operationId })],
+    })) })
+    expect(summaryReads).not.toHaveBeenCalled()
+    expect(operations.sort()).toEqual(expectedOperations)
+    expect(f.send.mock.calls).toHaveLength(sentCount)
+  }
+  await port.dispose()
+  await check(() => rpc.call('space.mote.group.progress', query))
+
+  port.start()
+  const extra = Array.from({ length: 4 }, (_, index) => f.target('unrelated-mote-' + index))
+  await rpc.call('space.mote.group.members.add', { groupId: group.id, expectedRevision: group.revision,
+    operationId: 'progress-unrelated-invites', members: extra })
+  for (const target of extra) {
+    const addressed = await post('progress-unrelated-' + target.spaceId, [target.spaceId])
+    await waitForDelivery(async () => {
+      const original = await rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: addressed.id })
+      expect(original.group.members.find(member => member.moteId === target.spaceId))
+        .toMatchObject({ thread: expect.any(Object), invitation: { status: 'accepted' } })
+      expect(original.messages[0]?.deliveries[0]?.status).toBe('accepted')
+    })
+  }
+  for (let index = 0; index < 20; index++) await post('progress-older-' + index, [])
+  const latest = await post('progress-unrelated-latest', [original.spaceId])
+  await waitForDelivery(async () => expect((await inspect()).group.lastMessage?.deliveries[0]?.status).toBe('accepted'))
+  await port.dispose()
+  const db = new DatabaseSync(join(f.root, 'groups.sqlite'))
+  try {
+    // Retain original keys and make unrelated receipts observable to a full live summary.
+    db.prepare(`UPDATE group_invitations SET data=json_set(data,'$.input.delivery.status','pending')
+      WHERE group_id=? AND mote_id!=?`).run(group.id, original.spaceId)
+    db.prepare(`UPDATE deliveries SET data=json_set(data,'$.delivery.status','pending') WHERE operation_id=?`).run(latest.deliveries[0]!.operationId)
+  } finally { db.close() }
+
+  await check(async () => {
+    const cli = await f.cli('progress', query)
+    expect(cli.code, cli.stdout + cli.stderr).toBe(0)
+    return JSON.parse(cli.stdout).result
+  })
+  const help = await runSourceObjectCli(['space', 'mote', 'group', 'progress', '--help'], process.env)
+  expect(help.code, help.stdout + help.stderr).toBe(0)
+  expect(help.stdout).toContain('messageIds')
+  await expect(rpc.call('space.mote.group.progress', { ...query, messageIds: [first.id, first.id] })).rejects.toThrow()
+  const { group: another } = await rpc.call('space.mote.group.create', { name: 'Other original Group', operationId: 'other-progress-group', members: [original] })
+  await expect(rpc.call('space.mote.group.progress', { ...query, groupId: another.id })).rejects.toMatchObject({ code: 'UNKNOWN_MOTE_GROUP_MESSAGE' })
+  const refused = await f.cli('progress', query, 'unrelated-agent')
+  expect(refused.code).toBe(1)
+  expect(cliError(refused).code).toBe('CONTROL_PERMISSION_DENIED')
+}, 45_000)
 
 it('publishes a Group message before preparation and distinguishes delivery from confirmed reading', async () => {
   const f = await fixture(), { rpc } = await f.start()

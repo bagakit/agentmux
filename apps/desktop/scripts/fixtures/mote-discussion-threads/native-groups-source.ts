@@ -1,4 +1,4 @@
-import type { MoteGroupDiscussion, MoteGroupMessage, MoteGroupParamsMap, MoteGroupResultMap, MoteGroupSummary } from '@agentmux/core/mote/group'
+import type { MoteGroupDiscussionProgress, MoteGroupMessage, MoteGroupParamsMap, MoteGroupResultMap, MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { parseAmuxObjectLink } from '@agentmux/core/sharing'
 import { scratchTopicDirectoryName } from '@agentmux/host/mote-model'
@@ -72,9 +72,9 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
       { moteId: 'former-test', operationId: 'test-saved-wait', status: 'failed', issue: '原投递未应用。' }
     ] }
   ]
-  const discussions: MoteGroupDiscussion[] = [
-    { messageId: 'private-review', sourceMessageId: 'initial', senderMoteId: target.spaceId, recipientMoteId: 'design-mote', state: 'notified' },
-    { messageId: 'private-follow-up', sourceMessageId: 'public-only', senderMoteId: 'design-mote', recipientMoteId: target.spaceId, state: 'queued' }
+  const discussions: MoteGroupDiscussionProgress[] = [
+    { messageId: 'private-review', sourceMessageId: 'initial', senderMoteId: target.spaceId, recipientMoteId: 'design-mote', state: 'notified', sequence: 1, canAdvance: true },
+    { messageId: 'private-follow-up', sourceMessageId: 'public-only', senderMoteId: 'design-mote', recipientMoteId: target.spaceId, state: 'queued', sequence: 2, canAdvance: true }
   ]
   const group = (): MoteGroupSummary => ({ id: groupId, name: '协作体验研究', members, revision: 1, avatarMoteIds: [target.spaceId], announcement: { body: '比较新成员找到群聊的路径，把验证记录留在群资料。', updatedAt: createdAt, operationId: 'original-announcement' }, topic: topicTarget, lastMessage: messages.at(-1) ?? null })
   const created: MoteGroupSummary[] = []
@@ -94,9 +94,21 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
       const visible = source
         .filter(message => !request.messageId || message.id === request.messageId)
       const progress = original ? [] : discussions.filter(entry => visible.some(message => message.id === entry.sourceMessageId))
-      return { group: original ?? group(), messages: visible, discussions: request.receiptProjection === 'stored'
+      return { group: original ?? group(), messages: visible, discussionProgress: request.receiptProjection === 'stored'
         ? progress.map(entry => ({ ...entry, state: 'unconfirmed' as const })) : progress,
         nextBeforeSequence: !original && !request.messageId && request.beforeSequence === undefined ? messages[0]!.sequence : null, viewerId }
+    }
+    if (method === 'space.mote.group.progress') {
+      const request = input as MoteGroupParamsMap[typeof method]
+      const original = created.find(item => item.id === request.groupId)
+      const source = original ? notifications.get(original.id) ?? [] : [earlier, ...messages]
+      const selected = request.messageIds.map(id => {
+        const message = source.find(item => item.id === id)
+        if (!message) throw new Error('Expected an original Group message')
+        return { id, deliveries: message.deliveries }
+      })
+      return { groupId: request.groupId, messages: selected,
+        discussionProgress: original ? [] : discussions.filter(entry => request.messageIds.includes(entry.sourceMessageId)) }
     }
     if (method === 'space.mote.group.file.list' || method === 'space.mote.group.file.read') {
       const request = input as MoteGroupParamsMap[typeof method]

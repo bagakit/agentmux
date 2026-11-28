@@ -7,7 +7,7 @@ import { MoteGroupConversation, type MoteGroupCall } from '../../../packages/cli
 import { MoteGroupDetails } from '../../../packages/client-ui/src/components/MoteGroupSettings'
 import { MoteGroupFiles } from '../../../packages/client-ui/src/components/MoteGroupFiles'
 import { MoteDirectThreads, type ReadMoteConversationWork } from '../../../packages/client-ui/src/components/MoteDirectThreads'
-import type { MoteGroupDiscussion, MoteGroupMessage, MoteGroupSummary } from '@agentmux/core/mote/group'
+import type { MoteGroupDiscussionProgress, MoteGroupMessage, MoteGroupSummary } from '@agentmux/core/mote/group'
 import { ipcResult, unwrapIpcResult } from '../src/shared/ipc-result'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -66,7 +66,7 @@ it('opens both forms of link for both public authors and copies the exact origin
   expect(openHttpLink.mock.calls.map(([url]) => url)).toEqual([...urls, ...urls])
   expect(container.querySelector('.mote-group__quote')?.textContent).toBe(`我 · @Original member 看 原文 和 ${urls[1]}，再核对 群中提及的文件。`)
   expect(copyText.mock.calls.map(([text]) => text)).toEqual([body, body])
-  expect(rpc.mock.calls).toEqual([['space.mote.group.inspect', { groupId: group.id, limit: 60, receiptProjection: 'stored' }]])
+  expect(rpc.mock.calls).toEqual([['space.mote.group.inspect', { groupId: group.id, limit: 60, receiptProjection: 'stored', includeDiscussionProgress: true }]])
 })
 
 it('mounts a large published body through the shared reader on demand', async () => {
@@ -139,18 +139,18 @@ it('reads an older public message’s private progress by its exact source', asy
   const original: MoteGroupMessage = { id: 'older-original', sequence: 1, groupId: room.id, createdAt: 1, author: { kind: 'human', id: 'viewer' },
     body: 'Public question', deliveries: [] }
   const messages = [original, ...Array.from({ length: 13 }, (_, i) => ({ ...original, sequence: i + 2, id: 'newer-' + i }))]
-  const reference: MoteGroupDiscussion = { messageId: 'original-a2a', sourceMessageId: original.id,
+  const reference: MoteGroupDiscussionProgress = { messageId: 'original-a2a', sourceMessageId: original.id, sequence: 1, canAdvance: true,
     senderMoteId: member.moteId, recipientMoteId: 'peer', state: 'unconfirmed' }
-  const rpc = vi.fn(async (_method: string, input: { messageId?: string }) => ({ group: room, viewerId: 'viewer', nextBeforeSequence: null,
-    ...(input.messageId === original.id ? { messages: [original], discussions: [{ ...reference, state: 'notified' }] }
-      : { messages, discussions: [reference] }) }))
+  const rpc = vi.fn(async (method: string) => method === 'space.mote.group.progress'
+    ? { groupId: room.id, messages: [original], discussionProgress: [{ ...reference, state: 'notified' }] }
+    : { group: room, viewerId: 'viewer', nextBeforeSequence: null, messages, discussionProgress: [reference] })
   await act(async () => root.render(<MoteGroupConversation groupId={room.id} call={rpc as MoteGroupCall}
     candidates={[]} onOpen={() => {}} onClose={() => {}} />))
   const disclosure = container.querySelector<HTMLButtonElement>('[data-group-message-id="older-original"] .mote-group__progress')!
   expect(disclosure.getAttribute('aria-label')).toContain('Original member → Peer')
   expect(disclosure.getAttribute('aria-label')).toContain('待核对')
   await act(async () => disclosure.click())
-  expect(rpc).toHaveBeenCalledWith('space.mote.group.inspect', { groupId: room.id, messageId: original.id })
+  expect(rpc).toHaveBeenCalledWith('space.mote.group.progress', { groupId: room.id, messageIds: [original.id] })
   expect(container.querySelector('.mote-group__receipt-popover [aria-label="群内讨论进展"]')?.textContent).toContain('已通知')
   expect(disclosure.getAttribute('aria-label')).not.toContain('待核对')
 })
@@ -373,9 +373,9 @@ it.each([
   call.mockClear()
   await act(async () => action.click())
   const original = { groupId: group.id, messageId: message.id }
-  const actions = call.mock.calls.filter(([method, input]) => method !== 'space.mote.group.inspect' || input?.messageId)
+  const actions = call.mock.calls.filter(([method]) => method !== 'space.mote.group.inspect')
   expect(actions).toEqual(phase === 'pending'
-    ? [['space.mote.group.inspect', original]]
+    ? [['space.mote.group.progress', { groupId: group.id, messageIds: [message.id] }]]
     : [['space.mote.group.retry', { ...original, memberId: member.moteId }]])
 })
 
@@ -428,27 +428,55 @@ it('shows valid slow observations without overlapping background polls', async (
   expect(peak).toBe(1)
 })
 
-it('keeps fresh stored messages and original recipient milestones independent of a stalled live poll', async () => {
+it('batches original messages and keeps fresh history independent of a stalled progress read', async () => {
   vi.useFakeTimers()
   const { root, container } = mount()
   const delivery = { moteId: 'member', operationId: 'original-delivery', status: 'accepted' as const }
   const start: MoteGroupMessage = { id: 'asked', groupId: group.id, sequence: 1, createdAt: 1, body: 'Original question',
     author: { kind: 'human', id: 'viewer' }, deliveries: [delivery] }
-  const follow: MoteGroupMessage = { ...start, id: 'later-post', sequence: 2, body: 'Independent new post', deliveries: [] }
+  const waiting: MoteGroupMessage = { ...start, id: 'also-asked', sequence: 2,
+    deliveries: [{ ...delivery, operationId: 'second-delivery' }] }
+  const follow: MoteGroupMessage = { ...start, id: 'later-post', sequence: 3, body: 'Independent new post', deliveries: [] }
   const live = Promise.withResolvers<unknown>()
-  let history = [start]
+  let history = [start, waiting]
   const response = (messages: MoteGroupMessage[]) => ({ group, messages, viewerId: 'viewer', nextBeforeSequence: null })
   const call = vi.fn(async (_method, input) => input.receiptProjection === 'stored' ? response(history) : live.promise)
   await act(async () => root.render(<MoteGroupConversation call={call as MoteGroupCall} groupId={group.id} candidates={[]} onOpen={() => {}} onClose={() => {}} />))
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress')?.getAttribute('aria-label')).toContain('1 位成员已送达')
-  history = [start, follow]
+  expect(call).toHaveBeenCalledWith('space.mote.group.progress', { groupId: group.id, messageIds: [start.id, waiting.id] })
+  history = [start, waiting, follow]
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(container.querySelector('[data-group-message-id="later-post"]')?.textContent).toContain(follow.body)
   expect(call.mock.calls.filter(([, input]) => input.receiptProjection !== 'stored')).toHaveLength(1)
-  await act(async () => { live.resolve(response([{ ...start, deliveries: [{ ...delivery, turn: 'completed', read: true }] }])) })
+  await act(async () => { live.resolve({ groupId: group.id, messages: [
+    { ...start, deliveries: [{ ...delivery, turn: 'completed', read: true }] }, waiting,
+  ] }) })
   expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress')?.getAttribute('aria-label')).toContain('1 位成员已读')
   expect(container.querySelector('[data-group-message-id="later-post"]')?.textContent).toContain(follow.body)
+})
+
+it('leaves off-page history untouched on an unchanged quiet snapshot', async () => {
+  vi.useFakeTimers()
+  const { root } = mount()
+  let offPageIdsRead = 0
+  const history = Array.from({ length: 60 }, (_, index): MoteGroupMessage => ({
+    get id() {
+      if (index < 48) ++offPageIdsRead
+      return 'original-' + index
+    },
+    groupId: group.id, sequence: index + 1, createdAt: index, body: 'Older message',
+    author: { kind: 'human', id: 'viewer' }, deliveries: [],
+  }))
+  const rpc = vi.fn(async (_method: string, input: { limit: number }) => ({
+    group, viewerId: 'viewer', nextBeforeSequence: null, messages: history.slice(-input.limit),
+  }))
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} />))
+  offPageIdsRead = 0
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(rpc).toHaveBeenLastCalledWith('space.mote.group.inspect', { groupId: group.id, limit: 12, receiptProjection: 'stored', includeDiscussionProgress: true })
+  expect(offPageIdsRead).toBe(0)
 })
 
 it.each([1, 60])('queries only the live delivery with %i completed messages in the original public history', async count => {
@@ -463,13 +491,15 @@ it.each([1, 60])('queries only the live delivery with %i completed messages in t
   }))
   const finished = { ...waiting, deliveries: [{ ...delivery, read: true as const, turn: 'completed' as const }] }
   let history = [...saved, waiting]
-  const rpc = vi.fn(async (_method, input) => ({ group, viewerId: 'viewer', nextBeforeSequence: null,
-    messages: input.messageId ? [finished] : history }))
+  const rpc = vi.fn(async (method: string, _input: unknown) => method === 'space.mote.group.progress'
+    ? { groupId: group.id, messages: [finished] }
+    : { group, viewerId: 'viewer', nextBeforeSequence: null, messages: history })
   await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
     onOpen={() => {}} onClose={() => {}} />))
-  const liveRequests = () => rpc.mock.calls.filter(([, input]) => input.receiptProjection !== 'stored').map(([, input]) => input)
+  const liveRequests = () => rpc.mock.calls.filter(([method]) => method === 'space.mote.group.progress').map(([, input]) => input)
   for (const _tick of [1, 2, 3]) await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
-  expect(liveRequests()).toEqual([{ groupId: group.id, messageId: waiting.id }])
+  const selected = { groupId: group.id, messageIds: [waiting.id] }
+  expect(liveRequests()).toEqual([selected])
   const button = container.querySelector<HTMLButtonElement>('[data-group-message-id="waiting"] .mote-group__progress')!
   expect(button.getAttribute('aria-label')).toContain('已读')
   history = [...history, { ...waiting, id: 'new-public-post', sequence: count + 2, deliveries: [] }]
@@ -477,7 +507,7 @@ it.each([1, 60])('queries only the live delivery with %i completed messages in t
   expect(container.querySelector('[data-group-message-id="new-public-post"]')).not.toBeNull()
   expect(liveRequests()).toHaveLength(1)
   await act(async () => button.click())
-  expect(liveRequests()).toEqual([{ groupId: group.id, messageId: waiting.id }, { groupId: group.id, messageId: waiting.id }])
+  expect(liveRequests()).toEqual([selected, selected])
 })
 
 it('shares in-flight observation and keeps the confirmed original turn through an older snapshot', async () => {
@@ -490,10 +520,11 @@ it('shares in-flight observation and keeps the confirmed original turn through a
   const working = { ...origin, deliveries: [{ ...delivery, turn: 'working' as const }] }
   const first = Promise.withResolvers<MoteGroupMessage>()
   let live = 0
-  const rpc = vi.fn(async (_method, input) => ({
+  const rpc = vi.fn(async method => method === 'space.mote.group.progress'
+    ? { groupId: group.id, messages: [++live === 1 ? await first.promise : working] } : {
     group, viewerId: 'viewer', nextBeforeSequence: null,
-    messages: [input.messageId ? ++live === 1 ? await first.promise : working : origin],
-  }))
+    messages: [origin],
+  })
   await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
     onOpen={() => {}} onClose={() => {}} />))
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
@@ -507,6 +538,113 @@ it('shares in-flight observation and keeps the confirmed original turn through a
   expect(live).toBe(2)
   expect(details.getAttribute('aria-label')).toContain('已读')
   expect(details.getAttribute('aria-label')).not.toContain('处理中')
+})
+
+it.each(['saved first', 'progress first'])('keeps the confirmed original retry when stale failure arrives %s', async order => {
+  vi.useFakeTimers()
+  const { root, container } = mount()
+  const original = { moteId: group.members[0]!.moteId, operationId: 'same-retried-operation' }
+  const message: MoteGroupMessage = { id: 'original-retry', groupId: group.id, sequence: 1, createdAt: 1,
+    author: { kind: 'human', id: 'viewer' }, body: 'Original question', deliveries: [] }
+  let status: MoteGroupMessage['deliveries'][number]['status'] = order === 'saved first' ? 'failed' : 'pending'
+  const rpc = vi.fn(async method => method === 'space.mote.group.progress' ? { groupId: group.id, messages: [
+    { id: message.id, deliveries: [{ ...original, status: 'accepted', turn: 'completed', read: true }] },
+  ] } : { group, viewerId: 'viewer', nextBeforeSequence: null, messages: [{ ...message, deliveries: [{ ...original, status }] }] })
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} />))
+  const details = container.querySelector<HTMLButtonElement>('.mote-group__progress')!
+  await act(async () => details.click())
+  status = 'failed'
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(details.getAttribute('aria-label')).toContain('已读')
+  expect(container.querySelector('.mote-group__receipt-popover')?.textContent).not.toContain('重试')
+})
+
+it('retains a new discussion and a confirmed reply when an older same-source observation arrives', async () => {
+  vi.useFakeTimers()
+  const { root, container } = mount()
+  const member = group.members[0]!
+  const room = { ...group, members: [member, { ...member, moteId: 'peer', name: 'Peer' }] }
+  const message: MoteGroupMessage = { id: 'discussion-source', groupId: room.id, sequence: 1, createdAt: 1,
+    author: { kind: 'human', id: 'viewer' }, body: 'Original topic', deliveries: [] }
+  const first: MoteGroupDiscussionProgress = { messageId: 'first-discussion', sourceMessageId: message.id, sequence: 1, canAdvance: false,
+    senderMoteId: member.moteId, recipientMoteId: 'peer', state: 'replied' }
+  const second: MoteGroupDiscussionProgress = { ...first, messageId: 'second-discussion', sequence: 2, senderMoteId: 'peer',
+    recipientMoteId: member.moteId, state: 'unconfirmed', canAdvance: true }
+  const late = Promise.withResolvers<unknown>()
+  let additions = false, reads = 0
+  const progress = { groupId: room.id, messages: [{ id: message.id, deliveries: [] }] }
+  const rpc = vi.fn(async method => method === 'space.mote.group.progress'
+    ? ++reads === 1 ? { ...progress, discussionProgress: [first] } : late.promise
+    : { group: room, viewerId: 'viewer', nextBeforeSequence: null, messages: [message],
+      discussionProgress: [{ ...first, state: 'unconfirmed', canAdvance: true }, ...(additions ? [second] : [])] })
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={room.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} />))
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  const details = container.querySelector<HTMLButtonElement>('.mote-group__progress')!
+  expect(details.getAttribute('aria-label')).toContain('已接话')
+  await act(async () => { additions = true; details.click(); await vi.advanceTimersByTimeAsync(2000) })
+  const visible = () => container.querySelector('.mote-group__receipt-popover [aria-label="群内讨论进展"]')?.textContent
+  expect(visible()).toContain('Peer → Original member')
+  await act(async () => late.resolve({ ...progress, discussionProgress: [{ ...first, state: 'unconfirmed', canAdvance: true }] }))
+  expect(visible()).toContain('Original member → Peer')
+  expect(visible()).toContain('已接话')
+  expect(visible()).toContain('Peer → Original member')
+  expect(visible()).toContain('待核对')
+})
+
+it('stops polling a discussion that ages out of the original three-item window', async () => {
+  vi.useFakeTimers()
+  const { root, container } = mount()
+  const member = group.members[0]!
+  const room = { ...group, members: [member, { ...member, moteId: 'peer', name: 'Peer' }] }
+  const message: MoteGroupMessage = { id: 'long-discussion', groupId: room.id, sequence: 1, createdAt: 1,
+    author: { kind: 'human', id: 'viewer' }, body: 'Original topic', deliveries: [] }
+  const old: MoteGroupDiscussionProgress = { messageId: 'old-pending', sourceMessageId: message.id, sequence: 1, canAdvance: true,
+    senderMoteId: 'peer', recipientMoteId: member.moteId, state: 'queued' }
+  const later = Array.from({ length: 3 }, (_, index): MoteGroupDiscussionProgress => ({
+    ...old, messageId: 'finished-' + index, sequence: index + 2, senderMoteId: member.moteId, recipientMoteId: 'peer', state: 'replied', canAdvance: false,
+  }))
+  let window = [old]
+  const rpc = vi.fn(async (method: string) => method === 'space.mote.group.progress'
+    ? { groupId: room.id, messages: [{ id: message.id, deliveries: [] }], discussionProgress: window }
+    : { group: room, viewerId: 'viewer', nextBeforeSequence: null, messages: [message],
+      discussionProgress: window.map(entry => ({ ...entry, state: 'queued', canAdvance: true })) })
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={room.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} />))
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  window = later
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  const details = container.querySelector<HTMLButtonElement>('.mote-group__progress')!
+  expect(details.getAttribute('aria-label')).toContain('Original member → Peer')
+  expect(details.getAttribute('aria-label')).toContain('已接话')
+  expect(rpc.mock.calls.filter(([method]) => method === 'space.mote.group.progress')).toHaveLength(2)
+  for (const _tick of [1, 2, 3]) await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(rpc.mock.calls.filter(([method]) => method === 'space.mote.group.progress')).toHaveLength(2)
+  await act(async () => details.click())
+  expect(container.querySelector('.mote-group__receipt-popover')?.textContent).not.toContain('Peer → Original member')
+})
+
+it('leaves a confirmed peer inbox receipt visible when the owner has no later observation', async () => {
+  vi.useFakeTimers()
+  const { root, container } = mount()
+  const member = group.members[0]!
+  const room = { ...group, members: [member, { ...member, moteId: 'peer', name: 'Peer' }] }
+  const message: MoteGroupMessage = { id: 'peer-source', groupId: room.id, sequence: 1, createdAt: 1,
+    author: { kind: 'human', id: 'viewer' }, body: 'Original topic', deliveries: [] }
+  const receipt: MoteGroupDiscussionProgress = { messageId: 'peer-inbox', sourceMessageId: message.id, sequence: 1,
+    senderMoteId: member.moteId, recipientMoteId: 'peer', state: 'queued', canAdvance: false }
+  const rpc = vi.fn(async (method: string) => method === 'space.mote.group.progress'
+    ? { groupId: room.id, messages: [{ id: message.id, deliveries: [] }], discussionProgress: [receipt] }
+    : { group: room, viewerId: 'viewer', nextBeforeSequence: null, messages: [message], discussionProgress: [receipt] })
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={room.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} />))
+  for (const _tick of [1, 2, 3]) await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(rpc.mock.calls.every(([method]) => method !== 'space.mote.group.progress')).toBe(true)
+  const details = container.querySelector<HTMLButtonElement>('.mote-group__progress')!
+  expect(details.getAttribute('aria-label')).toContain('已入收件箱')
+  await act(async () => details.click())
+  expect(rpc.mock.calls.filter(([method]) => method === 'space.mote.group.progress')).toHaveLength(1)
 })
 
 it('releases a definitively refused revision through the desktop error envelope and uses a fresh request only after confirmation', async () => {

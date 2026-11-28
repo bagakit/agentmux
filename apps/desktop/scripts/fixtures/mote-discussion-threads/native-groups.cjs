@@ -17,6 +17,13 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
  const receipt = 'document.querySelector(".mote-group__receipt-popover")'
  const openReceipt = async trigger => {
    await read(trigger + '.scrollIntoView({block:"center"})')
+   await until(`(() => {
+     const anchor = ${trigger}
+     if (anchor?.getAttribute('aria-expanded') === 'true') return true
+     if (!anchor?.checkVisibility()) return false
+     const rect = anchor.getBoundingClientRect()
+     return anchor.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+   })()`, 'The original receipt trigger remains reachable after layout settles')
    if (await read(trigger + '.getAttribute("aria-expanded")') !== 'true') await click('js:' + trigger, { settleAfter: false })
    await until(receipt + '?.checkVisibility({visibilityProperty:true})', 'Delivery receipt opens beside its original message')
    const { frame, source, overlay } = await read(`(() => {
@@ -265,12 +272,13 @@ const groupRow = rail('协作体验研究').slice(3)
  await read('(() => { const animation=' + progress + '.querySelector("[data-status=pending] i").getAnimations()[0]; animation.pause(); animation.currentTime=600; window.groupReceiptPulse=animation })()')
  await capture('01-group-public-wide-dark', panel, false)
  await read('window.groupReceiptPulse.play(); delete window.groupReceiptPulse')
+ await openReceipt(progressDetails)
  const receiptCalls = 'window.moteNativeGroupsCapture.calls'
  const beforeCheck = await read(receiptCalls + '.length')
- await click('js:' + progress + '.querySelector("[data-status=pending] button")')
+ await click('js:' + progress + '.querySelector("[data-status=pending] button")', { settleBefore: false })
  const manualCalls = await read(receiptCalls + '.slice(' + beforeCheck + ')')
- assert.ok(manualCalls.some(call => call.method === 'space.mote.group.inspect' && call.input?.groupId === 'visual-mote-group' &&
-   call.input.messageId === 'initial'), 'Checking waiting reads the original message')
+ assert.ok(manualCalls.some(call => call.method === 'space.mote.group.progress' && call.input?.groupId === 'visual-mote-group' &&
+   call.input.messageIds.length === 1 && call.input.messageIds[0] === 'initial'), 'Checking waiting reads the original message')
  assert.ok(manualCalls.every(call => call.method !== 'space.mote.group.retry' && call.method !== 'space.mote.group.send'))
  await win.webContents.debugger.attach('1.3')
  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })

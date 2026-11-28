@@ -15,6 +15,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
       plain.slice(mention.textContent.length).trim() === ${JSON.stringify(groupDraft)}
   })()`
   const checkWorkface = async () => {
+    await until('mobileProductScene.facts().record.presentation?.moteView?.section === "threads"')
     const record = await read('mobileProductScene.facts().record')
     assert.equal(record.selectedSessionId, 'session-mote')
     assert.equal(record.presentation.moteView.spaceId, 'mote-original')
@@ -153,6 +154,8 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   const calls = await read('mobileProductScene.facts().calls')
   assert.equal(calls.some(call => ['space.mote.group.send', 'sdk.submitAgentPrompt', 'sdk.ensureAgentContinuity'].includes(call.method)), false)
   assert.ok(calls.some(call => call.method === 'space.mote.group.list' && call.params.moteId === 'mote-original'))
+  assert.ok(calls.some(call => call.method === 'space.mote.group.progress' &&
+    call.params.groupId === 'mobile-product-group' && call.params.messageIds.includes('scope-message')))
   const fileReads = calls.filter(call => call.method.startsWith('space.mote.group.file.'))
   assert.ok(fileReads.length >= 3)
   assert.ok(fileReads.every(call => call.params.groupId === 'mobile-product-group'))

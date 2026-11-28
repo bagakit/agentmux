@@ -377,6 +377,11 @@ it('uses the original thread author to read and publish in its remote Group', as
   expect(inspection.code, inspection.stdout + inspection.stderr).toBe(0)
   expect(JSON.parse(inspection.stdout).result).toMatchObject({ viewerId: memberId,
     group: { id: group.id }, messages: [expect.objectContaining({ id: message.id, body: message.body })] })
+  const progress = await base.cli(['progress'], { groupId: group.id, messageIds: [message.id] }, thread.agentSessionId)
+  expect(progress.code, progress.stdout + progress.stderr).toBe(0)
+  expect(JSON.parse(progress.stdout).result).toEqual({ groupId: group.id,
+    messages: [{ id: message.id, deliveries: [expect.objectContaining({ status: 'accepted', operationId: submissionId })] }] })
+  expect(packets.at(-1)?.request).toMatchObject({ method: 'space.mote.group.progress', params: { groupId: group.id, messageIds: [message.id] } })
   const reply = { groupId: group.id, operationId: 'original-author-result', inputOperationId: submissionId, body: 'The original peer result.' }
   const replaced = await owner(source.identity.runtimeId, () => { throw Error('There is no alternate original Group.') })
   const exposed: MoteGroupThreadCall[] = []
@@ -423,7 +428,7 @@ it('uses the original thread author to read and publish in its remote Group', as
   expect(newEffect.stdout + newEffect.stderr).toContain('CONTROL_PERMISSION_DENIED')
   const publicHistory = await source.rpc.call('space.mote.group.inspect', query)
   expect(publicHistory.messages.map(item => item.id)).toEqual([message.id, replyReceipt.id])
-})
+}, 25_000)
 
 it('lets the original thread author send private discussion to the linked inbox without publishing its body', async () => {
   let base!: Owner
@@ -610,7 +615,7 @@ it('lets the original thread author on a linked Base discuss and observe only co
   expect(JSON.parse(replay.stdout).result.discussion).toEqual(confirmed)
   expect((await source.client.readMessage({ messageId }))?.sequence).toBe(inbox?.sequence)
 
-  const [ref] = await source.store.discussionRefs([message.id])
+  const [{ reference: ref }] = await source.store.discussionRefs([message.id])
   const authority = sender.remoteAuthority
   if (!ref || !('sender' in ref) || authority?.scope.kind !== 'mote-group-member') throw Error('Missing original linked discussion')
   const member = authority.scope.member, original = groupDiscussionOriginRef(ref)
@@ -621,6 +626,12 @@ it('lets the original thread author on a linked Base discuss and observe only co
 
   const live = await readLive()
   expect(live.discussions).toEqual([confirmed])
+  const selection = { groupId: group.id, messageIds: [message.id] }
+  expect((await source.rpc.call('space.mote.group.progress', selection)).discussionProgress)
+    .toEqual([{ ...confirmed, sequence: 1, canAdvance: false }])
+  expect((await source.rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: message.id,
+    receiptProjection: 'stored', includeDiscussionProgress: true })).discussionProgress)
+    .toEqual([{ ...claimOnly, sequence: 1, canAdvance: true }])
   expect(JSON.stringify(live)).not.toContain(request.body)
   expect(packets).toHaveLength(3)
   expect(packets.every(packet => packet.request.method === MOTE_GROUP_THREAD_DISCUSSION_CLAIM)).toBe(true)
