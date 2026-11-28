@@ -59,7 +59,7 @@ function renderMessageFrame(nodes: readonly string[], reminder?: string, body?: 
   const items = [...nodes, ...(reminder === undefined ? [] : [reminderText(reminder)])].join('\n')
   const frame = reference === undefined ? renderAmuxProtocol('a2a', 'envelope', { items })
     : renderAmuxProtocol('a2a', 'identified-envelope', { items, reference })
-  return body === undefined ? frame : frame + '\n\n' + body
+  return body === undefined ? frame : renderAmuxProtocol('a2a', 'direct', { header: frame, body })
 }
 
 export function renderHumanMessage(id: string, body: string, reference?: string): string {

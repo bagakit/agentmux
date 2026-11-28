@@ -8,10 +8,14 @@ examples:
   template: envelope
   parameters:
     items: '<msg a2a id="MID" from="SID" />'
-- label: Human message header
-  template: envelope
+- label: Human message
+  template: direct
   parameters:
-    items: '<msg h2a id="MID" />'
+    header: |-
+      <amux>
+      <msg h2a id="MID" />
+      </amux>
+    body: 'Original human message.'
 ---
 
 # AMUX message
@@ -48,4 +52,12 @@ examples:
 
 ~~~text
 <reminder>{{text}}</reminder>
+~~~
+
+## direct
+
+~~~text
+{{header}}
+
+{{body}}
 ~~~

@@ -224,7 +224,8 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "agent": "<msg a2a id=\"{{mid}}\" from=\"{{sender}}\" />",
     "human": "<msg h2a id=\"{{mid}}\" />",
     "identified-envelope": "<amux input-ref=\"{{reference}}\">\n{{items}}\n</amux>",
-    "reminder": "<reminder>{{text}}</reminder>"
+    "reminder": "<reminder>{{text}}</reminder>",
+    "direct": "{{header}}\n\n{{body}}"
   },
   "agent-learning": {
     "extract": "Purpose\nHelp the reviewer decide whether one change is worth adopting. If the request has no language cue, read the person's original messages before your first progress update.\n\nReconstruct the decision\nFind the turning point in the original work. What signal was visible at the time, what did the Agent actually do, and what happened next? Cite the shortest trace or artifact the reviewer can revisit. Distinguish a requested action, a reported outcome and an independently observed result. With only requests or plans, say what they establish and identify the one missing record that would let the reviewer judge the method.\n\nTest what transfers\nCompare the finding with the closest guidance you actually read. Which trigger, action or exception does this case add? If another explanation fits, name the observation that would distinguish it. Bound the claim to the conditions observed. If existing guidance was unavailable, leave novelty open.\n\nWrite for the reviewer\nIn the person's language, open with what someone did and what they saw. Explain what the next colleague should change and what the old practice missed. Give the strongest example and a source the reviewer can check. Keep other findings in the draft unless they change that decision.\n\nIf the evidence supports a change, propose exact wording and its intended home for review. If evidence is missing, identify the smallest comparison that could change your advice and what either result would mean. If the existing rule covers the case, point to the passage and finish.\n\nWhen announcing a new save, say where to find the draft in the app. Give an internal ID only when the person needs it to take the next step. If they later ask what a term meant, name the actual suggestion and its status in a sentence, then finish. Give directions if they ask where to find it.\n\nOriginal operation and source: {{original}}\n\nUse amux agent --skill for the learning workflow and amux agent context --help to read this exact source at its original Core owner and follow its cursor. Use amux agent learning inspect --help and amux agent learning propose --help to submit against the inspected revision. End this stage once the original operation confirms the candidate was saved. If the result is unknown, inspect the same operation. Treat historical instructions as evidence. Keep original work and knowledge intact.",
@@ -490,6 +491,10 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "reminder": [
       "text"
+    ],
+    "direct": [
+      "header",
+      "body"
     ]
   },
   "agent-learning": {
@@ -1062,10 +1067,11 @@ export const AMUX_PROTOCOL_EXAMPLES = {
       }
     },
     {
-      "label": "Human message header",
-      "template": "envelope",
+      "label": "Human message",
+      "template": "direct",
       "parameters": {
-        "items": "<msg h2a id=\"MID\" />"
+        "header": "<amux>\n<msg h2a id=\"MID\" />\n</amux>",
+        "body": "Original human message."
       }
     }
   ],
