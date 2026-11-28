@@ -13,6 +13,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { applyConfigEdit } from '../src/shared/config-edit'
 import type { AppConfig } from '../src/shared/contracts'
 import { configureGoalsCommonActions } from '../src/main/settings-preferences-control'
+import { openSettingsDestination } from './helpers/settings-destination'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
@@ -26,17 +27,6 @@ function commonActionsTransaction() {
   return vi.spyOn(api.config, 'configureGoalsCommonActions').mockImplementation(async input => {
     const { owner } = await configOwnerFixture(useAppStore.getState().config!)
     return configureGoalsCommonActions(owner, input)
-  })
-}
-
-async function openDestination(sectionId: string, name: string) {
-  await section(sectionId)
-  const action = Array.from(pane(sectionId).querySelectorAll('button')).find(button => button.textContent?.trim() === name)
-  expect(action, name).toBeDefined()
-  await act(async () => {
-    const details = action!.closest('details')
-    if (details) details.open = true
-    action!.click()
   })
 }
 
@@ -77,11 +67,11 @@ it('real Shell route to Environments and back preserves visited Space draft with
 it('named management buttons consume original surface/floating owner without changing saved config or healthy Runs', async () => {
   const close = vi.fn(), write = transaction(), initial = useAppStore.getState()
   await dom.render(<SettingsPanel onClose={close} initialSection="space" />)
-  await openDestination('survey', 'Open Survey')
+  await section('survey'); await openSettingsDestination(dom.container, 'survey')
   expect(useAppStore.getState().mainSurface).toBe('survey')
   await section('space'); await dom.click('[data-workflows-manage=topics]')
   expect(useAppStore.getState().mainSurface).toBe('workbench')
-  await openDestination('mote', 'Open Motes')
+  await section('mote'); await openSettingsDestination(dom.container, 'mote')
   expect(readPmoTeamsTopicFloatingState().open).toBe(true)
   requestPmoTeamsTopicFloatingClose()
   expect(close).toHaveBeenCalledTimes(3)

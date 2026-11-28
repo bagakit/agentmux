@@ -37,6 +37,6 @@ export default defineConfig({ root, cacheDir: resolve(evidence, 'cache'),
       appendFileSync(resolve(evidence, 'mutation.jsonl'), JSON.stringify({ mutant, file: relative(root, id), count, original: sha(input), consumed: sha(output) }) + '\n')
       return { code: output, map: null }
     } }],
-  test: { include: ['apps/desktop/test/settings-workview-polish.test.tsx', 'apps/desktop/test/settings-workflows.test.tsx', 'apps/desktop/test/focus-personalization-settings.test.tsx', 'apps/desktop/test/settings-topic-directory.test.tsx'],
+  test: { include: ['apps/desktop/test/settings-workview-polish.test.tsx', 'apps/desktop/test/settings-workflows.test.tsx', 'apps/desktop/test/settings-work-groups.test.tsx', 'apps/desktop/test/focus-personalization-settings.test.tsx', 'apps/desktop/test/settings-topic-directory.test.tsx'],
     setupFiles: [resolve(root, 'vitest.setup.ts')], maxWorkers: 1, passWithNoTests: false, testTimeout: 15000 }
 })
