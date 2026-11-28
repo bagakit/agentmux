@@ -147,9 +147,13 @@ export function verifyDirectionReadings(scene, seed, reopened) {
     assert.ok(step.readable.revision >= step.request.revision)
     checkAdjacentPassage(scene, rows, step.before, step.readable, newer.includes(step) ? 'newer' : 'older')
   }
+  const received = ({ at, deltaY }) => seed.events.some(event =>
+    event.type === 'wheel' && event.at === at && event.detail.trusted && event.detail.deltaY === deltaY)
+  assert.ok(touch.approach.wheels.length && touch.approach.wheels.every(wheel =>
+    wheel.deltaY < 0 && keyboard.readable.at <= wheel.at && wheel.at <= touch.gesture.at && received(wheel)),
+  'The original reader must scroll from the first visible passage to the second upper edge')
   const wheels = [...newer.flatMap(step => [...step.approach.wheels, ...step.wheels]), ...returned.wheels]
-  assert.ok(wheels.length && wheels.every(({ at, deltaY }) => deltaY > 0 && seed.events.some(event =>
-    event.type === 'wheel' && event.at === at && event.detail.trusted && event.detail.deltaY === deltaY)),
+  assert.ok(wheels.length && wheels.every(wheel => wheel.deltaY > 0 && received(wheel)),
   'The original reader must receive the forward wheels')
   assert.ok(returned.tail <= 1)
   assert.equal(restored.recordId, scene + '-answer-96')

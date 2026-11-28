@@ -226,19 +226,25 @@ test('restart verification requires the original return gestures and the post-re
       viewport: { top: 0, bottom: 600, left: 0, right: 300 } }
   })
   const wheel = { at: 105, deltaY: 100 }
+  const uphill = { at: 90, deltaY: -100 }
   const followed = { ...original, recordId: 'dense-direction-appended-answer', text: '追加正文', cut: 'second', at: 200 }
   const observed = { original,
     keyboard: { ...step('keydown', [96], 95), anchor: {
-      before: { text: '原文', rect: { top: 50 } }, after: { sameNode: true, top: 50, text: '原文' } } },
-    touch: step('touchmove', [95, 96], 94), older: [step('wheel', [94, 95, 96], 93)],
+      before: { text: '原文', rect: { top: 50 } }, after: { sameNode: true, top: 50, text: '原文' } },
+      request: { completedAt: 70, revision: 1 }, readable: { ...step('keydown', [96], 95).readable, at: 80, revision: 1 } },
+    touch: { ...step('touchmove', [95, 96], 94), gesture: { type: 'touchmove', at: 95, detail: { trusted: true } },
+      approach: { wheels: [uphill] } }, older: [step('wheel', [94, 95, 96], 93)],
     newer: [{ ...step('wheel', [93, 94, 95], 96), approach: { wheels: [wheel] } }],
     returned: { tail: 0, wheels: [] }, restored: { ...original, at: 160 }, followed }
-  const events = [{ type: 'wheel', at: wheel.at, detail: { trusted: true, deltaY: wheel.deltaY } }]
+  const events = [uphill, wheel].map(({ at, deltaY }) => ({ type: 'wheel', at, detail: { trusted: true, deltaY } }))
   const reopened = { directionInput: { restored: original, followed } }
   const verify = directionInput => verifyDirectionReadings('dense', { directionInput, events }, reopened)
   verify(observed)
   for (const change of [
     data => { data.newer[0].approach.wheels = [] },
+    data => { data.touch.approach.wheels = [] },
+    data => { data.touch.approach.wheels[0].at = 89 },
+    data => { data.keyboard.readable.at = 91 },
     data => { data.touch.gesture.detail.trusted = false },
     data => { data.keyboard.anchor.after.top += 80 },
     data => { data.followed.cut = 'first' },
