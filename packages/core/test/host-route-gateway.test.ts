@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
 import { AgentMuxCreationAuthority, agentCreationIntentDigest } from '../src/agent-creation-authority.js'
 import { executionRouteScope } from '../src/host-route-execution.js'
 import { HostRouteGateway, delegatedHostRouteActor } from '../src/host-route-gateway.js'
@@ -12,13 +12,13 @@ import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import type { AdoptedHostRoute, HostRouteIdentity, HostRouteGrant, HostRouteExecutionAuthorization } from '../src/host-route.js'
-import type { AgentMuxRpcServiceOptions, AgentMuxRpcCallContext } from '../src/public-rpc-service.js'
+import type { AgentMuxRpcServiceOptions, AgentMuxRpcCallContext, AgentMuxRpcCoreClient } from '../src/public-rpc-service.js'
 
 type BorrowedRuntime = Awaited<ReturnType<NonNullable<AgentMuxRpcServiceOptions['hostedRuntime']>>>
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close() })
 const principal = { kind: 'user' as const, id: `local-user:${process.getuid?.() ?? 'current'}` }
-async function fixture(realHosted = false) {
+async function fixture(realHosted = false, executionClients?: ReadonlyMap<string, AgentMuxRpcCoreClient['client']>) {
   const intercept = new Map<string, (method: string, params: unknown, context: AgentMuxRpcCallContext) => Promise<unknown>>()
   const directory = await mkdtemp(join(tmpdir(), 'amux-route-'))
   cleanups.push(() => rm(directory, { recursive: true, force: true }))
@@ -56,7 +56,9 @@ async function fixture(realHosted = false) {
       cleanups.push(async () => { await service.dispose(); await core.dispose() })
       runtime = service
     }
-    server = new AgentMuxControlServer({ hostRoutes: gateway, hostedRuntime: () => runtime }, join(directory, name + '.sock'))
+    const executionClient = executionClients?.get(name)
+    server = new AgentMuxControlServer({ hostRoutes: gateway, hostedRuntime: () => runtime,
+      ...(executionClient ? { coreClients: () => [{ hostId: 'local', client: executionClient }] } : {}) }, join(directory, name + '.sock'))
     await server.start()
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(directory, name + '.sock') } })
     cleanups.push(async () => { gateway.dispose(); await rpc.dispose(); await server.stop() })
@@ -105,7 +107,19 @@ test('an existing configured connection never substitutes missing receiver deleg
 })
 
 test('a mounted Source forwards only the exact launch Skills read to the adopted execution Runtime', async () => {
-  const f = await fixture()
+  const directory = await mkdtemp(join(tmpdir(), 'amux-routed-skills-'))
+  cleanups.push(() => rm(directory, { recursive: true, force: true }))
+  const skillDirectory = join(directory, 'execution-review')
+  const skillPath = join(skillDirectory, 'SKILL.md')
+  await mkdir(skillDirectory)
+  await writeFile(skillPath, '---\nname: execution-review\ndescription: Skill from the execution Core\n---\n')
+  const readExecutors = vi.fn(async () => ({ runtimeId: 'runtime-D', executors: [
+    { executorId: 'chosen', providerId: 'fixture', configRevision: 'original-revision' }
+  ] }))
+  const executionClient = { listHostExecutors: readExecutors,
+    catalog: () => [{ id: 'fixture', composer: { skillRoots: [relative(homedir(), directory)] } }]
+  } as unknown as AgentMuxRpcCoreClient['client']
+  const f = await fixture(false, new Map([['D', executionClient]]))
   const sourceRoute: AdoptedHostRoute = { source: f.e.identity, hops: [{ edgeId: 'B', target: f.b.identity }] }
   const actor = { source: f.e.identity, ...principal }
   await f.configure(f.e, [{ id: 'B', route: sourceRoute }], [])
@@ -117,17 +131,18 @@ test('a mounted Source forwards only the exact launch Skills read to the adopted
   await f.configure(f.c, [], [grant('forward-skills', f.b.identity)])
   await f.configure(f.d, [], [grant('receive-skills', f.c.identity)])
   const original = { hostId: 'D', expectedRuntimeId: f.d.identity.runtimeId, executorId: 'chosen', executorRevision: 'original-revision', workspacePath: null, adoptedRoute: f.route }
-  const atExecutionHost = vi.fn(async (_method: string, params: unknown, context: AgentMuxRpcCallContext) => {
-    expect(delegatedHostRouteActor(context)).toEqual(actor)
-    expect(params).toEqual({ hostId: 'local', expectedRuntimeId: original.expectedRuntimeId, executorId: 'chosen', executorRevision: 'original-revision', workspacePath: null })
-    return { hostId: 'local', runtimeId: original.expectedRuntimeId, executorId: 'chosen', executorRevision: 'original-revision', providerId: 'fixture', workspacePath: null, skills: [] }
-  })
-  f.intercept.set('D', atExecutionHost)
   const source = routedAgentMuxRpc(f.e.rpc, 'B', sourceRoute)
-  await expect(source.call('skill.preview', original)).resolves.toMatchObject({ hostId: 'D', runtimeId: original.expectedRuntimeId, executorId: 'chosen' })
+  await expect(source.call('skill.preview', original)).resolves.toMatchObject({
+    hostId: 'D', runtimeId: original.expectedRuntimeId, executorId: 'chosen', workspacePath: null,
+    skills: [{ name: 'execution-review', path: skillPath, source: 'user' }]
+  })
+  expect(f.arrivals.at(-1)?.actor).toEqual(actor)
+  expect(readExecutors).toHaveBeenCalledExactlyOnceWith({ executorId: 'chosen', refresh: false })
+  await expect(source.call('skill.preview', { ...original, workspacePath: directory })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  await expect(source.call('skill.preview', { ...original, expectedRuntimeId: f.c.identity.runtimeId })).rejects.toMatchObject({ code: 'HOST_ROUTE_INVALID' })
   await f.configure(f.d, [], [])
   await expect(source.call('skill.preview', original)).rejects.toMatchObject({ code: 'HOST_ROUTE_NOT_DELEGATED' })
-  expect(atExecutionHost).toHaveBeenCalledOnce()
+  expect(readExecutors).toHaveBeenCalledOnce()
 })
 
 test('Hosted administration is rejected by its inner invocation before any downstream dispatch', async () => {
