@@ -195,7 +195,7 @@ export function rebuildCapturedOrder(db: DatabaseSync, id: string): void {
 export type CapturedOrderMaintenance = {
   id: string
   stream: Capture
-  change?: { first: number; item: AgentTimelineItem; previous?: AgentTimelineItem }
+  change?: { first: number; item: AgentTimelineItem; previous: AgentTimelineItem | undefined }
 }
 
 // A hot append can advance by one known delta. A missed append joins the same original
