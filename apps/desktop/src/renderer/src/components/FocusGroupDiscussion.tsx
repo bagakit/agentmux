@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { supportsAgentDerivedActionSources } from '@agentmux/core/agent-derived-actions'
+import { parseFocusTaskReference, type AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusScanLane } from '../lib/focus-collection-lanes'
@@ -12,45 +13,51 @@ import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { focusGroupTaskReference } from '../lib/focus-group-reference'
 
 /** The menu owns one retained discussion. It consumes loaded members, not a second directory. */
-export function FocusGroupDiscussion({ lane, contexts, selection, active, container }: {
-  lane: FocusScanLane; contexts: readonly FocusContext[]
-  selection?: ReadonlySet<string> | undefined
+export function FocusGroupDiscussion({ active, container, ...input }: {
   active: boolean; container: HTMLElement | null
-}) {
+} & ({ lane: FocusScanLane; contexts: readonly FocusContext[]; selection?: Pick<ReadonlySet<string>, 'size' | 'has'> }
+  | { references: readonly AgentMuxFocusContextReference[] })) {
+  const lane = 'lane' in input ? input.lane : undefined
+  const laneMembers = lane?.contextRefs
   const workspaces = useAppStore(state => state.config?.workspaces)
   const hosts = useAppStore(state => state.config?.hosts)
   const customActions = useAppStore(state => state.config?.agentDerivedActions?.actions)
   const [choice, setChoice] = useState<{ scopeKey: string; projectKey: string } | null>(null)
   const original = useRef<{
-    active: boolean; restricted: boolean; laneId: string; hostId: string; scopeKey: string;
+    active: boolean; restricted: boolean; laneId?: string | undefined; hostId?: string | undefined; scopeKey: string;
     project: (NonNullable<typeof workspaces>)[number] | undefined;
-    members: FocusScanLane['contextRefs']; reference: ReturnType<typeof focusGroupTaskReference> | Error;
+    members: FocusScanLane['contextRefs']; sourceCount: number; reference: ReturnType<typeof focusGroupTaskReference> | Error;
     actions: typeof customActions
   } | null>(null)
   const projects = active ? (workspaces ?? []).filter(project => project.id !== SCRATCH_WORKSPACE_ID && !project.closeout) : []
-  if (active && (!original.current?.active || original.current.laneId !== lane.id || original.current.hostId !== lane.hostId)) {
-    const contextRefs = selection?.size ? lane.contextRefs.filter(reference => selection.has(focusContextIdentityKey(reference.hostId, reference.id))) : lane.contextRefs
-    const scoped = contextRefs === lane.contextRefs ? lane : { ...lane, contextRefs }
-    const resources = [...workspaces ?? [], ...contexts.flatMap(context => context.workspace ? [context.workspace] : [])]
-    let reference: ReturnType<typeof focusGroupTaskReference> | Error
-    try { reference = focusGroupTaskReference(scoped, resources) }
-    catch (error) { reference = error instanceof Error ? error : new Error(String(error)) }
-    original.current = { active, restricted: Boolean(selection?.size), laneId: lane.id, hostId: lane.hostId,
-      scopeKey: focusGroupTaskScopeKey(scoped, resources), members: contextRefs, reference, actions: customActions,
-      project: lane.collection ? undefined : projects.find(project => project.id === lane.projectId && project.hostId === lane.hostId) }
+  if (active && (!original.current?.active || original.current.laneId !== lane?.id || original.current.hostId !== lane?.hostId)) {
+    if ('references' in input) {
+      const task = { scope: { kind: 'selection' as const }, selection: { kind: 'members' as const, references: input.references } }
+      original.current = { active, restricted: true, scopeKey: JSON.stringify(task), members: [],
+        sourceCount: input.references.length, reference: readReference(() => parseFocusTaskReference(task)), actions: customActions, project: undefined }
+    } else {
+      const { lane, selection, contexts } = input
+      const contextRefs = selection?.size ? lane.contextRefs.filter(reference => selection.has(focusContextIdentityKey(reference.hostId, reference.id))) : lane.contextRefs
+      const scoped = contextRefs === lane.contextRefs ? lane : { ...lane, contextRefs }
+      const resources = [...workspaces ?? [], ...contexts.flatMap(context => context.workspace ? [context.workspace] : [])]
+      original.current = { active, restricted: Boolean(selection?.size), laneId: lane.id, hostId: lane.hostId,
+        scopeKey: focusGroupTaskScopeKey(scoped, resources), members: contextRefs, sourceCount: contextRefs.length,
+        reference: readReference(() => focusGroupTaskReference(scoped, resources)), actions: customActions,
+        project: lane.collection ? undefined : projects.find(project => project.id === lane.projectId && project.hostId === lane.hostId) }
+    }
   }
   const source = original.current
   const sourceChanged = useMemo(() => {
-    if (!active || !source) return false
-    if (!source.restricted && source.members.length !== lane.contextRefs.length) return true
-    if (source.members === lane.contextRefs) return false
-    const members = new Set(lane.contextRefs.map(reference => focusContextIdentityKey(reference.hostId, reference.id)))
+    if (!active || !source || !laneMembers) return false
+    if (!source.restricted && source.members.length !== laneMembers.length) return true
+    if (source.members === laneMembers) return false
+    const members = new Set(laneMembers.map(reference => focusContextIdentityKey(reference.hostId, reference.id)))
     return source.members.some(reference => !members.has(focusContextIdentityKey(reference.hostId, reference.id)))
-  }, [active, source, lane.contextRefs])
+  }, [active, source, laneMembers])
   if (!source) return null
   if (!active) source.active = false
   const { scopeKey, project: exactProject } = source
-  const sourceCount = source.members.length
+  const { sourceCount } = source
   const selectedKey = exactProject ? focusGroupProjectKey(exactProject) : choice?.scopeKey === scopeKey ? choice.projectKey : ''
   const project = exactProject ?? projects.find(project => focusGroupProjectKey(project) === selectedKey)
   const projectLocation = ({ hostId, path }: typeof projects[number]) => `${hosts?.find(host => host.id === hostId)?.label ?? hostId} · ${path}`
@@ -99,4 +106,9 @@ export function FocusGroupDiscussion({ lane, contexts, selection, active, contai
         }
       }
     }} />
+}
+
+function readReference(read: () => ReturnType<typeof focusGroupTaskReference>) {
+  try { return read() }
+  catch (error) { return error instanceof Error ? error : new Error(String(error)) }
 }

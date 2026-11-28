@@ -35,10 +35,11 @@ function displayIdentity(value: string): string {
 }
 
 const unknownCategory = getAmuxProtocolTemplate('focus-reference', 'unknown')
+const explicitSelection = getAmuxProtocolTemplate('focus-reference', 'explicit')
 
 /** Project the original selection once. Keep the empty bucket distinct from a literal category ID. */
 function focusReferenceBody({ scope, selection }: AgentMuxFocusTaskReference, legacy = false): string {
-  const group = scope.kind === 'project'
+  const group = scope.kind === 'selection' ? explicitSelection : scope.kind === 'project'
     ? renderAmuxProtocol('focus-reference', 'project', { project: displayIdentity(scope.projectSpaceId), host: displayIdentity(scope.hostId) })
     : renderAmuxProtocol('focus-reference', 'collection', {
       categories: scope.categorySpaceIds.map(id => !legacy && id === unknownCategory ? encodeURIComponent(id) : displayIdentity(id)).join('、') || unknownCategory,
@@ -59,19 +60,25 @@ export function parseFocusHandoffNote(text: string): AgentMuxFocusTaskReference 
   const note = readAmuxSourceReference(text.replaceAll('\r\n', '\n').replace(/\n$/u, ''))
   if (note?.kind !== 'focus-selection' || note.tail) return invalid()
   const body = note.encodedBody.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&#13;', '\r').replaceAll('&amp;', '&')
-  const lines = /^(项目 Space ID|Collection 类别 Space ID)：([^（\n]+)（Host：([^）\n]+)）\n所选 Focus 成员：([^\n]+)$/u.exec(body)
-  if (!lines) return invalid()
-  const label = lines[1]!, group = lines[2]!, host = lines[3]!, members = lines[4]!
+  const [scopeLine, selectionLine, ...extra] = body.split('\n')
+  const members = /^所选 Focus 成员：(.+)$/u.exec(selectionLine ?? '')?.[1]
+  if (!members || extra.length) return invalid()
   const decode = (id: string): string => {
     try { return decodeURIComponent(id) } catch { return invalid() }
   }
-  const hostId = decode(host)
   const legacy = note.entry === 'focus read --help'
-  if (legacy && label === 'Collection 类别 Space ID' && group === unknownCategory) {
-    throw new AgentMuxError('This older Focus reference can denote two Collection scopes. Use focus read --input with the original typed scope and selection.', 'INVALID_CLI_ARGUMENT')
+  let scope: AgentMuxFocusTaskReference['scope']
+  if (!legacy && scopeLine === explicitSelection) scope = { kind: 'selection' }
+  else {
+    const lines = /^(项目 Space ID|Collection 类别 Space ID)：([^（]+)（Host：([^）]+)）$/u.exec(scopeLine ?? '')
+    if (!lines) return invalid()
+    const label = lines[1]!, group = lines[2]!, hostId = decode(lines[3]!)
+    if (legacy && label === 'Collection 类别 Space ID' && group === unknownCategory) {
+      throw new AgentMuxError('This older Focus reference can denote two Collection scopes. Use focus read --input with the original typed scope and selection.', 'INVALID_CLI_ARGUMENT')
+    }
+    scope = label === '项目 Space ID' ? { kind: 'project', hostId, projectSpaceId: decode(group) }
+      : { kind: 'collection', hostId, categorySpaceIds: group === unknownCategory ? [] : group.split('、').map(decode) }
   }
-  const scope = label === '项目 Space ID' ? { kind: 'project', hostId, projectSpaceId: decode(group) }
-    : { kind: 'collection', hostId, categorySpaceIds: group === unknownCategory ? [] : group.split('、').map(decode) }
   const selection = members === getAmuxProtocolTemplate('focus-reference', 'all') ? { kind: 'all' }
     : { kind: 'members', references: members === getAmuxProtocolTemplate('focus-reference', 'empty') ? [] : members.split('、').map(member => {
       const pair = member.split('/')

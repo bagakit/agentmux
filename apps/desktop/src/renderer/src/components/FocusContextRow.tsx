@@ -1,3 +1,4 @@
+import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { FocusTakeoverFeedback } from './FocusTakeoverRecipients'
 import { FocusCommunicationFeedback } from './FocusCommunicationFeedback'
 import { focusListActivityKey } from '../lib/focus-list-activity'
@@ -43,7 +44,7 @@ function moveTaskFocus(button: HTMLButtonElement, forward: boolean) {
   next?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
-export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, searchActive = false, searchOptionId, compact = false, list = false, visible = true, pinGroup, pinControl, onUnpin, listCreationPorts, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, interactionAt, createdBy, createdAgents, listCreationMark }: { createdBy?: string | undefined; createdAgents?: string | undefined; listCreationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; searchActive?: boolean; searchOptionId?: string | undefined; compact?: boolean; list?: boolean; visible?: boolean; pinGroup?: FocusAgentPinGroup | undefined; pinControl?: ReactNode; onUnpin?: ((origin: HTMLElement) => void) | undefined; listCreationPorts?: boolean; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined }) {
+export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, searchActive = false, searchOptionId, compact = false, list = false, visible = true, pinGroup, pinControl, onUnpin, listCreationPorts, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, interactionAt, createdBy, createdAgents, listCreationMark, menuSelection }: { menuSelection?: ReadonlyMap<string, AgentMuxFocusContextReference> | undefined; createdBy?: string | undefined; createdAgents?: string | undefined; listCreationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; searchActive?: boolean; searchOptionId?: string | undefined; compact?: boolean; list?: boolean; visible?: boolean; pinGroup?: FocusAgentPinGroup | undefined; pinControl?: ReactNode; onUnpin?: ((origin: HTMLElement) => void) | undefined; listCreationPorts?: boolean; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [rename, setRename] = useState<ReturnType<typeof focusAgentRenameDraft>>(null)
   const [goalOpen, setGoalOpen] = useState(false)
@@ -104,7 +105,7 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
     data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
     onClose={restoreFocus => { restoreRenameFocus.current = restoreFocus; setRename(null) }}>
     {content}
-  </FocusAgentNameEdit> : context.kind === 'agent' ? <FocusContextMenu open={active && menuOpen} context={context} onOpenChange={setMenuOpen} onRestoreFocus={hover.suppressRestoredFocus} onRename={beginRename} pinGroup={pinGroup} onUnpin={onUnpin ? () => { if (hover.anchor.current) onUnpin(hover.anchor.current) } : undefined}>{card}</FocusContextMenu> : card
+  </FocusAgentNameEdit> : context.kind === 'agent' ? <FocusContextMenu selection={menuSelection} open={active && menuOpen} context={context} onOpenChange={setMenuOpen} onRestoreFocus={hover.suppressRestoredFocus} onRename={beginRename} pinGroup={pinGroup} onUnpin={onUnpin ? () => { if (hover.anchor.current) onUnpin(hover.anchor.current) } : undefined}>{card}</FocusContextMenu> : card
   if (compact) return main
   const goal = goalLinks ? <FocusGoalLinks links={goalLinks} onOpenChange={goalDisclosure} /> : null
   const showFullStatus = mandatoryAgentContextDetails(context, 'card')

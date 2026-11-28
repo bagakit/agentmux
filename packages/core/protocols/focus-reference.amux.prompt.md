@@ -49,6 +49,12 @@ Collection 类别 Space ID：{{categories}}（Host：{{host}}）
 所选 Focus 成员：{{members}}
 ~~~
 
+## explicit
+
+~~~text
+Focus 选区
+~~~
+
 ## all
 
 ~~~text

@@ -110,15 +110,18 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
   const issues: Array<{ code: string; message: string }> = []
   const pageSize = params.limit ?? FOCUS_PAGE_DEFAULT
   const read = input.method === 'focus.read' ? params as FocusParams['focus.read'] : null
-  for (const [key, observation] of Object.entries(state.mountedSpaceObservations)) {
+  const scope = read?.scope
+  const exactSelection = scope?.kind === 'selection'
+  const mountedObservations = exactSelection ? [] : Object.entries(state.mountedSpaceObservations)
+  for (const [key, observation] of mountedObservations) {
     let relevant = !read
-    if (read) {
+    if (scope && scope.kind !== 'selection') {
       try {
         const target = memberSpaceInputTarget(state.mountedSpaceInputs, key)
-        relevant = Boolean(target && (read.scope.kind === 'collection'
-          ? target.hostId === read.scope.hostId && read.scope.categorySpaceIds.includes(target.reference.spaceId)
+        relevant = Boolean(target && (scope.kind === 'collection'
+          ? target.hostId === scope.hostId && scope.categorySpaceIds.includes(target.reference.spaceId)
           : state.config?.workspaces.some(resource => resource.hostId === target.hostId && resource.id === target.workspaceId &&
-            resource.hostId === read.scope.hostId && folderSpaceFacts(resource).space.spaceId === (read.scope as Extract<AgentMuxFocusScope, { kind: 'project' }>).projectSpaceId)))
+            resource.hostId === scope.hostId && folderSpaceFacts(resource).space.spaceId === scope.projectSpaceId)))
       } catch { /* An unreadable unrelated source does not remove this exact scope's loaded facts. */ }
     }
     if (relevant) sourceStatuses.push({ source: 'mounted-space:' + key, status: observation.error ? 'unavailable' : 'unconfirmed' })
@@ -135,9 +138,10 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
   const explicitSelection = selection?.kind === 'members'
   const selected: readonly FocusReadReference[] = explicitSelection ? selection.references.map(reference => [focusContextReferenceKey(reference), reference])
     : originalScope?.members ?? []
+  const inScope = (key: string) => exactSelection || Boolean(group?.references.has(key))
   const all = read ? selected : directory
   const membership = !read ? directoryMembership : explicitSelection
-    ? hash([originalScope?.keys ?? [], selected.map(([key]) => [key, group?.references.has(key) ?? false, byReference.has(key)])])
+    ? hash([originalScope?.keys ?? [], selected.map(([key]) => [key, inScope(key), byReference.has(key)])])
     : originalScope?.membership ?? hash([[], []])
   const request = hash(read ? { scope: read.scope, selection: read.selection } : { method: input.method })
   const prior = cursor(params.cursor)
@@ -145,11 +149,11 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
     ? selected.findIndex(([key]) => key === prior.after) : originalScope?.positions.get(prior.after) ?? -1 : -1
   const changed = Boolean(params.cursor && (!prior || JSON.stringify(prior.source) !== JSON.stringify(source) || prior.request !== request || prior.membership !== membership || after < 0))
   if (changed) issues.push({ code: 'FOCUS_CONTINUATION_CHANGED', message: 'The original Focus source or membership changed. Read the first page again; these pages are not a complete snapshot.' })
-  if (read && !group) issues.push({ code: 'FOCUS_GROUP_UNCONFIRMED', message: 'The original Focus group is not currently confirmed. Its exact references are retained; no other group was substituted.' })
+  if (read && !exactSelection && !group) issues.push({ code: 'FOCUS_GROUP_UNCONFIRMED', message: 'The original Focus group is not currently confirmed. Its exact references are retained; no other group was substituted.' })
   else if (group?.identityStatus === 'unconfirmed') issues.push({ code: 'FOCUS_GROUP_UNCONFIRMED', message: 'This is the original unconfirmed Focus group bucket, not a confirmed Category identity.' })
   const offset = changed ? 0 : after + 1
   const slice = changed ? [] : all.slice(offset, offset + pageSize)
-  const memberChanged = explicitSelection && selected.some(([key]) => !group?.references.has(key) && byReference.has(key))
+  const memberChanged = explicitSelection && !exactSelection && selected.some(([key]) => !inScope(key) && byReference.has(key))
   const memberUnknown = explicitSelection ? selected.some(([key]) => !byReference.has(key)) : originalScope?.memberUnknown ?? false
   const pinKeys = read ? savedFocusAgentPinKeys(state.pinnedItems) : undefined
   const runtimeByHost = pinKeys?.size ? focusAgentSourceRoutes(state).runtimeByHost : undefined
@@ -163,7 +167,7 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
   const pageContexts = new Map([...page?.contexts ?? [], ...page?.coordinationContexts ?? []].map(context => [focusContextIdentityKey(context.hostId, context.id), context]))
   const items = read ? slice.map(([key, value]): AgentMuxFocusMember => {
     const reference = value as { hostId: string; contextId: string }, context = pageContexts.get(key)
-    const observed = Boolean(context && group?.references.has(key)), availability = observed ? 'observed' : context ? 'changed' : 'unconfirmed'
+    const observed = Boolean(context && inScope(key)), availability = observed ? 'observed' : context ? 'changed' : 'unconfirmed'
     const identity = context ? identities.get(key) : undefined
     const keys = context ? focusAgentPinKeys(context, runtimeByHost) : []
     const pinned = keys.some(key => pinKeys?.has(key))
@@ -178,9 +182,9 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
       }] : []) ?? [] } }
   }) : slice.map(([, value]) => { const item = value as typeof directory[number][1]; return { scope: item.scope, name: item.name, identityStatus: item.identityStatus, memberCount: item.references.size } })
   const nextCursor = !changed && offset + slice.length < all.length && slice.length ? encode({ version: 1, source, request, membership, after: slice.at(-1)![0] }) : null
-  const unconfirmed = memberUnknown || Boolean(read && (!group || group.identityStatus === 'unconfirmed')) || sourceStatuses.some(item => item.status !== 'observed')
+  const unconfirmed = memberUnknown || Boolean(read && !exactSelection && (!group || group.identityStatus === 'unconfirmed')) || sourceStatuses.some(item => item.status !== 'observed')
   const result = { schemaVersion: 1, source, readAt: now, status: changed || memberChanged ? 'changed' : unconfirmed ? 'unconfirmed' : 'observed', items, nextCursor,
-    coverage: { complete: !changed && !unconfirmed && !memberChanged && nextCursor === null, total: read ? group?.references.size ?? 0 : directory.length,
+    coverage: { complete: !changed && !unconfirmed && !memberChanged && nextCursor === null, total: exactSelection ? selected.length : read ? group?.references.size ?? 0 : directory.length,
       selected: all.length, returned: items.length, sourceStatuses }, issues, ...(read ? { scope: read.scope, selection: read.selection } : {}) }
   return parseFocusResult(input.method, result, params)
 }

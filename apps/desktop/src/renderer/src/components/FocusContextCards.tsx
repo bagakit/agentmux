@@ -1,3 +1,4 @@
+import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { Fragment, useCallback, useLayoutEffect, useReducer, useRef, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
@@ -89,8 +90,8 @@ function cardScrollport(scrollRef: RefObject<HTMLDivElement | null>, element: HT
  * body's first creation; visited bodies retain their original React parent. */
 export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, interactionTimes,
   creation, creationRelatedKeys, creationRows, onToggleCreation, onOpenRelated, deriveSelection, onToggleDerive }: {
-  deriveSelection?: ReadonlySet<string>
-  onToggleDerive?: (key: string) => void
+  deriveSelection?: ReadonlyMap<string, AgentMuxFocusContextReference>
+  onToggleDerive?: (context: FocusContext) => void
   creation?: FocusAgentCreations | undefined
   creationRelatedKeys?: ReadonlySet<string> | undefined
   creationRows?: ReadonlyMap<string, FocusCreationRow> | undefined
@@ -288,10 +289,11 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       data-focus-presentation-session={context.id} data-focus-agent-selected={primary && selected ? 'true' : undefined}
       data-focus-creation-related={!selected && creationRelatedKeys?.has(key) || undefined}>
       {primary && context.kind === 'agent' && deriveSelection && onToggleDerive ? <label className="focus-derive-selection">
-        <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={deriveSelection.has(key)} onChange={() => onToggleDerive(key)} />
+        <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={deriveSelection.has(key)} onChange={() => onToggleDerive(context)} />
         <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
       </label> : null}
       {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
+        menuSelection={deriveSelection && deriveSelection.size > 1 && deriveSelection.has(key) ? deriveSelection : undefined}
         identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
         pinControl={pinControl} onUnpin={pinPlacement?.onUnpin} onSelect={select} />
         : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${shortcut ? ' focus-context--compact' : ''}${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}

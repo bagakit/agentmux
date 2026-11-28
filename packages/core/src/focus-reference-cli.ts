@@ -36,7 +36,7 @@ export async function readFocusReference(task: AgentMuxFocusTaskReference,
           if (severity[observed] >= severity[sources.get(source) ?? 'observed']) sources.set(source, observed)
           if (observed !== 'observed') complete = false
         }
-        if (page.coverage.total !== first.coverage.total) {
+        if (task.scope.kind !== 'selection' && page.coverage.total !== first.coverage.total) {
           complete = false
           recordIssue({ code: 'FOCUS_GROUP_SIZE_CHANGED', message: 'Group size changed between reads.' })
           if (severity[status] < severity.changed) status = 'changed'
@@ -72,7 +72,7 @@ export async function readFocusReference(task: AgentMuxFocusTaskReference,
   }
   if (!complete && status === 'observed') status = 'unconfirmed'
   return { ok: !interruption, result: { ...task, source: first!.source, firstReadAt: first!.readAt, readAt, status,
-    coverage: { complete: complete && status === 'observed' && !interruption, total: first!.coverage.total,
+    coverage: { complete: complete && status === 'observed' && !interruption, total: task.scope.kind === 'selection' && task.selection.kind === 'members' ? task.selection.references.length : first!.coverage.total,
       selected: task.selection.kind === 'members' ? task.selection.references.length : first!.coverage.selected,
       returned: items.size, pages, finishedBatches, batches: batches.length,
       sourceStatuses: Array.from(sources, ([source, status]) => ({ source, status })) },

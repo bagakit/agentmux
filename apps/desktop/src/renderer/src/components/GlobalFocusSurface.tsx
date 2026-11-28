@@ -1,3 +1,4 @@
+import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import type { FocusContextAccess } from '../lib/focus-context-access'
@@ -903,11 +904,12 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   // An Agent can belong to several scan groups. A search option or reveal has one presented occurrence.
   const revealScanId = agentReveal && revealedContext && !separateReveal
     ? scansByContext.get(focusTopicContextKey(revealedContext.context.hostId, revealedContext.context.id))?.[0]?.scanId : undefined
-  const [deriveSelection, setDeriveSelection] = useState<ReadonlySet<string>>(() => new Set())
-  const toggleDeriveSelection = useCallback((key: string) => setDeriveSelection(selection => {
-    const next = new Set(selection)
+  const [deriveSelection, setDeriveSelection] = useState<ReadonlyMap<string, AgentMuxFocusContextReference>>(() => new Map())
+  const toggleDeriveSelection = useCallback((context: FocusContext) => setDeriveSelection(selection => {
+    const key = focusContextIdentityKey(context.hostId, context.id)
+    const next = new Map(selection)
     if (next.has(key)) next.delete(key)
-    else next.add(key)
+    else next.set(key, { hostId: context.hostId, contextId: context.id })
     return next
   }), [])
   const laneRows = (lane: typeof boardLanes[number], heading: ReactNode, compact = false) => {
@@ -1020,7 +1022,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
             </>}
             options={filterOptions} />
           <FocusScanActions active={taskScanVisible} order={projectOrder.by} onOrderChange={by => setProjectOrder(current => ({ by, revision: current.revision + 1 }))} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} />
-          {deriveSelection.size ? <button type="button" className="focus-derive-selection-clear" onClick={() => setDeriveSelection(new Set())}
+          {deriveSelection.size ? <button type="button" className="focus-derive-selection-clear" onClick={() => setDeriveSelection(new Map())}
             aria-label={`Clear Derive selection, ${deriveSelection.size} selected`}>{deriveSelection.size} selected <ClearSearchIcon size={12} aria-hidden="true" /></button> : null}
           </>}
         </div>

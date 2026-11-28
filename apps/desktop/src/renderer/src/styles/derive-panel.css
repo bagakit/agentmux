@@ -90,7 +90,7 @@
 }
 
 :is(.agent-region-menu, .focus-context-menu):has(> .agent-menu-derive),
-.focus-project-preferences.tab-context-menu[data-focus-has-derive] {
+:is(.focus-project-preferences, .focus-derive-menu).tab-context-menu[data-focus-has-derive] {
   box-sizing: border-box;
   inline-size: min(660px, var(--radix-context-menu-content-available-width, var(--radix-dropdown-menu-content-available-width, 100vw)));
   max-inline-size: calc(100vw - 2 * var(--sp-4));

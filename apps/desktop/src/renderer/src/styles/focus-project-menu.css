@@ -1,11 +1,13 @@
 .focus-project-preferences__trigger { flex: none; width: 22px; height: 22px; margin-inline-start: auto; }
-.focus-project-preferences.tab-context-menu { display: flex; flex-direction: column; gap: var(--sp-1); box-sizing: border-box; inline-size: max-content; min-inline-size: 0; max-inline-size: min(660px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
+.focus-project-preferences.tab-context-menu,
+.focus-derive-menu.tab-context-menu { display: flex; flex-direction: column; gap: var(--sp-1); box-sizing: border-box; inline-size: max-content; min-inline-size: 0; max-inline-size: min(660px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
   background: var(--surface-1); box-shadow: var(--elev-2); outline: .5px solid color-mix(in srgb, var(--text) 14%, transparent); outline-offset: -.5px;
   font-family: var(--font-sans); font-size: var(--fs-body); line-height: 18px; color: var(--text-2);
 }
 .focus-project-preferences:has([data-focus-project-appearance]):not([data-focus-has-derive]) { inline-size: 248px; }
 /* A scaling host changes the fixed recipient menu's containing block mid-opening. */
-.focus-project-preferences.tab-context-menu[data-state='open'] { animation: none; }
+.focus-project-preferences.tab-context-menu[data-state='open'],
+.focus-derive-menu.tab-context-menu[data-state='open'] { animation: none; }
 .focus-project-preferences__name { margin: 0; padding: var(--sp-1) var(--sp-4); color: var(--text-3); font-size: var(--fs-micro); font-weight: 500; overflow-wrap: anywhere; }
 .focus-project-menu-action { width: 100%; border: 0; background: transparent; color: var(--text-2); text-align: left; font-family: inherit; cursor: pointer; }
 .focus-project-menu-action:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }

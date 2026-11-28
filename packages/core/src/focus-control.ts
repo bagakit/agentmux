@@ -10,7 +10,9 @@ export type AgentMuxFocusScope =
   | { kind: 'collection'; hostId: string; categorySpaceIds: readonly string[] }
 export type AgentMuxFocusSelection = { kind: 'all' } |
   { kind: 'members'; references: readonly AgentMuxFocusContextReference[] }
-export type AgentMuxFocusTaskReference = { scope: AgentMuxFocusScope; selection: AgentMuxFocusSelection }
+export type AgentMuxFocusTaskReference =
+  | { scope: AgentMuxFocusScope; selection: Extract<AgentMuxFocusSelection, { kind: 'all' }> }
+  | { scope: AgentMuxFocusScope | { kind: 'selection' }; selection: Extract<AgentMuxFocusSelection, { kind: 'members' }> }
 export type AgentMuxFocusListParams = { limit?: number; cursor?: string }
 export type AgentMuxFocusAgentParams = AgentMuxFocusListParams & { query?: string }
 export type AgentMuxFocusAgent = {
@@ -91,8 +93,10 @@ function reference(value: unknown, code: string): AgentMuxFocusContextReference 
 export const focusContextReferenceKey = (ref: AgentMuxFocusContextReference): string => JSON.stringify([ref.hostId, ref.contextId])
 export function parseFocusTaskReference(value: unknown, code = 'INVALID_CONTROL_REQUEST'): AgentMuxFocusTaskReference {
   const p = rpcRecord(value, ['scope', 'selection'], code), s = rpcRecord(p.selection, ['kind', 'references'], code)
-  const scope = parseFocusScope(p.scope, code)
-  if (s.kind === 'all' && s.references === undefined) return { scope, selection: { kind: 'all' } }
+  const explicit = p.scope && typeof p.scope === 'object' && 'kind' in p.scope && p.scope.kind === 'selection'
+  if (explicit) rpcRecord(p.scope, ['kind'], code)
+  const scope = explicit ? { kind: 'selection' as const } : parseFocusScope(p.scope, code)
+  if (s.kind === 'all' && scope.kind !== 'selection' && s.references === undefined) return { scope, selection: { kind: 'all' } }
   if (s.kind !== 'members') return fail(code)
   const refs = list(s.references, code).map(item => reference(item, code))
   const references = [...new Map(refs.map(ref => [focusContextReferenceKey(ref), ref])).entries()]

@@ -1,6 +1,8 @@
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
+import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
+import { FocusSelectionMenu } from './FocusSelectionMenu'
 import { SettingsNavigation } from './SettingsNavigation'
 import { useShallow } from 'zustand/react/shallow'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -42,8 +44,12 @@ const InformationIcon = semanticIconComponent('status.info')
 
 
 /** The original card carries both its presentation address and canonical execution control. */
-export function FocusContextMenu(props: Parameters<typeof LocalFocusContextMenu>[0]) {
-  return props.context.access ? <SourceFocusContextMenu {...props} /> : <LocalFocusContextMenu {...props} />
+export function FocusContextMenu({ selection, ...props }: Parameters<typeof LocalFocusContextMenu>[0] & {
+  selection?: ReadonlyMap<string, AgentMuxFocusContextReference> | undefined
+}) {
+  return selection ? <FocusSelectionMenu selection={selection} open={props.open}
+    onOpenChange={props.onOpenChange} onRestoreFocus={props.onRestoreFocus}>{props.children}</FocusSelectionMenu>
+    : props.context.access ? <SourceFocusContextMenu {...props} /> : <LocalFocusContextMenu {...props} />
 }
 
 const UnpinFromFocus = semanticIconComponent('action.unpin')
