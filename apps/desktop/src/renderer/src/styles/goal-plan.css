@@ -338,6 +338,13 @@
   max-height: 42dvh;
   overflow: auto;
 }
+.goal-timeline-fullscreen .goal-execution-time--empty { align-items: stretch; }
+.goal-timeline-fullscreen .goal-execution-time__empty-summary {
+  flex: none;
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--radius);
+  background: var(--surface-0);
+}
 .goal-execution-time__legend {
   display: inline-flex;
   flex-wrap: wrap;
@@ -384,7 +391,13 @@
   color: var(--text-2);
   font: 560 var(--fs-meta)/1.45 var(--font-sans);
 }
-.goal-execution-time--empty button {
+.goal-execution-time__empty-summary {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  gap: var(--sp-2) var(--sp-4);
+}
+.goal-execution-time__empty-summary > button {
   margin-inline-start: auto;
   padding: 0;
   border: 0;
@@ -394,7 +407,7 @@
   font: inherit;
   cursor: pointer;
 }
-.goal-execution-time--empty button:hover {
+.goal-execution-time__empty-summary > button:hover {
   color: var(--text);
   text-decoration: underline;
   text-underline-offset: 2px;
