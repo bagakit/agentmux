@@ -382,6 +382,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       ? { source: { providerId: 'codex', nativeSessionId }, semanticItemId: nativeItem.id as string, turnId: payload.turn_id as string, clientCorrelation: nativeItem.client_id } : undefined
     const invocation = nativeConversationProvenance(parts, { providerId: 'codex', nativeSessionId })
     const conversation = input ? { ...invocation, nativeInput: input } : invocation
+    const phase = asyncMessage ? nativeItem.phase : payload.phase
     return { id, kind, contentParts: parts.map(part => ({ ...part, contentEligibility: mcpParts ? part.contentEligibility ?? 'unconfirmed'
         : contentEligibility === 'public' ? part.contentEligibility ?? 'public' : contentEligibility })),
       ...(record.type === 'token_usage_record' || record.type === 'event_msg' &&
@@ -392,8 +393,8 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       ...(conversationDiagnostic === undefined ? {} : { conversationDiagnostic }),
       ...metrics(record, payload, nativeSessionId),
       ...(turnOutcome ? { turnOutcome } : {}),
-      ...(final || kind === 'assistant-message' && (asyncMessage ? nativeItem.phase : payload.phase) === 'final_answer' ? { messagePhase: 'final' as const }
-        : kind === 'assistant-message' && (asyncQuestion ? nativeItem.phase : payload.phase) === 'commentary' ? { messagePhase: 'progress' as const } : {}),
+      ...(final || kind === 'assistant-message' && phase === 'final_answer' ? { messagePhase: 'final' as const }
+        : kind === 'assistant-message' && phase === 'commentary' ? { messagePhase: 'progress' as const } : {}),
       ...(questionRequest === undefined ? {} : { questionRequest }),
       ...(questionDiagnostic === undefined ? {} : { questionDiagnostic }),
       ...(questionAnswers === undefined ? {} : { questionAnswers }),
