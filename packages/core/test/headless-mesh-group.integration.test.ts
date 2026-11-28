@@ -13,8 +13,9 @@ import { parseConnectionOfferUrl } from '../../relay/src/connection-offer.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { loadOrCreateRelayKeyPair } from '../src/rpc-relay-keypair.js'
 import type { NodeSettings } from '../src/node-publishing.js'
+import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { hashPublisherToken } from '../../relay/src/gateway.js'
-import type { MeshNetworkConfiguration, MeshNetworkInspection, MeshNetworkLink, MeshNetworkList, MeshNetworkSettings } from '../src/mesh-network.js'
+import type { MeshDeviceApproval, MeshNetworkConfiguration, MeshNetworkInspection, MeshNetworkLink, MeshNetworkList, MeshNetworkSettings } from '../src/mesh-network.js'
 
 async function openPrivateCore() {
   const fixture = await headlessFixture({ cli: true })
@@ -231,10 +232,16 @@ it('joins and revokes via independently addressed real Core entry points', async
       const nativeAccessKey = ['X', 'Y'].includes(label)
         ? exportPublicKey((await loadOrCreateRelayKeyPair(join(core.fixture.env.HOME!, '.agentmux', 'relay-client-keypair.json'))).publicKey)
         : null
+      let originalSpaceId: string | undefined
       if (nativeAccessKey) {
         const node = await cli<NodeSettings>(core, ['settings', 'node', 'inspect'])
         await cli(core, ['settings', 'node', 'configure'], { operationId: randomUUID(), expectedRevision: node.policyRevision,
           policy: { ...node.policy, displayName: 'Studio ' + label, shareMeshProfile: true } })
+        // The bare Core has no configured Desktop Workspace registry. Seed its
+        // real durable spatial owner before testing authorized remote reads.
+        const spatial = new AgentMuxSpatialStateStore(join(core.fixture.env.AGENTMUX_STATE_DIRECTORY!, 'spatial-state.json'))
+        const space = await spatial.registerFolder({ id: 'studio-' + label, hostId: 'local', path: core.fixture.root, name: 'Studio ' + label })
+        originalSpaceId = space.spaceId
       }
       const original = await settings(core)
       expect(original.configuration.members).toEqual([])
@@ -245,7 +252,7 @@ it('joins and revokes via independently addressed real Core entry points', async
       const configuration = { ...original.configuration, role:gateway ? 'gateway' : 'participant', networkId, members:[], peers:[],
         endpointAccess: { allowedClientKeys:[exportPublicKey(allowed.publicKey)] },
         ...(gateway ? {listen:{host:'127.0.0.1',port:listenPort},advertisedIngress:[address]} : {}) }
-      nodes.push({ label, core, identity:original.identity, configuration, revision:original.revision, address, listenPort, nativeAccessKey })
+      nodes.push({ label, core, identity:original.identity, configuration, revision:original.revision, address, listenPort, nativeAccessKey, originalSpaceId })
     }
     const [m,b,c,x,y] = [nodes[0]!, nodes[1]!, nodes[2]!, nodes[3]!, nodes[4]!]
     expect(new Set(nodes.map(n => n.identity.peerId)).size).toBe(5)
@@ -337,15 +344,77 @@ it('joins and revokes via independently addressed real Core entry points', async
       expect((await observe(source.core)).network.deviceAccessCandidates).toBeUndefined()
     }
     const nativeKeyFile = join(y.core.fixture.env.HOME!, '.agentmux', 'relay-client-keypair.json')
+    const originalKey = await loadOrCreateRelayKeyPair(nativeKeyFile)
+    const keyOfX = await loadOrCreateRelayKeyPair(join(x.core.fixture.env.HOME!, '.agentmux', 'relay-client-keypair.json'))
     const originalRevision = (await settings(y.core)).revision
     const candidateOnX = (state: Awaited<ReturnType<typeof observe>>) =>
       state.network.deviceAccessCandidates?.find(value => value.peerId === y.identity.peerId)
+    const candidateOnY = (state: Awaited<ReturnType<typeof observe>>) =>
+      state.network.deviceAccessCandidates?.find(value => value.peerId === x.identity.peerId)
+    const staleCandidate = candidateOnX(await observe(x.core, true))!
+    const makeApproval = async (node: Node, candidate: NonNullable<ReturnType<typeof candidateOnX>>, change?: Partial<MeshDeviceApproval>) => {
+      const { authorityPublicKey, peerId, runtimeId, epoch, revision, keyFingerprint } = candidate
+      const base = await cli<MeshNetworkSettings>(node.core, ['settings', 'mesh', 'inspect'])
+      return { expectedRevision: base.revision, operationId: randomUUID(),
+        deviceApproval: { authorityPublicKey, peerId, runtimeId, epoch, revision, keyFingerprint, ...change },
+        configuration: { ...base.configuration, endpointAccess: { allowedClientKeys: [...base.configuration.endpointAccess.allowedClientKeys, candidate.clientPublicKey] } } }
+    }
+    const reachDevice = async (source: Node, target: Node, relayKeyPair: typeof originalKey, admitted: boolean) => {
+      const targetOffer = (await observe(target.core)).endpoint.offer
+      const linked = await cli<MeshNetworkLink>(source.core, ['mesh', 'group', 'link'], {
+        networkId, peerId: target.identity.peerId, runtimeId: target.core.fixture.owner.runtimeId,
+        serverId: targetOffer.serverId, daemonPublicKeyB64: targetOffer.daemonPublicKeyB64 })
+      const client = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: linked.offer }, relayKeyPair })
+      try {
+        if (!admitted) await expect(client.call('runtime.owner.identity', {})).rejects.toThrow()
+        else {
+          const { owner } = await client.call('runtime.owner.identity', { expectedRuntimeId: target.core.fixture.owner.runtimeId })
+          const { catalog } = await client.call('space.ls', { target: {}, directory: true }, { runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } })
+          expect(catalog.spaces.some(space => space.spaceId === target.originalSpaceId)).toBe(true)
+        }
+      } finally { await client.dispose() }
+    }
+    await reachDevice(x, y, keyOfX, false)
+    await reachDevice(y, x, originalKey, false)
     await rename(nativeKeyFile, nativeKeyFile + '.original')
     await until(() => observe(x.core, true), state => !candidateOnX(state), 'missing native key withdraws only its discovery claim')
-    const replacement = exportPublicKey((await loadOrCreateRelayKeyPair(nativeKeyFile)).publicKey)
+    const replacementKey = await loadOrCreateRelayKeyPair(nativeKeyFile)
+    const replacement = exportPublicKey(replacementKey.publicKey)
     expect(replacement).not.toBe(y.nativeAccessKey)
-    await until(() => observe(x.core, true), state => candidateOnX(state)?.clientPublicKey === replacement, 'new key observed without restarting or editing its original Mesh')
+    const updated = await until(() => observe(x.core, true), state => candidateOnX(state)?.clientPublicKey === replacement, 'new key observed without restarting or editing its original Mesh')
     expect((await settings(y.core)).revision).toBe(originalRevision)
+    for (const rejected of [
+      await makeApproval(x, staleCandidate),
+      await makeApproval(x, candidateOnX(updated)!, { runtimeId: b.core.fixture.owner.runtimeId })
+    ]) {
+      await expect(cli(x.core, ['settings', 'mesh', 'configure'], rejected)).rejects.toThrow(/MESH_DEVICE_ACCESS_CANDIDATE_CHANGED/)
+      const saved = await cli<MeshNetworkSettings>(x.core, ['settings', 'mesh', 'inspect', '--operation-id', rejected.operationId])
+      expect(saved).toMatchObject({ revision: rejected.expectedRevision, operation: null, configuration: { endpointAccess: x.configuration.endpointAccess } })
+    }
+    const approval = await makeApproval(x, candidateOnX(updated)!)
+    const unconfiguredDomain = 'unconfigured-device-approval'
+    const unconfigured = await cli<MeshNetworkSettings>(x.core, ['settings', 'mesh', 'inspect', '--domain', unconfiguredDomain])
+    await expect(cli(x.core, ['settings', 'mesh', 'configure', '--domain', unconfiguredDomain], {
+      ...approval, operationId: randomUUID(), expectedRevision: unconfigured.revision, configuration: unconfigured.configuration
+    })).rejects.toThrow(/MESH_DEVICE_ACCESS_CANDIDATE_CHANGED/)
+    await expect(access(join(x.core.fixture.env.AGENTMUX_STATE_DIRECTORY!, 'mesh-domains',
+      createHash('sha256').update(unconfiguredDomain).digest('hex')))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(cli(x.core, ['settings', 'mesh', 'configure'], { ...approval,
+      configuration: { ...approval.configuration, endpointAccess: { allowedClientKeys: [replacement] } } })).rejects.toThrow(/MESH_DEVICE_ACCESS_PIN_MISMATCH/)
+    const saved = await cli<{ settings: MeshNetworkSettings; diskDurability: string }>(x.core, ['settings', 'mesh', 'configure'], approval)
+    expect(saved).toMatchObject({ diskDurability: 'confirmed', settings: { operation: { operationId: approval.operationId }, configuration: approval.configuration } })
+    const retry = await cli<{ settings: MeshNetworkSettings; diskDurability: string }>(x.core, ['settings', 'mesh', 'configure'], approval)
+    expect(retry.settings.operation).toEqual(saved.settings.operation)
+    await expect(cli(x.core, ['settings', 'mesh', 'configure'], {
+      ...approval, deviceApproval: { ...approval.deviceApproval, revision: approval.deviceApproval.revision + 1 }
+    })).rejects.toThrow(/MESH_OPERATION_MISMATCH/)
+    await until(() => cli<MeshNetworkInspection>(x.core, ['mesh', 'inspect']), current => current.activeRevision === saved.settings.revision, 'X applies only its incoming grant')
+    await reachDevice(y, x, replacementKey, true)
+    await reachDevice(y, x, originalKey, false)
+    await reachDevice(x, y, keyOfX, false)
+    const reverse = await cli<{ settings: MeshNetworkSettings }>(y.core, ['settings', 'mesh', 'configure'], await makeApproval(y, candidateOnY(await observe(y.core, true))!))
+    await until(() => cli<MeshNetworkInspection>(y.core, ['mesh', 'inspect']), current => current.activeRevision === reverse.settings.revision, 'Y independently applies the reverse grant')
+    await reachDevice(x, y, keyOfX, true)
     for (const [source,target,pathNodes] of [
       [x,y,[x,b,c,y]], [y,x,[y,c,b,x]], [x,c,[x,b,c]], [y,c,[y,c]],
     ] as const) {
@@ -385,13 +454,35 @@ it('joins and revokes via independently addressed real Core entry points', async
       } finally { await Promise.allSettled([client.dispose(),stranger.dispose()]) }
     }
     await m.core.fixture.restart()
-    await until(()=>inspect(m.core),r=>r.group?.directory.members.length===5,'restarted original authority')
+    const groupBeforeRenewal = await until(()=>inspect(m.core),r=>r.group?.directory.members.length===5,'restarted original authority')
     const revoke = {operationId:approved.get(y)!,peerId:y.identity.peerId}
+    const renewed = await cli<Inspection>(m.core, ['mesh', 'group', 'renew'], {
+      validUntil: groupBeforeRenewal.group!.directory.validUntil + 300_000
+    })
+    let releaseRenewal!: () => void
+    const holdRenewal = new Promise<void>(resolve => { releaseRenewal = resolve })
+    const heldEntry = await isolateEntry(b.listenPort, holdRenewal)
+    cleanup.push(heldEntry.close)
+    const renewalRequest = membership(y, b, revoke.operationId, heldEntry.address)
+    const originalRenewal = submit(y, renewalRequest)
+    void originalRenewal.catch(() => {})
+    try {
+      await until(() => heldEntry.accepted, accepted => accepted === 1, 'original admission renewal request reached its entry')
+      const conflicting = submit(y, { ...renewalRequest, expectedRevision: randomUUID() }).catch(error => error)
+      const rejection = await Promise.race([conflicting, delay(8000, 'original reply still held')])
+      expect(rejection).toBeInstanceOf(Error)
+      expect((rejection as Error).message).toContain('MESH_GROUP_OPERATION_MISMATCH')
+    } finally { releaseRenewal() }
+    const renewedJoin = await originalRenewal
+    expect(renewedJoin).toMatchObject({ configuration: 'confirmed', receipt: { state: 'approved', operationId: revoke.operationId,
+      directory: { signature: renewed.group!.directory.signature } } })
+    expect(await settings(y.core)).toMatchObject({ revision: reverse.settings.revision, configuration: { endpointAccess: reverse.settings.configuration.endpointAccess } })
     const withdrawn = await cli<Inspection>(m.core,['mesh','group','revoke'],revoke)
     expect(withdrawn.group!.directory.members.map(v=>v.peerId)).not.toContain(y.identity.peerId)
     const replied = await submit(y,membership(y,b,revoke.operationId))
     expect(replied).toMatchObject({configuration:'unchanged',receipt:{state:'revoked',operationId:revoke.operationId,peerId:y.identity.peerId}})
     expect(replied.receipt.directory).toBeUndefined()
+    expect(await settings(y.core)).toMatchObject({ revision: reverse.settings.revision, configuration: { endpointAccess: reverse.settings.configuration.endpointAccess } })
     for (const retained of [m,b,c,x]) {
       await until(()=>inspect(retained.core),r=>r.group?.directory.signature===withdrawn.group!.directory.signature,retained.label+' withdrawal converges')
     }
@@ -404,7 +495,7 @@ it('joins and revokes via independently addressed real Core entry points', async
 },240000)
 
 /** Dedicated to one test entrant. Interrupts the exact entry without stopping the Core or its other links. */
-async function isolateEntry(targetPort: number) {
+async function isolateEntry(targetPort: number, replyReady?: Promise<void>) {
   const sockets = new Set<Socket>()
   let online = true, accepted = 0
   const server = createServer(inbound => {
@@ -420,7 +511,9 @@ async function isolateEntry(targetPort: number) {
         onward.destroy()
       })
     }
-    inbound.pipe(onward).pipe(inbound)
+    inbound.pipe(onward)
+    if (replyReady) void replyReady.then(() => { if (!inbound.destroyed) onward.pipe(inbound) })
+    else onward.pipe(inbound)
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
