@@ -283,12 +283,12 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       payload.thread_id === nativeSessionId && typeof payload.turn_id === 'string' && payload.turn_id.length > 0 &&
       nativeItem.type === 'McpToolCall' && typeof nativeItem.id === 'string' && nativeItem.id.length > 0 &&
       (nativeItem.status === 'completed' || nativeItem.status === 'failed') ? mcpFileParts(payload, nativeItem) : undefined
-    const asyncQuestion = record.type === 'event_msg' && type === 'item_completed' &&
+    const asyncMessage = record.type === 'event_msg' && type === 'item_completed' &&
       payload.thread_id === nativeSessionId && typeof payload.turn_id === 'string' && payload.turn_id.length > 0 &&
       nativeItem.type === 'AgentMessage' && nativeItem.delivery === 'async'
     let questionRequest: MaterializedItem['questionRequest']
     let questionDiagnostic: MaterializedItem['questionDiagnostic']
-    if (asyncQuestion && projectQuestion) {
+    if (asyncMessage && projectQuestion) {
       try { questionRequest = codexQuestionRequest(nativeItem) } catch (error) {
         if (!(error instanceof AgentMuxError) || error.code !== 'INVALID_AGENT_SESSION_HISTORY_PAGE') throw error
         questionDiagnostic = { code: error.code, message: error.message }
@@ -301,10 +301,13 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       contentEligibility = 'public'
       kind = 'assistant-message'
       parts = final.parts
-    } else if (asyncQuestion) {
+    } else if (asyncMessage) {
       contentEligibility = 'public'
       kind = 'assistant-message'
-      parts = questionRequest === undefined ? [{ kind: 'text', text: nativeJsonStringify(payload), contentEligibility: 'unconfirmed' }]
+      // Async delivery is also used for ordinary notifications. Keep the raw
+      // event only when its original question details could not be projected.
+      parts = nativeItem.questions != null && questionRequest === undefined
+        ? [{ kind: 'text', text: nativeJsonStringify(payload), contentEligibility: 'unconfirmed' }]
         : contentParts(Array.isArray(nativeItem.content) ? nativeItem.content.map(value => {
         const part = object(value)
         return part.type === 'Text' ? { ...part, type: 'text' } : value
@@ -389,7 +392,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
       ...(conversationDiagnostic === undefined ? {} : { conversationDiagnostic }),
       ...metrics(record, payload, nativeSessionId),
       ...(turnOutcome ? { turnOutcome } : {}),
-      ...(final || kind === 'assistant-message' && (asyncQuestion ? nativeItem.phase : payload.phase) === 'final_answer' ? { messagePhase: 'final' as const }
+      ...(final || kind === 'assistant-message' && (asyncMessage ? nativeItem.phase : payload.phase) === 'final_answer' ? { messagePhase: 'final' as const }
         : kind === 'assistant-message' && (asyncQuestion ? nativeItem.phase : payload.phase) === 'commentary' ? { messagePhase: 'progress' as const } : {}),
       ...(questionRequest === undefined ? {} : { questionRequest }),
       ...(questionDiagnostic === undefined ? {} : { questionDiagnostic }),
