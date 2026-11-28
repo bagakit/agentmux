@@ -2,13 +2,17 @@ import { createConnection, createServer, type Socket } from 'node:net'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
-import { access } from 'node:fs/promises'
+import { access, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import WebSocket from 'ws'
 import { expect, it } from 'vitest'
 import { generateKeyPair, exportPublicKey } from '../../relay/src/e2ee.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import { runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { parseConnectionOfferUrl } from '../../relay/src/connection-offer.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { hashPublisherToken } from '../../relay/src/gateway.js'
+import type { MeshNetworkConfiguration, MeshNetworkInspection, MeshNetworkLink, MeshNetworkList, MeshNetworkSettings } from '../src/mesh-network.js'
 
 async function openPrivateCore() {
   const fixture = await headlessFixture({ cli: true })
@@ -47,6 +51,169 @@ async function cli<T>(core: PrivateCore, args: string[], input?: object): Promis
   expect(body.ok, command.join(' ')).toBe(true)
   return body.result
 }
+
+it('keeps independent Mesh domains, admitted devices and current circuits on one original Core', async () => {
+  const cleanup: (() => Promise<void> | void)[] = []
+  const manual = 'manual-neighbors', signed = 'signed-farm'
+  const keyA = generateKeyPair(), keyB = generateKeyPair()
+  const pinA = exportPublicKey(keyA.publicKey), pinB = exportPublicKey(keyB.publicKey)
+  const gateway = (port: number) => ({ endpoint: '127.0.0.1:' + port, useTls: false })
+  const listener = (port: number) => ({ role: 'gateway' as const, listen: { host: '127.0.0.1', port }, advertisedIngress: [gateway(port)] })
+  const read = (core: PrivateCore, domain?: string) => cli<MeshNetworkSettings>(core, ['settings', 'mesh', 'inspect', ...(domain ? ['--domain', domain] : [])])
+  const inspect = (core: PrivateCore, domain?: string) => cli<MeshNetworkInspection>(core, ['mesh', 'inspect', ...(domain ? ['--domain', domain] : [])])
+  const networkList = (core: PrivateCore) => cli<MeshNetworkList>(core, ['mesh', 'networks'])
+  const save = (core: PrivateCore, base: MeshNetworkSettings, configuration: MeshNetworkConfiguration, domain?: string, operationId = randomUUID()) =>
+    cli(core, ['settings', 'mesh', 'configure', ...(domain ? ['--domain', domain] : [])], { operationId, expectedRevision: base.revision, configuration })
+  const endpoint = async (core: PrivateCore, domain?: string) => {
+    const result = await until(() => inspect(core, domain), value => value.endpoint.state === 'available', 'original advertised endpoint')
+    if (result.endpoint.state !== 'available') throw Error('Original endpoint was not published')
+    return result.endpoint.offer
+  }
+  const openDevice = async (offer: Awaited<ReturnType<typeof endpoint>>, relayKeyPair: typeof keyA) => {
+    const client = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer }, relayKeyPair })
+    cleanup.push(() => client.dispose())
+    return client
+  }
+  try {
+    async function core() {
+      const value = await openPrivateCore()
+      cleanup.push(() => value.close())
+      return value
+    }
+    const original = await core(), manualNeighbor = await core(), manager = await core()
+    const [originalSettings, neighborSettings, managerSettings] = await Promise.all([read(original), read(manualNeighbor), read(manager)])
+    const own = originalSettings.identity!, neighbor = neighborSettings.identity!, admin = managerSettings.identity!
+    const members = [own, neighbor].map(({ peerId, publicKey }) => ({ peerId, publicKey }))
+    const originalPort = await port(), neighborPort = await port(), managerPort = await port()
+    const grant = 'original-manual-only-private-grant', publisher = 'independent-original-publisher'
+    const manualSave = randomUUID()
+    await save(original, originalSettings, { ...originalSettings.configuration, networkId: manual, ...listener(originalPort), members,
+      peers: [{ peerId: neighbor.peerId, endpoints: [] }], endpointAccess: { allowedClientKeys: [pinA] },
+      publishers: [{ serverId: publisher, tokenHash: hashPublisherToken(grant) }] }, undefined, manualSave)
+    await save(manualNeighbor, neighborSettings, { ...neighborSettings.configuration, networkId: manual, ...listener(neighborPort), members,
+      peers: [{ peerId: own.peerId, endpoints: [gateway(originalPort)] }] })
+    const originalOffer = await endpoint(original)
+    await until(() => inspect(manualNeighbor), value => value.network?.routes.some(route => route.serverId === originalOffer.serverId) === true, 'manual route')
+    const manualLink = await cli<MeshNetworkLink>(manualNeighbor, ['mesh', 'link', '--domain', manual], { offer: originalOffer })
+    const clientA = await openDevice(manualLink.offer, keyA)
+    const Runtime = original.fixture.owner.runtimeId
+    const assertManual = async () => {
+      expect((await clientA.call('runtime.owner.identity', {})).owner.runtimeId).toBe(Runtime)
+      const observed = await clientA.call('mesh.inspect', {})
+      expect(observed).toMatchObject({ domain: manual, network: { networkId: manual } })
+      expect(observed.network!.routes.some(route => route.serverId === publisher)).toBe(true)
+      expect(observed.network!.records.some(record => record.originPeerId === admin.peerId)).toBe(false)
+    }
+    await expect(clientA.call('mesh.networks', {})).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+
+    const base = 'ws://' + gateway(originalPort).endpoint + '/ws?v=2&serverId=' + publisher
+    const websocket = (url: string, authorize = false) => {
+      const socket = new WebSocket(url, authorize ? { headers: { Authorization: 'Bearer ' + grant } } : undefined)
+      cleanup.push(() => socket.terminate())
+      return socket
+    }
+    const control = websocket(base + '&role=server', true)
+    expect(JSON.parse(String((await once(control, 'message'))[0])).type).toBe('sync')
+    const linking = once(control, 'message'), reader = websocket(base + '&role=client')
+    await once(reader, 'open')
+    const { connectionId } = JSON.parse(String((await linking)[0]))
+    const data = websocket(base + '&role=server&connectionId=' + connectionId, true)
+    await once(data, 'open')
+    const assertPublisher = async (tag: string) => {
+      const incoming = once(data, 'message')
+      reader.send(tag)
+      expect(String((await incoming)[0])).toBe(tag)
+    }
+    await assertPublisher('before signed admission')
+    await assertManual()
+    const originalCircuit = (await inspect(original, manual)).network!.circuits.find(circuit => circuit.serverId === originalOffer.serverId)!
+    expect(originalCircuit).toBeDefined()
+    const stateDirectory = original.fixture.env.AGENTMUX_STATE_DIRECTORY!
+    const originalFile = join(stateDirectory, 'mesh-network.json')
+    const originalBytes = await readFile(originalFile, 'utf8')
+
+    const group = await cli<Inspection>(manager, ['mesh', 'group', 'create'], { operationId: randomUUID(), expectedRevision: managerSettings.revision,
+      configuration: { ...managerSettings.configuration, networkId: signed, ...listener(managerPort) }, validUntil: Date.now() + 300_000 })
+    const draft = await read(original, signed)
+    expect(draft).toMatchObject({ domain: signed, identity: { peerId: own.peerId, publicKey: own.publicKey },
+      configuration: { role: 'disabled', networkId: signed, members: [], peers: [], publishers: [] } })
+    expect(draft.revision).not.toBe((await read(original, manual)).revision)
+    await expect(access(join(stateDirectory, 'mesh-domains'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+    // Hold only the new domain's listener. Approval is durable even though its application fails.
+    const busy = createServer()
+    busy.listen(0, '127.0.0.1')
+    await once(busy, 'listening')
+    const bound = busy.address()
+    if (!bound || typeof bound === 'string') throw Error('Missing occupied listener')
+    cleanup.push(() => { if (busy.listening) busy.close() })
+    const operationId = randomUUID()
+    const joining = { operationId, expectedRevision: draft.revision,
+      configuration: { ...draft.configuration, ...listener(bound.port), endpointAccess: { allowedClientKeys: [pinB] } },
+      invitation: { authorityPublicKey: group.group!.authorityPublicKey, entryPeerId: admin.peerId, entry: gateway(managerPort), issuer: gateway(managerPort) } }
+    const pending = await cli<{ receipt: Receipt; domain: string }>(original, ['mesh', 'group', 'join', '--domain', signed], joining)
+    expect(pending).toMatchObject({ domain: signed, receipt: { state: 'pending', operationId, peerId: own.peerId } })
+    expect((await networkList(original)).networks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ domain: manual, mode: 'manual', apply: { state: 'active' } }),
+      expect.objectContaining({ domain: signed, mode: 'signed', apply: { state: 'disabled' } }),
+    ]))
+    await assertManual()
+    await assertPublisher('waiting for signed approval')
+    await cli(manager, ['mesh', 'group', 'approve'], { operationId, peerId: own.peerId })
+    await until(() => inspect(original, signed), value => value.apply.state === 'unavailable', 'isolated second listener failure', 20000)
+    await assertManual()
+    await assertPublisher('after isolated bind failure')
+    expect((await inspect(original, manual)).network!.circuits.some(circuit => circuit.circuitId === originalCircuit.circuitId)).toBe(true)
+    await new Promise<void>((resolve, reject) => busy.close(error => error ? reject(error) : resolve()))
+    const approved = await read(original, signed)
+    await save(original, approved, approved.configuration, signed)
+    const secondOffer = await endpoint(original, signed)
+    expect(secondOffer).toMatchObject({ serverId: originalOffer.serverId, daemonPublicKeyB64: originalOffer.daemonPublicKeyB64 })
+
+    const secondLink = async () => {
+      await until(() => inspect(manager), value => value.network?.routes.some(route => route.originPeerId === own.peerId) === true, 'signed route')
+      return cli<MeshNetworkLink>(manager, ['mesh', 'group', 'link', '--domain', signed], { networkId: signed, peerId: own.peerId,
+        runtimeId: Runtime, serverId: secondOffer.serverId, daemonPublicKeyB64: secondOffer.daemonPublicKeyB64 })
+    }
+    const clientB = await openDevice((await secondLink()).offer, keyB)
+    expect((await clientB.call('runtime.owner.identity', {})).owner.runtimeId).toBe(Runtime)
+    const observedB = await clientB.call('mesh.inspect', {})
+    expect(observedB).toMatchObject({ domain: signed, network: { networkId: signed } })
+    expect(observedB.network!.routes.some(route => route.serverId === publisher || route.originPeerId === neighbor.peerId)).toBe(false)
+    await expect(clientB.call('mesh.inspect', { domain: manual })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    await expect(clientA.call('mesh.inspect', { domain: signed })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    await expect(clientA.call('mesh.link', { domain: signed, offer: secondOffer })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    await expect(clientA.call('mesh.link', { offer: await endpoint(manager) })).rejects.toMatchObject({ code: 'MESH_LINK_UNAVAILABLE' })
+    const foreignKey = await openDevice((await secondLink()).offer, keyA)
+    await expect(foreignKey.call('runtime.owner.identity', {})).rejects.toThrow()
+    expect(await readFile(originalFile, 'utf8')).toBe(originalBytes)
+    expect((await cli<MeshNetworkSettings>(original, ['settings', 'mesh', 'inspect', '--domain', signed, '--operation-id', manualSave])).operation).toBeNull()
+    await expect(save(original, await read(original, manual), approved.configuration)).rejects.toThrow(/MESH_DOMAIN_MISMATCH/)
+    await assertManual()
+    await assertPublisher('both domains operating')
+
+    const epoch = (await inspect(original, manual)).identity!.epoch
+    await original.fixture.restart()
+    const restored = await networkList(original)
+    expect(restored.originalDomain).toBe(manual)
+    const after = await Promise.all([endpoint(original, manual), endpoint(original, signed)])
+    for (const offer of after) expect(offer).toMatchObject({ serverId: originalOffer.serverId, daemonPublicKeyB64: originalOffer.daemonPublicKeyB64 })
+    for (const domain of [manual, signed]) expect((await inspect(original, domain)).identity).toMatchObject({ peerId: own.peerId, epoch: epoch + 1 })
+    const restoredAdmission = await cli<{ localJoin: { operationId: string } }>(original, ['mesh', 'group', 'inspect', '--domain', signed])
+    expect(restoredAdmission.localJoin.operationId).toBe(operationId)
+
+    const surviving = await openDevice(manualLink.offer, keyA)
+    expect((await surviving.call('runtime.owner.identity', {})).owner.runtimeId).toBe(Runtime)
+    await cli(manager, ['mesh', 'group', 'revoke'], { operationId, peerId: own.peerId })
+    await until(() => inspect(manager), value => value.network?.routes.some(route => route.originPeerId === own.peerId) === false, 'signed route withdrawn')
+    expect((await surviving.call('runtime.owner.identity', {})).owner.runtimeId).toBe(Runtime)
+    expect((await surviving.call('mesh.inspect', {})).domain).toBe(manual)
+  } finally {
+    const results = await Promise.allSettled(cleanup.reverse().map(close => Promise.resolve().then(close)))
+    const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    if (errors.length) throw new AggregateError(errors, 'private Mesh domain cleanup')
+  }
+}, 120_000)
 
 it('joins and revokes via independently addressed real Core entry points', async () => {
   const cleanup: (() => Promise<void>)[] = []
@@ -103,7 +270,20 @@ it('joins and revokes via independently addressed real Core entry points', async
         expect(fromC).toMatchObject({configuration:'unchanged',receipt:{state:'pending',peerId:node.identity.peerId,operationId}})
         expect((await inspect(m.core)).group!.pending.filter(v=>v.peerId===node.identity.peerId)).toHaveLength(1)
         expect((await submit(node,request)).receipt.state).toBe('pending')
+        const independent = 'independent-while-pending'
+        const { peerId, publicKey } = node.identity
+        const independentConfiguration = { ...(await settings(node.core)).configuration, role: 'participant', networkId: independent, members: [{ peerId, publicKey }] }
+        const mutation = { expectedRevision: node.revision, operationId: randomUUID(), configuration: independentConfiguration }
+        await expect(cli(node.core, ['settings','mesh','configure'], mutation)).rejects.toThrow(/MESH_DOMAIN_MISMATCH/)
+        const draft = await cli<MeshNetworkSettings>(node.core, ['settings', 'mesh', 'inspect', '--domain', independent])
+        await cli(node.core, ['settings', 'mesh', 'configure', '--domain', independent], { ...mutation, expectedRevision: draft.revision })
         await node.core.fixture.restart()
+        const listed = await cli<MeshNetworkList>(node.core, ['mesh', 'networks'])
+        expect(listed).toMatchObject({ originalDomain: networkId })
+        expect(listed.networks).toContainEqual(expect.objectContaining({ domain: networkId, mode: 'signed' }))
+        expect(await cli(node.core, ['mesh', 'inspect', '--domain', independent])).toMatchObject({ domain: independent })
+        const pendingSettings = await cli<MeshNetworkSettings>(node.core, ['settings', 'mesh', 'inspect', '--domain', networkId])
+        expect(pendingSettings).toMatchObject({ domain: networkId, revision: node.revision, configuration: { networkId, role: 'disabled' } })
       }
       const decision = await cli<Inspection>(m.core,['mesh','group','approve'],{operationId,peerId:node.identity.peerId})
       expect(decision.group!.directory.members.some(v=>v.peerId===node.identity.peerId)).toBe(true)
