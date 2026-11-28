@@ -318,6 +318,9 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
    }) },
   }) }))
  }}
+ if (window.__focusCreationScene) window.taskLayoutProof.refreshCreationHosts = () => {
+  useAppStore.setState(state => ({ config: { ...state.config, hosts: [...state.config.hosts] } }))
+ }
 }
 if (agentPinsScene) {
  const readingIndex = sessions.findIndex(session => session.id === 'reading')

@@ -196,6 +196,30 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   })()`), true, 'The entire arrowhead fits inside the scrollport')
   await expectReadableRoutes()
   assert.equal(await read(`getComputedStyle(document.querySelector('.focus-creation-connections')).pointerEvents`), 'none')
+  const routeRefresh = await read(`(async () => {
+    const board = document.querySelector(${JSON.stringify(view)})
+    const routes = () => [...board.querySelectorAll('.focus-creation-line')].map(line => [line.dataset.focusCreationTo, line.getAttribute('d')])
+    const original = routes(), frames = [], observe = IntersectionObserver.prototype.observe
+    let textObservations = 0
+    IntersectionObserver.prototype.observe = function (target) {
+      if (this.root === board && target.matches('.focus-context__copy')) textObservations++
+      return observe.call(this, target)
+    }
+    try {
+      for (let frame = 0; frame < 6; frame++) {
+        if (frame % 2 === 0) window.taskLayoutProof.refreshCreationHosts()
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        frames.push(routes())
+      }
+    } finally {
+      IntersectionObserver.prototype.observe = observe
+    }
+    return {original, frames, textObservations}
+  })()`)
+  assert.ok(routeRefresh.original.length > 1, 'Equivalent refresh starts with painted routes')
+  assert.equal(routeRefresh.textObservations, 0, 'Equivalent relationship refreshes reuse the original scrollport observations')
+  for (const frame of routeRefresh.frames) assert.deepEqual(frame, routeRefresh.original, 'Fixed layout keeps the same displayed routes')
+  result.routeRefresh = routeRefresh
   result.cardOutgoing = await lines()
   await capture('cards-creation-outgoing.png', 'A selected creator has one shared outbound ring connected to the visible inbound rings')
   const renderedOutgoing = ['coverage', 'permission', 'reviews']

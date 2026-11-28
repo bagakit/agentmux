@@ -11,6 +11,7 @@ let host: HTMLDivElement, root: Root
 let geometryReads: number
 let observed: Set<Element>
 let publishIntersections: () => void
+let geometryObservers: number
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -18,9 +19,11 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   geometryReads = 0
+  geometryObservers = 0
   observed = new Set()
   vi.stubGlobal('IntersectionObserver', class {
     constructor(callback: IntersectionObserverCallback) {
+      geometryObservers++
       publishIntersections = () => callback([...observed].map(target =>
         ({ target, isIntersecting: !target.closest('[data-offscreen]') }) as IntersectionObserverEntry), this as unknown as IntersectionObserver)
     }
@@ -31,6 +34,7 @@ beforeEach(() => {
   // happy-dom has no layout. Give each physical occurrence its own glyph position.
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     geometryReads++
+    if (this.matches('[data-test-obstacle]')) return new DOMRect(315, 62, 95, 58)
     const slot = this.closest<HTMLElement>('[data-focus-card-key]')
     if (!slot) return new DOMRect(0, 0, 600, 400)
     const x = Number(slot.dataset.x)
@@ -49,7 +53,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-function Board({ list = false, anotherGroup = false, offscreen = 0 }) {
+function Board({ list = false, anotherGroup = false, offscreen = 0, obstacle = false, childOffscreen = false, relations = edges }) {
   const [selected, select] = useState<string | null>(null)
   function creator(x: number, pin = false) {
     return <FocusPlacementCard cardKey="creator" data-x={x} data-focus-agent-pin={pin || undefined}
@@ -59,13 +63,15 @@ function Board({ list = false, anotherGroup = false, offscreen = 0 }) {
     </FocusPlacementCard>
   }
   return <div onClickCapture={rememberFocusCreationPlacement}><div className="focus-project-lanes__rows">
-    {selected && <FocusCreationConnections edges={edges} requirePinnedEndpoint={list} />}
+    {selected && <FocusCreationConnections edges={relations} requirePinnedEndpoint={list} />}
     <section><div className="focus-context-group__cards">{creator(20, true)}</div>
       <FocusPlacementScope.Provider value="first">{creator(210)}
-        <FocusPlacementCard cardKey="child" data-x={420}><button className="focus-context" onClick={() => select('child')}>Child</button>
+        <FocusPlacementCard cardKey="child" data-x={420} data-offscreen={childOffscreen || undefined}>
+          <button className="focus-context" onClick={() => select('child')}>Child</button>
           <FocusCreationMarks createdBy="Created by Creator" />
         </FocusPlacementCard>
       </FocusPlacementScope.Provider>
+      {obstacle && <span className="focus-context__copy" data-test-obstacle>Another recap</span>}
       {anotherGroup && <FocusPlacementScope.Provider value="second">{creator(320)}</FocusPlacementScope.Provider>}
       {Array.from({ length: offscreen }, (_, index) => <FocusPlacementCard key={index} cardKey={`irrelevant-${index}`} data-x={320} data-offscreen />)}
     </section>
@@ -73,9 +79,14 @@ function Board({ list = false, anotherGroup = false, offscreen = 0 }) {
 }
 
 function button(x: number) { return host.querySelector<HTMLButtonElement>(`[data-x="${x}"] button`)! }
+function renderedFrame() { return act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) }) }
+async function selectCard(x: number) {
+  await act(async () => button(x).click())
+  await act(async () => publishIntersections())
+}
 async function ring(x: number | null) {
   await vi.waitFor(async () => {
-    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())) })
+    await renderedFrame()
     const outgoing = host.querySelector('[data-focus-creation-ring="outgoing"]')
     expect(outgoing?.getAttribute('cx') ?? null).toBe(x === null ? null : String(x + 46))
     expect(host.querySelectorAll('.focus-creation-line')).toHaveLength(x === null ? 0 : 1)
@@ -89,7 +100,7 @@ it('anchors the first click, hover and keyboard focus to the actual card when a 
   expect(placements).toHaveLength(2)
   expect(placements[0]!.id).toBe('')
   expect(document.getElementById(placements[1]!.id)).toBe(placements[1])
-  await act(async () => button(20).click())
+  await selectCard(20)
   await ring(20)
   await act(async () => button(210).dispatchEvent(new PointerEvent('pointerover', { bubbles: true })))
   await ring(210)
@@ -106,7 +117,7 @@ it('anchors the first click, hover and keyboard focus to the actual card when a 
 
 it('leaves ordinary list relationships in the tree and draws only edges attached to an actual pinned card', async () => {
   await act(async () => root.render(<Board list />))
-  await act(async () => button(210).click())
+  await selectCard(210)
   await ring(null)
   await act(async () => button(20).focus())
   await ring(20)
@@ -116,18 +127,54 @@ it('leaves ordinary list relationships in the tree and draws only edges attached
 
 it('uses the ordinary card for a related Agent and leaves multiple independent ordinary placements ambiguous until pointed to', async () => {
   await act(async () => root.render(<Board />))
-  await act(async () => button(420).click())
+  await selectCard(420)
   await ring(210)
   await act(async () => root.render(<Board anotherGroup />))
+  await act(async () => publishIntersections())
   await ring(null)
   await act(async () => button(320).focus())
   await ring(320)
 })
 
-it('remeasures the same bounded geometry while an unrelated retained lane grows outside the scrollport', async () => {
+it('waits for measured text, then keeps the same route across equivalent relationship updates', async () => {
+  const route = () => host.querySelector('.focus-creation-line')?.getAttribute('d')
   await act(async () => root.render(<Board />))
   await act(async () => button(210).click())
+  await renderedFrame()
+  expect(route()).toBeUndefined()
   await act(async () => publishIntersections())
+  await ring(210)
+  const clearRoute = route()
+
+  await act(async () => root.render(<Board obstacle />))
+  await renderedFrame()
+  expect(route()).toBe(clearRoute)
+  await act(async () => publishIntersections())
+  await vi.waitFor(async () => { await renderedFrame(); expect(route()).not.toBe(clearRoute) })
+  await ring(210)
+  const detour = route()
+  const observerCount = geometryObservers
+  geometryReads = 0
+
+  await act(async () => root.render(<Board obstacle relations={edges.map(edge => ({ ...edge }))} />))
+  await renderedFrame()
+  expect(route()).toBe(detour)
+  expect(geometryObservers).toBe(observerCount)
+  expect(geometryReads).toBe(0)
+})
+
+it('removes a clipped endpoint while new text still awaits its first observation', async () => {
+  await act(async () => root.render(<Board />))
+  await selectCard(210)
+  await ring(210)
+  await act(async () => root.render(<Board obstacle childOffscreen />))
+  await act(async () => host.querySelector('.focus-project-lanes__rows')!.dispatchEvent(new Event('scroll')))
+  await ring(null)
+})
+
+it('remeasures the same bounded geometry while an unrelated retained lane grows outside the scrollport', async () => {
+  await act(async () => root.render(<Board />))
+  await selectCard(210)
   await ring(210)
   const readOnScroll = async () => {
     geometryReads = 0
