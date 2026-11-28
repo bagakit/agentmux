@@ -279,6 +279,8 @@ Desktop 时间尺将 [ConversationView](../../packages/client-ui/src/components/
 
 相邻回复快照由共享客户端在当前呈现序列内一次扫描确定批次，同一批只求一次展开状态。批次借用原记录的稳定键，各原件保持自己的节点与定位。这个派生只消费当前行和披露选择，不扩大 Core 读窗或另存消息。
 
+[ConversationView](../../packages/client-ui/src/components/ConversationView.tsx) 为已接纳的原记录数组建立按原贡献 ID 查找的索引。索引复用原对象，随该数组变化更新。详情开关等本地呈现可以重新渲染，沿同一索引定位原贡献。
+
 ### 一个阅读位置的呈现事务
 
 共同的 [`useConversationRecordLayout`](../../packages/client-ui/src/lib/use-conversation-record-layout.ts) 是每个阅读位置唯一的呈现准入 owner：同时比较版本、canonical 代表项、角色、过程父节点与纯视图锚点，沿实际的 `ownerDocument` 保护 Range、焦点与阅读偏移。`beforeCommit` 调用同一端口，直接传入 records 的共同消费者也经过这个边界。
