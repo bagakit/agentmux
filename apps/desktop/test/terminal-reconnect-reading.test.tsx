@@ -12,6 +12,8 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { checkpointTerminalViewReadings, readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
+import { clientIncidentDispatcher } from '../src/renderer/src/lib/client-incident-recorder'
+import { TERMINAL_REVEAL_DEADLINE_MS } from '../src/renderer/src/lib/terminal-reveal'
 import { createRunServiceProjection } from '../src/renderer/src/lib/run-service-projection'
 import { pruneTerminalRegionReading, type TerminalReadingPlacement } from '../src/renderer/src/lib/terminal-region-reading'
 import type { TerminalRegionReadingRecord } from '../src/shared/workbench-user-state'
@@ -272,28 +274,144 @@ it.each([false, true])('cold rebuild after an early reveal respects new reading 
   expect(replacement.getSelection()).toBe(interacted ? '' : 'ROW300')
 })
 
-it.each(['history', 'latest'] as const)('observation refresh respects a newer choice of %s while the reply is pending', async intent => {
-  const initial = attachment(history)
-  const terminal = await ready(initial)
-  await act(() => terminal.scrollToLine(300))
+async function beginRefresh(initial: SessionAttachResult) {
   vi.spyOn(api.sessions, 'refresh').mockResolvedValue(initial.session)
   let release!: (value: SessionAttachResult) => void
   const reply = new Promise<SessionAttachResult>(resolve => { release = resolve })
   const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockReturnValue(reply)
+  let pending!: Promise<void>
   await act(async () => {
-    const pending = refreshObservation!()
+    pending = refreshObservation!()
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith(session.control, initial.attachmentId, fence))
+  })
+  return async (result: SessionAttachResult) => { release(result); await pending }
+}
+
+it.each(['history', 'latest'] as const)('observation refresh respects a newer choice of %s while the reply is pending', async intent => {
+  const initial = attachment(history)
+  const terminal = await ready(initial)
+  await act(() => terminal.scrollToLine(300))
+  const finish = await beginRefresh(initial)
+  await act(async () => {
     terminal.element!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: intent === 'history' ? -80 : 80 }))
     terminal.scrollToLine(intent === 'history' ? 150 : terminal.buffer.normal.baseY)
     terminal.select(0, 150, 6)
-    release(attachment(history, '\r\nLIVE'))
-    await pending
+    await finish(attachment(history, '\r\nLIVE'))
   })
   const buffer = terminal.buffer.normal
   expect(buffer.getLine(buffer.length - 1)?.translateToString(true)).toBe('LIVE')
   expect(buffer.viewportY).toBe(intent === 'history' ? 150 : buffer.baseY)
   expect(terminal.getSelection()).toBe('ROW150')
   expect(api.sessions.write).not.toHaveBeenCalled()
+})
+
+it('paints live output while refresh waits and applies only its new suffix and resize', async () => {
+  const initial = attachment(history)
+  const terminal = await ready(initial)
+  const finish = await beginRefresh(initial)
+  await deliver(output(fence, 'LIVE'))
+  const tail = () => terminal.buffer.normal.getLine(799)?.translateToString(true)
+  expect(tail()).toBe('ROW799LIVE')
+  await act(async () => { await finish(attachment(history, 'LIVE-NEXT', fence, [
+    { throughByte: fence + 4, resizeRevision: 4, size: { cols: 94, rows: 24 } }
+  ])) })
+  expect(terminal.cols).toBe(94)
+  await deliver(output(fence + 4, '-NEXT-FINAL'))
+  expect(tail()).toBe('ROW799LIVE-NEXT-FINAL')
+  expect(container.textContent).not.toContain('cannot prove continuous terminal state')
+  expect(api.sessions.write).not.toHaveBeenCalled()
+})
+
+it('can recover missing history at the same byte and size cut reached by live output', async () => {
+  const initial = attachment(history)
+  if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+  initial.terminal.checkpoint.historyPolicy = { status: 'unavailable', message: 'History observation failed' }
+  const terminal = await ready(initial)
+  const finish = await beginRefresh(initial)
+  await deliver(output(fence, 'LIVE'))
+  expect(terminal.buffer.normal.getLine(0)?.translateToString(true)).toBe('LIVE')
+  await act(async () => { await finish(attachment(history, 'LIVE')) })
+  expect(terminal.buffer.normal.getLine(0)?.translateToString(true)).toBe('ROW000')
+  expect(terminal.buffer.normal.getLine(799)?.translateToString(true)).toBe('ROW799LIVE')
+  expect(container.textContent).not.toContain('Confirming the original terminal history policy')
+})
+
+it('closes the original refresh incident and its wait notice when live output has passed the reply', async () => {
+  const initial = attachment(history)
+  await ready(initial)
+  const reports = vi.spyOn(clientIncidentDispatcher(), 'send').mockImplementation(() => {})
+  const timer = vi.spyOn(globalThis, 'setTimeout')
+  const finish = await beginRefresh(initial)
+  const deadline = timer.mock.calls.find(([, delay]) => delay === TERMINAL_REVEAL_DEADLINE_MS)?.[0]
+  expect(deadline).toBeTypeOf('function')
+  await act(() => { (deadline as () => void)() })
+  expect(container.textContent).toContain('observation reply is still pending')
+  await deliver(output(fence, 'LIVE'))
+  await act(async () => { await finish(initial) })
+  expect(container.textContent).not.toContain('observation reply is still pending')
+  const events = reports.mock.calls.map(([report]) => report).filter(report => report.kind === 'terminal-refresh')
+  expect(events.map(event => event.stage)).toEqual(['refresh-requested', 'refresh-completed'])
+  expect(events[1]!.relatedOccurrenceId).toBe(events[0]!.occurrenceId)
+  expect(events[1]!.metadata.cursorBytes).toBe(fence + 4)
+})
+
+it('waits for an in-flight parser callback before merging overlapping refresh bytes', async () => {
+  const initial = attachment(history)
+  const terminal = await ready(initial)
+  const finish = await beginRefresh(initial)
+  const write = terminal.write.bind(terminal)
+  let parsed!: () => void
+  const writes = vi.spyOn(terminal, 'write').mockImplementationOnce((bytes, callback) => {
+    write(bytes, () => { parsed = () => callback?.() })
+  })
+  await act(async () => {
+    receive(output(fence, 'LIVE'))
+    await vi.waitFor(() => expect(parsed).toBeTypeOf('function'))
+    const merging = finish(attachment(history, 'LIVE-NEXT'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    parsed()
+    await merging
+  })
+  await idle()
+  expect(writes.mock.calls.map(([data]) => new TextDecoder().decode(data as Uint8Array))).toEqual(['LIVE', '-NEXT'])
+  expect(terminal.buffer.normal.getLine(799)?.translateToString(true)).toBe('ROW799LIVE-NEXT')
+})
+
+it.each(['old byte', 'old size', 'inconsistent size', 'inconsistent bytes', 'covered gap', 'new gap'] as const)(
+  'uses the applied byte and resize cut for a delayed refresh (%s)', async scenario => {
+  const initial = attachment(history)
+  const terminal = await ready(initial)
+  const finish = await beginRefresh(initial)
+  await deliver(output(fence, 'LIVE'))
+  await deliver({ type: 'core', hostId: 'local', event: { type: 'terminal-resized', run: session.control.run,
+    throughByte: fence + 4, resizeRevision: 4, cols: 94, rows: 24 } })
+  const late = scenario === 'inconsistent bytes'
+    ? attachment(history, 'LI', fence, [
+      { throughByte: fence + 1, resizeRevision: 4, size: { cols: 94, rows: 24 } },
+      { throughByte: fence + 2, resizeRevision: 5, size: { cols: 96, rows: 24 } }
+    ])
+    : attachment(history, scenario === 'old byte' ? 'LI' : scenario === 'inconsistent size' ? 'LIVE-STALE' : 'LIVE')
+  if (scenario === 'covered gap' || scenario === 'new gap') {
+    const first = fence + (scenario === 'covered gap' ? 2 : 6)
+    late.terminal = { type: 'unavailable', reason: 'source_gap' }
+    late.gap = { requestedAfterByte: fence, firstAvailableByte: first }
+    late.session = { ...late.session, latestOutputBytes: Math.max(first, fence + 4) }
+    late.replay = attachment(history, scenario === 'covered gap' ? 'VE' : '', first).replay
+    late.resizeRevision = 4
+  }
+  await act(async () => { await finish(late) })
+  const beyond = scenario === 'new gap'
+  expect(container.textContent?.includes('cannot be ordered against the current terminal size')).toBe(scenario === 'inconsistent size' || scenario === 'inconsistent bytes')
+  expect(container.textContent?.includes('Earlier scrollback is unavailable')).toBe(beyond)
+  expect(terminal.cols).toBe(94)
+  const after = beyond ? fence + 6 : fence + 4
+  await deliver({ type: 'core', hostId: 'local', event: { type: 'terminal-resized', run: session.control.run,
+    throughByte: after, resizeRevision: 5, cols: 100, rows: 24 } })
+  await deliver(output(after, '-END'))
+  expect(terminal.cols).toBe(100)
+  expect(terminal.buffer.normal.getLine(799)?.translateToString(true)).toBe('ROW799LIVE-END')
+  expect(container.textContent?.includes('cannot prove continuous terminal state')).toBe(beyond)
+  expect(readTerminalViewObservation({ regionId: origin.regionId, sessionId: session.id, runId: session.id })?.acceptsInput).toBe(true)
 })
 
 it('observation refresh follows the original cells across a width change', async () => {
