@@ -500,6 +500,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     // is never displaced or adopted by speculative workflow probes.
     const externalInputAuthority = options.externalInputAuthority ?? connectionOwner?.authority
     runtime = await startHeadlessAgentMux({ inputResources: { inspect: identity => fileUploads.inspect(identity), read: (identity, maxBytes) => fileUploads.read?.(identity, maxBytes) ?? Promise.resolve(null) }, ...(options.prepareExecutionEnvironment ? { prepareExecutionEnvironment: options.prepareExecutionEnvironment } : {}), store: options.store, socketPath: path, shutdown: options.shutdown ?? closeResources,
+      terminalReplyProfile: 'xterm_sixel_identity',
       recoverySources: [createDesktopStorageRecoverySource(() => desktopClient({ transport: 'unix' }))],
       ...(options.relayGateway === undefined ? {} : { relayGateway: options.relayGateway }),
       meshEndpoint: deviceAccess.endpoint,
