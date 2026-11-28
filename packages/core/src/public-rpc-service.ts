@@ -521,6 +521,7 @@ const NATIVE_FIELDS = {
   'goal.plan': ['goalId', 'expectedOwner', 'hostId'],
   'goal.plan.active': ['goalId', 'view', 'expectedOwner', 'hostId'],
   'goal.plan.assignment': ['goalId', 'nodeId', 'expectedRevision', 'operationId', 'expectedOwner', 'assignment'],
+  'goal.plan.dispatch': ['goalId', 'nodeId', 'expectedRevision', 'workflowLoopId', 'operationId', 'expectedOwner'],
   'goal.plan.claim': ['goalId', 'nodeId', 'claimToken', 'operationId', 'expectedOwner', 'hostId'],
   'goal.plan.review-request': ['hostId', 'expectedOwner', 'goalId', 'nodeId', 'delegationOperationId', 'deliveryHash', 'operationId', 'review'],
   'goal.plan.revise': ['goalId', 'revision', 'expectedOwner'], 'goal.plan.review': ['goalId', 'review'],

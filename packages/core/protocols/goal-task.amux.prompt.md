@@ -212,7 +212,7 @@ As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, make
 <amux:goal version="1" action="continue-loop">
 Goal: amux://goal/{{goal}}
 Confirmed proposal: {{revision}}
-Use amux goal --skill and read the original Goal and current Ticket plan. Follow Reconcile existing work first, even for Tickets with zero attempts. Collect reports, arrange independent review and handle rework before dispatching new work. If an original attempt is uncertain, reconcile it before sending again. Advance independent ready Tickets and record progress or waiting on this Goal. Add only distinct uncovered work required by current criteria, including authorized ongoing collection. Check missing evidence before requesting acceptance. When only another party’s decision remains, record who needs to act and what they need to decide.
+Use amux goal --skill and read the original Goal and current Ticket plan. Follow Reconcile existing work first, even for Tickets with zero attempts. Collect reports, arrange independent review and handle rework before dispatching new work. If an original attempt is uncertain, reconcile it before sending again. For assign, dispatch or rework, use amux goal plan dispatch --goal {{goal}} --node ID --revision N --loop ID --operation-id OP with the current plan revision and original loopId from goal delegations. Keep the exact operation for retries. Leave an open claim to the worker. Advance independent ready Tickets and record progress or waiting on this Goal. Add only distinct uncovered work required by current criteria, including authorized ongoing collection. Check missing evidence before requesting acceptance. When only another party’s decision remains, record who needs to act and what they need to decide.
 </amux:goal>
 ~~~
 
@@ -268,7 +268,14 @@ If you remain the Goal’s Supervisor, acknowledge this saved collection to the 
 ## workflow-budget
 
 ~~~text
-For each new automatic Ticket dispatch in this continuation, set intent.workflowLoopId to {{loop}}. The original owner enforces the Workflows budget (parallel: {{parallel}}, new attempts: {{attempts}}). When the parallel slots are full, wait for the original attempts to report and read the plan again. When the attempt limit is reached, report completed and remaining Tickets and stop new automatic dispatches in this continuation.
+For goal plan dispatch use --loop {{loop}}. If explicit task materials require goal delegate, set intent.workflowLoopId to the same ID. The original owner enforces the Workflows budget (parallel: {{parallel}}, new attempts: {{attempts}}). When the parallel slots are full, wait for the original attempts to report and read the plan again. When the attempt limit is reached, report completed and remaining Tickets and stop new automatic dispatches in this continuation.
+~~~
+
+## ticket-dispatch
+
+~~~text
+Complete this Ticket and run its declared check. Keep the original thread and report verifiable results for each criterion.
+{{ticket}}
 ~~~
 
 ## delegation-record

@@ -1,6 +1,6 @@
 import { parseGoalReviewRequest, parseGoalReviewReceipt, type GoalReviewRequest, type GoalReviewReceipt } from './goal-review-request.js'
 export { workflowVerdict } from './goal-review-request.js'
-import { isObjectId } from '@agentmux/identity'
+import { deriveObjectId, isObjectId } from '@agentmux/identity'
 import { parseGoalAgentReference } from './goal-agent-reference.js'
 import { parseDemandPatrols, parseDemandPatrolReportInput, type DemandPatrol, type DemandPatrolReportInput, type DemandPatrolBinding } from '@agentmux/demand/goal-patrol'
 import { parseGoalPatrolObservations, type GoalPatrolObservation } from './goal-patrol.js'
@@ -98,12 +98,17 @@ export type GoalDelegationParamsMap = {
   'goal.patrol.report': { goalId: string; patrolOperationId: string; report: DemandPatrolReportInput }
   'goal.plan': GoalPlanTarget & { hostId?: string }
   'goal.plan.active': GoalActivePlanQuery
+  'goal.plan.dispatch': GoalPlanNodeWrite & { expectedRevision: number; workflowLoopId: string }
   'goal.plan.assignment': GoalPlanNodeWrite & { expectedRevision: number; assignment: GoalPlanAssignment }
   'goal.plan.claim': GoalPlanNodeWrite & { hostId?: string; claimToken: string }
   'goal.plan.revise': GoalPlanTarget & { revision: GoalPlanRevisionInput }
   'goal.plan.review-request': GoalReviewRequest
   'goal.plan.review': { goalId: string; review: GoalPlanReviewInput }
 }
+export function goalDispatchSource(input: GoalDelegationParamsMap['goal.plan.dispatch']): string {
+  return deriveObjectId('goal-workflow-dispatch', JSON.stringify([input.goalId, input.nodeId, input.expectedRevision, input.workflowLoopId, input.operationId]))
+}
+
 type GoalReviewInputObservation = { state: 'prepared' | 'confirmed' | 'unknown'; reason: string }
 export type GoalDelegationObservation = { operationId: string; communication?: DispatchObservation & { hostId: string }; workerRun?: Pick<AgentMuxRun, 'runId' | 'state'>; unknown?: string; recoverableReport?: DemandDelegationReportInput; attention?: GoalReviewInputObservation; workflowReview?: GoalReviewInputObservation }
 /** `planState` is the Goal owner's derivation of `plan`; a reader keeps the owner's rules and checks only that it describes this plan and these delegations. */
@@ -160,10 +165,11 @@ export function parseGoalDelegationParams<M extends GoalDelegationMethod>(method
         ...(expected ? { expectedSupervisor: { hostId: id(expected.hostId), agentSessionId: id(expected.agentSessionId), runId: id(expected.runId) } } : {}),
         ...(assignedAt === undefined ? {} : { assignAtUpdatedAt: assignedAt }) }) } as GoalDelegationParamsMap[M]
   }
-  if (method === 'goal.plan' || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.revise') {
+  if (method === 'goal.plan' || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.revise' || method === 'goal.plan.dispatch') {
     const keys = ['goalId', 'expectedOwner']
     if (method === 'goal.plan' || method === 'goal.plan.claim') keys.push('hostId')
-    if (method === 'goal.plan.assignment' || method === 'goal.plan.claim') keys.push('nodeId', 'operationId')
+    if (method === 'goal.plan.dispatch') keys.push('expectedRevision', 'workflowLoopId')
+    if (method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.dispatch') keys.push('nodeId', 'operationId')
     if (method === 'goal.plan.revise') keys.push('revision')
     if (method === 'goal.plan.assignment') keys.push('expectedRevision', 'assignment')
     if (method === 'goal.plan.claim') keys.push('claimToken')
@@ -190,6 +196,7 @@ export function parseGoalDelegationParams<M extends GoalDelegationMethod>(method
     if (method === 'goal.plan.claim') return { ...node, claimToken: id(p.claimToken) } as GoalDelegationParamsMap[M]
     if (typeof p.expectedRevision !== 'number' || !Number.isSafeInteger(p.expectedRevision) || p.expectedRevision < 1)
       throw new AgentMuxError('Read the original saved plan and supply its positive revision.', 'INVALID_CONTROL_REQUEST')
+    if (method === 'goal.plan.dispatch') return { ...node, expectedRevision: p.expectedRevision, workflowLoopId: id(p.workflowLoopId) } as GoalDelegationParamsMap[M]
     try {
       return { ...node, expectedRevision: p.expectedRevision, assignment: parseGoalPlanAssignment(p.assignment) } as GoalDelegationParamsMap[M]
     } catch (error) {
@@ -263,6 +270,13 @@ export function parseGoalDelegationRpcResult<M extends GoalDelegationMethod>(met
       sourceMessageId: request.sourceMessageId, submission } as GoalDelegationResultMap[M]
   }
   const result = parseGoalDelegationResult(value, input as { goalId: string })
+  if (method === 'goal.plan.dispatch') {
+    const dispatch = input as GoalDelegationParamsMap['goal.plan.dispatch']
+    const saved = result.delegations.find(entry => entry.operationId === dispatch.operationId)
+    if (!saved?.linkedAt || saved.planNodeId !== dispatch.nodeId || saved.workflowLoopId !== dispatch.workflowLoopId ||
+        saved.sourceMessageId !== goalDispatchSource(dispatch))
+      throw new AgentMuxError('The original Ticket dispatch is unconfirmed. Inspect this operation before continuing.', 'CONTROL_PROTOCOL_ERROR')
+  }
   if (result.notificationSettlement) {
     const collection = method === 'goal.collect' ? (input as GoalDelegationParamsMap['goal.collect']).collection : undefined
     if (!collection || result.notificationSettlement.operationId !== collection.operationId || result.notificationSettlement.messageId !== collection.replyMessageId)

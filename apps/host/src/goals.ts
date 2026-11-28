@@ -96,9 +96,9 @@ export function createHostGoals(options: HostAutomationOptions & {
     { read: id => demands.get(id), subscribe: listener => demands.subscribe((snapshot, _ids, changes) => listener(changes, snapshot.revision, snapshot.demands)),
       workflowGuidance: async loopId => {
         const { maxConcurrent, maxAttempts } = await readGoalWorkflowBudget(options.configurationPath)
-        return maxConcurrent || maxAttempts ? renderAmuxProtocol('goal-task', 'workflow-budget', {
+        return renderAmuxProtocol('goal-task', 'workflow-budget', {
           loop: JSON.stringify(loopId), parallel: String(maxConcurrent || 'unlimited'), attempts: String(maxAttempts || 'unlimited')
-        }) : ''
+        })
       },
       inspectInitial: loop => runtime.inspectContinuousProgressInitial(loop),
       continueInitial: async (loop, context) => {
@@ -153,6 +153,15 @@ export function createHostGoals(options: HostAutomationOptions & {
     demands, runtime, client: () => options.runtime().client, ...(options.spatial ? { spatial: options.spatial } : {}),
     ...(options.desktopCloseoutOccupation ? { desktopOccupation: options.desktopCloseoutOccupation } : {}),
   })
+  const inputClear: import('./goal-advance-observer.js').GoalAdvancePort['inputClear'] = async (target, signal) => {
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)])
+    if (target.hostId === 'local') return await options.desktopCloseoutOccupation?.(target.agentSessionId,
+      target.runId, { transport: 'unix', signal: bounded }) === 'clear'
+    const result = await options.coreCall(target.hostId, 'message.pending.ls', { agentSessionId: target.agentSessionId,
+      closeoutRunId: target.runId }, { principal: person, signal: bounded })
+    return result.agentSessionId === target.agentSessionId && result.occupation?.runId === target.runId && result.occupation.state === 'clear'
+  }
+  delegations.inputClear = inputClear
   delegations.workflowBudget = async (goalId, intent) => {
     const loop = (await progress.listGoals(goalId)).find(item => item.loopId === intent.workflowLoopId)
     if (loop?.status !== 'active' || loop.hostId !== intent.hostId || loop.agentSessionId !== intent.ownerAgentSessionId ||
@@ -181,14 +190,7 @@ export function createHostGoals(options: HostAutomationOptions & {
       const address = hostGoalAddress(goal, await planOwner())
       return { goal: address.goalUrl, ticket: formatGoalTicketLink(goal.id, address, nodeId) }
     },
-    inputClear: async (target, signal) => {
-      const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)])
-      if (target.hostId === 'local') return await options.desktopCloseoutOccupation?.(target.agentSessionId,
-        target.runId, { transport: 'unix', signal: bounded }) === 'clear'
-      const result = await options.coreCall(target.hostId, 'message.pending.ls', { agentSessionId: target.agentSessionId,
-        closeoutRunId: target.runId }, { principal: person, signal: bounded })
-      return result.agentSessionId === target.agentSessionId && result.occupation?.runId === target.runId && result.occupation.state === 'clear'
-    },
+    inputClear,
   })
   let starting: Promise<void> | undefined
   const start = () => starting ??= (async () => {

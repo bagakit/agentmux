@@ -1,5 +1,6 @@
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { isDeepStrictEqual } from 'node:util'
+import { checkUnsubmittedWorker, workflowDispatch } from './goal-workflow-dispatch.js'
 import { prepareGoalDelegationMaterials } from './goal-delegation-materials.js'
 import type { FileReadParams, FileReadResult } from '@agentmux/core/files'
 import { AgentMuxError, sessionSemanticResumeSourceRuns } from '@agentmux/core'
@@ -35,6 +36,7 @@ export interface GoalDelegationCorePort {
 /** Original Demand owner and original Host clients; no private journal or second queue. */
 export class GoalDelegationOwner implements GoalDelegationsOwner {
   private readonly pendingInboxSettlements = new Set<string>()
+  inputClear?: import('./goal-advance-observer.js').GoalAdvancePort['inputClear']
   workflowBudget?: (goalId: string, intent: DemandDelegationIntent) => Promise<{ maxConcurrent: number; maxAttempts: number }>
   closeout?: ReturnType<typeof import('./goal-worker-closeout.js').createGoalWorkerCloseout>
   constructor(private readonly demands: DemandStore,
@@ -65,7 +67,8 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     const input = request as GoalDelegationParamsMap[Exclude<GoalDelegationMethod, 'goal.plan.active'>]
     let savedGoal: Demand | undefined
     let passRecorded = false
-    const planRequest = method === 'goal.plan' || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.revise'
+    const dispatch = method === 'goal.plan.dispatch' ? input as GoalDelegationParamsMap['goal.plan.dispatch'] : undefined
+    const planRequest = dispatch !== undefined || method === 'goal.plan' || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.revise'
     const owner = planRequest || method === 'goal.plan.review' ? await this.planOwner?.().catch(() => undefined) : undefined
     if (planRequest) {
       const expected = (input as GoalDelegationParamsMap['goal.plan']).expectedOwner
@@ -145,8 +148,10 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       const receipt = await this.responsibility.progress(input.goalId, (input as GoalDelegationParamsMap['goal.progress']).progress, context, authority)
       savedGoal = receipt.demand
     }
-    if (method === 'goal.delegation.prepare' || method === 'goal.delegate' || method === 'goal.delegation.bind') {
-      const request = input as GoalDelegationParamsMap['goal.delegation.prepare']
+    if (dispatch || method === 'goal.delegation.prepare' || method === 'goal.delegate' || method === 'goal.delegation.bind') {
+      const placement = dispatch && await workflowDispatch(await this.demands.get(input.goalId, { activity: 'latest' }), dispatch, authority, context, this.runtime, this.inputClear)
+      const request: GoalDelegationParamsMap['goal.delegation.prepare'] = placement ? { goalId: input.goalId, intent: placement.intent }
+        : input as GoalDelegationParamsMap['goal.delegation.prepare']
       let intent = request.intent
       if (authority.actor.kind !== 'agent' || authority.actor.id !== intent.ownerAgentSessionId ||
           authority.hostId !== intent.hostId) throw new AgentMuxError(
@@ -156,7 +161,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       const original = await this.demands.inspectDelegation(input.goalId, intent.operationId)
       if (original?.runtimeIdentity && authority.runtimeId !== original.runtimeIdentity.ownerRuntimeId) throw new AgentMuxError(
         'This saved delegation belongs to another original owner Runtime. Keep the original operation and source.', 'CONTROL_PERMISSION_DENIED')
-      if (!original) {
+      if (!original && !placement) {
         const goal = await this.demands.get(input.goalId)
         if (!goal || !await isGoalSupervisor(goal, authority, this.runtime)) throw new AgentMuxError(
           'A new delegation requires this Goal\'s exact current Supervisor Host and Session. Original messages and native input remain available.', 'CONTROL_PERMISSION_DENIED')
@@ -219,17 +224,21 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
         const workerRuntimeId = workerHost === intent.hostId ? authority.runtimeId
           : existingSource?.provenance?.target.runtimeId ?? await this.runtime.goalHostRuntimeId?.(workerHost)
         if (!workerRuntimeId) throw new AgentMuxError('The original Ticket worker Runtime is unconfirmed. Retain the request.', 'CONTROL_UNAVAILABLE')
+        if (placement && workerRuntimeId !== placement.workerRuntimeId)
+          throw new AgentMuxError('The selected worker Runtime changed before dispatch. Keep the original Ticket.', 'CONTROL_REQUEST_CONFLICT')
         participants = { ownerRuntimeId: authority.runtimeId, workerRuntimeId }
       }
       let budget: { maxConcurrent: number; maxAttempts: number } | undefined
-      if (!original && intent.workflowLoopId) {
+      if ((!original || dispatch && !alreadyLinked) && intent.workflowLoopId) {
         if (method === 'goal.delegation.bind' || !this.workflowBudget) throw new AgentMuxError(
           'A new workflow attempt requires the original Goal continuation to budget its first dispatch. Keep an existing message under its original operation.', 'CONTROL_REQUEST_CONFLICT')
         budget = await this.workflowBudget(input.goalId, intent)
       }
-      await this.demands.prepareDelegation(input.goalId, intent, authority.actor.id, participants, budget)
+      if (dispatch) await context.assertCurrent?.()
+      await this.demands.prepareDelegation(input.goalId, intent, authority.actor.id, participants,
+        budget && dispatch ? { ...budget, expectedRevision: dispatch.expectedRevision } : budget)
       replaySavedReceipt = alreadyLinked
-      if (!alreadyLinked && (method === 'goal.delegate' || method === 'goal.delegation.bind')) {
+      if (!alreadyLinked && (dispatch || method === 'goal.delegate' || method === 'goal.delegation.bind')) {
         const saved = (await this.demands.inspectDelegation(input.goalId, intent.operationId))!
         const core = this.requireCore()
         // A successful exact journal read is the only proof that an original logical message
@@ -240,10 +249,11 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           if (saved.linkedAt === undefined) await this.assertTicketLink(input.goalId, saved, existing.message)
         }
         const remote = delegationWorkerHostId(saved) !== saved.hostId
-        const reconcileRemote = remote && saved.linkedAt === undefined && method === 'goal.delegate'
+        const reconcileRemote = remote && saved.linkedAt === undefined && (dispatch || method === 'goal.delegate')
         if (!existing.message || reconcileRemote) {
           if (method === 'goal.delegation.bind') throw new AgentMuxError('The original message became unavailable before binding. Keep its original source and body.', 'CONTROL_UNAVAILABLE')
           if (!existing.message && authority.runId !== saved.ownerRunId) throw new AgentMuxError('The saved task owner Run changed before its first submission. Read the original delegation and explicitly continue its responsibility.', 'CONTROL_REQUEST_CONFLICT')
+          if (dispatch && original && !existing.message) await checkUnsubmittedWorker(saved, this.runtime, this.inputClear, context.signal)
           const submission = existing.message ? undefined : await this.demands.confirmDelegationSubmission(input.goalId, saved)
           const owner = submission && saved.planNodeId ? await this.planOwner?.().catch(() => undefined) : undefined
           const ticketLink = owner && submission && saved.planNodeId ? formatGoalTicketLink(input.goalId,
@@ -366,7 +376,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     }
     const goal = savedGoal ?? await this.demands.get(input.goalId)
     if (!goal) throw new AgentMuxError('The original Goal is unavailable. Original Sessions and input remain available.', 'CONTROL_UNAVAILABLE')
-    const receiptOnly = reportReceipt || method === 'goal.progress'
+    const receiptOnly = dispatch !== undefined || reportReceipt || method === 'goal.progress'
     const quiet = receiptOnly || replaySavedReceipt || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.delegation.prepare' || method === 'goal.plan' || method === 'goal.plan.revise' || method === 'goal.plan.review'
     const { status, ...plan } = hostGoalResult(goal, owner)
     let observations: GoalDelegationObservation[] | undefined
