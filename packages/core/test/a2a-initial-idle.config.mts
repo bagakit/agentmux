@@ -4,14 +4,23 @@ import { createHash } from 'node:crypto'
 import { resolve, relative } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const changes: Record<string, [string, string, string]> = {
-  'initial-opportunity-omitted': ['client.ts', "if (evidence?.state === 'idle') return { session, inputByte: run.acceptedInputBytes, nativeIdle: evidence }", "if (evidence?.state === 'idle') return { session, inputByte: run.acceptedInputBytes }"],
-  'native-opportunity-not-rechecked': ['prompt-submission.ts', "if (current.semanticStatus?.state === 'working' || evidence?.state !== 'idle' ||\n          evidence.sourceId !== expected.sourceId || evidence.id !== expected.id)", 'if (false)'],
-  'final-native-opportunity-not-rechecked': ['prompt-submission.ts', 'await prepared.assertCurrent()\n          await assertNativeIdle()', 'await prepared.assertCurrent()'],
+  'initial-opportunity-omitted': ['client.ts', "if (evidence?.state === 'idle') return { ...observation, nativeIdle: evidence }", "if (evidence?.state === 'idle') return observation"],
+  'native-opportunity-not-rechecked': ['prompt-submission.ts', "if (current.semanticStatus?.state === 'working' && (!recoveryIdle || current.semanticStatus.nativeTurnId !== undefined) ||\n          evidence?.state !== 'idle' ||\n          evidence.sourceId !== expected.sourceId || evidence.id !== expected.id)", 'if (false)'],
+  'final-native-opportunity-not-rechecked': ['prompt-submission.ts', "await observeInput(diagnostic, 'provider-verify', () => assertNativeIdle())\n          await assertRestoredInitialIdle()", 'await assertRestoredInitialIdle()'],
   'unknown-activity-denies-idle': ['client.ts', "session.semanticStatus?.state === 'working' || session.currentActivity?.state === 'active'", "session.semanticStatus?.state === 'working' || session.currentActivity && session.currentActivity.state !== 'idle'"],
-  'final-input-fence-omitted': ['prompt-submission.ts', 'if (control?.idleOnly && currentRun.acceptedInputBytes !== control.idleOnly.inputByte)', 'if (false)'],
-  'failed-claim-becomes-opportunity': ['agent-message-notifications.ts', 'const opportunity = JSON.stringify([condition.expectedRun, idle, sourceRuns, position])', 'const opportunity = JSON.stringify([condition.expectedRun, idle, sourceRuns, condition.afterSubmissionId, position])']
+  'final-input-fence-omitted': ['prompt-submission.ts', 'if (nativeIdleOnly && nativeInputByte !== undefined && currentRun.acceptedInputBytes !== nativeInputByte)', 'if (false)'],
+  'forget-queued-recipient': ['agent-message-notifications.ts', 'if (!this.drains.get(agentSessionId)?.wake?.changed) this.recipients.delete(agentSessionId)', 'this.recipients.delete(agentSessionId)'],
+  'failed-claim-becomes-opportunity': ['agent-message-notifications.ts', 'const opportunity = JSON.stringify([fence, position])', 'const opportunity = JSON.stringify([fence, condition.afterSubmissionId, position])'],
+  'drop-native-observation-retry': ['agent-message-notifications.ts', 'this.scheduleRetry(agentSessionId, retry)\n    } else this.clearRetry', 'void retry\n    } else this.clearRetry'],
+  'borrow-other-preparation-failure': ['prompt-preparation.ts', "error.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE' && error.detail === observationDetail('queue-source')", "error.detail === observationDetail('queue-source')"],
+  'retry-with-changed-cursor': ['agent-message-notifications.ts', 'JSON.stringify([condition.expectedRun, idle, sourceRuns, session.inputEpoch,', 'JSON.stringify([condition.expectedRun, { ...idle, inputByte: 0 }, sourceRuns, session.inputEpoch,'],
+  'receipt-wakes-new-run': ['agent-message-notifications.ts', 'this.wake(event.recipientSessionId, { checkPending: true })', 'this.changed(event.recipientSessionId)'],
+  'scan-all-recipients-on-retry': ['agent-message-notifications.ts', 'if (retryDue) delete retry.timer', 'if (retryDue) { delete retry.timer; await this.deps.queue.pendingNotificationRecipients() }']
 }
 export default defineConfig({ root, plugins: [{ name: 'a2a-initial-idle-source', enforce: 'pre', resolveId(id) {
+  // The generated identity bundle and patched headless terminal have no matching TS entry.
+  if (id === '@agentmux/identity/runtime-source') return resolve(root, 'packages/identity/dist/runtime-source.js')
+  if (id === '@agentmux/terminal-semantics/headless') return
   const match = id.match(/^@agentmux\/([^/]+)(.*)$/u)
   if (!match) return
   const directory = resolve(root, 'packages', match[1]!)
@@ -39,5 +48,6 @@ export default defineConfig({ root, plugins: [{ name: 'a2a-initial-idle-source',
   if (code !== source) return { code, map: null }
 } }], test: { include: ['packages/core/test/a2a-initial-idle.test.ts', 'packages/core/test/a2a-idle-input.test.ts',
   'packages/core/test/restored-prompt-predecessor.test.ts',
-  'packages/core/test/native-turn-activity.test.ts', 'packages/core/test/codex-idle-queue.test.ts'],
+  'packages/core/test/native-turn-activity.test.ts', 'packages/core/test/codex-idle-queue.test.ts',
+  'packages/core/test/native-process-executable.test.ts'],
   globalSetup: [], maxWorkers: 1, testTimeout: 25_000, hookTimeout: 15_000, passWithNoTests: false } })

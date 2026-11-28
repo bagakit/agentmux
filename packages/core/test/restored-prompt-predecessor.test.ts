@@ -82,11 +82,17 @@ describe('exact native resume predecessor', () => {
     await inner.registry.load('local'); inner.connected = true
     const run = (id: string) => ({ runId: id, nativeService: null, lifecycleOperationId: null, program: providerId, args: [], workspacePath: root!, pid: id === 'old-run' ? null : 321,
       state: id === 'old-run' ? { type: 'exited', code: 1, signal: null } : { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: 0 })
-    start.mockImplementation(async () => run('new-run'))
+    const runtime = { runtimeId: 'private-restored-runtime', instanceId: 'private-daemon', protocolVersion: 22, buildIdentity: 'private-io' }
+    start.mockImplementation(async (operationKey: string) => ({ ...run('new-run'), lifecycleOperationId: operationKey }))
     Object.assign(inner.kernel, { isConnected: () => true, identity: () => ({ daemonInstanceId: 'private-daemon', protocolVersion: 22, buildIdentity: 'private-io' }),
-      status: async (id: string) => run(id), start, stop: vi.fn(), input: vi.fn() })
+      status: async (id: string) => run(id), creationRuntimeIdentity: () => runtime,
+      startPrepared: async (_request: unknown, operationKey: string, expected: unknown) => {
+        expect(expected).toEqual(runtime)
+        return start(operationKey)
+      },
+      inspectPreparedStart: async () => null, stop: vi.fn(), input: vi.fn() })
     inner.hookServer.isRunning = () => true
-    inner.hookServer.createBinding = () => ({ bindingId: 'b'.repeat(43), endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
+    inner.hookServer.createBinding = (_session: string, _provider: string, bindingId: string) => ({ bindingId, endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} })
     vi.spyOn(core as unknown as { probePreparedAgent: typeof core.probeAgent }, 'probePreparedAgent').mockResolvedValue({ providerId, executable: providerId, installed: true, capabilities: provider.catalog.capabilities })
     inner.ensureManagedHooks = async () => {}; inner.ensureTerminalHandshakeOrDegrade = async (s: AgentMuxAgentSession) => s
     try {

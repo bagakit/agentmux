@@ -17,7 +17,13 @@ const mutations = [
   ['final-native-opportunity-not-rechecked', primary[1], '^settles an existing claim not-applied when its final native idle', 1],
   ['unknown-activity-denies-idle', primary[0], '^an unknown activity observation', 1],
   ['final-input-fence-omitted', primary[1], '^rechecks input bytes after the final awaited', 1],
-  ['failed-claim-becomes-opportunity', primary[0], '^a rejected claim cannot create another idle opportunity', 1]
+  ['failed-claim-becomes-opportunity', primary[0], '^a rejected claim cannot create another idle opportunity', 1],
+  ['drop-native-observation-retry', primary[0], 'temporary queue-source observation failure', 1],
+  ['borrow-other-preparation-failure', primary[0], 'foreign-qualification failure', 1],
+  ['retry-with-changed-cursor', primary[0], 'delayed preparation cannot adopt a different input cursor', 1],
+  ['receipt-wakes-new-run', primary[0], 'delayed observation cannot dispatch into a different Run', 1],
+  ['forget-queued-recipient', primary[0], 'queued behind an empty snapshot', 1],
+  ['scan-all-recipients-on-retry', primary[0], 'with 96 unrelated Inbox references', 1]
 ]
 const hash = value => createHash('sha256').update(value).digest('hex')
 const schema = 'agentmux.a2a-initial-idle-proof.v1'
@@ -59,7 +65,7 @@ function checkInventory(proof) {
       assert.equal(result.assertionFailures, 0); assert.equal(result.transformed.length, 0)
     }
   }
-  check(proof.baseline, 41); check(proof.adjacent, 23)
+  check(proof.baseline, 56); check(proof.adjacent, 31)
   assert.ok(proof.baseline.cliSources.includes('packages/core/src/agentmux.ts'))
   assert.equal(proof.cases.length, mutations.length)
   for (const [index, [mutation, , , count]] of mutations.entries()) {
@@ -142,8 +148,8 @@ async function run(label, selected, mutation, pattern, expectedActive) {
     inventory: active.map(test => test.fullName).sort(), transformed, cliSources: [...new Set(cliLoaded.map(item => item.path))].sort() }
 }
 try {
-  receipt.baseline = await run('baseline', primary, undefined, undefined, 41)
-  receipt.adjacent = await run('adjacent', adjacent, undefined, undefined, 23)
+  receipt.baseline = await run('baseline', primary, undefined, undefined, 56)
+  receipt.adjacent = await run('adjacent', adjacent, undefined, undefined, 31)
   for (const [mutation, test, pattern, count] of mutations) {
     const red = await run(mutation + '-red', [test], mutation, pattern, count)
     const green = await run(mutation + '-green', [test], undefined, pattern, count)

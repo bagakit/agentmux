@@ -53,3 +53,18 @@ it.runIf(process.platform === 'darwin').each(['pid', 'uid', 'path'] as const)('r
   })
   await expect(nativeProcessExecutable(process.pid, AbortSignal.timeout(3000))).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' })
 })
+
+
+it.runIf(process.platform === 'darwin').each(['process-executable', 'arguments', 'process-generation'] as const)(
+  'classifies only the supported Darwin helper observation failure as retryable preparation: %s', async phase => {
+    vi.spyOn(runner, 'runProcess').mockImplementation(async (_command, args) => ({
+      exitCode: args[0] === '--process-identity' ? 0 : 1,
+      stdout: args[0] === '--process-identity' ? JSON.stringify({
+        type: 'native-process-identity', schema: 1, pid: process.pid, uid: process.getuid?.(), startSec: '1', startUsec: '0'
+      }) : '',
+      stderr: args[0] === '--process-executable' ? JSON.stringify({ code: 'NATIVE_SOCKET_PEER_UNCONFIRMED', phase, errno: null }) : ''
+    }))
+    const error = await nativeProcessExecutable(process.pid, AbortSignal.timeout(3000)).then(() => null, error => error)
+    expect(error).toMatchObject({ code: 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' })
+    expect(error.detail).toBe(phase === 'process-executable' ? JSON.stringify({ nativeInputObservation: 'executable' }) : undefined)
+  })

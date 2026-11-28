@@ -2,7 +2,11 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentProviderRegistry } from '../src/agent-provider.js'
+import { AgentProviderRegistry, type AgentProvider } from '../src/agent-provider.js'
+import { AgentMuxError } from '../src/errors.js'
+import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
+import { nativeInputObservationUnavailable } from '../src/prompt-preparation.js'
+import { setTimeout as wait } from 'node:timers/promises'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
@@ -57,7 +61,7 @@ async function fixture(mode: 'initial' | 'restored' | 'completed' | 'working' | 
     nativeAttempts++
     const key = nativeInputCorrelationKey(plan.clientCorrelation!)
     if (key?.kind !== 'prompt') throw new Error('Original notification input correlation is missing')
-    const stored = await new AgentMuxFileAgentSessionStore(h.store.path).readPromptAdmission('recipient', original.run, key.submissionId)
+    const stored = await new AgentMuxFileAgentSessionStore(h.store.path).readPromptAdmission('recipient', key.expectedRun, key.submissionId)
     expect(stored?.admission?.intent?.plan).toEqual(plan)
     expect(stored?.admission?.intent?.message).toEqual({ systemContext: wire, a2aNotificationId: key.submissionId })
     // Bound the counterexample even if a mutated dispatcher retries its own refusal forever.
@@ -65,15 +69,16 @@ async function fixture(mode: 'initial' | 'restored' | 'completed' | 'working' | 
     if (loseAck) throw new Error('Private queue accepted; original ACK unavailable')
     return { outcome: 'admitted' as const, queuedSubmissionId: 'queued-' + key.submissionId }
   })
-  providers.replace({ ...builtin, observeSessionStatus: undefined, discoverNativeSession: undefined,
-    readPromptExecutionEvidence: readEvidence, async prepareNativeInput(context, target) {
-      expect(context.processId).toBe(1234); expect(target).toEqual({ providerId: 'codex', nativeSessionId: 'original-native', idleOnly: true })
-      return { plan: { kind: 'native-rpc', protocolId: 'private-initial-idle-queue', sourceId: JSON.stringify([target.providerId, target.nativeSessionId]),
-        threadId: target.nativeSessionId, actorId: 'private-native-writer', operation: 'queue-idle' },
-        assertCurrent: async () => {}, send, dispose: async () => {} }
-    } })
-  let extraInputByte = 0
-  h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), ...(id === original.run.runId ? { pid: 1234, acceptedInputBytes: h.run(id).acceptedInputBytes! + extraInputByte } : {}) }))
+  const prepare = vi.fn<NonNullable<AgentProvider['prepareNativeInput']>>(async (context, target) => {
+    expect(context.processId).toBe(1234); expect(target).toEqual({ providerId: 'codex', nativeSessionId: 'original-native', idleOnly: true })
+    return { plan: { kind: 'native-rpc', protocolId: 'private-initial-idle-queue', sourceId: JSON.stringify([target.providerId, target.nativeSessionId]),
+      threadId: target.nativeSessionId, actorId: 'private-native-writer', operation: 'queue-idle' },
+      assertCurrent: async () => {}, send, dispose: async () => {} }
+  })
+  const { observeSessionStatus: _status, discoverNativeSession: _source, ...provider } = builtin
+  providers.replace({ ...provider, readPromptExecutionEvidence: readEvidence, prepareNativeInput: prepare })
+  let extraInputByte = 0, runtimeRunId = original.run.runId
+  h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), ...(id === runtimeRunId ? { pid: 1234, acceptedInputBytes: h.run(id).acceptedInputBytes! + extraInputByte } : {}) }))
   if (activity) {
     const fact: AgentCurrentActivity = { state: activity, source: 'native-hook', run: original.run, nativeSessionId: nativeHandle.sessionId,
       nativeTurnId: 'current-turn', sourceId: 'current-activity-source', sequence: 1, hookReceiptId: 'original-hook', observedAt: Date.now() }
@@ -98,7 +103,8 @@ async function fixture(mode: 'initial' | 'restored' | 'completed' | 'working' | 
     const drains = Reflect.get(notifications, 'drains') as Map<string, { pending: Promise<void> }>
     while (drains.size) await Promise.all([...drains.values()].map(entry => entry.pending))
   }
-  return { ...h, original, path, queue, cli, rpc, send, events, readEvidence, notifications, settled, changeByte: () => { extraInputByte++ } }
+  return { ...h, original, path, queue, cli, rpc, send, prepare, events, readEvidence, notifications, settled,
+    changeByte: () => { extraInputByte++ }, changeRuntimeRun: (id: string) => { runtimeRunId = id } }
 }
 
 it.each(['initial', 'restored', 'completed'] as const)('source CLI sends a retained reference at %s idle through the original Core and Provider input owner', async mode => {
@@ -109,7 +115,8 @@ it.each(['initial', 'restored', 'completed'] as const)('source CLI sends a retai
   await h.settled()
   const original = (await h.queue.readByMessageId(mid))!, notice = (await h.queue.readNotification(original.notification!.notificationId!))!
   expect(notice.messageIds).toEqual([mid]); expect(notice.wire).not.toContain(body)
-  expect(notice.wire).toContain('read-via="message --skill"')
+  expect(notice.wire).toContain(`<msg a2a id="${mid}" from="sender"`)
+  expect(notice.wire).toContain('amux message read')
   const claim = await h.client.inspectAgentPromptSubmission(notice.key)
   expect(claim?.admission?.native).toMatchObject({ outcome: 'admitted', plan: { operation: 'queue-idle' } })
   if (mode !== 'completed') {
@@ -184,7 +191,7 @@ it('a rejected claim cannot create another idle opportunity, while new MID, nati
   const send = (id: string) => h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, messageId: id, operationId: 'send-' + id, text: 'Original body ' + id })
   await send('rejected-original'); await h.settled()
   expect(h.send).toHaveBeenCalledTimes(1)
-  expect((await h.queue.readByMessageId('rejected-original'))?.notification).toEqual({ state: 'pending' })
+  expect((await h.queue.readByMessageId('rejected-original'))?.notification).toMatchObject({ state: 'pending' })
   h.notifications.changed('recipient'); await h.settled()
   expect(h.send).toHaveBeenCalledTimes(1)
   await send('new-reference'); await h.settled()
@@ -197,4 +204,195 @@ it('a rejected claim cannot create another idle opportunity, while new MID, nati
   expect(h.send).toHaveBeenCalledTimes(4)
   expect((await h.queue.readByMessageId('rejected-original'))?.envelope.body).toBe('Original body rejected-original')
   expect(h.inner.kernel.input).not.toHaveBeenCalled(); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+
+const preparationGap = (phase: 'executable' | 'queue-source') => nativeInputObservationUnavailable(
+  'The original native preparation observation is unconfirmed.',
+  phase === 'executable' ? 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' : 'AGENT_NATIVE_INPUT_UNAVAILABLE', phase)
+
+it.each(['executable', 'queue-source'] as const)('source CLI Inbox converges after a temporary %s observation failure without another event', async phase => {
+  const h = await fixture('restored'), messageId = 'pending-native-observation', body = 'Original Inbox body'
+  h.prepare.mockRejectedValueOnce(preparationGap(phase))
+  await h.cli(['agent', 'send', '--to-session', 'recipient', '--message-id', messageId, '--operation-id', 'send-' + messageId, '--text', body])
+
+  const message = await vi.waitFor(async () => {
+    const original = await h.queue.readByMessageId(messageId)
+    expect(original?.notification?.state).toBe('submitted')
+    return original!
+  }, { timeout: 4_000 })
+  expect(message.envelope).toMatchObject({ messageId, body, recipientRunId: h.original.run.runId })
+  expect(h.prepare).toHaveBeenCalledTimes(2)
+  expect(h.send).toHaveBeenCalledTimes(1)
+  const failed = h.events.filter(event => event.type === 'agent-error' && event.code === 'A2A_NOTIFICATION_UNCONFIRMED')
+  expect(failed).toHaveLength(1)
+  const events = (await h.rpc.call('message.events', { messageId })).events
+  const outcomes = events.filter(event => event.kind === 'a2a-notification-result')
+  expect(outcomes.map(event => event.state)).toEqual(['not-applied', 'submitted'])
+  expect(outcomes[0]?.notificationId).not.toBe(outcomes[1]?.notificationId)
+  expect(await h.client.inspectAgentPromptSubmission({
+    kind: 'prompt', agentSessionId: 'recipient', expectedRun: h.original.run, submissionId: outcomes[0]!.notificationId!
+  })).toBeNull()
+  expect((await h.cli(['message', 'read', '--message-id', messageId], true)).message.envelope.body).toBe(body)
+  expect(h.send.mock.calls[0]![0]).not.toContain(body)
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+  expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it.each(['identity-conflict', 'foreign-qualification', 'dispatch-unknown'] as const)('a %s failure does not reopen the original automatic notification', async scenario => {
+  const h = await fixture('initial'), messageId = 'no-native-retry'
+  if (scenario === 'identity-conflict') h.prepare.mockRejectedValueOnce(new AgentMuxError(
+    'The original native preparation observation is unconfirmed.', 'AGENT_NATIVE_INPUT_UNAVAILABLE'))
+  else if (scenario === 'foreign-qualification') h.prepare.mockRejectedValueOnce(nativeInputObservationUnavailable(
+    'A different observation is unconfirmed.', 'AGENT_OTHER_UNAVAILABLE', 'queue-source'))
+  else h.send.mockRejectedValueOnce(preparationGap('queue-source'))
+  await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, messageId, operationId: 'send-' + messageId, text: 'Retained original' })
+  await h.settled()
+  await wait(600)
+  await h.settled()
+  const outcomes = (await h.rpc.call('message.events', { messageId })).events.filter(event => event.kind === 'a2a-notification-result')
+  expect(outcomes.map(event => event.state)).toEqual([scenario === 'dispatch-unknown' ? 'unconfirmed' : 'not-applied'])
+  expect(h.prepare).toHaveBeenCalledTimes(1)
+  expect(h.send).toHaveBeenCalledTimes(scenario === 'dispatch-unknown' ? 1 : 0)
+})
+
+it('a delayed preparation cannot adopt a different input cursor without a new opportunity event', async () => {
+  const h = await fixture('initial'), messageId = 'changed-retry-fence'
+  h.prepare.mockRejectedValueOnce(preparationGap('queue-source'))
+  await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, messageId, operationId: 'send-' + messageId, text: 'Original retained' })
+  await h.settled()
+  h.changeByte()
+  await wait(600)
+  await h.settled()
+  expect(h.prepare).toHaveBeenCalledTimes(1)
+  expect(h.send).not.toHaveBeenCalled()
+  h.notifications.changed('recipient')
+  const current = await vi.waitFor(async () => {
+    const notification = (await h.queue.readByMessageId(messageId))?.notification
+    expect(notification?.state).toBe('submitted')
+    return notification!
+  })
+  expect(h.send).toHaveBeenCalledTimes(1)
+  expect((await h.queue.readNotification(current.notificationId!))?.idle?.inputByte).toBe(1)
+})
+
+it.each([0, 96])('one persistently unavailable recipient bounds preparation and durable writes with %s unrelated Inbox references', async unrelated => {
+  const h = await fixture('initial'), messageId = 'bounded-native-observation'
+  for (let index = 0; index < unrelated; index++) {
+    const id = 'unrelated-' + index
+    await h.queue.append({ messageId: id, operationId: 'send-' + id, createdAt: Date.now(),
+      sender: { kind: 'agent-session', agentSessionId: 'sender' }, senderSessionId: 'sender', senderRunId: 'run-sender',
+      recipient: { kind: 'agent-session', agentSessionId: 'unrelated' }, recipientSessionId: 'unrelated', recipientRunId: 'run-unrelated',
+      threadId: id, correlationId: id, replyTo: null, workspaceId: null, body: 'Unrelated retained original' }, { deliveryMode: 'reference' })
+  }
+  await h.settled()
+  const journal = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const list = vi.spyOn(journal, 'pendingNotificationRecipients')
+  const attempts = vi.spyOn(journal, 'prepareNotification'), available = h.prepare.getMockImplementation()!
+  h.prepare.mockRejectedValue(preparationGap('queue-source'))
+  await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, messageId, operationId: 'send-' + messageId, text: 'Retained despite persistent outage' })
+  await vi.waitFor(() => expect(h.prepare).toHaveBeenCalledTimes(4), { timeout: 9_000 })
+  await h.settled()
+  h.notifications.changed('recipient')
+  await h.settled()
+  await wait(600)
+  await h.settled()
+  const events = (await h.rpc.call('message.events', { messageId })).events
+  const outcomes = events.filter(event => event.kind === 'a2a-notification-result')
+  expect(outcomes.map(event => event.state)).toEqual(['not-applied', 'not-applied', 'not-applied', 'not-applied'])
+  expect(new Set(outcomes.map(event => event.notificationId)).size).toBe(4)
+  expect(attempts.mock.calls.map(([attempt]) => attempt.agentSessionId)).toEqual(Array(4).fill('recipient'))
+  expect(list).not.toHaveBeenCalled()
+  expect(h.events.filter(event => event.type === 'agent-error' && event.code === 'A2A_NOTIFICATION_UNCONFIRMED')).toHaveLength(1)
+  expect(h.send).not.toHaveBeenCalled()
+  const reopened = new DurableAgentMuxMessageQueue(h.queue.path)
+  expect((await reopened.readByMessageId(messageId))?.envelope.body).toBe('Retained despite persistent outage')
+  if (unrelated) expect((await reopened.readByMessageId('unrelated-95'))?.envelope.body).toBe('Unrelated retained original')
+
+  h.prepare.mockImplementation(available)
+  const next = 'new-reference-after-exhaustion'
+  await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, messageId: next, operationId: 'send-' + next, text: 'An independent new reference' })
+  await vi.waitFor(async () => expect((await h.queue.readByMessageId(next))?.notification?.state).toBe('submitted'))
+  expect(h.prepare).toHaveBeenCalledTimes(5)
+  expect(h.send).toHaveBeenCalledTimes(1)
+  expect((await reopened.readByMessageId(messageId))?.notification?.key).toEqual((await reopened.readByMessageId(next))?.notification?.key)
+  const write = await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: h.original.run, source: 'user', data: 'Ordinary terminal input' })
+  expect(write.appliedByteRange?.endByte).toBe(Buffer.byteLength('Ordinary terminal input'))
+})
+
+
+it('keeps the recipient of a new Inbox event queued behind an empty snapshot eligible for retry', async () => {
+  const h = await fixture('initial'), messageId = 'saved-during-empty-check'
+  await h.notifications.restore()
+  await h.settled()
+  const journal = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const check = journal.hasPendingNotification.bind(journal)
+  h.prepare.mockRejectedValueOnce(preparationGap('queue-source'))
+  vi.spyOn(journal, 'hasPendingNotification').mockImplementationOnce(async id => {
+    const emptySnapshot = await check(id)
+    expect(emptySnapshot).toBe(false)
+    // Let the journal observer queue a real save before this previous check returns.
+    const saved = vi.spyOn(h.notifications, 'saved')
+    await h.queue.append({ messageId, operationId: 'send-' + messageId, createdAt: Date.now(),
+      sender: { kind: 'agent-session', agentSessionId: 'sender' }, senderSessionId: 'sender', senderRunId: 'run-sender',
+      recipient: { kind: 'agent-session', agentSessionId: id }, recipientSessionId: id, recipientRunId: h.original.run.runId,
+      threadId: messageId, correlationId: messageId, replyTo: null, workspaceId: null, body: 'New during read' }, { deliveryMode: 'reference' })
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledWith(id), { timeout: 3000 })
+    return emptySnapshot
+  })
+  h.notifications.saved('recipient')
+  await h.settled()
+  await vi.waitFor(async () => expect((await h.queue.readByMessageId(messageId))?.notification?.state).toBe('submitted'), { timeout: 4000 })
+  expect(h.prepare).toHaveBeenCalledTimes(2)
+  expect(h.send).toHaveBeenCalledOnce()
+})
+
+it('disposing the Core notification owner cancels a pending native observation retry', async () => {
+  const h = await fixture('initial'), messageId = 'disposed-retry'
+  h.prepare.mockRejectedValueOnce(preparationGap('queue-source'))
+  await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, messageId, operationId: 'send-' + messageId, text: 'Retained at shutdown' })
+  await h.settled()
+  expect(h.prepare).toHaveBeenCalledTimes(1)
+  const evidenceReads = h.readEvidence.mock.calls.length
+  await h.notifications.dispose()
+  await wait(600)
+  expect(h.readEvidence).toHaveBeenCalledTimes(evidenceReads)
+  expect(h.send).not.toHaveBeenCalled()
+  expect((await h.queue.readByMessageId(messageId))?.envelope.body).toBe('Retained at shutdown')
+})
+
+it('a delayed observation cannot dispatch into a different Run even when that Run inherited the original Inbox', async () => {
+  const h = await fixture('initial'), messageId = 'resumed-after-retry'
+  h.prepare.mockImplementationOnce(async () => {
+    // Change the authority facts just before the original preparation returns. The scheduler
+    // receives no new Session status event until the assertion explicitly sends one below.
+    const previous = (await h.store.readMetadata('recipient'))!, at = Date.now(), newRun = { runId: 'resumed-recipient' }
+    if (previous.nativeHandle?.kind !== 'provider') throw new Error('Private original Provider identity is missing')
+    const continuity: AgentMuxContinuityOperation = { operationId: 'private-resume', agentSessionId: 'recipient', trigger: 'startup',
+      policy: normalizeAgentContinuityPolicy({}), previousRun: previous.run, newRun, nativeTarget: previous.nativeHandle,
+      admittedAt: at, observedAt: at, rechecks: 0, kind: 'resumed', reason: 'run-ended',
+      evidence: { kind: 'run-ended', state: 'exited', observedAt: at } }
+    await h.store.compareAndSwap(previous, { ...previous, run: newRun, updatedAt: at, retiredRuns: [...previous.retiredRuns, previous.run],
+      nativeBinding: { source: 'semantic-resume-target', run: newRun, observedAt: at },
+      continuity, continuityOperations: { [continuity.operationId]: continuity } })
+    h.changeRuntimeRun(newRun.runId)
+    await h.inner.registry.load('local')
+    throw preparationGap('queue-source')
+  })
+  await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, messageId, operationId: 'send-' + messageId, text: 'Original Inbox across Run change' })
+  await h.settled()
+  await wait(600)
+  await h.settled()
+  expect(h.prepare).toHaveBeenCalledTimes(1)
+  expect(h.send).not.toHaveBeenCalled()
+  expect(h.client.agentSession('recipient').run.runId,
+    JSON.stringify(h.events.filter(event => event.type === 'agent-error').map(event => event.message))).toBe('resumed-recipient')
+  h.notifications.changed('recipient')
+  const delivered = await vi.waitFor(async () => {
+    const original = await h.queue.readByMessageId(messageId)
+    expect(original?.notification?.state).toBe('submitted')
+    return original!
+  })
+  expect(delivered.envelope.recipientRunId).toBe(h.original.run.runId)
+  expect(delivered.notification?.key?.expectedRun.runId).toBe('resumed-recipient')
 })

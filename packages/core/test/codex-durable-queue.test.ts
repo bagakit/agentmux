@@ -13,7 +13,7 @@ import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 
 const os = vi.hoisted(() => ({ original: undefined as any, binary: undefined as any, stores: [] as NativeProcessFile[],
-  ownerStateAbsent: false, helperStateAbsent: false, stateReadOnly: false,
+  ownerQueueAbsent: false, ownerStateAbsent: false, helperStateAbsent: false, stateReadOnly: false,
   helperStateAfterReadMarker: undefined as string | undefined,
   sourceChanged: false, multi: false, queueChanged: false, helperChanged: false, helperStateChanged: false, birthChanged: false }))
 vi.mock(import('../src/providers/app-server.js'), async importOriginal => ({
@@ -27,7 +27,8 @@ vi.mock('../src/agent-native-process.js', () => ({
   nativeProcessBirth: async (pid: number) => `kernel-generation-${pid}-${os.birthChanged ? 'changed' : 'original'}`,
   nativeProcessFiles: async (pid: number) => {
     const readCompleted = os.helperStateAfterReadMarker && await readFile(os.helperStateAfterReadMarker).then(() => true, () => false)
-    return os.stores.filter(file => basename(file.path) !== 'state_5.sqlite' ||
+    return os.stores.filter(file => !(os.ownerQueueAbsent && pid === 700002 && basename(file.path) === 'queue_1.sqlite'))
+      .filter(file => basename(file.path) !== 'state_5.sqlite' ||
     !(pid === 700002 ? os.ownerStateAbsent : os.helperStateAbsent)).map(file => ({ ...file, processId: pid,
     access: os.stateReadOnly && basename(file.path) === 'state_5.sqlite' ? 'r' : file.access,
     inode: file.inode + (os.queueChanged && pid === 700002 || pid !== 700002 &&
@@ -42,7 +43,7 @@ const correlation = createNativeInputCorrelation({ kind: 'prompt', agentSessionI
 
 async function fixture() {
   os.multi = os.sourceChanged = os.queueChanged = os.helperChanged = os.helperStateChanged = os.birthChanged = false
-  os.ownerStateAbsent = os.helperStateAbsent = os.stateReadOnly = false
+  os.ownerQueueAbsent = os.ownerStateAbsent = os.helperStateAbsent = os.stateReadOnly = false
   os.helperStateAfterReadMarker = undefined
   const root = await mkdtemp(join(tmpdir(), 'amux-queue-contract-'))
   closes.push(async () => await rm(root, { recursive: true }))
@@ -97,6 +98,19 @@ it.each([null, {}, { items: [] }, { data: 'wrong' }, { data: [], nextCursor: 1 }
   const f = await fixture(); await f.update({ queueReadResult })
   await expect(f.prepare()).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
   expect((await f.readTrace()).filter(row => row.method === 'thread/queue/add')).toHaveLength(0)
+})
+
+it('reports a missing writable owner queue as an observation gap and qualifies the original store when it reappears', async () => {
+  const f = await fixture()
+  os.ownerQueueAbsent = true
+  await expect(f.prepare()).rejects.toMatchObject({
+    code: 'AGENT_NATIVE_INPUT_UNAVAILABLE', detail: JSON.stringify({ nativeInputObservation: 'queue-source' })
+  })
+  await expect(f.readTrace()).rejects.toMatchObject({ code: 'ENOENT' })
+  os.ownerQueueAbsent = false
+  const original = await f.prepare()
+  expect(original.plan).toMatchObject({ threadId: source.nativeSessionId, operation: 'queue-idle' })
+  expect((await f.readTrace()).filter(row => row.method === 'thread/queue/add')).toEqual([])
 })
 
 it('qualifies a nonempty queue without changing its existing native input', async () => {
