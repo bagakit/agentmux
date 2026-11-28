@@ -11,7 +11,8 @@ import { RecallLocationReview } from './RecallLocationReview'
 import type { AgentMuxSpaceCatalog, TopicKnowledgeSource } from '@agentmux/core/control'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
-import { NotebookHome, NotebookNavigation, NotebookCreateDialog } from './NotebookNavigation'
+import { useNotebookFind } from './NotebookDirectoryFind'
+import { NotebookHome, NotebookNavigation, NotebookCreateDialog, type DirectoryPosition } from './NotebookNavigation'
 import type { NotebookDirectoryView } from './NotebookViews'
 import { NotebookSelector } from './NotebookSelector'
 import { ConfirmationDialog } from './ConfirmationDialog'
@@ -295,6 +296,10 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
     } catch (cause) { if (pendingNote.current) setNoteRecovery(true); setError(`Page could not open: ${presentError(cause)}`) }
     finally { setOpening(false) }
   }
+  const position = useRef<DirectoryPosition | null>(null)
+  const find = useNotebookFind({ pages: notebookPages, notebookId, notebookName: activeNotebook?.name, archived, query, onQuery: setQuery,
+    onOpen: showPage, savedScope: dailySearchScope, directoryUnconfirmed: Boolean(libraryIssue), inDirectory: directoryOpen,
+    active: observeWork && (directoryOpen || !sidebarCollapsed) })
   const openDeletion = deletion.pending && deleteTarget ? () => setDeleteOpen(true)
     : activeNotebook && activeNotebook.notebookId !== DEFAULT_NOTEBOOK_ID ? () => {
       setDeleteTarget({ ...activeNotebook, pageCount: notebookPages.length })
@@ -326,7 +331,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
           onOpenDeletion={openDeletion}
           pendingDeletion={deletion.pending ? deleteTarget?.name : undefined} />
         <div className="survey-page-list" data-notebook-view={Boolean(activeNotebook)}>
-          <NotebookNavigation notebooks={notebooks} pages={notebookPages} selectedId={notebookId} selectedNoteId={browsing ? null : noteId}
+          <NotebookNavigation find={find} notebooks={notebooks} pages={notebookPages} selectedId={notebookId} selectedNoteId={browsing ? null : noteId}
             onSelect={openDirectory} directoryOpen={directoryOpen} directoryActive={directoryOpen} directoryUnconfirmed={Boolean(libraryIssue)}
             savedScope={dailySearchScope} active={observeWork && !sidebarCollapsed} onOpenGraph={directoryOpen ? undefined : openGraph}
             onOpen={(page, blockId) => void showPage(page, blockId)} onTalk={beginTalk} query={query} onQuery={setQuery}
@@ -363,7 +368,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
         notebookName={dailyNotebook?.name ?? DEFAULT_NOTEBOOK_NAME} onOpenNotebook={() => openDirectory(DEFAULT_NOTEBOOK_ID)} returnToNote={dailyOpen ? returnToNote : null}
         todayAction={createDailyAction ?? (daily ? <p className="recall-daily-status">Today’s Daily is outside this journal. It remains in its Notebook.</p> : null)}
         onOpenPage={showPage} /></NoteFileLinkContext.Provider>
-      {directoryOpen ? activeNotebook ? <NoteFileLinkContext.Provider value={openAttachment}><NotebookHome active={visible} view={directoryView} onViewChange={presentation => openDirectory(notebookId, presentation)} returnToNote={returnToNote} directoryUnconfirmed={Boolean(libraryIssue)} query={query} onQuery={sidebarCollapsed ? setQuery : undefined} navigationVisible={!sidebarCollapsed} archived={archived} onArchivedChange={sidebarCollapsed ? value => { setArchived(value); setQuery('') } : undefined} notebook={activeNotebook} pages={notebookPages} pending={opening} onCreate={() => void createPage()} onOpen={(page, blockId) => void showPage(page, blockId)} onOpenFile={showFile} onTalk={beginTalk} /></NoteFileLinkContext.Provider>
+      {directoryOpen ? activeNotebook ? <NoteFileLinkContext.Provider value={openAttachment}><NotebookHome find={find} position={position} active={visible} view={directoryView} onViewChange={presentation => openDirectory(notebookId, presentation)} returnToNote={returnToNote} directoryUnconfirmed={Boolean(libraryIssue)} query={query} onQuery={sidebarCollapsed ? setQuery : undefined} navigationVisible={!sidebarCollapsed} archived={archived} onArchivedChange={sidebarCollapsed ? value => { setArchived(value); setQuery('') } : undefined} notebook={activeNotebook} pages={notebookPages} pending={opening} onCreate={() => void createPage()} onOpen={(page, blockId) => void showPage(page, blockId)} onOpenFile={showFile} onTalk={beginTalk} /></NoteFileLinkContext.Provider>
           : <div className="recall-directory-state" role="status"><NotebookIcon size={24} strokeWidth={1.4} /><h2>{notebookId ? 'Your Notebook selection is kept' : 'Loading your Notebook'}</h2><p>{notebookId ? 'This Notebook is not confirmed in the current directory. Refresh or choose another Notebook above; original pages and work remain available.' : 'Your pages will appear when the directory is confirmed.'}</p><button className="note-text-button" onClick={() => void refreshNotebookLibrary().catch(() => {})}>Refresh notebooks</button>{returnToNote}</div> : null}
       {visible && directoryOpen && library ? <footer className="recall-directory-footer"><RecallLocationReview /></footer> : null}
     </div></div>

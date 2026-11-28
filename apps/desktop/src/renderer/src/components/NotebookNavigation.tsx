@@ -5,11 +5,11 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { DEFAULT_NOTEBOOK_ID, type Notebook, type NotebookPage } from '@agentmux/core/notebook-catalog'
-import { NotebookFindField, NotebookFindFeedback, NotebookFindHighlight, useNotebookFind, type NotebookSavedSearchScope } from './NotebookDirectoryFind'
-import { notebookPathHints } from '../lib/notebook-page-tree'
+import { NotebookFindField, NotebookFindFeedback, NotebookFindHighlight, NotebookSavedResults, useNotebookFind, type NotebookFind, type NotebookSavedSearchScope } from './NotebookDirectoryFind'
+import { notebookDirectoryRows, notebookPathHints } from '../lib/notebook-page-tree'
 import { isImeCompositionKeyDown } from '../lib/ime-composition-keyboard-event'
 import { NotebookCards, NotebookGraph, NotebookViewPicker, notebookDirectoryPageDetails, type NotebookDirectoryView } from './NotebookViews'
 import { NotebookOperationIssue, useNotebookOperation } from './NotebookOperation'
@@ -26,18 +26,31 @@ const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const RelationshipsIcon = semanticIconComponent('object.relationships')
 
 
-export function NotebookNavigation({ notebooks, pages, selectedId, selectedNoteId, onSelect, onOpen, onTalk, onCreateChild, query, onQuery, onCreate, pending, actions, archived, onArchivedChange, onOpenGraph, graphActive = false, directoryActive = !selectedNoteId && !graphActive, directoryOpen = directoryActive || graphActive, directoryUnconfirmed, savedScope, active = true }: {
+type NavigationProps = {
   notebooks: Notebook[]; pages: NotebookPage[]; selectedId: string | null; selectedNoteId: string | null
   onSelect(notebookId: string): void; onOpen(page: NotebookPage, blockId?: string): void; onCreateChild(page: NotebookPage): void; query: string; onQuery(query: string): void
   onCreate(): void; pending: boolean; actions: ReactNode; archived: boolean; onArchivedChange(archived: boolean): void
   onTalk?: NoteTalkHandler | undefined
   onOpenGraph?: (() => void) | undefined; graphActive?: boolean; directoryActive?: boolean; directoryOpen?: boolean
   directoryUnconfirmed?: boolean; savedScope?: NotebookSavedSearchScope | undefined; active?: boolean
-}) {
+  find?: NotebookFind
+}
+
+export function NotebookNavigation(props: NavigationProps) {
+  return props.find ? <NotebookSidebar {...props} find={props.find} /> : <StandaloneNavigation {...props} />
+}
+
+function StandaloneNavigation(props: NavigationProps) {
+  const book = props.notebooks.find(candidate => candidate.notebookId === props.selectedId)
+  const find = useNotebookFind({ ...props, notebookId: props.selectedId, notebookName: book?.name })
+  return <NotebookSidebar {...props} find={find} />
+}
+
+function NotebookSidebar({ notebooks, pages, selectedId, selectedNoteId, onSelect, onOpen, onTalk, onCreateChild, onCreate, pending, actions, archived, onArchivedChange, onOpenGraph, graphActive = false, directoryActive = !selectedNoteId && !graphActive, directoryOpen = directoryActive || graphActive, directoryUnconfirmed, savedScope, active = true, find }: NavigationProps & { find: NotebookFind }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const book = notebooks.find(candidate => candidate.notebookId === selectedId)
-  const find = useNotebookFind({ pages, notebookId: selectedId, notebookName: book?.name, archived, query, onQuery, onOpen, collapsed, directoryUnconfirmed, savedScope, active })
-  const { rows, term } = find
+  const { term } = find
+  const rows = useMemo(() => term || !collapsed.size ? find.rows : notebookDirectoryRows(find.directory, '', collapsed), [term, collapsed, find.rows, find.directory])
   const hints = useMemo(() => notebookPathHints(find.currentScope.pages), [find.currentScope.pages])
   if (!book) return <>{actions}<p className="notebook-no-results" role="status">{selectedId ? 'Original Notebook selection kept. Refresh the directory or choose a Notebook above.' : 'Loading Notebook directory…'}</p></>
   const hasPages = pages.some(page => page.notebookId === book.notebookId)
@@ -51,7 +64,7 @@ export function NotebookNavigation({ notebooks, pages, selectedId, selectedNoteI
       {!directoryOpen || hasPages ? <button type="button" className="survey-notebook-new-page" aria-label={`New top-level page in ${book.name}`} title={`New top-level page in ${book.name}`} disabled={pending} onClick={onCreate}><ThemeActionCreateNoteIcon size={14} aria-hidden="true" /><span>New page</span></button> : null}
       <NotebookDirectoryViews archived={archived} onChange={onArchivedChange} />
     </div>
-    {hasPages || savedScope?.pages.length ? <NotebookFindField find={find} notebookName={book.name} variant="sidebar" /> : null}
+    {active && (hasPages || savedScope?.pages.length) ? <NotebookFindField find={find} notebookName={book.name} variant="sidebar" /> : null}
     <NotebookDirectoryContextMenu pages={rows.map(row => row.page)} onTalk={onTalk}><div className="survey-notebook-pages" aria-label={`${book.name} pages`}
       onKeyDown={event => {
         if (event.key === 'Escape' && term && !isImeCompositionKeyDown(event)) {
@@ -60,9 +73,9 @@ export function NotebookNavigation({ notebooks, pages, selectedId, selectedNoteI
           find.clear()
         }
       }}>
-      <NotebookFindFeedback find={find} pageHints={hints} />
+      {active ? <NotebookFindFeedback find={find} pageHints={hints} results={!directoryOpen || !find.inDirectory} /> : null}
       {rows.map(({ page, depth, hasChildren, expanded, match }) => {
-        const id = `${find.id}-page-${page.noteId}`
+        const id = `${find.id}-${active ? '' : 'inactive-'}page-${page.noteId}`
         const hint = hints.get(page.noteId)
         const label = hint ? `${page.title} · ${hint}` : page.title
         return <div key={page.noteId} className={term && !match ? 'survey-notebook-page-row recall-find-context' : 'survey-notebook-page-row'} style={{ marginLeft: Math.min(depth, 8) * 10 }}>
@@ -101,15 +114,42 @@ function NotebookName({ notebook }: { notebook: Notebook }) {
     onFocus={() => setEditing(true)} onChange={event => setDraft(event.target.value)} onBlur={() => { setEditing(false); if (cancelled.current) { cancelled.current = false; return } void save() }}
     onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { cancelled.current = true; setDraft(notebook.name); event.currentTarget.blur() } }} />}</h1><NotebookOperationIssue operation={operation} /></>
 }
-export function NotebookHome({ notebook, pages, pending, onCreate, onOpen, onOpenFile, onTalk, query, onQuery, navigationVisible = false, archived = false, onArchivedChange, view = 'tree', onViewChange, active = true, returnToNote, directoryUnconfirmed }: {
+type HomeProps = {
   notebook: Notebook; pages: NotebookPage[]; pending: boolean; onCreate(): void; onOpen(page: NotebookPage, blockId?: string): void; query: string; onQuery?: ((query: string) => void) | undefined
   onOpenFile?: import('./NoteCanvas').NoteCanvasProps['onOpenFile']
   active?: boolean; view?: NotebookDirectoryView; onViewChange?(view: NotebookDirectoryView): void
   navigationVisible?: boolean; archived?: boolean; onArchivedChange?: ((archived: boolean) => void) | undefined
   onTalk?: NoteTalkHandler | undefined; returnToNote?: ReactNode; directoryUnconfirmed?: boolean
-}) {
-  const find = useNotebookFind({ pages, notebookId: notebook.notebookId, notebookName: notebook.name, archived, query, onQuery, onOpen, directoryUnconfirmed, active })
+  find?: NotebookFind
+  position?: RefObject<DirectoryPosition | null>
+}
+
+export function NotebookHome(props: HomeProps) {
+  return props.find ? <NotebookDirectory {...props} find={props.find} /> : <StandaloneDirectory {...props} />
+}
+
+function StandaloneDirectory(props: HomeProps) {
+  const { notebook, archived = false } = props
+  const find = useNotebookFind({ ...props, notebookId: notebook.notebookId, notebookName: notebook.name, archived })
+  return <NotebookDirectory {...props} find={find} />
+}
+
+export type DirectoryPosition = { notebookId: string; term: string; archived: boolean; view: NotebookDirectoryView; noteId: string; hit?: string | undefined; top: number; keyboard: boolean }
+
+function NotebookDirectory({ notebook, pages, pending, onCreate, onOpen, onOpenFile, onTalk, onQuery, navigationVisible = false, archived = false, onArchivedChange, view = 'tree', onViewChange, active = true, returnToNote, directoryUnconfirmed, find, position }: HomeProps & { find: NotebookFind }) {
   const { rows, term } = find
+  const viewport = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const scroller = viewport.current, held = position?.current
+    if (!active || !scroller || !held || !position) return
+    position.current = null
+    if (held.notebookId !== notebook.notebookId || held.term !== term || held.archived !== archived || held.view !== view) return
+    const row = Array.from(scroller.querySelectorAll<HTMLButtonElement>('button[data-note-id]')).find(item =>
+      item.dataset.noteId === held.noteId && item.dataset.hitIndex === held.hit)
+    if (!row) return
+    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - held.top
+    if (held.keyboard) row.focus({ preventScroll: true })
+  }, [active, position, notebook.notebookId, term, archived, view])
   const visiblePages = useMemo(() => rows.filter(row => !term || row.match).map(row => row.page), [rows, term])
   const graphView = view === 'graph'
   const pageDetails = useMemo(() => notebookDirectoryPageDetails(graphView ? [] : visiblePages, graphView ? [] : pages), [graphView, pages, visiblePages])
@@ -135,23 +175,29 @@ export function NotebookHome({ notebook, pages, pending, onCreate, onOpen, onOpe
         {showCreate ? <Button type="button" className="notebook-create-page" aria-label={`${firstPage ? createLabel : "New top-level page"} in ${notebook.name}`} disabled={pending} onClick={onCreate}><ThemeActionCreateNoteIcon size={15} aria-hidden="true" /><span>{createLabel}</span></Button> : null}
       </div> : null}
     </header>
-    <div className="recall-directory-content" onKeyDown={event => {
-      if (showFind && event.key === 'Escape' && term && !isImeCompositionKeyDown(event)) {
+    <div className="recall-directory-content" ref={viewport} onClickCapture={event => {
+      const row = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-note-id]')
+      if (!position || !row?.dataset.noteId || !event.currentTarget.contains(row)) return
+      position.current = { notebookId: notebook.notebookId, term, archived, view, noteId: row.dataset.noteId, hit: row.dataset.hitIndex,
+        top: row.getBoundingClientRect().top - event.currentTarget.getBoundingClientRect().top, keyboard: event.detail === 0 }
+    }} onKeyDown={event => {
+      if ((showFind || find.content) && event.key === 'Escape' && term && !isImeCompositionKeyDown(event)) {
         event.preventDefault()
         event.stopPropagation()
         find.clear()
       }
     }}>
       {showFind ? <NotebookFindFeedback find={find} /> : null}
-      {navigationVisible && term && !rows.length ? <p className="notebook-no-results">
+      {navigationVisible && find.content ? <NotebookSavedResults find={find} /> : null}
+      {navigationVisible && term && !find.content && !rows.length ? <p className="notebook-no-results">
         {directoryUnconfirmed ? 'Title and web source coverage is still unconfirmed.' : 'No matching pages by title or web source.'}
-        {find.pageCount ? ' Saved text matches appear below the search field.' : ''}
+        {find.pageCount ? ' Use “Search saved contents” to check page text.' : ''}
       </p> : null}
       {pages.length && (!term || rows.length) ? view === 'cards' ? <NotebookCards pages={visiblePages} details={pageDetails} onOpen={onOpen} onTalk={onTalk} /> : view === 'graph' ? <NotebookGraph notebookId={notebook.notebookId} pages={visiblePages} expandOnFirstView={!term && !archived} onOpen={onOpen} onOpenFile={onOpenFile} onTalk={onTalk} active={active} /> : <NotebookDirectoryContextMenu pages={rows.map(row => row.page)} onTalk={onTalk}>
         <div className="notebook-page-directory" aria-label={archived ? 'Archived pages' : 'Saved pages'}>
           {rows.map(({ page, depth, match }) => {
             const details = pageDetails.get(page.noteId)
-            const id = `${find.id}-page-${page.noteId}`
+            const id = `${find.id}-${navigationVisible ? 'directory-' : ''}page-${page.noteId}`
             if (term && !match) return <div key={page.noteId} className="recall-find-context recall-find-parent"
               style={{ paddingInlineStart: Math.min(depth, 6) * 12 + 8 }}>
               <ThemeObjectNoteIcon size={17} strokeWidth={1.5} aria-hidden="true" /><span title={page.title}>{page.title}</span>

@@ -10,7 +10,6 @@ import '../styles/recall-find.css'
 
 const SearchIcon = semanticIconComponent('action.search')
 const CloseIcon = semanticIconComponent('action.close')
-const noCollapsedRows: ReadonlySet<string> = new Set()
 
 export type NotebookSavedSearchScope = { name: string; pages: readonly NotebookPage[] }
 
@@ -26,7 +25,7 @@ type CheckedContents = {
   firstIssue?: { title: string; message: string } | undefined
 }
 
-export function useNotebookFind({ pages, notebookId, notebookName, archived, query, onQuery, onOpen, collapsed = noCollapsedRows, directoryUnconfirmed = false, savedScope, active = true }: {
+export function useNotebookFind({ pages, notebookId, notebookName, archived, query, onQuery, onOpen, inDirectory = false, directoryUnconfirmed = false, savedScope, active = true }: {
   pages: readonly NotebookPage[]
   notebookId: string | null
   notebookName?: string | undefined
@@ -34,7 +33,7 @@ export function useNotebookFind({ pages, notebookId, notebookName, archived, que
   query: string
   onQuery?: ((value: string) => void) | undefined
   onOpen(page: NotebookPage, blockId?: string): void
-  collapsed?: ReadonlySet<string>
+  inDirectory?: boolean
   directoryUnconfirmed?: boolean | undefined
   savedScope?: NotebookSavedSearchScope | undefined
   active?: boolean | undefined
@@ -42,7 +41,7 @@ export function useNotebookFind({ pages, notebookId, notebookName, archived, que
   const id = useId(), field = useRef<HTMLInputElement>(null)
   const directory = useMemo(() => notebookPageDirectory(pages, notebookId ?? '', archived), [pages, notebookId, archived])
   const term = query.trim()
-  const rows = useMemo(() => notebookDirectoryRows(directory, term, collapsed), [directory, term, collapsed])
+  const rows = useMemo(() => notebookDirectoryRows(directory, term), [directory, term])
   const matches = useMemo(() => rows.filter(row => row.match), [rows])
   const currentScope = useMemo(() => ({
     name: archived ? `archived pages in ${notebookName}` : notebookName ?? 'this Notebook',
@@ -143,11 +142,15 @@ export function useNotebookFind({ pages, notebookId, notebookName, archived, que
     }
   }
 
-  return { rows, matchCount: matches.length, directoryUnconfirmed, pageCount: directory.members.length, query, term, id, onOpen, onKeyDown,
+  const hitHints = useMemo(() => {
+    const hitPages = new Map(content?.hits.map(({ page }) => [page.noteId, page]))
+    return notebookPathHints([...hitPages.values()])
+  }, [content?.hits])
+  return { inDirectory, hitHints, directory, rows, matchCount: matches.length, directoryUnconfirmed, pageCount: directory.members.length, query, term, id, onOpen, onKeyDown,
     field, ime, change, clear, activeChoice: selectedIndex < 0 ? undefined : selected, content, currentScope, savedScope, search }
 }
 
-type NotebookFind = ReturnType<typeof useNotebookFind>
+export type NotebookFind = ReturnType<typeof useNotebookFind>
 
 export function NotebookFindField({ find, variant, notebookName }: {
   find: NotebookFind; variant: 'sidebar' | 'directory'; notebookName: string
@@ -168,20 +171,20 @@ export function NotebookFindHighlight({ text, match }: { text: string; match?: {
   return match ? <>{text.slice(0, match.from)}<mark className="recall-find-mark">{text.slice(match.from, match.to)}</mark>{text.slice(match.to)}</> : <>{text}</>
 }
 
-export function NotebookFindFeedback({ find, pageHints }: { find: NotebookFind; pageHints?: ReadonlyMap<string, string> }) {
+export function NotebookFindFeedback({ find, pageHints, results = true }: { find: NotebookFind; pageHints?: ReadonlyMap<string, string>; results?: boolean }) {
   const { id, term, matchCount, currentScope, savedScope, content, directoryUnconfirmed, search } = find
-  const hints = useMemo(() => {
-    const hitPages = new Map(content?.hits.map(({ page }) => [page.noteId, page]))
-    return notebookPathHints([...hitPages.values()])
-  }, [content?.hits])
+  const hints = find.hitHints
   const selected = find.activeChoice?.page
   const selectedHint = selected && (hints.get(selected.noteId) ?? pageHints?.get(selected.noteId))
   if (!term) return <span id={`${id}-scope`} className="recall-find-scope-description">Page titles and web sources in {currentScope.name}.</span>
   let metadata = matchCount === 0 ? 'No titles or web sources match.' : `${matchCount} ${matchCount === 1 ? 'matching page' : 'matching pages'} by title or web source.`
   if (directoryUnconfirmed) metadata = matchCount === 0 ? 'Title and source coverage is unconfirmed.' : `${matchCount} known ${matchCount === 1 ? 'match' : 'matches'}. Directory coverage is unconfirmed.`
-  const missing = content ? content.considered - content.checked : 0
-  const remaining = content ? content.scope.pages.length - content.considered : 0
-  const searchedScope = content?.scope === savedScope ? `Daily in ${savedScope?.name}` : content?.scope.name
+  if (!results && content) {
+    const summary = content.checking ? 'Searching saved text…' : content.hits.length
+      ? `${content.hits.length} saved text ${content.hits.length === 1 ? 'match' : 'matches'}.`
+      : content.issue || content.checked < content.scope.pages.length ? 'Saved text search incomplete.' : 'No saved text matches.'
+    metadata = !matchCount && !directoryUnconfirmed ? summary : metadata + ' ' + summary
+  }
   return <div className="recall-find-feedback" onKeyDown={event => {
     if (event.key === 'Escape' && !isImeCompositionKeyDown(event)) {
       event.preventDefault()
@@ -196,38 +199,48 @@ export function NotebookFindFeedback({ find, pageHints }: { find: NotebookFind; 
       {savedScope && content?.scope !== savedScope && savedScope.pages.length ? <button type="button" className="note-text-button"
         onClick={() => void search(savedScope)}>Search Daily in {savedScope.name}</button> : null}
     </div>
-    {content ? <div className="recall-find-saved">
-      <p className="recall-find-status" role="status">
-        {content.checking ? `Searching saved contents in ${searchedScope}…` :
-          `Read ${content.checked} of ${content.scope.pages.length} saved pages in ${searchedScope}.`}
-        {missing ? ` ${missing} could not be checked.` : ''}
-        {content.issue ? ' The next batch could not be checked.' : ''}
-        {content.truncated ? ' Some pages contain more matches.' : ''}
-        {!content.checking && !content.issue && !content.hits.length && content.checked > 0 ? ' No matches in the pages read.' : ''}
-      </p>
-      {content.firstIssue ? <details className="recall-find-status"><summary>Read details</summary>
-        <p>{content.firstIssue.title} · {content.firstIssue.message}</p>
-      </details> : null}
-      {content.hits.length ? <ul className="recall-find-saved-list" aria-label="Saved content matches">
-        {content.hits.map(({ page, blockId, excerpt, match }, index) => {
-          const resultId = `${id}-saved-${index}`
-          const day = noteJournalDay(page)
-          const date = day ? (page.title.includes(day) ? '' : ` · ${day}`) :
-            ` · Updated ${new Date(page.updatedAt).toLocaleDateString()}`
-          return <li key={resultId}><button type="button" id={resultId} className="recall-find-saved-result"
-            data-find-active={find.activeChoice?.id === resultId} onClick={() => find.onOpen(page, blockId ?? undefined)}>
-            <span><NotebookFindHighlight text={excerpt} match={match} /></span>
-            <small>{page.title}{date}
-              {blockId ? '' : ' · Opens page'}</small>
-            {hints.has(page.noteId) && <small className="recall-find-path" title={hints.get(page.noteId)}>{hints.get(page.noteId)}</small>}
-          </button></li>
-        })}
-      </ul> : null}
-      {!content.checking && remaining > 0 ? <button type="button" className="note-text-button"
-        onClick={() => void search(content.scope, true)}>{content.issue ? 'Retry batch' : 'Search more pages'}</button> : null}
-      {!content.checking && remaining === 0 && missing > 0 ? <button type="button" className="note-text-button"
-        onClick={() => void search(content.scope)}>Search again</button> : null}
-    </div> : null}
+    {results ? <NotebookSavedResults find={find} /> : null}
     {selected ? <span className="recall-find-scope-description" role="status">{selected.title}{selectedHint && ` · ${selectedHint}`}</span> : null}
+  </div>
+}
+
+export function NotebookSavedResults({ find }: { find: NotebookFind }) {
+  const { id, content, savedScope, search, hitHints: hints } = find
+  if (!content) return null
+  const missing = content.considered - content.checked
+  const remaining = content.scope.pages.length - content.considered
+  const searchedScope = content.scope === savedScope ? `Daily in ${savedScope?.name}` : content.scope.name
+  return <div className="recall-find-saved">
+    {content.hits.length > 0 && <h3>Saved text <span>{content.hits.length} {content.hits.length === 1 ? 'match' : 'matches'}</span></h3>}
+    <p className="recall-find-status" role="status">
+      {content.checking ? `Searching saved contents in ${searchedScope}…` :
+        `Read ${content.checked} of ${content.scope.pages.length} saved pages in ${searchedScope}.`}
+      {missing ? ` ${missing} could not be checked.` : ''}
+      {content.issue ? ' The next batch could not be checked.' : ''}
+      {content.truncated ? ' Some pages contain more matches.' : ''}
+      {!content.checking && !content.issue && !content.hits.length && content.checked > 0 ? ' No matches in the pages read.' : ''}
+    </p>
+    {content.firstIssue ? <details className="recall-find-status"><summary>Read details</summary>
+      <p>{content.firstIssue.title} · {content.firstIssue.message}</p>
+    </details> : null}
+    {content.hits.length ? <ul className="recall-find-saved-list" aria-label="Saved content matches">
+      {content.hits.map(({ page, blockId, excerpt, match }, index) => {
+        const resultId = `${id}-saved-${index}`
+        const day = noteJournalDay(page)
+        const date = day ? (page.title.includes(day) ? '' : ` · ${day}`) :
+          ` · Updated ${new Date(page.updatedAt).toLocaleDateString()}`
+        return <li key={resultId}><button type="button" id={resultId} className="recall-find-saved-result" data-note-id={page.noteId} data-hit-index={index}
+          data-find-active={find.activeChoice?.id === resultId} onClick={() => find.onOpen(page, blockId ?? undefined)}>
+          <span><NotebookFindHighlight text={excerpt} match={match} /></span>
+          <small>{page.title}{date}
+            {blockId ? '' : ' · Opens page'}</small>
+          {hints.has(page.noteId) && <small className="recall-find-path" title={hints.get(page.noteId)}>{hints.get(page.noteId)}</small>}
+        </button></li>
+      })}
+    </ul> : null}
+    {!content.checking && remaining > 0 ? <button type="button" className="note-text-button"
+      onClick={() => void search(content.scope, true)}>{content.issue ? 'Retry batch' : 'Search more pages'}</button> : null}
+    {!content.checking && remaining === 0 && missing > 0 ? <button type="button" className="note-text-button"
+      onClick={() => void search(content.scope)}>Search again</button> : null}
   </div>
 }
