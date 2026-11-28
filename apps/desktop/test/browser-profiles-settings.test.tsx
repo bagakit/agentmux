@@ -2,7 +2,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BrowserProfileList, BrowserProfileSummary } from '../src/shared/contracts'
+import type { AgentMuxDesktopApi, BrowserProfileList, BrowserProfileSummary } from '../src/shared/contracts'
+
+type BrowserApi = AgentMuxDesktopApi['browser']
 
 const port = vi.hoisted(() => {
   const listeners = new Set<(list: BrowserProfileList) => void>()
@@ -27,7 +29,10 @@ const port = vi.hoisted(() => {
     }),
     setDefaultProfile: vi.fn(async () => {}),
     createProfile: vi.fn(async (label: string) => { const created = { id: 'p-new', revision: 'new-token', label, createdAt: 3, isDefault: false, source: null }; commit([...list.profiles, created]); return created }),
-    deleteProfile: vi.fn(async () => {}),
+    deleteProfile: vi.fn<BrowserApi['deleteProfile']>(),
+    readProfileTrash: vi.fn<BrowserApi['readProfileTrash']>(),
+    restoreProfile: vi.fn<BrowserApi['restoreProfile']>(),
+    purgeProfile: vi.fn<BrowserApi['purgeProfile']>(),
     listProfileSites: vi.fn(async () => [{ site: 'github.com', cookies: 3 }, { site: 'example.com', cookies: 1 }]),
     clearProfileSite: vi.fn(async () => {}),
     readProfileProxySignIn: vi.fn(async (_id: string) => null as { username: string } | null),
@@ -75,8 +80,9 @@ async function select(label: string) {
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   localStorage.clear(); browserProfiles.reset(); port.listeners.clear()
-  for (const fn of [port.readProfiles, port.updateProfile, port.setDefaultProfile, port.createProfile, port.deleteProfile,
+  for (const fn of [port.readProfiles, port.updateProfile, port.setDefaultProfile, port.createProfile,
     port.readProfileProxySignIn, port.setProfileProxySignIn]) fn.mockClear()
+  for (const fn of [port.deleteProfile, port.readProfileTrash, port.restoreProfile, port.purgeProfile]) fn.mockReset()
   port.set({ revision: 4, sequence: 4, folders: [], views: [], profiles: [personal, client] })
   store.tabs = { t1: browserTab('b-open', 'p-client', false), t2: browserTab('b-saved', 'p-client', true) }
   store.layouts = { 'ws-1': { activeGroupId: 'g-1', groups: [{ id: 'g-1', tabOrder: ['t1'] }, { id: 'g-2', tabOrder: ['t2'] }] } }
@@ -187,7 +193,7 @@ describe('Settings › Browser Profiles', () => {
     expect(port.updateProfile).toHaveBeenLastCalledWith('p-personal', { hue: null }, 'profile-token-5')
   })
 
-  it('lists live and not-yet-loaded Browsers as in use and never offers to delete that Profile', async () => {
+  it('lists live and not-yet-loaded Browsers as in use and counts only the open Browser', async () => {
     await select('Northwind client')
     const uses = [...container.querySelectorAll('.browser-profile-editor__uses li')].map(li => li.textContent)
     expect(uses).toEqual(['Launch boardRunning', 'Release notesNot loaded yet'])
@@ -343,75 +349,125 @@ describe('Settings › Browser Profiles', () => {
   })
 })
 
-describe('Settings › Browser Profiles deletion', () => {
-  const deleteItem = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith('Delete Profile'))!
-  async function openMore() {
-    const trigger = container.querySelector<HTMLButtonElement>('[aria-label^="More for "]')!
-    await act(async () => {
-      trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
-      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    })
-  }
+async function openRecycleMenu() {
+  const more = $<HTMLButtonElement>('[aria-label^="More for "]')!
+  await act(async () => { more.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith('Recycle Profile'))
+  expect(item).toBeDefined()
+  return item!
+}
 
-  it('names why a default or in-use Profile cannot be deleted before anyone clicks', async () => {
-    await openMore()
-    expect(deleteItem().textContent).toContain('The default Profile can’t be deleted')
-    expect(deleteItem().hasAttribute('data-disabled')).toBe(true)
+async function openRecycleConfirmation() {
+  store.tabs = {}
+  await act(async () => root.render(<BrowserProfilesSettingsPane active />))
+  await select(client.label)
+  const item = await openRecycleMenu()
+  await act(async () => item.click())
+  const dialog = $('[role="alertdialog"]')!
+  expect(dialog?.getAttribute('aria-label')).toBe('Recycle Northwind client')
+  return dialog
+}
+
+describe('Settings › Browser Profiles recycling', () => {
+  const approval = { kind: 'user-confirmed', operation: 'delete-profile', scope: 'profile', profileId: 'p-client' }
+  const archive = { id: 'archive-client', revision: 'archive-token', archivedAt: 100, profile: client, dataOwner: 'original-partition' as const }
+  const trash = { revision: 5, sequence: 5, entries: [archive], legacyPendingDeletes: [] }
+  const confirm = () => act(async () => $<HTMLButtonElement>('[role="alertdialog"] .danger-button')!.click())
+
+  it('names why a default or in-use Profile cannot be recycled before anyone clicks', async () => {
+    const defaultItem = await openRecycleMenu()
+    expect(defaultItem.textContent).toContain('The default Profile can’t be recycled')
+    expect(defaultItem.hasAttribute('data-disabled')).toBe(true)
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    await select('Northwind client')
-    await openMore()
-    expect(deleteItem().textContent).toContain('Used by 2 Browsers')
-    expect(deleteItem().hasAttribute('data-disabled')).toBe(true)
-  })
-
-  it('an unused Profile confirms in place, sends only its own approval, and Cancel sends nothing', async () => {
-    store.tabs = {}
-    await act(async () => root.render(<BrowserProfilesSettingsPane active />))
-    await select('Northwind client')
-    await openMore()
-    await act(async () => deleteItem().click())
-    const confirm = container.querySelector('[role="alertdialog"]')!
-    expect(confirm.textContent).toContain('Delete Northwind client? Its sign-ins, cookies, site data and address history are removed for good.')
-    await act(async () => confirm.querySelector<HTMLButtonElement>('.small-button')!.click())
+    await select(client.label)
+    const usedItem = await openRecycleMenu()
+    expect(usedItem.textContent).toContain('Used by 2 Browsers')
+    expect(usedItem.hasAttribute('data-disabled')).toBe(true)
+    await act(async () => usedItem.click())
+    expect($('[role="alertdialog"]')).toBeNull()
     expect(port.deleteProfile).not.toHaveBeenCalled()
-    expect(container.querySelector('[role="alertdialog"]')).toBeNull()
-    await openMore()
-    await act(async () => deleteItem().click())
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="alertdialog"] .danger-button')!.click())
-    expect(port.deleteProfile).toHaveBeenCalledExactlyOnceWith('p-client', { kind: 'user-confirmed', operation: 'delete-profile', scope: 'profile', profileId: 'p-client' })
   })
 
-  it('a delete whose site data is still clearing leaves the editor and keeps saying so', async () => {
-    store.tabs = {}
-    port.deleteProfile.mockImplementationOnce(async () => {
-      port.commit(port.get().profiles.filter(profile => profile.id !== 'p-client'))
-      throw Object.assign(new Error('Northwind client was deleted, but clearing its sign-ins and site data did not finish. AgentMux clears it again when it next starts.'),
-        { code: 'BROWSER_PROFILE_DATA_CLEAR_PENDING' })
+  it('cancels without writing, then recycles only the approved Profile and offers the original identity for restore', async () => {
+    const dialog = await openRecycleConfirmation()
+    expect(dialog.textContent).toContain('Recycle Northwind client? Its original sign-ins, site data and saved settings stay here so you can restore it.')
+    expect(dialog.textContent).toContain('This does not free disk space or create a separate backup.')
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.small-button')!.click())
+    expect(port.deleteProfile).not.toHaveBeenCalled()
+    expect($('[role="alertdialog"]')).toBeNull()
+
+    const item = await openRecycleMenu()
+    await act(async () => item.click())
+    port.readProfileTrash.mockResolvedValue(trash)
+    port.deleteProfile.mockImplementationOnce(async () => { port.commit([personal]); return { revision: 5, archive } })
+    await confirm()
+    expect(port.deleteProfile).toHaveBeenCalledExactlyOnceWith('p-client', approval, 'client-token')
+    expect($('[role="alertdialog"]')).toBeNull()
+    expect($('.browser-profiles-settings__service[role="status"]')?.textContent).toContain('Recycled "Northwind client"')
+    const entry = $('.browser-profile-trash:not([hidden]) .browser-profile-trash__entry')!
+    expect(entry?.querySelector('small')?.textContent).toBe('Profile p-client')
+    const restore = [...entry.querySelectorAll('button')].find(button => button.textContent === 'Restore Northwind client')!
+    expect(restore).toBeDefined()
+    expect(port.restoreProfile).not.toHaveBeenCalled()
+    port.restoreProfile.mockImplementationOnce(async () => {
+      const restored = { ...client, revision: 'restored-token' }
+      port.readProfileTrash.mockResolvedValue({ revision: 6, sequence: 6, entries: [], legacyPendingDeletes: [] })
+      port.commit([personal, restored])
+      return { revision: 6, archiveId: archive.id, profile: restored }
     })
-    await act(async () => root.render(<BrowserProfilesSettingsPane active />))
-    await select('Northwind client')
-    await openMore()
-    await act(async () => deleteItem().click())
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="alertdialog"] .danger-button')!.click())
-    expect(container.querySelector('[role="alertdialog"]')).toBeNull()
-    expect(container.querySelector('.browser-profile-editor__name')?.textContent).toBe('Personal')
-    expect(container.querySelector('.browser-profile-editor__error')).toBeNull()
-    const notice = container.querySelector('.browser-profiles-settings__service[role="status"]')
-    expect(notice?.textContent).toContain('clears it again when it next starts')
-    await act(async () => notice!.querySelector<HTMLButtonElement>('button')!.click())
-    expect(container.querySelector('.browser-profiles-settings__service')).toBeNull()
+    await act(async () => restore.click())
+    expect(port.restoreProfile).toHaveBeenCalledExactlyOnceWith(archive.id, archive.revision, undefined)
+    expect($('.browser-profiles-settings__service[role="status"]')?.textContent).toContain('Restored "Northwind client"')
+    expect(port.purgeProfile).not.toHaveBeenCalled()
   })
 
-  it('keeps the Profile and Main’s reason when Main refuses the delete', async () => {
-    store.tabs = {}
-    port.deleteProfile.mockRejectedValueOnce(new Error('Browser Profile is still used by the saved Browser "Release notes". Open it and switch it to another Profile, or close it, then delete again.'))
-    await act(async () => root.render(<BrowserProfilesSettingsPane active />))
-    await select('Northwind client')
-    await openMore()
-    await act(async () => deleteItem().click())
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="alertdialog"] .danger-button')!.click())
-    expect(container.querySelector('.browser-profile-editor__name')?.textContent).toBe('Northwind client')
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain('saved Browser "Release notes"')
+  it('keeps the original editor and a dismissible warning when the list changes but the recycle receipt is unconfirmed', async () => {
+    const dialog = await openRecycleConfirmation()
+    const editor = $('.browser-profile-editor__name')!
+    const message = 'The recycle of Northwind client could not be confirmed. Check recycled Profiles.'
+    port.readProfileTrash.mockResolvedValue(trash)
+    port.deleteProfile.mockImplementationOnce(async () => {
+      port.commit([personal])
+      throw Object.assign(new Error(message), { code: 'BROWSER_PROFILE_WRITE_UNCONFIRMED' })
+    })
+    await confirm()
+    expect(dialog.isConnected).toBe(false)
+    expect($('.browser-profile-editor__name')).toBe(editor)
+    expect(editor.closest('[hidden]')).not.toBeNull()
+    const notice = $('.browser-profiles-settings__service[role="status"]')!
+    expect(notice.textContent).toContain(message)
+    expect(notice.closest('[hidden]')).toBeNull()
+    expect(port.readProfileTrash).not.toHaveBeenCalled()
+    const check = $<HTMLButtonElement>('.settings-resource-editor .browser-profiles-settings__service button')!
+    expect(check.textContent).toBe('Show recycled Profiles')
+    await act(async () => check.click())
+    expect($('.browser-profile-trash:not([hidden]) .browser-profile-trash__entry small')?.textContent).toBe('Profile p-client')
+    await act(async () => notice.querySelector<HTMLButtonElement>('[aria-label="Dismiss"]')!.click())
+    expect(notice.isConnected).toBe(false)
+    expect(port.deleteProfile).toHaveBeenCalledExactlyOnceWith('p-client', approval, 'client-token')
+    expect(port.purgeProfile).not.toHaveBeenCalled()
+  })
+
+  it('keeps the Profile and Main’s reason when a saved Browser prevents recycling', async () => {
+    await openRecycleConfirmation()
+    port.deleteProfile.mockRejectedValueOnce(new Error('Browser Profile is still used by the saved Browser "Release notes".'))
+    await confirm()
+    expect(port.deleteProfile).toHaveBeenCalledExactlyOnceWith('p-client', approval, 'client-token')
+    expect($('[role="alertdialog"]')).toBeNull()
+    expect($('.browser-profile-editor__name')?.textContent).toBe('Northwind client')
+    expect($('[role="alert"]')?.textContent).toContain('saved Browser "Release notes"')
+    expect($('[role="alert"]')?.closest('[hidden]')).toBeNull()
+    expect(port.readProfileTrash).not.toHaveBeenCalled()
+  })
+
+  it('never extends an open approval to a newer revision and offers reload after a conflict', async () => {
+    await openRecycleConfirmation()
+    await act(async () => port.commit([personal, { ...client, revision: 'new-token' }]))
+    port.deleteProfile.mockRejectedValueOnce(Object.assign(new Error('Profile changed.'), { code: 'BROWSER_PROFILE_REVISION_CONFLICT' }))
+    await confirm()
+    expect(port.deleteProfile).toHaveBeenCalledExactlyOnceWith('p-client', approval, 'client-token')
+    expect($('[role="alert"] button')?.textContent).toBe('Reload')
+    expect(port.readProfileTrash).not.toHaveBeenCalled()
   })
 })
 
@@ -615,23 +671,16 @@ describe('Settings › Browser Profiles by keyboard', () => {
     expect(port.updateProfile).not.toHaveBeenCalled()
   })
 
-  it('the delete confirmation takes focus on Cancel, and Escape closes it without deleting', async () => {
-    store.tabs = {}
-    await act(async () => root.render(<BrowserProfilesSettingsPane active />))
-    await select('Northwind client')
-    const more = container.querySelector<HTMLButtonElement>('[aria-label^="More for "]')!
-    await act(async () => {
-      more.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
-      more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    })
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.startsWith('Delete Profile'))!
-    await act(async () => item.click())
+  it('the recycle confirmation focuses Cancel and Escape returns to More without recycling', async () => {
+    const dialog = await openRecycleConfirmation()
+    const more = $('[aria-label="More for Northwind client"]')!
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-    const dialog = container.querySelector('[role="alertdialog"]')!
+    expect(document.activeElement).toBe(dialog.querySelector('.small-button'))
     expect(document.activeElement?.textContent).toBe('Cancel')
     await key(document.activeElement!, 'Escape')
-    expect(container.querySelector('[role="alertdialog"]')).toBeNull()
+    expect($('[role="alertdialog"]')).toBeNull()
     expect(dialog.isConnected).toBe(false)
+    expect(document.activeElement).toBe(more)
     expect(port.deleteProfile).not.toHaveBeenCalled()
   })
 })
