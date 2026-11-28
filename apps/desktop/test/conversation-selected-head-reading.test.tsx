@@ -52,7 +52,7 @@ function selectHead(viewport: HTMLElement = host, count = false) {
   viewport.getBoundingClientRect = () => bounds(0, 500)
   const head = viewport.querySelector<HTMLElement>('.wf-head')!
   head.getBoundingClientRect = () => bounds(100, 30)
-  const text = head.querySelector(count ? '.log-fold__steps' : '.wf-observation__recorded')!.firstChild!
+  const text = head.querySelector(count ? '.log-fold__steps' : '.wf-observation__label')!.firstChild!
   const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, text.textContent!.length)
   const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
   return { head, text, selection, originalText: selection.toString(), group: head.closest<HTMLElement>('[data-conversation-process-members]')! }
@@ -125,7 +125,10 @@ it('actual Activity earlier read keeps a selected unchanged head and commits its
   const viewport = host.querySelector<HTMLElement>('.activity-feed')!, selected = selectHead(viewport)
   await act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Earlier')!.click())
   await vi.waitFor(async()=>{await act(async()=>{});expect(host.textContent).toContain('earlier-user')});expect(read).toHaveBeenCalledTimes(2)
-  expect(read.mock.calls.at(-1)).toEqual([reference.agentSessionId, expect.objectContaining({ limit: 100, cursor: 'original-earlier-cursor' }), source])
+  expect(read.mock.calls.at(-1)).toEqual([
+    reference.agentSessionId, expect.objectContaining({ limit: 100, cursor: 'original-earlier-cursor' }), source, 'conversation',
+    expect.objectContaining({ descriptor: expect.objectContaining(reference) })
+  ])
   expect(raw).not.toHaveBeenCalled();expect(f.controls.map(control=>control.mock.calls.length)).toEqual([0,0,0,0,0,0])
   expect(host.textContent).toContain('earlier-user')
   expect(host.textContent).not.toContain('Move your reading position or clear the selection')

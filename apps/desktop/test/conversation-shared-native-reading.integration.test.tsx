@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore } from '@agentmux/core'
 import { projectSessionUserMessages } from '@agentmux/core/session-user-messages'
-import type { AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
+import type { AgentSessionHistoryObservation, AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
 
 import { StaticActivityView as ActivityView } from './helpers/conversation-static-fixture'
 import { ActivityView as ReaderActivityView } from '../src/renderer/src/components/ActivityView'
@@ -45,7 +45,7 @@ afterEach(async () => {
   }
 })
 
-async function fixture() {
+async function fixture(initialInput = true) {
   const workspacePath = await mkdtemp(join(tmpdir(), 'shared-reading-public-'))
   roots.push(workspacePath)
   const transcriptPath = join(workspacePath, 'native.jsonl')
@@ -60,7 +60,8 @@ async function fixture() {
         { type: 'text', text }
       ] } }) + '\n')
   }
-  await writeInput('Native tail initial')
+  if (initialInput) await writeInput('Native tail initial')
+  else await writeFile(transcriptPath, '')
   const store = new AgentMuxFileAgentSessionStore(storePath)
   const load = store.load.bind(store)
   vi.spyOn(store, 'load').mockImplementation(() => { const read = load(); physicalReads.push(read); return read })
@@ -129,16 +130,55 @@ describe('shared native presentation preserves the existing reading owner', () =
   })
 
   it('a public native tail growing at the same ID follows the real feed and respects an upward reading gesture', async () => {
-    const f = await fixture(); const first = await f.page()
-    const messages = projectSessionUserMessages({ agentSessionId: f.control.agentSessionId, historyPage: first })
-    expect(messages).toHaveLength(1); expect(messages[0]!.rawId).toBe(f.rawId)
-    const timeline: AgentTimelineItem[] = [{ id: 'captured-timeline-before-native', agentSessionId: f.control.agentSessionId,
+    const f = await fixture(false)
+    const item: AgentTimelineItem = { id: 'captured-timeline-before-native', agentSessionId: f.control.agentSessionId,
       kind: 'assistant_message', source: 'native-hook', status: 'complete', createdAt: 1000, updatedAt: 1000,
-      title: 'Assistant', content: 'Earlier timeline turn' }]
-    const render = async (native: AgentSessionHistoryPage | null = first) => act(async () => root.render(<ActivityView sessionId={f.control.agentSessionId}
-      items={timeline} nativeHistoryPage={native} capability="complete-events" displayState="done" />))
-    await render(null)
-    await act(async()=>host.querySelector<HTMLButtonElement>('[data-captured-reply-observation] [aria-expanded]')!.click())
+      title: 'Assistant', content: 'Earlier timeline turn' }
+    await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.control.agentSessionId, item })
+    // The public Claude read provides the native records. A controlled source cut models a
+    // provider that can publish a new revision at the same ID without rewriting a committed cut.
+    const source = { providerId: 'claude', nativeSessionId: 'shared-reading-native' }
+    const { hostId, agentSessionId } = f.control
+    const observers = new Set<(observation: AgentSessionHistoryObservation) => void>()
+    const revisions: AgentSessionHistoryPage[] = []
+    const native = f.client as unknown as {
+      nativeHistoryChangesPage: typeof f.client['nativeHistoryChangesPage']
+      watchSessionHistory: typeof f.client['watchSessionHistory']
+    }
+    vi.spyOn(native, 'watchSessionHistory').mockImplementation(async (_session, listener) => {
+      observers.add(listener)
+      return { source, dispose: () => { observers.delete(listener) } }
+    })
+    vi.spyOn(native, 'nativeHistoryChangesPage').mockImplementation(async (_session, options) => {
+      const end = Number(options.through?.cursor ?? revisions.length)
+      const start = Number(options.checkpoint?.cursor ?? end)
+      return { hostId, agentSessionId, source, items: revisions.slice(start, end).flatMap(page => page.items),
+        checkpoint: { agentSessionId, source, cursor: String(end) }, more: false }
+    })
+    const publish = async (body: string) => {
+      await f.writeInput(body)
+      const page = await f.page(false)
+      await act(async () => {
+        revisions.push(page)
+        for (const notify of observers) notify({ agentSessionId, source, kind: 'invalidated' })
+      })
+      return projectSessionUserMessages({ agentSessionId, historyPage: page })
+    }
+    vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(f.client.readAgentConversation.bind(f.client))
+    vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(f.client.readConversationChanges.bind(f.client))
+    vi.spyOn(api.conversation, 'observeConversation').mockImplementation(f.client.observeConversation.bind(f.client))
+    vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(f.client.releaseConversationView.bind(f.client))
+    const rawHistory = vi.spyOn(api.sessions, 'historyPage')
+    const waitForReading = async (check: () => void) => vi.waitFor(async () => {
+      await act(async () => {})
+      check()
+    }, { timeout: 8000 })
+    await act(async () => root.render(<ReaderActivityView {...activityReadingProps({ control: f.control })} displayState="done" />))
+    await waitForReading(() => {
+      expect(host.querySelector('[data-captured-reply-observation] [aria-expanded]')).not.toBeNull()
+      expect(inspectConversationConsumers(f.control).consumers[0]?.watch.bound).toBe(true)
+    })
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-captured-reply-observation] [aria-expanded]')!.click())
     const feed = host.querySelector<HTMLDivElement>('.activity-feed')!
     let height = 1000; let top = 600; const clientHeight = 400
     Object.defineProperties(feed, {
@@ -151,30 +191,32 @@ describe('shared native presentation preserves the existing reading owner', () =
     tail.getBoundingClientRect = () => ({ x: 0, y: height - top, top: height - top, bottom: height - top, left: 0, right: 800, width: 800, height: 0, toJSON() {} })
     await act(async () => feed.dispatchEvent(new Event('scroll')))
     height = 1200
-    await render(first)
+    const messages = await publish('Native tail initial')
+    await waitForReading(() => expect(host.textContent).toContain('Native tail initial'))
     expect(feed.scrollTop).toBe(800)
+    expect(messages.map(message => message.rawId)).toEqual([f.rawId])
     expect([...host.querySelectorAll('.log-turn__body p')].map(body => body.textContent)).toEqual(['Earlier timeline turn', 'Native tail initial'])
     const id = messages[0]!.id
     const longerText = 'Native tail initial with more actual producer text'
-    await f.writeInput(longerText)
-    const grownPage=await f.page(),grown = projectSessionUserMessages({ agentSessionId: f.control.agentSessionId, historyPage: grownPage })
+    height = 1600
+    const grown = await publish(longerText)
+    await waitForReading(() => expect(host.textContent).toContain(longerText))
     expect(grown.map(message => [message.id, message.rawId])).toEqual([[id, f.rawId]])
     expect(grown[0]!.content.length).toBeGreaterThan(messages[0]!.content.length)
-    height = 1600
-    await render(grownPage)
     console.log('SHARED_READING_NATIVE_TAIL_GROWTH', JSON.stringify({ actualBodies: [...host.querySelectorAll('.log-turn__body p')].map(body => body.textContent), sameNativeId: id, scrollTop: feed.scrollTop, scrollHeight: feed.scrollHeight, clientHeight: feed.clientHeight }))
     expect([...host.querySelectorAll('.log-turn__body p')].map(body => body.textContent)).toEqual(['Earlier timeline turn', longerText])
     expect(feed.scrollTop).toBe(1200)
     feed.scrollTop = 100
     await act(async () => feed.dispatchEvent(new Event('scroll')))
     expect(host.querySelector('.activity-feed__jump')).not.toBeNull()
-    await f.writeInput(longerText + ' while reading earlier')
-    const detachedPage=await f.page(),detached = projectSessionUserMessages({ agentSessionId: f.control.agentSessionId, historyPage: detachedPage })
-    expect(detached.map(message => message.id)).toEqual([id])
     height = 2000
-    await render(detachedPage)
+    const detachedText = longerText + ' while reading earlier'
+    const detached = await publish(detachedText)
+    await waitForReading(() => expect(host.textContent).toContain(detachedText))
+    expect(detached.map(message => message.id)).toEqual([id])
     expect(feed.scrollTop).toBe(100)
     expect(host.querySelector('.activity-feed__jump')).not.toBeNull()
+    expect(rawHistory).not.toHaveBeenCalled()
   })
   for (const collision of [false, true]) {
     it(`the actual Continue action includes its selected public native input without ${collision ? 'rawId source collision' : 'a missing timeline cutoff'}`, async () => {
