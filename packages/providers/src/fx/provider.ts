@@ -1,28 +1,9 @@
-/** The configured executor supplies fx acp options, never a prompt or session selector. */
-const acpArgs = (args: readonly string[]) => ['acp', ...args]
+import { standardAcpProvider } from '../acp/standard-provider.js'
 
-export const fxAcp = {
-  protocolId: 'fx-acp.v1',
-  // fx shares its command name with a JSON viewer. Both probe and launch verify initialize.agentInfo.
-  expectedAgentName: 'fx',
-  launch: (args: readonly string[], env: Record<string, string>) => ({ args: acpArgs(args), env }),
-  selectsAcp: () => true
-}
+const { provider, acp } = standardAcpProvider({
+  id: 'fx', label: 'Vercel fx', executable: 'fx', args: ['acp']
+})
 
-export const fxProvider = {
-  catalog: {
-    id: 'fx', label: 'Vercel fx', executable: 'fx', expectedProcess: 'fx',
-    promptDelivery: 'post-launch-only',
-    hookStrategy: { kind: 'none' },
-    resumeStrategy: { kind: 'provider-native', locator: 'session-id' },
-    acpStrategy: { kind: 'adapter' },
-    capabilities: {
-      terminal: true, timeline: 'unavailable', permission: 'none',
-      providerResume: true, replyCorrelation: 'none'
-    }
-  },
-  hook: { rules: [] },
-  buildArgs: (_prompt: string, args: readonly string[]) => acpArgs(args),
-  // Only the managed actor sends the original ID, after verifying the peer.
-  buildResumeArgs: (_sessionId: string, _transcriptPath: string | undefined, _prompt: string | undefined, args: readonly string[]) => acpArgs(args)
-} as const
+export const fxProvider = provider
+// The executable name is shared with a JSON viewer. Verify the ACP identity on both probe and launch.
+export const fxAcp = { ...acp, expectedAgentName: 'fx' }

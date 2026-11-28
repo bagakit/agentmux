@@ -316,6 +316,62 @@
       "types": "./dist/codex/provider.d.ts",
       "import": "./dist/codex/provider.js"
     },
+    "./qwen-code/provider": {
+      "types": "./dist/qwen-code/provider.d.ts",
+      "import": "./dist/qwen-code/provider.js"
+    },
+    "./goose/provider": {
+      "types": "./dist/goose/provider.d.ts",
+      "import": "./dist/goose/provider.js"
+    },
+    "./cline/provider": {
+      "types": "./dist/cline/provider.d.ts",
+      "import": "./dist/cline/provider.js"
+    },
+    "./auggie/provider": {
+      "types": "./dist/auggie/provider.d.ts",
+      "import": "./dist/auggie/provider.js"
+    },
+    "./codebuddy/provider": {
+      "types": "./dist/codebuddy/provider.d.ts",
+      "import": "./dist/codebuddy/provider.js"
+    },
+    "./devin/provider": {
+      "types": "./dist/devin/provider.d.ts",
+      "import": "./dist/devin/provider.js"
+    },
+    "./kilo/provider": {
+      "types": "./dist/kilo/provider.d.ts",
+      "import": "./dist/kilo/provider.js"
+    },
+    "./qoder/provider": {
+      "types": "./dist/qoder/provider.d.ts",
+      "import": "./dist/qoder/provider.js"
+    },
+    "./autohand/provider": {
+      "types": "./dist/autohand/provider.d.ts",
+      "import": "./dist/autohand/provider.js"
+    },
+    "./muse/provider": {
+      "types": "./dist/muse/provider.d.ts",
+      "import": "./dist/muse/provider.js"
+    },
+    "./mistral-vibe/provider": {
+      "types": "./dist/mistral-vibe/provider.d.ts",
+      "import": "./dist/mistral-vibe/provider.js"
+    },
+    "./amp/provider": {
+      "types": "./dist/amp/provider.d.ts",
+      "import": "./dist/amp/provider.js"
+    },
+    "./minimax-code/provider": {
+      "types": "./dist/minimax-code/provider.d.ts",
+      "import": "./dist/minimax-code/provider.js"
+    },
+    "./opencode2/provider": {
+      "types": "./dist/opencode2/provider.d.ts",
+      "import": "./dist/opencode2/provider.js"
+    },
     "./dsh/provider": {
       "types": "./dist/dsh/provider.d.ts",
       "import": "./dist/dsh/provider.js"

@@ -28,7 +28,21 @@ export const BUILT_IN_AGENT_PROVIDER_IDS = [
   'dsh',
   'fx',
   'kiro',
-  'omp'
+  'omp',
+  'qwen-code',
+  'goose',
+  'cline',
+  'auggie',
+  'codebuddy',
+  'devin',
+  'kilo',
+  'qoder',
+  'autohand',
+  'muse',
+  'mistral-vibe',
+  'amp',
+  'minimax-code',
+  'opencode2'
 ] as const
 
 export type BuiltInAgentProviderId = (typeof BUILT_IN_AGENT_PROVIDER_IDS)[number]
@@ -69,7 +83,21 @@ export const BUILT_IN_AGENT_LABELS = {
   dsh: 'DeepSeek Harness',
   fx: 'Vercel fx',
   kiro: 'Kiro CLI',
-  omp: 'Oh My Pi'
+  omp: 'Oh My Pi',
+  'qwen-code': 'Qwen Code',
+  goose: 'Goose',
+  cline: 'Cline',
+  auggie: 'Auggie CLI',
+  codebuddy: 'CodeBuddy Code',
+  devin: 'Devin',
+  kilo: 'Kilo',
+  qoder: 'Qoder CLI',
+  autohand: 'Autohand',
+  muse: 'Muse Code',
+  'mistral-vibe': 'Mistral Vibe',
+  amp: 'Amp (ACP)',
+  'minimax-code': 'MiniMax Code',
+  opencode2: 'OpenCode 2'
 } as const satisfies Record<BuiltInAgentProviderId, string>
 
 /**

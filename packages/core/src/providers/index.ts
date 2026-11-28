@@ -38,6 +38,20 @@ import { fxAcp, fxProvider } from '@agentmux/providers/fx/provider'
 import { kiroAcp, kiroProvider } from '@agentmux/providers/kiro/provider'
 import { ompAcp, ompProvider } from '@agentmux/providers/omp/provider'
 import { traexProvider } from '@agentmux/providers/traex/provider'
+import { qwenCode } from '@agentmux/providers/qwen-code/provider'
+import { goose } from '@agentmux/providers/goose/provider'
+import { cline } from '@agentmux/providers/cline/provider'
+import { auggie } from '@agentmux/providers/auggie/provider'
+import { codebuddy } from '@agentmux/providers/codebuddy/provider'
+import { devin } from '@agentmux/providers/devin/provider'
+import { kilo } from '@agentmux/providers/kilo/provider'
+import { qoder } from '@agentmux/providers/qoder/provider'
+import { autohand } from '@agentmux/providers/autohand/provider'
+import { muse } from '@agentmux/providers/muse/provider'
+import { mistralVibe } from '@agentmux/providers/mistral-vibe/provider'
+import { amp } from '@agentmux/providers/amp/provider'
+import { minimaxCode } from '@agentmux/providers/minimax-code/provider'
+import { opencode2 } from '@agentmux/providers/opencode2/provider'
 import { discoverAppServerNativeSession, readAppServerSessionHistoryPage } from './app-server.js'
 
 export type ProviderFactory = (definition: AgentProviderDefinition) => AgentProvider
@@ -129,7 +143,12 @@ export function createBuiltInAgentProviders(defineAgentProvider: ProviderFactory
     defineAgentProvider(withManagedAcp({ ...kiroProvider, catalog: catalog(kiroProvider.catalog) }, kiroAcp)),
     defineAgentProvider(withManagedAcp({ ...ompProvider, catalog: catalog(ompProvider.catalog) }, {
       ...ompAcp, ownerEntry: new URL('./omp-acp-owner.js', import.meta.url)
-    }))
+    })),
+    ...[
+      qwenCode, goose, cline, auggie, codebuddy, devin,
+      kilo, qoder, autohand, muse, mistralVibe, amp,
+      minimaxCode, opencode2
+    ].map(({ provider, acp }) => defineAgentProvider(withManagedAcp({ ...provider, catalog: catalog(provider.catalog) }, acp)))
   ]
 }
 

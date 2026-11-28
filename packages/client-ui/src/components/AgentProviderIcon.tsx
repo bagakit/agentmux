@@ -1,3 +1,4 @@
+import { AutohandIcon, KiloIcon } from '../assets/agent-icons/monochrome.js'
 import {
   BUILT_IN_AGENT_PROVIDER_IDS,
   builtInAgentProviderLabel,
@@ -8,16 +9,29 @@ import { SemanticIcon } from '../theme/icons.js'
 import type { SemanticIconId } from '../theme/icon-catalog.js'
 import type { ReactNode } from 'react'
 const agentIcon = (file: string, source: string) => ({ source, resource: '@agentmux/client-ui/agent-icons/' + file })
-const hermesIcon = agentIcon('hermes.png', new URL('../../src/assets/agent-icons/hermes.png', import.meta.url).href)
-const traexIcon = agentIcon('traex.png', new URL('../../src/assets/agent-icons/traex.png', import.meta.url).href)
-const grokIcon = agentIcon('grok.png', new URL('../../src/assets/agent-icons/grok.png', import.meta.url).href)
-const geminiIcon = agentIcon('gemini.png', new URL('../../src/assets/agent-icons/gemini.png', import.meta.url).href)
-const antigravityIcon = agentIcon('antigravity.png', new URL('../../src/assets/agent-icons/antigravity.png', import.meta.url).href)
-const cursorIcon = agentIcon('cursor.png', new URL('../../src/assets/agent-icons/cursor.png', import.meta.url).href)
-// Product artwork from the DeepSeek Harness desktop app, kiro.dev, and omp.sh.
-const dshIcon = agentIcon('dsh.png', new URL('../../src/assets/agent-icons/dsh.png', import.meta.url).href)
-const kiroIcon = agentIcon('kiro.png', new URL('../../src/assets/agent-icons/kiro.png', import.meta.url).href)
-const ompIcon = agentIcon('omp.png', new URL('../../src/assets/agent-icons/omp.png', import.meta.url).href)
+// Keep asset references static for both bundlers and the static projection. See agent-icons/NOTICE.md.
+const artwork: Readonly<Partial<Record<BuiltInAgentProviderId, ReturnType<typeof agentIcon>>>> = {
+  'amp': agentIcon('amp.png', new URL('../../src/assets/agent-icons/amp.png', import.meta.url).href),
+  'antigravity': agentIcon('antigravity.png', new URL('../../src/assets/agent-icons/antigravity.png', import.meta.url).href),
+  'auggie': agentIcon('auggie.png', new URL('../../src/assets/agent-icons/auggie.png', import.meta.url).href),
+  'cline': agentIcon('cline.png', new URL('../../src/assets/agent-icons/cline.png', import.meta.url).href),
+  'codebuddy': agentIcon('codebuddy.png', new URL('../../src/assets/agent-icons/codebuddy.png', import.meta.url).href),
+  'cursor': agentIcon('cursor.png', new URL('../../src/assets/agent-icons/cursor.png', import.meta.url).href),
+  'devin': agentIcon('devin.png', new URL('../../src/assets/agent-icons/devin.png', import.meta.url).href),
+  'dsh': agentIcon('dsh.png', new URL('../../src/assets/agent-icons/dsh.png', import.meta.url).href),
+  'gemini': agentIcon('gemini.png', new URL('../../src/assets/agent-icons/gemini.png', import.meta.url).href),
+  'goose': agentIcon('goose.png', new URL('../../src/assets/agent-icons/goose.png', import.meta.url).href),
+  'grok': agentIcon('grok.png', new URL('../../src/assets/agent-icons/grok.png', import.meta.url).href),
+  'hermes': agentIcon('hermes.png', new URL('../../src/assets/agent-icons/hermes.png', import.meta.url).href),
+  'kiro': agentIcon('kiro.png', new URL('../../src/assets/agent-icons/kiro.png', import.meta.url).href),
+  'minimax-code': agentIcon('minimax-code.png', new URL('../../src/assets/agent-icons/minimax-code.png', import.meta.url).href),
+  'mistral-vibe': agentIcon('mistral-vibe.png', new URL('../../src/assets/agent-icons/mistral-vibe.png', import.meta.url).href),
+  'muse': agentIcon('muse.png', new URL('../../src/assets/agent-icons/muse.png', import.meta.url).href),
+  'omp': agentIcon('omp.png', new URL('../../src/assets/agent-icons/omp.png', import.meta.url).href),
+  'qoder': agentIcon('qoder.png', new URL('../../src/assets/agent-icons/qoder.png', import.meta.url).href),
+  'qwen-code': agentIcon('qwen-code.png', new URL('../../src/assets/agent-icons/qwen-code.png', import.meta.url).href),
+  'traex': agentIcon('traex.png', new URL('../../src/assets/agent-icons/traex.png', import.meta.url).href)
+}
 
 /**
  * 展示名。取值层在 Core 的 node-free `agent-provider-id.ts`（那张表由
@@ -130,25 +144,21 @@ export function AgentProviderArtwork({ providerId, size = 14, renderRaster, rend
 }) {
   const raster = ({ source, resource }: ReturnType<typeof agentIcon>) => renderRaster ? renderRaster(source, size, resource)
     : <img src={source} width={size} height={size} alt="" draggable={false} />
+  const image = providerId && Object.hasOwn(artwork, providerId) ? artwork[providerId as BuiltInAgentProviderId] : undefined
+  if (image) return raster(image)
   let icon: ReactNode
   switch (providerId) {
     case 'codex': icon = <CodexIcon size={size} />; break
     case 'claude': icon = <ClaudeIcon size={size} />; break
-    case 'traex': icon = raster(traexIcon); break
-    case 'hermes': icon = raster(hermesIcon); break
     case 'pi': icon = <PiIcon size={size} />; break
-    case 'grok': icon = raster(grokIcon); break
-    case 'gemini': icon = raster(geminiIcon); break
-    case 'antigravity': icon = raster(antigravityIcon); break
-    case 'cursor': icon = raster(cursorIcon); break
     case 'kimi': icon = <KimiIcon size={size} />; break
     case 'droid': icon = <DroidIcon size={size} />; break
     case 'copilot': icon = <CopilotIcon size={size} />; break
-    case 'opencode': icon = <OpenCodeIcon size={size} />; break
-    case 'dsh': icon = raster(dshIcon); break
+    case 'autohand': icon = <AutohandIcon size={size} />; break
+    case 'kilo': icon = <KiloIcon size={size} />; break
     case 'fx': icon = <FxIcon size={size} />; break
-    case 'kiro': icon = raster(kiroIcon); break
-    case 'omp': icon = raster(ompIcon); break
+    case 'opencode2':
+    case 'opencode': icon = <OpenCodeIcon size={size} />; break
     default: icon = renderSemantic ? renderSemantic('object.agent', size) : <SemanticIcon name="object.agent" size={size} strokeWidth={1.8} />
   }
   return icon

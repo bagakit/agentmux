@@ -141,7 +141,21 @@ export const HOOK_COMMAND_TIMEOUT_FIELD = {
   dsh: null,
   fx: null,
   kiro: null,
-  omp: null
+  omp: null,
+  'qwen-code': null,
+  goose: null,
+  cline: null,
+  auggie: null,
+  codebuddy: null,
+  devin: null,
+  kilo: null,
+  qoder: null,
+  autohand: null,
+  muse: null,
+  'mistral-vibe': null,
+  amp: null,
+  'minimax-code': null,
+  opencode2: null
 } as const satisfies Record<BuiltInAgentProviderId, 'timeout' | 'timeoutSec' | null>
 
 /** 会写命令级 hook 超时的 Provider（映射值非 `null` 的那几家）。 */
