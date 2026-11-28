@@ -5882,8 +5882,8 @@ export class AgentMuxRpcService {
   }
 
   /** The existing ingress Core journal retains only routing facts, never another envelope/body. */
-  private async messageRouteJournal() {
-    const local = (await this.clients()).filter(scope => scope.hostId === 'local')
+  private async messageRouteJournal(local?: readonly AgentMuxRpcCoreClient[]) {
+    local ??= (await this.clients()).filter(scope => scope.hostId === 'local')
     if (local.length > 1) throw new AgentMuxError('The original message ingress journal is ambiguous. No input was rerouted.', 'CONTROL_UNAVAILABLE')
     return new DurableAgentMuxMessageQueue(local.length === 1 ? local[0]!.client.agentMessageQueuePath() : undefined)
   }
@@ -5976,10 +5976,11 @@ export class AgentMuxRpcService {
       if (expectedRuntimeId !== undefined) throw new AgentMuxError('A reply uses the original source’s recipient address.', 'INVALID_CONTROL_REQUEST')
       rpcRecord(target, ['kind', 'sourceMessageId'])
       const owner = this.requireCaller(caller), operationId = rpcString(p.operationId, 'Operation ID')
-      const messageId = p.messageId === undefined ? 'message-' + createHash('sha256').update(operationId).digest('hex') : rpcString(p.messageId, 'Message ID')
+      const requestedId = p.messageId === undefined ? undefined : rpcString(p.messageId, 'Message ID')
       if (p.execution !== undefined && p.execution !== 'default' || p.admissionIntent !== undefined) throw new AgentMuxError('Replying to an original source uses Inbox execution.', 'INVALID_CONTROL_REQUEST')
       if (owner.client.forwardRpc) return await owner.client.forwardRpc('agent.send', p as AgentMuxRpcParams<'agent.send'>, await this.inputForwardContext(context))
       if (!owner.client.replyToMessage) throw new AgentMuxError('The original Core reply owner is unavailable.', 'CONTROL_UNAVAILABLE')
+      const { messageId } = await new DurableAgentMuxMessageQueue(owner.client.agentMessageQueuePath()).resolveOutboundMessage(operationId, requestedId, true)
       const device = this.ports.operationSource?.(context)
       const { input: _internal, ...receipt } = await owner.client.replyToMessage({ caller: { agentSessionId: owner.agentSessionId, capability: owner.capability },
         ...(p.expectedRun === undefined ? {} : { expectedRun: { runId: rpcString(rpcRecord(p.expectedRun, ['runId']).runId, 'Expected recipient Run') } }),
@@ -6001,11 +6002,15 @@ export class AgentMuxRpcService {
     const expectedRun = p.expectedRun === undefined ? addressed?.expectedRun : {
       runId: rpcString(rpcRecord(p.expectedRun, ['runId']).runId, 'Expected recipient Run ID') }
     if (addressed && expectedRun?.runId !== addressed.expectedRun.runId) throw new AgentMuxError('The explicit source input Run conflicts with its caller fence.', 'MESSAGE_RECIPIENT_MISMATCH')
-    const messageId = p.messageId === undefined ? 'message-' + createHash('sha256').update(operationId).digest('hex') : rpcString(p.messageId, 'Message ID')
+    const requestedId = p.messageId === undefined ? undefined : rpcString(p.messageId, 'Message ID')
     if (p.execution !== undefined && p.execution !== 'default' && p.execution !== 'immediate') throw new AgentMuxError('Prompt execution is invalid.', 'INVALID_CONTROL_REQUEST')
     const execution = p.execution ?? 'default'
     const read: InputIntakeRead = execution === 'immediate' && (target.hostId === undefined || target.hostId === 'local')
       ? createInputIntakeRetry(context.signal) : operation => operation()
+    const local = (await this.clients()).filter(scope => scope.hostId === 'local')
+    const routes = await this.messageRouteJournal(local)
+    const { messageId, route: routed, original } = await read(() => routes.resolveOutboundMessage(operationId, requestedId,
+      local.length === 1 && (!caller || caller.client === local[0]!.client)))
     const threadId = p.threadId === undefined ? messageId : rpcString(p.threadId, 'Thread ID')
     const correlationId = p.correlationId === undefined ? messageId : rpcString(p.correlationId, 'Correlation ID')
     const replyTo = p.replyTo === undefined ? null : rpcString(p.replyTo, 'Reply message ID')
@@ -6014,8 +6019,6 @@ export class AgentMuxRpcService {
       principal: caller ? null : context.principal ?? null,
       threadId, correlationId, replyTo, ...(p.recipientInputEpoch===undefined?{}:{recipientInputEpoch:p.recipientInputEpoch}),
       admissionIntent: addressed ?? null, application: p.application === undefined ? null : parseMessageApplication(p.application) })).digest('hex')
-    const routes = await this.messageRouteJournal()
-    const routed = await read(() => routes.readMessageRoute(operationId, messageId))
     if (routed) {
       assertRuntime(routed.runtimeId)
       assertAgentMessageRouteIntent(routed, { messageId, intentDigest, target: target as AgentMuxRpcParams<'agent.send'>['target'] })
@@ -6025,11 +6028,6 @@ export class AgentMuxRpcService {
     // The retained operation belongs to the original local semantic endpoint.
     // It is checked before reading today's Tab/Region occupant, never by an
     // all-Host lookup. Remote ingress bindings above survive a lost first ACK.
-    const local = (await this.clients()).filter(scope => scope.hostId === 'local')
-    const journal = local.length === 1 && (!caller || caller.client === local[0]!.client)
-      ? new DurableAgentMuxMessageQueue(local[0]!.client.agentMessageQueuePath()) : null
-    const original = journal ? await read(async () => await journal.readByOperationId(operationId) ??
-      (p.messageId === undefined ? null : await journal.readByMessageId(messageId))) : null
     if (expectedRun && original) {
       const originalRunId = original.envelope.recipientRunId ?? original.promptCondition?.expectedRun.runId ??
         (original.admissionIntent && original.admissionIntent.kind !== 'exact-condition' ? original.admissionIntent.expectedRun.runId : undefined)

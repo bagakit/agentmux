@@ -14,7 +14,7 @@ export { validateAgentMuxMessageEnvelope } from './agent-message-envelope.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { parseMessageReplySelector, type AgentMuxMessageQuery, type AgentMuxMessagePage, type AgentMuxMessageMetadata } from './agent-message-query.js'
 import { isDeepStrictEqual } from 'node:util'
-import { mintObjectId } from './object-id.js'
+import { deriveObjectId, mintObjectId } from './object-id.js'
 import { chmod, mkdir } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, relative, sep } from 'node:path'
@@ -1785,7 +1785,8 @@ export class DurableAgentMuxMessageQueue {
     let selected: AgentMuxMessageReceipt | undefined
     let firstAppendFailed = false
     return this.withLock(async () => {
-      const messageId = input.messageId ?? mintObjectId()
+      const existingId = this.operationMessageId(nonEmpty(input.operationId, 'Message operation id'))
+      const messageId = input.messageId ?? existingId ?? this.issueMessageId(input.operationId)
       if (input.execution !== undefined && input.execution !== 'default' && input.execution !== 'immediate') throw new AgentMuxError('Message execution is invalid.', 'INVALID_CONTROL_REQUEST')
       const execution = input.execution ?? 'default'
       const admissionIntent = input.admissionIntent === undefined ? undefined : validateAgentPromptAdmissionIntent(input.admissionIntent)
@@ -1800,7 +1801,6 @@ export class DurableAgentMuxMessageQueue {
       const route = this.messageRoute(envelope.operationId, messageId)
       if (route && newMessage?.deliveryMode !== 'outbox' && (route.hostId !== 'local' || route.agentSessionId !== envelope.recipientSessionId)) throw new AgentMuxError(
         'The original message belongs to another retained route. No local replacement was appended.', 'MESSAGE_RECIPIENT_MISMATCH')
-      const existingId = this.operationMessageId(envelope.operationId)
       if (existingId) {
         await newMessage?.reauthorize?.()
         const existing = this.message(existingId)!
@@ -1971,6 +1971,27 @@ export class DurableAgentMuxMessageQueue {
     if (operationId === undefined && messageId === undefined) throw new AgentMuxError('An original message operation or message ID is required.', 'INVALID_CONTROL_REQUEST')
     return this.withLock(async () => this.messageRoute(operationId === undefined ? undefined : nonEmpty(operationId, 'Message operation'),
       messageId === undefined ? undefined : nonEmpty(messageId, 'Message ID')), true)
+  }
+
+  private issueMessageId(operationId: string): string {
+    const incarnation = this.db.prepare('SELECT incarnation FROM metadata').get()!.incarnation
+    return deriveObjectId('agentmux-message', JSON.stringify([incarnation, operationId]))
+  }
+
+  /** Freeze the namespace for a new outbound ID and resolve any previously retained original. */
+  async resolveOutboundMessage(operationId: string, requestedId: string | undefined, ownsLocalMessage: boolean) {
+    return this.withLock(async () => {
+      operationId = nonEmpty(operationId, 'Message operation id')
+      if (requestedId !== undefined) requestedId = nonEmpty(requestedId, 'Message ID')
+      const route = this.messageRoute(operationId, requestedId)
+      const existingId = !route && ownsLocalMessage ? this.operationMessageId(operationId) : undefined
+      if (existingId && requestedId !== undefined && existingId !== requestedId) throw new AgentMuxError(
+        'Message operation already names another original message.', 'MESSAGE_ID_CONFLICT')
+      const originalId = !route && ownsLocalMessage ? existingId ?? requestedId : undefined
+      const original = originalId === undefined ? null : this.message(originalId) ?? null
+      const messageId = requestedId ?? route?.messageId ?? existingId ?? this.issueMessageId(operationId)
+      return { messageId, route, original }
+    }, true)
   }
 
   /** Atomic first binding and durability ACK precede any remote input or receipt lookup. */
