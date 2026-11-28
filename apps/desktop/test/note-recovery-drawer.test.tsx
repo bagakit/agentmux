@@ -81,7 +81,7 @@ beforeEach(() => {
 
 async function mount({ visible = true, active = true, file = surface }: { visible?: boolean; active?: boolean; file?: FileWorkbenchSurface } = {}) {
   await dom.render(<WorkbenchPresentationContext.Provider value={{ active, retainedRegionId: null }}>
-    <EditorPane tabId={tabId} surface={file} visible={visible} preview={<NoteFileSurfaceView tabId={tabId} surface={file} />}
+    <EditorPane tabId={tabId} surface={file} visible={visible} preview={<NoteFileSurfaceView tabId={tabId} surface={file} visible={visible && useAppStore.getState().editorRegionModes[file.regionId] !== 'edit'} />}
       onTogglePreview={() => { const state = useAppStore.getState(); void state.setEditorRegionMode(file.regionId, file.workspaceId, file.path, state.editorRegionModes[file.regionId] === 'edit' ? 'preview' : 'edit') }} />
   </WorkbenchPresentationContext.Provider>)
 }
