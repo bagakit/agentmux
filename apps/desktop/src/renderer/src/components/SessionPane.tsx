@@ -10,7 +10,7 @@ import { usePendingDeliveryLayout, type PendingDeliveryLayout } from '../lib/pen
 import { mintObjectId } from '@agentmux/core/object-id'
 import { ConversationLandmarkList, renderConversationLandmarkAction } from './ConversationLandmarks'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
-import { useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
+import { hasLocalNativeWarning, localNativeWarningScope, useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
 import { useSessionLinkOpening } from '../lib/session-link-opening'
 import { useConversationReactions } from '../lib/conversation-reactions'
 import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conversation-annotation'
@@ -402,9 +402,9 @@ export function SessionPane({
       : retainedHistory && (retainedHistory.state === 'retired' || retainedHistory.state === 'deleted') ? retainedHistory.hostId : recoveryCandidate?.hostId
   const configuredExecutionHost = useObservedAppStore('sessionPane', observationVisible, consumerScope,
     state => sessionPresentationSettings(state)?.hosts.find(host => host.id === executionHostId))
-  const localNativeWarning = useObservedAppStore('sessionPane', observationVisible, consumerScope, state =>
-    Boolean(unobservedIdentity && executionHostId === 'local' && (state.runtimeEndpointWarnings ?? []).some(
-      warning => warning.hostId === 'local' && warning.observationOrigin?.boundary === 'core-ctxmux')))
+  const observeRepair = unobservedIdentity && executionHostId === 'local'
+  const localNativeWarning = useObservedAppStore('sessionPane', observationVisible, observeRepair ? localNativeWarningScope : consumerScope,
+    state => Boolean(observeRepair && hasLocalNativeWarning(state)))
   const connectingExecutorId = pendingLaunch?.request?.executorId ?? (session?.kind === 'agent' ? session.executorId : recoveryCandidate?.executorId ?? retainedHistory?.history?.executorId)
   const connectingExecutor = useObservedAppStore('sessionPane', observationVisible, consumerScope,
     state => connectingExecutorId ? sessionPresentationSettings(state)?.executors[connectingExecutorId] : undefined)

@@ -2,6 +2,28 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 
 type ReadReceipts = Record<string, Record<string, string>>
+type Read = { scope: string; key: string; value: string }
+
+// A single click knows the exact immutable edge. Never retain earlier inboxes or copy receipt values here.
+const directEdits = new WeakMap<ReadReceipts, { before: WeakRef<ReadReceipts>; scope: string; key: string }>()
+export function directReceiptEdit(before: ReadReceipts, after: ReadReceipts) {
+  const edit = directEdits.get(after)
+  return edit?.before.deref() === before ? edit : undefined
+}
+
+export function acknowledgeNoticeReads(before: ReadReceipts, reads: readonly Read[]): ReadReceipts {
+  const next = { ...before }
+  for (const { scope, key, value } of reads) {
+    if (next[scope] === before[scope]) next[scope] = { ...before[scope] }
+    next[scope]![key] = value
+  }
+  if (reads.length === 1) {
+    const { scope, key } = reads[0]!
+    directEdits.set(next, { before: new WeakRef(before), scope, key })
+  }
+  return next
+}
+
 type Fingerprint = [string | null, string, unknown]
 const compact = (value: string) => /^sha256:[a-f0-9]{64}$/u.test(value)
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.length > 0

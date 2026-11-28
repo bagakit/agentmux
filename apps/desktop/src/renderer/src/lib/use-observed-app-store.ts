@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } f
 import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { configValuesEqual } from '../../../shared/config-edit'
 import { composerDraftEditOwner } from './composer-draft-edits'
+import { directReceiptEdit } from './notification-read-identity'
 import { rendererPerformance } from './renderer-performance'
 import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationSettings } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
@@ -17,13 +18,13 @@ type State = ReturnType<typeof useAppStore.getState>
 // A new fact read must join its notification owner here; actions are imperative.
 const sharedFacts = {
   composer: ['config', 'scratchTopicSnapshots', 'providerCatalogsByHost', 'lastActiveFileByWorkspace'],
-  sessionPane: ['config', 'workbenchSaveWarning', 'scratchTopicSnapshots', 'runtimeEndpointWarnings', 'providerCatalogsByHost',
+  sessionPane: ['config', 'workbenchSaveWarning', 'scratchTopicSnapshots', 'providerCatalogsByHost',
     'localHome', 'demands', 'layouts', 'spaceZoneBindings', 'spatialRequests', 'topicCategories', 'projectGroups'],
   reactions: ['config'],
   avatar: [],
   workbenchTab: ['layouts', 'config', 'scratchTopicSnapshots'],
   agentOperation: ['agentOperations'],
-  noticeReceipts: ['noticeReadReceipts']
+  noticeReceipts: []
 } as const satisfies Record<ConsumerKind, readonly (keyof State)[]>
 const navigationFacts = ['retainedSpatialFocus', 'workbenchNavigationInputPolicy', 'mainSurface', 'activeWorkspaceId', 'workbenchSpaceSelection'] as const
 const paneSessionFacts = [
@@ -40,7 +41,12 @@ const sessionFactsByKind = {
   agentOperation: [],
   noticeReceipts: []
 } as const satisfies Record<ConsumerKind, readonly (typeof sessionFacts[number])[]>
-type ConsumerFacts<K extends ConsumerKind> = Pick<State, typeof sharedFacts[K][number] | typeof sessionFactsByKind[K][number] | 'sessions' | 'recoveryCandidates' | (K extends 'sessionPane' ? 'tabs' | 'sessionNameMetadata' | 'conversationRevealIntent' | 'regionDerivedActionRequest' | typeof navigationFacts[number] : K extends 'workbenchTab' ? 'tabs' | 'sessionNameMetadata' : never)>
+type ConsumerFacts<K extends ConsumerKind> = Pick<State,
+  typeof sharedFacts[K][number] | typeof sessionFactsByKind[K][number] | 'sessions' | 'recoveryCandidates' |
+  (K extends 'sessionPane' ? 'tabs' | 'sessionNameMetadata' | 'conversationRevealIntent' | 'regionDerivedActionRequest' |
+    'runtimeEndpointWarnings' | typeof navigationFacts[number] :
+    K extends 'workbenchTab' ? 'tabs' | 'sessionNameMetadata' :
+    K extends 'noticeReceipts' ? 'noticeReadReceipts' : never)>
 export type RetainedConsumerScope = {
   readonly sessionIds: readonly string[]
   readonly navigation: boolean
@@ -48,11 +54,19 @@ export type RetainedConsumerScope = {
   readonly timeline?: boolean
   readonly sessionActivityTime?: boolean
   readonly displayNames?: boolean
+  readonly receiptScopes?: readonly { scope: string; key?: string }[]
+}
+export const localNativeWarningScope: RetainedConsumerScope = { sessionIds: [], navigation: false }
+export function hasLocalNativeWarning(state: Pick<State, 'runtimeEndpointWarnings'>): boolean {
+  return Boolean(state.runtimeEndpointWarnings?.some(
+    warning => warning.hostId === 'local' && warning.observationOrigin?.boundary === 'core-ctxmux'))
 }
 type Listener = () => void
 const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener> }>()
 const scopesBySession = new Map<string, Set<RetainedConsumerScope>>()
 const panesByRegion = new Map<string, Set<RetainedConsumerScope>>()
+// The inbox owner reads the whole scope (undefined). Other readers only need their original keys.
+const listenersByReceipt = new Map<string, Map<string | undefined, Set<Listener>>>()
 let unsubscribe: (() => void) | undefined
 type CurrentGraph = ReturnType<typeof currentCoreSpatialGraph>
 let observedGoalGraph: CurrentGraph = null
@@ -108,8 +122,33 @@ function topicDirectoriesChanged(previous: State['scratchTopicSnapshots'], curre
   return Object.keys(previous).some(key => previous[key]?.topics && !current[key]?.topics)
 }
 
+function changedKeys<T>(before: Record<string, T>, after: Record<string, T>, visit: (key: string) => void) {
+  for (const key of Object.keys(after)) if (before[key] !== after[key]) visit(key)
+  for (const key of Object.keys(before)) if (!Object.hasOwn(after, key)) visit(key)
+}
+
 function notify(current: State, previous: State): void {
   const changed = new Set<RetainedConsumerScope>()
+  if (current.runtimeEndpointWarnings !== previous.runtimeEndpointWarnings && listenersByScope.has(localNativeWarningScope) &&
+    hasLocalNativeWarning(current) !== hasLocalNativeWarning(previous)) changed.add(localNativeWarningScope)
+  const beforeReads = previous.noticeReadReceipts, afterReads = current.noticeReadReceipts
+  const changedReaders = beforeReads !== afterReads && listenersByReceipt.size ? new Set<Listener>() : undefined
+  if (changedReaders) {
+    const edit = directReceiptEdit(beforeReads, afterReads)
+    const addReaders = (scope: string) => {
+      const inbox = listenersByReceipt.get(scope)
+      if (!inbox) return
+      for (const reader of inbox.get(undefined) ?? []) changedReaders.add(reader)
+      if (inbox.size === 1 && inbox.has(undefined)) return
+      const addKey = (key: string) => {
+        for (const reader of inbox.get(key) ?? []) changedReaders.add(reader)
+      }
+      if (edit) addKey(edit.key)
+      else changedKeys(beforeReads[scope] ?? {}, afterReads[scope] ?? {}, addKey)
+    }
+    if (edit) addReaders(edit.scope)
+    else changedKeys(beforeReads, afterReads, addReaders)
+  }
   const addSession = (id: string, fact?: typeof sessionFacts[number] | 'sessionNameMetadata'): void => {
     for (const scope of scopesBySession.get(id) ?? []) {
       const kind = listenersByScope.get(scope)!.kind
@@ -224,9 +263,30 @@ function notify(current: State, previous: State): void {
     for (const id of scopesBySession.keys()) if (before.get(id) !== after.get(id)) addSession(id)
   }
   for (const scope of changed) for (const listener of listenersByScope.get(scope)?.listeners ?? []) listener()
+  for (const reader of changedReaders ?? []) reader()
 }
 
-function subscribe(kind: ConsumerKind, scope: RetainedConsumerScope, listener: Listener): () => void {
+// Receipt-only readers never consume focus, configuration or Session publications.
+function subscribeReceipts(keys: NonNullable<RetainedConsumerScope['receiptScopes']>, listener: Listener): () => void {
+  for (const { scope, key } of keys) {
+    const inbox = listenersByReceipt.get(scope) ?? new Map<string | undefined, Set<Listener>>()
+    const readers = inbox.get(key) ?? new Set<Listener>()
+    readers.add(listener)
+    inbox.set(key, readers)
+    listenersByReceipt.set(scope, inbox)
+  }
+  return () => {
+    for (const { scope, key } of keys) {
+      const inbox = listenersByReceipt.get(scope), readers = inbox?.get(key)
+      if (!inbox || !readers) continue
+      readers.delete(listener)
+      if (!readers.size) inbox.delete(key)
+      if (!inbox.size) listenersByReceipt.delete(scope)
+    }
+  }
+}
+
+function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listener: Listener): () => void {
   let listeners = listenersByScope.get(scope)?.listeners
   if (!listeners) {
     listeners = new Set()
@@ -243,7 +303,6 @@ function subscribe(kind: ConsumerKind, scope: RetainedConsumerScope, listener: L
     }
   }
   listeners.add(listener)
-  if (!unsubscribe) { observedGoalGraph = currentCoreSpatialGraph(); unsubscribe = useAppStore.subscribe(notify) }
   return () => {
     listeners!.delete(listener)
     if (listeners!.size === 0) {
@@ -260,13 +319,19 @@ function subscribe(kind: ConsumerKind, scope: RetainedConsumerScope, listener: L
         if (scopes.size === 0) { scopesBySession.delete(id); timelineRevisions.delete(id) }
       }
     }
-    if (listenersByScope.size === 0) { unsubscribe?.(); unsubscribe = undefined }
   }
 }
 
 // A stable subscriber must not retain the Hook render's first selector context.
 function createScopedSubscription(kind: ConsumerKind, scope: RetainedConsumerScope) {
-  return (listener: Listener) => subscribe(kind, scope, listener)
+  return (listener: Listener) => {
+    const release = scope.receiptScopes ? subscribeReceipts(scope.receiptScopes, listener) : subscribeScope(kind, scope, listener)
+    if (!unsubscribe) { observedGoalGraph = currentCoreSpatialGraph(); unsubscribe = useAppStore.subscribe(notify) }
+    return () => {
+      release()
+      if (!listenersByScope.size && !listenersByReceipt.size) { unsubscribe?.(); unsubscribe = undefined }
+    }
+  }
 }
 
 /** One shared admission, then only related consumers. Visibility limits presentation reads. */
