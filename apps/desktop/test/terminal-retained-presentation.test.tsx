@@ -135,6 +135,16 @@ function liquidFixture() {
     reduce(value: boolean) { reduced = value; changes.forEach(callback => callback()) } }
 }
 
+it('mounts the visible selection decoration with one target query and one host measurement', async () => {
+  const fixture = liquidFixture()
+  await fixture.render(true)
+  const lens = container.querySelector<HTMLSpanElement>('.liquid-selection')!
+  expect(lens.hidden).toBe(false)
+  expect(fixture.targetQueries()).toBe(1)
+  expect(fixture.geometry.mock.contexts.filter(context => context === lens.parentElement)).toHaveLength(1)
+  expect(fixture.resizes[0]?.targets.size).toBe(2)
+})
+
 it('inactive liquid updates and disposed observer callbacks perform no target query or geometry', async () => {
   const fixture = liquidFixture()
   await fixture.render(false)

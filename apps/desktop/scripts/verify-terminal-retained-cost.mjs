@@ -57,7 +57,8 @@ const variants = slice === 'derivation' ? [
   ['inactive-host-guard-withdrawn', replace('components/LiquidSelectionSurface.tsx',
     'const rect = watch ? host.getBoundingClientRect() : null', 'const rect = host.getBoundingClientRect()')],
   ['disposed-sync-fence-withdrawn', replace('components/LiquidSelectionSurface.tsx',
-    'const sync = () => {\n      if (!alive) return', 'const sync = () => {')]
+    'const sync = (flow = false) => {\n      if (!alive) return', 'const sync = (flow = false) => {')],
+  ['repeat-initial-decoration-layout', replace('components/LiquidSelectionSurface.tsx', '    sync(true)', '    update(true)\n    sync()')]
 ]
 const consumers = slice === 'derivation' ? [
   ['components/AgentSessionComposer.tsx', 'createFirstPromptSelector(sessionId)'],
