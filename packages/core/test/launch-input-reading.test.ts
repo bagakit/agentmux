@@ -3,13 +3,16 @@ import { join } from 'node:path'
 import { consumeConversationWindowPage } from '../src/conversation-changes.js'
 import { projectConversationWindow } from '../src/conversation.js'
 import { hashAgentCapability, issueAgentCapability } from '../src/agent-capability.js'
+import { parseAgentMuxMessagePrefix } from '../src/agent-message-render.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 import type { AgentMuxAgentSession, AgentTimelineItem } from '../src/types.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { core, fixture } from './helpers/prepared-resume-fixture.js'
 
 async function reading(f: Awaited<ReturnType<typeof fixture>>, session: AgentMuxAgentSession, client = f.client) {
-  const page = await client.readAgentConversation({ hostId: 'local', agentSessionId: session.agentSessionId, limit: 100 })
+  const page = await settledConversationOpening(input => client.readAgentConversation(input),
+    { hostId: 'local', agentSessionId: session.agentSessionId, limit: 100 })
   const read = consumeConversationWindowPage(page)
   expect(read.kind).toBe('complete')
   if (read.kind !== 'complete') throw new Error('Expected the complete bounded captured conversation')
@@ -19,7 +22,7 @@ async function reading(f: Awaited<ReturnType<typeof fixture>>, session: AgentMux
   return { originals, projected }
 }
 
-async function creation(f: Awaited<ReturnType<typeof fixture>>, envelope = false) {
+async function creation(f: Awaited<ReturnType<typeof fixture>>, envelope = false, prompt = 'Original public task') {
   const provider = { ...f.provider, buildLaunch(context: Parameters<typeof f.provider.buildLaunch>[0]) {
     const plan = f.provider.buildLaunch(context)
     return { ...plan, args: [...plan.args, ...(context.prompt ? [context.prompt] : [])] }
@@ -32,7 +35,7 @@ async function creation(f: Awaited<ReturnType<typeof fixture>>, envelope = false
     initialMessage = { callerAgentSessionId: previous.agentSessionId, capability }
   }
   return await f.client.createAgentWithDelivery({ createOperationId: 'original-create', providerId: provider.id, executorId: provider.id,
-    workspacePath: f.root, ...(f.request.args ? { args: f.request.args } : {}), injectAgentMuxGuide: false, prompt: 'Original public task', agentMuxNote: 'Private platform context',
+    workspacePath: f.root, ...(f.request.args ? { args: f.request.args } : {}), injectAgentMuxGuide: false, prompt, agentMuxNote: 'Private platform context',
     ...(initialMessage ? { initialMessage } : {}) })
 }
 
@@ -69,6 +72,43 @@ it('reads the exact creation input key through the common conversation without a
     const failures = closed.flatMap(value => value.status === 'rejected' ? [value.reason] : [])
     if (failures.length) throw new AggregateError(failures, 'Private CLI fixture cleanup failed')
   }
+  f.noReplacement()
+})
+
+it('joins the identified first message delivered in the startup arguments to the exact native record', async () => {
+  const f = await fixture()
+  const body = 'Review [Image 1: "./preview.png"]'
+  const created = await creation(f, false, body)
+  const session = created.session
+  await vi.waitFor(async () => expect(await f.replay(session)).toContain('LAUNCH:'))
+  const line = (await f.replay(session)).split('\n').find(line => line.startsWith('LAUNCH:'))!
+  const [wire] = JSON.parse(line.slice('LAUNCH:'.length)) as [string]
+  expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ body, declaredHumanMessageId: expect.any(String) })
+
+  const source = { providerId: f.provider.id, nativeSessionId: 'created-native' }
+  const metadata = (await f.store.readMetadata(session.agentSessionId))!
+  await f.store.compareAndSwapMetadata(metadata, { ...metadata, updatedAt: metadata.updatedAt + 1,
+    nativeHandle: { kind: 'provider', providerId: source.providerId, sessionId: source.nativeSessionId }
+  })
+  await f.inner.registry.refresh(session.agentSessionId, session.run)
+  const historyItem = (id: string, text: string, recordedAt: number) => ({
+    id, kind: 'user-message' as const, startedAt: recordedAt, contentParts: [{ kind: 'text' as const, text }]
+  })
+  let nativeItems = [historyItem('startup', wire, metadata.createdAt + 1)]
+  f.client.providers.replace({ ...f.provider, readSessionHistoryPage: async () => ({ source, items: nativeItems, nextCursor: null }) })
+  const native = await f.client.sessionHistoryPage(session.agentSessionId)
+  expect(native.items[0]?.conversation?.adoptedInput?.key).toEqual(created.creation.initialInputKey)
+  const { projected, originals } = await reading(f, session)
+  expect(userRecord(originals, body).inputRef).toEqual(created.creation.initialInputKey)
+  expect(projected.inputs).toHaveLength(1)
+  expect(projected.inputs[0]).toMatchObject({ content: body, inputRef: created.creation.initialInputKey })
+  expect(projected.inputs[0]?.records.map(record => record.original.kind).sort()).toEqual(['captured', 'native'])
+
+  const edited = wire.replace('./preview.png', './another.png')
+  nativeItems = [historyItem('edited-startup', edited, metadata.createdAt + 1)]
+  const changed = await f.client.sessionHistoryPage(session.agentSessionId)
+  expect(changed.items[0]?.conversation?.adoptedInput).toBeUndefined()
+  expect((await reading(f, session)).projected.inputs).toHaveLength(2)
   f.noReplacement()
 })
 

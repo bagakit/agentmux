@@ -1,4 +1,4 @@
-import { parseAgentMuxMessageFrame } from '../src/agent-message-render.js'
+import { parseAgentMuxMessageFrame, parseAgentMuxMessagePrefix } from '../src/agent-message-render.js'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -14,6 +14,9 @@ import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import { acpActor } from '../src/providers/acp-owner.js'
+import { consumeConversationWindowPage } from '../src/conversation-changes.js'
+import { projectConversationWindow } from '../src/conversation.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 
 const exec = promisify(execFile)
 const entry = (relative: string) => fileURLToPath(new URL(relative, import.meta.url))
@@ -447,7 +450,9 @@ it('opens and rejoins one ACP Session, then awaits an exact resume before bindin
     const initialInput = await until(calls, value => value.length >= 3, 'the original launch draft on the restarted Core')
     expect(initialInput.map(call => call.method)).toEqual(['initialize', 'session/new', 'session/prompt'])
     expect(initialInput[2]).toMatchObject({ pid: nativePid, params: { sessionId: 'fixture-original-acp-session',
-      prompt: [{ type: 'text', text: expect.stringMatching(/Original creation draft$/u) }] } })
+      prompt: [{ type: 'text', text: expect.any(String) }] } })
+    expect(parseAgentMuxMessagePrefix((initialInput[2]!.params as { prompt: { text: string }[] }).prompt[0]!.text))
+      .toMatchObject({ body: 'Original creation draft', declaredHumanMessageId: expect.any(String) })
     expect(saved?.creation?.initialInputKey).toEqual(initialKey)
     expect((await core.inspectAgentPromptSubmission(initialKey!))?.admission).toMatchObject({
       inputKey: initialKey, intent: { message: { userContent: 'Original creation draft' }, prompt: (initialInput[2]!.params as { prompt: { text: string }[] }).prompt[0]!.text }, native: { outcome: 'admitted', requestId: initialInput[2]!.id }
@@ -524,7 +529,9 @@ it('opens and rejoins one ACP Session, then awaits an exact resume before bindin
       record => record?.admission?.native?.outcome === 'admitted', 'the original durable ACP input acknowledgement')
     const promptRequest = promptCalls[3]!
     expect(promptRequest).toMatchObject({ pid: nativePid, method: 'session/prompt',
-      params: { sessionId: 'fixture-original-acp-session', prompt: [{ type: 'text', text: 'Original structured request' }] } })
+      params: { sessionId: 'fixture-original-acp-session', prompt: [{ type: 'text', text: expect.any(String) }] } })
+    expect(parseAgentMuxMessageFrame((promptRequest.params as { prompt: { text: string }[] }).prompt[0]!.text))
+      .toMatchObject({ body: 'Original structured request', declaredHumanMessageId: expect.any(String) })
     expect(originalPromptReceipt?.admission?.native).toMatchObject({ outcome: 'admitted', requestId: promptRequest.id })
     expect(originalPromptReceipt?.admission?.native).not.toHaveProperty('turnId')
     expect(JSON.parse((await submit()).stdout).result.record.admission.native).toEqual(originalPromptReceipt?.admission?.native)
@@ -688,6 +695,73 @@ it('opens and rejoins one ACP Session, then awaits an exact resume before bindin
   }
 }, 65_000)
 
+
+it('joins the identified first message from a Launcher creation to Antigravity history over the public conversation reader', async () => {
+  const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
+    ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
+  const core = await scope.client()
+  let original: { agentSessionId: string; run: AgentMuxRunRef } | undefined
+  try {
+    const trace = join(scope.root, 'native-requests.ndjson')
+    const release = join(scope.root, 'startup-ready')
+    await writeFile(release, '')
+    const executorId = 'startup-acp'
+    const nativeSessionId = '829bc99d-fcb4-4ce3-8c7c-679b38b9c207'
+    await core.configureHostExecutor({ executorId, config: {
+      providerId: 'antigravity', label: 'ACP startup fixture', command: entry('./fixtures/acp-run-cli.mjs'), args: [],
+      env: { ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release, ACP_RUN_NATIVE_HISTORY_ID: nativeSessionId }, injectAgentMuxGuide: false
+    } })
+    const state = await new AgentMuxSpatialStateStore(join(scope.env.AGENTMUX_STATE_DIRECTORY!, 'spatial-state.json')).read()
+    const { spaceId, zoneId } = state!.graph.bindings[0]!
+    const options = join(scope.root, 'launch-options.json')
+    await writeFile(options, JSON.stringify({ interaction: 'acp' }))
+    const cli = [entry('../bin/amux'), '--endpoint', `unix:${scope.socketPath}`]
+    const body = 'Read the original [Image 1: "./preview.png"]'
+    const opened = await exec(process.execPath, [...cli, 'agent', 'open', '--space', spaceId, '--zone', zoneId, '--new-tab',
+      '--executor', executorId, '--launch-options', options, '--operation-id', 'original-startup', '--prompt', body], { env: scope.env })
+      .catch(error => {
+        if (!error.stdout) throw error
+        return { stdout: String(error.stdout) }
+      })
+    const opening = JSON.parse(opened.stdout)
+    expect(opening.ok).toBe(true)
+    const { agent } = opening.result
+    const agentSessionId = agent.agentSessionId as string
+    const run = { runId: agent.runId as string }
+    original = { agentSessionId, run }
+    await until(() => core.readAgentSession(agentSessionId), session => session?.nativeHandle?.sessionId === nativeSessionId,
+      'the original Antigravity history source')
+    const promptCalls = async () => (await readFile(trace, 'utf8')).trim().split('\n')
+      .map(line => JSON.parse(line) as RecordedRequest).filter(request => request.method === 'session/prompt')
+    const sent = await until(promptCalls, calls => calls.length > 0, 'the unchanged ACP startup dispatch', 8_000)
+    const wire = (sent[0]!.params as { prompt: Array<{ text: string }> }).prompt[0]!.text
+    const readHistory = () => core.sessionHistoryPage(agentSessionId, { limit: 5 }).catch(error => {
+      if (!String(error).includes('ENOENT')) throw error
+      return undefined
+    })
+    const native = await until(readHistory, page => !!page?.items.some(item => item.kind === 'assistant-message'), 'the original startup input in Antigravity history')
+    expect(await promptCalls()).toHaveLength(1)
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ body, declaredHumanMessageId: expect.any(String) })
+    const page = await settledConversationOpening(input => core.readAgentConversation(input), { hostId: 'local', agentSessionId, limit: 30 })
+    try {
+      const read = consumeConversationWindowPage(page)
+      if (read.kind !== 'complete') throw new Error('Expected the original bounded conversation')
+      const { inputs } = projectConversationWindow(read.snapshot)
+      expect(inputs).toHaveLength(1)
+      expect(inputs[0]).toMatchObject({ content: body })
+      expect(inputs[0]?.records.map(record => record.original.kind).sort()).toEqual(['captured', 'native'])
+      expect(native?.items.find(item => item.kind === 'user-message')?.conversation?.adoptedInput?.key).toEqual(inputs[0]?.inputRef)
+    } finally {
+      if (page.window.view) await core.releaseConversationView({ hostId: 'local', agentSessionId, view: page.window.view })
+    }
+  } finally {
+    try {
+      if (original) await core.stopAgent(original.agentSessionId, original.run, { operationId: 'stop-original-startup' }).catch(() => {})
+    } finally {
+      await scope.cleanup()
+    }
+  }
+}, 45_000)
 
 it.each(['native', 'file-references', 'unavailable'] as const)('sends the original ACP image input as %s when its resources allow it', async delivery => {
   const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),

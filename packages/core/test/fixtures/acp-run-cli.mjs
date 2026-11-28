@@ -133,7 +133,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     pendingPrompt = undefined
   } else if (method === 'session/prompt' && params.sessionId === sessionId && typeof id === 'string' && !pendingPrompt) {
     const draft = params.prompt?.[0]?.text
-    if (draft?.endsWith('Original creation draft') || draft?.endsWith('Original resumed draft') || draft?.includes('Read the original ')) {
+    if (draft?.endsWith('Original creation draft\n</msg></amux>') || draft?.endsWith('Original resumed draft') || draft?.includes('Read the original ')) {
       if (process.env.ACP_RUN_NATIVE_HISTORY_ID) {
         const directory = join(homedir(), '.gemini', 'antigravity-cli', 'brain', sessionId, '.system_generated', 'logs')
         mkdirSync(directory, { recursive: true })
@@ -146,7 +146,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({ stopReason: 'end_turn' })
     } else {
       pendingPrompt = id
-      if (draft === 'Original structured request') {
+      if (draft?.endsWith('Original structured request\n</msg></amux>')) {
         configuration[0].currentValue = 'native-ask'
         configuration[1].currentValue = 'native-active'
         configuration[1].options[0].options = [{ value: 'native-large', name: 'Large' }]
