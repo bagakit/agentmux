@@ -18,7 +18,7 @@ import { rendererPerformance } from '../src/renderer/src/lib/renderer-performanc
 import * as topics from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
-import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
+import { replaceSessionPresentation, sessionPresentationById, sessionTakeoverPresentations, uniqueSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { nativeHistoryFixture } from '../../../packages/core/test/fixtures/native-history-session'
@@ -31,16 +31,20 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({
 const dom = composerDOM()
 const speakerMetadataReads = { count: 0 }
 const sessionNotificationChecks: string[] = []
+let sessionIndexVisits = 0
 const speakerFixtureCleanup: Array<() => unknown | Promise<unknown>> = []
 beforeEach(() => {
   speakerMetadataReads.count = 0
   sessionNotificationChecks.length = 0
+  sessionIndexVisits = 0
   vi.stubGlobal('__agentmuxConversationSpeakerMetadataRead', () => speakerMetadataReads.count++)
   vi.stubGlobal('__agentmuxSessionNotificationCheck', (id: string) => sessionNotificationChecks.push(id))
+  vi.stubGlobal('__agentmuxSessionIndexVisit', () => { sessionIndexVisits++ })
 })
 afterEach(async () => {
   Reflect.deleteProperty(globalThis, '__agentmuxConversationSpeakerMetadataRead')
   Reflect.deleteProperty(globalThis, '__agentmuxSessionNotificationCheck')
+  Reflect.deleteProperty(globalThis, '__agentmuxSessionIndexVisit')
   if (speakerFixtureCleanup.length) { await dom.render(null); for (const close of speakerFixtureCleanup.splice(0).reverse()) await close() }
 })
 const browser = { id: 'browser', browserId: 'browser', kind: 'browser' as const,
@@ -122,10 +126,11 @@ for (const count of [1, 32, 100]) it(`production mounted ${count} retained Pane/
   expect([...dom.container.querySelectorAll('.ProseMirror')]).toEqual(editors)
 })
 
-it('hidden working observations advance the original clock without committing either retained consumer', async () => {
+it.each([0, 480])('hidden working observations advance the original clock without committing either retained consumer (%i unrelated directory entries)', async extraCount => {
   const session = composerSession('background-working')
   const others = Array.from({ length: 31 }, (_, index) => composerSession(`retained-neighbour-${index}`))
-  useAppStore.setState({ sessions: [session, ...others], agentComposerDrafts: { [session.id]: 'Original input draft' },
+  const directory = Array.from({ length: extraCount }, (_, index) => composerSession(`directory-${index}`))
+  useAppStore.setState({ sessions: [session, ...others, ...directory], agentComposerDrafts: { [session.id]: 'Original input draft' },
     timelines: {}, viewModes: { [session.id]: 'terminal' }, recoveryCandidates: [], pendingAgentLaunches: {} })
   const scene = (visible: boolean) => <>{[session, ...others].map(item => <SessionPane key={item.id} sessionId={item.id}
     surfaceKind="agent" interactiveResize={false} visible={visible && item === session} linkOrigin={{ workspaceId: 'workspace' }} />)}</>
@@ -139,6 +144,8 @@ it('hidden working observations advance the original clock without committing ei
   expect(editor?.textContent).toBe('Original input draft')
   expect(dom.container.querySelector('button[aria-label="Interrupt the current turn"]')).not.toBeNull()
   const before = rendererPerformance.snapshot().consumers
+  expect(sessionIndexVisits).toBeGreaterThanOrEqual(32 + extraCount)
+  sessionIndexVisits = 0
   sessionNotificationChecks.length = 0
   const started = performance.now()
   for (let index = 1; index <= 8; index++) await publish(index)
@@ -148,7 +155,9 @@ it('hidden working observations advance the original clock without committing ei
     paneCommits: after.sessionPane.hidden.commits - before.sessionPane.hidden.commits,
     composerChecks: after.composer.hidden.checks - before.composer.hidden.checks,
     composerCommits: after.composer.hidden.commits - before.composer.hidden.commits }
-  console.log('HIDDEN_WORKING_COST ' + JSON.stringify({ events: 8, panes: 32, elapsedMs, sessionRowsChecked: sessionNotificationChecks.length, ...changes }))
+  console.log('HIDDEN_WORKING_COST ' + JSON.stringify({ events: 8, panes: 32, sessions: 32 + extraCount, elapsedMs,
+    sessionRowsChecked: sessionNotificationChecks.length, indexRowsVisited: sessionIndexVisits, ...changes }))
+  expect(sessionIndexVisits, 'an exact row update does not rebuild the presentation directory').toBe(0)
   expect(sessionNotificationChecks).toEqual(Array.from({ length: 8 }, () => session.id))
   expect(useAppStore.getState().sessions[0]?.status.observedAt).toBe(start + 8)
   expect(useAppStore.getState().sessions[0]?.control).toBe(session.control)
@@ -165,6 +174,34 @@ it('hidden working observations advance the original clock without committing ei
   expect(checks().commits).toBeGreaterThan(beforeWaiting.commits)
   expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
   expect(dom.draft(session.id)).toBe('Original input draft')
+})
+
+it('Session presentation positions retain duplicate order and read the current row and takeovers', () => {
+  const first = composerSession('duplicate'), standalone = composerSession('standalone')
+  const takeover: typeof first = { ...first, label: 'Taking over', creation: {
+    createOperationId: 'takeover-creation', createdRun: first.control.run, initialPrompt: 'not-requested',
+    takeover: { nature: null, source: { hostId: 'local', runtimeId: 'original-runtime', agentSessionId: 'original-session',
+      run: { runId: 'original-run' }, organization: null }, destination: { owner: { runtimeId: 'local-runtime' },
+      address: { spaceId: null, zoneId: null, workspaceId: 'workspace', displayWorkspaceId: 'workspace',
+        groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' }, organization: null } }
+  } }
+  const original = [first, standalone, takeover]
+  const originalIndex = sessionPresentationById(original)
+  expect([...originalIndex.values()]).toEqual([takeover, standalone])
+  expect(uniqueSessionPresentation(original, first.id)).toBeNull()
+  expect(sessionTakeoverPresentations(original)).toEqual([takeover])
+  const changed = { ...takeover, label: 'Latest original label' }
+  const next = replaceSessionPresentation(original, takeover, changed)
+  expect(sessionPresentationById(next).get(first.id)).toBe(changed)
+  expect(uniqueSessionPresentation(next, first.id)).toBeNull()
+  expect(sessionTakeoverPresentations(next)[0]).toBe(changed)
+  expect(originalIndex.get(first.id)).toBe(takeover)
+  const restored = replaceSessionPresentation(next, changed, first)
+  expect(sessionTakeoverPresentations(restored)).toEqual([])
+  const moved = replaceSessionPresentation(restored, first, takeover)
+  expect(sessionTakeoverPresentations(moved)).toEqual([takeover])
+  expect(sessionPresentationById(moved).get(first.id)).toBe(first)
+  expect(uniqueSessionPresentation([...moved.slice(1)].reverse(), first.id)).toBe(first)
 })
 
 it('compares the published collection when a Session replacement skips its predecessor', async () => {

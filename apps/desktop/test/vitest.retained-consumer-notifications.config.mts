@@ -9,6 +9,16 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
   name: 'retained-consumer-source-qualification', enforce: 'pre', transform(original, id) {
     const path = relative(base.root!, id.split('?')[0]!), hash = (value: string) => createHash('sha256').update(value).digest('hex')
     let code = original
+    if (path === 'apps/desktop/src/renderer/src/lib/session-presentation.ts') {
+      const traversal = 'if (byId.has(id)) duplicates.add(id)'
+      assert.equal(code.split(traversal).length - 1, 1)
+      code = code.replace(traversal, traversal + '\n      ;(globalThis as any).__agentmuxSessionIndexVisit?.()')
+      if (process.env.AGENTMUX_SESSION_INDEX_INVERSE === 'rebuild-after-replacement') {
+        const transfer = 'sessionIndexes.set(updated, new SessionPresentationIndex(updated, positions))'
+        assert.equal(code.split(transfer).length - 1, 1)
+        code = code.replace(transfer, 'void positions')
+      }
+    }
     if (path === 'apps/desktop/src/renderer/src/lib/session-presentation.ts' && process.env.AGENTMUX_PANE_STATUS_TIME_INVERSE) {
       assert.equal(process.env.AGENTMUX_PANE_STATUS_TIME_INVERSE, 'restore-timed-status')
       const anchor = 'if (previous.status !== next.status) {'
