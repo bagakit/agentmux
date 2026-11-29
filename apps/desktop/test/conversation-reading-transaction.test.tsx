@@ -145,8 +145,19 @@ it('changing the content of a fixed presentation slot does not recheck unchanged
   range.selectNodeContents(text)
   selection.removeAllRanges()
   selection.addRange(range)
+  await act(async () => { document.dispatchEvent(new Event('selectionchange')) })
   const queries = vi.spyOn(thread, 'querySelectorAll')
+  // A fresh selection read after a DOM write can force synchronous layout in
+  // Chromium. A label-only commit must not revalidate the mounted records.
+  const getSelection = window.getSelection.bind(window)
+  let afterCommit = 0
+  const sample = vi.spyOn(window, 'getSelection').mockImplementation(() => {
+    if (thread.textContent?.includes('Updated adjacent control')) afterCommit++
+    return getSelection()
+  })
   await x.render(true, 'Updated adjacent control')
+  sample.mockRestore()
+  expect(afterCommit).toBe(0)
   expect(x.view().reading!.records).toBe(records)
   expect(thread.textContent).toContain('Updated adjacent control')
   expect(selection.getRangeAt(0)).toBe(range)

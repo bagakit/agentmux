@@ -4,7 +4,7 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
-const owners = ['packages/client-ui/src/lib/use-conversation-view.ts', 'packages/client-ui/src/lib/use-conversation-record-layout.ts']
+const owners = ['packages/client-ui/src/lib/use-conversation-view.ts', 'packages/client-ui/src/lib/use-conversation-record-layout.ts', 'packages/client-ui/src/components/ConversationView.tsx']
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-reading-transaction', plugins: [...base.plugins ?? [], {
   name: 'original-reading-transaction-proof', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
@@ -19,6 +19,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-reading-tr
       'lose-parked-intent': [owners[0]!, 'pending: parked?.pending ?? null', 'pending: null as PendingFrame | null'],
       'return-global-document': [owners[1]!, 'const ownerDocument = root.current?.ownerDocument', 'const ownerDocument = globalThis.document'],
       'rebuild-admitted-layout': [owners[1]!, 'if (candidate?.source === sourceKey', 'if (false && candidate?.source === sourceKey'],
+      'recheck-label-only': [owners[2]!, 'layout.root, layout.candidatePlacements,', 'layout.root, frame,'],
       'scan-same-placements': [owners[1]!, 'prior !== null && prior.placements !== incoming', 'prior !== null && prior.frame !== frame']
     }
     const edit = mutation ? edits[mutation] : undefined
