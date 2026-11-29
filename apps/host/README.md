@@ -14,11 +14,11 @@ For external chat, [Host composition](src/connections.ts) supplies the [credenti
 
 ## Starting the Host
 
-The compiled entry is `apps/host/dist/index.js` (`pnpm --filter @agentmux/host build`). The trusted launcher passes the namespace through environment variables; the Host never infers one from the cwd or from another path.
+The compiled entry is `apps/host/dist/index.js` (`pnpm --filter @agentmux/host build`). The trusted launcher normally passes the namespace through the environment. The Host never infers one from the cwd or from another path.
 
 | Variable | Required | What it enables |
 | --- | --- | --- |
-| `AGENTMUX_AGENT_SESSION_STORE` | Yes | Absolute path of the Agent Session Store. An optional `--store` argument must name the same file. The device identity, Relay key pair and other Host state are kept next to it. |
+| `AGENTMUX_AGENT_SESSION_STORE` | Unless using `--local-store` | Absolute path of the Agent Session Store. An optional `--store` argument must name the same file. The device identity, Relay key pair and other Host state are kept next to it. |
 | `AGENTMUX_RUNTIME_DIRECTORY` | No | Directory of the public endpoint `control.sock`; defaults to Core's runtime directory |
 | `AGENTMUX_HOST_CONFIGURATION_PATH` | No | Absolute path of the client AppConfig file. Enables Goals, schedules and continuous progress, Mote presence, spatial Agent control, the Tailcat listener and the remote Hosts saved in that file. Local automation and Mote resources can also use `AGENTMUX_MOTE_CONFIGURATION_PATH`. The remote Host directory reads `AGENTMUX_HOST_CONFIGURATION_PATH` independently of connector startup. |
 | `AGENTMUX_CONNECTOR_DIRECTORY` | No | Absolute directory for the connection database and credential owner. Without it (and without the Mote configuration), the Host hosts no connectors. |
@@ -27,7 +27,9 @@ The compiled entry is `apps/host/dist/index.js` (`pnpm --filter @agentmux/host b
 | `AGENTMUX_RELAY_GATEWAY_CONFIGURATION_PATH` | No | Configuration for [embedding a gateway in this Host](../../packages/relay/README.md#embed-in-an-agentmux-core) |
 | `AGENTMUX_MOBILE_BUILD_DIRECTORY` | No | Built phone web page; defaults to `apps/mobile/dist` next to the Host build |
 
-For a fresh namespace, after building the workspace packages:
+The [Desktop resource probe](../desktop/scripts/measure-desktop-resources.mjs) supplies its private Store through `--local-store` alone. This form requires an absolute path and excludes `--store`. It skips the phone listener and its retry timer. Mobile access reports unavailable. Explicit gateway and outbound Relay settings still apply, so the probe starts with a private environment and no Relay configuration.
+
+To start a regular Host in a fresh namespace, build the workspace packages and run the following command.
 
 ```sh
 AGENTMUX_AGENT_SESSION_STORE=/abs/state/sessions.json \
