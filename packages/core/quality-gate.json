@@ -80,7 +80,8 @@
     "passive-hook-load": "packages/core/test/launch-scoped-hook.test.ts",
     "input-correlation": "packages/core/test/performance-input-correlation.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
-    "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts"
+    "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts",
+    "native-input-listener-cost": "packages/core/test/native-listener-cost.test.ts"
   },
   "coverage": {
     "performance": [
@@ -119,7 +120,8 @@
       "native-read-policy",
       "passive-hook-load",
       "input-correlation",
-      "knowledge-consolidation"
+      "knowledge-consolidation",
+      "native-input-listener-cost"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -147,7 +149,8 @@
       "managed-account-preflight",
       "hosted-input-owner",
       "hosted-exact-read",
-      "input-correlation"
+      "input-correlation",
+      "native-input-listener-cost"
     ],
     "disk": [
       "session-metadata-cas",
@@ -182,5 +185,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "844ec3a15abda56c71cb82a0cf1336d2738aa12a9c547f1dda04fa1b2398bddd"
+  "revision": "0303734bb0d3df437b92f239ad3478ed9dd49472ada63a6f45fd798a633fb275"
 }

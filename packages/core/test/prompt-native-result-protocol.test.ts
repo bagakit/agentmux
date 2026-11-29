@@ -13,7 +13,8 @@ import { runSourceObjectCli } from './helpers/source-object-cli.js'
 const machine = vi.hoisted(() => ({ endpoint: '' }))
 // Kernel discovery is the explicit deterministic port; the original built-in
 // Provider's prepare/verify/send, WS bytes and saved-history parser are real.
-vi.mock('../src/agent-native-process.js', () => ({
+vi.mock('../src/agent-native-process.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/agent-native-process.js')>(),
   nativeProcessBirth: async (pid: number) => `original-private-kernel-${pid}`,
   nativeProcessTcpListeners: async () => [{ processId: 4321, endpoint: machine.endpoint }]
 }))
