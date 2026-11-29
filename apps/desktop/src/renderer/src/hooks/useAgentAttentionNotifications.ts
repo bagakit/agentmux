@@ -62,6 +62,8 @@ export function useAgentAttentionNotifications(): void {
         if (!disposed) { badgeCount = count; badgeFailureKey = undefined }
       } catch (error) {
         if (!disposed) {
+          // The Dock may have changed before its reply was lost. Reassert even the previous count.
+          badgeCount = undefined
           badgeFailureKey ??= mintObjectId()
           reportError(new Error(
             'Updating the Dock badge did not complete. Agent attention remains visible in this window; the next Agent status update will retry.',
