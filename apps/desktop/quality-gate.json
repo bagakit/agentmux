@@ -250,7 +250,10 @@
     "capsule-runtime-recovery": "apps/desktop/test/capsule-runtime-recovery.test.tsx",
     "runtime-preflight": "apps/desktop/test/package-ui-runtime-preflight.test.ts",
     "composer-original-input-retry": "apps/desktop/test/workbench-input-archive.test.tsx",
-    "survey-page-location": "apps/desktop/test/survey-browser-preferences.test.tsx"
+    "survey-page-location": "apps/desktop/test/survey-browser-preferences.test.tsx",
+    "recall-author-visibility": "apps/desktop/test/note-file-surface.test.tsx",
+    "recall-card-receipts": "apps/desktop/test/recall-knowledge-cards.test.tsx",
+    "recall-reading-points": "apps/desktop/test/conversation-landmarks.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -383,7 +386,9 @@
       "retained-activity-cost",
       "terminal-search-visibility",
       "host-executor-probe",
-      "terminal-write-attribution"
+      "terminal-write-attribution",
+      "recall-author-visibility",
+      "recall-card-receipts"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -570,7 +575,10 @@
       "host-executor-probe",
       "terminal-write-attribution",
       "capsule-runtime-recovery",
-      "composer-original-input-retry"
+      "composer-original-input-retry",
+      "recall-author-visibility",
+      "recall-card-receipts",
+      "recall-reading-points"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -603,8 +611,9 @@
       "retained-activity-cost",
       "mounted-input-release",
       "terminal-search-visibility",
-      "terminal-write-attribution"
+      "terminal-write-attribution",
+      "recall-card-receipts"
     ]
   },
-  "revision": "4e17ad1b93a224aed9a2cca59443f5af20cccb17fffb90043c716c8b183f1420"
+  "revision": "a96da69b6e0efda4611afe9cb58d500f882ab16a710822f8fa56b4804db84e1b"
 }

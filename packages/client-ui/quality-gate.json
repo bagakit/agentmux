@@ -51,7 +51,9 @@
     "terminal-replay-payload": "apps/desktop/test/runtime-controller.test.ts",
     "mobile-terminal-reader": "apps/mobile/test/terminal-reader.test.ts",
     "conversation-page-retry": "apps/desktop/test/conversation-source-page-retry.test.tsx",
-    "conversation-view-admission": "apps/desktop/test/conversation-reader-cutover.test.tsx"
+    "conversation-view-admission": "apps/desktop/test/conversation-reader-cutover.test.tsx",
+    "note-author-runs": "apps/desktop/test/note-block-authors.test.tsx",
+    "note-author-visibility": "apps/desktop/test/note-file-surface.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -85,7 +87,8 @@
       "terminal-replay-payload",
       "mobile-terminal-reader",
       "conversation-page-retry",
-      "conversation-view-admission"
+      "conversation-view-admission",
+      "note-author-visibility"
     ],
     "fluency": [
       "conversation-frames",
@@ -126,7 +129,9 @@
       "reply-workspace-images",
       "terminal-replay-contention",
       "conversation-page-retry",
-      "conversation-view-admission"
+      "conversation-view-admission",
+      "note-author-runs",
+      "note-author-visibility"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -135,5 +140,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "08e03e09f3d6a9fc5ded55a705dcfcd0c33751e8e052eb9258b8e18422780cdb"
+  "revision": "e7ec9d466c4cc73543cc2dcdfa2c5bb6db152df749ea825999c1f2c250d47153"
 }
