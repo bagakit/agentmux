@@ -6,6 +6,8 @@
 
 Run `node apps/mobile/scripts/fixtures/mobile-product-redesign/capture-ui.mjs` from the repository root. `--baseline` records missing current-product actions while retaining the actual fallback selection as a baseline; it never signs candidate completion. The command prints a private receipt beneath `.tmp/mobile-product-redesign/`.
 
+`--attachment-draft` 在真实 MobileApp 中点发送、等上传回执时改写新稿。用原设备目录重开独立 Chromium 进程，核对新稿、原文、原上传操作和未提交输入，触摸展开窄屏深色与标准亮色的原文入口。使用受控上传等待，不调用真实账号，不模拟手机系统杀进程。
+
 `--topic-directory-search` 在真实 MobileApp 的未展开分类中查找位于原目录末尾的 Topic。两组同名分类按原 Space 归属区分。采集读取中、部分、未知、确认无命中、直接命中及原工作面，触摸清除及重查保原输入焦点。受控公共回执保留精确请求及返回事实，单次搜索只读一次跨分类目录。`--mutation=topic-search-only-open-branches` 用错误分类取代原全目录调用，实际产品必须在冷查询断言失败。公共服务与编译 CLI 的原目录缺口回执另由 `topic-knowledge-owner.test.ts` 验证。
 
 `--topic-directory-rework` 补测空查询的分类首次加载与重查、首次全目录部分回执中已读分类命中的保留，以及标题和摘要都相同的 Topic 如何用原分类来源区分。实际点击后核对保存的分类和 Topic 标识，窄屏与宽屏复拍并核对按键、返回和调整窗口均未新增原查询读取。宽屏保留打开的原工作面时再次遇到分类缺口，重查只补原分类读，原工作面仍挂载且可见。
