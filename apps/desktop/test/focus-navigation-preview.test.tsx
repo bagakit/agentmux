@@ -3,10 +3,11 @@ import { act, createElement, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentTimelineSnapshot } from '@agentmux/core'
-import { agentActivityRemainingMs } from '@agentmux/core/agent-status'
+import { agentActivityRemainingMs, msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import { observeAgentSession } from '../src/renderer/src/lib/agent-observation'
+import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { useAgentStatusDecay, nextAgentStatusDecayDelayMs } from '../src/renderer/src/lib/agent-status-decay'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
@@ -125,6 +126,78 @@ function activeAgent(id: string, observedAt: number) {
   } }
 }
 
+async function appendClockTimeline(target: ReturnType<typeof agent>, revision: number) {
+  await act(async () => {
+    vi.advanceTimersByTime(1)
+    const item = { ...timeline(target.id, 'assistant_message', `Result ${revision}`).items[0]!, id: `item-${revision}` }
+    const mutation = { type: 'append' as const, agentSessionId: target.id, item }
+    const [normalized] = applyAgentTimelineMutation([], mutation)
+    useAppStore.getState().applyEvent({ type: 'core', hostId: target.hostId, event: {
+      type: 'agent-timeline', agentSessionId: target.id, sourceHostId: target.hostId, revision, mutation,
+      stream: { epoch: 'clock-timeline', revision, sequence: revision, origin: 'beginning', gaps: [] },
+      position: { id: item.id, firstSequence: revision, sequence: revision, revision: conversationRevision(normalized!) },
+      evidence: { source: 'native-hook', observedAt: Date.now(), run: target.control.run }
+    } })
+  })
+}
+
+it.each([1, 64, 256])('keeps the window clock off %i unrelated rows after a committed timeline update', async count => {
+  const now = Date.now(), target = activeAgent('clock-target', now)
+  let rows = 0, statuses = 0
+  const peers = Array.from({ length: count }, (_, index) => {
+    const peer = agent(`neighbor-${index}`, 'running')
+    return { ...peer, get kind() { rows++; return peer.kind }, get status() { statuses++; return peer.status } }
+  })
+  await act(async () => root.render(<OriginalStatusOwner />))
+  await act(async () => useAppStore.setState({ sessions: [...peers, target], timelines: {} }))
+  const delay = agentActivityRemainingMs(observeAgentSession(target, now), now)
+  // Establish the real event routing index before measuring subsequent clock publications.
+  await appendClockTimeline(target, 1)
+  expect(rows).toBeGreaterThanOrEqual(count)
+  expect(statuses).toBeGreaterThanOrEqual(count)
+  rows = statuses = 0
+  for (let revision = 2; revision <= 5; revision++) await appendClockTimeline(target, revision)
+  const latest = useAppStore.getState()
+  expect(latest.timelines[target.id]?.revision).toBe(5)
+  expect(latest.sessions[count]?.updatedAt).toBe(now + 5)
+  expect({ rows, statuses }).toEqual({ rows: 0, statuses: 0 })
+  await act(async () => vi.advanceTimersByTime(delay - 5))
+  expect(useAppStore.getState().sessions[count]).not.toBe(latest.sessions[count])
+  expect(useAppStore.getState().sessions[count]).toEqual(latest.sessions[count])
+})
+
+it('reschedules working evidence without native activity and preserves waiting and failure across former deadlines', async () => {
+  const target = agent('status-only', 'working')
+  const ttl = msUntilSemanticStatusStale(target.status, Date.now())
+  expect(ttl).toBeGreaterThan(10)
+  await act(async () => useAppStore.setState({ sessions: [target], timelines: {} }))
+  await act(async () => root.render(<OriginalStatusOwner />))
+  const current = () => useAppStore.getState().sessions[0]!.status
+  const advance = async (ms: number) => act(async () => { vi.advanceTimersByTime(ms) })
+  const observe = async (state: 'working' | 'error' | 'waiting') => {
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: target.hostId, event: {
+      type: 'agent-status', agentSessionId: target.id, state,
+      evidence: { source: 'native-hook', observedAt: Date.now(), run: target.control.run }
+    } }))
+    expect(current().state).toBe(state)
+  }
+  await appendClockTimeline(target, 1)
+  await advance(ttl - 2)
+  await observe('working')
+  await advance(1)
+  expect(current().state).toBe('working')
+  await advance(ttl - 1)
+  expect(current().state).toBe('running')
+  for (const state of ['waiting', 'error'] as const) {
+    await observe('working')
+    await advance(1)
+    await observe(state)
+    const retained = current()
+    await advance(ttl)
+    expect(current()).toBe(retained)
+  }
+})
+
 it('keeps the native activity deadline across accepted timeline updates with no new activity evidence', async () => {
   const now = Date.now()
   const target = activeAgent('clock-target', now)
@@ -138,18 +211,7 @@ it('keeps the native activity deadline across accepted timeline updates with no 
   schedule.mockClear()
 
   for (let revision = 1; revision <= 32; revision++) {
-    await act(async () => {
-      vi.advanceTimersByTime(1)
-      const item = { ...timeline(target.id, 'assistant_message', `Result ${revision}`).items[0]!, id: `item-${revision}` }
-      const mutation = { type: 'append' as const, agentSessionId: target.id, item }
-      const [normalized] = applyAgentTimelineMutation([], mutation)
-      useAppStore.getState().applyEvent({ type: 'core', hostId: target.hostId, event: {
-        type: 'agent-timeline', agentSessionId: target.id, sourceHostId: target.hostId, revision, mutation,
-        stream: { epoch: 'clock-timeline', revision, sequence: revision, origin: 'beginning', gaps: [] },
-        position: { id: item.id, firstSequence: revision, sequence: revision, revision: conversationRevision(normalized!) },
-        evidence: { source: 'native-hook', observedAt: Date.now(), run: target.control.run }
-      } })
-    })
+    await appendClockTimeline(target, revision)
   }
   const latest = useAppStore.getState()
   expect(latest.sessions[0]?.updatedAt).toBe(now + 32)
@@ -206,7 +268,7 @@ it('expires every due native activity when a window timer wakes after both deadl
   expect(expiredSecond).toEqual(second)
 })
 
-it('expires native activity through the original window owner without changing facts or polling after expiry', async () => {
+it.each(['one row', 'a new roster'])('expires native activity after replacing %s without changing facts or polling after expiry', async replacement => {
   const neighbor = agent('unchanged-neighbor', 'running'), observedAt = Date.now()
   const session = activeAgent('native-current', observedAt)
   await act(async () => useAppStore.setState({ sessions: [session, neighbor], timelines: {} }))
@@ -216,7 +278,9 @@ it('expires native activity through the original window owner without changing f
   const delay = agentActivityRemainingMs(observeAgentSession(session, observedAt), observedAt); expect(delay).toBeGreaterThan(0)
   await act(async () => vi.advanceTimersByTime(delay - 1)); expect(focus().querySelector('[data-focus-count="working"]')).not.toBeNull()
   const newer = { ...session, currentActivity: { ...session.currentActivity, sequence: 2, observedAt: Date.now() } }
-  await act(async () => useAppStore.setState({ sessions: [newer, neighbor] }))
+  await act(async () => useAppStore.setState(({ sessions }) => ({
+    sessions: replacement === 'one row' ? replaceSessionPresentation(sessions, session, newer) : [newer, neighbor]
+  })))
   await act(async () => vi.advanceTimersByTime(2)); expect(focus().querySelector('[data-focus-count="working"]')).not.toBeNull()
   const remaining = agentActivityRemainingMs(observeAgentSession(newer, Date.now()), Date.now())
   await act(async () => vi.advanceTimersByTime(remaining))
