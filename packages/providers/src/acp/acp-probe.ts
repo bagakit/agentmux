@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { JSONRPCErrorException } from 'json-rpc-2.0'
 import { acpRecord as record, AcpTransportFailure as AcpProbeFailure, initializeAcp, launchAcp,
@@ -60,13 +61,26 @@ export function readAcpHandshake(value: unknown, acceptsV1VersionTwo?: AcpV1Vers
   }
 }
 
-function readListResponse(value: unknown): void {
+async function readListResponse(value: unknown, workspacePath: string, signal: AbortSignal): Promise<void> {
   const sessions = record(value)?.sessions
-  if (!Array.isArray(sessions) || !sessions.every(item => {
+  if (!Array.isArray(sessions)) throw new AcpProbeFailure('invalid-response')
+  const aliases = new Set<string>()
+  for (const item of sessions) {
     const session = record(item)
-    return typeof session?.sessionId === 'string' && session.sessionId.length > 0 &&
-      typeof session.cwd === 'string' && isAbsolute(session.cwd)
-  })) throw new AcpProbeFailure('invalid-response')
+    if (typeof session?.sessionId !== 'string' || !session.sessionId ||
+        typeof session.cwd !== 'string' || !isAbsolute(session.cwd)) throw new AcpProbeFailure('invalid-response')
+    if (session.cwd !== workspacePath) aliases.add(session.cwd)
+  }
+  // Let the executing filesystem resolve links and case. Never normalize across a symlink.
+  if (!aliases.size) return
+  const directory = (path: string) => stat(path, { bigint: true }).catch(() => null)
+  const target = await directory(workspacePath)
+  if (!target?.isDirectory() || !target.ino) throw new AcpProbeFailure('invalid-response')
+  for (const path of aliases) {
+    signal.throwIfAborted()
+    const actual = await directory(path)
+    if (!actual?.isDirectory() || actual.dev !== target.dev || actual.ino !== target.ino) throw new AcpProbeFailure('invalid-response')
+  }
 }
 
 function failure(error: unknown, fallback: AcpProbeFailureReason) {
@@ -100,7 +114,10 @@ export function createAcpProbe(services: AcpWireServices, launch: AcpLaunch, acc
         const handshake = readAcpHandshake(await observe(signal => initializeAcp(child, signal)), acceptsV1VersionTwo, expectedAgentName)
         if (!handshake.sessions.list) return { handshake, service: { state: 'unsupported' as const, stage: 'session/list' as const } }
         try {
-          readListResponse(await observe(signal => child.request('session/list', { cwd: input.workspacePath }, signal)))
+          await observe(async signal => {
+            const page = await child.request('session/list', { cwd: input.workspacePath }, signal)
+            await services.observeRead(readListResponse(page, input.workspacePath, signal), signal)
+          })
           return { handshake, service: { state: 'ready' as const, stage: 'session/list' as const } }
         } catch (error) {
           input.signal?.throwIfAborted()
