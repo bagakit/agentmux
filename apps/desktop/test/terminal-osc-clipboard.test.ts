@@ -137,15 +137,22 @@ describe('OSC host actions through the production write path', () => {
 
   const coloredLine = '\x1b[31m' + '条'.repeat(17) + '\x1b[0m\r\n'
   it.each([
-    ...[8, 1024, 65536].map(size => ({ name: 'bracketed logs', size, readsPerChunk: 2,
+    ...[8, 1024, 65536].map(size => ({ name: 'bracketed logs', size, readsPerChunk: 2, searchesPerChunk: 3,
       text: '[ok] ' + 'x'.repeat(size - 7) + '\r\n' })),
-    ...[1, 21333].map(count => ({ name: 'UTF-8 containing 9D', size: 3 * count, readsPerChunk: 1,
+    ...[1, 21333].map(count => ({ name: 'UTF-8 containing 9D', size: 3 * count, readsPerChunk: 1, searchesPerChunk: 3,
       text: '条'.repeat(count) })),
-    ...[1, 1024].map(count => ({ name: 'colored CRLF lines', size: 62 * count, readsPerChunk: 3,
-      text: coloredLine.repeat(count) }))
-  ])('bounds JS byte reads for $name in $size-byte live writes', async ({ text, size, readsPerChunk }) => {
+    ...[1, 1024].map(count => ({ name: 'colored CRLF lines', size: 62 * count, readsPerChunk: 3, searchesPerChunk: 3,
+      text: coloredLine.repeat(count) })),
+    ...[32, 4096].flatMap(size => ['[INFO] ', 'P '].map(prefix => ({
+      name: 'colored ' + prefix + 'logs', size, readsPerChunk: 16, searchesPerChunk: 6,
+      text: '\x1b[31m' + prefix + 'x'.repeat(size - 11 - prefix.length) + '\x1b[0m\r\n'
+    }))),
+    // A search per color change would bounce through indexOf twelve times.
+    { name: 'dense CSI', size: 60, readsPerChunk: 60, searchesPerChunk: 5, text: '\x1b[0mP'.repeat(12) }
+  ])('bounds JS byte reads for $name in $size-byte live writes', async ({ text, size, readsPerChunk, searchesPerChunk }) => {
     view = terminalFixture()
-    const raw = new TextEncoder().encode(text)
+    // Neither adjacent ESC belongs to the original typed-array view.
+    const raw = new TextEncoder().encode('\x1b' + text + '\x1b').subarray(1, -1)
     expect(raw.length).toBe(size)
     let reads = 0, searches = 0
     // Count framing work only. Native typed-array searches and xterm both receive the real bytes.
@@ -168,12 +175,23 @@ describe('OSC host actions through the production write path', () => {
     for (let i = 0; i < chunks; i++) await view.handlers.write(measured, true)
     expect(writes).toHaveBeenCalledTimes(chunks)
     expect(reads).toBeLessThanOrEqual(readsPerChunk * chunks)
-    expect(searches).toBeLessThanOrEqual(3 * chunks)
+    expect(searches).toBeLessThanOrEqual(searchesPerChunk * chunks)
     expect(view.sendInput).not.toHaveBeenCalled()
     expect(view.writeClipboard).not.toHaveBeenCalled()
     writes.mockRestore()
     await view.write('\x1b]52;c;QQ==\x07')
     expect(view.writeClipboard.mock.calls).toEqual([['A']])
+  })
+
+  it('leaves mixed CSI logs at the first non-CSI escape and keeps a trailing ESC across writes', async () => {
+    view = terminalFixture()
+    await view.write('\x1b[31m[INFO] P\x1b[0m\x1b]52;c;QQ==\x07')
+    await view.write('\x1b[31mP\x1b')
+    await view.write(']52;c;Qg==\x07')
+    await view.write('\x1b[31m[INFO]\x1b\r')
+    await view.write(']52;c;Qw==\x07\x1b]52;c;RA==\x07')
+    expect(view.writeClipboard.mock.calls).toEqual([['A'], ['B'], ['D']])
+    expect(view.sendInput).not.toHaveBeenCalled()
   })
 
   it('preserves split OSC openers, UTF-8 and CSI across ordinary bracketed output', async () => {
