@@ -38,6 +38,18 @@ export function historyFixtureClient(root: string, store: AgentMuxFileAgentSessi
     // record. Keep the entire read, including that final Store check, in the drain.
     const readRecord = client['withSessionRecordRead'].bind(client)
     client['withSessionRecordRead'] = (agentSessionId, read) => trackIo(readRecord(agentSessionId, read))
+    // View release and observation also resolve the original Session outside a record read.
+    const descriptor = client['historyDescriptor'].bind(client)
+    client['historyDescriptor'] = (...args) => trackIo(descriptor(...args))
+    // A native page may win the opening race. Releasing its view cancels
+    // delivery, while the other source can still be opening the private Store.
+    const reader = client['conversationReader'].bind(client)
+    client['conversationReader'] = async (...args) => {
+      const owner = await reader(...args)
+      const open = owner.port.capturedOpening?.bind(owner.port)
+      if (open) owner.port.capturedOpening = (...input) => trackIo(open(...input))
+      return owner
+    }
     // The queue's promise includes work already enqueued for its SQLite mutex.
     const queue = client['messageQueue']
     const withLock = queue['withLock'].bind(queue)
