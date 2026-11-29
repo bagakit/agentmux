@@ -85,6 +85,32 @@ function textResource(id = 'session-original') {
 }
 
 describe('Mobile input history consumes the original shared reader and draft owner', () => {
+  it('removes a superseded captured query in the mounted Hosted reader without changing a draft or another user input', async () => {
+    const f = await createHostedHistoryFixture('claude', 2); closeActual.push(() => f.dispose())
+    const sid = f.session.agentSessionId
+    vi.spyOn(f.client, 'statusAgent').mockRejectedValue(new Error('Declared unavailable Runtime activity observation'))
+    const reads = vi.spyOn(f.client, 'readAgentSessionHistory')
+    const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={connection} platform={createBrowserPlatform()} />)
+    await paste(view.element, 'Unsent original draft')
+    const sheet = await openHistory(view.element)
+    const entry = (index: number) => sheet.querySelector(`[data-input-history-id="captured:captured-${index}"]`)
+    await vi.waitFor(() => { expect(reads).toHaveBeenCalledTimes(2); expect(entry(3)).not.toBeNull() })
+    const pages = await Promise.all(reads.mock.results.map(result => result.value))
+    expect(pages.find(page => page.source === 'captured')!.userMessages!.map(message => message.rawId)).toContain('captured-3')
+    const publish = async (item: import('@agentmux/core').AgentTimelineItem) => Reflect.get(f.ownerClient, 'persistAndPublishTimeline').call(f.ownerClient,
+      { type: 'upsert', agentSessionId: sid, item }, { source: 'agentmux', observedAt: item.updatedAt }, 'local')
+    const updated = { ...f.captured(3, 'Corrected original'), updatedAt: 5 }
+    await act(async () => publish(updated))
+    await vi.waitFor(() => expect(entry(3)?.textContent).toContain('Corrected original'))
+    await act(async () => publish({ id: updated.id, agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+      title: 'Result', content: 'Confirmed replacement', createdAt: updated.createdAt, updatedAt: 6 }))
+    await vi.waitFor(() => expect(entry(3)).toBeNull())
+    expect(entry(2)).not.toBeNull()
+    expect(editor(view.element).textContent).toBe('Unsent original draft')
+    expect(reads).toHaveBeenCalledTimes(2)
+    await f.noControls()
+  })
+
   it.each(['answers', 'range'] as const)('actual Mobile Surface copies original native wire and fills readable %s through Hosted and Core', async variant => {
     const f = await createHostedHistoryFixture('claude', 2); closeActual.push(() => f.dispose())
     const sid = f.session.agentSessionId, recordId = 'copy-original-wire', readable = 'Readable answer 中🙂', tail = '  Original trailing part  '

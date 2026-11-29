@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { useAgentInputHistory, type InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { AgentSessionHistoryReadPage, AgentSessionUserMessage, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
+import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
+import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
@@ -639,6 +642,209 @@ it.each(['hidden', 'composer', 'mailbox', 'compact'].flatMap(surface => [2, 64, 
   await arrow('ArrowDown')
   expect(dom.draft(sid)).toBe(draft)
 })
+
+it.each(['both', 'query', 'live', 'late', 'late after clipping', 'newer query', 'window', 'search'] as const)(
+  'uses only confirmed same-source captured corrections in the mounted list and recall: %s', async mode => {
+    const sameId = 'Independent native input'
+    const older = { ...captured(1), content: 'Older original input' }
+    const user = { ...captured(2), content: 'Before correction' }
+    const corrected = { ...user, content: 'Corrected original input', updatedAt: 4 }
+    const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: user.id, sessionId: 'native-main',
+      timestamp: new Date(1).toISOString(), message: { role: 'user', content: sameId } }]), { agentSessionId: sid })
+    const closes: Array<() => unknown | Promise<unknown>> = [() => f.close()]
+    onTestFinished(async () => { for (const close of closes.reverse()) await close() })
+    await desktopConversationReadBridge(f, closes)
+    if (mode !== 'both' && mode !== 'live') vi.mocked(api.conversation.readAgentConversation)
+      .mockRejectedValue(new Error('Independent conversation reading unavailable'))
+    const session = composerSession(sid, 'claude')
+    session.control.run = f.session.run
+    for (const item of [older, user]) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item })
+    const original = await f.client.sessionTimeline(sid)
+    useAppStore.setState({ sessions: [session], timelines: { [sid]: original } })
+    const upsert = async (item: AgentTimelineItem) => {
+      const commit = await f.store.applyTimelineMutation({ type: 'upsert', agentSessionId: sid, item })
+      await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
+        ...commit, type: 'agent-timeline', sourceHostId: 'local', evidence: { source: 'user', observedAt: item.updatedAt, run: f.session.run }
+      } }))
+      expect(useAppStore.getState().timelines[sid]!.revision).toBe(commit.revision)
+    }
+    if (mode === 'newer query') await f.store.applyTimelineMutation({ type: 'upsert', agentSessionId: sid, item: corrected })
+    const queries = vi.mocked(api.sessions.readHistory)
+    const firstRead = Promise.withResolvers<AgentSessionHistoryReadPage>(), deliver = Promise.withResolvers<void>()
+    queries.mockImplementation(async (ref, input, options) => {
+      const result = mode === 'live' ? page(ref, input.source) : await f.client.readAgentSessionHistory({ ...ref, ...input }, options)
+      if (input.source === 'captured') {
+        firstRead.resolve(result)
+        if (mode.startsWith('late')) await deliver.promise
+      }
+      return result
+    })
+    await renderReading(true)
+    await openInputs()
+    await act(async () => {
+      const read = await firstRead.promise
+      if (mode !== 'live') expect(read.userMessages?.map(message => message.content))
+        .toContain(mode === 'newer query' ? corrected.content : user.content)
+      await Promise.allSettled(vi.mocked(api.conversation.readAgentConversation).mock.results.map(result => result.value))
+      if (!mode.startsWith('late')) await Promise.all(queries.mock.results.map(result => result.value))
+    })
+    const list = () => panel().querySelector('.input-history')!.textContent!
+    if (mode === 'newer query') {
+      expect(list()).toContain(corrected.content)
+      expect(list()).not.toContain(user.content)
+    } else {
+      expect(list()).toContain(user.content)
+      if (mode === 'search') {
+        await search('Before')
+        await act(async () => { await Promise.all(queries.mock.results.map(result => result.value)) })
+        expect(list()).toContain(user.content)
+        expect(list()).not.toContain(older.content)
+      }
+      if (mode === 'window') {
+        // An otherwise valid reading simply clips the old input. No replacement fact.
+        await act(async () => useAppStore.setState({ timelines: { [sid]: { ...original,
+          items: original.items.slice(1), stream: { ...original.stream!, positions: original.stream!.positions.slice(1) } } } }))
+        expect(list()).toContain(older.content)
+      } else {
+        if (mode !== 'search') {
+          await upsert(corrected)
+          expect(list()).toContain(corrected.content)
+        }
+        await upsert({ id: user.id, agentSessionId: sid, source: 'native-hook', kind: 'assistant_message',
+          content: 'Assistant replacement', updatedAt: 5, createdAt: user.createdAt, status: 'complete', title: 'Result' })
+        if (mode === 'late') {
+          deliver.resolve()
+          await act(async () => { await Promise.all(queries.mock.results.map(result => result.value)) })
+        }
+        expect(list()).not.toContain(user.content)
+        expect(list()).not.toContain(corrected.content)
+        if (mode !== 'search') {
+          const current = useAppStore.getState().timelines[sid]!
+          await act(async () => useAppStore.setState({ timelines: { [sid]: { ...current, items: [current.items[0]!],
+            stream: { ...current.stream!, positions: [current.stream!.positions[0]!] } } } }))
+          if (mode === 'late after clipping') {
+            deliver.resolve()
+            await act(async () => { await Promise.all(queries.mock.results.map(result => result.value)) })
+          }
+          expect(list()).not.toContain(user.content)
+          expect(list()).not.toContain(corrected.content)
+        }
+        if (mode === 'search') {
+          expect(list()).not.toContain(older.content)
+          expect(dom.draft(sid)).toBe(draft)
+          return
+        }
+        expect(list()).toContain(older.content)
+      }
+    }
+    if (mode !== 'live') expect(list()).toContain(sameId)
+    expect(queries).toHaveBeenCalledTimes(2)
+    await act(async () => { editor().focus(); editor().editor.commands.setTextSelection(1) })
+    await arrow('ArrowUp')
+    expect(dom.draft(sid)).toBe(mode === 'window' ? user.content : mode === 'newer query' ? corrected.content : older.content)
+    await arrow('ArrowDown')
+    expect(dom.draft(sid)).toBe(draft)
+    expect(f.controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+  })
+
+it.each(['repeat', 'extend', 'reorder', 'query only', 'restore'] as const)(
+  'keeps a superseded live input withdrawn until a newer version appears: %s', async mode => {
+    const user = captured(3), older = captured(2)
+    const timeline = originalStream([older, user])
+    const messages = inputProjection.projectSessionUserMessages({ agentSessionId: sid, timeline })
+    const first = Promise.withResolvers<void>()
+    const read = vi.fn<InputHistoryRead>(async options => {
+      const captured = options.source === 'captured'
+      if (captured) await first.promise
+      return { ...page({ hostId: 'local', agentSessionId: sid }, options.source, captured ? messages : []),
+        sourceHostId: 'local', ...(captured ? { capturedStream: timeline.stream! } : {}) }
+    })
+    const frame = { sourceHostId: 'local', epoch: timeline.stream!.epoch, agentSessionId: sid }
+    let history!: ReturnType<typeof useAgentInputHistory>
+    function Reader({ sequence }: { sequence: number }) {
+      const restored = mode === 'restore' && sequence > 3
+      const shown = sequence > 3 && mode === 'extend' ? [captured(1), older, user]
+        : sequence > 3 && mode === 'reorder' ? [user, older] : timeline.items
+      const stale = inputProjection.projectSessionUserMessages({ agentSessionId: sid, timeline: originalStream(shown) })
+      const items = sequence === 3 ? [{ ...user, kind: 'assistant_message' as const }] : restored ? timeline.items : []
+      history = useAgentInputHistory({ scope: sid, enabled: true, read, readings: [
+        ...(mode === 'query only' ? [] : [{ messages: stale, captured: { ...frame, sequence: 2, items: shown } }]),
+        { messages: restored ? messages : [], captured: { ...frame, sequence, items } }
+      ] })
+      return <output>{history.messages.map(message => message.content).join('|')}</output>
+    }
+    await dom.render(<Reader sequence={2} />)
+    if (mode !== 'query only') expect(dom.container.textContent).toContain(user.content!)
+    for (const sequence of [3, 4, 5]) {
+      await dom.render(<Reader sequence={sequence} />)
+      expect(dom.container.textContent!.includes(user.content!)).toBe(mode === 'restore' && sequence > 3)
+    }
+    first.resolve()
+    await act(async () => { await Promise.all(read.mock.results.map(result => result.value)) })
+    expect(dom.container.textContent).toContain(older.content!)
+    expect(dom.container.textContent!.includes(user.content!)).toBe(mode === 'restore')
+    if (mode === 'extend') expect(dom.container.textContent).toContain(captured(1).content!)
+    if (mode === 'repeat') {
+      await act(async () => history.search(''))
+      expect(read).toHaveBeenCalledTimes(4)
+      expect(dom.container.textContent).toBe(older.content)
+    }
+  })
+
+it.each(['restored original', 'other epoch first'] as const)(
+  'orders delayed captured facts by original source and cut: %s', async mode => {
+    const user = captured(3), timeline = originalStream([captured(2), user])
+    const messages = inputProjection.projectSessionUserMessages({ agentSessionId: sid, timeline })
+    const deliver = Promise.withResolvers<void>()
+    const read = vi.fn<InputHistoryRead>(async options => {
+      if (options.source === 'captured' && mode === 'other epoch first') await deliver.promise
+      return { ...page({ hostId: 'local', agentSessionId: sid }, options.source, options.source === 'captured' ? messages : []),
+        sourceHostId: 'local', ...(options.source === 'captured' ? { capturedStream: timeline.stream! } : {}) }
+    })
+    function Reader({ sequence, foreign }: { sequence: number; foreign?: boolean }) {
+      const restored = mode === 'restored original' && sequence === 4
+      const frame = { sourceHostId: 'local', epoch: foreign ? 'foreign' : timeline.stream!.epoch, agentSessionId: sid, sequence,
+        items: sequence === 3 ? [{ ...user, kind: 'assistant_message' as const }] : restored ? timeline.items : [] }
+      const history = useAgentInputHistory({ scope: sid, enabled: true, read, readings: [{ messages: restored ? messages : [], captured: frame }] })
+      return <output>{history.messages.map(message => message.content).join('|')}</output>
+    }
+    await dom.render(<Reader sequence={2} />)
+    if (mode === 'restored original') {
+      await wait(() => expect(dom.container.textContent).toContain(user.content!))
+      await dom.render(<Reader sequence={4} />)
+      expect(dom.container.textContent).toContain(user.content!)
+    } else await dom.render(<Reader sequence={3} foreign />)
+    await dom.render(<Reader sequence={3} />)
+    await dom.render(<Reader sequence={5} />)
+    deliver.resolve()
+    await act(async () => { await Promise.all(read.mock.results.map(result => result.value)) })
+    expect(dom.container.textContent).toContain(captured(2).content!)
+    expect(dom.container.textContent!.includes(user.content!)).toBe(mode === 'restored original')
+  })
+
+it.each(['host', 'epoch', 'older', 'unknown'] as const)(
+  'does not withdraw a captured query on a non-comparable replacement: %s', async difference => {
+    const input = captured(3)
+    const message = { ...queryMessage(input.id, input.content!), sourceRecord: {
+      record: { hostId: 'local', agentSessionId: sid, source: { kind: 'captured' as const, recordId: input.id } },
+      revision: conversationRevision(input) } }
+    const stream = originalStream([{ ...input, kind: 'assistant_message', content: 'Other record' }])
+    if (difference === 'host') stream.sourceHostId = 'other-host'
+    if (difference === 'epoch') stream.stream!.epoch = 'other-epoch'
+    stream.stream!.sequence = difference === 'older' ? 1 : 3
+    useAppStore.setState({ timelines: { [sid]: stream } })
+    vi.mocked(api.sessions.readHistory).mockImplementation(async (ref, options) => ({
+      ...page(ref, options.source, options.source === 'captured' ? [message] : []), sourceHostId: 'local',
+      ...(options.source === 'captured' && difference !== 'unknown' ? { capturedStream: {
+        epoch: 'original-captured-inputs', sequence: 2, revision: 2, origin: 'beginning' as const, gaps: [] } } : {})
+    }))
+    await renderReading(true)
+    await openInputs()
+    expect(panel().textContent).toContain(input.content!)
+    await act(async () => { editor().focus(); editor().editor.commands.setTextSelection(1) })
+    await arrow('ArrowUp')
+    expect(dom.draft(sid)).toBe(input.content)
+  })
 
 it('drops original bodies on compaction and recalls the full source without using an excerpt', async () => {
   const { reads, finish } = deferredHistory()
