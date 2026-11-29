@@ -316,6 +316,18 @@ export function normalizeAgentContinuityLaunchInput(value: unknown): AgentMuxCon
     message: { ...structuredClone(input.message), ...browserInputContextFields(input.message), ...agentInputContextCaptureProofFields(input.message) } }
 }
 
+/**
+ * Only a post-launch submission on the exact managed actor can target the
+ * previous Run. Recording a new Run would falsely attest a successful Start.
+ */
+export function continuityLaunchInputRun(operation: AgentMuxContinuityOperation): AgentMuxRunRef | undefined {
+  if (operation.newRun) return operation.newRun
+  const input = operation.launchInput, original = operation.initializationRecovery
+  return operation.trigger === 'input' && input?.delivery === 'post-launch' && !input.launchPlan && !input.receipt &&
+    original && original.run.runId === operation.previousRun.runId && original.lifecycleOperationId === input.lifecycleOperationId
+    ? original.run : undefined
+}
+
 export function normalizeAgentContinuityOperation(value: unknown): AgentMuxContinuityOperation {
   if (!value || typeof value !== 'object') throw new TypeError('Invalid continuity operation.')
   const op = value as AgentMuxContinuityOperation
@@ -367,7 +379,7 @@ export function normalizeAgentContinuityOperation(value: unknown): AgentMuxConti
   }
   if (op.launchInput) {
     const launched = normalizeAgentContinuityLaunchInput(op.launchInput)
-    if (launched.key && (launched.key.agentSessionId !== op.agentSessionId || launched.key.expectedRun.runId !== op.newRun?.runId)) throw new TypeError('Continuity launch input changed its exact Run.')
+    if (launched.key && (launched.key.agentSessionId !== op.agentSessionId || launched.key.expectedRun.runId !== continuityLaunchInputRun(op)?.runId)) throw new TypeError('Continuity launch input changed its exact Run.')
   }
   if (op.messageInput) {
     const message = normalizeAgentContinuityMessageInput(op.messageInput)

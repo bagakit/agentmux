@@ -6,7 +6,7 @@ import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
 import { completedRecoveryOnRun, isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
-import { prepareContinuityLaunchInput } from './input.js'
+import { bindContinuityLaunchInput, prepareContinuityLaunchInput } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import { matchesProviderNativeSessionTarget } from '../agent-native-locator.js'
@@ -740,6 +740,10 @@ export async function performAgentContinuity(
       managedIdentityChannel: catalog.hookStrategy.kind === 'native' && catalog.hookStrategy.installation !== 'unmanaged',
       acceptedInputBytes: run?.acceptedInputBytes }))
   if (current && run?.state !== 'running') {
+    // Input bound to the original actor is never a successor's launch prompt.
+    if (prior?.initializationRecovery && prior.launchInput?.key && !prior.newRun) throw new AgentMuxError(
+      'This input is bound to the original Run. Check its original receipt. A separate recovery can continue the Session without replaying it.',
+      'AGENT_CONTINUITY_SUPERSEDED')
     if (prior?.kind === 'reattachable' && prior.frontendReconnect?.frontendId) throw new AgentMuxError(
       'The original frontend reconnection completed. This ended Run needs a new explicit recovery operation.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
       { disposition: 'not_applied', confirmedInputBytes: null })
@@ -856,7 +860,9 @@ export async function performAgentContinuity(
     const initializedTarget = initialization?.phase === 'ready' && initialization.native.state === 'confirmed' &&
       current.nativeHandle?.kind === 'provider' && current.nativeHandle.providerId === current.providerId &&
       current.nativeHandle.sessionId === initialization.native.sessionId
-    if (receipt.initializationRecovery || initialization && !initializedTarget || current.nativeActor?.initializationControl && !initializedTarget) {
+    const managedInput = current.nativeActor?.initializationControl && receipt.trigger === 'input' && !receipt.newRun &&
+      receipt.launchInput?.state === 'prepared' && !receipt.launchInput.key && !receipt.launchInput.launchPlan
+    if (receipt.initializationRecovery || managedInput || initialization && !initializedTarget || current.nativeActor?.initializationControl && !initializedTarget) {
       try {
         const actor = current.nativeActor, original = receipt.initializationRecovery
         if (!actor?.initializationControl || !provider.reconnectTerminalFrontend || !run?.pid ||
@@ -870,6 +876,13 @@ export async function performAgentContinuity(
         receipt.initializationRecovery ??= { actorId: actor.actorId, lifecycleOperationId: actor.lifecycleOperationId, run: { ...current.run },
           previousFrontendId: frontend!.frontendId, outputAfterByte: run.latestOutputBytes,
           observation: parseTerminalFrontendObservation((({ run: _run, ...value }) => value)(frontend!)) }
+        // Freeze the actual destination before waiting. Late readiness and the live
+        // caller then settle the same post-launch claim, even after a Core restart.
+        if (managedInput && receipt.launchInput && (!prior || prior.kind === 'pending')) {
+          receipt.launchInput.delivery = 'post-launch'
+          receipt.launchInput.lifecycleOperationId = actor.lifecycleOperationId
+          bindContinuityLaunchInput(receipt, current.run)
+        }
         let next = initialization ? receipt.initializationRecovery.observation = parseTerminalFrontendObservation(
           (({ run: _run, ...value }) => value)(frontend!)) : receipt.initializationRecovery.observation
         if (!initialization || next.initialization?.phase !== 'ready') {

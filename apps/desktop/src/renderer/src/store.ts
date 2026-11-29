@@ -82,7 +82,7 @@ import { noteShareUndoRecoveryMessage, removedSavedNoteIncludes } from './lib/no
 import { fileShareSourceOperation, parseFileHistoryResult, parseFileShareResult, parseFileShareUndoResult, type FileShareUndoParams, type FileShareUndoResult, type FileShareParams, type FileShareResult, type FileWriteParams } from '@agentmux/core/files'
 import { retainFileDocument, hasFileDocumentConsumer, type NoteFileTarget } from './lib/file-document-consumers'
 import { executorEnvironmentRevision } from '../../shared/executor-probe-context'
-import { parseAgentContinuityControlInput, parseAgentContinuityControlResult, sameAgentContinuityControlInput } from '@agentmux/core/agent-session-recovery'
+import { continuityLaunchInputRun, parseAgentContinuityControlInput, parseAgentContinuityControlResult, sameAgentContinuityControlInput } from '@agentmux/core/agent-session-recovery'
 import { continuityControlKey, continuityControlRequests, readContinuityControlIntent, terminalContinuityControlRejection, type ContinuityControlIntents } from './lib/continuity-control-intent'
 import { currentContinuitySupervision } from './lib/continuity-supervision'
 import { conversationLandmarkIntentKey, type ConversationLandmarkIntents } from './lib/conversation-landmark-intent'
@@ -1210,9 +1210,9 @@ function originalResumeInputDelivery(session: SessionSnapshot, entry: AgentSteer
   const { operation, receipt } = original
   if (receipt.state === 'not-applied') return { receipt, runId: null }
   if (receipt.key?.kind !== 'prompt' || receipt.key.agentSessionId !== session.control.agentSessionId || receipt.key.submissionId !== entry.operationId ||
-      receipt.key.expectedRun.runId !== operation.newRun?.runId || !confirmedResumeInputDelivery(receipt) ||
+      receipt.key.expectedRun.runId !== continuityLaunchInputRun(operation)?.runId || !confirmedResumeInputDelivery(receipt) ||
       receipt.state === 'launch-carried' && (receipt.delivery !== 'launch' || receipt.receipt?.kind !== 'runtime-launch' ||
-        receipt.receipt.operationId !== receipt.lifecycleOperationId || receipt.receipt.run.runId !== operation.newRun.runId)) return
+        receipt.receipt.operationId !== receipt.lifecycleOperationId || receipt.receipt.run.runId !== operation.newRun?.runId)) return
   return { receipt, runId: receipt.key.expectedRun.runId }
 }
 

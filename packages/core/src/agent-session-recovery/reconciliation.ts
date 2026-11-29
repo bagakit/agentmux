@@ -212,9 +212,12 @@ export class AgentSessionRecoveryReconciler {
   }
 
   async settleContinuityPostLaunchInput(session: AgentMuxStoredAgentSession, operationId: string): Promise<AgentMuxStoredAgentSession> {
-    const observedInput = session.continuityOperations?.[operationId]?.launchInput
+    const operation = session.continuityOperations?.[operationId]
+    const observedInput = operation?.launchInput
     if (!observedInput?.key || observedInput.delivery !== 'post-launch' ||
         ['terminal-confirmed', 'native-admitted', 'not-applied'].includes(observedInput.state)) return session
+    if (!sameRun(observedInput.key.expectedRun, session.run) || !operation?.newRun &&
+        (!session.nativeActor?.initializationControl || operation?.initializationRecovery?.actorId !== session.nativeActor.actorId)) return session
     const run = await this.ports.runtime.requireCurrentAgentRun(session)
     let nativeSource: { providerId: string; nativeSessionId: string } | undefined
     if (session.nativeActor?.initializationControl) {
