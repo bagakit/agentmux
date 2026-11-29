@@ -20,6 +20,7 @@
     "focus-addressing": "apps/desktop/test/collaboration-focus-product.test.tsx",
     "focus-default-view": "apps/desktop/test/focus-settings.test.tsx",
     "focus-default-view-control": "apps/desktop/test/focus-map-motion-control.test.ts",
+    "focus-session-actions": "apps/desktop/test/session-stop-dialog-operation.test.tsx",
     "focus-addressing-restart": "apps/desktop/scripts/fixtures/focus-source-unification/task-layout-main.cjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mote-settings-disclosure": "apps/desktop/test/mote-quick-mode.test.tsx",
@@ -295,6 +296,7 @@
       "focus-card-order",
       "focus-addressing",
       "focus-addressing-restart",
+      "focus-session-actions",
       "focus-default-view",
       "focus-default-view-control",
       "focus-agent-navigation",
@@ -443,5 +445,5 @@
       "reply-workspace-images"
     ]
   },
-  "revision": "0ffc4331b348b4bbfec0ea17183a9276365a3255700375c14ef83aef67b1eb67"
+  "revision": "ba17fc75081210928ddfc8d19b742b5a0f168127a08e76f002218abb19517e25"
 }

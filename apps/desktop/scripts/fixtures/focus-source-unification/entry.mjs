@@ -37,6 +37,7 @@ const analysisHost = {id:'analysis-device',kind:'ssh',hostname:'analysis.example
 const analysisWorkspace = {...workspace,id:'device-analysis',hostId:analysisHost.id,path:'/original/device-analysis',name:'Device analysis'}
 const workspaces = [workspace, ...(window.__taskLayoutScene || agentPinsScene ? [secondary] : []), ...(agentPinsScene ? [analysisWorkspace] : []), ...branches.map(branch => branch.workspace)]
 const definitions=[['working','核对发布版本与业务数据','working','running',now],['reading','核查跨版本分析记录','working','running',now-20*60000],['interrupted','继续上次保留的分析任务','disconnected','interrupted',now]]
+if (window.__focusAddressingScene) definitions.push(['failed-report','核对投放报表','error','running',now])
 if (window.__focusPinSpacingScene) definitions.push(
   ['pin-audit','复核原始回执','done','running',now], ['pin-rollout','检查灰度发布','working','running',now],
   ['pin-coverage','确认渠道覆盖率','working','running',now], ['pin-charts','梳理图表口径','done','running',now],
@@ -45,6 +46,7 @@ if (window.__focusPinSpacingScene) definitions.push(
 )
 const sessions=definitions.map(([id,label,state,processState,at])=>({...agent,id,hostId:'local',workspacePath:agentPinsScene && id === 'interrupted' ? secondary.path : path,label,processState,status:{state,source:'native-hook',observedAt:at},semanticStatus:{state:state==='disconnected'?'working':state,source:'native-hook',observedAt:at,stateEnteredAt:at},control:{...agent.control,hostId:'local',agentSessionId:id,run:{runId:'original-run-'+id}}}))
 if (window.__taskLayoutScene) {
+ if (window.__focusAddressingScene) sessions.find(item => item.id === 'failed-report').status.detail = 'Failed'
  const interrupted = sessions.find(item => item.id === 'interrupted')
  interrupted.status.detail = 'The Runtime restarted and interrupted this Run.'
  sessions.push({...interrupted, id:'unobserved-run', label:'检查保留的原始运行', runUnobserved:true,
@@ -348,6 +350,18 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
    }) },
   }) }))
  }}
+ window.taskLayoutProof.listOperations = visible => {
+  const { sessions, agentOperations } = useAppStore.getState()
+  const next = { ...agentOperations }
+  for (const [id, kind, phase] of [['working','restart','pending'], ['coverage','restart','unconfirmed'], ['rollout','stop','failed'], ['failed-report','restart','unconfirmed']]) {
+   const { control } = sessions.find(session => session.id === id)
+   const operation = { kind, phase, control, subject:{hostId:control.hostId, agentSessionId:control.agentSessionId},
+    operationId:'original-' + kind + '-' + id, startedAt:now, message:phase === 'unconfirmed' ? '未收到原重启操作的回执。' : undefined }
+   if (visible) next[agentOperationKey(operation)] = operation
+   else delete next[agentOperationKey(operation)]
+  }
+  useAppStore.setState({ agentOperations: next })
+ }
  window.taskLayoutProof.checkpointView = async () => {
   await checkpointAgentOperations()
   return JSON.parse(localStorage.getItem('agentmux-workbench-v1')).state.focusView

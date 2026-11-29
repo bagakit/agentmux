@@ -70,16 +70,61 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
       assert.equal(await level('coverage'), 'L1')
       assert.equal(await level('reviews'), 'L1')
       assert.equal(await level('reading'), undefined)
-      await frame('addressing-list-wide', 'List and the original Agent workface')
+      const rows = () => read(`['working','coverage','audit','reviews','rollout','failed-report'].map(id => {
+        const slot = document.querySelector('[data-focus-presentation-session="' + id + '"]')
+        const title = slot.querySelector('.focus-task-list__title').getBoundingClientRect()
+        const action = slot.querySelector('[data-operation-action="details"]')
+        const rect = action?.getBoundingClientRect()
+        const guide = slot.querySelector('.focus-creation-guide')?.getBoundingClientRect()
+        const box = slot.getBoundingClientRect()
+        return { id, height:box.height, top:box.top, bottom:box.bottom, titleWidth: title.width,
+          taskState:slot.querySelector('.focus-task-list__state')?.textContent,
+          guide: guide && [guide.x, guide.top, guide.bottom], label: action?.textContent,
+          inline: rect && rect.left >= title.right - 1 && rect.right <= box.right && Math.abs(rect.y + rect.height / 2 - title.y - title.height / 2) < 3 &&
+            getComputedStyle(action).borderTopWidth === '0px' && action.scrollWidth <= action.clientWidth + 1 }
+      })`)
+      const assertInline = async before => {
+        const after = await rows()
+        result.inlineOperations ??= []
+        result.inlineOperations.push(after)
+        assert.deepEqual(after.map(item => item.height), before.map(item => item.height), 'Operation feedback must not add a row')
+        const [root, first, nested, last, stopped, failed] = after
+        assert.equal(failed.taskState, 'Failed')
+        assert.equal(failed.height, stopped.height, 'Standalone task failure does not occupy its own line')
+        assert.deepEqual([root.label, first.label, stopped.label], ['重启中','重启未确认','停止失败'])
+        assert.ok([root,first,stopped,failed].every(item => item.inline && item.titleWidth >= 42), 'Visible title and borderless operation fit the same line')
+        assert.ok(first.guide && nested.guide && !last.guide, 'Only unfinished branches have a continuing guide')
+        assert.deepEqual(first.guide, [nested.guide[0],root.bottom,nested.top])
+        assert.equal(nested.guide[2],last.top)
+      }
+      const wide = await rows()
+      await read('window.taskLayoutProof.listOperations(true)')
+      await settle()
+      await assertInline(wide)
+      await frame('addressing-list-wide', 'Pending restart, unconfirmed restart and failed stop beside their original tasks')
+      const statusButton = '[data-operation-id="original-restart-coverage"] [data-operation-action="details"]'
+      await read(`document.querySelector('${statusButton}').focus()`)
+      await key('Enter', 'Enter', 13)
+      await until('original restart details', () => read(`document.querySelector('.agent-operation-feedback__popover[data-kind="restart"]')?.textContent.includes('未收到原重启操作的回执。')`))
+      await frame('addressing-list-operation', 'Keyboard operation details use the original unconfirmed restart')
+      await key('Escape','Escape',27)
+      await until('original operation regains keyboard focus', () => read(`document.activeElement === document.querySelector('${statusButton}')`))
+      await read('window.taskLayoutProof.listOperations(false)')
       win.setContentSize(1000, 850)
       await read('window.unifiedFocusProof.theme("light")')
       await settle()
-      await frame('addressing-list-narrow', 'Compact hierarchy beside the original workface')
+      const narrow = await rows()
+      await read('window.taskLayoutProof.listOperations(true)')
+      await settle()
+      await assertInline(narrow)
+      await frame('addressing-list-narrow', 'Compact hierarchy with inline restart and stop controls')
       const toggle = '[data-focus-presentation-session="working"] .focus-creation-disclosure'
       await read(`document.querySelector('${toggle}').focus()`)
       await key('Enter', 'Enter', 13)
       await until('folded tree keeps the original parent', async () => await level('working') === 'L0' && !await level('coverage') && !await level('audit'))
+      assert.equal(await read(`document.querySelectorAll('.focus-creation-guide, [data-local-children]').length`), 0)
       await frame('addressing-list-folded', 'Keyboard folding preserves independent rows')
+      await read('window.taskLayoutProof.listOperations(false)')
       await key('Enter', 'Enter', 13)
       await until('keyboard reopens the same children', async () => await level('audit') === 'L2')
       win.setContentSize(1440, 900)
