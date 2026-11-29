@@ -162,6 +162,7 @@ export class AgentMuxSpatialStateStore {
     const resumeObservers = new Set<() => void>()
     let capturing = 0
     let capturedRevisions = new Map<string, string | null>()
+    let unconfirmed = new Map<string, string | null>()
     const observe = async (target: string): Promise<string | null | undefined> => {
       try { return await recoveryFileRevision(target) }
       catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined }
@@ -171,6 +172,7 @@ export class AgentMuxSpatialStateStore {
         capturing++
         const members: RecoverySourceMember[] = [], gaps: Array<{ sourceId: string; memberId?: string; code: string }> = []
         const revisions = new Map<string, string | null>()
+        const unknown = new Map<string, string | null>()
         try {
           let revision = 'unavailable'
           let previous: { member: RecoverySourceMember; revision: number } | undefined
@@ -203,11 +205,13 @@ export class AgentMuxSpatialStateStore {
             const stamp = revisions.get(target)
             if (stamp === undefined) continue
             const current = await observe(target)
-            // A replacement can race the last stat. Recheck a new cut once
-            // even without an event, without looping on unsupported volumes.
-            if (current === undefined ? capturedRevisions.get(target) !== stamp : current !== stamp)
+            // A previously confirmed cut cannot explain a new observation
+            // failure. Only consecutive unknowns for this same cut coalesce.
+            if (current === undefined) unknown.set(target, stamp)
+            if (current === undefined ? unconfirmed.get(target) !== stamp : current !== stamp)
               gaps.push({ sourceId, memberId: id, code: 'RECOVERY_SOURCE_CHANGED' })
           }
+          unconfirmed = unknown
           capturedRevisions = revisions
           return { revision, members, gaps }
         } finally {

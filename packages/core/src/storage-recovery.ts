@@ -403,6 +403,7 @@ export function recoveryDirectorySource(id: string, directory: string, options: 
     } } : {}),
     subscribe(changed, unavailable) {
       const watchers = new Map<string, FSWatcher>(); let active = true
+      const roots = options.watchPaths ?? [directory]
       const observe = async (selected: string): Promise<void> => {
         let attributes; try { attributes = await lstat(selected) } catch (error) { if (!absent(error)) { if (active) { unavailable?.({ sourceId: id, code: issueCode(error) }); changed() }; return } }
         const parent = dirname(selected), watched = attributes?.isDirectory() ? selected : parent, recursive = options.recursive ?? attributes?.isDirectory() ?? false
@@ -412,11 +413,16 @@ export function recoveryDirectorySource(id: string, directory: string, options: 
           const watcher = watch(watched, { recursive }, (_event, name) => {
             if (!active || !name) return
             const path = join(watched, String(name))
-            if (!options.exclude?.(path)) { changed(); for (const selected of options.watchPaths ?? [directory]) void observe(selected) }
+            // A missing owner borrows its parent watcher. Sibling activity
+            // (including recovery's own lock) cannot dirty that owner.
+            if (roots.some(root => path === root || path.startsWith(root + sep)) && !options.exclude?.(path)) {
+              changed()
+              for (const root of roots) if (path === root) void observe(root)
+            }
           }); watchers.set(key, watcher); watcher.on('error', error => { if (active) { unavailable?.({ sourceId: id, code: issueCode(error) }); changed() } })
         } catch (error) { if (active) { unavailable?.({ sourceId: id, code: issueCode(error) }); changed() } }
       }
-      for (const path of options.watchPaths ?? [directory]) void observe(path)
+      for (const path of roots) void observe(path)
       return () => { active = false; for (const watcher of watchers.values()) watcher.close(); watchers.clear() }
     }
   }
