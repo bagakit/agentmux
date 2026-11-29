@@ -182,6 +182,7 @@ export class NativeOverlaySurfaces {
         for (const region of unit) {
           if (generation !== this.generation || this.disposed) break
           let projection = this.projections.get(region.id)
+          const cold = projection === undefined
           if (!projection) {
             // Loading a projection must not claim the original input's focus.
             const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, focusOnNavigation: false } })
@@ -205,8 +206,21 @@ export class NativeOverlaySurfaces {
             paintedBounds.y === region.bounds.y && paintedBounds.width === region.bounds.width && paintedBounds.height === region.bounds.height
           projection.paintStage = 'Chrome geometry'
           projection.view.setBorderRadius(Math.round(region.radius))
+          // The original Renderer can capture a nonmodal surface while its
+          // sibling native document loads. Neither owner covers the page yet.
+          const firstFrame = cold && !modalId && region.scrim === undefined
+            ? this.window.webContents.capturePage(region.bounds) : undefined
+          void firstFrame?.catch(() => {})
           await projection.ready
-          await boundedChromePaint(this.paint(projection, Boolean(modalId)))
+          if (generation !== this.generation || !this.current(projection)) break
+          try {
+            await boundedChromePaint(this.paint(projection, Boolean(modalId), undefined, firstFrame))
+          } catch (error) {
+            if (!firstFrame || !projection.throttlingSynchronized || generation !== this.generation || !this.current(projection)) throw error
+            // Retry the same current nonmodal frame once. A late decoder from
+            // the first attempt is revoked by the next paint revision.
+            await boundedChromePaint(this.paint(projection))
+          }
         }
         if (generation !== this.generation || this.disposed) continue
         // A required pair enters in one synchronous compositor commit. Cold members
@@ -265,7 +279,7 @@ export class NativeOverlaySurfaces {
         this.window.contentView.children.includes(projection.view))
   }
 
-  private async paint(projection: Projection, deferCommit = false, sourceCurrent?: () => boolean): Promise<void> {
+  private async paint(projection: Projection, deferCommit = false, sourceCurrent?: () => boolean, firstFrame?: Promise<NativeImage>): Promise<void> {
     const revision = ++projection.revision
     if (!sourceCurrent) delete projection.framePixels
     projection.paintStage = 'Chrome document'
@@ -313,7 +327,7 @@ export class NativeOverlaySurfaces {
     }
     // This is the original Chrome only: WebContents.capturePage excludes its native Browser siblings.
     projection.paintStage = 'Original Chrome frame'
-    const image = await this.window.webContents.capturePage(projection.region.bounds)
+    const image = await (firstFrame ?? this.window.webContents.capturePage(projection.region.bounds))
     if (!this.current(projection) || revision !== projection.revision || sourceCurrent && !sourceCurrent()) return
     if (image.isEmpty()) throw new Error('Empty native Chrome frame')
     const png = image.toPNG()
@@ -550,10 +564,19 @@ export class NativeOverlaySurfaces {
             // The SDK image only detects relevant pixel changes. capturePage keeps
             // the source's exact PNG color description; unchanged subscriber pixels
             // skip capture, including callbacks caused by that readback itself.
-            const painting = this.paint(projection, false, () => this.frameCurrent(frame))
-            revision = projection.revision
-            await boundedChromePaint(painting)
-            if (this.frameCurrent(frame) && this.current(projection) && revision === projection.revision) projection.framePixels = pixels
+            const attempts = projection.region.modal ? 1 : 2
+            for (let attempt = 1; attempt <= attempts; attempt++) {
+              const painting = this.paint(projection, false, () => this.frameCurrent(frame))
+              revision = projection.revision
+              try {
+                await boundedChromePaint(painting)
+                if (this.frameCurrent(frame) && this.current(projection) && revision === projection.revision) projection.framePixels = pixels
+                break
+              } catch (error) {
+                if (!this.frameCurrent(frame) || !this.current(projection) || revision !== projection.revision) break
+                if (attempt === attempts) throw error
+              }
+            }
           } catch {
             if (this.frameCurrent(frame) && this.current(projection) && revision === projection.revision) this.frameFailed(projection)
           }
