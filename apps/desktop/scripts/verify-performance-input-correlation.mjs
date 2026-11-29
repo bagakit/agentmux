@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { isDeepStrictEqual } from 'node:util'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { provePerformanceOwner, proofRoot as root, sha } from './performance-owner-proof.mjs'
@@ -17,25 +18,28 @@ const coreTest = 'packages/core/test/performance-input-correlation.test.ts'
 const publicTest = 'packages/core/test/performance-public-diagnostics.test.ts'
 const owners = [terminal, renderer, preload, ipc, main, core, recorder, hosted, service, metrics]
 const tests = [inputTest, coreTest, publicTest, 'apps/desktop/test/performance-stage-sampler.test.ts', 'packages/core/test/performance-stage-diagnostics.test.ts']
-const mainConnection = "const client = await diagnostic.measure('connected-client', () => this.connectedClient(control.hostId, 'runtime'))\n      try { diagnostic.executionOwner(client.runtimeIdentity().instanceId) } catch { /* Diagnostic identity is optional. */ }\n      await diagnostic.measure('host-call', () => control.kind === 'agent' ? client.writeAgent({"
+const config = 'apps/desktop/scripts/lib/vitest-desktop-source.mts'
+// Write and paste share the same instrumentation. Mutate just the write method.
+const controller = readFileSync(join(root, main), 'utf8')
+const mainWrite = controller.slice(controller.indexOf('  async write(control:'), controller.indexOf('  async paste(control:'))
 const wireStage = "const encoded = encodedWire ? Object.getOwnPropertyDescriptors(input) : undefined\n  if (encoded && encoded.$agentmuxValue?.value === 'record' && Array.isArray(encoded.entries?.value) && Reflect.ownKeys(input).length === 2) {"
 const mutants = [
   ['source-sequence-reset', renderer, 'sequence: cost.started', 'sequence: 1', [coreTest]],
   ['recorder-domain-reused', renderer, 'observerId: nonce(), source:', "observerId: '11111111-1111-4111-8111-111111111111', source:", [coreTest]],
-  ['renderer-write-parent-disconnected', terminal, 'api.sessions.write(session.control, data, source, observation.parent)', 'api.sessions.write(session.control, data, source, undefined)', [inputTest]],
-  ['renderer-paste-parent-disconnected', terminal, 'api.sessions.paste(session.control, text, terminalData, observation.parent)', 'api.sessions.paste(session.control, text, terminalData, undefined)', [inputTest]],
-  ['synchronous-write-never-settles', terminal, "try { request = api.sessions.write(session.control, data, source, observation.parent) }\n          catch (error) { observation.fail(); throw error }", "try { request = api.sessions.write(session.control, data, source, observation.parent) }\n          catch (error) { throw error }", [inputTest]],
-  ['synchronous-paste-never-settles', terminal, "try { request = api.sessions.paste(session.control, text, terminalData, observation.parent) }\n            catch (error) { observation.fail(); throw error }", "try { request = api.sessions.paste(session.control, text, terminalData, observation.parent) }\n            catch (error) { throw error }", [inputTest]],
+  ['renderer-write-parent-disconnected', terminal, 'sessions.write(session.control, data, source, observation.parent)', 'sessions.write(session.control, data, source, undefined)', [inputTest]],
+  ['renderer-paste-parent-disconnected', terminal, 'sessions.paste(session.control, text, terminalData, observation.parent)', 'sessions.paste(session.control, text, terminalData, undefined)', [inputTest]],
+  ['synchronous-write-never-settles', terminal, "try { request = sessions.write(session.control, data, source, observation.parent) }\n          catch (error) { observation.fail(); throw error }", "try { request = sessions.write(session.control, data, source, observation.parent) }\n          catch (error) { throw error }", [inputTest]],
+  ['synchronous-paste-never-settles', terminal, "try { request = sessions.paste(session.control, text, terminalData, observation.parent) }\n            catch (error) { observation.fail(); throw error }", "try { request = sessions.paste(session.control, text, terminalData, observation.parent) }\n            catch (error) { throw error }", [inputTest]],
   ['preload-optional-clone-gates-input', preload, "const parent = readInputObservation(observation)\n      return ipcRenderer.invoke('sessions:write'", "const parent = observation\n      return ipcRenderer.invoke('sessions:write'", [inputTest]],
-  ['main-connection-wait-lost', main, mainConnection, mainConnection.replace("diagnostic.measure('connected-client', () => this.connectedClient(control.hostId, 'runtime'))", "this.connectedClient(control.hostId, 'runtime')"), [inputTest]],
+  ['main-connection-wait-lost', main, mainWrite, mainWrite.replace("diagnostic.measure('connected-client', () => this.connectedClient(control.hostId, 'raw-input'))", "this.connectedClient(control.hostId, 'raw-input')"), [inputTest]],
   ['main-agent-parent-disconnected', main, 'agentSessionId: control.agentSessionId, expectedRun: control.run, data, source, ...(parent ? { observation: parent } : {})', 'agentSessionId: control.agentSessionId, expectedRun: control.run, data, source', [inputTest]],
-  ['main-terminal-parent-disconnected', main, '}, parent ?? undefined))', '}, undefined))', [inputTest]],
-  ['main-trusted-window-facts-lost', ipc, 'window = currentMetricsWindow()', 'window = null', [inputTest]],
-  ['main-operation-owner-not-updated', main, 'diagnostic.executionOwner(ownerInstanceId)', 'void ownerInstanceId', [inputTest]],
+  ['main-terminal-parent-disconnected', main, 'inputClient.writeTerminalBytes(control.run, data, parent ?? undefined)', 'inputClient.writeTerminalBytes(control.run, data, undefined)', [inputTest]],
+  ['main-trusted-window-facts-lost', ipc, 'if (event.sender === contents) window = currentMetricsWindow()', 'window = null', [inputTest]],
+  ['main-operation-owner-not-updated', main, mainWrite, mainWrite.replace('diagnostic.executionOwner(client.runtimeIdentity().instanceId)', 'void client'), [inputTest]],
   ['core-agent-parent-disconnected', core, 'kind: diagnosticInput.kind, bytes: diagnosticInput.bytes, parent: diagnosticInput.parent ?? null', 'kind: diagnosticInput.kind, bytes: diagnosticInput.bytes, parent: null', [coreTest]],
-  ['core-paste-parent-disconnected', core, ": input.terminalData, 'user', 'paste', readInputObservationField(input))", ": input.terminalData, 'user', 'paste', undefined)", [inputTest]],
-  ['core-terminal-parent-disconnected', core, 'parent: readInputObservation(observation)', 'parent: null', [inputTest]],
-  ['core-execution-owner-not-updated', core, 'diagnostic.executionOwner(ownerInstanceId)', 'void ownerInstanceId', [coreTest]],
+  ['core-paste-parent-disconnected', core, ": input.terminalData, 'user', 'paste', readInputObservationField(input), call)", ": input.terminalData, 'user', 'paste', undefined, call)", [inputTest]],
+  ['core-terminal-parent-disconnected', core, 'bytes: Buffer.byteLength(data), parent: readInputObservation(observation)', 'bytes: Buffer.byteLength(data), parent: null', [inputTest]],
+  ['core-execution-owner-not-updated', core, 'diagnostic.executionOwner(this.kernel.identity().daemonInstanceId)', 'void 0', [coreTest]],
   ['core-terminal-target-owner-lost', core, 'diagnostic.executionOwner(operation.ownerInstanceId, identity.hostId)', 'diagnostic.executionOwner(identity.instanceId, identity.hostId)', [coreTest]],
   ['hosted-encode-optional-gates-input', hosted, 'args = sanitizeInputObservationArguments(method, args)', 'args = args', [coreTest]],
   ['hosted-decode-optional-gates-input', service, 'decodeHostedValue(sanitizeHostedInputInvocation(p.invocation))', 'decodeHostedValue(p.invocation)', [coreTest]],
@@ -48,7 +52,10 @@ const mutants = [
   ['active-retention-unbounded', recorder, 'if (active.size < 64)', 'if (active.size < 4096)', [coreTest]],
   ['recent-retention-unbounded', recorder, 'if (recent.length === 32)', 'if (recent.length === 4096)', [coreTest]]
 ]
-const inputs = [...owners, ...tests,
+const inputs = [...owners, ...tests, config, 'pnpm-lock.yaml',
+  'apps/desktop/src/renderer/src/lib/terminal-capability-replies.ts', 'apps/desktop/src/renderer/src/lib/terminal-osc-framing.ts',
+  'apps/desktop/test/helpers/isolate-core-environment.ts', 'packages/client-ui/src/terminal/input.ts',
+  'apps/desktop/src/renderer/src/lib/terminal-reveal.ts', 'apps/desktop/src/renderer/src/lib/terminal-paste.ts',
   'packages/core/src/types.ts', 'packages/core/src/control.ts', 'packages/core/src/index.ts', 'packages/core/src/renderer-performance.ts',
   'apps/desktop/src/shared/contracts.ts', 'apps/desktop/src/renderer/src/lib/api.ts', 'apps/desktop/src/shared/session-input-result.ts',
   'packages/core/test/helpers/input-correlation.ts', 'packages/core/test/helpers/renderer-performance.ts', 'packages/core/test/helpers/toolkit-metrics.ts',
@@ -71,7 +78,7 @@ function validate(saved) {
   assert.equal(receipt.passed, true)
   assert.deepEqual(receipt.runs.map(run => run.name), ['normal', ...mutants.map(m => m[0])])
   const normal = JSON.parse(readFileSync(join(saved.ownerDirectory, 'normal.json')))
-  assert.equal(normal.numTotalTests, 27); assert.equal(normal.numFailedTests, 0); assert.equal(normal.numPendingTests, 0)
+  assert.equal(normal.numTotalTests, 28); assert.equal(normal.numFailedTests, 0); assert.equal(normal.numPendingTests, 0)
   for (const path of owners) assert.equal(receipt.runs[0].loadedSources[join(root, path)], saved.inputs[path])
   for (const [label, path, before, after] of mutants) {
     const result = JSON.parse(readFileSync(join(saved.ownerDirectory, label + '.json')))
@@ -83,29 +90,32 @@ function validate(saved) {
   }
   const evidence = readFileSync(saved.executionEvidence, 'utf8').trim().split('\n').map(JSON.parse)
   const chain = evidence.find(row => row.case === 'actual-renderer-ipc-main-hosted-core')
+  assert.ok(chain, 'Missing Desktop input evidence from the private IPC fixture')
   assert.equal(chain.nativeCalls, 4); assert.equal(chain.nativeMetadataAbsent, true)
   assert.equal(chain.main.completed, 4); assert.equal(chain.core.completed, 4); assert.equal(chain.renderer.completed, 4)
   assert.deepEqual(chain.main.recent.map(entry => entry.parent), chain.core.recent.map(entry => entry.parent))
   assert.deepEqual(chain.main.recent.map(entry => entry.parent), chain.renderer.recent.map(entry => entry.parent))
   const publicChain = evidence.find(row => row.case === 'actual-unix-compiled-cli-typed-toolkit')
+  assert.ok(publicChain, 'Missing public CLI and Toolkit evidence')
   for (const fact of ['toolkitReceiptParsed', 'unixToolkitExact', 'cliMetricsExact', 'cliToolkitExact']) assert.equal(publicChain[fact], true)
   assert.equal(publicChain.compiledCLISHA256, saved.inputs['packages/core/dist/agentmux.js'])
   assert.ok(publicChain.diagnostics.data.main.input.recent[0].parent)
   return normal.numTotalTests
 }
-if (existsSync(locator)) {
-  const saved = JSON.parse(readFileSync(locator)), normal = validate(saved)
+const before = hashes()
+const prior = existsSync(locator) && JSON.parse(readFileSync(locator))
+if (prior && isDeepStrictEqual(prior.inputs, before)) {
+  const normal = validate(prior)
   process.stdout.write(JSON.stringify({ passed: true, exactEvidenceReused: true, normal, mutants: mutants.length, receipt: locator }) + '\n')
 } else {
-  const before = hashes()
-  const proof = provePerformanceOwner({ name: 'input-correlation', owners, tests, minimumTests: 27, mutantTests: [coreTest, inputTest], mutants,
+  const proof = provePerformanceOwner({ name: 'input-correlation', owners, tests, config, minimumTests: 28, mutantTests: [coreTest, inputTest], mutants,
     astOwners: [[terminal, '__AGENTMUX_TERMINAL_VIEW_SOURCE__']], callers: [
-      [terminal, 'rendererPerformance.beginInputRequest('], [terminal, 'api.sessions.write(session.control, data, source, observation.parent)'],
-      ['apps/desktop/src/renderer/src/lib/api.ts', 'preload.sessions.write(...args).then(unwrapSessionInputWriteResult)'],
+      [terminal, 'rendererPerformance.beginInputRequest('], [terminal, 'sessions.write(session.control, data, source, observation.parent)'],
+      ['apps/desktop/src/renderer/src/lib/api.ts', 'preload.sessions.write(...args).then(result => { unwrapSessionInputWriteResult(result) })'],
       [preload, "ipcRenderer.invoke('sessions:write'"], [ipc, "handleWithEvent('sessions:write'"], [ipc, 'args.runtime.write(session, data, source,'],
-      [main, 'this.inputPerformance.begin('], [main, "diagnostic.measure('connected-client'"], [main, 'client.writeTerminal(control.run,'],
+      [main, 'this.inputPerformance.begin('], [main, "diagnostic.measure('connected-client'"], [main, 'inputClient.writeTerminalBytes(control.run,'],
       [hosted, 'args = sanitizeInputObservationArguments(method, args)'], [service, 'decodeHostedValue(sanitizeHostedInputInvocation(p.invocation))'],
-      [core, 'this.serializeAgentInput(requestedSession,'], [core, 'this.kernel.input(session.run.runId, {'],
+      [core, 'this.serializeAgentInput(requestedSession,'], [core, 'this.kernel.openInput(runId)'], [core, 'owner.input(data)'],
       ['apps/desktop/src/renderer/src/store.ts', 'rendererPerformance.snapshot()'],
       ['packages/core/src/public-rpc.ts', "'system.metrics.get': 'metrics.get'"], ['packages/core/src/public-rpc.ts', "'toolkit.inspect': 'toolkit.get'"]
     ] })
