@@ -3223,3 +3223,17 @@ describe('a step says what it caused', () => {
     } finally { f.manager.close('b1'); createDispatch.mockReset() }
   })
 })
+
+it('original browser continuity leaves the human demonstration recording when a program is refused', async () => {
+  const recorder = new BrowserDemonstrationRecorder({ load: async () => null, save: async () => {} })
+  const { manager, contents } = await managerWithBrowser(undefined, undefined, undefined, null, recorder)
+  try {
+    manager.takeControl('b1')
+    const before = await manager.startDemonstration('b1')
+    expect(before.draft?.status).toBe('recording')
+    await expect(manager.runScript('b1', 'return await snapshot()')).rejects.toMatchObject({ code: 'BROWSER_HUMAN_CONTROL_ACTIVE' })
+    expect((await manager.getDemonstration('b1')).draft).toMatchObject({ id: before.draft!.id, status: 'recording' })
+    expect(contents.debugger.isAttached()).toBe(true)
+    expect(dispatchCalls).toEqual([])
+  } finally { manager.close('b1') }
+})
