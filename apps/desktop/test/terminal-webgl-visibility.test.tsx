@@ -14,6 +14,7 @@ import type { IBufferRange, ISelectionSnapshot } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RuntimeEvent, SessionSnapshot } from '../src/shared/contracts'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
+import { TERMINAL_LIVE_OUTPUT_BATCH_BYTES } from '@agentmux/client-ui/terminal/live-output'
 import * as terminalReplay from '@agentmux/client-ui/terminal/replay'
 import { TERMINAL_REPLAY_BATCH_BYTES, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { terminalAddonOwnerCounts, terminalResourceOwnerCounts } from '../src/renderer/src/lib/terminal-resource-owners'
@@ -45,8 +46,10 @@ const fixture = vi.hoisted(() => ({
   webgl: [] as FixtureWebgl[],
   webglImports: 0,
   webglImportGate: undefined as Promise<void> | undefined,
+  subscribe: vi.fn<(receive: (event: RuntimeEvent) => void) => void>(),
   receive: null as ((event: RuntimeEvent) => void) | null,
   attach: vi.fn(),
+  replay: vi.fn(),
   refreshAttachment: vi.fn(),
   detach: vi.fn(),
   unsubscribe: vi.fn(),
@@ -132,11 +135,13 @@ vi.mock('@xterm/addon-webgl', async () => {
 })
 vi.mock('../src/renderer/src/lib/api', () => ({ api: { sessions: {
   attach: fixture.attach,
+  replay: fixture.replay,
   refreshAttachment: fixture.refreshAttachment,
   detach: fixture.detach,
   resize: fixture.resize,
   write: fixture.write,
   onEvent: (receive: (event: RuntimeEvent) => void) => {
+    fixture.subscribe(receive)
     fixture.receive = receive
     return fixture.unsubscribe
   }
@@ -165,6 +170,7 @@ vi.mock('../src/renderer/src/lib/terminal-viewport-sync', async importOriginal =
     observeViewport() {}
     acceptOwnerSize(_size: { cols: number; rows: number }) {}
     async startLiveSynchronization() {}
+    async requestContentRedraw() { return false }
     dispose() { fixture.viewportDispose() }
   } }
 })
@@ -199,6 +205,7 @@ beforeEach(() => {
   fixture.unsubscribe.mockReset()
   fixture.detach.mockReset()
   fixture.refreshAttachment.mockReset()
+  fixture.replay.mockReset()
   fixture.write.mockResolvedValue(undefined)
   fixture.writeClipboardText.mockReset().mockResolvedValue(undefined)
   fixture.selection = undefined
@@ -727,9 +734,9 @@ it('mounts an initially hidden terminal without allocating a GPU context or obse
   expect(fixture.terminals[0]!.refresh).toHaveBeenCalledWith(0, 23)
 })
 
-function liveOutput(data: string | Uint8Array, startByte: number): RuntimeEvent {
+function liveOutput(data: string | Uint8Array, startByte: number, target: SessionSnapshot = session): RuntimeEvent {
   const dataBytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
-  return { type: 'core', hostId: 'local', event: { type: 'terminal-output', run: session.control.run,
+  return { type: 'core', hostId: 'local', event: { type: 'terminal-output', run: target.control.run,
     dataBytes,
     evidence: { outputByteRange: { startByte, endByte: startByte + dataBytes.byteLength } } } } as RuntimeEvent
 }
@@ -750,8 +757,8 @@ async function contendForReplay(count: number, rows: number, tail = 'tail') {
     const runId = 'checkpoint-' + i
     return { ...session, id: runId, control: { kind: 'terminal', hostId: 'local', runId, run: { runId } } }
   })
-  const mount = (others: SessionSnapshot[], visible = session) => root!.render([session, ...others].map(item =>
-    <TerminalView key={item.id} session={item} themeId="graphite" interactiveResize={false} visible={item === visible} autoFocus={false}
+  const mount = (others: SessionSnapshot[], visible: SessionSnapshot | null | 'all' = session) => root!.render([session, ...others].map(item =>
+    <TerminalView key={item.id} session={item} themeId="graphite" interactiveResize={false} visible={visible === 'all' || item === visible} autoFocus={false}
       linkOrigin={{ ...linkOrigin, regionId: item.id }} />))
   await act(async () => mount([]))
   await act(async () => { await vi.waitFor(() => expect(fixture.terminals[0]?.completed).toContain('before ')) })
@@ -782,6 +789,129 @@ async function contendForReplay(count: number, rows: number, tail = 'tail') {
   return { peers, mount, hidden, foreground, echo, checkpoint, start }
 }
 
+async function contendForLive(count: number) {
+  const group = await contendForReplay(count, 0)
+  await act(async () => {
+    group.start()
+    await vi.waitFor(() => expect(rendererPerformance.snapshot().terminals.filter(term => term.liveReady)).toHaveLength(count + 1))
+  })
+  expect(fixture.subscribe).toHaveBeenCalledTimes(count + 1)
+  const send = (data: string, start = 4) => group.peers.forEach((peer, index) =>
+    fixture.subscribe.mock.calls[index + 1]![0](liveOutput(data, start, peer)))
+  return { ...group, send }
+}
+
+it.each([[2, false], [12, false], [29, false], [12, true]] as const)(
+  'live contention bounds initial and subsequent batches ahead of a visible echo with %i hidden Runs (hide pending %s)', async (count, hidePending) => {
+    const { peers, mount, hidden, foreground, echo, send } = await contendForLive(count)
+    const first = '\0'.repeat(TERMINAL_LIVE_OUTPUT_BATCH_BYTES - 3) + '\x1b[5'
+    const held: Array<() => void> = []
+    for (const term of hidden) {
+      const write = term.write.bind(term)
+      vi.spyOn(term, 'write').mockImplementationOnce((data, callback) => write(data, () => held.push(callback!)))
+    }
+    const issued = () => hidden.reduce((total, term) => total + term.written.length - 1, 0)
+    const samples: { issuedAtKey: number; issuedAtWrite: number; issuedAtEcho: number; parserMs: number }[] = []
+    const key = (text: string, cursor: number) => {
+      const write = foreground.write.bind(foreground)
+      const issuedAtKey = issued(), start = performance.now()
+      vi.spyOn(foreground, 'write').mockImplementationOnce((data, callback) => {
+        const issuedAtWrite = issued()
+        write(data, () => {
+          samples.push({ issuedAtKey, issuedAtWrite, issuedAtEcho: issued(), parserMs: performance.now() - start })
+          callback?.()
+        })
+      })
+      foreground.userInput(text)
+      echo(liveOutput(text, cursor))
+    }
+    await act(async () => {
+      if (hidePending) flushSync(() => mount(peers, 'all'))
+      send(first + 'nend')
+      if (hidePending) flushSync(() => mount(peers))
+      key('w', 7)
+      await vi.waitFor(() => expect(held).toHaveLength(count))
+      await vi.waitFor(() => expect(foreground.completed).toContain('w'))
+      // All parsers request their second turn before the second key arrives.
+      const nextTask = yieldTerminalWork()
+      for (const resume of held) resume()
+      await nextTask
+      key('x', 8)
+      await vi.waitFor(() => expect(foreground.completed).toContain('x'))
+      await vi.waitFor(() => expect(fixture.write).toHaveBeenCalledTimes(count + 2))
+    })
+    expect(foreground.buffer.active.getLine(0)?.translateToString(true)).toBe('before wx')
+    expect(fixture.write).toHaveBeenNthCalledWith(1, session.control, 'w', 'user', expect.anything())
+    expect(fixture.write).toHaveBeenNthCalledWith(2, session.control, 'x', 'user', expect.anything())
+    for (const [index, term] of hidden.entries()) {
+      expect(term.completed).toEqual(['tail', first, 'nend'])
+      expect(fixture.write).toHaveBeenCalledWith(expect.objectContaining({ runId: 'checkpoint-' + index }), '\x1b[0n', 'terminal-protocol', expect.anything())
+    }
+    const destination = process.env.TERMINAL_LIVE_SAMPLES
+    if (destination) appendFileSync(destination, JSON.stringify({ count, hidePending, samples, completed: issued(), replies: fixture.write.mock.calls.length - 2 }) + '\n')
+    expect(samples.map(sample => sample.issuedAtKey)).toEqual([0, count])
+    for (const sample of samples) {
+      expect(sample.issuedAtWrite - sample.issuedAtKey).toBeLessThanOrEqual(1)
+      expect(sample.issuedAtEcho - sample.issuedAtKey).toBeLessThanOrEqual(1)
+    }
+    expect(samples[1]!.issuedAtWrite - count, 'background work progresses between visible turns').toBe(1)
+  })
+
+it.each(['history', 'empty', 'failed'])('limits simultaneous hidden backfills ahead of input and preserves the live suffix (%s)', async result => {
+  const { peers, mount, hidden, foreground, echo, send } = await contendForLive(12)
+  let release!: () => void
+  const read = new Promise<void>(resolve => { release = resolve })
+  const dataBytes = new TextEncoder().encode('\x1b[5n')
+  fixture.replay.mockImplementation(async (runId: string, startByte: number) => {
+    await read
+    if (result === 'failed') throw new Error('History read failed')
+    if (result === 'empty') return { gap: null, replay: [] }
+    return { gap: null, replay: [{ runId, dataBytes, startByte, endByte: startByte + dataBytes.length }] }
+  })
+  const write = foreground.write.bind(foreground)
+  let ahead = -1
+  vi.spyOn(foreground, 'write').mockImplementationOnce((data, callback) => write(data, () => {
+    ahead = hidden.reduce((sum, term) => sum + term.written.length - 1, 0)
+    flushSync(() => mount(peers.slice(0, -1)))
+    callback?.()
+  }))
+  await act(async () => {
+    send('live', 8)
+    await vi.waitFor(() => expect(fixture.replay).toHaveBeenCalledTimes(hidden.length))
+    release()
+    foreground.userInput('g')
+    echo(liveOutput('g', 7))
+    await vi.waitFor(() => expect(foreground.completed).toContain('g'))
+    await vi.waitFor(() => expect(hidden.slice(0, -1).filter(term => term.completed.includes('live'))).toHaveLength(hidden.length - 1))
+  })
+  expect(fixture.write).toHaveBeenCalledExactlyOnceWith(session.control, 'g', 'user', expect.anything())
+  for (const term of hidden.slice(0, -1)) expect(term.completed).toEqual(['tail', result === 'history' ? '\x1b[5n' : '\x18', 'live'])
+  const destination = process.env.TERMINAL_LIVE_SAMPLES
+  if (destination) appendFileSync(destination, JSON.stringify({ result, backfills: hidden.length, issuedAtEcho: ahead, retiredWrites: hidden.at(-1)!.written.length - 1 }) + '\n')
+  expect(ahead).toBeGreaterThanOrEqual(0)
+  expect(ahead).toBeLessThanOrEqual(1)
+  expect(hidden.at(-1)!.written).toEqual(['tail'])
+  expect(fixture.detach).toHaveBeenCalledExactlyOnceWith(peers.at(-1)!.id)
+})
+
+it('live contention promotes the revealed reader and releases retired waits', async () => {
+  const { peers, hidden, mount, send } = await contendForLive(3)
+  const order: number[] = []
+  for (const [index, term] of hidden.entries()) {
+    const write = term.write.bind(term)
+    vi.spyOn(term, 'write').mockImplementationOnce((data, callback) => { order.push(index); write(data, callback) })
+  }
+  await act(async () => {
+    send('wake')
+    flushSync(() => mount([peers[0]!, peers[2]!], peers[2]))
+    await vi.waitFor(() => expect(hidden[0]!.completed).toContain('wake'))
+    await vi.waitFor(() => expect(hidden[2]!.completed).toContain('wake'))
+  })
+  expect(order).toEqual([2, 0])
+  expect(hidden[1]!.written).toEqual(['tail'])
+  expect(fixture.detach).toHaveBeenCalledExactlyOnceWith(peers[1]!.id)
+})
+
 async function contendForHistory(count: number) {
   // Split a status query across parser batches. Replaying it must not send a live reply.
   const tail = '\0'.repeat(TERMINAL_REPLAY_BATCH_BYTES - 3) + '\x1b[5ntail'
@@ -806,6 +936,22 @@ async function contendForHistory(count: number) {
   await nextTask
   return { ...group, resumed, tail }
 }
+
+it('live contention keeps a hidden protocol reply moving during a burst of replay batches', async () => {
+  const { peers, mount, foreground, echo, resumed } = await contendForHistory(12)
+  const write = foreground.write.bind(foreground)
+  let ahead = -1
+  vi.spyOn(foreground, 'write').mockImplementationOnce((data, callback) => { ahead = resumed.length; write(data, callback) })
+  await act(async () => {
+    flushSync(() => mount(peers, null))
+    echo(liveOutput('\x1b[5n', 7))
+    await vi.waitFor(() => expect(rendererPerformance.snapshot().terminals.filter(term => term.liveReady)).toHaveLength(13))
+    await vi.waitFor(() => expect(fixture.write).toHaveBeenCalledExactlyOnceWith(session.control, '\x1b[0n', 'terminal-protocol', expect.anything()))
+  })
+  expect(resumed).toHaveLength(12)
+  expect(ahead).toBeGreaterThanOrEqual(0)
+  expect(ahead).toBeLessThanOrEqual(1)
+})
 
 it.each([2, 12])('history contention bounds work ahead of a visible echo with %i hidden Runs', async count => {
   const { hidden, foreground, echo, checkpoint, resumed, tail } = await contendForHistory(count)
@@ -1130,8 +1276,8 @@ it('sends accepted hidden output to the original write owner while ordinary time
         fixture.receive!(liveOutput(data.subarray(offset, offset + 7), 7 + offset))
         events++
       }
-      // A FIFO barrier on the original host-task owner; no ordinary timer advances.
-      await yieldTerminalWork()
+      // Queue the barrier behind the hidden live drain; no ordinary timer advances.
+      await yieldTerminalWork(undefined, 'hidden-live')
     })
     expect(events).toBeGreaterThan(1)
     expect(terminal.written.join(''), 'accepted hidden bytes must reach the original write owner without advancing a timer').toBe('before ' + text)

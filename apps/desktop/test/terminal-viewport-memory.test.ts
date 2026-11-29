@@ -50,17 +50,15 @@ describe('terminal live output batching', () => {
     expect([...queue]).toEqual([])
   })
 
-  it('keeps the first oversized chunk intact and bounds following chunks', () => {
+  it('splits an oversized live event without losing the suffix or reordering the next event', () => {
     const queue = new TerminalLiveOutputQueue()
-    queue.admit({dataBytes:new TextEncoder().encode('large123'),startByte:0,endByte:8})
-    queue.admit({dataBytes:new TextEncoder().encode('next'),startByte:8,endByte:12})
-    const result = queue.take(4)
-    expect(result.batch).toHaveLength(1)
-    expect([...queue]).toEqual([{dataBytes:new TextEncoder().encode('next'),startByte:8,endByte:12}])
-  })
-
-  it('leaves a scheduling yield between bounded live batches', () => {
-    expect(terminalView).toContain('liveOutputQueue.take()')
-    expect(terminalView).toContain('if (liveOutputQueue.length > 0) await yieldTerminalWork()')
+    const bytes = new TextEncoder()
+    queue.admit({ dataBytes: bytes.encode('large123'), startByte: 0, endByte: 8 })
+    queue.admit({ dataBytes: bytes.encode('next'), startByte: 8, endByte: 12 })
+    for (const [index, text] of ['larg', 'e123', 'next'].entries()) {
+      expect(queue.take(4).batch).toEqual([{ dataBytes: bytes.encode(text), startByte: index * 4, endByte: index * 4 + 4 }])
+    }
+    expect(queue.length).toBe(0)
+    expect(queue.byteLength).toBe(0)
   })
 })
