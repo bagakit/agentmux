@@ -117,10 +117,16 @@ function isBase64(data: string): boolean {
   return padding === 0 || (tail & (padding === 2 ? 15 : 3)) === 0
 }
 export function decodeBase64(data: string): Uint8Array {
+  return decodeBytes(data, 'owned')
+}
+function decodeBytes(data: string, storage: 'owned' | 'temporary'): Uint8Array {
   try {
-    if (isBase64(data)) return typeof globalThis.Buffer === 'function'
-      ? new Uint8Array(globalThis.Buffer.from(data, 'base64'))
-      : base64.decode(data)
+    if (isBase64(data)) {
+      if (typeof globalThis.Buffer !== 'function') return base64.decode(data)
+      const bytes = globalThis.Buffer.from(data, 'base64')
+      // Only a frame consumed synchronously may borrow Node's pooled backing store.
+      return storage === 'temporary' ? bytes : new Uint8Array(bytes)
+    }
   }
   catch { /* Noncanonical padding is also malformed protocol data. */ }
   throw new AgentMuxError('RPC bytes are not valid base64.', 'CONTROL_PROTOCOL_ERROR')
@@ -154,18 +160,22 @@ export class AgentMuxHostedTransferReader {
     if (this.id !== chunk.transferId || chunk.index !== this.index++) throw new AgentMuxError(
       'Runtime transfer sequence does not match this reader.', 'CONTROL_PROTOCOL_ERROR')
     const frameStart = performance.now()
-    const bytes = decodeBase64(chunk.dataBase64)
+    const bytes = decodeBytes(chunk.dataBase64, chunk.final ? 'temporary' : 'owned')
     hostedCarrierPerformance.frame(performance.now() - frameStart, bytes.length)
     if (bytes.length > AGENTMUX_HOSTED_TRANSFER_CHUNK_BYTES || (this.length += bytes.length) > AGENTMUX_HOSTED_TRANSFER_MAX_BYTES) {
       throw new AgentMuxError('Runtime transfer exceeds its reader budget.', 'CONTROL_PROTOCOL_ERROR')
     }
-    this.chunks.push(bytes)
-    if (!chunk.final) return undefined
+    if (!chunk.final) { this.chunks.push(bytes); return undefined }
     const valueStart = performance.now()
-    const value = new Uint8Array(this.length)
-    let offset = 0
-    for (const part of this.chunks) { value.set(part, offset); offset += part.length }
-    this.id = null; this.index = 0; this.length = 0; this.chunks = []
+    let value = bytes
+    if (this.chunks.length) {
+      value = new Uint8Array(this.length)
+      let offset = 0
+      for (const part of this.chunks) { value.set(part, offset); offset += part.length }
+      value.set(bytes, offset)
+      this.chunks = []
+    }
+    this.id = null; this.index = 0; this.length = 0
     try { return decodeHostedValue(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(value))) }
     finally { hostedCarrierPerformance.value(performance.now() - valueStart) }
   }
