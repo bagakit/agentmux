@@ -164,7 +164,7 @@ it('a ready source completes fragments and its next cut while a hidden view rele
   } finally { held.resolve(); await opening.catch(() => {}); await watch.dispose() }
 })
 
-it('refreshSources resamples both accepted cuts while the other reader still awaits native', async () => {
+it.each(['resume', 'release'] as const)('refreshSources resamples both accepted cuts while the other reader still awaits native (%s)', async finish => {
   const f = await fixture(); await captured(f, 'captured-first')
   const base = await frame(f)
   const request = { ...f.ref, view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint }
@@ -199,10 +199,17 @@ it('refreshSources resamples both accepted cuts while the other reader still awa
     expect(cut(next.snapshot, 'captured')).not.toEqual(cut(base, 'captured'))
     expect(readNative).toHaveBeenCalledTimes(2); expect(readCaptured).toHaveBeenCalledTimes(2)
     expect(signal?.aborted).toBe(false)
-    held.resolve()
-    const result = await pending
-    if (result.page) expect(consumeConversationWindowPage(result.page, undefined, base)).toMatchObject({ kind: 'complete', snapshot: { window: { id: base.window.id } } })
-    else expect(result.code).toBe('AGENT_CONVERSATION_VIEW_EXPIRED')
+    if (finish === 'release') {
+      const released = await f.rpc.call('agent.conversation.release', { ...f.ref, view: base.window.view! })
+      expect(released).toMatchObject({ viewId: base.window.id, released: true })
+      await vi.waitFor(() => expect(signal?.aborted, 'Releasing the original view must stop the displaced native read').toBe(true))
+      expect(await pending).toEqual({ page: undefined, code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+    } else {
+      held.resolve()
+      const result = await pending
+      if (result.page) expect(consumeConversationWindowPage(result.page, undefined, base)).toMatchObject({ kind: 'complete', snapshot: { window: { id: base.window.id } } })
+      else expect(result.code).toBe('AGENT_CONVERSATION_VIEW_EXPIRED')
+    }
     untouched(f)
   } finally { held.resolve(); await pending; await peer.dispose() }
 })
@@ -212,14 +219,29 @@ it('refreshSources bypasses a frozen response while its original cursor replays 
   const base = await frame(f)
   const request = { ...f.ref, view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint, maxBytes: 16 * 1024 }
   const readNative = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
+  const original = f.store.readCapturedHistory.bind(f.store)
   const readCaptured = vi.spyOn(f.store, 'readCapturedHistory')
+  const refresh = async () => {
+    const watch = await f.rpc.subscribe('agent.conversation.watch', { ...f.ref, view: base.window.view! }, { onInitial() {}, onEvent() {} })
+    const held = Promise.withResolvers<void>()
+    readCaptured.mockImplementationOnce(async (...args) => {
+      await observeRead(held.promise, args[2])
+      return original(...args)
+    })
+    try {
+      const empty = await f.rpc.call('agent.conversation.changes', { ...request, refreshSources: true }, { signal: AbortSignal.timeout(1500) })
+      expect(empty).toMatchObject({ update: 'unchanged', more: true, checkpoint: request.checkpoint })
+      held.resolve()
+      return await f.rpc.call('agent.conversation.changes', request)
+    } finally { held.resolve(); await watch.dispose() }
+  }
   const body = 'Frozen original content. '.repeat(1800)
   await captured(f, 'captured-first', body)
-  const frozen = await f.rpc.call('agent.conversation.changes', { ...request, refreshSources: true })
+  const frozen = await refresh()
   expect(frozen.window.complete).toBe(false)
   expect(frozen.items.some(item => item.kind === 'fragment')).toBe(true)
   await captured(f, 'captured-second')
-  let page = await f.rpc.call('agent.conversation.changes', { ...request, refreshSources: true })
+  let page = await refresh()
   expect(page.window.itemCount).toBe(frozen.window.itemCount + 1)
   expect(await f.rpc.call('agent.conversation.changes', { ...request, cursor: frozen.window.replay })).toEqual(frozen)
   let result = consumeConversationWindowPage(page, undefined, base)
