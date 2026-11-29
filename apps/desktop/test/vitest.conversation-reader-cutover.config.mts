@@ -14,10 +14,10 @@ const candidate = mergeConfig(base, { resolve: { alias: [
 const changes: Record<string, [string, string, string]> = {
   'reset-record-representation': ['packages/client-ui/src/lib/use-conversation-view.ts', ': prior?.processDetails', ': processDetails'],
   'page-held-navigation': ['packages/client-ui/src/lib/use-conversation-view.ts', 'if (!continuation) current.pending?.admission?.cancel()', "if (!continuation && kind !== 'older') current.pending?.admission?.cancel()"],
-  'leak-incomplete-view': ['packages/client-ui/src/lib/use-conversation-view.ts', 'responseView = { id: page.window.id, token: page.window.view ?? page.window.replay }', 'if (page.window.complete) responseView = { id: page.window.id, token: page.window.view ?? page.window.replay }'],
-  'swallow-latest-intent': ['packages/client-ui/src/lib/use-conversation-view.ts', "if (current.inFlight && (kind === 'changes' || kind === 'resume')) return current.inFlight", 'if (current.inFlight) return current.inFlight'],
+  'leak-incomplete-view': ['packages/client-ui/src/lib/use-conversation-view.ts', 'const nextLease = custody(client, ref, page.window)', 'const nextLease = page.window.complete ? custody(client, ref, page.window) : undefined'],
+  'swallow-latest-intent': ['packages/client-ui/src/lib/use-conversation-view.ts', "if (current.inFlight && (kind === 'changes' || kind === 'resume') && !readOptions.yieldLiveSource) {", 'if (current.inFlight) {'],
   'accept-superseded-read': ['packages/client-ui/src/lib/use-conversation-view.ts', 'const isCurrent = () => alive() && current.request === requestController && !requestSignal.aborted', 'const isCurrent = () => alive()'],
-  'accept-other-view': ['packages/client-ui/src/lib/use-conversation-view.ts', "if (prior && kind !== 'latest')", 'if (false && prior)'],
+  'accept-other-view': ['packages/client-ui/src/lib/use-conversation-view.ts', 'complete.window.id !== sameView.window.id || ', ''],
   'read-hidden-view': ['packages/client-ui/src/lib/use-conversation-view.ts', 'if (!active || !reference || !client) return', 'if (!reference || !client) return'],
   'lose-observer-reconnect': ['packages/client-ui/src/lib/use-conversation-view.ts', "current.retryTimer = setTimeout(() => { current.retryTimer = null; void read('resume') }, current.retryDelay)", 'current.retryTimer = setTimeout(() => { current.retryTimer = null }, current.retryDelay)'],
   'promote-unjoined-observation': ['packages/client-ui/src/components/CapturedConversationMessage.tsx', 'const expanded = choice ?? selected', 'const expanded = choice ?? true'],

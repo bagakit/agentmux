@@ -15,8 +15,8 @@ import type { AgentSessionControl } from '../src/shared/contracts'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
-import { consumeConversationWindowPage, requestRelativeConversationView, parseConversationReadPage, projectConversationWindow as projectCoreWindow,
-  type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import { consumeConversationWindowPage, originalRelativeConversationView, requestRelativeConversationView, parseConversationReadPage, projectConversationWindow as projectCoreWindow,
+  type ConversationReadRecord, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { activityReadingProps } from './helpers/activity-reading-props'
@@ -135,19 +135,37 @@ it('actual Desktop bridge consumes one original public Reader frame and same-cut
   const windowId = current.conversation.snapshot!.window.id
   expect(inspect).toHaveBeenCalled(); await flush(() => expect(changes).toHaveBeenCalled())
   await appendFile(f.path, jsonl([{ type: 'assistant', uuid: 'reply-original', sessionId: 'native-main', message: { role: 'assistant', content: [{ type: 'text', text: 'Exact later original answer' }] } }]))
+  const settled = () => flush(() => expect(current.conversation.inspect()).toMatchObject({
+    loading: false, inFlight: false, dirty: false, error: null, observationError: null,
+    watch: { binding: false, bound: true, closed: false, windowId }
+  }))
   await flush(() => expect(host.textContent).toContain('Exact later original answer'))
+  await settled()
   expect(current.conversation.snapshot!.window.id).toBe(windowId)
   expect(current.conversation.snapshot!.units.flatMap(unit => unit.records.map(originalId)).sort()).toEqual(['input-original', 'reply-original'])
   const originalObservation = await watches.mock.results.at(-1)!.value
+  const observed = watches.mock.calls.length, start = inspect.mock.calls.length
+  const accepted = current.conversation.snapshot!.window.view
+  const desktop = vi.mocked(api.conversation.readAgentConversation)
+  const issued = desktop.mock.calls.length
+  expect(originalObservation.closed.aborted).toBe(false)
   await act(async () => {
     originalObservation.dispose()
     await appendFile(f.path, jsonl([{ type: 'assistant', uuid: 'after-observer-reopen', sessionId: 'native-main', message: { role: 'assistant', content: 'Original reader reconnected without reopening the source head' } }]))
   })
   await flush(() => expect(host.textContent).toContain('Original reader reconnected without reopening the source head'))
+  await settled()
   expect(current.conversation.snapshot!.window.id).toBe(windowId)
-  expect(inspect.mock.calls.at(-1)![0].view).toBeTruthy()
+  expect(originalObservation.closed.aborted).toBe(true)
+  expect(watches.mock.calls.length).toBeGreaterThan(observed)
+  const recovery = inspect.mock.calls.slice(start).map(([input]) => input)
+  expect(recovery).toHaveLength(1)
+  expect(desktop.mock.calls[issued]![0].view).toBe(accepted)
   expect(nativeRaw).not.toHaveBeenCalled(); expect(capturedRaw).not.toHaveBeenCalled()
   const calls = inspect.mock.calls.length + changes.mock.calls.length
+  const parked = current.conversation.snapshot!.window.view
+  const reads = vi.mocked(api.conversation.readConversationChanges)
+  const before = reads.mock.calls.length, heads = inspect.mock.calls.length
   await act(async () => root.render(<Consumer control={control} active={false} />))
   await appendFile(f.path, jsonl([{ type: 'assistant', uuid: 'inactive-original', sessionId: 'native-main', message: { role: 'assistant', content: 'Inactive answer' } }]))
   await new Promise(resolve => setTimeout(resolve, 120))
@@ -155,7 +173,9 @@ it('actual Desktop bridge consumes one original public Reader frame and same-cut
   expect(host.textContent).toContain('Exact later original answer')
   await act(async () => root.render(<Consumer control={control} />))
   await flush(() => { expect(current.conversation.snapshot!.window.id).toBe(windowId); expect(host.textContent).toContain('Inactive answer') })
-  expect(inspect.mock.calls.at(-1)![0].view).toBeTruthy()
+  const resumed = reads.mock.calls[before]![0].view
+  expect(originalRelativeConversationView(resumed) ?? resumed).toBe(parked)
+  expect(inspect.mock.calls).toHaveLength(heads)
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
 
@@ -219,7 +239,11 @@ it('explicit latest supersedes an in-flight older read and rejects its late fram
   let view: ReturnType<typeof useConversationView>
   function NavigationConsumer() { view = useConversationView(api.conversation, reference, true); return <output>{view.snapshot?.window.id}</output> }
   const { root } = mount(); await act(async () => root.render(<NavigationConsumer />))
-  await flush(() => { expect(view!.snapshot?.units).toHaveLength(100); expect(view!.loading).toBe(false) })
+  await flush(() => {
+    expect(view!.snapshot?.units).toHaveLength(100)
+    expect(view!.inspect()).toMatchObject({ loading: false, inFlight: false, dirty: false, error: null,
+      watch: { binding: false, bound: true, closed: false, windowId: view!.snapshot!.window.id } })
+  })
   await act(async () => { await view!.settle() })
   const prior = view!.snapshot!, original = f.client.readAgentConversation.bind(f.client)
   let release!: () => void, entered!: () => void, returned = false, delayed = false
@@ -235,8 +259,10 @@ it('explicit latest supersedes an in-flight older read and rejects its late fram
   try {
     await act(async () => { older = view!.earlier(); await started })
     let latest!: Promise<void>
-    await act(async () => { latest = view!.refresh(); await new Promise(resolve => setTimeout(resolve, 100)) })
-    expect(inspect.mock.calls.some(([input]) => !input.cursor && !input.view), 'latest must start before the older frame returns').toBe(true)
+    await act(async () => { latest = view!.refresh() })
+    await flush(() => expect(inspect.mock.calls.some(([input]) => !input.cursor && !input.view),
+      'latest must start before the older frame returns').toBe(true))
+    expect(returned).toBe(false)
     await act(async () => { await latest })
     const accepted = view!.snapshot!
     expect(accepted.window.id).not.toBe(prior.window.id); expect(accepted.units).toHaveLength(100)
@@ -565,7 +591,14 @@ it('a replaced same-SID source epoch cannot revive a parked view by equal revisi
   await desktopBridge(f, () => [{ hostId: 'local', client: owner }])
   const { host, root } = mount(), control: AgentSessionControl = { kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run }
   await act(async () => root.render(<Consumer control={control} />))
-  await flush(() => { expect(host.textContent).toContain('Old exact source body'); expect(current.loading).toBe(false) })
+  await flush(() => {
+    expect(host.textContent).toContain('Old exact source body')
+    expect(host.textContent).toContain('Old captured body')
+    expect(current.conversation.inspect()).toMatchObject({ loading: false, inFlight: false, dirty: false,
+      watch: { binding: false, bound: true, closed: false } })
+    expect(current.conversation.snapshot!.scope.sources.some(source => source.kind === 'captured' && source.epoch)).toBe(true)
+  })
+  const replacement = vi.spyOn(other.client, 'readAgentConversation')
   const original = current.conversation.snapshot!
   await act(async () => root.render(<Consumer control={control} active={false} />))
   owner = other.client
@@ -576,9 +609,17 @@ it('a replaced same-SID source epoch cannot revive a parked view by equal revisi
   expect(current.conversation.snapshot!.sourceHostId).toBe(original.sourceHostId)
   expect(host.textContent).toContain('Old exact source body'); expect(host.textContent).not.toContain('New exact source body')
   await act(async () => { await current.refresh() })
-  await flush(() => expect(host.textContent).toContain('New exact source body'))
+  await flush(() => {
+    expect(host.textContent).toContain('New exact source body')
+    expect(host.textContent).toContain('New captured body')
+    expect(current.error).toBeNull()
+  })
   expect(current.conversation.snapshot!.scope).not.toEqual(original.scope)
-  expect(current.conversation.snapshot!.window.revision).toBe(1)
+  const heads = await Promise.all(replacement.mock.calls.flatMap(([input], index) =>
+    input.cursor || input.view ? [] : [replacement.mock.results[index]!.value]))
+  expect(heads.map(page => page.window.revision)).toEqual([1, 1])
+  expect(heads[0]!.window.id).not.toBe(heads[1]!.window.id)
+  expect(heads[1]!.window.id).toBe(current.conversation.snapshot!.window.id)
 })
 
 it('the actual Desktop consumer rejects a different valid view before comparing equal numeric revisions', async () => {
@@ -588,18 +629,28 @@ it('the actual Desktop consumer rejects a different valid view before comparing 
   const control: AgentSessionControl = { kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run }
   await act(async () => root.render(<Consumer control={control} />))
   await flush(() => { expect(host.textContent).toContain('The accepted original frame'); expect(changes).toHaveBeenCalled() })
-  await act(async () => { await current.conversation.settle(); await new Promise(resolve => setTimeout(resolve, 80)) })
-  const original = current.conversation.snapshot!, ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  await act(async () => { await current.conversation.settle() })
+  await appendFile(f.path, jsonl([{ type: 'user', uuid: 'advance-original', sessionId: 'native-main', message: { role: 'user', content: 'Later accepted record' } }]))
+  await flush(() => {
+    expect(host.textContent).toContain('Later accepted record')
+    expect(current.conversation.inspect()).toMatchObject({ inFlight: false, dirty: false, error: null })
+  })
+  const original = current.conversation.snapshot!, ref = { hostId: 'local', agentSessionId: f.session.agentSessionId, processDetails: original.processDetails! }
   const other = await f.client.readAgentConversation({ ...ref, limit: 100 })
   let wrong = await f.client.readConversationChanges({ ...ref, view: other.window.view!, checkpoint: other.window.checkpoint, limit: 100 })
-  while (wrong.window.revision < original.window.revision) wrong = await f.client.readConversationChanges({ ...ref, view: wrong.window.view!, checkpoint: wrong.window.checkpoint, limit: 100 })
+  while (wrong.window.revision < original.window.revision) {
+    const prior = wrong
+    wrong = await f.client.readConversationChanges({ ...ref, view: prior.window.view!, checkpoint: prior.window.checkpoint, limit: 100 })
+    expect(wrong.window.revision).toBeGreaterThan(prior.window.revision)
+  }
+  expect(wrong.processDetails).toBe(original.processDetails)
   expect(wrong.scope).toEqual(original.scope); expect(wrong.window.revision).toBe(original.window.revision); expect(wrong.window.id).not.toBe(original.window.id)
   // Inject a misrouted, otherwise real and codec-valid response at the Core RPC
   // service boundary. The Renderer must fence exact view identity, even at rev N.
   changes.mockResolvedValueOnce(wrong)
   await act(async () => { await current.conversation.changes() })
-  expect(current.error?.message).toContain('original conversation scope changed')
-  expect(current.conversation.snapshot).toEqual(original)
+  expect(current.conversation.snapshot).toBe(original)
+  expect(current.error).toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR', message: expect.stringContaining('original conversation scope changed') })
   expect(host.textContent).toContain('The accepted original frame')
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
