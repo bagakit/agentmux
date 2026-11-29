@@ -3,7 +3,7 @@ import { codexFrontendSocketPath, observeCodexTerminalFrontend, reconnectCodexTe
 import { fixturePath as _historyFixturePath } from "./helpers/fixture-values.js"
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtemp, writeFile, rm, readFile, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -19,6 +19,13 @@ import { CODEX_LAUNCH_OPTIONS } from '../src/providers/launch-options.js'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.unstubAllEnvs() })
+type LaunchArgs = Parameters<typeof prepareCodexManagedLaunch>
+function prepareFixtureLaunch(plan: LaunchArgs[0], lifecycle: string, context: Pick<LaunchArgs[2], 'kind' | 'prompt'>) {
+  return prepareCodexManagedLaunch(plan, lifecycle, {
+    ...context, workspacePath: dirname(plan.command), invocationArgs: plan.args
+  })
+}
+
 async function command(version = 'codex-cli 0.163.0') {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-native-plan-'))); cleanup.push(() => rm(root, { recursive: true, force: true }))
   const path = join(root, 'native-fixture')
@@ -31,7 +38,7 @@ async function command(version = 'codex-cli 0.163.0') {
 
 it.runIf(process.platform === 'darwin')('qualifies create, preserving the original Provider invocation and Electron Node contract in the final launch plan', async () => {
   const f = await command(), original = { command: f.path, args: ['--no-alt-screen', '--model', 'original-model', '--dangerously-bypass-hook-trust', '--', 'Original initial prompt'], env: { ORIGINAL_FIXTURE: 'kept' } }
-  const prepared = await prepareCodexManagedLaunch(original, 'original-lifecycle', { kind: 'create', prompt: 'Original initial prompt' })
+  const prepared = await prepareFixtureLaunch(original, 'original-lifecycle', { kind: 'create', prompt: 'Original initial prompt' })
   expect(prepared.nativeActor?.launch).toEqual({ command: original.command, args: original.args })
   expect(prepared.nativeActor?.lifecycleOperationId).toBe('original-lifecycle'); expect(prepared.nativeActor?.token).toMatch(/^[a-f0-9]{64}$/u)
   expect(prepared.nativeActor?.frontendControl).toBe(true)
@@ -45,28 +52,28 @@ it.runIf(process.platform === 'darwin')('qualifies create, preserving the origin
 
 it.runIf(process.platform === 'darwin')('keeps unsupported argv/version and unqualified resume/fork on their original TTY plan without inventing a native capability', async () => {
   const f = await command(), plan = { command: f.path, args: ['--dangerously-bypass-hook-trust'], env: {} }
-  for (const kind of ['resume', 'fork'] as const) expect(await prepareCodexManagedLaunch(plan, 'original-lifecycle', { kind })).toEqual({ plan })
+  for (const kind of ['resume', 'fork'] as const) expect(await prepareFixtureLaunch(plan, 'original-lifecycle', { kind })).toEqual({ plan })
   for (const args of [['resume'], ['resume', '--last'], ['resume', 'named-session'], ['resume', '--all'], ['resume', '00000000-0000-4000-8000-000000000001', '--unknown-flag'], ['fork', '00000000-0000-4000-8000-000000000001']]) {
-    const unsupported = { ...plan, args }; expect(await prepareCodexManagedLaunch(unsupported, 'original-lifecycle', { kind: 'resume' })).toEqual({ plan: unsupported })
+    const unsupported = { ...plan, args }; expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'resume' })).toEqual({ plan: unsupported })
   }
   for (const args of [['--add-dir', _historyFixturePath("original/workspace")], ['agents'], ['exec', 'original prompt'], ['--unknown-flag']]) {
-    const unsupported = { ...plan, args }; expect(await prepareCodexManagedLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({ plan: unsupported })
+    const unsupported = { ...plan, args }; expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({ plan: unsupported })
   }
-  for (const version of ['0.162.0', '0.172.1']) {
+  for (const version of ['0.162.0', '0.172.1', '0.177.2']) {
     const executable = await command('codex-cli ' + version), unsupported = { ...plan, command: executable.path }
-    expect(await prepareCodexManagedLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({
+    expect(await prepareFixtureLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({
       plan: unsupported, managedLaunchRelease: { state: 'unsupported', release: version }
     })
   }
 })
 
-it.runIf(process.platform === 'darwin').each(['0.171.0', '0.172.0', '0.174.0'])('qualifies Codex %s prompted creation without stranding empty terminal launches', async version => {
+it.runIf(process.platform === 'darwin').each(['0.171.0', '0.172.0', '0.174.0', '0.177.1', '0.177.4'])('qualifies Codex %s prompted creation without stranding empty terminal launches', async version => {
   const f = await command('codex-cli ' + version)
   const plan = { command: f.path, args: ['--sandbox', 'read-only'], env: {} }
-  expect(await prepareCodexManagedLaunch(plan, 'empty', { kind: 'create' })).toEqual({ plan, managedLaunchRelease: { state: 'supported', release: version } })
+  expect(await prepareFixtureLaunch(plan, 'empty', { kind: 'create' })).toEqual({ plan, managedLaunchRelease: { state: 'supported', release: version } })
   const prompt = 'Original prompt'
   const prompted = { ...plan, args: [...plan.args, '--', prompt] }
-  const prepared = await prepareCodexManagedLaunch(prompted, 'prompted', { kind: 'create', prompt })
+  const prepared = await prepareFixtureLaunch(prompted, 'prompted', { kind: 'create', prompt })
   expect(prepared).toMatchObject({ nativeActor: { lifecycleOperationId: 'prompted', initializationControl: true }, promptDelivery: 'post-launch' })
   expect(JSON.parse(prepared.plan.args[1]!)).toEqual({ command: f.path, serverConfig: [], frontendArgs: [], create: { sandbox: 'read-only' }, historyMode: 'legacy' })
 })
@@ -79,7 +86,7 @@ it.runIf(process.platform === 'darwin').each([false, true])('prepares normal Cor
     const args = ['--dangerously-bypass-hook-trust', '--no-alt-screen', '--model', 'original-model', ...permissionArgv,
       '-C', f.root, '--enable', 'original-feature', 'resume', sid, ...(withPrompt ? ['--', prompt] : [])]
     const original = { command: f.path, args, env: { ORIGINAL_FIXTURE: 'kept' } }
-    const prepared = await prepareCodexManagedLaunch(original, 'original-resume-lifecycle', { kind: 'resume', ...(withPrompt ? { prompt } : {}) })
+    const prepared = await prepareFixtureLaunch(original, 'original-resume-lifecycle', { kind: 'resume', ...(withPrompt ? { prompt } : {}) })
     expect(prepared.nativeActor?.launch).toEqual({ command: original.command, args })
     expect(prepared.nativeActor?.lifecycleOperationId).toBe('original-resume-lifecycle')
     expect(JSON.parse(prepared.plan.args[1]!)).toEqual({ command: original.command, serverConfig: ['--enable', 'original-feature'], frontendArgs: ['--dangerously-bypass-hook-trust', '--no-alt-screen'],
@@ -94,8 +101,8 @@ it.runIf(process.platform === 'darwin')('retains an exact prompt even when its t
   for (const prompt of ['--dangerously-bypass-hook-trust', '--sandbox', 'read-only']) {
     const args = ['--sandbox', 'read-only', '--ask-for-approval', 'on-request', '--dangerously-bypass-hook-trust', 'resume', sid, '--', prompt]
     const original = { command: f.path, args, env: {} }
-    const a = await prepareCodexManagedLaunch(original, 'first-resume', { kind: 'resume', prompt })
-    const b = await prepareCodexManagedLaunch(original, 'second-resume', { kind: 'resume', prompt })
+    const a = await prepareFixtureLaunch(original, 'first-resume', { kind: 'resume', prompt })
+    const b = await prepareFixtureLaunch(original, 'second-resume', { kind: 'resume', prompt })
     expect(a.nativeActor?.launch.args).toEqual(args)
     expect(JSON.parse(a.plan.args[1]!).resume).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'on-request' })
     expect(b.nativeActor?.actorId).not.toBe(a.nativeActor!.actorId)
@@ -108,19 +115,19 @@ it.runIf(process.platform === 'darwin')('does not qualify custom profile/config,
   for (const tail of [['-p', 'original-profile'], ['--config', 'approval_policy="never"'], ['--config=model="original"'],
     ['--sandbox', 'future-policy'], ['--ask-for-approval', 'future-policy'], ['-s', 'read-only', '--sandbox', 'workspace-write'], ['-a', 'never', '--ask-for-approval', 'on-request'], ['--sandbox']]) {
     const plan = { command: f.path, args: [...tail, 'resume', sid], env: {} }
-    expect(await prepareCodexManagedLaunch(plan, 'original-resume-lifecycle', { kind: 'resume' })).toEqual({ plan })
+    expect(await prepareFixtureLaunch(plan, 'original-resume-lifecycle', { kind: 'resume' })).toEqual({ plan })
   }
 })
 
 it.runIf(process.platform === 'darwin')('qualifies the configured bypass for create and transfers its exact native policy on resume', async () => {
   const f = await command(), sid = '00000000-0000-4000-8000-000000000001', flag = '--dangerously-bypass-approvals-and-sandbox'
   const create = { command: f.path, args: [flag, '--dangerously-bypass-hook-trust', '--', 'Original initial prompt'], env: {} }
-  const first = await prepareCodexManagedLaunch(create, 'original-create', { kind: 'create', prompt: 'Original initial prompt' })
+  const first = await prepareFixtureLaunch(create, 'original-create', { kind: 'create', prompt: 'Original initial prompt' })
   expect(first.nativeActor?.launch).toEqual({ command: create.command, args: create.args })
   expect(JSON.parse(first.plan.args[1]!)).toEqual({ command: create.command, serverConfig: [], frontendArgs: ['--dangerously-bypass-hook-trust'], create: { sandbox: 'danger-full-access', approvalPolicy: 'never' } })
   for (const prompt of ['Original continuation', flag]) {
     const args = [flag, '--dangerously-bypass-hook-trust', '--model', 'original-model', '-C', '.', 'resume', sid, '--', prompt]
-    const next = await prepareCodexManagedLaunch({ ...create, args }, 'original-resume', { kind: 'resume', prompt })
+    const next = await prepareFixtureLaunch({ ...create, args }, 'original-resume', { kind: 'resume', prompt })
     const actualArgs = args
     expect(next.nativeActor?.launch).toEqual({ command: create.command, args: actualArgs })
     expect(JSON.parse(next.plan.args[1]!)).toEqual({ command: create.command, serverConfig: [], frontendArgs: ['--dangerously-bypass-hook-trust'],
@@ -133,7 +140,7 @@ it.runIf(process.platform === 'darwin')('keeps duplicate or mixed bypass permiss
   for (const tail of [[flag], ['--sandbox', 'read-only'], ['--ask-for-approval', 'never'], ['--profile', 'original-profile'], ['-c', 'model="original"']]) {
     for (const args of [[flag, ...tail], [...tail, flag]]) for (const kind of ['create', 'resume'] as const) {
       const plan = { command: f.path, args: [...args, ...(kind === 'resume' ? ['resume', sid] : [])], env: {} }
-      expect(await prepareCodexManagedLaunch(plan, 'original-lifecycle', { kind })).toEqual({ plan })
+      expect(await prepareFixtureLaunch(plan, 'original-lifecycle', { kind })).toEqual({ plan })
     }
   }
 })
@@ -141,13 +148,13 @@ it.runIf(process.platform === 'darwin')('keeps duplicate or mixed bypass permiss
 it.runIf(process.platform === 'darwin')('does not strip a misplaced resume prompt or upgrade a different native version', async () => {
   const f = await command(), sid = '00000000-0000-4000-8000-000000000001', args = ['--model', 'original-model', 'resume', sid, 'Original resume prompt']
   const plan = { command: f.path, args, env: {} }
-  expect(await prepareCodexManagedLaunch(plan, 'original-resume-lifecycle', { kind: 'resume', prompt: 'Original resume prompt' })).toEqual({ plan })
+  expect(await prepareFixtureLaunch(plan, 'original-resume-lifecycle', { kind: 'resume', prompt: 'Original resume prompt' })).toEqual({ plan })
   const old = await command('codex-cli 0.162.0'), unsupported = { ...plan, command: old.path, args: ['resume', sid] }
-  expect(await prepareCodexManagedLaunch(unsupported, 'original-resume-lifecycle', { kind: 'resume' })).toEqual({
+  expect(await prepareFixtureLaunch(unsupported, 'original-resume-lifecycle', { kind: 'resume' })).toEqual({
     plan: unsupported, managedLaunchRelease: { state: 'unsupported', release: '0.162.0' }
   })
   const relative = { ...plan, args: ['-C', 'original-relative-workspace', 'resume', sid] }
-  const prepared = await prepareCodexManagedLaunch(relative, 'relative-resume-lifecycle', { kind: 'resume' })
+  const prepared = await prepareFixtureLaunch(relative, 'relative-resume-lifecycle', { kind: 'resume' })
   expect(JSON.parse(prepared.plan.args[1]!).resume.cwd).toBe('original-relative-workspace')
 })
 
@@ -262,7 +269,7 @@ it.runIf(process.platform === 'darwin').each([
   const original = { command: f.plan.command, args: [...(flag ? ['--dangerously-bypass-hook-trust'] : []),
     '--sandbox', 'read-only', '--ask-for-approval', 'on-request', '--model', 'original-model', '-C', f.root,
     'resume', f.plan.resume!.threadId, '--', prompt], env: {} }
-  const prepared = await prepareCodexManagedLaunch(original, 'original-lifecycle', { kind: 'resume', prompt })
+  const prepared = await prepareFixtureLaunch(original, 'original-lifecycle', { kind: 'resume', prompt })
   expect(prepared.nativeActor).toBeDefined()
   f.plan = JSON.parse(prepared.plan.args[1]!)
   await writeFile(f.gate, 'ready')

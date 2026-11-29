@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -14,6 +14,7 @@ import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { matchesProviderNativeSessionTarget } from '../src/agent-native-locator.js'
 import { spawn } from 'node:child_process'
+import type { AgentPromptInputKey } from '../src/agent-prompt-condition.js'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
 import { consumeConversationWindowPage, projectConversationWindow, type ConversationWindowAssembly } from '../src/conversation.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
@@ -66,7 +67,13 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
   const inputs: string[] = [], endpoint = native ? await offlineEndpoint(join(root, 'native-home'), inputs, root) : undefined
   if (endpoint) cleanups.push(async () => { for (const socket of endpoint.sockets) socket.destroy(); await new Promise<void>(resolve => endpoint.endpoint.close(() => resolve())) })
-  if (managedCreate) await appendFile(join(root, 'native-home', 'config.toml'), '\n[tui]\nresume_cwd = "current"\n')
+  if (managedCreate) {
+    // Keep the managed argv intact. Apply the same private fixture settings as the ordinary
+    // TUI in its disposable home, before the first table in the local endpoint configuration.
+    const config = join(root, 'native-home', 'config.toml')
+    const settings = privateCodexConfigArgs.filter(value => value !== '--config').join('\n')
+    await writeFile(config, settings + '\n' + await readFile(config, 'utf8') + '\n[tui]\nresume_cwd = "current"\n')
+  }
   const provider = new AgentProviderRegistry().get(native ? 'codex' : 'pi')
   const entry = join(root, 'managed-entry.mjs')
   const nativeCommand = process.env[`AGENTMUX_TEST_CODEX_BINARY_${release.replaceAll('.', '_')}`] ?? process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
@@ -222,7 +229,7 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
 }
 
 
-async function adopted(h: Awaited<ReturnType<typeof fixture>>, key: ReturnType<Awaited<ReturnType<typeof fixture>>['key']>, correlation: string) {
+async function adopted(h: Awaited<ReturnType<typeof fixture>>, key: AgentPromptInputKey, correlation: string) {
   return await vi.waitFor(async () => {
     const page = await h.client.sessionHistoryPage('original', { limit: 100 })
     const item = page.items.find(item => item.conversation?.nativeInput?.clientCorrelation === correlation)
@@ -300,8 +307,8 @@ it.runIf(process.platform === 'darwin')('Codex 0.174 coalesces each real submiss
   } finally { await h.close() }
 })
 
-it.runIf(process.platform === 'darwin')('Codex 0.171 adopts the original startup prompt once and joins the same live thread', async () => {
-  const h = await fixture('managed-create')
+it.runIf(process.platform === 'darwin').each(['0.171.0', '0.177.1', '0.177.4'])('Codex %s adopts the original startup prompt once and joins the same live thread', async version => {
+  const h = await fixture('managed-create', version)
   try {
     await h.reopen()
     const invocation = await parseAgentMuxCliInvocation(['agent', 'inspect', '--session', 'original'])
@@ -316,7 +323,8 @@ it.runIf(process.platform === 'darwin')('Codex 0.171 adopts the original startup
 const selectedImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
 
 it.runIf(process.platform === 'darwin').each([
-  ['0.172.0', 'native'], ['0.174.0', 'native'], ['0.174.0', 'file-references']
+  ['0.172.0', 'native'], ['0.174.0', 'native'], ['0.174.0', 'file-references'],
+  ['0.177.1', 'native'], ['0.177.4', 'native']
 ] as const)('Codex %s sends selected image input via %s and observes the original message', async (version, delivery) => {
   const h = await fixture('managed-create', version, undefined, true)
   try {
@@ -454,7 +462,7 @@ it.runIf(process.platform === 'darwin')('steers and queues image bytes on the ex
   } finally { release(); await h.close() }
 })
 
-it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0'])('Codex %s rejoins the original managed native thread after resume', async version => {
+it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0', '0.177.1', '0.177.4'])('Codex %s rejoins the original managed native thread after resume', async version => {
   const h = await fixture('managed-create', version)
   try {
     const resumed = await h.resumeOriginal()

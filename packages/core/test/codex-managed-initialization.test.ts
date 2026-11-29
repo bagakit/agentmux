@@ -86,10 +86,15 @@ async function fixture(options: { accountFailure?: boolean; accountInternalError
   if (options.settledError) await writeFile(rejected, 'settled original response error')
   await writeFile(executable, `#!/usr/bin/env node
 const {createRequire}=require('node:module');const {WebSocketServer}=createRequire(${JSON.stringify(import.meta.url)} )(${JSON.stringify(createRequire(import.meta.url).resolve('ws'))});
-const {appendFileSync,existsSync,writeFileSync}=require('node:fs');const args=process.argv.slice(2);
+const {appendFileSync,existsSync,renameSync,writeFileSync}=require('node:fs');const args=process.argv.slice(2);
 if(args.includes('--version')){console.log('codex-cli 0.163.0');process.exit(0)}
 if(args.includes('app-server')){
- setInterval(()=>writeFileSync(${JSON.stringify(heartbeat)},JSON.stringify({pid:process.pid,time:Date.now()})),40);
+ const beat=()=>{
+  const path=${JSON.stringify(heartbeat)};
+  writeFileSync(path+'.next',JSON.stringify({pid:process.pid,time:Date.now()}));
+  renameSync(path+'.next',path);
+ };
+ beat();setInterval(beat,40);
  let extra, effective, accountReads=0;const server=new WebSocketServer({port:0,host:'127.0.0.1'});
  server.on('connection',(socket,req)=>{if(req.headers.authorization!=='Bearer '+process.env.${CODEX_NATIVE_TOKEN_ENV})process.exit(9);
  socket.on('message',async bytes=>{const r=JSON.parse(String(bytes));appendFileSync(${JSON.stringify(log)},JSON.stringify({...r,receivedAt:performance.now()})+String.fromCharCode(10));if(!Object.hasOwn(r,'id'))return;
@@ -177,8 +182,8 @@ it.runIf(process.platform === 'darwin')('continues independent original startups
   for (const observation of await checks) {
     expect(observation.initialization).toEqual(preparing.initialization)
   }
-  const [ready, resumeReady] = await Promise.all([f, resumed].map(actor => actor.wait(value => value.initialization?.phase === 'ready')))
-  for (const observation of [ready, resumeReady]) {
+  const observations = await Promise.all([f, resumed].map(actor => actor.wait(value => value.initialization?.phase === 'ready')))
+  for (const observation of observations) {
     expect(observation.initialization).toEqual({ lifecycleOperationId: 'original-lifecycle', phase: 'ready',
       native: { state: 'confirmed', sessionId: sid } })
   }
@@ -254,7 +259,7 @@ it.runIf(process.platform === 'darwin')('retains the original running backend af
   expect(JSON.parse(await readFile(f.heartbeat, 'utf8')).pid).toBe(before.pid); expect(f.child.exitCode).toBeNull()
   await reconnectCodexTerminalFrontend(f.context, request)
   expect((await f.methods()).filter(method => method === 'thread/start')).toHaveLength(1)
-  expect((await rows(f.events)).map(row => row.args.slice(4))).toEqual([['resume', sid, '--no-alt-screen']])
+  expect((await rows(f.events)).map(row => row.args.slice(4))).toEqual([['--cd', f.directory, 'resume', sid, '--no-alt-screen']])
   expect((await f.methods()).some(method => ['turn/start', 'turn/steer', 'thread/queue/add'].includes(method))).toBe(false)
 })
 
@@ -283,7 +288,7 @@ it.runIf(process.platform === 'darwin')('reports a native authentication prerequ
   expect((await f.methods()).filter(method => method === 'account/read')).toHaveLength(3)
   expect((await f.methods()).filter(method => method === 'thread/start')).toHaveLength(1)
   expect((await f.methods()).some(method => ['turn/start', 'turn/steer', 'thread/queue/add'].includes(method))).toBe(false)
-  expect((await rows(f.events)).map(row => row.args.slice(4))).toEqual([['resume', sid, '--no-alt-screen']])
+  expect((await rows(f.events)).map(row => row.args.slice(4))).toEqual([['--cd', f.directory, 'resume', sid, '--no-alt-screen']])
   expect(JSON.parse(await readFile(f.heartbeat, 'utf8')).pid).toBe(backend.pid)
   expect(f.child.exitCode).toBeNull(); expect(f.child.signalCode).toBeNull()
 })
@@ -356,7 +361,7 @@ it.runIf(process.platform === 'darwin').each([
   expect(native[1].params).toEqual({ ...f.plan.resume, excludeTurns: true })
   expect(JSON.parse(await readFile(f.heartbeat, 'utf8')).pid).toBe(backend.pid)
   if (loadedBefore) expect(await readFile(f.loaded, 'utf8')).toBe(loadedBefore)
-  expect((await rows(f.events)).map(row => row.args.slice(4))).toEqual([['resume', sid, '--no-alt-screen']])
+  expect((await rows(f.events)).map(row => row.args.slice(4))).toEqual([['--cd', f.directory, 'resume', sid, '--no-alt-screen']])
   expect((await f.methods()).some(method => ['thread/start', 'turn/start', 'turn/steer', 'thread/queue/add'].includes(method))).toBe(false)
   expect(f.child.exitCode).toBeNull()
 })
@@ -373,7 +378,7 @@ it.runIf(process.platform === 'darwin')('resumes the original native object befo
   expect(await reconnectCodexTerminalFrontend(f.context, request)).toEqual(result)
   await expect(reconnectCodexTerminalFrontend(f.context, { ...request, target: { kind: 'native-session', nativeSessionId: 'another-thread' } })).rejects.toMatchObject({ code: 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED' })
   await expect.poll(async () => (await rows(f.events)).length).toBe(2)
-  expect((await rows(f.events)).map(row => row.args.slice(4))).toEqual([['resume', sid, '--no-alt-screen'], ['resume', sid, '--no-alt-screen']])
+  expect((await rows(f.events)).map(row => row.args.slice(4))).toEqual([['--cd', f.directory, 'resume', sid, '--no-alt-screen'], ['--cd', f.directory, 'resume', sid, '--no-alt-screen']])
   const prejoins = (await rows(f.log)).filter(row => row.method === 'thread/resume' && row.params.cwd === undefined)
   expect(prejoins.length).toBeGreaterThan(0)
   for (const row of prejoins) expect(row.params).toEqual({ threadId: sid, excludeTurns: true })
@@ -383,14 +388,18 @@ it.runIf(process.platform === 'darwin')('resumes the original native object befo
 it.runIf(process.platform === 'darwin')('freezes an exact post-launch plan without carrying input, while retaining unsupported profile argv as the original CLI capability', async () => {
   const f = await fixture({ accountFailure: true })
   const original = { command: f.executable, args: ['--model', 'private-model', '-C', '.', '--sandbox', 'read-only', '-a', 'never', '--no-alt-screen', '--', 'ORIGINAL_INITIAL_PROMPT'], env: {} }
-  const prepared = await prepareCodexManagedLaunch(original, 'another-original-lifecycle', { kind: 'create', prompt: 'ORIGINAL_INITIAL_PROMPT' })
+  const prepared = await prepareCodexManagedLaunch(original, 'another-original-lifecycle', {
+    kind: 'create', workspacePath: f.directory, invocationArgs: original.args.slice(0, -2), prompt: 'ORIGINAL_INITIAL_PROMPT'
+  })
   expect(prepared.promptDelivery).toBe('post-launch'); expect(prepared.nativeActor?.initializationControl).toBe(true)
   expect(prepared.nativeActor?.launch).toEqual({ command: original.command, args: original.args })
   const plan = JSON.parse(prepared.plan.args[1]!)
   expect(plan.create).toEqual({ model: 'private-model', cwd: '.', sandbox: 'read-only', approvalPolicy: 'never' })
   expect(JSON.stringify(plan)).not.toContain('ORIGINAL_INITIAL_PROMPT'); expect(plan.args).toBeUndefined()
   const unsupported = { ...original, args: ['--profile', 'original-profile', '--', 'ORIGINAL_INITIAL_PROMPT'] }
-  expect(await prepareCodexManagedLaunch(unsupported, 'profile-original', { kind: 'create', prompt: 'ORIGINAL_INITIAL_PROMPT' })).toEqual({ plan: unsupported })
+  expect(await prepareCodexManagedLaunch(unsupported, 'profile-original', {
+    kind: 'create', workspacePath: f.directory, invocationArgs: unsupported.args.slice(0, -2), prompt: 'ORIGINAL_INITIAL_PROMPT'
+  })).toEqual({ plan: unsupported })
 })
 
 it.runIf(process.platform === 'darwin')('rejoins the original managed frontend while an independent loopback listener is present', async () => {
