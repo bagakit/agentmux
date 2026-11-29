@@ -873,6 +873,30 @@ it('keeps input when the real xterm cannot represent the checkpoint grid', async
   expect(write).toHaveBeenCalledExactlyOnceWith(session.control, 'z', 'user', expect.objectContaining({ source: 'user' }))
 })
 
+it.each(['same', 'skipped'])('keeps live OSC continuity only at the same unreadable checkpoint cursor (%s)', async cut => {
+  const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const partial = '\x1b]52;c;YQ==\x1b'
+  const tail = partial + (cut === 'skipped' ? '!' : '')
+  const unreadable = (text: string) => {
+    const value = continuation('unused seed', text)
+    if (value.terminal.type !== 'basic-vt') throw Error('Expected original checkpoint')
+    value.terminal.checkpoint.historyPolicy = { status: 'unavailable', message: 'Policy read interrupted' }
+    return value
+  }
+  const terminal = await ready(unreadable(''))
+  await act(async () => {
+    receive(output(fence, partial))
+    await vi.waitFor(() => expect(rendererPerformance.snapshot().terminals[0]?.writes.live.completed).toBe(1))
+  })
+  expect(copied).not.toHaveBeenCalled()
+  await act(async () => {
+    receive(snapshot(unreadable(tail)))
+    receive(output(fence + tail.length, '\\\x1b]52;c;Yg==\x07Tail'))
+    await vi.waitFor(() => expect(contents(terminal)).toContain('Tail'))
+  })
+  expect(copied.mock.calls).toEqual(cut === 'same' ? [['a'], ['b']] : [['b']])
+})
+
 it('reports the handoff cut separately from the first xterm raw-byte receipt', async () => {
   const reports = vi.spyOn(clientIncidentDispatcher(), 'send').mockImplementation(() => {})
   const initial = continuation('unused seed')
@@ -882,7 +906,7 @@ it('reports the handoff cut separately from the first xterm raw-byte receipt', a
   vi.spyOn(api.sessions, 'refresh').mockResolvedValue({ ...session, latestOutputBytes: fence })
   const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockResolvedValue(initial)
   await act(async () => { await refreshObservation!() })
-  const requested = () => reports.mock.calls.map(([report]) => report).findLast(report => report.stage === 'refresh-requested')
+  const requested = () => reports.mock.calls.map(([report]) => report).reverse().find(report => report.stage === 'refresh-requested')
   expect(requested()?.metadata).toMatchObject({ latestOutputBytes: fence, cursorBytes: fence })
   expect(requested()?.metadata).not.toHaveProperty('parserAppliedBytes')
 
@@ -1383,7 +1407,7 @@ it('the ordinary Workbench consumes its original foreign Region through real Cor
     expect(metadata.mock.calls.at(-1)![2]!.aborted).toBe(true)
     await act(async () => root.render(null))
     await act(async () => root.render(view(true)))
-    await vi.waitFor(() => expect(member.mock.calls.at(-1)![0].target.expectedRun).toEqual(newRun.run))
+    await vi.waitFor(() => expect(member.mock.calls.at(-1)![0].target).toMatchObject({ expectedRun: newRun.run }))
     await vi.waitFor(() => expect(contents(fixture.terminals.at(-1)!)).toContain('Same original D Session, current Run'))
     const handlesBeforeGap = member.mock.calls.length
     await act(async () => metadata.mock.calls.at(-1)![1]({ type: 'error', error: { code: 'CONTROL_UNAVAILABLE', message: 'Private metadata reader unavailable' } }))

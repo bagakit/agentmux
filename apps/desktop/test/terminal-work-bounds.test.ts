@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
+import { TerminalOscFraming } from '../src/renderer/src/lib/terminal-osc-framing'
 import type { AgentMuxRunAttachment } from '@agentmux/core'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal-semantics'
@@ -36,6 +37,7 @@ function owner(onYield?: (count: number) => void) {
     }
   }
   const bindings = {
+    oscHandlers: new TerminalOscFraming(),
     incidents: null, // Diagnostics are outside this parser/work-order fixture.
     terminalCheckpointHistoryPolicy, terminalContinuationSteps, TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, composeTerminalLiveOutputWrite,
     applyTerminalCheckpoint, terminalGridMatches, unicodeMatches: true,
@@ -61,6 +63,7 @@ function owner(onYield?: (count: number) => void) {
     const liveDrainAtBoundary = ${arrow('liveDrainAtBoundary')};
     const liveOutputCanDrain = ${arrow('liveOutputCanDrain')};
     const acceptUncontinuedSnapshot = () => { throw new Error('unexpected discontinuity') };
+    const skipUnparsedOutput = ${arrow('skipUnparsedOutput')};
     const applyContinuation = ${arrow('applyContinuation')};
     const drainLiveOutput = ${arrow('drainLiveOutput')};
     return { applyContinuation, drainLiveOutput, dispose: () => { disposed = true; observationLifetime.abort() }, state: () => ({ cursor, resizeRevision }) };
