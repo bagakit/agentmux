@@ -377,20 +377,40 @@ it('known captured Agent inspection stays read-only and navigation resolves the 
   const knownBody = floating().querySelector<HTMLElement>('[data-input-preview-id="captured:prompt:sender-core"] .log-turn')
   expect(knownBody).not.toBeNull(); expect(knownBody!.dataset.speakerRole).toBe('agent')
   expect(knownBody!.querySelector('.conversation-avatar--human')).toBeNull()
-  const dismiss = async () => {
+  const dismiss = async (moveTo?: HTMLElement) => {
     await waitForConversation(() => expect(document.activeElement?.closest('[role="dialog"]')).toBeTruthy(), 2000)
-    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await act(async () => {
+      moveTo?.focus()
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
     expect(floating().querySelector('[role="dialog"]')).toBeNull()
     expect(floating().querySelector('[role="tooltip"]')).toBeNull()
   }
-  await dismiss()
-  // Selecting the recipient remounts the track. Reopen from its current button.
+  // Selecting A remounted the track. The same record on another presentation
+  // cannot claim the original marker's keyboard focus.
   const current = senderMarker()!
   expect(current.isConnected).toBe(true)
-  await act(async () => { current.focus(); current.click() })
+  const other = current.cloneNode(true) as HTMLButtonElement
+  h.element.querySelector(`[data-focus-timeline-id="${B}"]`)!.prepend(other)
   await dismiss()
   expect(document.activeElement).toBe(current)
+  other.remove()
   await act(async () => current.click())
+  await dismiss()
+  expect(document.activeElement).toBe(current)
+
+  const scope = h.element.querySelector<HTMLButtonElement>('[aria-label="Follow selected project"]')!
+  await act(async () => current.click())
+  await dismiss(scope)
+  expect(document.activeElement).toBe(scope)
+
+  await act(async () => { current.focus(); current.click() })
+  await h.click('[aria-label="Previous focus window"]')
+  expect(senderMarker()).toBeNull()
+  await dismiss()
+  expect(document.activeElement?.closest('.recent-focus__message')).toBeNull()
+  await h.click('[aria-label="Return to current focus window"]')
+  await act(async () => senderMarker()!.click())
   await h.click('.recent-focus__sender-link')
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(B)
   expect(useAppStore.getState().agentFocus.execution.sessionId).not.toBe(C)
