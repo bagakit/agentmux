@@ -14,6 +14,17 @@ when: "Browse original A2A messages, inspect delivery, manage pending input or r
   already read for the same MID. Read `result.message.envelope.body`. Managed Agents can read
   messages they sent or received at their original Host. Trusted users and devices select the
   exact Host. Use `--operation-id OP` to look up the original intake by operation.
+- **Finish a batch while you are working.** After acting on ordinary Inbox references, promptly
+  confirm just the MIDs you no longer need a reminder for. Do this before yielding the turn.
+  If you handled A and C but still need B, make one call:
+  `amux message inbox handled --message-id A --message-id C`.
+  This leaves B and later arrivals pending. The CLI supplies your current Run and operation ID.
+  Skip MIDs with `notification.handledAt`. Already submitted notices need no extra call to stop a wake.
+  Leave previews, partial reads and unresolved items alone. Never clear the Inbox by default.
+- **Check the receipt.** Inspect `result.items`. An `in-flight` or `submitted` notice may still arrive.
+  Reuse what you already processed. Reading, replying and `message inbox ack` leave reminder eligibility
+  unchanged. After a lost response, use `amux message inbox handled inspect --operation-id OP` with the
+  original operation ID. Select up to 100 MIDs per call. Use `message inbox handled --help` for JSON input.
 - **Check whether a recipient fetched it.** `MESSAGE_PARTICIPANT_MISMATCH` means the original
   message reader refused this caller. If you already have access to the recipient's conversation,
   search that exact Host and Session for the MID:
