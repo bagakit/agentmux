@@ -79,3 +79,19 @@ it('uses the exact old and new paths and never assigns a head commit to an unver
     { path: 'after.ts', line: 8, side: 'new', headOid: head, commitOid: head }
   ])
 })
+
+it('keeps each verified body when its line path fails without borrowing the other side', async () => {
+  for (const path of [undefined, null, '', '/abs', './file', 'src/../file', 'src//file', 'src/', 'bad\0path']) {
+    const old = { old_path: path, new_path: 'other.ts', old_line: 4 }
+    const current = { new_path: path, old_path: 'other.ts', old_line: 4, new_line: 5 }
+    const page = await read([{ notes: [before, { ...before, body: 'old', position: old },
+      { ...after, body: 'new', position: current }, after] }])
+    expect(page).toMatchObject({ partial: true, clipped: false, notes: [
+      { body: 'before' }, { body: 'old', author: 'alice', position: null },
+      { body: 'new', author: 'sam', position: null }, { body: 'after' }
+    ] })
+  }
+  expect(await read([{ notes: [{ ...before, position: 'broken' }] }])).toMatchObject({
+    partial: true, notes: [{ body: before.body, position: null }]
+  })
+})
