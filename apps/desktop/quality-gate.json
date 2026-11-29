@@ -7,6 +7,7 @@
     "attachment-receipt-gallery": "apps/desktop/scripts/fixtures/conversation-reading-density/capture.mjs",
     "terminal-input-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
     "resource-lifetime": "apps/desktop/scripts/measure-desktop-resources.mjs",
+    "browser-sharing": "apps/desktop/test/browser-external-target.test.ts",
     "browser-overlay-recovery": "apps/desktop/test/native-overlay-surfaces.test.ts",
     "browser-mote-overlap": "apps/desktop/scripts/fixtures/mote-shortcut/browser-overlap.cjs",
     "browser-release-routing": "apps/desktop/test/browser-resource-release-routing.test.ts",
@@ -251,6 +252,7 @@
       "native-permission-card",
       "visible-conversation-latest",
       "local-render-work",
+      "browser-sharing",
       "browser-overlay-recovery",
       "mote-settings-disclosure",
       "mote-profile-cost",
@@ -592,5 +594,5 @@
       "terminal-write-attribution"
     ]
   },
-  "revision": "ba8c378aecb520f37070e8de9befedf2fc599ddfaf3d11b6a69b0f41148b9e94"
+  "revision": "713f863d8bfaf344291d28ce396a5bad739e02d1777a6da15188146b409e6884"
 }
