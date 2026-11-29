@@ -1170,34 +1170,31 @@ export class AgentMuxRpcService {
     const agentSessionId = rpcString(caller.agentSessionId, 'Caller Session ID')
     const capability = rpcString(caller.capability, 'Caller capability')
     const scopes = await this.clients()
-    // An ingress Core owns its local invocation identity even if a configured
-    // remote Runtime independently uses the same Session id. Never try that
-    // local capability at another owner to disambiguate display/routing ids.
-    const local = scopes.filter(scope => scope.hostId === 'local' && !this.endpointUnverified(scope.client))
-    if (local.length === 1 && await local[0]!.client.readAgentSession(agentSessionId)) {
-      const session = await local[0]!.client.authorizeRetainedAgentCaller(capability, agentSessionId)
-      return { ...local[0]!, agentSessionId, capability, session, unavailable: [] }
+    const authorize = async (scope: AgentMuxRpcCoreClient, unavailable: AgentMuxRpcUnavailable[] = []) => {
+      const session = await scope.client.authorizeRetainedAgentCaller(capability, agentSessionId)
+      if (session.agentSessionId !== agentSessionId || session.hostId !== (scope.client.forwardRpc ? 'local' : scope.hostId)) throw new AgentMuxError(
+        'Caller identity does not belong to this exact semantic Host.', 'AGENT_CAPABILITY_INVALID')
+      return { ...scope, agentSessionId, capability, session, unavailable }
     }
     if (scopes.length === 1 && !this.endpointUnverified(scopes[0]!.client)) {
-      const scope = scopes[0]!
       try {
-        // One confirmed semantic endpoint already fixes the route. Authenticate
-        // the exact durable identity; no unrelated inventory is an ingress gate.
-        const session = await scope.client.authorizeRetainedAgentCaller(capability, agentSessionId)
-        if (session.agentSessionId !== agentSessionId || session.hostId !== (scope.client.forwardRpc ? 'local' : scope.hostId)) throw new AgentMuxError(
-          'Caller identity does not belong to this exact semantic Host.', 'AGENT_CAPABILITY_INVALID')
-        return { ...scope, agentSessionId, capability, session, unavailable: [] }
+        // A single confirmed endpoint already fixes the route.
+        return await authorize(scopes[0]!)
       } catch (error) {
         // A prefix/undiscovered identity keeps the existing discovery semantics.
         // Invalid authority and unreadable durable facts never fall back to a cache.
         if (exactOnly || !(error instanceof AgentMuxError) || error.code !== 'UNKNOWN_AGENT_SESSION') throw error
       }
+    } else if (scopes.length > 1) {
+      // The ingress Core owns its local caller even when a remote uses the same ID.
+      // Never try that capability at another owner to disambiguate routing IDs.
+      const local = scopes.filter(scope => scope.hostId === 'local' && !this.endpointUnverified(scope.client))
+      if (local.length === 1 && await local[0]!.client.readAgentSession(agentSessionId)) return await authorize(local[0]!)
     }
     const owner = await this.owner(agentSessionId, exactOnly)
     // The claim must be exact. A capability cannot authenticate an ambiguous/prefix identity.
     if (owner.agentSessionId !== agentSessionId) throw new AgentMuxError('Caller Session ID must be exact.', 'AGENT_CAPABILITY_INVALID')
-    const session = await owner.client.authorizeRetainedAgentCaller(capability, agentSessionId)
-    return { ...owner, capability, session }
+    return await authorize(owner, owner.unavailable)
   }
   private async originalConnectorReplySource(sourceMessageId: string | undefined, context: AgentMuxRpcCallContext,
     authenticated: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>) {
