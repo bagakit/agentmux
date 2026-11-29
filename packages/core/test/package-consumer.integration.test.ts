@@ -465,6 +465,11 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       const resolvedPackageRoot = await realpath(packageRoot)
       expect(resolvedPackageRoot.startsWith(consumerDirectory)).toBe(true)
       expect(resolvedPackageRoot.startsWith(repositoryRoot)).toBe(false)
+      // npm strips executable bits from ordinary files. Run only the packed Core's
+      // install lifecycle to verify and prepare its Native binaries, keeping dependency scripts off.
+      await execFileAsync('npm', ['rebuild', '@agentmux/core', '--offline', '--cache', join(root, 'consumer-cache')], {
+        cwd: consumerDirectory
+      })
       const consumerRequire = createRequire(join(consumerDirectory, 'package.json'))
       const vectors = await realpath(consumerRequire.resolve('@agentmux/terminal-semantics/conformance.json'))
       expect(vectors.startsWith(consumerDirectory + '/')).toBe(true)
