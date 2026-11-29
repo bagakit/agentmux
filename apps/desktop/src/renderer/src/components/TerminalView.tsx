@@ -93,7 +93,7 @@ import {
 import {
   TerminalLiveOutputQueue,
   composeTerminalLiveOutputWrite,
-  type TerminalLiveItem
+  type TerminalLiveOutputChunk
 } from '@agentmux/client-ui/terminal/live-output'
 import { planTerminalRepair, terminalRepairCut } from '../lib/terminal-repair'
 import { terminalStartupPhase } from '../lib/terminal-startup'
@@ -210,15 +210,7 @@ export function dismissTerminalLinkRequest<T extends OpenDestinationRequest>(
   return dismissOpenDestinationRequest(current, requestId)
 }
 
-function outputForSession(event: RuntimeEvent, session: TerminalSessionSnapshot) {
-  const core = event.event
-  if (
-    event.hostId !== session.hostId ||
-    core.type !== 'terminal-output' ||
-    core.run.runId !== session.control.run.runId
-  ) return null
-  return { dataBytes: core.dataBytes, ...core.evidence.outputByteRange, terminalReplies: core.terminalReplies }
-}
+type TerminalLiveChange = TerminalLiveOutputChunk | AgentMuxTerminalResize
 
 const UNCONFIRMED_SOURCE_FILES: SessionProjectFileContext = { kind: 'unconfirmed', workspaceRoot: '', homeDir: '', issue: 'File navigation for this original source is not confirmed.' }
 
@@ -1318,7 +1310,7 @@ function TerminalViewOwner({
     let repairEffects: Array<() => void> | undefined
     let liveDrain: Promise<void> | null = null
     let liveDrainBoundary: { throughByte: number; resizeRevision: number } | 'refresh-merge' | null = null
-    const pending: RuntimeEvent[] = []
+    const pending: TerminalLiveChange[] = []
     let pendingBytes = 0
     let latestObservedOutputBytes = session.latestOutputBytes
     const incidentDispatcher = clientIncidentDispatcher()
@@ -1331,7 +1323,7 @@ function TerminalViewOwner({
         return {
           attachmentId, latestOutputBytes: latestObservedOutputBytes, cursorBytes: cursor,
           ...(parserAppliedBytes === undefined ? {} : { parserAppliedBytes }),
-          pendingBytes: pending.length ? pendingBytes : 0, pendingBatches: pending.length,
+          pendingBytes, pendingBatches: pending.length,
           liveQueueBytes: liveOutputQueue.byteLength, liveQueueItems: liveOutputQueue.length,
           cols: terminal.cols, rows: terminal.rows, baseY: buffer.baseY, viewportY: buffer.viewportY,
           bufferLength: buffer.length, bufferType: buffer.type, resizeRevision, renderCallbacks, writeCompletions,
@@ -1355,7 +1347,7 @@ function TerminalViewOwner({
         checkpoint: { ...writes.checkpoint, callbackWall: { ...writes.checkpoint.callbackWall } } }, renderCallbacks,
       visible: visibleRef.current, visibleSinceAt: visibleSinceRef.current, readySinceAt,
       revealed, liveReady: readyForLiveOutput, acceptsInput: acceptsCurrentInput(), replaying: replayingContinuation,
-      inFlightWrites: linkPreviewWrites, queuedItems: liveOutputQueue.length, queuedBytes: liveOutputQueue.byteLength, pendingItems: pending.length, pendingBytes: pending.length ? pendingBytes : 0,
+      inFlightWrites: linkPreviewWrites, queuedItems: liveOutputQueue.length, queuedBytes: liveOutputQueue.byteLength, pendingItems: pending.length, pendingBytes,
       cols: terminal.cols, rows: terminal.rows, normalLines: terminal.buffer.normal.length, alternateLines: terminal.buffer.alternate.length,
       interaction: interaction.snapshot()
     }))
@@ -2089,12 +2081,13 @@ function TerminalViewOwner({
       }
     }
 
-    const scheduleLiveOutputDrain = (output?: TerminalLiveItem): void => {
+    const scheduleLiveOutputDrain = (output?: TerminalLiveChange): void => {
       if (disposed) return
       // 入队必须**经过** admit：直接 push 会让这个队列无界，而 attach 之后再没有第二道闸
       // （MAX_PENDING_* 那对只管 attach 前的启动缓冲）。积压超上限时从队头丢，drain 从
       // Runtime 回补仍保留的字节；只有真实 Gap 或读取失败才产生历史缺失提示。
       if (output) {
+        if ('size' in output && output.resizeRevision <= resizeRevision) return
         liveOutputQueue.admit(output)
       }
       if (liveDrain || liveDrainAtBoundary() || !liveOutputCanDrain()) return
@@ -2149,11 +2142,12 @@ function TerminalViewOwner({
       }
     }
     const accept = (event: RuntimeEvent): void => {
-      const output = outputForSession(event, session)
       const core = event.event
       if (event.hostId === session.control.hostId && core.type === 'connection-state' && core.state === 'restored') initialRecovery?.ownerRestored()
-      if (event.hostId === session.hostId && core.type === 'attachment-state' &&
-        core.run.runId === session.control.run.runId) {
+      if (event.hostId !== session.hostId ||
+        (core.type !== 'terminal-output' && core.type !== 'terminal-resized' && core.type !== 'terminal-snapshot' && core.type !== 'attachment-state') ||
+        core.run.runId !== session.control.run.runId) return
+      if (core.type === 'attachment-state') {
         incidents?.capture(core.state === 'restored' ? 'terminal-recovered' : 'terminal-attach-failed',
           core.state === 'restored' ? 'observation-restored' : 'observation-unavailable',
           core.state === 'restored' ? undefined : { code: core.diagnostic.code })
@@ -2163,57 +2157,42 @@ function TerminalViewOwner({
           message: `${core.diagnostic.code}: ${core.diagnostic.message} Last confirmed output byte: ${core.afterByte}.` })
         return
       }
-      const snapshot = event.hostId === session.hostId && core.type === 'terminal-snapshot' &&
-        core.run.runId === session.control.run.runId ? core : null
-      const resize = event.hostId === session.hostId && core.type === 'terminal-resized' &&
-        core.run.runId === session.control.run.runId ? {
-          size: { cols: core.cols, rows: core.rows },
-          throughByte: core.throughByte,
-          resizeRevision: core.resizeRevision
-        } : null
-      if (!output && !resize && !snapshot) return
-      if (output) latestObservedOutputBytes = Math.max(latestObservedOutputBytes, output.endByte)
-      if (resize) incidents?.mark('resize')
-      if (output && output.dataBytes.byteLength > 0) observeOutput()
-      if (!readyForLiveOutput) {
-        if (snapshot) {
-          liveOutputQueue.admitSnapshot(snapshot)
-          return
-        }
-        pending.push(event)
-        pendingBytes += output ? output.endByte - output.startByte : 0
-        while (
-          pending.length > MAX_PENDING_OUTPUT_EVENTS ||
-          pendingBytes > MAX_PENDING_OUTPUT_BYTES
-        ) {
-          const dropped = pending.shift()
-          if (!dropped) break
-          if (dropped.event.type === 'terminal-resized') droppedPendingResize = {
-            size: { cols: dropped.event.cols, rows: dropped.event.rows },
-            throughByte: dropped.event.throughByte,
-            resizeRevision: dropped.event.resizeRevision
-          }
-          const droppedOutput = outputForSession(dropped, session)
-          if (!droppedOutput) continue
-          pendingBytes -= droppedOutput.endByte - droppedOutput.startByte
-          droppedPendingThrough = Math.max(droppedPendingThrough, droppedOutput.endByte)
-        }
+      if (core.type === 'terminal-snapshot') {
+        // An in-flight parser can still reject after this snapshot arrives.
+        const preserve = readyForLiveOutput && (liveDrain !== null || pendingLiveRepair !== null)
+        liveOutputQueue.admitSnapshot(core, preserve ? 'preserve-live' : 'replace-covered')
+        if (readyForLiveOutput) scheduleLiveOutputDrain()
         return
       }
-      if (snapshot) {
-        // The in-flight parser can still reject after this snapshot arrives.
-        liveOutputQueue.admitSnapshot(snapshot, liveDrain || pendingLiveRepair !== null ? 'preserve-live' : 'replace-covered')
-        scheduleLiveOutputDrain()
-      } else if (resize) {
-        if (resize.resizeRevision > resizeRevision) scheduleLiveOutputDrain(resize)
+
+      // Extract only the original bytes, reply ownership and grid. The transport
+      // event has no role in either queue once it has passed the Run check.
+      let item: TerminalLiveChange
+      if (core.type === 'terminal-resized') {
+        item = { size: { cols: core.cols, rows: core.rows }, throughByte: core.throughByte, resizeRevision: core.resizeRevision }
+        incidents?.mark('resize')
+      } else {
+        const { dataBytes, terminalReplies } = core
+        const { startByte, endByte } = core.evidence.outputByteRange
+        item = { dataBytes, startByte, endByte }
+        if (terminalReplies) {
+          const { queryEndBytes } = terminalReplies
+          if (queryEndBytes === null) item.unclassifiedNativeReplies = terminalReplies.profile
+          else if (queryEndBytes.length) item.queryEndBytes = queryEndBytes
+        }
+        latestObservedOutputBytes = Math.max(latestObservedOutputBytes, endByte)
+        if (dataBytes.byteLength > 0) observeOutput()
       }
-      else if (output) {
-        const { terminalReplies, ...chunk } = output
-        if (terminalReplies?.queryEndBytes === null) {
-          scheduleLiveOutputDrain({ ...chunk, unclassifiedNativeReplies: terminalReplies.profile })
-        } else {
-          const queryEndBytes = terminalReplies?.queryEndBytes
-          scheduleLiveOutputDrain(queryEndBytes?.length ? { ...chunk, queryEndBytes } : chunk)
+
+      if (readyForLiveOutput) return scheduleLiveOutputDrain(item)
+      pending.push(item)
+      if ('dataBytes' in item) pendingBytes += item.endByte - item.startByte
+      while (pending.length > MAX_PENDING_OUTPUT_EVENTS || pendingBytes > MAX_PENDING_OUTPUT_BYTES) {
+        const dropped = pending.shift()!
+        if ('size' in dropped) droppedPendingResize = dropped
+        else {
+          pendingBytes -= dropped.endByte - dropped.startByte
+          droppedPendingThrough = Math.max(droppedPendingThrough, dropped.endByte)
         }
       }
     }
@@ -2534,8 +2513,10 @@ function TerminalViewOwner({
             readySinceAt = Date.now()
             replayingContinuation = false
             if (!disposed) setLiveOutputReady(true)
-            if (droppedPendingResize && droppedPendingResize.resizeRevision > resizeRevision) scheduleLiveOutputDrain(droppedPendingResize)
-            for (const event of pending.splice(0)) accept(event)
+            if (droppedPendingResize) scheduleLiveOutputDrain(droppedPendingResize)
+            for (const item of pending) scheduleLiveOutputDrain(item)
+            pending.length = 0
+            pendingBytes = 0
             // Even a queue consisting only of later size observations can have omitted output.
             if (liveOutputQueue.length > 0 || droppedPendingThrough > cursor) scheduleLiveOutputDrain()
             await drainAcceptedLiveOutput()
