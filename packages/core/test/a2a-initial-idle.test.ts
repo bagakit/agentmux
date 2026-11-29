@@ -187,6 +187,51 @@ it('validates native idle as a distinct durable boundary without accepting ambig
   expect((await readFile(h.path, 'utf8')).includes('task_complete')).toBe(false)
 })
 
+it('reselects only the untouched sibling when a handled batch loses its unclaimed input at this same idle boundary', async () => {
+  const h = await fixture('initial')
+  const queue = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+  const prepare = queue.prepareNotification.bind(queue)
+  // Hold exactly at the original claim boundary while another caller commits the recipient's decision.
+  const intercepted = vi.spyOn(queue, 'prepareNotification').mockImplementationOnce(async input => {
+    const frozen = await prepare(input)
+    await h.client.markInboxHandled({ callerAgentSessionId: 'recipient', capability: h.capability, operationId: 'handled', messageIds: ['B'] })
+    return frozen
+  })
+  for (const id of ['A', 'B']) await h.queue.append({
+    messageId: id, operationId: 'send-' + id, createdAt: Date.now(), body: 'Body',
+    sender: { kind: 'agent-session', agentSessionId: 'sender' }, senderSessionId: 'sender', senderRunId: 'run-sender',
+    recipient: { kind: 'agent-session', agentSessionId: 'recipient' }, recipientSessionId: 'recipient', recipientRunId: h.original.run.runId,
+    threadId: 'thread', correlationId: id, replyTo: null, workspaceId: null
+  }, { deliveryMode: 'reference' })
+  await h.notifications.restore()
+  await h.settled()
+  await h.notifications.observation.refresh()
+  await h.settled()
+  expect((await intercepted.mock.results[0]!.value).messageIds).toEqual(['A', 'B'])
+  expect(h.send).toHaveBeenCalledTimes(1)
+  expect(h.send.mock.calls[0]![0]).toContain('id="A"')
+  expect(h.send.mock.calls[0]![0]).not.toContain('id="B"')
+  expect(await h.queue.hasPendingNotification('recipient')).toBe(false)
+})
+
+it.each(['first', 'second'])('handling %s after an idle refusal cannot retry its sibling at the same boundary', async id => {
+  const h = await fixture('initial', 'not-applied')
+  for (const messageId of ['first', 'second']) {
+    await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, messageId, operationId: 'send-' + messageId, text: 'Body' })
+    await h.settled()
+  }
+  expect(h.send).toHaveBeenCalledTimes(2)
+  await h.client.markInboxHandled({ callerAgentSessionId: 'recipient', capability: h.capability, operationId: 'handled', messageIds: [id] })
+  await h.notifications.observation.refresh()
+  await h.settled()
+  h.notifications.changed('recipient'); await h.settled()
+  expect(h.send).toHaveBeenCalledTimes(2)
+  h.changeByte(); h.notifications.changed('recipient'); await h.settled()
+  expect(h.send).toHaveBeenCalledTimes(3)
+  expect(h.send.mock.calls[2]![0]).not.toContain('id="' + id + '"')
+  expect(h.send.mock.calls[2]![0]).toContain('id="' + (id === 'first' ? 'second' : 'first') + '"')
+})
+
 it('a rejected claim cannot create another idle opportunity, while new MID, native evidence and input boundaries can', async () => {
   const h = await fixture('initial', 'not-applied')
   const send = (id: string) => h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, messageId: id, operationId: 'send-' + id, text: 'Original body ' + id })
@@ -384,13 +429,19 @@ it.each(['recovers', 'outage', 'cursor changed'] as const)(
     expect(h.inner.kernel.stop).not.toHaveBeenCalled()
   })
 
+function checkpoint() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 it('a retry Run observation cannot renew its due check on repeated status changes', async () => {
   const h = await fixture('initial'), messageId = 'status-changes'
   h.prepare.mockRejectedValueOnce(preparationGap('queue-source'))
   await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' },
     messageId, operationId: 'send-' + messageId, text: 'Original reference' })
   await h.settled()
-  const status = h.runtimeStatus.getMockImplementation()!, recovered = Promise.withResolvers<void>()
+  const status = h.runtimeStatus.getMockImplementation()!, recovered = checkpoint()
   const changed = async () => {
     h.notifications.changed('recipient')
     throw new Error('Run status changed during observation')
@@ -416,7 +467,7 @@ it.each(['Run', 'Inbox'])('preserves a concurrent Inbox wake when the retry %s o
   h.prepare.mockRejectedValueOnce(preparationGap('queue-source'))
   await send('first')
   await h.settled()
-  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const entered = checkpoint(), release = checkpoint()
   const failRead = async () => {
     entered.resolve()
     await release.promise

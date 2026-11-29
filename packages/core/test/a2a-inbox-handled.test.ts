@@ -96,6 +96,80 @@ describe('recipient handled originals', () => {
     expect((await f.mark(['A'], 'again')).items[0]).toMatchObject({ reminder: 'submitted', alreadyHandled: true })
   })
 
+  it.each(['submitted', 'unconfirmed'] as const)('orders a concurrent manual %s notice independently from the automatic batch', async state => {
+    const f = await fixture()
+    await f.append('A'); await f.append('B')
+    const frozen = (await f.queue.prepareNotification(prepare('automatic')))!
+    await f.queue.prepareNotification({ agentSessionId: 'recipient', notificationId: 'manual', condition, messageIds: ['A'] })
+    const manual = await f.queue.recordNotificationResult('manual', state)
+    const receipt = await f.mark(['A'])
+    const reopened = new DurableAgentMuxMessageQueue(f.queue.path)
+    const claim = vi.fn(async () => true)
+    await expect(reopened.withUncontrolledInputClaim(frozen.key, claim, undefined, 'automatic')).rejects.toMatchObject({ code: 'A2A_NOTIFICATION_CONFLICT' })
+    expect(claim).not.toHaveBeenCalled()
+    expect(await reopened.readNotification('manual')).toEqual(manual)
+    expect(receipt.items[0]).toMatchObject({ notificationId: 'manual', reminder: state === 'submitted' ? 'submitted' : 'in-flight' })
+    expect((await reopened.prepareNotification(prepare('replacement')))?.messageIds).toEqual(['B'])
+    if (state === 'unconfirmed') await reopened.recordNotificationResult('manual', 'not-applied')
+    await reopened.recordNotificationResult('replacement', 'submitted')
+    expect(await reopened.hasPendingNotification('recipient')).toBe(false)
+  })
+
+  it('looks up only live ownership by MID and the exact released notice as unrelated history grows', async () => {
+    const f = await fixture()
+    const samples = []
+    for (const n of [0, 24]) {
+      for (let i = 0; i < n; ++i) {
+        const mid = 'prior-' + i
+        await f.append(mid)
+        await f.queue.prepareNotification(prepare('old-' + i))
+        await f.queue.recordNotificationResult('old-' + i, 'submitted')
+      }
+      const mid = 'selected-' + n, notice = 'auto-' + n
+      await f.append(mid)
+      await f.queue.prepareNotification(prepare(notice))
+      await f.queue.prepareNotification({ agentSessionId: 'recipient', notificationId: 'manual-' + n, condition, messageIds: [mid] })
+      await f.queue.recordNotificationResult('manual-' + n, 'submitted')
+      const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare')
+      const receipt = await f.mark([mid], 'settle-' + n)
+      const reopened = new DurableAgentMuxMessageQueue(f.queue.path)
+      expect(await reopened.releasedForReselection(notice)).toBe(true)
+      const statements = prepared.mock.calls.map(([sql]) => sql)
+      prepared.mockRestore()
+      const live = statements.filter(sql => sql.includes('FROM a2a_unresolved_notification_references refs') && sql.includes('n.active=1'))
+      const release = statements.filter(sql => sql.includes('$.reselected'))
+      expect(live).toHaveLength(1)
+      expect(release).toHaveLength(1)
+      const db = new DatabaseSync(f.queue.path, { readOnly: true })
+      try {
+        for (const [sql, key] of [[live[0]!, mid], [release[0]!, notice]] as const) {
+          const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(key).map(row => String(row.detail))
+          expect(plan.filter(op => op.startsWith('SEARCH '))).toHaveLength(2)
+          expect(plan.some(op => op.startsWith('SCAN '))).toBe(false)
+        }
+        expect(db.prepare('SELECT COUNT(*) AS n FROM a2a_unresolved_notification_references WHERE message_id=?').get(mid)?.n).toBe(0)
+        expect((await reopened.readByMessageId(mid))?.notification).toMatchObject({ handledAt: receipt.at, state: 'submitted' })
+        samples.push(statements.length)
+      } finally { db.close() }
+    }
+    expect(samples[1]).toBeLessThanOrEqual(samples[0]!)
+  }, 30_000)
+
+  it('keeps an earlier automatic claim visible when another manual action has submitted', async () => {
+    const f = await fixture()
+    await f.append('A'); await f.append('B')
+    const frozen = (await f.queue.prepareNotification(prepare('claimed')))!
+    await f.queue.withUncontrolledInputClaim(frozen.key, async () => true, undefined, 'claimed')
+    await f.queue.prepareNotification({ agentSessionId: 'recipient', notificationId: 'manual', condition, messageIds: ['A'] })
+    await f.queue.recordNotificationResult('manual', 'submitted')
+    const result = await f.queue.markInboxHandled({ ...reader, messageIds: ['A'], operationId: 'op' },
+      async () => ({ sourceRuns: [reader.readerRun.runId] }), async key => key.kind === 'prompt' && key.submissionId === 'claimed')
+    expect(result.items[0]).toMatchObject({ reminder: 'in-flight', notificationId: 'claimed' })
+    expect(await f.queue.readNotification('claimed')).toEqual(frozen)
+    await f.queue.recordNotificationResult('claimed', 'not-applied')
+    expect((await f.queue.prepareNotification(prepare('replacement')))?.messageIds).toEqual(['B'])
+  })
+
   it('retains an original claim, its unknown outcome and only reselects siblings after whole-input refusal', async () => {
     const f = await fixture()
     await f.append('A'); await f.append('B'); await f.append('C')
@@ -213,6 +287,7 @@ it('offers timely batch guidance in the compiled message skill and read help bef
   const example = 'amux message inbox handled --message-id A --message-id C'
   expect(guide).toContain(example)
   expect(guide).toContain('before yielding the turn')
+  expect(guide).toContain('A submitted manual notice (`mode: steer`) can overlap a pending automatic reminder')
   expect(guide).toContain('Leave previews, partial reads and unresolved items alone')
   expect(guide).toContain('This leaves B and later arrivals pending')
   expect(guide).toContain('Check the latest receipt before asking again')
