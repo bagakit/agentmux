@@ -13,6 +13,7 @@ await mkdir(receiptDirectory, { recursive: true })
 const shadow = await mkdtemp(join(workspace, '.tmp/headless-runtime-mutants-'))
 const shadowCore = join(shadow, 'packages/core')
 const digest = value => createHash('sha256').update(value).digest('hex')
+const backupBoundaryTest = 'packages/core/test/headless-runtime-backup-boundary.integration.test.ts'
 const testFiles = [
   'packages/core/test/headless-runtime-port.integration.test.ts',
   'packages/core/test/federated-runtime-client.integration.test.ts',
@@ -24,7 +25,8 @@ const testFiles = [
   'packages/core/test/hosted-retained-session.test.ts',
   'packages/core/test/hosted-agent-message.test.ts',
   'packages/core/test/hosted-value-roundtrip.test.ts',
-  'packages/core/test/hosted-output-observer.test.ts'
+  'packages/core/test/hosted-output-observer.test.ts',
+  backupBoundaryTest
 ]
 const args = ['node_modules/vitest/vitest.mjs', 'run']
 const baselineCases = new Map()
@@ -42,14 +44,14 @@ const tests = Object.fromEntries(await Promise.all(evidenceFiles.map(async file 
 const sources = Object.fromEntries(await Promise.all(sourceFiles.map(async file => [file, digest(await readFile(join(core, 'src', file)))])))
 const mutants = [
   { name: 'durable-semantic-owner-replaced-on-restart', file: 'headless-runtime.js',
-    original: 'runtimeId = state.runtimeId;', changed: 'runtimeId = randomUUID();', assertion: 'expected', test: testFiles[2] },
+    original: 'runtimeId = state.runtimeId;', changed: 'runtimeId = randomUUID();', assertion: 'expected', test: backupBoundaryTest },
   { name: 'stale-owner-epoch-admitted', file: 'hosted-runtime-service.js',
     original: 'if (p.ownerInstanceId !== owner.ownerInstanceId)',
     changed: 'if (false)', assertion: 'stale owner epoch must be rejected', test: testFiles[1] },
   { name: 'original-bytes-reencoded-as-text', file: 'hosted-value.js',
     original: 'String.fromCharCode(...value.subarray(offset, offset + 8192))', changed: 'String.fromCharCode(...new TextEncoder().encode(new TextDecoder().decode(value)).subarray(offset, offset + 8192))', assertion: 'expected', test: testFiles[1] },
   { name: 'healthy-run-blocked-by-provider-probe', file: 'client.js',
-    original: "run?.state !== 'running' && catalog?.resumeStrategy.kind", changed: 'catalog?.resumeStrategy.kind', assertion: 'healthy Run remains reattachable through failed Provider probe', test: testFiles[2] },
+    original: "run?.state !== 'running' && catalog?.resumeStrategy.kind", changed: 'catalog?.resumeStrategy.kind', assertion: 'healthy Run remains reattachable through failed Provider probe', test: backupBoundaryTest },
   { name: 'closing-one-reader-detaches-healthy-run', file: 'hosted-runtime-service.js',
     original: '!current.readers.size && this.runs.get(runId) === current', changed: 'this.runs.get(runId) === current',
     assertion: 'second reader survives cancellation', test: testFiles[1] },
@@ -115,9 +117,9 @@ const mutants = [
   { name: 'initial-endpoint-confirmation-does-not-settle-service-window', file: 'hosted-client.js',
     original: 'else if (connectionPhase !== undefined)', changed: 'else if (false)',
     assertion: 'first confirmation settles its original endpoint service window', test: testFiles[5] },
-  { name: 'native-restored-event-leaves-a-stale-input-fence', file: 'hosted-client.js',
-    original: 'bootstrap.identity = structuredClone(restored.ctxmux);', changed: 'void restored.ctxmux;',
-    assertion: 'the same Hosted stream carries the current Native identity before a new input fence', test: testFiles[2] }
+  { name: 'native-attachment-refresh-leaves-a-stale-input-fence', file: 'hosted-client.js',
+    original: 'acceptOwner(observedOwner);', changed: 'void observedOwner;',
+    assertion: 'the exact Attachment refresh carries the confirmed Native input fence', test: testFiles[2] }
 
 ]
 const results = []
@@ -144,7 +146,7 @@ const run = async (label, selected = testFiles) => {
   }
   const count = selected.reduce((total, file) => total + baselineCases.get(resolve(shadow, file)).length, 0)
   assert.equal(report.numTotalTests, count)
-  if (selected.length === testFiles.length) assert.equal(count, 58, `${label}: all fifty-eight owning product behaviors must execute.`)
+  if (selected.length === testFiles.length) assert.equal(count, 60, `${label}: every owning product behavior must execute.`)
   assert.equal(report.numPendingTests, 0)
   result.failures = report.testResults.flatMap(file => file.assertionResults.filter(item => item.status === 'failed').map(item => ({ file: file.name, name: item.fullName, messages: item.failureMessages })))
   return result
@@ -191,7 +193,7 @@ try {
       redExitCode: red.exitCode, restoredExitCode: restored.exitCode, targetAssertions,
       owningFile: mutant.test, owningCases: baselineCases.get(resolve(shadow, mutant.test)) })
   }
-  assert.equal((await run('final-restored')).exitCode, 0, 'All fifty-six product behaviors must remain green after every emitted block is restored.')
+  assert.equal((await run('final-restored')).exitCode, 0, 'All product behaviors must remain green after every emitted block is restored.')
   // Product consumers are taken from real source references, excluding each definition and all tests.
   const callerSpecs = [
     ['connectHostedAgentMux', 'packages/core/src/hosted-client.ts'],

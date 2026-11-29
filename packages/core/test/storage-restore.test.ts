@@ -342,14 +342,15 @@ it('refuses an old topology point when a newer original previous document remain
   expect(await readFile(spatial.path).catch(() => null)).toBeNull()
 })
 
-it('refuses Headless empty initialization when the original database and identity markers were lost but a recovery generation remains', async () => {
+it.each([true, false])('refuses Headless empty initialization with an original recovery generation and automaticBackups=%s', async automaticBackups => {
   const f = await fixture(), store = new AgentMuxFileAgentSessionStore(join(f.path, 'sessions.sqlite'))
   await store.loadMetadata()
   const owner = new AgentMuxStorageRecovery(join(f.path, 'recovery'), 'original-runtime', [sessionRecoverySource(store)]); stops.push(() => owner.dispose())
-  await owner.capture()
+  const retained = await owner.capture()
   for (const path of [store.path, store.path + '.sqlite-identity', store.path + '.sqlite-identity.original']) await unlink(path).catch(error => { if (error.code !== 'ENOENT') throw error })
   const native = vi.spyOn(CtxmuxRunAdapter.prototype, 'connect').mockRejectedValue(Error('Controlled private Native leaf must not activate'))
-  await expect(startHeadlessAgentMux({ stateDirectory: f.path, socketPath: join(f.path, 'headless.sock'), store })).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
+  await expect(startHeadlessAgentMux({ automaticBackups, stateDirectory: f.path, socketPath: join(f.path, 'headless.sock'), store })).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
+  expect((await owner.inspect(retained.generationId)).manifestHash).toBe(retained.manifestHash)
   expect(native).not.toHaveBeenCalled()
   expect(await readFile(store.path).catch(() => null)).toBeNull()
   expect(await readFile(join(f.path, 'semantic-runtime.json')).catch(() => null)).toBeNull()

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { startHeadlessAgentMux, AgentProviderRegistry, AgentMuxError, AgentMuxMemoryAgentSessionStore } from '../../dist/index.js'
+const { startHeadlessAgentMux, AgentProviderRegistry, AgentMuxError, AgentMuxMemoryAgentSessionStore } =
+  await (process.env.AGENTMUX_TEST_HEADLESS_SOURCE === '1' ? import('../../src/index.ts') : import('../../dist/index.js'))
 const original = new AgentProviderRegistry().get('codex')
 const fixture = { ...original,
   prepareManagedLaunch: async (...args) => {
@@ -32,7 +33,12 @@ const fixture = { ...original,
     return { source: context.source, dispose: () => clearInterval(timer) }
   }
 }
-const owner = await startHeadlessAgentMux({ ...(process.env.AGENTMUX_TEST_MEMORY_STORE === '1' ? { store: new AgentMuxMemoryAgentSessionStore() } : {}), providers: [fixture], socketPath: join(process.env.AGENTMUX_RUNTIME_DIRECTORY, 'headless.sock') })
+const owner = await startHeadlessAgentMux({
+  ...(process.env.AGENTMUX_TEST_MEMORY_STORE === '1' ? { store: new AgentMuxMemoryAgentSessionStore() } : {}),
+  ...(process.env.AGENTMUX_TEST_DISABLE_AUTOMATIC_BACKUPS === '1' ? { automaticBackups: false } : {}),
+  providers: [fixture],
+  socketPath: join(process.env.AGENTMUX_RUNTIME_DIRECTORY, 'headless.sock')
+})
 // Inject an already-classified native failure at the real owner API boundary.
 // The acknowledged prefix is physically written by the original Core/ctxmux path.
 const originalWrite = owner.client.writeTerminal.bind(owner.client)

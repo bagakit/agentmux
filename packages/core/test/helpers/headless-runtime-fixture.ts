@@ -47,7 +47,10 @@ async function receipt(child: ChildProcess): Promise<{ owner: AgentMuxRuntimeOwn
     child.once('exit', code => { clearTimeout(timer); reject(new Error(`Private Headless exited ${code}: ${errors}`)) })
   })
 }
-export async function headlessFixture(options: { cli?: boolean; memoryStore?: boolean; ownerNodeArgs?: string[]; ownerEntry?: string; legacySessionStore?: boolean; retainedSignerRuntimeId?: string } = {}) {
+export async function headlessFixture(options: {
+  cli?: boolean; memoryStore?: boolean; ownerNodeArgs?: string[]; ownerEntry?: string
+  legacySessionStore?: boolean; retainedSignerRuntimeId?: string; automaticBackups?: boolean
+} = {}) {
   const root = await mkdtemp(fixturePath("tmp/amrr-"))
   const runtimeDirectory = join(root, 'r'), stateDirectory = join(root, 's')
   await Promise.all([mkdir(runtimeDirectory, { mode: 0o700 }), mkdir(join(stateDirectory, 'ctxmux'), { recursive: true, mode: 0o700 }), mkdir(join(root, 'home'), { mode: 0o700 })])
@@ -59,9 +62,14 @@ export async function headlessFixture(options: { cli?: boolean; memoryStore?: bo
     await new AgentMuxCreationAuthority({ stateDirectory, runtimeId: options.retainedSignerRuntimeId }).identity()
     await new NodePublishingOwner({ stateDirectory, runtimeId: options.retainedSignerRuntimeId, ownerInstanceId: 'original-owner' }).meshProfile()
   }
+  const loadOwnerSource = !options.cli && process.env.AGENTMUX_TEST_HEADLESS_SOURCE === '1'
   const env: NodeJS.ProcessEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_'))),
-    HOME: join(root, 'home'), AGENTMUX_RUNTIME_DIRECTORY: runtimeDirectory, AGENTMUX_STATE_DIRECTORY: stateDirectory,
+    HOME: join(root, 'home'), CODEX_HOME: join(root, 'home', '.codex'),
+    AGENTMUX_RUNTIME_DIRECTORY: runtimeDirectory, AGENTMUX_STATE_DIRECTORY: stateDirectory,
     ...(options.memoryStore ? { AGENTMUX_TEST_MEMORY_STORE: '1' } : {}),
+    ...(options.automaticBackups === false ? { AGENTMUX_TEST_DISABLE_AUTOMATIC_BACKUPS: '1' } : {}),
+    ...(loadOwnerSource ? { AGENTMUX_TEST_HEADLESS_SOURCE: '1', AGENTMUX_SOURCE_MUTATION_JSON: process.env.AGENTMUX_SOURCE_MUTATION_JSON,
+      AGENTMUX_SOURCE_LOAD_LOG: process.env.AGENTMUX_SOURCE_LOAD_LOG } : {}),
     AGENTMUX_AGENT_SESSION_STORE: storePath, AGENTMUX_MESSAGE_QUEUE_PATH: join(stateDirectory, 'messages.ndjson') }
   const artifact = process.env.AGENTMUX_TEST_CTXMUX_DAEMON_ENTRY
     ?? resolve(import.meta.dirname, '../../vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd')
@@ -81,7 +89,10 @@ export async function headlessFixture(options: { cli?: boolean; memoryStore?: bo
   const ownerEntry = options.ownerEntry ?? (options.cli ? resolve(import.meta.dirname, '../../dist/headless-runtime-cli.js')
     : process.env.AGENTMUX_TEST_OWNER_ENTRY ?? resolve(import.meta.dirname, '../fixtures/headless-runtime-worker.mjs'))
   const ownerArgs = options.cli ? ['serve'] : []
-  let server = spawn(process.execPath, [...(options.ownerNodeArgs ?? []), ownerEntry, ...ownerArgs], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  const nodeArgs = [...(options.ownerNodeArgs ?? []),
+    ...(loadOwnerSource ? ['--import', resolve(import.meta.dirname, '../../scripts/helpers/core-source-loader.mjs')] : [])]
+  const startOwner = () => spawn(process.execPath, [...nodeArgs, ownerEntry, ...ownerArgs], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  let server = startOwner()
   let current: Awaited<ReturnType<typeof receipt>>
   try { current = await receipt(server) }
   catch (error) {
@@ -111,7 +122,7 @@ export async function headlessFixture(options: { cli?: boolean; memoryStore?: bo
   }
   const restart = async () => {
     await stopOwner()
-    server = spawn(process.execPath, [...(options.ownerNodeArgs ?? []), ownerEntry, ...ownerArgs], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    server = startOwner()
     current = await receipt(server); return current
   }
   const stopNativeDaemon = async () => {
