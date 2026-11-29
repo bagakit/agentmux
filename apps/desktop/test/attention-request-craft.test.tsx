@@ -260,6 +260,46 @@ it('shows only a matching original hook receipt and distinguishes saved, uncerta
   expect(inspect).not.toHaveBeenCalled()
 })
 
+it('keeps a delayed save failure actionable while folded without disclosing or sending the answers', async () => {
+  const session = pending()
+  const request = { kind: 'question' as const, id: 'folded-save', agentSessionId: session.id, evidence: session.pendingInteraction.evidence,
+    questions: ['first', 'second'].map(id => ({ id, prompt: id, acceptsText: true as const, options: [] })) }
+  const current = { ...session, pendingInteraction: request }
+  const answer = { questionId: 'first', text: 'Private notes' }
+  const read = vi.spyOn(api.ui, 'readAttentionQuestionDraft').mockResolvedValue({ answers: [], changedVersion: false })
+  const write = vi.spyOn(api.ui, 'editAttentionQuestionDraft').mockRejectedValueOnce(new Error('disk unavailable')).mockResolvedValue([answer])
+  const respond = vi.spyOn(api.sessions, 'respondInteraction')
+  useAppStore.setState({ sessions: [current] })
+  await dom.render(<AttentionRequestPanel sessionId={session.id} onClose={() => {}} />)
+  const input = container.querySelector('textarea')!
+  const toggle = container.querySelector<HTMLButtonElement>(toggleReview)!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, answer.text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    toggle.focus()
+    toggle.click()
+  })
+  expect(write).not.toHaveBeenCalled()
+  await act(async () => { await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1)) })
+  const retry = () => Array.from(container.querySelectorAll('button')).find(button => button.textContent === 'Retry draft')
+  const button = retry()!
+  expect(button.closest('[hidden]')).toBeNull()
+  expect(button.parentElement?.textContent).toContain('Couldn’t save')
+  expect(button.parentElement?.textContent).not.toContain(answer.text)
+  expect(document.activeElement).toBe(toggle)
+  expect(input.closest('[hidden]')).not.toBeNull()
+  await act(async () => { button.focus(); button.click() })
+  expect(retry()).toBeUndefined()
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(toggle)
+  expect(write).toHaveBeenCalledTimes(2)
+  expect(write.mock.calls[1]).toEqual(write.mock.calls[0])
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(respond).not.toHaveBeenCalled()
+  await dom.click(toggleReview)
+  expect(container.querySelector('textarea')?.value).toBe(answer.text)
+})
+
 it.each([0, 128])('restores only this local draft once with %i unrelated sessions and no history reads or metadata writes', async count => {
   const session = pending()
   const subject = { ...session, pendingInteraction: { kind: 'question' as const, id: 'multi', agentSessionId: session.id,
