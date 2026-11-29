@@ -54,6 +54,29 @@ function typicalElements(row) {
   return counts[Math.floor(counts.length / 2)]
 }
 
+function timelineMarks() {
+  const viewport = document.querySelector('.recent-focus__viewport').getBoundingClientRect()
+  const marks = [...document.querySelectorAll('.recent-focus__track .agent-avatar__status--working')]
+  const visible = [], moving = []
+  for (const mark of marks) {
+    const id = mark.closest('.recent-focus__track').dataset.focusTimelineId
+    const box = mark.getBoundingClientRect()
+    if (box.bottom >= viewport.top && box.top <= viewport.bottom) visible.push(id)
+    if (mark.getAnimations({ subtree: true }).some(a => a.animationName === 'semantic-icon-work-pen' && a.playState === 'running')) moving.push(id)
+  }
+  const rows = document.querySelector('.focus-project-lanes__rows').getBoundingClientRect()
+  const cards = [...document.querySelectorAll('.global-focus-main [data-focus-presentation-session]')]
+  const movingCards = [], visibleCards = []
+  for (const card of cards) {
+    const marker = card.querySelector('[data-focus-state-icon="working"]')
+    if (!marker) continue
+    const box = marker.getBoundingClientRect()
+    if (box.height && box.bottom >= rows.top && box.top <= rows.bottom) visibleCards.push(card.dataset.focusPresentationSession)
+    if (marker.getAnimations({ subtree: true }).some(a => a.animationName === 'semantic-icon-work-pen' && a.playState === 'running')) movingCards.push(card.dataset.focusPresentationSession)
+  }
+  return { total: marks.length, visible, moving, cards: cards.length, visibleCards, movingCards }
+}
+
 exports.verifyWorkingIcon = async function ({ win, read, until, stable, shot, result }) {
   const count = 8
   const visible = '.global-focus-main .semantic-icon-work-pen'
@@ -73,8 +96,9 @@ exports.verifyWorkingIcon = async function ({ win, read, until, stable, shot, re
   result.work.restored = await measure(win, read)
   for (const row of Object.values(result.work)) {
     assert.equal(row.main, count)
-    assert.equal(row.active, result.work[count].active, 'Same mounted animation population including timeline and companion row')
+    assert.equal(row.active, count + 1, 'Only the visible Working cards and companion card animate')
     assert.equal(row.moved, row.active)
+    assert.equal(row.layouts, 0, 'Moving the pen must not cause layout within the stable frame sample')
     assert.ok(row.penInvalidations >= row.active * 16 && row.elements.length >= 16 && row.styleUs > 0)
   }
   assert.equal(result.work[count].cards, count)
@@ -86,8 +110,32 @@ exports.verifyWorkingIcon = async function ({ win, read, until, stable, shot, re
   await until('hidden Focus stops working pens', () => read(`!document.querySelector('${visible}')`))
   await read('window.cardInteractionScene.showFocus(true)')
   await until('working pens resume', () => read(`document.querySelectorAll('${visible}').length === ${count}`))
+  const marks = () => read('(' + timelineMarks.toString() + ')()')
+  await stable()
+  result.timeline = [await marks()]
+  await read("window.cardInteractionScene.theme('light'); window.cardInteractionScene.titleLayout(96, 2, 96)")
+  await until('many working timeline identities', async () => (await marks()).total === 96)
+  for (const toEnd of [false, true, false]) {
+    await read(`{const views = document.querySelectorAll('.recent-focus__viewport, .focus-project-lanes__rows'); for (const view of views) view.scrollTop = ${toEnd ? 'view.scrollHeight' : 0}}`)
+    await stable()
+    result.timeline.push(await marks())
+  }
+  const [few, many, end, back] = result.timeline
+  for (const row of result.timeline) {
+    assert.ok(row.visible.length > 0 && row.visible.length < row.total)
+    assert.deepEqual(row.moving, [], 'Timeline avatars use the static working glyph')
+    assert.ok(row.visibleCards.length > 0 && row.visibleCards.length < row.cards)
+    assert.deepEqual(row.movingCards, row.visibleCards, 'Only intersecting working cards animate')
+  }
+  assert.equal(many.visible.length, few.visible.length)
+  assert.ok(!many.visible.some(id => end.visible.includes(id)))
+  assert.equal(many.cards, 96)
+  assert.ok(!many.movingCards.some(id => end.movingCards.includes(id)))
+  assert.deepEqual(back, many)
+  await shot('timeline.png', 'Working cards and visible timeline avatars')
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await stable()
-  assert.equal(await read(`[...document.querySelectorAll('${visible}')].filter(pen => getComputedStyle(pen).animationName === 'none').length`), count)
+  assert.deepEqual((await marks()).moving, [])
+  assert.ok(await read(`document.querySelectorAll('${visible}').length > 0 && [...document.querySelectorAll('${visible}')].every(pen => getComputedStyle(pen).animationName === 'none')`))
   await shot('reduced.png', 'Same working cards with reduced motion')
 }

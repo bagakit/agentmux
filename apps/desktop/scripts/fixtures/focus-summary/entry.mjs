@@ -41,7 +41,7 @@ Object.assign(window.cardInteractionScene, { summaryReady: true, completeReason,
         id: 'reply-' + i, agentSessionId: id, kind: 'assistant_message', source: 'native-hook',
         status: 'complete', title: 'Reply', content: '已核对原工作台的输入与任务记录。', createdAt: at, updatedAt: at
       }] }
-      return { ...work, id, label: names[id], status: { ...work.status, observedAt: at },
+      return { ...work, id, label: names[id], status: { ...work.status, observedAt: i < workingCount ? now : at },
         nativeHandle: { ...work.nativeHandle, sessionId: 'native-' + id },
         control: { ...work.control, agentSessionId: id, run: { runId: 'run-' + id } } }
     })
