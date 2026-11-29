@@ -404,6 +404,8 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'message.delivery.inspect': { logId: string; hostId?: string }
   'message.delivery.report': { hostId: string; record: import('./delivery-attempt.js').DeliveryAttempt }
   'message.inbox.check': { limit: number }
+  'message.inbox.handled': import('./agent-global-message-queue.js').AgentMuxInboxHandledInput
+  'message.inbox.handled.inspect': { operationId: string }
   'message.inbox.ack': { generation: number; readerRun: import('./types.js').AgentMuxRunRef }
   'message.notify': { operationId: string; messageIds: readonly string[]; hostId: string; inputEpoch?:string }
   'message.notify.inspect': { operationId: string; hostId: string }
@@ -548,6 +550,8 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'message.delivery.inspect': import('./delivery-attempt.js').DeliveryAttemptLookup
   'message.delivery.report': import('./delivery-attempt.js').DeliveryAttemptLookup
   'message.inbox.check': Awaited<ReturnType<AgentMuxClient['checkDeliveries']>>
+  'message.inbox.handled': Awaited<ReturnType<AgentMuxClient['markInboxHandled']>>
+  'message.inbox.handled.inspect': { receipt: Awaited<ReturnType<AgentMuxClient['inspectInboxHandled']>> }
   'message.inbox.ack': Awaited<ReturnType<AgentMuxClient['ackDeliveryBatch']>>
   'message.notify': Awaited<ReturnType<AgentMuxClient['notifyMessages']>> & { hostId: string }
   'message.notify.inspect': Awaited<ReturnType<AgentMuxClient['inspectMessageNotification']>> & { hostId: string }
@@ -660,6 +664,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   'system.diagnostics.inspect': 'short',
   'message.delivery.inspect': 'short', 'message.delivery.report': 'long',
   'agent.output': 'long', 'message.inbox.check': 'long', 'message.inbox.ack': 'long',
+  'message.inbox.handled': 'long', 'message.inbox.handled.inspect': 'long',
   'message.federation.dispatch-intake': 'long', 'message.federation.intake': 'long', 'message.federation.approve': 'long', 'message.federation.outbox': 'short', 'message.federation.export': 'long', 'message.dispatch.sync': 'long', 'message.dispatch.open': 'long', 'message.dispatch.inspect': 'short', 'message.dispatch.report': 'long',
   'message.notify': 'long', 'message.notify.inspect': 'short', 'message.read': 'short', 'message.ls': 'short', 'message.events': 'short', 'message.dispatch.read': 'short', 'message.dispatch.ls': 'short',
   'app.search': 'long', 'app.snapshot': 'long', 'goal.activity': 'short', 'goal.activity.history': 'short', 'system.doctor': 'long', 'system.storage': 'short',

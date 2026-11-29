@@ -163,6 +163,10 @@ export const messageNotificationJournalSchema = `
   );
   CREATE INDEX IF NOT EXISTS a2a_notification_unfinished ON a2a_notifications(recipient_id, run_id) WHERE active=1;
   CREATE INDEX IF NOT EXISTS a2a_notification_messages ON a2a_message_notifications(notification_id);
+  CREATE TABLE IF NOT EXISTS a2a_handled_operations (
+    recipient_id TEXT NOT NULL, operation_id TEXT NOT NULL, sequence INTEGER NOT NULL UNIQUE,
+    PRIMARY KEY(recipient_id, operation_id)
+  ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS a2a_settled_references (
     message_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL UNIQUE
   ) WITHOUT ROWID;

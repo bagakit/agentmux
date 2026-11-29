@@ -244,12 +244,13 @@ function notificationStatus(value: unknown, envelope: ReturnType<typeof validate
   if (p.deliveryMode === 'outbox') { if (p.notification !== undefined || !p.provenance) fail(); return }
   if (p.deliveryMode === undefined) { if (p.notification !== undefined) fail(); return }
   if (p.deliveryMode !== 'reference' || envelope.sender.kind !== 'agent-session' || envelope.recipient.kind !== 'agent-session' || !envelope.recipientRunId) fail()
-  const status = record(p.notification, ['state', 'notificationId', 'key', 'reason', 'mode', 'preparedAt', 'resultRecordedAt', 'automatic'])
+  const status = record(p.notification, ['state', 'notificationId', 'key', 'reason', 'mode', 'preparedAt', 'resultRecordedAt', 'automatic', 'handledAt'])
   if (status.state === 'inbox-only') {
     record(status, ['state']); string(envelope.senderRuntimeId); string(envelope.recipientRuntimeId)
     return
   }
-  if (status.state === 'automatic-settled') { record(status, ['state']); return }
+  if (status.handledAt !== undefined) count(status.handledAt)
+  if (status.state === 'automatic-settled') { record(status, ['state', 'handledAt']); return }
   member(status.state, ['pending', 'submitted', 'unconfirmed', 'not-applied'])
   // The automatic path describes only a reference still waiting for one, never a prepared notice.
   if (status.automatic !== undefined && (member(status.automatic, ['idle-queue', 'turn-end', 'none']), status.state !== 'pending' || status.key !== undefined)) fail()
@@ -1056,6 +1057,29 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         break
       }
       case 'agent.handoff': record(p, ['ownerAgentSessionId', 'originAwaits', 'taskId', 'at']); if (!rpcSessionTargetMatches(input.toAgentSessionId, String(p.ownerAgentSessionId)) || p.taskId !== input.taskId || p.originAwaits !== false) fail(); count(p.at); break
+      case 'message.inbox.handled': case 'message.inbox.handled.inspect': {
+        if (method === 'message.inbox.handled.inspect') {
+          record(p, ['receipt'])
+          if (p.receipt === null) break
+        }
+        const receipt = record(method === 'message.inbox.handled' ? p : p.receipt,
+          ['consumerId', 'readerRun', 'operationId', 'incarnation', 'at', 'items'])
+        string(receipt.consumerId); string(receipt.operationId); string(receipt.incarnation); count(receipt.at)
+        const run = runRef(receipt.readerRun)
+        if (credentials && receipt.consumerId !== credentials.agentSessionId || receipt.operationId !== input.operationId ||
+            input.readerRun !== undefined && run.runId !== runRef(input.readerRun).runId) fail()
+        const ids = new Set<unknown>()
+        array(receipt.items, value => {
+          const item = record(value, ['messageId', 'handledAt', 'alreadyHandled', 'reminder', 'notificationId'])
+          string(item.messageId); count(item.handledAt); member(item.reminder, ['stopped', 'in-flight', 'submitted'])
+          if (item.notificationId !== undefined || item.reminder !== 'stopped') string(item.notificationId)
+          if (ids.has(item.messageId) || typeof item.alreadyHandled !== 'boolean' || !item.alreadyHandled && item.handledAt !== receipt.at) fail()
+          ids.add(item.messageId)
+        })
+        if (!ids.size || ids.size > 100 || method === 'message.inbox.handled' &&
+            (!Array.isArray(input.messageIds) || !isDeepStrictEqual(ids, new Set(input.messageIds)))) fail()
+        break
+      }
       case 'message.inbox.check': case 'message.inbox.ack': {
         record(p, method.endsWith('.check') ? ['consumerId', 'readerRun', 'generation', 'messages'] : ['consumerId', 'readerRun', 'nextGeneration', 'acknowledgedMessageIds'])
         string(p.consumerId); const run = runRef(p.readerRun)

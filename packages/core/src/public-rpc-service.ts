@@ -236,7 +236,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
   'resolveAgentCreationSessionId' | 'inspectAgentCreation' | 'resolveAgentCreation' | 'cancelAgentCreation' | 'inspectAgentCreationCancellation' | 'continueAgentCreation' | 'recoverTerminal' | 'ensureAgentContinuity' | 'controlAgentContinuity' | 'agentSession' | 'refreshAgentSession' | 'confirmAgentNativeSession' | 'resolveAgentSession' | 'statusAgent' |
   'inspectAgentExecutionOperation' | 'inspectAgentInteractionOperation' | 'respondAgentInteraction' | 'observeAgentOutput' | 'replySessionQuestion' | 'submitAgentMessage' | 'notifyMessages' | 'inspectMessageNotification' | 'inspectAgentPromptSubmission' | 'readAgentInputActivity' | 'startDiscussion' | 'checkDeliveries' |
   'submitAgentPrompt' | 'readAgentInputMailbox' | 'readAgentInputChanges' | 'inspectAgentInput' | 'inspectMoteInput' | 'readAgentInputResource' | 'stopAgentInputWaiting' | 'rejoinAgentInputWaiting' | 'listAgentSpawns' |
-  'ackDeliveryBatch' | 'openDispatch' | 'showDispatch' | 'readMessage' | 'listMessages' | 'listMessageEvents' | 'inspectMessageBroadcast' | 'readDispatch' | 'listDispatches' | 'recordDispatchEvent' |
+  'ackDeliveryBatch' | 'markInboxHandled' | 'inspectInboxHandled' | 'openDispatch' | 'showDispatch' | 'readMessage' | 'listMessages' | 'listMessageEvents' | 'inspectMessageBroadcast' | 'readDispatch' | 'listDispatches' | 'recordDispatchEvent' |
   'catalog' | 'connect' | 'inspectManagedHooks' | 'probeAgent' | 'probeExecutorAvailability' | 'listHostNativeAgentSessions' | 'readHostNativeAgentHistory' | 'readHostNativeAgentHistoryResource' |
   'readDeliveryAttempt' | 'readReadingDiagnostic' | 'findReadingDiagnostics' | 'readAgentStartupDiagnostic' | 'findAgentStartupDiagnostics' | 'observeRunStorage' | 'runtimeDiagnostics' | 'runtimeResourceSnapshot' | 'runtimeIdentity' | 'agentCreationAuthority' | 'listTrustedCreationSources' | 'trustCreationSource' | 'agentMessageAuthority' | 'listTrustedMessageSources' | 'trustMessageSource' | 'prepareFederatedMessage' | 'intakeFederatedMessage' | 'prepareFederatedRead' | 'exportFederatedThread' | 'readFederatedOutbox' | 'recordFederatedDispatchEvent' | 'intakeFederatedDispatchEvent' | 'recordFederatedInboxReceipt' | 'listHostExecutors' | 'configureHostExecutor' | 'removeHostExecutor' | 'hostEnvironment'> & {
     replyToMessage?: AgentMuxClient['replyToMessage']
@@ -631,6 +631,7 @@ const NATIVE_FIELDS = {
   'app.mobile.assets.loaded': ['documentId', 'buildId', 'namespaceDigest', 'occurrenceId', 'observedAt'],
   'app.mobile.report': ['documentId', 'buildId', 'namespaceDigest', 'occurrenceId', 'observedAt', 'observation', 'reporter'],
   'message.delivery.inspect': ['logId', 'hostId'], 'message.delivery.report': ['hostId', 'record'],
+  'message.inbox.handled': ['operationId', 'messageIds', 'readerRun'], 'message.inbox.handled.inspect': ['operationId'],
   'message.inbox.check': ['limit'], 'message.inbox.ack': ['generation', 'readerRun'],
   'message.notify': ['operationId', 'messageIds', 'hostId','inputEpoch'],
   'message.notify.inspect': ['operationId', 'hostId'],
@@ -3670,7 +3671,7 @@ export class AgentMuxRpcService {
       return await readAgentSessionHistory(client, input, context.signal ? { signal: context.signal } : {}) as AgentMuxRpcResult<M>
     }
     if (caller?.client.forwardRpc && ['agent.role.ls', 'agent.role.register', 'agent.role.resolve',
-      'agent.discuss', 'agent.broadcast', 'agent.handoff', 'message.inbox.check', 'message.inbox.ack',
+      'agent.discuss', 'agent.broadcast', 'agent.handoff', 'message.inbox.check', 'message.inbox.ack', 'message.inbox.handled', 'message.inbox.handled.inspect',
       'message.dispatch.open', 'message.dispatch.inspect', 'message.dispatch.report'].includes(method)) {
       return await caller.client.forwardRpc(method, params, context)
     }
@@ -4970,6 +4971,18 @@ export class AgentMuxRpcService {
           ...(participant ? { participantRuntimeId: participant.participantRuntimeId } : {}),
           ...(p.afterSourceMessageId === undefined ? {} : { afterSourceMessageId: rpcString(p.afterSourceMessageId, 'Original page source message ID') }),
           limit: rpcCount(p.limit, 50, 100), ...auth }), hostId }
+        break
+      }
+      case 'message.inbox.handled': case 'message.inbox.handled.inspect': {
+        const owner = this.requireCaller(caller)
+        const auth = { capability: owner.capability, callerAgentSessionId: owner.agentSessionId,
+          operationId: rpcString(p.operationId, 'Handled operation ID') }
+        if (method === 'message.inbox.handled.inspect') result = { receipt: await owner.client.inspectInboxHandled(auth) }
+        else {
+          if (!Array.isArray(p.messageIds)) throw new AgentMuxError('Select original Inbox message IDs.', 'INVALID_A2A_NOTIFICATION')
+          result = await owner.client.markInboxHandled({ ...auth, messageIds: p.messageIds.map(id => rpcString(id, 'Original message ID')),
+            ...(p.readerRun === undefined ? {} : { readerRun: { runId: rpcString(rpcRecord(p.readerRun, ['runId']).runId, 'Reader Run ID') } }) })
+        }
         break
       }
       case 'message.inbox.check': case 'message.inbox.ack':

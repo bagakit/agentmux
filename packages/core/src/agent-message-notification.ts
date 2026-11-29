@@ -51,6 +51,8 @@ export type AgentMuxMessageNotificationStatus = {
   mode?: AgentMuxMessageNotification['mode']
   preparedAt?: number | null
   resultRecordedAt?: number | null
+  /** First explicit recipient confirmation, independent of notification admission. */
+  handledAt?: number
   /**
    * The recipient Session's automatic notification path, present only while a saved reference
    * still waits for one and Core can name the recipient's Provider; absent means unknown.

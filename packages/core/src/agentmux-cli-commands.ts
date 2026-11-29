@@ -116,9 +116,9 @@ import { isSplitDirection, SPLIT_DIRECTIONS, SPLIT_FLAG_DIRECTIONS } from './spl
 import type { AgentMuxRpcParams } from './public-rpc.js'
 import { isConnectionReceiverMethod } from './connection-receiver-codec.js'
 
-type FlagKind = 'boolean' | 'value' | 'data'
+type FlagKind = 'boolean' | 'value' | 'data' | 'repeated'
 type FlagSpec = Readonly<Record<string, FlagKind>>
-type Flags = { values: Map<string, string>; booleans: Set<string> }
+type Flags = { values: Map<string, string>; booleans: Set<string>; repeated?: Map<string, string[]> }
 export interface AgentMuxCliCommand {
   method: string
   rpcMethod?: string
@@ -145,24 +145,29 @@ export interface AgentMuxCliInvocation {
 
 const invalid = (message: string): never => { throw new AgentMuxError(message, 'INVALID_CLI_ARGUMENT') }
 function flags(args: readonly string[], specs: FlagSpec): Flags {
-  const values = new Map<string, string>(), booleans = new Set<string>()
+  const values = new Map<string, string>(), booleans = new Set<string>(), repeated = new Map<string, string[]>()
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index]!
     const separator = argument.indexOf('=')
     const name = separator < 0 ? argument : argument.slice(0, separator)
     const inline = separator < 0 ? undefined : argument.slice(separator + 1)
     if (!Object.hasOwn(specs, name)) invalid(`Unsupported option: ${name}`)
-    if (values.has(name) || booleans.has(name)) invalid(`Duplicate option: ${name}`)
+    if (specs[name] !== 'repeated' && (values.has(name) || booleans.has(name))) invalid(`Duplicate option: ${name}`)
     if (specs[name] === 'boolean') {
       if (inline !== undefined) invalid(`Option does not accept a value: ${name}`)
       booleans.add(name)
     } else {
       const value = inline ?? args[++index]
       if (value === undefined || (inline === undefined && specs[name] === 'value' && value.startsWith('--'))) invalid(`Missing value for ${name}.`)
+      if (specs[name] === 'repeated') {
+        if (!value || inline === undefined && value.startsWith('--')) invalid(`Missing value for ${name}.`)
+        if (!repeated.has(name)) repeated.set(name, [])
+        repeated.get(name)!.push(value!)
+      }
       values.set(name, value!)
     }
   }
-  return { values, booleans }
+  return { values, booleans, repeated }
 }
 const value = (f: Flags, name: string, required = false): string | undefined => {
   const result = f.values.get(name)
@@ -1789,6 +1794,18 @@ The receipt identifies route=supervisor for new planning requests and route=disc
       ...(f.booleans.has('--latest') ? { latest: true } : {}),
       ...numbers(f, { '--before-sequence': 'beforeSequence', '--after-sequence': 'afterSequence', '--through-sequence': 'throughSequence', '--limit': 'limit' }) }),
     'Managed Agents read their own original participation. Trusted users/devices select Host and participant. Choose either an original MID or broadcast operation to narrow history, retaining that same scope while paging. Choose one sequence direction: --latest selects the newest related events; --before-sequence continues older records with the original incarnation and throughSequence; --after-sequence reads forward. Events always retain ascending original journal order. Preserve incarnation and throughSequence while following nextBeforeSequence or nextAfterSequence; each direction has its own cursor and null exhausts that window, not future activity. For live catch-up start --after-sequence at the prior throughSequence. Notifications remain one event with visible original MID references; absent recorded timestamps remain null. Reading never sends, acknowledges, adopts input or accepts a task.'),
+  command('message.inbox.handled', '--message-id MID [--message-id MID ...] [--reader-run ID] [--operation-id ID] | --input FILE|-',
+    'Stop automatic reminders for selected ordinary Inbox messages you have handled.', { '--message-id': 'repeated', '--reader-run': 'data', '--input': 'data', ...OP }, async f => {
+      if (f.values.has('--input')) {
+        if (f.values.size !== 1) invalid('--input replaces all selection flags.')
+        return await readControlJsonInput(id(f, '--input'), 'Handled Inbox references') as Record<string, unknown>
+      }
+      const messageIds = f.repeated?.get('--message-id')
+      if (!messageIds?.length || messageIds.length > 100) invalid('Select 1 to 100 original MIDs per operation.')
+      return { messageIds, ...operation(f), ...(f.values.has('--reader-run') ? { readerRun: { runId: id(f, '--reader-run', true) } } : {}) }
+    }, 'Managed recipient only. Repeat --message-id for each handled MID in one call before yielding. The current reader Run and operation ID are automatic with flags. JSON {operationId,messageIds,readerRun?:{runId}} replaces all flags. One invalid selection rejects the whole operation. Check items for in-flight or submitted reminders that may still arrive. Keep --operation-id for recovery via message inbox handled inspect. Originals remain readable and eligible for explicit message notify. Delivery ACK, replies and business acceptance are separate.'),
+  command('message.inbox.handled.inspect', '--operation-id ID', 'Look up your original handled receipt without changing reminders.',
+    OP, f => ({ operationId: id(f, '--operation-id') }), 'A null receipt means this read found no operation. Retain the same operation ID and selection after an unknown outcome.'),
   command('message.inbox.check', '[--limit N]', 'Read a bounded delivery batch for the verified caller.', { '--limit': 'value' }, f => numbers(f, { '--limit': 'limit' })),
   command('message.inbox.ack', '--generation N --reader-run ID', 'Acknowledge the exact reader Run and generation.', { '--generation': 'value', '--reader-run': 'data' }, f => ({ generation: Number(value(f, '--generation', true)), readerRun: { runId: id(f, '--reader-run') } })),
   ...(['open', 'inspect'] as const).map(action => command(`message.dispatch.${action}`, '--source-message ID', `${action} the original durable communication supervision.`, { '--source-message': 'data' }, f => ({ sourceMessageId: id(f, '--source-message') }))),

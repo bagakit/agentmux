@@ -100,6 +100,26 @@ export type AgentMuxDeliveryAcknowledgement = AgentMuxDeliveryReader & {
   readonly nextGeneration: number
 }
 
+export type AgentMuxInboxHandledInput = {
+  operationId: string
+  messageIds: readonly string[]
+  /** When omitted the caller's authenticated current Run is bound on first use. */
+  readerRun?: AgentMuxRunRef
+}
+
+export type AgentMuxInboxHandledReceipt = AgentMuxDeliveryReader & {
+  operationId: string
+  incarnation: string
+  at: number
+  items: readonly {
+    messageId: string
+    handledAt: number
+    alreadyHandled: boolean
+    reminder: 'stopped' | 'in-flight' | 'submitted'
+    notificationId?: string
+  }[]
+}
+
 type DurableConsumerCursor = Pick<ConsumerCursor, 'acked' | 'generation'> & {
   readonly readerRun: AgentMuxRunRef
   readonly deliveryIds: readonly string[]
@@ -165,8 +185,9 @@ export type AgentMuxMessageJournalRecord =
   | { readonly kind: 'message-peer-inbox'; readonly sequence: number; readonly messageId: string; readonly receipt: AgentMuxRecipientInboxReceipt; readonly at: number }
   | { readonly kind: 'message'; readonly sequence: number; readonly envelope: AgentMuxMessageEnvelope; readonly deliveryMode?: 'reference' | 'outbox'; readonly inboxOnly?: true; readonly provenance?: AgentMuxMessageProvenance; readonly promptCondition?: null; readonly execution?: AgentPromptExecution; readonly admissionIntent?: AgentPromptAdmissionIntent; readonly sourceChannel?: AgentMessageChannel; readonly sourceDevice?: AgentOperationDevice }
   | { readonly kind: 'a2a-notification'; readonly sequence: number; readonly notification: AgentMuxMessageNotification; readonly at?: number }
-  | { readonly kind: 'a2a-notification-result'; readonly sequence: number; readonly notificationId: string; readonly state: Exclude<AgentMuxMessageNotification['state'], 'pending'>; readonly reason?: string; readonly at?: number }
-  | { readonly kind: 'a2a-reference-settled'; readonly sequence: number; readonly messageId: string; readonly recipientSessionId: string; readonly sourceMessageId: string; readonly operationId: string }
+  | { readonly kind: 'a2a-notification-result'; readonly sequence: number; readonly notificationId: string; readonly state: Exclude<AgentMuxMessageNotification['state'], 'pending'>; readonly reason?: string; readonly at?: number; readonly reselected?: true }
+  | { readonly kind: 'a2a-reference-settled'; readonly sequence: number; readonly messageId: string; readonly recipientSessionId: string; readonly sourceMessageId: string | null; readonly operationId: string; readonly handledAt?: number }
+  | { readonly kind: 'a2a-inbox-handled'; readonly sequence: number; readonly receipt: AgentMuxInboxHandledReceipt }
   | { readonly kind: 'prompt-condition'; readonly sequence: number; readonly messageId: string; readonly condition: AgentPromptCondition }
   | { readonly kind: 'delivery-issue'; readonly sequence: number; readonly messageId: string; readonly at: number; readonly reason: string }
   | { readonly kind: 'delivery'; readonly sequence: number; readonly messageId: string; readonly state: AgentDeliveryState; readonly at: number; readonly reason?: string }
@@ -603,7 +624,9 @@ export class DurableAgentMuxMessageQueue {
     if (notificationId !== undefined && (!notice || !notice.messageIds.includes(messageId) || notice.key.agentSessionId !== recipientSessionId)) {
       return { state: 'unassociated', notificationId, reason: 'notification-not-associated' }
     }
-    if (!notice && this.referenceSettled(messageId)) return { state: 'automatic-settled' }
+    const settlement = this.referenceSettlement(messageId)
+    const handled = typeof settlement?.handled_at === 'number' ? { handledAt: settlement.handled_at } : {}
+    if (!notice && settlement) return { state: 'automatic-settled', ...handled }
     // A released attempt no longer owns input. Its reason can still explain a pending
     // reference without issuing a new claim or reading the participant's event history.
     if (!notice && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='a2a_pending_notice_failures'").get()) {
@@ -614,15 +637,16 @@ export class DurableAgentMuxMessageQueue {
         WHERE m.message_id=? AND m.notification_id IS NULL AND m.submitted=0`).get(messageId)
       if (previous) return { state: 'pending', reason: `The last automatic notification was not applied. ${previous.reason}` }
     }
-    return notice ? { state: notice.state, notificationId: notice.notificationId, key: notice.key, mode: notice.mode,
+    return notice ? { ...handled, state: notice.state, notificationId: notice.notificationId, key: notice.key, mode: notice.mode,
       preparedAt: notice.preparedAt ?? null, resultRecordedAt: notice.resultRecordedAt ?? null,
       ...(notice.reason === undefined ? {} : { reason: notice.reason }) } : { state: 'pending' }
   }
 
-  private referenceSettled(messageId: string): boolean {
+  private referenceSettlement(messageId: string) {
     // An older read-only snapshot may not yet have opened the writer's new index.
-    return Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='a2a_settled_references'").get() &&
-      this.db.prepare('SELECT 1 FROM a2a_settled_references WHERE message_id=?').get(messageId))
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='a2a_settled_references'").get()) return
+    return this.db.prepare(`SELECT json_extract(r.json,'$.handledAt') AS handled_at FROM a2a_settled_references s
+      JOIN records r ON r.sequence=s.sequence WHERE s.message_id=?`).get(messageId)
   }
 
   /** A single journal read for automatic producers. Original bodies and history stay in their readers. */
@@ -639,7 +663,9 @@ export class DurableAgentMuxMessageQueue {
     if (!reference || reference.recipient_id !== target.agentSessionId || reference.reply_to !== target.sourceMessageId)
       return 'unconfirmed'
     if (reference.delivery_mode !== 'reference' || reference.inbox_only === 1) return 'independent'
-    if (this.referenceSettled(target.messageId)) return 'covered'
+    const settlement = this.referenceSettlement(target.messageId)
+    // A recipient declaration does not sign a business owner's collection.
+    if (settlement) return settlement.handled_at === null ? 'covered' : 'independent'
     if (Number(reference.message_sequence) <= this.restoredInputFrontier()) return 'unconfirmed'
 
     const notice = typeof reference.notification_id === 'string' ? this.notification(reference.notification_id) : undefined
@@ -682,11 +708,19 @@ export class DurableAgentMuxMessageQueue {
       json_extract(original.json, '$.envelope.recipientRunId') AS run_id,
       json_extract(original.json, '$.envelope.recipientInputEpoch') AS input_epoch,
       json_extract(original.json, '$.envelope.replyTo') AS reply_to,
+      json_extract(original.json, '$.envelope.recipientRuntimeId') AS recipient_runtime,
+      COALESCE(json_type(original.json, '$.envelope.application'), json_type(original.json, '$.envelope.channelQuote')) AS application_kind,
       json_extract(original.json, '$.deliveryMode') AS delivery_mode, json_extract(original.json, '$.inboxOnly') AS inbox_only,
       m.message_sequence, position.notification_id, position.submitted FROM messages m
       JOIN records original ON original.sequence=m.message_sequence
       LEFT JOIN a2a_message_notifications position ON position.message_id=m.message_id WHERE m.message_id=?`).get(messageId)
     return row
+  }
+
+  // Retire only the derived idle position. Keep originals, submissions and unresolved owners intact.
+  private removeSettledPosition(id: string): void {
+    this.db.prepare(`DELETE FROM a2a_message_notifications WHERE message_id=? AND submitted=0 AND notification_id IS NULL
+      AND EXISTS (SELECT 1 FROM a2a_settled_references WHERE message_id=?)`).run(id, id)
   }
 
   private applyNotificationRecord(record: Extract<JournalRecord, { kind: 'a2a-notification' | 'a2a-notification-result' }>): void {
@@ -721,6 +755,13 @@ export class DurableAgentMuxMessageQueue {
         .run(notice.notificationId, notice.key.agentSessionId, notice.key.expectedRun.runId, record.sequence, notice.mode === 'idle' && !notice.futureIntent ? 1 : 0)
       const link = this.db.prepare('INSERT OR IGNORE INTO a2a_unresolved_notification_references VALUES (?, ?, ?)')
       for (const id of notice.messageIds) link.run(id, notice.notificationId, record.sequence)
+      // A new explicit action may address a MID whose automatic position was retired.
+      if (notice.mode === 'steer') {
+        const restore = this.db.prepare(`INSERT OR IGNORE INTO a2a_message_notifications (message_id, recipient_id, run_id, message_sequence)
+          SELECT m.message_id, m.recipient_id, json_extract(r.json,'$.envelope.recipientRunId'), m.message_sequence
+          FROM messages m JOIN records r ON r.sequence=m.message_sequence WHERE m.message_id=?`)
+        for (const id of notice.messageIds) restore.run(id)
+      }
       const assign = this.db.prepare('UPDATE a2a_message_notifications SET notification_id=? WHERE message_id=? AND notification_id IS NULL AND submitted=0')
       for (const id of notice.messageIds) assign.run(notice.notificationId, id)
       return
@@ -741,7 +782,7 @@ export class DurableAgentMuxMessageQueue {
     else if (record.state === 'not-applied') {
       // A refused coordination attempt makes its observation outstanding again for its owner.
       if (current.moteObservation) this.db.prepare('UPDATE mote_input_observations SET active=1 WHERE id=?').run(current.moteObservation.id)
-      if (current.idle && record.reason) this.db.prepare(`INSERT OR REPLACE INTO a2a_pending_notice_failures
+      if (current.idle && record.reason && !record.reselected) this.db.prepare(`INSERT OR REPLACE INTO a2a_pending_notice_failures
         SELECT message_sequence, ? FROM a2a_message_notifications m
         WHERE notification_id=? AND submitted=0
         AND NOT EXISTS (SELECT 1 FROM a2a_settled_references s WHERE s.message_id=m.message_id)`)
@@ -753,6 +794,7 @@ export class DurableAgentMuxMessageQueue {
         WHERE refs.message_id=a2a_message_notifications.message_id AND refs.notification_id<>?
         ORDER BY refs.original_sequence LIMIT 1) WHERE notification_id=? AND submitted=0`)
       retain.run(record.notificationId, record.notificationId)
+      for (const id of current.messageIds) this.removeSettledPosition(id)
     }
   }
 
@@ -959,6 +1001,92 @@ export class DurableAgentMuxMessageQueue {
     }, true)
   }
 
+  /** Only a still unclaimed automatic input may be released. Turn-end admission checks its own callback. */
+  private async canReselect(notice: AgentMuxMessageNotification, hasOriginalClaim: (key: AgentPromptInputKey) => Promise<boolean>) {
+    return notice.mode === 'idle' && !notice.turnEnd && !notice.futureIntent && !notice.moteObservation &&
+      notice.state === 'pending' && !await hasOriginalClaim(notice.key)
+  }
+
+  private async releaseForReselection(notificationId: string): Promise<void> {
+    await this.appendRecord({ kind: 'a2a-notification-result', sequence: this.nextSequence, notificationId,
+      state: 'not-applied', reselected: true, at: Date.now(), reason: 'An original reference was handled before input admission.' })
+  }
+
+  private handledReceipt(consumerId: string, operationId: string): AgentMuxInboxHandledReceipt | null {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='a2a_handled_operations'").get()) return null
+    const row = this.db.prepare(`SELECT r.json FROM a2a_handled_operations h JOIN records r ON r.sequence=h.sequence
+      WHERE h.recipient_id=? AND h.operation_id=?`).get(consumerId, operationId)
+    return row ? (JSON.parse(String(row.json)) as Extract<JournalRecord, {kind:'a2a-inbox-handled'}>).receipt : null
+  }
+
+  async inspectInboxHandled(consumerId: string, operationId: string): Promise<AgentMuxInboxHandledReceipt | null> {
+    return this.readInputSnapshot(async () => this.handledReceipt(consumerId, nonEmpty(operationId, 'Handled operation ID')))
+  }
+
+  /** Only explicit MIDs. Validate the entire selection before changing any original position. */
+  async markInboxHandled(input: AgentMuxDeliveryReader & AgentMuxInboxHandledInput,
+    authorize: () => Promise<{ sourceRuns: readonly string[]; inputEpoch?: string; runtimeId?: string }>,
+    hasOriginalClaim: (key: AgentPromptInputKey) => Promise<boolean>): Promise<AgentMuxInboxHandledReceipt> {
+    const consumerId = nonEmpty(input.consumerId, 'Recipient')
+    const readerRun = { runId: nonEmpty(input.readerRun.runId, 'Reader Run') }
+    const operationId = nonEmpty(input.operationId, 'Handled operation ID')
+    if (!Array.isArray(input.messageIds) || !input.messageIds.length || input.messageIds.length > 100)
+      throw new AgentMuxError('Select 1 to 100 original MIDs per operation. Split larger selections.', 'INVALID_A2A_NOTIFICATION')
+    const ids = new Set(input.messageIds.map(id => nonEmpty(id, 'Original MID')))
+    return this.withLock(async () => {
+      const authority = await authorize()
+      const incarnation = String(this.db.prepare('SELECT incarnation FROM metadata').get()!.incarnation)
+      const prior = this.handledReceipt(consumerId, operationId)
+      if (prior) {
+        if (prior.readerRun.runId !== readerRun.runId || prior.incarnation !== incarnation ||
+            prior.items.length !== ids.size || prior.items.some(item => !ids.has(item.messageId)))
+          throw new AgentMuxError('This operation already names a different reader or selection. Inspect its original receipt.', 'A2A_NOTIFICATION_CONFLICT')
+        return prior
+      }
+      const frontier = this.restoredInputFrontier()
+      const notices = new Map<string, AgentMuxMessageNotification>()
+      const originals = [...ids].map(messageId => {
+        const row = this.messageReference(messageId)
+        if (!row || row.recipient_id !== consumerId || row.recipient_runtime !== null && row.recipient_runtime !== authority.runtimeId)
+          throw new AgentMuxError('Select only original messages in your own Inbox.', 'MESSAGE_RECIPIENT_MISMATCH')
+        const settled = this.referenceSettlement(messageId)
+        const notificationId = typeof row.notification_id === 'string' ? row.notification_id : undefined
+        const notice = notificationId ? notices.get(notificationId) ?? this.notification(notificationId) : undefined
+        if (row.delivery_mode !== 'reference' || row.inbox_only === 1 || row.application_kind !== null ||
+            settled?.handled_at === null || notice?.futureIntent || notice?.moteObservation ||
+            notificationId && !notice || !settled && row.submitted === null)
+          throw new AgentMuxError(`Select ordinary Inbox references only. Omit MID ${messageId} and use its original owner.`, 'INVALID_A2A_NOTIFICATION')
+        if (Number(row.message_sequence) <= frontier || (row.input_epoch ?? undefined) !== authority.inputEpoch) this.refuseRestoredInput()
+        if (!authority.sourceRuns.includes(String(row.run_id)))
+          throw new AgentMuxError('The original Run is outside this reader’s confirmed resume history.', 'MESSAGE_RECIPIENT_MISMATCH')
+        if (notice) notices.set(notice.notificationId, notice)
+        return { messageId, row, notificationId, first: settled?.handled_at }
+      }).sort((a, b) => Number(a.row.message_sequence) - Number(b.row.message_sequence))
+
+      // Never rewrite a frozen wire or supersede a provider claim. Callback handoff has its own locked check.
+      const release = new Set<string>()
+      for (const notice of notices.values()) {
+        if (await this.canReselect(notice, hasOriginalClaim)) release.add(notice.notificationId)
+      }
+      if (notices.size && !isDeepStrictEqual(authority, await authorize()))
+        throw new AgentMuxError('The original reader changed before confirmation. Inspect the original Inbox.', 'MESSAGE_ACK_GENERATION_STALE')
+      const at = Date.now()
+      const items: AgentMuxInboxHandledReceipt['items'][number][] = []
+      for (const { messageId, row, notificationId, first } of originals) {
+        const alreadyHandled = typeof first === 'number'
+        if (!alreadyHandled) await this.appendRecord({ kind: 'a2a-reference-settled', sequence: this.nextSequence, messageId,
+          recipientSessionId: consumerId, sourceMessageId: row.reply_to as string | null, operationId, handledAt: at })
+        items.push({ messageId, handledAt: alreadyHandled ? first : at, alreadyHandled,
+          reminder: row.submitted === 1 ? 'submitted' : notificationId && !release.has(notificationId) ? 'in-flight' : 'stopped',
+          ...(notificationId ? { notificationId } : {}) })
+      }
+      for (const notificationId of release) await this.releaseForReselection(notificationId)
+      const receipt = { consumerId, operationId, readerRun, incarnation, at, items }
+      await this.appendRecord({ kind: 'a2a-inbox-handled', sequence: this.nextSequence, receipt })
+      return receipt
+    }, true)
+  }
+
   /** An admitted business owner settles just this recipient's original reference. */
   async settleAutomaticReference(input: { messageId: string; recipientSessionId: string; sourceMessageId: string; operationId: string },
     hasOriginalClaim: (key: AgentPromptInputKey) => Promise<boolean>): Promise<boolean> {
@@ -966,12 +1094,11 @@ export class DurableAgentMuxMessageQueue {
       const original = this.messageReference(input.messageId)
       if (!original || original.recipient_id !== input.recipientSessionId || original.reply_to !== input.sourceMessageId || original.delivery_mode !== 'reference')
         throw new AgentMuxError('The collection does not match this original Inbox reply.', 'MESSAGE_RECIPIENT_MISMATCH')
-      if (original.inbox_only === 1 || original.submitted === 1 || this.referenceSettled(input.messageId)) return false
+      if (original.inbox_only === 1 || original.submitted === 1 || this.referenceSettlement(input.messageId)) return false
       await this.appendRecord({ kind: 'a2a-reference-settled', sequence: this.nextSequence, ...input })
       const notice = typeof original.notification_id === 'string' ? this.notification(original.notification_id) : undefined
-      if (notice?.mode === 'idle' && !notice.turnEnd && notice.state === 'pending' && !await hasOriginalClaim(notice.key)) {
-        await this.appendRecord({ kind: 'a2a-notification-result', sequence: this.nextSequence, notificationId: notice.notificationId,
-          state: 'not-applied', at: Date.now(), reason: 'An original reference was handled before input admission.' })
+      if (notice && await this.canReselect(notice, hasOriginalClaim)) {
+        await this.releaseForReselection(notice.notificationId)
         return true
       }
       return false
@@ -983,9 +1110,9 @@ export class DurableAgentMuxMessageQueue {
     return this.withLock(async () => {
       const notice = this.notification(notificationId)
       if (!notice?.turnEnd || notice.state !== 'pending') return false
-      if (notice.messageIds.some(id => this.referenceSettled(id))) {
+      if (notice.messageIds.some(id => this.referenceSettlement(id))) {
         await this.appendRecord({ kind: 'a2a-notification-result', sequence: this.nextSequence, notificationId,
-          state: 'not-applied', at: Date.now(), reason: 'An original reference was handled before callback handoff.' })
+          state: 'not-applied', reselected: true, at: Date.now(), reason: 'An original reference was handled before callback handoff.' })
         return false
       }
       start()
@@ -1649,12 +1776,17 @@ export class DurableAgentMuxMessageQueue {
         encoded ?? (record.kind === 'input-intent' && origin === 'append' ? encodeAppendedInputIntent(this.db, record) : JSON.stringify(record)))
       return
     }
-    if (record.kind === 'a2a-reference-settled') {
+    if (record.kind === 'a2a-inbox-handled') {
+      const { consumerId, operationId } = record.receipt
+      this.db.prepare('INSERT INTO a2a_handled_operations VALUES (?, ?, ?)').run(consumerId, operationId, record.sequence)
+    } else if (record.kind === 'a2a-reference-settled') {
       const original = this.messageReference(record.messageId)
       nonEmpty(record.operationId, 'Original settlement operation')
-      if (!original || original.recipient_id !== record.recipientSessionId || original.reply_to !== record.sourceMessageId || original.delivery_mode !== 'reference')
+      if (!original || original.recipient_id !== record.recipientSessionId || original.reply_to !== record.sourceMessageId || original.delivery_mode !== 'reference' ||
+          (record.handledAt === undefined ? record.sourceMessageId === null : original.application_kind !== null || original.inbox_only === 1 || !Number.isSafeInteger(record.handledAt)))
         throw new AgentMuxError('The settlement does not match its original Inbox reply.', 'MESSAGE_RECIPIENT_MISMATCH')
       this.db.prepare('INSERT INTO a2a_settled_references VALUES (?, ?)').run(record.messageId, record.sequence)
+      this.removeSettledPosition(record.messageId)
       this.db.prepare('DELETE FROM a2a_pending_notice_failures WHERE message_sequence=?').run(original.message_sequence!)
     } else if (record.kind === 'a2a-notification' || record.kind === 'a2a-notification-result') {
       this.applyNotificationRecord(record)

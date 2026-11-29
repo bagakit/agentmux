@@ -81,7 +81,8 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'message.delivery': 'Inspect a failed delivery attempt by log ID.',
   'message.dispatch': 'Supervise a dispatch and collect replies on its original thread.',
   'message.federation': 'Exchange signed messages and review admission across Cores.',
-  'message.inbox': 'Check incoming messages and acknowledge receipt.',
+  'message.inbox': 'Check deliveries, acknowledge a batch or stop reminders for handled originals.',
+  'message.inbox.handled': 'Confirm selected handled messages or inspect the original receipt.',
   'message.pending': 'Review, edit, send, stop, archive or restore queued messages.',
   'mote.playbook': 'Read the PMO coordination manual.',
 

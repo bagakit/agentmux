@@ -25,7 +25,7 @@ export const AGENTMUX_HOSTED_METHODS = [
   'createAgent', 'createAgentWithDelivery', 'resolveAgentCreationSessionId', 'inspectAgentCreation', 'resolveAgentCreation', 'cancelAgentCreation', 'inspectAgentCreationCancellation', 'continueAgentCreation', 'listAgentSpawns', 'reattachAgent', 'ensureAgentContinuity', 'controlAgentContinuity',
   'restartAgent', 'inspectAgentRestart', 'inspectAgentStop', 'resumeAgent', 'reopenAgent', 'reconcileAgentReopen', 'respawnAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt', 'supersededScheduledInputWasUnclaimed', 'submitAgentMessage', 'notifyMessages', 'submitFutureMessageReminder', 'inspectMessageNotification', 'saveAgentFuturePromptIntent', 'replySessionQuestion',
   'respondAgentInteraction', 'inspectAgentInteractionOperation', 'inspectAgentPosture', 'setAgentPosture', 'resizeAgent', 'signalAgent', 'stopAgent',
-  'authorizeAgentCaller', 'authorizeRetainedAgentCaller', 'authorizeAgentMessage', 'checkDeliveries', 'ackDeliveryBatch',
+  'authorizeAgentCaller', 'authorizeRetainedAgentCaller', 'authorizeAgentMessage', 'checkDeliveries', 'ackDeliveryBatch', 'markInboxHandled', 'inspectInboxHandled',
   'answerAsk', 'cancelAsk', 'startDiscussion', 'handOff', 'openDispatch', 'recordDispatchEvent', 'showDispatch', 'readMessage', 'readMessageReminderCoverage', 'settleAutomaticMessageReference', 'listMessages', 'listMessageEvents', 'broadcastMessages', 'inspectMessageBroadcast', 'readDispatch', 'listDispatches'
 ] as const satisfies readonly (keyof AgentMuxClient)[]
 
@@ -178,6 +178,8 @@ export const AGENTMUX_HOSTED_PREPARATION = {
   authorizeAgentMessage: 'owner',
   checkDeliveries: 'owner',
   ackDeliveryBatch: 'owner',
+  markInboxHandled: 'owner',
+  inspectInboxHandled: 'owner',
   answerAsk: 'session-observation',
   cancelAsk: 'session-observation',
   startDiscussion: 'session-observation',
