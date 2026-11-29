@@ -227,7 +227,8 @@
     "terminal-observation-lifetime": "apps/desktop/test/terminal-incident-product.test.tsx",
     "navigation-layout-reads": "apps/desktop/test/window-overlay-layer-contract.test.tsx",
     "focus-map-camera": "apps/desktop/test/collaboration-map-camera.test.ts",
-    "focus-map-geometry": "apps/desktop/test/collaboration-map-geometry.test.ts"
+    "focus-map-geometry": "apps/desktop/test/collaboration-map-geometry.test.ts",
+    "mote-memory-reuse": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs"
   },
   "coverage": {
     "performance": [
@@ -544,5 +545,5 @@
       "terminal-observation-lifetime"
     ]
   },
-  "revision": "af7a3ce2d514b8720d0e7e7a2bf717ef7913e3ade2bed1e2184a5d07c393d83d"
+  "revision": "e0910a7e7b5a7cbdbcebd96e8159b976f128291560218a880a38330559e14405"
 }
