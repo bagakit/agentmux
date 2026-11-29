@@ -38,4 +38,5 @@ export const readCommittedCapturedRecord = Symbol('readCommittedCapturedRecord')
 /** The SQLite Store can confirm the opening cut even when a later row cannot decode. */
 export const readCapturedHistoryOpening = Symbol('readCapturedHistoryOpening');
 export const readConversationDuringCapturedWrite = Symbol('readConversationDuringCapturedWrite');
+export const readNativeHistoryMetadata = Symbol('readNativeHistoryMetadata')
 export type CapturedHistoryOpening = { page: CapturedConversationPage } | { stream: AgentCapturedTimelineStream; error: unknown; ordered?: true };

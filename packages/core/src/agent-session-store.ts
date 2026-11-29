@@ -69,7 +69,7 @@ import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
   readCapturedProcessPage, readCapturedOpening, maintainCapturedProcessHeader, repairCapturedProcessHeaders, type CapturedProcessRepair, type CapturedMaintenance } from './captured-history.js'
-import { capturedOrderWork, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite,
+import { capturedOrderWork, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readNativeHistoryMetadata,
   type CapturedHistoryOpening, type CapturedInputProjection, type CapturedProcessVersion } from './captured-history-contract.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
 import { advanceCapturedOrder, CAPTURE_ORDER_UNAVAILABLE, prepareCapturedOrder } from './captured-history-order.js'
@@ -350,6 +350,7 @@ function retainedExecutionDirectories(sessions: readonly AgentMuxStoredAgentSess
 }
 
 export type AgentRunOwner = { kind: 'current'; agentSessionId: string } | { kind: 'retired' }
+type SessionMetadataRead = 'current' | 'archive' | 'native-history'
 
 export type AgentIdentityBinding = { agentId: string; currentSessionId: string }
 export type AgentIdentitySessionLookup = AgentIdentityBinding & { currentTarget?: import('./continuous-progress-scheduler.js').ContinuousProgressTarget }
@@ -3685,14 +3686,19 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   async readMetadata(agentSessionId: string, options?: { includeArchivedStartupObservations: true }): Promise<AgentMuxStoredAgentSession | null> {
+    return this.readSessionMetadata(agentSessionId, options?.includeArchivedStartupObservations ? 'archive' : 'current')
+  }
+
+  async [readNativeHistoryMetadata](agentSessionId: string) {
+    return this.readSessionMetadata(agentSessionId, 'native-history')
+  }
+
+  private async readSessionMetadata(agentSessionId: string, purpose: SessionMetadataRead) {
     await this.sessionWriteTails.get(agentSessionId)
-    return await this.withReadDatabase(db => {
-      const session = this.sessionMetadata(db, agentSessionId)
-      return session && options?.includeArchivedStartupObservations ? this.withStartupObservationHistory(db, session) : session
-    }, document => {
-        const value = document.sessions.find(session => session.agentSessionId === agentSessionId)
-        return value ? agentSessionMetadata(value) : null
-      }, undefined, true)
+    return this.withReadDatabase(db => this.sessionMetadata(db, agentSessionId, purpose), document => {
+      const value = document.sessions.find(session => session.agentSessionId === agentSessionId)
+      return value ? agentSessionMetadata(value) : null
+    }, undefined, true)
   }
 
   async readMetadataForContinuity(agentSessionId: string, operationId: string) {
@@ -4945,7 +4951,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         }
       }
       const opening = limit === undefined ? undefined : retainRead(() => readCapturedOpening(db, agentSessionId, limit, processDetails, maxBytes))
-      const metadata = opening && descriptor.history?.nativeHandle?.kind === 'provider' ? retainRead(() => this.sessionMetadata(db, agentSessionId)) : undefined
+      const metadata = opening && descriptor.history?.nativeHandle?.kind === 'provider' ? retainRead(() => this.sessionMetadata(db, agentSessionId, 'native-history')) : undefined
       return { descriptor: { ...descriptor, state: descriptor.state }, metadata, opening, witness: stream.source_witness }
     }, () => undefined, signal, 'observation').catch(error => {
       signal?.throwIfAborted()
@@ -5089,9 +5095,15 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return db.prepare('SELECT json FROM sessions ORDER BY rowid').all().map(row => normalizeStoredAgentSession(JSON.parse(String(row.json))))
   }
 
-  private sessionMetadata(db: DatabaseSync, id: string): AgentMuxStoredAgentSession | null {
-    const row = db.prepare('SELECT json FROM sessions WHERE id=?').get(id)
-    return row ? normalizeStoredAgentSession(JSON.parse(String(row.json))) : null
+  private sessionMetadata(db: DatabaseSync, id: string, purpose: SessionMetadataRead = 'current'): AgentMuxStoredAgentSession | null {
+    // Keep current continuity supervision, Run, creation and original input evidence together.
+    // SQLite also accepts JSON5. Pass malformed JSON through to the original strict decoder.
+    const row = db.prepare(purpose === 'native-history'
+      ? `SELECT CASE WHEN json_valid(json) THEN json_remove(json,'$.continuityOperations','$.continuityExecutors')
+           ELSE json END AS json FROM sessions WHERE id=?`
+      : 'SELECT json FROM sessions WHERE id=?').get(id)
+    const session = row ? normalizeStoredAgentSession(JSON.parse(String(row.json))) : null
+    return session && purpose === 'archive' ? this.withStartupObservationHistory(db, session) : session
   }
   private futureIntent(db: DatabaseSync, id: string, intentId: string): AgentFuturePromptIntent | null {
     const row = db.prepare('SELECT json FROM future_intents WHERE session_id=? AND intent_id=?').get(id, intentId)
