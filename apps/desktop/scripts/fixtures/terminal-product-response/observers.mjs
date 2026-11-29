@@ -72,7 +72,7 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
   const attachment = await sdk.attach(runId, initial.latest_output_bytes)
   let cursor = initial.latest_output_bytes
   if (attachment.snapshot.replay.truncated || attachment.snapshot.replay.chunks.length) throw new Error('Unexpected replay at the idle probe boundary')
-  let active, error
+  let active, error, stopFocusWatch, activationRequested = false
   void (async () => {
     for await (const event of attachment.events()) {
       if (event.type !== 'output') {
@@ -120,6 +120,22 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
     }
   })
   return {
+    activateOnce(activate, expected) {
+      if (activationRequested) throw new Error('Private foreground activation was already requested')
+      activationRequested = true
+      return activate(electron, windows[0], expected)
+    },
+    readFocus(watch) {
+      return watch(electron, windows[0])()
+    },
+    startFocusWatch(watch) {
+      stopFocusWatch = watch(electron, windows[0])
+    },
+    stopFocusWatch() {
+      const stop = stopFocusWatch
+      stopFocusWatch = undefined
+      return stop()
+    },
     async clockBracket() {
       if (error) throw error
       const start = performance.now()
@@ -149,6 +165,7 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
       })
     },
     dispose() {
+      stopFocusWatch?.()
       contents.endFrameSubscription()
       attachment.close()
     },

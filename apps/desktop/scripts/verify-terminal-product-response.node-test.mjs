@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
+import { measureHistoryScroll } from './fixtures/terminal-product-response/active-reading.mjs'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
 import { measureConversationNavigation, navigationSample, readReplySources, verifyRevisits } from './fixtures/terminal-product-response/chat-navigation.mjs'
@@ -100,7 +102,7 @@ for (const arrival of ['metrics stop', 'waiting for the toggle', 'an intervening
       },
     }
     const run = measureConversationNavigation({
-      renderer, receipt, waitFor: (_, observe) => observe(),
+      renderer, monitor: context.productResponseWindow, receipt, waitFor: (_, observe) => observe(),
       opened: { sessionId: 'original', runId: chatRun.id, leaveConversation() {} },
       readRun: async () => ({ ...chatRun, state: { type: 'running' } }),
       readSources: async () => ({ sources: [{ keys: [native, captured] }] }),
@@ -324,4 +326,149 @@ for (const unresponsive of [false, true]) {
 test('an unconfirmed Host removal stays a failed cleanup', async () => {
   const failure = new Error('Host removal unconfirmed')
   await assert.rejects(stopTerminalProbe({ exitCode: 0 }, undefined, async () => { throw failure }), failure)
+})
+
+function responseHarness({ emulated = false, active = true, focusedId = 7, contentsFocused = true } = {}) {
+  const app = Object.assign(new EventEmitter(), { isActive: () => active })
+  const webContents = Object.assign(new EventEmitter(), { id: 4, isFocused: () => contentsFocused })
+  const owner = Object.assign(new EventEmitter(), { id: 7, webContents,
+    isFocused: () => true, isVisible: () => true, isMinimized: () => false })
+  const electron = { app, BrowserWindow: { getFocusedWindow: () => ({ id: focusedId }) } }
+  const probe = { startFocusWatch(watch) { this.stopFocusWatch = watch(electron, owner) } }
+  let now = 100, visit
+  const context = {
+    performance: { now: () => now }, PerformanceObserver: { supportedEntryTypes: [] },
+    requestAnimationFrame(callback) { visit = callback; return 1 },
+    cancelAnimationFrame() { visit = undefined },
+  }
+  const monitor = responseWindow({ evaluate: code => structuredClone(runInNewContext(code, { probe })) },
+    { evaluate: code => structuredClone(runInNewContext(code, context)) }, emulated)
+  return { monitor, owner, app,
+    frame(ms) { now += ms; visit(now) },
+    wait(ms) { now += ms },
+  }
+}
+
+test('counts interior intervals while retaining longer first and last waits on independent windows', async () => {
+  const h = responseHarness()
+  await h.monitor.start()
+  h.frame(105); h.frame(16); h.frame(68); h.wait(4)
+  const keys = await h.monitor.stop()
+  assert.deepEqual([keys.frames, keys.framesOver50Ms, keys.firstFrameWaitMs, keys.tailGapMs, keys.maxFrameGapMs],
+    [2, 1, 105, 4, 105])
+  assert.equal(keys.longTasks, null)
+  assert.deepEqual(keys.gaps, [])
+
+  const positions = [{ top: 2300, first: 'middle' }, { top: 0, first: 'oldest' }]
+  const scroll = { tail: { top: 5100 } }
+  await measureHistoryScroll({
+    receipt: scroll, monitor: h.monitor,
+    wheel(_, direction) { assert.equal(direction, -1); h.frame(16) },
+    waitFor: (_, read) => read(),
+    read() { const position = positions.shift(); if (!position.top) h.wait(180); return position },
+    status: () => ({ latest_output_bytes: 4 }), advance: () => ({ latest_output_bytes: 24 }),
+  })
+  assert.deepEqual(scroll.steps.map(step => step.first), ['middle', 'oldest'])
+  assert.equal(scroll.liveBytesDuringRead, 20)
+  const { renderer } = scroll
+  assert.deepEqual([renderer.frames, renderer.framesOver50Ms, renderer.firstFrameWaitMs, renderer.tailGapMs, renderer.maxFrameGapMs],
+    [1, 0, 16, 180, 180])
+  assert.equal(renderer.elapsedMs, 212)
+  verifyForegroundCoverage({ runs: Array(3).fill({ renderer: keys }), activeReading: scroll })
+})
+
+test('missing frames and a single callback cannot qualify typing or active reading', async () => {
+  const h = responseHarness()
+  await h.monitor.start()
+  h.frame(10); h.frame(16)
+  const valid = { renderer: await h.monitor.stop() }
+  for (const callbacks of [0, 1]) {
+    await h.monitor.start()
+    if (callbacks) h.frame(17)
+    h.wait(125)
+    const renderer = await h.monitor.stop()
+    assert.deepEqual([renderer.frames, renderer.framesOver50Ms, renderer.maxFrameGapMs], [0, null, 125])
+    assert.throws(() => verifyForegroundCoverage({ runs: [valid, valid, valid], activeReading: { renderer } }),
+      /active-reading no-frame-interval/)
+    assert.throws(() => verifyForegroundCoverage({ runs: [valid, { label: 'burst', renderer }, valid], activeReading: valid }),
+      /burst no-frame-interval/)
+  }
+})
+
+test('emulation, a different focused window, inactive contents and transient losses cannot qualify a native run', async () => {
+  for (const [options, event] of [
+    [{ emulated: true }], [{ active: false }], [{ focusedId: 3 }], [{ contentsFocused: false }],
+    [{}, 'did-resign-active'], [{}, 'blur'], [{}, 'contents-blur'], [{}, 'hide'], [{}, 'minimize'],
+  ]) {
+    const h = responseHarness(options)
+    await h.monitor.start()
+    h.frame(16)
+    if (event === 'did-resign-active') h.app.emit(event)
+    else if (event === 'contents-blur') h.owner.webContents.emit('blur')
+    else if (event) h.owner.emit(event)
+    h.frame(16)
+    const renderer = await h.monitor.stop()
+    if (event) assert.deepEqual(renderer.focus.losses, [event])
+    for (const emitter of [h.app, h.owner, h.owner.webContents]) assert.deepEqual(emitter.eventNames(), [])
+    const run = { label: 'keys', renderer }
+    assert.throws(() => verifyForegroundCoverage({ runs: [run, run, run], activeReading: run }),
+      options.emulated ? /focus-emulated/ : /focus-lost/)
+  }
+})
+
+test('preserves the last confirmed scroll position and frame gap if the next wheel loses focus', async () => {
+  const h = responseHarness()
+  const receipt = { tail: { top: 5100 } }
+  await assert.rejects(measureHistoryScroll({
+    receipt, monitor: h.monitor,
+    wheel(current) {
+      h.frame(16)
+      if (current.top === 500) { h.owner.emit('blur'); h.wait(125); throw new Error('wheel interrupted') }
+    },
+    waitFor: (_, read) => read(), read: () => ({ top: 500, first: 'pinned' }),
+    status: () => ({ latest_output_bytes: 1 }), advance: () => ({ latest_output_bytes: 2 }),
+  }), /wheel interrupted/)
+  assert.deepEqual(receipt.steps, [{ top: 500, first: 'pinned' }])
+  assert.equal(receipt.oldest, undefined)
+  assert.deepEqual(receipt.renderer.gaps, ['focus-lost'])
+  assert.equal(receipt.renderer.tailGapMs, 125)
+})
+
+test('requests focus only on the original private document and never retries activation while waiting', async () => {
+  const expected = { pid: process.pid, userData: 'isolated', rendererDocument: 'file:///private/index.html', token: 'original' }
+  const renderer = {}
+  const calls = []
+  const app = {
+    getPath(name) { assert.equal(name, 'userData'); return expected.userData },
+    focus(options) { calls.push(['app', options.steal]) },
+  }
+  const owner = { id: 7, focus() { calls.push(['window', this.id]) }, webContents: {
+    id: 8, getURL: () => expected.rendererDocument, executeJavaScript: code => runInNewContext(code, renderer),
+  } }
+  const probe = {
+    activateOnce: (activate, target) => activate({ app }, owner, target),
+    readFocus() {
+      const appActive = calls.length > 2
+      calls.push(['read'])
+      return { windowId: 7, contentsId: 8, after: {
+        focusedWindowId: 7, appActive, windowFocused: true, contentsFocused: true, visible: true, minimized: false,
+      } }
+    },
+  }
+  const create = emulated => responseWindow({ evaluate: code => runInNewContext(code, { probe, process }) },
+    { evaluate: code => runInNewContext(code, renderer) }, emulated)
+  const waitFor = async (_, observe) => { assert.equal(await observe(), false); assert.equal(await observe(), true) }
+  await assert.rejects(create(true).acquire({}, expected, waitFor), /emulated/)
+  for (const wrong of [{ pid: -1 }, { userData: 'different' }, { rendererDocument: 'different' }]) {
+    await assert.rejects(create(false).acquire({}, { ...expected, ...wrong }, waitFor), /unverified/)
+  }
+  const readToken = owner.webContents.executeJavaScript
+  owner.webContents.executeJavaScript = () => 'different'
+  await assert.rejects(create(false).acquire({}, expected, waitFor), /unverified/)
+  owner.webContents.executeJavaScript = readToken
+  assert.deepEqual(calls, [])
+  const receipt = {}
+  await create(false).acquire(receipt, expected, waitFor)
+  assert.deepEqual(calls, [['app', true], ['window', 7], ['read'], ['read']])
+  assert.equal(receipt.activation.observed.after.appActive, true)
 })

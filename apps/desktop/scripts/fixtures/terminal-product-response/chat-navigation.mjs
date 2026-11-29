@@ -180,7 +180,7 @@ export function verifyRevisits(receipt) {
   }
 }
 
-export async function measureConversationNavigation({ renderer, click, waitFor, opened, readRun, readSources, receipt }) {
+export async function measureConversationNavigation({ renderer, monitor, click, waitFor, opened, readRun, readSources, receipt }) {
   const { sessionId, tabId, regionId } = opened
   const original = await readRun()
   assert.ok(original.pid > 0 && original.id === opened.runId && original.state.type === 'running')
@@ -221,7 +221,7 @@ export async function measureConversationNavigation({ renderer, click, waitFor, 
       ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(key)}, ${JSON.stringify(expectedDrafts)})).initial`)
     try {
       assert.deepEqual(initial, { readable: false, editable: false }, `${route} starts with the original conversation out of view`)
-      await renderer.evaluate('productResponseWindow.start()')
+      await monitor.start()
       await click(entry)
       await waitFor(`${route}: original Composer editable`, () => renderer.evaluate('chatNavigation.timing()?.editableAt'))
       assert.equal(await renderer.evaluate('chatNavigation.text()'), draft, `${route}: same draft owner`)
@@ -232,7 +232,7 @@ export async function measureConversationNavigation({ renderer, click, waitFor, 
       await renderer.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode })
       await waitFor(`${route}: original conversation readable and key applied to the visible draft`, () => renderer.evaluate(
         '(() => { const s = chatNavigation.timing(); return (s?.preview || s?.body) && s.draftAt })()'))
-      const metrics = await renderer.evaluate('productResponseWindow.stop()')
+      const metrics = await monitor.stop()
       // A native body can replace the preview while the metrics cross CDP.
       const sample = await renderer.evaluate('chatNavigation.timing()')
       draft = sample.draft

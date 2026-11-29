@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { macosHostServiceAddress, macosHostServiceRegistration } from '../../host/dist/macos-service.js'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
+import { responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { verifyActiveReading } from './fixtures/terminal-product-response/active-reading.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
 import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyLine, hiddenReplyRecord } from './fixtures/terminal-product-response/protocol.mjs'
@@ -20,8 +21,9 @@ import { seedProviderHistory, contendWithProviderReads } from './fixtures/termin
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
 import { findVisibleTerminal, findVisibleTerminalRecord, installFrameProbe, installHiddenProtocolProbe, installTerminalProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
 
-const [application, output, codexExecutable = process.env.AGENTMUX_REAL_CODEX_COMMAND] = process.argv.slice(2)
-assert.ok(application && output, 'Usage: node verify-terminal-product-response.mjs APP_BUNDLE RECEIPT_JSON [CODEX_EXECUTABLE]')
+const foregroundRequired = process.argv[2] === '--foreground'
+const [application, output, codexExecutable = process.env.AGENTMUX_REAL_CODEX_COMMAND] = process.argv.slice(foregroundRequired ? 3 : 2)
+assert.ok(application && output, 'Usage: node verify-terminal-product-response.mjs [--foreground] APP_BUNDLE RECEIPT_JSON [CODEX_EXECUTABLE]')
 const payload = await realpath(join(application, 'Contents/Resources/app'))
 const exec = promisify(execFile)
 const hashFile = async file => createHash('sha256').update(await readFile(file)).digest('hex')
@@ -47,15 +49,17 @@ async function unregisterPrivateHost() {
 }
 const receipt = {
   schema: 'agentmux.desktop-terminal-product-response.v2',
-  runs: [],
-  clocks: { latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and matching pixel capture callback',
+  runs: [], foregroundRequired,
+  clocks: {
+    frames: 'Renderer monotonic callback arrivals. frames counts positive intervals, framesOver50Ms excludes boundaries, maxFrameGapMs includes both boundaries.',
+    latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and matching pixel capture callback',
     terminal: 'Renderer monotonic clock; xterm parsing and changed-row draw callbacks, with Main offsets observed around the sample window',
     keyboardLoad: 'Probe monotonic clock; original Run status or reader counts inside the first and last key, loopback delta writes flushed between observations',
     unmeasured: ['Desktop Raw/Renderer receipt for individual output records', 'OS presentation timestamp'] },
   passed: false,
 }
 const children = new Set(), connections = new Set()
-let desktop, main, renderer, control, chat, phase = 'prepare'
+let desktop, main, renderer, monitor, control, chat, phase = 'prepare'
 const electronApp = `process.getBuiltinModule('module').createRequire(${JSON.stringify(join(payload, 'package.json'))})('electron').app`
 
 async function waitFor(label, observe, budget = 12000) {
@@ -239,7 +243,7 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
   const terminal = await waitFor('the visible focused terminal', () => view(foreground.regionId))
   assert.equal(terminal.focused, true)
   const clockBefore = await main.evaluate('probe.clockBracket()')
-  await renderer.evaluate('productResponseWindow.start()')
+  await monitor.start()
   const readBusy = async () => {
     const { metrics } = await renderer.call('Performance.getMetrics')
     return metrics.find(metric => metric.name === 'TaskDuration').value
@@ -260,7 +264,7 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
     measurement.keyboardLoadWindow = window
   }
   const busyAfter = await readBusy()
-  measurement.renderer = await renderer.evaluate('productResponseWindow.stop()')
+  measurement.renderer = await monitor.stop()
   const terminalTimings = await renderer.evaluate(`productTerminalProbe.read(${JSON.stringify(keys)})`)
   measurement.samples.forEach((sample, index) => Object.assign(sample, terminalTimings[index]))
   measurement.parsedCount = terminalTimings.filter(row => Number.isFinite(row.parsedAtRendererMs)).length
@@ -356,7 +360,9 @@ try {
   })
   assert.equal(await macosHostServiceRegistration(privateHost), null, 'The isolated Host address must be unused')
   receipt.privateHost = { label: privateHost.label }
-  const probe = await launch('product')
+  const probe = await launch('product', undefined, { emulateFocus: !foregroundRequired })
+  receipt.focusEmulated = probe.focusEmulated
+  monitor = responseWindow(probe.main, probe.cdp, probe.focusEmulated)
   desktop = probe.child
   main = probe.main
   renderer = probe.cdp
@@ -415,35 +421,14 @@ try {
   receipt.workface = { foreground, background, tabs, initialReading: readyTerminal }
   await click(`[data-workbench-region-id="${foreground.regionId}"] .xterm-screen`)
   assert.ok((await view(foreground.regionId)).focused)
-  await renderer.evaluate(`globalThis.productResponseWindow = (() => {
-    let entries, observer, previous, frame, count, slow, frameMs, started
-    const visit = now => {
-      if (previous !== undefined) { const gap = now - previous; count++; if (gap > 50) slow++; frameMs = Math.max(frameMs, gap) }
-      previous = now
-      frame = requestAnimationFrame(visit)
-    }
-    return {
-      start() {
-        entries = []; previous = undefined; count = 0; slow = 0; frameMs = 0
-        started = performance.now()
-        if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
-          observer = new PerformanceObserver(list => entries.push(...list.getEntries()))
-          observer.observe({type:'longtask'})
-        }
-        frame = requestAnimationFrame(visit)
-      },
-      stop() {
-        cancelAnimationFrame(frame)
-        if (observer) { entries.push(...observer.takeRecords()); observer.disconnect() }
-        return { elapsedMs: performance.now()-started, frames: count, framesOver50Ms: slow, maxFrameGapMs: frameMs,
-          longTasks: observer ? entries.length : null, longTaskBusyMs: observer ? entries.reduce((n, entry) => n + entry.duration, 0) : null }
-      }
-    }
-  })()`)
   await renderer.evaluate(`globalThis.productTerminalProbe = (${installTerminalProbe})((${findVisibleTerminal})(${JSON.stringify(foreground.regionId)}))`)
   await main.evaluate(`(async () => { globalThis.probe = await (${installFrameProbe})(${JSON.stringify({
     payload, sdkPath, socketPath, runId: foreground.runId,
   })}); return true })()`)
+  if (foregroundRequired) {
+    phase = 'acquire-private-foreground'
+    await monitor.acquire(receipt, { pid: desktop.pid, userData, rendererDocument, token: randomUUID() }, waitFor)
+  }
   phase = 'idle'
   await runCase('idle', 'abcdefghijklmnopqrst', foreground, sdk)
   phase = 'background-pty'
@@ -472,7 +457,7 @@ try {
       finally { await history.dispose() }
     }
     await withBackgroundOutput(background, sdk, async started => {
-      await measureConversationNavigation({ renderer, click, waitFor,
+      await measureConversationNavigation({ renderer, monitor, click, waitFor,
         opened: { ...receipt.chat, leaveConversation: bringBackTerminal }, readRun: readChatRun, readSources,
         receipt: receipt.chat.navigation,
       })
@@ -499,7 +484,9 @@ try {
 
   await renderer.evaluate('productTerminalProbe.dispose()')
   phase = 'active-terminal-reading'
-  receipt.activeReading = await verifyActiveReading({ foreground, background, renderer, sdk, view, waitFor, click, assertOutput })
+  receipt.activeReading = {}
+  await verifyActiveReading({ foreground, background, renderer, monitor, sdk, view, waitFor, click, assertOutput,
+    receipt: receipt.activeReading })
   phase = 'scroll-and-return'
   await withBackgroundOutput(background, sdk, async started => {
     const originalRun = await sdk.status(foreground.runId)
@@ -534,6 +521,10 @@ try {
   if (historyFailure) {
     phase = 'background-public-history'
     throw historyFailure
+  }
+  if (foregroundRequired) {
+    phase = 'foreground-coverage'
+    verifyForegroundCoverage(receipt)
   }
   receipt.passed = true
 } catch (error) {

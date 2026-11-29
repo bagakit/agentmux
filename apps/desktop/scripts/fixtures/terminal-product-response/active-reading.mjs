@@ -4,7 +4,7 @@ import { markerRecord } from './marker.mjs'
 
 // Use Chromium wheel input throughout. A replay reader and xterm selection are
 // witnesses, never substitutes for reading through the mounted terminal.
-export async function verifyActiveReading({ foreground, background, renderer, sdk, view, waitFor, click, assertOutput }) {
+export async function verifyActiveReading({ foreground, background, renderer, monitor, sdk, view, waitFor, click, assertOutput, receipt }) {
   const { runId, regionId, tabId } = foreground
   const original = await sdk.status(runId)
   assert.ok(Number.isSafeInteger(original.pid) && original.pid > 0)
@@ -32,31 +32,17 @@ export async function verifyActiveReading({ foreground, background, renderer, sd
     const current = await status()
     return current.latest_output_bytes > previous.latest_output_bytes && current
   })
-  const steps = []
-  let selection, tail, oldest, returned, duringRead, progressed, retained, pinned, hidden, resumed
+  let selection, tail, oldest, returned, progressed, retained, pinned, hidden, resumed
   await sdk.input(runId, Uint8Array.of(1))
   try {
     tail = await waitFor('numbered history past the initial canvas', async () => {
       const current = await view(regionId)
       return current?.top === current?.base && current?.base - before.base > initialCanvasRows && current
     })
-    let current = tail
-    while (current.top > 0) {
-      const from = current.top
-      await wheel(current, -1)
-      current = await waitFor('earlier rows in the original live terminal', async () => {
-        const next = await view(regionId)
-        return next && next.top < from && next
-      })
-      steps.push({ top: current.top, first: current.first })
-      if (steps.length === 1) {
-        const start = await status()
-        const next = await advance(start)
-        duringRead = next.latest_output_bytes - start.latest_output_bytes
-      }
-    }
-    assert.ok(steps.length > 1 && tail.top - current.top > initialCanvasRows)
-    oldest = current
+    Object.assign(receipt, { runId, pid: original.pid, regionId, historyRows, initialCanvasRows, tail })
+    await measureHistoryScroll({ receipt, monitor, wheel, waitFor, read: () => view(regionId), status, advance })
+    oldest = receipt.oldest
+    assert.ok(receipt.steps.length > 1 && tail.top - oldest.top > initialCanvasRows)
     const attachment = await sdk.attach(runId, 0)
     try {
       const { replay, run } = attachment.snapshot
@@ -115,8 +101,34 @@ export async function verifyActiveReading({ foreground, background, renderer, sd
   const echo = await assertOutput(sdk, runId, beforeKey.latest_output_bytes, Buffer.from(markerRecord(37)))
   const after = await status()
   assert.equal(after.applied_input_bytes, beforeKey.applied_input_bytes + 1)
-  return { runId, pid: original.pid, regionId, historyRows, initialCanvasRows, retained, tail, steps, oldest, selection, returned,
-    liveBytesDuringRead: duringRead,
+  Object.assign(receipt, { retained, selection, returned,
     liveBytesWhilePinned: progressed.latest_output_bytes - pinned.latest_output_bytes,
-    liveBytesWhileHidden: resumed.latest_output_bytes - hidden.latest_output_bytes, echo }
+    liveBytesWhileHidden: resumed.latest_output_bytes - hidden.latest_output_bytes, echo })
+}
+
+// Bound the frame sample to the climb. Selection, hiding the Region and
+// returning to the tail are independent checks, outside this interval.
+export async function measureHistoryScroll({ receipt, monitor, wheel, waitFor, read, status, advance }) {
+  let current = receipt.tail
+  receipt.steps = []
+  await monitor.start()
+  try {
+    while (current.top > 0) {
+      const from = current.top
+      await wheel(current, -1)
+      current = await waitFor('earlier rows in the original live terminal', async () => {
+        const next = await read()
+        return next && next.top < from && next
+      })
+      receipt.steps.push({ top: current.top, first: current.first })
+      if (receipt.steps.length === 1) {
+        const start = await status()
+        const next = await advance(start)
+        receipt.liveBytesDuringRead = next.latest_output_bytes - start.latest_output_bytes
+      }
+    }
+    receipt.oldest = current
+  } finally {
+    receipt.renderer = await monitor.stop()
+  }
 }

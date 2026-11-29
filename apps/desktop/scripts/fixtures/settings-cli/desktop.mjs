@@ -78,7 +78,7 @@ export async function preparePrivateNotesIsolation({ root, privateHome, environm
 
 export function desktopFixture({ desktopRoot, root, privateHome, environment, children, connections, waitFor, packagedApplication, unpackedExecutable, beforeRuntimePrepare, inheritEnvironment = true }) {
   const require = createRequire(join(desktopRoot, 'package.json'))
-  return async function launch(label, seed, { expectRuntimeUnavailable } = {}) {
+  return async function launch(label, seed, { expectRuntimeUnavailable, emulateFocus = true } = {}) {
     await preparePrivateNotesIsolation({ root, privateHome, environment })
     if (expectRuntimeUnavailable) {
       assert.ok(['CONTROL_UNAVAILABLE', 'RPC_METHOD_NOT_FOUND'].includes(expectRuntimeUnavailable.code))
@@ -164,7 +164,8 @@ export function desktopFixture({ desktopRoot, root, privateHome, environment, ch
     const target = await waitFor(`${label} Renderer target`, async () => (await (await fetch(`http://${endpoint.host}/json/list`, { signal: AbortSignal.timeout(5_000) })).json())
       .find(item => item.type === 'page' && item.url.startsWith('file:')))
     const cdp = await connectCdp(target.webSocketDebuggerUrl, connections)
-    await cdp.call('Runtime.enable'); await cdp.call('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await cdp.call('Runtime.enable')
+    await cdp.call('Emulation.setFocusEmulationEnabled', { enabled: emulateFocus })
     const ready = await waitFor(`${label} ready`, readReady)
     await waitFor(`${label} actual App`, () => cdp.evaluate('Boolean(window.agentmux && document.querySelector(".app-shell"))'))
     let runtimeFailure
@@ -180,7 +181,7 @@ export function desktopFixture({ desktopRoot, root, privateHome, environment, ch
     } else {
       assert.equal(await cdp.evaluate('(async()=> (await window.agentmux.sessions.snapshot()).localHome)()'), privateHome)
     }
-    return { child, main, cdp, ready, runtimeFailure, origin: await cdp.evaluate('({href:location.href,origin:location.origin})') }
+    return { child, main, cdp, ready, runtimeFailure, focusEmulated: emulateFocus, origin: await cdp.evaluate('({href:location.href,origin:location.origin})') }
   }
 }
 
