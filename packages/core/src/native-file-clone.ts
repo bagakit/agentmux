@@ -24,7 +24,7 @@ function darwinLibrary() {
   const koffi = createRequire(import.meta.url)('koffi') as typeof import('koffi')
   return koffi.load('/usr/lib/libSystem.B.dylib')
 }
-function readDarwinAttribute(file: FileHandle, attribute: number, options: number): number | undefined {
+function readDarwinAttribute(file: { readonly fd: number }, attribute: number, options: number): number | undefined {
   darwinAttribute ??= darwinLibrary().func('int fgetattrlist(int fd, const void *attributes, void *result, size_t size, unsigned long options)') as AttributeCall
   const attributes = Buffer.alloc(24), result = Buffer.alloc(128)
   attributes.writeUInt16LE(5, 0); attributes.writeUInt32LE(0x80000000 + attribute, 4) // ATTR_CMN_RETURNED_ATTRS
@@ -34,7 +34,7 @@ function readDarwinAttribute(file: FileHandle, attribute: number, options: numbe
 /** Darwin getattrlist(2): a nonzero ATTR_CMN_GEN_COUNT is a monotonic data
  * generation, unchanged iff data is unchanged. Zero (including mmap writers)
  * means unknown. mtime/ctime and matching samples cannot substitute for it. */
-export function nativeDataGeneration(source: FileHandle): number | undefined {
+export function nativeDataGeneration(source: { readonly fd: number }): number | undefined {
   if (process.platform !== 'darwin') return undefined
   const generation = readDarwinAttribute(source, 0x00080000, 0x20) // ATTR_CMN_GEN_COUNT, FSOPT_ATTR_CMN_EXTENDED
   if (!generation)

@@ -1,10 +1,9 @@
 import { mintObjectId } from './object-id.js'
-import type { BigIntStats } from 'node:fs'
 import { open, rename, unlink } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { directoryRenameAt, directoryUnlinkAt, syncDirectoryWriteParent, writeDirectoryFile, type DirectoryWriteParent } from './directory-write.js'
 
-type WrittenFileIdentity = Pick<BigIntStats, 'dev' | 'ino' | 'birthtimeNs' | 'size' | 'mtimeNs'>
+type WrittenFileIdentity = Record<'dev' | 'ino' | 'birthtimeNs' | 'size' | 'mtimeNs', bigint>
 
 export interface DurableWriteOptions {
   /** 新文件的权限位。默认 0o600——状态文件只给属主读写。 */

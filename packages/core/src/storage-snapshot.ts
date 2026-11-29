@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { constants, statSync, statfsSync, watch, type BigIntStats, type FSWatcher } from 'node:fs'
-import { type FileHandle, chmod, copyFile, link, lstat, mkdir, open, readdir, rm, statfs } from 'node:fs/promises'
+import { chmod, copyFile, link, lstat, mkdir, open, readdir, rm, statfs } from 'node:fs/promises'
 import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
@@ -58,7 +58,13 @@ async function recoveryCheck(input: string | number): Promise<true | RecoveryDig
   return result
 }
 
-export async function hashOpenFile(file: FileHandle): Promise<RecoveryDigest> {
+// Keep the public declaration graph independent of Node's ambient types.
+type RecoveryFileReader = {
+  readonly fd: number
+  stat(): Promise<{ size: number }>
+  createReadStream(options: { autoClose: false }): AsyncIterable<Uint8Array>
+}
+export async function hashOpenFile(file: RecoveryFileReader): Promise<RecoveryDigest> {
   // Amortize worker startup on large files. Only the held descriptor crosses
   // the boundary, never a reopenable name or a stream of buffers on the Host.
   if ((await file.stat()).size >= 8 * 1024 * 1024) {
@@ -75,7 +81,7 @@ export async function hashRecoveryFile(path: string): Promise<RecoveryDigest> {
   try { return await hashOpenFile(file) } finally { await file.close() }
 }
 
-export function dataGeneration(file: FileHandle): number | undefined {
+export function dataGeneration(file: Pick<RecoveryFileReader, 'fd'>): number | undefined {
   try { return nativeDataGeneration(file) }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE') throw error
