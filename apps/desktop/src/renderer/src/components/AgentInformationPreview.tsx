@@ -57,7 +57,7 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
   const active = useWorkbenchPresentationActive(), enabled = requested && active && Boolean(context || options?.resolveContext)
   const previewTrigger = useAppStore(state => resolveFocusPreviewTrigger(state.config?.focus?.previewTrigger))
   const anchor = useRef<HTMLButtonElement>(null), token = useRef({}).current, gate = useContext(PointerRestGateContext)
-  const invoker = useRef({ hasContext: Boolean(context), pointerInside: false })
+  const invoker = useRef({ hasContext: Boolean(context), pointerInside: false, focus: null as 'press' | 'read' | null })
   const intent = useAgentPreviewIntent(() => show(), previewTrigger, enabled)
   const departure = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const restoringFocus = useRef(false), id = useId()
@@ -67,6 +67,11 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
     agentInformationPreview.dismiss(token)
   }, [token, intent.cancel])
   function keepOpen() { clearTimeout(departure.current) }
+  function releasePointer() { if (invoker.current.focus === 'press') invoker.current.focus = null }
+  function cancelHover() {
+    invoker.current.pointerInside = false
+    if (anchor.current) gate.leave(anchor.current)
+  }
   function suppressRestoredFocus() {
     restoringFocus.current = true
     queueMicrotask(() => { restoringFocus.current = false })
@@ -111,7 +116,7 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
     invoker.current.hasContext = Boolean(context)
     if (!becameAvailable || !enabled || previewTrigger === 'keyboard') return
     const trigger = anchor.current
-    if (trigger === document.activeElement) show()
+    if (trigger === document.activeElement && invoker.current.focus === 'read') show()
     else if (invoker.current.pointerInside) pointerShowSoon()
   }, [Boolean(context), enabled, document])
   useLayoutEffect(() => () => { close() }, [close])
@@ -122,8 +127,18 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
     }}><WorkbenchTopology tabs={identity.tabs} interactive={false} enabled={enabled && !open} /></span> : undefined
   return { anchor, position, describedBy: open ? id : undefined, close, read, suppressRestoredFocus,
     triggerEvents: { 'aria-keyshortcuts': enabled ? options?.readingKey ?? 'ArrowDown' : undefined,
-      onPointerEnter: () => { invoker.current.pointerInside = true; pointerShowSoon() }, onPointerLeave: () => { invoker.current.pointerInside = false; if (anchor.current) gate.leave(anchor.current); hideSoon() },
-      onFocus: () => { if (previewTrigger !== 'keyboard' && !restoringFocus.current) show() }, onBlur: hideSoon, onPointerDown: close,
+      onPointerEnter: () => { invoker.current.pointerInside = true; pointerShowSoon() },
+      onPointerLeave: () => { releasePointer(); cancelHover(); hideSoon() },
+      // A press consumes hover. Its browser focus can outlast the click and the metadata request.
+      onPointerDown: () => { invoker.current.focus = 'press'; cancelHover(); close() },
+      onPointerUp: releasePointer, onPointerCancel: releasePointer,
+      onFocus: () => {
+        if (previewTrigger !== 'keyboard' && !restoringFocus.current && invoker.current.focus !== 'press') {
+          invoker.current.focus = 'read'
+          show()
+        }
+      },
+      onBlur: () => { invoker.current.focus = null; hideSoon() },
       onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => {
         if (event.key !== (options?.readingKey ?? 'ArrowDown') || !enabled) return
         if (read()) event.preventDefault()
