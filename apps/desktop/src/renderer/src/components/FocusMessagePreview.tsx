@@ -1,6 +1,6 @@
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
 import { ConversationCoverage } from '@agentmux/client-ui/components/ConversationCoverage'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { AgentSessionHistoryResourceRequest } from '@agentmux/core'
 import { autoUpdate, computePosition, offset, shift, size, type VirtualElement } from '@floating-ui/dom'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -37,7 +37,9 @@ export type FocusMessageReader = {
 const readPastedImage = (path: string) => api.ui.readPastedImage(path)
 
 /** One inspected recorded message. Current Context facts never become its historical author or Run. */
-export function FocusMessagePreview({ active = true, autoFocus = true, message, sender, recipient, recipientName, workspaceRoot, lane, hierarchy, interactive, anchor, reader, describeSpeaker, timeFormatters, onSelect, onReveal, onClose, onMouseEnter, onMouseLeave }: {
+export function FocusMessagePreview({ headerRef, initialBounds, active = true, autoFocus = true, message, sender, recipient, recipientName, workspaceRoot, lane, hierarchy, interactive, anchor, reader, describeSpeaker, timeFormatters, onSelect, onReveal, onClose, onMouseEnter, onMouseLeave }: {
+  headerRef?: RefObject<HTMLElement | null>
+  initialBounds?: DOMRect | undefined
   autoFocus?: boolean
   active?: boolean
   describeSpeaker: FocusDescribeSpeaker
@@ -87,8 +89,8 @@ export function FocusMessagePreview({ active = true, autoFocus = true, message, 
     returnFocus.current = true
     let disposed = false
     let positioned = false
-    const header = anchor.closest('.recent-focus')!.querySelector<HTMLElement>('.recent-focus__header')!
-    let markerBounds = anchor.getBoundingClientRect()
+    const header = headerRef?.current ?? anchor.closest('.recent-focus')!.querySelector<HTMLElement>('.recent-focus__header')!
+    let markerBounds = initialBounds ?? anchor.getBoundingClientRect()
     const reference: VirtualElement = {
       contextElement: header,
       getBoundingClientRect() {
@@ -133,7 +135,7 @@ export function FocusMessagePreview({ active = true, autoFocus = true, message, 
       }
       if (interactive && returnFocus.current && previous?.isConnected && surface?.contains(document.activeElement)) previous.focus()
     }
-  }, [anchor, interactive, onClose, previewId])
+  }, [anchor, headerRef, initialBounds, interactive, onClose, previewId])
   const navigate = (context: FocusContext | undefined) => {
     if (!context) return
     returnFocus.current = false
