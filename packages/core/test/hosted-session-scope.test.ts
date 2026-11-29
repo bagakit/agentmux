@@ -5,7 +5,7 @@ import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { parseHostedBootstrap } from '../src/hosted-value.js'
-import type { AgentMuxStoredAgentSession, AgentMuxClientEvent, AgentMuxRun } from '../src/types.js'
+import type { AgentMuxStoredAgentSession, AgentMuxAgentSession, AgentMuxClientEvent, AgentMuxRun } from '../src/types.js'
 import type { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import type { AgentMuxHostedRpcPort } from '../src/hosted-client-contract.js'
 
@@ -13,7 +13,7 @@ const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); vi.restoreAllMocks() })
 const session = (id: string): AgentMuxStoredAgentSession => ({ kind: 'agent', agentSessionId: id, providerId: 'codex', executorId: 'codex',
   hostId: 'local', workspacePath: '/original/' + id, hookBindingId: 'binding-' + id, hookToken: 'token-' + id, run: { runId: 'run-' + id }, retiredRuns: [], createdAt: 1, updatedAt: 1 })
-const run = (s: AgentMuxStoredAgentSession): AgentMuxRun => ({ ...s.run, kind: 'agent', nativeService: null, providerId: s.providerId,
+const run = (s: AgentMuxAgentSession): AgentMuxRun => ({ ...s.run, kind: 'agent', nativeService: null, providerId: s.providerId,
   executorId: s.executorId, agentSessionId: s.agentSessionId, workspacePath: s.workspacePath, pid: 123, state: 'running',
   cols: 80, rows: 24, observedAt: 1, latestOutputBytes: 0, acceptedInputBytes: 0 })
 async function fixture() {
@@ -41,9 +41,9 @@ async function fixture() {
   const seen: AgentMuxClientEvent[] = []
   const port: AgentMuxHostedRpcPort = {
     call: async (method, params, context) => await service.call(method, params, context) as never,
-    subscribe: async (method, params, handlers) => {
-      const reader = await service.subscribe(method, params, event => handlers.onEvent(event))
-      handlers.onInitial(reader.initial as never); await reader.start?.()
+    subscribe: async (method: string, params: unknown, handlers: { onInitial(value: unknown): void; onEvent(value: unknown): void; signal?: AbortSignal }) => {
+      const reader = await service.subscribe(method, params, event => handlers.onEvent(event), handlers.signal ? { signal: handlers.signal } : {})
+      handlers.onInitial(reader.initial); await reader.start?.()
       return { dispose: () => reader.dispose() }
     }
   }
@@ -60,7 +60,7 @@ it('reads exact requested metadata and one original Run without inventory, globa
   expect(bootstrap.sessions.map(session => session.agentSessionId)).toEqual([f.selected.agentSessionId])
   expect(bootstrap.sessionScope?.missing).toEqual(['missing-original'])
   await vi.waitFor(() => expect(f.subject).toHaveBeenCalledTimes(1))
-  expect(f.exact.mock.calls.every(([id]) => id === f.selected.agentSessionId || id === 'missing-original')).toBe(true)
+  expect(f.exact.mock.calls.map(([id]) => id).sort()).toEqual(['missing-original', f.selected.agentSessionId, f.selected.agentSessionId])
   expect(f.inventory).not.toHaveBeenCalled(); expect(f.listRuns).not.toHaveBeenCalled(); expect(f.projection).not.toHaveBeenCalled(); expect(f.cuts).not.toHaveBeenCalled()
   const changed = { ...f.selected, updatedAt: 2 }
   await f.inner.registry.put(changed, f.selected.run); f.inner.publishSession(changed)
@@ -73,6 +73,91 @@ it('reads exact requested metadata and one original Run without inventory, globa
   await vi.waitFor(() => expect(client.agentSessions().map(s => s.agentSessionId)).toContain(born.agentSessionId))
   expect(client.sessionObservationScope()?.missing).toEqual([])
 })
+it('opens each exact Session once inside its publication queue, independent of unrelated metadata', async () => {
+  const f = await fixture(), id = f.selected.agentSessionId
+  const read = vi.spyOn(f.store, 'readMetadata')
+  const deletion = vi.spyOn(f.store, 'readRecordDeletion')
+  const resumed = vi.spyOn(f.inner.registry, 'readStartedResume')
+  const subscribe = async () => {
+    const stream = await f.service.subscribe('runtime.events', { consumerId: 'cut-reader',
+      fence: { runtimeId: f.owner.runtimeId, ownerInstanceId: f.owner.ownerInstanceId },
+      sessions: 'summary', agentSessionIds: [id, 'missing-original'] }, () => {})
+    try { await stream.start?.() } finally { await stream.dispose() }
+    expect(read.mock.calls.map(([key]) => key)).toEqual([id, 'missing-original'])
+    expect(deletion.mock.calls.map(([key]) => key)).toEqual([id, id, 'missing-original', 'missing-original'])
+    expect(resumed).toHaveBeenCalledTimes(1)
+    expect(resumed.mock.calls[0]![0].agentSessionId).toBe(id)
+  }
+  await subscribe()
+  for (let i = 0; i < 64; i++) await f.inner.registry.put(session('other-' + i))
+  read.mockClear(); deletion.mockClear(); resumed.mockClear()
+  await subscribe()
+  expect(f.inventory).not.toHaveBeenCalled()
+})
+
+it.each(['row', 'resume'])('releases the original Session queue when an opening is cancelled during %s observation', async stage => {
+  const f = await fixture(), id = f.selected.agentSessionId
+  let started!: () => void, proceed!: () => void
+  const entered = new Promise<void>(resolve => { started = resolve })
+  const release = new Promise<void>(resolve => { proceed = resolve })
+  const hold = async () => { started(); await release; return f.selected }
+  if (stage === 'row') vi.spyOn(f.store, 'readMetadata').mockImplementationOnce(hold)
+  else vi.spyOn(f.inner.registry, 'readStartedResume').mockImplementationOnce(hold)
+  const controller = new AbortController(), emitted = vi.fn()
+  const opening = f.service.subscribe('runtime.events', { consumerId: 'cancelled-reader',
+    fence: { runtimeId: f.owner.runtimeId, ownerInstanceId: f.owner.ownerInstanceId },
+    sessions: 'summary', agentSessionIds: [id] }, emitted, { signal: controller.signal })
+  try {
+    await entered
+    controller.abort()
+    await expect(opening).rejects.toBe(controller.signal.reason)
+    const changed = { ...f.selected, updatedAt: 3 }
+    const update = f.inner.registry.put(changed, f.selected.run)
+    await vi.waitFor(() => expect(f.core.agentSession(id).updatedAt).toBe(changed.updatedAt))
+    await update
+  } finally { proceed() }
+  expect((await f.core.readAgentSession(id))?.updatedAt).toBe(3)
+  expect(emitted).not.toHaveBeenCalled()
+})
+
+it('keeps the actual started recovery and routes subsequent Run-only events to it', async () => {
+  const f = await fixture(), id = f.selected.agentSessionId
+  const currentRun = 'started-original-run'
+  const resume = f.inner.registry.readStartedResume.bind(f.inner.registry)
+  vi.spyOn(f.inner.registry, 'readStartedResume').mockImplementation(row =>
+    row.agentSessionId === id ? Promise.resolve({ ...row, run: { runId: currentRun } }) : resume(row))
+  const client = await connectHostedAgentMux({ rpc: f.port, sessions: 'summary', agentSessionIds: [id] })
+  cleanup.push(() => client.dispose())
+  expect(client.agentSession(id).run.runId).toBe(currentRun)
+  const delivered: string[] = []
+  client.onEvent(event => { if (event.type === 'agent-error') delivered.push(event.message) }, { observeMessages: false })
+  const publishRun = (runId: string, message: string) => {
+    const { publisher } = f.core as unknown as { publisher: { publish(event: AgentMuxClientEvent): void } }
+    publisher.publish({ type: 'agent-error', code: 'RUNTIME_UNAVAILABLE', message,
+      evidence: { source: 'agentmux', observedAt: 1, run: { runId } } })
+  }
+  publishRun(f.selected.run.runId, 'previous')
+  publishRun(currentRun, 'current')
+  await vi.waitFor(() => expect(delivered).toEqual(['current']))
+})
+
+it('does not replay a queued Session over definitive deletion at the closing check', async () => {
+  const f = await fixture(), id = f.selected.agentSessionId, other = f.unrelated.agentSessionId
+  let checks = 0
+  vi.spyOn(f.store, 'readRecordDeletion').mockImplementation(async key => {
+    if (key !== id || ++checks === 1) return null
+    if (checks === 2) f.inner.publishSession(f.selected)
+    return { operationId: 'original-deletion', retirementRevision: 'original', deletedAt: 3, phase: 'complete' }
+  })
+  const client = await connectHostedAgentMux({ rpc: f.port, sessions: 'summary', agentSessionIds: [id, other] })
+  cleanup.push(() => client.dispose())
+  const changed = { ...f.unrelated, updatedAt: 4 }
+  await f.inner.registry.put(changed, f.unrelated.run); f.inner.publishSession(changed)
+  await vi.waitFor(() => expect(client.agentSession(other).updatedAt).toBe(changed.updatedAt))
+  expect(client.agentSessions().map(s => s.agentSessionId)).toEqual([other])
+  expect(client.sessionObservationScope()).toMatchObject({ missing: [], unavailable: [{ agentSessionId: id, code: 'AGENT_SESSION_RECORD_DELETED' }] })
+})
+
 it('isolates a mismatched durable row while the selected peer and the original Run remain usable', async () => {
   const f = await fixture(), id = f.selected.agentSessionId, other = f.unrelated.agentSessionId
   const original = f.store.readMetadata.bind(f.store)
@@ -131,7 +216,7 @@ it('the actual producer visits only SID-indexed scoped readers for unrelated and
   for (let i = 0; i < frames.length; i++) {
     const original = session('member-' + i); await f.inner.registry.put(original)
     const read = await f.service.subscribe('runtime.events', { consumerId: 'scope-reader-' + i,
-      fence: { runtimeId: f.owner.runtimeId, ownerInstanceId: f.owner.ownerInstanceId }, sessions: 'summary', agentSessionIds: [original.agentSessionId] }, () => { frames[i]++ })
+      fence: { runtimeId: f.owner.runtimeId, ownerInstanceId: f.owner.ownerInstanceId }, sessions: 'summary', agentSessionIds: [original.agentSessionId] }, () => { frames[i] = frames[i]! + 1 })
     subscriptions.push(read); cleanup.push(() => read.dispose()); await read.start?.()
   }
   const consumers = (f.service as unknown as { consumers: Map<string, {events: {closed:boolean}}> }).consumers

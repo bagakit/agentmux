@@ -18,9 +18,14 @@ function fixture(originals: AgentMuxAgentSession[]) {
     if (id === 'unavailable-original') throw new Error('Original metadata is temporarily unavailable')
     return sessions.get(id) ?? null
   }
+  const read = vi.fn(async (id: string, consume: (value: AgentMuxAgentSession | null) => void) => {
+    const current = await metadata(id)
+    consume(current)
+    return current
+  })
   const core = { connectRuntime: vi.fn(async () => {}), onEvent: (listener: (event: AgentMuxClientEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     runtimeIdentity: () => ({ hostId: 'local', instanceId: 'controlled', buildIdentity: 'fixture', protocolVersion: 1, processId: 1 }), catalog: () => [], agentMessageQueuePath: () => 'controlled',
-    metadata: { pendingIds: () => [], read: async (id: string, consume: (value: AgentMuxAgentSession | null) => void) => consume(await metadata(id)), retainObservation: () => null },
+    metadata: { pendingIds: () => [], read, readScoped: read, retainObservation: () => null },
     readAgentSessions: vi.fn(async () => [...sessions.values()]), readAgentSession: vi.fn(metadata), listRuns: vi.fn(() => heldRuns), runtimeProjection: vi.fn(async () => ({ hostId: 'local', subjects: [] })),
     runtimeSubject: vi.fn(async (target: { agentSessionId: string }) => { const value = sessions.get(target.agentSessionId)!; return { kind: 'agent', subjectId: value.agentSessionId,
       hostId: 'local', workspacePath: value.workspacePath, providerId: value.providerId, executorId: value.executorId, agentSession: value,
@@ -39,7 +44,7 @@ function fixture(originals: AgentMuxAgentSession[]) {
       return { dispose: () => read.dispose() }
     }
   }
-  return { core, service, port, sessions, methods, releaseRuns, runsResolved: () => listRunsResolved,
+  return { core, service, port, sessions, methods, read, releaseRuns, runsResolved: () => listRunsResolved,
     emit: (event: AgentMuxClientEvent) => { for (const listener of listeners) listener(event) },
     drop: async () => { const original = readers.at(-1)!; await original.dispose(); original.end() } }
 }
@@ -119,6 +124,8 @@ it('initial scoped publication retains missing and unavailable until their exact
     await client.connect()
     expect(client.agentSessions().map(value => value.agentSessionId)).toEqual([original.agentSessionId])
     expect(client.sessionObservationScope()).toMatchObject({ agentSessionIds: [original.agentSessionId, missing, unavailable], missing: [missing], unavailable: [{ agentSessionId: unavailable }] })
+    expect(f.read.mock.calls.map(([id]) => id)).toEqual([original.agentSessionId, missing, unavailable])
+    expect(f.core.readAgentSession).not.toHaveBeenCalled()
     expect(f.core.readAgentSessions).not.toHaveBeenCalled(); expect(f.core.listRuns).not.toHaveBeenCalled(); expect(f.core.runtimeProjection).not.toHaveBeenCalled()
     f.emit({ type: 'agent-session', session: session('unrelated-original') })
     f.emit({ type: 'agent-session', session: session(missing) }); f.emit({ type: 'agent-session', session: session(unavailable) })
