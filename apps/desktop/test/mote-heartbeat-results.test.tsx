@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
-import { defaultAgent, defaultTab, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { defaultAgent, defaultTab, moteAgent, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -44,6 +44,201 @@ beforeEach(async () => {
 afterEach(async () => { await app.dispose(); useLauncherState.setState({ drafts: {} }); vi.useRealTimers() })
 function retained() { expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled() }
 async function profile() { await app.mount(); await moteClick(button('Profile')); await vi.waitFor(() => expect(document.querySelector('.mote-quick-mode [aria-label="Mote heartbeat"]')?.textContent, document.querySelector('.mote-quick-mode .mote-heartbeat__issue')?.textContent ?? 'Original heartbeat read').toContain('Sent · acceptance unconfirmed')); return document.querySelector<HTMLElement>('.mote-quick-mode [aria-label="Mote heartbeat"]')! }
+
+async function waitForMoteApp(assertion: () => void) {
+  await vi.waitFor(async () => { await settleMoteApp(); assertion() }, { interval: 1 })
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void, reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+function pauseForDelivery(occurrence: 'earlier-input' | 'same-input') {
+  const reference = schedule.lastInputRef!
+  const operationId = occurrence === 'same-input' ? reference.inputKey.submissionId : 'later-unconfirmed-check'
+  const futureIntent = occurrence === 'same-input' ? reference.futureIntent : { ...reference.futureIntent, occurrenceAt: 1801000 }
+  schedule = { ...schedule, status: 'paused', lastOutcome: 'unknown', lastTickId: operationId, lastTickAt: futureIntent.occurrenceAt + 200,
+    pause: { reason: 'input-unconfirmed', episodeId: 'held-original-pause', pausedAt: futureIntent.occurrenceAt + 300 },
+    pendingCompletion: { id: 'held-original-occurrence', operationId, condition: { expectedRun: reference.inputKey.expectedRun, afterSubmissionId: null }, futureIntent, prompt: schedule.prompt } }
+  vi.mocked(api.schedule.inspect).mockImplementation(async () => ({ schedule: structuredClone(schedule), input: { ...safeInput(), delivery: 'native-admitted' }, executionScope: 'connected-host' }))
+}
+
+async function floatingDeliveryLamp() {
+  await app.mount()
+  await moteClick(app.entry())
+  const panel = app.panel()
+  expect(panel.dataset.state).toBe('open')
+  const lamp = panel.querySelector<HTMLButtonElement>('.mote-heartbeat-lamp')
+  expect(lamp).not.toBeNull()
+  await waitForMoteApp(() => expect(lamp!.dataset.moteCare).toBe('attention'))
+  return lamp!
+}
+
+function inspection() {
+  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')]
+  const dialog = dialogs.find(node => node.querySelector('h2')?.textContent === '自动巡查')
+  expect(dialog, `Open dialog titles: ${dialogs.map(node => node.querySelector('h2')?.textContent).join(', ')}`).toBeDefined()
+  return dialog!
+}
+
+function heartbeatFact(dialog: HTMLElement, label: string) {
+  const term = [...dialog.querySelectorAll('[aria-label="巡查详情"] dt')].find(node => node.textContent === label)
+  return term?.nextElementSibling
+}
+
+function heartbeatWriters() {
+  const writers = [vi.spyOn(api.motePreferences, 'save'), vi.spyOn(api.schedule, 'resume'), vi.spyOn(api.schedule, 'pause'), vi.spyOn(api.schedule, 'cancel'), vi.spyOn(api.moteDialogue, 'submitInput')]
+  return () => {
+    for (const writer of writers) expect(writer).not.toHaveBeenCalled()
+    expect(app.enqueue).not.toHaveBeenCalled()
+    retained()
+  }
+}
+
+it.each(['earlier-input', 'same-input'] as const)('the floating watchlamp distinguishes %s from an unsettled automatic check', async occurrence => {
+  pauseForDelivery(occurrence)
+  const assertReadOnly = heartbeatWriters()
+  const lamp = await floatingDeliveryLamp()
+  const inspect = vi.mocked(api.schedule.inspect)
+  const inspectInput = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+  const inspectSubmission = vi.spyOn(api.sessions, 'inspectSubmission').mockResolvedValue(null)
+  const read = vi.mocked(api.motePreferences.read)
+  const held = deferred<Awaited<ReturnType<typeof api.motePreferences.read>>>()
+  if (occurrence === 'same-input') read.mockReturnValue(held.promise)
+  else read.mockRejectedValue(Error('Original Mote settings unavailable'))
+  const sameInput = occurrence === 'same-input'
+  const before = useAppStore.getState()
+  await moteClick(lamp)
+  const dialog = inspection()
+  expect(lamp.getAttribute('aria-label')).toContain('巡查待核对')
+  expect(dialog.querySelector('h3')?.textContent).toBe(sameInput ? 'Agent 已接收这次巡查' : '本次巡查投递待核对')
+  expect(heartbeatFact(dialog, '后续巡查')?.textContent).toBe('已暂停')
+  expect(heartbeatFact(dialog, '本次投递')?.textContent).toBe(sameInput ? 'Agent 已接纳' : '尚未确认')
+  expect(heartbeatFact(dialog, '处理结果')?.textContent ?? null).toBe(sameInput ? '原执行器没有本次处理回执' : null)
+  if (!sameInput) {
+    const record = dialog.querySelector<HTMLDetailsElement>('details')!
+    expect(record.open).toBe(false)
+    await moteClick(record.querySelector('summary')!)
+    expect(record.open).toBe(true)
+    expect(heartbeatFact(dialog, '暂停时间')?.querySelector<HTMLTimeElement>('time')?.dateTime).toBe(new Date(schedule.pause!.pausedAt!).toISOString())
+    const earlier = heartbeatFact(dialog, '保留的输入记录')
+    expect(earlier?.textContent).toContain('Agent 已接纳')
+    expect(earlier?.querySelector<HTMLTimeElement>('time')?.dateTime).toBe(new Date(schedule.lastInputRef!.preparedAt).toISOString())
+  }
+  expect(dialog.textContent).not.toContain('PRIVATE SYSTEM GUIDANCE')
+  expect(dialog.querySelector('[aria-label="Check in automatically"]')).toBeNull()
+  const recheck = button('重新核对', dialog)
+  expect(recheck.closest('details:not([open])')).toBeNull()
+  const readsBeforeRecheck = inspect.mock.calls.length
+  await moteClick(recheck)
+  expect(inspect.mock.calls.slice(readsBeforeRecheck)).toEqual([[{ scheduleId: schedule.loopId }, 'local']])
+  expect(heartbeatFact(dialog, '本次投递')?.textContent).toBe(sameInput ? 'Agent 已接纳' : '尚未确认')
+  if (sameInput) {
+    expect(inspectInput).not.toHaveBeenCalled()
+    expect(inspectSubmission).not.toHaveBeenCalled()
+  } else {
+    const originalKey = { ...originalInput(), submissionId: schedule.pendingCompletion!.operationId }
+    expect(inspectInput).toHaveBeenCalledExactlyOnceWith(defaultAgent.control, originalKey)
+    expect(inspectSubmission).toHaveBeenCalledExactlyOnceWith(defaultAgent.control, originalKey)
+  }
+  await moteClick(button('关闭巡查核对', dialog))
+  expect(dialog.isConnected).toBe(false)
+  expect(document.activeElement).toBe(lamp)
+  expect(lamp.dataset.moteCare).toBe('attention')
+  expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
+  expect(useAppStore.getState().sessions.find(value => value.id === defaultAgent.id)?.control).toEqual(defaultAgent.control)
+  assertReadOnly()
+})
+
+it('the floating watchlamp keeps the original facts on a failed check and rechecks on the original Host at fixed cost', async () => {
+  pauseForDelivery('same-input')
+  const assertReadOnly = heartbeatWriters()
+  const lamp = await floatingDeliveryLamp()
+  const inspect = vi.mocked(api.schedule.inspect), read = vi.mocked(api.motePreferences.read)
+  const originalReply = inspect.getMockImplementation()!
+  const readCalls = read.mock.calls.length, inspectCalls = inspect.mock.calls.length
+  await moteClick(lamp)
+  const dialog = inspection()
+  expect(read).toHaveBeenCalledTimes(readCalls)
+  expect(inspect).toHaveBeenCalledTimes(inspectCalls)
+  const failed = deferred<Awaited<ReturnType<typeof api.schedule.inspect>>>()
+  inspect.mockReturnValueOnce(failed.promise)
+  await moteClick(button('重新核对', dialog))
+  expect(dialog.getAttribute('aria-busy')).toBe('true')
+  expect(heartbeatFact(dialog, '本次投递')?.textContent).toBe('Agent 已接纳')
+  await act(async () => failed.reject(Error('Original Host heartbeat read failed')))
+  await waitForMoteApp(() => expect(dialog.textContent).toContain('Original Host heartbeat read failed'))
+  expect(dialog.getAttribute('aria-busy')).toBe('false')
+  expect(dialog.querySelector('[role="status"]')?.textContent).toContain('仍显示上次结果')
+  expect(heartbeatFact(dialog, '本次投递')?.textContent).toBe('Agent 已接纳')
+  expect(inspect.mock.calls.slice(inspectCalls)).toEqual([[{ scheduleId: schedule.loopId }, 'local']])
+
+  // Unrelated Agent history cannot cost another source read or another schedule lookup.
+  await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, ...Array.from({ length: 60 }, (_, index) => moteAgent(`unrelated-${index}`, null))] })))
+  await settleMoteApp()
+  expect(read).toHaveBeenCalledTimes(readCalls)
+  expect(inspect).toHaveBeenCalledTimes(inspectCalls + 1)
+  inspect.mockImplementation(originalReply)
+  await moteClick(button('重新核对', dialog))
+  await waitForMoteApp(() => expect(dialog.textContent).not.toContain('Original Host heartbeat read failed'))
+  expect(inspect.mock.calls.slice(inspectCalls)).toEqual(Array.from({ length: 2 }, () => [{ scheduleId: schedule.loopId }, 'local']))
+  expect(read).toHaveBeenCalledTimes(readCalls)
+  expect(heartbeatFact(dialog, '本次投递')?.textContent).toBe('Agent 已接纳')
+  assertReadOnly()
+})
+
+it.each(['newer pause', 'older settlement'] as const)('the floating watchlamp keeps its original input key after the owner reports a different occurrence (%s)', async changed => {
+  pauseForDelivery('earlier-input')
+  const assertReadOnly = heartbeatWriters()
+  const lamp = await floatingDeliveryLamp()
+  const inspect = vi.mocked(api.schedule.inspect)
+  const inspectInput = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+  const inspectSubmission = vi.spyOn(api.sessions, 'inspectSubmission').mockResolvedValue(null)
+  await moteClick(lamp)
+  const dialog = inspection()
+  const pending = schedule.pendingCompletion!
+  const next = { ...schedule, pause: { ...schedule.pause!, episodeId: 'next-pause' }, pendingCompletion: {
+    ...pending, operationId: 'unrelated-new-check', condition: { expectedRun: { runId: 'next-run' }, afterSubmissionId: null },
+    futureIntent: { ...pending.futureIntent!, occurrenceAt: pending.futureIntent!.occurrenceAt + 1 },
+  } }
+  const ref = schedule.lastInputRef!
+  const { pendingCompletion: _pending, pause: _pause, ...prior } = schedule
+  const settled: ContinuousProgressLoop = { ...prior, status: 'active', lastOutcome: 'sent', lastTickId: ref.inputKey.submissionId,
+    lastOccurrenceAt: ref.futureIntent.occurrenceAt, nextCheckAt: ref.futureIntent.occurrenceAt + schedule.intervalMs }
+  inspect.mockResolvedValueOnce({ schedule: changed === 'newer pause' ? next : settled, input: { ...safeInput(), delivery: 'native-admitted' }, executionScope: 'connected-host' })
+  await moteClick(button('重新核对', dialog))
+  await waitForMoteApp(() => expect(dialog.textContent).toContain('这里继续保留本次原记录'))
+  expect(inspect).toHaveBeenLastCalledWith({ scheduleId: schedule.loopId }, 'local')
+  const key = { ...originalInput(), submissionId: pending.operationId }
+  expect(inspectInput).toHaveBeenCalledExactlyOnceWith(defaultAgent.control, key)
+  expect(inspectSubmission).toHaveBeenCalledExactlyOnceWith(defaultAgent.control, key)
+  expect(dialog.textContent).toContain(pending.operationId)
+  expect(dialog.textContent).not.toContain(next.pendingCompletion.operationId)
+  expect(heartbeatFact(dialog, '本次投递')?.textContent).toBe('尚未确认')
+  expect(heartbeatFact(dialog, '后续巡查')?.textContent).toBe('已暂停')
+  assertReadOnly()
+})
+
+it('the floating watchlamp reports a settled original occurrence without requesting resume', async () => {
+  pauseForDelivery('same-input')
+  const assertReadOnly = heartbeatWriters()
+  const lamp = await floatingDeliveryLamp()
+  await moteClick(lamp)
+  const dialog = inspection()
+  expect(heartbeatFact(dialog, '后续巡查')?.textContent).toBe('已暂停')
+
+  const { pendingCompletion: _pending, pause: _pause, ...original } = schedule
+  schedule = { ...original, status: 'active', lastOutcome: 'sent', lastOccurrenceAt: original.lastInputRef!.futureIntent.occurrenceAt, nextCheckAt: 1802000 }
+  await moteClick(button('重新核对', dialog))
+  await waitForMoteApp(() => expect(heartbeatFact(dialog, '后续巡查')?.textContent).toBe('按原安排进行'))
+  expect(heartbeatFact(dialog, '本次投递')?.textContent).toBe('Agent 已接纳')
+  expect(heartbeatFact(dialog, '下次检查')?.querySelector<HTMLTimeElement>('time')?.dateTime).toBe(new Date(schedule.nextCheckAt).toISOString())
+  expect(api.schedule.inspect).toHaveBeenLastCalledWith({ scheduleId: schedule.loopId }, 'local')
+  assertReadOnly()
+})
+
 it('keeps the saved conversation and Run visible beside a restored settings draft', async () => {
   const card = await profile()
   const target = vi.mocked(api.motePreferences.read).mock.calls.find(([input]) => input.kind === 'quick')![0].target
@@ -116,8 +311,8 @@ it('explicit guidance adoption freezes a complete original request across modal 
   await moteClick(button('Automatic care', card))
   let dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
   const calls: MoteQuickPreferencesSaveParams[] = []
-  const lostReply = Promise.withResolvers<never>()
-  const confirmedReply = Promise.withResolvers<MoteQuickPreferencesSaveResult>()
+  const lostReply = deferred<never>()
+  const confirmedReply = deferred<MoteQuickPreferencesSaveResult>()
   vi.spyOn(api.motePreferences, 'save').mockImplementation(async input => {
     if (input.kind !== 'quick') throw Error('Wrong fixture owner')
     calls.push(structuredClone(input))

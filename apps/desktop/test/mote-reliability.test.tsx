@@ -30,6 +30,16 @@ const button = (name: string, within: ParentNode = document) => {
   const node = [...within.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === name || node.getAttribute('aria-label') === name)
   expect(node, name).toBeDefined(); return node!
 }
+async function openHeartbeatCare(lamp = document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')) {
+  expect(lamp).not.toBeNull()
+  await moteClick(lamp!)
+  const check = [...document.querySelectorAll('[role="dialog"]')].find(node => node.querySelector('h2')?.textContent === '自动巡查')
+  expect(check).toBeDefined()
+  await moteClick(button('巡查设置', check!))
+  const settings = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')
+  expect(settings?.querySelector('h2')?.textContent).toBe('Automatic care')
+  return settings!
+}
 beforeEach(() => {
   app = createMoteApp(); maintenance = { status: 'paused', schedule: loop(), issue: 'Original Host connection unavailable.' }
   const defaults = { executorId: 'fixture', conversation: reference, presence: { enabled: true, intervalMs: 1800000 } }
@@ -84,8 +94,8 @@ it('actual Profile reads the original schedule: enabled preferences cannot masqu
 it.each([
   ['active', 'object.heartbeat', 'Care on'],
   ['paused', 'status.paused', 'Care paused'],
-  ['attention', 'status.warning', 'Check delivery'],
-  ['unknown', 'status.unknown', 'Care unconfirmed'],
+  ['attention', 'status.warning', '巡查待核对'],
+  ['unknown', 'status.unknown', '巡查状态待核对'],
   ['off', 'status.heartbeat-off', 'Care off'],
 ] as const)('renders care state %s on the original rim and in the conversation', async (state, icon, label) => {
   if (state === 'active') maintenance = { status: 'active', schedule: { ...loop(), status: 'active', lastOutcome: 'sent' }, issue: null }
@@ -164,10 +174,9 @@ it('the real conversation and daily entry share one original reading while Profi
   const beforeProfile = vi.mocked(api.motePreferences.read).mock.calls.filter(([input]) => input.kind === 'quick').length
   await moteClick(button('Profile'))
   expect(vi.mocked(api.motePreferences.read).mock.calls.filter(([input]) => input.kind === 'quick')).toHaveLength(beforeProfile)
-  await moteClick(lamp)
-  const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  const dialog = await openHeartbeatCare(lamp)
   expect(dialog.textContent).toContain('Automatic care')
-  expect(dialog.textContent).toContain('A heartbeat may have been delivered')
+  expect(dialog.textContent).toContain('还不能确认这次巡查是否送达')
   expect(dialog.querySelector('[aria-label="Mote heartbeat"]')?.textContent).toContain('Paused since')
   await moteClick(button('Check original delivery', dialog))
   expect(inspect).toHaveBeenCalledWith({ scheduleId: 'original-heartbeat' }, 'local')
@@ -181,13 +190,14 @@ it.each(['another-main', 'next-pause-in-same-loop', 'legacy-without-key'])('a re
   const originalA = structuredClone(maintenance.schedule!)
   const newerPause = { ...originalA, pause: { reason: 'input-unconfirmed' as const, episodeId: 'next-pause-B', pausedAt: 1_801_500 },
     pendingCompletion: { ...originalA.pendingCompletion!, id: 'next-occurrence-B', operationId: 'next-input-B', condition: { expectedRun: { runId: 'next-run-B' }, afterSubmissionId: null } } }
-  const inspect = vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: change === 'another-main' ? originalA : newerPause, executionScope: 'connected-host' })
+  const inspect = vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: originalA, executionScope: 'connected-host' })
   const input = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null), resume = vi.spyOn(api.schedule, 'resume')
   await app.mount()
   const center = document.querySelector<HTMLElement>('.global-system-notices__details')!
   await act(async () => center.showPopover()); await settleMoteApp()
   const row = center.querySelector<HTMLElement>('.notification-item[data-notice-id^="mote-heartbeat:"]')!
   expect(row).not.toBeNull()
+  inspect.mockResolvedValue({ schedule: change === 'another-main' ? originalA : newerPause, executionScope: 'connected-host' })
   const source = vi.mocked(api.motePreferences.read), read = source.getMockImplementation()!
   const next = change === 'another-main' ? { ...loop(), loopId: 'new-main-heartbeat-B', agentSessionId: 'new-main-B', status: 'active' as const, lastOutcome: 'sent' as const } : change === 'legacy-without-key' ? originalA : newerPause
   source.mockImplementation(async params => { const result = await read(params); return { ...result, defaults: { ...result.defaults!, conversation: change === 'another-main' ? { ...reference, sessionId: 'new-main-B' } : reference }, maintenance: { status: next.status === 'active' ? 'active' : 'paused', schedule: next, issue: null } } })
@@ -209,17 +219,19 @@ it.each(['another-main', 'next-pause-in-same-loop', 'legacy-without-key'])('a re
   expect(resume).not.toHaveBeenCalled(); retained()
 })
 it('legacy pause wording and an old check cannot invent an explicit cause or pause onset', async () => {
+  maintenance.schedule!.lastOutcome = 'skipped'
+  delete maintenance.schedule!.pendingCompletion
   maintenance.schedule!.lastDecision = 'Paused by you.'
   maintenance.schedule!.lastMutation = { action: 'pause', operationId: 'unknown-old-origin', expectedRevision: 3 }
   await app.mount()
   const lamp = document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!
   await vi.waitFor(() => expect(lamp?.dataset.moteCare).toBe('unknown'))
-  expect(lamp.textContent).toContain('Pause needs checking')
-  await moteClick(lamp)
-  const card = document.querySelector<HTMLElement>('.mote-quick-mode-dialog [aria-label="Mote heartbeat"]')!
+  expect(lamp.textContent).toContain('巡查状态待核对')
+  const dialog = await openHeartbeatCare(lamp)
+  const card = dialog.querySelector<HTMLElement>('[aria-label="Mote heartbeat"]')!
   expect(card.textContent).toContain('Original pause time not recorded')
   expect(card.querySelectorAll('time')).toHaveLength(1)
-  expect(card.textContent).toContain('Its original reason and pause time were not recorded'); retained()
+  expect(card.textContent).toContain('旧记录没有确认暂停原因'); retained()
 })
 it('legacy current heartbeat exposes a checked missing key and explicit future recovery outside details', async () => {
   delete maintenance.schedule!.pendingCompletion
@@ -228,8 +240,8 @@ it('legacy current heartbeat exposes a checked missing key and explicit future r
   const input = vi.spyOn(api.sessions, 'inspectInput'), resume = vi.spyOn(api.schedule, 'resume').mockImplementation(async request => ({
     schedule: { ...original, status: 'active', revision: request.expectedRevision + 1,
       lastMutation: { operationId: request.operationId, expectedRevision: request.expectedRevision, action: 'resume' } }, diskDurability: 'confirmed', executionScope: 'connected-host' }))
-  await app.mount(); await moteClick(document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!)
-  const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  await app.mount()
+  const dialog = await openHeartbeatCare()
   const check = await vi.waitFor(() => button('Check original delivery', dialog))
   expect([...dialog.querySelectorAll('button')].some(node => node.textContent === 'Resume future checks')).toBe(false)
   inspect.mockClear()
@@ -249,8 +261,8 @@ it('legacy current heartbeat exposes a checked missing key and explicit future r
 it('legacy current heartbeat does not confuse missing receipts for an existing key with a missing key', async () => {
   const input = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null), resume = vi.spyOn(api.schedule, 'resume')
   vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: maintenance.schedule!, executionScope: 'connected-host' })
-  await app.mount(); await moteClick(document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!)
-  const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  await app.mount()
+  const dialog = await openHeartbeatCare()
   await moteClick(button('Check original delivery', dialog))
   expect(input).toHaveBeenCalledWith(defaultAgent.control, expect.objectContaining({ submissionId: 'original-heartbeat-input' }))
   expect([...dialog.querySelectorAll('button')].some(node => node.textContent === 'Resume future checks')).toBe(false)
@@ -260,8 +272,8 @@ it.each(['main', 'source-role', 'revision', 'pause', 'unavailable'])('legacy cur
   delete maintenance.schedule!.pendingCompletion
   vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: maintenance.schedule!, executionScope: 'connected-host' })
   const resume = vi.spyOn(api.schedule, 'resume')
-  await app.mount(); await moteClick(document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!)
-  const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  await app.mount()
+  const dialog = await openHeartbeatCare()
   await moteClick(button('Check original delivery', dialog)); const recovery = button('Resume future checks', dialog)
   const source = vi.mocked(api.motePreferences.read), read = source.getMockImplementation()!
   source.mockImplementation(async params => {
@@ -284,8 +296,8 @@ it('legacy current heartbeat keeps an unknown resume on its original operation i
   const original = structuredClone(maintenance.schedule!)
   const inspect = vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: original, executionScope: 'connected-host' })
   const resume = vi.spyOn(api.schedule, 'resume').mockRejectedValue(Error('Resume receipt unavailable'))
-  await app.mount(); await moteClick(document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!)
-  const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  await app.mount()
+  const dialog = await openHeartbeatCare()
   await moteClick(button('Check original delivery', dialog)); await moteClick(button('Resume future checks', dialog))
   const request = resume.mock.calls[0]![0], retainedAction = button('Inspect original resume', dialog)
   expect(retainedAction.closest('details')).toBeNull(); expect(resume).toHaveBeenCalledTimes(1)
@@ -299,10 +311,11 @@ it('legacy current heartbeat cannot establish checked recovery from another curr
   delete maintenance.schedule!.pendingCompletion
   const inspect = vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: maintenance.schedule!, executionScope: 'connected-host' })
   const resume = vi.spyOn(api.schedule, 'resume')
-  await app.mount(); await moteClick(document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!)
-  const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  await app.mount()
+  const dialog = await openHeartbeatCare()
   const source = vi.mocked(api.motePreferences.read), read = source.getMockImplementation()!
   source.mockImplementation(async params => { const result = await read(params); return { ...result, defaults: { ...result.defaults!, conversation: { ...reference, sessionId: 'new-main' } } } })
+  inspect.mockClear()
   await moteClick(button('Check original delivery', dialog))
   expect(inspect).not.toHaveBeenCalled(); expect(resume).not.toHaveBeenCalled()
   expect([...dialog.querySelectorAll('button')].some(node => node.textContent === 'Resume future checks')).toBe(false)
@@ -311,8 +324,8 @@ it('legacy current heartbeat cannot establish checked recovery from another curr
 it('legacy current heartbeat qualifies the same original resource independent of JSON property order', async () => {
   delete maintenance.schedule!.pendingCompletion
   vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: maintenance.schedule!, executionScope: 'connected-host' })
-  await app.mount(); await moteClick(document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!)
-  const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  await app.mount()
+  const dialog = await openHeartbeatCare()
   const source = vi.mocked(api.motePreferences.read), read = source.getMockImplementation()!
   source.mockImplementation(async params => { const result = await read(params), resource = result.source!.resource!; return { ...result,
     source: { ...result.source!, resource: Object.fromEntries(Object.entries(resource).reverse()) as typeof resource } } })
@@ -323,17 +336,17 @@ it('legacy current heartbeat does not retain a resume that was never dispatched 
   delete maintenance.schedule!.pendingCompletion
   vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: maintenance.schedule!, executionScope: 'connected-host' })
   const resume = vi.spyOn(api.schedule, 'resume')
-  await app.mount(); const lamp = document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!
-  await moteClick(lamp)
-  const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  await app.mount()
+  const lamp = document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!
+  const dialog = await openHeartbeatCare(lamp)
   await moteClick(button('Check original delivery', dialog))
   const source = vi.mocked(api.motePreferences.read), current = await source.mock.results.at(-1)!.value
   let complete!: (value: typeof current) => void
   source.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
   await moteClick(button('Resume future checks', dialog)); expect(complete).toBeTypeOf('function')
   await moteClick(button('Cancel', dialog)); expect(document.querySelector('.mote-quick-mode-dialog')).toBeNull()
-  await act(async () => complete(current)); await moteClick(lamp)
-  const reopened = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  await act(async () => complete(current))
+  const reopened = await openHeartbeatCare(lamp)
   expect([...reopened.querySelectorAll('button')].some(node => node.textContent === 'Inspect original resume')).toBe(false)
   expect(button('Check original delivery', reopened)).toBeDefined(); expect(resume).not.toHaveBeenCalled(); retained()
 })
@@ -350,11 +363,11 @@ it.each(['another-main', 'another-role-revision'])('a successful setting read wi
   await app.mount()
   const lamp = document.querySelector<HTMLButtonElement>('.mote-space-frame__header .mote-heartbeat-lamp')!
   await vi.waitFor(() => expect(lamp?.dataset.moteCare).toBe('unknown'))
-  expect(lamp.textContent).toContain('Care unconfirmed')
+  expect(lamp.textContent).toContain('巡查状态待核对')
   await moteClick(button('Profile'))
   expect(document.querySelector('.mote-quick-mode [aria-label="Mote heartbeat"]')?.getAttribute('data-mote-maintenance-status')).toBe('unconfirmed')
-  await moteClick(lamp)
-  expect(document.querySelector('.mote-quick-mode-dialog [aria-label="Mote heartbeat"]')?.getAttribute('data-mote-maintenance-status')).toBe('unconfirmed'); retained()
+  const settings = await openHeartbeatCare(lamp)
+  expect(settings.querySelector('[aria-label="Mote heartbeat"]')?.getAttribute('data-mote-maintenance-status')).toBe('unconfirmed'); retained()
 })
 it('reading failure keeps the original schedule and makes the shared lamp unconfirmed instead of healthy', async () => {
   maintenance = { status: 'active', schedule: { ...loop(), status: 'active', lastOutcome: 'sent' }, issue: null }
@@ -439,7 +452,7 @@ it('an original loop ending discovers the actual new Main arrangement without a 
   const source = vi.mocked(api.motePreferences.read), original = await source.mock.results[source.mock.calls.findIndex(([input]) => input.kind === 'quick')]!.value
   const count = source.mock.calls.length
   const next = { ...loop(), loopId: 'new-main-heartbeat', agentSessionId: 'new-main', revision: 1, status: 'active' as const, lastOutcome: 'sent' as const }
-  vi.spyOn(api.schedule, 'inspect').mockResolvedValue({ schedule: { ...loop(), status: 'stopped' }, executionScope: 'connected-host' })
+  vi.mocked(api.schedule.inspect).mockImplementation(async request => ({ schedule: request.scheduleId === next.loopId ? next : { ...loop(), status: 'stopped' }, executionScope: 'connected-host' }))
   source.mockResolvedValue({ ...original, defaults: { ...original.defaults!, conversation: { ...reference, sessionId: 'new-main' } }, maintenance: { status: 'active', schedule: next, issue: null } })
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 5150)) })
   expect(source).toHaveBeenCalledTimes(count + 1)
@@ -453,7 +466,8 @@ it('rereads real check and delivery facts, retains the last reading on an observ
   maintenance = { status: 'active', schedule: { ...loop(), status: 'active', revision: 5, lastOutcome: 'sent', lastDecision: 'Original input accepted.' }, issue: null }
   await moteClick(button('Refresh actual schedule', card))
   await vi.waitFor(() => expect(card.dataset.moteMaintenanceStatus).toBe('active'))
-  expect(card.textContent).toContain('Host accepted input'); expect(card.textContent).toContain('progress is in the conversation')
+  expect(card.querySelector('.mote-heartbeat__reading')?.textContent).toContain('Host accepted input')
+  expect(card.textContent).not.toContain('Work completed')
   expect(card.querySelectorAll('time')).toHaveLength(2)
   vi.mocked(api.motePreferences.read).mockRejectedValue(new Error('Original settings temporarily unavailable'))
   await moteClick(button('Refresh actual schedule', card))
@@ -572,10 +586,14 @@ it('a native permission is answered by the existing inline card with its exact o
   const respond = vi.fn(async () => undefined), terminal = vi.fn()
   useAppStore.setState(state => ({ respondInteraction: respond, setViewMode: terminal, sessions: state.sessions.map(value => value.id === defaultAgent.id ? { ...value, pendingInteraction: request } : value) }))
   await app.mount(); await moteClick(button('Discussion'))
-  await vi.waitFor(() => expect(document.querySelector('.agent-interaction-source')).not.toBeNull())
-  const card = document.querySelector<HTMLElement>('.agent-interaction-source')!
-  await moteClick(button('Approve original directory', card))
-  expect(respond).toHaveBeenCalledWith(defaultAgent.id, { kind: 'permission', requestId: request.id, decision: { outcome: 'selected', optionId: 'allow-once' } }, expect.objectContaining({ expectedRequest: request, operationId: expect.any(String) }))
+  const card = document.querySelector<HTMLElement>(`.agent-interaction-source [data-request-id="${request.id}"]`)
+  expect(card?.getAttribute('aria-label')).toBe('Agent permission request')
+  const approval = [...card!.querySelectorAll<HTMLElement>('.agent-interaction__label')]
+    .find(label => label.textContent === request.options[0]!.label)?.closest('button')
+  expect(approval?.disabled).toBe(false)
+  expect(approval?.textContent).toContain('This request')
+  await moteClick(approval!)
+  expect(respond).toHaveBeenCalledExactlyOnceWith(defaultAgent.id, { kind: 'permission', requestId: request.id, decision: { outcome: 'selected', optionId: 'allow-once' } }, expect.objectContaining({ expectedRequest: request, operationId: expect.any(String) }))
   expect(terminal).not.toHaveBeenCalled(); retained()
 })
 it('a healthy attached terminal with an unconfirmed startup observation is reread without a recovery action', async () => {

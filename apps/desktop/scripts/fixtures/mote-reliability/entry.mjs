@@ -49,15 +49,25 @@ const currentDocument = await api.files.read(SCRATCH_WORKSPACE_ID, path)
 if (currentDocument.status !== 'read') throw Error('Current original Mote file required')
 const roleRevision = moteMainRoleRevision({ conversation: reference }, currentDocument.document.revision)
 const heartbeatReads = []
+let pendingInspection
+const lastCheck = Date.now() - 5 * 60000
+for (const method of ['inspectInput', 'inspectSubmission']) {
+  const inspect = api.sessions[method]
+  api.sessions[method] = async (control, key, ...rest) => {
+    if (key.submissionId !== 'original-heartbeat-input') return inspect(control, key, ...rest)
+    heartbeatReads.push({ method, control, key })
+    return null
+  }
+}
 let variant = 'paused'
 const heartbeatIconPreview = new URLSearchParams(location.search).has('heartbeat-icon')
 let heartbeatIconOccurrence = 1000
 const schedule = () => ({ loopId: 'original-mote-heartbeat', hostId: reference.hostId, agentSessionId: reference.sessionId, providerId: session.providerId, workspacePath: session.workspacePath,
   managedSource: { sourceId: 'mote-main:private-original', revision: roleRevision },
   everyMs: 1800000, intervalMs: 1800000, revision: variant === 'active' ? 5 : 4, creationOperationId: 'original-mote-heartbeat-creation', futureIntentId: 'original-mote-heartbeat-standing-intent', prompt: 'Check current work and unfinished commitments.',
-  status: variant === 'active' ? 'active' : 'paused', nextCheckAt: Date.now() + 25 * 60000, lastTickAt: Date.now() - 5 * 60000,
+  status: variant === 'active' ? 'active' : 'paused', nextCheckAt: lastCheck + 30 * 60000, lastTickAt: lastCheck,
   lastOutcome: variant === 'active' ? 'sent' : 'unknown', lastDecision: variant === 'active' ? 'The original input was accepted.' : 'The original Host connection was unavailable. Delivery remains unconfirmed.',
-  ...(variant === 'active' || variant === 'legacy' || variant === 'legacy-without-key' ? {} : { pause: { reason: variant === 'manual' ? 'manual' : 'input-unconfirmed', episodeId: 'private-original-pause', pausedAt: 1_000 } }),
+  ...(variant === 'active' || variant === 'legacy' || variant === 'legacy-without-key' ? {} : { pause: { reason: variant === 'manual' ? 'manual' : 'input-unconfirmed', episodeId: 'private-original-pause', pausedAt: lastCheck } }),
   ...(variant === 'active' || variant === 'legacy-without-key' ? {} : { pendingCompletion: { id: 'original-occurrence', operationId: 'original-heartbeat-input', condition: { expectedRun: session.control.run, afterSubmissionId: null }, prompt: 'Check current work and unfinished commitments.', agentMuxNote: 'Original maintenance input.' } }) })
 api.motePreferences.read = async input => {
   heartbeatReads.push({ method: 'preferences', target: input.target })
@@ -68,6 +78,7 @@ api.motePreferences.read = async input => {
 api.schedule.list = async input => { parseScheduleRpcParams('schedule.list', input); return { schedules: [schedule()], executionScope: 'connected-host' } }
 api.schedule.inspect = async input => {
   parseScheduleRpcParams('schedule.inspect', input); heartbeatReads.push({ method: 'inspect', scheduleId: input.scheduleId })
+  if (pendingInspection) await pendingInspection.promise
   if (variant === 'unavailable') throw Error('The original heartbeat observation is unavailable.')
   const record = input.scheduleId === 'original-mote-heartbeat' ? schedule() : null
   const receipt = record && heartbeatIconPreview && variant === 'active' ? {
@@ -114,6 +125,9 @@ window.moteReliability = { ready: true, reference,
     notifications: observeNotifications({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'private-care-notice-reading', operation: 'inspect.notifications',
       target: { domain: 'client.notifications', hostId: 'local', list: { section: 'current', category: 'operations', limit: 32 } }, includeRaw: true, maxBytes: 65536 }) }),
   persistedCare: async () => { const raw = await api.ui.readWorkbenchState(); return raw ? JSON.parse(raw).state?.noticeReadReceipts ?? null : null },
+  floating() { requestPmoTeamsTopicFloatingOpen({ targetTopicId: PMO_TEAMS_TOPIC_ID }) },
+  holdInspection() { pendingInspection = Promise.withResolvers() },
+  releaseInspection() { pendingInspection.resolve(); pendingInspection = undefined },
   variant(value) { variant = value },
   advanceHeartbeatIcon() { heartbeatIconOccurrence++ },
   startup() {

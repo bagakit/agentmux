@@ -106,12 +106,18 @@ app.whenReady().then(async () => {
       result.heartbeatMotion = { carriers: await read(`${cues}.length`), movingParts: beats.length, durationMs: beats[0].source.duration, iterations: beats[0].source.iterations, reducedMotionStarted: 0 }
       result.passed = true; return
     }
+    const checkDialog = 'document.querySelector("[data-mote-heartbeat-check]")'
+    const careSettings = async () => {
+      await until(checkDialog)
+      await click(button('巡查设置', checkDialog))
+      await until('document.querySelector(".mote-quick-mode-dialog [data-mote-maintenance-status=paused]")')
+    }
     const checkedRecovery = async () => {
       result.checkedLegacyRecovery = []
       for (const [theme, width, height] of [['dark', 1180, 820], ['dark', 420, 740], ['light', 1180, 820], ['light', 420, 740]]) {
         win.setContentSize(width, height); await read(`window.moteInit.theme(${JSON.stringify(theme)});window.moteReliability.variant("legacy-without-key")`)
         await profile(); await refresh(); await click('document.querySelector(".mote-space-frame__header .mote-heartbeat-lamp")')
-        await until('document.querySelector(".mote-quick-mode-dialog [data-mote-maintenance-status=paused]")')
+        await careSettings()
         await click(button('Check original delivery', 'document.querySelector(".mote-quick-mode-dialog")'))
         await until(`[...document.querySelectorAll('.mote-quick-mode-dialog button')].some(e=>e.textContent==='Resume future checks')`)
         const reachable = await read(`(()=>{const e=${button('Resume future checks', 'document.querySelector(".mote-quick-mode-dialog")')},r=e.getBoundingClientRect(),body=e.closest('.mote-quick-mode-dialog__body').getBoundingClientRect(),footer=document.querySelector('.mote-quick-mode-dialog__footer').getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return {details:e.closest('details')!==null,inViewport:r.y>=body.y&&r.bottom<=Math.min(body.bottom,footer.y)&&r.x>=0&&r.right<=innerWidth,hit:e.contains(document.elementFromPoint(x,y)),text:e.closest('[role="status"]')?.textContent}})()`)
@@ -334,6 +340,7 @@ app.whenReady().then(async () => {
       assert.ok(Object.keys(seed.agentDrafts).length > 0 && seed.agentDrafts[seed.session.id]?.trim(), 'Seed contains a nonempty original Agent draft')
       assert.equal(seed.drafts['private-mote-reliability-original-draft'].prompt, seeded.draftWitness.launcher)
       assert.equal(seed.agentDrafts[seed.session.id], seeded.draftWitness.agent)
+      assert.ok(Object.values(seed.drafts).some(d => d.prompt === seeded.draftWitness.main), 'The independently authored Main draft survives')
       assert.deepEqual(result.restored.inputAtEntry.drafts, seed.drafts, 'Launcher input is hydrated before fixture writes')
       assert.deepEqual(result.restored.inputAtEntry.agentDrafts, seed.agentDrafts, 'Agent input is hydrated before fixture writes')
       assert.deepEqual(result.restored.fixtureWrites, [], 'The restore fixture never reseeds a draft or workface')
@@ -350,7 +357,7 @@ app.whenReady().then(async () => {
       result.draftRecovery = { originalNonempty: true, hydratedBeforeFixture: true, restoreFixtureWrites: 0, exactPersistedInputs: true, exactWorkface: true }
       if (watch) {
         await click(button('Discussion', 'document.querySelector(".mote-space-frame__header")'))
-        await until(`[...document.querySelectorAll('[aria-label="Message Agent"]')].some(e=>!e.closest('[hidden],[inert],[aria-hidden="true"]')&&e.getClientRects().length&&e.textContent.includes(${JSON.stringify(seeded.draftWitness.agent)}))`)
+        await until(`[...document.querySelectorAll('[aria-label="Message Agent"]')].some(e=>!e.closest('[hidden],[inert],[aria-hidden="true"]')&&e.getClientRects().length&&e.textContent.includes(${JSON.stringify(seeded.draftWitness.main)}))`)
         result.draftRecovery.originalComposerVisible = true
         await capture('restored-original-main-draft')
       }
@@ -370,15 +377,73 @@ app.whenReady().then(async () => {
       win.setContentSize(width, height); await read(`window.moteInit.theme(${JSON.stringify(theme)})`); await pause(180)
       await profile(); await read('window.moteReliability.variant("paused")'); await refresh()
       await capture('paused-profile-' + theme + '-' + (width > 600 ? 'wide' : 'narrow'))
+      const reduced = theme === 'light' && width === 420
+      const floating = watch && (reduced || (theme === 'dark' && width === 1180))
       if (watch) {
+        if (reduced) await input('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
         await click(button('Discussion', 'document.querySelector(".mote-space-frame__header")'))
-        await capture('care-attention-discussion-' + theme + '-' + (width > 600 ? 'wide' : 'narrow'))
-        await click('document.querySelector(".mote-space-frame__header .mote-heartbeat-lamp")', 25)
+        if (floating) await read('window.moteReliability.floating()')
+        const surface = floating ? '#pmo-teams-topic-floating-panel:popover-open' : '.mote-space-frame__header'
+        const lamp = `document.querySelector("${surface} .mote-heartbeat-lamp[data-mote-care=attention]")`
+        await until(`${lamp}?.textContent.includes("巡查待核对")`)
+        const suffix = theme + '-' + (width > 600 ? 'wide' : 'narrow')
+        await capture('care-attention-discussion-' + suffix)
+        const inspections = 'window.moteReliability.careFacts().reads.filter(r=>r.method==="inspect"&&r.scheduleId==="original-mote-heartbeat").length'
+        assert.ok(await read(`${lamp}.querySelector(".mote-heartbeat-lamp__label").getBoundingClientRect().width > 0`), 'An icon alone cannot explain this state')
+        await click(lamp, 25)
+        await until(checkDialog)
+        if (floating && !reduced) await capture('heartbeat-opening-intermediate', 0)
+        assert.match(await read(`${checkDialog}.innerText`), /无需重发/)
+        assert.equal(await read(`${checkDialog}.querySelectorAll('input, [role=switch]').length`), 0)
+        await capture('care-original-' + suffix)
+        if (floating && !reduced) {
+          const retry = button('重新核对', checkDialog)
+          const retryPosition = `(${retry}).getBoundingClientRect().y`
+          const restingY = await read(retryPosition)
+          const before = await read(inspections)
+          await read('window.moteReliability.holdInspection()')
+          await click(retry)
+          await until(`${inspections}>${before} && (${retry}).disabled`)
+          assert.match(await read(`${checkDialog}.innerText`), /无需重发/)
+          await capture('care-original-pending')
+          assert.equal(await read(retryPosition), restingY, 'Pending feedback does not move the retry target')
+          await read('window.moteReliability.releaseInspection()')
+          await until(`!(${retry}).disabled`)
+          const receipts = await read('window.moteReliability.careFacts().reads.filter(r=>r.method==="inspectInput"||r.method==="inspectSubmission")')
+          assert.deepEqual(receipts.map(r => r.method).sort(), ['inspectInput', 'inspectSubmission'])
+          for (const receipt of receipts) assert.deepEqual(receipt.control, result.baseline.session.control)
+          const previous = await read(inspections)
+          await read('window.moteReliability.variant("unavailable")')
+          await click(retry)
+          await until(`${inspections}>${previous} && !(${retry}).disabled`)
+          assert.match(await read(`${checkDialog}.innerText`), /上次/)
+          await capture('care-original-unavailable')
+          assert.equal(await read(retryPosition), restingY, 'Failure feedback does not move the retry target')
+          await read('window.moteReliability.variant("paused")')
+          await click(retry)
+          await until(`!(${retry}).disabled && !${checkDialog}.innerText.includes("暂时读不到")`)
+        }
+        if (reduced) {
+          assert.ok(await read('matchMedia("(prefers-reduced-motion: reduce)").matches'))
+          await click(`${checkDialog}.querySelector('summary')`)
+          await capture('care-records-reduced-motion')
+          await escape()
+          await until(`document.activeElement===${lamp}`)
+          await capture('care-return-focus')
+          for (const type of ['keyDown', 'keyUp']) await input('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })
+        }
+        await careSettings()
       } else await click(button('Automatic care'), 25)
       await until('document.querySelector(".mote-quick-mode-dialog [data-mote-maintenance-status=paused]")')
-      if (theme === 'dark' && width === 1180) await capture('heartbeat-opening-intermediate', 0)
+      if (!watch && theme === 'dark' && width === 1180) await capture('heartbeat-opening-intermediate', 0)
       await capture('heartbeat-dialog-' + theme + '-' + (width > 600 ? 'wide' : 'narrow'))
       await escape()
+      if (floating) {
+        await until('document.activeElement.closest("#pmo-teams-topic-floating-panel .mote-heartbeat-lamp")')
+        await escape()
+        await until('!document.querySelector("#pmo-teams-topic-floating-panel:popover-open")')
+        if (reduced) await input('Emulation.setEmulatedMedia', { features: [] })
+      }
     }
     win.setContentSize(1180, 820); await read('window.moteInit.theme("dark");window.moteReliability.variant("active")'); await profile(); await refresh()
     await capture('accepted-profile-dark-wide')
@@ -417,20 +482,22 @@ app.whenReady().then(async () => {
       assert.deepEqual(result.carePersisted, result.careRead.receipts)
       await click(button('Discussion', 'document.querySelector(".mote-space-frame__header")'))
     }
-    result.draftWitness = { agent: 'Original Agent draft · ' + randomUUID() + ' · 原输入跨进程保留。', launcher: 'Original Launcher draft · ' + randomUUID() + '\n原草稿不可重新播种。' }
+    result.draftWitness = { agent: 'Original Agent draft · ' + randomUUID(), main: 'Original Main draft · ' + randomUUID() + ' · 原输入跨进程保留。', launcher: 'Original Launcher draft · ' + randomUUID() + '\n原草稿不可重新播种。' }
     const editors = `[...document.querySelectorAll('[aria-label="Message Agent"]')].filter(e=>!e.closest('[hidden],[inert],[aria-hidden="true"]')&&e.getClientRects().length)`
     await until(editors + '.length===1')
     await click('(' + editors + ')[0]')
     await until('window.moteReliability.facts().focus.pmo?.sessionId===window.moteReliability.facts().session.id')
     await read(`(()=>{const e=(${editors})[0],range=document.createRange();range.selectNodeContents(e);const selection=getSelection();selection.removeAllRanges();selection.addRange(range)})()`)
-    await input('Input.insertText', { text: result.draftWitness.agent })
-    await until('window.moteReliability.facts().agentDrafts[window.moteReliability.facts().session.id]===' + JSON.stringify(result.draftWitness.agent))
+    await input('Input.insertText', { text: result.draftWitness.main })
+    // Main and the underlying Agent keep separate draft owners. Only the Main editor authors this witness.
+    await until(`Object.values(window.moteReliability.facts().drafts).some(d=>d.prompt===${JSON.stringify(result.draftWitness.main)})`)
     await read('window.moteReliability.editDrafts(' + JSON.stringify(result.draftWitness) + ')')
     const deadline = Date.now() + 15000
     do {
       result.persistedInputs = await read('window.moteReliability.persistedInputs()')
       const facts = await read('window.moteReliability.facts()')
-      if (result.persistedInputs?.agentDrafts?.[facts.session.id] === result.draftWitness.agent &&
+      if (Object.values(result.persistedInputs?.drafts ?? {}).some(d => d.prompt === result.draftWitness.main) &&
+          result.persistedInputs?.agentDrafts?.[facts.session.id] === result.draftWitness.agent &&
           result.persistedInputs?.drafts?.['private-mote-reliability-original-draft']?.prompt === result.draftWitness.launcher) break
       await pause(30)
     } while (Date.now() < deadline)

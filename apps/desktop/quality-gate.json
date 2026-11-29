@@ -26,6 +26,7 @@
     "mote-settings-disclosure": "apps/desktop/test/mote-quick-mode.test.tsx",
     "mote-profile-entry": "apps/desktop/test/mote-profile-entry.test.tsx",
     "mote-profile-home": "apps/desktop/test/mote-profile-home.test.tsx",
+    "mote-check-receipt": "apps/desktop/test/mote-heartbeat-results.test.tsx",
     "mote-page-ownership": "apps/desktop/test/mote-page-ownership.test.tsx",
     "mote-space-home": "apps/desktop/test/mote-space-home.test.tsx",
     "mote-conversation-switcher": "apps/desktop/test/mote-conversation-switcher.test.tsx",
@@ -201,6 +202,7 @@
       "mote-settings-disclosure",
       "mote-profile-cost",
       "mote-page-ownership",
+      "mote-check-receipt",
       "mote-profile-entry",
       "focus-consumer-cost",
       "focus-agent-navigation",
@@ -309,6 +311,7 @@
       "mote-profile-entry",
       "mote-profile-home",
       "mote-page-ownership",
+      "mote-check-receipt",
       "mote-space-home",
       "mote-conversation-switcher",
       "mote-settings-feedback",
@@ -445,5 +448,5 @@
       "reply-workspace-images"
     ]
   },
-  "revision": "ba17fc75081210928ddfc8d19b742b5a0f168127a08e76f002218abb19517e25"
+  "revision": "2e5f53ec8a0830eef65bbaffd1ce4ca2f4c0f53b78fc49f867e3fd817a0a24f7"
 }

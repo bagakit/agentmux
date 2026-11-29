@@ -54,12 +54,18 @@ beforeEach(() => {
     sessionNameMetadataWarning: null, workbenchSaveWarning: null, nameSaveUnconfirmed: null, nameEditFailure: null, desktopNavigationNotice: null })
   maintenance = { status: 'paused', schedule: originalLoop(), issue: null }
   presenceEnabled = true
+  vi.spyOn(api.schedule, 'inspect').mockImplementation(async (query, hostId) => {
+    const original = maintenance.schedule
+    return { schedule: original && query.scheduleId === original.loopId && hostId === original.hostId ? structuredClone(original) : null,
+      executionScope: 'connected-host' }
+  })
   vi.spyOn(api.motePreferences, 'read').mockImplementation(async input => {
+    if (input.kind !== 'quick' || input.includeChoices !== false) throw Error('Expected an original Mote preference read without choice discovery')
     const original = [scope, otherScope].find(value => moteConnectionTarget(value, useAppStore.getState().spaceZoneBindings)?.spaceId === input.target.spaceId)!
-    return { ...input, kind: 'quick', status: 'ready', main: true, issue: null,
+    return { target: input.target, kind: 'quick', status: 'ready', main: true, issue: null,
     defaults: { conversation: reference, conversationRevision: 'original-main-role', presence: { enabled: presenceEnabled, intervalMs: 1800000 } },
     source: { resource: { ...input.target.expectedResource, zoneId: input.target.zoneId, zonePath: original.topic.directoryPath, path: original.rootPath + '/MOTE.md' }, result: { status: 'deleted' } },
-    choices: { executors: [], conversations: [], destinations: [] }, maintenance }
+      choices: null, maintenance }
   })
 })
 
@@ -67,6 +73,7 @@ it.each(['input-unconfirmed', 'persistence-unconfirmed', 'timing-unrepresentable
   maintenance.schedule!.pause!.reason = reason
   const before = useAppStore.getState(), original = structuredClone(maintenance.schedule)
   await dom.render(<Surface />); await vi.waitFor(() => expect(currentReading.saved?.maintenance?.schedule?.pause?.episodeId, JSON.stringify(currentReading)).toBe('original-pause-episode'))
+  expect(api.schedule.inspect).toHaveBeenCalledExactlyOnceWith({ scheduleId: original!.loopId }, original!.hostId)
   await open(); expect(rows()).toHaveLength(1); expect(rows()[0]!.textContent).toContain('Heartbeat paused')
   expect(unread()).toBe(1)
   const publicResult = publicRead(), records = publicResult.data!.items.filter(item => item.source === 'events' && item.subject.kind === 'zone')
@@ -162,9 +169,10 @@ it('retains the original unresolved episode when a fulfilled public read explici
   const original = currentReading.saved
   const target = moteConnectionTarget(scope, useAppStore.getState().spaceZoneBindings)!
   vi.mocked(api.motePreferences.read).mockResolvedValueOnce({ kind: 'quick', target, status: 'unconfirmed', source: null, defaults: null,
-    main: null, issue: 'Original Host facts are unavailable', choices: { executors: [], conversations: [], destinations: [] },
+    main: null, issue: 'Original Host facts are unavailable', choices: null,
     maintenance: { status: 'unconfirmed', schedule: null, issue: 'Original Host facts are unavailable' } })
   await refresh(); expect(currentReading.unavailable).toBe(true); expect(currentReading.saved).toBe(original)
+  expect(currentReading.issue).toBe('Original Host facts are unavailable')
   expect(rows()).toHaveLength(1); expect(unread()).toBe(0)
 })
 

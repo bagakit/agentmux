@@ -12,7 +12,7 @@ const mutations: Record<string, { file: string; before: string; after: string }>
   'discard-original-pause': { file: 'mote-heartbeat-reading.ts', before: 'saved: unavailable && state.saved ? state.saved : saved', after: 'saved' },
   'keep-old-revision-green': { file: 'mote-heartbeat-reading.ts', before: "publish({ ...state, unavailable: true, issue: 'The original settings changed. Reading this revision before confirming automatic care.' })", after: 'void state' },
   'keep-terminal-source': { file: 'mote-heartbeat-reading.ts', before: 'if (sourceChanged) { needsSource = true; requested = true }', after: 'void sourceChanged' },
-  'lose-original-reminder': { file: 'MoteHeartbeatLamp.tsx', before: 'setOriginal(intent.original)', after: 'setOriginal(undefined)' },
+  'lose-original-reminder': { file: 'MoteHeartbeatLamp.tsx', before: 'original: intent.original ? { ownerHostId: intent.target.expectedResource.hostId, schedule: intent.original } : undefined', after: 'original: undefined' },
   'lose-reminder-return-focus': { file: 'MoteHeartbeatLamp.tsx', before: 'invoker.current?.isConnected ? invoker.current : button.current', after: 'invoker.current?.isConnected ? invoker.current : null' },
   'borrow-new-pending-input': { file: 'MoteQuickMode.tsx', before: 'const pending = originalHeartbeat ? originalHeartbeat.schedule.pendingCompletion : result.schedule.pendingCompletion', after: 'const pending = result.schedule.pendingCompletion' }
 }
