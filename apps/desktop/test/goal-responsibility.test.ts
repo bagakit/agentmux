@@ -115,7 +115,8 @@ it('monitors original work without a mounted detail, indexes related events and 
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   let current = status('worker', 'done', Date.now()), listener: ((host: string, event: AgentMuxClientEvent) => void) | undefined
   const runtime = {
-    observeGoalAgent: vi.fn(async () => current),
+    locateGoalAgentHost: vi.fn(() => 'manager-host'),
+    observeGoalAgent: vi.fn(async (hostId: string, id: string) => hostId === 'manager-host' && id === 'manager' ? status('manager', 'working') : current),
     resolveGoalAgent: vi.fn(async () => ({ hostId: 'manager-host', status: status('manager', 'working') })),
     observeCoreEvents: vi.fn((_types, callback) => { listener = callback; return () => { listener = undefined } })
   }
@@ -130,7 +131,9 @@ it('monitors original work without a mounted detail, indexes related events and 
   const owner = new GoalResponsibilityOwner(f.demands, runtime, read, changed); cleanup.push(() => owner.dispose())
   await owner.start()
   await vi.waitFor(() => expect(values).toHaveLength(1))
-  expect(values[0]!.responsibility).toMatchObject({ supervisor: { hostId: 'manager-host', agentSessionId: 'manager' }, executions: [{ phase: 'idle-grace' }] })
+  expect(values[0]!.responsibility).toMatchObject({ supervisor: { hostId: 'manager-host', agentSessionId: 'manager', runId: 'manager-run' }, executions: [{ phase: 'idle-grace' }] })
+  expect(runtime.locateGoalAgentHost).toHaveBeenCalledWith('manager')
+  expect(runtime.resolveGoalAgent).not.toHaveBeenCalled()
   const reads = read.mock.calls.length
   for (let i = 0; i < 1000; i++) listener!('worker-host', { type: 'agent-status', agentSessionId: 'unrelated-' + i, state: 'done',
     evidence: { source: 'native-hook', observedAt: Date.now() } })
@@ -144,12 +147,16 @@ it('monitors original work without a mounted detail, indexes related events and 
 })
 
 it('a progress write authenticates the original worker and leaves the source Goal and native capability intact on refusal', async () => {
-  const f = await fixture(), runtime = { observeGoalAgent: vi.fn(async () => status('worker')),
+  const f = await fixture(), runtime = { locateGoalAgentHost: vi.fn(() => 'manager-host'), observeGoalAgent: vi.fn(async () => status('worker')),
     resolveGoalAgent: vi.fn(async () => ({ hostId: 'manager-host', status: status('manager') })), observeCoreEvents: vi.fn(() => () => {}) }
   const owner = new GoalResponsibilityOwner(f.demands, runtime, vi.fn(), vi.fn())
   const input = { operationId: 'wrong-author', execution: f.execution, expectedScope: demandResponsibilityScope(f.goal), phase: 'blocked' as const,
     summary: 'Original blocker', evidence: ['original:evidence'], nextAction: 'Inspect original blocker' }
   await expect(owner.progress('goal', input, {}, { actor: { kind: 'agent', id: 'impostor' }, hostId: 'worker-host', runId: 'worker-run' })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const unavailable = new Error('Original management authority is unconfirmed')
+  runtime.resolveGoalAgent.mockRejectedValueOnce(unavailable)
+  await expect(owner.progress('goal', { ...input, operationId: 'unconfirmed-manager' }, {},
+    { actor: { kind: 'agent', id: 'manager' }, hostId: 'manager-host', runId: 'manager-run' })).rejects.toBe(unavailable)
   await owner.progress('goal', { ...input, operationId: 'actual-worker' }, {}, { actor: { kind: 'agent', id: 'worker' }, hostId: 'worker-host', runId: 'worker-run' })
   expect((await f.demands.get('goal'))!.progressUpdates).toHaveLength(1)
   expect((await f.demands.get('goal'))!.dispatches).toEqual(f.goal.dispatches)

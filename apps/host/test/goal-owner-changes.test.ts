@@ -57,6 +57,7 @@ async function fixture() {
   const runtime = {
     observeCoreEvents: (_types: unknown, listener: typeof consume) => { consume = listener; return () => { consume = undefined } },
     observeInputOccupation: () => () => {},
+    locateGoalAgentHost: vi.fn(() => 'local'),
     observeOriginalRun: vi.fn(async (_host: string, runId: string) => ({ runId, state: 'running' as const })),
     inspectGoalStart: vi.fn(async () => null),
     saveGoalAttention: vi.fn(async () => {}),
@@ -137,19 +138,22 @@ async function responsibilityEvents(count: number, reuseFormerRun = false) {
   const dispatches: string[] = [], runs: string[] = [], statuses: string[] = []
   const subscriptions = new Set<(event: AgentMuxClientEvent) => void>()
   const observedAt = Date.now()
+  const changed = vi.fn(), duringRead = vi.fn(), unavailable = new Set<string>()
   const client = {
     agentSession: (agentSessionId: string) => ({ agentSessionId, hostId: 'local', run: { runId: agentSessionId + '-run' } }),
     onEvent(listener: (event: AgentMuxClientEvent) => void) { subscriptions.add(listener); return () => subscriptions.delete(listener) },
     runtimeSubject: async ({ runId }: { runId: string }) => { runs.push(runId); return { run: { runId, state: 'running' } } },
     statusAgent: async (id: string) => {
       statuses.push(id)
+      if (unavailable.has(id)) throw new Error('Original status unavailable')
       const run = { runId: id + '-run', state: 'running' }, semanticStatus = { state: 'working' as const, source: 'native-hook' as const, observedAt }
       return { session: { agentSessionId: id, hostId: 'local', run, semanticStatus }, run, observation: observeAgent({ process: 'running', status: semanticStatus,
         timelineCapability: 'complete-events', awaitingRequest: false, terminalCapabilityUnverified: false }, Date.now()) }
     }
   }
-  const changed = vi.fn(), duringRead = vi.fn(), unavailable = new Set<string>()
+  const peers: Array<{ hostId: string; client: typeof client }> = []
   const host = createHostGoals({ configurationPath: join(root, 'configuration.json'), projects: async () => [], changed,
+    clients: () => peers as never,
     runtime: () => ({ client, ownerIdentity: () => tickets.owner }) as never,
     coreCall: async (hostId, method, params) => {
       if (method !== 'message.dispatch.read' || hostId !== 'local') throw new Error('Unexpected operation: ' + method)
@@ -186,7 +190,7 @@ async function responsibilityEvents(count: number, reuseFormerRun = false) {
   const status = (agentSessionId: string) => ({ type: 'agent-status' as const, agentSessionId, state: 'working' as const, evidence: { source: 'native-hook' as const, observedAt: Date.now() } })
   const input = (agentSessionId: string) => ({ type: 'agent-input', receipt: { ref: { key: { agentSessionId } } } } as AgentMuxClientEvent)
   const owner = observe.mock.contexts[0] as GoalResponsibilityOwner
-  return { host, saved, dispatches, runs, current: () => owner.current('goal'), nodes, settle, send, emit, duringRead, status, input, unavailable, changed }
+  return { host, saved, dispatches, runs, current: () => owner.current('goal'), nodes, settle, send, emit, duringRead, status, input, unavailable, changed, peers, client }
 }
 
 it.each([1, 8])('observes current responsibilities without reopening %i replaced attempts on each Core event', async count => {
@@ -210,10 +214,31 @@ it.each([1, 8])('observes current responsibilities without reopening %i replaced
   expect(await send(input('worker'))).toEqual(active)
   expect(changed).not.toHaveBeenCalled()
   await host.demands.update('goal', { supervisorSessionId: 'former' }); await settle()
-  const reassigned = await send(status('former'))
-  expect({ ...reassigned, statuses: [...new Set(reassigned.statuses)] }).toEqual({ ...active, statuses: ['former', 'worker'] })
+  expect(await send(status('former'))).toEqual({ ...active, statuses: ['former', 'worker'] })
   expect(current()?.supervisor).toMatchObject({ agentSessionId: 'former', runId: 'former-run' })
 }, 30_000)
+
+it('shares the original Supervisor status with its active Run and rechecks missing or conflicting Hosts', async () => {
+  const { host, settle, current, send, status, unavailable, peers, client } = await responsibilityEvents(1, true)
+  await host.demands.update('goal', { supervisorSessionId: 'former' }); await settle()
+  const related = ['former', 'review', 'worker']
+  expect((await send(status('former'))).statuses).toEqual(related)
+  expect(current()?.supervisor).toMatchObject({ hostId: 'local', agentSessionId: 'former', runId: 'former-run' })
+  unavailable.add('former')
+  expect((await send(status('worker'))).statuses).toEqual(related)
+  expect(current()?.supervisor).toMatchObject({ state: 'unknown', reason: expect.stringContaining('Original status unavailable') })
+  expect(current()?.executions[1]).toMatchObject({ execution: { operationId: 'former' }, phase: 'unknown', binding: 'confirmed' })
+  unavailable.clear()
+  const other = { ...client, statusAgent: vi.fn(client.statusAgent) }
+  peers.push({ hostId: 'remote', client: other })
+  expect((await send(status('former'))).statuses).toEqual(related)
+  expect(current()?.supervisor).toMatchObject({ state: 'unknown' })
+  expect(current()?.executions[1]).toMatchObject({ execution: { operationId: 'former' }, phase: 'executing' })
+  expect(other.statusAgent).not.toHaveBeenCalled()
+  peers.pop()
+  expect((await send(status('former'))).statuses).toEqual(related)
+  expect(current()?.supervisor).toMatchObject({ hostId: 'local', agentSessionId: 'former', runId: 'former-run' })
+})
 
 it('keeps the same Run on another live Ticket, collected work awaiting review and unknown original input', async () => {
   const { current, send, status, input, changed, unavailable } = await responsibilityEvents(1, true)

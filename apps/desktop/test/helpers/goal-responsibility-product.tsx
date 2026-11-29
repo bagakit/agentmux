@@ -165,6 +165,10 @@ async function fixture(options: { patrol?: boolean; alignment?: boolean | 'empty
   const mainReads = new Set<Promise<GoalDelegationResult>>()
   const patrolState = { inputOccupied: false, routeUnavailable: false, receiptUnavailable: false, loseReceiptAfterSubmit: false, loseBeforeSubmit: false }
   const runtime = {
+    locateGoalAgentHost: id => {
+      if (!statuses.has(id) || options.patrol && patrolState.routeUnavailable) throw new AgentMuxError('Original manager unavailable.', 'CONTROL_UNAVAILABLE')
+      return 'local'
+    },
     observeGoalAgent: async (hostId, id) => { expect(hostId).toBe('local'); const value = statuses.get(id); if (!value) throw new AgentMuxError('Original status unavailable.', 'CONTROL_UNAVAILABLE'); return value },
     resolveGoalAgent: async id => { const value = statuses.get(id); if (!value || options.patrol && patrolState.routeUnavailable) throw new AgentMuxError('Original manager unavailable.', 'CONTROL_UNAVAILABLE'); return { hostId: 'local', status: value } },
     observeCoreEvents: (types, listener) => { const filtered = (host: string, event: AgentMuxClientEvent) => { if (types.includes(event.type)) listener(host, event) }; nativeEvents.add(filtered); return () => nativeEvents.delete(filtered) }
