@@ -11,6 +11,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { indexScratchTopicPaths, scratchTopicDirectoryName, scratchTopicIdFromWorkspacePath } from '@agentmux/host/mote-model'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
+import { AgentLifecycleFeedback } from '../src/renderer/src/components/AgentLifecycleFeedback'
+import { TerminalServiceNotices } from '../src/renderer/src/components/TerminalServiceNotices'
 import { ComposerResubmitGuard, RESUBMIT_WINDOW_MS } from '../src/renderer/src/lib/composer-resubmit-guard'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
@@ -1455,6 +1457,82 @@ it.each([1, 2048])('a single acknowledgement avoids a second traversal of %i unr
   expect(next['old-0']).toBe(receipts['old-0'])
   console.log('RECEIPT_KEYS_VISITED ' + JSON.stringify({ count, visited }))
   expect(visited).toBe(0)
+})
+
+it.each([1, 23])('unrelated typing and heartbeats skip %i hidden recovery notices', async count => {
+  const other = composerSession('foreground')
+  useAppStore.setState({ sessions: [other], notificationEvents: [] })
+  const owners = storeModule.projectNotifications(useAppStore.getState().notificationEvents).owners
+  const lookup = vi.spyOn(owners, 'get')
+  let keyReads = 0
+  try {
+    await dom.render(<>{Array.from({ length: count }, (_, index) => {
+      const { control, id } = composerSession(`retained-${index}`)
+      const owner = { subject: { ...control, get hostId() { keyReads++; return control.hostId } } }
+      return index % 2 ? <AgentLifecycleFeedback key={id} owner={owner} visible={false} /> :
+        <TerminalServiceNotices key={id} scope={id} visible={false} resumeFeedback={{ owner }}
+          reveal={null} replayGeometry={null} viewportSync={null} continuation={null} />
+    })}</>)
+    expect(keyReads).toBeGreaterThanOrEqual(count)
+    expect(lookup.mock.calls.length).toBeGreaterThanOrEqual(count)
+    keyReads = 0
+    lookup.mockClear()
+    const start = Date.now()
+    for (const [index, text] of ['a', 'ab', 'abc'].entries()) {
+      await act(async () => {
+        useAppStore.setState(state => ({ agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, other.id, text) }))
+        useAppStore.getState().applyEvent({ type: 'core', hostId: other.hostId, event: {
+          type: 'agent-status', agentSessionId: other.id, state: 'working',
+          evidence: { source: 'native-hook', observedAt: start + index, run: other.control.run }
+        } })
+      })
+    }
+    expect(dom.draft(other.id)).toBe('abc')
+    expect(useAppStore.getState().sessions[0]?.status.observedAt).toBe(start + 2)
+    expect({ keyReads, lookups: lookup.mock.calls.length }).toEqual({ keyReads: 0, lookups: 0 })
+  } finally { lookup.mockRestore() }
+})
+
+it('rebinds the original recovery notice by Host and Run and clears only the confirmed receipt', async () => {
+  const original = composerSession('same-session').control
+  const remote = { ...original, hostId: 'remote' }
+  const next = { ...original, run: { runId: 'next-run' } }
+  const fail = (subject: typeof original, message: string) => useAppStore.getState().reportError(message, {
+    kind: 'indeterminate', lifecycle: { step: 'resume', subject, lastProcessState: 'running', operationId: 'resume-request' }
+  })
+  const retry = vi.fn()
+  const render = (subject: typeof original, visible = true) => dom.render(<TerminalServiceNotices
+    scope={JSON.stringify([subject.hostId, subject.agentSessionId, subject.run.runId])} visible={visible}
+    resumeFeedback={{ owner: { subject }, retry }} reveal={null} replayGeometry={null} viewportSync={null} continuation={null} />)
+  useAppStore.setState({ notificationEvents: [], noticeReadReceipts: {} })
+  fail(original, 'Original machine failure')
+  const record = useAppStore.getState().notificationEvents[0]!
+  await render(original)
+  expect(dom.container.textContent).toContain('Original machine failure')
+  await dom.click('.service-disclosure__heading .service-disclosure__close')
+  expect(useAppStore.getState().noticeReadReceipts['global:events']?.[record.id]).toBe('read')
+  await render(remote, false)
+  expect(dom.container.querySelector('.service-disclosure')).toBeNull()
+  await act(async () => fail(remote, 'Remote failure'))
+  expect(dom.container.textContent).toContain('Remote failure')
+  await render(next)
+  expect(dom.container.querySelector('.service-disclosure')).toBeNull()
+  await act(async () => fail(next, 'New Run failure'))
+  expect(dom.container.textContent).toContain('New Run failure')
+  await render(original, false)
+  expect(dom.container.querySelector('.service-disclosure')?.getAttribute('data-unread')).toBe('false')
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: original.hostId, event: {
+    type: 'agent-lifecycle-observed', agentSessionId: original.agentSessionId,
+    lifecycle: { kind: 'resume', phase: 'prepared-run', operationId: 'resume-request', lifecycleOperationId: 'original-operation', expectedRun: original.run },
+    evidence: { source: 'agentmux', run: next.run, observedAt: Date.now() }
+  } }))
+  expect(dom.container.querySelector('.service-disclosure')).toBeNull()
+  expect(useAppStore.getState().noticeReadReceipts['global:events']?.[record.id]).toBeUndefined()
+  await render(remote)
+  expect(dom.container.textContent).toContain('Remote failure')
+  await render(next)
+  expect(dom.container.textContent).toContain('New Run failure')
+  expect(retry).not.toHaveBeenCalled()
 })
 
 it('rebinds an existing notice reader from a Session to the original lifecycle event, then its local owner', async () => {
