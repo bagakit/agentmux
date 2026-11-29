@@ -45,6 +45,7 @@ vi.mock('../src/renderer/src/components/TerminalContextMenu', () => ({ TerminalC
 
 const originalState = useAppStore.getState()
 const session: Extract<SessionSnapshot, { kind: 'agent' }> = {
+  agentSessionUpdatedAt: _reshape_fixtureEpoch(0, 0, 1),
   id: 'observed-agent', hostId: 'local', workspacePath: _hygiene_fixturePath("synthetic"), label: 'Observed', createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1),
   kind: 'agent', providerId: 'codex', executorId: 'codex', processState: 'running',
   status: { state: 'running', source: 'run-process', observedAt: _reshape_fixtureEpoch(0, 0, 1) }, latestOutputBytes: 0,
@@ -152,7 +153,7 @@ it('consumes both connection origins through mounted TerminalView and explicitly
   await act(async () => useAppStore.setState({ runtimeEndpointWarnings: [warning('core-ctxmux'), warning('consumer-core'), warning('core-ctxmux', 'unrelated-host')] }))
   const container = document.body.querySelector('.terminal-view')!
   const connectionRows = () => [...container.querySelectorAll('.terminal-service-window .service-window')]
-    .filter(row => row.querySelector('.service-window__step')?.textContent?.includes('connection'))
+    .filter(row => row.querySelector('h2')?.textContent?.includes('connection'))
   expect(connectionRows()).toHaveLength(2)
   expect(container.textContent).toContain('Core to ctxmux connection')
   expect(container.textContent).toContain('Core control connection')
@@ -183,7 +184,7 @@ it('consumes both connection origins through mounted TerminalView and explicitly
       code: 'CTXMUX_CONNECTION_OBSERVATION_PENDING', message: 'Native transport returned; Session recovery is pending' }] })
   })
   const nativeRow = [...container.querySelectorAll('.terminal-service-window .service-window')]
-    .find(row => row.querySelector('.service-window__step')?.textContent?.includes('resource pressure'))
+    .find(row => row.querySelector('h2')?.textContent?.includes('resource pressure'))
   expect(nativeRow).toBeDefined()
   expect(nativeRow!.getAttribute('data-kind')).toBe('indeterminate')
   expect(nativeRow!.textContent).toContain('last observed running')
