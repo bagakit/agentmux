@@ -17,7 +17,26 @@ const inputTest = 'apps/desktop/test/terminal-input-performance.test.ts'
 const coreTest = 'packages/core/test/performance-input-correlation.test.ts'
 const publicTest = 'packages/core/test/performance-public-diagnostics.test.ts'
 const owners = [terminal, renderer, preload, ipc, main, core, recorder, hosted, service, metrics]
-const tests = [inputTest, coreTest, publicTest, 'apps/desktop/test/performance-stage-sampler.test.ts', 'packages/core/test/performance-stage-diagnostics.test.ts']
+const samplerTest = 'apps/desktop/test/performance-stage-sampler.test.ts'
+const stageTest = 'packages/core/test/performance-stage-diagnostics.test.ts'
+const tests = [inputTest, coreTest, publicTest, samplerTest, stageTest]
+const minimumTests = 28
+function validateCases(normal) {
+  assert.equal(normal.numFailedTests, 0); assert.equal(normal.numPendingTests, 0)
+  assert.ok(normal.numTotalTests >= minimumTests)
+  assert.deepEqual(normal.testResults.map(suite => suite.name).sort(), tests.map(path => join(root, path)).sort())
+  const passed = normal.testResults.flatMap(suite => suite.assertionResults.filter(test => test.status === 'passed')
+    .map(test => [suite.name, test.title]))
+  assert.equal(passed.length, normal.numTotalTests)
+  for (const [file, title] of [
+    [inputTest, 'actual Renderer callback → preload → registered IPC → Main → Hosted/Core preserves bytes, original parent and pending local stages'],
+    [inputTest, 'distinguishes complete mouse reports from the user source across Renderer, Main and Hosted Agent input'],
+    [coreTest, 'actual Core FIFO keeps parent tied to original Run and captures the actual native owner after queued connection change'],
+    [publicTest, 'preserves nonempty stage evidence and unknown sources through actual Unix RPC, compiled CLI and typed Toolkit'],
+    [samplerTest, 'keeps fixed overlay cause counters and separate user/protocol/paste request completion facts'],
+    [stageTest, 'measures Host preparation and target resolution before FIFO without charging them to queued bytes']
+  ]) assert.equal(passed.filter(([path, name]) => path === join(root, file) && name === title).length, 1, title)
+}
 const config = 'apps/desktop/scripts/lib/vitest-desktop-source.mts'
 // Write and paste share the same instrumentation. Mutate just the write method.
 const controller = readFileSync(join(root, main), 'utf8')
@@ -63,7 +82,7 @@ const callers = [
   ['packages/core/src/public-rpc.ts', "'system.metrics.get': 'metrics.get'"], ['packages/core/src/public-rpc.ts', "'toolkit.inspect': 'toolkit.get'"]
 ]
 const inputs = new Set([...owners, ...callers.map(([path]) => path), ...tests, config, 'pnpm-lock.yaml',
-  'vitest.setup.ts', 'packages/core/package.json', 'apps/desktop/src/shared/terminal-osc-color-query.ts',
+  'vitest.setup.ts', 'packages/core/package.json', 'packages/core/src/terminal-input-protocol.ts', 'apps/desktop/src/shared/terminal-osc-color-query.ts',
   'apps/desktop/src/shared/terminal-osc-clipboard.ts',
   'apps/desktop/src/renderer/src/lib/terminal-capability-replies.ts', 'apps/desktop/src/renderer/src/lib/terminal-osc-framing.ts',
   'apps/desktop/test/helpers/isolate-core-environment.ts', 'packages/client-ui/src/terminal/input.ts',
@@ -90,7 +109,8 @@ function validate(saved) {
   assert.equal(receipt.passed, true)
   assert.deepEqual(receipt.runs.map(run => run.name), ['normal', ...mutants.map(m => m[0])])
   const normal = JSON.parse(readFileSync(join(saved.ownerDirectory, 'normal.json')))
-  assert.equal(normal.numTotalTests, 28); assert.equal(normal.numFailedTests, 0); assert.equal(normal.numPendingTests, 0)
+  validateCases(normal)
+  assert.equal(receipt.runs[0].tests, normal.numTotalTests)
   for (const path of owners) assert.equal(receipt.runs[0].loadedSources[join(root, path)], saved.inputs[path])
   for (const [label, path, before, after] of mutants) {
     const result = JSON.parse(readFileSync(join(saved.ownerDirectory, label + '.json')))
@@ -120,7 +140,7 @@ if (prior && isDeepStrictEqual(prior.inputs, before)) {
   const normal = validate(prior)
   process.stdout.write(JSON.stringify({ passed: true, exactEvidenceReused: true, normal, mutants: mutants.length, receipt: locator }) + '\n')
 } else {
-  const proof = provePerformanceOwner({ name: 'input-correlation', owners, tests, config, minimumTests: 28, mutantTests: [coreTest, inputTest], mutants,
+  const proof = provePerformanceOwner({ name: 'input-correlation', owners, tests, config, minimumTests, mutantTests: [coreTest, inputTest], mutants,
     astOwners: [[terminal, '__AGENTMUX_TERMINAL_VIEW_SOURCE__']], callers })
   const executionEvidence = join(proof.directory, 'normal.ast-loaded.jsonl.correlation')
   const evidencePaths = [join(proof.directory, 'receipt.json'), executionEvidence,
