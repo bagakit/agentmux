@@ -8,6 +8,7 @@ import { PROMPT_REACTION_STARTERS } from '@agentmux/core/prompt-reaction'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { agentTimelineAppendPreview, applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import { conversationRevision } from '@agentmux/core/conversation'
+import { newNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { WorkbenchCloseRequests } from '../src/renderer/src/hooks/useWorkbenchTabsClose'
 import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
@@ -18,6 +19,7 @@ import { createSessionServiceNoticeSelector } from '../src/renderer/src/lib/sess
 import { serviceNoticeFingerprint, type ServiceNoticeItem } from '../src/renderer/src/lib/use-service-notices'
 import { replaceSessionPresentation, sessionPresentationById } from '../src/renderer/src/lib/session-presentation'
 import { createWorkbenchTab, documentKey, type WorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
+import * as tabPresentation from '../src/renderer/src/lib/workbench-tab-presentation'
 import { SurfaceMemoryBudgetProvider, type SurfaceMemoryBudgetState } from '../src/renderer/src/lib/surface-memory-budget-coordinator'
 import type { BrowserControlConfirmation } from '../src/renderer/src/lib/workbench-presentation'
 import type { BrowserSnapshot } from '../src/shared/contracts'
@@ -26,6 +28,9 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { currentNotificationRows, toggleNotificationCenter, toggleNotificationDetails } from './helpers/notification-center'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
+import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
+import { moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 
 // The retained product chain stays real through SessionPane and Composer. Only
 // the native Terminal leaf is unavailable in happy-dom; Native proof owns it.
@@ -199,10 +204,15 @@ it.each([4, 24])('keeps actual Tab demand stable through selection with %i tabs'
   const menu = await tabMenu('tab-1')
   expect(probe.ranges).toHaveLength(0)
   expect(menu('Close Tabs to the Left').hasAttribute('data-disabled')).toBe(false)
+  const title = vi.spyOn(tabPresentation, 'workbenchTabDisplayName')
   await act(async () => menu('Close Tabs to the Left').click())
   expect(probe.ranges).toEqual([{ order: original.layout.groups[0]!.tabOrder, target: 'tab-1', scope: 'left' }])
   expect(probe.requests).toEqual([['tab-0']])
   expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Stop Agent Session?')
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Original 0')
+  // The window title also reads the active tab. The review resolves only the original target.
+  expect(title.mock.calls.filter(([tab]) => tab.id !== 'tab-1')
+    .map(([tab, sessions]) => [tab.id, sessions.map(row => row.id)])).toEqual([['tab-0', ['owned-0']]])
   await cancelTabClose()
   expect(useAppStore.getState().tabs).toBe(before.tabs)
   expect(useAppStore.getState().agentComposerDrafts['owned-0']).toBe('Original unsent draft')
@@ -212,11 +222,24 @@ it.each([4, 24])('keeps actual Tab demand stable through selection with %i tabs'
 it('uses original close ranges when a pinned Tab has a different display order', async () => {
   const original = fixture(4), probe = tabDemandProbe(), groupId = original.layout.groups[0]!.id
   const reference = { hostId: 'local', sessionId: 'owned-3', displayWorkspaceId: 'workspace', groupId, tabId: 'tab-3', regionId: 'region-3' }
-  const context = { workspace: composerConfig.workspaces[0]!, topic: { id: 'original-topic', directoryPath: 'original-topic', topicPath: 'original-topic/topic.md', title: 'Original Mote', summary: '', collaborators: [] },
+  const topic = { ...moteTopics[0]!, quickMode: { status: 'saved' as const, version: 'saved-main', defaults: { conversation: reference } } }
+  const topics = [topic, ...moteTopics.slice(1)]
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [...composerConfig.workspaces, scratchWorkspace] },
+    scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics, error: null, reading: false } } })
+  const catalog = spatialCatalog(useAppStore.getState(), topics)
+  const zoneId = catalog.tabs.find(tab => tab.tabId === reference.tabId)!.zoneId!
+  const { spaceId } = catalog.bindings.find(binding => binding.zoneId === zoneId)!
+  const mote = catalog.spaces.find(space => space.kind === 'mote' && space.topicId === topic.id)!
+  useAppStore.setState({ spaceZoneBindings: { [zoneId]: { workspaceId: 'workspace', spaceId, relations: { [mote.spaceId]: true } } },
+    workbenchSpaceSelection: { workspaceId: 'workspace', spaceId: mote.spaceId, zoneId, topicId: topic.id, groupId, tabId: 'tab-0', regionId: 'region-0' } })
+  const prepare = vi.spyOn(useAppStore.getState(), 'prepareWorkbenchClose')
+  const apply = vi.spyOn(useAppStore.getState(), 'applyWorkbenchClose')
+  const context = { workspace: scratchWorkspace, topic,
     rootPath: '', floating: false, defaultConversation: reference,
     selectTab: (id: string, group: string) => useAppStore.getState().activateTab('workspace', group, id, 'local') }
   const render = (pinned: boolean) => <MoteWorkfaceContext.Provider value={pinned ? context : { ...context, defaultConversation: undefined }}><WorkspaceWorkbench workspaceId="workspace" /></MoteWorkfaceContext.Provider>
   await dom.render(render(true))
+  expect(probe.orders.length, dom.container.textContent ?? '').toBeGreaterThan(0)
   const order = probe.orders.at(-1)!.items
   expect(order).toEqual(['tab-3', 'tab-0', 'tab-1', 'tab-2'])
   probe.orders.length = 0
@@ -226,6 +249,7 @@ it('uses original close ranges when a pinned Tab has a different display order',
   expect(probe.ranges).toHaveLength(0)
   for (const [label, scope, ids] of [['Close Tabs to the Left', 'left', ['tab-0', 'tab-1']],
     ['Close Others', 'others', ['tab-0', 'tab-1', 'tab-3']], ['Close Tabs to the Right', 'right', ['tab-3']]] as const) {
+    prepare.mockClear()
     const menu = await tabMenu('tab-2')
     expect(probe.ranges).toHaveLength(probe.requests.length)
     await act(async () => menu(label).click())
@@ -234,13 +258,21 @@ it('uses original close ranges when a pinned Tab has a different display order',
     if (scope === 'right') {
       // The original close owner protects the pinned conversation, despite its different display order.
       expect(document.querySelector('.confirmation-dialog')).toBeNull()
-      expect(useAppStore.getState().error).toContain('The default conversation stays open')
+      expect(prepare).not.toHaveBeenCalled()
+      expect(useAppStore.getState().error).toContain('main Agent conversation stays open')
     } else {
-      expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Stop 2 Agent Sessions?')
+      expect(prepare.mock.calls.map(([input]) => [input.target.tabId, input.keepAgentSessions])).toEqual([['tab-0', false], ['tab-0', true]])
+      expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Original 0')
+      expect(document.querySelector('.confirmation-dialog__description')?.textContent).toContain('last View of Original 0')
+      expect(document.querySelector('.confirmation-dialog')?.textContent).toContain('Keep Session & Close')
       await cancelTabClose()
     }
+    expect(apply).not.toHaveBeenCalled()
     expect(useAppStore.getState().tabs).toBe(original.tabs)
+    expect(useAppStore.getState().agentComposerDrafts['owned-0']).toBe('Original unsent draft')
   }
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 2,
+    topics: moteTopics, error: null, reading: false } } }))
   await dom.render(render(false))
   expect(probe.orders.at(-1)!.items).toEqual(original.layout.groups[0]!.tabOrder)
   expect(probe.orders.at(-1)!.items).not.toBe(order)
@@ -251,6 +283,62 @@ it('uses original close ranges when a pinned Tab has a different display order',
   expect(last('Close Tabs to the Right').hasAttribute('data-disabled')).toBe(true)
   expect(probe.ranges).toHaveLength(3)
   expect(useAppStore.getState().sessions.filter(session => session.id.startsWith('owned-')).map(session => session.control.run.runId)).toEqual(original.sessions.map(session => session.control.run.runId))
+})
+
+it('names the dirty Note on the right and preserves its draft when cancelled', async () => {
+  const { tabs } = fixture(2)
+  const path = 'original.recall.md', key = documentKey('workspace', path)
+  const note = newNoteDocument('Original draft', 'original', 'block', 'Unsaved review')
+  const file = createWorkbenchTab('tab-1', { kind: 'file', workspaceId: 'workspace', regionId: 'region-1', path })
+  const draft = { path, content: serializeNoteDocument(note), revision: 'draft-revision' }
+  useAppStore.setState({ tabs: { ...tabs, [file.id]: file }, documents: { [key]: draft }, dirtyDocuments: { [key]: true } })
+  const apply = vi.spyOn(useAppStore.getState(), 'applyWorkbenchClose')
+  await dom.render(<WorkspaceWorkbench workspaceId="workspace" />)
+  const menu = await tabMenu('tab-0')
+  await act(async () => menu('Close Tabs to the Right').click())
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Unsaved review')
+  await cancelTabClose()
+  expect(apply).not.toHaveBeenCalled()
+  expect(useAppStore.getState().documents[key]).toBe(draft)
+  expect(useAppStore.getState().dirtyDocuments[key]).toBe(true)
+})
+
+it.each([true, false])('prepares the next Tab by its own name only after the first Keep receipt confirms (%s)', async confirmed => {
+  const { sessions, tabs } = fixture(3)
+  const prepare = vi.spyOn(useAppStore.getState(), 'prepareWorkbenchClose')
+  // Only the durable apply result is controlled. Both alternatives come from the actual close planner.
+  let complete!: (confirmed: boolean) => void
+  const apply = vi.spyOn(useAppStore.getState(), 'applyWorkbenchClose').mockImplementationOnce(() =>
+    new Promise(resolve => { complete = resolve }))
+  const stop = vi.spyOn(api.sessions, 'stop')
+  await dom.render(<WorkspaceWorkbench workspaceId="workspace" />)
+  const menu = await tabMenu('tab-2')
+  await act(async () => menu('Close Tabs to the Left').click())
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Original 0')
+  const keep = [...document.querySelectorAll<HTMLButtonElement>('.confirmation-dialog button')].find(button => button.textContent === 'Keep Session & Close')!
+  await act(async () => keep.click())
+  expect(apply).toHaveBeenCalledTimes(1)
+  expect(apply.mock.calls[0]![0]).toBe(await prepare.mock.results[1]!.value)
+  expect(apply.mock.calls[0]![0].plan).toMatchObject({ target: { tabId: 'tab-0' }, keepAgentSessions: true })
+  expect(document.querySelector('.confirmation-dialog')).toBeNull()
+  expect(prepare).toHaveBeenCalledTimes(2)
+  await act(async () => {
+    useAppStore.setState({ agentNames: { 'owned-1': 'Second original Agent' } })
+    complete(confirmed)
+  })
+  if (confirmed) {
+    expect(prepare.mock.calls.map(([input]) => input.target.tabId)).toEqual(['tab-0', 'tab-0', 'tab-1', 'tab-1'])
+    expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Second original Agent')
+    await cancelTabClose()
+  } else {
+    expect(document.querySelector('.confirmation-dialog')).toBeNull()
+    expect(prepare).toHaveBeenCalledTimes(2)
+  }
+  expect(apply).toHaveBeenCalledTimes(1)
+  expect(stop).not.toHaveBeenCalled()
+  expect(useAppStore.getState().tabs).toBe(tabs)
+  expect(useAppStore.getState().agentComposerDrafts['owned-0']).toBe('Original unsent draft')
+  expect(useAppStore.getState().sessions.slice(0, sessions.length)).toEqual(sessions)
 })
 
 function Reactions({ id, enabled }: { id: string; enabled: boolean }) {
