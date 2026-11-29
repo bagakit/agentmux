@@ -95,7 +95,7 @@ function AgentAvatarFace({ provider, displayState, avatar, count, size, mark, ti
 }
 
 /** Every Executor surface shares its artwork, state marker and hover/focus disclosure here. */
-export function AgentAvatar({ label, onOpen, providerId, state, appearance, count, executorId, sessionId, size = 18, detail, actionDisclosure, disclosure, visible = true, inlineLabel, details, mark: identityMark }: {
+export function AgentAvatar({ label, onOpen, providerId, state, appearance, count, executorId, sessionId, size = 18, detail, actionDisclosure, disclosure, visible = true, animateWork = true, inlineLabel, details, mark: identityMark }: {
   label?: string | undefined
   /** A single inline link trigger shares the existing artwork, status and disclosure. */
   inlineLabel?: string | undefined
@@ -117,6 +117,7 @@ export function AgentAvatar({ label, onOpen, providerId, state, appearance, coun
   /** Existing Focus surfaces provide context content without changing onOpen navigation. */
   disclosure?: { label: string; scope: string; content: ReactNode; reference(): VirtualElement; mark?: ReactNode } | undefined
   visible?: boolean
+  animateWork?: boolean
 }) {
   const document = useWorkbenchDocument()
   const window = document.defaultView!
@@ -128,7 +129,7 @@ export function AgentAvatar({ label, onOpen, providerId, state, appearance, coun
     return entry?.kind === 'agent' ? {
       executorId: entry.executorId, providerId: entry.providerId, label: entry.label,
       state: entry.status.state, detail: visible ? entry.status.detail : undefined,
-      active: visible && observeAgentSession(entry, Date.now()).semantic === 'active'
+      active: animateWork && visible && observeAgentSession(entry, Date.now()).semantic === 'active'
     } : null
   }))
   const resolvedExecutorId = executorId ?? session?.executorId
