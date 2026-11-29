@@ -41,8 +41,9 @@ it('discovers Host read and Test in the built skill without losing project regis
   expect(result.stdout).toContain('amux settings workspaces')
   const hosts = await run(['--help'])
   expect(hosts.stdout).toContain('amux settings hosts ls')
-  expect(hosts.stdout).toContain('amux settings hosts test <id>|--input <file|->')
-  const workspaces = await exec(process.execPath, [cli, 'settings', 'workspaces', '--help'], {
+  expect(hosts.stdout).toContain('amux settings hosts test')
+  expect(hosts.stdout).toContain('amux --help settings hosts ACTION')
+  const workspaces = await exec(process.execPath, [cli, '--help', '--full', 'settings', 'workspaces'], {
     env: { ...objectCliEnvironment(root), NODE_NO_WARNINGS: '1', AGENTMUX_AGENT_SESSION_ID: undefined, AGENTMUX_AGENT_CAPABILITY: undefined }
   })
   expect(workspaces.stdout).toContain('amux settings workspaces register --input <file|->')
@@ -83,9 +84,11 @@ it('accepts stdin and rejects malformed or over-budget draft bytes before Contro
 
 it('documents explicit Test without a live owner, while ordinary list and Test stay unavailable offline', async () => {
   const offline = join(root, 'absent-owner')
-  const help = await run(['--help'], undefined, offline)
-  expect(help.code).toBe(0); expect(help.stdout).toContain('settings hosts test <id>')
-  expect(help.stdout).toContain('settings hosts test <id>|--input <file|->')
+  const help = await exec(process.execPath, [cli, '--help', 'settings', 'hosts', 'test'], {
+    env: { ...objectCliEnvironment(root), NODE_NO_WARNINGS: '1', AGENTMUX_RUNTIME_DIRECTORY: offline }
+  })
+  expect(help.stdout).toContain('Usage: amux settings hosts test <id>|--input <file|->')
+  expect(help.stdout).not.toContain('do not automatically retry a write')
   expect(help.stdout).toContain('amux --help --full settings')
   const manual = await exec(process.execPath, [cli, '--help', '--full', 'settings'], {
     env: { ...objectCliEnvironment(root), NODE_NO_WARNINGS: '1', AGENTMUX_RUNTIME_DIRECTORY: offline }
@@ -126,12 +129,23 @@ it('strict public envelope rejects ambiguous input and preserves captured diagno
 
 it('reads Host carrier leaf help offline without RPC while input-bearing option-looking IDs stay literal', async () => {
   const offline = join(root, 'absent-owner')
-  for (const action of ['create', 'configure', 'delete', 'update', 'upgrade', 'upgrade-inspect', 'upgrade-reconnect']) {
+  for (const [action, carrier, writes, detail] of [
+    ['create', '--input <file|->', true, 'hosts ls'],
+    ['configure', '--input <file|->', true, 'hosts ls'],
+    ['delete', '--input <file|->', true, 'hosts ls'],
+    ['update', '--input <file|->', true, 'hosts ls'],
+    ['install', '--input <file|->', true, 'install-inspect'],
+    ['upgrade', '--input <file|->', true, 'upgrade-inspect'],
+    ['install-inspect', '--operation-id ID', false, 'without repeating'],
+    ['upgrade-inspect', '--operation-id ID', false, 'without replaying'],
+    ['upgrade-reconnect', '--operation-id ID', true, 'never redeploy']
+  ] as const) {
     for (const flag of ['--help', '-h']) {
       const help = await run([action, flag], undefined, offline)
       expect(help.code, help.stderr).toBe(0)
-      expect(help.stdout).toContain('Usage: amux settings hosts ' + action + ' <id>')
-      expect(help.stdout).toContain('unknown')
+      expect(help.stdout).toContain('Usage: amux settings hosts ' + action + ' <id> ' + carrier)
+      expect(help.stdout).toContain(detail)
+      expect(help.stdout.includes('do not automatically retry a write'), action).toBe(writes)
     }
   }
   expect(seen).toEqual([])
