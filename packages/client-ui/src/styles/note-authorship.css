@@ -1,10 +1,81 @@
-.note-block-author { position: absolute; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-inline-start: 3px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--text-3); vertical-align: text-bottom; cursor: pointer; user-select: none; }
+/* Editorial labels stay outside the text and never become clipboard content. */
+.ProseMirror[data-note-authors] {
+  --note-list-inset: 0px;
+  --note-author-width: 30px;
+  position: relative;
+  padding-inline-start: var(--note-author-width);
+}
+.ProseMirror[data-note-authors="expanded"] { --note-author-width: 98px; }
+.ProseMirror[data-note-authors] :is(th, td):has(> p > .note-block-author) { position: relative; padding-inline-start: 30px; }
+.ProseMirror[data-note-authors] :is(th, td) > p > .note-block-author { width: 24px; }
+.ProseMirror[data-note-authors] :is(th, td) > p > .note-block-author > span::before { display: none; }
+.note-block-author-anchor { display: block; height: 0; }
+.note-block-author {
+  position: absolute;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: flex-start;
+  width: calc(var(--note-author-width) - 8px);
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font: 500 11px/1.3 var(--font-sans, sans-serif);
+  cursor: pointer;
+  user-select: none;
+}
+.note-block-author > span {
+  position: sticky;
+  inset-block-start: calc(var(--daily-heading-height, 0px) + 3px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  width: 100%;
+  height: 24px;
+  min-width: 0;
+  padding-inline: 5px;
+}
+.note-block-author svg { flex: none; }
+.note-block-author > span::before { content: attr(data-author-name); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.note-block-author[data-incomplete] { color: var(--text-3); }
+.note-block-author[data-incomplete] > span::before { font-weight: 400; text-decoration: underline dotted; text-underline-offset: 2px; }
+.note-block-author:is([data-continuation], [data-continues])::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: 11px;
+  inset-block: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--text-3) 56%, transparent);
+  pointer-events: none;
+}
+.note-block-author[data-continues]:not([data-continuation])::after { inset-block-start: 23px; }
+.ProseMirror[data-note-authors] > :is(p, h1, h2, h3, h4, h5, h6):has(> .note-block-author) { position: relative; }
+.ProseMirror[data-note-authors] > :is(ol, ul) {
+  --note-list-inset: 24px;
+  padding-inline-start: var(--note-list-inset);
+}
+.ProseMirror[data-note-authors] > :is(ol, ul) > li:has(> p:only-child, > div > p:only-child) { position: relative; }
+.ProseMirror[data-note-authors] > :is(ol, ul) > li > p:only-child > .note-block-author,
+.ProseMirror[data-note-authors] > :is(ol, ul) > li > div > p:only-child > .note-block-author,
+.ProseMirror[data-note-authors] > :is(p, h1, h2, h3, h4, h5, h6) > .note-block-author {
+  inset-inline-start: calc(-1 * var(--note-author-width) - var(--note-list-inset, 0px));
+  inset-block-start: 0;
+  height: max(24px, 100%);
+}
+.ProseMirror[data-note-authors] > p > .note-block-author[data-continues]::after { inset-block-end: calc(-1 * var(--sp-4, 12px)); }
+.note-block-author[data-continuation]:not(:hover, :focus-visible, [aria-expanded="true"]) > span::before,
+.ProseMirror[data-note-authors="compact"] .note-block-author > span::before { display: none; }
+.note-block-author[data-continuation]:not(:hover, :focus-visible, [aria-expanded="true"]) svg { visibility: hidden; }
+.note-block-author[data-continuation]:is(:hover, :focus-visible, [aria-expanded="true"])::after { inset-block-start: 23px; }
 .note-block-author:hover, .note-block-author[aria-expanded="true"] { color: var(--text); background: var(--wash-1); }
-.note-block-author:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
-.note-block-author[data-human-only] { position: absolute; opacity: 0; }
-.note-block-author:hover, [data-block-id]:hover > .note-block-author, .note-block-author[data-human-only]:focus-visible, .note-block-author[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
-.note-block-author-anchor { display: block; position: relative; height: 0; }
-.note-block-author-anchor > .note-block-author { position: absolute; inset-inline-end: 6px; inset-block-end: 8px; margin: 0; background: var(--surface-1); }
+.note-block-author:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+@container (max-width: 520px) {
+  .ProseMirror[data-note-authors="expanded"] { --note-author-width: 30px; }
+  .note-block-author > span::before { display: none; }
+}
 .note-authorship { position: fixed; z-index: var(--layer-popover, 180); pointer-events: auto; box-sizing: border-box; width: 292px; padding: 12px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-1); color: var(--text); box-shadow: 0 8px 28px #0002; font: 12px/1.5 var(--font-sans, sans-serif); outline: none; }
 .note-authorship header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .note-authorship header strong { font-weight: 600; }
@@ -20,6 +91,5 @@
 .note-authorship details { margin-top: 5px; color: var(--text-3); font-size: 10px; }
 .note-authorship summary { width: fit-content; cursor: pointer; }
 .note-authorship code { display: block; margin-top: 4px; overflow-wrap: anywhere; white-space: normal; user-select: text; }
-:is(.node-codeBlock, .node-noteRawBlock, .tableWrapper):hover + .note-block-author-anchor > .note-block-author[data-human-only] { opacity: 1; pointer-events: auto; }
 .note-authorship section + section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .note-authorship h4 { margin: 10px 0 3px; font-size: 12px; font-weight: 600; }
