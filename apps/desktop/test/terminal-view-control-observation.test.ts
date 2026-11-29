@@ -10,6 +10,11 @@ import type { RuntimeEvent, SessionAttachResult, SessionSnapshot } from '../src/
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
 import { initializeRunServiceProjection, useAppStore } from '../src/renderer/src/store'
+import * as storeModule from '../src/renderer/src/store'
+import { goalDiscussionBindingKey } from '@agentmux/host/goal-discussion-bindings'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { editComposerDraft } from '../src/renderer/src/lib/composer-draft-edits'
+import * as fileContext from '../src/renderer/src/lib/session-project-file-context'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 const { TerminalView } = await import(process.env.AGENTMUX_TEST_TERMINAL_ENTRY ?? '../src/renderer/src/components/TerminalView') as typeof import('../src/renderer/src/components/TerminalView')
 import { observeTerminalInputGeometry, readTerminalInputOverlapTop, readTerminalViewObservation, registerTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
@@ -117,6 +122,108 @@ afterEach(async () => {
   document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
+it.each([1, 15])('limits retained terminal Store work across %i original views', async count => {
+  const observe = vi.fn()
+  const create = fileContext.createSessionProjectFileContextSelector
+  vi.spyOn(fileContext, 'createSessionProjectFileContextSelector').mockImplementation((...args) => {
+    const selector = create(...args)
+    const original = selector.observeAssociation
+    selector.observeAssociation = (...input) => { observe(args[0]); original(...input) }
+    return selector
+  })
+  const filters = vi.spyOn(useAppStore.getState().runtimeEndpointWarnings!, 'filter')
+  const focus = vi.fn(() => 'unrelated')
+  useAppStore.setState({ regionCaretFocus: { get regionId() { return focus() }, nonce: 1 } })
+  const sessions = Array.from({ length: count }, (_, index) => {
+    const id = 'retained-' + index
+    return { ...session, id, control: { ...session.control, agentSessionId: id, run: { runId: 'run-' + index } } }
+  })
+  useAppStore.setState({ sessions })
+  attach.mockImplementation(async control => ({ ...replay(''), attachmentId: 'lease-' + control.run.runId,
+    session: sessions.find(current => current.control.run.runId === control.run.runId)! }))
+  await act(async () => root.render(sessions.map((value, index) => createElement(TerminalView, { key: value.id,
+    session: value, themeId: 'graphite', interactiveResize: false, visible: index === 0, autoFocus: false,
+    linkOrigin: { ...origin, regionId: value.id } }))))
+  await act(async () => await vi.waitFor(() => expect(sessions.every(value => readTerminalViewObservation({
+    regionId: value.id, runId: value.control.run.runId, sessionId: value.id })?.liveReady)).toBe(true)))
+  expect(fixture.terminals).toHaveLength(count)
+  expect(observe).toHaveBeenCalledTimes(count)
+  expect(filters).toHaveBeenCalled()
+  expect(focus).toHaveBeenCalled()
+  observe.mockClear()
+  filters.mockClear()
+  focus.mockClear()
+  await act(async () => {
+    for (let index = 1; index <= 32; index++) useAppStore.setState(state => ({
+      agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, 'unrelated', String(index))
+    }))
+  })
+  expect(useAppStore.getState().agentComposerDrafts.unrelated).toBe('32')
+  expect([filters.mock.calls.length, focus.mock.calls.length, observe.mock.calls.length]).toEqual([0, 0, 0])
+  await act(async () => useAppStore.setState({ regionCaretFocus: { regionId: 'elsewhere', nonce: 2 } }))
+  expect(filters).not.toHaveBeenCalled()
+
+  // The original grid and input owner stay mounted. A new recipient changes only its own file scope.
+  const target = sessions.at(-1)!
+  await act(async () => useAppStore.setState({ sessions: [...sessions.slice(0, -1),
+    { ...target, control: { ...target.control, hostId: 'other-host' } }] }))
+  expect(observe.mock.calls).toEqual([[target.id]])
+  expect(attach).toHaveBeenCalledTimes(count)
+  expect(api.sessions.detach).not.toHaveBeenCalled()
+  await act(async () => root.render(null))
+  observe.mockClear()
+  await act(async () => useAppStore.setState({ sessions }))
+  expect(observe).not.toHaveBeenCalled()
+  expect(api.sessions.detach).toHaveBeenCalledTimes(count)
+})
+
+it('remembers a hidden original Goal association even when removed before React commits', async () => {
+  let graph = desktopSpatialGraph(useAppStore.getState(), [])
+  vi.spyOn(storeModule, 'currentCoreSpatialGraph').mockImplementation(() => graph)
+  const readers = vi.spyOn(fileContext, 'createSessionProjectFileContextSelector')
+  attach.mockResolvedValue(replay(''))
+  await render(session, { visible: false })
+  await act(async () => {
+    graph = { ...graph, resources: { [goalDiscussionBindingKey('test-goal')]: {
+      schema: 'agentmux.goal-discussion-binding.v1', tabId: origin.tabId, regionId: origin.regionId,
+      recipient: { kind: 'agent', hostId: session.hostId, agentSessionId: session.id } } } }
+    useAppStore.setState({ demands: {} })
+    graph = { ...graph, resources: {} }
+    useAppStore.setState({ demands: {} })
+  })
+  expect(readers).toHaveBeenCalledOnce()
+  const select = readers.mock.results[0]!.value
+  expect(select(useAppStore.getState())).toMatchObject({ kind: 'unconfirmed', issue: 'The Goal association for this PMO Tab is unavailable.' })
+  expect(attach).toHaveBeenCalledOnce()
+})
+
+it('routes caret changes to the current Region of a non-Agent terminal', async () => {
+  const shell: SessionSnapshot = { ...session, kind: 'terminal', providerId: null,
+    control: { kind: 'terminal', hostId: session.hostId, runId: session.control.run.runId, run: session.control.run } }
+  surfaceState(shell)
+  attach.mockResolvedValue({ ...replay(''), session: shell })
+  const readingPlacement = { ...origin, runtimeId: 'runtime', workbenchSessionId: shell.id }
+  const present = (regionId: string) => act(async () => root.render(createElement(TerminalView, {
+    session: shell, themeId: 'graphite', interactiveResize: false, visible: true, autoFocus: false,
+    linkOrigin: { ...origin, regionId }, readingPlacement
+  })))
+  await present(origin.regionId)
+  const terminal = fixture.terminals[0]!
+  const focus = vi.spyOn(terminal, 'focus').mockImplementation(() => terminal.textarea!.focus())
+  const request = async (regionId: string, nonce: number) => act(async () => useAppStore.setState({ regionCaretFocus: { regionId, nonce } }))
+  await request('other-region', 1)
+  expect(focus).not.toHaveBeenCalled()
+  await request(origin.regionId, 2)
+  expect(focus).toHaveBeenCalledOnce()
+  expect(useAppStore.getState().regionCaretFocus).toBeNull()
+  await present('new-region')
+  await request(origin.regionId, 3)
+  expect(focus).toHaveBeenCalledOnce()
+  await request('new-region', 4)
+  expect(focus).toHaveBeenCalledTimes(2)
+  expect(attach).toHaveBeenCalledOnce()
+})
+
 it('reads current normal+mouse parser and public viewport through actual TerminalView and Store inspect without an input/resize/recovery', async () => {
   const terminal = await ready(lines + '\x1b[?1003h\x1b[?1006h')
   terminal.scrollToLine(300)
@@ -150,6 +257,10 @@ it('consumes both connection origins through mounted TerminalView and explicitly
     observationOrigin: { kind: 'runtime-connection' as const, boundary },
     evidence: { source: 'agentmux' as const, observedAt: _reshape_fixtureEpoch(0, 0, 20) }, code: 'RUNTIME_UNAVAILABLE', message: 'This connection is lost', recovery: 'Refresh original observation' })
   const originalDrafts = useAppStore.getState().agentComposerDrafts
+  const foreign = [warning('core-ctxmux', 'unrelated-host')]
+  const filtered = vi.spyOn(foreign, 'filter')
+  await act(async () => useAppStore.setState({ runtimeEndpointWarnings: foreign }))
+  expect(filtered).not.toHaveBeenCalled()
   await act(async () => useAppStore.setState({ runtimeEndpointWarnings: [warning('core-ctxmux'), warning('consumer-core'), warning('core-ctxmux', 'unrelated-host')] }))
   const container = document.body.querySelector('.terminal-view')!
   const connectionRows = () => [...container.querySelectorAll('.terminal-service-window .service-window')]
