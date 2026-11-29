@@ -24,6 +24,16 @@ const ThemeActionCopyIcon = semanticIconComponent('action.copy')
 const ThemeStatusConfirmedIcon = semanticIconComponent('action.confirm')
 const ThemeMailIcon = semanticIconComponent('object.mail')
 
+// The positioned list owns its rows' offsets. The selected card's transform can
+// still be moving, so align its layout box without scrolling any parent surface.
+function revealQueueRow(card: HTMLElement, y = card.offsetTop, height = card.offsetHeight) {
+  const list = card.parentElement!
+  const top = list.scrollTop, bottomAligned = y + height - list.clientHeight
+  // A tall row already surrounding the viewport also keeps its reading position.
+  const min = Math.min(y, bottomAligned), max = Math.max(y, bottomAligned)
+  if (top < min) list.scrollTop = min
+  else if (top > max) list.scrollTop = max
+}
 
 /** Original queue facts, viewed by operation identity; this surface owns no delivery state. */
 export function ComposerPendingDelivery({ queued, pendingInteraction, composerRef, anchorRef, layout, surfaceRef, onSend, onCancelPreparation, onCopy, onEdit, onArchive, onMoveToDraft, sendImmediately = false, suppressed = false, returning = false, onMore, notice }: {
@@ -46,10 +56,10 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   /** Existing notice owner supplies presentation only, never queue or delivery state. */
   notice?: ReactNode
 }) {
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [editRequest, setEditingId] = useState<string | null>(null)
+  const [selection, setSelectedId] = useState<string | null>(null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
-  const [detailsId, setDetailsId] = useState<string | null>(null)
+  const [detailsRequest, setDetailsId] = useState<string | null>(null)
   const disclosureId = useId()
   const disclosureRef = useRef<HTMLButtonElement>(null)
   const [copyResult, setCopyResult] = useState<{ id: string; text: string; state: 'copied' | 'failed' } | null>(null)
@@ -59,6 +69,17 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   const pointerRef = useRef<{ x: number; y: number } | null>(null)
   const listRef = useRef<HTMLOListElement>(null)
   const active = queued.find(entry => entry.preparing || entry.sending)
+  function offersDetails(entry: ComposerQueuedMessage, diagnostic: ReturnType<typeof queuedMessageDiagnostic>) {
+    return Boolean(diagnostic || entry.preparationWait || entry.storageWait || entry.recoveryNotSent || entry.status === 'failed' || !entry.deliverable || pendingInteraction)
+  }
+  // An operation can leave the queue or lose its disclosure while focus is elsewhere.
+  const editingId = editRequest && onEdit && queued.some(entry => entry.id === editRequest) ? editRequest : null
+  const detailsId = detailsRequest && queued.some(entry => entry.id === detailsRequest && offersDetails(entry, queuedMessageDiagnostic(entry))) ? detailsRequest : null
+  const selectedId = selection && queued.some(entry => entry.id === selection) ? selection : null
+  // A returning operation must not reclaim focus or scroll the current draft.
+  if (editRequest !== editingId) setEditingId(null)
+  if (detailsRequest !== detailsId) setDetailsId(null)
+  if (selection !== selectedId) setSelectedId(null)
   const selected = queued.find(entry => entry.id === (editingId ?? detailsId ?? hoveredId ?? selectedId)) ?? active ?? queued.find(entry => entry.deliverable) ?? queued[0]
   const currentIndex = selected ? queued.indexOf(selected) : -1
   const selectedLogId = selected ? queuedMessageDiagnostic(selected)?.logId : undefined
@@ -99,8 +120,9 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     if (!list || suppressed) return
     let bottomGutter = 0
     const updateScrollPivot = () => {
-      list.style.setProperty('--queue-pivot-y', list.scrollTop + list.clientHeight - bottomGutter + 'px')
-      list.style.setProperty('--queue-scroll-y', list.scrollTop + 'px')
+      const top = list.scrollTop
+      list.style.setProperty('--queue-pivot-y', top + list.clientHeight - bottomGutter + 'px')
+      list.style.setProperty('--queue-scroll-y', top + 'px')
     }
     const updateLayoutPivot = () => {
       const offsets = Array.from(list.children, card => ({
@@ -109,18 +131,20 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
       }))
       const style = getComputedStyle(list)
       bottomGutter = parseFloat(style.paddingBottom)
-      list.style.setProperty('--queue-pivot-x', list.clientWidth - parseFloat(style.paddingRight) + 'px')
-      list.style.setProperty('--queue-viewport-height', list.offsetHeight + 'px')
+      const right = list.clientWidth - parseFloat(style.paddingRight)
+      const height = list.offsetHeight
+      const openId = editingId ?? detailsId
+      const open = openId && offsets.find(({ card }) => card.dataset.operationId === openId)
+      if (open) revealQueueRow(open.card, open.y, open.height)
       updateScrollPivot()
+      list.style.setProperty('--queue-pivot-x', right + 'px')
+      list.style.setProperty('--queue-viewport-height', height + 'px')
       for (const { card, x, y, width, height } of offsets) {
         card.style.setProperty('--queue-offset-x', x + 'px')
         card.style.setProperty('--queue-offset-y', y + 'px')
         card.style.setProperty('--queue-card-width', width + 'px')
         card.style.setProperty('--queue-card-height', height + 'px')
       }
-      // Keep a growing editor or disclosure reachable in the existing scrollport.
-      const openId = editingId ?? detailsId
-      if (openId) offsets.find(({ card }) => card.dataset.operationId === openId)?.card.scrollIntoView({ block: 'nearest' })
     }
     updateLayoutPivot()
     // Native scrolling changes only the shared pivot, not React or queue state.
@@ -131,12 +155,14 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     return () => { list.removeEventListener('scroll', updateScrollPivot); resize.disconnect() }
   }, [orderedOperationIds, editingId, detailsId, suppressed, Boolean(notice)])
 
+  // A single compact row has no sibling to scroll past. Expanded rows follow
+  // their measured size above. A focused row keeps its place as delivery advances.
+  const revealId = !editingId && !detailsId && (queued.length > 1 || notice) ? selectedId ?? active?.id : undefined
   useLayoutEffect(() => {
-    const revealId = editingId ?? selectedId ?? active?.id
     if (suppressed || !revealId) return
     const card = Array.from(listRef.current?.children ?? []).find(node => (node as HTMLElement).dataset.operationId === revealId)
-    card?.scrollIntoView({ block: 'nearest' })
-  }, [editingId, selectedId, active?.id, suppressed])
+    if (card) revealQueueRow(card as HTMLElement)
+  }, [revealId, suppressed])
 
   useEffect(() => {
     const composer = composerRef.current, floating = surfaceRef.current
@@ -242,7 +268,9 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     if (!entry) return
     select(entry.id)
     const node = listRef.current?.querySelector<HTMLElement>('[data-queue-index="' + nextIndex + '"]')
-    node?.focus(); node?.scrollIntoView({ block: 'nearest' })
+    node?.focus({ preventScroll: true })
+    // Repeating Home/End after manual scrolling keeps the same selection.
+    if (node && (entry.id === revealId || entry.id === detailsId)) revealQueueRow(node)
   }
   return <WindowOverlayPortal>
     <section ref={surfaceRef} className="composer-pending" aria-label={selected ? '待发消息' : 'Message Tool 提醒'} hidden={suppressed} data-state={suppressed ? 'closed' : 'open'}
@@ -288,7 +316,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const outcome = entry.inputReceipt || entry.nativeAdmitted ? presentation : undefined
             const label = outcome?.title ?? state.label
             const description = presentation?.state ?? state.detail
-            const hasDetails = Boolean(diagnostic) || Boolean(entry.preparationWait || entry.storageWait || entry.recoveryNotSent || entry.status === 'failed' || !entry.deliverable || pendingInteraction)
+            const hasDetails = offersDetails(entry, diagnostic)
             const detailsOpen = !editing && hasDetails && detailsId === entry.id
             const canStop = !accepted && !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
               (entry.inputReceipt ? entry.inputReceipt.status === 'waiting' : entry.preparationWait?.state === 'waiting')
