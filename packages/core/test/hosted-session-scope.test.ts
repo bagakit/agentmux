@@ -47,7 +47,7 @@ async function fixture() {
       return { dispose: () => reader.dispose() }
     }
   }
-  return { core, inner, selected, unrelated, service, port, owner, seen, inventory, listRuns, projection, exact, cuts, subject }
+  return { core, inner, store, selected, unrelated, service, port, owner, seen, inventory, listRuns, projection, exact, cuts, subject }
 }
 it('reads exact requested metadata and one original Run without inventory, global cuts, messages or history', async () => {
   const f = await fixture(), client = await connectHostedAgentMux({ rpc: f.port, sessions: 'summary', agentSessionIds: [f.selected.agentSessionId, 'missing-original'] })
@@ -73,6 +73,30 @@ it('reads exact requested metadata and one original Run without inventory, globa
   await vi.waitFor(() => expect(client.agentSessions().map(s => s.agentSessionId)).toContain(born.agentSessionId))
   expect(client.sessionObservationScope()?.missing).toEqual([])
 })
+it('isolates a mismatched durable row while the selected peer and the original Run remain usable', async () => {
+  const f = await fixture(), id = f.selected.agentSessionId, other = f.unrelated.agentSessionId
+  const original = f.store.readMetadata.bind(f.store)
+  const read = vi.spyOn(f.store, 'readMetadata').mockImplementation(key => original(key === id ? other : key))
+  const client = await connectHostedAgentMux({ rpc: f.port, sessions: 'summary', agentSessionIds: [id, other] })
+  cleanup.push(() => client.dispose())
+  expect(client.agentSessions().map(s => s.agentSessionId)).toEqual([other])
+  expect(client.sessionObservationScope()).toMatchObject({ missing: [], unavailable: [{ agentSessionId: id, code: 'AGENT_SESSION_STORE_READ_UNCONFIRMED' }] })
+  expect(f.core.agentSession(id).run).toEqual(f.selected.run)
+  read.mockRestore()
+  const confirmed = { ...f.selected, updatedAt: 2 }
+  await f.inner.registry.put(confirmed, f.selected.run); f.inner.publishSession(confirmed)
+  await vi.waitFor(() => expect(client.agentSession(id).updatedAt).toBe(2))
+  expect(client.sessionObservationScope()?.unavailable).toEqual([])
+})
+
+it('rejects another durable identity before resolving caller authority or inspecting its operation', async () => {
+  const f = await fixture(), agentSessionId = f.selected.agentSessionId
+  vi.spyOn(f.store, 'readMetadata').mockResolvedValue(f.unrelated)
+  const error = { code: 'AGENT_SESSION_STORE_READ_UNCONFIRMED' }
+  await expect(f.core.authorizeRetainedAgentCaller('unrelated', agentSessionId)).rejects.toMatchObject(error)
+  await expect(f.core.inspectAgentInteractionOperation({ agentSessionId, operationId: 'original' })).rejects.toMatchObject(error)
+})
+
 it('keeps an explicitly empty scope empty and distinguishes missing from unavailable instead of using an all-Session fallback', async () => {
   const f = await fixture(), client = await connectHostedAgentMux({ rpc: f.port, sessions: 'summary', agentSessionIds: [] })
   cleanup.push(() => client.dispose())
