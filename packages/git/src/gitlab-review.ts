@@ -15,7 +15,7 @@ function position(value: unknown): GitReviewNote['position'] {
 
 function feedback(page: unknown, id: number): Summary['feedback'] {
   if (!Array.isArray(page) || page.length > 20) throw new Error(invalid)
-  const notes: GitReviewNote[] = []
+  const result: NonNullable<Summary['feedback']> = { notes: [], clipped: page.length === 20 }
   for (const item of page) {
     const thread = record(item)
     if (!Array.isArray(thread.notes)) throw new Error(invalid)
@@ -23,12 +23,16 @@ function feedback(page: unknown, id: number): Summary['feedback'] {
       const note = record(value)
       if (note.noteable_type !== 'MergeRequest' || note.noteable_id !== id || typeof note.system !== 'boolean') throw new Error(invalid)
       if (note.system) continue
-      if (notes.length === 80) return { notes, clipped: true }
-      notes.push({ author: text(record(note.author).username), body: text(note.body), position: position(note.position),
-        resolved: note.resolvable === true && typeof note.resolved === 'boolean' ? note.resolved : null })
+      // Cap rendered notes, but still verify ownership through the end of this page.
+      if (result.notes.length === 80) { result.clipped = true; continue }
+      // Isolate content errors only after validating the note's owner and kind.
+      try {
+        result.notes.push({ author: text(record(note.author).username), body: text(note.body), position: position(note.position),
+          resolved: note.resolvable === true && typeof note.resolved === 'boolean' ? note.resolved : null })
+      } catch { result.partial = true }
     }
   }
-  return { notes, clipped: page.length === 20 }
+  return result.partial && result.notes.length === 0 ? null : result
 }
 
 export async function readGitLabReview(runner: GitCommandRunner, { host, project, number, url }: ReviewTarget): Promise<Summary> {
