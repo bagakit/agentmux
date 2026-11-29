@@ -28,6 +28,7 @@ import { readTerminalViewObservation, registerTerminalViewObservation } from '..
 import { TERMINAL_REVEAL_DEADLINE_MS } from '../src/renderer/src/lib/terminal-reveal'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { terminalResourceOwnerCounts } from '../src/renderer/src/lib/terminal-resource-owners'
+import type { TerminalReadingPlacement } from '../src/renderer/src/lib/terminal-region-reading'
 
 // Browser xterm open/parser/buffers/selection and owner-size adoption are real; layout, addons and Run boundary are not.
 const fixture = vi.hoisted(() => ({ terminals: [] as BrowserTerminal[], receive: null as ((event: RuntimeEvent) => void) | null, refresh: null as (() => Promise<void>) | null, diagnosticRegionFailure: false, contextLoss: null as (() => void) | null, renderListeners: [] as Array<() => void>,
@@ -109,19 +110,21 @@ async function inspect(regionId = origin.regionId) {
   if (result.operation !== 'inspect.region') throw new Error('Unexpected real Control operation')
   return result.region
 }
-function replay(data: string): SessionAttachResult {
-  return { attachmentId: 'observed-attachment', session: { ...session, latestOutputBytes: data.length }, currentSize: { cols: 80, rows: 24 }, gap: null,
+function replay(data: string, owner: SessionSnapshot = session): SessionAttachResult {
+  const dataBytes = new TextEncoder().encode(data)
+  return { attachmentId: 'observed-attachment', session: { ...owner, latestOutputBytes: dataBytes.length }, currentSize: { cols: 80, rows: 24 }, gap: null,
     terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
-    replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0, endByte: data.length, dataBytes: new TextEncoder().encode(data) }] }
+    replay: [{ type: 'data', runId: owner.control.run.runId, startByte: 0, endByte: dataBytes.length, dataBytes }] }
 }
-async function render(current: SessionSnapshot = session, props: { autoFocus?: boolean; visible?: boolean; readOnly?: boolean; regionId?: string } = {}) {
+async function render(current: SessionSnapshot = session, props: { autoFocus?: boolean; visible?: boolean; readOnly?: boolean; regionId?: string; readingPlacement?: TerminalReadingPlacement } = {}) {
   await act(async () => root.render(createElement(TerminalView, { session: current, themeId: 'graphite',
+    readingPlacement: props.readingPlacement,
     interactiveResize: false, visible: props.visible ?? true, readOnly: props.readOnly ?? false, autoFocus: props.autoFocus ?? false,
     linkOrigin: { ...origin, regionId: props.regionId ?? origin.regionId }, onObservationRefresh: refresh => { fixture.refresh = refresh } })))
 }
-async function ready(data: string) {
-  attach.mockResolvedValue(replay(data))
-  await render()
+async function ready(data: string | SessionAttachResult, readingPlacement?: TerminalReadingPlacement) {
+  attach.mockResolvedValue(typeof data === 'string' ? replay(data) : data)
+  await render(session, readingPlacement ? { readingPlacement } : {})
   await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({ regionId: origin.regionId, sessionId: session.id, runId: session.control.run.runId })?.liveReady).toBe(true)))
   expect(fixture.terminals).toHaveLength(1)
   return fixture.terminals[0]!
@@ -140,8 +143,9 @@ beforeEach(() => {
     open: () => api.clientIncidents.open(),
     report: (...args: Parameters<typeof api.clientIncidents.report>) => api.clientIncidents.report(...args)
   } })
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({ font: '',
-    measureText: () => ({ width: 8, actualBoundingBoxDescent: 2, actualBoundingBoxAscent: 10 }) }) as unknown as CanvasRenderingContext2D)
+  const measurement = { font: '', measureText: () => ({ width: 8, actualBoundingBoxDescent: 2, actualBoundingBoxAscent: 10 }) }
+  const getContext = (kind: string) => kind === '2d' ? measurement as unknown as CanvasRenderingContext2D : null
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(getContext as HTMLCanvasElement['getContext'])
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('xterm-char-measure-element') ? 256 : 640 })
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16)
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, top: 0, left: 0, width: 640, height: 384, right: 640, bottom: 384, toJSON() {} })
@@ -181,6 +185,18 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+// A visible reader schedules its independent reread on the next timer turn.
+// Let the manual refresh below win that race with the original failure still visible.
+async function failBeforeReread(current: SessionSnapshot, failure: Error) {
+  const pending = deferred<SessionAttachResult>()
+  attach.mockReturnValueOnce(pending.promise)
+  await render(current)
+  expect(attach).toHaveBeenCalledOnce()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try { await act(async () => pending.reject(failure)) }
+  finally { vi.useRealTimers() }
+}
+
 it('archives the real Terminal failure and frozen refresh before default-Host CLI discovery and original read', async () => {
   vi.stubEnv('AGENTMUX_TEST_OBJECT_CLI', process.env.AGENTMUX_TEST_OBJECT_CLI ?? join(process.cwd(), 'packages/core/bin/amux'))
   const directory = await mkdtemp(join(tmpdir(), 'amx-terminal-incident-'))
@@ -194,11 +210,10 @@ it('archives the real Terminal failure and frozen refresh before default-Host CL
   const delivery = vi.spyOn(api.clientIncidents, 'report').mockImplementation(async (token, report) => ipc.report(event, token, report))
   const capture = vi.spyOn(api.performance, 'captureScene')
   const initialError = Object.assign(new Error('private native error body'), { code: 'EIO' })
-  attach.mockRejectedValueOnce(initialError)
   let server: AgentMuxControlServer | undefined, host: AgentMuxControlServer | undefined
   const clients: Array<{ dispose(): Promise<void> }> = []
   try {
-    await render()
+    await failBeforeReread(session, initialError)
     await vi.waitFor(() => expect(delivery.mock.calls.filter(([, report]) => report.kind === 'terminal-attach-failed')).toHaveLength(1))
     const terminal = fixture.terminals[0]!
     expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('')
@@ -230,7 +245,8 @@ it('archives the real Terminal failure and frozen refresh before default-Host CL
     // Freezing is synchronous; async transport need not have acknowledged this new occurrence yet.
     expect(requested.metadata.cursorBytes).toBe(0)
     const desktopPath = join(directory, 'desktop.sock'), hostPath = join(directory, 'host.sock')
-    server = new AgentMuxControlServer({ socketPath: desktopPath, coreClients: () => [], clientIncidents: () => archive })
+    server = new AgentMuxControlServer({ socketPath: desktopPath, coreClients: () => [], clientIncidents: () => archive,
+      forwardingPeer: { authoritySocketPath: hostPath } })
     await server.start()
     const owner = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: desktopPath } }); clients.push(owner)
     host = new AgentMuxControlServer({ socketPath: hostPath, coreClients: () => [],
@@ -271,10 +287,9 @@ it('keeps the original Terminal error, reveal and refresh usable when diagnostic
   })
   vi.spyOn(api.clientIncidents, 'open').mockResolvedValue({ token: 'original-producer' })
   const delivery = vi.spyOn(api.clientIncidents, 'report').mockResolvedValue({ accepted: true })
-  attach.mockRejectedValueOnce(error)
   useAppStore.setState({ agentComposerDrafts: { [session.id]: 'original unsent draft' } })
   const before = frozenState()
-  await render(current)
+  await failBeforeReread(current, error)
   await act(async () => await vi.waitFor(() => expect(container.textContent).toContain('original output observation unavailable')))
   expect(getters).toBe(0)
   expect(container.querySelector('.terminal-view__xterm--hydrating')).toBeNull()
@@ -282,7 +297,8 @@ it('keeps the original Terminal error, reveal and refresh usable when diagnostic
   expect(delivery.mock.calls[0]![1]).toMatchObject({ code: null, metadata: { recorderReadFailures: 1 } })
   const terminal = fixture.terminals[0]!
   const metadata = vi.spyOn(api.sessions, 'refresh').mockResolvedValue(current)
-  const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockResolvedValue({ ...replay('ORIGINAL RECOVERED OUTPUT'), session: current })
+  const result = replay('ORIGINAL RECOVERED OUTPUT', current)
+  const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockResolvedValue(result)
   fixture.diagnosticRegionFailure = true
   await act(async () => {
     const completion = await fixture.refresh!().then(() => 'completed', () => 'rejected')
@@ -296,6 +312,7 @@ it('keeps the original Terminal error, reveal and refresh usable when diagnostic
   expect(delivery).toHaveBeenCalledOnce()
   fixture.diagnosticRegionFailure = false
   await act(async () => await fixture.refresh!())
+  expect(refresh).toHaveBeenNthCalledWith(2, current.control, result.attachmentId, result.session.latestOutputBytes)
   await vi.waitFor(() => expect(delivery.mock.calls.some(([, report]) => (report.metadata.reporterDropped ?? 0) >= 2)).toBe(true))
   expect(frozenState()).toEqual(before)
   expect(fixture.terminals).toEqual([terminal])
@@ -316,6 +333,7 @@ function output(startByte: number, data: string): RuntimeEvent {
 it.each(['success', 'failure'] as const)('retains a pending reveal deadline and late original %s as distinct original observations', async outcome => {
   const sent = reportSink(), pending = deferred<SessionAttachResult>()
   attach.mockReturnValue(pending.promise)
+  const reread = vi.spyOn(api.sessions, 'refreshAttachment').mockResolvedValue(replay('late original output'))
   let deadline: (() => void) | undefined
   const timer = globalThis.setTimeout
   vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void, delay?: number, ...args: unknown[]) => {
@@ -333,11 +351,21 @@ it.each(['success', 'failure'] as const)('retains a pending reveal deadline and 
     if (outcome === 'success') pending.resolve(replay('late original output'))
     else pending.reject(Object.assign(new Error('private late attachment failure'), { code: 'EIO' }))
   })
-  await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(outcome === 'success' ? 2 : 5))
   expect(sent.mock.calls[0]![1]).toEqual(deadlineReport)
   expect(sent.mock.calls[1]![1]).toMatchObject({ kind: outcome === 'success' ? 'terminal-recovered' : 'terminal-attach-failed',
     relatedOccurrenceId: deadlineReport.occurrenceId, attemptId: deadlineReport.attemptId,
     metadata: { liveReady: outcome === 'success', revealed: true } })
+  if (outcome === 'failure') {
+    expect(reread).toHaveBeenCalledExactlyOnceWith(session.control, null, 0)
+    const failure = sent.mock.calls[1]![1], requested = sent.mock.calls[2]![1]
+    expect(requested).toMatchObject({ stage: 'refresh-requested', relatedOccurrenceId: failure.occurrenceId })
+    expect(requested.attemptId).not.toBe(deadlineReport.attemptId)
+    expect(sent.mock.calls[3]![1]).toMatchObject({ stage: 'refresh-completed', relatedOccurrenceId: requested.occurrenceId, attemptId: requested.attemptId })
+    expect(sent.mock.calls[4]![1]).toMatchObject({ kind: 'terminal-recovered', relatedOccurrenceId: failure.occurrenceId, attemptId: requested.attemptId,
+      metadata: { liveReady: true, revealed: true } })
+  } else expect(reread).not.toHaveBeenCalled()
+  expect(fixture.terminals[0]!.buffer.active.getLine(0)?.translateToString(true)).toBe('late original output')
   expect(fixture.terminals).toHaveLength(1)
   expect(write).not.toHaveBeenCalled(); expect(recover).not.toHaveBeenCalled()
 })
@@ -401,43 +429,49 @@ it('retains invalid reconnect replay separately from continuation absence and ke
 })
 
 it('retains typed connection observations without upgrading unknown continuation to a byte gap', async () => {
-  const sent = reportSink(), terminal = await ready('original')
+  const seed: SessionAttachResult['terminal'] = { type: 'basic-vt', checkpoint: { runId: session.control.run.runId,
+    throughByte: 8, resizeRevision: 0, size: { cols: 80, rows: 24 }, restoreSize: { cols: 80, rows: 24 },
+    historyPolicy: { status: 'observed', scrollbackRows: 10_000 }, restoreScrollbackRows: null, resizeAfterRestoreBytes: 0 },
+    restoreBytes: new TextEncoder().encode('original'), resizes: [] }
+  const sent = reportSink(), terminal = await ready({ ...replay('original'), terminal: seed, replay: [] })
+  const snapshot = (observedAt: number, terminal: SessionAttachResult['terminal']): RuntimeEvent => ({
+    type: 'core', hostId: 'local', event: { type: 'terminal-snapshot', afterByte: 8,
+      agentSessionId: session.id, run: { nativeService: null, ...session.control.run, kind: 'agent', providerId: 'codex', executorId: 'codex',
+        agentSessionId: session.id, workspacePath: session.workspacePath, pid: 123, state: 'running', cols: 80, rows: 24,
+        observedAt, latestOutputBytes: 8, acceptedInputBytes: 0 }, terminal, replay: [], gap: null, resizeRevision: 0 }
+  })
   const evidence = { source: 'terminal-output' as const, observedAt: 2 }
   const core = { type: 'attachment-state' as const, run: session.control.run, agentSessionId: session.id, afterByte: 8, evidence }
   await act(async () => fixture.receive!({ type: 'core', hostId: 'local', event: { ...core, state: 'unavailable',
     diagnostic: { code: 'ECONNRESET', message: 'private connection message' } } }))
   await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1))
   const originalFailure = sent.mock.calls[0]![1]
+  expect(originalFailure).toMatchObject({ kind: 'terminal-attach-failed', stage: 'observation-unavailable', code: 'ECONNRESET' })
   await act(async () => fixture.receive!({ type: 'core', hostId: 'local', event: { ...core, state: 'restored' } }))
   await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(2))
   expect(sent.mock.calls[1]![1]).toMatchObject({ kind: 'terminal-recovered', stage: 'observation-restored', relatedOccurrenceId: originalFailure.occurrenceId })
-  await act(async () => fixture.receive!({ type: 'core', hostId: 'local', event: { type: 'terminal-snapshot', afterByte: 8,
-    agentSessionId: session.id, run: { nativeService: null, ...session.control.run, kind: 'agent', providerId: 'codex', executorId: 'codex',
-      agentSessionId: session.id, workspacePath: session.workspacePath, pid: 123, state: 'running', cols: 80, rows: 24, observedAt: 2,
-      latestOutputBytes: 8, acceptedInputBytes: 0 }, terminal: { type: 'unknown', reason: 'origin_unknown' }, replay: [], gap: null, resizeRevision: 0 } }))
-  await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(3))
-  expect(sent.mock.calls[2]![1]).toMatchObject({ kind: 'terminal-continuation-unavailable', stage: 'observation-unavailable',
+  // Only a canvas with a known cut can confirm these two independent continuations.
+  for (const observation of [3, 4]) {
+    await act(async () => fixture.receive!(snapshot(observation, seed)))
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(observation))
+    expect(sent.mock.calls[observation - 1]![1]).toMatchObject({ kind: 'terminal-recovered', stage: 'observation-restored',
+      relatedOccurrenceId: null, metadata: { continuationType: 'basic-vt', liveReady: true } })
+  }
+  expect(sent.mock.calls[3]![1].attemptId).not.toBe(sent.mock.calls[2]![1].attemptId)
+  await act(async () => fixture.receive!(snapshot(5, { type: 'unknown', reason: 'origin_unknown' })))
+  await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(5))
+  const absence = sent.mock.calls[4]![1]
+  expect(absence).toMatchObject({ kind: 'terminal-continuation-unavailable', stage: 'observation-unavailable',
     metadata: { continuationType: 'unknown', continuationReason: 'origin_unknown', liveReady: true } })
   expect(sent.mock.calls.some(([, report]) => report.kind === 'terminal-output-gap')).toBe(false)
   expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toContain('original')
-  const absence = sent.mock.calls[2]![1]
-  const continued: RuntimeEvent = { type: 'core', hostId: 'local', event: { type: 'terminal-snapshot', afterByte: 8,
-    agentSessionId: session.id, run: { nativeService: null, ...session.control.run, kind: 'agent', providerId: 'codex', executorId: 'codex',
-      agentSessionId: session.id, workspacePath: session.workspacePath, pid: 123, state: 'running', cols: 80, rows: 24, observedAt: 3,
-      latestOutputBytes: 8, acceptedInputBytes: 0 }, terminal: { type: 'basic-vt', checkpoint: { runId: session.control.run.runId,
-        throughByte: 8, resizeRevision: 0, size: { cols: 80, rows: 24 }, restoreSize: { cols: 80, rows: 24 },
-        historyPolicy: { status: 'observed' as const, scrollbackRows: 10_000 }, restoreScrollbackRows: null, resizeAfterRestoreBytes: 0 }, restoreBytes: new TextEncoder().encode('original'), resizes: [] },
-    replay: [], gap: null, resizeRevision: 0 } }
-  await act(async () => fixture.receive!(continued))
-  await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(4))
-  expect(sent.mock.calls[3]![1]).toMatchObject({ kind: 'terminal-recovered', relatedOccurrenceId: absence.occurrenceId,
-    metadata: { continuationType: 'basic-vt', liveReady: true } })
-  // The next original attachment observation begins an independent attempt in TerminalView.
-  await act(async () => fixture.receive!(continued))
-  await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(5))
-  expect(sent.mock.calls[4]![1]).toMatchObject({ kind: 'terminal-recovered', relatedOccurrenceId: null,
-    metadata: { continuationType: 'basic-vt', liveReady: true } })
-  expect(sent.mock.calls[4]![1].attemptId).not.toBe(sent.mock.calls[3]![1].attemptId)
+  // After an unknown cut the next seed cannot certify the retained canvas or missing bytes.
+  await act(async () => fixture.receive!(snapshot(6, seed)))
+  await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(6))
+  expect(sent.mock.calls[5]![1]).toMatchObject({ kind: 'terminal-continuation-unavailable', stage: 'observation-unavailable',
+    relatedOccurrenceId: absence.occurrenceId, metadata: { continuationType: 'unavailable', continuationReason: 'source_gap', liveReady: true } })
+  expect(sent.mock.calls.some(([, report]) => report.kind === 'terminal-output-gap')).toBe(false)
+  expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('original')
   expect(attach).toHaveBeenCalledTimes(1); expect(write).not.toHaveBeenCalled(); expect(recover).not.toHaveBeenCalled()
 })
 
@@ -598,10 +632,13 @@ it('converges original restart resources with queued output and independent clea
     retired.push({ terminal: new WeakRef(terminal), buffer: new WeakRef(terminal.buffer.normal),
       element: new WeakRef(terminal.element!), addon: new WeakRef(addon) })
     const owners = terminalResourceOwnerCounts(), readers = rendererPerformance.snapshot().terminals.length
-    samples.push({ generation: index, frames: frames.size, queuedBytes, owners, readers, renderListeners: fixture.renderListeners.length })
     expect(owners).toEqual({ terminalViews: 1, terminalAddons: 3, terminalListeners: 8 })
     expect(readers).toBe(1)
+    // The image addon and incident recorder remain after the one-shot viewport render.
+    expect(fixture.renderListeners).toHaveLength(3)
+    for (const listener of [...fixture.renderListeners]) listener()
     expect(fixture.renderListeners).toHaveLength(2)
+    samples.push({ generation: index, frames: frames.size, queuedBytes, owners, readers, renderListeners: fixture.renderListeners.length })
     if (index % 4 !== 0) {
       const first = index % 4 === 3 ? undefined : new Error('Original listener release failure')
       const second = new Error('Original GPU addon release failure')
@@ -774,8 +811,10 @@ it('retires the initialization frame on its scheduling Window after the terminal
   document.body.append(container); next.remove()
 })
 it('keeps a slow original input request on its starting Region after the same terminal moves', async () => {
-  await ready('Original attribution owner\r\n')
-  const terminal = fixture.terminals[0]!, pending = deferred<void>()
+  // Keep the reading owner fixed so the display change cannot retire the pending request's observer.
+  const readingPlacement = { tabId: origin.tabId, regionId: origin.regionId, workbenchSessionId: session.id, runtimeId: 'local' }
+  const moved = { readingPlacement, regionId: 'later-display-region' }
+  const terminal = await ready('Original attribution owner\r\n', readingPlacement), pending = deferred<void>()
   const before = rendererPerformance.snapshot(), instance = before.terminals.find(item => item.runId === session.control.run.runId)!.instanceId
   let mono = performance.now()
   vi.spyOn(performance, 'now').mockImplementation(() => mono)
@@ -783,7 +822,7 @@ it('keeps a slow original input request on its starting Region after the same te
   await act(async () => terminal.input('ORIGINAL ATTRIBUTED INPUT', true))
   expect(write.mock.calls.at(-1)!.slice(0, 3)).toEqual([session.control, 'ORIGINAL ATTRIBUTED INPUT', 'user'])
   mono += 90
-  await render(session, { regionId: 'later-display-region' })
+  await render(session, moved)
   expect(fixture.terminals).toHaveLength(1)
   expect(attach).toHaveBeenCalledTimes(1)
   await act(async () => { pending.resolve(); await pending.promise })
@@ -791,16 +830,23 @@ it('keeps a slow original input request on its starting Region after the same te
   expect(row.durationMs).toBeGreaterThanOrEqual(90)
   expect(row.source).toEqual({ hostId: session.control.hostId, sessionId: session.id,
     runId: session.control.run.runId, regionId: origin.regionId, instanceId: instance })
-  write.mockResolvedValue(undefined)
+  const next = deferred<void>()
+  write.mockReturnValueOnce(next.promise)
   await act(async () => terminal.input('STILL ACCEPTED INPUT', true))
+  mono += 90
+  await act(async () => next.resolve())
   expect(write.mock.calls.at(-1)!.slice(0, 3)).toEqual([session.control, 'STILL ACCEPTED INPUT', 'user'])
+  const later = rendererPerformance.snapshot().slowEvents.filter(item => item.kind === 'terminal-interaction' && item.detail === 'write-request').at(-1)!
+  expect(later.source).toEqual({ ...row.source, regionId: moved.regionId })
   expect(fixture.terminals[0]).toBe(terminal)
   const replacement = { ...session, control: { ...session.control, run: { runId: 'source-replacement-run' } } }
-  const result = replay('Replacement attribution owner\r\n')
-  attach.mockResolvedValue({ ...result, attachmentId: 'source-replacement-attachment', session: replacement,
-    replay: result.replay.map(item => ({ ...item, runId: replacement.control.run.runId })) })
-  await render(replacement, { regionId: 'later-display-region' })
+  attach.mockResolvedValue({ ...replay('Replacement attribution owner\r\n', replacement), attachmentId: 'source-replacement-attachment' })
+  await render(replacement, moved)
+  await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({
+    regionId: moved.regionId, sessionId: session.id, runId: replacement.control.run.runId
+  })?.liveReady).toBe(true)))
   expect(fixture.terminals).toHaveLength(2)
+  expect(fixture.terminals[1]!.buffer.active.getLine(0)?.translateToString(true)).toBe('Replacement attribution owner')
   expect(rendererPerformance.snapshot().slowEvents.find(item => item.id === row.id)?.source).toEqual(row.source)
 })
 
