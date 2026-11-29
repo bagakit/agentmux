@@ -6,17 +6,31 @@ import { fileTypeIconId, SemanticIcon } from '../theme/icons.js'
 /** The host owns the exact source, its byte budget and its lifetime. A name never grants a read. */
 export type RenderFileThumbnail = (path: string, image: (src: string) => ReactNode) => ReactNode
 
-function Thumbnail({ src }: { src: string }) {
+function Thumbnail({ src, alt = '', onSize }: {
+  src: string; alt?: string; onSize?: ((width: number, height: number) => void) | undefined
+}) {
   const [loaded, setLoaded] = useState(false)
-  return <img src={src} alt="" draggable={false} decoding="async" data-loaded={loaded}
-    onLoad={() => setLoaded(true)} onError={() => setLoaded(false)} />
+  return <img src={src} alt={alt} draggable={false} decoding="async" data-loaded={loaded}
+    onLoad={({ currentTarget }) => {
+      setLoaded(true)
+      if (currentTarget.naturalWidth && currentTarget.naturalHeight) onSize?.(currentTarget.naturalWidth, currentTarget.naturalHeight)
+    }} onError={() => setLoaded(false)} />
 }
 
-function VisibleImage({ path, render, children }: { path: string; render: RenderFileThumbnail; children: ReactNode }) {
-  const { ref, visible } = useVisibleWork<HTMLSpanElement>()
-  return <span ref={ref} aria-hidden="true" className="conversation-file-visual">
+export function VisibleFileImage({ path, render, children, alt, active = true }: {
+  path: string; render: RenderFileThumbnail; children: ReactNode; alt?: string; active?: boolean
+}) {
+  const { ref, visible } = useVisibleWork<HTMLSpanElement>(active)
+  // Keep only intrinsic geometry when the viewport releases the bitmap. Scrolling
+  // a tall image out of sight must not collapse the text the user is reading.
+  const [size, setSize] = useState<{ path: string; width: number; ratio: number }>()
+  const measure = alt === undefined ? undefined : (width: number, height: number) => setSize({ path, width, ratio: width / height })
+  const dimensions = size?.path === path ? {
+    width: `min(${size.width}px, calc(var(--reply-image-limit) * ${size.ratio}))`, aspectRatio: size.ratio
+  } : undefined
+  return <span ref={ref} style={dimensions} aria-hidden={alt === undefined || undefined} className={alt === undefined ? 'conversation-file-visual' : 'md-workspace-image'}>
     {children}
-    {visible && render(path, src => <Thumbnail key={src} src={src} />)}
+    {visible && render(path, src => <Thumbnail key={src} src={src} alt={alt ?? ''} onSize={measure} />)}
   </span>
 }
 
@@ -28,6 +42,6 @@ export function ConversationFileVisual({ name, path, renderThumbnail }: {
 }) {
   const icon = <SemanticIcon name={fileTypeIconId(name)} size={21} />
   return path && renderThumbnail && isConversationBitmap(path)
-    ? <VisibleImage path={path} render={renderThumbnail}>{icon}</VisibleImage>
+    ? <VisibleFileImage path={path} render={renderThumbnail}>{icon}</VisibleFileImage>
     : <span aria-hidden="true" className="conversation-file-visual">{icon}</span>
 }

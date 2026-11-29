@@ -1,4 +1,4 @@
-import { decodeFileReferencePath, detectTerminalPathLinks, resolveWorkspaceRelativePath, terminalFileLocation, type TerminalPathLink, type TerminalPathResolver } from './terminal-path-link.js'
+import { decodeFileReferencePath, detectTerminalPathLinks, resolveTerminalFileUri, resolveWorkspaceRelativePath, terminalFileLocation, type TerminalPathLink, type TerminalPathResolver } from './terminal-path-link.js'
 
 /**
  * Which references in an agent's markdown answer point at a file in this Workspace — and where each
@@ -57,8 +57,8 @@ export function splitMarkdownFileReferences(
 /**
  * Decide what a `[label](href)` link opens.
  *
- * A link whose href resolves inside the Workspace is a file reference. Schemes remain outside this
- * classifier; the existing HTTP-link owner decides which external links can be opened. Encoded
+ * A link whose href resolves inside the Workspace is a file reference. Explicit local file URLs share the terminal’s
+ * exact Workspace boundary; the existing HTTP-link owner decides which external links can be opened. Encoded
  * filename characters are literal after one URI decode, never a second URL or directory grammar.
  */
 export function classifyMarkdownLinkHref(
@@ -69,6 +69,10 @@ export function classifyMarkdownLinkHref(
   resolvePath?: TerminalPathResolver
 ): MarkdownFileReference | null {
   const trimmed = href.trim()
+  if (/^file:/i.test(trimmed)) {
+    const path = resolveTerminalFileUri(trimmed, workspaceRoot)
+    return path === null ? null : { index: 0, length: trimmed.length, path }
+  }
   const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
   const suffix = /:(\d+)(?::(\d+))?$/.exec(trimmed)
   const pathText = suffix ? trimmed.slice(0, suffix.index) : trimmed

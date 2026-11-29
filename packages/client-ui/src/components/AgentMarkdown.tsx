@@ -21,7 +21,8 @@ import { useVisibleWork } from '../lib/use-visible-work.js'
 import { useHorizontalReading } from '../lib/use-horizontal-reading.js'
 import { ConversationProgressiveBody, needsProgressiveText } from './ConversationProgressiveBody.js'
 import { markProgrammaticReadingScroll } from '../lib/reading-scroll.js'
-import type { RenderFileThumbnail } from './ConversationFileVisual.js'
+import { isConversationBitmap } from '../lib/conversation-files.js'
+import { VisibleFileImage, type RenderFileThumbnail } from './ConversationFileVisual.js'
 import { ConversationLinkCard } from './ConversationLinkCard.js'
 
 export type LinkClickModifiers = { metaKey: boolean; ctrlKey: boolean; altKey?: boolean; clientX: number; clientY: number }
@@ -163,9 +164,20 @@ function ImageContent({ node, href, context }: { node: ImageNode; href: string; 
   const file = classifyMarkdownLinkHref(href, context.workspaceRoot, context.homeDir, context.sourcePath)
   if (file && context.documentMode && context.renderWorkspaceImage) return <span data-reading-find-boundary>{context.inLink
     ? context.renderWorkspaceImage(file.path, node.alt, true) : context.renderWorkspaceImage(file.path, node.alt)}</span>
+  const render = context.openWorkspaceFile?.renderThumbnail
+  if (file && context.openWorkspaceFile) {
+    const preview = !context.documentMode && !context.inputMode && render && isConversationBitmap(file.path)
+    const label = node.alt || file.path
+    const content = preview ? <VisibleFileImage path={file.path} render={render} active={context.visible} alt={label}>
+      <span><ImageReferenceIcon size={14} /> {label}</span>
+    </VisibleFileImage> : null
+    if (context.inLink) return <span data-reading-find-boundary>{content ?? label}</span>
+    return <span data-reading-find-boundary><button type="button" className="md-image-attachment" title={file.path}
+      onClick={event => context.openWorkspaceFile?.(file.path, referenceRevealLocation(file), event)}>
+      {content ?? <><ImageReferenceIcon size={14} /> {label}</>}
+    </button></span>
+  }
   if (context.inLink) return <span data-reading-find-boundary>{node.alt || href}</span>
-  if (file && context.openWorkspaceFile) return <span data-reading-find-boundary><button type="button" className="md-image-attachment" title={file.path}
-    onClick={event => context.openWorkspaceFile?.(file.path, referenceRevealLocation(file), event)}><ImageReferenceIcon size={14} /> {node.alt || file.path}</button></span>
   return <span data-reading-find-boundary className="md-image-attachment md-image-attachment--unavailable" title="Only workspace images can be previewed"><ImageReferenceIcon size={14} /> {node.alt || href}</span>
 }
 

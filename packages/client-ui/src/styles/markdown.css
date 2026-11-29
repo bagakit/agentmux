@@ -51,6 +51,17 @@
 .md-document .md-link--authored:hover { color: var(--green); }
 
 .md-image-attachment { padding: 0; border: 0; background: none; color: var(--green-2); font: inherit; cursor: pointer; }
+/* Reserve a bounded reading slot while the original file is in view. Keep an actionable
+   reference in place of failed bytes, including while the document is hidden. */
+.md-image-attachment:has(> .md-workspace-image) { max-width: 100%; text-align: start; cursor: zoom-in; }
+.md-workspace-image { --reply-image-limit: min(42vh, 320px); display: block; max-width: 100%; margin-block: var(--sp-2); }
+.md-workspace-image > span { display: inline-flex; gap: var(--sp-2); align-items: center; overflow-wrap: anywhere; }
+.md-workspace-image > img { display: none; }
+.md-workspace-image > img[data-loaded="true"] {
+  display: block; width: auto; height: auto; max-width: 100%; max-height: var(--reply-image-limit);
+  border-radius: var(--radius-md); object-fit: contain;
+}
+.md-workspace-image:has(> img[data-loaded="true"]) > span { display: none; }
 .md-image-attachment:hover { color: var(--green); }
 .md-image-attachment--unavailable, .md-image-attachment--unavailable:hover { color: var(--text-3); cursor: default; }
 /* An image that is not shown reads as a compact pill of its alternative text, about a badge's height. */
