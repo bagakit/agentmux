@@ -14,7 +14,10 @@ export type InputPerformanceWork = typeof INPUT_PERFORMANCE_WORK[number]
 /** The actual running entry observed at enqueue, not a claim about the entire wait. */
 export type InputPerformanceBlocker = { id: number; sessionId: string | null; runId: string; kind: InputPerformanceKind;
   work: InputPerformanceWork | null; stage: InputPerformanceStage }
-export type InputPerformancePhases = Record<InputPerformanceStage, number | null>
+// Outside the input lane. An unobserved interval has no value, including on a different owner.
+export const INPUT_LOCAL_PHASES = ['runtime-prepare', 'target-resolution'] as const
+type InputLocalPhase = typeof INPUT_LOCAL_PHASES[number]
+export type InputPerformancePhases = Record<InputPerformanceStage, number | null> & Partial<Record<InputLocalPhase, number>>
 export type InputPerformanceEntry = {
   id: number; sessionId: string | null; runId: string; kind: InputPerformanceKind; bytes: number | null
   hostId: string | null; ownerInstanceId: string | null; sender: InputPerformanceSender | null
@@ -91,7 +94,7 @@ export function sanitizeHostedInputInvocation(value: unknown): unknown {
 }
 export type InputPerformanceHandle = ReturnType<ReturnType<typeof createInputPerformanceRecorder>['begin']>
 const timing = (): PerformanceTiming => ({ count: 0, totalMs: 0, maxMs: 0 })
-const phases = (): InputPerformancePhases => Object.fromEntries(INPUT_PERFORMANCE_STAGES.map(stage => [stage, null])) as InputPerformancePhases
+const phases = (): InputPerformancePhases => Object.fromEntries(INPUT_PERFORMANCE_STAGES.map(stage => [stage, null])) as Record<InputPerformanceStage, null>
 function add(target: PerformanceTiming, ms: number): void {
   target.count++; target.totalMs += ms; target.maxMs = Math.max(target.maxMs, ms)
 }
@@ -123,6 +126,9 @@ export function createInputPerformanceRecorder(now = () => performance.now(), wa
         reference(): InputPerformanceBlocker { return { id: entry.id, sessionId: entry.sessionId, runId: entry.runId, kind: entry.kind, work: entry.work, stage: entry.stage } },
         executionOwner(ownerInstanceId: string, hostId?: string) { entry.ownerInstanceId = ownerInstanceId; if (hostId !== undefined) entry.hostId = hostId },
         stage(stage: InputPerformanceStage) { entry.stage = stage; observed.stageStart = now() },
+        localPhase(phase: InputLocalPhase, elapsed: number | undefined) {
+          if (!settled && elapsed !== undefined && Number.isFinite(elapsed) && elapsed >= 0) entry.phases[phase] = elapsed
+        },
         async measure<T>(stage: Exclude<InputPerformanceStage, 'queued'>, action: () => Promise<T>): Promise<T> {
           const previous = entry.stage, previousStart = observed.stageStart, at = now()
           entry.stage = stage; observed.stageStart = at

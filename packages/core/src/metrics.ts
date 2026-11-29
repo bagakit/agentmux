@@ -21,7 +21,7 @@ import type { RendererMemoryInput, RendererMemoryResult } from './renderer-memor
 import type { RendererWorkerMemoryInput, RendererWorkerMemoryResult } from './renderer-worker-memory.js'
 import type { RendererTraceInput, RendererTraceResult } from './renderer-trace.js'
 import type { RendererV8ProfileInput, RendererV8ProfileResult } from './renderer-v8-profile.js'
-import { readInputObservation, INPUT_PERFORMANCE_STAGES, INPUT_PERFORMANCE_WORK } from './performance-diagnostics.js'
+import { readInputObservation, INPUT_LOCAL_PHASES, INPUT_PERFORMANCE_STAGES, INPUT_PERFORMANCE_WORK } from './performance-diagnostics.js'
 import type { ClientPerformanceDiagnostics, InputPerformanceSnapshot } from './performance-diagnostics.js'
 import { RENDERER_SESSION_EVENT_TYPES, RENDERER_SURFACE_MODULES, RENDERER_TIMING_KINDS, type RendererPerformanceSnapshot } from './renderer-performance.js'
 export * from './renderer-performance.js'
@@ -184,7 +184,10 @@ const terminalInteractionParser = record({ observedSinceAt: number,
     observedAt: number, delayMs: nullable(number), visible: boolean, liveReady: boolean, acceptsInput: boolean, readOnly: boolean,
     buffer: v => { if (!['normal', 'alternate'].includes(v as string)) invalid() }, mouseTrackingMode: identity })) })
 const inputParentParser: Parser = value => { if (!readInputObservation(value)) invalid() }
-const inputPhasesParser = record(Object.fromEntries(INPUT_PERFORMANCE_STAGES.map(key => [key, nullable(number)])))
+const inputPhasesParser = record({
+  ...Object.fromEntries(INPUT_PERFORMANCE_STAGES.map(key => [key, nullable(number)])),
+  ...Object.fromEntries(INPUT_LOCAL_PHASES.map(key => [key, number]))
+}, INPUT_LOCAL_PHASES)
 const inputStageParser: Parser = v => { if (!(INPUT_PERFORMANCE_STAGES as readonly unknown[]).includes(v)) invalid() }
 const inputWorkParser = nullable((v: unknown) => { if (!(INPUT_PERFORMANCE_WORK as readonly unknown[]).includes(v)) invalid() })
 const inputKindParser: Parser = v => { if (!['user','mouse','protocol','paste','semantic','terminal'].includes(v as string)) invalid() }

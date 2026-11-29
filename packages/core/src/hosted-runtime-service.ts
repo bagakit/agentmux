@@ -436,9 +436,15 @@ export class AgentMuxHostedRuntimeService {
       if (sources.some(source => source.agentSessionId === agentSessionId && source.state === 'deleted')) deletedAgentSessionRecord(agentSessionId)
     }
     const preparation = AGENTMUX_HOSTED_PREPARATION[invocation.method]
+    let runtimePreparationMs: number | undefined
     switch (preparation) {
       case 'owner': break
-      case 'runtime': await observe(this.client.connectRuntime(), context.signal); break
+      case 'runtime': {
+        const start = rawAgentInput || rawTerminalInput ? performance.now() : undefined
+        await observe(this.client.connectRuntime(), context.signal)
+        if (start !== undefined) runtimePreparationMs = performance.now() - start
+        break
+      }
       case 'session-observation': await observe(this.client.connect(), context.signal); break
       case 'input-admission':
         if (!messageIntake && !['manual-actor', 'session-conversation', 'native-conversation'].includes(
@@ -541,6 +547,7 @@ export class AgentMuxHostedRuntimeService {
       })()
 
       const rawContext: import('./agent-input-wait.js').AgentRawInputCallContext = {
+        ...(runtimePreparationMs !== undefined ? { runtimePreparationMs } : {}),
         ...(context.signal ? { requestSignal: context.signal } : {}),
         ...(context.assertCurrent ? { assertCurrent: context.assertCurrent } : {})
       }

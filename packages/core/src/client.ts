@@ -512,7 +512,10 @@ type TerminalFrontendWatch = {
   retry?: ReturnType<typeof setTimeout>; failures: number; ready: Set<() => void>
 }
 
-type RawInputCall = { signal: AbortSignal; check(): void; author?: () => void | Promise<void> }
+type RawInputCall = {
+  signal: AbortSignal; check(): void; author?: () => void | Promise<void>
+  runtimePreparationMs?: number; targetResolutionMs?: number
+}
 
 type InputStartupRead = {
   target: string
@@ -6283,6 +6286,7 @@ export class AgentMuxClient {
     const call = this.rawInputCall(context)
     const diagnostic = this.inputPerformance.begin({ sessionId: null, runId: ref.runId, kind: 'terminal',
       bytes: Buffer.byteLength(data), parent: readInputObservation(observation) })
+    diagnostic.localPhase('runtime-prepare', call.runtimePreparationMs)
     diagnostic.dequeue()
     try {
       if (data.length === 0) {
@@ -6307,6 +6311,7 @@ export class AgentMuxClient {
     const diagnostic = this.inputPerformance.begin({ sessionId: null, runId: ref.runId, kind: 'terminal',
       bytes: typeof operation.data === 'string' ? Buffer.byteLength(operation.data) : operation.data.byteLength,
       parent: readInputObservation(observation), stage: 'operation' })
+    diagnostic.localPhase('runtime-prepare', call.runtimePreparationMs)
     try { const identity = this.runtimeIdentity(); diagnostic.executionOwner(operation.ownerInstanceId, identity.hostId) } catch { /* Read-only identity cannot gate input. */ }
     try {
       await this.assertRawTerminal(ref)
@@ -8215,7 +8220,7 @@ export class AgentMuxClient {
   async writeAgent(input: AgentMuxAgentWriteInput, context?: AgentRawInputCallContext): Promise<AgentMuxRunInputAck> {
     this.requireConnected()
     const call = this.rawInputCall(context)
-    const session = await observePromptInput(call.signal, () => this.resolveRawAgentSession(input.agentSessionId))
+    const session = await observePromptInput(call.signal, () => this.resolveRawAgentSession(input.agentSessionId, call))
     call.check()
     if (!sameRun(session.run, input.expectedRun)) {
       throw new AgentMuxError('Agent Session changed before native input.', 'STALE_AGENT_SESSION')
@@ -8229,7 +8234,7 @@ export class AgentMuxClient {
   async pasteAgent(input: AgentMuxAgentPasteInput, context?: AgentRawInputCallContext): Promise<AgentMuxRunInputAck> {
     this.requireConnected()
     const call = this.rawInputCall(context)
-    const session = await observePromptInput(call.signal, () => this.resolveRawAgentSession(input.agentSessionId))
+    const session = await observePromptInput(call.signal, () => this.resolveRawAgentSession(input.agentSessionId, call))
     call.check()
     if (!sameRun(session.run, input.expectedRun)) {
       throw new AgentMuxError('Agent Session changed before paste.', 'STALE_AGENT_SESSION')
@@ -13406,7 +13411,11 @@ export class AgentMuxClient {
   private rawInputCall(context?: AgentRawInputCallContext): RawInputCall {
     const epoch = this.connectionEpoch
     const signal = context?.requestSignal ? AbortSignal.any([this.inputPreparationLifetime.signal, context.requestSignal]) : this.inputPreparationLifetime.signal
-    return { signal, ...(context?.assertCurrent ? { author: context.assertCurrent.bind(context) } : {}), check: () => {
+    let runtimePreparationMs: number | undefined
+    try { runtimePreparationMs = context && Object.getOwnPropertyDescriptor(context, 'runtimePreparationMs')?.value }
+    catch { /* Optional timing cannot block or replay original input. */ }
+    return { signal, ...(runtimePreparationMs !== undefined ? { runtimePreparationMs } : {}),
+      ...(context?.assertCurrent ? { author: context.assertCurrent.bind(context) } : {}), check: () => {
       signal.throwIfAborted()
       this.assertConnectionEpoch(epoch)
       this.requireConnected()
@@ -13874,6 +13883,10 @@ export class AgentMuxClient {
     const diagnostic = this.inputPerformance.begin({ sessionId: agentSessionId, runId: requestedSession.run.runId,
       kind: diagnosticInput.kind, bytes: diagnosticInput.bytes, parent: diagnosticInput.parent ?? null,
       work: diagnosticInput.kind === 'semantic' ? diagnosticInput.work : null, blockedBy: lane.running?.reference() ?? null })
+    if (rawInput) {
+      diagnostic.localPhase('runtime-prepare', rawInput.runtimePreparationMs)
+      diagnostic.localPhase('target-resolution', rawInput.targetResolutionMs)
+    }
     try { const identity = this.runtimeIdentity(); diagnostic.executionOwner(identity.instanceId, identity.hostId) } catch { /* Observation cannot gate input. */ }
     const previous = orderedRaw ? lane.admission : Promise.all(lane.pending)
     // Only actual unfinished operations retain completion ownership. Ordinary
@@ -14009,12 +14022,15 @@ export class AgentMuxClient {
     return this.registry.get(agentSessionId)
   }
 
-  private async resolveRawAgentSession(agentSessionId: string): Promise<AgentMuxStoredAgentSession> {
+  private async resolveRawAgentSession(agentSessionId: string, input?: RawInputCall): Promise<AgentMuxStoredAgentSession> {
     const epoch = this.connectionEpoch
-    return await this.registry.resolveMetadata(agentSessionId, 'local', () => {
+    const start = input ? performance.now() : 0
+    const session = await this.registry.resolveMetadata(agentSessionId, 'local', () => {
       this.assertConnectionEpoch(epoch)
       this.requireConnected()
     })
+    if (input) input.targetResolutionMs = performance.now() - start
+    return session
   }
 
   /** A cancelled Hook must finish draining even if its read-only Runtime query never replies. */

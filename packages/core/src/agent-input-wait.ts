@@ -42,7 +42,10 @@ export type AgentInputCallContext = Readonly<{
 
 /** Original Host restriction for raw bytes, valid only before native dispatch.
  * A lost reply after dispatch never cancels or replays the original operation. */
-export type AgentRawInputCallContext = Pick<AgentInputCallContext, 'requestSignal' | 'assertCurrent'>
+export type AgentRawInputCallContext = Pick<AgentInputCallContext, 'requestSignal' | 'assertCurrent'> & {
+  /** Completed preparation on this Host, before admission. Never supplied on the wire. */
+  runtimePreparationMs?: number
+}
 
 /** Original input identity, waiting generation and stop action are distinct. */
 export type AgentInputWaitRef = { key: AgentPromptInputKey; waitGeneration: number }
