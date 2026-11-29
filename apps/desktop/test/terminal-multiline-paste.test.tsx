@@ -10,7 +10,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
-import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
+import { observeTerminalInputGeometry, readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
 import { registerNativeDesktopIpc } from '../src/main/native-desktop-ipc'
 import { copyTextToClipboard } from '../src/renderer/src/lib/clipboard-copy'
 
@@ -220,6 +220,62 @@ it.each(['read-only', 'permission'] as const)('keeps read-only input closed and 
   expect(raw).not.toHaveBeenCalled()
 })
 
+
+it('can release a terminal mid-composition without touching a disposed renderer or sending preedit text', async () => {
+  const terminal = await ready()
+  const area = terminal.textarea!
+  const dispose = vi.spyOn(terminal, 'dispose')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    area.dispatchEvent(new Event('compositionstart', { bubbles: true }))
+    area.value = 'ni'
+    area.dispatchEvent(Object.assign(new Event('compositionupdate', { bubbles: true }), { data: 'ni' }))
+    expect(terminal.element!.querySelector('.composition-view.active')?.textContent).toContain('ni')
+    await act(async () => root.render(null))
+    expect(dispose).toHaveBeenCalledOnce()
+    vi.advanceTimersByTime(0)
+    expect(raw).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('tracks preedit-only width changes while a popup is subscribed without forcing synchronous measurement', async () => {
+  const terminal = await ready()
+  const area = terminal.textarea!
+  const view = terminal.element!.querySelector<HTMLElement>('.composition-view')!
+  const measure = vi.spyOn(view, 'getBoundingClientRect')
+  const changed = vi.fn()
+  const stop = observeTerminalInputGeometry({
+    regionId: origin.regionId, sessionId: session.id, runId: session.control.run.runId
+  }, changed)
+  const compose = (type: string, data: string) => {
+    area.value = data
+    area.setSelectionRange(data.length, data.length)
+    // This DOM does not populate CompositionEvent.data from its initializer.
+    area.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { data }))
+  }
+  try {
+    compose('compositionstart', '')
+    compose('compositionupdate', 'n')
+    expect(view.classList.contains('active')).toBe(true)
+    expect(view.style.maxWidth).not.toBe('')
+    changed.mockClear()
+    compose('compositionupdate', 'nihao')
+    expect(view.textContent).toContain('nihao')
+    expect(changed).toHaveBeenCalled()
+  } finally { stop() }
+  changed.mockClear()
+  compose('compositionupdate', '你好')
+  expect(changed).not.toHaveBeenCalled()
+  await act(async () => await new Promise(resolve => setTimeout(resolve, 10)))
+  expect(raw).not.toHaveBeenCalled()
+  expect(measure).not.toHaveBeenCalled()
+  await act(async () => {
+    compose('compositionend', '你好')
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  expect(raw.mock.calls).toEqual([[session.control, '你好', 'user', inputParent('user')]])
+  expect(view.classList.contains('active')).toBe(false)
+})
 
 it('attributes real xterm protocol replies, keyboard and delayed IME bytes by the library user-input fact', async () => {
   const pending: typeof session = { ...session, pendingInteraction: { kind: 'permission', id: 'pending-source',
