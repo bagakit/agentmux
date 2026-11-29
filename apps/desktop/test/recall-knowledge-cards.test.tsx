@@ -31,7 +31,7 @@ import { focusScanAction } from './fixtures/focus-scan-actions'
 import { GlobalRecallSurface } from '../src/renderer/src/components/GlobalRecallSurface'
 import { NoteFileView } from '../src/renderer/src/components/NoteFileView'
 import { useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
-import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { createWorkbenchTab, documentKey } from '../src/renderer/src/lib/workbench-tabs'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
@@ -497,7 +497,7 @@ it('shares an original Note read across cards and cancels it only after the fina
   const read = vi.spyOn(api.notebooks, 'content').mockImplementation((_, options) => new Promise(resolve => {
     requests.push({ signal: options!.signal!, complete: () => resolve(original) })
   }))
-  const cards = (points: RecallCard[]) => <>{points.map(point => <ConversationRecallCard key={point.id} card={point} backlinks={backlinks} />)}</>
+  const cards = (points: RecallCard[], observed = backlinks) => <>{points.map(point => <ConversationRecallCard key={point.id} card={point} backlinks={observed} />)}</>
   const previews = () => [...container!.querySelectorAll('.recall-knowledge-card .note-embedded-content')].map(node => node.textContent)
 
   await display(cards([card, other]))
@@ -519,6 +519,120 @@ it('shares an original Note read across cards and cancels it only after the fina
   expect(previews()).toEqual([])
   await act(async () => requests[2]!.complete())
   expect(previews()).toEqual(['Second saved body.'])
+  await display(cards([card, other], { ...backlinks }))
+  expect(read).toHaveBeenCalledTimes(4)
+  await act(async () => requests[3]!.complete())
+  expect(previews()).toEqual(['First saved body.', 'Second saved body.'])
+})
+
+it('updates only the original Note on a real save receipt, sharing reads and ignoring drafts and unrelated files', async () => {
+  const other = { ...card, id: 'another-point' }
+  const daily = registerTestDaily(0, 'Daily intro')
+  const saved = (point: RecallCard, title: string, text: string) => recallCardNoteBlock({ ...point, title }, point.id, [
+    { type: 'paragraph', attrs: { blockId: point.id + '-body' }, content: [{ type: 'text', text }] }
+  ])
+  daily.note.content.content!.push(saved(card, 'From Daily', 'Daily body.'))
+  files.set(daily.path, serializeNoteDocument(daily.note))
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  note.content.content!.push(saved(card, 'First title', 'First body.'), saved(other, 'Second title', 'Second body.'))
+  const baseline = serializeNoteDocument(note)
+  files.set(path, baseline)
+  const graph = await originalObservation.graph(catalog, {})
+  const backlinks = recallBacklinks({ catalog, graph }, { hostId: card.routeHostId, agentSessionId: card.reference.agentSessionId })
+  const content = vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  const lookup = vi.spyOn(api.notebooks, 'graph')
+  vi.spyOn(api.files, 'read').mockImplementation(async (_, requested) => read(requested))
+  const write = vi.spyOn(api.files, 'write').mockImplementation(async (workspaceId, input) => {
+    expect(workspaceId).toBe(workspace.id)
+    expect(input.expectedRevision).toBe(revision(files.get(input.path)!))
+    files.set(input.path, input.content)
+    return { status: 'written', revision: revision(input.content) }
+  })
+  const state = workbench.useAppStore.getState(), key = documentKey(workspace.id, path)
+  const target = { ...resource(path), noteId: note.noteId }
+  const release = state.observeNoteFile(target, 'reading-point-save', false)
+  const cardNamed = (title: string) => container!.querySelector(`article[aria-label="${title}"] .note-embedded-content`)
+  const previews = () => <><ConversationRecallCard card={card} backlinks={backlinks}/><ConversationRecallCard card={other} backlinks={backlinks}/></>
+  const enumerate = vi.fn((pages: typeof catalog.pages) => Reflect.ownKeys(pages))
+  useNotebookLibrary.setState({ state: { ...catalog, pages: new Proxy(catalog.pages, { ownKeys: enumerate }) } })
+  try {
+    await display(previews())
+    expect(content.mock.calls.map(([id]) => id).sort()).toEqual([daily.noteId, note.noteId].sort())
+    const untouched = cardNamed('From Daily')
+    expect(untouched?.textContent).toBe('Daily body.')
+    expect(cardNamed('First title')?.textContent).toBe('First body.')
+    const second = cardNamed('Second title')
+    expect(second?.textContent).toBe('Second body.')
+    const draft = baseline.replace('First title', 'Edited title').replace('First body.', 'Edited body.')
+    const unrelated = Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [
+      documentKey(workspace.id, `other-${i}.recall.md`), { path: `other-${i}.recall.md`, content: 'Not a card', revision: 'other' }
+    ]))
+    await act(async () => workbench.useAppStore.setState({ documents: {
+      ...unrelated, [key]: { path, content: draft, revision: revision(baseline), noteEditing: { baseline: { content: baseline, revision: revision(baseline) } } }
+    }, dirtyDocuments: { [key]: true }, documentIssues: {} }))
+    const receipt = { status: 'written' as const, revision: 'another-revision' }
+    const document = workbench.useAppStore.getState().documents[key]!
+    for (const foreign of [{ ...target, hostId: 'different-host' }, { ...target, noteId: 'different-note' }]) {
+      await act(async () => workbench.useAppStore.setState(s => ({ documents: { ...s.documents, [key]: { ...document,
+        noteEditing: { receipt, attempt: { phase: 'written', operationId: 'other', content: draft, resource: foreign,
+          noteId: foreign.noteId, written: receipt, expectedRevision: null, generation: 1 } }
+      } } })))
+      await act(async () => workbench.useAppStore.setState(s => ({ documents: { ...s.documents, [key]: document } })))
+    }
+    expect(content).toHaveBeenCalledTimes(2)
+    expect(cardNamed('Edited title')).toBeNull()
+    await act(async () => state.saveNoteFile(target))
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(files.get(path)).toBe(draft)
+    expect(content).toHaveBeenCalledTimes(3)
+    expect(content.mock.calls.at(-1)?.[0]).toBe(note.noteId)
+    expect(cardNamed('Edited title')?.textContent).toBe('Edited body.')
+    expect(cardNamed('Second title')).toBe(second)
+    expect(cardNamed('From Daily')).toBe(untouched)
+    expect(lookup).not.toHaveBeenCalled()
+    await display(null)
+    const next = draft.replace('Edited body.', 'Final body.')
+    workbench.useAppStore.setState(s => ({ documents: { ...s.documents, [key]: { ...s.documents[key]!, content: next } }, dirtyDocuments: { [key]: true } }))
+    await state.saveNoteFile(target)
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(content).toHaveBeenCalledTimes(3)
+    await display(previews())
+    expect(content).toHaveBeenCalledTimes(5)
+    expect(cardNamed('Edited title')?.textContent).toBe('Final body.')
+    expect(enumerate).not.toHaveBeenCalled()
+  } finally {
+    await display(null)
+    useNotebookLibrary.setState({ state: catalog })
+    release()
+    workbench.useAppStore.setState(state, true)
+  }
+})
+
+it('rejects late saved content even when another reader still holds the original request', async () => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  note.content.content!.push(recallCardNoteBlock(card, 'saved-card', [
+    { type: 'paragraph', attrs: { blockId: 'body' }, content: [{ type: 'text', text: 'Original body.' }] }
+  ]))
+  const initial = serializeNoteDocument(note)
+  files.set(path, initial)
+  const graph = await originalObservation.graph(catalog, {})
+  const backlinks = recallBacklinks({ catalog, graph }, { hostId: card.routeHostId, agentSessionId: card.reference.agentSessionId })
+  const previous = await originalObservation.content(catalog, note.noteId)
+  let done!: () => void
+  const read = vi.spyOn(api.notebooks, 'content').mockImplementationOnce(() => new Promise(resolve => { done = () => resolve(previous) }))
+    .mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  const readers = (first: typeof backlinks) => <>
+    <ConversationRecallCard card={card} backlinks={first} />
+    <ConversationRecallCard card={card} backlinks={backlinks} />
+  </>
+  await display(readers(backlinks))
+  expect(read).toHaveBeenCalledTimes(1)
+  files.set(path, initial.replace('Original body.', 'Latest body.'))
+  await display(readers({ ...backlinks }))
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(read.mock.calls[0]![1]!.signal!.aborted).toBe(false)
+  await act(async () => done())
+  expect([...container!.querySelectorAll('.note-embedded-content')].map(body => body.textContent)).toEqual(['Latest body.', 'Original body.'])
 })
 
 it('shows a confirmed link-only card and keeps the Note action when its saved body cannot be checked', async () => {
