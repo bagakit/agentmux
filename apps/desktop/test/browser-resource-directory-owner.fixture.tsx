@@ -23,7 +23,7 @@ import { projectBrowserControlResult } from '../src/main/browser-completion-cont
 import { AgentMuxControlServer } from '../../../packages/core/src/control-host'
 import { objectCliReceipt } from '../../../packages/core/test/helpers/object-cli-receipt'
 import { BrowserViewManager } from '../src/main/browser-view-manager'
-import { BrowserRefLedgerStore } from '@agentmux/browser/operations'
+import { BrowserOperationJournal, BrowserOperationFileStore, BrowserRefLedgerStore } from '@agentmux/browser/operations'
 import { serveStandaloneBrowser } from '../../../packages/browser/src/standalone'
 import { ExternalBrowserBridge } from '../src/main/browser-external-bridge'
 import { coldBrowserTargets } from '../src/main/browser-cold-descriptor'
@@ -69,6 +69,7 @@ function mainReaders(ports: Record<string, unknown>) {
   const declarations = new Map<string, ts.Node>()
   const registrations: ts.Expression[] = []
   function walk(node: ts.Node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'stopBrowserOperation') declarations.set('stop', node)
     if (ts.isFunctionDeclaration(node) && node.name?.text === 'readBrowserTargets') declarations.set('list', node)
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'executeControlOwner' && node.initializer) declarations.set('execute', node.initializer)
     if (ts.isCallExpression(node) && node.expression.getText(file) === 'handle' && node.arguments[0] &&
@@ -76,9 +77,10 @@ function mainReaders(ports: Record<string, unknown>) {
     ts.forEachChild(node, walk)
   }
   walk(file)
-  expect(declarations.size).toBe(2)
+  expect(declarations.size).toBe(3)
   expect(registrations.map(node => node.getText(file))).toEqual(['readBrowserTargets'])
   const compiled = ts.transpileModule(`${declarations.get('list')!.getText(file)}
+    ${declarations.get('stop')!.getText(file)}
     const execute = ${declarations.get('execute')!.getText(file)};
     return { list: readBrowserTargets, execute };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const bridge = vi.fn(async () => { throw new Error('Unexpected Renderer read while the Renderer is unavailable') })
@@ -327,5 +329,34 @@ it('original browser continuity keeps adjacent targets discoverable for long liv
     expect(result.targets.find(row => row.id === 'cold-1')?.url).toBe('https://fixture.invalid/cold-1')
     expect(f.views[0]!.webContents.getURL()).toBe(address)
     expect(cold.url).toBe(address)
+  } finally { await server.stop() }
+})
+
+it('stops the exact operation through the compiled CLI while the Renderer is unreachable', async () => {
+  const f = await fixture()
+  const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(f.directory, 'operations.db')))
+  const original = await journal.start({ id: 'shared-operation', browserId: 'shared-browser',
+    operator: { id: 'person', name: 'Person' }, summary: 'Read', url: 'https://example.invalid/' })
+  const external = vi.fn(async (id: string) => {
+    if (id !== original.id) return null
+    await journal.finish(id, 'stopped')
+    return await journal.get(id)
+  })
+  const embedded = vi.spyOn(f.manager, 'stopOperationById')
+  const { execute, rendererBridge } = mainReaders({ browsers: f.manager, externalBrowsers: { stopOperationById: external } })
+  const server = new AgentMuxControlServer({ socketPath: join(f.directory, 'stop.sock'), coreClients: () => [], execute })
+  await server.start()
+  try {
+    const stopped = await runBrowserCli(server.path, ['stop', '--operation-id', 'original-operation'])
+    expect(stopped.exit, stopped.stderr).toBe(0)
+    expect(objectCliReceipt(JSON.parse(stopped.stdout))).toMatchObject({ ok: true, result: { runOperation: null } })
+    expect(external).toHaveBeenCalledExactlyOnceWith('original-operation')
+    const shared = await runBrowserCli(server.path, ['stop', '--operation-id', original.id])
+    expect(shared.exit, shared.stderr).toBe(0)
+    expect(objectCliReceipt(JSON.parse(shared.stdout))).toMatchObject({ ok: true,
+      result: { runOperation: { id: original.id, browserId: original.browserId, phase: 'stopped' } } })
+    expect(external).toHaveBeenLastCalledWith(original.id)
+    expect(embedded).toHaveBeenCalledExactlyOnceWith('original-operation')
+    expect(rendererBridge).not.toHaveBeenCalled()
   } finally { await server.stop() }
 })
