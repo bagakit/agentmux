@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { api } from '../../../src/renderer/src/lib/api'
+import { terminalReplayText } from '../terminal-replay-text'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { createFocusProjectionSelector } from '../../../src/renderer/src/lib/focus-context'
 import { FocusContextRow } from '../../../src/renderer/src/components/FocusContextRow'
@@ -58,12 +59,12 @@ export function installOperationFixture({ snapshot, creations, boot, saveRuntime
     const result = await baseAttach(control, afterByte)
     if (control.kind !== 'agent' || !originals.includes(control.agentSessionId)) return result
     const id = control.agentSessionId
-    output[id] ??= result.replay.map(frame => frame.type === 'data' ? frame.data : '').join('')
+    output[id] ??= terminalReplayText(result)
     const allBytes = new TextEncoder().encode(output[id]), bytes = allBytes.slice(afterByte)
     const session = snapshot.sessions.find((item: SessionSnapshot) => item.id === id)
     session.latestOutputBytes = allBytes.length
     return { ...result, session: structuredClone(session), replay: bytes.length ? [{ type: 'data' as const, runId: control.run.runId,
-      startByte: afterByte, endByte: allBytes.length, data: new TextDecoder().decode(bytes), dataBytes: bytes }] : [] }
+      startByte: afterByte, endByte: allBytes.length, dataBytes: bytes }] : [] }
   }
   function line(data: string) {
     const source = snapshot.sessions.find((session: SessionSnapshot) => session.id === originals[0])

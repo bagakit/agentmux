@@ -44,7 +44,7 @@ module.exports = async function qualify(c) {
   assert.equal(raw.sessionAttach.session.control.kind,'terminal');raw.sessionAttach.runId=healthy.runId
   await click('.xterm-screen');await win.webContents.insertText('gui-'+stage);await key('Return')
   await until(`window.toolkitScene.writes.some(value=>value.control.run.runId===${JSON.stringify(healthy.runId)}&&String(value.data).includes('gui-${stage}'))`)
-  await until(`window.toolkitScene.terminalReplay().then(value=>value.gap===null&&value.replay.map(chunk=>chunk.data).join('').includes('ACK:gui-${stage}'))`)
+  await until(`window.toolkitScene.terminalReplay().then(value=>value.gap===null&&value.text.includes('ACK:gui-${stage}'))`)
   await until('window.toolkitScene.terminalObservation()?.liveReady===true&&window.toolkitScene.terminalObservation().visible===true&&window.toolkitScene.terminalObservation().acceptsInput===true')
   raw.terminalInput={control:healthy,rendererWrites:await read('window.toolkitScene.writes'),mainWrites:raw.sessionCalls.writes.slice(),replay:await read('window.toolkitScene.terminalReplay()'),view:await read('window.toolkitScene.terminalObservation()')}
 

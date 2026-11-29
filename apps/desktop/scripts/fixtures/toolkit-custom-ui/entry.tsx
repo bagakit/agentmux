@@ -5,6 +5,7 @@ import '../../../src/renderer/src/monaco'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { App } from '../../../src/renderer/src/App'
 import { api } from '../../../src/renderer/src/lib/api'
+import { terminalReplayText } from '../terminal-replay-text'
 import { createToolkitConfigurationApi } from '../../../src/renderer/src/lib/toolkit-configuration-api'
 import { createRendererSessionEvents } from '../../../src/renderer/src/lib/session-events'
 import { useAppStore } from '../../../src/renderer/src/store'
@@ -52,7 +53,12 @@ w.toolkitScene = {
   ready: true, setup, attachments, writes, events, toolkitCalls, surface, display: () => useAppStore.getState().config?.toolkit, facts: () => bridge.facts(),
   holdSave: () => bridge.holdSave(), saveHeld: () => bridge.saveHeld(), releaseSave: () => bridge.releaseSave(),
   terminalObservation: () => readTerminalViewObservation({regionId:'toolkit-original-region',sessionId:session.id,runId:session.control.run.runId}),
-  terminalReplay: async () => { const attachment=[...attachments as any[]].reverse().find(value=>value.session.control.run.runId===session.control.run.runId);if(!attachment)throw Error('No actual Terminal consumer attachment');return await api.sessions.replay(attachment.attachmentId,0) },
+  terminalReplay: async () => {
+    const attachment = [...attachments as any[]].reverse().find(value => value.session.control.run.runId === session.control.run.runId)
+    if (!attachment) throw Error('No actual Terminal consumer attachment')
+    const result = await api.sessions.replay(attachment.attachmentId, 0)
+    return { ...result, text: terminalReplayText(result) }
+  },
   scriptValue: async () => { const models=(await loader.init()).editor.getModels();if(models.length!==1)throw Error('Expected one selected actual model');return models[0]!.getValue() },
   models: async () => (await loader.init()).editor.getModels().map(model => ({uri:model.uri.toString(),scheme:model.uri.scheme,authority:model.uri.authority,path:model.uri.path,disposed:model.isDisposed()})),
   unrelated: () => { const current=useAppStore.getState(),sample=current.sessions[0]!;const unrelated=Array.from({length:128},(_,index)=>({...sample,id:`cost-unrelated-${index}`,control:sample.control.kind==='agent'?{...sample.control,agentSessionId:`cost-unrelated-${index}`,run:{runId:`cost-run-${index}`}}:{...sample.control,runId:`cost-run-${index}`,run:{runId:`cost-run-${index}`}},latestOutputBytes:index+1}));useAppStore.setState({sessions:[...current.sessions.filter(value=>!value.id.startsWith('cost-unrelated-')), ...unrelated]}) },
