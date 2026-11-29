@@ -9,7 +9,7 @@ import type { AgentSessionHistoryQuestionAnswer } from '@agentmux/core'
 import { parseAgentInputMoteSource } from '@agentmux/core/mote-input-source'
 import { parseMobileMoteMainInput } from '../conversation/mote-main-input'
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
-import { collectDraftGeneration, confirmDraftPublication, draftPageIndex, hasPreparedDrafts, publishDraftPages, readDraftPage, storedDraftPages, unconfirmedDraftText, type DeviceStorage, type DraftPageIndex, type TextBucket, type TextValue, type PreparedDraft } from './device-draft-pages'
+import { isTextBucket, collectDraftGeneration, confirmDraftPublication, draftPageIndex, hasPreparedDrafts, publishDraftPages, readDraftPage, storedDraftPages, unconfirmedDraftText, type DeviceStorage, type DraftPageIndex, type TextBucket, type TextValue, type PreparedDraft } from './device-draft-pages'
 import { DeviceProjectionError, withDeviceStorageLock, DEVICE_WORKFACE_KEY } from './device-storage-lock'
 import { parseMobileGoalOperationRecord, type MobileGoalOperationRecord } from './goal-operation-record'
 import { validateDeliveryLogId } from '@agentmux/core/delivery-attempt'
@@ -33,10 +33,13 @@ export type Navigation = { selectedSessionId: string | null; hostUrl: string; pa
 export type DraftRecord = { version: 1; drafts: Array<[string, string]>;
   /** Exact Mote text addresses in this Device/Host record, independent of late Runtime discovery. */
   moteTextSources?: Array<[string, string]>;
+  /** Immutable text pages for unsent attachment messages, separate from the live editor. */
+  attachmentDrafts?: Array<[string, string]>;
   attempts: Array<[string, Omit<PromptAttempt, 'message'>]>;
   responses: Array<[string, Omit<ResponseAttempt, 'message' | 'receipt'>]>; questions?: Array<[string, MobileQuestionReplyAttempt]>;
   questionDrafts?: Array<[string, AgentSessionHistoryQuestionAnswer[]]>; conflicts?: ConversationConflict[] }
-export type ConversationBucket = 'drafts' | 'attempts' | 'responses' | 'questions' | 'questionDrafts' | 'moteTextSources'
+export const conversationBuckets = ['drafts', 'attempts', 'responses', 'questions', 'questionDrafts', 'moteTextSources', 'attachmentDrafts'] as const
+export type ConversationBucket = typeof conversationBuckets[number]
 export type ConversationValue = string | Omit<PromptAttempt, 'message'> | Omit<ResponseAttempt, 'message' | 'receipt'> | MobileQuestionReplyAttempt | AgentSessionHistoryQuestionAnswer[]
 export type ConversationEdit = { bucket: ConversationBucket; key: string; expected?: ConversationValue | undefined; next?: ConversationValue | undefined }
 /** Only unsaved draft text can follow an explicit device-record replacement. */
@@ -119,11 +122,23 @@ function entries(value: unknown): Array<[string, unknown]> {
   return value
 }
 function body(value: unknown): value is string { return typeof value === 'string' && new TextEncoder().encode(value).byteLength <= 65536 }
+export type AttachmentDraft = {
+  sessionId: string; hostId: string; runtimeId: string; runId: string; uploadIds: string[]; body: string
+}
+export function readAttachmentDraft(value: unknown): AttachmentDraft {
+  if (typeof value !== 'string') throw invalid()
+  const draft = record(JSON.parse(value), ['sessionId', 'hostId', 'runtimeId', 'runId', 'uploadIds', 'body'])
+  const ids = draft.uploadIds
+  if (!id(draft.sessionId) || !id(draft.hostId) || !id(draft.runtimeId) || !id(draft.runId) || !body(draft.body) ||
+      !Array.isArray(ids) || !ids.length || ids.length > MAX_ENTRIES || !ids.every(id) || new Set(ids).size !== ids.length) throw invalid()
+  return draft as AttachmentDraft
+}
 export function parseDraftRecord(value: unknown): DraftRecord {
-  const v = record(value, ['version', 'drafts', 'attempts', 'responses', ...['conflicts', 'questions', 'questionDrafts', 'moteTextSources'].filter(key => Object.hasOwn(value ?? {}, key))])
+  const v = record(value, ['version', 'drafts', 'attempts', 'responses', ...['conflicts', 'questions', 'questionDrafts', 'moteTextSources', 'attachmentDrafts'].filter(key => Object.hasOwn(value ?? {}, key))])
   if (v.version !== 1) throw invalid()
   const drafts = entries(v.drafts), attempts = entries(v.attempts), responses = entries(v.responses)
   for (const [, draft] of drafts) if (!body(draft)) throw invalid()
+  if (v.attachmentDrafts !== undefined) for (const [, draft] of entries(v.attachmentDrafts)) readAttachmentDraft(draft)
   if (v.moteTextSources !== undefined) for (const [, source] of entries(v.moteTextSources)) {
     if (!id(source)) throw invalid()
     let key: unknown
@@ -250,7 +265,7 @@ export function parseDraftRecord(value: unknown): DraftRecord {
     if (!Array.isArray(v.conflicts)) throw invalid()
     for (const item of v.conflicts) {
       const c = record(item, ['bucket', 'key', 'value'])
-      if (!['drafts', 'attempts', 'responses', 'questions', 'questionDrafts', 'moteTextSources'].includes(String(c.bucket)) || !id(c.key)) throw invalid()
+      if (!conversationBuckets.some(bucket => bucket === c.bucket) || !id(c.key)) throw invalid()
       parseDraftRecord({ version: 1, drafts: [], attempts: [], responses: [], [String(c.bucket)]: [[c.key, c.value]] })
     }
   }
@@ -480,8 +495,8 @@ export class DeviceWorkfaceStore {
     if (value === undefined) rows.splice(at, 1)
     else if (at < 0) rows.push([key, value])
     else rows[at] = [key, value]
-    if (!rows.length && bucket === 'moteTextSources') {
-      const { moteTextSources: _removed, ...rest } = conversation
+    if (!rows.length && bucket !== 'drafts') {
+      const { [bucket]: _removed, ...rest } = conversation
       return rest
     }
     if (rows.length > MAX_ENTRIES) throw invalid()
@@ -963,7 +978,7 @@ export class DeviceWorkfaceStore {
   editConversation(edits: ConversationEdit[], recordId: string | null, focusedText = false): Promise<ConversationCommit> {
     const captured = structuredClone(edits)
     const text = captured.length > 0 && captured.length <= 2 && new Set(captured.map(edit => edit.bucket)).size === captured.length &&
-      captured.every(edit => (edit.bucket === 'drafts' || edit.bucket === 'moteTextSources') && (edit.next === undefined || typeof edit.next === 'string'))
+      captured.every(edit => isTextBucket(edit.bucket) && (edit.next === undefined || typeof edit.next === 'string'))
     const change = (value: DeviceWorkface) => {
       if (!text) return this.applyConversationEdits(value, captured, recordId)
       let conversation = value.conversation

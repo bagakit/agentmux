@@ -15,7 +15,7 @@ import { readMobileConversationSession, type MobileConversationMetadata } from '
 import type { ConfirmedAttachmentPrompt } from './attachments'
 import type { MobileTextDraft } from './mote-composer'
 import { useMobileWebDispatchedOperations, useMobileWebUpdatePendingAction } from '../mobile-web/update-safety'
-import { getDeviceWorkface } from '../recovery/device-workface'
+import { getDeviceWorkface, type AttachmentDraft } from '../recovery/device-workface'
 import { sameMotePreferencesTarget, sameMoteQuickDefaults } from '@agentmux/core/mote-preferences'
 import { agentPromptSubmissionOutcome, moteThreadLaunchReceipt, parseMoteDialogueResult, sameMoteDialogue, type MoteDialogueInputInspection } from '@agentmux/core/mote-dialogue'
 import { inspectMobileMoteMain, submitMobileMoteMain, type MobileMoteMainInput, type MobileMoteRolloverQuery } from './mote-main-input'
@@ -111,6 +111,7 @@ type MobilePromptControllerOptions = {
   refresh: (includeMetadata?: boolean) => Promise<unknown>
 }
 export type MobilePromptPreparation = {
+  selection?: Omit<AttachmentDraft, 'body'>
   prepare(body: string): Promise<string>
   /** Stop only this undispatched preparation; an original upload already requested is retained. */
   cancel?(): void
@@ -569,6 +570,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     const originalMoteSource = frozenMoteSource ? structuredClone(frozenMoteSource) : undefined
     const exact = scopedAttempt(selectedKey)
     const originalVisit = captureThreadVisit()
+    const editRevision = draftEdits.current
     const initialBody = originalBody?.draft ?? (selectedKey === draftKey ? textDrafts.get(textDraftKey) : drafts.current.get(selectedKey)) ?? ''
     if (!originalBody && !moteDirectAgent && moteMainIssue && !(exact?.moteMain && exact.phase === 'unknown' && exact.draft === initialBody)) {
       setPreparationIssue({ client, sessionId: agentSessionId, message: moteMainIssue })
@@ -630,10 +632,20 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       }
     }
     preparingKeys.current.set(selectedKey, preparing); redraw(value => value + 1)
+    let frozenKey: string | undefined
     if (preparation) {
       try {
         if (!client || !agentSessionId) throw new Error('对话连接还没确认，这次没有发送。')
         const source = client, id = agentSessionId, runtimeId = source.runtimeOwnerIdentity?.()?.runtimeId ?? null
+        // Keep a device draft only. No Core input exists until the complete message takes custody.
+        if (preparation.selection && initialBody) {
+          const frozen = JSON.stringify({ ...preparation.selection, body: initialBody })
+          const prior = [...local.attachmentDrafts.forSession(id)].find(([, value]) => value === frozen)
+          frozenKey = prior?.[0] ?? randomClientRequestId()
+          if (!await local.saveAttachmentDraft(frozenKey, undefined, frozen) || local.attachmentDrafts.get(frozenKey) !== frozen)
+            throw new Error('附件正文还没存好，这次没有发送。请保留当前页面，重试保存后再发送。')
+          if (preparing.cancelled || !mounted.current) { endPreparation(); return }
+        }
         const selected = await readSession(source, id)
         if (!mounted.current || preparing.cancelled || current.current.client !== source || current.current.agentSessionId !== id || source.runtimeOwnerIdentity?.()?.runtimeId !== runtimeId ||
             session && (session.hostId !== selected.hostId || session.run.runId !== selected.run.runId)) throw new Error('这条带附件的消息所在的页面、对话或 Mac 已改变，这次没有发送。')
@@ -699,7 +711,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
           ? JSON.stringify(['refused-prompt', originalId, replaced.operationId])
           : retainedPromptKey(originalId, replaced.operationId), replaced)
       }
-      producers.current.set(original, { key: selectedKey, revision: draftEdits.current })
+      producers.current.set(original, { key: selectedKey, revision: editRevision })
       attempts.current.set(originalKey, original)
       let stage = 'client-validation'
       let rpcRequested = false
@@ -747,8 +759,10 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
           afterSubmissionId: original.request?.condition.afterSubmissionId ?? null,
           conditionAvailable: Boolean(original.request), execution: explicit ? 'immediate' : 'default' })
         const preparedTextKey = original.textSource?.key ?? originalKey
-        if (preparation && textDrafts.get(preparedTextKey) === initialBody) { textDrafts.set(preparedTextKey, body); textDraft?.notify() }
-        if (!await local.save()) throw new Error('这台手机上的工作面已被替换，这次没有发送。')
+        if (preparation && editRevision === draftEdits.current && textDrafts.get(preparedTextKey) === initialBody) { textDrafts.set(preparedTextKey, body); textDraft?.notify() }
+        // One owner transaction replaces the unsent text and references with the complete attempt.
+        if (frozenKey) local.attachmentDrafts.delete(frozenKey)
+        if (!await local.save(frozenKey ? 'durable' : undefined)) throw new Error('消息还没存好，这次没有发送。请核对设备记录。')
         redraw(value => value + 1)
         if (attempts.current.get(originalKey) !== original) throw new Error('另一个页面已保存这条消息，这次没有发送。请核对两份正文。')
         await assertPreparedTarget()

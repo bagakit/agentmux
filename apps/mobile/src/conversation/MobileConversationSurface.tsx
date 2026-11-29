@@ -63,7 +63,7 @@ import { mobileInteractionLabels } from '../presentation/interaction'
 import { readMobileConversationSession } from './mobile-conversation-session'
 import type { MobileConversationStatus } from './MobileConversationStatus'
 import { MobileComposerSource, mobileSessionComposerSource, useMobileMoteComposer } from './mote-composer'
-import { getDeviceWorkface } from '../recovery/device-workface'
+import { readAttachmentDraft, getDeviceWorkface } from '../recovery/device-workface'
 import { mobilePostureIntentKey, mobilePostureSelectionKey, type MobilePostureIntent } from '../recovery/posture-intents'
 
 const inShellSlot = (target: HTMLElement | null | undefined, node: ReactNode) =>
@@ -543,6 +543,11 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const hasAttempts = showAttempt || retainedAttempts.length > 0
   const currentPage = reading.pageOwner?.client === client && reading.pageOwner?.agentSessionId === agentSessionId
   const runtimeId = client?.runtimeOwnerIdentity?.()?.runtimeId
+  const unsent = !preparing && agentSessionId && runtimeId && session?.hostId
+    ? [...local.attachmentDrafts.forSession(agentSessionId)].flatMap(([key, encoded]) => {
+      const saved = readAttachmentDraft(encoded)
+      return saved.runtimeId === runtimeId && saved.hostId === session.hostId ? [{ key, encoded, saved }] : []
+    }) : []
   const adoptedGroups = useMemo(() => {
     const projection = reading.projection, sourceHostId = projection?.timeline.reference?.hostId
     if (!hasAttempts || !currentPage || !agentSessionId || !projection || !sourceHostId) return new Set<string>()
@@ -860,6 +865,25 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           ? <details><summary>{preparationIssue}</summary><p className="mobile-compact-notice__detail">{preparationDetail}</p></details>
           : <p>{preparationIssue}</p>}</MobileNotice> : null}
         {attempt && showAttempt && !representedByConversation(attempt) ? renderPromptAttempt([attemptKey, attempt]) : null}
+        {unsent.length ? <details className="mobile-retained-prompts">
+          <summary>未发送的附件正文 · {unsent.length} 条</summary>
+          {unsent.map(({ key, encoded, saved }) => <div key={key} className="mobile-send-status">
+            <div className="mobile-send-status__diagnosis">
+              <pre>{saved.body}</pre>
+              <button type="button" onClick={() => { void platform.copyText(saved.body, error => setCopyNotice(errorMessage(error)))
+                .then(copied => { if (copied) setCopyNotice('已复制原文。') }) }}>复制原文</button>
+              <details><summary>原附件 · {saved.uploadIds.length} 个</summary>
+                <p>运行 <code>{saved.runId}</code></p>
+                {saved.uploadIds.map(id => <p key={id}>上传 <code>{id}</code></p>)}
+              </details>
+              <details><summary>移除这份原文</summary>
+                <p>当前草稿和附件保留，移除的原文无法恢复。</p>
+                <button type="button" onClick={() => { void local.saveAttachmentDraft(key, encoded, undefined)
+                  .then(saved => setCopyNotice(saved ? '已移除原文。' : '移除未确认，请核对设备记录。')) }}>确认移除原文</button>
+              </details>
+            </div>
+          </div>)}
+        </details> : null}
         {visibleRetainedAttempts.length ? <details className="mobile-retained-prompts"><summary>保留的消息 ({visibleRetainedAttempts.length})</summary>
           {visibleRetainedAttempts.map(renderPromptAttempt)}
         </details> : null}

@@ -4,7 +4,8 @@ import type { AgentInputMoteSource, AgentInputSubmissionReceipt, AgentInputWaitR
 import type { AgentPromptCondition } from '@agentmux/core/prompt-condition'
 import { sessionInputGroupId } from '@agentmux/core/conversation'
 import { DeviceProjectionError } from '../recovery/device-storage-lock'
-import { DeviceWorkfaceRecordChangedError, getDeviceWorkface, type ConversationBucket, type ConversationCommit, type ConversationConflict, type ConversationEdit, type ConversationValue, type DraftRecord, type DeviceWorkface, type UnstoredConversationDraft } from '../recovery/device-workface'
+import { isTextBucket, type TextBucket } from '../recovery/device-draft-pages'
+import { readAttachmentDraft, DeviceWorkfaceRecordChangedError, getDeviceWorkface, conversationBuckets, type ConversationCommit, type ConversationConflict, type ConversationEdit, type ConversationValue, type DraftRecord, type DeviceWorkface, type UnstoredConversationDraft } from '../recovery/device-workface'
 
 export type PromptAttempt = {
   operationId: string
@@ -193,8 +194,10 @@ export function visiblePromptAttempts(attempts: SessionIntents<PromptAttempt>, s
 /** Device-owned drafts and original intent guards only. No credentials, message log or send queue. */
 export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'setItem'>) {
   const drafts = new Map<string, string>(), moteTextSources = new Map<string, string>(), attempts = new SessionIntents<PromptAttempt>(promptIntentScopes), responses = new SessionIntents<ResponseAttempt>(), questions = new SessionIntents<MobileQuestionReplyAttempt>(), questionDrafts = new Map<string, AgentSessionHistoryQuestionAnswer[]>()
+  const attachmentDrafts = new SessionIntents<string>((_, encoded) => [readAttachmentDraft(encoded).sessionId])
+  const textValues = { drafts, moteTextSources, attachmentDrafts }
   const owner = getDeviceWorkface(storage)
-  const state = { drafts, moteTextSources, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
+  const state = { drafts, moteTextSources, attachmentDrafts, saveAttachmentDraft, attempts, responses, questions, questionDrafts, conflicts: [] as ConversationConflict[], canSave: true, notice: null as string | null, save, saveText, exportBackup, exportCommittedBackup: () => owner.exportCommittedBackup(exportBackup), unstoredDraftEdits, recordChanged: false,
     get saveIssue() { return owner.snapshotIssue() },
     get hasUnconfirmedSave() { return pendingSaves > 0 || saveRevision !== durableRevision } }
   let baseline: DraftRecord = { version: 1, drafts: [], attempts: [], responses: [] }
@@ -205,7 +208,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   let saveRevision = 0, durableRevision = 0, pendingSaves = 0
   // Edit identity only: a late whole-save callback cannot replace newer text,
   // including an edit back to the same string. Durable data remains in the original baselines.
-  const textEdits = new Map<string, { bucket: 'drafts' | 'moteTextSources'; key: string; intent: object; acknowledged: number }>()
+  const textEdits = new Map<string, { bucket: TextBucket; key: string; intent: object; acknowledged: number }>()
   try {
     if (snapshot.issue) {
       state.canSave = owner.canRetrySave()
@@ -221,6 +224,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       const savedDrafts = value.drafts, savedAttempts = value.attempts, savedResponses = value.responses
       for (const [key, draft] of savedDrafts) drafts.set(key, draft as string)
       for (const [scope, key] of value.moteTextSources ?? []) moteTextSources.set(scope, key)
+      for (const [key, encoded] of value.attachmentDrafts ?? []) attachmentDrafts.set(key, encoded)
       for (const [key, item] of savedAttempts) {
         const intent = item as PromptAttempt, status = intent.phase === 'sending' ? 'unknown' : intent.phase
         attempts.set(key, { ...intent, phase: status, message: restoredMessage(status) })
@@ -239,6 +243,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   function serialize(): DraftRecord {
       const record: DraftRecord = { version: 1, drafts: [...drafts],
         ...(moteTextSources.size ? { moteTextSources: [...moteTextSources] } : {}),
+        ...(attachmentDrafts.size ? { attachmentDrafts: [...attachmentDrafts] } : {}),
         attempts: [...attempts].map(([key, intent]) => [key, {
           operationId: intent.operationId, runId: intent.runId,
           // Failed original bodies are retained for explicit retry. Confirmed bodies
@@ -270,7 +275,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   }
   function changesSince(beforeRecord: DraftRecord, captured: DraftRecord): ConversationEdit[] {
     const edits: ConversationEdit[] = []
-    for (const bucket of ['drafts', 'attempts', 'responses', 'questions', 'questionDrafts', 'moteTextSources'] as ConversationBucket[]) {
+    for (const bucket of conversationBuckets) {
       const before = new Map<string, ConversationValue>(beforeRecord[bucket] ?? []), after = new Map<string, ConversationValue>(captured[bucket] ?? [])
       for (const key of new Set([...before.keys(), ...after.keys()])) {
         if (JSON.stringify(before.get(key)) !== JSON.stringify(after.get(key))) edits.push({ bucket, key, expected: before.get(key), next: after.get(key) })
@@ -292,20 +297,21 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       // Do not erase edits made while saving. Replace a conflicted attempt object,
       // so its pending callback cannot mistake it for the canonical original.
       const current = serialize()
-      for (const bucket of ['drafts', 'attempts', 'responses', 'questions', 'questionDrafts', 'moteTextSources'] as ConversationBucket[]) {
+      for (const bucket of conversationBuckets) {
         const before = new Map<string, ConversationValue>(captured[bucket] ?? []), now = new Map<string, ConversationValue>(current[bucket] ?? [])
         const disk = new Map<string, ConversationValue>(saved[bucket] ?? [])
         for (const key of new Set([...before.keys(), ...disk.keys()])) {
-          if (bucket === 'drafts' || bucket === 'moteTextSources') {
+          if (isTextBucket(bucket)) {
             const text = textEdits.get(bucket + ':' + key)
             if (text && text.acknowledged <= revision) text.acknowledged = revision
             if (text?.intent !== capturedTextEdits.get(bucket + ':' + key)) continue
           }
           if (JSON.stringify(now.get(key)) !== JSON.stringify(before.get(key))) continue
           const value = disk.get(key)
-          if (bucket === 'drafts') { if (value === undefined) drafts.delete(key); else drafts.set(key, value as string) }
-          else if (bucket === 'moteTextSources') { if (value === undefined) moteTextSources.delete(key); else moteTextSources.set(key, value as string) }
-          else if (bucket === 'attempts') {
+          if (isTextBucket(bucket)) {
+            if (value === undefined) textValues[bucket].delete(key)
+            else if (value !== now.get(key)) textValues[bucket].set(key, value as string)
+          } else if (bucket === 'attempts') {
             if (JSON.stringify(value) === JSON.stringify(now.get(key))) continue
             if (value === undefined) attempts.delete(key)
             else { const intent = value as Omit<PromptAttempt, 'message'>, phase = intent.phase === 'sending' ? 'unknown' : intent.phase; attempts.set(key, { ...intent, phase, message: restoredMessage(phase) }) }
@@ -333,9 +339,16 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
   }
   /** A text edit owns these exact keys, not a snapshot of other input intents. */
   function saveText(key: string, expected: string | undefined, source?: { key: string; expected: string | undefined; next: string }): Promise<boolean> {
+    return saveTextEdits([{ bucket: 'drafts', key, expected, next: drafts.get(key) },
+      ...(source ? [{ bucket: 'moteTextSources' as const, ...source }] : [])])
+  }
+  function saveAttachmentDraft(key: string, expected: string | undefined, next: string | undefined) {
+    if (next === undefined) attachmentDrafts.delete(key)
+    else attachmentDrafts.set(key, next)
+    return saveTextEdits([{ bucket: 'attachmentDrafts', key, expected, next }], 'durable')
+  }
+  function saveTextEdits(edits: { bucket: TextBucket; key: string; expected: string | undefined; next: string | undefined }[], requirement?: 'durable') {
     const revision = ++saveRevision, expectedRecordId = recordId, token = {}
-    const edits = [{ bucket: 'drafts' as const, key, expected, next: drafts.get(key) },
-      ...(source ? [{ bucket: 'moteTextSources' as const, ...source }] : [])]
     for (const edit of edits) {
       const address = edit.bucket + ':' + edit.key, previous = textEdits.get(address)
       if (previous) previous.intent = token
@@ -345,7 +358,7 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
     try { operation = owner.editConversation(edits, recordId, true) } catch (error) { operation = Promise.reject(error) }
     return acknowledge(operation, revision, expectedRecordId, saved => {
       for (const edit of edits) {
-        const values = edit.bucket === 'drafts' ? drafts : moteTextSources
+        const values = textValues[edit.bucket]
         const text = textEdits.get(edit.bucket + ':' + edit.key)!
         if (text.acknowledged > revision) continue
         const value = saved[edit.bucket]?.find(([key]) => key === edit.key)?.[1]
@@ -357,9 +370,9 @@ export function createLocalDrafts(storage?: () => Pick<Storage, 'getItem' | 'set
       }
       // Only the acknowledged text fields advance; other input intents still
       // require the original complete save before an explicit send.
-    })
+    }, requirement)
   }
-  function withText(record: DraftRecord, bucket: 'drafts' | 'moteTextSources', key: string, value: string | undefined): DraftRecord {
+  function withText(record: DraftRecord, bucket: TextBucket, key: string, value: string | undefined): DraftRecord {
     if (record[bucket]?.find(([id]) => id === key)?.[1] === value) return record
     const others = (record[bucket] ?? []).filter(([id]) => id !== key)
     return { ...record, [bucket]: value === undefined ? others : [...others, [key, value]] }

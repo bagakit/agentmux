@@ -354,7 +354,12 @@ export function MobileAttachments({ owner: providedOwner, client, session, agent
         throw new Error('这条带附件的消息所在的对话、Mac 或工作面已改变，这次没有发送。')
       }
     }
+    const first = selected[0]
     return {
+      ...(first && originalSelection ? { selection: {
+        sessionId: first.identity.agentSessionId, runtimeId: first.runtimeId, hostId: first.identity.hostId,
+        runId: first.identity.expectedRun.runId, uploadIds: selected.map(item => item.identity.operationId)
+      } } : {}),
       cancel() { cancelled = true },
       async prepare(body) {
         assertOriginal()

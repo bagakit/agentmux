@@ -2,7 +2,7 @@ import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { DEVICE_WORKFACE_KEY } from './device-storage-lock'
 
 export type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem' | 'key' | 'length'>>
-export type TextBucket = 'drafts' | 'moteTextSources'
+export type TextBucket = 'drafts' | 'moteTextSources' | 'attachmentDrafts'
 export type TextValue = { bucket: TextBucket; key: string; value: string | null; restoreBase?: boolean; added?: boolean }
 type DraftPage = [TextBucket, string, string | null, number]
 const format = 'agentmux.mobile-draft-pages.v1'
@@ -12,7 +12,8 @@ const prefix = DEVICE_WORKFACE_KEY + '/'
 const uncertain = DEVICE_WORKFACE_KEY + '.unconfirmed/'
 const token = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{1,128}$/.test(value)
 const address = (bucket: TextBucket, key: string) => JSON.stringify([bucket, key])
-const validAddress = (bucket: unknown, key: unknown) => (bucket === 'drafts' || bucket === 'moteTextSources') && typeof key === 'string' && key.length > 0 && key.length <= 256
+export const isTextBucket = (bucket: unknown): bucket is TextBucket => bucket === 'drafts' || bucket === 'moteTextSources' || bucket === 'attachmentDrafts'
+const validAddress = (bucket: unknown, key: unknown) => isTextBucket(bucket) && typeof key === 'string' && key.length > 0 && key.length <= 256
 const unreadable = () => new Error('设备工作面的草稿索引或原始数据页暂不可读。')
 
 export function draftPageIndex(value: unknown): DraftPageIndex | undefined {
