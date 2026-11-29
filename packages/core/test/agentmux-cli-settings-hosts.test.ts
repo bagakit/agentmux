@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { AgentMuxControlServer, parseAgentMuxControlRequest, parseAgentMuxControlReceipt } from '../src/control-host.js'
-import { AGENTMUX_CONTROL_SCHEMA_VERSION, AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, type AgentMuxControlRequest } from '../src/control.js'
+import { AGENTMUX_CONTROL_SCHEMA_VERSION, AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, type AgentMuxControlRequest, type AgentMuxControlResult } from '../src/control.js'
 import { settingsCliCommand as parseSettingsCommand } from './helpers/settings-command.js'
 
 const exec = promisify(execFile), cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? fileURLToPath(new URL('../bin/amux', import.meta.url))
@@ -18,7 +18,7 @@ const seen: AgentMuxControlRequest[] = []
 const saved = { id: '--help', connection: 'literal current route' }
 beforeEach(async () => {
   root = await mkdtemp(fixturePath("tmp/amux-hosts-cli-")); seen.splice(0)
-  server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], async execute(request) {
+  server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: () => [], async execute(request): Promise<AgentMuxControlResult> {
     seen.push(request)
     if (request.operation === 'settings.hosts.create') return { operation: request.operation, host: request.value }
     if (request.operation === 'settings.hosts.configure' || request.operation === 'settings.hosts.update') return { operation: request.operation, host: request.candidate }

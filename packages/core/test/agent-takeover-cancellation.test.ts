@@ -4,7 +4,7 @@ import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import { spawn } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, assert, expect, it, vi } from 'vitest'
 import { createTakeoverOwnerFixture } from './helpers/source-takeover-owner.js'
 import { hostedTestClient } from './helpers/hosted-runtime-port.js'
 import { AgentMuxClient } from '../src/client.js'
@@ -143,6 +143,7 @@ it('preserves the original cancellation through a public layout commit and refus
   const { state: before } = await f.rpc.call('space.state', {})
   const graph = structuredClone(before!.graph)
   const cancellation = before!.graph.resources[TAKEOVER_CANCELLATION_RESOURCE]
+  assert.isDefined(cancellation)
   delete graph.resources[TAKEOVER_CANCELLATION_RESOURCE]
   graph.resources['region:original-region'] = { draft: 'Saved without a copy of the internal owner record.', workspaceId: 'project-a' }
   const { state: saved } = await f.rpc.call('space.commit', { expectedRevision: before!.revision, graph })
