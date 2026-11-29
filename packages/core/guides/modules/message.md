@@ -19,7 +19,9 @@ when: "Browse original A2A messages, inspect delivery, manage pending input or r
   If you handled A and C but still need B, make one call:
   `amux message inbox handled --message-id A --message-id C`.
   This leaves B and later arrivals pending. The CLI supplies your current Run and operation ID.
-  Skip MIDs with `notification.handledAt`. Already submitted notices need no extra call to stop a wake.
+  Skip MIDs with `notification.handledAt` or a submitted automatic notice (`mode: idle`).
+  A submitted manual notice (`mode: steer`) can overlap a pending automatic reminder.
+  Include that MID in your batch if you have handled it.
   Leave previews, partial reads and unresolved items alone. Never clear the Inbox by default.
 - **Check the receipt.** Inspect `result.items`. An `in-flight` or `submitted` notice may still arrive.
   Reuse what you already processed. Reading, replying and `message inbox ack` leave reminder eligibility
