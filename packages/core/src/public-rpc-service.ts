@@ -1042,11 +1042,17 @@ export class AgentMuxRpcService {
     // A remote Store keeps its local Host facts. The configured Host ID is only our route.
     return (await client.readAgentSessions()).filter(session => session.hostId === (client.forwardRpc ? 'local' : hostId))
   }
-  private async owner(id: string, exactOnly = false, hostId?: string, read: InputIntakeRead = operation => operation()) {
+  private async owner(id: string, exactOnly = false, hostId?: string, read?: InputIntakeRead) {
     // A Session ID is unique within its Host. Only an explicit route can narrow
     // the durable point reads needed to detect duplicate identities across Hosts.
     const scopes = (await this.clients(hostId)).filter(scope => hostId === undefined || scope.hostId === hostId)
+    return this.ownerIn(scopes, id, exactOnly, read)
+  }
+  private async ownerIn(scopes: readonly AgentMuxRpcCoreClient[], id: string, exactOnly: boolean,
+    read: InputIntakeRead = operation => operation(), confirmedAbsent?: AgentMuxRpcCoreClient) {
     const exact = await Promise.allSettled(scopes.map(async scope => {
+      // An exact miss still participates in prefix discovery below.
+      if (scope === confirmedAbsent) return null
       if (this.endpointUnverified(scope.client)) throw new AgentMuxError('The exact Session owner is unverified.', 'RUNTIME_UNAVAILABLE')
       const session = await read(() => scope.client.readAgentSession(id))
       if (!session) return null
@@ -1176,6 +1182,7 @@ export class AgentMuxRpcService {
         'Caller identity does not belong to this exact semantic Host.', 'AGENT_CAPABILITY_INVALID')
       return { ...scope, agentSessionId, capability, session, unavailable }
     }
+    let confirmedAbsent: AgentMuxRpcCoreClient | undefined
     if (scopes.length === 1 && !this.endpointUnverified(scopes[0]!.client)) {
       try {
         // A single confirmed endpoint already fixes the route.
@@ -1191,9 +1198,13 @@ export class AgentMuxRpcService {
       const local = scopes.filter(scope => scope.hostId === 'local')
       if (local.some(scope => this.endpointUnverified(scope.client))) throw new AgentMuxError(
         'The local caller owner is unconfirmed. Restore the original Host connection and retry without forwarding credentials.', 'RUNTIME_UNAVAILABLE')
-      if (local.length === 1 && await local[0]!.client.readAgentSession(agentSessionId)) return await authorize(local[0]!)
+      if (local.length === 1) {
+        if (await local[0]!.client.readAgentSession(agentSessionId)) return await authorize(local[0]!)
+        confirmedAbsent = local[0]
+      }
     }
-    const owner = await this.owner(agentSessionId, exactOnly)
+    // A newly configured endpoint cannot join an in-flight caller authorization.
+    const owner = await this.ownerIn(scopes, agentSessionId, exactOnly, undefined, confirmedAbsent)
     // The claim must be exact. A capability cannot authenticate an ambiguous/prefix identity.
     if (owner.agentSessionId !== agentSessionId) throw new AgentMuxError('Caller Session ID must be exact.', 'AGENT_CAPABILITY_INVALID')
     return await authorize(owner, owner.unavailable)
