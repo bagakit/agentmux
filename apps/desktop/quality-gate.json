@@ -206,7 +206,12 @@
     "member-replay-payload": "apps/desktop/test/source-member-workface.test.tsx",
     "focus-map-selection": "apps/desktop/test/collaboration-canvas-product.test.tsx",
     "focus-navigation-preview": "apps/desktop/test/focus-navigation-preview.test.tsx",
-    "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts"
+    "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts",
+    "focus-timeline-order": "apps/desktop/test/focus-timeline-order-stability.test.tsx",
+    "conversation-page-retry": "apps/desktop/test/conversation-source-page-retry.test.tsx",
+    "conversation-submission-read": "apps/desktop/test/conversation-submission-reading.test.tsx",
+    "conversation-view-admission": "apps/desktop/test/conversation-reader-cutover.test.tsx",
+    "conversation-source-retry": "apps/desktop/test/conversation-source-retry.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -308,7 +313,10 @@
       "terminal-replay-payload",
       "member-replay-payload",
       "focus-map-selection",
-      "focus-navigation-preview"
+      "focus-navigation-preview",
+      "focus-timeline-order",
+      "conversation-page-retry",
+      "conversation-view-admission"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -459,7 +467,12 @@
       "terminal-input-authority",
       "focus-device-demand",
       "focus-map-selection",
-      "focus-navigation-preview"
+      "focus-navigation-preview",
+      "focus-timeline-order",
+      "conversation-page-retry",
+      "conversation-submission-read",
+      "conversation-view-admission",
+      "conversation-source-retry"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -485,5 +498,5 @@
       "semantic-owner-survival"
     ]
   },
-  "revision": "89ae5999e510a45500ab17a87af17d5564a18593086299b5ca722ce589a44238"
+  "revision": "86a23f212d7b7840bbf32fc2458235d50eb892bae2cebd9d8b4bf88afab42860"
 }
