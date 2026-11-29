@@ -20,14 +20,19 @@
 .conversation-landmark__issue { color: var(--amber); overflow-wrap: anywhere; }
 .conversation-landmark__pending { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .conversation-landmark__pending p { flex-basis: 100%; }
-.conversation-landmark__list { display: grid; gap: 2px; }
+.conversation-landmark:has(> .conversation-landmark__list) { display: flex; flex-direction: column; width: 390px; max-height: min(640px, var(--conversation-landmark-available-height, calc(100vh - 20px))); padding: var(--sp-4); }
+.conversation-landmark__list { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: var(--sp-3); overflow: auto; overscroll-behavior: contain; padding: 3px; margin: -3px; }
 .conversation-landmark__row { display: flex; align-items: center; min-width: 0; gap: var(--sp-1); }
+.conversation-landmark__row + .conversation-landmark__row { border-top: 1px solid var(--line-soft); padding-top: var(--sp-2); }
 .conversation-landmark__row > form { flex: 1; padding: var(--sp-1) 0; }
-.conversation-landmark__destination { display: grid; flex: 1; min-width: 0; gap: 2px; padding: 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
-.conversation-landmark__destination:hover { background: var(--surface-2); }
-.conversation-landmark__destination > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.conversation-landmark__destination small { color: var(--text-3); font-size: var(--fs-meta); }
-.conversation-landmark > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-2); color: var(--text-3); }
+.conversation-landmark__destination { display: flex; align-items: center; min-width: 0; gap: var(--sp-2); padding: 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.conversation-landmark__destination:hover { background: var(--wash-1); }
+.conversation-landmark__destination > svg { flex: none; color: var(--blue); }
+.conversation-landmark__destination > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; margin-inline-end: var(--sp-3); }
+.conversation-landmark__destination small { flex: none; color: var(--text-2); font-size: var(--fs-meta); }
+.conversation-landmark__row:has(> .recall-card-capture > [data-shows-bookmark]) > .conversation-landmark__destination > span { display: none; }
+.conversation-landmark > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-3); border-top: 1px solid var(--line-soft); padding-top: var(--sp-3); color: var(--text-3); }
+.conversation-landmark:not(:has(.recall-knowledge-card)) > footer .note-author-toggle { display: none; }
 @media (pointer: coarse) { .conversation-landmark__trigger, .conversation-landmark .icon-button, .conversation-landmark .small-button { min-width: 44px; min-height: 44px; } .conversation-landmark__destination { min-height: 44px; } }
 
 .conversation-landmark__operation { flex-basis: 100%; overflow-wrap: anywhere; font-size: var(--fs-micro); color: var(--text-3); }

@@ -11,6 +11,7 @@ import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-m
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { ConversationMenuCommand, ConversationMenuContribution } from '@agentmux/client-ui/components/ConversationMessage'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { NoteAuthorVisibility, NoteAuthorToggle } from '@agentmux/client-ui/components/NoteBlockAuthors'
 import { api } from '../lib/api'
 import { useAppStore, retainConversationLandmarkIntent, clearConversationLandmarkIntent } from '../store'
 import { conversationLandmarkIntentKey, conversationLandmarkRecordKey } from '../lib/conversation-landmark-intent'
@@ -344,11 +345,34 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
 export const renderConversationLandmarkAction = (reference: ConversationItemRef, active: boolean, routeHostId?: string) => <SaveConversationLandmark key={JSON.stringify([routeHostId,reference])} reference={reference} routeHostId={routeHostId} active={active}/>
 
 function ConversationLandmarkListInner({ reference, reveal, active }: { reference: ConversationRef; reveal: RevealConversationItem; active: boolean }) {
-  const state = useLandmarks(reference, active), [edit, setEdit] = useState<{ id: string; name: string } | null>(null), [navigation, setNavigation] = useState<string | null>(null)
+  const [edit, setEdit] = useState<{ id: string; name: string } | null>(null)
+  const [navigation, setNavigation] = useState<string | null>(null)
   const [backlinks, setBacklinks] = useState<RecallBacklinks | null>(null)
   const [linkStatus, setLinkStatus] = useState<'partial' | 'empty' | 'unavailable' | null>(null)
   const [lookingUpLinks, setLookingUpLinks] = useState(false)
+  const [showAuthors, setShowAuthors] = useState(false)
   const [open, setOpen] = useState(false)
+  const renameDrafts = useRef(new Map<string, string>())
+  const renameFocus = useRef<{ id: string; select: boolean } | null>(null)
+  const state = useLandmarks(reference, active, undefined, page => {
+    const change = page.recordedOperation?.input.change
+    if (change?.kind === 'rename') setEdit(current => current?.id === change.id ? null : current)
+  })
+  function beginRename(point: ConversationLandmark) {
+    if (edit && edit.name !== state.page?.points.find(item => item.id === edit.id)?.name) renameDrafts.current.set(edit.id, edit.name)
+    const draft = renameDrafts.current.get(point.id)
+    renameDrafts.current.delete(point.id)
+    renameFocus.current = { id: point.id, select: draft === undefined }
+    setEdit({ id: point.id, name: draft ?? point.name })
+  }
+  // Consume only the user's edit/cancel request. Refreshes and draft edits must not move focus.
+  function focusRename(id: string, node: HTMLInputElement | HTMLButtonElement | null) {
+    const request = renameFocus.current
+    if (!node || request?.id !== id) return
+    renameFocus.current = null
+    node.focus({ preventScroll: true })
+    if (request.select && 'select' in node) node.select()
+  }
   useEffect(() => {
     if (!active) return
     const release = observeLandmarkWrites(reference, state.adopt)
@@ -379,7 +403,16 @@ function ConversationLandmarkListInner({ reference, reveal, active }: { referenc
     void api.notebooks.graph({}, { signal: read.signal }).then(snapshot => {
       if (read.signal.aborted) return
       const observed = recallBacklinks(snapshot, { hostId, agentSessionId })
-      setBacklinks(observed)
+      setBacklinks(previous => {
+        if (observed.complete || !previous) return observed
+        const byCard = new Map(observed.byCard)
+        for (const [href, known] of previous.byCard) {
+          const current = byCard.get(href) ?? []
+          const missing = known.filter(old => !current.some(link => link.page.noteId === old.page.noteId && link.blockId === old.blockId))
+          if (missing.length) byCard.set(href, [...current, ...missing])
+        }
+        return { ...observed, byCard }
+      })
       if (!observed.complete) setLinkStatus('partial')
       else if (!observed.byCard.size) setLinkStatus('empty')
     }).catch(() => {
@@ -395,7 +428,6 @@ function ConversationLandmarkListInner({ reference, reveal, active }: { referenc
   }, [active, open, hasPoints, findRecallCards])
   const request = useRef(0), source = JSON.stringify([reference.hostId, reference.agentSessionId, active]), currentSource = useRef(source); currentSource.current = source
   useEffect(() => () => { request.current++ }, [source])
-  useEffect(() => { if (state.confirmed) setEdit(null) }, [state.confirmed])
   async function openPoint(point: ConversationLandmark) {
     const generation = ++request.current, originalSource = source
     setNavigation(null)
@@ -418,18 +450,25 @@ function ConversationLandmarkListInner({ reference, reveal, active }: { referenc
       {state.page?.points.length === 0 ? <p>这段对话暂无阅读点。</p> : null}
       {state.page?.points.map(point => <div className="conversation-landmark__row" key={point.id}>
         {edit?.id === point.id ? <form onSubmit={event => { event.preventDefault(); if (edit.name.trim() && !state.intent) void state.apply({ kind: 'rename', id: point.id, name: edit.name }) }} onKeyDown={event => { if (event.key === 'Enter' && isImeOwnedKeyboardEvent(event)) event.preventDefault() }}>
-          <label><span className="sr-only">阅读点名称</span><input aria-label="阅读点名称" value={edit.name} readOnly={state.busy || !!state.intent} onChange={event => setEdit({ ...edit, name: event.target.value })}/></label>
+          <label><span className="sr-only">阅读点名称</span><input ref={node => focusRename(point.id, node)} aria-label="阅读点名称" value={edit.name} readOnly={state.busy || !!state.intent} onChange={event => setEdit({ ...edit, name: event.target.value })}/></label>
           <Button type="submit" disabled={state.busy || !!state.intent || !edit.name.trim()}>保存名称</Button>
-          <Button type="button" onClick={() => setEdit(null)}>取消</Button>
-        </form> : <><button type="button" className="conversation-landmark__destination" title={point.reference.source.kind === 'native' ? `${point.name} · ${point.reference.source.providerId} 原生记录` : `${point.name} · 捕获记录`} aria-label={'回到原消息：' + point.name} onClick={() => { void openPoint(point) }}><span>{point.name}</span><small>回到原消息</small></button>
-          <button type="button" className="icon-button" aria-label={`重命名：${point.name}`} disabled={state.busy || !!state.intent} onClick={() => setEdit({ id: point.id, name: point.name })}><EditIcon size={12}/></button>
+          <Button type="button" onClick={() => { renameFocus.current = { id: point.id, select: false }; setEdit(null) }}>取消</Button>
+        </form> : <><button type="button" className="conversation-landmark__destination" title={point.reference.source.kind === 'native' ? `${point.name} · ${point.reference.source.providerId} 原生记录` : `${point.name} · 捕获记录`} aria-label={'回到原消息：' + point.name} onClick={() => { void openPoint(point) }}>
+          <BookmarkIcon size={14} aria-hidden="true" /><span>{point.name}</span><small>回到原消息</small>
+        </button>
+          <button type="button" ref={node => focusRename(point.id, node)} className="icon-button" aria-label={`重命名：${point.name}`} disabled={state.busy || !!state.intent} onClick={() => beginRename(point)}><EditIcon size={12}/></button>
           <button type="button" className="icon-button" aria-label={`移除：${point.name}`} disabled={state.busy || !!state.intent} onClick={() => { void state.apply({ kind: 'remove', id: point.id }) }}><RemoveIcon size={12}/></button></>}
-      <ConversationRecallCard card={{ id: point.id, title: point.name, reference: point.reference, routeHostId: point.routeHostId ?? reference.hostId }} backlinks={backlinks} inNamedRow/>
+        <NoteAuthorVisibility.Provider value={showAuthors}>
+          <ConversationRecallCard card={{ id: point.id, title: point.name, reference: point.reference, routeHostId: point.routeHostId ?? reference.hostId }} backlinks={backlinks} inNamedRow/>
+        </NoteAuthorVisibility.Provider>
       </div>)}
       {linkMessage && hasPoints ? <p role="status">{linkMessage}</p> : null}
     </div>
     <Pending state={state}/><RetainedLandmarkIntents reference={reference} active={active} onAccepted={state.adopt} excludeOperationId={state.intent?.operationId}/>{navigation ? <p role="status">{navigation}</p> : null}
-    <footer><Button type="button" disabled={state.busy} onClick={() => { void state.refresh(); if (hasPoints) findRecallCards() }}>刷新阅读点</Button></footer>
+    <footer>
+      <Button type="button" disabled={state.busy} onClick={() => { void state.refresh(); if (hasPoints) findRecallCards() }}>刷新阅读点</Button>
+      {hasPoints ? <NoteAuthorToggle visible={showAuthors} onToggle={() => setShowAuthors(value => !value)} label="显示作者" /> : null}
+    </footer>
   </LandmarkPopover>
 }
 
