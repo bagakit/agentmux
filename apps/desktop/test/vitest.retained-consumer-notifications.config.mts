@@ -131,7 +131,7 @@ export default defineConfig({ ...base, root, cacheDir: '.tmp/retained-consumer-n
       }`)
       const register = 'listeners.add(listener)'
       assert.equal(code.split(register).length - 1, 1)
-      code = code.replace(register, register + "\n  ;(globalThis as any).__agentmuxRetainedListener?.('subscribe', kind, scope)")
+      code = code.replace(register, register + "\n  ;(globalThis as any).__agentmuxRetainedListener?.('subscribe', kind, scope, listenersByScope)")
       const check = 'const previousSession = (before ??= sessionPresentationById(previous.sessions)).get(id)'
       assert.equal(code.split(check).length - 1, 1)
       code = code.replace(check, ';(globalThis as any).__agentmuxSessionNotificationCheck?.(id)\n      ' + check)

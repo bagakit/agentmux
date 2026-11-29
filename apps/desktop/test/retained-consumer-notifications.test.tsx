@@ -1078,11 +1078,19 @@ it.each([1, 500])('Region navigation skips scanning %i retained terminal views a
   }
   const output = document.createElement('div'), root = createRoot(output)
   const visits: string[] = []
+  let registry!: Map<unknown, unknown>
+  vi.stubGlobal('__agentmuxRetainedListener', (action: string, kind: string, _scope: unknown, subscriptions: typeof registry) => {
+    if (action === 'subscribe' && kind === 'terminal') registry = subscriptions
+  })
   vi.stubGlobal('__agentmuxRetainedScopeVisit', (kind: string) => visits.push(kind))
   try {
     await act(async () => root.render(<><NavigationReader />{Array.from({ length: count }, (_, i) =>
       <TerminalReader key={i} id={`retained-${i}`} />)}</>))
     expect(reads.mock.calls.length).toBeGreaterThanOrEqual(2 * count)
+    expect(registry.size).toBeGreaterThanOrEqual(2 * count)
+    // Iterating before filtering can leave both the admitted group and callback count unchanged.
+    const scans = [vi.spyOn(registry, Symbol.iterator), vi.spyOn(registry, 'entries'), vi.spyOn(registry, 'keys'),
+      vi.spyOn(registry, 'values'), vi.spyOn(registry, 'forEach')]
     reads.mockClear()
     const prior = useAppStore.getState().workbenchSpaceSelection
     expect(output.textContent).toBe(`tab-${first.id}`)
@@ -1095,9 +1103,11 @@ it.each([1, 500])('Region navigation skips scanning %i retained terminal views a
     await act(async () => useAppStore.setState({ workbenchSpaceSelection: prior }))
     expect(output.textContent).toBe(`tab-${first.id}`)
     expect(visits).toHaveLength(1)
+    for (const scan of scans) expect(scan).not.toHaveBeenCalled()
     expect(reads).not.toHaveBeenCalled()
     checkOriginal()
   } finally {
+    Reflect.deleteProperty(globalThis, '__agentmuxRetainedListener')
     Reflect.deleteProperty(globalThis, '__agentmuxRetainedScopeVisit')
     await act(async () => root.unmount())
   }

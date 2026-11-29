@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 // Candidate authority follows this installed gate, never an invocation from an older evidence WT.
 const root = resolve(import.meta.dirname, '../../..')
 const prefix = 'apps/desktop/src/renderer/src/'
-const owners = ['lib/use-observed-app-store.ts', 'lib/composer-resubmit-guard.ts', 'lib/session-presentation.ts',
+const owners = ['lib/use-observed-app-store.ts', 'lib/composer-resubmit-guard.ts', 'lib/session-presentation.ts', 'lib/workbench-session-subscriptions.ts',
   'components/AgentSessionComposer.tsx', 'components/SessionPane.tsx', 'components/WorkspaceWorkbench.tsx', 'store.ts']
 const tests = ['apps/desktop/test/retained-consumer-notifications.test.tsx', 'apps/desktop/test/terminal-retained-derivation.test.tsx']
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -34,31 +34,34 @@ const variants = [
   ['unrelated-broadcast-restored', replace('lib/use-observed-app-store.ts',
     "if (current.sessions !== previous.sessions) {", "for (const scope of listenersByScope.keys()) changed.add(scope)\n  if (current.sessions !== previous.sessions) {")],
   ['shared-service-notification-withdrawn', replace('lib/use-observed-app-store.ts',
-    'const composerChanged = sharedFacts.composer.some(key => current[key] !== previous[key])', 'const composerChanged = false')],
+    'const sharedChanged = sharedFacts[kind].some(', "const sharedChanged = kind !== 'composer' && sharedFacts[kind].some(")],
   ['hidden-navigation-broadcast-restored', replace('lib/use-observed-app-store.ts',
-    'scope.navigation && navigationChanged', 'navigationChanged')],
+    "navigationChanged && group === 'navigation'", "navigationChanged && kind === 'sessionPane'")],
+  ['scan-before-filter-restored', replace('lib/use-observed-app-store.ts',
+    'for (const [group, readers] of sharedReaders) {',
+    'for (const [group, groupReaders] of sharedReaders) {\n    const readers = [...listenersByScope.keys()].filter(scope => groupReaders.has(scope))')],
   ['own-notification-withdrawn', replace('lib/use-observed-app-store.ts',
-    'for (const scope of scopesBySession.get(id) ?? []) changed.add(scope)', '')],
+    'if (!sessionFactReaders.has(id)) return', 'return')],
   ['hidden-facts-frozen', replace('lib/use-observed-app-store.ts',
     'const value = selector(useAppStore.getState())', 'if (!visibility.current && initialized.current) return previous.current\n    const value = selector(useAppStore.getState())')],
   ['speaker-scope-withdrawn', replace('components/SessionPane.tsx',
-    "useObservedAppStore('sessionPane', observationVisible, speakerScope, useShallow(speakerFactsSelector))",
-    "useObservedAppStore('sessionPane', observationVisible, consumerScope, useShallow(speakerFactsSelector))")],
+    "useObservedAppStore('sessionPane', observationVisible, speakerScope,",
+    "useObservedAppStore('sessionPane', observationVisible, consumerScope,")],
   ['timeline-revision-withdrawn', replace('lib/use-observed-app-store.ts',
-    " || key === 'timelines' && timelineRevisions.get(id) !== current.timelines[id]?.revision", '')],
+    " || readers.revision !== revision", '')],
   ['first-recovery-observation-replaced', replace('lib/use-observed-app-store.ts',
     'if (!before.has(candidate.agentSessionId)) before.set(candidate.agentSessionId, candidate)', 'before.set(candidate.agentSessionId, candidate)')],
-  ['workbench-cache-bypassed', replace('components/WorkspaceWorkbench.tsx',
-    "mode(state) !== 'terminal'", "effectiveSessionViewMode(state, id) !== 'terminal'")],
+  ['workbench-cache-bypassed', replace('lib/workbench-session-subscriptions.ts',
+    "mode(state) !== 'terminal'", "createSessionViewModeSelector(id)(state) !== 'terminal'")],
   ['expiry-release-withdrawn', replace('lib/composer-resubmit-guard.ts',
     'if (expires <= now) this.submissions.delete(id)', 'if (expires <= now) {}')],
   ['duplicate-protection-withdrawn', replace('lib/composer-resubmit-guard.ts',
     'return isDuplicateResubmit(this.submissions.get(sessionId) ?? null, text, performance.now(), RESUBMIT_WINDOW_MS)', 'return false')],
   ['refusal-recorded-as-accepted', replace('components/AgentSessionComposer.tsx',
-    "if (!send(sessionId, value, feedback.report, 'manual')) return",
-    "lastSubmitBySession.record(sessionId, value)\n    if (!send(sessionId, value, feedback.report, 'manual')) return")],
+    "if (!send(value, { inputImages,",
+    "lastSubmitBySession.record(ownerKey, value)\n    if (!send(value, { inputImages,")],
   ['final-subscription-leaked', replace('lib/use-observed-app-store.ts',
-    'if (listenersByScope.size === 0) { unsubscribe?.(); unsubscribe = undefined }', '')]
+    'if (!listenersByScope.size && !listenersByReceipt.size) {', 'if (false) {')]
 ]
 try {
   // These source sites are necessary but do not certify reachability alone. The tests mount
@@ -67,8 +70,9 @@ try {
     ['components/AgentSessionComposer.tsx', "useObservedAppStore('composer', visible, consumerScope,"],
     ['components/SessionPane.tsx', "useObservedAppStore('sessionPane', observationVisible,"],
     ['components/WorkspaceWorkbench.tsx', '<SessionPane'],
-    ['components/SessionPane.tsx', '<AgentSessionComposer'],
-    ['components/WorkspaceWorkbench.tsx', 'mode(state)']
+    ['components/SessionPane.tsx', '<PaneAgentComposer'],
+    ['components/WorkspaceWorkbench.tsx', 'useWorkbenchActivityPresentation(presentedAgentIds)'],
+    ['lib/workbench-session-subscriptions.ts', 'mode(state)']
   ]) {
     const source = sources.get(prefix + path)
     const count = source.split(anchor).length - 1
@@ -81,16 +85,15 @@ try {
     const config = join(evidence, name + '.config.mts'), reportPath = join(evidence, name + '.vitest.json')
     const loaded = join(evidence, name + '.loaded.json')
     const sourceMap = Object.fromEntries([...sources].map(([path, value]) => [join(root, path), replacement?.path === path ? replacement.source : value]))
-    const configText = `import { mergeConfig } from 'vitest/config'
-import { writeFileSync } from 'node:fs'
+    const configText = `import { writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import base from ${JSON.stringify(join(root, 'vitest.config.ts'))}
+import base from ${JSON.stringify(join(root, 'apps/desktop/test/vitest.retained-consumer-notifications.config.mts'))}
 const sources = ${JSON.stringify(sourceMap)}, loaded = {}
-const config = mergeConfig(base, { root: ${JSON.stringify(root)}, plugins: [{ name: 'actual-retained-consumer-source', enforce: 'pre',
+const config = { ...base, root: ${JSON.stringify(root)}, plugins: [{ name: 'actual-retained-consumer-source', enforce: 'pre',
   transform(code, id) { const path = id.split('?')[0]; if (!(path in sources)) return
     const source = sources[path]; loaded[path] = createHash('sha256').update(source).digest('hex')
     writeFileSync(${JSON.stringify(loaded)}, JSON.stringify(loaded)); return { code: source, map: null }
-  } }] })
+  } }, ...base.plugins] }
 config.test = { ...config.test, include: ${JSON.stringify(tests)}, maxWorkers: 1 }
 export default config
 `
