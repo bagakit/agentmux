@@ -42,7 +42,10 @@
     "terminal-live-ownership": "apps/desktop/test/terminal-live-output.test.ts",
     "conversation-reconnected-focus": "packages/client-ui/test/conversation-first-frame.test.tsx",
     "reading-window-ownership": "packages/client-ui/test/conversation-view-custody.test.tsx",
-    "reading-follow-policy": "packages/client-ui/test/conversation-follow-policy.test.tsx"
+    "reading-follow-policy": "packages/client-ui/test/conversation-follow-policy.test.tsx",
+    "conversation-live-handoff": "apps/desktop/test/conversation-live-source.test.tsx",
+    "conversation-selection-commit": "apps/desktop/test/conversation-reading-transaction.test.tsx",
+    "conversation-opening-context": "apps/desktop/test/conversation-coverage-batch.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -67,7 +70,10 @@
       "original-input-projection",
       "terminal-live-ownership",
       "reading-window-ownership",
-      "reading-follow-policy"
+      "reading-follow-policy",
+      "conversation-live-handoff",
+      "conversation-selection-commit",
+      "conversation-opening-context"
     ],
     "fluency": [
       "conversation-frames",
@@ -101,7 +107,10 @@
       "reading-activation-cost",
       "conversation-reconnected-focus",
       "reading-follow-policy",
-      "presentation-invariants"
+      "presentation-invariants",
+      "conversation-live-handoff",
+      "conversation-selection-commit",
+      "conversation-opening-context"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -110,5 +119,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "3e97553750ff9133cab945f6bdd89f1a167f17f04ba28c31dd020349e4d029ed"
+  "revision": "c8ba39c014d3fe0c7ca15b31be8df14b3b797efcde6964a9fddb36e8be3c7e5d"
 }

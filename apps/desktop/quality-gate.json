@@ -185,7 +185,10 @@
     "composer-recall": "apps/desktop/test/composer-history-recall.integration.test.tsx",
     "original-input-sources": "apps/desktop/test/composer-history-live-seed.test.tsx",
     "renderer-allocation-transport": "apps/desktop/test/performance-scene-allocations.mjs",
-    "composer-submission": "apps/desktop/test/composer-local-feedback.test.tsx"
+    "composer-submission": "apps/desktop/test/composer-local-feedback.test.tsx",
+    "conversation-live-handoff": "apps/desktop/test/conversation-live-source.test.tsx",
+    "conversation-selection-commit": "apps/desktop/test/conversation-reading-transaction.test.tsx",
+    "notification-receipt-writes": "apps/desktop/test/notification-receipt-demand.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -271,7 +274,10 @@
       "cli-reference",
       "original-input-projection",
       "terminal-live-ownership",
-      "terminal-refresh-pty"
+      "terminal-refresh-pty",
+      "conversation-live-handoff",
+      "conversation-selection-commit",
+      "notification-receipt-writes"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -407,7 +413,9 @@
       "cli-reference",
       "expired-window-repair",
       "composer-recall",
-      "composer-submission"
+      "composer-submission",
+      "conversation-live-handoff",
+      "conversation-selection-commit"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -427,5 +435,5 @@
       "renderer-allocation-transport"
     ]
   },
-  "revision": "43116e7ebbb92de5eb0d25aa7b9b789f1eed3bd6f1b60bd06f66b28b8d490957"
+  "revision": "33d69a7fc1ebeaadafbc887bb8f89eaae67fad183c7879a5990fd867e0ffa45a"
 }
