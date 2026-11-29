@@ -15,7 +15,7 @@ import type { AgentSessionControl } from '../src/shared/contracts'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
-import { consumeConversationWindowPage, parseConversationReadPage, projectConversationWindow as projectCoreWindow,
+import { consumeConversationWindowPage, requestRelativeConversationView, parseConversationReadPage, projectConversationWindow as projectCoreWindow,
   type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
@@ -75,6 +75,10 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs()
 })
 
+function originalId({ original: { item } }: ConversationWindowSnapshot['units'][number]['records'][number]) {
+  return 'id' in item ? item.id : undefined
+}
+
 function expectAcceptedProjectionWork(agentSessionId: string, original: ReturnType<typeof unifiedConversationOriginals>) {
   const accepted = projectionWork.accepted.filter(value => value.active && value.snapshot.agentSessionId === agentSessionId)
   expect(accepted.length, 'The actual consumer must commit nonempty original Core readings').toBeGreaterThan(0)
@@ -133,7 +137,7 @@ it('actual Desktop bridge consumes one original public Reader frame and same-cut
   await appendFile(f.path, jsonl([{ type: 'assistant', uuid: 'reply-original', sessionId: 'native-main', message: { role: 'assistant', content: [{ type: 'text', text: 'Exact later original answer' }] } }]))
   await flush(() => expect(host.textContent).toContain('Exact later original answer'))
   expect(current.conversation.snapshot!.window.id).toBe(windowId)
-  expect(current.conversation.snapshot!.units.flatMap(unit => unit.records.map(record => record.original.item.id)).sort()).toEqual(['input-original', 'reply-original'])
+  expect(current.conversation.snapshot!.units.flatMap(unit => unit.records.map(originalId)).sort()).toEqual(['input-original', 'reply-original'])
   const originalObservation = await watches.mock.results.at(-1)!.value
   await act(async () => {
     originalObservation.dispose()
@@ -243,14 +247,14 @@ it('explicit latest supersedes an in-flight older read and rejects its late fram
     expect(view!.snapshot!.window.id).toBe(accepted.window.id)
     await appendFile(f.path, jsonl([{ type: 'assistant', uuid: 'after-superseded-read', sessionId: 'native-main',
       message: { role: 'assistant', content: 'The latest watch survived the superseded original frame' } }]))
-    await flush(() => expect(view!.snapshot!.units.some(unit => unit.records.some(record => record.original.item.id === 'after-superseded-read'))).toBe(true))
+    await flush(() => expect(view!.snapshot!.units.some(unit => unit.records.some(record => originalId(record) === 'after-superseded-read'))).toBe(true))
     expect(view!.snapshot!.window.id).toBe(accepted.window.id)
     expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
   } finally { release(); await act(async () => { await older }) }
 })
 
-async function admissionFixture() {
-  const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: 3 }, (_, index) => ({
+async function admissionFixture(limit = 3, count = 3) {
+  const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: count }, (_, index) => ({
     type: 'user', uuid: 'lease-original-' + index, sessionId: 'native-main',
     message: { role: 'user', content: 'Original admission body ' + index }
   })))); closes.push(f.close)
@@ -264,7 +268,7 @@ async function admissionFixture() {
   function NavigationConsumer() {
     // Exercise the original shared Hook's public admission callback, with real
     // Core frames. This is one consumer, not a borrowed frame or another Store.
-    view = useConversationView(api.conversation, reference, true, { beforeCommit: () => present })
+    view = useConversationView(api.conversation, reference, true, { limit, beforeCommit: () => present })
     const reading = view.reading
     return <ConversationView sessionId={reference.agentSessionId} executionHostId={reference.hostId}
       records={reading?.records ?? []} originalRecords={reading?.originalRecords ?? []}
@@ -273,22 +277,24 @@ async function admissionFixture() {
   const { host, root } = mount()
   await act(async () => root.render(<NavigationConsumer />))
   await flush(() => {
-    expect(host.querySelectorAll('.log-turn__body')).toHaveLength(3)
+    expect(host.querySelectorAll('.log-turn__body')).toHaveLength(limit)
     expect(view.inspect()).toMatchObject({ loading: false, inFlight: false, dirty: false, error: null,
-      watch: { bound: true, closed: false } })
+      watch: { binding: false, bound: true, closed: false, windowId: view.snapshot!.window.id } })
   })
   const previous = view.snapshot!, record = previous.units.flatMap(unit => unit.records)
-    .find(record => record.original.item.id === 'lease-original-0')!
+    .find(record => originalId(record) === `lease-original-${count - limit}`)!
   expect(record.reference).toBeDefined()
   const nodes = [...host.querySelectorAll<HTMLElement>('.log-turn__body')]
   type Watch = Awaited<ReturnType<typeof api.conversation.observeConversation>>
   const watch = async (snapshot: typeof previous): Promise<Watch> => {
-    const pages: Array<Awaited<ReturnType<typeof api.conversation.readAgentConversation>>> = await Promise.all(reads.mock.results.map(result => result.value))
-    const openings = pages.filter(page => page.window.id === snapshot.window.id).map(page => page.window.view)
-    const at = watches.mock.calls.findIndex(([input]) => input.view !== undefined && openings.includes(input.view))
-    expect(at, JSON.stringify({ originalWindowId: snapshot.window.id, acceptedView: snapshot.window.view,
-      openingViews: openings, observedViews: watches.mock.calls.map(([input]) => input.view) })).toBeGreaterThanOrEqual(0)
-    return await watches.mock.results[at]!.value
+    // A view token advances with each revision, even when the original watch survives.
+    const frames = await Promise.all([...reads.mock.results, ...changes.mock.results].map(result => result.value))
+    const views = new Set(frames.filter(page => page.window?.id === snapshot.window.id).map(page => page.window.view))
+    const handles = await Promise.all(watches.mock.calls.flatMap(([input], index) =>
+      input.view && views.has(input.view) ? [watches.mock.results[index]!.value] : []))
+    const live = handles.filter(handle => !handle.closed.aborted)
+    expect(live).toHaveLength(1)
+    return live[0]!
   }
   const originalWatch = await watch(previous)
   const heads = () => reads.mock.calls.filter(([input]) => !input.view && !input.cursor && !input.record && !input.anchor).length
@@ -299,6 +305,57 @@ async function admissionFixture() {
   return { host, nodes, previous, originalWatch, record, reads, changes, watch, heads,
     view: () => view, present: (allow: boolean) => { present = allow } }
 }
+
+it('keeps the located record representation while paging and restores the configured representation on a fresh head', async () => {
+  const f = await admissionFixture(2, 105)
+  expect(f.previous.processDetails).toBe('deferred')
+  await act(async () => { await f.view().selectRecord(f.record.reference!) })
+  await flush(() => expect(f.view().inspect()).toMatchObject({ loading: false, inFlight: false, dirty: false, error: null }))
+  const located = f.view().snapshot!
+  expect(located.window.id).not.toBe(f.previous.window.id)
+  expect(located.processDetails).toBeUndefined()
+  expect(located.window.navigation.older).toBeTruthy()
+  const issued = f.reads.mock.calls.length
+  await act(async () => { await f.view().earlier() })
+  expect(f.view().error).toBeNull()
+  const requests = f.reads.mock.calls.slice(issued).map(([input]) => input)
+  expect(requests).toHaveLength(2)
+  expect(requests[0]!.cursor).toBe(requestRelativeConversationView(located.window.navigation.older!))
+  const first = await f.reads.mock.results[issued]!.value
+  expect(first.window.complete).toBe(false)
+  expect(first.nextCursor).toBeTruthy()
+  expect(requests[1]!.cursor).toBe(first.nextCursor)
+  expect(requests.every(input => input.processDetails === undefined)).toBe(true)
+  expect(f.view().snapshot!.window.id).toBe(located.window.id)
+  expect(f.view().snapshot!.units.length).toBeGreaterThan(located.units.length)
+  await act(async () => { await f.view().refresh() })
+  expect(f.view().error).toBeNull()
+  expect(f.view().snapshot!.processDetails).toBe('deferred')
+  expect(f.view().snapshot!.window.id).not.toBe(located.window.id)
+})
+
+it('pages from the displayed window when a held navigation has no earlier page', async () => {
+  const f = await admissionFixture(2)
+  const lease = new AbortController()
+  const heads = f.heads()
+  f.present(false)
+  await act(async () => { await f.view().selectRecord(f.record.reference!, { signal: lease.signal }) })
+  const held = f.view().inspect().pending!
+  expect(held.window.id).not.toBe(f.previous.window.id)
+  expect(f.previous.window.navigation.older).toBeTruthy()
+  expect(held.window.navigation.older).toBeNull()
+  const issued = f.reads.mock.calls.length
+  f.present(true)
+  await act(async () => { await f.view().earlier() })
+  expect(f.reads.mock.calls.slice(issued)).toHaveLength(1)
+  expect(f.reads.mock.calls[issued]![0].cursor).toBe(requestRelativeConversationView(f.previous.window.navigation.older!))
+  expect(f.view().error).toBeNull()
+  expect(f.view().snapshot?.window.id).toBe(f.previous.window.id)
+  expect(f.view().held).toBe(false)
+  expect(f.host.textContent).toContain('Original admission body 0')
+  expect(f.heads()).toBe(heads)
+  expect(f.originalWatch.closed.aborted).toBe(false)
+})
 
 it('same held original record resume and changes retain its navigation lease until cancellation restores only its prior frame and observer', async () => {
   const f = await admissionFixture(), lease = new AbortController(), heads = f.heads()
@@ -311,12 +368,16 @@ it('same held original record resume and changes retain its navigation lease unt
   await act(async () => { await f.view().resume() })
   expect(f.reads.mock.calls.slice(resumed)).toHaveLength(1)
   expect(f.reads.mock.calls[resumed]![0].view).toEqual(held.window.view)
+  expect(f.reads.mock.calls[resumed]![0].processDetails).toBe(held.processDetails)
+  expect(f.view().error).toBeNull()
   expect(f.view().inspect().pending?.window.id).toBe(held.window.id)
   expect(f.view().snapshot).toBe(f.previous); expect(f.view().held).toBe(true)
   const changes = f.changes.mock.calls.length
   await act(async () => { await f.view().changes() })
   expect(f.changes.mock.calls.slice(changes)).toHaveLength(1)
-  expect(f.changes.mock.calls[changes]![0].view).toEqual(held.window.view)
+  expect(f.changes.mock.calls[changes]![0].view).toBe(requestRelativeConversationView(held.window.view!))
+  expect(f.changes.mock.calls[changes]![0].processDetails).toBe(held.processDetails)
+  expect(f.view().error).toBeNull()
   expect(f.view().inspect().pending?.window.id).toBe(held.window.id)
   expect(lease.signal.aborted).toBe(false); expect(f.heads()).toBe(heads)
   await act(async () => lease.abort())
@@ -349,12 +410,24 @@ it('an original candidate observer closed while held is not installed and existi
   const body = f.host.querySelector('[data-native-record-id="lease-original-0"] .log-turn__body')
   expect(body).toBe(f.nodes[0]); expect(body!.isConnected).toBe(true)
   expect(body!.textContent).toContain('Original admission body 0')
-  await act(async () => { await f.view().retry() })
+  const start = f.reads.mock.calls.length
+  const selection = window.getSelection()!, range = document.createRange()
+  range.selectNodeContents(body!)
+  selection.removeAllRanges(); selection.addRange(range)
+  expect(f.view().retry).not.toBeNull()
+  await act(async () => { await f.view().retry!() })
+  expect(f.view().error).toBeNull()
+  expect(f.reads.mock.calls.slice(start)).toHaveLength(1)
+  expect(f.reads.mock.calls[start]![0].view).toBe(held.window.view)
+  expect(f.reads.mock.calls[start]![0].processDetails).toBe(held.processDetails)
   await flush(() => {
     expect(f.view().inspect()).toMatchObject({ loading: false, inFlight: false, held: false, observationError: null,
       watch: { bound: true, closed: false, windowId: held.window.id } })
     expect(f.host.querySelector('[data-native-record-id="lease-original-0"] .log-turn__body')).toBe(body)
   })
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(selection.toString()).toContain('Original admission body 0')
+  selection.removeAllRanges()
   expect(f.heads()).toBe(heads)
 })
 
@@ -374,7 +447,7 @@ it('the actual shared consumer holds an evicted head, then catches up its origin
   expect(changes.mock.calls.length).toBe(reads); expect(view!.snapshot).toBe(frame); expect(view!.newerAvailable).toBe(true)
   await act(async () => { await view!.newer() })
   await flush(() => {
-    expect(view!.snapshot!.units.some(unit => unit.records.some(record => record.original.item.id === 'after-evicted-head'))).toBe(true)
+    expect(view!.snapshot!.units.some(unit => unit.records.some(record => originalId(record) === 'after-evicted-head'))).toBe(true)
     expect(view!.historical).toBe(false); expect(view!.newerAvailable).toBe(false)
   })
   await act(async () => { await view!.settle() })
@@ -398,9 +471,9 @@ it('the actual shared consumer holds an evicted head, then catches up its origin
   expect(() => consumeConversationWindowPage(parseConversationReadPage(wrongRecord, anchorInput))).toThrow(/anchor|original record/)
   const missingAnchor = structuredClone(anchorPage); delete missingAnchor.window.anchor
   expect(() => parseConversationReadPage(missingAnchor, { ...anchorInput, anchor: anchored.window.anchor! })).toThrow(/anchor/)
-  await act(async () => { await view!.resume() }); expect(view!.snapshot!.window.anchor).toEqual(anchored.window.anchor); expect(view!.historical).toBe(true)
+  await act(async () => { await view!.resume() }); expect(view!.error).toBeNull(); expect(view!.snapshot!.window.anchor).toEqual(anchored.window.anchor); expect(view!.historical).toBe(true)
   await act(async () => { await view!.refresh() })
-  await flush(() => { expect(view!.snapshot!.units.some(unit => unit.records.some(record => record.original.item.id === 'after-exact-anchor'))).toBe(true); expect(view!.historical).toBe(false); expect(view!.newerAvailable).toBe(false) })
+  await flush(() => { expect(view!.snapshot!.units.some(unit => unit.records.some(record => originalId(record) === 'after-exact-anchor'))).toBe(true); expect(view!.historical).toBe(false); expect(view!.newerAvailable).toBe(false) })
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 }, 30000)
 it('actual Mobile uses the original Hosted public Reader for the same inventory and parks its frame while hidden', async () => {
@@ -652,7 +725,7 @@ it('a shared reader releases an incomplete replacement when its next wire page f
     expect(view!.loading).toBe(false); expect(view!.error?.message).toContain('Original next wire page failed')
     expect(released).toHaveBeenCalledWith({ ...reference, view: first!.window.replay })
   })
-  await expect(read({ ...reference, processDetails: first!.processDetails, cursor: first!.window.replay })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  await expect(read({ ...reference, ...(first!.processDetails ? { processDetails: first!.processDetails } : {}), cursor: first!.window.replay })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
   expect(view!.snapshot).toBeNull()
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })

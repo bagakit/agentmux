@@ -4,10 +4,16 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import { mergeConfig } from 'vite'
-import { candidateAlias, candidateModule } from '../scripts/candidate-package-resolve.mjs'
+import { candidateAlias, candidateModule, candidateResolve } from '../scripts/candidate-package-resolve.mjs'
 const root = resolve(import.meta.dirname, '../../..')
-const candidate = mergeConfig(base, { resolve: { alias: [candidateAlias(root, { browser: true, source: true })] } })
+const candidate = mergeConfig(base, { resolve: { alias: [
+  // The headless parser loads its generated sibling from the package build.
+  { find: '@agentmux/terminal-semantics/headless', replacement: candidateResolve(root, '@agentmux/terminal-semantics/headless') },
+  candidateAlias(root, { browser: true, source: true })
+] } })
 const changes: Record<string, [string, string, string]> = {
+  'reset-record-representation': ['packages/client-ui/src/lib/use-conversation-view.ts', ': prior?.processDetails', ': processDetails'],
+  'page-held-navigation': ['packages/client-ui/src/lib/use-conversation-view.ts', 'if (!continuation) current.pending?.admission?.cancel()', "if (!continuation && kind !== 'older') current.pending?.admission?.cancel()"],
   'leak-incomplete-view': ['packages/client-ui/src/lib/use-conversation-view.ts', 'responseView = { id: page.window.id, token: page.window.view ?? page.window.replay }', 'if (page.window.complete) responseView = { id: page.window.id, token: page.window.view ?? page.window.replay }'],
   'swallow-latest-intent': ['packages/client-ui/src/lib/use-conversation-view.ts', "if (current.inFlight && (kind === 'changes' || kind === 'resume')) return current.inFlight", 'if (current.inFlight) return current.inFlight'],
   'accept-superseded-read': ['packages/client-ui/src/lib/use-conversation-view.ts', 'const isCurrent = () => alive() && current.request === requestController && !requestSignal.aborted', 'const isCurrent = () => alive()'],
