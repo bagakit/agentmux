@@ -1,5 +1,6 @@
 {
   "checks": {
+    "session-metadata-cas": "packages/core/test/session-admission-write-cost.test.ts",
     "exact-takeover-recipient-observation": "packages/core/test/agent-takeover.test.ts",
     "takeover-receipt-restart": "packages/core/test/agent-takeover-continuation.test.ts",
     "bounded-reading": "packages/core/test/conversation-reading-cost.test.ts",
@@ -73,6 +74,7 @@
   },
   "coverage": {
     "performance": [
+      "session-metadata-cas",
       "exact-takeover-recipient-observation",
       "bounded-reading",
       "wire-budget",
@@ -127,6 +129,7 @@
       "managed-account-preflight"
     ],
     "disk": [
+      "session-metadata-cas",
       "foreground-human-input-receipts",
       "exact-takeover-recipient-observation",
       "takeover-receipt-restart",
@@ -145,6 +148,7 @@
       "retained-backup-references"
     ],
     "memory": [
+      "session-metadata-cas",
       "foreground-human-input-receipts",
       "reader-release",
       "independent-live-conversation",
@@ -154,5 +158,5 @@
       "cli-help-navigation"
     ]
   },
-  "revision": "ce3f3413866a6f075637667e8bad1ddf6a323e1dee62efd2be61df18c6f0172b"
+  "revision": "0f9306d2f144a3bfab7e2510908aaf17222038a71793bea4e3531ba69c9a3636"
 }
