@@ -83,7 +83,8 @@ export interface BrowserTaskAssetHost {
   /** frame carries this exact run's fresh values (prompt answers) and redaction need; it is never saved. */
   runScript(browserId: string, script: string, execution: BrowserTaskStepExecution, frame?: { parameters: Record<string, string>; sensitive: boolean }): Promise<BrowserScriptRunReport>
   yieldControl(browserId: string): void
-  control(browserId: string): 'human' | 'agent'
+  /** Available permits preparation only. A step still acquires input through runScript. */
+  control(browserId: string): 'human' | 'agent' | 'available'
   /** Same original owner and current document; null means the observation cannot select a path. */
   navigationId?(browserId: string): string | null
 }
@@ -492,7 +493,8 @@ export class BrowserTaskAssets {
         if (existing && existing.status !== 'waiting-human' && existing.status !== 'ready') {
           throw new Error('This task cannot be continued automatically. Review completed and uncertain steps before creating another run.')
         }
-        if (host.control(browserId) !== 'agent') throw new Error('The person has Browser control. Return control explicitly before running the task.')
+        const control = host.control(browserId)
+        if (control !== 'agent' && control !== 'available') throw new Error('The person has Browser control. Return control explicitly before running the task.')
         validateBrowserTaskPath(version.steps)
         validateTaskSegment(version, parameters, existing?.nextStep ?? 0, input.mode, host.dialogTypes)
         this.validateCalls(sourceBrowserId, version, input.calls, frame?.depth ?? 1)
@@ -572,7 +574,7 @@ export class BrowserTaskAssets {
           await this.change(async () => {
             if (run!.status === 'stopped') return
             run!.nextStep += 1; run!.status = 'waiting-human'; run!.pendingCheckpointId = step.id
-            run!.warning = 'Human checkpoint reached. Review the page, then explicitly return control to continue the remaining steps.'
+            run!.warning = 'Human checkpoint reached. Review this page and choose Return control and continue in this task. The Browser toolbar only transfers input.'
             await this.updateRun(run!)
           })
           return copy(this.projectRun(run))

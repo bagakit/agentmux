@@ -3888,6 +3888,11 @@ export class BrowserViewManager {
         warning: 'Actual page target located. Review this draft step before saving a runnable version.' } : item) })
   }
 
+  private taskControl(entry: BrowserEntry): 'human' | 'agent' | 'available' {
+    if (this.agentOwnsInput(entry)) return 'agent'
+    return entry.humanControl || this.demonstrationCapture?.entry === entry ? 'human' : 'available'
+  }
+
   /** Trusted Client action. Existing Browser control is the only checkpoint authority. */
   async runTaskAsset(input: BrowserTaskAssetRunInput): Promise<BrowserTaskAssetRun> {
     return await this.executeTaskAsset(input, 'human')
@@ -3929,6 +3934,9 @@ export class BrowserViewManager {
         // The fact belongs only to the exact run whose own checkpoint is pending: the root or its current subflow leaf.
         const waiting = intent === 'human' && previous.status === 'waiting-human' ? await this.taskAssets!.waitingLeaf(previous.id) : null
         if (waiting?.pendingCheckpointId) {
+          if (this.agentOwnsInput(entry)) {
+            throw new Error('The toolbar returned input without confirming this task. Take control of this Browser, review the pending step, then choose Return control and continue in the task. The original checkpoint is still pending.')
+          }
           await this.taskAssets!.recordHumanCheckpoint({ runId: waiting.id, browserId: waiting.browserId,
             assetId: waiting.assetId, version: waiting.version }, waiting.pendingCheckpointId,
           { pendingCheckpointId: waiting.pendingCheckpointId, nextStep: waiting.nextStep,
@@ -3949,7 +3957,9 @@ export class BrowserViewManager {
       return await runBrowserTaskAsset(this.taskAssets!, input, {
         dialogTypes: DESKTOP_BROWSER_DIALOG_TYPES,
         onRunPrepared: runId => { execution.runId = runId },
-        control: id => { const owner = this.require(id); return owner.humanControl ? 'human' : owner.activity.control },
+        // The task runner asks whether it can dispatch. A fresh page has human
+        // input but no explicit handoff. Only runScript acquires input for a step.
+        control: id => this.taskControl(this.require(id)),
         yieldControl: id => this.yieldControl(id),
         navigationId: id => id === entry.id && this.owns(entry, view) && !view.webContents.isDestroyed() ? entry.navigationId : null,
         runScript: async (id, code, cursor, frame) => {
@@ -4018,7 +4028,7 @@ export class BrowserViewManager {
   private async executeTaskBatch(input: BrowserTaskBatchInput, intent: 'human' | 'control'): Promise<BrowserTaskBatchRun> {
     const entry = this.require(input.browserId)
     await this.requireTaskAsset(input.browserId, input.assetId)
-    if (intent === 'control' && (entry.humanControl || entry.activity.control === 'human')) throw new Error('The person has Browser control. Return control explicitly before running the batch.')
+    if (intent === 'control' && this.taskControl(entry) === 'human') throw new Error('The person has Browser control. Return control explicitly before running the batch.')
     if (intent === 'control' && input.batchId) {
       const state = await this.taskAssets!.state(input.browserId)
       const batch = state.batches?.find(batch => batch.id === input.batchId)
