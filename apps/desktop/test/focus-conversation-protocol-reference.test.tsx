@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeEach, expect, it, vi, type Mock } from 'vite
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import type { AgentMuxClient as SourceClient } from '../../../packages/core/src/client'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, AgentMuxControlServer, connectAgentMuxRpc, defaultAgentMuxMessageQueuePath, DurableAgentMuxMessageQueue, type AgentTimelineItem } from '@agentmux/core'
 import { consumeConversationWindowPage, conversationItemRef, projectConversationRecords, projectConversationWindow, type ConversationItemRef } from '@agentmux/core/conversation'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
@@ -35,7 +36,8 @@ import { SessionPane } from '../src/renderer/src/components/SessionPane'
 const SESSION = 'original', NOW = fixtureTime(12 * 3_600_000), BODY = 'Same recorded body', mailboxMessageId = 'mailbox'
 const REMOTE_ROUTE = 'original-route'
 let directory: string, client: AgentMuxClient, reads: string[], forbidden: ReturnType<typeof vi.spyOn>[]
-let nativeRead: Mock<AgentMuxClient['readSessionHistoryPage']>
+type NativeRead = SourceClient['readSessionHistoryPage']
+let nativeRead: Mock<NativeRead>
 const closes: Array<() => unknown | Promise<unknown>> = []
 // composerDOM registers later: unmount the original React consumers before closing their private sources.
 afterEach(async () => {
@@ -93,7 +95,7 @@ beforeEach(async () => {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0))
   vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} unobserve() {} })
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const height = this.classList.contains('activity-feed') ? 300 : 20
     return { x: 0, y: 0, top: 0, left: 0, right: 600, bottom: height, width: 600, height, toJSON() {} }
   })
@@ -115,9 +117,9 @@ beforeEach(async () => {
   const kernel = client['kernel']
   forbidden = (['connect', 'start', 'stop', 'resize', 'attach', 'status', 'input'] as const).map(name => vi.spyOn(kernel, name).mockImplementation(() => { throw new Error(`Unexpected Runtime action: ${name}`) }))
   const originalClient = client
-  const nativeOwner = originalClient['readSessionHistoryPage'], nativeDescriptor = Object.getOwnPropertyDescriptor(originalClient, 'readSessionHistoryPage')
+  const nativeOwner: NativeRead = originalClient['readSessionHistoryPage'], nativeDescriptor = Object.getOwnPropertyDescriptor(originalClient, 'readSessionHistoryPage')
   nativeRead = vi.fn<typeof nativeOwner>((...args) => nativeOwner.call(originalClient, ...args))
-  client['readSessionHistoryPage'] = (...args) => { reads.push(args[0]); return nativeRead(...args) }
+  client['readSessionHistoryPage'] = (...args: Parameters<NativeRead>) => { reads.push(args[0]); return nativeRead(...args) }
   closes.push(() => { if (nativeDescriptor) Object.defineProperty(originalClient, 'readSessionHistoryPage', nativeDescriptor); else Reflect.deleteProperty(originalClient, 'readSessionHistoryPage') })
   vi.spyOn(api.sessions, 'historyPage')
   const originals: AgentTimelineItem[] = [{ id: 'same', agentSessionId: SESSION, kind: 'assistant_message', source: 'native-hook', status: 'complete', authorAgentSessionId: SESSION, title: 'Original captured reply', content: BODY, createdAt: NOW - 3_600_000, updatedAt: NOW - 3_600_000 },
@@ -249,7 +251,7 @@ it('does not select a workface or begin reading when a Recall record has two ori
 })
 
 it('common references preserve original source, record, Host and unknown time without acquiring an identity from text', () => {
-  const page = { agentSessionId: SESSION, source: { providerId: 'claude', nativeSessionId: 'native-original' }, items: [{ id: 'same', kind: 'assistant-message' as const, contentParts: [{ kind: 'text' as const, text: BODY }] }] }
+  const page = { agentSessionId: SESSION, source: { providerId: 'claude', nativeSessionId: 'native-original' }, nextCursor: null, items: [{ id: 'same', kind: 'assistant-message' as const, contentParts: [{ kind: 'text' as const, text: BODY }] }] }
   const [unknown] = projectConversationRecords({ agentSessionId: SESSION, historyPage: page })
   expect(unknown!.content).toBe(BODY); expect(unknown!.recordedAt).toBeUndefined(); expect(conversationItemRef(unknown!)).toBeNull()
   const [known] = projectConversationRecords({ agentSessionId: SESSION, executionHostId: 'local', historyPage: page })
@@ -479,7 +481,7 @@ it('a failed return from another Context retains the exact original body and sou
   await act(async () => { context.value = SESSION; context.dispatchEvent(new Event('change', { bubbles: true })) })
   await wait(() => expect(inputRecord('native', 'same')).not.toBeNull())
   await click(inputRecord('native', 'same'))
-  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === SESSION ? { ...session, providerId: 'codex' } : session) })))
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.kind === 'agent' && session.id === SESSION ? { ...session, providerId: 'codex' as const } : session) })))
   await click([...overlay().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to Context')!)
   await wait(() => expect(overlay().querySelector('.recent-focus__message-body')).not.toBeNull())
   const original = overlay().querySelector<HTMLElement>('.recent-focus__message-body .log-turn')!

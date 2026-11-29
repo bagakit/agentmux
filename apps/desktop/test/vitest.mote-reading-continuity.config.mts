@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 const root = resolve(import.meta.dirname, '../../..')
 export default { ...original, cacheDir: '.cache/mote-reading-continuity',
  plugins: [...original.plugins ?? [], { name: 'actual-mote-reading-owner', enforce: 'pre' as const, transform(source: string, id: string) {
-  const file = id.split('?')[0], mutation = process.env.AGENTMUX_MOTE_READING_MUTATION, trace = process.env.AGENTMUX_MOTE_READING_EXECUTED
+  const file = id.split('?')[0]!, mutation = process.env.AGENTMUX_MOTE_READING_MUTATION, trace = process.env.AGENTMUX_MOTE_READING_EXECUTED
   const relative = file.slice(root.length + 1)
   const targets = ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'apps/desktop/src/renderer/src/components/MoteActivityConversation.tsx', 'packages/client-ui/src/components/MoteConversationThreads.tsx']
   if (!targets.includes(relative)) return
