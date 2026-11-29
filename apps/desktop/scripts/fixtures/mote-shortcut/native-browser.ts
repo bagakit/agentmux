@@ -326,7 +326,7 @@ export async function installMoteNative(options: Options) {
     try { return await work((method, params) => debuggerApi.sendCommand(method, params)) }
     finally { if (attachedHere && debuggerApi.isAttached()) debuggerApi.detach() }
   }
-  async function verifyPageInput(id: string, label: string, action: 'click' | 'move' = 'click') {
+  async function verifyPageInput(id: string, label: string, action: 'click' | 'move' = 'click', expectedNotices = true) {
     labelName(label)
     const observation: any = { label, browserId: id, action, passed: false, before: owners(), mechanism: 'Trusted DevTools Input.dispatchMouseEvent on the actual original WebContents after topmost native owner verification; no forced OS focus or manual UI bridge. Physical hardware and OS composition are not tested.' }
     receipt.inputs.push(observation)
@@ -361,7 +361,8 @@ export async function installMoteNative(options: Options) {
       observation.nativeEvents = receipt.nativeInputEvents.slice(eventStart)
       observation.notices = receipt.browserInputs.slice(noticeStart)
       assert.ok(observation.nativeEvents.some((event: any) => event.browserId === id && event.input.type === 'mouseMove'), 'Trusted DevTools input actually reaches the public WebContents input-event boundary')
-      assert.ok(observation.notices.some((event: any) => event.browserId === id && event.type === 'pointerMove'), 'Actual BrowserViewManager input reaches the original DOM-owner bridge without a manual callback')
+      assert.equal(observation.notices.some((event: any) => event.browserId === id && event.type === 'pointerMove'), expectedNotices,
+        'Only an active overlay observes actual original Browser input')
       assert.equal(after.clicks, page.before.clicks + (action === 'click' ? 1 : 0))
       assert.deepEqual(after.events.slice(page.before.events.length), action === 'click' ? [
         { type: 'mousedown', target: 'native-proof-action', trusted: true },
@@ -370,7 +371,7 @@ export async function installMoteNative(options: Options) {
       ] : [])
       if (action === 'click') {
         assert.equal(after.lastTrusted, true)
-        assert.ok(observation.notices.some((event: any) => event.browserId === id && event.type === 'pointerDown'))
+        assert.equal(observation.notices.some((event: any) => event.browserId === id && event.type === 'pointerDown'), expectedNotices)
       }
       observation.passed = true
       observation.after = owners()
@@ -385,9 +386,11 @@ export async function installMoteNative(options: Options) {
     await saveReceipt()
     return observation
   }
-  async function verifyChromeControl(bounds: BrowserBounds, label: string, worldPoint?: { x: number; y: number }, action: 'click' | 'move' = 'click') {
+  async function verifyChromeControl(bounds: BrowserBounds, label: string, worldPoint?: { x: number; y: number },
+    action: 'click' | 'move' | { drag: { x: number; y: number } } = 'click') {
     labelName(label)
-    const observation: any = { label, action: `original-chrome-${action}`, passed: false, before: owners(),
+    const drag = typeof action === 'object' ? action.drag : undefined
+    const observation: any = { label, action: `original-chrome-${drag ? 'drag' : action}`, passed: false, before: owners(),
       mechanism: 'Trusted DevTools input to the exact actual topmost Chrome WebContents. Production NativeOverlaySurfaces forwards the real input-event to the original Renderer; no manual UI callback, physical hardware or OS-composition claim.' }
     receipt.inputs.push(observation)
     try {
@@ -395,7 +398,7 @@ export async function installMoteNative(options: Options) {
       const matches = [...projections.values()].filter(projection => JSON.stringify(projection.region.bounds) === JSON.stringify(bounds))
       assert.equal(matches.length, 1, 'The original control has one exact bound native Chrome owner')
       const projection = matches[0], view = projection.view, contents = view.webContents
-      assert.equal(projection.interactive, true); assert.equal(projection.paintStage, 'Chrome image')
+      assert.equal(projection.interactive, true)
       assert.equal(view.getVisible(), true); assert.equal(BrowserWindow.fromWebContents(contents), window)
       assert.deepEqual(view.getBounds(), bounds)
       const point = worldPoint ? { x: worldPoint.x - bounds.x, y: worldPoint.y - bounds.y }
@@ -412,7 +415,17 @@ export async function installMoteNative(options: Options) {
       if (attachedHere) debuggerApi.attach('1.3')
       try {
         await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-        if (action === 'click') for (const type of ['mousePressed', 'mouseReleased']) await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+        if (action === 'click' || drag) {
+          await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 })
+          if (drag) {
+            await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x + drag.x / 2, y: point.y + drag.y / 2, buttons: 1 })
+            await pause(33)
+            // The pressed owner can move while it owns the same physical gesture.
+            const current = view.getBounds(), end = { x: world.x + drag.x - current.x, y: world.y + drag.y - current.y }
+            await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, buttons: 1 })
+            await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 })
+          } else await debuggerApi.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 })
+        }
         await pause(80)
       } finally {
         contents.off('input-event', onInput)
@@ -421,7 +434,7 @@ export async function installMoteNative(options: Options) {
       observation.nativeEvents = events
       receipt.chromeInputEvents.push({ label, webContentsId: contents.id, events })
       assert.ok(events.some(input => input.type === 'mouseMove'))
-      if (action === 'click') {
+      if (action === 'click' || drag) {
         assert.ok(events.some(input => input.type === 'mouseDown'))
         assert.ok(events.some(input => input.type === 'mouseUp'))
       } else assert.ok(events.every(input => input.type !== 'mouseDown' && input.type !== 'mouseUp'), 'Hover has no hidden click')

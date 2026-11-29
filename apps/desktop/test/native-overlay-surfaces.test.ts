@@ -153,6 +153,7 @@ describe('required modal presentation unit', () => {
     const f = fixture()
     f.contents.capturePage.mockResolvedValueOnce({ isEmpty: () => false, toPNG: () => Buffer.from('modal-content') })
     f.contents.capturePage.mockRejectedValueOnce(new Error('Accessory frame failed'))
+    f.contents.capturePage.mockRejectedValueOnce(new Error('Accessory frame failed'))
     const receipt = await f.owner.update([...modal(), { ...float, id: 'chrome-3' }])
     expect(receipt).toMatchObject({ projected: 2, warning: expect.stringContaining('Accessory frame failed') })
     expect(receipt.failures).toBeUndefined()
@@ -502,7 +503,7 @@ describe('actual native Chrome owner', () => {
     const view = fake.views[0]
     expect(view.webContents.close).toHaveBeenCalledTimes(1)
     expect(view.ownerWindow).toBeNull()
-    expect(contents.capturePage).not.toHaveBeenCalled()
+    expect(contents.capturePage).toHaveBeenCalledExactlyOnceWith(float.bounds)
     expect(contents.focus).not.toHaveBeenCalled()
     owner.dispose()
   })
@@ -517,7 +518,7 @@ describe('actual native Chrome owner', () => {
     expect(view.ownerWindow).toBeNull()
     expect(view.getBounds()).toEqual(float.bounds)
     expect(view.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
-    expect(contents.capturePage).not.toHaveBeenCalled()
+    expect(contents.capturePage).toHaveBeenCalledExactlyOnceWith(float.bounds)
     finishDocument()
     await vi.waitFor(() => expect(view.webContents.executeJavaScript).toHaveBeenCalledTimes(1))
     expect(view.documentLoaded).toBe(true)
@@ -572,7 +573,7 @@ describe('actual native Chrome owner', () => {
     const { owner, window, contents, pageView } = fixture()
     const pending = owner.update([float])
     try {
-      if (phase === 'image') await vi.waitFor(() => expect(contents.capturePage).toHaveBeenCalledTimes(1))
+      if (phase === 'image') await vi.waitFor(() => expect(fake.views[0]?.webContents.executeJavaScript).toHaveBeenCalledTimes(1))
       expect(fake.views).toHaveLength(1)
       const view = fake.views[0], point = { x: 5, y: 7 }
       expect(view.ownerWindow).toBe(phase === 'image' ? window : null)
@@ -633,7 +634,7 @@ describe('actual native Chrome owner', () => {
       expect(cold.ownerWindow).toBeNull()
       first.listeners['input-event']({}, { type: 'mouseMove', x: 5, y: 7, button: 'none' })
       expect(contents.sendInputEvent).toHaveBeenCalledWith({ type: 'mouseMove', x: 125, y: 157, button: 'none' })
-      expect(contents.capturePage).toHaveBeenCalledTimes(2)
+      expect(contents.capturePage).toHaveBeenCalledTimes(3)
       expect(window.contentView.children).toContain(first)
       expect(window.contentView.children).not.toContain(cold)
       expect(cold.ownerWindow).toBeNull()
@@ -655,7 +656,8 @@ describe('actual native Chrome owner', () => {
     finishDocument()
     expect(await pending).toEqual({ projected: 0, capturedPixels: 8000 })
     expect(view.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
-    expect(contents.capturePage).not.toHaveBeenCalled()
+    expect(contents.capturePage).toHaveBeenCalledExactlyOnceWith(float.bounds)
+    expect(view.webContents.executeJavaScript).not.toHaveBeenCalled()
     view.listeners['input-event']({}, { type: 'mouseDown', x: 5, y: 7, button: 'left' })
     expect(contents.sendInputEvent).not.toHaveBeenCalled()
     expect(view.ownerWindow).toBeNull()
@@ -667,7 +669,7 @@ describe('actual native Chrome owner', () => {
     fake.image = new Promise(resolve => { finishContent = resolve })
     const { owner, contents } = fixture()
     const pending = owner.update([float])
-    await vi.waitFor(() => expect(contents.capturePage).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(fake.views[0]?.webContents.executeJavaScript).toHaveBeenCalledTimes(1))
     expect(fake.views).toHaveLength(1)
     const view = fake.views[0]
     expect(view.webContents.setBackgroundThrottling).toHaveBeenCalledExactlyOnceWith(false)
@@ -688,7 +690,7 @@ describe('actual native Chrome owner', () => {
     expect(fake.views).toHaveLength(1)
     const view = fake.views[0]
     expect(view.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
-    expect(contents.capturePage).not.toHaveBeenCalled()
+    expect(contents.capturePage).toHaveBeenCalledExactlyOnceWith(float.bounds)
     expect(view.webContents.executeJavaScript).not.toHaveBeenCalled()
     expect(view.webContents.close).toHaveBeenCalledTimes(1)
     expect(contents.sendInputEvent).not.toHaveBeenCalled()
@@ -792,6 +794,32 @@ describe('actual native Chrome owner', () => {
     expect(window.contentView.removeChildView).toHaveBeenCalledWith(view)
     expect(view.webContents.close).toHaveBeenCalledTimes(1)
     expect(owner.resourceProcessIds()).toEqual([])
+  })
+  it('captures the same original float while its cold native document loads and retries one transient failure', async () => {
+    const { owner, window, contents, pageView } = fixture()
+    let openDocument!: () => void
+    fake.load = new Promise<void>(resolve => { openDocument = resolve })
+    contents.capturePage.mockRejectedValueOnce(new Error('Original frame temporarily unavailable'))
+    const opening = owner.update([float])
+    try {
+      expect(contents.capturePage).toHaveBeenCalledExactlyOnceWith(float.bounds)
+      expect(window.contentView.children).toEqual([pageView])
+      openDocument()
+      expect(await opening).toEqual({ projected: 1, capturedPixels: 8000 })
+      expect(contents.capturePage.mock.calls).toEqual([[float.bounds], [float.bounds]])
+      const [chrome] = fake.views
+      expect(window.contentView.children).toEqual([pageView, chrome])
+      expect(chrome.getBounds()).toEqual(float.bounds)
+      expect(pageView.setVisible).not.toHaveBeenCalled()
+      chrome.listeners['input-event']({}, { type: 'mouseDown', x: 5, y: 7, button: 'left' })
+      expect(contents.sendInputEvent).toHaveBeenCalledExactlyOnceWith({ type: 'mouseDown', x: 125, y: 157, button: 'left' })
+      await owner.update([])
+      expect(window.contentView.children).toEqual([pageView])
+    } finally {
+      openDocument()
+      await opening
+      owner.dispose()
+    }
   })
   it('projects a real modal scrim as transparency, never a full-window Chrome bitmap', async () => {
     const { owner, contents } = fixture()
@@ -983,6 +1011,7 @@ describe('actual native Chrome owner', () => {
   it('paint failure reports degradation while preserving the Browser and cleaning the failed Chrome owner', async () => {
     const { owner, contents } = fixture()
     contents.capturePage.mockRejectedValueOnce(new Error('compositor unavailable'))
+    contents.capturePage.mockRejectedValueOnce(new Error('compositor unavailable'))
     const receipt = await owner.update([float])
     expect(receipt.projected).toBe(0)
     expect(receipt.warning).toContain('Browser remains available')
@@ -1094,6 +1123,27 @@ function imageScripts(view: any): string[] { return view.webContents.executeJava
 
 describe('original Renderer compositor frames', () => {
   beforeEach(() => { fake.views = []; fake.load = null; fake.image = null; fake.radiusError = null })
+  it.each(['capture', 'decode'] as const)('one failed %s repaints the same live nonmodal owner without opening it again', async failure => {
+    const f = fixture()
+    try {
+      expect(await f.owner.update([float])).toEqual({ projected: 1, capturedPixels: 8000 })
+      const [chrome] = fake.views
+      if (failure === 'capture') f.contents.capturePage.mockRejectedValueOnce(new Error('Original compositor frame temporarily unavailable'))
+      else chrome.webContents.executeJavaScript.mockRejectedValueOnce(new Error('Original frame decode temporarily unavailable'))
+      const pixels = 'the new original pixels'
+      f.emitFrame(sourceFrame(pixels))
+      await vi.waitFor(() => {
+        expect(f.contents.capturePage).toHaveBeenCalledTimes(3)
+        expect(chrome.webContents.executeJavaScript.mock.calls.at(-1)?.[0]).toContain("replaceWith(root.chromeCandidate)")
+      })
+      expect(imageScripts(chrome).at(-1)).toContain(Buffer.from(pixels).toString('base64'))
+      expect(fake.views).toEqual([chrome])
+      expect(f.window.contentView.children).toEqual([f.pageView, chrome])
+      expect(f.warning).not.toHaveBeenCalled()
+      chrome.listeners['input-event']({}, { type: 'mouseDown', x: 5, y: 7, button: 'left' })
+      expect(f.contents.sendInputEvent).toHaveBeenCalledExactlyOnceWith({ type: 'mouseDown', x: 125, y: 157, button: 'left' })
+    } finally { f.owner.dispose() }
+  })
 
   it('propagates Canvas and delayed image pixels through original capture without another declaration or input', async () => {
     const f = fixture()
@@ -1292,6 +1342,7 @@ describe('original Renderer compositor frames', () => {
         f.window.isVisible.mockReturnValue(true); f.window.emit('show')
       } else {
         fake.load = new Promise<void>(resolve => { releaseDocument = resolve })
+        f.contents.capturePage.mockResolvedValueOnce(sourceFrame('new-geometry-source').cropped).mockResolvedValueOnce(sourceFrame('new-geometry-source').cropped)
         replacing = f.owner.update([{ ...float, id: 'chrome-9', bounds: { ...float.bounds, x: 300 } }, float])
         await vi.waitFor(() => expect(fake.views).toHaveLength(2))
         expect(fake.views[1].ownerWindow).toBeNull()
@@ -1300,9 +1351,6 @@ describe('original Renderer compositor frames', () => {
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
       expect(displayed.src).toBe('original-confirmed-image')
       expect(installed).toEqual([])
-      if (releaseDocument) {
-        f.contents.capturePage.mockResolvedValueOnce(sourceFrame('new-geometry-source').cropped).mockResolvedValueOnce(sourceFrame('new-geometry-source').cropped)
-      }
       releaseDocument?.(); await replacing
       f.emitFrame(sourceFrame('new-epoch-image'))
       await vi.waitFor(() => expect(displayed.src).toContain(Buffer.from('new-epoch-image').toString('base64')))

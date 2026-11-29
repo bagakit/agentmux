@@ -1,4 +1,5 @@
 import { fixturePath as _hygiene_fixturePath } from "../../lib/fixture-values.mjs"
+import '../mote-initialization/storage-port.mjs'
 import { createElement } from 'react'
 import { createClientUiRoot as createRoot } from '../../../test/helpers/client-ui-render'
 import { App } from '../../../src/renderer/src/App'
@@ -31,6 +32,11 @@ const controlledWarm = { ...warmPrototype, id: warmId,
   control: { kind: 'terminal', hostId: 'local', runId: warmId, run: { runId: warmId } } }
 const customId = 'launcher:custom-coordinator', quietId = 'launcher:custom-research', ordinaryId = 'launcher:ordinary-notes'
 const targetId = 'mote-primary-tab', neighborId = 'mote-neighbor-tab', customTabId = 'custom-mote-tab'
+if (phase === 'browser-overlap') {
+  await api.ui.importWorkbenchState(JSON.stringify({ state: {}, version: 1, desktopFragments: {
+    moteFloating: JSON.stringify({ open: false, targetTopicId: PMO_TEAMS_TOPIC_ID, targetTabId: targetId }),
+  } }))
+}
 const title = 'Keep the same workspace and Agent when I return'
 const longTitle = 'Keep the original workspace, every Agent, all tabs and split regions, and every unsent message when I return after a process restart'
 const customName = 'Planning and reviewing the next meaningful step'
@@ -134,7 +140,7 @@ const fixtureBrowser = async (id, label, workspaceId) => {
   url.searchParams.set('owner', id); url.searchParams.set('label', label)
   return api.browser.create(id, url.href, workspaceId)
 }
-if (phase === 'seed') {
+if (phase === 'seed' || phase === 'browser-overlap') {
   const worker = createWorkbenchTab('original-project-tab', { regionId: 'original-worker-region', workspaceId: project.id, kind: 'agent', phase: 'attached', sessionId: 'project-worker' })
   worker.layout = splitWorkbenchRegion(worker.layout, 'original-worker-region', 'right', 'original-reader-region')
   worker.layout.root.ratio = 0.63
@@ -228,6 +234,10 @@ window.moteProof = { ready: false, targetId, customTabId, customId, quietId, ord
   showProject: async (tabId = 'original-project-tab') => {
     await useAppStore.getState().selectWorkspace(project.id)
     useAppStore.getState().activateTab(project.id, 'original-project-group', tabId)
+  },
+  showSplitBrowser: async () => {
+    await useAppStore.getState().selectWorkspace(project.id)
+    useAppStore.getState().moveTabToNewGroup(project.id, 'project-browser-tab', 'original-project-group', 'original-project-group', 'right')
   },
   showGoals: () => useAppStore.getState().setMainSurface('board'),
   dispose: () => {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire, isBuiltin } from 'node:module'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { join, resolve, relative } from 'node:path'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { build } from 'vite'
 import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
@@ -10,7 +10,9 @@ import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 const desktop = resolve(import.meta.dirname, '..'), repository = resolve(desktop, '../..')
 const fixture = join(desktop, 'scripts/fixtures/mote-shortcut'), require = createRequire(join(desktop, 'package.json'))
 const privateRoot = await mkdtemp(join(tmpdir(), 'agentmux-mote-shortcut-'))
-const evidence = join(repository, '.tmp/mote-shortcut', ("attempt-" + (globalThis.crypto.randomUUID()) + ""))
+const overlayOnly = process.argv.includes('--browser-overlap')
+const retainBuild = overlayOnly && process.argv.includes('--keep-private-build')
+const evidence = resolve(process.env.AGENTMUX_MOTE_SHORTCUT_EVIDENCE ?? join(repository, '.tmp/mote-shortcut', 'attempt-' + globalThis.crypto.randomUUID()))
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const inputs = new Map(), styles = new Set(), watchedStyles = new Set(), compiledSdkInputs = new Map()
 let coreSdkDist
@@ -54,15 +56,17 @@ const binding = {
   }
 }
 const result = { schema: 'agentmux.mote-shortcut-proof.v1', passed: false, captureOnly: true, aestheticReview: 'not-performed', userRunTouched: false,
-  phases: [], privateProfile: join(privateRoot, 'user-data'), limitations: ['Session snapshots, attachment and recovery use a controlled public API boundary. The second process receives a retained ended Session with fresh native turn-ended evidence, and ordinary initialization asks recovery for its exact original identity; the controlled API returns it as reattachable. These receipts do not claim actual Core/ctxmux Run survival or whole-product acceptance.'], cleanup: null }
+  phases: [], privateProfile: join(privateRoot, 'user-data'), limitations: [overlayOnly
+    ? 'Session snapshots and attachments use a controlled public API boundary. The original Browser, main overlay owner, and their native input path run in private Electron. The proof does not claim actual Core/ctxmux Run survival.'
+    : 'Session snapshots, attachment and recovery use a controlled public API boundary. The second process receives a retained ended Session with fresh native turn-ended evidence, and ordinary initialization asks recovery for its exact original identity; the controlled API returns it as reattachable. These receipts do not claim actual Core/ctxmux Run survival or whole-product acceptance.'], cleanup: null }
 await mkdir(evidence, { recursive: true })
 result.limitations.push('The Renderer compiles the actual desktop Browser stage branch. Only the single api.ts export is privately transformed to choose its typed data mock; native Browser and overlay methods use a sandboxed preload and the original Main owners. Renderer capturePage excludes native WebContentsViews. Independent original native-page/Chrome images and actual topmost owner/trusted-input receipts verify their separate scopes; they are not an OS-composited window. Exact-PID OS capture is supplementary and retains provider failures. DevTools input is trusted native input, not physical hardware or OS IME.')
-result.limitations.push('Native Escape verifies the actual non-composing before-input-event. A separate diagnostic found that DevTools imeSetComposition starts trusted DOM composition, but CDP raw Escape still reports native isComposing=false; it cannot certify the composing key path. Source owning tests and effective mutation verify the isComposing guard; native OS IME remains unverified.')
+if (!overlayOnly) result.limitations.push('Native Escape verifies the actual non-composing before-input-event. A separate diagnostic found that DevTools imeSetComposition starts trusted DOM composition, but CDP raw Escape still reports native isComposing=false; it cannot certify the composing key path. Source owning tests and effective mutation verify the isComposing guard; native OS IME remains unverified.')
 try {
   // Dependency bytes may be exposed through a private dist symlink. Vite uses
   // canonical paths, so the compiled SDK binding must use the same identity.
   coreSdkDist = await realpath(join(await realpath(join(desktop, 'node_modules/@agentmux/core')), 'dist'))
-  for (const file of [import.meta.filename, join(desktop, 'scripts/probe-process.mjs'), ...['main.cjs', 'preload.cjs', 'browser.html', 'index.html', 'scenario.md'].map(name => join(fixture, name))]) inputs.set(file, hash(await readFile(file)))
+  for (const file of [import.meta.filename, join(desktop, 'scripts/probe-process.mjs'), ...['main.cjs', 'preload.cjs', 'browser.html', 'index.html', 'scenario.md', ...(overlayOnly ? ['browser-overlap.cjs'] : [])].map(name => join(fixture, name))]) inputs.set(file, hash(await readFile(file)))
   const outDir = join(privateRoot, 'renderer')
   const nativeDir = join(privateRoot, 'native')
   const nativeBuild = await build({ configFile: false, root: desktop, logLevel: 'error', plugins: [binding], ssr: { noExternal: true }, build: {
@@ -77,8 +81,17 @@ try {
   assert.ok(nativeImports.length > 0, 'The actual native chunk retains its Electron and Node imports')
   assert.ok(nativeImports.every(id => id === 'electron' || isBuiltin(id)), 'The private native bundle loads only Electron and Node builtins outside its bound dependency bytes')
   result.nativeImports = nativeImports
-  // Vite embeds maintained SDK dependencies; Electron and Node retain their ordinary resolution.
-  await symlink(join(desktop, 'node_modules'), join(nativeDir, 'node_modules'), 'dir')
+  // Dynamic createRequire calls retain their exact maintained native package.
+  const nativeLockEntry = createRequire(join(repository, 'packages/core/package.json')).resolve('fs-native-extensions')
+  await mkdir(join(nativeDir, 'node_modules'))
+  for (const [name, entry] of [['fs-native-extensions', nativeLockEntry], ['koffi', require.resolve('koffi')]]) {
+    const directory = dirname(entry), manifest = join(directory, 'package.json')
+    await symlink(directory, join(nativeDir, 'node_modules', name), 'dir')
+    for (const file of [entry, manifest]) inputs.set(file, hash(await readFile(file)))
+  }
+  const headlessTerminal = join(repository, 'packages/terminal-semantics/dist/xterm-headless.cjs')
+  await copyFile(headlessTerminal, join(nativeDir, 'xterm-headless.cjs'))
+  inputs.set(headlessTerminal, hash(await readFile(headlessTerminal)))
   const nativeBundle = join(nativeDir, 'native.mjs')
   // Only the Renderer consumes current public Source exports. The native slice
   // above keeps its separately bound compiled SDK dependency scope.
@@ -93,7 +106,8 @@ try {
       assert.ok(target.import.startsWith('./dist/') && target.import.endsWith('.js') ||
         target.import.startsWith('./src/') && target.import.endsWith('.ts'), 'Explicit Source mapping: ' + name + subpath)
       const specifier = '@agentmux/' + name + (subpath === '.' ? '' : subpath.slice(1))
-      const source = target.import.endsWith('.ts') ? target.import :
+      const source = name === 'identity' && subpath === './runtime' ? './src/runtime-entry.ts'
+        : name === 'identity' && subpath === './runtime-source' ? target.import : target.import.endsWith('.ts') ? target.import :
         target.import.replace('./dist/', name === 'demand' ? './' : './src/').replace(/\.js$/, '.ts')
       const replacement = resolve(directory, source)
       await readFile(replacement)
@@ -135,7 +149,7 @@ try {
   result.compiledSdkInputs = Object.fromEntries([...compiledSdkInputs].map(([file, code]) => [relative(repository, file), hash(code)]))
   result.limitations.push('Actual compiled Core SDK dependency bytes are consumed once and included in the private native bundle. Their hashes describe compiled dependencies, not Core Source or Run survival; the two private processes do not load mutable shared Core dist.')
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-  for (const phase of ['seed', 'restore']) {
+  for (const phase of overlayOnly ? ['browser-overlap'] : ['seed', 'restore']) {
     assert.equal(hash(await readFile(nativeBundle)), compiled['native/native.mjs'], 'Each real process receives the same private native bundle')
     const logs = []
     const exit = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), join(outDir, 'index.html'), privateRoot, phase, evidence, nativeBundle], {
@@ -149,14 +163,17 @@ try {
     assert.equal(exit.exitCode, 0, native.failure?.message)
     assert.equal(native.passed, true)
   }
-  assert.equal(new Set(result.phases.map(one => one.native.pid)).size, 2, 'Restart uses two distinct real Electron processes')
+  assert.equal(new Set(result.phases.map(one => one.native.pid)).size, overlayOnly ? 1 : 2, 'Each requested phase has its own real Electron process')
   for (const [file, digest] of inputs) assert.equal(hash(await readFile(file)), digest, `Compiled source changed during proof: ${relative(repository, file)}`)
   result.passed = true
-  await writeFile(join(evidence, 'review.md'), ['# Mote shortcut screenshots — independent review pending', '',
-    'Complete production App, desktop Browser stage, footer, floating workbench and CSS. Two ordinary Electron processes use one private profile. Native Main owners use private profiles/ledgers. Controlled public Session facts do not prove Core/ctxmux Run survival; original user App and Runs are untouched. Renderer screenshots exclude native WebContentsViews. Independent native-page/Chrome frames are separate images, not an OS-composited window. Actual topmost owners and trusted original input are recorded in receipt.json; OS captures remain supplementary.', '',
+  await writeFile(join(evidence, 'review.md'), ['# Mote shortcut screenshots', '',
+    overlayOnly
+      ? 'One private Electron process runs the production App and a real Browser to the right of the Mote. The receipt includes native owner order, actual input, and current local Browser state. The OS capture selects only that process’s exact window. The separate Renderer captures omit native Browser views.'
+      : 'Complete production App, desktop Browser stage, footer, floating workbench and CSS. Two ordinary Electron processes use one private profile. Native Main owners use private profiles/ledgers. Controlled public Session facts do not prove Core/ctxmux Run survival; original user App and Runs are untouched. Renderer screenshots exclude native WebContentsViews. Independent native-page/Chrome frames are separate images, not an OS-composited window. Actual topmost owners and trusted original input are recorded in receipt.json; OS captures remain supplementary.', '',
     ...result.phases.flatMap(one => one.native.frames.map(frame => '- ' + one.phase + ' / ' + frame.name + ': [Renderer screenshot; excludes native views](' + frame.file + ')')),
     ...result.phases.flatMap(one => (one.native.native?.nativeFrames ?? []).flatMap(attempt => attempt.frames.map(frame => '- ' + one.phase + ' / ' + attempt.label + ' / ' + frame.kind + ': [Independent original native frame; not OS composition](' + frame.file + ')'))),
     ...result.phases.flatMap(one => (one.native.native?.osFrames ?? []).filter(frame => frame.captured).map(frame => '- ' + one.phase + ' / ' + frame.label + ': [OS window with native composition](' + frame.file + ')')), '',
+    ...result.phases.flatMap(one => (one.native.browserOverlap?.evidence ?? []).filter(frame => frame.captured).map(frame => '- [OS window with native composition](' + frame.file + ')')), '',
     'Review the actual full images against the Mote shortcut SSOT. Capture success is not aesthetic approval. Exact imported source/style and compiled identities are in receipt.json.', ''].join('\n'))
 } catch (error) { result.failure = { name: error.name, message: error.message, stack: error.stack } }
 finally {
@@ -165,7 +182,10 @@ finally {
   result.compiledSdkInputs = Object.fromEntries([...compiledSdkInputs].map(([file, code]) => [relative(repository, file), hash(code)]))
   const remaining = await listProbeProcesses(-1, privateRoot)
   result.cleanup = { remaining, privateRootRemoved: false }
-  if (remaining.length === 0) { await rm(privateRoot, { recursive: true }); result.cleanup.privateRootRemoved = true }
+  if (remaining.length === 0) {
+    if (retainBuild) result.cleanup.retainedPrivateRoot = privateRoot
+    else { await rm(privateRoot, { recursive: true }); result.cleanup.privateRootRemoved = true }
+  }
   await writeFile(join(evidence, 'receipt.json'), JSON.stringify(result, null, 2))
 }
 console.log(JSON.stringify({ passed: result.passed, receipt: join(evidence, 'receipt.json'), review: join(evidence, 'review.md'), failure: result.failure, cleanup: result.cleanup }))

@@ -10,10 +10,12 @@ const owner = 'apps/desktop/src/main/native-overlay-surfaces.ts'
 const changes = {
   unrelatedBrowsers: [['    // Accepted update/visibilityChanged owns Browser demand.', '    this.browsers.visibleNativeBounds()\n    // Accepted update/visibilityChanged owns Browser demand.']],
   untaggedTransport: [
-    ['sourceCurrent?: () => boolean): Promise<void>', 'sourceCurrent?: () => boolean, sourceImage?: NativeImage): Promise<void>'],
-    ['const image = await this.window.webContents.capturePage(projection.region.bounds)', 'const image = sourceImage ?? await this.window.webContents.capturePage(projection.region.bounds)'],
+    ['firstFrame?: Promise<NativeImage>): Promise<void>', 'firstFrame?: Promise<NativeImage> | NativeImage): Promise<void>'],
     ['this.paint(projection, false, () => this.frameCurrent(frame))', 'this.paint(projection, false, () => this.frameCurrent(frame), image)']
   ],
+  serialFirstFrame: [['const firstFrame = cold', 'await projection.ready\n          const firstFrame = cold']],
+  noColdRetry: [['!firstFrame || !projection.throttlingSynchronized', 'true || !projection.throttlingSynchronized']],
+  noRepaintRetry: [['const attempts = projection.region.modal ? 1 : 2', 'const attempts = 1']],
   missingFrames: [['this.window.webContents.beginFrameSubscription(false, image => {', 'this.window.webContents.beginFrameSubscription(false, image => { return;']],
   pixelDedup: [['if (projection.framePixels?.equals(pixels)) continue', 'if (false) continue']],
   latestPending: [['this.pendingFrame = { image, subscription, width, height, zoom:', 'if (!this.pendingFrame) this.pendingFrame = { image, subscription, width, height, zoom:']],

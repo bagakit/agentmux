@@ -7,6 +7,8 @@
     "attachment-receipt-gallery": "apps/desktop/scripts/fixtures/conversation-reading-density/capture.mjs",
     "terminal-input-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
     "resource-lifetime": "apps/desktop/scripts/measure-desktop-resources.mjs",
+    "browser-overlay-recovery": "apps/desktop/test/native-overlay-surfaces.test.ts",
+    "browser-mote-overlap": "apps/desktop/scripts/fixtures/mote-shortcut/browser-overlap.cjs",
     "browser-release-routing": "apps/desktop/test/browser-resource-release-routing.test.ts",
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
     "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs",
@@ -199,6 +201,7 @@
     "performance": [
       "visible-conversation-latest",
       "local-render-work",
+      "browser-overlay-recovery",
       "mote-settings-disclosure",
       "mote-profile-cost",
       "mote-page-ownership",
@@ -391,6 +394,7 @@
       "borrowed-region-focus",
       "mote-native-restart",
       "browser-toolbar-native-recovery",
+      "browser-mote-overlap",
       "recall-rosters",
       "note-editor-continuity",
       "conversation-snapshot-location",
@@ -448,5 +452,5 @@
       "reply-workspace-images"
     ]
   },
-  "revision": "2e5f53ec8a0830eef65bbaffd1ce4ca2f4c0f53b78fc49f867e3fd817a0a24f7"
+  "revision": "246cc909bbc04f9d977b0bdf8969fe99fe4313fa74dad0fb1cd7b7c7207d9666"
 }

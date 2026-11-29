@@ -278,6 +278,12 @@ app.whenReady().then(async () => {
       await click(entry)
       await until(panel + '?.matches(":popover-open") && ' + panel + '.dataset.motePresentation==="pinned"')
     }
+    if (phase === 'browser-overlap') {
+      await require('./browser-overlap.cjs')({ result, win, native, read, until, waitNative, capture, pin, close, click, facts, panel, evidence })
+      result.native = native.receipt
+      result.passed = true
+      return
+    }
     result.initial = await facts()
     assert.equal(Object.keys(result.initial.tabs).length, 8)
     let originalProjectLayout = result.initial.tabs['original-project-tab'].layout
