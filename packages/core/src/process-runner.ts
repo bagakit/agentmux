@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process'
 import { AgentMuxError, agentMuxCancellationError } from './errors.js'
 
+export type HostPlatform = 'aix' | 'android' | 'darwin' | 'freebsd' | 'haiku' | 'linux' | 'openbsd' | 'sunos' | 'win32' | 'cygwin' | 'netbsd'
+
 export type CommandInput = string | Uint8Array
 
 export type RunCommandOptions = {

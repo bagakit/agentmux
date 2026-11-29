@@ -1,12 +1,16 @@
 import { close, constants, fsync, fstat, readFile, readlinkSync, writeFile } from 'node:fs'
-import { open, type FileHandle } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename } from 'node:path'
 import { promisify } from 'node:util'
 import { AgentMuxError } from './errors.js'
 
 export type DirectoryIdentity = { dev: string; ino: string }
-export type DirectoryWriteParent = { handle: FileHandle; identity: DirectoryIdentity; realpath: string }
+export type DirectoryWriteParent = {
+  handle: { readonly fd: number; sync(): Promise<void>; close(): Promise<void> }
+  identity: DirectoryIdentity
+  realpath: string
+}
 type NativeDirectoryCalls = {
   openat(fd: number, name: string, flags: number, modeType: string, mode: number): number
   mkdirat(fd: number, name: string, mode: number): number
@@ -79,7 +83,7 @@ export async function openDirectoryWriteParent(path: string, expected: (Director
   }
 }
 
-function nativeDirectoryLocation(handle: FileHandle): string {
+function nativeDirectoryLocation(handle: DirectoryWriteParent['handle']): string {
   if (process.platform === 'darwin') {
     const path = Buffer.alloc(4096)
     const result = nativeDirectoryCalls().fcntl(handle.fd, 50, 'void *', path) // F_GETPATH

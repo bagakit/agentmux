@@ -64,6 +64,6 @@ export const claudeLaunchValueOptions = new Set([
 ])
 
 /** Native Claude safe-mode environment values; unrelated nonempty values do not enable it. */
-export function claudeSafeModeEnvironmentEnabled(env: Readonly<NodeJS.ProcessEnv>): boolean {
+export function claudeSafeModeEnvironmentEnabled(env: Readonly<Record<string, string | undefined>>): boolean {
   return ['1', 'true', 'yes', 'on'].includes((env.CLAUDE_CODE_SAFE_MODE ?? '').trim().toLowerCase())
 }

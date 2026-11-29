@@ -1,4 +1,3 @@
-import type { ChildProcess } from 'node:child_process'
 /** Public Client operation contracts; runtime behavior and state remain in the Client owner. */
 import type { AgentMuxAgentForkSource } from './agent-fork.js'
 import type { AgentNativeResumeSource, AgentProviderId, AgentExecutorId, AgentMuxRunRef, AgentSessionHistorySource, AgentSessionHistoryQuestionAnswer, AgentMuxInteractionOperationIntent, AgentMuxInteractionResponse, AgentMuxAgentSession, AgentMuxRunAttachment, AgentExecutorConfig, AgentMuxRun, AgentCapabilitySnapshot } from './types.js'
@@ -192,7 +191,7 @@ export type AgentMuxClientOptions = {
    * Applies only to newly prepared Runs. Existing launches keep their original owner. */
   terminalReplyProfile?: import('./types.js').AgentMuxTerminalReplyProfile
   /** Same-turn original semantic-lease borrow; finite Files producers only, never long-lived Runs. */
-  spawnFiniteFileProducer?: (spawn: (ownerLeaseFd: number) => ChildProcess) => ChildProcess
+  spawnFiniteFileProducer?: <T>(spawn: (ownerLeaseFd: number) => T) => T
 
   /** Original assembly-owned Capsule seed projection; explicit Files cold path only. */
   retainedServiceExecutionDirectories?: () => Promise<readonly { workspacePath: string; runtimeId: string | null }[]>

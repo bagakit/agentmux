@@ -285,7 +285,7 @@ export class AgentExecutionRpcResource {
     }
     return true
   }
-  environment(generation: string): NodeJS.ProcessEnv | undefined {
+  environment(generation: string): Record<string, string | undefined> | undefined {
     const original = this.generations.get(generation)
     if (!original) return
     const cli = resolveCoreBinPath('amux')

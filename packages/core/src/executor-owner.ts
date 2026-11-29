@@ -128,7 +128,7 @@ export class AgentMuxHostExecutorOwner {
     path: string
     runtimeId: string
     catalog(): readonly AgentCatalogEntry[]
-    environment?(): NodeJS.ProcessEnv
+    environment?(): Record<string, string | undefined>
     /** Original executing Host configuration; borrowed read, never copied into the registration journal. */
     configurations?(executorId?: string): Promise<Readonly<Record<string, AgentExecutorConfig>>>
   }) {}

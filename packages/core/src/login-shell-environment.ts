@@ -1,3 +1,4 @@
+import type { HostPlatform } from './process-runner.js'
 import { mintObjectId } from './object-id.js'
 import { execFile } from 'node:child_process'
 
@@ -13,7 +14,7 @@ export type LoginShellEnvironmentHydration =
 type ProfileShellRunner = (
   shell: string,
   args: readonly string[],
-  env: NodeJS.ProcessEnv,
+  env: Record<string, string | undefined>,
   timeoutMs: number
 ) => Promise<string>
 
@@ -26,7 +27,7 @@ function mergePath(primary: string, inherited: string | undefined): string {
     .join(':')
 }
 
-function profileShell(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string | null {
+function profileShell(platform: HostPlatform, env: Record<string, string | undefined>): string | null {
   const configured = env.SHELL?.trim()
   if (configured) return configured
   if (platform === 'darwin') return '/bin/zsh'
@@ -48,7 +49,7 @@ function profileShell(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string
 function runProfileShell(
   shell: string,
   args: readonly string[],
-  env: NodeJS.ProcessEnv,
+  env: Record<string, string | undefined>,
   timeoutMs: number
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -109,8 +110,8 @@ export function parseLoginShellEnvironment(stdout: string, marker: string): Reco
 }
 
 export async function hydrateProcessEnvironmentFromLoginShell(options: {
-  platform?: NodeJS.Platform
-  env?: NodeJS.ProcessEnv
+  platform?: HostPlatform
+  env?: Record<string, string | undefined>
   runner?: ProfileShellRunner
   timeoutMs?: number
 } = {}): Promise<LoginShellEnvironmentHydration> {

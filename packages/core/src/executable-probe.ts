@@ -32,7 +32,7 @@ export async function classifyExecutable(executable: string, context: AgentExecu
 }
 
 /** Use the same Host search as discovery, retaining the selected path for launch only. */
-export async function resolveHostExecutable(command: string, options: { workspacePath?: string; env: Readonly<NodeJS.ProcessEnv> }): Promise<string> {
+export async function resolveHostExecutable(command: string, options: { workspacePath?: string; env: Readonly<Record<string, string | undefined>> }): Promise<string> {
   const result = await findHostExecutable(command, { ...options, env: { PATH: options.env.PATH ?? '' } })
   if (result.availability === 'available') return result.executable
   if (result.cause?.code === 'EXECUTABLE_WORKSPACE_REQUIRED') throw new Error('The exact backend launch directory is required to resolve this native executable')

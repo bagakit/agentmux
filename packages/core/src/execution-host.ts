@@ -2,6 +2,7 @@ import { AgentMuxError } from './errors.js'
 import {
   runProcess,
   type CommandResult,
+  type HostPlatform,
   type ProcessRunner,
   type RunCommandOptions
 } from './process-runner.js'
@@ -22,7 +23,7 @@ export type LocalExecutionHostOptions = {
 }
 
 /** A new local Host's display default; an explicitly configured name takes precedence. */
-export function defaultLocalHostLabel(platform: NodeJS.Platform = process.platform): string {
+export function defaultLocalHostLabel(platform: HostPlatform = process.platform): string {
   return platform === 'darwin' ? 'This Mac' : platform === 'win32' ? 'This PC' : 'This Computer'
 }
 

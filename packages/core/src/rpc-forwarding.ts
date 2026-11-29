@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { createConnection, type Socket } from 'node:net'
+import { createConnection } from 'node:net'
 import { JSONRPCClient, type JSONRPCRequest } from 'json-rpc-2.0'
 import { AgentMuxError } from './errors.js'
 import { mintObjectId } from './object-id.js'
@@ -11,6 +11,12 @@ import type { AgentMuxRpcPrincipal } from './public-rpc.js'
 // method discovery and the public dispatcher (including HTTP and Relay).
 export const RPC_FORWARD = { target: 'rpc.forward.target', call: 'rpc.forward.call', claim: 'rpc.forward.claim',
   current: 'rpc.forward.current', ended: 'rpc.forward.reader-ended' } as const
+type ForwardingConnection = {
+  readonly destroyed: boolean
+  once(event: 'close', listener: () => void): void
+  destroy(): void
+}
+
 export type RpcForwardingReference = { reference: string; sourceInstanceId: string }
 export type RpcForwardingSource = (request: JSONRPCRequest, destination: { path: string; instanceId: string }) => Promise<RpcForwardingReference & { dispose(): void }>
 export type RpcForwardingContext = { principal?: AgentMuxRpcPrincipal; signal?: AbortSignal; assertCurrent?(): void | Promise<void> }
@@ -47,7 +53,7 @@ export class RpcForwardingAuthority {
       if (!grant.claimed && this.grants.get(reference) === grant) this.grants.delete(reference)
     } }
   }
-  async claim(value: unknown, socket: Socket, send: (frame: AgentMuxRpcFrame) => void | Promise<void>): Promise<(() => Promise<void>) & { principal: AgentMuxRpcPrincipal }> {
+  async claim(value: unknown, socket: ForwardingConnection, send: (frame: AgentMuxRpcFrame) => void | Promise<void>): Promise<(() => Promise<void>) & { principal: AgentMuxRpcPrincipal }> {
     const p = rpcRecord(value, ['reference', 'sourceInstanceId', 'destinationInstanceId', 'fingerprint'])
     const reference = text(p.reference), grant = this.grants.get(reference)
     if (p.sourceInstanceId !== this.instanceId || !grant || grant.claimed ||

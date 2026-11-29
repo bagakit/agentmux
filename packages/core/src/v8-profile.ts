@@ -1,9 +1,21 @@
-import type { Profiler } from 'node:inspector'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 
 export const V8_PROFILE_MAX_BYTES = 8 * 1024 * 1024
-export type V8Profile = Profiler.Profile
+export type V8Profile = {
+  nodes: {
+    id: number
+    callFrame: { functionName: string; scriptId: string; url: string; lineNumber: number; columnNumber: number }
+    hitCount?: number | undefined
+    children?: number[] | undefined
+    deoptReason?: string | undefined
+    positionTicks?: { line: number; ticks: number }[] | undefined
+  }[]
+  startTime: number
+  endTime: number
+  samples?: number[] | undefined
+  timeDeltas?: number[] | undefined
+}
 
 function invalid(code: string): never { throw new AgentMuxError('V8 profile contract is invalid.', code) }
 const numeric = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
