@@ -2,6 +2,8 @@ import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-i
 import { fixtureIso as _hygiene_fixtureIso } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act, createElement, useEffect } from 'react'
+import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
+import { submitRecordedAgentMessage } from './helpers/recorded-agent-message'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { waitForConversation } from './helpers/wait-for-conversation'
 import { type Root } from 'react-dom/client'
@@ -10,7 +12,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AgentMuxClient, AgentMuxFileAgentSessionStore, AgentProviderRegistry, defineAgentProvider, agentPromptCondition, loadAgentSessions } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxFileAgentSessionStore, AgentProviderRegistry, defineAgentProvider, hashAgentCapability, issueAgentCapability, loadAgentSessions } from '@agentmux/core'
 import * as UserMessages from '@agentmux/core/session-user-messages'
 import type { AgentMuxStoredAgentSession, AgentSessionHistoryPage } from '@agentmux/core'
 import type { CtxmuxAdapterRun } from '../../../packages/core/src/ctxmux-run-adapter.js'
@@ -40,7 +42,7 @@ afterEach(async () => {
   for (const close of conversationCleanups.splice(0).reverse()) await close()
   for (const client of clients.splice(0)) await client.dispose()
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
-  useAppStore.setState(baseline, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers()
+  useAppStore.setState(baseline, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers()
   document.getElementById('agentmux-window-overlay-host')?.remove()
 })
 
@@ -53,18 +55,27 @@ async function fixture(records: NativeRecord[], captured = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW)
   const directory = await mkdtemp(join(tmpdir(), 'focus-native-inputs-')); directories.push(directory)
+  isolateCoreFixtureEnvironment(directory)
+  const capability = issueAgentCapability()
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
   const writeRecords = (values: NativeRecord[], id = A) => writeFile(join(directory, `${id}.jsonl`), values.map(value => JSON.stringify({ sessionId: `native-${id}`, ...value })).join('\n') + '\n')
   await writeRecords(records); await writeRecords([record('other', 'Another Context input')], B); await writeRecords([record('decoy', 'Same-name Context input')], C)
   const stored: AgentMuxStoredAgentSession[] = [A, C, B].map(id => ({ kind: 'agent', agentSessionId: id, providerId: 'claude', executorId: 'claude', hostId: 'local', workspacePath: directory,
     run: { runId: `${id}-original-run` }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: `${id}-binding`, hookToken: `${id}-private`,
+    ...(captured && id === B ? { capabilityHash: hashAgentCapability(capability) } : {}),
     semanticStatus: { state: 'done', source: 'native-hook', observedAt: 1, stateEnteredAt: 1 }, nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: `native-${id}`, transcriptPath: join(directory, `${id}.jsonl`) } }))
   for (const session of stored) await store.compareAndSwap(null, session)
   // The captured-only controlled input adapter has no physical screen. Native
   // records still use the unchanged built-in Claude history contribution.
   const base = new AgentProviderRegistry().get('claude')
-  const captureProvider = captured && defineAgentProvider({ catalog: base.catalog, hook: base.hook, buildArgs: (_prompt, args) => [...args],
-    planManagedHooks: base.planManagedHooks!, readSessionHistoryPage: base.readSessionHistoryPage! })
+  const { nativeConversationInput, asyncQuestionReply, providerFork, promptExecution, ...capabilities } = base.catalog.capabilities
+  const nativeRead = vi.fn(base.readSessionHistoryPage!)
+  const captureProvider = captured && defineAgentProvider({
+    catalog: { ...base.catalog, resumeStrategy: { kind: 'none' }, capabilities: { ...capabilities, providerResume: false, permission: 'none' } },
+    hook: base.hook, buildArgs: (_prompt, args) => [...args], planManagedHooks: base.planManagedHooks!,
+    readSessionHistoryPage: nativeRead, readConversationChanges: base.readConversationChanges!,
+    readSessionHistoryRecord: base.readSessionHistoryRecord!, observeSessionHistory: base.observeSessionHistory!
+  })
   const client = new AgentMuxClient({ store, ...(captureProvider ? { providers: [captureProvider] } : {}) }); clients.push(client)
   const inner = client as unknown as { connected: boolean; registry: { load(host: string): Promise<void> }; kernel: {
     isConnected(): boolean; identity(): object; status(runId: string): Promise<CtxmuxAdapterRun>; input(runId: string, operation: { expectedByte: number; data: string }): Promise<{ run: CtxmuxAdapterRun; appliedByteRange: { startByte: number; endByte: number } }>
@@ -75,9 +86,9 @@ async function fixture(records: NativeRecord[], captured = false) {
   if (captured) {
     await inner.registry.load('local'); inner.connected = true; inner.kernel.isConnected = () => true; inner.kernel.identity = () => ({ daemonInstanceId: 'controlled-input-adapter-no-daemon' })
     let cursor = 0
-    const run = (): CtxmuxAdapterRun => ({ runId: stored[0]!.run.runId, lifecycleOperationId: null, program: 'claude', args: [], workspacePath: directory, pid: 123, state: { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: cursor })
-    inner.kernel.status = async () => run()
-    inner.kernel.input = async (_runId, operation) => { expect(operation.expectedByte).toBe(cursor); const startByte = cursor; cursor += Buffer.byteLength(operation.data); writes.push(operation.data); return { run: run(), appliedByteRange: { startByte, endByte: cursor } } }
+    const run = (runId: string): CtxmuxAdapterRun => ({ runId, nativeService: null, lifecycleOperationId: null, program: 'claude', args: [], workspacePath: directory, pid: 123, state: { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes: cursor })
+    inner.kernel.status = async id => run(id)
+    inner.kernel.input = async (id, operation) => { expect(id).toBe(stored[0]!.run.runId); expect(operation.expectedByte).toBe(cursor); const startByte = cursor; cursor += Buffer.byteLength(operation.data); writes.push(operation.data); return { run: run(id), appliedByteRange: { startByte, endByte: cursor } } }
   } else {
     forbidden.push(vi.spyOn(inner.kernel, 'status').mockImplementation(async () => { throw new Error('No Runtime status required for history') }))
     forbidden.push(vi.spyOn(inner.kernel, 'input').mockImplementation(async () => { throw new Error('No Runtime input required for history') }))
@@ -96,6 +107,11 @@ async function fixture(records: NativeRecord[], captured = false) {
   useAppStore.setState({ config, sessions, timelines: {}, tabs: {}, layouts: {}, recoveryCandidates: [], agentNames: {}, workspaceFileRevisions: {}, mainSurface: 'agents', activeWorkspaceId: 'native-project', error: null,
     agentFocus: { execution: { sessionId: A, history: [] }, pmo: { sessionId: null } } })
   client.onEvent(event => { if (event.type === 'agent-timeline') useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event }) })
+  if (captured) {
+    expect(useAppStore.getState().focusExecutionSession(A, undefined, { placeRunning: true })).toBe(true)
+    await desktopConversationReadBridge({ root: directory, client }, conversationCleanups)
+    vi.spyOn(api.sessions, 'timeline').mockImplementation(ref => client.sessionTimeline(ref.agentSessionId))
+  }
   const element = document.createElement('div'); document.body.append(element); nodes.push(element)
   const root = createRoot(element); roots.push(root)
   const render = () => act(async () => root.render(createElement(GlobalFocusSurface)))
@@ -103,7 +119,7 @@ async function fixture(records: NativeRecord[], captured = false) {
   const wait = async (check: () => void) => act(async () => { await vi.waitFor(check, { timeout: 3000, interval: 10 }) })
   const readInputs = async () => { await click('[aria-label="View conversation records"]'); await wait(() => expect(floating().querySelector('[aria-label="Available conversation records"]')).not.toBeNull()) }
   const verifyNoRuntime = () => expect(forbidden.map(spy => spy.mock.calls.length)).toEqual(forbidden.map(() => 0))
-  return { directory, store, client, sessions, stored, root, element, history, reads, writes, render, click, wait, readInputs, writeRecords, verifyNoRuntime }
+  return { nativeRead, directory, store, client, sessions, stored, root, element, history, reads, writes, capability, render, click, wait, readInputs, writeRecords, verifyNoRuntime }
 }
 
 async function changeDate(h: Awaited<ReturnType<typeof fixture>>, timestamp: number) {
@@ -111,28 +127,34 @@ async function changeDate(h: Awaited<ReturnType<typeof fixture>>, timestamp: num
 }
 
 it('built-in Provider → public Core → Store → mounted Focus keeps exact native and captured IDs, repeated bodies and unknown authors', async () => {
-  const h = await fixture([record('one', 'Same body'), record('two', 'Same body')], true)
-  await h.client.submitAgentPrompt({ ...agentPromptCondition(h.client.agentSession(A)), agentSessionId: A, prompt: 'Same body', operationId: 'focus-native-captured', authorAgentSessionId: B, allowUncertainTurn: true })
-  expect(h.writes).toEqual(['Same body\r'])
-  expect(useAppStore.getState().timelines[A]!.items.map(item => item.id)).toEqual(['prompt:focus-native-captured'])
-  await h.render(); await h.wait(() => expect(h.element.querySelectorAll('.recent-focus__message')).toHaveLength(3))
+  const h = await fixture([record('one', 'Same body', NOW - 2 * HOUR), record('two', 'Same body')], true)
+  const { wire } = await submitRecordedAgentMessage(h.client, B, A, 'focus-native-captured', 'Same body', h.capability)
+  expect(h.writes).toEqual([wire + '\r'])
+  await h.render()
+  await h.click('[aria-label="Show all timeline projects"]')
+  await waitForConversation(() => expect(h.element.querySelectorAll('.recent-focus__message')).toHaveLength(3), 2000)
+  expect(useAppStore.getState().timelines[A]!.items.map(item => [item.id, item.authorAgentSessionId])).toEqual([['prompt:focus-native-captured', B]])
   const markers = [...h.element.querySelectorAll<HTMLButtonElement>('.recent-focus__message')]
-  expect(markers.map(item => [item.dataset.messageId, item.dataset.messageAuthor, item.closest<HTMLElement>('[data-focus-timeline-id]')!.dataset.focusTimelineId])).toEqual([
+  expect(markers.map(item => [item.dataset.inputMessageId, item.dataset.messageAuthor, item.closest<HTMLElement>('[data-focus-timeline-id]')!.dataset.focusTimelineId])).toEqual([
     [nativeId('one'), 'unknown', A], [nativeId('two'), 'unknown', A], ['captured:prompt:focus-native-captured', 'agent', A]
   ])
-  expect(h.reads.map(read => read.id)).toEqual([A]); h.verifyNoRuntime()
+  expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.map(([ref]) => [ref.hostId, ref.agentSessionId])).toEqual([['local', A]])
+  expect(h.nativeRead).toHaveBeenCalledOnce()
+  expect(h.history).not.toHaveBeenCalled(); h.verifyNoRuntime()
   const before = useAppStore.getState().agentFocus
-  await h.click(`[data-message-id="${nativeId('one')}"]`)
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('Sender not recorded')
-  expect(floating().querySelector('[role="dialog"]')!.textContent).not.toContain('Human')
+  await h.click(`[data-input-message-id="${nativeId('one')}"]`)
+  const preview = floating().querySelector('[role="dialog"]')!.textContent
+  expect(preview).toContain('Sender not recorded')
+  expect(preview).not.toContain('Human')
+  expect(preview).toContain('Same body')
   expect(useAppStore.getState().agentFocus).toBe(before)
-  const proof = '.bagakit/feature-tracker/conversation-input-cards-artifacts/T006'
+  const proof = process.env.FOCUS_NATIVE_EVIDENCE_DIR ?? '.bagakit/feature-tracker/conversation-input-cards-artifacts/T006'
   await mkdir(proof, { recursive: true })
-  await writeFile(join(proof, 'public-captured-reader.json'), JSON.stringify({ now: NOW,
+  await act(async () => writeFile(join(proof, 'public-captured-reader.json'), JSON.stringify({ now: NOW,
     config: useAppStore.getState().config, sessions: h.sessions, agentFocus: useAppStore.getState().agentFocus,
     timeline: await h.client.sessionTimeline(A), nativePage: await h.client.sessionHistoryPage(A), historySources: await h.client.sessionHistorySources(),
-    writes: h.writes, boundary: 'Actual public submitAgentPrompt with a declared private input adapter; accepted captured ID and author remain distinct from built-in Claude native IDs. No vendor CLI or physical Terminal.'
-  }, null, 2) + '\n')
+    writes: h.writes, boundary: 'Actual authenticated submitAgentMessage with a private input adapter; accepted captured ID and author remain distinct from built-in Claude native IDs. No vendor CLI or physical Terminal.'
+  }, null, 2) + '\n'))
 })
 
 it('unknown-time native inputs stay accessible in Focus and ordered parts use the real shared message component', async () => {
@@ -310,30 +332,43 @@ it('empty native pages and latest loading facts never claim a complete old windo
 
 it('known captured Agent inspection stays read-only and navigation resolves the exact sender ID before the same-name decoy', async () => {
   const h = await fixture([record('one', 'Native input')], true)
-  await h.client.submitAgentPrompt({ ...agentPromptCondition(h.client.agentSession(A)), agentSessionId: A, prompt: 'Known Agent input', operationId: 'sender-core', authorAgentSessionId: B, allowUncertainTurn: true })
-  await h.render(); await h.wait(() => expect(h.element.querySelector('[data-message-id="captured:prompt:sender-core"]')).not.toBeNull())
+  const { wire } = await submitRecordedAgentMessage(h.client, B, A, 'sender-core', 'Known Agent input', h.capability)
+  expect(h.writes).toEqual([wire + '\r'])
+  await h.render()
+  await h.click('[aria-label="Show all timeline projects"]')
+  const senderMarker = () => h.element.querySelector<HTMLButtonElement>('[data-input-message-id="captured:prompt:sender-core"]')
+  await waitForConversation(() => {
+    expect(senderMarker()).not.toBeNull()
+    expect(h.element.querySelector(`[data-input-message-id="${nativeId('one')}"]`)).not.toBeNull()
+  }, 2000)
   await act(async () => useAppStore.getState().focusExecutionSession(B))
-  await h.wait(() => {
-    expect(h.history.mock.calls.map(([control]) => control.agentSessionId)).toEqual([A, B])
-    expect(h.reads).toHaveLength(2)
-  })
-  expect(h.reads.map(read => ({ id: read.id, source: read.page.source, ids: read.page.items.map(item => item.id) })).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
-    { id: A, source: { providerId: 'claude', nativeSessionId: `native-${A}` }, ids: ['one'] },
-    { id: B, source: { providerId: 'claude', nativeSessionId: `native-${B}` }, ids: ['other'] }
+  await waitForConversation(() => expect(h.element.querySelector(`[data-input-message-id="native:claude:native-${B}:other"]`)).not.toBeNull(), 2000)
+  // The Reader may finish opening with a cursor. Count the actual Provider
+  // pages as well as the initial public requests for the two Contexts.
+  const reads = vi.mocked(api.conversation.readAgentConversation).mock
+  expect(reads.calls.filter(([ref]) => !ref.cursor).map(([ref]) => [ref.hostId, ref.agentSessionId])).toEqual([['local', A], ['local', B]])
+  expect(h.nativeRead).toHaveBeenCalledTimes(2)
+  await expect(Promise.all(h.nativeRead.mock.results.map(result => result.value))).resolves.toMatchObject([
+    { source: { providerId: 'claude', nativeSessionId: `native-${A}` }, items: [{ id: 'one' }] },
+    { source: { providerId: 'claude', nativeSessionId: `native-${B}` }, items: [{ id: 'other' }] }
   ])
+  expect(h.history).not.toHaveBeenCalled()
+  expect([...h.element.querySelectorAll<HTMLElement>('.recent-focus__message[data-message-source="native"]')]
+    .map(node => [node.closest<HTMLElement>('[data-focus-timeline-id]')!.dataset.focusTimelineId, node.dataset.inputMessageId]).sort())
+    .toEqual([[A, nativeId('one')], [B, `native:claude:native-${B}:other`]])
   const origin = useAppStore.getState().agentFocus
-  const marker = h.element.querySelector<HTMLButtonElement>('[data-message-id="captured:prompt:sender-core"]')!
+  expect(origin.execution.sessionId).toBe(B)
+  const marker = senderMarker()!
   await act(async () => marker.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: null })))
-  await vi.waitFor(async () => {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
-    expect(floating().querySelector('[role="tooltip"]')).not.toBeNull()
-  })
+  await waitForConversation(() => expect(floating().querySelector('[role="tooltip"]')).not.toBeNull(), 2000)
   const summary = floating().querySelector<HTMLElement>('[role="tooltip"]')!
   expect(summary.dataset.messageAuthor).toBe('agent')
   expect(summary.textContent).toContain('Same worker name')
   expect(summary.textContent).toContain('Known Agent input')
   expect(useAppStore.getState().agentFocus).toBe(origin)
   await act(async () => { marker.focus(); marker.click() })
+  expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(A)
+  expect(marker.isConnected).toBe(false)
   const senderDetails = floating().querySelector('.recent-focus__sender-details')
   expect(senderDetails).not.toBeNull()
   expect(senderDetails!.textContent).toContain('Sender Run not recorded')
@@ -342,12 +377,24 @@ it('known captured Agent inspection stays read-only and navigation resolves the 
   const knownBody = floating().querySelector<HTMLElement>('[data-input-preview-id="captured:prompt:sender-core"] .log-turn')
   expect(knownBody).not.toBeNull(); expect(knownBody!.dataset.speakerRole).toBe('agent')
   expect(knownBody!.querySelector('.conversation-avatar--human')).toBeNull()
-  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-  expect(floating().querySelector('[role="dialog"]')).toBeNull(); expect(floating().querySelector('[role="tooltip"]')).toBeNull(); expect(document.activeElement).toBe(marker)
-  await act(async () => marker.click())
+  const dismiss = async () => {
+    await waitForConversation(() => expect(document.activeElement?.closest('[role="dialog"]')).toBeTruthy(), 2000)
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(floating().querySelector('[role="dialog"]')).toBeNull()
+    expect(floating().querySelector('[role="tooltip"]')).toBeNull()
+  }
+  await dismiss()
+  // Selecting the recipient remounts the track. Reopen from its current button.
+  const current = senderMarker()!
+  expect(current.isConnected).toBe(true)
+  await act(async () => { current.focus(); current.click() })
+  await dismiss()
+  expect(document.activeElement).toBe(current)
+  await act(async () => current.click())
   await h.click('.recent-focus__sender-link')
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(B)
   expect(useAppStore.getState().agentFocus.execution.sessionId).not.toBe(C)
+  expect(h.writes).toEqual([wire + '\r'])
   expect(floating().querySelector('[role="dialog"]')).toBeNull(); h.verifyNoRuntime()
 })
 
