@@ -70,8 +70,10 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   let controlDiscovery: AbortController | undefined
   let controlOwnerRejected = false
   let runtimePreparing: Promise<unknown> | undefined
+  const matchesControlOwner = (owner: AgentMuxRuntimeFence) =>
+    controlOwner?.runtimeId === owner.runtimeId && controlOwner.ownerInstanceId === owner.ownerInstanceId
   const acceptOwner = (owner: AgentMuxRuntimeOwnerIdentity): void => {
-    if (controlOwner && (controlOwner.runtimeId !== owner.runtimeId || controlOwner.ownerInstanceId !== owner.ownerInstanceId)) controlEpoch++
+    if (controlOwner && !matchesControlOwner(owner)) controlEpoch++
     controlOwner = structuredClone(owner)
     controlOwnerRejected = false
   }
@@ -128,9 +130,14 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     const flight: Promise<void> = (async () => {
       const expectedRuntimeId = options.expectedRuntimeId ?? previous?.runtimeId ?? bootstrap?.owner.runtimeId
       const discovered = await discoverControlOwner(expectedRuntimeId, observationSignal(controller.signal))
-      if (disposed || controller.signal.aborted || epoch !== controlEpoch) throw new AgentMuxError('The original control discovery was released.', 'CONTROL_CANCELLED')
+      // A concurrent request can reject the old instance while discovery of its
+      // replacement is in flight. That refusal invalidates only the old fence.
+      const replacesRejected = controlOwnerRejected && previous && matchesControlOwner(previous) &&
+        discovered.runtimeId === previous.runtimeId && discovered.ownerInstanceId !== previous.ownerInstanceId
+      if (disposed || controller.signal.aborted || (epoch !== controlEpoch && !replacesRejected))
+        throw new AgentMuxError('The original control discovery was released.', 'CONTROL_CANCELLED')
       // A later accepted owner/native observation wins over this older reply.
-      if (controlOwner === previous) acceptOwner(discovered)
+      if (controlOwner === previous || replacesRejected) acceptOwner(discovered)
     })().finally(() => { if (controlConnecting === flight) { controlConnecting = undefined; controlDiscovery = undefined } })
     controlConnecting = flight
     await flight
@@ -138,8 +145,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   const rejectControlOwner = (error: unknown, original: AgentMuxRuntimeOwnerIdentity | undefined): void => {
     // Only the original authority's definite refusal invalidates its fence.
     // A directory transport failure cannot revoke a healthy exact control path.
-    if (error instanceof AgentMuxError && error.code === 'RUNTIME_OWNER_CHANGED' && original && controlOwner &&
-        controlOwner.runtimeId === original.runtimeId && controlOwner.ownerInstanceId === original.ownerInstanceId) {
+    if (error instanceof AgentMuxError && error.code === 'RUNTIME_OWNER_CHANGED' && original && controlOwner && matchesControlOwner(original)) {
       controlOwner = { ...controlOwner, availability: 'unverified' }
       controlOwnerRejected = true
       controlEpoch++
