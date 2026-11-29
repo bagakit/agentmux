@@ -28,7 +28,7 @@ import { rememberFocusCreationPlacement } from './FocusCreationConnections'
 import { FocusCardRelations } from './FocusCardRelations'
 import { createFocusCardViewport, FocusContextCards } from './FocusContextCards'
 import { useFocusHierarchy } from '../lib/use-focus-hierarchy'
-import { deriveFocusProjectLanes, deriveRetainedFocusProjects, focusWorkspaceProject, focusProjectKey, focusLaneProjectKey, focusLanesByContext, type FocusProjectLane } from '../lib/focus-project-lanes'
+import { deriveFocusProjectLanes, deriveRetainedFocusProjects, retainedFocusProjectVisits, focusWorkspaceProject, focusProjectKey, focusLaneProjectKey, focusLanesByContext, type FocusProjectLane } from '../lib/focus-project-lanes'
 import { useFocusHistorySources } from '../lib/focus-history-sources'
 import { tabForFocusedSession, type ExecutionFocusPresentation } from '../lib/focus-tab-projection'
 import { FocusUnplacedSession } from './FocusUnplacedSession'
@@ -298,29 +298,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     sessions.length === 1 && sessions[0]!.id === selectedId ? sessions[0]! : null
   const executionHistory = useAppStore((state) => state.agentFocus.execution.history)
   const focusVisits = useMemo(() => focusVisitTimes(executionHistory), [executionHistory])
-  const selectVisitTimelines = useMemo(() => {
-    const ids = new Set<string>()
-    for (const entry of executionHistory) if (entry.identity?.kind === 'agent') ids.add(entry.sessionId)
-    let observed: AppState['timelines'] | undefined
-    let held: AppState['timelines'] = {}
-    return (state: AppState) => {
-      const current = state.timelines
-      if (current === observed) return held
-      const changed = observed && changedTimelineIds(observed, current)
-      observed = current
-      let next: AppState['timelines'] = changed ? held : {}
-      for (const id of changed ?? ids) {
-        if (!ids.has(id)) continue
-        const timeline = current[id]
-        if (timeline === next[id]) continue
-        if (next === held) next = { ...held }
-        if (timeline) next[id] = timeline
-        else delete next[id]
-      }
-      return held = next
-    }
-  }, [executionHistory])
-  const timelines = useAppStore(useShallow(selectVisitTimelines))
   const cardPresentation = useMemo(() => ({ active: taskScanVisible, retainedRegionId: null }), [taskScanVisible])
   const catalogue = useFocusHistorySources(addressingVisible)
   const originalGraph = useAppStore(currentCoreSpatialGraph)
@@ -507,8 +484,40 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const surveyTabs = useAppStore(useShallow(state => Object.fromEntries(surveyTabIds.map(id => [id, state.tabs[id]]))))
   const surveyItems = useMemo(() => readSurveyItems(surveyLocations, surveyTabs, surveyNames), [surveyLocations, surveyTabs, surveyNames])
   const originContent = useAppStore(useShallow(state => ({ bindings: state.spaceZoneBindings, categories: state.topicCategories })))
-  const laneMembership = useMemo(() => JSON.stringify(filterLanes.map(lane => [lane.id, lane.hostId, lane.workspaceId, lane.projectWorkspaceId, lane.topicId, lane.objectKind, lane.contextRefs])), [filterLanes])
+  const laneMembership = useMemo(() => JSON.stringify(filterLanes.map(lane => [lane.id, lane.hostId, lane.workspaceId, lane.projectId, lane.projectWorkspaceId, lane.topicId, lane.objectKind, lane.contextRefs])), [filterLanes])
   const laneOrigins = useMemo(() => focusLaneOrigins(filterLanes, navigationCatalog, surveyItems, originContent, contextIdentities), [laneMembership, navigationCatalog, surveyItems, originContent, contextIdentities])
+  // Only the execution prefix of filterLanes replaces visits. Activity alone
+  // must not rebuild the subscription or reread every retained Timeline.
+  const selectVisitTimelines = useMemo(() => {
+    let ids: Set<string> | undefined
+    let observed: AppState['timelines'] | undefined
+    let held: AppState['timelines'] = {}
+    return (state: AppState, visible: boolean) => {
+      if (!visible) {
+        observed = undefined
+        return held
+      }
+      if (!ids) {
+        ids = new Set()
+        for (const { entry } of retainedFocusProjectVisits(executionHistory, allLanes)) ids.add(entry.sessionId)
+      }
+      const current = state.timelines
+      if (current === observed) return held
+      const changed = observed && changedTimelineIds(observed, current)
+      observed = current
+      let next: AppState['timelines'] = changed ? held : {}
+      for (const id of changed ?? ids) {
+        if (!ids.has(id)) continue
+        const timeline = current[id]
+        if (timeline === next[id]) continue
+        if (next === held) next = { ...held }
+        if (timeline) next[id] = timeline
+        else delete next[id]
+      }
+      return held = next
+    }
+  }, [executionHistory, laneMembership, allLanes.length])
+  const timelines = useAppStore(useShallow(state => selectVisitTimelines(state, addressingVisible)))
   const retainedProjects = useMemo(() => deriveRetainedFocusProjects(executionHistory, allLanes, {
     timelines, sources: catalogue.sources, sourcesAvailable: catalogue.available
   }), [executionHistory, allLanes, timelines, catalogue.sources, catalogue.available])
