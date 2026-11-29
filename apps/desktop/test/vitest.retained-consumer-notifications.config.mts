@@ -71,9 +71,9 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
       process.stderr.write(`MUTATION_APPLIED=${zoneInverse}\n`)
     }
     if (path === 'apps/desktop/src/renderer/src/lib/workbench-navigation-catalog.ts' && zoneInverse === 'forget-retained-zones') {
-      const anchor = 'known.retained === retained'
+      const anchor = 'state.config, topics, retained]'
       assert.equal(code.split(anchor).length - 1, 1)
-      code = code.replace(anchor, 'true')
+      code = code.replace(anchor, 'state.config, topics]')
       process.stderr.write(`MUTATION_APPLIED=${zoneInverse}\n`)
     }
     if (path === 'apps/desktop/src/renderer/src/lib/session-state.ts' && zoneInverse === 'rescan-tab-addresses' ||

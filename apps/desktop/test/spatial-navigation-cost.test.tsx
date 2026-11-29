@@ -9,6 +9,8 @@ import { directoryIdentity, homeZoneId, observedSpatialSpaces, originalTopicAddr
 import { desktopSpatialGraph, desktopBindingsFromSpatial, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
+import { workspaceZoneContext } from '../src/renderer/src/lib/workspace-zone-context'
+import { createWorkspaceAgentListSelector } from '../src/renderer/src/lib/workspace-agent-scope'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { useAppStore } from '../src/renderer/src/store'
@@ -136,6 +138,33 @@ it.each([0, 100, 1000])('actual navigation and hidden Focus reuse original class
   expect(warm.map(count => count.allCategoryComparisons)).toEqual([0, 0])
   expect(useAppStore.getState().tabs['navigation-original-tab']).toBe(original)
   expect(useAppStore.getState().sessions).toBe(before.sessions); expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+})
+
+it.each([0, 100])('keeps live navigation stable while a retained map reads its own bindings (%i unrelated topics)', async noise => {
+  seed(noise)
+  await mount()
+  const retained = useAppStore.getState(), project = config.workspaces[1]!
+  const list = createWorkspaceAgentListSelector()
+  const original = workbenchSelectionCatalog(retained)
+  const zoneId = Object.keys(originalBindings)[0]!, binding = originalBindings[zoneId]!
+  await act(async () => useAppStore.setState({ spaceZoneBindings: observedRelations({
+    ...originalBindings, [zoneId]: { ...binding, relations: { [categories.at(-1)!.spaceId]: true } }
+  }) }))
+  const current = useAppStore.getState(), live = workbenchSelectionCatalog(current)
+  expect(live.bindings).not.toEqual(original.bindings)
+  const zone = workspaceZoneContext(current, project)
+  clear()
+  for (let i = 0; i < 3; i++) {
+    list(retained, project)
+    await act(async () => useAppStore.setState({ agentComposerDrafts: { ...current.agentComposerDrafts, beta: String(i) } }))
+  }
+  console.log('SPATIAL_INTERLEAVED ' + JSON.stringify({ noise, counts }))
+  expect(counts).toEqual({ seedBuilds: 0, allCategoryComparisons: 0, categoryEntries: 0, relationReads: 0, relationKeys: 0, renders: 0 })
+  expect(workspaceZoneContext(useAppStore.getState(), project)).toBe(zone)
+  expect(workbenchSelectionCatalog(retained)).toBe(original)
+  expect(workbenchSelectionCatalog(useAppStore.getState())).toBe(live)
+  expect(useAppStore.getState().sessions).toBe(retained.sessions)
+  expect(useAppStore.getState().agentComposerDrafts.alpha).toBe('Original unsent draft')
 })
 
 it('the real navigation consumer invalidates exact Category order and binding changes, including an original Topic observation gap', async () => {

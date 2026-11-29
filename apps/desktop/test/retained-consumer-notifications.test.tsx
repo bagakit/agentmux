@@ -19,7 +19,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { CONNECTION_OBSERVATION_SOURCE_STEP, type RuntimeEndpointWarning, type RuntimeEvent } from '../src/shared/contracts'
 import { useWorkspaceZoneContext } from '../src/renderer/src/lib/workspace-zone-context'
 import { useLauncherMotePreferences } from '../src/renderer/src/lib/workbench-session-subscriptions'
-import { workbenchNavigationTabs } from '../src/renderer/src/lib/workbench-navigation-catalog'
+import { workbenchNavigationCatalog, workbenchNavigationSources, workbenchNavigationTabs } from '../src/renderer/src/lib/workbench-navigation-catalog'
 import { useWorkbenchObjectLayout } from '../src/renderer/src/hooks/useWorkbenchObjectLayout'
 import { api } from '../src/renderer/src/lib/api'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
@@ -108,6 +108,25 @@ it('retained navigation shares a live address read with an unread Browser projec
   expect(workbenchNavigationTabs(live)).toBe(projection)
   expect(workbenchTabs.navigationSourceTabs(projection)).toBe(retained)
   expect(workbenchTabs.navigationSourceTabs(live)).toBe(retained)
+})
+
+it('keeps a Browser-only update on one navigation snapshot after an interleaved Zone read', () => {
+  const tab = createWorkbenchTab('browser-zone', browser)
+  const current = { ...tab, space: { spaceId: 'browser-space', zoneId: 'current-zone' } }
+  const facts = { config: composerConfig, spaceZoneBindings: {}, layouts: {}, tabs: { [tab.id]: current } }
+  const parked = { ...facts, tabs: { [tab.id]: { ...current, space: { ...current.space, zoneId: 'parked-zone' } } } }
+  const other = workbenchNavigationCatalog(parked)
+  const original = workbenchNavigationCatalog(facts)
+  expect(other.zones.some(zone => zone.zoneId === 'parked-zone')).toBe(true)
+  expect(original.zones.some(zone => zone.zoneId === 'current-zone')).toBe(true)
+  const sources = workbenchNavigationSources(facts)
+  expect(workbenchNavigationCatalog(parked)).toBe(other)
+  const page = { ...facts, tabs: { [tab.id]: { ...current, regions: { [browser.regionId]: { ...browser, title: 'New page' } } } } }
+  const first = workbenchNavigationSources(page)
+  const next = workbenchNavigationCatalog(page)
+  expect(workbenchNavigationCatalog(page)).toBe(next)
+  expect(first).toBe(sources)
+  expect(next).toBe(original)
 })
 
 it.each([0, 240])('retained navigation keeps the project Zone through background Run removal (%i extra Tabs)', async extraCount => {
