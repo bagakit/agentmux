@@ -7,7 +7,7 @@ import { mkdtemp, writeFile, readFile, appendFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgentSession } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgentSession, type AgentProvider } from '@agentmux/core'
 import { historyFixtureClient } from '../../../packages/core/test/fixtures/native-history-session'
 import { readCapturedHistoryOpening, readCapturedProcessHistory } from '../../../packages/core/src/captured-history'
 import type { AgentSessionControl } from '../src/shared/contracts'
@@ -31,7 +31,7 @@ const initial = useAppStore.getState()
 let container: HTMLDivElement, root: Root, directory: string, transcript: string, client: AgentMuxClient
 let disposeHistory: () => Promise<void>
 let store: AgentMuxFileAgentSessionStore
-let originalStore: Buffer, expectedTranscript: Buffer, stored: AgentMuxStoredAgentSession
+let originalStore: Buffer, expectedTranscript: Buffer, stored: AgentMuxStoredAgentSession & { nativeHandle: Extract<AgentMuxStoredAgentSession['nativeHandle'], { kind: 'provider' }> }
 let requests: Parameters<AgentMuxClient['readAgentConversation']>[0][], reads: Promise<unknown>[]
 let consumerRequests: Parameters<typeof api.conversation.readAgentConversation>[0][]
 let observation: Parameters<AgentMuxClient['observeSessionHistory']>[1] | null
@@ -40,6 +40,14 @@ let bridgeCloses: Array<() => unknown | Promise<unknown>>
 let commits: boolean[]
 let extent: number, viewportHeight: number, physicalTop: number
 let resizeObservers: { targets: Set<Element>; invoke: () => void }[]
+function nativeReader() {
+ const provider = client.providers.get('claude')
+ function ownsReading(value: AgentProvider): value is AgentProvider & Required<Pick<AgentProvider, 'readSessionHistoryPage' | 'readConversationChanges'>> {
+  return typeof value.readSessionHistoryPage === 'function' && typeof value.readConversationChanges === 'function'
+ }
+ if (!ownsReading(provider)) throw new Error('The fixture needs the original Provider page and changes readers')
+ return provider
+}
 function record(n: number) {
  const role = n % 2 === 0 ? 'user' : 'assistant'
  return { uuid: `original-${n}`, type: role, sessionId: native, timestamp: new Date(_hygiene_fixtureTime(-37225600000) + n * 7200000).toISOString(),
@@ -262,7 +270,7 @@ it('automatically accepts all 60 retained and 100 appended same-source records w
 
 it.each([true, false])('keeps the empty first source opening until the other source settles (has records: %s)', async hasRecords => {
  if (!hasRecords) { expectedTranscript = Buffer.from(''); await writeFile(transcript, expectedTranscript) }
- const provider = client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
+ const provider = nativeReader(), original = provider.readSessionHistoryPage.bind(provider)
  let release!: () => void
  const held = new Promise<void>(resolve => { release = resolve })
  vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => { await held; return original(input) })
@@ -280,7 +288,7 @@ it.each([true, false])('keeps the empty first source opening until the other sou
 })
 
 it('stops retrying a rejected empty opening until the reader explicitly retries its original cursor', async () => {
- const provider = client.providers.get('claude'), page = provider.readSessionHistoryPage!.bind(provider)
+ const provider = nativeReader(), page = provider.readSessionHistoryPage.bind(provider)
  const native = Promise.withResolvers<void>(), install = Promise.withResolvers<void>()
  vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => { await native.promise; return page(input) })
  const observe = vi.mocked(api.conversation.observeConversation), originalObserve = observe.getMockImplementation()!
@@ -342,7 +350,6 @@ it('stops retrying a rejected empty opening until the reader explicitly retries 
 
 async function openBeforeFirstBinding() {
  const { nativeHandle, ...waiting } = stored
- if (nativeHandle?.kind !== 'provider') throw new Error('The original reading fixture needs a native Provider source')
  await store.compareAndSwap(stored, waiting)
  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
   id: 'saved-prompt', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
@@ -540,7 +547,7 @@ it('keeps failed source opening actionable and retries only the confirmed native
 })
 
 it('renders the confirmed original page before a slow current-source watch completes', async () => {
- const provider = client.providers.get('claude'), originalChanges = provider.readConversationChanges!.bind(provider)
+ const provider = nativeReader(), originalChanges = provider.readConversationChanges.bind(provider)
  const read = vi.mocked(api.conversation.readAgentConversation), originalRead = read.getMockImplementation()!
  let releaseFirst!: () => void
  const firstHeld = new Promise<void>(resolve => { releaseFirst = resolve })
@@ -586,7 +593,8 @@ it('renders the confirmed original page before a slow current-source watch compl
 
 it('keeps the accepted frame while an explicit Current discovers its original native source', async () => {
  const facts: AgentNativeSourceFacts = { nativeConfirmation: { operationId: 'original-native-confirmation', run: stored.run,
-  nativeHandle: stored.nativeHandle!, candidateObservedAt: 1, observedAt: 2, basis: 'run-main-candidate' } }
+  previousNativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'previous-source' },
+  nativeHandle: stored.nativeHandle, candidateObservedAt: 1, observedAt: 2, basis: 'run-main-candidate' } }
  await render(true, control.run.runId, facts)
  const accepted = sample()!.accepted!, last = container.querySelector('[data-native-record-id="original-59"]')!
  const observe = vi.mocked(api.conversation.observeConversation), originalObserve = observe.getMockImplementation()!
@@ -798,7 +806,7 @@ it.each([true, false])('makes first visible content independent of the view watc
  vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => { await heldPage.promise; return captured(...args) })
  const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
  const changes = vi.mocked(api.conversation.readConversationChanges)
- const nativeChanges = vi.spyOn(client.providers.get('claude'), 'readConversationChanges')
+ const nativeChanges = vi.spyOn(nativeReader(), 'readConversationChanges')
  const watched: string[] = [], delayed: Array<() => void> = []
  let capturedReady = false, oldWatch: AbortSignal | undefined
  observe.mockImplementation(async (input, receive, options) => {
@@ -881,7 +889,7 @@ it.each([true, false])('makes first visible content independent of the view watc
 })
 
 it.each([false, true])('catches up once from the original two-source cut after a late first view watch (native wake: %s)', async wake => {
- const provider = client.providers.get('claude'), nativePage = provider.readSessionHistoryPage!.bind(provider)
+ const provider = nativeReader(), nativePage = provider.readSessionHistoryPage.bind(provider)
  const capturedPage = store[readCapturedHistoryOpening].bind(store)
  const nativeChanges = vi.spyOn(provider, 'readConversationChanges')
  // Release both actual source results together so neither needs a second opening.
@@ -1000,7 +1008,7 @@ function failNativePageWithCapturedCut() {
  vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
   const page = await captured(...args); ready.resolve(); return page
  })
- return vi.spyOn(client.providers.get('claude'), 'readSessionHistoryPage').mockImplementation(async () => {
+ return vi.spyOn(nativeReader(), 'readSessionHistoryPage').mockImplementation(async () => {
   await ready.promise; throw new Error('Native page unavailable')
  })
 }
@@ -1216,7 +1224,7 @@ it.each(['original', 'replacement'] as const)('prepares the latest while reading
   expect(view!.inspect()).toMatchObject({ inFlight: false, watch: { bound: true } })
   expect(view!.snapshot!.scope.sources).toContainEqual({ kind: 'captured', epoch: expect.any(String) })
  })
- const initial = view!.snapshot!, item = initial.units.flatMap(unit => unit.records).find(record => record.original.item.id === 'original-1')!
+ const initial = view!.snapshot!, item = initial.units.flatMap(unit => unit.records).find(record => record.original.kind === 'native' && record.original.item.id === 'original-1')!
  await act(async () => { await view!.reveal({ record: item.reference!, revision: item.revision, frontier: initial.window.checkpoint }) })
  expect(view!.historical).toBe(true)
  const historical = view!.snapshot
@@ -1242,7 +1250,7 @@ it.each(['original', 'replacement'] as const)('prepares the latest while reading
  const headIndex = read.mock.calls.findIndex(([input], index) => index >= hiddenReads && Boolean(input.nativeSource && input.retainLatest))
  expect(read.mock.calls[0]![0].background).toBeUndefined()
  expect(read.mock.calls[headIndex]![0].background).toBe(true)
- const head = await read.mock.results[headIndex]!.value
+ const head: Awaited<ReturnType<typeof read>> = await read.mock.results[headIndex]!.value
  expect(head.scope.sources.find(source => source.kind === 'native')).toEqual(historical?.scope.sources.find(source => source.kind === 'native'))
  expect(head.window.anchor).toBeUndefined()
  expect(head.window.navigation.newer).toBeNull()
@@ -1378,7 +1386,7 @@ it('shows a committed captured update on reveal while the original Native source
  await appendCaptured('committed-while-hidden', 61)
  await appendFile(transcript, JSON.stringify(record(60)) + '\n')
  expectedTranscript = await readFile(transcript)
- const provider = client.providers.get('claude'), read = provider.readConversationChanges!.bind(provider)
+ const provider = nativeReader(), read = provider.readConversationChanges.bind(provider)
  const entered = Promise.withResolvers<void>(), unblock = Promise.withResolvers<void>()
  const native = vi.spyOn(provider, 'readConversationChanges').mockImplementationOnce(async input => {
   entered.resolve(); await unblock.promise; return read(input)

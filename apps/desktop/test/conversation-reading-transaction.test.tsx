@@ -54,7 +54,7 @@ async function fixture() {
   function Consumer({ active = true, slot }: { active?: boolean; slot?: string | undefined }) {
     view = useConversationView(api.conversation, reference, active, { beforeCommit(snapshot, operation) { admissions.push({ operation, anchor: snapshot.window.anchor }); return !hold } })
     const reading = view.reading
-    return reading ? <ConversationView sessionId={reference.agentSessionId} executionHostId="local" active page={reading.historyPage} timeline={reading.timeline}
+    return reading ? <ConversationView sessionId={reference.agentSessionId} executionHostId="local" active page={reading.historyPage ?? null} timeline={reading.captured}
       records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage}
       {...(slot === undefined ? {} : { insertions: [{ key: 'extra-control', content: <button>{slot}</button> }] })} /> : null
   }
