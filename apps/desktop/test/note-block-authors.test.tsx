@@ -83,7 +83,7 @@ it('keeps missing attribution distinct from confirmed people and retains an Agen
   useAppStore.setState({ agentNames: names })
   await dom.render(<NoteBlockEditor note={note} knowledge={noteKnowledge([])} onChange={() => {}} onOpen={() => {}} onSave={() => {}} onIssue={() => {}} />)
   expect(button('authored').textContent).toBe('')
-  expect(button('authored').title).toBe('Block authors: Agent · Research')
+  expect(button('authored').title).toBe('Block authors: Person')
   expect(button('unknown').textContent).toBe(''); expect(button('unknown').title).toBe('Block authors: Author unconfirmed'); expect(button('unknown').querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('status.unknown'); expect(button('unknown').hasAttribute('data-human-only')).toBe(false)
   expect(button('human').hasAttribute('data-human-only')).toBe(true)
   await openAuthors('unknown'); expect(panel()!.textContent).not.toContain('Person'); expect(panel()!.querySelectorAll('time')).toHaveLength(0); await escape()
@@ -98,6 +98,11 @@ it('rebuilds only this editor decorations after real content changes and never s
   await openAuthors('authored')
   await act(async () => { editor.commands.insertContentAt(1, 'Draft ') })
   expect(panel()).toBeNull(); expect(changed).toHaveBeenCalledTimes(1)
+  expect(button('authored').title).toContain('Block authors: Author unconfirmed')
+  await openAuthors('authored')
+  expect(panel()!.textContent).toContain('Last edited byAuthor unconfirmed')
+  expect(panel()!.textContent).toContain(creator.id)
+  await escape()
   expect(changed.mock.calls[0]![0]).toContain('Draft Reviewed paragraph')
   expect(changed.mock.calls[0]![0]).not.toContain('Block authors'); expect(changed.mock.calls[0]![0]).not.toContain(creator.id)
   expect(dom.container.querySelectorAll('[data-author-block="authored"]')).toHaveLength(1)
@@ -167,7 +172,7 @@ it.each(['rich editor', 'reader'] as const)('keeps checked-item and paragraph au
     expect(button('nested-item').closest('p')?.dataset.blockId).toBe('nested-body')
     expect(button('plain-item').closest('p')?.dataset.blockId).toBe('plain-body')
     expect(button('checked-item').textContent).toBe('')
-    expect(button('checked-item').querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('object.agent')
+    expect(button('checked-item').querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('object.team')
     expect(button('checked-item').getAttribute('aria-label')).toBe('Item authors: Agent · Review; Block authors: Person')
     expect(button('checked-item').hasAttribute('data-human-only')).toBe(false)
     expect(button('checked-body')).toBe(button('checked-item'))
@@ -178,7 +183,7 @@ it.each(['rich editor', 'reader'] as const)('keeps checked-item and paragraph au
     expect(button('quote').closest('p')?.dataset.blockId).toBe('quote-body')
     expect(button('quote').closest('blockquote')!.querySelectorAll('.note-block-author')).toHaveLength(1)
     expect(button('human-code').closest('pre')).toBeNull()
-    expect(button('human-code').dataset.authorPlacement).toBe('block-end')
+    expect(button('human-code').parentElement!.nextElementSibling?.querySelector('pre') ?? button('human-code').parentElement!.nextElementSibling?.closest('pre')).toBeTruthy()
     expect(getComputedStyle(button('human-code').parentElement!).height).toBe('0px')
     expect(getComputedStyle(button('human-code')).position).toBe('absolute')
     expect(getComputedStyle(button('human-code')).pointerEvents).not.toBe('none')
@@ -201,4 +206,64 @@ it.each(['rich editor', 'reader'] as const)('keeps checked-item and paragraph au
     expect(editor.can().undo()).toBe(couldUndo); expect(changed).not.toHaveBeenCalled()
     expect(serializeNoteDocument({ ...parsed.note, content: editor.getJSON() })).toBe(read.document.content)
   } finally { style.remove() }
+})
+
+it('keeps adjacent runs local to one editor and exposes each continuation’s own creator', async () => {
+  const { note } = await original()
+  const saved = note.content.content![0]!.attrs!.provenance
+  const block = (id: string, lastEdited = saved.lastEdited) => ({
+    type: 'paragraph', attrs: { blockId: id, provenance: { created: lastEdited, lastEdited } },
+    content: [{ type: 'text', text: id }]
+  })
+  // Same visible name and different Session. The later run cannot be folded into the first.
+  useAppStore.setState({ agentNames: { ...names, [creator.id]: 'Review' } })
+  note.content.content!.push(block('second'), block('namesake', saved.created), block('again'),
+    block('missing', null), block('missing-again', null), block('tail'))
+  const changed = vi.fn()
+  await dom.render(<NoteBlockEditor note={note} knowledge={noteKnowledge([])} onChange={changed}
+    onOpen={() => {}} onSave={() => {}} onIssue={() => {}} />)
+  const editor = (dom.container.querySelector('.ProseMirror') as HTMLElement & { editor: Editor }).editor
+  expect(button('authored').hasAttribute('data-continues')).toBe(true)
+  expect(button('second').hasAttribute('data-continuation')).toBe(true)
+  for (const id of ['namesake', 'again', 'missing', 'missing-again', 'tail']) {
+    expect(button(id).hasAttribute('data-continuation')).toBe(false)
+  }
+  await openAuthors('second')
+  expect(panel()?.querySelector('code')?.textContent).toBe('agent · ' + editorActor.id)
+  await escape()
+  expect(document.activeElement).toBe(button('second'))
+  expect(changed).not.toHaveBeenCalled()
+  await act(async () => { editor.commands.insertContentAt(1, 'Draft ') })
+  expect(button('second').hasAttribute('data-continuation')).toBe(false)
+  expect(button('authored').title).toContain('Author unconfirmed')
+  expect(button('second').title).toBe('Block authors: Agent · Review')
+  await act(async () => { editor.commands.undo() })
+  expect(button('second').hasAttribute('data-continuation')).toBe(true)
+})
+
+it('keeps unchanged attribution through draft hydration only with a verified original baseline', async () => {
+  const source = await original()
+  const note = structuredClone(source.note)
+  note.content.content!.push({ type: 'paragraph', attrs: { blockId: 'untouched' }, content: [{ type: 'text', text: 'Kept text' }] })
+  const { writer, workspace } = source
+  const write = await writer.write(workspace, { path: source.document.path, content: serializeNoteDocument(note), expectedRevision: source.document.revision }, { actor: creator })
+  expect(write.status).toBe('written')
+  const read = await writer.read(workspace, source.document.path)
+  expect(read.status).toBe('read')
+  if (read.status !== 'read') throw Error('Expected the saved Note')
+  const { revision, content } = read.document
+  note.content.content![0]!.content![0]!.text = 'A separate pending edit'
+  const draft = serializeNoteDocument(note)
+  const authors = (baseline: { content: string; revision: string }) => {
+    const parsed = parseNoteFile({ ...read.document, content: draft, noteEditing: { baseline } })
+    if (parsed.status !== 'valid') throw Error('Expected a valid draft')
+    return parsed.note.content.content!.map(row => row.attrs!.provenance.lastEdited?.actor.id)
+  }
+  expect(authors({ revision, content })).toEqual([undefined, creator.id])
+  expect(authors({ revision, content: draft })).toEqual([undefined, undefined])
+  const mismatched = content.replace('Reviewed paragraph', 'A different saved version')
+  expect(mismatched).not.toBe(content)
+  expect(authors({ revision, content: mismatched })).toEqual([undefined, undefined])
+  expect(authors({ revision: source.document.revision, content })).toEqual([undefined, undefined])
+  expect((await writer.read(workspace, source.document.path))).toMatchObject({ status: 'read', document: { revision, content } })
 })
