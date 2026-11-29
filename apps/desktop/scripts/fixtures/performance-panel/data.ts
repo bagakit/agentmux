@@ -50,7 +50,7 @@ function attributionSnapshot() {
   let mono = 1500
   const recorder = createRendererPerformance(() => mono, () => at)
   mono = 2500; recorder.sessionEvent('fixture', mono - 123)
-  mono = 3500; recorder.terminalWrite(false, 'fixture', mono - 520, { hostId: 'local', sessionId: 'preparation-session', runId: 'preparation-run', regionId: 'preparation-region', instanceId: recorder.allocateTerminalInstance(), cause: 'history' })
+  mono = 3500; recorder.terminalWrite(false, 'fixture', mono - 520, { hostId: 'local', sessionId: 'preparation-session', runId: 'preparation-run', instanceId: recorder.allocateTerminalInstance() }, 'preparation-region', 'history')
   mono = 4500; recorder.terminalInteraction('write-request', 80, 4200)
   mono = 12500; observation.renderer.data!.performance = recorder.snapshot()
   return result

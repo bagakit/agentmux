@@ -21,7 +21,15 @@ const node = <T extends Element = HTMLElement>(selector: string) => {
   const value = document.querySelector<T>(selector); expect(value, `actual connected product node ${selector}`).not.toBeNull(); expect(value!.isConnected).toBe(true); return value!
 }
 const render = async (snapshot: ToolkitMetricsSnapshot, paused = false) => act(async () => root.render(<PerformanceOverview snapshot={snapshot} close={() => {}} onConfigure={() => {}} onViewScript={() => {}} paused={paused} />))
-const openRenderer = async () => act(async () => { const details = node<HTMLDetailsElement>('[data-performance-role="renderer"]'); details.open = true; details.querySelector<HTMLElement>('summary')!.focus() })
+async function openRenderer() {
+  await act(async () => node<HTMLButtonElement>('[data-performance-section-tab="resources"]').click())
+  const details = node<HTMLDetailsElement>('[data-performance-role="renderer"]')
+  expect(details.closest<HTMLElement>('[role="tabpanel"]')?.hidden).toBe(false)
+  await act(async () => {
+    details.open = true
+    details.querySelector<HTMLElement>('summary')!.focus()
+  })
+}
 
 it('lazily discloses exact lifetime event types and preserves them as previous readings when paused or stale', async () => {
   let mono = 0
