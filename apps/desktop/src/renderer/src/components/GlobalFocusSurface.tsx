@@ -486,8 +486,15 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const originContent = useAppStore(useShallow(state => ({ bindings: state.spaceZoneBindings, categories: state.topicCategories })))
   const laneMembership = useMemo(() => JSON.stringify(filterLanes.map(lane => [lane.id, lane.hostId, lane.workspaceId, lane.projectId, lane.projectWorkspaceId, lane.topicId, lane.objectKind, lane.contextRefs])), [filterLanes])
   const laneOrigins = useMemo(() => focusLaneOrigins(filterLanes, navigationCatalog, surveyItems, originContent, contextIdentities), [laneMembership, navigationCatalog, surveyItems, originContent, contextIdentities])
-  const members = useMemo(() => focusProjectMembers(executionHistory.length ? allLanes : []), [allLanes, executionHistory.length])
-  const membership = useShallow((value: typeof members) => value)(members)
+  const memberLanes = executionHistory.length ? allLanes : null
+  const previousMembers = useRef<ReturnType<typeof focusProjectMembers> | null>(null)
+  const membership = useMemo(() => {
+    const next = focusProjectMembers(memberLanes ?? [])
+    const previous = previousMembers.current
+    if (previous && shallow(previous, next)) return previous
+    previousMembers.current = next
+    return next
+  }, [memberLanes])
   const retained = useMemo(() => retainedFocusProjectVisits(executionHistory, membership), [executionHistory, membership])
   const selectVisitTimelines = useMemo(() => {
     let observed: AppState['timelines'] | undefined

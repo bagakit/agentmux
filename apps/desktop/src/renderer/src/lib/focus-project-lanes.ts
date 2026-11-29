@@ -225,6 +225,7 @@ export function deriveRetainedFocusProjects(retained: ReturnType<typeof retained
   const now = options.now ?? Date.now()
   const projects = new Map<string, FocusRetainedProject>()
   const sources = new Map(options.sources?.map(source => [JSON.stringify([source.hostId, source.agentSessionId]), source]))
+  const activityBySession = new Map<string, number | null>()
   const members = new Map<string, Map<string, AgentSessionHistoryDescriptor | undefined>>()
   const observations = new Map<string, Map<string, AgentFocusHistoryEntry>>()
   for (const { entry, identity, project } of retained.visits) {
@@ -235,11 +236,16 @@ export function deriveRetainedFocusProjects(retained: ReturnType<typeof retained
     const previousAt = visit && Number.isSafeInteger(visit.focusedAt) && visit.focusedAt > 0 && visit.focusedAt <= now ? visit.focusedAt : null
     if (!visit || lastFocusedAt !== null && (previousAt === null || lastFocusedAt > previousAt)) visits.set(entry.sessionId, entry)
     observations.set(key, visits)
-    const source = options.sourcesAvailable ? sources.get(JSON.stringify([identity.hostId, entry.sessionId])) : undefined
+    const sessionKey = JSON.stringify([identity.hostId, entry.sessionId])
+    const source = options.sourcesAvailable ? sources.get(sessionKey) : undefined
     const recorded = members.get(key) ?? new Map<string, AgentSessionHistoryDescriptor | undefined>()
     recorded.set(entry.sessionId, source); members.set(key, recorded)
-    const timeline = options.timelines?.[entry.sessionId]
-    const lastActivityAt = projectAgentTimelineTimes({ hostId: identity.hostId, agentSessionId: entry.sessionId }, timeline, undefined, now).lastActivityAt
+    let lastActivityAt = activityBySession.get(sessionKey)
+    if (lastActivityAt === undefined) {
+      const timeline = options.timelines?.[entry.sessionId]
+      lastActivityAt = projectAgentTimelineTimes({ hostId: identity.hostId, agentSessionId: entry.sessionId }, timeline, undefined, now).lastActivityAt
+      activityBySession.set(sessionKey, lastActivityAt)
+    }
     const previous = projects.get(key)
     if (previous) {
       previous.lastActivityAt = Math.max(previous.lastActivityAt ?? 0, lastActivityAt ?? 0) || null
