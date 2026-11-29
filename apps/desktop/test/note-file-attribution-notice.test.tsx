@@ -43,7 +43,8 @@ beforeEach(async () => {
  vi.spyOn(api.files, 'read').mockImplementation(async(id,requested)=>{expect(id).toBe('workspace');expect(requested).toBe(path);return writer.read(workspace,requested)})
  vi.spyOn(api.files, 'write').mockRejectedValue(new Error('Checking attribution must never write'))
  vi.spyOn(api.files, 'observe').mockResolvedValue();vi.spyOn(api.files, 'unobserve').mockResolvedValue()
- vi.spyOn(api.notesStorage, 'inspect').mockResolvedValue({ directory: rootPath, catalogPath: join(rootPath, 'notebooks.sqlite'), resourceChanges: [], directoryChanges: [], operation: null, conversionIssues: [] })
+ vi.spyOn(api.notesStorage, 'inspect').mockResolvedValue({ directory: rootPath, catalogPath: join(rootPath, 'notebooks.sqlite'), resourceChanges: [], directoryChanges: [], operation: null, conversionIssues: [],
+  coverage: { resourceChanges: 'retained-committed-operations', directoryChanges: 'retained-committed-operations', conversionIssues: 'latest-directory-observation' } })
  vi.spyOn(api.notesStorage, 'onChange').mockImplementation(() => () => {})
 })
 afterEach(async()=>{await files.dispose();await rm(rootPath,{recursive:true,force:true})})

@@ -7,7 +7,7 @@ import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-valu
 import { NoteSnapshotTestWorker } from './note-snapshot-test-worker'
 import { act } from 'react'
 import type { Editor } from '@tiptap/core'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { assert, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout, type WorkspaceLayout } from '@agentmux/layout'
 vi.mock('../src/renderer/src/monaco', () => ({}))
 vi.mock('@monaco-editor/react', () => ({ default: ({ value }: { value: string }) => <textarea aria-label="Original file source" value={value} readOnly /> }))
@@ -129,8 +129,11 @@ function display(surface = sourceRegion, tabId = mixed.id) {
   return { tabHostId: 'survey-note-test', reference: { displayWorkspaceId: 'workspace', groupId: 'original-group', tabId, regionId: surface.regionId } }
 }
 async function mount(surface = sourceRegion, tabId = mixed.id, confirmed = true) {
-  const state = useAppStore.getState(), projection = { entity: { kind: 'zone' as const, zoneId }, presentationId: 'survey-workbench', displayWorkspaceId: 'workspace',
-    catalog: spatialCatalog(state, []), selection: state.surveyZoneSelection!.selection.map(item => ({ ...item, displayWorkspaceId: 'workspace', groupId: 'original-group' })), onSelect: () => {} }
+  const state = useAppStore.getState()
+  const selection = state.surveyZoneSelection?.selection
+  assert.isDefined(selection)
+  const projection = { entity: { kind: 'zone' as const, zoneId }, presentationId: 'survey-workbench', displayWorkspaceId: 'workspace',
+    catalog: spatialCatalog(state, []), selection: selection.map(item => ({ ...item, displayWorkspaceId: 'workspace', groupId: 'original-group' })), onSelect: () => {} }
   await dom.render(<WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, survey: true, projection, ...(confirmed ? display(surface, tabId) : {}) }}>
     <FileSurfaceView tabId={tabId} surface={surface} />
   </WorkbenchPresentationContext.Provider>)

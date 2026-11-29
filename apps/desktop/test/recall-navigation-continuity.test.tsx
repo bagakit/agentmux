@@ -73,8 +73,9 @@ beforeEach(async () => {
     { ...yesterday, title: 'Yesterday’s Journal', text: 'Previously visible paragraph', notebookId: DEFAULT_NOTEBOOK_ID, journalDay: yesterdayDay }
   ]
   const tabs = {}, documents = {}
-  for (const { noteId, path, title, text, notebookId, journalDay } of entries) {
-    const daily = journalDay ? { journalDay } : {}
+  for (const entry of entries) {
+    const { noteId, path, title, text, notebookId } = entry
+    const daily = 'journalDay' in entry ? { journalDay: entry.journalDay } : {}
     const document = { ...newNoteDocument(text, noteId, 'body-' + noteId, title), ...daily }
     if (noteId === yesterday.noteId) document.content.content!.unshift({
       type: 'paragraph', attrs: { blockId: 'covered-by-heading' }, content: [{ type: 'text', text: 'Preceding paragraph' }]
