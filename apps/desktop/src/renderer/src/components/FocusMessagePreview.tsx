@@ -1,6 +1,7 @@
+import { defaultRangeExtractor, measureElement, observeElementRect, useVirtualizer } from '@tanstack/react-virtual'
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
 import { ConversationCoverage } from '@agentmux/client-ui/components/ConversationCoverage'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import type { AgentSessionHistoryResourceRequest } from '@agentmux/core'
 import { autoUpdate, computePosition, offset, shift, size, type VirtualElement } from '@floating-ui/dom'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -23,6 +24,7 @@ const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
 export type FocusMessageReader = {
+  scope: string | undefined
   messages: readonly ConversationRecord[]; loading: boolean; coverage: string; error: string | null
   onMessage(message: ConversationRecord): void
   serviceNotice?: string | null
@@ -205,15 +207,9 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
       {reader.error ? <p role="status" className="recent-focus__input-error">{reader.error} Existing records and live input are preserved.</p> : null}
       {reader.serviceNotice ? <p role="status" className="recent-focus__input-coverage" data-input-observation-notice>{reader.serviceNotice}</p> : null}
       {!reader.selectionOnly ? <div className="recent-focus__input-actions"><button type="button" disabled={reader.loading || !reader.canContinue} onClick={reader.onContinue}>Read earlier records</button><button type="button" disabled={reader.loading} onClick={reader.onRefresh}>{reader.windowFrozen ? 'Read latest records' : 'Refresh source'}</button></div> : null}
-      <div className="recent-focus__input-list" aria-label="Available conversation records">{reader.messages.map(item => {
-        const itemSpeaker = item.speaker!
-        const itemIdentity = (reader.selectionOnly ? describeSpeaker : reader.describeSpeaker)(itemSpeaker)
-        const authorLabel = itemSpeaker.nativeCollaboration ? `Native collaboration from ${itemIdentity.name}` : item.role === 'interaction' ? 'Recorded interaction' : item.role === 'observation' ? COLLECTED_REPLY_TITLE : itemSpeaker.role === 'external' ? `External message from ${itemIdentity.name}` : itemSpeaker.role === 'system' ? `System message from ${itemSpeaker.id}` : itemSpeaker.role === 'human' ? 'Human message' : itemSpeaker.role === 'agent' ? `${item.kind === 'assistant-message' ? 'Agent reply' : 'Agent input'} from ${itemIdentity.name} · Sender ${itemSpeaker.id}` : 'Input, sender not recorded'
-        const excerpt = item.content || (item.kind === 'system-message' ? 'System message with resources' : 'Input with resources')
-        return <button type="button" key={item.id} data-input-message-id={item.input?.id} data-input-source={item.input?.source.kind} data-conversation-record-id={item.id} data-conversation-role={item.role} data-record-kind={item.kind} data-record-source={item.source.kind} data-record-raw-id={item.rawId} data-conversation-item-ref={conversationItemRef(item) ? JSON.stringify(conversationItemRef(item)) : undefined} data-message-author={itemSpeaker.role} aria-label={`${authorLabel}: ${excerpt}`} aria-pressed={(reader.selectionOnly ? message?.id : reader.selectedId) === item.id} onClick={() => reader.onMessage(item)}>
-          <ConversationSpeakerAvatar speaker={itemSpeaker} name={itemIdentity.name} channelProfile={itemIdentity.channelProfile} mote={itemIdentity.mote} {...(itemIdentity.providerId ? { providerId: itemIdentity.providerId } : {})} size={12} /><span>{excerpt}</span><small title={describeConversationRecordSource(item).title}>{describeConversationRecordSource(item).caption} · {item.recordedAt === undefined || !Number.isFinite(item.recordedAt) ? 'Time unknown' : time.dateClock(item.recordedAt)}</small>
-        </button>
-      })}</div>
+      <FocusRecordList key={reader.selectionOnly ? JSON.stringify([reader.scope, anchor.dataset.messageId]) : reader.scope}
+        messages={reader.messages} selectedId={reader.selectionOnly ? message?.id : reader.selectedId}
+        describeSpeaker={reader.selectionOnly ? describeSpeaker : reader.describeSpeaker} onMessage={reader.onMessage} time={time} />
       {!reader.loading && reader.messages.length === 0 ? <p>No conversation records read in this view. Coverage may be incomplete.</p> : null}
     </div> : null}
     {message ? !interactive ? <>
@@ -254,4 +250,75 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
     <button type="button" disabled={!recipient && !onReveal} onClick={() => { void reveal() }}>Return to Context</button>
     {navigationFeedback ? <p className={navigationFeedback.kind === 'pending' ? 'recent-focus__input-coverage' : 'recent-focus__input-error'} role="status">{navigationFeedback.message}</p> : null}</footer></> : null}
   </div></WindowOverlayPortal>
+}
+
+const recordRowEstimate = 40
+
+/** Keep one extra button while it owns keyboard focus, even when scrolled out. */
+function FocusRecordList({ messages, selectedId, describeSpeaker, onMessage, time }: {
+  messages: readonly ConversationRecord[]; selectedId: string | undefined; describeSpeaker: FocusDescribeSpeaker
+  onMessage(message: ConversationRecord): void; time: FocusTimeFormatters
+}) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const [focused, setFocused] = useState<{ id: string; index: number }>()
+  const moving = useRef(false)
+  const focusedIndex = useMemo(() => !focused ? -1 : messages[focused.index]?.id === focused.id
+    ? focused.index : messages.findIndex(item => item.id === focused.id), [focused, messages])
+  const getItemKey = useCallback((index: number) => messages[index]!.id, [messages])
+  const list = useVirtualizer({
+    count: messages.length, getScrollElement: () => viewport.current, getItemKey,
+    estimateSize: () => recordRowEstimate, overscan: 3, anchorTo: 'end', useFlushSync: false,
+    // A hidden or unmeasured popover must still reserve a bounded first screen.
+    observeElementRect: (instance, emit) => observeElementRect(instance, rect => emit({ ...rect, height: rect.height || 120 })),
+    measureElement: (element, entry, instance) => measureElement(element, entry, instance) || recordRowEstimate,
+    rangeExtractor: range => {
+      const indexes = defaultRangeExtractor(range)
+      if (focusedIndex >= 0 && focusedIndex < indexes[0]!) indexes.unshift(focusedIndex)
+      if (focusedIndex > indexes.at(-1)!) indexes.push(focusedIndex)
+      return indexes
+    }
+  })
+  useLayoutEffect(() => {
+    if (focused && focusedIndex < 0) setFocused(undefined)
+    if (!moving.current) return
+    moving.current = false
+    viewport.current?.querySelector<HTMLButtonElement>(`[data-index="${focusedIndex}"] button`)?.focus()
+  }, [focused, focusedIndex])
+  const move = (event: ReactKeyboardEvent, index: number) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    let next: number
+    switch (event.key) {
+      case 'Tab': next = index + (event.shiftKey ? -1 : 1); break
+      case 'ArrowDown': next = index + 1; break
+      case 'ArrowUp': next = index - 1; break
+      case 'Home': next = 0; break
+      case 'End': next = messages.length - 1; break
+      default: return
+    }
+    // The first and last buttons retain the browser's normal Tab exits.
+    const target = messages[next]
+    if (!target) return
+    event.preventDefault()
+    moving.current = true
+    setFocused({ id: target.id, index: next })
+  }
+  return <div ref={viewport} className="recent-focus__input-list" role="list" aria-label="Available conversation records"
+    style={{ overflowAnchor: 'none' }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined) }}>
+    <div style={{ position: 'relative', height: list.getTotalSize() }}>
+      {list.getVirtualItems().map(({ index, start }) => {
+        const item = messages[index]!
+        const itemSpeaker = item.speaker!
+        const itemIdentity = describeSpeaker(itemSpeaker)
+        const ref = conversationItemRef(item), source = describeConversationRecordSource(item)
+        const authorLabel = itemSpeaker.nativeCollaboration ? `Native collaboration from ${itemIdentity.name}` : item.role === 'interaction' ? 'Recorded interaction' : item.role === 'observation' ? COLLECTED_REPLY_TITLE : itemSpeaker.role === 'external' ? `External message from ${itemIdentity.name}` : itemSpeaker.role === 'system' ? `System message from ${itemSpeaker.id}` : itemSpeaker.role === 'human' ? 'Human message' : itemSpeaker.role === 'agent' ? `${item.kind === 'assistant-message' ? 'Agent reply' : 'Agent input'} from ${itemIdentity.name} · Sender ${itemSpeaker.id}` : 'Input, sender not recorded'
+        const excerpt = item.content || (item.kind === 'system-message' ? 'System message with resources' : 'Input with resources')
+        return <div key={item.id} ref={list.measureElement} data-index={index} role="listitem"
+          aria-posinset={index + 1} aria-setsize={messages.length} style={{ position: 'absolute', top: start, width: '100%' }}>
+          <button type="button" onFocus={() => { if (focusedIndex !== index) setFocused({ id: item.id, index }) }} onKeyDown={event => move(event, index)} data-input-message-id={item.input?.id} data-input-source={item.input?.source.kind} data-conversation-record-id={item.id} data-conversation-role={item.role} data-record-kind={item.kind} data-record-source={item.source.kind} data-record-raw-id={item.rawId} data-conversation-item-ref={ref ? JSON.stringify(ref) : undefined} data-message-author={itemSpeaker.role} aria-label={`${authorLabel}: ${excerpt}`} aria-pressed={selectedId === item.id} onClick={() => onMessage(item)}>
+            <ConversationSpeakerAvatar speaker={itemSpeaker} name={itemIdentity.name} channelProfile={itemIdentity.channelProfile} mote={itemIdentity.mote} {...(itemIdentity.providerId ? { providerId: itemIdentity.providerId } : {})} size={12} /><span>{excerpt}</span><small title={source.title}>{source.caption} · {item.recordedAt === undefined || !Number.isFinite(item.recordedAt) ? 'Time unknown' : time.dateClock(item.recordedAt)}</small>
+          </button>
+        </div>
+      })}
+    </div>
+  </div>
 }
