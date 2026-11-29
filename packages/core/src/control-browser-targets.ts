@@ -121,6 +121,12 @@ export function parseBrowserTarget(raw: unknown): AgentMuxBrowserTarget {
   if (profile && (row.source !== 'embedded' || row.mode === 'private')) throw new AgentMuxError('Only a normal embedded Browser has a Profile.', 'CONTROL_PROTOCOL_ERROR')
   const certificateRequest = row.certificateRequest === undefined ? undefined : row.certificateRequest === null ? null : parseBrowserCertificateRequest(row.certificateRequest)
   if (certificateRequest && (row.source !== 'embedded' || certificateRequest.navigationId !== row.navigationId)) throw new AgentMuxError('Browser certificate request belongs to another document.', 'CONTROL_PROTOCOL_ERROR')
+  const control = row.control === undefined ? undefined : parseBrowserControl(row.control)
+  // Project only the live embedded owner's observation. Missing or inconsistent hints cannot
+  // establish control, revoke an otherwise readable target or imply that a run is authorized.
+  const runRequiresHandoff = row.source === 'embedded' && row.status === 'ready' &&
+    (control?.owner === 'human' || control?.owner === 'agent' && row.runRequiresHandoff === false) &&
+    typeof row.runRequiresHandoff === 'boolean' ? row.runRequiresHandoff : undefined
   const sitePermissions = row.sitePermissions === undefined ? undefined : parseBrowserSitePermissionState(row.sitePermissions)
   const navigation = row.navigation === undefined ? undefined : parseBrowserNavigation(row.navigation, row.navigationId)
   if (sitePermissions && (row.source !== 'embedded' || sitePermissions.requests.some(request => request.browserId !== id ||
@@ -142,7 +148,8 @@ export function parseBrowserTarget(raw: unknown): AgentMuxBrowserTarget {
     ...(row.dialogTypes === undefined ? {} : { dialogTypes: [...row.dialogTypes as import('./browser-targets.js').AgentMuxBrowserDialogType[]] }),
     ...(row.openedFrom === undefined ? {} : { openedFrom: parseBrowserSource(row.openedFrom) }),
     ...(row.cdpMethods === undefined ? {} : { cdpMethods: [...row.cdpMethods as string[]] }),
-    ...(row.control === undefined ? {} : { control: parseBrowserControl(row.control) }),
+    ...(control === undefined ? {} : { control }),
+    ...(runRequiresHandoff === undefined ? {} : { runRequiresHandoff }),
     ...(certificateRequest === undefined ? {} : { certificateRequest }),
     ...(sitePermissions === undefined ? {} : { sitePermissions }),
     ...(row.resource === undefined ? {} : { resource: parseBrowserResource(row.resource) }),

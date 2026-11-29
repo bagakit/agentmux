@@ -151,11 +151,11 @@ function guideFor(path: string, mode: HelpMode) {
     : path === 'goal.report' ? 'Check the original delegation and its frozen criteria before reporting. Retain the original Run and operation IDs through review and verified handoff.'
     : path === 'goal.activity' ? GOAL_ACTIVITY_GUIDE
     : path === 'goal.patrol.all' ? GLOBAL_GOAL_PATROL_GUIDANCE
-    : path === 'browser.run' ? 'Select the exact Browser with amux browser targets. Respect human control. After an unknown effect, inspect the page and use amux browser inspect --operation-id ID before another action.\nRead a program from stdin\n  echo \'return await snapshot()\' | amux browser run --browser ID'
+    : path === 'browser.run' ? 'Select the exact Browser with amux browser targets. Respect human control. If runRequiresHandoff is true, wait for the person to hand back control in the Browser toolbar. After an unknown effect, inspect the page and use amux browser inspect --operation-id ID before another action.\nRead a program from stdin\n  echo \'return await snapshot()\' | amux browser run --browser ID'
     : path === 'browser.task' ? 'Publishing a draft does not run it. Use the exact saved version and keep the original run ID and cursor. Only the person can approve a human checkpoint.'
     : path.startsWith('browser.task.') ? 'Read amux --help --full browser task for task parameters, run/cursor and human-checkpoint boundaries.'
     : path === 'browser.targets' ? guideText(guideSharedBrowserTargetChoice) +
-      '\nReady describes the Browser. Verify the actual navigation separately. Partial coverage cannot confirm an absent page. Association grants no input authority. Respect human control.'
+      '\nReady describes the Browser. Verify the actual navigation separately. Partial coverage cannot confirm an absent page. Association grants no input authority. Respect human control. For embedded browser.run, check runRequiresHandoff separately from control.owner.'
     : ''
 }
 

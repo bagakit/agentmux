@@ -98,6 +98,8 @@ export type AgentMuxBrowserTarget = {
   /** Present when the target exposes a bounded CDP subset rather than all engine commands. */
   cdpMethods?: readonly string[]
   control?: AgentMuxBrowserControl
+  /** Whether this live embedded page needs a trusted handoff before browser.run. Absence is unknown. False grants no access. */
+  runRequiresHandoff?: boolean
   certificateRequest?: AgentMuxBrowserCertificateRequest | null
   /** Native requests and saved choices are observations, never a public approval channel. */
   sitePermissions?: import('./browser-site-permissions.js').BrowserSitePermissionState

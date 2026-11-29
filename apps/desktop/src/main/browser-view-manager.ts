@@ -714,6 +714,7 @@ export class BrowserViewManager {
     return { id: entry.id, workspaceId, source: 'embedded', mode: entry.storage.mode, ...(profile ? { profile } : {}), status: available ? 'ready' : 'unavailable',
       ...(entry.source ? { openedFrom: entry.source } : {}),
       control: this.controlState(entry),
+      ...(available ? { runRequiresHandoff: entry.humanControl } : {}),
       certificateRequest: entry.certificateDecision?.request ?? null,
       ...(sitePermissions ? { sitePermissions } : {}),
       url, ...(objectLink ? { objectLink } : {}), title: available ? projectBrowserTargetTitle(contents.getTitle()) : '',
@@ -3000,8 +3001,13 @@ export class BrowserViewManager {
     if (entry.humanControl) {
       // 带类型化的码，不是一句散文：调用方要能把「人在用这一页」与「出故障了」分开，并且知道恢复
       // 动作是**人明确交还控制**，不是重试。裸 Error 会让两者在机读侧长得一模一样。
+      const handoff = entry.agent
+        ? 'The person can return control to the linked Agent in the Browser toolbar.'
+        : entry.agent === null
+          ? 'No Agent is linked. The person can choose an available Agent in this Tab or create one in the Browser toolbar.'
+          : 'The linked Agent is unconfirmed. The person can use Check Agent association in the Browser toolbar.'
       throw Object.assign(
-        new Error('Human control is still active for this Browser. Explicitly return control before running another Agent program.'),
+        new Error(`Human control is active for Browser ${id}. This program was not dispatched. ${handoff} Check browser targets before continuing. Do not retry to take control.`),
         { code: 'BROWSER_HUMAN_CONTROL_ACTIVE' satisfies AgentMuxControlErrorCode }
       )
     }
