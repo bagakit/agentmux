@@ -9,6 +9,7 @@ import { goalSupervisorHost, isGoalSupervisor } from './goal-supervisor-identity
 import { hostGoalPlan } from './goal-projection.js'
 
 export interface GoalResponsibilityRuntime {
+  locateGoalAgentHost(agentSessionId: string): string
   observeGoalAgent(hostId: string, agentSessionId: string): Promise<AgentMuxAgentRuntimeStatus>
   resolveGoalAgent(agentSessionId: string): Promise<{ hostId: string; status: AgentMuxAgentRuntimeStatus }>
   observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void): () => void
@@ -171,7 +172,10 @@ export class GoalResponsibilityOwner {
     const supervisorReference = goal.supervisorSessionId && typeof goal.supervisorSessionId !== 'string' ? goal.supervisorSessionId : undefined
     let supervisor: GoalSupervisorObservation = { agentSessionId: typeof goal.supervisorSessionId === 'string' ? goal.supervisorSessionId : null, ...(supervisorReference ? { agentReference: supervisorReference } : {}), state: supervisorReference ? 'unknown' : 'missing', reason: supervisorReference ? 'The original Source-qualified Supervisor is retained; its automatic management observation is not available through the legacy Host owner.' : 'Choose a Supervisor for this original Goal.' }
     const supervisorId = typeof goal.supervisorSessionId === 'string' ? goal.supervisorSessionId : undefined
-    const management = supervisorId ? goalSupervisorHost(goal, this.runtime).then(async hostId => ({ hostId, status: await status(hostId, supervisorId) })) : null
+    // Resolve the original Host first. A Supervisor may already have a worker read in this observation.
+    const management = supervisorId ? goalSupervisorHost(goal, {
+      resolveGoalAgent: async id => ({ hostId: this.runtime.locateGoalAgentHost(id) })
+    }).then(async hostId => ({ hostId, status: await status(hostId, supervisorId) })) : null
     const supervisorRead = management ? management.then(value => {
       const observed = value.status
       supervisor = { agentSessionId: supervisorId ?? null, hostId: value.hostId, runId: observed.run.runId,
