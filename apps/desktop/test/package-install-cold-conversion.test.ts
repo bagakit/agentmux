@@ -5,7 +5,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, sym
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPackageIdentity, readPackageIdentity } from '../scripts/package-identity.mjs'
 import { discardColdRuntimeCopy, sealColdRuntimeDirectory } from '../scripts/package-cold-runtime-conversion.mjs'
 import { repairInstalledRuntime } from '../scripts/repair-installed-runtime.mjs'
@@ -37,7 +37,8 @@ vi.mock('../scripts/package-process-scope.mjs', async original => ({
     return { processes, serving: processes.map(row => row.pid), admissions: [], crashReporter: [] }
   }
 }))
-vi.mock('../scripts/package-semantic-host.mjs', () => ({
+vi.mock('../scripts/package-semantic-host.mjs', async original => ({
+  ...await original<typeof import('../scripts/package-semantic-host.mjs')>(),
   prepareSemanticHostReload: async () => null,
   stopSemanticHostForInstall: async () => {
     if (gui.failHostStop) throw new Error(hostStopFailure)
@@ -111,9 +112,11 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
   const processes = new Set<ChildProcess>()
 
   beforeAll(async () => {
+    ;({ installApplication } = await import('../scripts/package-macos.mjs'))
+  })
+  beforeEach(async () => {
     sandbox = await mkdtemp('/private/tmp/amux-convert-install-')
     reviewPath = join(sandbox, 'review.json')
-    ;({ installApplication } = await import('../scripts/package-macos.mjs'))
   })
   async function stop(child: ChildProcess) {
     if (child.exitCode !== null || child.signalCode !== null) return
@@ -133,12 +136,10 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     gui.eligibilityIo = undefined
     gui.workspace = 'original-workspace'
     vi.restoreAllMocks()
-    for (const child of processes) await stop(child)
-    processes.clear()
     vi.unstubAllEnvs()
-  })
-  afterAll(async () => {
-    if (processes.size === 0) await rm(sandbox, { recursive: true })
+    await Promise.all([...processes].map(stop))
+    processes.clear()
+    await rm(sandbox, { recursive: true })
   })
 
   async function bundle(app: string, artifacts: string, marker: string) {
@@ -184,7 +185,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     return import(pathToFileURL(join(root, 'package/dist/index.js')).href)
   }
   async function fixture({ candidateAlreadyInstalled = false, exitCode = 0 } = {}) {
-    const root = await mkdtemp(join(sandbox, 'case-')), home = join(root, 'home')
+    const root = sandbox, home = join(root, 'home')
     const oldApp = join(home, 'Applications/AgentMux.app'), newApp = join(root, 'Candidate.app')
     const sourceApp = candidateAlreadyInstalled ? join(root, 'Original.app') : oldApp
     const installedSource = candidateAlreadyInstalled ? 'd' : 'b'
