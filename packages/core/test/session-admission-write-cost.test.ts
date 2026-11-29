@@ -118,6 +118,28 @@ it.each([[1, 1], [256, 1], [256, 32]])('one Registry state change reads its orig
   expect(await reopened.readPromptAdmission(id, run, 'original-input')).toEqual(input)
 })
 
+it.each([1, 32])('reuses the original readiness without another row write with %i other Sessions', async others => {
+  const f = await fixture(), { agentSessionId: id, run } = f.initial
+  const input = await f.admit('original-input')
+  for (let i = 0; i < others; i++) await f.store.compareAndSwap(null, {
+    ...f.initial, agentSessionId: 'other-' + i, run: { runId: 'other-run-' + i }
+  })
+  const pending = { id: 'stop', source: 'native-stop' as const, run, observedAt: 120, outputCursorBytes: 71 }
+  const before = await f.registry.update(id, run, current => ({ ...current, updatedAt: pending.observedAt, terminalPromptReadiness: pending }))
+  const observe = (updatedAt: number) => f.store.compareAndSwapMetadata(before,
+    { ...before, updatedAt, terminalPromptReadiness: { ...pending, readyThroughByte: 73 } },
+    undefined, undefined, undefined, undefined, 'terminal-readiness')
+  resetWrites(f.path)
+  await observe(130)
+  expect(writes(f.path)).toEqual([{ kind: 'metadata', event: 'update' }])
+  resetWrites(f.path)
+  await observe(140)
+  expect(writes(f.path)).toEqual([])
+  const reopened = f.reopen()
+  expect(await reopened.readMetadata(id)).toMatchObject({ updatedAt: 130, terminalPromptReadiness: { ...pending, readyThroughByte: 73 } })
+  expect(await reopened.readPromptAdmission(id, run, 'original-input')).toEqual(input)
+})
+
 it('does not rewrite equal admissions during a real Registry metadata update', async () => {
   const f = await fixture()
   const originalA = await f.admit('A'), originalB = await f.admit('B')
