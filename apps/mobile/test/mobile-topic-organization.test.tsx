@@ -6,7 +6,7 @@ import { connectHostedAgentMux, type AgentMuxHostedClient, type AgentMuxHostedRp
 import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service'
 import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from '../../../packages/core/src/runtime-owner-protocol'
 import { encodeHostedValue } from '../../../packages/core/src/hosted-value'
-import { organizationCategory } from '../src/recovery/topic-organization-drafts'
+import { organizationCategory, organizationDraftScopeKey, type MobileTopicOrganizationDraft } from '../src/recovery/topic-organization-drafts'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { dirname, join } from 'node:path'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -377,13 +377,34 @@ it('reopening a stored Move requires the original Zone even if another private H
   expect((await foreign.owner.call('topic.ls', { categoryId: foreignCategory.categoryId })).topics).toEqual([])
 }, 15000)
 
+function storedManagementDraft() {
+  return new DeviceWorkfaceStore(() => localStorage).snapshot().record.topicOrganizationDrafts?.[0]
+}
+
+// The head is only an index. Reject the exact draft's base page before the
+// device publishes its transition into or out of a pending request.
+function failManagementTransition(original: MobileTopicOrganizationDraft) {
+  const write = localStorage.setItem.bind(localStorage)
+  const rejected = vi.fn((_draft: MobileTopicOrganizationDraft) => { throw new DOMException('Management page quota', 'QuotaExceededError') })
+  const fault = vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
+    if (key.startsWith(DEVICE_WORKFACE_KEY + '/')) {
+      const next = JSON.parse(bytes)?.topicOrganizationDrafts?.find((draft: MobileTopicOrganizationDraft) =>
+        draft.newId === original.newId && organizationDraftScopeKey(draft.scope) === organizationDraftScopeKey(original.scope))
+      if (next && Boolean(next.pending) !== Boolean(original.pending)) rejected(next)
+    }
+    write(key, bytes)
+  })
+  return { rejected, restore: () => fault.mockRestore() }
+}
+
 it('device read failure retains the usable original form and reports the unconfirmed copy without replay', async () => {
   const f = await app(true)
   await choose(await menu(f.topics), '重命名分类')
   const name = 'Retain editable text around a device-read failure'
   await fill(form(f.topics)!.querySelector('input')!, name)
+  await wait(() => expect(storedManagementDraft()?.title).toBe(name))
+  const original = storedManagementDraft()
   const read = localStorage.getItem.bind(localStorage)
-  await wait(() => expect(JSON.parse(read(DEVICE_WORKFACE_KEY)!).topicOrganizationDrafts?.[0]?.title).toBe(name))
   const unavailable = vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
     if (key === DEVICE_WORKFACE_KEY) throw new Error('Private device storage read error')
     return read(key)
@@ -398,8 +419,10 @@ it('device read failure retains the usable original form and reports the unconfi
     await wait(() => expect(restored.textContent).toContain('设备还没确认保全'))
     expect(restored.querySelector('input')?.readOnly).toBe(false)
     expect(f.writes()).toEqual([])
-    expect(JSON.parse(read(DEVICE_WORKFACE_KEY)!).topicOrganizationDrafts?.[0]?.title).toBe(name)
+    expect(unavailable).toHaveBeenCalledWith(DEVICE_WORKFACE_KEY)
+    expect(restored.querySelector('input')?.value).toBe(name + ' + local edit')
   } finally { unavailable.mockRestore() }
+  expect(storedManagementDraft()).toEqual(original)
 }, 15000)
 
 
@@ -458,29 +481,27 @@ it('shows a pending management copy receipt after the same draft is retained', a
 it('never dispatches an unretained management request and a later lost reply stays pending across another reload', async () => {
   const lost = deferred<void>(), clipboard = { writeText: vi.fn(async (_text: string) => {}) }
   const f = await app(true, { lost: { method: 'topic.category.rename', reply: lost.promise }, clipboard })
-  const saved = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.topicOrganizationDrafts?.[0]
   const originalTitle = 'Rename only after the request is durable'
   await choose(await menu(f.topics), '重命名分类')
   const editor = form(f.topics)!
   await fill(editor.querySelector('input')!, originalTitle)
-  await wait(() => expect(saved()?.title).toBe(originalTitle))
-  const original = saved(), write = localStorage.setItem.bind(localStorage)
-  const unavailable = vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
-    if (key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).topicOrganizationDrafts?.some((draft: { pending: unknown }) => draft.pending))
-      throw Error('Private device cannot commit a management request')
-    write(key, bytes)
-  })
+  await wait(() => expect(storedManagementDraft()?.title).toBe(originalTitle))
+  const original = storedManagementDraft()!
+  const unavailable = failManagementTransition(original)
   try {
     await choose(editor, '确认保存')
     await wait(() => expect(f.writes().length > 0 || editor.textContent?.includes('本次保存尚未发送')).toBe(true))
+    expect(unavailable.rejected).toHaveBeenCalledWith(expect.objectContaining({
+      title: originalTitle, pending: { attemptId: expect.any(String), ownerInstanceId: 'responsive-process' }
+    }))
     expect(f.writes()).toEqual([])
-    expect(saved()).toEqual(original)
+    expect(storedManagementDraft()).toEqual(original)
     expect(getDeviceWorkface().snapshot().record.topicOrganizationDrafts?.[0]).toEqual(original)
     expect(editor.querySelector('input')?.readOnly).toBe(false)
     await choose(editor, '复制管理内容')
     expect(JSON.parse(clipboard.writeText.mock.calls[0]![0])).toMatchObject({ title: originalTitle, pending: null })
     expect((await f.owner.call('topic.category.ls', {})).categories.find(category => category.categoryId === f.category.categoryId)?.title).toBe(f.category.title)
-  } finally { unavailable.mockRestore() }
+  } finally { unavailable.restore() }
   const afterFailure = await f.reopen()
   await choose(await menu(afterFailure), '继续管理草稿')
   expect(form(afterFailure)?.querySelector('input')?.value).toBe(originalTitle)
@@ -488,7 +509,7 @@ it('never dispatches an unretained management request and a later lost reply sta
   expect(f.writes()).toEqual([])
   await choose(form(afterFailure)!, '确认保存')
   await wait(() => expect(f.writes()).toHaveLength(1))
-  const sent = saved()
+  const sent = storedManagementDraft()
   expect(sent?.pending).toMatchObject({ attemptId: expect.any(String), ownerInstanceId: 'responsive-process' })
   await vi.waitFor(async () => expect((await f.owner.call('topic.category.ls', {})).categories.find(category => category.categoryId === f.category.categoryId)?.title).toBe(originalTitle))
   await act(async () => lost.resolve())
@@ -505,7 +526,7 @@ it('never dispatches an unretained management request and a later lost reply sta
     await choose(restored, '检查操作结果')
     await wait(() => expect(restored.textContent).toContain('原目标已确认'))
   } finally { failedRead.mockRestore() }
-  expect(saved()).toEqual(sent)
+  expect(storedManagementDraft()).toEqual(sent)
   expect(f.writes()).toHaveLength(1)
 }, 15000)
 
@@ -594,8 +615,10 @@ it('actual management dispatch keeps its old owner fence while the hosted client
     if (method === 'goal.ls') return { goals: [], unavailable: [] }
     if (method === 'topic.category.rename') {
       waitOnIdentity = true
+      // Deliver after refresh so a missing explicit fence cannot be masked
+      // by the hosted client's cached original owner.
       refreshed = hosted.connectRuntime()
-      await reachedIdentity.promise
+      await refreshed
       return hosted.forwardRpc!(method, input, context, fence)
     }
     if (method === 'topic.category.ls') return hosted.forwardRpc!(method, input, context, fence)
@@ -611,37 +634,34 @@ it('actual management dispatch keeps its old owner fence while the hosted client
     await fill(editor.querySelector('input')!, 'Must stay on the original command owner')
     await choose(editor, '确认保存')
     await reachedIdentity.promise
-    const saved = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.topicOrganizationDrafts?.[0]
-    const frozen = saved()
-    expect(frozen?.pending?.attemptId).toBeTruthy()
+    const frozen = storedManagementDraft()
+    expect(frozen?.pending).toEqual({ attemptId: expect.any(String), ownerInstanceId: originalOwner.ownerInstanceId })
+    expect(writes()).toHaveLength(0)
     serverOwner = { ...originalOwner, ownerInstanceId: 'management-next-owner', processId: 456 }
     await act(async () => { releaseIdentity.resolve(); await refreshed })
+    expect(hosted.runtimeOwnerIdentity()?.ownerInstanceId).toBe(serverOwner.ownerInstanceId)
     await wait(() => expect(writes()).toHaveLength(1))
     expect(writes()[0]?.[2].runtimeFence).toEqual({ runtimeId: f.scope.runtimeId, ownerInstanceId: originalOwner.ownerInstanceId })
     const dispatched = commands.mock.calls.findIndex(([method]) => method === 'topic.category.rename')
     const [result] = await Promise.allSettled([commands.mock.results[dispatched]!.value])
     expect(result).toMatchObject({ status: 'rejected', reason: { code: 'RUNTIME_OWNER_CHANGED' } })
-    expect(saved()).toEqual(frozen)
+    expect(storedManagementDraft()).toEqual(frozen)
     expect((await f.owner.call('topic.category.ls', {})).categories.find(category => category.categoryId === f.category.categoryId)?.title).toBe(f.category.title)
     await choose(editor, '检查操作结果')
     await wait(() => expect(editor.textContent).toContain('原目标尚未达成'))
     expect(commands.mock.lastCall?.[2].runtimeFence).toEqual({ runtimeId: f.scope.runtimeId, ownerInstanceId: serverOwner.ownerInstanceId })
-    const write = localStorage.setItem.bind(localStorage)
-    const failedAdoption = vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
-      if (key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).topicOrganizationDrafts?.some(
-        (value: { newId: string; pending: unknown }) => value.newId === frozen?.newId && value.pending === null
-      )) throw Error('Device cannot retain the adopted management draft')
-      write(key, bytes)
-    })
+    const failedAdoption = failManagementTransition(frozen!)
     try {
       await choose(editor, '以检查结果为基准继续')
       await wait(() => expect(editor.textContent).toContain('设备还没确认采用检查结果'))
-      expect(saved()).toEqual(frozen)
+      expect(failedAdoption.rejected).toHaveBeenCalledWith(expect.objectContaining({ title: frozen?.title, pending: null }))
+      expect(storedManagementDraft()).toEqual(frozen)
+      expect(writes()).toHaveLength(1)
       expect(editor.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(true)
-    } finally { failedAdoption.mockRestore() }
+    } finally { failedAdoption.restore() }
 
     await choose(editor, '以检查结果为基准继续')
-    await wait(() => expect(saved()).toEqual({ ...frozen, pending: null }))
+    await wait(() => expect(storedManagementDraft()).toEqual({ ...frozen, pending: null }))
     const restored = await f.reopen(proxy)
     await choose(await menu(restored), '继续管理草稿')
     const draft = form(restored)!
