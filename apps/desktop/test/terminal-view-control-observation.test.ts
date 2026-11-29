@@ -253,7 +253,7 @@ it('releases Session facts after the last ordinary reader leaves a retained term
   expect(attach).toHaveBeenCalledOnce()
 })
 
-it.each([1, 500])('routes changed Goal recipients past %i unrelated retained Session slots', count => {
+it.each([1, 500])('routes changed Goal recipients past %i unrelated retained Session slots from the first publication', count => {
   const graph = desktopSpatialGraph(useAppStore.getState(), [])
   let current: typeof graph | null = graph
   vi.spyOn(storeModule, 'currentCoreSpatialGraph').mockImplementation(() => current)
@@ -263,15 +263,22 @@ it.each([1, 500])('routes changed Goal recipients past %i unrelated retained Ses
     const id = `unrelated-${i}`
     return { ...session, id, hostId: id, control: { ...session.control, hostId: id } }
   })
+  const second = { ...local, id: 'second-local-presentation' }
   const reads = vi.fn(), visited = vi.fn()
-  const sessions = new Proxy([local, remote, ...others], { get(target, key, receiver) {
-    if (typeof key === 'string' && Number(key) >= 2) reads()
+  const tracked = (rows: SessionSnapshot[]) => new Proxy(rows, { get(target, key, receiver) {
+    if (typeof key === 'string' && Number(key) >= 3) reads()
     return Reflect.get(target, key, receiver)
   } })
+  const sessions = tracked([local, second, remote, ...others])
   useAppStore.setState({ sessions })
-  for (const row of sessions) releases.push(observeTerminalAssociation(row.id, () => visited(row.id)))
-  expect(visited).toHaveBeenCalledTimes(count + 2)
-  expect(reads).toHaveBeenCalled()
+  // No selector has run. Count the shared presentation positions once, then one read per registered owner.
+  const subscribe = (id: string) => releases.push(observeTerminalAssociation(id, () => visited(id)))
+  expect(reads).not.toHaveBeenCalled()
+  subscribe(local.id)
+  const firstSubscription = reads.mock.calls.length
+  for (const row of [second, remote, ...others]) subscribe(row.id)
+  expect(visited).toHaveBeenCalledTimes(count + 3)
+  const afterMount = reads.mock.calls.length
   const key = goalDiscussionBindingKey('target')
   const binding = (hostId: string, regionId = origin.regionId) => ({ [key]: {
     schema: 'agentmux.goal-discussion-binding.v1', tabId: origin.tabId, regionId,
@@ -283,34 +290,142 @@ it.each([1, 500])('routes changed Goal recipients past %i unrelated retained Ses
     useAppStore.setState({ demands: {} })
     expect(visited.mock.calls.flat().sort()).toEqual(ids.sort())
   }
-  reads.mockClear()
-  const index = agentSessionPresentationIndex(sessions)
-  expect(reads).toHaveBeenCalledTimes(count)
-  reads.mockClear()
-  publish(binding('local'), local.id)
+  publish(binding('local'), local.id, second.id)
+  const firstDelivery = reads.mock.calls.length - afterMount
+  expect(firstDelivery).toBe(0)
+  expect(firstSubscription).toBe(count)
+  expect(afterMount - firstSubscription).toBe(count)
   publish(binding('local'))
-  publish(binding('local', 'another-region'), local.id)
-  publish(binding('remote'), local.id, remote.id)
+  publish(binding('local', 'another-region'), local.id, second.id)
+  publish(binding('remote'), local.id, second.id, remote.id)
   publish({ [key]: { schema: 'agentmux.goal-discussion-binding.v1', tabId: origin.tabId, regionId: origin.regionId } }, remote.id)
-  publish(binding('local'), local.id)
-  publish(null, local.id)
-  expect(reads).not.toHaveBeenCalled()
-  const id = session.control.agentSessionId
-  expect(index.get(id)).toEqual([local, remote, ...others])
+  publish(binding('local'), local.id, second.id)
+  publish(null, local.id, second.id)
+  expect(reads).toHaveBeenCalledTimes(afterMount)
+
   const moved = { ...remote, hostId: 'local', control: { ...remote.control, hostId: 'local' } }
+  const reordered = tracked([moved, second, local, ...others])
+  visited.mockClear()
+  current = { ...graph, resources: binding('local') }
+  useAppStore.setState({ sessions: reordered })
+  expect(visited.mock.calls.flat().sort()).toEqual([local.id, second.id, moved.id].sort())
+  // The whole replacement compares existing readers and builds the new presentation positions once.
+  const afterReplacement = reads.mock.calls.length
+  expect(afterReplacement - afterMount).toBe(3 * count)
+  publish({}, local.id, second.id, moved.id)
+  publish(binding('remote'))
+  expect(reads).toHaveBeenCalledTimes(afterReplacement)
+  console.log('GOAL_DELIVERY ' + JSON.stringify({ count, firstSubscription, afterMount, firstDelivery,
+    replacement: afterReplacement - afterMount, nextDelivery: reads.mock.calls.length - afterReplacement }))
+
+  // Exercise the independent general index only after measuring both notifications.
+  const index = agentSessionPresentationIndex(sessions)
+  const id = session.control.agentSessionId
+  expect(index.get(id)).toEqual([local, second, remote, ...others])
   const replacement = agentSessionPresentationIndex(replaceSessionPresentation(sessions, remote, moved))
   expect(replacement.forAgent('remote', id)).toEqual([])
-  expect(replacement.forAgent('local', id)).toEqual([local, moved])
-  expect(replacement.forAgent('local', id)[1]).toBe(moved)
+  expect(replacement.forAgent('local', id)).toEqual([local, second, moved])
+  expect(replacement.forAgent('local', id)[2]).toBe(moved)
   expect(index.forAgent('remote', id)[0]).toBe(remote)
+})
+
+it.each(['avatar', 'composer'] as const)('Goal delivery skips a lone %s before and after the last interested reader', async kind => {
+  const graph = desktopSpatialGraph(useAppStore.getState(), [])
+  let current = graph
+  vi.spyOn(storeModule, 'currentCoreSpatialGraph').mockImplementation(() => current)
+  const reads = vi.fn(), ordinary = vi.fn(), terminal = vi.fn(), pane = vi.fn()
+  const sessions = new Proxy([session, { ...session, id: 'unrelated' }], { get(target, key, receiver) {
+    if (key === '0' || key === '1') reads(key)
+    return Reflect.get(target, key, receiver)
+  } })
+  useAppStore.setState({ sessions })
+  function Ordinary() {
+    const scope = useMemo(() => ({ sessionIds: [session.id], navigation: false }), [])
+    return useObservedAppStore(kind, false, scope, () => { ordinary(); return null })
+  }
+  function Pane() {
+    const scope = useMemo(() => ({ sessionIds: [session.id], navigation: false, pane: origin }), [])
+    return useObservedAppStore('sessionPane', false, scope, () => { pane(); return null })
+  }
+  const publish = (recipient?: string) => {
+    current = { ...graph, resources: recipient ? { [goalDiscussionBindingKey('target')]: {
+      schema: 'agentmux.goal-discussion-binding.v1', tabId: origin.tabId, regionId: origin.regionId,
+      recipient: { kind: 'agent', hostId: session.hostId, agentSessionId: recipient }
+    } } : {} }
+    useAppStore.setState({ demands: {} })
+  }
+  await act(async () => root.render(createElement(Ordinary)))
+  expect(ordinary).toHaveBeenCalled()
+  ordinary.mockClear()
+  publish(session.id)
+  expect(ordinary).not.toHaveBeenCalled()
+  expect(reads).not.toHaveBeenCalled()
+  const stop = observeTerminalAssociation(session.id, terminal)
+  expect(terminal).toHaveBeenCalledOnce()
+  expect(reads.mock.calls.flat().filter(id => id === '1')).toHaveLength(1)
+  const host = document.createElement('div'), paneRoot = createRoot(host)
+  try {
+    await act(async () => paneRoot.render(createElement(Pane)))
+    pane.mockClear()
+    publish()
+    expect(terminal).toHaveBeenCalledTimes(2)
+    expect(pane).toHaveBeenCalledOnce()
+    expect(ordinary).not.toHaveBeenCalled()
+    expect(reads.mock.calls.flat().filter(id => id === '1')).toHaveLength(1)
+  } finally {
+    stop()
+    await act(async () => paneRoot.unmount())
+  }
+  const before = reads.mock.calls.length
+  publish(session.id)
+  expect(reads).toHaveBeenCalledTimes(before)
+  expect(ordinary).not.toHaveBeenCalled()
+  expect(terminal).toHaveBeenCalledTimes(2)
+  expect(pane).toHaveBeenCalledOnce()
+})
+
+it('follows a changed Goal recipient through removal and reappearance of the same presentation', () => {
+  const graph = desktopSpatialGraph(useAppStore.getState(), [])
+  let current = graph
+  vi.spyOn(storeModule, 'currentCoreSpatialGraph').mockImplementation(() => current)
+  const seen = vi.fn()
+  releases.push(observeTerminalAssociation(session.id, seen))
+  const next = { ...session, control: { ...session.control, agentSessionId: 'replacement' } }
+  const publish = (recipient: string, expected: number, sessions?: SessionSnapshot[]) => {
+    current = { ...graph, resources: { [goalDiscussionBindingKey('target')]: {
+      schema: 'agentmux.goal-discussion-binding.v1', tabId: origin.tabId, regionId: origin.regionId,
+      recipient: { kind: 'agent', hostId: session.hostId, agentSessionId: recipient }
+    } } }
+    seen.mockClear()
+    useAppStore.setState(sessions ? { sessions } : { demands: {} })
+    expect(seen).toHaveBeenCalledTimes(expected)
+  }
+  publish(session.id, 1)
+  publish('replacement', 1, replaceSessionPresentation(useAppStore.getState().sessions, session, next))
+  publish('unrelated', 1)
+  publish(session.id, 0)
+  publish('replacement', 1, [])
+  publish(session.id, 0)
+  publish('unrelated', 1, [session])
+  publish('replacement', 0)
+  publish(session.id, 1)
 })
 
 it('remembers a hidden original Goal association even when removed before React commits', async () => {
   let graph = desktopSpatialGraph(useAppStore.getState(), [])
   vi.spyOn(storeModule, 'currentCoreSpatialGraph').mockImplementation(() => graph)
+  const unrelated = Array.from({ length: 500 }, (_, i) => ({ ...session, id: `other-${i}`,
+    control: { ...session.control, agentSessionId: `other-${i}` } }))
+  let rows = 0
+  useAppStore.setState({ sessions: new Proxy([session, ...unrelated], { get(target, key, receiver) {
+    if (typeof key === 'string' && Number(key) > 0) rows++
+    return Reflect.get(target, key, receiver)
+  } }) })
   const readers = vi.spyOn(fileContext, 'createSessionProjectFileContextSelector')
   attach.mockResolvedValue(replay(''))
   await render(session, { visible: false })
+  const mountRows = rows
+  expect(mountRows).toBe(unrelated.length)
   await act(async () => {
     graph = { ...graph, resources: { [goalDiscussionBindingKey('test-goal')]: {
       schema: 'agentmux.goal-discussion-binding.v1', tabId: origin.tabId, regionId: origin.regionId,
@@ -319,6 +434,8 @@ it('remembers a hidden original Goal association even when removed before React 
     graph = { ...graph, resources: {} }
     useAppStore.setState({ demands: {} })
   })
+  console.log('TERMINAL_GOAL_DELIVERY ' + JSON.stringify({ mountRows, transientDelivery: rows - mountRows }))
+  expect(rows).toBe(mountRows)
   expect(readers).toHaveBeenCalledOnce()
   const select = readers.mock.results[0]!.value
   expect(select(useAppStore.getState())).toMatchObject({ kind: 'unconfirmed', issue: 'The Goal association for this PMO Tab is unavailable.' })
