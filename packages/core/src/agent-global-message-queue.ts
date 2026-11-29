@@ -2646,7 +2646,10 @@ export class DurableAgentMuxMessageQueue {
 
   private dispatchReplies(dispatch: Dispatch): readonly DispatchMessage[] {
     this.db.exec(messageReplyJournalSchema)
-    const select = this.db.prepare(`SELECT sequence, json FROM records INDEXED BY message_reply_chain
+    // Keep IDs JSON-encoded through SQLite so invalid embedded NULs cannot alias a seen message.
+    const select = this.db.prepare(`SELECT json_extract(json, '$.envelope.messageId',
+        '$.envelope.senderRuntimeId', '$.envelope.recipientRuntimeId') AS candidate
+      FROM records INDEXED BY message_reply_chain
       WHERE json_extract(json, '$.kind') = 'message'
         AND json_extract(json, '$.envelope.replyTo') = ?
         AND json_extract(json, '$.envelope.threadId') = ?
@@ -2660,9 +2663,8 @@ export class DurableAgentMuxMessageQueue {
       for (const [sender, recipient, senderRuntime, recipientRuntime] of [[dispatch.ownerAgentSessionId, dispatch.workerAgentSessionId, dispatch.ownerRuntimeId, dispatch.workerRuntimeId],
         [dispatch.workerAgentSessionId, dispatch.ownerAgentSessionId, dispatch.workerRuntimeId, dispatch.ownerRuntimeId]]) {
         for (const row of select.all(pending[index]!, dispatch.threadId, sender!, recipient!)) {
-          const original = JSON.parse(String(row.json)) as JournalMessage
-          if (senderRuntime !== undefined && original.envelope.senderRuntimeId !== senderRuntime || recipientRuntime !== undefined && original.envelope.recipientRuntimeId !== recipientRuntime) continue
-          const id = original.envelope.messageId
+          const [id, from, to] = JSON.parse(String(row.candidate)) as [string, string | null, string | null]
+          if (senderRuntime !== undefined && from !== senderRuntime || recipientRuntime !== undefined && to !== recipientRuntime) continue
           if (seen.has(id)) continue
           replies.push(this.dispatchMessage(id))
           seen.add(id); pending.push(id)
