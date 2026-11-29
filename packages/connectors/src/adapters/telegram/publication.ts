@@ -37,7 +37,9 @@ export function prepareTelegramPublication(operation: Readonly<PublicationOperat
 }
 function failure(response: TelegramResponse): PublicationReceipt {
   const code = response.data.error_code
-  return response.data.ok === false && [400, 401, 403, 404, 429].includes(code!) ? { state: 'not-applied', reason: code === 429 ? 'rate-limited' : code === 400 ? 'unsupported-format' : 'platform-rejected' } : { state: 'unknown', reason: 'effect-unconfirmed' }
+  return response.data.ok === false && code === response.status && [400, 401, 403, 404, 429].includes(code)
+    ? { state: 'not-applied', reason: code === 429 ? 'rate-limited' : code === 400 ? 'unsupported-format' : 'platform-rejected' }
+    : { state: 'unknown', reason: 'effect-unconfirmed' }
 }
 export class TelegramPublicationAdapter implements PublicationAdapter {
   readonly adapterId = TELEGRAM_PUBLICATION.adapterId
@@ -56,9 +58,10 @@ export class TelegramPublicationAdapter implements PublicationAdapter {
     try {
       const response = await this.client.call(credential, prepared.request.path.slice(1), JSON.parse(prepared.request.body!), signal)
       if (response.status !== 200 || response.data.ok !== true) {
-        if (response.data.ok === false && response.data.error_code === 429) context?.reportRateLimit?.({ scopeKey: this.rateLimitScopes(prepared, target).request, observedAt: Date.now(),
+        const receipt = failure(response)
+        if (receipt.state === 'not-applied' && receipt.reason === 'rate-limited') context?.reportRateLimit?.({ scopeKey: this.rateLimitScopes(prepared, target).request, observedAt: Date.now(),
           ...(typeof response.data.parameters?.retry_after === 'number' ? { resetSeconds: response.data.parameters.retry_after } : {}) })
-        return failure(response)
+        return receipt
       }
       if (prepared.request.path === '/deleteMessage') return mapping && response.data.result === true ? { state: 'confirmed', mapping: { ...mapping } } : { state: 'unknown', reason: 'effect-unconfirmed' }
       const message = response.data.result as TelegramMessage | undefined, address = telegramTarget(target.externalConversationId)
