@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DurableAgentMuxMessageQueue, type AgentMuxMessageAppendInput } from '../src/agent-global-message-queue.js'
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
+import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -199,3 +200,26 @@ it.each([1, 41])('bounds handled journal work for %i selected MIDs as other Sess
     expect((await f.queue.prepareNotification(prepare('only-new')))?.messageIds).toEqual(['later'])
   } finally { db.close() }
 }, 45_000)
+
+it('offers timely batch guidance in the compiled message skill and read help before an automatic reminder', async () => {
+  const f = await fixture()
+  const env = objectCliEnvironment(f.root)
+  const read = async (...args: string[]) => {
+    const output = await runCompiledObjectCli(args, env)
+    expect(output.code, output.stderr).toBe(0)
+    return output.stdout.replace(/\s+/gu, ' ')
+  }
+  const guide = await read('message', '--skill')
+  const example = 'amux message inbox handled --message-id A --message-id C'
+  expect(guide).toContain(example)
+  expect(guide).toContain('before yielding the turn')
+  expect(guide).toContain('Leave previews, partial reads and unresolved items alone')
+  expect(guide).toContain('This leaves B and later arrivals pending')
+  expect(guide).toContain('Check the latest receipt before asking again')
+  expect(guide).toContain('combine the result, evidence and cleanup in one handoff')
+  expect(guide).toContain('Report blockers, time-sensitive corrections')
+  expect(await read('message', 'read', '--help')).toContain(example)
+  expect(await read('message', 'ls', '--help')).toContain('message inbox handled')
+  expect(await read('message', 'inbox', 'handled', '--help')).toContain('message inbox handled inspect')
+  expect(await read('agent', 'send', '--help')).toContain('Combine routine updates')
+}, 30_000)

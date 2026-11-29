@@ -57,6 +57,33 @@ it('keeps Hosted check and ack available when general Native observation cannot 
     .toMatchObject({ acknowledgedMessageIds: ['original-inbox'], nextGeneration: batch.generation + 1 })
   expect((await available(h.client.checkDeliveries({ ...h.auth, limit: 10 }))).messages).toEqual([])
 })
+it('uses the handled example from the compiled skill and reconciles through Hosted without a Native connection', async () => {
+  const h = await fixture(), hosted = await connectHostedAgentMux({ rpc: h.rpc, waitForReady: false })
+  cleanup.push(() => hosted.dispose())
+  const env = objectCliEnvironment(h.root, { AGENTMUX_AGENT_SESSION_ID: 'caller', AGENTMUX_AGENT_CAPABILITY: h.capability })
+  const prefix = ['--endpoint', 'unix://' + h.path]
+  for (const id of ['A', 'B', 'C']) await h.queue.append({
+    messageId: id, operationId: 'send-' + id, createdAt: 1, body: 'Original ' + id,
+    sender: { kind: 'agent-session', agentSessionId: 'recipient' }, senderSessionId: 'recipient', senderRunId: 'run-recipient',
+    recipient: { kind: 'agent-session', agentSessionId: 'caller' }, recipientSessionId: 'caller', recipientRunId: 'run-caller',
+    threadId: 'thread', correlationId: id, replyTo: null, workspaceId: null
+  }, { deliveryMode: 'reference' })
+  const guide = await runCompiledObjectCli(['message', '--skill'], env)
+  const example = guide.stdout.split('`').find(command => command.startsWith('amux message inbox handled --message-id '))
+  expect(example).toBeDefined()
+  const action = await runCompiledObjectCli([...prefix, ...example!.split(' ').slice(1)], env)
+  expect(action.code, action.stderr).toBe(0)
+  const receipt = JSON.parse(action.stdout).result
+  expect(receipt.items).toMatchObject([{ messageId: 'A' }, { messageId: 'C' }])
+  expect(await hosted.inspectInboxHandled({ ...h.auth, operationId: receipt.operationId })).toEqual(receipt)
+  const params = { messageIds: ['B'], operationId: 'test-operation', readerRun: { runId: 'run-caller' } }
+  const json = await runCompiledObjectCli([...prefix, 'message', 'inbox', 'handled', '--input', '-'], env, JSON.stringify(params))
+  expect(json.code, json.stderr).toBe(0)
+  expect(JSON.parse(json.stdout).result).toEqual(await hosted.markInboxHandled({ ...h.auth, ...params }))
+  expect(await h.queue.hasPendingNotification('caller')).toBe(false)
+  expect(h.connect).not.toHaveBeenCalled()
+}, 30_000)
+
 it('uses compiled CLI inbox check and ack against the original offline semantic endpoint', async () => {
   const h = await fixture(), env = objectCliEnvironment(h.root, {
     AGENTMUX_AGENT_SESSION_ID: 'caller', AGENTMUX_AGENT_CAPABILITY: h.capability })
