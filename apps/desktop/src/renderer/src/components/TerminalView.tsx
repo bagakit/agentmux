@@ -351,9 +351,8 @@ function TerminalViewOwner({
   presentationRef.current = presentation
   /** Where the current press began, so a drag that ends over a link is not mistaken for a click. */
   const linkPressRef = useRef<{ x: number; y: number; altKey: boolean; fileContext: SessionProjectFileContext } | null>(null)
-  const linkPreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelLinkPreviewRef = useRef<(() => void) | null>(null)
   const linkPreviewElementRef = useRef<HTMLDivElement>(null)
-  const linkPreviewShownRef = useRef(false)
   const interactiveResizeRef = useRef(interactiveResize)
   interactiveResizeRef.current = interactiveResize
   // Font size is a prop the attach effect must NOT depend on (a change must not rebuild xterm and
@@ -449,14 +448,7 @@ function TerminalViewOwner({
   const [linkRequest, setLinkRequest] = useState<TerminalLinkRequest | null>(null)
   const [linkPreview, setLinkPreview] = useState<TerminalLinkPreview | null>(null)
   function clearLinkPreview(): void {
-    if (linkPreviewTimerRef.current !== null) clearTimeout(linkPreviewTimerRef.current)
-    linkPreviewTimerRef.current = null
-    // Hide synchronously before xterm can paint newer bytes or geometry. Idle writes do no React work.
-    if (linkPreviewElementRef.current) linkPreviewElementRef.current.style.visibility = 'hidden'
-    if (linkPreviewShownRef.current) {
-      linkPreviewShownRef.current = false
-      setLinkPreview(null)
-    }
+    cancelLinkPreviewRef.current?.()
   }
   useLayoutEffect(() => {
     const popup = linkPreviewElementRef.current, terminal = terminalRef.current
@@ -901,24 +893,47 @@ function TerminalViewOwner({
         activateLink(event, resolveTerminalDeclaredLink(uri, linkScope(context)), context)
       },
       hover: (event, uri) => hoverLink(event, resolveTerminalDeclaredLink(uri, linkScope())),
-      leave: clearLinkPreview
+      leave: leaveLinkPreview
     }
-    // Like a browser status readout, stay at the opposite edge of this pane instead of covering
-    // the lines around the pointer. One timer belongs to this retained TerminalView, not the Run.
+    function leaveLinkPreview(): void {
+      if (terminalRef.current === terminal) clearLinkPreview()
+    }
+
+    // One hover owns the delay and both listeners until it is cancelled.
+    // A callback retained by a previous hover cannot dismiss its replacement.
     function showLinkPreview(event: MouseEvent, preview: TerminalLinkPreviewContent): void {
+      if (terminalRef.current !== terminal) return
       clearLinkPreview()
       if (event.buttons !== 0 || !visibleRef.current || terminal.hasSelection() || linkPreviewWrites > 0) return
       const pointerY = event.clientY
-      linkPreviewTimerRef.current = setTimeout(() => {
-        linkPreviewTimerRef.current = null
-        if (!visibleRef.current || terminal.hasSelection() || linkRequestRef.current || linkPreviewWrites > 0) return
+      const selection = terminal.onSelectionChange(cancel)
+      const scroll = terminal.onScroll(cancel)
+      const release = resourceOwners.acquireListeners(2)
+      cancelLinkPreviewRef.current = cancel
+      let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+        if (cancelLinkPreviewRef.current !== cancel) return
+        if (!visibleRef.current || terminal.hasSelection() || linkRequestRef.current || linkPreviewWrites > 0) return cancel()
         const rect = terminalRoot.getBoundingClientRect()
         // Two short readout lines need space away from the hovered row in very short splits.
-        if (rect.height < 80) return
+        if (rect.height < 80) return cancel()
         const placement = pointerY < rect.top + rect.height / 2 ? 'bottom' : 'top'
-        linkPreviewShownRef.current = true
+        timer = null
         setLinkPreview({ ...preview, placement })
       }, 350)
+
+      function cancel(): void {
+        if (cancelLinkPreviewRef.current !== cancel) return
+        cancelLinkPreviewRef.current = null
+        if (timer !== null) clearTimeout(timer)
+        else {
+          // Hide synchronously before xterm paints newer bytes or geometry.
+          if (linkPreviewElementRef.current) linkPreviewElementRef.current.style.visibility = 'hidden'
+          setLinkPreview(null)
+        }
+        try { selection.dispose() } catch (error) { reportError(error) }
+        try { scroll.dispose() } catch (error) { reportError(error) }
+        release()
+      }
     }
     function recordWriteObservationFailure(step: string, error: unknown): void {
       if (disposed) return
@@ -933,7 +948,7 @@ function TerminalViewOwner({
         sessionId: session.control.kind === 'agent' ? session.control.agentSessionId : session.id,
         runId: session.control.run.runId, regionId: linkOriginRef.current?.regionId ?? null, instanceId: performanceInstance, cause }
       linkPreviewWrites++
-      clearLinkPreview()
+      if (cancelLinkPreviewRef.current && terminalRef.current === terminal) cancelLinkPreviewRef.current()
       const cost = writes[cause]
       cost.started++
       if (typeof data === 'string') cost.stringCodeUnits += data.length
@@ -958,7 +973,6 @@ function TerminalViewOwner({
         } catch (error) {
           recordWriteObservationFailure('Recording terminal write diagnostics', error)
         }
-        if (terminalGenerationRef.current === terminalGeneration) clearLinkPreview()
       }
     }
     terminal.loadAddon(fit)
@@ -993,14 +1007,14 @@ function TerminalViewOwner({
           text: target.kind === 'file' ? terminalFileLabel(target.file) : target.kind === 'unsupported' ? target.uri : target.url,
           activate: event => activateLink(event, target, context),
           hover: event => hoverLink(event, target),
-          leave: clearLinkPreview
+          leave: leaveLinkPreview
         })) : undefined)
       }
     })
 
     const resourceOwners = acquireTerminalResourceOwners({
       hasImageAddon: imagesActive,
-      listeners: 10
+      listeners: 8
     })
     let search: {
       addon: SearchAddon
@@ -2253,8 +2267,6 @@ function TerminalViewOwner({
     const input = subscribeTerminalInput(terminal, (data, source) => {
       if (!pasteInput.consume(data)) sendInput(data, source)
     })
-    const selection = terminal.onSelectionChange(clearLinkPreview)
-    const linkPreviewScroll = terminal.onScroll(clearLinkPreview)
     const oscHandlers = installTerminalOscHandlers(terminal, {
       isReplaying: () => !repairEffects && (replayingContinuation || pendingLiveRepair !== null || historicalOutputDepth > 0),
       respondFromRenderer: session.kind === 'terminal',
@@ -2665,8 +2677,6 @@ function TerminalViewOwner({
       cleanup(releaseWebgl)
       cleanup(() => oscHandlers.dispose())
       cleanup(searchOwner.release)
-      cleanup(() => selection.dispose())
-      cleanup(() => linkPreviewScroll.dispose())
       cleanup(() => links.dispose())
       cleanup(pasteSanitizer)
       cleanup(disposeEvents)
