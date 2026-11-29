@@ -191,11 +191,13 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
     const trigger = ${button('打开主对话', list)}, range = document.createRange()
     range.selectNodeContents(trigger)
     const box = ${list}.getBoundingClientRect(), last = (${row(archive)}).getBoundingClientRect()
-    return { mainActionLines: new Set([...range.getClientRects()].map(rect => rect.top)).size, focusClearance: box.bottom - last.bottom }
+    const launcher = ${element('.pmo-teams-topic-compact-launcher__surface')}
+    const boundary = Math.min(box.bottom, launcher.getBoundingClientRect().top)
+    return { mainActionLines: new Set([...range.getClientRects()].map(rect => rect.top)).size, focusClearance: boundary - last.bottom }
   })()`)
   await view('threads-returned-to-original-row-dark-narrow-short')
   assert.equal(readingFit.mainActionLines, 1, 'The main conversation action stays on a single line')
-  assert.ok(readingFit.focusClearance > 0, 'The last row leaves room for the keyboard focus outline')
+  assert.ok(readingFit.focusClearance > 0, 'The last row clears the compact launcher when restoring keyboard focus')
   await size('dark', 420, 740)
 
   result.step = 'Open the original workface without resetting the Session or durable input'
