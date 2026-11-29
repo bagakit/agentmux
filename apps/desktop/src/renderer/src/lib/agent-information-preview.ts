@@ -6,6 +6,8 @@ import type { FocusContextIdentity } from './focus-context-identity'
 import type { FocusGoalLinks } from './focus-goal-links'
 import { agentRegionLocationBindings, useAppStore } from '../store'
 import { desktopAgentExecutionFromSpatial } from './desktop-agent-presentation'
+import { sameAgentControl } from './agent-menu-target'
+import { uniqueSessionPresentation } from './session-presentation'
 
 /** Disposable reading intent; durable bookmark data never contains these callbacks or control facts. */
 export type AgentInformationPreview = {
@@ -21,16 +23,35 @@ export type AgentInformationPreview = {
 }
 type Opening = Omit<AgentInformationPreview, 'session' | 'control' | 'sourceKey' | 'sourceRuntimeId' | 'pinned' | 'contentChanged' | 'bookmark'>
 let current: readonly AgentInformationPreview[] = []
+let byToken = new Map<object, AgentInformationPreview>()
+const invokers = new WeakMap<object, () => void>()
 const listeners = new Set<() => void>()
 const transientSuspensions = new WeakMap<Document, number>()
 let pending: { token: object; cancel(): void } | null = null
 function cancelIntent(token?: object) {
   if (pending && (!token || pending.token === token)) { const intent = pending; pending = null; intent.cancel() }
 }
-function publish(next: readonly AgentInformationPreview[]) { current = next; for (const listener of listeners) listener() }
-function original(request: Opening) {
-  if (request.context.access) return undefined
-  return useAppStore.getState().sessions.find(session => session.id === request.context.id && session.hostId === request.context.hostId && session.control.run.runId === request.context.runId)
+function publish(next: readonly AgentInformationPreview[]) {
+  const previous = byToken
+  current = next
+  byToken = new Map(next.map(item => [item.token, item]))
+  // A mounted invoker owns one token, even when several point at the same Session.
+  // Only membership changes affect aria-describedby. Readers still consume the ordered group.
+  for (const token of previous.keys()) if (!byToken.has(token)) invokers.get(token)?.()
+  for (const token of byToken.keys()) if (!previous.has(token)) invokers.get(token)?.()
+  for (const listener of listeners) listener()
+}
+export function originalPreviewSession(sessions: readonly SessionSnapshot[], context: FocusContext,
+  accepts?: (session: SessionSnapshot) => boolean): SessionSnapshot | undefined {
+  if (context.access) return undefined
+  const candidate = uniqueSessionPresentation(sessions, context.id)
+  const matches = (session: SessionSnapshot) => session.id === context.id && session.hostId === context.hostId &&
+    session.control.run.runId === context.runId &&
+    (!context.control || session.kind === 'agent' && sameAgentControl(session.control, context.control)) &&
+    (!accepts || accepts(session))
+  // A shared presentation ID can point to several controls. Keep Store order among exact matches.
+  if (candidate === null) return sessions.find(matches)
+  return candidate && matches(candidate) ? candidate : undefined
 }
 function originalRuntime(session: SessionSnapshot | undefined): string | undefined {
   if (session?.kind !== 'agent') return
@@ -77,6 +98,11 @@ function pinReading(request: AgentInformationPreview, bounds?: AgentBookmarkBoun
 export const agentInformationPreview = {
   get: () => current.at(-1) ?? null,
   getAll: () => current,
+  isOpen: (token: object) => byToken.has(token),
+  subscribeOpen(token: object, listener: () => void) {
+    invokers.set(token, listener)
+    return () => { invokers.delete(token) }
+  },
   cancelIntent,
   subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
   suspendTransient(document: Document): () => void {
@@ -94,14 +120,14 @@ export const agentInformationPreview = {
   show(request: Opening): boolean {
     cancelIntent()
     if (transientSuspensions.has(request.anchor.ownerDocument)) return false
-    const session = original(request)
+    const session = originalPreviewSession(useAppStore.getState().sessions, request.context)
     const existing = request.context.access ? current.find(item => sourceBookmarkMatches(item.bookmark, request.context)) : session?.kind === 'agent' ? current.find(item => item.bookmark?.hostId === session.control.hostId && item.bookmark.agentSessionId === session.control.agentSessionId) : undefined
     if (existing) {
       agentBookmarks.bringToFront(existing.bookmark!.key)
       if (request.enterReading) publish(current.map(item => item.token === existing.token ? { ...item, focusReading: {} } : item))
       return true
     }
-    if (current.some(item => item.token === request.token)) return true
+    if (byToken.has(request.token)) return true
     const control = session?.kind === 'agent' && session.control.hostId === request.context.hostId ? session.control : undefined
     publish([...current.filter(item => item.pinned), { ...request, session, control, sourceRuntimeId: request.context.access?.identity.runtimeId ?? originalRuntime(session), sourceKey: session?.kind === 'agent' ? nativeBindingKey(session) : undefined, pinned: false, contentChanged: false }])
     return true
@@ -115,7 +141,7 @@ export const agentInformationPreview = {
         contentChanged: item.contentChanged || (item.context.recap?.reading?.text ?? item.context.recap?.text) !== (context.recap?.reading?.text ?? context.recap?.text) } : item))
     }
     // Transient text is held from intent. Bookmarks derive live facts independently of origin rows.
-    const request = current.find(item => item.token === token)
+    const request = byToken.get(token)
     if (!request?.pinned || request.bookmark || request.contentChanged) return
     if (request.context.recap?.reading?.text !== context.recap?.reading?.text) publish(current.map(item => item === request ? { ...item, contentChanged: true } : item))
   },
@@ -131,13 +157,13 @@ export const agentInformationPreview = {
   },
   dismiss(token: object, explicit = false) {
     cancelIntent(token)
-    const request = current.find(item => item.token === token)
+    const request = byToken.get(token)
     if (!request || request.pinned && !explicit) return
     publish(current.filter(item => item !== request))
     if (request.bookmark) agentBookmarks.remove(request.bookmark.key)
   },
   pin(token: object, bounds?: AgentBookmarkBounds) {
-    const request = current.find(item => item.token === token)
+    const request = byToken.get(token)
     if (!request) return
     if (request.pinned) {
       publish(current.map(item => item === request ? { ...item, pinned: false, bookmark: undefined } : item).filter(item => item === request || item.pinned || item.token === token))
@@ -147,7 +173,7 @@ export const agentInformationPreview = {
     pinReading(request, bounds)
   },
   ensurePinned(token: object, bounds: AgentBookmarkBounds) {
-    const request = current.find(item => item.token === token)
+    const request = byToken.get(token)
     if (!request) return
     const session = request.session
     if (!request.context.access && session?.kind !== 'agent') return
@@ -157,7 +183,7 @@ export const agentInformationPreview = {
     const bookmark = pinReading(request, bounds)
     if (!bookmark) return
     return { key: bookmark.key, created: !existed, cancel: () => {
-      if (existed || !current.some(item => item.token === token && item.bookmark?.key === bookmark.key)) return
+      if (existed || byToken.get(token)?.bookmark?.key !== bookmark.key) return
       publish(current.map(item => item.token === token ? { ...item, pinned: false, bookmark: undefined } : item))
       agentBookmarks.remove(bookmark.key)
     } }

@@ -15,6 +15,23 @@ import { useAgentPreviewIntent } from '../lib/use-agent-preview-intent'
 import { SettingsNavigation } from './SettingsNavigation'
 import { PointerRestGateContext } from '../lib/pointer-rest-gate'
 
+// The preference is shared by all invokers. An unrelated Store update never visits them.
+const triggerListeners = new Set<() => void>()
+let releaseTrigger: (() => void) | undefined
+const previewTriggerSnapshot = (state = useAppStore.getState()) => resolveFocusPreviewTrigger(state.config?.focus?.previewTrigger)
+function subscribePreviewTrigger(listener: () => void) {
+  triggerListeners.add(listener)
+  releaseTrigger ??= useAppStore.subscribe((state, previous) => {
+    if (state.config !== previous.config && previewTriggerSnapshot(state) !== previewTriggerSnapshot(previous)) {
+      for (const notify of triggerListeners) notify()
+    }
+  })
+  return () => {
+    triggerListeners.delete(listener)
+    if (!triggerListeners.size) { releaseTrigger?.(); releaseTrigger = undefined }
+  }
+}
+
 /** Mounted once by App, outside transient, filtered and retained surface trees. */
 export function AgentInformationPreviewHost() {
   const settings = useContext(SettingsNavigation)
@@ -55,13 +72,14 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
   openWorkface: () => void, options?: { readingKey?: 'ArrowRight'; readingBranch?: AgentInformationPreview['readingBranch']; resolveContext?: () => FocusContext | undefined }) {
   const document = useWorkbenchDocument()
   const active = useWorkbenchPresentationActive(), enabled = requested && active && Boolean(context || options?.resolveContext)
-  const previewTrigger = useAppStore(state => resolveFocusPreviewTrigger(state.config?.focus?.previewTrigger))
+  const previewTrigger = useSyncExternalStore(subscribePreviewTrigger, previewTriggerSnapshot, previewTriggerSnapshot)
   const anchor = useRef<HTMLButtonElement>(null), token = useRef({}).current, gate = useContext(PointerRestGateContext)
   const invoker = useRef({ hasContext: Boolean(context), pointerInside: false, focus: null as 'press' | 'read' | null })
   const intent = useAgentPreviewIntent(() => show(), previewTrigger, enabled)
   const departure = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const restoringFocus = useRef(false), id = useId()
-  const open = useSyncExternalStore(agentInformationPreview.subscribe, () => agentInformationPreview.getAll().some(request => request.token === token), () => false)
+  const subscribeOpen = useCallback((notify: () => void) => agentInformationPreview.subscribeOpen(token, notify), [token])
+  const open = useSyncExternalStore(subscribeOpen, () => agentInformationPreview.isOpen(token), () => false)
   const close = useCallback(() => {
     intent.cancel(); clearTimeout(departure.current)
     agentInformationPreview.dismiss(token)
