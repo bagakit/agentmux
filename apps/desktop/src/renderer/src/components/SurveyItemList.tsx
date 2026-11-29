@@ -5,7 +5,7 @@ import { getEventCoordinates, CSS } from '@dnd-kit/utilities'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { TextInput } from '@agentmux/client-ui/input'
 import type { AgentMuxSurveyOrganization } from '@agentmux/core/control'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import type { SurveyContentDrag, SurveyPageDrop, SurveyTabDrop, SurveyContentReference, SurveyCompositionDropTarget } from '../lib/survey-composition-drag'
@@ -39,6 +39,8 @@ function acceptsContainer(from: Target | undefined, groupId: string | null): boo
   return from?.kind === 'item' ? from.groupId !== groupId
     : from?.kind === 'group' && groupId !== null && from.groupId !== groupId
 }
+
+const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
 export function SurveyItemList({ model, titles, renderItem, visible, selectedZoneId, leading, trailing, pinnedZoneIds = [], pinnedPages, composition, pageOrder }: {
@@ -87,8 +89,14 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
     }))
     return sortableKeyboardCoordinates(event, { ...args, context: { ...args.context, droppableRects: rects } })
   }
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: keyboardCoordinates }))
+  // Sensor identity fans out to every draggable. Keyboard moves still read
+  // the current committed membership and drop constraints, including mid-drag.
+  const coordinates = useRef(keyboardCoordinates)
+  useLayoutEffect(() => { coordinates.current = keyboardCoordinates })
+  const keyboardOptions = useMemo(() => ({
+    coordinateGetter: ((event, args) => coordinates.current(event, args)) satisfies KeyboardCoordinateGetter
+  }), [])
+  const sensors = useSensors(useSensor(PointerSensor, listPointerOptions), useSensor(KeyboardSensor, keyboardOptions))
   const held = useRef<{ expected: AgentMuxSurveyOrganization; editable: AgentMuxSurveyOrganization } | null>(null)
   const pageBaseline = useRef<{ expected: readonly AgentMuxSurveyPageReference[]; visible: readonly AgentMuxSurveyPageReference[] } | null>(null)
   const ownerDocument = useWorkbenchDocument()

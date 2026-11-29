@@ -15,7 +15,7 @@ import { spatialCatalog } from '../lib/space-agent-control'
 import { sessionPresentationById } from '../lib/session-presentation'
 import type { AgentMuxSpaceCatalog, AgentMuxZoneFact, TopicKnowledgeSource } from '@agentmux/core/control'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
 import type { SurveyBrowserPreparation } from '../lib/survey-browser-creation'
 import { isSurveyPage, surveyCatalogScope, surveyPageOwner, type SurveyPageSelection } from '../lib/survey-page-references'
@@ -31,10 +31,7 @@ import { BrowserAddressInput, type BrowserAddressInputHandle } from './BrowserAd
 import { BrowserToolsPanel } from './BrowserToolsPanel'
 import { SurveyZoneItem, type SurveyItemNameDraft } from './SurveyZoneItem'
 import { SurveyTabColumn } from './SurveyTabColumn'
-import { SurveyPageItem } from './SurveyPageItem'
-import { SortableSurveyPage } from './SortableSurveyPage'
-import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { surveyPageOrderKey } from '../lib/survey-page-order'
+import { SurveyPageRows } from './SurveyPageRows'
 import { SurveyPageTabHeader } from './SurveyPageTabHeader'
 import { surveyPinnedReferences, surveyPinKey } from '../lib/survey-pins'
 import type { AgentMuxSurveyPinReference } from '@agentmux/core/control'
@@ -769,14 +766,19 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       onClosePage: browser ? () => closePage(page) : undefined,
       onRemovePageReference: () => void removePageReference(page) }
   }
-  const pageItems = (references: typeof profileReferences.pages, reorderable = false) => references.length ? <SortableContext items={reorderable ? references.map(surveyPageOrderKey) : []} strategy={verticalListSortingStrategy}><div aria-label="Saved Survey pages">{references.map(page => {
-          const owner = surveyPageOwner(tabs, page, catalog), browser = owner?.surface.kind === 'browser' ? owner.surface : null
-          const item = (dragHandle?: ReactNode) => <SurveyPageItem dragHandle={dragHandle} {...pinOptions({ kind: 'page', ...page })} selection={selectionFor({ kind: 'page', ...page })} key={JSON.stringify(page)} page={page} browser={browser} enabled={observeWork && !controlsCoverPage}
-            selected={pageSelection?.regionId === page.regionId && pageSelection.browserId === page.browserId} onSelect={() => setSelection({ kind: 'page', ...page })} onClose={browser ? () => closePage({ kind: 'page', ...page }) : undefined}
-            onContextMenu={button => { contextOrigin.current = button; setContextItem({ kind: 'page', ...page }) }}
-            actions={<SurveyItemOptions {...pageOptionsFor({ kind: 'page', ...page })} rowAction compact />} />
-          return reorderable ? <SortableSurveyPage key={JSON.stringify(page)} page={page} order={references} title={browser?.title || 'Retained page'} enabled={observeWork && !controlsCoverPage}>{item}</SortableSurveyPage> : item()
-        })}</div></SortableContext> : null
+  const pageItems = (references: typeof profileReferences.pages, reorderable = false) => references.length ? <SurveyPageRows
+    pages={references} reorderable={reorderable} visible={visible && !controlsCoverPage} enabled={observeWork && !controlsCoverPage}
+    state={page => {
+      const surface = surveyPageOwner(tabs, page, catalog)?.surface, reference = { kind: 'page' as const, ...page }
+      return { browser: surface?.kind === 'browser' ? surface : null,
+        selected: !!pageSelection && samePage(pageSelection, page), pinned: pinnedKeys.has(surveyPinKey(reference)), selection: selectionFor(reference) }
+    }}
+    options={page => pageOptionsFor({ kind: 'page', ...page })}
+    commands={{
+      select: page => setSelection({ kind: 'page', ...page }),
+      close: page => closePage({ kind: 'page', ...page }),
+      context: (page, button) => { contextOrigin.current = button; setContextItem({ kind: 'page', ...page }) }
+    }} /> : null
   const ordinaryPageRows = automaticGroups === null ? pageItems(ordinaryPages, true) : automaticGroups.map(group => {
     const title = group.site ?? (group.start !== undefined ? surveyGroupTime.format(group.start) : pageGrouping === 'time' ? 'Earlier webpages' : 'Other webpages')
     return <section key={group.id} className="survey-automatic-page-group" aria-label={title}>

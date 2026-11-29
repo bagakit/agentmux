@@ -1,7 +1,7 @@
 import * as Menu from '@agentmux/client-ui/components/DropdownMenu'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentMuxSpaceFact, AgentMuxZoneFact, AgentMuxSurveyPageReference } from '@agentmux/core/control'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
@@ -59,7 +59,13 @@ export type SurveyItemOptionsProps = {
   grouping?: SurveyItemGrouping | undefined
 }
 
-export function SurveyItemOptions(props: SurveyItemOptionsProps) {
+// An unopened page menu only needs its trigger. Resolve its actions from
+// the current workface inside the mounted portal, including after a reorder.
+export const SurveyPageOptionsContext = createContext<((page: AgentMuxSurveyPageReference) => SurveyItemOptionsProps) | null>(null)
+type PageTrigger = Pick<SurveyItemOptionsProps, 'visible' | 'title' | 'rowAction' | 'compact'> &
+  { savedPage: AgentMuxSurveyPageReference; zone: null; grouping?: never }
+
+export function SurveyItemOptions(props: SurveyItemOptionsProps | PageTrigger) {
   const { visible, zone, compact, rowAction } = props
   const [open, setOpen] = useState(false)
   const [hasOpened, setHasOpened] = useState(false)
@@ -76,7 +82,9 @@ export function SurveyItemOptions(props: SurveyItemOptionsProps) {
     <Menu.Trigger asChild><button type="button" className={`survey-item-options ${rowAction ? '' : zone ? 'survey-tab-view' : 'survey-icon-button'}`} data-row-action={rowAction || undefined} data-compact={compact || undefined} aria-label={rowAction ? `Options for ${props.title}` : 'Exploration options'} title="Exploration options"><ThemeActionMoreIcon size={rowAction ? 14 : 16} aria-hidden="true" />{zone && !compact && !rowAction ? <span>Organize</span> : null}</button></Menu.Trigger>
     {hasOpened ? <DocumentOverlayPortal component={Menu.Portal}><Menu.Content className="tab-context-menu survey-topic-menu survey-item-menu" align="end" sideOffset={4} collisionPadding={8}
       onCloseAutoFocus={event => { if (!visible) event.preventDefault() }}>
-      <SurveyItemMenuItems {...props} grouping={grouping} primitives={Menu} />
+      {'savedPage' in props ? <SurveyPageOptionsContext.Consumer>{options =>
+        options && <SurveyItemMenuItems {...options(props.savedPage)} primitives={Menu} />}</SurveyPageOptionsContext.Consumer>
+        : <SurveyItemMenuItems {...props} grouping={grouping} primitives={Menu} />}
     </Menu.Content></DocumentOverlayPortal> : null}
   </Menu.Root>
 }
