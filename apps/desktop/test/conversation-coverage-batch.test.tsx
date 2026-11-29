@@ -9,7 +9,7 @@ import { fixtureEpoch as _followupFixtureEpoch } from "../../../test/fixture-val
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxError, type AgentSessionHistoryPage, type AgentTimelineItem } from '@agentmux/core'
-import { consumeConversationWindowPage, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import { consumeConversationWindowPage, requestRelativeConversationView, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { activityReadingProps, ReadingRulerResizeObserver } from './helpers/activity-reading-props'
@@ -160,11 +160,33 @@ it.each(['source', 'receipt'] as const)('a real lower-edge gesture replaces an E
   const before = state()!.accepted!, newestBefore = Number(visibleIds().at(-1)?.split('-').at(-1))
   expect(newestBefore).toBeLessThan(1799)
   const transport = vi.mocked(api.conversation.readAgentConversation), read = transport.getMockImplementation()!
+  // A full historical window has one independent, same-source latest preparation.
+  // Neither gesture may open another position or adopt that prepared window.
+  const openings = () => transport.mock.calls.flatMap(([input], index) => input.cursor || input.view ? [] : [{ input, index }])
+  const started = openings()
+  expect(started).toHaveLength(2)
+  expect(started).toMatchObject([
+    { index: 0, input: { ...f.reference, retainLatest: true } },
+    { input: { ...f.reference, background: true, retainLatest: true, nativeSource: f.source } }
+  ])
+  expect(started[0]!.input.background).not.toBe(true)
+  const initial = await transport.mock.results[0]!.value
+  const prepared = await transport.mock.results[started[1]!.index]!.value
+  expect(initial.window.id).toBe(before.id)
+  expect(prepared.window.id).toBeTruthy()
+  expect(prepared.window.id).not.toBe(before.id)
+  expect(prepared.sourceHostId).toBe(before.sourceHostId)
+  expect(prepared.scope.sources).toContainEqual({ kind: 'native', ...f.source })
+  const prior = transport.mock.calls.findLastIndex(([input]) => !input.background)
+  const { window: previous } = await transport.mock.results[prior]!.value
+  expect(previous).toMatchObject({ id: before.id, revision: before.revision })
+  const next = (previous.navigation.available ?? previous.navigation).newer
+  expect(next).toBeTruthy()
   const delayed = Promise.withResolvers<void>()
   let earlierSignal: AbortSignal | undefined, receiptHeld = false
   if (waitingOn === 'source') f.block(f.calls.length)
   transport.mockImplementation(async (input, options) => {
-    if (!earlierSignal && input.cursor) {
+    if (!earlierSignal && input.cursor && !input.background) {
       earlierSignal = options?.signal
       if (waitingOn === 'receipt') {
         const page = await read(input, options)
@@ -181,6 +203,7 @@ it.each(['source', 'receipt'] as const)('a real lower-edge gesture replaces an E
     const feed = foldedReadingGeometry(f.host)
     Object.defineProperties(feed, { scrollTop: { configurable: true, writable: true, value: 200 },
       scrollHeight: { configurable: true, value: 400 } })
+    const gesture = transport.mock.calls.length
     await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 30 })))
     await wait(() => {
       expect(earlierSignal?.aborted).toBe(true)
@@ -188,11 +211,15 @@ it.each(['source', 'receipt'] as const)('a real lower-edge gesture replaces an E
       expect(Number(visibleIds().at(-1)?.split('-').at(-1))).toBeGreaterThan(newestBefore)
     })
     const after = visibleIds(), revision = state()!.accepted!.revision
+    expect(transport.mock.calls.slice(gesture).find(([input]) => !input.background)?.[0])
+      .toMatchObject({ ...f.reference, cursor: requestRelativeConversationView(next!) })
+    expect(revision).toBeGreaterThan(before.revision)
     await act(async () => { f.release(); delayed.resolve() }); await pause()
     expect(state()?.accepted?.revision).toBe(revision)
     expect(visibleIds()).toEqual(after)
     expect(useAppStore.getState().agentComposerDrafts[f.reference.agentSessionId]).toBe('Keep the original draft')
-    expect(transport.mock.calls.filter(([input]) => !input.cursor && !input.view)).toHaveLength(1)
+    expect(openings()).toEqual(started)
+    expect(f.calls.filter(call => !call.cursor)).toHaveLength(2)
   } finally { f.release(); delayed.resolve() }
 })
 
@@ -884,25 +911,62 @@ it.each([false, true])('an upward wheel fills a short opening with original earl
   }
 })
 
+// The first historical position starts a separate current preparation. Resolve
+// its real source pages before counting the gesture's requests. Tests may hold
+// just the last receipt so the original position still owns the return cursor.
+async function openFoldedHistory(f: Awaited<ReturnType<typeof fixture>>, holdPreparation = false) {
+  const state = () => inspectConversationConsumers(f.reference).consumers[0]!
+  const original = (n: number) => f.host.querySelector<HTMLElement>(`[data-native-record-id="original-${n}"]`)
+  await f.activity()
+  await wait(() => { expect(f.calls).toHaveLength(3); expect(state().loading).toBe(false) })
+  const feed = foldedReadingGeometry(f.host)
+  const earlier = async () => {
+    const control = () => feed.querySelector('.activity-feed__earlier-label')?.closest('button')
+    await wait(() => {
+      expect(state()).toMatchObject({ loading: false, inFlight: false, dirty: false, watch: { bound: true } })
+      expect(state().accepted?.checkpoint.frontier.cuts).toHaveLength(2)
+      expect(control()?.disabled).toBe(false)
+      expect(control()?.getAttribute('aria-busy')).toBeNull()
+    })
+    await act(async () => control()!.click())
+  }
+  await earlier()
+  await wait(() => { expect(state().accepted?.recordCount).toBe(1200); expect(state().loading).toBe(false) })
+  expect(original(1295)?.textContent).toContain('Original body 1295.')
+  const transport = vi.mocked(api.conversation.readAgentConversation), read = transport.getMockImplementation()!
+  const delivery = Promise.withResolvers<void>()
+  let prepared: Awaited<ReturnType<typeof read>> | undefined, retained: string | undefined
+  closes.push(() => delivery.resolve())
+  transport.mockImplementation(async (input, options) => {
+    const page = await read(input, options)
+    if (page.window.navigation.latest) retained = page.window.navigation.latest
+    if (input.background && input.retainLatest && input.nativeSource && page.window.complete &&
+        page.window.checkpoint.frontier.cuts.length === 2) {
+      prepared = page
+      if (holdPreparation) await delivery.promise
+    }
+    return page
+  })
+  await earlier()
+  await wait(() => { expect(original(25)).not.toBeNull(); expect(original(1295)).toBeNull(); expect(state().loading).toBe(false) })
+  const history = state().accepted!
+  await wait(() => expect(prepared?.window.complete).toBe(true))
+  expect(prepared).toMatchObject({ ...f.reference, sourceHostId: history.sourceHostId })
+  expect(prepared!.scope).toEqual(history.scope)
+  expect(prepared!.window.id).not.toBe(history.id)
+  expect(retained).toBeTruthy()
+  return { feed, history, transport, preparedId: prepared!.window.id, retained, deliver: delivery.resolve }
+}
+
 it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as const)(
   'sliding history shows newer originals while protecting %s', async protection => {
     const f = await fixture({ total: 1300, process: true, messageIndices: [25, 99, 450, 598, 647, 1295] })
     const state = () => inspectConversationConsumers(f.reference).consumers[0]!
     const message = (n: number) => f.host.querySelector<HTMLElement>(`[data-native-record-id="original-${n}"]`)
-    await f.activity()
-    await wait(() => { expect(f.calls).toHaveLength(3); expect(state().loading).toBe(false) })
-    const feed = foldedReadingGeometry(f.host)
+    const { feed, history: before, transport: inspect } = await openFoldedHistory(f)
     const wheel = (deltaY: number) => act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY })))
-    const earlier = () => act(async () => feed.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click())
-    await earlier()
-    await wait(() => { expect(state().accepted?.recordCount).toBe(1200); expect(state().loading).toBe(false) })
-    expect(message(1295)).not.toBeNull()
-    await earlier()
-    await wait(() => { expect(message(25)).not.toBeNull(); expect(message(1295)).toBeNull(); expect(state().loading).toBe(false) })
-    const before = state().accepted!
     const retained = message(647)!
     const discarded = message(25)!
-    const inspect = vi.mocked(api.conversation.readAgentConversation)
     const requests = inspect.mock.calls.length
     const tail = feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
     const tailRect = tail.getBoundingClientRect()
@@ -977,26 +1041,21 @@ it.each(['none', 'retained selection', 'evicted selection', 'evicted focus'] as 
     }
   })
 
-it.each(['downward wheel', 'first downward wheel at the edge', 'latest button'] as const)('returns to the retained current originals through the %s while history IO is stalled', async action => {
+it.each(['downward wheel', 'first downward wheel at the edge', 'latest button', 'latest button before preparation completes'] as const)('returns to the retained current originals through the %s while history IO is stalled', async action => {
   const f = await fixture({ total: 1300, process: true, messageIndices: [25, 120, 600, 1195, 1295] })
+  const button = action === 'latest button' || action === 'latest button before preparation completes'
   const state = () => inspectConversationConsumers(f.reference).consumers[0]!
   const original = (n: number) => f.host.querySelector<HTMLElement>(`[data-native-record-id="original-${n}"]`)
   const previous = useAppStore.getState().agentComposerDrafts
   useAppStore.setState({ agentComposerDrafts: { ...previous, [f.reference.agentSessionId]: 'Original unsent draft' } })
   closes.push(() => useAppStore.setState({ agentComposerDrafts: previous }))
-  await f.activity()
-  await wait(() => { expect(f.calls).toHaveLength(3); expect(state().loading).toBe(false) })
-  const feed = foldedReadingGeometry(f.host)
-  const earlier = () => act(async () => feed.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click())
-  await earlier()
-  await wait(() => { expect(state().accepted?.recordCount).toBe(1200); expect(state().loading).toBe(false) })
-  expect(original(1295)?.textContent).toContain('Original body 1295.')
-  await earlier()
-  await wait(() => { expect(original(25)).not.toBeNull(); expect(original(1295)).toBeNull(); expect(state().loading).toBe(false) })
-  const viewId = state().accepted?.id
+  const { feed, history, transport, preparedId, retained, deliver } =
+    await openFoldedHistory(f, action === 'latest button before preparation completes')
+  const viewId = action === 'latest button' ? preparedId : history.id
   const physicalReads = f.calls.length
+  const beforeReturn = transport.mock.calls.length
   f.block(physicalReads)
-  if (action === 'latest button') {
+  if (button) {
     const current = f.host.querySelector<HTMLButtonElement>('[data-conversation-current-entry]')!
     await act(async () => current.click())
   } else {
@@ -1040,12 +1099,19 @@ it.each(['downward wheel', 'first downward wheel at the edge', 'latest button'] 
     expect(original(1295)?.textContent).toContain('Original body 1295.')
     expect(state().historical).toBe(false)
   })
+  if (button) {
+    deliver()
+    await pause()
+    expect(transport.mock.calls.slice(beforeReturn).map(([input]) => input.cursor)).toEqual(action === 'latest button' ? [] : [retained])
+    expect(state().accepted?.scope).toEqual(history.scope)
+  }
   expect(f.calls).toHaveLength(physicalReads)
   expect(state().accepted?.id).toBe(viewId)
   expect(useAppStore.getState().agentComposerDrafts[f.reference.agentSessionId]).toBe('Original unsent draft')
   f.release()
   await act(async () => f.appendCaptured('Next original after returning to the retained page'))
   await wait(() => expect(f.host.textContent).toContain('Next original after returning to the retained page'))
+  if (button) expect(state().accepted?.id).toBe(viewId)
 })
 
 it('a light upward gesture stops when folding adds no readable space and explicit Earlier still reaches the original boundary', async () => {
