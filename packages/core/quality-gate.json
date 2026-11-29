@@ -84,7 +84,11 @@
     "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts",
     "native-input-listener-cost": "packages/core/test/native-listener-cost.test.ts",
     "public-performance-observation": "packages/core/test/performance-public-diagnostics.test.ts",
-    "token-enrollment-ownership": "packages/connectors/test/telegram-channel.test.ts"
+    "token-enrollment-ownership": "packages/connectors/test/telegram-channel.test.ts",
+    "spatial-backup-idle": "packages/core/test/storage-recovery-idle.test.ts",
+    "session-backup-cut-reuse": "packages/core/test/storage-recovery-session-reuse.test.ts",
+    "terminal-creation-durability": "packages/core/test/terminal-initial-creation.test.ts",
+    "capsule-quiet-observation": "packages/core/test/capsule-recovery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -127,7 +131,11 @@
       "knowledge-consolidation",
       "native-input-listener-cost",
       "public-performance-observation",
-      "token-enrollment-ownership"
+      "token-enrollment-ownership",
+      "spatial-backup-idle",
+      "session-backup-cut-reuse",
+      "terminal-creation-durability",
+      "capsule-quiet-observation"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -177,7 +185,11 @@
       "exact-name-history",
       "ticket-workflow-review",
       "retained-backup-references",
-      "passive-hook-load"
+      "passive-hook-load",
+      "spatial-backup-idle",
+      "session-backup-cut-reuse",
+      "terminal-creation-durability",
+      "capsule-quiet-observation"
     ],
     "memory": [
       "session-metadata-cas",
@@ -193,5 +205,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "cbf53c7911223c0ee6e09f886d675a23e85924d615cc7fbeac776df02aed957d"
+  "revision": "c464eae4d20785668862098ea764d321ab9ca34d44ed46146956b7bb02b4d372"
 }

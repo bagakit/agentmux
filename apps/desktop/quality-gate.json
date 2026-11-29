@@ -240,7 +240,8 @@
     "mounted-input-release": "apps/desktop/test/session-pane-retention.test.tsx",
     "terminal-search-visibility": "apps/desktop/test/terminal-search-visibility.test.tsx",
     "host-executor-probe": "apps/desktop/test/host-executor-probe.test.tsx",
-    "terminal-write-attribution": "apps/desktop/test/renderer-performance-event-coverage.test.tsx"
+    "terminal-write-attribution": "apps/desktop/test/renderer-performance-event-coverage.test.tsx",
+    "capsule-runtime-recovery": "apps/desktop/test/capsule-runtime-recovery.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -548,7 +549,8 @@
       "retained-status-motion",
       "terminal-search-visibility",
       "host-executor-probe",
-      "terminal-write-attribution"
+      "terminal-write-attribution",
+      "capsule-runtime-recovery"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -584,5 +586,5 @@
       "terminal-write-attribution"
     ]
   },
-  "revision": "aad90e203636fc64b275e8da0e138b436f76fb92b616338fb2e5750e1863d1ce"
+  "revision": "7d5c7dc2e9ab7ae24aac10783114f07afafd17563013cea7142d8d850e366208"
 }
