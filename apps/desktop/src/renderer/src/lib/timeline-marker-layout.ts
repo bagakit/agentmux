@@ -15,7 +15,6 @@ export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], 
   const positioned = markers.map((mark, index) => ({ ...mark, index, raw: Math.max(0, Math.min(width, mark.fraction * width)),
     center: Math.max(half, Math.min(width - half, mark.fraction * width)) }))
     .sort((a, b) => a.center - b.center || a.index - b.index)
-  type Group = { entries: typeof positioned }
   const blocks: typeof positioned[] = []
   for (const mark of positioned) {
     const block = blocks.at(-1)
@@ -25,45 +24,47 @@ export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], 
   }
   const output: TimelineMarkerGroup<T>[] = []
   for (const block of blocks) {
-    const groups: Group[] = block.map(mark => ({ entries: [mark] }))
-    let centers = groups.map(group => group.entries[0]!.center)
-    if (centers.some((center, index) => index > 0 && center - centers[index - 1]! < TIMELINE_MARKER_SIZE)) {
-      // Earliest ordered placement is a feasibility proof, not the final pose.
-      // A failed deadline means that this local prefix cannot hold every box.
-      for (;;) {
-        centers = []
-        let failed = -1
-        for (let index = 0; index < groups.length; index++) {
-          const anchor = groups[index]!.entries[0]!
-          const left = Math.max(half, anchor.raw - TIMELINE_MARKER_MAX_OFFSET)
-          const right = Math.min(width - half, anchor.raw + TIMELINE_MARKER_MAX_OFFSET)
-          const center = Math.max(left, index ? centers[index - 1]! + TIMELINE_MARKER_SIZE : left)
-          if (center > right) { failed = index; break }
-          centers.push(center)
-        }
-        if (failed < 0) break
-        // Merge only the closest pair in the constrained prefix. Ties keep an
-        // earlier original avatar visible; free neighbours are never swallowed
-        // merely because they belong to the same connected density block.
-        let pair = Math.max(0, failed - 1), distance = Infinity
-        for (let index = 0; index < failed; index++) {
-          const gap = groups[index + 1]!.entries[0]!.center - groups[index]!.entries[0]!.center
-          if (gap <= distance) { distance = gap; pair = index }
-        }
-        groups.splice(pair, 2, { entries: [...groups[pair]!.entries, ...groups[pair + 1]!.entries] })
-      }
-      // Centre the feasible local arrangement near its actual event anchors.
-      // No global spreading and no added timestamp or source-order changes.
-      const shifts = groups.map((group, index) => group.entries[0]!.center - centers[index]!).sort((a, b) => a - b)
-      const middle = Math.floor(shifts.length / 2)
-      const preferred = shifts.length % 2 ? shifts[middle]! : (shifts[middle - 1]! + shifts[middle]!) / 2
-      const slack = Math.min(...groups.map((group, index) => Math.min(width - half, group.entries[0]!.raw + TIMELINE_MARKER_MAX_OFFSET) - centers[index]!))
-      const shift = Math.max(0, Math.min(slack, preferred))
-      centers = centers.map(center => center + shift)
+    if (!block.some((mark, i) => i > 0 && mark.center - block[i - 1]!.center < TIMELINE_MARKER_SIZE)) {
+      for (const mark of block) output.push({ fraction: mark.center / width, anchorFraction: mark.fraction, members: [mark.member] })
+      continue
     }
-    groups.forEach((group, index) => output.push({ fraction: centers[index]! / width,
-      anchorFraction: group.entries[0]!.fraction,
-      members: group.entries.sort((a, b) => a.index - b.index).map(entry => entry.member) }))
+    // Adjacent merges always leave contiguous ranges in screen order. Removing
+    // a start extends its left neighbour without touching pending records.
+    const starts: number[] = [], centers: number[] = []
+    const anchor = (index: number) => block[starts[index]!]!
+    for (let next = 0; next < block.length; next++) {
+      starts.push(next)
+      while (centers.length < starts.length) {
+        const index = centers.length, mark = anchor(index)
+        const left = Math.max(half, mark.raw - TIMELINE_MARKER_MAX_OFFSET)
+        const right = Math.min(width - half, mark.raw + TIMELINE_MARKER_MAX_OFFSET)
+        const center = Math.max(left, index ? centers[index - 1]! + TIMELINE_MARKER_SIZE : left)
+        if (center <= right) { centers.push(center); continue }
+
+        // Only this prefix is constrained. The last closest pair wins a tie,
+        // keeping the earlier avatar. All placements before the removal stand.
+        let remove = 1, distance = Infinity
+        for (let i = 1; i <= index; i++) {
+          const gap = anchor(i).center - anchor(i - 1).center
+          if (gap <= distance) { distance = gap; remove = i }
+        }
+        starts.splice(remove, 1)
+        centers.length = remove
+      }
+    }
+    // Centre the feasible local arrangement near its actual event anchors.
+    const shifts = starts.map((start, index) => block[start]!.center - centers[index]!).sort((a, b) => a - b)
+    const middle = Math.floor(shifts.length / 2)
+    const preferred = shifts.length % 2 ? shifts[middle]! : (shifts[middle - 1]! + shifts[middle]!) / 2
+    const slack = starts.reduce((min, start, index) =>
+      Math.min(min, Math.min(width - half, block[start]!.raw + TIMELINE_MARKER_MAX_OFFSET) - centers[index]!), Infinity)
+    const shift = Math.max(0, Math.min(slack, preferred))
+    starts.forEach((start, index) => {
+      const end = starts[index + 1] ?? block.length
+      const members = end === start + 1 ? [block[start]!.member]
+        : block.slice(start, end).sort((a, b) => a.index - b.index).map(entry => entry.member)
+      output.push({ fraction: (centers[index]! + shift) / width, anchorFraction: block[start]!.fraction, members })
+    })
   }
   return output
 }
