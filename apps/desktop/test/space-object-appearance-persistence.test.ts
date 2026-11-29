@@ -120,7 +120,7 @@ it('restores each metadata record independently and retains the original work su
   expect(Object.keys(store.getState().tabs)).toEqual(['retained'])
 })
 
-it('keeps pins and layout while an earlier configuration receipt is delayed', async () => {
+it('keeps pins, layout and unsent input while an earlier configuration receipt is delayed', async () => {
   const fixture = await attachConfig()
   backing.set(storageName, JSON.stringify({ version: 1, state: { pinnedItems: { [folder.key]: ['docs'] } } }))
   await initialize()
@@ -133,11 +133,16 @@ it('keeps pins and layout while an earlier configuration receipt is delayed', as
     await release.promise
     return receipt
   })
+  const draft = 'Unsent input'
+  const edited = draft + ' during save'
+  store.getState().setAgentComposerDraft(session.id, draft)
   const first = store.getState().setSpaceObjectIcon(folder.key, 'code')
   const layout = createWorkspaceLayout('another-group')
   try {
     await Promise.race([committed.promise, first])
     expect(store.getState().spaceObjectIcons).toEqual({})
+    expect(store.getState().agentComposerDrafts[session.id]).toBe(draft)
+    store.getState().setAgentComposerDraft(session.id, edited)
     store.getState().togglePinnedItem(folder.key, 'main')
     store.setState({ layouts: { ...store.getState().layouts, [workspace.id]: layout } })
     await store.getState().setSpaceObjectIcon(topicTarget.key, 'book')
@@ -146,6 +151,8 @@ it('keeps pins and layout while an earlier configuration receipt is delayed', as
     release.resolve()
     await first
   }
+  expect(store.getState().agentComposerDrafts[session.id]).toBe(edited)
+  expect(saved().state).toMatchObject({ agentComposerDrafts: { [session.id]: edited } })
   expect(saved().state.pinnedItems).toEqual({ [folder.key]: ['docs', 'main'] })
   expect(saved().state.restoredWorkbench).toBeUndefined()
   expect(desktopWorkbenchFromSpatial((await api.spatial.read())!.graph).layouts[workspace.id]).toEqual(layout)
