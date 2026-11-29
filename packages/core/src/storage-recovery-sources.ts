@@ -4,11 +4,11 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { watch } from 'node:fs'
 import { lstat, mkdir, readFile, readdir } from 'node:fs/promises'
 import { AgentMuxFileAgentSessionStore } from './agent-session-store.js'
-import { canonicalSessionFile } from './agent-session-database.js'
+import { canonicalSessionFile, sessionDatabaseFile } from './agent-session-database.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
 import type { RecoveryInputSelector, RecoveryRestoreMember } from './storage-recovery.js'
-import { snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, recoveryDirectorySource, recoveryDigest, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-recovery.js'
+import { snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, recoveryDirectorySource, recoveryDigest, recoveryFileRevision, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-recovery.js'
 
 /** Exact file contribution from its composing owner, without a second business parser. */
 export function recoveryFileSource(id: string, path: string, format: 'file' | 'sqlite' = 'file'): RecoverySource {
@@ -108,8 +108,48 @@ export async function retainedSessionRuntimeAddress(stateDirectory: string, stor
   return { runtimeId, generationIds }
 }
 
+function sessionSidecars(path: string): string[] {
+  const canonical = canonicalSessionFile(path)
+  return (canonical ? [path, canonical] : [path]).flatMap(database => [database + '-wal', database + '-journal'])
+}
+
+/** Only a physical version observed across the whole cut can describe an online export. */
+async function sessionRecoveryRevision(path: string, sidecars: readonly string[]) {
+  try {
+    const logical = await lstat(path, { bigint: true }), database = await sessionDatabaseFile(path)
+    const alias = database === path ? null : [logical.dev, logical.ino, logical.ctimeNs].join(':')
+    if (alias === null ? !logical.isFile() : !logical.isSymbolicLink()) return
+    const primary = path + '.sqlite-identity', original = primary + '.original'
+    const companions = await Promise.all(sidecars.map(async target => {
+      try { await lstat(target); return true }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error }
+    }))
+    // The Store normally uses DELETE mode. A live rollback journal or WAL
+    // means the physical database alone cannot certify the SQLite snapshot.
+    if (companions.some(Boolean)) return
+    const [databaseVersion, primaryVersion, originalVersion, incarnation, custody] = await Promise.all([
+      recoveryFileRevision(database), recoveryFileRevision(primary), recoveryFileRevision(original),
+      readProtectedIdentityFile(primary, 256), readProtectedIdentityFile(original, 256)
+    ])
+    if (!databaseVersion || !primaryVersion || !originalVersion || !incarnation ||
+      incarnation !== custody || !/^[A-Za-z0-9_-]+$/u.test(incarnation)) return
+    return { incarnation, version: recoveryDigest(JSON.stringify([database, alias, databaseVersion, primaryVersion, originalVersion, incarnation])) }
+  } catch {
+    // An unavailable version is only a reuse miss. The normal capture still
+    // checks the original SQLite identity and reports its own coverage.
+    return undefined
+  }
+}
+
 /** Explicitly selected original Session owner; SQLite capture is implemented under its stable lock. */
 export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): RecoverySource {
+  const targets = [store.path, store.path + '.sqlite-identity', store.path + '.sqlite-identity.original']
+  const sidecars = sessionSidecars(store.path)
+  const members = [
+    { id: 'database', target: targets[0]!, kind: 'session-database' },
+    { id: 'incarnation', target: targets[1]!, kind: 'file' },
+    { id: 'incarnation-original', target: targets[2]!, kind: 'file' }
+  ] as const
   const previewInput = async (file: string, selector: RecoveryInputSelector) => {
     const original = new AgentMuxFileAgentSessionStore(file)
     const [before, current] = await Promise.all([original.readHistorySource(selector.agentSessionId), store.readHistorySource(selector.agentSessionId)])
@@ -120,7 +160,41 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
     if (!input) throw new AgentMuxError('The selected original input evidence is unavailable.', 'STORAGE_RECOVERY_INVALID')
     return await store.previewRecoveryPromptAdmission(input)
   }
-  return { id: 'core.sessions', ownedPaths: [store.path, store.path + '.sqlite-identity', store.path + '.sqlite-identity.original'], capture: directory => store.captureRecovery(directory),
+  return { id: 'core.sessions', ownedPaths: targets, async capture(directory, automatic) {
+    const before = await sessionRecoveryRevision(store.path, sidecars)
+    const cut = await store.captureRecovery(directory)
+    if (before) {
+      const after = await sessionRecoveryRevision(store.path, sidecars)
+      // Preserve the verified snapshot. A racing commit may be newer, so let
+      // recovery schedule a new cut even when the notification was lost.
+      if (after?.version === before.version && before.incarnation === cut.revision) {
+        for (const member of cut.members) member.revision = before.version
+      } else if (automatic) {
+        cut.gaps.push({ sourceId: 'core.sessions', code: 'RECOVERY_SOURCE_CHANGED' })
+      }
+    }
+    return cut
+  }, async captureIncremental(directory, reuseFile, automatic) {
+    if (automatic) {
+      const before = await sessionRecoveryRevision(store.path, sidecars)
+      if (before) {
+        try {
+          const reused: RecoveryCaptureMember[] = []
+          for (const member of members) {
+            const retained = await reuseFile(member, before.version)
+            if (!retained) break
+            reused.push({ ...member, ...retained, revision: before.version })
+          }
+          if (reused.length === members.length && before.version === (await sessionRecoveryRevision(store.path, sidecars))?.version)
+            return { revision: before.incarnation, members: reused, gaps: [] }
+        } catch {
+          // A missing or corrupt Recovery object cannot authorize reuse.
+          // Reassess coverage through the original SQLite owner.
+        }
+      }
+    }
+    return await this.capture(directory, automatic)
+  },
     confirmProviderCoverage: (originalDatabase, retainedDatabase, sessionIds) =>
       store.confirmProviderRecoveryBindings(originalDatabase, retainedDatabase, sessionIds).catch(() => false),
     prepareRestore: async (members, directory) => {
@@ -151,15 +225,46 @@ export function sessionRecoverySource(store: AgentMuxFileAgentSessionStore): Rec
     restoreMissing: member => store.restoreRecoveryMember(member), subscribe: (changed, unavailable) => {
       const stop = store.observeDurableChanges(changed)
       let watcher: ReturnType<typeof watch>
-      const targets = [store.path, store.path + '.sqlite-identity', store.path + '.sqlite-identity.original']
       const database = canonicalSessionFile(store.path)
-      if (database) targets.push(database)
-      const names = new Set(targets.map(path => basename(path)))
-      try { watcher = watch(dirname(store.path), (_event, name) => {
-        if (name && names.has(String(name))) changed()
-      }); watcher.on('error', error => { unavailable?.({ sourceId: 'core.sessions', code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_WATCH_UNAVAILABLE' }); changed() }) }
+      const names = new Set([...targets, ...sidecars, ...(database ? [database] : [])].map(path => basename(path)))
+      const walPaths = new Map(sidecars.filter(path => path.endsWith('-wal')).map(path => [basename(path), path]))
+      const walWatches = new Map<string, ReturnType<typeof watch>>()
+      const watchIssue = (error: unknown) => {
+        unavailable?.({ sourceId: 'core.sessions', code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_WATCH_UNAVAILABLE' })
+        changed()
+      }
+      const refreshWalWatch = (path: string) => {
+        walWatches.get(path)?.close()
+        walWatches.delete(path)
+        try {
+          const wal = watch(path, (event) => {
+            if (walWatches.get(path) !== wal) return
+            if (event === 'rename') refreshWalWatch(path)
+            changed()
+          })
+          walWatches.set(path, wal)
+          wal.on('error', error => {
+            if (walWatches.get(path) !== wal) return
+            wal.close()
+            walWatches.delete(path)
+            watchIssue(error)
+          })
+        } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') watchIssue(error) }
+      }
+      try {
+        watcher = watch(dirname(store.path), (event, name) => {
+          if (!name || !names.has(String(name))) return
+          const wal = walPaths.get(String(name))
+          if (wal && (event === 'rename' || !walWatches.has(wal))) refreshWalWatch(wal)
+          changed()
+        })
+        watcher.on('error', watchIssue)
+        // macOS directory watchers report WAL creation/removal, but appends
+        // to a long-lived WAL require watching that exact file as well.
+        for (const path of walPaths.values()) refreshWalWatch(path)
+      }
       catch (error) { stop(); throw error }
-      return () => { stop(); watcher.close() }
+      return () => { stop(); watcher.close(); for (const wal of walWatches.values()) wal.close(); walWatches.clear() }
     } }
 }
 
@@ -184,7 +289,7 @@ export function coreJournalRecoverySource(id: string, paths: readonly string[]):
         for (const member of capture.members) members.push({ ...member, id: prefix + member.id })
         gaps.push(...capture.gaps.map(gap => ({ ...gap, sourceId: id })))
       }
-      return { revision: recoveryDigest(JSON.stringify(members.map(member => [member.id, member.capturedAt]))), members, gaps }
+      return { revision: recoveryDigest(JSON.stringify(members.map(member => [member.id, member.revision ?? member.capturedAt]))), members, gaps }
     })
   }
 }

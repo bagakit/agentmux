@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { SessionRuntimeAddress } from './runtime-address.js'
 import { startupObservationHistorySchema } from './agent-session-recovery/startup-observation-history.js'
 import { lstatSync, readlinkSync } from 'node:fs'
-import { chmod, link, lstat, mkdir, open, readFile, readdir, readlink, rename, symlink, unlink } from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, open, readFile, readdir, readlink, rename, stat, symlink, unlink } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { durableWriteFile } from './durable-write.js'
@@ -297,7 +297,10 @@ export async function openSessionDatabase(
   if (header?.equals(sqliteHeader)) {
     const db = new DatabaseSync(path)
     try {
-      await chmod(path, 0o600); configureSessionDatabase(db)
+      // stat and chmod both follow the managed alias to the physical database.
+      // Reapplying the same permissions would still advance its file version.
+      if (((await stat(path)).mode & 0o7777) !== 0o600) await chmod(path, 0o600)
+      configureSessionDatabase(db)
       const incarnation = validate(db, acknowledged)
       if (acknowledged === null) {
         await syncSessionDatabase(path)
