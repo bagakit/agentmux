@@ -210,6 +210,37 @@ it('retains complete siblings and exact native failure, reads original identity 
   expect(() => parseRendererSceneCaptureResult(capture, { target: { ...target, pid: 999 } })).toThrow()
   expect(() => parseRendererPerformanceScene({ ...capture.scene, extra: 'unexpected' })).toThrow()
 })
+it('reopens and exports the original allocation depth without accepting it as a new capture', async () => {
+  const { directory, owner, deps, path } = await context()
+  const capture = await owner.capture({ target }, deps)
+  owner.dispose()
+  const original = capture.scene.allocations.result!
+  original.policy = { ...original.policy, stackDepth: 128 }
+  const tree = original.profile!
+  for (let id = 3; id <= 129; id++) {
+    tree.head.children = [{ ...tree.head, id, children: tree.head.children }]
+  }
+  original.profileBytes = Buffer.byteLength(JSON.stringify(tree))
+  original.sha256 = hash(tree)
+  const bytes = JSON.stringify(capture.scene)
+  await writeFile(path, bytes)
+  const reopened = new PerformanceSceneOwner(path)
+  const inspection = await reopened.inspect({ captureId: capture.scene.captureId })
+  expect(inspection.status).toBe('available')
+  const exported = join(directory, 'original.json')
+  await writeRendererDiagnosticFile(exported, { inspection }, 'scene-inspect')
+  expect(await readFile(exported, 'utf8')).toBe(bytes)
+  expect(await readFile(path, 'utf8')).toBe(bytes)
+  expect(deps.captureAllocations).toHaveBeenCalledOnce()
+  expect(() => parseRendererAllocationsResult(original, input)).toThrow()
+  expect(() => parseRendererSceneCaptureResult(capture)).toThrow()
+  for (const stackDepth of [0, -1, 1.5]) {
+    original.policy = { ...original.policy, stackDepth }
+    await writeFile(path, JSON.stringify(capture.scene))
+    expect((await reopened.inspect({})).status).toBe('unavailable')
+  }
+  reopened.dispose()
+})
 it('admits only one App scene across different Window dependency sets, without disturbing the original', async () => {
   const { owner, deps } = await context()
   let release!: () => void
@@ -471,7 +502,7 @@ it('uses the fixed native policy and preserves original sampling tree, sample by
       'HeapProfiler.startSampling',
       {
         samplingInterval: 32768,
-        stackDepth: 128,
+        stackDepth: 96,
         includeObjectsCollectedByMajorGC: false,
         includeObjectsCollectedByMinorGC: false
       }
