@@ -25,7 +25,7 @@ const mutations: Record<string, { owner: string; from: string; to: string }> = {
   'join-all-opening-sources': { owner: 'packages/core/src/conversation-reader.ts',
     from: 'const first = await Promise.race(watched)', to: 'const first = (await Promise.all(watched))[0]!' },
   'omit-late-opening-wakeup': { owner: 'packages/core/src/conversation-reader.ts',
-    from: 'for (const notify of pending.listeners) notify()', to: 'pending.listeners.clear()' },
+    from: 'for (const notify of pending.listeners) notify(result)', to: 'pending.listeners.clear()' },
   'repeat-accepted-opening-bodies': { owner: 'packages/core/src/conversation-reader.ts',
     from: "(same(frontier.scope, state.scope) || mode === 'changes' && late)", to: 'same(frontier.scope, state.scope)' },
   'retain-prior-intent-on-earlier-adoption': { owner: 'packages/client-ui/src/lib/use-conversation-view.ts',
