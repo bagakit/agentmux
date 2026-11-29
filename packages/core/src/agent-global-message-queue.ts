@@ -85,6 +85,8 @@ export type DurableAgentMuxMessage = {
   readonly transport?: AgentMuxMessageTransport
 }
 
+type DispatchMessage = { original: DurableAgentMuxMessage; admitted: AgentMuxMessageEnvelope }
+
 export type AgentMuxDeliveryReader = {
   readonly consumerId: string
   readonly readerRun: AgentMuxRunRef
@@ -2562,7 +2564,7 @@ export class DurableAgentMuxMessageQueue {
     }, true)
   }
 
-  private dispatchMessage(messageId: string): AgentMuxMessageEnvelope {
+  private dispatchMessage(messageId: string): DispatchMessage {
     const message = this.message(nonEmpty(messageId, 'Dispatch message id'))
     if (!message) {
       throw new AgentMuxError('A referenced Dispatch message is not retained in this journal.', 'DISPATCH_MESSAGE_UNAVAILABLE')
@@ -2572,16 +2574,16 @@ export class DurableAgentMuxMessageQueue {
     const envelope = message.envelope.recipientRunId === null && message.promptCondition
       ? { ...message.envelope, recipientRunId: message.promptCondition.expectedRun.runId } : message.envelope
     assertDispatchMessage(envelope)
-    return envelope
+    return { original: message, admitted: envelope }
   }
 
   private dispatchProjection(sourceMessageId: string, facts = this.dispatchFacts(nonEmpty(sourceMessageId, 'Dispatch source message id'))): { dispatch: Dispatch; messages: readonly AgentMuxMessageEnvelope[] } {
     if (!facts) throw new AgentMuxError('This source message has no open Dispatch.', 'DISPATCH_NOT_FOUND')
-    const source = this.dispatchMessage(sourceMessageId)
+    const source = this.dispatchMessage(sourceMessageId).admitted
     let dispatch = openDispatch(source, facts.openedAt)
     const messages = [source]
     for (const event of facts.events) {
-      const reply = this.dispatchMessage(event.replyMessageId)
+      const reply = this.dispatchMessage(event.replyMessageId).admitted
       messages.push(reply)
       dispatch = recordDispatchEvent(dispatch, reply, event.kind, event.at, event.authority)
     }
@@ -2593,7 +2595,7 @@ export class DurableAgentMuxMessageQueue {
     reauthorize: (messages: readonly AgentMuxMessageEnvelope[]) => Promise<void>
   ): Promise<Dispatch> {
     return this.withLock(async () => {
-      const source = this.dispatchMessage(input.sourceMessageId)
+      const source = this.dispatchMessage(input.sourceMessageId).admitted
       const facts = this.dispatchFacts(input.sourceMessageId)
       const existing = facts ? this.dispatchProjection(input.sourceMessageId, facts) : null
       const dispatch = existing?.dispatch ?? openDispatch(source, Date.now())
@@ -2614,7 +2616,7 @@ export class DurableAgentMuxMessageQueue {
     return this.withLock(async () => {
       assertDispatchEventKind(input.kind)
       const { dispatch, messages } = this.dispatchProjection(input.sourceMessageId)
-      const reply = this.dispatchMessage(input.replyMessageId)
+      const reply = this.dispatchMessage(input.replyMessageId).admitted
       await reauthorize([...messages, reply])
       const actor = input.kind === 'cleanup' ? dispatch.ownerAgentSessionId : dispatch.workerAgentSessionId
       if (input.callerAgentSessionId !== actor) {
@@ -2642,7 +2644,7 @@ export class DurableAgentMuxMessageQueue {
     })
   }
 
-  private dispatchReplies(dispatch: Dispatch): readonly DurableAgentMuxMessage[] {
+  private dispatchReplies(dispatch: Dispatch): readonly DispatchMessage[] {
     this.db.exec(messageReplyJournalSchema)
     const select = this.db.prepare(`SELECT sequence, json FROM records INDEXED BY message_reply_chain
       WHERE json_extract(json, '$.kind') = 'message'
@@ -2653,7 +2655,7 @@ export class DurableAgentMuxMessageQueue {
         AND json_extract(json, '$.envelope.sender.kind') = 'agent-session'
         AND json_extract(json, '$.envelope.recipient.kind') = 'agent-session'`)
     const pending = [dispatch.sourceMessageId], seen = new Set(pending)
-    const replies: DurableAgentMuxMessage[] = []
+    const replies: DispatchMessage[] = []
     for (let index = 0; index < pending.length; index++) {
       for (const [sender, recipient, senderRuntime, recipientRuntime] of [[dispatch.ownerAgentSessionId, dispatch.workerAgentSessionId, dispatch.ownerRuntimeId, dispatch.workerRuntimeId],
         [dispatch.workerAgentSessionId, dispatch.ownerAgentSessionId, dispatch.workerRuntimeId, dispatch.ownerRuntimeId]]) {
@@ -2662,15 +2664,12 @@ export class DurableAgentMuxMessageQueue {
           if (senderRuntime !== undefined && original.envelope.senderRuntimeId !== senderRuntime || recipientRuntime !== undefined && original.envelope.recipientRuntimeId !== recipientRuntime) continue
           const id = original.envelope.messageId
           if (seen.has(id)) continue
-          // Admission facts can supply an originally unresolved recipient Run;
-          // the returned immutable envelope itself is never rewritten.
-          this.dispatchMessage(id)
-          const reply = this.message(id)!
-          seen.add(id); pending.push(id); replies.push(reply)
+          replies.push(this.dispatchMessage(id))
+          seen.add(id); pending.push(id)
         }
       }
     }
-    return replies.sort((left, right) => left.sequence - right.sequence)
+    return replies.sort((left, right) => left.original.sequence - right.original.sequence)
   }
 
   /** Exact signed thread export uses the existing reply index without a second queue. */
@@ -2680,7 +2679,8 @@ export class DurableAgentMuxMessageQueue {
       if (!source?.provenance) throw new AgentMuxError('The original signed source is unavailable. Keep its identity.', 'MESSAGE_NOT_FOUND')
       const events = this.db.prepare('SELECT r.json FROM dispatch_events e JOIN records r ON r.sequence=e.event_sequence WHERE e.source_message_id=? ORDER BY e.event_sequence').all(sourceMessageId)
         .flatMap(row => { const record = JSON.parse(String(row.json)) as Extract<JournalRecord, { kind: 'dispatch-event' }>; return record.authority ? [parseSignedDispatchEvent(record.authority)] : [] })
-      return structuredClone({ source, replies: this.dispatchReplies(openDispatch(source.envelope, source.envelope.createdAt)), dispatchEvents: events })
+      const replies = this.dispatchReplies(openDispatch(source.envelope, source.envelope.createdAt))
+      return structuredClone({ source, replies: replies.map(reply => reply.original), dispatchEvents: events })
     })
   }
 
@@ -2728,10 +2728,10 @@ export class DurableAgentMuxMessageQueue {
       const replies = this.dispatchReplies(dispatch)
       // Verify the complete chain, including replies without a Dispatch event,
       // before the final authorization and the single participant observation.
-      const chain = [source, ...replies.map(reply => this.dispatchMessage(reply.envelope.messageId))]
+      const chain = [source, ...replies.map(reply => reply.admitted)]
       await reauthorize(source)
       const identityDiagnostics = await diagnose(chain)
-      return structuredClone({ dispatch, source: this.message(dispatch.sourceMessageId)!, replies, identityDiagnostics })
+      return structuredClone({ dispatch, source: this.message(dispatch.sourceMessageId)!, replies: replies.map(reply => reply.original), identityDiagnostics })
     })
   }
 
