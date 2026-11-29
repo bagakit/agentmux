@@ -643,13 +643,15 @@ app.whenReady().then(async () => {
       const before = await evaluate('deliveryDiagnostics.facts()')
       await capture(width, `${kind}-collapsed`)
       if (kind === 'observer') {
-        const source = `${record}.querySelector('[aria-label="Message details"]')`
+        const source = `${record}.querySelector('button[aria-label="Message details"]')`
+        const details = `document.getElementById(${source}.getAttribute('aria-controls'))`
         await evaluate(`${source}.focus()`); await key('Enter', 'Enter', 13)
-        await waitFor(`${source}.getAttribute('aria-expanded')==='true'`)
-        assert.equal(await evaluate(`[...${record}.querySelectorAll('.conversation-input-details__body dt')].some(label => label.textContent === 'Recorded author' && label.nextElementSibling?.textContent === 'Not recorded')`), true,
+        await waitFor(`${source}.getAttribute('aria-expanded')==='true' && ${details}?.getAttribute('role')==='dialog' && ${details}.contains(document.activeElement)`)
+        assert.equal(await evaluate(`[...${details}.querySelectorAll('.conversation-input-details__body dt')].some(label => label.textContent === 'Recorded author' && label.nextElementSibling?.textContent === 'Not recorded')`), true,
           'Original author uncertainty remains readable in the message details')
         await capture(width, `${kind}-provenance`)
-        await key('Enter', 'Enter', 13); await waitFor(`${source}.getAttribute('aria-expanded')==='false'`)
+        await key('Escape', 'Escape', 27)
+        await waitFor(`${source}.getAttribute('aria-expanded')==='false' && document.activeElement===${source}`)
       }
       await evaluate(`${toggle}.focus()`)
       await key('Enter', 'Enter', 13)

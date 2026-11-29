@@ -76,6 +76,7 @@
     "composer-follow-up-selection": "apps/desktop/test/agent-information-surface.test.tsx",
     "annotation-recipient-selection": "apps/desktop/test/conversation-annotation-delivery.test.tsx",
     "conversation-side-question": "apps/desktop/test/conversation-annotation-following-note.integration.test.tsx",
+    "outbox-keyboard-diagnostics": "apps/desktop/scripts/fixtures/message-delivery-diagnostics/main.cjs",
     "conversation-side-question-frames": "apps/desktop/scripts/capture-message-delivery-diagnostics.mjs",
     "conversation-side-question-storage": "apps/desktop/test/workbench-user-state.test.ts",
     "conversation-side-question-preload": "apps/desktop/test/startup-connection-ipc.test.ts",
@@ -626,5 +627,5 @@
       "recall-card-receipts"
     ]
   },
-  "revision": "aa8a62a65181f64b72de5d1b55f901cad2ec8253e2f36ecbce63e834f1a9bf38"
+  "revision": "49f40d7de9c1d362f680c0bbd6e5e93c602cf09c5b1be3e0861be58d5c3e7255"
 }
