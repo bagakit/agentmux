@@ -1,0 +1,215 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+
+const control = vi.hoisted(() => ({
+  root: '',
+  notify: undefined as ((event: string, filename: string | null) => void) | undefined,
+  afterSnapshot: undefined as ((source: string) => Promise<void> | void) | undefined,
+  unknown: '',
+  snapshots: [] as string[],
+  observations: [] as string[],
+}))
+vi.mock('node:fs', async original => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, watch(path: string, listener: (event: string, name: string | null) => void) {
+    if (path !== control.root) return fs.watch(path, listener)
+    const watcher = new EventEmitter()
+    control.notify = listener
+    return Object.assign(watcher, { close: () => { control.notify = undefined } })
+  } }
+})
+vi.mock('../src/storage-recovery.js', async original => {
+  const recovery = await original<typeof import('../src/storage-recovery.js')>()
+  return { ...recovery, async snapshotRecoveryFile(source: string, destination: string) {
+    const revision = await recovery.snapshotRecoveryFile(source, destination)
+    control.snapshots.push(source)
+    await control.afterSnapshot?.(source)
+    return revision
+  }, async recoveryFileRevision(target: string) {
+    try { return target === control.unknown ? undefined : await recovery.recoveryFileRevision(target) }
+    finally { control.observations.push(target) }
+  } }
+})
+
+import { AgentMuxStorageRecovery, type RecoveryGeneration } from '../src/storage-recovery.js'
+import { AgentMuxSpatialStateStore, type AgentMuxSpatialGraph } from '../src/spatial-state.js'
+import { createWorkbenchViewLayout, createWorkspaceLayout } from '../src/spatial-layout.js'
+
+let root = '', owner: AgentMuxStorageRecovery | undefined
+const paths = (store: AgentMuxSpatialStateStore) => [store.path, store.path + '.previous']
+
+function layout(directory: string, draft: string, unrelated = 0): AgentMuxSpatialGraph {
+  const tabs = Array.from({ length: unrelated + 1 }, (_, index) => `tab-${index}`)
+  return {
+    spaces: [{ spaceId: 'space', kind: 'topic', name: 'Original', hostId: 'host', directoryPath: directory, projectId: null }],
+    zones: [{ zoneId: 'zone', workspaceId: 'workspace', kind: 'directory', hostId: 'host', directoryPath: directory, branch: null }],
+    tabs: tabs.map(tabId => ({ tabId, zoneId: 'zone', workspaceId: 'workspace', name: null, regionIds: [`region-${tabId}`] })),
+    regions: tabs.map(tabId => ({ tabId, regionId: `region-${tabId}`, kind: 'launcher', agentSessionId: null, runId: null, execution: null })),
+    bindings: [{ zoneId: 'zone', spaceId: 'space' }],
+    layouts: { workspace: createWorkspaceLayout('group', tabs) },
+    tabLayouts: Object.fromEntries(tabs.map(tabId => [tabId, createWorkbenchViewLayout(`region-${tabId}`)])),
+    resources: { draft },
+  }
+}
+
+async function setup(unrelated = 0, controlWatch = true) {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'amux-spatial-idle-')))
+  if (controlWatch) control.root = root
+  const store = new AgentMuxSpatialStateStore(join(root, 'spatial.json'))
+  await store.commit({ expectedRevision: 0, graph: layout(root, 'original draft', unrelated) })
+  const saved = await store.commit({ expectedRevision: 1, graph: layout(root, 'next draft', unrelated) })
+  const recovery = owner = new AgentMuxStorageRecovery(join(root, 'backups'), 'original-runtime', [store.storageRecoverySource()])
+  recovery.start()
+  return { store, saved, recovery }
+}
+
+async function awaitNextCapture(recovery: AgentMuxStorageRecovery, previous: RecoveryGeneration) {
+  await vi.waitFor(() => expect(recovery.status().pending).toBe(true))
+  await vi.advanceTimersByTimeAsync(30_001)
+  await vi.waitFor(() => {
+    expect(recovery.status().state).not.toBe('capturing')
+    expect(recovery.status().lastGeneration?.generationId).not.toBe(previous.generationId)
+  })
+  return recovery.status().lastGeneration!
+}
+
+afterEach(async () => {
+  try { await owner?.dispose() }
+  finally {
+    if (root) await rm(root, { recursive: true, force: true })
+    root = ''; owner = undefined
+    control.root = ''; control.notify = undefined; control.afterSnapshot = undefined; control.unknown = ''
+    control.snapshots.length = 0; control.observations.length = 0
+    vi.useRealTimers()
+  }
+})
+
+it.each([0, 240])('does not re-snapshot when snapshots themselves notify with %i unrelated tabs', async unrelated => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const { store, saved, recovery } = await setup(unrelated)
+  control.afterSnapshot = source => { control.notify!('change', basename(source)); control.notify!('change', basename(source)) }
+  const initial = await recovery.capture()
+  expect(initial).toMatchObject({ memberCount: 2, gaps: [] })
+  expect(recovery.status().pending).toBe(false)
+  await vi.waitFor(() => expect(control.observations).toHaveLength(4))
+  // Observe a filename-less notification after publication as well.
+  control.notify!('change', null)
+  await vi.waitFor(() => expect(control.observations).toHaveLength(6))
+  for (let period = 0; period < 3; period++) await vi.advanceTimersByTimeAsync(30_001)
+  expect(recovery.status().pending).toBe(false)
+  expect(control.snapshots).toEqual(paths(store))
+  expect((await recovery.list()).map(point => point.generationId)).toEqual([initial.generationId])
+  expect(await new AgentMuxSpatialStateStore(store.path).read()).toEqual(saved)
+})
+
+it('observes a real filesystem commit and then settles after its snapshots', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const { store, recovery } = await setup(0, false)
+  const initial = await recovery.capture()
+  expect(initial).toMatchObject({ memberCount: 2, gaps: [] })
+  const writer = new AgentMuxSpatialStateStore(store.path)
+  await writer.commit({ expectedRevision: 2, graph: layout(root, 'filesystem edit') })
+  const updated = await awaitNextCapture(recovery, initial)
+  expect(updated).toMatchObject({ memberCount: 2, gaps: [] })
+  for (let period = 0; period < 3; period++) await vi.advanceTimersByTimeAsync(30_001)
+  expect(recovery.status().pending).toBe(false)
+  expect(control.snapshots).toEqual([...paths(store), ...paths(store)])
+  expect((await recovery.list()).map(point => point.generationId)).toEqual([updated.generationId, initial.generationId])
+})
+
+it.each([true, false])('covers an independent commit after the first snapshot with notification %s', async notify => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const { store, recovery } = await setup()
+  const otherWriter = new AgentMuxSpatialStateStore(store.path)
+  control.afterSnapshot = async source => {
+    if (source !== store.path) return
+    control.afterSnapshot = undefined
+    await otherWriter.commit({ expectedRevision: 2, graph: layout(root, 'concurrent draft') })
+    if (notify) for (const path of paths(store)) control.notify!('rename', basename(path))
+  }
+  const interrupted = await recovery.capture()
+  expect(interrupted.gaps).toContainEqual({ sourceId: 'core.spatial', memberId: 'original', code: 'RECOVERY_SOURCE_CHANGED' })
+  const saved = await otherWriter.read()
+  const latest = await awaitNextCapture(recovery, interrupted)
+  expect(latest).toMatchObject({ memberCount: 2, gaps: [] })
+
+  await unlink(store.path)
+  const request = { operationId: 'restore-concurrent-spatial', generationId: latest.generationId, manifestHash: latest.manifestHash,
+    selectors: [{ sourceId: 'core.spatial', memberId: 'original' }] }
+  expect((await recovery.restorePreflight(request)).state).toBe('prepared')
+  expect((await recovery.restoreApply(request.operationId)).state).toBe('complete')
+  expect(saved).toMatchObject({ revision: 3, graph: { resources: { draft: 'concurrent draft' } } })
+  expect(await new AgentMuxSpatialStateStore(store.path).read()).toEqual(saved)
+})
+
+it('sees same-path replacements and deletions and preserves unknown observations as a reason to retry', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const { store, recovery } = await setup()
+  const initial = await recovery.capture()
+  const replacement = join(root, 'replacement.json')
+  // Replacement has the same spatial revision, shape and length as the old file.
+  const original = await readFile(store.path, 'utf8')
+  await writeFile(replacement, original.replace('next draft', 'newer edit'), { mode: 0o600 })
+  await rename(replacement, store.path)
+  control.notify!('rename', basename(store.path))
+  const replaced = await awaitNextCapture(recovery, initial)
+  expect(replaced.gaps).toEqual([])
+  expect(await new AgentMuxSpatialStateStore(store.path).read()).toMatchObject({ revision: 2, graph: { resources: { draft: 'newer edit' } } })
+
+  await unlink(store.path + '.previous')
+  control.notify!('rename', basename(store.path) + '.previous')
+  const absent = await awaitNextCapture(recovery, replaced)
+  expect(absent.gaps).toContainEqual({ sourceId: 'core.spatial', memberId: 'previous', code: 'ENOENT' })
+  expect(recovery.status().pending).toBe(false)
+  control.notify!('rename', basename(store.path) + '.previous')
+  const checks = control.observations.length
+  await vi.waitFor(() => expect(control.observations.length).toBeGreaterThan(checks))
+  expect(recovery.status().pending).toBe(false)
+
+  control.unknown = store.path
+  control.notify!('change', basename(store.path))
+  await vi.waitFor(() => expect(recovery.status().pending).toBe(true))
+  control.unknown = ''
+  // An unconfirmed snapshot must not cause a subsequent same-version notification to be discarded.
+  control.afterSnapshot = source => {
+    if (source !== store.path) return
+    control.afterSnapshot = undefined
+    control.notify!('change', basename(source))
+    throw Object.assign(Error('snapshot sync unconfirmed'), { code: 'EIO' })
+  }
+  const unconfirmed = await awaitNextCapture(recovery, absent)
+  expect(unconfirmed.gaps).toContainEqual({ sourceId: 'core.spatial', memberId: 'original', code: 'EIO' })
+  const retried = await awaitNextCapture(recovery, unconfirmed)
+  expect(retried).toMatchObject({ memberCount: 1, gaps: [{ sourceId: 'core.spatial', memberId: 'previous', code: 'ENOENT' }] })
+})
+
+it('publishes both recovery targets from one staged previous version when the current file is missing', async () => {
+  const { store, recovery } = await setup()
+  await unlink(store.path)
+  const first = await recovery.capture()
+  expect(first.memberCount).toBe(2)
+  expect(first.gaps).toEqual([{ sourceId: 'core.spatial', memberId: 'original', code: 'ENOENT' }])
+  const { manifest } = await recovery.readManifest(first.generationId, true)
+  const members = manifest.sources[0]!.members
+  expect(members.map(member => member.target)).toEqual(paths(store))
+  expect(members[0]!.sha256).toBe(members[1]!.sha256)
+  const request = { generationId: first.generationId, manifestHash: first.manifestHash, operationId: 'restore-shared-original',
+    selectors: [{ sourceId: 'core.spatial', memberId: 'original' }] }
+  expect((await recovery.restorePreflight(request)).state).toBe('prepared')
+  expect((await recovery.restoreApply(request.operationId)).state).toBe('complete')
+  expect((await store.read())?.graph.resources.draft).toBe('original draft')
+})
+
+it('rechecks a new cut once when the closing version is unknown and no event arrived', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const { store, recovery } = await setup()
+  control.unknown = store.path
+  const original = await recovery.capture()
+  expect(original.gaps).toContainEqual({ sourceId: 'core.spatial', memberId: 'original', code: 'RECOVERY_SOURCE_CHANGED' })
+  const next = await awaitNextCapture(recovery, original)
+  expect(next.memberCount).toBe(2)
+  expect(recovery.status().pending).toBe(false)
+})
