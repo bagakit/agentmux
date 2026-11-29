@@ -45,7 +45,8 @@
     "reading-follow-policy": "packages/client-ui/test/conversation-follow-policy.test.tsx",
     "conversation-live-handoff": "apps/desktop/test/conversation-live-source.test.tsx",
     "conversation-selection-commit": "apps/desktop/test/conversation-reading-transaction.test.tsx",
-    "conversation-opening-context": "apps/desktop/test/conversation-coverage-batch.test.tsx"
+    "conversation-opening-context": "apps/desktop/test/conversation-coverage-batch.test.tsx",
+    "reply-workspace-images": "packages/client-ui/test/conversation-files.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -73,7 +74,8 @@
       "reading-follow-policy",
       "conversation-live-handoff",
       "conversation-selection-commit",
-      "conversation-opening-context"
+      "conversation-opening-context",
+      "reply-workspace-images"
     ],
     "fluency": [
       "conversation-frames",
@@ -110,7 +112,8 @@
       "presentation-invariants",
       "conversation-live-handoff",
       "conversation-selection-commit",
-      "conversation-opening-context"
+      "conversation-opening-context",
+      "reply-workspace-images"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -119,5 +122,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "f40b68b901c1a60863225f1872aaf19b9861eb2734126686d444f0ffba992f06"
+  "revision": "e9df9be1e3ef620245853c5d1c6112971519aba7426383689972af09de09d9d7"
 }

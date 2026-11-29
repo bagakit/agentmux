@@ -206,3 +206,42 @@ it('keeps collapsed image lists searchable without observing every hidden file',
     expect(open).not.toHaveBeenCalled()
   } finally { vi.unstubAllGlobals() }
 })
+
+it('shows local file URI images inline in an actual reply, preserving file and enclosing link actions', async () => {
+  const observers = trackVisibleFiles()
+  try {
+    const base = 'file://' + fixturePath('project')
+    const renderThumbnail = vi.fn((_path: string, image: (src: string) => React.ReactNode) => image('blob:workspace'))
+    const open = Object.assign(vi.fn(), { renderThumbnail })
+    const { container } = await mount({ openWorkspaceFile: open, content: [
+      '![Map](<' + base + '/.proof/Map%20view.png>)',
+      '[![List](out/list.jpg)](<' + base + '/settings.png>)',
+      '[Settings](<' + base + '/settings.png>)',
+      '![outside](file:///elsewhere/a.png) ![network](file://other/project/b.png) ![html](<out/unknown.svg>)'
+    ].join('\n\n') })
+    const refs = [...container.querySelectorAll<HTMLElement>('.md-workspace-image')]
+    expect(refs).toHaveLength(2)
+    expect(renderThumbnail).not.toHaveBeenCalled()
+    await act(async () => { for (const ref of refs) observers.get(ref)!(true) })
+    expect([...container.querySelectorAll<HTMLImageElement>('.md-workspace-image img')].map(img => [img.alt, img.getAttribute('src')]))
+      .toEqual([['Map', 'blob:workspace'], ['List', 'blob:workspace']])
+    expect(renderThumbnail.mock.calls.map(([path]) => path)).toEqual(['.proof/Map view.png', 'out/list.jpg'])
+    expect(container.querySelector('a button,button button')).toBeNull()
+    await act(async () => refs[0]!.querySelector('img')!.click())
+    expect(open).toHaveBeenLastCalledWith('.proof/Map view.png', undefined, expect.anything())
+    await act(async () => refs[1]!.querySelector('img')!.click())
+    expect(open).toHaveBeenLastCalledWith('settings.png', undefined, expect.anything())
+    await act(async () => { for (const ref of refs) observers.get(ref)!(false) })
+    expect(container.querySelector('.md-workspace-image img')).toBeNull()
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('resolves local file URIs once within the original workspace, without authority or separator tricks', () => {
+  const root = fixturePath('project')
+  const refs = ['file://localhost' + root + '/out/列表.png', 'file://' + root + '/out/%252F.png',
+    'file://' + root + '/%2e%2e/secret.png', 'file://' + root + '/out%2fsecret.png',
+    'file://' + root + '/out%5Csecret.png', 'file://' + root + '/out.png?q',
+    'file://other' + root + '/out.png', 'file://' + root + '-other/foo.png', 'file:////host/foo.png']
+  const files = conversationFiles([{ kind: 'text', text: refs.map(url => '![Preview](<' + url + '>)').join('\n\n') }], root)
+  expect(files.map(f => f.reference.path)).toEqual(['out/列表.png', 'out/%2F.png'])
+})

@@ -1,5 +1,7 @@
-import { createElement, Fragment, isValidElement, type ReactElement } from 'react'
-import { renderClientUiMarkup as renderToStaticMarkup } from './helpers/client-ui-render'
+// @vitest-environment happy-dom
+import { createElement } from 'react'
+import { flushSync } from 'react-dom'
+import { createClientUiRoot, renderClientUiMarkup as renderToStaticMarkup } from './helpers/client-ui-render'
 import { describe, expect, it, vi } from 'vitest'
 
 import {
@@ -17,45 +19,21 @@ function parseInline(source: string): InlineNode[] {
 }
 import { AgentMarkdown, type LinkClickModifiers } from '@agentmux/client-ui/components/AgentMarkdown'
 
-// This harness has no DOM and cannot dispatch a click. AgentMarkdown and its inner Inline/Block are
-// pure, hookless render functions, so we invoke the tree by hand and read a rendered element's onClick
-// off its props — the same drill the reveal-action and launch-control tests already use. Finding the
-// `md-link` button and firing its handler is the only way to assert the BEHAVIOUR of a click (which seam
-// it calls, with what) rather than merely that the class rendered.
-type AnyElement = ReactElement<Record<string, unknown>>
+const CLICK: LinkClickModifiers = { metaKey: false, ctrlKey: false, altKey: false, clientX: 12, clientY: 34 }
 
-function renderTree(element: ReactElement): unknown {
-  const type = element.type
-  if (typeof type === 'function') {
-    return (type as (props: unknown) => unknown)(element.props)
+// Exercise the Host callback through React, including its platform context and event modifiers.
+function clickHttpLink(content: string, openHttpLink: (url: string, event: LinkClickModifiers) => void) {
+  const container = document.createElement('div')
+  const root = createClientUiRoot(container)
+  try {
+    flushSync(() => root.render(createElement(AgentMarkdown, { content, openHttpLink })))
+    const link = container.querySelector('.md-link')
+    expect(link).not.toBeNull()
+    link!.dispatchEvent(new MouseEvent('click', { bubbles: true, ...CLICK }))
+  } finally {
+    root.unmount()
   }
-  return element
 }
-
-function findByClass(node: unknown, className: string): AnyElement | null {
-  // Walk the rendered element tree, expanding any function component we meet, until we hit the host
-  // element carrying the class we want. Returns the first match in document order.
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = findByClass(child, className)
-      if (found) return found
-    }
-    return null
-  }
-  if (!isValidElement(node)) return null
-  const element = node as AnyElement
-  if (typeof element.type === 'function') {
-    return findByClass(renderTree(element), className)
-  }
-  if (element.type === Fragment) {
-    return findByClass(element.props.children, className)
-  }
-  const classes = element.props.className
-  if (typeof classes === 'string' && classes.split(/\s+/u).includes(className)) return element
-  return findByClass(element.props.children, className)
-}
-
-const CLICK: LinkClickModifiers = { metaKey: false, ctrlKey: false, clientX: 12, clientY: 34 }
 
 describe('agent markdown parser', () => {
   it('never produces markup — only a node tree the renderer maps to elements', () => {
@@ -184,19 +162,9 @@ describe('agent markdown parser', () => {
     // The property that matters most for untrusted text: whatever we cannot interpret still reaches the
     // reader. Compare the visible characters in, to the visible characters out.
     const messy = '# h\n**a *b `c [d](e ~~~\n- item\n1) num\n\n\nplain'
-    const blocks = parseAgentMarkdown(messy)
-    const flatten = (nodes: ReturnType<typeof parseInline>): string =>
-      nodes.map((node) => {
-        if (node.kind === 'text' || node.kind === 'code') return node.text
-        // image 变体没有 children，它露给读者的文本是 alt——同样算「内容」，不能凭空丢掉。
-        if (node.kind === 'image') return node.alt
-        return flatten(node.children)
-      }).join('')
-    const out = blocks.map((block) => {
-      if (block.kind === 'code') return block.text
-      if (block.kind === 'list') return block.items.map(flatten).join('')
-      return flatten(block.children)
-    }).join('')
+    const rendered = document.createElement('div')
+    rendered.innerHTML = renderToStaticMarkup(createElement(AgentMarkdown, { content: messy }))
+    const out = rendered.textContent
 
     // Every WORD survives somewhere in the output. Deliberately not every character: a list marker like
     // `1)` is structure the parser is supposed to consume, and demanding its digit reappear in the text
@@ -279,17 +247,7 @@ describe('agent markdown parser', () => {
     // 修复后点击必须把 URL 交给注入的 openHttpLink 出口（宿主据此浮出与终端相同的菜单），而不是自己开。
     // 把 onClick 改回 `context.openExternal(node.href)` 之类的直开，这条就会红——它是整个修复的意义所在。
     const openHttpLink = vi.fn()
-    const button = findByClass(
-      renderTree(createElement(AgentMarkdown, {
-        content: 'see [docs](https://example.com/a?b=1)',
-        openHttpLink
-      }) as ReactElement),
-      'md-link'
-    )
-    expect(button, 'expected an md-link button in the rendered turn').not.toBeNull()
-
-    const onClick = button!.props.onClick as (event: LinkClickModifiers) => void
-    onClick(CLICK)
+    clickHttpLink('see [docs](https://example.com/a?b=1)', openHttpLink)
 
     // 出口收到的是这条链接的 URL 与本次点击的修饰键/坐标——菜单要浮在点击处、要能判 Cmd/Ctrl 直开。
     expect(openHttpLink).toHaveBeenCalledTimes(1)
@@ -319,15 +277,10 @@ describe('agent markdown parser', () => {
     ['# Support\n\nEmail alice@example.com for help.', 'alice@example.com']
   ])('never makes a non-http(s) scheme clickable: %s', (content, visibleText) => {
     const openHttpLink = vi.fn()
-    const tree = renderTree(createElement(AgentMarkdown, { content, openHttpLink }) as ReactElement)
-
-    // No md-link button at all: a mailto:/file:/javascript:/vscode: href is not something this surface
-    // can open, so a button here would only ever error on click. If the gate is removed the button
-    // comes back and this fails.
-    expect(findByClass(tree, 'md-link')).toBeNull()
-    // The words still reach the reader — the rejected link degrades to its own text, not to nothing.
-    expect(renderToStaticMarkup(createElement(AgentMarkdown, { content, openHttpLink })))
-      .toContain(visibleText)
+    const markup = renderToStaticMarkup(createElement(AgentMarkdown, { content, openHttpLink }))
+    expect(markup).not.toContain('role="link"')
+    expect(markup).not.toContain('class="md-link')
+    expect(markup).toContain(visibleText)
     // And with no actionable button there is no path to the open seam.
     expect(openHttpLink).not.toHaveBeenCalled()
   })
@@ -336,15 +289,7 @@ describe('agent markdown parser', () => {
     // The other side of the same gate: narrowing to http(s) must not also kill the links that ARE
     // openable. A plain URL an agent typed autolinks to http:// and stays a working button.
     const openHttpLink = vi.fn()
-    const button = findByClass(
-      renderTree(createElement(AgentMarkdown, {
-        content: '# Docs\n\nvisit www.example.com now',
-        openHttpLink
-      }) as ReactElement),
-      'md-link'
-    )
-    expect(button, 'expected the autolinked http URL to remain an md-link button').not.toBeNull()
-    ;(button!.props.onClick as (event: LinkClickModifiers) => void)(CLICK)
+    clickHttpLink('# Docs\n\nvisit www.example.com now', openHttpLink)
     // GFM normalises the bare host to an http URL, and that normalised URL is what reaches the seam.
     expect(openHttpLink).toHaveBeenCalledTimes(1)
     expect(openHttpLink).toHaveBeenCalledWith('http://www.example.com/', CLICK)

@@ -394,11 +394,7 @@ describe('current mapped Goal project links through the original mounted Pane', 
     expect(useAppStore.getState().documents[documentKey(scratch.id, 'src/a.ts')]).toBeUndefined()
     retained()
   })
-  it('routes a visible final reply thumbnail through the original Pane, Main and bounded local reader', async () => {
-    const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+3fVbWQAAAABJRU5ErkJggg==', 'base64')
-    await writeFile(join(scratch.path, 'src/logo.png'), bytes)
-    const read = vi.spyOn(api.files, 'readPreview').mockImplementation((workspaceId, path, options) =>
-      files.readPreview(config.workspaces.find(item => item.id === workspaceId)!, path, options))
+  function observeThumbnails() {
     const show = new Map<Element, () => void>()
     vi.stubGlobal('IntersectionObserver', class {
       constructor(private notify: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
@@ -406,6 +402,14 @@ describe('current mapped Goal project links through the original mounted Pane', 
       disconnect() {}
       unobserve(target: Element) { show.delete(target) }
     })
+    return show
+  }
+  it('routes a visible final reply thumbnail through the original Pane, Main and bounded local reader', async () => {
+    const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+3fVbWQAAAABJRU5ErkJggg==', 'base64')
+    await writeFile(join(scratch.path, 'src/logo.png'), bytes)
+    const read = vi.spyOn(api.files, 'readPreview').mockImplementation((workspaceId, path, options) =>
+      files.readPreview(config.workspaces.find(item => item.id === workspaceId)!, path, options))
+    const show = observeThumbnails()
     const objectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:session-thumbnail')
     seed('[logo](src/logo.png) [release](dist/Example.dmg)', false)
     await mount()
@@ -421,6 +425,39 @@ describe('current mapped Goal project links through the original mounted Pane', 
     expect(Buffer.from(await (objectUrl.mock.calls[0]![0] as Blob).arrayBuffer())).toEqual(bytes)
     expect(api.files.read).not.toHaveBeenCalled()
     retained()
+  })
+  it('shares the original visible Workspace bitmap between a file URI in the reply and its file row', async () => {
+    const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+3fVbWQAAAABJRU5ErkJggg==', 'base64')
+    await writeFile(join(scratch.path, 'src/logo.png'), bytes)
+    const read = vi.spyOn(api.files, 'readPreview').mockImplementation((workspaceId, path, options) =>
+      files.readPreview(config.workspaces.find(item => item.id === workspaceId)!, path, options))
+    const show = observeThumbnails()
+    const objectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:session-thumbnail')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    seed('![Map](<file://' + scratch.path + '/src/logo.png>)', false)
+    await mount()
+    expect(read).not.toHaveBeenCalled()
+    const reveal = container.querySelector<HTMLButtonElement>('.conversation-progressive-body__placeholder button')
+    if (reveal) await act(async () => reveal.click())
+    const inline = container.querySelector('.md-workspace-image')!
+    const row = container.querySelector('.conversation-file-visual')!
+    expect(show.has(inline)).toBe(true)
+    expect(show.has(row)).toBe(true)
+    await act(async () => show.get(inline)!())
+    await act(async () => { await read.mock.results[0]!.value })
+    expect(inline.querySelector('img')?.getAttribute('alt')).toBe('Map')
+    await act(async () => show.get(row)!())
+    expect(read).toHaveBeenCalledExactlyOnceWith(scratch.id, 'src/logo.png', {
+      purpose: 'thumbnail', expectedResource: { hostId: scratch.hostId, workspacePath: scratch.path }
+    })
+    expect(row.querySelector('img')?.getAttribute('src')).toBe('blob:session-thumbnail')
+    expect(Buffer.from(await (objectUrl.mock.calls[0]![0] as Blob).arrayBuffer())).toEqual(bytes)
+    await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, agent('unrelated', _hygiene_fixturePath("other/project"))] })))
+    expect(read).toHaveBeenCalledTimes(1)
+    await act(async () => useAppStore.setState({ sessions: [agent()] }))
+    await act(async () => { await root.render(null) })
+    expect(revoke).toHaveBeenCalledWith('blob:session-thumbnail')
+    expect(api.files.read).not.toHaveBeenCalled()
   })
   it('retains ordinary non-Goal Session’s own host/path route', async () => {
     seed('Read src/a.ts.', false); await mount(); expect(buttons()).toHaveLength(1); await click(buttons()[0]!)
