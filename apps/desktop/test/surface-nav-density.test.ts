@@ -1,97 +1,150 @@
-import { describe, expect, it } from 'vitest'
-import { allStyleRules } from './helpers/styles.js'
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { allStyleRules } from './helpers/styles'
+import { createMoteApp, type MoteAppFixture } from './fixtures/mote-app'
+import { useAppStore } from '../src/renderer/src/store'
 
-function declarations(selector: string): string[] {
-  const blocks = [...allStyleRules().matchAll(/([^{}]+)\{([^{}]+)\}/g)]
-    .filter(match => match[1]!.split(',').map(part => part.trim()).includes(selector)).map(match => match[2]!)
-  expect(blocks.length, selector).toBeGreaterThan(0)
-  return blocks
-}
-function pixels(rule: string, property: string): number {
-  const values = [...rule.matchAll(new RegExp(`(?:^|;)\\s*${property}:\\s*(-?\\d+(?:\\.\\d+)?)(?:px)?(?:\\s|;|$)`, 'g'))]
-  expect(values.length, property).toBeGreaterThan(0)
-  return Number(values.at(-1)![1])
-}
-function property(rule: string, name: string): string {
-  const values = [...rule.matchAll(new RegExp(`(?:^|;)\\s*${name}:\\s*([^;]+)`, 'g'))]
-  expect(values.length, name).toBeGreaterThan(0)
-  return values.at(-1)![1]!.trim()
-}
-function geometry(selector: string): string[] {
-  const blocks = declarations(selector).filter(rule => /(?:^|;)\s*width:/.test(rule))
-  expect(blocks.length, selector).toBeGreaterThan(0)
-  return blocks
-}
-function ordinarySlots(): string[] {
-  return [...geometry('.surface-navigation__slot'),
-    ...geometry('.surface-navigation__slot:not(.surface-navigation__slot--launcher)')]
+// Exercise the actual cascade and state changes here. Chromium owns used rectangles,
+// native hit testing and Focus count containment in the mote-navigation-footer fixture.
+const css = allStyleRules()
+const viewport = (window as Window & Pick<import('happy-dom').Window, 'happyDOM'>).happyDOM
+const originalWidth = window.innerWidth
+function px(value: string) {
+  const number = Number.parseFloat(value)
+  expect(value).toBe(`${number}px`)
+  return number
 }
 
-describe('low footer with one independent Mote circle', () => {
-  it('contains every ordinary surface and right-side control in the low bar at each source density', () => {
-    const footer = declarations('.window-status-bar').join(';'), footerHeight = pixels(footer, 'height')
-    expect(footerHeight).toBeGreaterThanOrEqual(24); expect(footerHeight).toBeLessThanOrEqual(26)
-    expect(footer).toContain('align-items: center')
-    const available = footerHeight - pixels(footer, 'border-top'), slots = ordinarySlots()
-    expect(slots.length).toBeGreaterThan(1)
-    const focus = declarations('.surface-navigation__slot:focus-visible').join(';')
-    const focusOutset = Math.max(0, pixels(focus, 'outline') + pixels(focus, 'outline-offset'))
-    for (const slot of slots) {
-      expect(pixels(slot, 'width')).toBeGreaterThan(0)
-      expect(pixels(slot, 'height') + focusOutset * 2).toBeLessThanOrEqual(available)
+describe.each([{ width: 1024, slot: 26 }, { width: 480, slot: 22 }])('window footer at $width px', ({ width, slot }) => {
+  let app: MoteAppFixture
+  let sheet: HTMLStyleElement
+  let footer: HTMLElement
+  let nav: HTMLElement
+
+  beforeEach(async () => {
+    viewport.setViewport({ width })
+    sheet = document.createElement('style')
+    sheet.textContent = css
+    document.head.append(sheet)
+    app = createMoteApp()
+    useAppStore.setState({ environmentWarning: 'Fixture directory service unavailable' })
+    await app.mount()
+    footer = app.container.querySelector<HTMLElement>('footer.window-status-bar')!
+    nav = footer.querySelector<HTMLElement>('nav')!
+  })
+  afterEach(async () => {
+    await app.dispose()
+    sheet.remove()
+    viewport.setViewport({ width: originalWidth })
+  })
+
+  it('fits ordinary navigation and right-side actions in the low bar', async () => {
+    const bar = getComputedStyle(footer)
+    expect(bar.height).toBe('24px')
+    expect(bar.display).toBe('flex')
+    expect(bar.alignItems).toBe('center')
+    const available = px(bar.height) - px(bar.borderTopWidth)
+    const buttons = [...nav.querySelectorAll('button')]
+    const utilities = [...footer.querySelectorAll<HTMLButtonElement>('.window-status-bar__right button')]
+    expect(buttons).toHaveLength(6)
+    expect(utilities.some(button => button.matches('.window-status-bar__utility-button'))).toBe(true)
+    expect(utilities.some(button => button.matches('.performance-trigger'))).toBe(true)
+    expect(utilities.some(button => button.matches('.global-system-notices__trigger'))).toBe(true)
+    const focus = nav.querySelector<HTMLButtonElement>('.surface-navigation__focus')!
+    for (const button of [...buttons, ...utilities]) {
+      await act(async () => button.focus())
+      expect(document.activeElement).toBe(button)
+      expect(px(getComputedStyle(button).outlineOffset), button.getAttribute('aria-label')!).toBeLessThan(0)
     }
-    const controls = [...declarations('.surface-navigation'), ...declarations('.surface-navigation__surfaces'),
-      ...declarations('.window-status-bar__utility-button'), ...declarations('.window-status-bar .agent-status-bar__segment--action'),
-      ...declarations('.window-status-bar .global-system-notices__trigger')].filter(rule => /(?:^|;)\s*height:/.test(rule))
-    expect(controls.length).toBeGreaterThan(0)
-    for (const rule of controls) { expect(pixels(rule, 'height')).toBeGreaterThan(0); expect(pixels(rule, 'height')).toBeLessThanOrEqual(available) }
-    expect(pixels(declarations('.window-status-bar button:focus-visible').join(';'), 'outline-offset')).toBeLessThan(0)
+    const groups = nav.querySelectorAll('[role="group"]')
+    expect(groups.length).toBeGreaterThan(0)
+    for (const node of [nav, ...groups, ...buttons, ...utilities]) {
+      const style = getComputedStyle(node)
+      expect(px(style.height)).toBe(22)
+      expect(px(style.height)).toBeLessThanOrEqual(available)
+    }
+    for (const button of buttons) {
+      const style = getComputedStyle(button)
+      // Focus must grow with real counts. Its icon and padding still reserve a full target at zero.
+      if (button === focus) {
+        expect(style.width).toBe('auto')
+        expect(px(getComputedStyle(button.querySelector('svg')!).width) + px(style.paddingLeft) + px(style.paddingRight)).toBeGreaterThanOrEqual(22)
+      } else expect(px(style.width)).toBe(slot)
+    }
   })
 
-  it('keeps the exact painted circle, avatar, status and focus within its independent raised hitbox', () => {
-    const footer = declarations('.window-status-bar'), footerHeight = pixels(footer.join(';'), 'height')
-    const launchers = declarations('.surface-navigation__slot--launcher'), launcher = launchers.join(';')
-    const wrapper = declarations('.pmo-teams-topic-compact-launcher').join(';'), button = declarations('.pmo-teams-topic-compact-launcher__button').join(';')
-    const surface = declarations('.pmo-teams-topic-compact-launcher__surface').join(';')
-    const width = pixels(button, 'width'), height = pixels(button, 'height'), radius = pixels(surface, 'border-radius')
-    expect(width).toBe(height); expect(radius).toBe(width / 2); expect(radius).toBe(pixels(launcher, 'border-radius'))
-    expect(width).toBe(pixels(surface, 'width')); expect(height).toBe(pixels(surface, 'height'))
-    expect(pixels(button, 'border-radius')).toBe(0); expect(pixels(button, 'border')).toBe(0)
-    expect(width).toBe(pixels(launcher, 'width')); expect(height).toBe(pixels(launcher, 'height'))
-    expect(width).toBe(pixels(wrapper, 'width')); expect(height).toBe(pixels(wrapper, 'height'))
-    expect(button).toContain('background: transparent'); expect(surface).toContain('background: var(--surface-2)')
-    expect(surface).toContain('pointer-events: none'); expect(launcher).toContain('position: fixed')
-    const bottom = pixels(launcher, 'bottom'), top = footerHeight - bottom - height
-    expect(bottom).toBeGreaterThan(0); expect(top).toBeLessThan(0); expect(-top).toBeLessThan(height / 2)
-    expect(footerHeight - bottom).toBeLessThan(footerHeight)
-    const docks = declarations('.window-status-bar__surface-switch'); expect(docks.length).toBeGreaterThan(1)
-    for (const dock of docks) expect(pixels(dock, 'padding-left')).toBeGreaterThan(width)
-    const densityPadding = footer.filter(rule => /(?:^|;)\s*padding:/.test(rule)), densityLeft = launchers.filter(rule => /(?:^|;)\s*left:/.test(rule))
-    expect(densityPadding.length).toBeGreaterThan(0); expect(densityPadding).toHaveLength(densityLeft.length)
-    for (let index = 0; index < densityPadding.length; index++) expect(property(densityPadding[index]!, 'padding')).toBe('0 ' + property(densityLeft[index]!, 'left'))
-    const ordinary = ordinarySlots()
-    for (const slot of ordinary) { expect(width).toBeGreaterThan(pixels(slot, 'width')); expect(height).toBeGreaterThan(pixels(slot, 'height')) }
-    const avatar = declarations('.pmo-teams-topic-compact-launcher__button img').join(';')
-    const border = pixels(declarations('.surface-navigation__slot--launcher .pmo-teams-topic-compact-launcher__surface').join(';'), 'border')
-    expect(pixels(avatar, 'width')).toBe(pixels(avatar, 'height')); expect(pixels(avatar, 'width') + border * 2).toBeLessThanOrEqual(width)
-    expect(avatar).toContain('object-fit: contain')
-    const status = declarations('.pmo-teams-topic-compact-launcher__status').join(';'), dot = declarations('.pmo-teams-topic-compact-launcher__status .status__dot').join(';')
-    const badgeWidth = pixels(dot, 'width') + 2 * pixels(status, 'padding'), badgeHeight = pixels(dot, 'height') + 2 * pixels(status, 'padding')
-    const x = width - border - pixels(status, 'right') - badgeWidth / 2, y = height - border - pixels(status, 'bottom') - badgeHeight / 2
-    expect(Math.hypot(x - width / 2, y - height / 2) + Math.max(badgeWidth, badgeHeight) / 2).toBeLessThanOrEqual(radius - border)
-    expect(property(declarations('.pmo-teams-topic-compact-launcher__button:focus-visible').join(';'), 'outline')).toBe('none')
-    const focus = declarations('.pmo-teams-topic-compact-launcher__button:focus-visible .pmo-teams-topic-compact-launcher__surface').join(';')
-    expect(pixels(focus, 'outline') + pixels(focus, 'outline-offset')).toBeLessThanOrEqual(0)
+  it('raises only the round Mote surface and reserves room for its status and focus ring', async () => {
+    const button = app.entry(), wrapper = button.parentElement!
+    const launcher = button.closest<HTMLElement>('.surface-navigation__slot--launcher')!
+    const paint = button.querySelector<HTMLElement>('.pmo-teams-topic-compact-launcher__surface')!
+    await act(async () => button.focus())
+    const box = getComputedStyle(launcher), surface = getComputedStyle(paint), hit = getComputedStyle(button)
+    const size = px(box.width), radius = size / 2
+    expect(size).toBe(34)
+    expect(size).toBeGreaterThan(slot)
+    for (const node of [launcher, wrapper, button, paint]) {
+      const style = getComputedStyle(node)
+      expect([px(style.width), px(style.height)]).toEqual([size, size])
+    }
+    expect([px(box.borderRadius), px(surface.borderRadius)]).toEqual([radius, radius])
+    expect([px(hit.borderRadius), px(hit.borderTopWidth)]).toEqual([0, 0])
+    expect(hit.backgroundColor).toBe('transparent')
+    expect(surface.backgroundColor).toBeTruthy()
+    expect(surface.backgroundColor).not.toBe('transparent')
+    expect(surface.pointerEvents).toBe('none')
+    expect(box.position).toBe('fixed')
+    const bar = getComputedStyle(footer), clearance = px(getComputedStyle(nav.parentElement!).paddingLeft)
+    expect(box.left).toBe(bar.paddingLeft)
+    const lift = size + px(box.bottom) - px(bar.height)
+    expect(px(box.bottom)).toBeGreaterThan(0)
+    expect(lift).toBeGreaterThan(0)
+    expect(lift).toBeLessThan(radius)
+    expect(document.activeElement).toBe(button)
+    expect(hit.outlineStyle).toBe('none')
+    expect(px(surface.outlineWidth)).toBeGreaterThan(0)
+    const outset = Math.max(0, px(surface.outlineWidth) + px(surface.outlineOffset))
+    expect(px(box.bottom)).toBeGreaterThanOrEqual(outset)
+    expect(px(box.left)).toBeGreaterThanOrEqual(outset)
+    expect(clearance).toBeGreaterThan(size + outset)
+
+    const avatar = getComputedStyle(paint.querySelector('svg')!)
+    const border = px(surface.borderTopWidth)
+    expect([px(avatar.width), px(avatar.height)]).toEqual([26, 26])
+    expect(px(avatar.width) + 2 * border).toBeLessThanOrEqual(size)
+    const status = paint.querySelector<HTMLElement>('.pmo-teams-topic-compact-launcher__status')!
+    const badge = getComputedStyle(status), dot = getComputedStyle(status.querySelector('.status__dot')!)
+    const w = px(dot.width) + px(badge.paddingLeft) + px(badge.paddingRight)
+    const h = px(dot.height) + px(badge.paddingTop) + px(badge.paddingBottom)
+    expect(Math.min(w, h)).toBeGreaterThan(0)
+    const x = radius - border - px(badge.right) - w / 2, y = radius - border - px(badge.bottom) - h / 2
+    expect(Math.hypot(x, y) + Math.max(w, h) / 2).toBeLessThanOrEqual(radius - border)
   })
 
-  it('retains natural footer flow and the bounded tooltip while only the launcher uses window placement', () => {
-    const dock = declarations('.window-status-bar__surface-switch')[0]!
-    expect(dock).toContain('flex: 0 0 auto'); expect(dock).toContain('position: relative')
-    expect(dock).not.toContain('position: absolute'); expect(dock).not.toContain('left: 50%')
-    const group = declarations('.surface-navigation__surfaces')[0]!; expect(group).not.toMatch(/border:|box-shadow:|background:/)
-    expect(declarations('.surface-navigation__slot--surface.selected')[0]).toContain('background: var(--surface-3)')
-    const tooltip = declarations('.surface-navigation__tooltip')[0]!
-    expect(tooltip).toContain('max-width: calc(100vw - 16px)'); expect(tooltip).toContain('transform: translateY(-100%)')
-    expect(tooltip).not.toContain('translate(-50%')
+  it('keeps navigation in footer flow and shows a viewport-bounded hint above Focus', async () => {
+    const dock = getComputedStyle(nav.parentElement!)
+    expect(dock.position).toBe('relative')
+    expect(dock.flex).toBe('0 0 auto')
+    expect(['', 'auto', '0px']).toContain(dock.left)
+    for (const group of nav.querySelectorAll('[role="group"]')) {
+      const style = getComputedStyle(group)
+      expect(['', 'none']).toContain(style.boxShadow)
+      expect(['', 'transparent']).toContain(style.backgroundColor)
+      expect(['', '0px']).toContain(style.borderTopWidth)
+    }
+    const current = nav.querySelectorAll('button[aria-current="page"]')
+    expect(current).toHaveLength(1)
+    const focus = nav.querySelector<HTMLButtonElement>('.surface-navigation__focus')!
+    expect(getComputedStyle(current[0]!).color).not.toBe(getComputedStyle(focus).color)
+    vi.spyOn(focus, 'getBoundingClientRect').mockReturnValue(new DOMRect(80, 600, 26, 22))
+    await act(async () => focus.focus())
+    const hint = document.getElementById(focus.getAttribute('aria-describedby')!)!
+    expect(hint.getAttribute('role')).toBe('tooltip')
+    expect(footer.contains(hint)).toBe(false)
+    const tooltip = getComputedStyle(hint)
+    expect(tooltip.position).toBe('fixed')
+    expect(px(tooltip.top)).toBe(592)
+    expect(tooltip.maxWidth).toBe(`calc(${width}px - 16px)`)
+    expect(tooltip.transform).toContain('translateY(-100%)')
   })
 })
