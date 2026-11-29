@@ -177,6 +177,34 @@ it('cancels a held exact-record candidate without releasing its original rollbac
   await expect(f.replay(candidate)).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
 })
 
+it('resumes an interrupted change on the original view after cancelling a held location', async () => {
+  const f = await fixture(); await f.render()
+  await until(() => Boolean(f.view().snapshot && !f.view().loading && !f.view().inspect().dirty))
+  const first = f.view().snapshot!, controller = new AbortController(), reply = gate()
+  const read = f.client.readConversationChanges.bind(f.client)
+  const changes = vi.spyOn(f.client, 'readConversationChanges').mockImplementationOnce(async (...args) => {
+    await reply.promise
+    return read(...args)
+  })
+  const content = 'Captured while locating an earlier message'
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.ref.agentSessionId, item: {
+    id: 'during-location', agentSessionId: f.ref.agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
+    content, status: 'complete', createdAt: 2, updatedAt: 2
+  } })
+  try {
+    await act(async () => { void f.view().changes() })
+    expect(changes).toHaveBeenCalledTimes(1)
+    f.hold(true)
+    await act(async () => { await f.view().selectRecord(first.units[0]!.records[0]!.reference!, { signal: controller.signal }) })
+    expect(f.view().held).toBe(true)
+    f.hold(false)
+    await act(async () => controller.abort())
+    await until(() => Boolean(f.host.textContent?.includes(content)))
+    expect(f.view().snapshot!.window.id).toBe(first.window.id)
+    expect(changes.mock.calls.map(([input]) => input.checkpoint)).toEqual([first.window.checkpoint, first.window.checkpoint])
+  } finally { reply.release() }
+})
+
 it.each(['complete', 'partial'] as const)('releases a late %s candidate after a newer original window owns presentation', async representation => {
   const largeBody = representation === 'partial' ? ' Original message.'.repeat(5000) : ''
   const f = await fixture(4, largeBody), original = f.client.readAgentConversation.bind(f.client), waiting = gate()
