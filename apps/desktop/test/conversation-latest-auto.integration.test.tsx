@@ -267,6 +267,67 @@ it.each([true, false])('keeps the empty first source opening until the other sou
  } finally { release() }
 })
 
+it('stops retrying a rejected empty opening until the reader explicitly retries its original cursor', async () => {
+ const provider = client.providers.get('claude'), page = provider.readSessionHistoryPage!.bind(provider)
+ const native = Promise.withResolvers<void>(), install = Promise.withResolvers<void>()
+ vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => { await native.promise; return page(input) })
+ const observe = vi.mocked(api.conversation.observeConversation), originalObserve = observe.getMockImplementation()!
+ let deliverReady: (() => void) | undefined
+ observe.mockImplementation(async (input, receive, options) => {
+  await install.promise
+  return originalObserve(input, event => {
+   // The explicit Retry must cover the gap even if the ready notice arrives later.
+   if (event.code === CONVERSATION_SOURCE_OPENING_READY) deliverReady = () => receive(event)
+   else receive(event)
+  }, options)
+ })
+ const read = vi.mocked(client.readAgentConversation), original = read.getMockImplementation()!
+ let opening: string | undefined, reject = true
+ const attempts: number[] = []
+ read.mockImplementation(async (...args) => {
+  if (opening && args[0].cursor === opening) {
+   attempts.push(performance.now())
+   if (reject) throw new Error('Original native opening unavailable')
+  }
+  const result = await original(...args)
+  if (!args[0].cursor) opening = result.coverage.find(row => row.source.kind === 'native')?.gaps
+   .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+  return result
+ })
+ try {
+  await mountReading()
+  await waitReading(() => {
+   expect(sample()).toMatchObject({ inFlight: false, accepted: { recordCount: 0 }, watch: { binding: true } })
+   expect(container.textContent).toContain('Original native opening unavailable')
+  })
+  const first = sample()!.accepted!
+  expect(attempts).toHaveLength(1)
+  await client['persistAndPublishTimeline']({ type: 'append', agentSessionId: sid, item: {
+   id: 'saved-before-retry', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+   title: 'Saved input', content: 'Saved before opening Retry', createdAt: 3, updatedAt: 3
+  } }, { source: 'agentmux', observedAt: 3 }, 'local')
+  originalStore = await readFile(store.path)
+  // Installation allows one catch-up. The provider is still pending and sends no wake.
+  await act(async () => install.resolve())
+  await waitReading(() => expect(attempts.length).toBeGreaterThanOrEqual(2))
+  await flush()
+  expect(sample()?.watch).toMatchObject({ bound: true, windowId: first.id, invalidations: 0 })
+  expect(attempts.map(time => Math.round(time - attempts[0]!))).toHaveLength(2)
+  expect(sample()).toMatchObject({ dirty: false, inFlight: false, accepted: { id: first.id, recordCount: 0 } })
+  reject = false
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Retry reading"]')!.click())
+  await waitReading(() => expect(attempts).toHaveLength(3))
+  await act(async () => native.resolve())
+  await waitReading(() => {
+   expect(ids().at(-1)).toBe('original-59')
+   expect(container.textContent).toContain('Saved before opening Retry')
+   expect(sample()).toMatchObject({ dirty: false, inFlight: false, accepted: { id: first.id, recordCount: 61 } })
+  })
+  expect(attempts).toHaveLength(3)
+  expect(container.textContent).not.toContain('Original native opening unavailable')
+ } finally { install.resolve(); native.resolve(); deliverReady?.() }
+})
+
 async function openBeforeFirstBinding() {
  const { nativeHandle, ...waiting } = stored
  if (nativeHandle?.kind !== 'provider') throw new Error('The original reading fixture needs a native Provider source')
