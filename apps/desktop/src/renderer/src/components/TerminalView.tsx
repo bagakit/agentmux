@@ -92,7 +92,6 @@ import {
 import {
   TerminalLiveOutputQueue,
   composeTerminalLiveOutputWrite,
-  terminalPresentationBytes,
   type TerminalLiveItem
 } from '@agentmux/client-ui/terminal/live-output'
 import { planTerminalRepair, terminalRepairCut } from '../lib/terminal-repair'
@@ -2203,10 +2202,12 @@ function TerminalViewOwner({
       }
       else if (output) {
         const { terminalReplies, ...chunk } = output
-        scheduleLiveOutputDrain(terminalReplies ? {
-          ...chunk, dataBytes: terminalPresentationBytes(chunk, terminalReplies.queryEndBytes),
-          ...(terminalReplies.queryEndBytes === null ? { unclassifiedNativeReplies: terminalReplies.profile } : {})
-        } : chunk)
+        if (terminalReplies?.queryEndBytes === null) {
+          scheduleLiveOutputDrain({ ...chunk, unclassifiedNativeReplies: terminalReplies.profile })
+        } else {
+          const queryEndBytes = terminalReplies?.queryEndBytes
+          scheduleLiveOutputDrain(queryEndBytes?.length ? { ...chunk, queryEndBytes } : chunk)
+        }
       }
     }
     let disposeEvents = () => {}

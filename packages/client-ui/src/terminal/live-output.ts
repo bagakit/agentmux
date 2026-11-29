@@ -5,13 +5,26 @@ export type TerminalLiveOutputChunk = {
   startByte: number
   endByte: number
   unclassifiedNativeReplies?: AgentMuxTerminalReplyProfile
+  /** Ordered, exclusive positions in the original Run, shared across queue splits. */
+  queryEndBytes?: readonly number[]
 }
 
-/** Cancel only the marked query completion in the presentation copy. */
-export function terminalPresentationBytes(chunk: TerminalLiveOutputChunk, queryEndBytes: readonly number[] | null): Uint8Array {
-  if (!queryEndBytes?.length) return chunk.dataBytes
-  const presentation = Uint8Array.from(chunk.dataBytes)
-  for (const end of queryEndBytes) presentation[end - chunk.startByte - 1] = 0x18
+/** Project only the selected suffix. Unmarked spans keep the original byte view. */
+export function terminalPresentationBytes(chunk: TerminalLiveOutputChunk, startByte: number, endByte: number): Uint8Array {
+  const data = startByte === chunk.startByte && endByte === chunk.endByte ? chunk.dataBytes
+    : chunk.dataBytes.subarray(startByte - chunk.startByte, endByte - chunk.startByte)
+  const ends = chunk.queryEndBytes
+  if (!ends?.length || ends[0]! > endByte || ends[ends.length - 1]! <= startByte) return data
+  // A single large output event can span many parser writes. Skip the already consumed marks.
+  let i = 0, upper = ends.length
+  while (i < upper) {
+    const mid = (i + upper) >>> 1
+    if (ends[mid]! <= startByte) i = mid + 1
+    else upper = mid
+  }
+  if (ends[i]! > endByte) return data
+  const presentation = Uint8Array.from(data)
+  for (; i < ends.length && ends[i]! <= endByte; i++) presentation[ends[i]! - startByte - 1] = 0x18
   return presentation
 }
 
@@ -274,9 +287,7 @@ export function selectTerminalOutputSpans(
     const endByte = Math.min(chunk.endByte, throughByte)
     if (endByte <= nextCursor) continue
     if (chunk.startByte > nextCursor) gap = true
-    const offset = Math.max(0, nextCursor - chunk.startByte)
-    const data = offset === 0 && endByte === chunk.endByte ? chunk.dataBytes
-      : chunk.dataBytes.subarray(offset, endByte - chunk.startByte)
+    const data = terminalPresentationBytes(chunk, Math.max(nextCursor, chunk.startByte), endByte)
     parts.push(data)
     bytes += data.byteLength
     nextCursor = endByte

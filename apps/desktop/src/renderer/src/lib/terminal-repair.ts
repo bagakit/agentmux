@@ -1,5 +1,5 @@
 import type { AgentMuxRunAttachment } from '@agentmux/core'
-import type { TerminalLiveOutputQueue, TerminalLiveOutputChunk } from '@agentmux/client-ui/terminal/live-output'
+import { terminalPresentationBytes, type TerminalLiveOutputQueue, type TerminalLiveOutputChunk } from '@agentmux/client-ui/terminal/live-output'
 
 /** A missing observation cannot advance a parser. A confirmed loss permits
  * later live bytes, but does not make the missing range a successful write. */
@@ -37,7 +37,7 @@ export function planTerminalRepair(queue: TerminalLiveOutputQueue, failedThrough
           if (group) yield group
           group = { live, parts: [] }
         }
-        group.parts.push({ endByte, dataBytes: source.dataBytes.subarray(cursor - source.startByte, endByte - source.startByte) })
+        group.parts.push({ endByte, dataBytes: terminalPresentationBytes(source, cursor, endByte) })
         cursor = endByte
       }
     }
