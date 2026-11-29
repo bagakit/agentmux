@@ -44,7 +44,7 @@ type PendingFrame = { snapshot: ConversationWindowSnapshot; historical: boolean;
   admission?: { accept(): void; cancel(): void } }
 type PreparedObservation = { install(): void; dispose(): void }
 type CurrentSourceObservation = { ready: Promise<ConversationObservationHandle | undefined>; intent: number; detachFromRead(): void; dispose(): void }
-type ReadAttempt = { id: string; operation: Operation; background: boolean; explicit: boolean; superseded: boolean; error: Error | null; liveSource?: LiveSource;
+type ReadAttempt = { id: string; operation: Operation; background: boolean; explicit: boolean; superseded: boolean; error: Error | null; liveSource?: LiveSource; refreshSources?: true;
   localProgress?: { operation: Operation; sourceRead: ConversationSourceRead | null; loading: true } }
 type ObservationFailure = { error: Error; reobserved?: true }
 type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: ConversationWindowSnapshot; historical: boolean; pending: PendingFrame | null; failures?: Map<string, ObservationFailure>; releaseView(): void }
@@ -261,7 +261,6 @@ export function useConversationView(client: ConversationViewClient | null, refer
         if (!scopeHasCut(source)) pendingLiveSources.delete(key)
         else if (current.failures.get(key)?.reobserved) confirmation ??= source
         else if (liveSource) {
-          pendingLiveSources.clear()
           void read('changes', {}, false, { ...takeover, refreshSources: true })
           return
         } else liveSource = source
@@ -277,7 +276,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
         const sourceKey = conversationSourceKey(source)
         queueChanges(source)
         const attempt = current.attempt
+        // A joint refresh already samples both cuts. Replacing it on every
+        // wake can discard every receipt while a busy provider is writing.
         if (current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&
+            !attempt.refreshSources &&
             (!attempt.liveSource || conversationSourceKey(attempt.liveSource) !== sourceKey)) {
           if (attempt.liveSource) {
             queueChanges(attempt.liveSource)
@@ -549,6 +551,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const requestController = new AbortController(), requestSignal = requestController.signal
       current.request = requestController
       const attempt: ReadAttempt = { id: String(++attempts), operation: kind, background: kind === 'older' && readOptions.background === true, explicit: readOptions.explicit === true, superseded: false, error: null,
+        ...(readOptions.refreshSources ? { refreshSources: true } : {}),
         ...(selection.liveSource ? { liveSource: selection.liveSource } : {}) }
       current.attempt = attempt
       publishedDeferral = null
@@ -622,6 +625,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       // retryable, but cannot use its own wake as an automatic retry.
       if (change || openingCursor) {
         if (liveSource) pendingLiveSources.delete(conversationSourceKey(liveSource))
+        else if (change && readOptions.refreshSources) retirePriorDemand()
         else pendingCatchUp = false
       }
       if (kind === 'changes' || kind === 'latest' || kind === 'reopen') sampledInvalidations = current.invalidations
@@ -728,7 +732,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
             if (!isCurrent()) return
             const { page } = result
             if (page.update === 'unchanged') {
-              if (!recovery) confirmSource(page.coverage)
+              if ('more' in page && page.more) queueChanges()
+              else if (!recovery) confirmSource(page.coverage)
               setState(value => value.errorOperation?.kind === kind ? { ...value, error: null, errorOperation: null } : value)
               return
             }
