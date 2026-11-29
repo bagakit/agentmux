@@ -69,24 +69,15 @@ A 的三种触发共用选区这一个数据源，所以它们同时失效时，
 
 **守卫**：[terminal-shortcuts.test.ts](../../apps/desktop/test/terminal-shortcuts.test.ts) 的 `terminalSelectionForCopy` 用例（live 非空取 live，live 为空取 remembered），以及同文件 `terminal.copy 把当前选区记下来`、`没选区时不去覆盖记住的那份` 两条真跑断言。
 
-### 1.5 OSC 52：从 PTY 流向用户的剪贴板路径
+### 1.5 OSC 52 从终端写入系统剪贴板
 
-**机制**：PTY 里的程序发 `ESC]52;c;<base64>` 就能写用户的系统剪贴板。这是唯一一条从 PTY 流向用户的剪贴板路径，其余三条都由用户主动发起。
+终端程序可以主动请求写入剪贴板。Desktop 先确认指令来自连续的实时输出，再解码正文。读历史、切换视图或刷新画面本身都不能触发写入。
 
-**判别**：用户没有任何复制动作，系统剪贴板却变了。
+- [TerminalView](../../apps/desktop/src/renderer/src/components/TerminalView.tsx) 按输出顺序向 xterm 写入原字节。[终止符判定](../../apps/desktop/src/renderer/src/lib/terminal-osc-framing.ts) 只检查边界，正文交给 xterm 解析。xterm 在收到 ESC 时就可能调用处理函数。若 ESC 落在分片末尾，要等下一片的首字节确认反斜杠。同一读位刷新可接续，跳过字节、回放历史或销毁视图会撤销待执行的动作。
+- [实时处理函数](../../apps/desktop/src/renderer/src/lib/terminal-capability-replies.ts) 把 OSC 52 交给[载荷解码器](../../apps/desktop/src/shared/terminal-osc-clipboard.ts)。上限按 xterm 正文的字符串长度计算，包含选区、分号和编码文本。只接受 `c`、`s` 和空选区。合法 Base64 解出的非空 UTF‑8 正文经 `copyTextToClipboard` 原样写入。读取请求不会取出剪贴板内容或回送字节。
+- 普通终端的 OSC 10/11 颜色查询沿用同一边界。Agent 的颜色查询由 Main 回答，Renderer 消费查询以免重复应答。
 
-**当前机制**：
-- [terminal-capability-replies.ts](../../apps/desktop/src/renderer/src/lib/terminal-capability-replies.ts) 用同一个 `isReplaying()` 判别 OSC 10/11 颜色查询和 OSC 52 的实时动作。TerminalView 使用 `replayingContinuation || historicalOutputDepth > 0`。历史中的 OSC 52 由 handler 消费，只有实时帧进入剪贴板载荷解码。
-- 只写不读：解析模块只产出文本，52 的 handler 拿不到 `sendInput`，读形式 `52;c;?` 在结构上无法回送字节。
-- base64 严格解码；空载荷与纯空白载荷不写，防止静默清空剪贴板；选区白名单 `{c, s, ''}`，不接 X11 primary。
-- 整帧上限 `TERMINAL_OSC_CLIPBOARD_MAX_PAYLOAD`（当前 128 KiB），在切分选区之前判断。
-- 解码后的文本经 TerminalView 的 `writeClipboard` 交给同一个 `copyTextToClipboard` 出口。
-
-**当前缺口**：解码文本直接写剪贴板，不经过正文粘贴的 ESC 净化（`sanitizeBracketedPasteText`）。正文粘贴的净化测试不覆盖这条反向路径。
-
-已接管 Run 的实时剪贴板动作由 Native 交给唯一领取者，Core 保留原范围与回执，系统写入由获准的宿主执行。接管前仍由现有 Renderer 处理实时 OSC 52。领取、结算与重连行为归[当前网格与终端协议回复](../design/behavior/terminal-reading.md#当前网格与终端协议回复)。
-
-**守卫**：[terminal-osc-clipboard.test.ts](../../apps/desktop/test/terminal-osc-clipboard.test.ts)：`只接系统剪贴板与默认选区，不接 X11 primary`、`空载荷不算写`、`纯空白载荷同样不算写`、`坏 base64 给 null`、`体积上限就是 128KiB 整帧`、`恰好落在上限上的整帧要过`、`重放留存输出时不写剪贴板`（含抬闸后同帧会写的对照）、`52 永远不回送任何字节给 PTY`。
+上述检查只约束单个视图。多个视图可能同时看到同一段实时输出。按原 Run 唯一领取、结算和重连的要求见[当前网格与终端协议回复](../design/behavior/terminal-reading.md#当前网格与终端协议回复)。
 
 ---
 
