@@ -95,7 +95,8 @@
     "input-claim-read-cost": "packages/core/test/session-input-recovery.test.ts",
     "native-sdk-archive": "packages/core/test/ctxmux-sdk-archive.test.ts",
     "terminal-input-receipt": "packages/core/test/current-terminal-prompt.test.ts",
-    "terminal-readiness": "packages/core/test/prompt-receipt-preservation.test.ts"
+    "terminal-readiness": "packages/core/test/prompt-receipt-preservation.test.ts",
+    "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts"
   },
   "coverage": {
     "performance": [
@@ -147,7 +148,8 @@
       "terminal-creation-durability",
       "capsule-quiet-observation",
       "signalled-run-recovery",
-      "input-claim-read-cost"
+      "input-claim-read-cost",
+      "acp-directory-cost"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -223,5 +225,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "baaff82c65e2da76f120dfb6c46705b3bd645e320c10b473aa66824167c444f3"
+  "revision": "efc5dbbc9affce5c9708e39ca91fec8396787b77c690bd8b08ca061ac74bb5e3"
 }

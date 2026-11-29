@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { appendFileSync } from 'node:fs'
+import { join, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 
 const [transport, scenario] = process.argv.slice(2)
@@ -23,6 +24,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     reply({ error: { code: -32000, message: 'private text from the native process', data: { token: 'private token' } } })
   } else if (method === 'session/list' && scenario === 'bad-response') {
     reply({ result: { sessions: [{ title: 'not a session' }] } })
+  } else if (method === 'session/list' && scenario.startsWith('scope-')) {
+    const here = params.cwd, other = join(here, 'home'), alias = join(here, 'alias')
+    const paths = {
+      'scope-empty': [], 'scope-other': [other], 'scope-mixed': [here, other],
+      'scope-unavailable': [join(here, 'missing')], 'scope-relative': ['.'],
+      'scope-slash': [here + sep], 'scope-alias': [alias], 'scope-case': [join(here, 'ALIAS')],
+      'scope-many': Array(1000).fill(alias), 'scope-exact': Array(1000).fill(here)
+    }[scenario]
+    reply({ result: { sessions: paths.map((cwd, i) => ({ sessionId: 'private-session-record-' + i, cwd })) } })
   } else {
     process.exit(2)
   }

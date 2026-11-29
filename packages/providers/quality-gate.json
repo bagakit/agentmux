@@ -13,7 +13,8 @@
     "launch-option-precedence": "packages/core/test/current-fork-lifecycle.test.ts",
     "a2a-native-reconnect": "packages/core/test/codex-durable-queue-native.test.ts",
     "hook-launch-reentry": "packages/core/test/hook-launch-reentry.test.ts",
-    "native-read-policy": "packages/core/test/provider-hook-activation.test.ts"
+    "native-read-policy": "packages/core/test/provider-hook-activation.test.ts",
+    "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts"
   },
   "coverage": {
     "performance": [
@@ -21,7 +22,8 @@
       "a2a-idle-retry",
       "native-queue-source",
       "hook-launch-reentry",
-      "native-read-policy"
+      "native-read-policy",
+      "acp-directory-cost"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -33,5 +35,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "5bcee3bb3c9942119a90db71467a1bf076736fe7001d3a3d1b00458890c79aa3"
+  "revision": "94927c7b8593c284dd072ad11afb98f5ec09ef475709df128f1e1961f8dd0e5c"
 }

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile, realpath, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -83,6 +83,19 @@ it('observes the exact saved ACP invocation through built CLI, typed RPC and the
       providerId: 'fx', handshake, service: { state: 'ready', stage: 'session/list' }
     })
     expect((await calls()).slice(beforeFx).map(call => call.method)).toEqual(['initialize', 'initialize', 'initialize', 'session/list'])
+    await symlink(scope.root, join(scope.root, 'alias'), 'dir')
+    const beforeScoped = (await calls()).length
+    const confirmed = new Set(['empty', 'slash', 'alias'])
+    if (await realpath(join(scope.root, 'ALIAS')).catch(() => null) === cwd) confirmed.add('case')
+    const cases = ['other', 'mixed', 'unavailable', 'relative', 'empty', 'slash', 'alias', 'case']
+    for (const kind of cases) {
+      const observation = await rpc.call('agent.provider.probe', await target('scope-' + kind))
+      const service = confirmed.has(kind)
+        ? { state: 'ready' } : { state: 'unconfirmed', reason: 'invalid-response' }
+      expect(observation, kind).toMatchObject({ workspacePath: scope.root, handshake, service: { ...service, stage: 'session/list' } })
+      expect(JSON.stringify(observation)).not.toContain('private-session-record-')
+    }
+    expect((await calls()).slice(beforeScoped).map(call => call.method)).toEqual(cases.flatMap(() => ['initialize', 'session/list']))
   } finally {
     await rpc.dispose()
     await scope.cleanup()
