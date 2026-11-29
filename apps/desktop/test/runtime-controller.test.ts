@@ -3304,6 +3304,12 @@ describe('RuntimeController configuration transaction', () => {
       source.eventListener?.({ type: 'connection-state', state: 'restored',
         evidence: { source: 'agentmux', observedAt: 1 } } satisfies AgentMuxClientEvent)
       expect(sessionEvents).toHaveBeenCalledOnce()
+      // Run identity alone does not make process status a terminal-only event.
+      source.eventListener?.({ type: 'process-state', run, state: 'running', pid: 42,
+        evidence: { source: 'run-process', observedAt: 1, run } } satisfies AgentMuxClientEvent)
+      expect(sessionEvents).toHaveBeenLastCalledWith(expect.objectContaining({
+        hostId: 'local', event: expect.objectContaining({ type: 'process-state', run })
+      }))
     } finally {
       releaseFirst()
       releaseSameWindow()
