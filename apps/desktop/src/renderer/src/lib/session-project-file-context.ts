@@ -217,9 +217,11 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
     return previous
   }
   return Object.assign(select, {
-    observeAssociation(state: Facts): void {
+    observeAssociation(state: Facts, lookup: 'retain' | 'release' = 'retain'): void {
       const session = sessionPresentationById(state.sessions).get(sessionId)
       goalIdsFor(session, session?.kind === 'agent' ? readGraph() : null)
+      // A scoped reader may not hear about the next unrelated resource table.
+      if (lookup === 'release') goalAssociation = undefined
       // Event-driven consumers keep the last semantic result, not the old topology inputs.
       relatedInputs = undefined
       metadataInputs = undefined

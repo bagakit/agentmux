@@ -13,7 +13,7 @@ import { sessionNameMetadataKey } from './session-name-metadata'
 import { changedTimelineIds } from './session-timeline-patch'
 
 type MeasuredConsumerKind = 'composer' | 'sessionPane'
-type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation' | 'noticeReceipts'
+type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation' | 'noticeReceipts' | 'terminal'
 type State = ReturnType<typeof useAppStore.getState>
 // This is the read protocol for the retained Pane/Composer, not a second Store.
 // A new fact read must join its notification owner here; actions are imperative.
@@ -25,6 +25,7 @@ const sharedFacts = {
   avatar: [],
   workbenchTab: ['layouts', 'config', 'scratchTopicSnapshots'],
   agentOperation: ['agentOperations'],
+  terminal: [],
   noticeReceipts: []
 } as const satisfies Record<ConsumerKind, readonly (keyof State)[]>
 const navigationFacts = ['retainedSpatialFocus', 'workbenchNavigationInputPolicy', 'mainSurface', 'activeWorkspaceId', 'workbenchSpaceSelection'] as const
@@ -40,6 +41,7 @@ const sessionFactsByKind = {
   avatar: [],
   workbenchTab: ['agentNames', 'pendingAgentLaunches', 'timelines', 'viewModes'],
   agentOperation: [],
+  terminal: [],
   noticeReceipts: []
 } as const satisfies Record<ConsumerKind, readonly (typeof sessionFacts[number])[]>
 type ConsumerFacts<K extends ConsumerKind> = Pick<State,
@@ -47,11 +49,13 @@ type ConsumerFacts<K extends ConsumerKind> = Pick<State,
   (K extends 'sessionPane' ? 'tabs' | 'demands' | 'sessionNameMetadata' | 'conversationRevealIntent' | 'regionDerivedActionRequest' |
     'runtimeEndpointWarnings' | typeof navigationFacts[number] :
     K extends 'workbenchTab' ? 'tabs' | 'sessionNameMetadata' :
+    K extends 'terminal' ? 'runtimeEndpointWarnings' | 'regionCaretFocus' :
     K extends 'noticeReceipts' ? 'noticeReadReceipts' : never)>
 export type RetainedConsumerScope = {
   readonly sessionIds: readonly string[]
   readonly navigation: boolean
   readonly pane?: { readonly tabId: string | undefined; readonly regionId: string | undefined }
+  readonly terminal?: { readonly hostId: string; readonly regionId: string | undefined }
   readonly timeline?: boolean
   readonly liveSessionDisplay?: boolean
   readonly displayNames?: boolean
@@ -66,6 +70,8 @@ type Listener = () => void
 const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener> }>()
 const scopesBySession = new Map<string, Set<RetainedConsumerScope>>()
 const panesByRegion = new Map<string, Set<RetainedConsumerScope>>()
+const terminalsByHost = new Map<string, Set<RetainedConsumerScope>>()
+const terminalsByRegion = new Map<string, Set<RetainedConsumerScope>>()
 // The inbox owner reads the whole scope (undefined). Other readers only need their original keys.
 const listenersByReceipt = new Map<string, Map<string | undefined, Set<Listener>>>()
 let unsubscribe: (() => void) | undefined
@@ -130,8 +136,21 @@ function changedKeys<T>(before: Record<string, T>, after: Record<string, T>, vis
 
 function notify(current: State, previous: State): void {
   const changed = new Set<RetainedConsumerScope>()
-  if (current.runtimeEndpointWarnings !== previous.runtimeEndpointWarnings && listenersByScope.has(localNativeWarningScope) &&
-    hasLocalNativeWarning(current) !== hasLocalNativeWarning(previous)) changed.add(localNativeWarningScope)
+  if (current.runtimeEndpointWarnings !== previous.runtimeEndpointWarnings) {
+    if (listenersByScope.has(localNativeWarningScope) && hasLocalNativeWarning(current) !== hasLocalNativeWarning(previous)) changed.add(localNativeWarningScope)
+    const before = previous.runtimeEndpointWarnings ?? [], after = current.runtimeEndpointWarnings ?? []
+    for (let i = 0; i < Math.max(before.length, after.length); i++) {
+      if (before[i] === after[i]) continue
+      for (const warning of [before[i], after[i]]) {
+        if (warning?.observationOrigin) for (const scope of terminalsByHost.get(warning.hostId) ?? []) changed.add(scope)
+      }
+    }
+  }
+  if (current.regionCaretFocus !== previous.regionCaretFocus) {
+    for (const request of [previous.regionCaretFocus, current.regionCaretFocus]) {
+      if (request) for (const scope of terminalsByRegion.get(request.regionId) ?? []) changed.add(scope)
+    }
+  }
   const beforeReads = previous.noticeReadReceipts, afterReads = current.noticeReadReceipts
   const changedReaders = beforeReads !== afterReads && listenersByReceipt.size ? new Set<Listener>() : undefined
   if (changedReaders) {
@@ -153,6 +172,7 @@ function notify(current: State, previous: State): void {
   const addSession = (id: string, fact?: typeof sessionFacts[number] | 'sessionNameMetadata'): void => {
     for (const scope of scopesBySession.get(id) ?? []) {
       const kind = listenersByScope.get(scope)!.kind
+      if (kind === 'terminal') continue
       if (fact === 'timelines' && scope.timeline === false) continue
       if ((fact === 'agentNames' || fact === 'sessionNameMetadata') && scope.displayNames === false) continue
       if (fact === 'sessionNameMetadata') {
@@ -206,7 +226,10 @@ function notify(current: State, previous: State): void {
       const original = old?.kind === 'agent' ? goalDiscussionSessionBindings(beforeGraph, old.control.hostId, old.control.agentSessionId) : []
       const actual = next?.kind === 'agent' ? goalDiscussionSessionBindings(graph, next.control.hostId, next.control.agentSessionId) : []
       if (original.length === actual.length && original.every((value, index) => value === actual[index])) continue
-      for (const scope of scopesBySession.get(id) ?? []) if (listenersByScope.get(scope)?.kind === 'sessionPane') changed.add(scope)
+      for (const scope of scopesBySession.get(id) ?? []) {
+        const kind = listenersByScope.get(scope)?.kind
+        if (kind === 'sessionPane' || kind === 'terminal') changed.add(scope)
+      }
     }
   }
   // Shared capabilities/configuration remain live when hidden. Only visible primary
@@ -238,6 +261,12 @@ function notify(current: State, previous: State): void {
       if (previousSession === nextSession) continue
       let onlyDisplay: boolean | undefined
       for (const scope of scopes) {
+        if (listenersByScope.get(scope)?.kind === 'terminal') {
+          const before = previousSession?.kind === 'agent' ? previousSession.control : undefined
+          const after = nextSession?.kind === 'agent' ? nextSession.control : undefined
+          if (before?.hostId !== after?.hostId || before?.agentSessionId !== after?.agentSessionId) changed.add(scope)
+          continue
+        }
         // Compare the row once, only if a hidden presentation can skip the update.
         if (scope.liveSessionDisplay !== false || !(onlyDisplay ??= onlyAgentDisplayChanged(previousSession, nextSession))) changed.add(scope)
       }
@@ -306,20 +335,29 @@ function subscribeReceipts(keys: NonNullable<RetainedConsumerScope['receiptScope
   }
 }
 
+function indexScope(index: Map<string, Set<RetainedConsumerScope>>, id: string, scope: RetainedConsumerScope): void {
+  const scopes = index.get(id) ?? new Set()
+  scopes.add(scope)
+  index.set(id, scopes)
+}
+
+function removeScope(index: Map<string, Set<RetainedConsumerScope>>, id: string, scope: RetainedConsumerScope): void {
+  const scopes = index.get(id)!
+  scopes.delete(scope)
+  if (!scopes.size) index.delete(id)
+}
+
 function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listener: Listener): () => void {
   let listeners = listenersByScope.get(scope)?.listeners
   if (!listeners) {
     listeners = new Set()
     listenersByScope.set(scope, { kind, listeners })
-    const regionId = scope.pane?.regionId
-    if (regionId !== undefined) {
-      const panes = panesByRegion.get(regionId) ?? new Set()
-      panes.add(scope); panesByRegion.set(regionId, panes)
-    }
+    if (scope.pane?.regionId !== undefined) indexScope(panesByRegion, scope.pane.regionId, scope)
+    if (scope.terminal) indexScope(terminalsByHost, scope.terminal.hostId, scope)
+    if (scope.terminal?.regionId !== undefined) indexScope(terminalsByRegion, scope.terminal.regionId, scope)
     for (const id of scope.sessionIds) {
-      const scopes = scopesBySession.get(id) ?? new Set()
-      scopes.add(scope); scopesBySession.set(id, scopes)
-      timelineRevisions.set(id, useAppStore.getState().timelines[id]?.revision)
+      indexScope(scopesBySession, id, scope)
+      if (kind !== 'terminal') timelineRevisions.set(id, useAppStore.getState().timelines[id]?.revision)
     }
   }
   listeners.add(listener)
@@ -327,16 +365,12 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
     listeners!.delete(listener)
     if (listeners!.size === 0) {
       listenersByScope.delete(scope)
-      const regionId = scope.pane?.regionId
-      if (regionId !== undefined) {
-        const panes = panesByRegion.get(regionId)!
-        panes.delete(scope)
-        if (!panes.size) panesByRegion.delete(regionId)
-      }
+      if (scope.pane?.regionId !== undefined) removeScope(panesByRegion, scope.pane.regionId, scope)
+      if (scope.terminal) removeScope(terminalsByHost, scope.terminal.hostId, scope)
+      if (scope.terminal?.regionId !== undefined) removeScope(terminalsByRegion, scope.terminal.regionId, scope)
       for (const id of scope.sessionIds) {
-        const scopes = scopesBySession.get(id)!
-        scopes.delete(scope)
-        if (scopes.size === 0) { scopesBySession.delete(id); timelineRevisions.delete(id) }
+        removeScope(scopesBySession, id, scope)
+        if (!scopesBySession.has(id)) timelineRevisions.delete(id)
       }
     }
   }
@@ -352,6 +386,13 @@ function createScopedSubscription(kind: ConsumerKind, scope: RetainedConsumerSco
       if (!listenersByScope.size && !listenersByReceipt.size) { unsubscribe?.(); unsubscribe = undefined }
     }
   }
+}
+
+/** A transient Goal binding must be remembered even when React batches its removal. */
+export function observeTerminalAssociation(sessionId: string, observe: (state: State) => void): () => void {
+  const read = () => observe(useAppStore.getState())
+  read()
+  return createScopedSubscription('terminal', { sessionIds: [sessionId], navigation: false })(read)
 }
 
 /** One shared admission, then only related consumers. Visibility limits presentation reads. */

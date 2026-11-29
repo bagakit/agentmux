@@ -36,6 +36,7 @@ import { findWorkbenchRegion, workspaceRootForPath } from '../lib/workbench-tabs
 import { dismissOpenDestinationRequest, type OpenHttpLinkOrigin } from '../lib/open-destination'
 import { parseAmuxObjectLink } from '@agentmux/core/sharing'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
+import { observeTerminalAssociation, useObservedAppStore } from '../lib/use-observed-app-store'
 import { useShallow } from 'zustand/react/shallow'
 import { guardUnclassifiedTerminalReplies, installTerminalOscHandlers } from '../lib/terminal-capability-replies'
 import {
@@ -301,7 +302,10 @@ function TerminalViewOwner({
   const readOnlyRef = useRef(readOnly)
   readOnlyRef.current = readOnly
   const nativeService = useRunService(session, services)
-  const connectionWarnings = useAppStore(useShallow(state => (sessionSource ? [] : state.runtimeEndpointWarnings ?? [])
+  const terminalScope = useMemo(() => ({ sessionIds: [], navigation: false,
+    ...(!sessionSource && { terminal: { hostId: session.control.hostId, regionId: linkOrigin?.regionId } })
+  }), [sessionSource, session.control.hostId, linkOrigin?.regionId])
+  const connectionWarnings = useObservedAppStore('terminal', visible, terminalScope, useShallow(state => (sessionSource ? [] : state.runtimeEndpointWarnings ?? [])
     .filter(warning => warning.hostId === session.control.hostId && warning.observationOrigin !== undefined)))
   const observationAvailable = connectionWarnings.length === 0
   const hostDocument = useWorkbenchDocument()
@@ -462,16 +466,15 @@ function TerminalViewOwner({
     popup.style.visibility = 'visible'
   }, [linkPreview])
   useLayoutEffect(clearLinkPreview, [fontSize])
-  const regionCaretFocus = useAppStore((state) =>
+  const regionCaretFocus = useObservedAppStore('terminal', visible, terminalScope, state =>
     !sessionSource && regionCaretFocusTargets(state.regionCaretFocus, linkOrigin?.regionId) ? state.regionCaretFocus : null)
   const selectFileContext = useMemo(() => sessionSource ? null : createSessionProjectFileContextSelector(session.id,
     { ...displayOrigin, workspaceId: displayOrigin?.workspaceId ?? '', sessionId: session.id }, currentCoreSpatialGraph),
   [sessionSource, session.id, displayOrigin?.workspaceId, displayOrigin?.tabGroupId, displayOrigin?.tabId, displayOrigin?.regionId])
   useLayoutEffect(() => {
-    if (!selectFileContext) return
-    selectFileContext.observeAssociation(useAppStore.getState())
-    return useAppStore.subscribe(selectFileContext.observeAssociation)
-  }, [selectFileContext])
+    if (!selectFileContext || session.kind !== 'agent') return
+    return observeTerminalAssociation(session.id, state => selectFileContext.observeAssociation(state, 'release'))
+  }, [session.kind, session.id, selectFileContext])
   const fileContextSelectorRef = useRef(selectFileContext)
   fileContextSelectorRef.current = selectFileContext
   const fileSessionRef = useRef(session)
@@ -672,7 +675,11 @@ function TerminalViewOwner({
   useLayoutEffect(() => {
     const terminal = terminalRef.current
     if (!visible) clearLinkPreview()
-    if (!visible && terminal) rememberViewport(terminal)
+    if (!visible && terminal) {
+      rememberViewport(terminal)
+      // Retain the semantic link target, releasing any cached graph and layout inputs.
+      fileContextSelectorRef.current?.observeAssociation(useAppStore.getState(), 'release')
+    }
     if (terminal) terminal.options.renderRowsEnabled = visible
     searchOwnerRef.current?.setVisible(visible)
     webglVisibilityRef.current?.(visible)
