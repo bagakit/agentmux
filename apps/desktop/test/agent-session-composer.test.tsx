@@ -15,7 +15,7 @@ const fixture = vi.hoisted(() => ({
     sessions: [] as SessionSnapshot[],
     providerCatalogsByHost: { local: [] as AgentCatalogEntry[] },
     config: {
-      appearance: {},
+      appearance: {}, messageToolInitialLayout: 'two-line',
       hosts: [],
       workspaces: [{ id: 'workspace', name: 'Project', hostId: 'local', path: _hygiene_fixturePath("repo"), kind: 'folder' as const }],
       composerShortcuts: [] as ComposerShortcut[]
@@ -233,8 +233,7 @@ describe('AgentSessionComposer adapter', () => {
 
     expect(markup).toContain('data-agent-composer="true"')
     expect(markup).toContain('placeholder="Ask, steer, or paste a command…"')
-    const composer = renderComponentBoundary(AgentSessionComposer, { sessionId: 'agent-1' }) as unknown as { props: { activeFile?: string } }
-    expect(composer.props.activeFile).toBe('src/index.ts')
+    expect(markup).toContain('aria-label="Reference src/index.ts"')
     expect(markup).not.toMatch(/data-disabled="true"/)
   })
 

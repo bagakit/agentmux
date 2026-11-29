@@ -14,10 +14,9 @@ describe('AgentComposer reusable surface', () => {
       value: 'Review this file',
       disabled: false,
       placeholder: 'Ask the Agent…',
-      activeFile: 'src/review.ts',
+      tools: createElement('button', {}, 'review.ts'),
       onChange: vi.fn(),
-      onSubmit: vi.fn(),
-      onReferenceActiveFile: vi.fn()
+      onSubmit: vi.fn()
     }))
 
     expect(markup).toContain('data-agent-composer="true"')
@@ -55,31 +54,6 @@ describe('AgentComposer reusable surface', () => {
     expect(sendAt).toBeGreaterThan(-1)
     expect(sendAt).toBeGreaterThan(mailboxAt)
     expect(markup.slice(mailboxAt, sendAt)).not.toContain('</div><div>')
-  })
-
-  it('offers the active-file shortcut only when there is an active file to reference', () => {
-    // The shortcut names the open file, so with nothing open it has nothing to say. It hides rather
-    // than sitting greyed out next to Attach, which is what made the toolbar read as broken.
-    const withoutFile = renderToStaticMarkup(createElement(AgentComposer, {
-      value: '',
-      disabled: false,
-      placeholder: 'Ask the Agent…',
-      onChange: vi.fn(),
-      onAttach: vi.fn()
-    }))
-    expect(withoutFile).toContain('Files')
-    expect(withoutFile).not.toContain('index.ts')
-
-    const withFile = renderToStaticMarkup(createElement(AgentComposer, {
-      value: '',
-      disabled: false,
-      placeholder: 'Ask the Agent…',
-      activeFile: 'src/index.ts',
-      onChange: vi.fn(),
-      onAttach: vi.fn(),
-      onReferenceActiveFile: vi.fn()
-    }))
-    expect(withFile).toContain('index.ts')
   })
 
   it('leaves Attach usable whenever the Agent can take input', () => {

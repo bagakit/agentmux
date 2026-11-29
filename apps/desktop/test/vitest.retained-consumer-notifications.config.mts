@@ -8,6 +8,7 @@ import base from '../../../vitest.config'
 const root = resolve(import.meta.dirname, '../../..')
 
 const configurationInverses = {
+  'broadcast-active-file': ['lib/use-observed-app-store.ts', "composer: ['config',", "composer: ['lastActiveFileByWorkspace', 'config',"],
   'republish-cleared-warning': ['store.ts', 'warnings?.length === retained.length ? warnings : retained', 'retained'],
   'broadcast-endpoint': ['lib/use-observed-app-store.ts', "sessionPane: ['config',", "sessionPane: ['runtimeEndpointWarnings', 'config',"],
   'broadcast-receipts': ['lib/use-observed-app-store.ts', 'if (changedReaders) {',

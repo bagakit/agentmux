@@ -1,6 +1,7 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
 import { createRequire } from 'node:module'
 import { act, useLayoutEffect, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -882,6 +883,107 @@ it('retained configuration keeps the visible Mote stable during a directory read
   await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [workspaceId]: { ...snapshot, topics: changed } } }))
   expect(commits()).toBeGreaterThan(before)
   expect(dom.draft(defaultAgent.id)).toBe('Default unsent')
+})
+
+it.each([1, 8])('active file changes skip %i visited hidden and unrelated visible Composers until reveal', async count => {
+  const other = { ...composerConfig.workspaces[0]!, id: 'other', path: _hygiene_fixturePath('other') }
+  const local = Array.from({ length: count }, (_, i) => composerSession(`local-${i}`))
+  const unrelated = Array.from({ length: count }, (_, i) => ({ ...composerSession(`other-${i}`), workspacePath: other.path }))
+  const sessions = [...local, ...unrelated]
+  const files = ['first.ts', 'next.ts'].map(path => createWorkbenchTab(path, {
+    kind: 'file', regionId: `file-${path}`, workspaceId: 'workspace', path }))
+  useAppStore.setState({ config: { ...composerConfig, messageToolInitialLayout: 'two-line',
+    workspaces: [...composerConfig.workspaces, other] }, sessions,
+    tabs: Object.fromEntries(files.map(tab => [tab.id, tab])), layouts: { workspace: createWorkspaceLayout('group', files.map(tab => tab.id)) },
+    activeWorkspaceId: 'workspace', mainSurface: 'workbench', workbenchSpaceSelection: null,
+    agentComposerDrafts: { 'local-0': 'Original draft' }, lastActiveFileByWorkspace: { workspace: 'first.ts', other: 'unrelated.ts' } })
+  const scene = (shown: number) => <>{sessions.map(({ id }, i) =>
+    <section key={id} hidden={i >= shown && i < count}>
+      <AgentSessionComposer sessionId={id} visible={i < shown || i >= count} />
+    </section>)}</>
+  const refs = (path: string) => dom.container.querySelectorAll(`button[aria-label="Reference ${path}"]`)
+  const editors = () => [...dom.container.querySelectorAll('.ProseMirror')]
+  await dom.render(scene(count))
+  const original = editors()
+  expect(original).toHaveLength(2 * count)
+  expect(refs('first.ts')).toHaveLength(count)
+  expect(refs('unrelated.ts')).toHaveLength(count)
+  await dom.render(scene(0))
+  const switchFile = async (path: string) => {
+    const before = rendererPerformance.snapshot().consumers.composer
+    let notified = 0, subscriptions = 0
+    vi.stubGlobal('__agentmuxRetainedListener', (action: string, kind: string) => {
+      if (kind === 'composer') action === 'notify' ? notified++ : subscriptions++
+    })
+    try { await act(async () => useAppStore.getState().activateTab('workspace', 'group', path, 'local')) }
+    finally { Reflect.deleteProperty(globalThis, '__agentmuxRetainedListener') }
+    expect(useAppStore.getState().lastActiveFileByWorkspace.workspace).toBe(path)
+    const after = rendererPerformance.snapshot().consumers.composer
+    const delta = (key: keyof typeof before) => ({
+      checks: after[key].checks - before[key].checks, changes: after[key].changes - before[key].changes,
+      commits: after[key].commits - before[key].commits
+    })
+    const current = editors()
+    expect(current).toHaveLength(original.length)
+    const remounts = current.filter((editor, index) => editor !== original[index]).length
+    const cost = { notified, subscriptions, remounts, hidden: delta('hidden'), visible: delta('visible') }
+    console.log('ACTIVE_FILE ' + JSON.stringify({ count, path, ...cost }))
+    return cost
+  }
+  const quiet = { checks: 0, changes: 0, commits: 0 }
+  expect(await switchFile('next.ts')).toEqual({ notified: 0, subscriptions: 0, remounts: 0, hidden: quiet, visible: quiet })
+  await dom.render(scene(1))
+  const visibleReference = () => dom.container.querySelector('section:not([hidden]) button[aria-label="Reference next.ts"]')
+  expect(visibleReference()).not.toBeNull()
+  const live = await switchFile('first.ts')
+  expect(live).toMatchObject({ notified: 1, subscriptions: 0, remounts: 0, hidden: quiet, visible: { changes: 1, commits: 0 } })
+  expect(live.visible.checks).toBeGreaterThan(0)
+  expect(visibleReference()).toBeNull()
+  expect(refs('first.ts')).toHaveLength(1)
+  expect(refs('unrelated.ts')).toHaveLength(count)
+  await act(async () => useAppStore.setState({ lastActiveFileByWorkspace: { other: 'unrelated.ts' } }))
+  expect(refs('first.ts')).toHaveLength(0)
+  await dom.render(scene(count))
+  expect(refs('first.ts')).toHaveLength(0)
+  expect(editors()[0]).toBe(original[0])
+  expect(original[0]!.textContent).toBe('Original draft')
+  expect(useAppStore.getState().sessions[0]).toBe(local[0])
+})
+
+it('the active-file shortcut reads its expanded row, keeps attachments and inserts the revealed resource', async () => {
+  const session = composerSession()
+  useAppStore.setState({ sessions: [session], lastActiveFileByWorkspace: {},
+    config: { ...composerConfig, messageToolInitialLayout: 'one-line' } })
+  const render = (visible: boolean) => dom.render(<AgentSessionComposer sessionId={session.id} visible={visible} />)
+  const choose = (workspace?: string) => act(async () => useAppStore.setState({ lastActiveFileByWorkspace: { workspace } }))
+  const reference = (path: string) => `button[aria-label="Reference ${path}"]`
+  await render(true)
+  const editor = dom.container.querySelector('.ProseMirror')
+  expect(editor).not.toBeNull()
+  const before = rendererPerformance.snapshot().consumers.composer
+  await choose('before.ts')
+  expect(rendererPerformance.snapshot().consumers.composer).toEqual(before)
+  await dom.click('button[aria-label="Show the message tool row"]')
+  expect(dom.container.querySelector(reference('before.ts'))).not.toBeNull()
+  await choose()
+  expect(dom.container.querySelector(reference('before.ts'))).toBeNull()
+  expect(dom.container.querySelector('button[aria-label="Reference files for the Agent to read"]')).not.toBeNull()
+  await choose('assets/original.ts')
+  await dom.click(reference('assets/original.ts'))
+  const draft = dom.draft()!
+  expect(expandSemanticReferences(draft)).toContain('@assets/original.ts')
+  await render(false)
+  await choose('src/latest.ts')
+  await render(true)
+  expect(dom.draft()).toBe(draft)
+  expect(dom.container.querySelector(reference('assets/original.ts'))).toBeNull()
+  await dom.click(reference('src/latest.ts'))
+  const submitted = expandSemanticReferences(dom.draft()!)
+  expect(submitted).toContain('Keep my draft')
+  expect(submitted).toContain('@assets/original.ts')
+  expect(submitted).toContain('@src/latest.ts')
+  expect(submitted).not.toContain('before.ts')
+  expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
 })
 
 it('retained configuration resolves tool and mounted Source file references on their original Hosts', async () => {
