@@ -43,7 +43,9 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
       if (home?.checkVisibility()) {
         const browser = visible('[data-browser-surface]', home);
         const frame = visible('.browser-start-page', home) ? 'start' : visible('.launch-surface', home) ? 'launcher'
-          : visible('[data-survey-opening-page]', home) ? 'opening' : browser ? 'browser:' + browser.dataset.browserSurface : 'empty';
+          : visible('[data-survey-opening-page]', home) ? 'opening' : browser ? 'browser:' + browser.dataset.browserSurface
+          : visible('[data-browser-module-pending]', home) ? 'pending-controls'
+          : 'empty';
         if (probe.frames.at(-1) !== frame) probe.frames.push(frame);
       }
       if (probe.active) requestAnimationFrame(sample);
@@ -159,9 +161,13 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
     assert.equal(receipt.ipc.filter((entry: { channel: string }) => entry.channel === 'browser:create').length, creates)
     assert.equal(receipt.ipc.filter((entry: { channel: string }) => entry.channel === 'browser:navigate').length, navigations)
 
+    assert.deepEqual(await labels(), ['Today'], 'Fresh pages appear together under the local day by default')
+    await capture('day', 'light', 1180, 800)
     await click('[aria-label="Settings"]')
     await click('[data-settings-target="survey"]')
     await click('[aria-label="Group saved webpages"]')
+    await wait('document.querySelector("[role=option][data-value=day]")?.checkVisibility()')
+    await capture('day-options', 'light', 1180, 800)
     await click('[role="option"][data-value="time"]')
     await wait('Boolean(document.querySelector("[aria-label=\\"Minutes between webpage groups\\"]"))')
     await capture('settings', 'light', 1180, 800)
