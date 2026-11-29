@@ -831,7 +831,7 @@ function observeSourceProjectionAdditions(tabs, receipts = []) {
 }
 
 /** Actual loaded identity and complete Store topology, not process appearance. */
-async function qualifyUi(appPath, before, { outgoing = false, progress }) {
+async function qualifyUi(appPath, before, { outgoing = false, progress, settled }) {
   const { observeUiClient, requireOutgoingWorkbenchStorage } = await import('./package-runtime-upgrade.mjs')
   const observation = await progress.inspect(() => observeUiClient(appPath))
   let changedWorkbenchFields
@@ -869,6 +869,7 @@ async function qualifyUi(appPath, before, { outgoing = false, progress }) {
         // A Region that had no confirmed Run before the update has no identity to compare; it is
         // reported as unconfirmed in the receipt rather than turning a restored workbench into a failure.
         if ((region.kind === 'agent' || region.kind === 'terminal') && region.processState === 'running' && region.control) {
+          if (region.control.hostId === 'local' && settled?.has(region.control.run.runId)) continue
           assert(restored && restored.kind === region.kind && restored.control && region.control &&
             restored.control.run.runId === region.control.run.runId && restored.control.hostId === region.control.hostId,
           'An original healthy Run is not yet available in its restored Region.')
@@ -904,14 +905,14 @@ async function qualifyOutgoingUi(appPath) {
   })
 }
 
-async function awaitUiActivation(appPath, before, runtimePlan = null) {
+async function awaitUiActivation(appPath, before, runtimePlan = null, settled = null) {
   const { confirmUiRuntime, assertUiRuntimeObservation, confirmUiTerminalRebindings } = await import('./package-runtime-upgrade.mjs')
   const deadline = Date.now() + GUI_STARTUP_HANG_GUARD_MS
   return reportGuiQualification('installed-gui', async progress => {
     let lastError, continuity = { before, after: null }
     do {
       try {
-        const { observation: observed, workbenchContinuity } = await qualifyUi(appPath, before, { progress })
+        const { observation: observed, workbenchContinuity } = await qualifyUi(appPath, before, { progress, settled })
         continuity = { before, after: observed }
         progress.checking('runtime-continuity')
         const confirmation = runtimePlan ? await confirmUiRuntime(runtimePlan) : null
@@ -945,9 +946,9 @@ async function signedSourceIdentity(appPath) {
 
 export async function installApplication(appPath, { intent = installIntent, homeDirectory = homedir(),
   quit = quitInstalledApplication, launch: launchApp = relaunchInstalledApplication, preparedApplicationPath = null,
-  coldRuntime = coldRuntimeRequested, reviewedRuntime, installationPath = canonicalInstallPath(homeDirectory), runtimeEnvironment } = {}) {
+  coldRuntime = coldRuntimeRequested, reviewedRuntime, confirmRestart, installationPath = canonicalInstallPath(homeDirectory), runtimeEnvironment } = {}) {
   const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
-    prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion, unconfirmedRunRegions } = await import('./package-runtime-upgrade.mjs')
+    requestRuntimeRestart, stopAndPrepareRestart, prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion, unconfirmedRunRegions } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
   assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
@@ -987,10 +988,6 @@ export async function installApplication(appPath, { intent = installIntent, home
     ])
     if (updateRoute({ shell: '', ctxmux: currentRuntime }, { shell: '', ctxmux: candidateRuntime }) === 'runtime-review') {
       runtimeChanged = true
-      // Review records the release boundary. Actual same-Runtime planned-exec
-      // confirmation below is required before the new GUI can start.
-      assert(intent === 'ui-only' || reviewedRuntime || runtimeReviewArgument,
-        'CtxMux runtime differs; record its same-Runtime planned-exec review and pass --runtime-reviewed=<path>. No running application was changed.')
       if (intent === 'full') await readRuntimeReview()
     }
   }
@@ -1076,7 +1073,11 @@ export async function installApplication(appPath, { intent = installIntent, home
           await readRuntimeReview()
         } else if (image.status === 'unknown') native = { status: 'unknown', reason: image.reason }
       }
-      if (checkFullRuntime) runtimeUpgrade = await prepareRuntimeUpgrade(outgoingApp, next, { ...await runtimeOptions(), reviewedOutgoingArtifact })
+      if (checkFullRuntime) {
+        runtimeUpgrade = await prepareRuntimeUpgrade(outgoingApp, next, { ...await runtimeOptions(), reviewedOutgoingArtifact,
+          ...(!coldRuntime && !coldConversion ? { confirmRestart: confirmRestart ?? requestRuntimeRestart } : {}) })
+        if (runtimeUpgrade?.kind === 'pending-restart' && before) before = await qualifyOutgoingUi(currentPath)
+      }
       if (intent === 'ui-only' || before && !runtimeUpgrade && !coldRuntime) uiRuntime = await prepareUiRuntime(outgoingApp, next, before, await runtimeOptions())
       if (intent === 'ui-only') native = { status: 'deferred', reason: uiRuntime
         ? 'Explicit UI-only transaction; the existing Runtime is retained without a Native upgrade.'
@@ -1097,7 +1098,9 @@ export async function installApplication(appPath, { intent = installIntent, home
       async function preCutoverFailure(error, stage, restoreDirectory) {
         const ui = { status: 'not-started', error: error.message, failure: { stage, reason: error.message } }
         let recoveryStage = 'restore-original-app-directory'
+        if (runtimeUpgrade?.shutdownRequested) native = { status: 'unknown', reason: error.message }
         try {
+          if (runtimeUpgrade?.kind === 'cold-conversion') await closeRuntimeUpgrade(runtimeUpgrade)
           if (restoreDirectory) {
             await restoreDirectory()
             recoveryStage = 'confirm-original-ui-runtime'
@@ -1124,6 +1127,11 @@ export async function installApplication(appPath, { intent = installIntent, home
         }
         stage = 'stop-semantic-host'
         await stopSemanticHostForInstall(semanticHost)
+        if (runtimeUpgrade?.kind === 'pending-restart') {
+          stage = 'stop-and-verify-original-runtime'
+          runtimeUpgrade = await stopAndPrepareRestart(runtimeUpgrade)
+          native = { status: 'stopped', stopped: runtimeUpgrade.stopped, previousStateDirectory: runtimeUpgrade.staged }
+        }
         stage = 'confirm-ui-runtime'
         if (uiRuntime) await confirmUiRuntime(uiRuntime)
       } catch (error) {
@@ -1159,7 +1167,7 @@ export async function installApplication(appPath, { intent = installIntent, home
           if (coldPlan) process.stdout.write(`cold_runtime_cutover=${JSON.stringify({
             application: destination, candidate: next, previous: previousInstall,
             stateDirectory: coldPlan.source, alternateStateDirectory: coldPlan.staged,
-            runtimeId: coldPlan.review.conversion.runtime_id
+            runtimeId: coldPlan.runtimeId
           })}\n`)
           stage = 'retain-original-app'
           cutoverStarted = true
@@ -1286,9 +1294,14 @@ export async function installApplication(appPath, { intent = installIntent, home
         stage = 'launch-candidate-app'
         relaunched = await launch(destination)
         stage = 'observe-candidate-workbench'
-        const activation = await awaitUiActivation(destination, before, uiRuntime ?? (coldPlan ? null : runtimeUpgrade))
+        const activation = await awaitUiActivation(destination, before, uiRuntime ?? (coldPlan ? null : runtimeUpgrade),
+          coldPlan?.restart ? new Set(coldPlan.originalRuns.map(run => run.id)) : null)
         observed = activation.observation; terminalRebindings = activation.terminalRebindings; workbenchContinuity = activation.workbenchContinuity
-        if (coldPlan) native = { status: 'committed', coldConversion: await confirmColdRuntimeConversion(coldPlan, destination) }
+        if (coldPlan) {
+          stage = 'confirm-cold-runtime'
+          const receipt = await confirmColdRuntimeConversion(coldPlan, destination)
+          native = { status: 'committed', ...(coldPlan.restart ? { restart: receipt } : { coldConversion: receipt }) }
+        }
         stage = 'confirm-semantic-host-reload'
         await confirmSemanticHostReload(semanticHost, destination)
       } catch (error) {

@@ -982,8 +982,96 @@ export async function confirmUiTerminalRebindings(plan, confirmation, originalOb
   })
 }
 
+function needsRestart({ source, target, compatible }) {
+  return !compatible && source.contract && target.contract &&
+    source.contract.stateSchema === target.contract.stateSchema
+}
+
+async function verifiedRestart(old, candidate, source, runtimeEnvironment, live) {
+  const { prepareColdRuntimeRestart } = await import('./package-cold-runtime-conversion.mjs')
+  const plan = await prepareColdRuntimeRestart(old, candidate, source.contract.stateSchema,
+    async (left, right, temporary, runtimeId) => {
+      fail(!live || runtimeId === live.runtime.runtimeId, 'The stopped store belongs to a different Runtime.')
+      const original = await inspectColdStore(old, left, temporary, 'old', runtimeId, true)
+      const recovered = await inspectColdStore(candidate, right, temporary, 'new', runtimeId, true)
+      fail(isDeepStrictEqual(original, recovered), 'The restart changed a Run outcome, output boundary or retained replay.')
+      const byId = new Map(original.map(run => [run.id, run]))
+      for (const { id, outputBytes } of live?.running ?? []) {
+        const run = byId.get(id)
+        fail(run?.state.type === 'exited' && run.committed >= outputBytes,
+          'The original Runtime did not confirm an approved Run exit and its published output: ' + id)
+      }
+      return original
+    })
+  return { ...plan, runtimeEnvironment, stopped: live?.running.map(run => run.id) ?? [] }
+}
+
+export async function requestRuntimeRestart({ from, to, runtimeId, count }) {
+  const message = '本机后台协议 ' + from + ' → ' + to + '，无法在线交接。\n' +
+    '将停止本机后台当前运行的 ' + count + ' 个任务，未完成的操作可能中断。请先保存工作。\n\n' +
+    '安装器将备份并核对历史，升级后重开原工作面。中断的任务需从原会话继续。\n' +
+    '后台 ' + runtimeId
+  const { stdout } = await exec('/usr/bin/osascript', ['-e', 'on run argv', '-e', 'activate',
+    '-e', 'display dialog (item 1 of argv) with title "升级 AgentMux 后台" buttons {"取消", "停止任务并升级"} default button 1 with icon caution',
+    '-e', 'return button returned of result', '-e', 'end run', '--', message])
+  return stdout.trim() === '停止任务并升级'
+}
+
+async function approveRestart(old, candidate, source, target, owner, runtimeEnvironment, confirmRestart) {
+  // A task owned by this daemon cannot finish installing after shutdown.
+  for (let pid = process.ppid; pid > 1;) {
+    fail(pid !== owner.pid, 'Run the full installer independently of this Runtime via the login session (launchd).')
+    const { stdout } = await exec('/bin/ps', ['-p', String(pid), '-o', 'ppid='])
+    pid = Number(stdout.trim())
+    fail(Number.isSafeInteger(pid) && pid >= 0, 'Installer process ancestry is unavailable.')
+  }
+  const temporary = await mkdtemp(join(tmpdir(), 'amx-restart-sdk-'))
+  try {
+    const oldSdk = await extractSdk(old, join(temporary, 'old'))
+    await extractSdk(candidate, join(temporary, 'new'))
+    const before = await inspect(oldSdk, old.socketPath)
+    fail(before.runtime.runtimeIdPersistence === 'state_dir' && before.protocol === source.protocol &&
+      before.runtime.protocolGeneration === source.protocol && before.runtime.capabilities['native.recoverable_stop'] >= 1 &&
+      owner.state.directory === await realpath(old.stateDirectory), 'The persistent Runtime or its shutdown contract is unconfirmed.')
+    assertServingOwner(owner, await processOwner(old.socketPath, old))
+    const approved = await confirmRestart({ from: source.protocol, to: target.protocol,
+      runtimeId: before.runtime.runtimeId, count: before.running.length })
+    fail(approved === true, 'Runtime restart cancelled. The existing application and tasks are still running.')
+    return { kind: 'pending-restart', old, candidate, source, owner, before, runtimeEnvironment, oldSdk, temporary }
+  } catch (error) {
+    await rm(temporary, { recursive: true, force: true })
+    throw error
+  }
+}
+
+export async function stopAndPrepareRestart(plan) {
+  const { old, candidate, source, owner, before, oldSdk, runtimeEnvironment } = plan
+  try {
+    const live = await inspect(oldSdk, old.socketPath)
+    const approved = new Map(before.running.map(run => [run.id, run.pid]))
+    fail(live.runtime.runtimeId === before.runtime.runtimeId && live.runtime.daemonInstanceId === before.runtime.daemonInstanceId &&
+      live.running.every(run => approved.has(run.id) && approved.get(run.id) === run.pid),
+    'The Runtime or active tasks changed after confirmation. Retry the full installation to review current tasks.')
+    assertServingOwner(owner, await processOwner(old.socketPath, old))
+    // Native SIGINT drains writes and settles POSIX sessions. A timeout never
+    // authorizes a second signal, escalation, or a new empty Runtime.
+    process.kill(owner.pid, 'SIGINT')
+    plan.shutdownRequested = true
+    const deadline = Date.now() + 90_000
+    for (;;) {
+      try { process.kill(owner.pid, 0) } catch (error) {
+        if (error.code === 'ESRCH') break
+        throw error
+      }
+      fail(Date.now() < deadline, 'Native shutdown is unconfirmed. Inspect the original Runtime before retrying.')
+      await sleep(200)
+    }
+    return await verifiedRestart(old, candidate, source, runtimeEnvironment, live)
+  } finally { await closeRuntimeUpgrade(plan) }
+}
+
 /** Preflight before closing the GUI. Never signals or starts a Runtime. */
-export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly = false, runtimeEnvironment, reviewedOutgoingArtifact, coldConversion } = {}) {
+export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly = false, runtimeEnvironment, reviewedOutgoingArtifact, coldConversion, confirmRestart } = {}) {
   const candidate = await artifact(candidateApp, runtimeEnvironment)
   let old = currentApp === candidateApp ? candidate : currentApp ? await artifact(currentApp, runtimeEnvironment) : null
   if (coldConversion) {
@@ -1031,6 +1119,11 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
     'Cold Runtime installation changes the durable Runtime address. No application was changed.')
   const liveness = await probeSocketLiveness(candidate.socketPath)
   if (liveness === 'dead') {
+    if (confirmRestart && old && !coldOnly && old.daemonSha256 !== candidate.daemonSha256 &&
+      await lstat(candidate.stateDirectory).then(() => true, error => { if (error.code !== 'ENOENT') throw error })) {
+      const pair = await handoffPair(old, candidate)
+      if (needsRestart(pair)) return verifiedRestart(old, candidate, pair.source, runtimeEnvironment)
+    }
     await qualifyColdState(old, candidate, coldOnly)
     return null
   }
@@ -1056,6 +1149,8 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
   assertServingOwner(observed, owner)
   fail(observed.imageIdentity.cdHash === owner.imageIdentity.cdHash, 'The serving Runtime image changed during upgrade preparation.')
   const { source, target, compatible } = await handoffPair(old, candidate)
+  if (confirmRestart && needsRestart({ source, target, compatible }))
+    return approveRestart(old, candidate, source, target, owner, runtimeEnvironment, confirmRestart)
   if (!compatible) throw Object.assign(new Error(
     `Runtime handoff is unsupported: ${handoffWriter(source)} -> ${handoffWriter(target)}. ` +
     `Source protocol ${source.protocol}, target protocol ${target.protocol}. ` +
@@ -1207,7 +1302,7 @@ export async function closeRuntimeUpgrade(plan) {
 
 /** Confirm the actual canonical listener after a reviewed cold exchange. */
 export async function confirmColdRuntimeConversion(plan, currentApp) {
-  const { review, source, targetLock } = plan
+  const { source, targetLock } = plan
   const candidate = await artifact(currentApp, plan.runtimeEnvironment)
   fail(candidate.manifestSha256 === plan.candidate.manifestSha256 && candidate.socketPath === plan.candidate.socketPath,
     'The canonical application is not the reviewed cold Runtime candidate.')
@@ -1221,7 +1316,7 @@ export async function confirmColdRuntimeConversion(plan, currentApp) {
     const read = (stage, target, operation) => inspectRead(stage, candidate.socketPath, target, operation)
     const endpoint = new CtxmuxClient({ socketPath: candidate.socketPath })
     const runtime = await read('converted runtimeInfo', {}, () => endpoint.runtimeInfo())
-    fail(runtime.runtimeId === review.conversion.runtime_id && runtime.runtimeIdPersistence === 'state_dir' &&
+    fail(runtime.runtimeId === plan.runtimeId && runtime.runtimeIdPersistence === 'state_dir' &&
       runtime.protocolGeneration === candidate.manifest.product.protocol,
     'The cold startup did not resume the reviewed durable Runtime.')
     const client = new CtxmuxClient({ socketPath: candidate.socketPath, expectedRuntimeIdentity: runtime })
@@ -1234,6 +1329,7 @@ export async function confirmColdRuntimeConversion(plan, currentApp) {
     }
     assertServingOwner(owner, await processOwner(candidate.socketPath, candidate))
     return { runtimeId: runtime.runtimeId, daemonInstanceId: runtime.daemonInstanceId,
+      ...(plan.restart ? { stopped: plan.stopped, stateSha256: plan.digest } : {}),
       daemonPid: owner.pid, originalRuns: plan.originalRuns.length, previousStateDirectory: plan.staged }
   } finally { await rm(temporary, { recursive: true, force: true }) }
 }

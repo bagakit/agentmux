@@ -9,7 +9,7 @@ import { installedUpdateRoute, runtimeReviewMessage } from './local-update-route
 async function selectAfterBuild() {
   const candidate = JSON.parse(await readFile(join(import.meta.dirname, '../out/renderer/release.json'), 'utf8'))
   const installed = canonicalInstallPath(homedir())
-  let route = await installedUpdateRoute(installed, candidate)
+  let route = await installedUpdateRoute(installed, candidate, { full: true })
   if (route === 'renderer') {
     const { inspectInstalledRuntimeImage } = await import('./package-runtime-upgrade.mjs')
     const image = await inspectInstalledRuntimeImage(installed)

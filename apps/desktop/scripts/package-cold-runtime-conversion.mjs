@@ -41,13 +41,14 @@ async function confirmLease(directory, owner) {
   'A state directory or its Native lock changed during cold installation.')
 }
 
-async function seal(directory) {
+async function seal(directory, nativeOnly = false) {
   const hash = createHash('sha256')
   async function visit(parent, prefix) {
     const entries = await readdir(parent, { withFileTypes: true })
     entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
     for (const entry of entries) {
       const path = join(parent, entry.name), name = prefix + entry.name
+      if (nativeOnly && name === 'hooks') continue // Core-owned, never opened or moved by a same-schema restart.
       if (entry.isDirectory()) {
         hash.update(JSON.stringify(['directory', name]))
         await visit(path, name + '/')
@@ -210,7 +211,7 @@ export async function prepareColdRuntimeConversion(old, candidate, review, verif
   const staged = resolve(review.target.stateDirectory)
   assert(dirname(staged) === dirname(source) && staged !== source,
     'The verified converted state must be a separate sibling of the original Runtime directory.')
-  const plan = { kind: 'cold-conversion', old, candidate, review, source, staged, owners: [], swapped: false }
+  const plan = { kind: 'cold-conversion', old, candidate, runtimeId: review.conversion.runtime_id, review, source, staged, owners: [], swapped: false }
   try {
     plan.owners.push(await lease(source))
     plan.owners.push(await lease(staged))
@@ -236,12 +237,55 @@ export async function prepareColdRuntimeConversion(old, candidate, review, verif
   }
 }
 
+// A rejected exec handoff says nothing about opening a stopped database.
+// Keep the canonical directory and its Core-owned hooks in place. The backup
+// and each verifier get separate inodes, including their own Native lock.
+export async function prepareColdRuntimeRestart(old, candidate, schema, verifyInventory) {
+  assert(old.stateDirectory === candidate.stateDirectory && old.socketPath === candidate.socketPath &&
+    await probeSocketLiveness(old.socketPath) === 'dead', 'The original Runtime address is still in use or changed.')
+  const source = join(await realpath(dirname(old.stateDirectory)), basename(old.stateDirectory))
+  const owner = await lease(source)
+  const plan = { kind: 'cold-conversion', restart: true, old, candidate, source, owners: [owner], swapped: false,
+    targetLock: { device: String(owner.lock.dev), inode: String(owner.lock.ino) } }
+  try {
+    plan.digest = await seal(source, true)
+    plan.staged = await mkdtemp(join(dirname(source), '.ctxmux-backup-'))
+    const options = { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE }
+    await cp(source, plan.staged, { ...options, filter: path => path !== join(source, 'hooks') })
+    assert(await seal(plan.staged) === plan.digest, 'The original Runtime backup differs from the stopped store.')
+    const temporary = await mkdtemp('/private/tmp/amx-restart-')
+    try {
+      const left = join(temporary, 'source'), right = join(temporary, 'target')
+      for (const directory of [left, right]) {
+        await cp(plan.staged, directory, options)
+        assert(await seal(directory) === plan.digest, 'A private restart copy differs from the stopped store.')
+      }
+      const metadata = coldDatabaseMetadata(join(left, 'state.sqlite3'))
+      assert(metadata.schema === schema, 'The stopped Runtime requires a Native schema conversion.')
+      plan.runtimeId = metadata.runtimeId
+      plan.originalRuns = await verifyInventory(left, right, temporary, metadata.runtimeId)
+    } finally { await rm(temporary, { recursive: true, force: true }) }
+    await confirmLease(source, owner)
+    return plan
+  } catch (error) {
+    await owner.file.close()
+    if (plan.staged) await rm(plan.staged, { recursive: true, force: true })
+    throw error
+  }
+}
+
 /** Swap under both Native locks. The canonical address never names an empty path. */
 export async function exchangeColdRuntimeState(plan) {
   assert(await probeSocketLiveness(plan.old.socketPath) === 'dead',
     'A Runtime listener appeared before exchanging the reviewed state directories.')
   const [source, staged] = plan.swapped ? [...plan.owners].reverse() : plan.owners
   await confirmLease(plan.source, source)
+  if (plan.restart) {
+    assert(await seal(plan.source, true) === plan.digest && await seal(plan.staged) === plan.digest,
+      'The stopped Runtime or its backup changed after verification.')
+    await confirmLease(plan.source, source)
+    return
+  }
   await confirmLease(plan.staged, staged)
   // Hooks belong to Core, outside the Native converter's schema. Carry
   // them forward only after the old Host has closed, never overwrite the
@@ -256,7 +300,13 @@ export async function exchangeColdRuntimeState(plan) {
       await cp(hooks, next, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
       assert(await probeSocketLiveness(plan.old.socketPath) === 'dead', 'Runtime returned during Hook transfer.')
       await confirmLease(plan.source, source)
-      await confirmLease(plan.staged, staged)
+      if (plan.restart) {
+    assert(await seal(plan.source, true) === plan.digest && await seal(plan.staged) === plan.digest,
+      'The stopped Runtime or its backup changed after verification.')
+    await confirmLease(plan.source, source)
+    return
+  }
+  await confirmLease(plan.staged, staged)
     }
   }
   const koffi = requireNative('koffi')
