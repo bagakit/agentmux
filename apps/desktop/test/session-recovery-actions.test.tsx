@@ -123,7 +123,7 @@ describe('actual SessionPane explicit recovery actions', () => {
   })
   it('opens, selects and cancels without any create or send; native restore missing identity remains explicit', async () => {
     await mount(); const restore = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.includes('Re-read original'))!
-    expect(restore.disabled).toBe(false); expect(dom.container.textContent).toContain('without restarting the Agent or resending messages'); expect(dom.container.textContent).not.toContain('never recorded')
+    expect(restore.disabled).toBe(false); expect(dom.container.textContent).toContain('Recovery identity is unconfirmed.'); expect(dom.container.textContent).not.toContain('never recorded')
     const takeoverTrigger = dom.container.querySelector<HTMLButtonElement>('[data-takeover-session-id="original"][data-takeover-region-id="original-region"]')!
     expect(takeoverTrigger).not.toBeNull(); takeoverTrigger.focus()
     await button('Take over'); expect(document.querySelector('.session-takeover')).not.toBeNull()
@@ -837,17 +837,20 @@ describe('a Session Core holds no native conversation for', () => {
   })
   it.each(['local', 'remote'] as const)('keeps the original %s execution after its presentation moved to another directory', async hostId => {
     const executorId = hostId === 'remote' ? 'remote-only' : 'codex', cwd = _hygiene_fixturePath('original-execution')
+    const launchOptions = { sandbox: 'read-only' }
     useAppStore.setState(state => ({ config: { ...state.config!,
       hosts: [...state.config!.hosts, { id: 'remote', kind: 'ssh', label: 'Remote', hostname: 'fixture.invalid' }],
       workspaces: [...state.config!.workspaces, { id: 'execution', hostId, name: 'Original execution', path: cwd, kind: 'folder' }] },
       sessions: state.sessions.map(session => session.id === 'original' && session.kind === 'agent' ? { ...session, hostId, executorId,
-        workspacePath: cwd, control: { ...session.control, hostId } } : session) }))
+        workspacePath: cwd, control: { ...session.control, hostId }, launchOptions,
+        ...(hostId === 'remote' ? { creation: { createOperationId: 'remote-original-create', initialPrompt: 'confirmed' as const, executorRevision: 'original-executor-revision' } } : {}) } : session) }))
     // Both scenarios display in the local Project; one differs in cwd and the other also in Host.
     const state = useAppStore.getState(), originalTab = state.tabs['original-tab'], drafts = state.agentComposerDrafts
     await mount(); await button('Start a new conversation here')
     await vi.waitFor(() => expect(api.sessions.launchAgent).toHaveBeenCalledTimes(1))
     const input = vi.mocked(api.sessions.launchAgent).mock.calls[0]![0]
-    expect(input).toMatchObject({ executorId, hostId, workspacePath: cwd })
+    expect(input).toMatchObject({ executorId, hostId, workspacePath: cwd, launchOptions })
+    expect(input.executorRevision).toBe(hostId === 'remote' ? 'original-executor-revision' : undefined)
     expect(input.prompt).toBeUndefined(); expect(input.agentMuxNote).toBeUndefined()
     const binding = Object.values(useAppStore.getState().spatialRequests)[0]!
     expect(binding).toMatchObject({ executionHostId: hostId, recovery: { hostId, agentSessionId: 'original', executorId } })
@@ -870,11 +873,47 @@ describe('a Session Core holds no native conversation for', () => {
     preserved(originalTab, drafts)
     changed.mockRestore()
   })
-  it('keeps the re-read path for a Session whose identity is only unconfirmed', async () => {
-    useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'original' ? { ...session,
-      status: { ...session.status, continuityReason: 'native-handle-unavailable' as const } } : session) }))
+})
+
+describe('ended Run with an unconfirmed original recovery identity', () => {
+  it.each(['confirmed', 'unknown'] as const)('can re-read original and start separately with %s original input delivery', async initialPrompt => {
+    const original = { ...useAppStore.getState().sessions.find(item => item.id === 'original')!, creation: { createOperationId: 'failed-original-create', initialPrompt } }
+    useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === original.id ? original : item) }))
+    const saved = useAppStore.getState(), before = saved.tabs['original-tab'], draft = saved.agentComposerDrafts
+    const recover = vi.spyOn(api.sessions, 'recover'), submit = vi.spyOn(api.sessions, 'submitPrompt'), write = vi.spyOn(api.sessions, 'write')
     await mount()
-    const labels = [...dom.container.querySelectorAll('button')].map(item => item.textContent?.trim())
-    expect(labels).toContain('Re-read original'); expect(labels).not.toContain('Start a new conversation here')
+    expect(dom.container.textContent).toContain('Agent process exited')
+    expect(dom.container.textContent).toContain('Recovery identity is unconfirmed.')
+    expect(dom.container.textContent).not.toContain('No conversation to continue')
+    await button('Re-read original')
+    expect(api.sessions.refresh).toHaveBeenCalledExactlyOnceWith(original.control)
+    expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+    await button('Start a new conversation here')
+    await vi.waitFor(() => expect(api.sessions.launchAgent).toHaveBeenCalledTimes(1))
+    const input = vi.mocked(api.sessions.launchAgent).mock.calls[0]![0]
+    expect(input).toMatchObject({ hostId: 'local', executorId: 'codex', workspacePath: original.workspacePath })
+    expect(input.agentSessionId).not.toBe(original.id)
+    expect(input.prompt).toBeUndefined(); expect(input.agentMuxNote).toBeUndefined()
+    expect(recover).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled(); expect(write).not.toHaveBeenCalled()
+    expect(useAppStore.getState().sessions.find(item => item.id === 'original')).toMatchObject({ control: original.control, creation: original.creation })
+    preserved(before, draft)
+  })
+
+  it.each(['running', 'unobserved'] as const)('offers no new conversation based on stale recovery status when the original Run is %s', async availability => {
+    useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === 'original' ? { ...item,
+      ...(availability === 'running' ? { processState: 'running' as const } : { runUnobserved: true as const }) } : item) }))
+    await mount()
+    expect(dom.container.textContent).not.toContain('Start a new conversation here')
+    expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+  })
+
+  it('reports a distinct tool Workspace requirement without starting an ordinary Agent', async () => {
+    useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === 'original' && item.kind === 'agent' ? { ...item,
+      toolExecution: { bindingId: 'original-tool-grant', resourceHostId: 'original-tool-host', resourceRuntimeId: 'original-tool-runtime', workspacePath: item.workspacePath } } : item) }))
+    await mount(); await button('Start a new conversation here')
+    expect(dom.container.textContent).toContain('uses a separate tool Workspace')
+    expect(dom.container.textContent).toContain('Re-read original')
+    expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+    expect(useAppStore.getState().spatialRequests).toEqual({})
   })
 })

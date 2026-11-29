@@ -42,7 +42,7 @@ describe('continuity failure classes', () => {
     expect(notice?.remedy).toEqual({ kind: 'refresh' })
     expect(continuityRefreshEnabled(notice)).toBe(true)
     expect(continuityRetryEnabled(notice)).toBe(false)
-    expect(notice?.reason).toBe('Recovery identity is not confirmed. The original Session, output and draft are kept.')
+    expect(notice?.reason).toBe('Recovery identity is unconfirmed. The original Session, output and draft are kept.')
   })
 
   it('says only what Core knows when it holds no native conversation to continue, and offers a new one', () => {
