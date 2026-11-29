@@ -2243,6 +2243,7 @@ export type AgentMuxDesktopApi = {
     list(): Promise<AgentCatalogEntry[]>
     templateCatalog(): Promise<AgentCatalogEntry[]>
     forHost(hostId: string): Promise<AgentMuxRpcResult<'agent.provider.ls'>>
+    probe(input: AgentMuxRpcParams<'agent.provider.probe'>): Promise<AgentMuxRpcResult<'agent.provider.probe'>>
     listHookScopes(input: AgentMuxRpcParams<'settings.providers.hooks-list'>): Promise<AgentMuxRpcResult<'settings.providers.hooks-list'>>
     inspectHookScope(input: AgentMuxRpcParams<'settings.providers.hooks-inspect'>): Promise<AgentMuxRpcResult<'settings.providers.hooks-inspect'>>
     updateHookScope(input: AgentMuxRpcParams<'settings.providers.hooks-update'>): Promise<AgentMuxRpcResult<'settings.providers.hooks-update'>>

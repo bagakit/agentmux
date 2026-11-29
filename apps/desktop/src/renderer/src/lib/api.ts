@@ -1053,6 +1053,7 @@ const mockApi: AgentMuxDesktopApi = {
       if (!mockConfig.hosts.some(host => host.id === hostId)) throw new Error('The selected Preview Host is unavailable.')
       return { routeHostId: hostId, runtimeId: null, observedAt: Date.now(), catalog: await mockProviderCatalog() }
     },
+    probe: async () => { throw new Error('Check ACP on the executing Host in Desktop.') },
     listHookScopes: async () => { throw new Error('Hook scopes are available on the executing Host.') },
     inspectHookScope: async () => { throw new Error('Hook checks are available on the executing Host.') },
     updateHookScope: async () => { throw new Error('Hook updates are available on the executing Host.') },

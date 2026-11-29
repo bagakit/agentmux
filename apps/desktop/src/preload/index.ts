@@ -655,6 +655,7 @@ const api: AgentMuxPreloadApi = {
       ? ipcRenderer.invoke('providers:list') : ipcRenderer.invoke('providers:list', options),
     forHost: hostId => ipcRenderer.invoke('providers:forHost', hostId),
     templateCatalog: () => ipcRenderer.invoke('providers:templateCatalog'),
+    probe: async input => unwrapSessionInputOperationResult(await ipcRenderer.invoke('providers:probe', input)),
     listHookScopes: async input => unwrapSessionInputOperationResult(await ipcRenderer.invoke('providers:listHookScopes', input)),
     inspectHookScope: async input => unwrapSessionInputOperationResult(await ipcRenderer.invoke('providers:inspectHookScope', input)),
     updateHookScope: async input => unwrapSessionInputOperationResult(await ipcRenderer.invoke('providers:updateHookScope', input)),

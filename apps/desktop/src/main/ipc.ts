@@ -2107,6 +2107,8 @@ export async function registerIpc(args: {
     return { since, activity: await callUserRpc('agent.recovery.activity', { hostId, since }) }
   })
   handleWithEvent('providers:forHost', (_event, hostId: string) => callUserRpc('agent.provider.ls', { hostId }))
+  handleWithEvent('providers:probe', (_event, input: import('@agentmux/core').AgentMuxRpcParams<'agent.provider.probe'>) =>
+    sessionInputOperationResult(() => callUserRpc('agent.provider.probe', input)))
   handleWithEvent('providers:listHookScopes', (_event, input: import('@agentmux/core').AgentMuxRpcParams<'settings.providers.hooks-list'>) =>
     sessionInputOperationResult(() => callUserRpc('settings.providers.hooks-list', input)))
   handleWithEvent('providers:inspectHookScope', (_event, input: import('@agentmux/core').AgentMuxRpcParams<'settings.providers.hooks-inspect'>) =>

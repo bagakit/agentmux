@@ -1,4 +1,5 @@
 import { missingExecutableLabel } from '../../lib/executor-detection'
+import { HostExecutorProbe } from './HostExecutorProbe'
 import { ExecutorLaunchPreview } from './ExecutorLaunchPreview'
 import { ComposerTextarea, NativeSelect, Switch, TextInput } from '@agentmux/client-ui/input'
 import { useEffect, useState } from 'react'
@@ -139,7 +140,7 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
       <label className="settings-compact-field"><span>Run on</span><NativeSelect aria-label="Executor Host" value={hostId} disabled={saving} onChange={event => { setHostId(event.target.value); setProviderFilter(undefined); setSelected(null); setView('library'); setQuery(''); setError(null) }}>
         {config.hosts.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
       </NativeSelect></label>
-      <span className="settings-resource-count">{descriptors.length} configurations</span>
+      <span className="settings-resource-count">{descriptors.length} {descriptors.length === 1 ? 'configuration' : 'configurations'}</span>
       <button className="icon-button" aria-label="Refresh Host executors" disabled={checking} onClick={() => void refresh()}>{checking ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionRefreshIcon size={14} />}</button>
       <button className="small-button" disabled={saving || !host} onClick={() => setAdding(true)}><ThemeActionRegisterCommandIcon size={13} />Register command</button>
     </div>
@@ -177,6 +178,10 @@ export function HostExecutorSettings({ config, active, destination, onHooks }: {
       {compactDetail && !displayedExecutor ? <button className="small-button" type="button" onClick={backToExecutors}><ThemeNavigationBackIcon size={13} />All executors</button> : null}
       {selectedExecutor ? <section className="agent-settings-card">{displayedExecutor ? null : <header className="agent-settings-card__header"><AgentAvatar executorId={selectedExecutor.executorId} providerId={selectedExecutor.providerId} label={selectedExecutor.label} size={22} /><strong>{selectedExecutor.label}</strong></header>}
         <dl className="settings-executor-identity"><div><dt>Host</dt><dd>{host?.label ?? hostId}</dd></div><div><dt>Command</dt><dd><code>{selectedExecutor.command}</code></dd></div><div><dt>Resolved executable</dt><dd><code>{selectedExecutor.executable ?? 'Not confirmed'}</code></dd></div><div><dt>Source</dt><dd>{selectedExecutor.source === 'registered' ? 'Registered on this Host' : selectedExecutor.source === 'configured' ? 'Saved on this Host' : 'Provider default'}</dd></div></dl>
+        {host && observed?.result && active ? <HostExecutorProbe
+          key={JSON.stringify([hostId, observed.result.runtimeId, selectedExecutor.executorId, selectedExecutor.configRevision, selectedExecutor.registrationRevision])}
+          host={host} runtimeId={observed.result.runtimeId} executor={selectedExecutor}
+          provider={providers.find(item => item.id === selectedExecutor.providerId)} workspaces={config.workspaces} /> : null}
         {onHooks ? <div className="settings-host-executor-actions settings-executor-hook-link">
           <button className="small-button" type="button" onClick={() => onHooks(hostId, selectedExecutor.providerId, selectedExecutor.executorId)}>View Hook scope</button>
         </div> : null}
