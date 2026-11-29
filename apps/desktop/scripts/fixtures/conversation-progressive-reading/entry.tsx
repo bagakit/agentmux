@@ -154,6 +154,9 @@ for (const method of ['readAgentConversation', 'readConversationChanges'] as con
         ...(setup.scene === 'integrity' ? { integrity: integrityReadReceipt(result) } : {}),
         ...(tierScenes.includes(setup.scene) || setup.scene === tierGapScene ? { tier: tierReadingReceipt(input, result, started) } : {}) })
       return result
+    } catch (error) {
+      mark('read-failed', { method, started, code: (error as { code?: string })?.code, aborted: options?.signal?.aborted })
+      throw error
     } finally { pendingCalls.delete(pending) }
   }) as any
 }

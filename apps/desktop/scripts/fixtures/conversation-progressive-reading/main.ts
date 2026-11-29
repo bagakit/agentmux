@@ -482,6 +482,14 @@ app.whenReady().then(async () => {
     const patternFeed = '[data-workbench-region-id="reading-region"] .activity-feed'
     const patternStart = `(${patternWheelStart})(${JSON.stringify(patternFeed)},${JSON.stringify(scene + '-answer-96')})`
     if (proofMode === 'reading-pattern') result.patternStart = await ready(patternStart, 'Original answer at the scrollable reading tail')
+    const selectionTrial = (scene === 'dense' || scene === 'longbody') && ['acceptance', 'anchor', 'cost'].includes(proofMode)
+    const previousAppends = selectionTrial && phase === 'restore' ? [appendRow(scene, 'desktop-seed'), appendRow(scene, 'mobile-seed')] : []
+    const originalTail = previousAppends.at(-1)?.payload.id ?? scene + '-answer-96'
+    const currentTail = `(() => {
+      const state = readingProof.directionState()
+      return state && !state.navigation.newer && readingProof.nativeReadingWitness(${JSON.stringify(originalTail)}, true)
+    })()`
+    if (selectionTrial) result.initialTail = await ready(currentTail, 'The original latest body is visible before preloading')
     await sample('first-readable')
     if (proofMode !== 'tiered-reading') await shot('current')
     if (terminalNeighbor) {
@@ -527,29 +535,8 @@ app.whenReady().then(async () => {
       updateCaptured: () => updateIntegrityCaptured(store, core, result.ids.sessionId),
       native: (method: string, parameters: Record<string, unknown>) => win.webContents.debugger.sendCommand(method, parameters) })
     else {
-    for (let n = 0; n < 8; n++) {
-      const point = await read('(() => { const r=document.querySelector(".activity-feed").getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()')
-      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: -620 })
-      await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
-      await sample(`wheel-${n}`)
-    }
-    result.afterRapidWheel = await read('readingProof.inspect()')
-    result.inflightSelection = { before: await selectOriginal() }
-    await read('readingProof.mark("inflight-selection")')
-    await read('new Promise(resolve => {let frames=0;function next(){readingProof.mark("selected-frame");if(++frames===18)resolve(true);else requestAnimationFrame(next)}requestAnimationFrame(next)})')
-    result.inflightSelection.after = await inspectSelection()
-    result.inflightSelection.passed = retainsSelection(result.inflightSelection.before, result.inflightSelection.after)
-    await read('getSelection().removeAllRanges();readingProof.mark("inflight-selection-cleared")')
-    await read(`new Promise((resolve,reject) => {
-      let previous='',stable=0,frames=0;
-      function check(){const feed=document.querySelector('.activity-feed');
-        const value=JSON.stringify([feed.scrollTop,feed.scrollHeight,readingProof.reads.length]);
-        stable=value===previous&&!feed.querySelector('[aria-busy="true"]')?stable+1:0;previous=value;
-        if(stable>=12)return resolve(true);if(++frames>600)return reject(new Error('Reading viewport did not settle'));
-        requestAnimationFrame(check)}requestAnimationFrame(check);
-    })`)
-    await sample('settled-earlier')
-    await shot('earlier')
+    // A preserve-current preload needs space for its incoming page. Exercise
+    // that contract before rapid scrolling can fill the bounded window.
     const earlier = await read(`(async () => {
       const before = readingProof.directionState();
       if (!before?.navigation?.older) throw Error('The settled original window must have earlier history');
@@ -587,6 +574,38 @@ app.whenReady().then(async () => {
     result.delayedPageSelection.passed = retainsSelection(result.delayedPageSelection.before, result.delayedPageSelection.after)
     await read('getSelection().removeAllRanges()')
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    await ready('readingProof.directionState()', 'The original page settles after releasing the selection')
+    for (let n = 0; n < 8; n++) {
+      const point = await read('(() => { const r=document.querySelector(".activity-feed").getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()')
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: -620 })
+      await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+      await sample(`wheel-${n}`)
+    }
+    result.afterRapidWheel = await read('readingProof.inspect()')
+    result.inflightSelection = { before: await selectOriginal() }
+    await read('readingProof.mark("inflight-selection")')
+    await read('new Promise(resolve => {let frames=0;function next(){readingProof.mark("selected-frame");if(++frames===18)resolve(true);else requestAnimationFrame(next)}requestAnimationFrame(next)})')
+    result.inflightSelection.after = await inspectSelection()
+    result.inflightSelection.passed = retainsSelection(result.inflightSelection.before, result.inflightSelection.after)
+    await read('getSelection().removeAllRanges();readingProof.mark("inflight-selection-cleared")')
+    await read(`new Promise((resolve,reject) => {
+      let previous='',stable=0,frames=0;
+      function check(){const feed=document.querySelector('.activity-feed');
+        const value=JSON.stringify([feed.scrollTop,feed.scrollHeight,readingProof.reads.length]);
+        stable=value===previous&&!feed.querySelector('[aria-busy="true"]')?stable+1:0;previous=value;
+        if(stable>=12)return resolve(true);if(++frames>600)return reject(new Error('Reading viewport did not settle'));
+        requestAnimationFrame(check)}requestAnimationFrame(check);
+    })`)
+    await sample('settled-earlier')
+    await shot('earlier')
+    // Exercise a selection on a retained page and, on restart, one at the live
+    // tail. A window that actually moved into history must return before either append.
+    const settled = await ready('readingProof.directionState()')
+    if (settled.navigation.newer || phase === 'restore') {
+      await click('document.querySelector(".activity-feed__jump")')
+      result.afterRapidReturn = await ready(currentTail, 'Return from history exposes the original latest body')
+      assert.equal(result.afterRapidReturn.cut, result.initialTail.cut)
+    }
     result.selected = await selectOriginal()
     const appended = appendRow(scene, `desktop-${phase}`)
     const appendedMounts = () => read(`readingProof.metrics.heavyMounts.filter(mount=>JSON.parse(mount.source).at(-1)===${JSON.stringify(appended.payload.id)}).length`)
@@ -610,7 +629,7 @@ app.whenReady().then(async () => {
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     await click(`readingSelectedBody.closest('.log-turn').querySelector('[aria-label="Copy message"]')`)
     await until(() => copies.length > 0, 'Copy returns its original full text')
-    const original = sceneRows(scene).find(row => row.payload?.id === JSON.parse(result.selected.source).at(-1))
+    const original = [...sceneRows(scene), ...previousAppends].find(row => row.payload?.id === JSON.parse(result.selected.source).at(-1))
     assert.ok(original, 'The selected copy target is an exact original fixture record')
     assert.equal(copies.at(-1), original.payload.content.map((part: any) => part.text).join('\n'))
     await read('getSelection().removeAllRanges()')
