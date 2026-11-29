@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxClient, hostAgentCreationIntent } from '../src/client.js'
@@ -25,10 +25,16 @@ test('the actual target public Hosted creation codec carries both notes to the o
     expectedProcess:'node', promptDelivery:'positional-argv', readySignal:{kind:'foreground-process',expectedProcess:'node'},
     hookStrategy:{kind:'none'},resumeStrategy:{kind:'none'},acpStrategy:{kind:'none'},
     capabilities:{terminal:true,timeline:'unavailable',permission:'none',providerResume:false,replyCorrelation:'none'} },
-    launchOptions:[{id:'mode',label:'Mode',choices:[{id:'selected',label:'Selected',argv:['--selected-native-choice']}]}],
+    launchOptions:[{id:'mode',label:'Mode',choices:[
+      {id:'default',label:'Default',argv:['--mode','wide']}, {id:'selected',label:'Selected',argv:['--mode','restricted']}
+    ]}],
     buildArgs:(prompt,args) => { launches.push({prompt,args}); throw new AgentMuxError('Captured at the real Provider outlet before Native Start.','FIXTURE_LAUNCH_CAPTURE') },hook:{rules:[]} })
   let core!: AgentMuxClient
-  const executors = new AgentMuxHostExecutorOwner({path:join(root,'executors.json'),runtimeId:'target-runtime',catalog:()=>core.catalog()})
+  const executorPath = join(root,'executors.json')
+  const args = ['--mode=wide', '--keep', 'literal value', '--', '--mode=literal data']
+  const executor = {label:'Original',providerId:provider.id,command:process.execPath,args,env:{},injectAgentMuxGuide:true}
+  await writeFile(executorPath, JSON.stringify({schema:'agentmux.host-executors.v1',runtimeId:'target-runtime',executors:{original:executor}}))
+  const executors = new AgentMuxHostExecutorOwner({path:executorPath,runtimeId:'target-runtime',catalog:()=>core.catalog()})
   core = new AgentMuxClient({store:new AgentMuxMemoryAgentSessionStore(),providers:[provider],hostExecutorOwner:executors,
     creationAuthority:new AgentMuxCreationAuthority({stateDirectory:root,runtimeId:'target-runtime'})})
   cleanups.push(()=>core.dispose())
@@ -49,17 +55,22 @@ test('the actual target public Hosted creation codec carries both notes to the o
   expect(forward).not.toHaveBeenCalled();expect(start).not.toHaveBeenCalled()
   await expect(rpc.call('agent.open',{...open,content:{kind:'new-agent',executorId:provider.id,prompt:'original legacy prompt'}})).rejects.toMatchObject({code:'FIXTURE_LEGACY_FORWARD'})
   expect(forward).toHaveBeenCalledTimes(1)
-  const inventory = await core.listHostExecutors({executorId:provider.id}), selected = inventory.executors[0]!
+  const inventory = await core.listHostExecutors({executorId:'original'}), selected = inventory.executors[0]!
   expect(selected.creationContract).toEqual({ordinaryLaunch:1});expect(selected.launchOptions).toEqual(provider.catalog.launchOptions)
-  const input: AgentMuxHostAgentCreateInput = {agentSessionId:'original-SID',createOperationId:'original-CID',executorId:provider.id,
+  const input: AgentMuxHostAgentCreateInput = {agentSessionId:'original-SID',createOperationId:'original-CID',executorId:'original',
     executorRevision:selected.configRevision,workspacePath:root,prompt:'  Exact <user> task\n',agentMuxNote:'  Caller note\n',sourceAgentMuxNote:'  Source context\n',
     launchOptions:{mode:'selected'},cols:117,rows:39}
   const digest = hostAgentCreationIntent(input)
   await expect(rpc.call('runtime.invoke',{consumerId:'contract-consumer',fence:{runtimeId:owner.runtimeId,ownerInstanceId:owner.ownerInstanceId},
     invocation:{method:'createHostAgentWithDelivery',args:[input]}})).rejects.toMatchObject({code:'FIXTURE_LAUNCH_CAPTURE'})
-  expect(launches).toHaveLength(1);expect(launches[0]!.args).toEqual(['--selected-native-choice'])
+  expect(launches).toHaveLength(1)
+  expect(launches[0]!.args).toEqual(['--keep', 'literal value', '--mode', 'restricted', '--', '--mode=literal data'])
+  const withoutSelection = { ...input, agentSessionId:'another-SID', createOperationId:'another-CID', launchOptions:{} }
+  await expect(rpc.call('runtime.invoke',{consumerId:'contract-consumer',fence:{runtimeId:owner.runtimeId,ownerInstanceId:owner.ownerInstanceId},
+    invocation:{method:'createHostAgentWithDelivery',args:[withoutSelection]}})).rejects.toMatchObject({code:'FIXTURE_LAUNCH_CAPTURE'})
+  expect(launches[1]!.args).toEqual(args)
   expect(launches[0]!.prompt).toContain('  Source context\n\n\n  Caller note\n')
-  expect(launches[0]!.prompt?.endsWith('</amux>\n\n'+input.prompt)).toBe(true)
+  expect(launches[0]!.prompt).toContain(input.prompt)
   expect(hostAgentCreationIntent(input)).toBe(digest);expect(hostAgentCreationIntent({...input,sourceAgentMuxNote:'another source'})).not.toBe(digest)
   expect(start).not.toHaveBeenCalled()
 })

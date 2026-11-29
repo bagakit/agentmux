@@ -9,7 +9,8 @@
     "a2a-idle-retry": "packages/core/test/a2a-initial-idle.test.ts",
     "acp-original-session": "packages/core/test/provider-acp-actor.integration.test.ts",
     "acp-probe": "packages/core/test/provider-acp-probe.integration.test.ts",
-    "provider-command": "packages/core/test/agent-provider.test.ts"
+    "provider-command": "packages/core/test/agent-provider.test.ts",
+    "launch-option-precedence": "packages/core/test/current-fork-lifecycle.test.ts"
   },
   "coverage": {
     "performance": [
@@ -26,5 +27,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "051c73dc6eefccd482bfa05afe979d0249af86eb9845ad691d01d691feca9a86"
+  "revision": "152be6531ead008fb461e4cdec5cb944f7fb26b70f01ef9f1742bea5a54f9e09"
 }

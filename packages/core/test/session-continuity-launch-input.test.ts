@@ -11,6 +11,7 @@ import { AgentMuxError as SourceError } from '../src/errors.js'
 import { composeAgentResumePrompt } from '../src/agent-outbound-message.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
+import type { AgentProvider } from '../src/agent-provider.js'
 import type { AgentMuxContinuityInputRequest } from '../src/agent-session-recovery/continuity-contract.js'
 
 
@@ -89,6 +90,29 @@ it.each(['codex', 'claude', 'gemini'] as const)('carries the original fresh inpu
     await expect(h.client.submitAgentPrompt({ agentSessionId: 'recipient', expectedRun: h.newRun, operationId: fresh.submissionId,
       prompt: fresh.prompt, execution: 'immediate', admissionIntent: { kind: 'manual-actor' } })).rejects.toMatchObject({ code: 'AGENT_PROMPT_LAUNCH_CARRIED' })
     expect(h.core.kernel.input).not.toHaveBeenCalled()
+  } finally { await h.close() }
+})
+
+it('reuses one composed native invocation for the resume Start and the managed launch', async () => {
+  const h = await fixture({ providerId: 'claude' })
+  try {
+    const managed = vi.fn<NonNullable<AgentProvider['prepareManagedLaunch']>>(async plan => ({ plan }))
+    h.client.providers.replace({ ...h.provider, prepareManagedLaunch: managed })
+    const original = h.client.agentSession('recipient')
+    const launchOptions = { 'permission-mode': 'plan' }
+    await h.core.registry.update(original.agentSessionId, original.run, (value: AgentMuxStoredAgentSession) => ({
+      ...value, launchOptions, updatedAt: Math.max(value.updatedAt + 1, Date.now())
+    }))
+    const args = ['--permission-mode=bypassPermissions', '--dangerously-skip-permissions', '--model', 'retained-model']
+    const prompt = '--literal original resumed input'
+    const resumed = await h.client.resumeAgent({ agentSessionId: original.agentSessionId, operationId: 'policy-resume', args, prompt })
+    expect(resumed).toMatchObject({ agentSessionId: original.agentSessionId, nativeHandle: original.nativeHandle, launchOptions, run: h.newRun })
+    const effective = ['--model', 'retained-model', '--permission-mode', 'plan']
+    expect(managed.mock.calls[0]?.[2]).toMatchObject({ kind: 'resume', invocationArgs: effective })
+    const spawned = h.started[0].args as string[]
+    const start = spawned.indexOf('--resume')
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(spawned.slice(start, start + 7)).toEqual(['--resume', 'native-original', ...effective, composeAgentResumePrompt(prompt).text])
   } finally { await h.close() }
 })
 

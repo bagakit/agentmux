@@ -67,7 +67,8 @@
     "cli-usage-modes": "packages/core/test/cli-help-modes.test.ts",
     "original-creation-receipts": "packages/core/test/durable-local-creation.test.ts",
     "timeline-input-deltas": "packages/core/test/timeline-commit-metadata.test.ts",
-    "retained-backup-references": "packages/core/test/storage-recovery-retention.test.ts"
+    "retained-backup-references": "packages/core/test/storage-recovery-retention.test.ts",
+    "launch-option-precedence": "packages/core/test/agent-open-launch-contract.test.ts"
   },
   "coverage": {
     "performance": [
@@ -120,7 +121,8 @@
       "cli-help-navigation",
       "a2a-native-reconnect",
       "takeover-cli-receipt",
-      "cli-usage-modes"
+      "cli-usage-modes",
+      "launch-option-precedence"
     ],
     "disk": [
       "foreground-human-input-receipts",
@@ -150,5 +152,5 @@
       "cli-help-navigation"
     ]
   },
-  "revision": "4cb46621edc740ce68d609545ba3815090f1c56fb7a3b2eba801ba76b6c1effc"
+  "revision": "700994787304da422d98e916142d3d402e67c73ffe9ef03e7c7cf454ee2c830c"
 }

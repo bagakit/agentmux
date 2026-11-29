@@ -147,6 +147,23 @@ it('Hosted cold fork adopts only its exact source and keeps an old receipt after
   } finally { await h.dispose() }
 })
 
+it('launches a native fork with the explicitly narrowed Codex policy before the original prompt delimiter', async () => {
+  const f = await fixture('codex')
+  const args = ['-sdanger-full-access', '--ask-for-approval=never', '--yolo', '--no-alt-screen', '--']
+  const launchOptions = { sandbox: 'workspace-write', approval: 'on-request' }
+  const { session } = await f.client.createAgentWithDelivery({ ...f.create, args, launchOptions })
+  expect(session).toMatchObject({ launchOptions, forkedFrom: f.create.forkSource })
+  const child = [...f.retained.values()][0]!
+  const options = child.argv.indexOf('--no-alt-screen')
+  expect(options).toBeGreaterThanOrEqual(0)
+  expect(child.argv.slice(options, options + 5)).toEqual(['--no-alt-screen', '--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'])
+  expect(child.argv.slice(-4, -1)).toEqual(['fork', 'original', '--'])
+  expect(child.argv.at(-1)).toContain(f.create.prompt)
+  expect(child.argv.slice(options).filter(arg => arg === '--')).toHaveLength(1)
+  for (const originalDefault of args.slice(0, 3)) expect(child.argv).not.toContain(originalDefault)
+  expect((await f.client.readAgentSession(f.source.agentSessionId))?.run).toEqual(f.source.run)
+})
+
 it.each(['codex', 'claude'] as const)('keeps a healthy %s fork through commit failure, preserves no-Run seed and reconciles the same operation without replay', async provider => {
   const f = await fixture(provider), commit = vi.spyOn(f.store, 'commitLifecycle').mockRejectedValue(new Error('private disk unavailable'))
   const creating = f.client.createAgentWithDelivery(f.create)
