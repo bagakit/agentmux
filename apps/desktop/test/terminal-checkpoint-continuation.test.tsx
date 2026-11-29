@@ -199,13 +199,16 @@ async function delivered(event: RuntimeEvent) {
 
 function sendLiveOutput(startByte = fence) {
   let cursor = startByte
-  return async (data: string) => {
+  return async (...expectedWrites: string[]) => {
+    const data = expectedWrites.join('')
+    const start = fixture.writes.length
     const parsed = vi.fn()
     fixture.beforeCallback = parsed
     try {
       await act(async () => {
         receive(output(cursor, data))
-        await vi.waitFor(() => expect(parsed).toHaveBeenCalledTimes(1))
+        await vi.waitFor(() => expect(parsed).toHaveBeenCalledTimes(expectedWrites.length))
+        expect(fixture.writes.slice(start)).toEqual(expectedWrites.map(part => encoder.encode(part)))
       })
     } finally {
       fixture.beforeCallback = null
@@ -228,8 +231,9 @@ it('updates kitty input mode from split live commands and ignores ordinary text,
   const terminal = await ready(continuation('seed\r\n'))
   const send = sendLiveOutput()
   await expectShiftEnter('\x1b\r')
+  // One output event. The OSC and DCS terminators have separate parser scopes.
   await send('中 [>7u\x1b]0;title [>7u')
-  await send('\x1b\\\x1bPqpayload [>7u\x1b\\\x1b[?')
+  await send('\x1b\\\x1bPqpayload [>7u', '\x1b\\\x1b[?')
   await send('u\x1b[?7u\x1b[>7:1u')
   expect(contents(terminal)).toContain('中 [>7u')
   expect(contents(terminal)).not.toContain('payload')
