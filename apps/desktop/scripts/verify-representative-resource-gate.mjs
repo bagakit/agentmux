@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import ts from 'typescript'
+import { verifyRepresentativeResourcePair } from './verify-representative-resource-pair.mjs'
 
 const read = async path => await readFile(new URL(path, import.meta.url), 'utf8')
 const budget = await read('../src/main/representative-resource-budget.ts')
@@ -85,6 +86,14 @@ function check(evaluate) {
   assert.equal(slow.coverage, 'missing', 'A blocking metrics read cannot fill its own and the next deadline')
   assert.deepEqual([slow.activity.maxCollectionMs, slow.activity.overrunCount, slow.exceededPhases], [220, 1, ['activity']],
     'Missing coverage must preserve a real excess during a blocking read')
+  for (const [lag, cost, accepted] of [[99, 100, true], [99, 101, false], [100, 0, false], [0, 200, false]]) {
+    const rows = samples(warmMs)
+    rows[1].sampledAtMs += lag
+    rows[1].elapsedMs += lag
+    rows[1].collectionMs = cost
+    assert.equal(evaluate({ ...evidence, warm: rows }).coverage, accepted ? 'complete' : 'missing',
+      'The nearest deadline and end of collection must both fit: ' + lag + '/' + cost)
+  }
   peak[7].workingSetKiB = null
   const both = evaluate({ ...evidence, activity: peak })
   assert.equal(both.coverage, 'missing')
@@ -141,6 +150,9 @@ const mutants = [
   ['half missing', 'window.missingCount === 0 && window.sampleCount === window.expectedCount', 'window.validCount > 0', 'Alternating lost'],
   ['late buckets', '!late && !overrun', '!overrun', 'alternating 399 ms gaps'],
   ['slow metrics', '!late && !overrun', '!late', 'blocking metrics read'],
+  ['midpoint', 'lagMs >= REPRESENTATIVE_SAMPLE_INTERVAL_MS / 2', 'lagMs > REPRESENTATIVE_SAMPLE_INTERVAL_MS / 2', 'nearest deadline'],
+  ['through deadline', 'lagMs + cost >=', 'lagMs + cost >', 'nearest deadline'],
+  ['collection start', 'lagMs + cost >=', 'cost >=', 'nearest deadline'],
   ['mixed rounds', 'sampledAtMs - start !== elapsedMs', 'false', 'splice samples'],
   ['creation identity', 'creationTime === rendererCreationTime && ', '', 'different process creation time'],
   ['suppressed excess', '=> window.exceeded)', '=> complete && window.exceeded)', 'Missing coverage'],
@@ -442,8 +454,243 @@ const removedExitGate = await runHarnessMain(harnessMain.replace(runnerBoundary,
 assert.deepEqual(removedExitGate.receipts[0]?.representative?.exceededPhases, ['warm'])
 assert.equal(removedExitGate.error, null, 'Without the source gate, the same failure would exit green')
 
+// Execute the original Main entry and its injected Renderer functions, including
+// the actual mounted-xterm lookup. Only the browser, PTY and monotonic clock are controlled.
+async function measurePair(source, { mode = 'rehearsal', restart = false, fault } = {}) {
+  const noop = () => {}
+  const tabs = Array.from({ length: 478 }, (_, i) => ({
+    id: 'tab' + i, regionId: 'region' + i, workspaceId: 'ws' + i % 3, groupId: 'group'
+  }))
+  const runs = tabs.slice(0, 34).map((tab, i) => ({ ...tab, runId: 'run' + i, pid: 501 + i, seededOutputBytes: 262144,
+    ...(i === 0 ? { agentSessionId: 'agent' } : {}) }))
+  const draft = 'Original private draft'
+  const workbench = {
+    activeWorkspaceId: 'ws0', focus: { executionSessionId: 'agent' }, mainSurface: restart ? 'workbench' : 'agents',
+    loading: false, persistence: { spatial: { revision: 1 } },
+    tabs: tabs.map((tab, i) => {
+      const run = runs[i]
+      const kind = i === 0 ? 'agent' : run ? 'terminal' : 'file'
+      return { ...tab, layout: { activeRegionId: tab.regionId }, regions: [{ ...tab, kind,
+        sessionId: run?.agentSessionId ?? run?.runId, control: run && { kind, hostId: 'local',
+          agentSessionId: run.agentSessionId, runId: run.runId, run: { runId: run.runId } } }] }
+    }),
+    layouts: Object.fromEntries(tabs.slice(0, 3).map(({ workspaceId, id }) => [workspaceId, {
+      activeGroupId: 'group', groups: [{ id: 'group', activeTabId: id, tabOrder: tabs.filter(t => t.workspaceId === workspaceId).map(t => t.id) }]
+    }]))
+  }
+  let now = 0, sequence = restart ? (mode === 'long' ? 32 : 4) : 0, echo = '', onRender, clicks = 0
+  let written = 0
+  const output = () => Buffer.from(('x'.repeat(echo.includes(':p:') ? 262144 : 0)) + '\r\n' + echo + '\r\n')
+  const pulse = fault === 'edge-pulse' || fault === 'blind-pulse'
+  const loaded = { ...loadedIdentity, package: { sourceCommit: 'candidate' } }
+  const rpc = { call: async () => ({ observation: { main: loaded, workbench } }), dispose: noop }
+  const modules = {
+    electron: { app: { getAppMetrics: () => {
+      // Return a read taken at the end of the system call. The 200 ms peak
+      // starts just after the previous reading at 201 ms.
+      if (pulse && now === 400) now += fault === 'blind-pulse' ? 1.5 : 0.75
+      const high = pulse ? now >= 201.25 && now < 401.25 : fault !== 'in-budget' && now >= 5300 && now < 5600
+      return [{ pid: rendererPid, type: 'Tab', creationTime: rendererCreationTime, memory: { workingSetSize: high ? 1_700_000 : 870_000 } }]
+    } } },
+    'node:fs/promises': { readFile: () => JSON.stringify({ revision: 1, mode, draft, tabs, runs }) },
+    'node:os': { totalmem: () => 48 * 1024 ** 3 },
+    'node:timers/promises': { setTimeout: async ms => { await new Promise(resolve => setImmediate(resolve)); now += ms; if (pulse && now === 301) now += 99 } },
+    '@agentmux/core': { connectAgentMuxRpc: async () => rpc, defaultAgentMuxControlSocketPath: noop },
+    '../shared/client-observation.js': { parseDesktopClientObservation: value => value },
+    './terminal-probe-observer.js': await import('./fixtures/terminal-product-response/observers.mjs'),
+    './resource-probe.js': { selectWorkspace: () => { workbench.mainSurface = 'workbench' } },
+    './representative-resource-budget.js': original
+  }
+  const probe = {}
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext } })
+  new Function('exports', 'require', 'process', 'performance', compiled.outputText)(
+    probe, name => modules[name], { pid: 42, env: { AGENTMUX_DESKTOP_RESOURCE_RESTART: restart ? '1' : '0' } }, { now: () => now })
+  const visible = { getClientRects: () => [true], closest: () => null }
+  const target = { ...visible, focus() { doc.activeElement = target } }
+  const element = { ...visible, querySelector: () => target, closest: selector => selector === '[data-workbench-region-id]'
+    ? { querySelector: () => ({ ...visible, textContent: fault === 'draft' ? '' : draft }) } : null }
+  const active = { viewportY: restart ? 70 : 100, baseY: 100,
+    getLine: row => ({ translateToString: () => row === 70 ? '00000123 history' : row === 101 ? echo : '' }) }
+  let selection = restart && fault !== 'lost' ? '00000123' : ''
+  const term = { element, rows: 25, buffer: { active },
+    onRender: fn => { onRender = fn; return { dispose() { onRender = null } } },
+    select: (x, y, length) => { selection = active.getLine(y).translateToString().slice(x, x + length) },
+    getSelectionPosition: () => selection ? { start: { y: 70 } } : undefined, getSelection: () => selection,
+    scrollLines: lines => { active.viewportY += lines }, scrollToBottom: () => { active.viewportY = 100 } }
+  const region = { querySelector: () => element, __reactFiber$test: { memoizedState: { memoizedState: { current: term } } } }
+  const doc = {
+    visibilityState: 'visible', hasFocus: () => true,
+    querySelector: selector => selector === '.global-focus-surface' ? (workbench.mainSurface === 'agents' ? visible : null) : region,
+    querySelectorAll: selector => selector === '.xterm' ? [element] : [{ ...visible, click: () => { clicks++ } }]
+  }
+  const context = { agentmux: { ui: { readWorkbenchState: () => JSON.stringify({ state: { agentComposerDrafts: { agent: draft } } }) } } }
+  const view = { isVisible: () => true, isDestroyed: () => false, focus: noop, moveTop: noop, webContents: {
+    focus: noop, on: noop, off: noop, getOSProcessId: () => rendererPid,
+    executeJavaScript: async code => new Function('window', 'document', 'getComputedStyle', 'setTimeout', 'clearTimeout',
+      'return ' + code)(context, doc, () => ({ visibility: 'visible' }), fn => setImmediate(fn), clearImmediate),
+    sendInputEvent: event => {
+      echo = 'resource-probe-echo:' + event.keyCode + ':' + ++sequence
+      written += output().length
+      if (fault !== 'no-render') onRender({ start: 0, end: 2 })
+    }
+  } }
+  const client = {
+    runtimeSubject: ({ runId, agentSessionId }) => {
+      const run = agentSessionId ? runs[0] : runs.find(r => r.runId === runId)
+      const until = fault === 'stall' && run.pid === 503 ? Math.min(now, 10000) : now
+      const heartbeats = Math.floor(until / original.PAIRED_HEARTBEAT_MS) * original.pairedHeartbeatBytes(runs.indexOf(run))
+      return { run: { ...run, state: 'running', acceptedInputBytes: sequence,
+        latestOutputBytes: run.seededOutputBytes + (run.agentSessionId ? written : 0) + heartbeats } }
+    },
+    readRunReplay: () => ({ run: runs[0], replay: [{ dataBytes: output() }] })
+  }
+  const result = await probe.measureRepresentativeWorkface(view, { rpcClients: () => [{ hostId: 'local', client }] }, fixture,
+    () => ({ visible: true, liveReady: true, acceptsInput: true, runId: runs[0].runId, buffer: { baseY: 100 } }))
+  if (restart) assert.equal(clicks, 0, 'Restart cannot navigate to manufacture the saved selection')
+  return { representative: result, fixture: { revision: 1, mode, draft, tabs, runs } }
+}
+const pairResult = async options => (await measurePair(measure, options)).representative
+const pair = await pairResult()
+assert.equal(pair.coverage, 'complete', pair.issue ?? 'Short pair was incomplete')
+assert.equal(pair.capacity.status, 'unmatched')
+assert.deepEqual(pair.exceededPhases, ['focus.activity@5000'], 'A known 300 ms pulse must be recorded')
+assert.deepEqual(pair.measurements.map(x => [x.scene, x.validCount, x.longestGapMs]), [['focus', 201, 100], ['terminal', 201, 100]])
+const edge = await pairResult({ fault: 'edge-pulse' })
+assert.equal(edge.coverage, 'complete')
+assert.deepEqual(edge.exceededPhases, ['focus.warm@0'], 'A 200 ms pulse must survive an off-phase timer')
+assert.equal(edge.measurements[0].longestObservationGapMs, 199.75)
+const blind = await pairResult({ fault: 'blind-pulse' })
+assert.equal(blind.coverage, 'missing', 'A 200 ms pulse hidden by collection time must not pass')
+assert.deepEqual(blind.exceededPhases, [])
+assert.deepEqual([blind.measurements[0].longestGapMs, blind.measurements[0].longestObservationGapMs], [199, 200.5])
+const invalid = structuredClone(pair.evidence)
+invalid.scenes[0].samples[50].workingSetKiB = null
+const lost = original.evaluatePairedResources('rehearsal', false, invalid)
+assert.equal(lost.coverage, 'missing')
+assert.equal(lost.measurements[0].longestObservationGapMs, 200, 'An invalid point must not shorten the unobserved interval')
+assert.deepEqual(lost.exceededPhases, ['focus.activity@5000'])
+const reopened = await pairResult({ restart: true })
+assert.equal(reopened.coverage, 'complete', reopened.issue ?? 'Original restart')
+assert.deepEqual(reopened.evidence.continuity, pair.evidence.continuity)
+assert.equal(reopened.evidence.restartInput.sequence, 5)
+const long = await pairResult({ mode: 'long' })
+assert.equal(long.coverage, 'complete', long.issue ?? 'Continuous pair')
+assert.deepEqual(long.measurements.map(x => [x.validCount, x.windows.length]), [[27001, 45], [27001, 45]])
+assert.deepEqual(long.exceededPhases, ['focus.warm@0'])
+// Replay the same two 45-minute clocks with one background writer reduced
+// to a single heartbeat per 10 s in the first 150 s of every 180 s cycle.
+const sparse = { ...long.evidence, scenes: long.evidence.scenes.map(scene => ({
+  ...scene, checkpoints: scene.checkpoints.map(point => {
+    const span = point.dueMs % 180000
+    const beats = 75 * Math.floor(point.dueMs / 180000) + Math.floor(Math.min(span, 150000) / 10000) +
+      Math.floor(Math.max(0, span - 150000) / 500)
+    const runs = point.runs.slice()
+    runs[2] = { ...runs[2], outputBytes: scene.checkpoints[0].runs[2].outputBytes + beats * original.pairedHeartbeatBytes(2) }
+    return { ...point, runs }
+  })
+})) }
+const sparseResult = original.evaluatePairedResources('long', false, sparse)
+assert.equal(sparseResult.coverage, 'missing')
+assert.ok(sparseResult.measurements.every(result => !result.progress && result.covered))
+assert.deepEqual(sparseResult.exceededPhases, long.exceededPhases)
+const stalled = await pairResult({ fault: 'stall' })
+assert.equal(stalled.coverage, 'missing')
+assert.deepEqual(stalled.exceededPhases, pair.exceededPhases)
+assert.equal((await pairResult({ fault: 'no-render' })).coverage, 'missing')
+assert.equal((await pairResult({ restart: true, fault: 'lost' })).coverage, 'missing')
+assert.equal((await pairResult({ restart: true, fault: 'draft' })).coverage, 'missing', 'The persisted draft alone is insufficient')
+function pairedCases(evaluate) {
+  const boundary = structuredClone(pair.evidence)
+  const phase = boundary.scenes[0].checkpoints
+  const width = original.pairedHeartbeatBytes(3)
+  const first = phase[0].runs[3].outputBytes
+  phase[1].runs[3].outputBytes = first + 4 * width
+  phase[2].runs[3].outputBytes = first + 6 * width
+  assert.equal(evaluate('rehearsal', false, boundary).coverage, 'complete', 'Allow both incomplete end cycles')
+  phase[2].runs[3].outputBytes--
+  assert.equal(evaluate('rehearsal', false, boundary).coverage, 'missing', 'Check cumulative output over the entire phase')
+  phase[2].runs[3].outputBytes++
+  phase[1].runs[3].returnedAtMs = phase[2].runs[3].requestedAtMs - 10
+  phase[1].runs[3].outputBytes = phase[2].runs[3].outputBytes
+  assert.equal(evaluate('rehearsal', false, boundary).coverage, 'complete', 'A ten millisecond confirmed interval may have no new heartbeat')
+  phase[1].runs[3].outputBytes++
+  assert.equal(evaluate('rehearsal', false, boundary).coverage, 'missing', 'Even a short overlapping interval cannot rewind')
+
+  const check = (change, reason) => {
+    const data = structuredClone(pair.evidence)
+    change(data)
+    assert.equal(evaluate('rehearsal', false, data).coverage, 'missing', reason)
+  }
+  check(e => e.scenes.pop(), 'Both original scenes must be present')
+  check(e => { e.scenes[1].scene = 'focus' }, 'Do not replay the first scene')
+  check(e => { e.scenes[1].inputs[0].sentAtMs = 1 }, 'A second scene must start after the first')
+  check(e => { e.scenes[0].inputs[1].sequence-- }, 'A previous input must not be credited')
+  check(e => { e.scenes[0].inputs[0].inputAfter = 0 }, 'Raw echo without input progress')
+  check(e => { e.scenes[1].inputs[0].inputBefore = 0 }, 'Input cursor reset between scenes')
+  check(e => { e.scenes[0].inputs[1].inputBefore = 0 }, 'Input cursor reset during a scene')
+  check(e => { e.scenes[1].checkpoints[0].runs[33].outputBytes = 262144 },
+    'The last background Run cannot rewind between scenes')
+  check(e => {
+    const transition = e.scenes[0].samples.find(sample => sample.elapsedMs === 15000)
+    transition.elapsedMs += 99
+    transition.sampledAtMs += 99
+    transition.collectionMs = 1
+  }, 'The interval through collection across phase boundaries must be below 200 ms')
+  check(e => { e.scenes[0].inputs[0].renderedAtMs = 100 }, 'Warm window before visible echo')
+  check(e => { e.scenes[0].checkpoints[6].reader.issue = 'not visible' }, 'Hidden reader')
+  check(e => {
+    const checks = e.scenes[0].checkpoints
+    checks.at(-1).runs[1].outputBytes = checks.at(-2).runs[1].outputBytes + 1
+  }, 'One byte during recovery is not a complete heartbeat')
+  check(e => { const checks = e.scenes[0].checkpoints; checks[7].runs[3].outputBytes = checks[6].runs[3].outputBytes },
+    'A middle stall cannot hide between moving endpoints')
+  check(e => {
+    const checks = e.scenes[0].checkpoints
+    checks[4].runs[2].outputBytes = checks[3].runs[2].outputBytes + original.pairedHeartbeatBytes(2)
+  }, 'One isolated heartbeat during five seconds cannot pass')
+  check(e => {
+    for (const scene of e.scenes) scene.checkpoints.forEach(({ runs }, i) => {
+      runs[2].outputBytes = scene.checkpoints[0].runs[2].outputBytes + i * original.pairedHeartbeatBytes(2)
+    })
+  }, 'One heartbeat per status read cannot sustain a rehearsal')
+  check(e => {
+    const { checkpoints, inputs } = e.scenes[0]
+    const burst = inputs[1].outputEnd - inputs[1].outputStart
+    checkpoints[4].runs[0].outputBytes = checkpoints[3].runs[0].outputBytes + burst
+  }, 'The active burst cannot stand in for heartbeats')
+  check(e => { e.scenes[0].samples[10].documentGeneration++ }, 'Must observe the same document')
+  check(e => { e.scenes[0].samples.pop() }, 'Missing final recovery point')
+  check(e => { e.restoredTabs = 0 }, 'Empty workface')
+  assert.equal(evaluate('long', false, pair.evidence).coverage, 'missing', 'Short rehearsal cannot be promoted')
+}
+pairedCases(original.evaluatePairedResources)
+const pairedMutants = [
+  ["scenes[1]?.scene === 'terminal'", 'true', 'Do not replay'],
+  ['input.sequence === sequence', 'true', 'previous input'],
+  ['input.inputAfter > input.inputBefore', 'true', 'input progress'],
+  ['input.inputBefore >= previous.inputAfter', 'true', 'Input cursor reset between scenes'],
+  ['read.outputBytes >= floor', 'read.outputBytes >= 0', 'background Run cannot rewind'],
+  ['gap + cost', 'gap', 'interval through collection'],
+  ['longestObservationGapMs < PAIRED_PULSE_MS', 'longestObservationGapMs <= PAIRED_PULSE_MS', 'interval through collection'],
+  ['input.renderedAtMs < end', 'true', 'visible echo'],
+  ['inTime(check.reader)', 'true', 'Hidden reader'],
+  ['windows.every(window => window.sustained)', 'true', 'cumulative output'],
+  ['current.requestedAtMs - previous.returnedAtMs', 'current.requestedAtMs - previous.requestedAtMs', 'ten millisecond'],
+  ['Math.ceil(elapsed / PAIRED_HEARTBEAT_MS) - 2', 'Math.ceil(elapsed / PAIRED_HEARTBEAT_MS) - 1', 'incomplete end cycles'],
+  ['bytes -= Math.max(0, to - from)', 'bytes -= 0', 'active burst'],
+  ['evidence.restoredTabs === PAIRED_TAB_COUNT', 'true', 'Empty workface']
+]
+for (const [before, after, assertion] of pairedMutants) {
+  assert.equal(budget.split(before).length, 2)
+  const mutated = await loadPolicy(budget.replace(before, after))
+  assert.throws(() => pairedCases(mutated.evaluatePairedResources), { name: 'AssertionError', message: new RegExp(assertion) })
+}
+
+await verifyRepresentativeResourcePair(options => measurePair(measure, options))
+await import('./verify-private-resource-bootstrap.mjs')
+
 const root = JSON.parse(await read('../../../package.json'))
 const desktop = JSON.parse(await read('../package.json'))
 assert.match(root.scripts['test:resources'], /measure:desktop/u)
 assert.match(desktop.scripts['measure:desktop'], /measure-desktop-resources\.mjs/u)
-console.log(`Representative resource budget and product wiring passed. ${mutants.length + samplerMutants.length + 4} source mutants were rejected.`)
+console.log(`Representative resource budget and product wiring passed. ${mutants.length + samplerMutants.length + pairedMutants.length + 4} source mutants were rejected.`)
