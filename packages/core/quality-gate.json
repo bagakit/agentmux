@@ -74,7 +74,8 @@
     "native-queue-source": "packages/core/test/codex-durable-queue.test.ts",
     "hosted-input-owner": "packages/core/test/hosted-input-owner.test.ts",
     "hosted-exact-read": "packages/core/test/hosted-exact-first-read.test.ts",
-    "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts"
+    "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts",
+    "hook-launch-reentry": "packages/core/test/hook-launch-reentry.test.ts"
   },
   "coverage": {
     "performance": [
@@ -108,7 +109,8 @@
       "outline-window-reuse",
       "native-queue-source",
       "hosted-input-owner",
-      "hosted-exact-read"
+      "hosted-exact-read",
+      "hook-launch-reentry"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -168,5 +170,5 @@
       "semantic-owner-survival"
     ]
   },
-  "revision": "09132e7fa4ce859fc96b3ddfe5458e9c347186a4c1b10de42daf787c3094a328"
+  "revision": "b2cbfa555938629f8073248e0ca74a7d227cd5f5fc0319e6563f1d304862716a"
 }
