@@ -26,7 +26,7 @@ function liveCsiStart(data: Uint8Array, previous: number): number {
 
 // The caller has excluded C1 and carried escapes. Only ESC [ can be
 // skipped without consulting the full OSC/DCS state machine.
-function onlyCsiEscapes(data: Uint8Array): boolean {
+function firstNonCsiEscape(data: Uint8Array): number {
   let escape = data.indexOf(ESC)
   while (escape >= 0 && data[escape + 1] === CSI) {
     // Nearby color changes are cheaper to check inline. Let the typed array
@@ -36,7 +36,7 @@ function onlyCsiEscapes(data: Uint8Array): boolean {
     while (next < end && data[next] !== ESC) next++
     escape = next < end ? next : data.indexOf(ESC, end)
   }
-  return escape < 0
+  return escape
 }
 
 type Ending = 'osc' | 'dcs' | 'pending' | 'discard'
@@ -157,11 +157,15 @@ export class TerminalOscFraming {
     if (!data.length) return
     let previous = this.previous
     this.previous = data[data.length - 1]!
+    let start = 0
     // Skip ordinary text and CSI redraws. A C1 opener can straddle writes.
     if (!this.frame && previous !== C1 && data.indexOf(C1) < 0) {
       // Ordinary text can contain ']' and 'P' without starting a command.
       if (this.previous >= 0x80 || data.indexOf(OSC) >= 0 || data.indexOf(DCS) >= 0) {
-        if (!this.escaped && onlyCsiEscapes(data)) return
+        if (!this.escaped) {
+          start = firstNonCsiEscape(data)
+          if (start < 0) return
+        }
       } else {
         // Printable text before CR/LF clears a carried ESC.
         let end = data.length - 1
@@ -179,7 +183,7 @@ export class TerminalOscFraming {
     // command (including at the leading ESC of the new command itself).
     let ending: Ending | undefined = this.afterCut ? 'discard' : undefined
     let changes: ScopeChange[] | undefined
-    for (let i = 0; i < data.length; i++) {
+    for (let i = start; i < data.length; i++) {
       const byte = data[i]!
       const c1 = previous === C1 && byte >= 0x80 && byte <= 0x9f
       if (this.frame && (byte === ESC || (byte === BEL && this.frame !== 'dcs') || (c1 && byte === 0x9c))) {
