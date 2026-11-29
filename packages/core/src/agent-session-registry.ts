@@ -607,10 +607,11 @@ export class AgentMuxAgentSessionRegistry {
     operation: (current: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession,
     signal?: AbortSignal,
     futureIntentId?: string,
-    author?: Readonly<AgentCapabilityBinding>
+    author?: Readonly<AgentCapabilityBinding>,
+    scope?: 'terminal-receipt'
   ): Promise<AgentMuxStoredAgentSession> {
     const result = await this.updateSession(agentSessionId, expectedCurrentRun,
-      current => ({ session: operation(current) }), signal, futureIntentId, author)
+      current => ({ session: operation(current) }), signal, futureIntentId, author, scope)
     return result.session
   }
 
@@ -622,7 +623,7 @@ export class AgentMuxAgentSessionRegistry {
 
   private async updateSession(agentSessionId: string, expectedCurrentRun: AgentMuxRunRef,
     operation: (current: AgentMuxStoredAgentSession) => { session: AgentMuxStoredAgentSession; mutation?: AgentTimelineMutation },
-    signal?: AbortSignal, futureIntentId?: string, author?: Readonly<AgentCapabilityBinding>
+    signal?: AbortSignal, futureIntentId?: string, author?: Readonly<AgentCapabilityBinding>, scope?: 'terminal-receipt'
   ): Promise<{ session: AgentMuxStoredAgentSession; timeline?: AgentMuxMetadataTimelineResult }> {
     return await this.enqueue(agentSessionId, async (writeSignal) => {
       writeSignal.throwIfAborted()
@@ -663,7 +664,7 @@ export class AgentMuxAgentSessionRegistry {
         if (selected.mutation) timeline = await this.store.compareAndSwapMetadataWithTimeline(previous,
           agentSessionMetadata(normalized), selected.mutation, writeSignal, undefined, publish)
         else await this.store.compareAndSwapMetadata(previous, agentSessionMetadata(normalized), writeSignal,
-          futureIntentId === undefined ? undefined : { intentId: futureIntentId, expected: future ?? null, next: normalized.futurePromptIntents?.[futureIntentId] ?? null }, author, publish)
+          futureIntentId === undefined ? undefined : { intentId: futureIntentId, expected: future ?? null, next: normalized.futurePromptIntents?.[futureIntentId] ?? null }, author, publish, scope)
       })
       this.forget(previous)
       this.remember(committed)

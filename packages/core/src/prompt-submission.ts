@@ -13,7 +13,7 @@ import { agentHasActiveSubagents, subagentScopeMatches } from './agent-subagent-
 import { invalidateAgentIdleEvidence, nativeTurnCutAtInputClaim } from './agent-semantic-state.js'
 import { AgentMuxAgentSessionRegistry } from './agent-session-registry.js'
 import type { AgentMuxAgentSessionStore } from './agent-session-store.js'
-import { normalizePromptInputIntent, terminalPromptPhaseOperationIdentity } from './prompt-submission-record.js'
+import { assertTerminalReceiptOwner, normalizePromptInputIntent, terminalPromptPhaseOperationIdentity } from './prompt-submission-record.js'
 import { inputChunkBytes, retainedInputFits } from './recoverable-input-frame.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import type { AgentCapabilityBinding } from './agent-capability.js'
@@ -652,11 +652,13 @@ export class AgentPromptSubmissionCoordinator {
       ...(message === undefined ? {} : { message: structuredClone(message) })
     })
     // Future admission reads and CAS only this intent, alongside the original Session/Run.
-    const updateSession: PromptSubmissionDeps['updateExactAgentSession'] = (id, expectedRun, update) => {
-      const claim = () => observeInput(diagnostic, 'input-claim', () => this.deps.updateExactAgentSession(id, expectedRun, update, expectedFutureIntent?.intentId))
+    const withClaim = (write: () => Promise<AgentMuxStoredAgentSession>) => {
+      const claim = () => observeInput(diagnostic, 'input-claim', write)
       return !control?.authorizeDispatch && this.deps.withUncontrolledInputClaim
-        ? this.deps.withUncontrolledInputClaim(inputKey, claim, control?.futureReminderNoticeId ?? message?.a2aNotificationId) : claim()
+        ? this.deps.withUncontrolledInputClaim(inputKey, claim, control?.futureReminderNoticeId) : claim()
     }
+    const updateSession: PromptSubmissionDeps['updateExactAgentSession'] = (id, expectedRun, update) =>
+      withClaim(() => this.deps.updateExactAgentSession(id, expectedRun, update, expectedFutureIntent?.intentId))
     const beginClaim = () => {
       const preclaim = protocolInput?.preclaim
       if (!preclaim || preclaim.claimStarted) return
@@ -1199,6 +1201,37 @@ export class AgentPromptSubmissionCoordinator {
       if (current.terminalPromptReadiness?.source === 'native-stop' &&
         current.terminalPromptReadiness.consumedBySubmissionId === submissionId) this.cancelReadiness(current.agentSessionId)
     }
+    // The bytes are already applied. Commit their receipt against the locked
+    // input claim, without repeating dispatch or retrying a whole Session CAS.
+    const saveReceipt = (claim: AgentMuxStoredAgentSession,
+      change: (stored: AgentMuxStoredAgentSession) => AgentMuxStoredAgentSession) =>
+      withClaim(() => this.deps.registry.update(session.agentSessionId, session.run, stored => {
+        assertTerminalReceiptOwner(claim, stored)
+        return change(stored)
+      }, undefined, expectedFutureIntent?.intentId, undefined, 'terminal-receipt'))
+    const acknowledgeTerminal = (claim: AgentMuxStoredAgentSession, uncertain: boolean) =>
+      saveReceipt(claim, stored => {
+        const delivery = settledDelivery(stored, uncertain)
+        const state = stored.terminalPromptSubmission
+        const next: AgentMuxStoredAgentSession = {
+          ...stored,
+          promptCompletionAdmission: {
+            ...stored.promptCompletionAdmission!,
+            acknowledged: true,
+            notApplied: false,
+            ...(uncertain ? { uncertainTurn: true } : {})
+          },
+          ...(state ? { terminalPromptSubmission: {
+            ...state,
+            payload: { ...state.payload, acknowledged: true },
+            submit: { ...state.submit, acknowledged: true }
+          } } : {}),
+          ...(delivery ? { terminalPromptDelivery: delivery } : {}),
+          updatedAt: Math.max(stored.updatedAt, Date.now())
+        }
+        if (!delivery && next.terminalPromptDelivery?.submissionId === submissionId) delete next.terminalPromptDelivery
+        return next
+      })
     if (plan.kind === 'single-phase') {
       const operationId = terminalPromptPhaseOperationIdentity(session, submissionId, 'payload', plan.data)
       const expectedByte = run.acceptedInputBytes
@@ -1237,11 +1270,18 @@ export class AgentPromptSubmissionCoordinator {
         state: 'unverified', mode: 'degraded', reason: 'turn-end-unconfirmed',
         submissionId, run: { ...session.run }, observedAt: Date.now()
       })
-      const acceptedInputBytes = await this.applyInputPhase(session, submissionId, {
+      if (admitted?.acknowledged) {
+        if (expectedByte < admitted.endByte) throw new AgentMuxError(
+          'CtxMux Input cursor precedes the persisted prompt phase receipt.', 'AGENT_PROMPT_SUBMISSION_STATE_INVALID')
+        await publishSettledNotice(uncertainTurn)
+        return
+      }
+      let receiptClaim = current
+      await this.applyInputPhase(session, submissionId, {
         operationId, inputByteRange: { startByte: admitted!.startByte, endByte: admitted!.endByte },
         acknowledged: false, ...(admitted!.chunks ? { chunks: admitted!.chunks } : {})
       }, plan.data, expectedByte, async chunk => {
-        await updateSession(session.agentSessionId, session.run, stored => {
+        receiptClaim = await saveReceipt(receiptClaim, stored => {
           const original = stored.promptCompletionAdmission
           if (original?.submissionId !== submissionId || original.operationId !== operationId || !original.chunks?.some(item =>
             item.operationId === chunk.operationId && isDeepStrictEqual(item.inputByteRange, chunk.inputByteRange))) {
@@ -1251,28 +1291,7 @@ export class AgentPromptSubmissionCoordinator {
             item.operationId === chunk.operationId ? { ...item, acknowledged: true } : item) }, updatedAt: Math.max(stored.updatedAt, Date.now()) }
         })
       }, undefined, beforeInput, diagnostic)
-      await refreshSession(session.agentSessionId, session.run)
-      await updateSession(session.agentSessionId, session.run, stored => {
-        if (stored.promptCompletionAdmission?.operationId !== operationId) {
-          throw new AgentMuxError('Prompt admission changed before receipt settlement.', 'STALE_AGENT_SESSION')
-        }
-        const delivery = settledDelivery(stored, uncertainTurn)
-        const next: AgentMuxStoredAgentSession = {
-          ...stored,
-          promptCompletionAdmission: {
-            ...stored.promptCompletionAdmission,
-            acknowledged: true,
-            notApplied: false,
-            ...(uncertainTurn ? { uncertainTurn: true } : {})
-          },
-          ...(delivery ? { terminalPromptDelivery: delivery } : {}),
-          updatedAt: Math.max(stored.updatedAt, Date.now())
-        }
-        if (!delivery && next.terminalPromptDelivery?.submissionId === submissionId) {
-          delete next.terminalPromptDelivery
-        }
-        return next
-      })
+      await acknowledgeTerminal(receiptClaim, uncertainTurn)
       await publishSettledNotice(uncertainTurn)
       return
     }
@@ -1620,9 +1639,10 @@ export class AgentPromptSubmissionCoordinator {
       if (acceptedInputBytes === null || acceptedInputBytes < phase.inputByteRange.endByte) {
         assertInteraction(currentSession)
       }
+      let receiptClaim = currentSession
       acceptedInputBytes = await this.applyInputPhase(session, submissionId, phase, data, acceptedInputBytes, async chunk => {
           const range = chunk.inputByteRange
-          await updateSession(session.agentSessionId, session.run, stored => {
+          receiptClaim = await saveReceipt(receiptClaim, stored => {
             const state = stored.terminalPromptSubmission
             if (!state) throw new AgentMuxError('The original prompt chunk claim disappeared.', 'AGENT_PROMPT_SUBMISSION_STATE_INVALID')
             assertSubmission(state)
@@ -1638,7 +1658,7 @@ export class AgentPromptSubmissionCoordinator {
           })
       }, phaseName, beforeInput, diagnostic)
       if (phaseName === 'interrupt') {
-        await updateSession(session.agentSessionId, session.run, stored => {
+        await saveReceipt(receiptClaim, stored => {
           const state = stored.terminalPromptSubmission
           if (!state?.prepare?.interrupt) throw new AgentMuxError('The original preparation phase disappeared.', 'AGENT_PROMPT_SUBMISSION_STATE_INVALID')
           assertSubmission(state)
@@ -1653,43 +1673,7 @@ export class AgentPromptSubmissionCoordinator {
         // 幂等回执，上面的 appliedByteRange 校验就是恢复路径。
         return
       }
-      const acknowledgePhase = (
-        stored: AgentMuxStoredAgentSession
-      ): AgentMuxStoredAgentSession => {
-        const state = stored.terminalPromptSubmission
-        if (!state) {
-          throw new AgentMuxError(
-            'Agent prompt submission claim disappeared.',
-            'AGENT_PROMPT_SUBMISSION_STATE_INVALID'
-          )
-        }
-        assertSubmission(state)
-        if (state.submit.acknowledged) return stored
-        const delivery = settledDelivery(stored, uncertainTurn)
-        const next: AgentMuxStoredAgentSession = {
-          ...stored,
-          promptCompletionAdmission: {
-            ...stored.promptCompletionAdmission!,
-            acknowledged: true,
-            notApplied: false,
-            ...(uncertainTurn ? { uncertainTurn: true } : {})
-          },
-          terminalPromptSubmission: {
-            ...state,
-            payload: { ...state.payload, acknowledged: true },
-            submit: { ...state.submit, acknowledged: true }
-          },
-          ...(delivery ? { terminalPromptDelivery: delivery } : {}),
-          updatedAt: Date.now()
-        }
-        if (!delivery && next.terminalPromptDelivery?.submissionId === submissionId) {
-          delete next.terminalPromptDelivery
-        }
-        return next
-      }
-      current = await updateSession(
-        session.agentSessionId, session.run, acknowledgePhase
-      )
+      current = await acknowledgeTerminal(receiptClaim, uncertainTurn)
       submission = current.terminalPromptSubmission
       if (uncertainTurn) {
         await this.publishDeliveryDegrade(session, {
