@@ -14,6 +14,7 @@ import type { IBufferRange, ISelectionSnapshot } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RuntimeEvent, SessionSnapshot } from '../src/shared/contracts'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
+import * as terminalReplay from '@agentmux/client-ui/terminal/replay'
 import { TERMINAL_REPLAY_BATCH_BYTES, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { terminalAddonOwnerCounts, terminalResourceOwnerCounts } from '../src/renderer/src/lib/terminal-resource-owners'
 import * as terminalResourceOwners from '../src/renderer/src/lib/terminal-resource-owners'
@@ -855,6 +856,55 @@ it('checkpoint contention promotes the revealed owner, drops a retired wait and 
   for (const term of [waiting, promoted]) expect(term.completed.join('')).toBe(checkpoint + 'tail')
   promoted.userInput('p')
   expect(fixture.write).toHaveBeenCalledExactlyOnceWith(peers[3]!.control, 'p', 'user', expect.anything())
+})
+
+const firstYieldCases = [[1, 'retire'], [7, 'retire'], [24, 'retire'], [7, 'reveal']] as const
+it.each(firstYieldCases)('checkpoint contention during the first yield of %i batches: %s', async (batches, action) => {
+  const rows = batches * TERMINAL_REPLAY_BATCH_BYTES / 64 - 1
+  const { mount, peers, hidden, start, checkpoint } = await contendForCheckpoint(1, rows)
+  expect(Math.ceil(checkpoint.length / TERMINAL_REPLAY_BATCH_BYTES)).toBe(batches)
+  const restore = vi.spyOn(terminalReplay, 'restoreTerminalCheckpoint')
+  const schedule = terminalReplay.yieldTerminalWork
+  const countSlices = (bytes: Uint8Array) => vi.spyOn(bytes, 'subarray')
+  let slices: ReturnType<typeof countSlices> | undefined
+  const tasks = vi.spyOn(terminalReplay, 'yieldTerminalWork').mockImplementation(signal => {
+    const pending = schedule(signal)
+    if (!slices && hidden[0]!.completed.length === 1) {
+      // Inspect only the remaining seed while the real hidden wait is still queued.
+      slices = countSlices(restore.mock.calls.at(-1)![0])
+      flushSync(() => action === 'retire' ? mount([]) : mount(peers, peers[0]))
+    }
+    return pending
+  })
+  try {
+    await act(async () => {
+      start()
+      await vi.waitFor(() => {
+        expect(slices).toBeDefined()
+        if (action === 'reveal') expect(hidden[0]!.completed).toContain('tail')
+        else expect(['fulfilled', 'rejected']).toContain(restore.mock.settledResults.at(-1)?.type)
+      })
+    })
+    if (action === 'reveal') {
+      expect(hidden[0]!.completed.join('')).toBe(checkpoint + 'tail')
+      expect(fixture.detach).not.toHaveBeenCalled()
+      expect(slices).toHaveBeenCalledTimes(batches - 1)
+      return
+    }
+    expect(hidden[0]!.completed).toEqual([checkpoint.slice(0, TERMINAL_REPLAY_BATCH_BYTES)])
+    expect(hidden[0]!.written).toEqual(hidden[0]!.completed)
+    expect(hidden[0]!.dispose).toHaveBeenCalledOnce()
+    expect(fixture.detach).toHaveBeenCalledExactlyOnceWith(peers[0]!.id)
+    const counts = { slices: slices!.mock.calls.length, tasks: tasks.mock.calls.length,
+      ordinary: tasks.mock.calls.filter(([signal]) => !signal).length }
+    const destination = process.env.TERMINAL_CHECKPOINT_SAMPLES
+    if (destination) appendFileSync(destination, JSON.stringify({ batches, ...counts }) + '\n')
+    expect(counts).toEqual({ slices: 0, tasks: 2, ordinary: 0 })
+  } finally {
+    slices?.mockRestore()
+    tasks.mockRestore()
+    restore.mockRestore()
+  }
 })
 
 it('uses the shared width table for the first characters parsed by a mounted TerminalView', async () => {

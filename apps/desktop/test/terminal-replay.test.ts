@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { hydrateTerminalReplay, TERMINAL_REPLAY_BATCH_BYTES } from '@agentmux/client-ui/terminal/replay'
+import { hydrateTerminalReplay, recoverTerminalRetainedOutput, TERMINAL_REPLAY_BATCH_BYTES } from '@agentmux/client-ui/terminal/replay'
 import { finishTerminalReplayRecovery } from '../src/renderer/src/lib/terminal-replay'
 
 describe('hydrateTerminalReplay', () => {
@@ -45,6 +45,30 @@ describe('hydrateTerminalReplay', () => {
     expect(writes.map(chunk => chunk.byteOffset)).toEqual([0, TERMINAL_REPLAY_BATCH_BYTES, TERMINAL_REPLAY_BATCH_BYTES * 2])
     expect(yields).toEqual([1, 2, 3])
     expect(cursor).toBe(data.length)
+  })
+
+  it.each(['before', 'write', 'yield'])('rejects a retired observation without a false cursor (%s)', async phase => {
+    const reader = new AbortController()
+    const bytes = new Uint8Array(TERMINAL_REPLAY_BATCH_BYTES + 1)
+    const write = vi.fn(async () => { if (phase === 'write') reader.abort() })
+    const yieldWork = vi.fn(async () => { if (phase === 'yield') reader.abort() })
+    if (phase === 'before') reader.abort()
+    await expect(hydrateTerminalReplay([{ dataBytes: bytes, endByte: bytes.length }], write, yieldWork, reader.signal))
+      .rejects.toMatchObject({ name: 'AbortError' })
+    expect(write).toHaveBeenCalledTimes(phase === 'before' ? 0 : 1)
+    expect(yieldWork).toHaveBeenCalledTimes(phase === 'yield' ? 1 : 0)
+  })
+
+  it('does not return the end of a retained range to a retired observation', async () => {
+    const reader = new AbortController()
+    const bytes = new Uint8Array(TERMINAL_REPLAY_BATCH_BYTES + 1)
+    const write = vi.fn(async () => reader.abort())
+    await expect(recoverTerminalRetainedOutput({
+      cursor: 0, throughByte: bytes.length, signal: reader.signal, write,
+      read: async () => ({ gap: null, replay: [{ type: 'data', runId: 'original', startByte: 0,
+        endByte: bytes.length, data: '', dataBytes: bytes }] })
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(write).toHaveBeenCalledOnce()
   })
 
   it('redraws a running Gap only after replay hands off to ordered live output', async () => {

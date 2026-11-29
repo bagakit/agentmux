@@ -6,7 +6,7 @@ import type { AgentMuxRunAttachment } from '@agentmux/core'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal-semantics'
 import { TerminalLiveOutputQueue, composeTerminalLiveOutputWrite } from '../../../packages/client-ui/src/terminal/live-output'
-import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, restoreTerminalCheckpoint, yieldTerminalWork } from '../../../packages/client-ui/src/terminal/replay'
+import { TERMINAL_REPLAY_BATCH_BYTES, TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, restoreTerminalCheckpoint, yieldTerminalWork } from '../../../packages/client-ui/src/terminal/replay'
 
 declare const __AGENTMUX_TERMINAL_VIEW_SOURCE__: string | undefined
 const source = typeof __AGENTMUX_TERMINAL_VIEW_SOURCE__ === 'string' ? __AGENTMUX_TERMINAL_VIEW_SOURCE__ : readFileSync(resolve('apps/desktop/src/renderer/src/components/TerminalView.tsx'), 'utf8')
@@ -39,8 +39,7 @@ function owner(onYield?: (count: number) => void) {
     incidents: null, // Diagnostics are outside this parser/work-order fixture.
     terminalCheckpointHistoryPolicy, terminalContinuationSteps, TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, composeTerminalLiveOutputWrite,
     applyTerminalCheckpoint, terminalGridMatches, unicodeMatches: true,
-    hydrateTerminalReplay: (chunks: Parameters<typeof hydrateTerminalReplay>[0], write: Parameters<typeof hydrateTerminalReplay>[1]) => hydrateTerminalReplay(chunks, write, yieldWork),
-    restoreTerminalCheckpoint: (bytes: Uint8Array, write: Parameters<typeof hydrateTerminalReplay>[1]) => restoreTerminalCheckpoint(bytes, write, yieldWork),
+    hydrateTerminalReplay, restoreTerminalCheckpoint, observationLifetime: new AbortController(),
     yieldTerminalWork: yieldWork,
     visibleRef: { current: true }, yieldCheckpoint: yieldWork,
     viewport: { acceptOwnerSize: (size: { cols: number; rows: number }) => terminal.resize(size.cols, size.rows) },
@@ -64,7 +63,7 @@ function owner(onYield?: (count: number) => void) {
     const acceptUncontinuedSnapshot = () => { throw new Error('unexpected discontinuity') };
     const applyContinuation = ${arrow('applyContinuation')};
     const drainLiveOutput = ${arrow('drainLiveOutput')};
-    return { applyContinuation, drainLiveOutput, dispose: () => { disposed = true }, state: () => ({ cursor, resizeRevision }) };
+    return { applyContinuation, drainLiveOutput, dispose: () => { disposed = true; observationLifetime.abort() }, state: () => ({ cursor, resizeRevision }) };
   `)
   return { ...create(...Object.values(bindings)) as { applyContinuation(snapshot: unknown, preserve?: boolean): Promise<void>; drainLiveOutput(): Promise<void>; dispose(): void; state(): { cursor: number; resizeRevision: number } }, writes, sizes, yields, queue }
 }
@@ -130,6 +129,14 @@ describe('Terminal protocol and production work bounds', () => {
     await disposed.applyContinuation(attachment(new Uint8Array(), resizes))
     expect(disposed.sizes.length).toBe(17)
     expect(disposed.state().resizeRevision).toBe(16)
+  })
+
+  it.each([false, true])('a retired observation cannot acknowledge an unfinished raw replay (preserve %s)', async preserve => {
+    let view: ReturnType<typeof owner>
+    view = owner(() => { if (view.yields.length === (preserve ? 1 : 2)) view.dispose() })
+    await view.applyContinuation(attachment(new Uint8Array(TERMINAL_REPLAY_BATCH_BYTES + 1)), preserve)
+    expect(view.writes.map(bytes => bytes.length)).toEqual(preserve ? [TERMINAL_REPLAY_BATCH_BYTES] : [1, TERMINAL_REPLAY_BATCH_BYTES])
+    expect(view.state().cursor).toBe(0)
   })
 
   it('actual continuation and live geometry drains yield before all changed grids finish', async () => {
