@@ -16,13 +16,12 @@ import { useConversationReactions } from '../lib/conversation-reactions'
 import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conversation-annotation'
 import { ConversationMessageAvatar } from './ConversationMessageAvatar'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
-import { cloneElement, memo, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type ReactElement, type ComponentProps, type RefObject } from 'react'
+import { cloneElement, memo, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type ComponentProps, type RefObject } from 'react'
 import { agentRegionNameReference, useAppStore, currentCoreSpatialGraph } from '../store'
 import { sameAgentControl } from '../lib/agent-menu-target'
 import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { sessionNameMetadataFor } from '../lib/session-name-metadata'
 import { useShallow } from 'zustand/react/shallow'
-import { retainActivityControls } from '../lib/retained-activity'
 import { createFirstPromptSelector, createSessionViewModeSelector, createSessionWorkfaceSelector, effectiveSessionViewMode, sessionPresentationById, sessionPresentationSettings, sessionProviderCatalogEntry } from '../lib/session-presentation'
 import type { AgentMuxRunExitReason, AgentProviderId, AgentSessionUserMessage } from '@agentmux/core'
 import { TERMINAL_FONT_SIZE_DEFAULT, type AgentSessionControl } from '../../../shared/contracts'
@@ -568,7 +567,7 @@ export function SessionPane({
     session?.kind === 'agent' ? session.nativeSourceObservation : undefined,
     session?.kind === 'agent' ? session.nativeConfirmation : undefined])
   const activityLifetime = useRef({ sourceKey: activitySourceKey, opened: false })
-  const activityContent = useRef<ReactElement<ComponentProps<typeof ActivityView>> | null>(null)
+  const activityContent = useRef<ComponentProps<typeof ActivityView> | null>(null)
   if (activityLifetime.current.sourceKey !== activitySourceKey) {
     activityLifetime.current = { sourceKey: activitySourceKey, opened: false }
     activityContent.current = null
@@ -1441,13 +1440,12 @@ export function SessionPane({
   // Covering/hiding a location freezes that location's already-presented elements.
   if (session.kind === 'agent' && visible && (activityShown || activityRevealPending)) {
     activityLifetime.current.opened = true
-    activityContent.current = <ActivityView {...activityProps} revealRequest={revealRequest?.displayId === null ? revealRequest : null} />
+    activityContent.current = activityProps
   }
-  if (activityContent.current) activityContent.current = retainActivityControls(activityContent.current, {
-    ...(conversationReading ? { conversationReading } : {}), activitySemantic: activityProps.activitySemantic ?? 'unknown',
-    revealRequest: revealRequest?.displayId === null ? revealRequest : null
-  })
-  const presentedActivity = activityContent.current
+  const presentedActivity = activityContent.current && <ActivityView {...activityContent.current}
+    {...(conversationReading ? { conversationReading } : {})}
+    activitySemantic={activityProps.activitySemantic ?? 'unknown'}
+    revealRequest={revealRequest?.displayId === null ? revealRequest : null} />
   const resultReview = session.kind === 'agent'
     ? <SessionResultReview sessionId={sessionId} origin={linkOrigin} visible={visible} surfaceAnchor={resultSurfaceAnchor} />
     : null

@@ -1,23 +1,27 @@
-import { cloneElement, type ComponentProps, type ReactElement } from 'react'
 import { shallow } from 'zustand/shallow'
-import type { ActivityView } from '../components/ActivityView'
+import type { ConversationReading } from './session-conversation-window'
 
-type Activity = ReactElement<ComponentProps<typeof ActivityView>>
-type Controls = Pick<Activity['props'], 'conversationReading' | 'activitySemantic' | 'revealRequest'>
+type SourceFacts = ConversationReading['nativeSourceFacts']
 
-function sameReadingControls(previous: Controls['conversationReading'], current: Controls['conversationReading']): boolean {
+function sameSourceFacts(previous: SourceFacts, current: SourceFacts): boolean {
   if (previous === current) return true
   if (!previous || !current) return false
-  // Hosts rebuild these flat placement facts; sources and callbacks still compare by identity.
-  const { consumer: previousConsumer, ...previousControls } = previous
-  const { consumer: currentConsumer, ...currentControls } = current
-  return shallow(previousConsumer, currentConsumer) && shallow(previousControls, currentControls)
+  const { nativeHandle: before, ...previousFacts } = previous
+  const { nativeHandle: after, ...currentFacts } = current
+  return shallow(before, after) && shallow(previousFacts, currentFacts)
 }
 
-/** Keep the retained body stable without freezing its live reading controls. */
-export function retainActivityControls(content: Activity, controls: Controls): Activity {
-  if (content.props.revealRequest === controls.revealRequest &&
-    content.props.activitySemantic === controls.activitySemantic &&
-    sameReadingControls(content.props.conversationReading, controls.conversationReading)) return content
-  return cloneElement(content, controls)
+function sameReadingControls(previous?: ConversationReading, current?: ConversationReading): boolean {
+  if (previous === current) return true
+  if (!previous || !current) return false
+  const { consumer: previousConsumer, nativeSourceFacts: before, ...previousControls } = previous
+  const { consumer: currentConsumer, nativeSourceFacts: after, ...currentControls } = current
+  return shallow(previousConsumer, currentConsumer) && shallow(previousControls, currentControls) && sameSourceFacts(before, after)
+}
+
+/** Hosts recreate placement and locator values. Callbacks and the accepted reading owner still compare by identity. */
+export function sameActivityProps<T extends { conversationReading?: ConversationReading }>(previous: T, current: T): boolean {
+  const { conversationReading: before, ...previousProps } = previous
+  const { conversationReading: after, ...currentProps } = current
+  return shallow(previousProps, currentProps) && sameReadingControls(before, after)
 }

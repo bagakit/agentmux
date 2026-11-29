@@ -17,7 +17,7 @@ import { ReadingFind, type ReadingPassage } from '@agentmux/client-ui/components
 import { useConversationTraceDisclosure } from '@agentmux/client-ui/conversation-trace-disclosure'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type ComponentProps, type KeyboardEvent, type RefObject, type WheelEvent } from 'react'
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type ComponentProps, type KeyboardEvent, type RefObject, type WheelEvent } from 'react'
 import { inspectLoadedConversationProse, LoadedConversationProseContext, type LoadedConversationProse } from '../lib/loaded-conversation-prose'
 import type { AgentDisplayState, AgentSessionHistoryPage } from '@agentmux/core'
 import type { AgentObservation } from '@agentmux/core/agent-status'
@@ -43,6 +43,7 @@ import type { ReadPastedImage } from '@agentmux/client-ui/components/Conversatio
 import { ConversationReadingFeedback, type ConversationReadIssue } from './ConversationReadingFeedback'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
+import { sameActivityProps } from '../lib/retained-activity'
 import { ConversationReadingRuler, type ConversationVisibleShells } from './ConversationReadingRuler'
 import { ConversationHistoryWindowMenu } from './ConversationRulerControls'
 export { Ruler } from './ConversationRuler'
@@ -179,7 +180,7 @@ function WorkingIndicator({ active }: { active: boolean }): JSX.Element {
   )
 }
 
-export function ActivityView({
+export const ActivityView = memo(function ActivityView({
   sessionId,
   executionHostId,
   nativeHistoryPage: recentNativePage,
@@ -1280,20 +1281,15 @@ export function ActivityView({
   // Native reading and the original Mote dialogue/dispatches are independent
   // sources. Keep both inside this same feed, including before a native window
   // has been accepted; a missing native cut must not remove healthy work rows.
-  const renderMoteBody = (renderCurrent: ComponentProps<typeof MoteActivityConversation>['renderCurrent'], unlocated = false) => !moteConversation && unlocated ? renderCurrent([]) : (
+  const renderMoteBody = (body: ReactNode, unlocated = false) => !moteConversation && unlocated ? body : (
     <div ref={logRef}>
       <MoteActivityConversation sessionId={sessionId} executionHostId={executionHostId} enabled={moteConversation} visible={readingEnabled && documentVisible}
-        records={conversationRecords} {...(describeSpeaker ? { describeSpeaker } : {})} sourceRevision={JSON.stringify([activitySemantic, originalConversationRecords.filter(record => record.source.kind === 'captured').at(-1)?.id])}
+        {...(describeSpeaker ? { describeSpeaker } : {})} sourceRevision={JSON.stringify([activitySemantic, originalConversationRecords.filter(record => record.source.kind === 'captured').at(-1)?.id])}
         geometry={{ viewport: () => feedEl, content: () => logRef.current, following: () => false, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureLayoutAnchor(feedEl) },
-          restoreAnchor: () => { if (feedEl && anchorRef.current) { anchorRef.current = restoreConversationAnchor(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } } }}
-        renderCurrent={unlocated ? insertions => <>
-          {renderCurrent([])}
-          {insertions.length ? <section aria-label="未定位的原工作事件">
-            <p className="mote-conversation__muted">主对话记录的切点尚未读到；以下工作事件保留其原来源。</p>
-            {insertions.map(insertion => <div key={insertion.key}>{insertion.content}</div>)}
-          </section> : null}
-        </> : renderCurrent} />
+          restoreAnchor: () => { if (feedEl && anchorRef.current) { anchorRef.current = restoreConversationAnchor(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } } }}>
+        {body}
+      </MoteActivityConversation>
     </div>
   )
 
@@ -1315,7 +1311,7 @@ export function ActivityView({
         <ConversationCoverage coverage={conversationCoverage} summary={savedInputIssue ? coverageSummary : undefined} notice={coverageNotice} onLocate={revealLoadedRecord} />
         {fileReferenceNotice}
         {renderReadingHeader(findTrigger)}
-        {renderMoteBody(() => emptyBody, true)}
+        {renderMoteBody(emptyBody, true)}
       </div>
     ))
   }
@@ -1400,7 +1396,7 @@ export function ActivityView({
         selectRulerRecord={record => selectRulerRecord(record, true)} hasMore={conversationReading ? readingWindow.hasMore : undefined}
         pending={readPending && !earlierReadPending} activity={activity.segments} describeSpeaker={describeSpeaker}
         tools={tools} /> : undefined)}
-      {renderMoteBody(moteInsertions => (
+      {renderMoteBody(
       <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary={coverageSummary} coverageNotice={coverageNotice}
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
           following: () => !readingWindow.historical && followLayout(), pinToBottom: () => acceptObservedLayout() && pinToBottom() !== null,
@@ -1426,7 +1422,7 @@ export function ActivityView({
           const segment = placedByRecord.get(record.id) ?? (record.original.kind === 'captured' ? { entry: { kind: 'item' as const, item: record.original.item, record }, key: JSON.stringify(['item', record.rawId]), from: 0, to: 0 } : undefined)
           return segment ? renderPlaced(record.original.kind === 'captured' ? { ...segment, entry: { kind: 'item', item: record.original.item, record } } : segment, disclosure, capturedPresentation) : null
         }}
-        insertions={[...moteInsertions, { key: 'native-reading-tail', role: 'anchor', ...(nativeTailBeforeRecordId ? { beforeRecordId: nativeTailBeforeRecordId } : {}), content: nativeTailMarker }]}
+        insertions={[{ key: 'native-reading-tail', role: 'anchor', ...(nativeTailBeforeRecordId ? { beforeRecordId: nativeTailBeforeRecordId } : {}), content: nativeTailMarker }]}
         traceDisclosure={traceDisclosure}
         questionAnswerContext={questionAnswerContext}
         {...(historyBoundary ? {
@@ -1459,12 +1455,11 @@ export function ActivityView({
         {...(readHistoryResource ? { readHistoryResource } : {})}
         {...(openHttpLink ? { openHttpLink } : {})}
         {...(onSelectAnnotation ? { onSelectAnnotation } : {})}
-      />
-        ))}
+      />)}
       {/* The working signal is part of the readable extent: following pins to the tail
           marker, so the indicator sits above it and stays visible at the bottom. */}
       {showWorking ? <WorkingIndicator active={activitySemantic === 'active'} /> : null}
       <div ref={readingTailRef} data-conversation-reading-tail aria-hidden="true" />
     </div>
   })
-}
+}, (previous, current) => sameActivityProps(previous, current))

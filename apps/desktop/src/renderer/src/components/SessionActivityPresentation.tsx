@@ -1,7 +1,6 @@
 import { usePendingDeliveryLayout, type PendingDeliveryLayout } from '../lib/pending-delivery-layout'
 import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conversation-annotation'
 import { useCallback, useMemo, useRef, useState, type ComponentProps, type ReactNode, type ReactElement } from 'react'
-import { retainActivityControls } from '../lib/retained-activity'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { workbenchSessionStageHostId, type WorkbenchViewTarget } from '../lib/workbench-presentation'
 import { createSessionProjectFileContextSelector } from '../lib/session-project-file-context'
@@ -83,30 +82,29 @@ export function SessionActivityPresentation({ target, regionId, sourceKey, sessi
     selectRegion()
     noteRef.current?.select(selection, sessionId)
   }, [selectRegion, sessionId])
-  const presented = useRef<{ sourceKey: string; content: ReactElement<ComponentProps<typeof ActivityView>> | null }>({ sourceKey, content: null })
+  const presented = useRef<{ sourceKey: string; content: ComponentProps<typeof ActivityView> | null }>({ sourceKey, content: null })
   if (presented.current.sourceKey !== sourceKey) presented.current = { sourceKey, content: null }
   const revealPending = Boolean(activity?.revealRequest)
   if (visible && (eligible || revealPending) && activity) {
     const { openWorkspaceFile: _primaryFile, onSelectAnnotation: _primaryAnnotation, ...facts } = activity
-    presented.current.content = <ActivityView {...facts}
-      workspaceRoot={fileContext.workspaceRoot} homeDir={fileContext.homeDir}
-      fileReferenceNotice={fileContext.issue ? <div role="status" className="activity-feed__read-notice">{fileContext.issue}</div> : undefined}
-      {...(fileContext.kind !== 'unconfirmed' && fileContext.kind !== 'unassigned' ? { openWorkspaceFile: openProjectFile } : {})}
-      openHttpLink={openProseLink}
-      {...(onAnnotate ? { onSelectAnnotation: selectAnnotation } : {})}
-      {...(activity.conversationReading ? { conversationReading: { ...activity.conversationReading, enabled: visible && (eligible || revealPending), opened: historyOpen, onClose: historyOpen ? closeHistory : undefined, ...(historyReturnLabel ? { returnLabel: historyReturnLabel } : {}),
-        consumer: { ...activity.conversationReading.consumer, regionId, presentationId: workbenchSessionStageHostId(target, regionId),
-          visible, activityShown: eligible, viewMode: 'activity' } } } : {})} />
+    presented.current.content = {
+      ...facts, workspaceRoot: fileContext.workspaceRoot, homeDir: fileContext.homeDir,
+      fileReferenceNotice: fileContext.issue ? <div role="status" className="activity-feed__read-notice">{fileContext.issue}</div> : undefined,
+      ...(fileContext.kind !== 'unconfirmed' && fileContext.kind !== 'unassigned' ? { openWorkspaceFile: openProjectFile } : {}),
+      openHttpLink: openProseLink, ...(onAnnotate ? { onSelectAnnotation: selectAnnotation } : {})
+    }
   }
-  const reading = activity?.conversationReading ?? presented.current.content?.props.conversationReading
-  if (presented.current.content) presented.current.content = retainActivityControls(presented.current.content, {
-    activitySemantic: activity?.activitySemantic ?? 'unknown', revealRequest: activity?.revealRequest ?? null,
-    ...(reading ? { conversationReading: { ...reading, enabled: visible && (eligible || revealPending), opened: historyOpen, onClose: historyOpen ? closeHistory : undefined, ...(historyReturnLabel ? { returnLabel: historyReturnLabel } : {}),
-      consumer: { ...reading.consumer, regionId, presentationId: workbenchSessionStageHostId(target, regionId),
-        visible, activityShown: eligible, viewMode: 'activity' } } } : {})
-  })
-  const content = presented.current.content
   const hostId = workbenchSessionStageHostId(target, regionId)
+  const reading = activity?.conversationReading ?? presented.current.content?.conversationReading
+  if (presented.current.content && reading) {
+    presented.current.content.conversationReading = {
+      ...reading, enabled: visible && (eligible || revealPending), opened: historyOpen,
+      onClose: historyOpen ? closeHistory : undefined, ...(historyReturnLabel ? { returnLabel: historyReturnLabel } : {}),
+      consumer: { ...reading.consumer, regionId, presentationId: hostId, visible, activityShown: eligible, viewMode: 'activity' }
+    }
+  }
+  const content = presented.current.content && <ActivityView {...presented.current.content}
+    activitySemantic={activity?.activitySemantic ?? 'unknown'} revealRequest={activity?.revealRequest ?? null} />
   return <StableWorkbenchView kind="region" homeId={`${hostId}:parked`} targetId={hostId}
     active={target.active} visible={visible} surface={target.surface} moteInputIntent={target.moteInputIntent} moteContextKey={target.moteContextKey} retainedRegionId={regionId} reference={{ ...reference, regionId }}
     onSelectRegion={() => selectRegion()}>
