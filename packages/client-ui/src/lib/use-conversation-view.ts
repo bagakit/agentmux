@@ -250,38 +250,51 @@ export function useConversationView(client: ConversationViewClient | null, refer
       !current.historical && !current.held && !current.snapshot?.window.anchor &&
       current.snapshot?.scope.sources.some(source => source.kind === 'native'))
     const scopeHasCut = (source: LiveSource) => current.snapshot && conversationFrontierHasSource(current.snapshot.window.checkpoint.frontier, source)
-    function readQueuedChanges() {
+    function readQueuedChanges(overlap?: ReadAttempt) {
       if (current.historical) { prepareLatestWhileReadingHistory(); return }
       let liveSource: LiveSource | undefined
       for (const [sourceKey, queued] of pendingLiveSources) {
         if (!scopeHasCut(queued)) pendingLiveSources.delete(sourceKey)
-        else {
-          liveSource = queued
+        else if (current.failures.get(sourceKey)?.reobserved) {
           // A replacement's confirmation must not delay a healthy sibling.
-          if (!current.failures.get(sourceKey)?.reobserved) break
+          liveSource ??= queued
+        } else {
+          // The last distinct wake would have interrupted its predecessor.
+          // Repeats retain their Map position and the original deadline.
+          liveSource = queued
+          if (!overlap) break
         }
       }
-      void read('changes', liveSource ? { liveSource } : {})
+      if (liveSource && overlap && current.attempt === overlap) {
+        queueChanges()
+        void read('changes', { liveSource }, false, { yieldLiveSource: true })
+      } else void read('changes', liveSource ? { liveSource } : {})
     }
     const schedule = (source?: LiveSource) => {
       if (!alive()) return
+      let overlap: ReadAttempt | undefined
       if (source && scopeHasCut(source)) {
         const sourceKey = conversationSourceKey(source)
         queueChanges(source)
         const attempt = current.attempt
         if (current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&
             (!attempt.liveSource || conversationSourceKey(attempt.liveSource) !== sourceKey)) {
-          queueChanges(attempt.liveSource)
-          void read('changes', { liveSource: source }, false, { yieldLiveSource: true })
-          return
+          if (attempt.liveSource) {
+            queueChanges(attempt.liveSource)
+            void read('changes', { liveSource: source }, false, { yieldLiveSource: true })
+            return
+          }
+          // The whole-window read may already have advanced Core. Give its
+          // receipt the notification's normal coalescing interval to arrive.
+          overlap = attempt
         }
       } else if (source) queueChanges()
       if (canYieldBackfill()) { void read('changes'); return }
-      const reason = current.inFlight ? 'in-flight' : current.timer ? 'coalesced' : current.held ? 'held' : current.historical && !latest ? 'historical' : null
+      const reason = current.inFlight && !overlap ? 'in-flight' : current.timer ? 'coalesced' : current.held ? 'held' : current.historical && !latest ? 'historical' : null
       if (reason) { deferred('changes', reason); return }
       current.timer = setTimeout(() => {
         current.timer = null
-        readQueuedChanges()
+        if (!current.held) readQueuedChanges(overlap)
       }, 50)
     }
     const cancelReconnect = () => {
