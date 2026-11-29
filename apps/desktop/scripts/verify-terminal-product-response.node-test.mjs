@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
+import { responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { measureHistoryScroll } from './fixtures/terminal-product-response/active-reading.mjs'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
@@ -335,8 +335,15 @@ function responseHarness({ emulated = false, active = true, focusedId = 7, conte
     isFocused: () => true, isVisible: () => true, isMinimized: () => false })
   const electron = { app, BrowserWindow: { getFocusedWindow: () => ({ id: focusedId }) } }
   const probe = { startFocusWatch(watch) { this.stopFocusWatch = watch(electron, owner) } }
-  let now = 100, visit
+  let now = 100, visit, wheelListener
+  const buffer = { viewportY: 5100, getLine: () => ({ translateToString: () => 'oldest' }) }
+  const element = {
+    isConnected: true,
+    addEventListener(name, fn) { assert.equal(name, 'wheel'); wheelListener = fn },
+    removeEventListener(name, fn) { assert.equal(fn, wheelListener); wheelListener = undefined },
+  }
   const context = {
+    terminal: { element, buffer: { active: buffer } },
     performance: { now: () => now }, PerformanceObserver: { supportedEntryTypes: [] },
     requestAnimationFrame(callback) { visit = callback; return 1 },
     cancelAnimationFrame() { visit = undefined },
@@ -344,6 +351,10 @@ function responseHarness({ emulated = false, active = true, focusedId = 7, conte
   const monitor = responseWindow({ evaluate: code => structuredClone(runInNewContext(code, { probe })) },
     { evaluate: code => structuredClone(runInNewContext(code, context)) }, emulated)
   return { monitor, owner, app,
+    wheel(top, trusted = true) {
+      wheelListener({ isTrusted: trusted, deltaY: -1 })
+      buffer.viewportY = top
+    },
     frame(ms) { now += ms; visit(now) },
     wait(ms) { now += ms },
   }
@@ -362,8 +373,8 @@ test('counts interior intervals while retaining longer first and last waits on i
   const positions = [{ top: 2300, first: 'middle' }, { top: 0, first: 'oldest' }]
   const scroll = { tail: { top: 5100 } }
   await measureHistoryScroll({
-    receipt: scroll, monitor: h.monitor,
-    wheel(_, direction) { assert.equal(direction, -1); h.frame(16) },
+    receipt: scroll, monitor: h.monitor, terminal: 'terminal',
+    wheel(_, direction) { assert.equal(direction, -1); h.wheel(positions[0].top); h.frame(16) },
     waitFor: (_, read) => read(),
     read() { const position = positions.shift(); if (!position.top) h.wait(180); return position },
     status: () => ({ latest_output_bytes: 4 }), advance: () => ({ latest_output_bytes: 24 }),
@@ -374,6 +385,7 @@ test('counts interior intervals while retaining longer first and last waits on i
   assert.deepEqual([renderer.frames, renderer.framesOver50Ms, renderer.firstFrameWaitMs, renderer.tailGapMs, renderer.maxFrameGapMs],
     [1, 0, 16, 180, 180])
   assert.equal(renderer.elapsedMs, 212)
+  assert.equal(renderer.scroll.oldest.sinceWheelMs, 32)
   verifyForegroundCoverage({ runs: Array(3).fill({ renderer: keys }), activeReading: scroll })
 })
 
@@ -420,8 +432,9 @@ test('preserves the last confirmed scroll position and frame gap if the next whe
   const h = responseHarness()
   const receipt = { tail: { top: 5100 } }
   await assert.rejects(measureHistoryScroll({
-    receipt, monitor: h.monitor,
+    receipt, monitor: h.monitor, terminal: 'terminal',
     wheel(current) {
+      h.wheel(500)
       h.frame(16)
       if (current.top === 500) { h.owner.emit('blur'); h.wait(125); throw new Error('wheel interrupted') }
     },
@@ -430,7 +443,7 @@ test('preserves the last confirmed scroll position and frame gap if the next whe
   }), /wheel interrupted/)
   assert.deepEqual(receipt.steps, [{ top: 500, first: 'pinned' }])
   assert.equal(receipt.oldest, undefined)
-  assert.deepEqual(receipt.renderer.gaps, ['focus-lost'])
+  assert.deepEqual(receipt.renderer.gaps, ['focus-lost', 'missing-oldest-frame'])
   assert.equal(receipt.renderer.tailGapMs, 125)
 })
 
@@ -471,4 +484,78 @@ test('requests focus only on the original private document and never retries act
   await create(false).acquire(receipt, expected, waitFor)
   assert.deepEqual(calls, [['app', true], ['window', 7], ['read'], ['read']])
   assert.equal(receipt.activation.observed.after.appActive, true)
+})
+
+test('warm-up and post-arrival frames do not cover a wheel action that never sampled an interval', async () => {
+  for (const mode of ['no frames', 'only the last frame', 'untrusted', 'wrong row', 'slow response']) {
+    const h = responseHarness()
+    const receipt = { tail: { top: 5100 } }
+    const steps = [{ top: 2000, first: 'middle' }, { top: 0, first: 'oldest' }]
+    await measureHistoryScroll({
+      receipt, monitor: h.monitor, terminal: 'terminal',
+      wheel(current) {
+        if (current === receipt.tail) { h.frame(8); h.frame(8) }
+        h.wheel(mode === 'wrong row' ? 30 : steps[0].top, mode !== 'untrusted')
+        if (mode === 'slow response' || mode === 'wrong row' || mode === 'untrusted') h.frame(16)
+        if (current === receipt.tail) h.wait(900)
+        else if (mode === 'only the last frame') { h.frame(10); h.frame(10) }
+      },
+      waitFor: (_, observe) => observe(),
+      read: () => steps.shift(), status: () => ({ latest_output_bytes: 1 }), advance: () => ({ latest_output_bytes: 2 }),
+    })
+    const { renderer } = receipt
+    assert.ok(renderer.frames > 0 && renderer.maxFrameGapMs >= 900)
+    const check = () => verifyForegroundCoverage({ runs: Array(3).fill({ renderer: { gaps: [] } }), activeReading: receipt })
+    if (mode === 'slow response') {
+      check()
+      assert.equal(renderer.scroll.oldest.sinceWheelMs, 932)
+      receipt.oldest.first = 'different'
+      assert.throws(check, /same original first line/)
+    } else {
+      assert.throws(check, /no-wheel-interval|missing-oldest-frame/)
+      if (mode === 'no frames') assert.equal(renderer.tailGapMs, 900)
+    }
+  }
+})
+
+test('a second failure stopping the frame sample cannot replace the original wheel failure', async () => {
+  const receipt = { tail: { top: 3 } }
+  await assert.rejects(measureHistoryScroll({
+    receipt, monitor: { start() {}, stop() { throw new Error('stop failed') } },
+    wheel() { throw new Error('wheel failed') },
+  }), /wheel failed/)
+  assert.match(receipt.stopError, /stop failed/)
+})
+
+test('navigation timeout retains its route and frame sample before disposing the observer', async () => {
+  for (const stopFails of [false, true]) {
+    const receipt = {}, events = []
+    const context = { AbortController, window: { addEventListener() {} }, document: { querySelectorAll: () => [] } }
+    const renderer = {
+      evaluate(code) {
+        const result = runInNewContext(code, context)
+        context.chatNavigation = { dispose() { events.push('dispose') } }
+        return structuredClone(result)
+      },
+    }
+    await assert.rejects(measureConversationNavigation({
+      receipt, renderer, click() {}, waitFor() { throw new Error('navigation timeout') },
+      opened: { runId: chatRun.id }, readRun: () => ({ ...chatRun, state: { type: 'running' } }),
+      monitor: { start() { events.push('start') }, stop() {
+        events.push('stop')
+        if (stopFails) throw new Error('stop unavailable')
+        return { frames: 0 }
+      } },
+    }), /navigation timeout/)
+    assert.deepEqual(events, ['start', 'stop', 'dispose'])
+    if (stopFails) assert.match(receipt.space.stopError, /stop unavailable/)
+    else assert.equal(receipt.space.renderer.frames, 0)
+  }
+})
+
+test('a simulated diagnostic cannot sign a native foreground verdict', () => {
+  for (const completed of [true, false]) {
+    assert.deepEqual(responseVerdict(false, completed), { diagnosticPassed: completed, foregroundPassed: null })
+    assert.deepEqual(responseVerdict(true, completed), { diagnosticPassed: null, foregroundPassed: completed })
+  }
 })

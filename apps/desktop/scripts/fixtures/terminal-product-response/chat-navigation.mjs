@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { measureResponse } from './response-window.mjs'
 import { activate } from '../settings-cli/desktop.mjs'
 
 // Runs only in the private packaged Desktop. All times use the same Renderer clock.
@@ -221,22 +222,23 @@ export async function measureConversationNavigation({ renderer, monitor, click, 
       ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(key)}, ${JSON.stringify(expectedDrafts)})).initial`)
     try {
       assert.deepEqual(initial, { readable: false, editable: false }, `${route} starts with the original conversation out of view`)
-      await monitor.start()
-      await click(entry)
-      await waitFor(`${route}: original Composer editable`, () => renderer.evaluate('chatNavigation.timing()?.editableAt'))
-      assert.equal(await renderer.evaluate('chatNavigation.text()'), draft, `${route}: same draft owner`)
-      await click(region + ' .tiptap[contenteditable="true"]')
-      const code = `Key${key.toUpperCase()}`
-      const windowsVirtualKeyCode = key.toUpperCase().charCodeAt(0)
-      await renderer.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text: key })
-      await renderer.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode })
-      await waitFor(`${route}: original conversation readable and key applied to the visible draft`, () => renderer.evaluate(
-        '(() => { const s = chatNavigation.timing(); return (s?.preview || s?.body) && s.draftAt })()'))
-      const metrics = await monitor.stop()
+      output[route] = {}
+      await measureResponse(monitor, output[route], async () => {
+        await click(entry)
+        await waitFor(`${route}: original Composer editable`, () => renderer.evaluate('chatNavigation.timing()?.editableAt'))
+        assert.equal(await renderer.evaluate('chatNavigation.text()'), draft, `${route}: same draft owner`)
+        await click(region + ' .tiptap[contenteditable="true"]')
+        const code = `Key${key.toUpperCase()}`
+        const windowsVirtualKeyCode = key.toUpperCase().charCodeAt(0)
+        await renderer.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text: key })
+        await renderer.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode })
+        await waitFor(`${route}: original conversation readable and key applied to the visible draft`, () => renderer.evaluate(
+          '(() => { const s = chatNavigation.timing(); return (s?.preview || s?.body) && s.draftAt })()'))
+      })
       // A native body can replace the preview while the metrics cross CDP.
       const sample = await renderer.evaluate('chatNavigation.timing()')
       draft = sample.draft
-      output[route] = { ...navigationSample(sample, sessionId, readiness), renderer: metrics }
+      Object.assign(output[route], navigationSample(sample, sessionId, readiness))
       // Preserve both first clicks. Measure any subsequent disclosure separately.
       if ((route === 'focus' || readiness) && !sample.body) {
         try {

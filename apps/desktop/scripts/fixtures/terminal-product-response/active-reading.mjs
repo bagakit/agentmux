@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { findVisibleTerminal, findVisibleTerminalRecord } from './observers.mjs'
+import { measureResponse } from './response-window.mjs'
 import { markerRecord } from './marker.mjs'
 
 // Use Chromium wheel input throughout. A replay reader and xterm selection are
@@ -40,7 +41,7 @@ export async function verifyActiveReading({ foreground, background, renderer, mo
       return current?.top === current?.base && current?.base - before.base > initialCanvasRows && current
     })
     Object.assign(receipt, { runId, pid: original.pid, regionId, historyRows, initialCanvasRows, tail })
-    await measureHistoryScroll({ receipt, monitor, wheel, waitFor, read: () => view(regionId), status, advance })
+    await measureHistoryScroll({ receipt, monitor, terminal, wheel, waitFor, read: () => view(regionId), status, advance })
     oldest = receipt.oldest
     assert.ok(receipt.steps.length > 1 && tail.top - oldest.top > initialCanvasRows)
     const attachment = await sdk.attach(runId, 0)
@@ -108,11 +109,10 @@ export async function verifyActiveReading({ foreground, background, renderer, mo
 
 // Bound the frame sample to the climb. Selection, hiding the Region and
 // returning to the tail are independent checks, outside this interval.
-export async function measureHistoryScroll({ receipt, monitor, wheel, waitFor, read, status, advance }) {
+export async function measureHistoryScroll({ receipt, monitor, terminal, wheel, waitFor, read, status, advance }) {
   let current = receipt.tail
   receipt.steps = []
-  await monitor.start()
-  try {
+  await measureResponse(monitor, receipt, async () => {
     while (current.top > 0) {
       const from = current.top
       await wheel(current, -1)
@@ -128,7 +128,6 @@ export async function measureHistoryScroll({ receipt, monitor, wheel, waitFor, r
       }
     }
     receipt.oldest = current
-  } finally {
-    receipt.renderer = await monitor.stop()
-  }
+    await waitFor('the original oldest xterm line in a post-wheel callback', monitor.observedOldest)
+  }, terminal)
 }

@@ -44,15 +44,36 @@ export function watchWindowFocus({ app, BrowserWindow }, owner) {
 
 // Serialized into the private Renderer. Use callback arrival on the same
 // monotonic clock as both boundaries. These are not display timestamps.
-export function startFrameWindow() {
+export function startFrameWindow(terminal) {
   const entries = []
   let observer, frame, first, previous, intervals = 0, slow = 0, longest = 0
   if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
     observer = new PerformanceObserver(list => entries.push(...list.getEntries()))
     observer.observe({ type: 'longtask' })
   }
+  const started = performance.now()
+  const scroll = terminal && { wheels: 0, intervals: 0, firstWheelMs: null, firstFrameWaitMs: null, oldest: null }
+  let lastScrollFrame
+  const onWheel = event => {
+    if (!event.isTrusted || event.deltaY >= 0) return
+    scroll.wheels++
+    scroll.firstWheelMs ??= performance.now() - started
+  }
+  terminal?.element.addEventListener('wheel', onWheel, { capture: true, passive: true })
   const visit = () => {
     const now = performance.now()
+    // Only callbacks after the actual wheel and up to the first observation
+    // of row zero on this same terminal can cover the scroll.
+    if (scroll?.wheels && !scroll.oldest && terminal.element.isConnected) {
+      const sinceWheelMs = now - started - scroll.firstWheelMs
+      scroll.firstFrameWaitMs ??= sinceWheelMs
+      if (now > lastScrollFrame) scroll.intervals++
+      lastScrollFrame = now
+      const buffer = terminal.buffer.active
+      if (buffer.viewportY === 0) {
+        scroll.oldest = { top: 0, first: buffer.getLine(0)?.translateToString(true).trim(), sinceWheelMs }
+      }
+    }
     first ??= now
     if (now > previous) {
       const gap = now - previous
@@ -63,21 +84,39 @@ export function startFrameWindow() {
     previous = now
     frame = requestAnimationFrame(visit)
   }
-  const started = performance.now()
   frame = requestAnimationFrame(visit)
-  return () => {
+  const stop = () => {
     const end = performance.now()
     cancelAnimationFrame(frame)
+    terminal?.element.removeEventListener('wheel', onWheel, true)
     if (observer) { entries.push(...observer.takeRecords()); observer.disconnect() }
     const elapsedMs = end - started
     const firstFrameWaitMs = first === undefined ? null : first - started
     const tailGapMs = previous === undefined ? null : end - previous
     return {
-      elapsedMs, firstFrameWaitMs, tailGapMs, frames: intervals,
+      elapsedMs, firstFrameWaitMs, tailGapMs, frames: intervals, scroll,
       framesOver50Ms: intervals ? slow : null,
       maxFrameGapMs: first === undefined ? elapsedMs : Math.max(firstFrameWaitMs, longest, tailGapMs),
       longTasks: observer ? entries.length : null,
       longTaskBusyMs: observer ? entries.reduce((n, entry) => n + entry.duration, 0) : null,
+    }
+  }
+  return { stop, scroll }
+}
+
+// Keep the operation error as the primary failure. Stop may fail independently.
+export async function measureResponse(monitor, receipt, operation, terminal) {
+  await monitor.start(terminal)
+  let completed = false
+  try {
+    const result = await operation()
+    completed = true
+    return result
+  } finally {
+    try { receipt.renderer = await monitor.stop() }
+    catch (error) {
+      receipt.stopError = String(error)
+      if (completed) throw error
     }
   }
 }
@@ -95,17 +134,26 @@ export function responseWindow(main, renderer, focusEmulated) {
           focused(observed.after, observed.windowId)
       })
     },
-    async start() {
+    async start(terminal = '') {
       await main.evaluate(`probe.startFocusWatch(${watchWindowFocus})`)
-      await renderer.evaluate(`void (globalThis.stopResponseWindow = (${startFrameWindow})())`)
+      try {
+        await renderer.evaluate(`void (globalThis.productResponseWindow = (${startFrameWindow})(${terminal}))`)
+      } catch (error) {
+        await main.evaluate('probe.stopFocusWatch()').catch(() => {})
+        throw error
+      }
     },
+    observedOldest: () => renderer.evaluate('productResponseWindow.scroll.oldest'),
     async stop() {
-      const metrics = await renderer.evaluate('stopResponseWindow()')
-      const focus = await main.evaluate('probe.stopFocusWatch()')
+      const [metrics, focus] = await Promise.all([
+        renderer.evaluate('productResponseWindow.stop()'), main.evaluate('probe.stopFocusWatch()'),
+      ])
       const gaps = []
       if (focusEmulated !== false) gaps.push('focus-emulated')
       if (!focused(focus.before, focus.windowId) || !focused(focus.after, focus.windowId) || focus.losses.length) gaps.push('focus-lost')
       if (!(metrics.frames > 0)) gaps.push('no-frame-interval')
+      if (metrics.scroll && !metrics.scroll.intervals) gaps.push('no-wheel-interval')
+      if (metrics.scroll && !metrics.scroll.oldest) gaps.push('missing-oldest-frame')
       return { ...metrics, focus, gaps }
     },
   }
@@ -122,4 +170,17 @@ export function verifyForegroundCoverage({ runs, activeReading, chat }) {
   const missing = windows.filter(row => row.renderer.gaps.length)
   assert.equal(missing.length, 0, 'Missing native foreground coverage ' +
     missing.map(row => row.label + ' ' + row.renderer.gaps.join(', ')).join(' | '))
+  const scroll = activeReading.renderer.scroll
+  assert.ok(scroll?.wheels > 0 && scroll.intervals > 0, 'No frame interval within the wheel operation')
+  assert.equal(scroll.oldest?.top, 0, 'No frame sampled at the oldest position')
+  assert.equal(activeReading.oldest.top, 0)
+  assert.ok(activeReading.oldest.first && activeReading.oldest.first === scroll.oldest.first,
+    'The frame must observe the same original first line as the terminal read')
+}
+
+export function responseVerdict(foregroundRequired, completed) {
+  return {
+    diagnosticPassed: foregroundRequired ? null : completed,
+    foregroundPassed: foregroundRequired ? completed : null,
+  }
 }

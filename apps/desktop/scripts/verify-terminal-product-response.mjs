@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { macosHostServiceAddress, macosHostServiceRegistration } from '../../host/dist/macos-service.js'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
-import { responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
+import { measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { verifyActiveReading } from './fixtures/terminal-product-response/active-reading.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
 import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyLine, hiddenReplyRecord } from './fixtures/terminal-product-response/protocol.mjs'
@@ -48,7 +48,7 @@ async function unregisterPrivateHost() {
   }
 }
 const receipt = {
-  schema: 'agentmux.desktop-terminal-product-response.v2',
+  schema: 'agentmux.desktop-terminal-product-response.v3',
   runs: [], foregroundRequired,
   clocks: {
     frames: 'Renderer monotonic callback arrivals. frames counts positive intervals, framesOver50Ms excludes boundaries, maxFrameGapMs includes both boundaries.',
@@ -56,8 +56,8 @@ const receipt = {
     terminal: 'Renderer monotonic clock; xterm parsing and changed-row draw callbacks, with Main offsets observed around the sample window',
     keyboardLoad: 'Probe monotonic clock; original Run status or reader counts inside the first and last key, loopback delta writes flushed between observations',
     unmeasured: ['Desktop Raw/Renderer receipt for individual output records', 'OS presentation timestamp'] },
-  passed: false,
 }
+let completed = false
 const children = new Set(), connections = new Set()
 let desktop, main, renderer, monitor, control, chat, phase = 'prepare'
 const electronApp = `process.getBuiltinModule('module').createRequire(${JSON.stringify(join(payload, 'package.json'))})('electron').app`
@@ -243,28 +243,29 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
   const terminal = await waitFor('the visible focused terminal', () => view(foreground.regionId))
   assert.equal(terminal.focused, true)
   const clockBefore = await main.evaluate('probe.clockBracket()')
-  await monitor.start()
   const readBusy = async () => {
     const { metrics } = await renderer.call('Performance.getMetrics')
     return metrics.find(metric => metric.name === 'TaskDuration').value
   }
-  const busyBefore = await readBusy()
-  const burst = await runTerminalKeyBurst(keys, async key => {
-    const byte = key.charCodeAt(0)
-    try {
-      const observed = await main.evaluate(`probe.type(${JSON.stringify({ key, expected: markerRecord(byte), bits: markerBits(byte), box: terminal.box })})`)
-      return { key, ...observed }
-    } catch (error) {
-      return { key, error: error.message }
+  const { burst, busyBefore, busyAfter } = await measureResponse(monitor, measurement, async () => {
+    const busyBefore = await readBusy()
+    const burst = await runTerminalKeyBurst(keys, async key => {
+      const byte = key.charCodeAt(0)
+      try {
+        const observed = await main.evaluate(`probe.type(${JSON.stringify({ key, expected: markerRecord(byte), bits: markerBits(byte), box: terminal.box })})`)
+        return { key, ...observed }
+      } catch (error) {
+        return { key, error: error.message }
+      }
+    }, background ? { readStatus: runId => sdk.status(runId), background: background.original, chat: background.chat } : reader)
+    measurement.samples = burst.samples
+    if (burst.activity) {
+      const { originalBackground, originalChat, chatDeltas, ...window } = burst.activity
+      measurement.keyboardLoadWindow = window
     }
-  }, background ? { readStatus: runId => sdk.status(runId), background: background.original, chat: background.chat } : reader)
-  measurement.samples = burst.samples
-  if (burst.activity) {
-    const { originalBackground, originalChat, chatDeltas, ...window } = burst.activity
-    measurement.keyboardLoadWindow = window
-  }
-  const busyAfter = await readBusy()
-  measurement.renderer = await monitor.stop()
+    const busyAfter = await readBusy()
+    return { burst, busyBefore, busyAfter }
+  })
   const terminalTimings = await renderer.evaluate(`productTerminalProbe.read(${JSON.stringify(keys)})`)
   measurement.samples.forEach((sample, index) => Object.assign(sample, terminalTimings[index]))
   measurement.parsedCount = terminalTimings.filter(row => Number.isFinite(row.parsedAtRendererMs)).length
@@ -526,7 +527,7 @@ try {
     phase = 'foreground-coverage'
     verifyForegroundCoverage(receipt)
   }
-  receipt.passed = true
+  completed = true
 } catch (error) {
   const stderr = await readFile(join(root, 'product-desktop.stderr.txt'), 'utf8').catch(error =>
     error.code === 'ENOENT' ? '' : String(error))
@@ -542,7 +543,7 @@ try {
   const errors = disposals.flatMap(result => result.status === 'rejected' ? [String(result.reason)] : [])
   if (errors.length) {
     receipt.failure ??= { phase: 'close-private-clients', error: errors.join(' | ') }
-    receipt.passed = false
+    completed = false
   }
   if (main) {
     await main.evaluate('globalThis.probe?.dispose()', false).catch(() => {})
@@ -561,10 +562,11 @@ try {
     receipt.cleanup = 'complete'
   } catch (error) {
     receipt.cleanup = { retainedRoot: root, error: error.message }
-    receipt.passed = false
+    completed = false
   }
+  Object.assign(receipt, responseVerdict(foregroundRequired, completed))
   await writeFile(resolve(output), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
 }
-assert.ok(receipt.passed, receipt.failure
+assert.ok(completed, receipt.failure
   ? receipt.failure.phase + ': ' + receipt.failure.error
   : receipt.cleanup.error)
