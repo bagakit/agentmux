@@ -89,10 +89,10 @@ describe('historical terminal parsing does not answer the current process', () =
     })
     try {
       const osc = '\x1b]52;c;aGlzdG9yeQ==\x07'
-      await new Promise<void>((resolve) => terminal.write(osc, resolve))
+      await handlers.write(new TextEncoder().encode(osc), true)
       expect(copied).toEqual([])
       replaying = false
-      await new Promise<void>((resolve) => terminal.write(osc, resolve))
+      await handlers.write(new TextEncoder().encode(osc), true)
       expect(copied).toEqual(['history'])
     } finally { handlers.dispose(); terminal.dispose() }
   })

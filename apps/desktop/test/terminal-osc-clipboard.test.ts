@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { Terminal } from '@xterm/xterm'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   TERMINAL_OSC_CLIPBOARD_MAX_PAYLOAD,
   terminalOscClipboardWrite
@@ -106,183 +107,89 @@ describe('OSC 52 往剪贴板写的载荷解析', () => {
   })
 })
 
-/**
- * 一个只实现 `parser.registerOscHandler` 的假终端。
- *
- * 为什么要它：上面那组测的是「载荷解析对不对」，而缺陷的另一半是「handler 有没有装上、replay 时
- * 有没有闸住」。只测纯函数的话，把 registerOscHandler(52, ...) 整段删掉，前面每一条照旧全绿。
- */
-function fakeTerminal() {
-  const handlers = new Map<number, (data: string) => boolean>()
-  const disposed: number[] = []
-  return {
-    handlers,
-    disposed,
-    terminal: {
-      // 主题要给真颜色：`terminalOscColorQueryReply` 取不到色值时不回送，空 theme 会让
-      // 「颜色查询会回送」那条对照分支自己不成立，从而掩盖它想证明的事。
-      options: { theme: { foreground: '#ffffff', background: '#282c34' } },
-      parser: {
-        registerOscHandler(ident: number, handler: (data: string) => boolean) {
-          handlers.set(ident, handler)
-          return { dispose: () => disposed.push(ident) }
-        }
-      }
-    } as never
-  }
+// Use xterm's actual dispatch order. An earlier handler sees only unclaimed commands.
+function terminalFixture({ respondFromRenderer = true, clipboard = true } = {}) {
+  const terminal = new Terminal({ allowProposedApi: true, theme: { foreground: '#ffffff', background: '#282c34' } })
+  const unclaimed = vi.fn()
+  for (const slot of [10, 11, 52]) terminal.parser.registerOscHandler(slot, data => {
+    unclaimed(slot, data)
+    return true
+  })
+  const sendInput = vi.fn()
+  const writeClipboard = vi.fn()
+  terminal.onData(sendInput)
+  let replaying = false
+  const handlers = installTerminalOscHandlers(terminal, {
+    isReplaying: () => replaying, respondFromRenderer, sendInput, ...(clipboard ? { writeClipboard } : {})
+  })
+  const write = (command: string) => handlers.write(new TextEncoder().encode(command), true)
+  return { terminal, handlers, unclaimed, sendInput, writeClipboard, write,
+    replay: (value: boolean) => { replaying = value } }
 }
 
-describe('OSC 52 的接线', () => {
-  it('52 永远不回送任何字节给 PTY——这才是防剪贴板外泄的那道守卫', () => {
-    // 这一条守的是结构性质，不是某一道 if：只要 52 的 handler 拿不到回送通道，读请求就无法把
-    // 用户剪贴板送进 PTY。用行为断言而不是源码文本，因为「有没有 sendInput 这个词」证明不了
-    // 它有没有被调用。
-    const fake = fakeTerminal()
-    const sendInput = vi.fn()
-    installTerminalOscHandlers(fake.terminal, {
-      // respondFromRenderer: true 是刻意的——让 10/11 处在**会**回送的配置下，
-      // 从而证明 52 的沉默不是因为整个入口都不回送。
-      isReplaying: () => false,
-      respondFromRenderer: true,
-      sendInput,
-      writeClipboard: () => {}
-    })
+describe('OSC host actions through the production write path', () => {
+  let view: ReturnType<typeof terminalFixture>
+  afterEach(() => {
+    view.handlers.dispose()
+    view.terminal.dispose()
+    vi.restoreAllMocks()
+  })
+
+  it('consumes clipboard requests without returning any bytes to the PTY', async () => {
+    view = terminalFixture()
     for (const payload of ['c;?', 's;?', 'p;?', body('written'), 'c;', 'c;garbage!!']) {
-      fake.handlers.get(52)!(payload)
+      await view.write('\x1b]52;' + payload + '\x07')
     }
-    expect(sendInput, '52 的任何形态都不许往 PTY 回送字节').not.toHaveBeenCalled()
-    // 对照：同一个入口装的颜色查询**会**回送。少了这一条，上面那句可能只是因为
-    // sendInput 在这套配置下压根没接通。
-    fake.handlers.get(11)!('?')
-    expect(sendInput).toHaveBeenCalledTimes(1)
+    expect(view.writeClipboard.mock.calls).toEqual([['written']])
+    expect(view.unclaimed).not.toHaveBeenCalled()
+    expect(view.sendInput).not.toHaveBeenCalled()
+    await view.write('\x1b]11;?\x07')
+    expect(view.sendInput).toHaveBeenCalledOnce()
   })
 
-  it('装上 52 的 handler，把解出的文本交给剪贴板出口', () => {
-    const fake = fakeTerminal()
-    const writeClipboard = vi.fn()
-    installTerminalOscHandlers(fake.terminal, {
-      isReplaying: () => false,
-      respondFromRenderer: true,
-      sendInput: () => {},
-      writeClipboard
-    })
-    expect(fake.handlers.has(52), '52 没有注册——xterm 5.5.0 自己不认它，不装就是没有这个能力')
-      .toBe(true)
-    expect(fake.handlers.get(52)!(body('copied'))).toBe(true)
-    expect(writeClipboard).toHaveBeenCalledWith('copied')
-  })
-
-  it('重放留存输出时不写剪贴板——历史里的 OSC 不许劫持用户当下的剪贴板', () => {
-    const fake = fakeTerminal()
-    const writeClipboard = vi.fn()
-    let replaying = true
-    installTerminalOscHandlers(fake.terminal, {
-      isReplaying: () => replaying,
-      respondFromRenderer: true,
-      sendInput: () => {},
-      writeClipboard
-    })
-    const payload = body('clipboard text')
+  it('decodes only complete live commands from the owning writer', async () => {
+    view = terminalFixture()
+    const frame = '\x1b]52;' + body('clipboard text') + '\x07'
     const decode = vi.spyOn(globalThis, 'atob')
-    try {
-      expect(fake.handlers.get(52)!(payload)).toBe(true)
-      expect(decode).not.toHaveBeenCalled()
-      expect(writeClipboard).not.toHaveBeenCalled()
-      replaying = false
-      expect(fake.handlers.get(52)!(payload)).toBe(true)
-      expect(decode).toHaveBeenCalledOnce()
-      expect(writeClipboard).toHaveBeenCalledExactlyOnceWith('clipboard text')
-    } finally {
-      decode.mockRestore()
-    }
+    await new Promise<void>(resolve => view.terminal.write(frame, resolve))
+    view.replay(true)
+    await view.write(frame)
+    expect(view.unclaimed).not.toHaveBeenCalled()
+    expect(decode).not.toHaveBeenCalled()
+    expect(view.writeClipboard).not.toHaveBeenCalled()
+    view.replay(false)
+    await view.write(frame)
+    expect(decode).toHaveBeenCalledOnce()
+    expect(view.writeClipboard).toHaveBeenCalledExactlyOnceWith('clipboard text')
   })
 
-  it('即使不写剪贴板也要返回 true，否则载荷会被画到屏幕上', () => {
-    const fake = fakeTerminal()
-    installTerminalOscHandlers(fake.terminal, {
-      isReplaying: () => true,
-      respondFromRenderer: true,
-      sendInput: () => {},
-      writeClipboard: () => {}
-    })
-    // 读请求、重放期、坏 base64 三种都必须「已消费」。返回 false 会让 xterm 当未知序列处理。
-    expect(fake.handlers.get(52)!('c;?')).toBe(true)
-    expect(fake.handlers.get(52)!('c;garbage!!')).toBe(true)
+  it('keeps the clipboard when the payload only contains a UTF-8 signature', async () => {
+    view = terminalFixture()
+    await view.write('\x1b]52;c;77u/\x07' + '\x1b]52;' + body('\ufeff \n') + '\x07')
+    expect(view.writeClipboard.mock.calls).toEqual([[' \n']])
+    expect(view.sendInput).not.toHaveBeenCalled()
   })
 
-  it('不给 writeClipboard 就不装 52——不留一个什么都不做的 handler 吞掉序列', () => {
-    const fake = fakeTerminal()
-    installTerminalOscHandlers(fake.terminal, {
-      isReplaying: () => false,
-      respondFromRenderer: true,
-      sendInput: () => {}
-    })
-    expect(fake.handlers.has(52)).toBe(false)
-    // 颜色查询照旧装上：52 缺席不影响这个入口原本的职责。
-    expect(fake.handlers.has(10)).toBe(true)
-    expect(fake.handlers.has(11)).toBe(true)
+  it('leaves clipboard registration alone without a writer and keeps the palette available', async () => {
+    view = terminalFixture({ clipboard: false })
+    await view.write('\x1b]52;c;QQ==\x07\x1b]10;?;?\x07')
+    expect(view.unclaimed.mock.calls).toEqual([[52, 'c;QQ==']])
+    expect(view.sendInput).toHaveBeenCalledTimes(2)
   })
 
-  it('dispose 把 52 一起摘掉', () => {
-    const fake = fakeTerminal()
-    installTerminalOscHandlers(fake.terminal, {
-      isReplaying: () => false,
-      respondFromRenderer: true,
-      sendInput: () => {},
-      writeClipboard: () => {}
-    }).dispose()
-    expect(fake.disposed).toEqual([10, 11, 52])
+  it('releases all three handlers and abandons an unfinished action on disposal', async () => {
+    view = terminalFixture()
+    await view.write('\x1b]52;c;QQ==\x1b')
+    view.handlers.dispose()
+    await new Promise<void>(resolve => view.terminal.write('\\\x1b]10;?\x07\x1b]11;?\x07\x1b]52;c;QQ==\x07', resolve))
+    expect(view.unclaimed.mock.calls).toEqual([[10, '?'], [11, '?'], [52, 'c;QQ==']])
+    expect(view.writeClipboard).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('passes color sets through and consumes queries with Renderer ownership %s', async respondFromRenderer => {
+    view = terminalFixture({ respondFromRenderer })
+    await view.write('\x1b]10;#ff0000\x07\x1b]11;#0000ff\x07\x1b]10;?\x07')
+    expect(view.unclaimed.mock.calls).toEqual([[10, '#ff0000'], [11, '#0000ff']])
+    expect(view.sendInput).toHaveBeenCalledTimes(respondFromRenderer ? 1 : 0)
   })
 })
-
-describe('OSC 10/11 颜色 handler 的接线', () => {
-  it('颜色 SET（不是查询）要 return false，把这一帧让回 xterm 自己上色', () => {
-    // `terminalOscColorQuerySlotsForBody` 只认查询形态（`?` / `?;?`）。当 TUI 发的是货真价实的
-    // 颜色 SET——`ESC]10;#ff0000` 改前景、`ESC]11;#0000ff` 改背景——它返回 null，此时 handler 必须
-    // `return false`，否则 xterm 收不到「这帧没人管」的信号，用户请求的改色被 handler 吞掉。
-    const fake = fakeTerminal()
-    installTerminalOscHandlers(fake.terminal, {
-      isReplaying: () => false,
-      respondFromRenderer: true,
-      sendInput: () => {},
-      writeClipboard: () => {}
-    })
-    // 10 = 前景，11 = 背景；两个 slot 走的是同一段闭包，都要放行。
-    expect(fake.handlers.get(10)!('#ff0000'), 'OSC 10 改色必须让回 xterm').toBe(false)
-    expect(fake.handlers.get(11)!('#0000ff'), 'OSC 11 改色必须让回 xterm').toBe(false)
-    // 对照：真正的查询**会**被消费（return true）。少了这条，上面的 false 可能只是因为 handler
-    // 恒为 false——那样它虽躲过本条，却会把颜色查询也漏给 xterm。
-    expect(fake.handlers.get(10)!('?'), '颜色查询应被消费').toBe(true)
-  })
-
-  it('respondFromRenderer 为 false 时颜色查询不回送——主进程已答过，renderer 再答就是重复回复', () => {
-    // 生产里 respondFromRenderer 取自 session.kind === 'terminal'：agent 会话为 false，因为主进程
-    // 已经替它回答颜色查询。若 renderer 也回答，就往前台进程注入一条**重复**的颜色回复。
-    const off = fakeTerminal()
-    const sendOff = vi.fn()
-    installTerminalOscHandlers(off.terminal, {
-      isReplaying: () => false,
-      respondFromRenderer: false,
-      sendInput: sendOff,
-      writeClipboard: () => {}
-    })
-    // `?` 是货真价实的前景色查询，handler 认得它（slots 非空），所以此处的沉默只可能来自
-    // respondFromRenderer 这道闸——而不是「压根没识别成查询」。
-    expect(off.handlers.get(10)!('?'), '查询仍要被消费').toBe(true)
-    expect(sendOff, 'respondFromRenderer=false 时不许回送').not.toHaveBeenCalled()
-
-    // 对照：同一个查询在 respondFromRenderer=true 下**会**回送。证明上面的沉默是这道闸挣来的，
-    // 不是 theme 缺色让 reply 恒为 null（那样即便去掉这道闸也不会回送，判据形同虚设）。
-    const on = fakeTerminal()
-    const sendOn = vi.fn()
-    installTerminalOscHandlers(on.terminal, {
-      isReplaying: () => false,
-      respondFromRenderer: true,
-      sendInput: sendOn,
-      writeClipboard: () => {}
-    })
-    on.handlers.get(10)!('?')
-    expect(sendOn).toHaveBeenCalledTimes(1)
-  })
-})
-
