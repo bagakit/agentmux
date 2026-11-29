@@ -8,7 +8,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgentSession } from '@agentmux/core'
-import * as UserMessages from '@agentmux/core/session-user-messages'
+import * as Conversation from '@agentmux/client-ui/conversation-records'
+import * as conversationView from '@agentmux/client-ui/use-conversation-view'
+import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -32,7 +34,7 @@ function entry(id: string, hours: number, project = 'alpha', name = id): AgentFo
 }
 const visits = () => [entry('a', 7.5, 'alpha', 'Zeta'), entry('d', 5.5, 'beta', 'Solo'), entry('b', 3.5, 'alpha', 'Alpha'), entry('d', 1.5, 'beta', 'Solo'), entry('a', .8, 'alpha', 'Zeta'), entry('c', .4, 'alpha', 'Alpha')]
 function context(id: string, name: string, activityAt: number | null): FocusContext {
-  return { id, name, lastActivityAt: activityAt, detail: 'Existing task observation', state: 'running', stateLabel: 'Idle', processState: 'running', bucket: 'idle', kind: 'agent', providerId: 'claude', hostId: 'private', topicId: null, workspaceId: id === 'd' ? 'beta' : 'alpha', workspaceName: id === 'd' ? 'Beta' : 'Alpha', workspacePath: _hygiene_fixturePath("private/history"), liveAgent: true, actionable: false, runId: `observed-${id}`, workingEnteredAt: null, workspace: undefined }
+  return { id, name, lastActivityAt: activityAt, detail: 'Existing task observation', recap: null, detailIsRecap: false, state: 'running', stateLabel: 'Idle', processState: 'running', bucket: 'idle', kind: 'agent', providerId: 'claude', hostId: 'private', topicId: null, workspaceId: id === 'd' ? 'beta' : 'alpha', workspaceName: id === 'd' ? 'Beta' : 'Alpha', workspacePath: _hygiene_fixturePath("private/history"), liveAgent: true, actionable: false, runId: `observed-${id}`, workingEnteredAt: null, workspace: undefined }
 }
 function lanes(contexts: readonly FocusContext[]): FocusProjectLane[] {
   return ['alpha', 'beta'].map(id => ({ id, workspaceId: id, projectId: id, hostId: 'private',  projectWorkspaceId: id, name: id === 'alpha' ? 'Alpha' : 'Beta', path: _hygiene_fixturePath("private/history"), labels: [id === 'alpha' ? 'Alpha' : 'Beta'], topicId: null, recovery: null, summary: null, activeAgentRefs: ([]).map(id => ({ hostId: 'private', id })), contextRefs: (contexts.filter(c => c.workspaceId === id).map(c => c.id)).map(id => ({ hostId: 'private', id })) }))
@@ -45,19 +47,34 @@ async function fixture(initialEntries = visits(), initialContexts: readonly Focu
   const directory = await mkdtemp(join(tmpdir(), 'focus-order-')), transcript = join(directory, 'native.jsonl')
   await writeFile(transcript, Array.from({ length: 130 }, (_, i) => JSON.stringify({ sessionId: 'native-order', uuid: `record-${i}`, type: 'user', message: { role: 'user', content: `Original native task ${i}` }, timestamp: new Date(NOW - HOUR).toISOString() })).join('\n') + '\n')
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
-  const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'archive-order', providerId: 'claude', executorId: 'private', hostId: 'private', workspacePath: directory, run: { runId: 'never-started' }, retiredRuns: [], hookBindingId: 'private', hookToken: 'private', createdAt: 1, updatedAt: 1, nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'native-order', transcriptPath: transcript } }
+  const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'archive-order', providerId: 'claude', executorId: 'private', hostId: 'local', workspacePath: directory, run: { runId: 'never-started' }, retiredRuns: [], hookBindingId: 'private', hookToken: 'private', createdAt: 1, updatedAt: 1, nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'native-order', transcriptPath: transcript } }
   await store.compareAndSwap(null, session)
   await store.applyTimelineMutation({ type: 'append', agentSessionId: session.agentSessionId, item: { id: 'captured', agentSessionId: session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete', createdAt: NOW - HOUR, updatedAt: NOW - HOUR, title: 'Input', content: 'Original captured task' } })
   const reservation = { kind: 'stop' as const, reservationId: 'retire', ownerId: 'private', ownerPid: process.pid, agentSessionId: session.agentSessionId, expectedRun: session.run, operationId: 'retire', expiresAt: NOW + 60_000, stopOperation: { daemonInstance: 'no-runtime', operationKey: 'not-a-stop', runId: session.run.runId } }
   await store.reserveLifecycle(reservation); await store.commitLifecycle(reservation, null)
   const client = new AgentMuxClient({ store }), pending = new Set<Promise<unknown>>()
   const read = <T,>(promise: Promise<T>) => { pending.add(promise); void promise.then(() => pending.delete(promise), () => pending.delete(promise)); return promise }
-  cleanups.push(async () => { await Promise.allSettled([...pending]); expect(pending.size).toBe(0); await client.dispose(); await rm(directory, { recursive: true, force: true }) })
+  const closes: Array<() => unknown | Promise<unknown>> = []
+  cleanups.push(async () => {
+    try {
+      for (const close of closes.reverse()) await close()
+      await Promise.allSettled([...pending]); expect(pending.size).toBe(0)
+    } finally {
+      await client.dispose(); await rm(directory, { recursive: true, force: true })
+    }
+  })
   const control = vi.spyOn(client, 'connect').mockRejectedValue(new Error('No Runtime permitted'))
-  const catalog = vi.spyOn(api.sessions, 'historySources').mockImplementation(() => read(client.sessionHistorySources()))
-  const page = vi.spyOn(api.sessions, 'historyPage').mockImplementation((reference, options) => read(client.sessionHistoryPage(reference.agentSessionId, options)))
-  const timeline = vi.spyOn(api.sessions, 'timeline').mockImplementation(reference => read(client.sessionTimeline(reference.agentSessionId)))
-  const projector = vi.spyOn(UserMessages, 'projectSessionUserMessages')
+  // The original Core owns local records. Desktop addresses that same source through its Host route.
+  const hostId = 'private'
+  const catalog = vi.spyOn(api.sessions, 'historySources').mockImplementation(async () => ({
+    sources: (await read(client.sessionHistorySources())).map(source => ({ ...source, hostId })), warnings: []
+  }))
+  vi.spyOn(api.conversation, 'readAgentConversation')
+  vi.spyOn(api.conversation, 'readConversationChanges')
+  vi.spyOn(api.conversation, 'observeConversation')
+  const page = () => vi.mocked(api.conversation.readAgentConversation).mock.calls
+  const projector = vi.spyOn(Conversation, 'describeConversationWindow')
+  const oldPage = vi.spyOn(api.sessions, 'historyPage'), timeline = vi.spyOn(api.sessions, 'timeline')
   useAppStore.setState({ config: null, sessions: [], timelines: {}, tabs: {}, layouts: {}, focusTimelineRuler: { mode: 'daily', timeZone: 'UTC', intervalMinutes: 120, phaseMinutes: 1380 }, agentFocus: EMPTY_AGENT_FOCUS, agentComposerDrafts: { original: 'Keep my draft' } })
   const node = document.createElement('div'); document.body.append(node); nodes.push(node)
   const root = createRoot(node); roots.push(root)
@@ -68,14 +85,54 @@ async function fixture(initialEntries = visits(), initialContexts: readonly Focu
   vi.spyOn(scale, 'getBoundingClientRect').mockReturnValue(new DOMRect(112, 28, 400, 18))
   const projectOrder = () => [...node.querySelectorAll<HTMLElement>('[data-timeline-project]')].filter(p => !p.hidden).map(p => p.dataset.timelineProject)
   const trackOrder = (project = 'alpha') => [...node.querySelectorAll<HTMLElement>(`[data-timeline-project='${key(project)}'] [data-focus-timeline-id]`)].map(p => p.dataset.focusTimelineId)
-  const wheel = async (deltaX: number, shift = false) => { const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: shift ? 0 : deltaX, deltaY: shift ? deltaX : 0, deltaMode: 0 }); for (const modifier of ['shiftKey', 'ctrlKey', 'metaKey']) Object.defineProperty(event, modifier, { value: modifier === 'shiftKey' && shift }); await act(async () => scale.dispatchEvent(event)); expect(event.defaultPrevented).toBe(true) }
+  const bounds = () => {
+    const timeline = node.querySelector<HTMLElement>('[aria-label="Recent Focus"]')!
+    return { start: Number(timeline.dataset.windowStart), end: Number(timeline.dataset.windowEnd) }
+  }
+  const wheel = async (deltaX: number, shift = false) => {
+    const before = bounds()
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX: shift ? 0 : deltaX, deltaY: shift ? deltaX : 0, deltaMode: 0 })
+    for (const modifier of ['shiftKey', 'ctrlKey', 'metaKey']) Object.defineProperty(event, modifier, { value: modifier === 'shiftKey' && shift })
+    await act(async () => scale.dispatchEvent(event))
+    expect(event.defaultPrevented).toBe(true)
+    const after = bounds()
+    expect(Math.sign(after.start - before.start)).toBe(Math.sign(deltaX))
+    expect(after.end - after.start).toBe(before.end - before.start)
+  }
   const click = async (label: string) => act(async () => { const button = node.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!; expect(button).not.toBeNull(); button.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true, cancelable: true })); button.click() })
-  const wait = async (check: () => void) => { for (let i = 0; i < 100; i++) { await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) }); try { check(); return } catch (error) { if (i === 99) throw error } } }
-  const counts = () => [catalog.mock.calls.length, page.mock.calls.length, timeline.mock.calls.length, projector.mock.calls.length]
-  const choose = async () => { await click('View input records'); await wait(() => expect(document.querySelector('[aria-label="Input records Context"] option[value="archive-order"]')).not.toBeNull()); await act(async () => { const select = document.querySelector<HTMLSelectElement>('[aria-label="Input records Context"]')!; select.value = session.agentSessionId; select.dispatchEvent(new Event('change', { bubbles: true })) }) }
-  const inputs = () => [...document.querySelectorAll<HTMLButtonElement>('[data-input-message-id]')]
-  const unchanged = () => { expect(onSelect.mock.calls).toEqual([]); expect(control.mock.calls).toEqual([]); expect(useAppStore.getState().agentComposerDrafts).toEqual({ original: 'Keep my draft' }); expect(useAppStore.getState().agentFocus).toEqual(EMPTY_AGENT_FOCUS) }
-  return { node, root, render, projectOrder, trackOrder, wheel, click, wait, counts, choose, inputs, page, unchanged }
+  const wait = async (check: () => void) => {
+    for (let i = 0; i < 150; i++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+      try { check(); return } catch (error) { if (i === 149) throw error }
+    }
+  }
+  const counts = () => ({
+    catalog: catalog.mock.calls.length, pages: page().length,
+    changes: vi.mocked(api.conversation.readConversationChanges).mock.calls.length,
+    projections: projector.mock.calls.length, watches: vi.mocked(api.conversation.observeConversation).mock.calls.length
+  })
+  const reader = () => document.querySelector('[role="dialog"][aria-label="Message"]')
+  const showSources = async () => {
+    await click('View conversation records')
+    await wait(() => expect(reader()?.querySelector('[aria-label="Conversation records Context"] option[value="archive-order"]')?.textContent).toContain('Archived'))
+  }
+  const choose = async () => {
+    await act(async () => { await desktopConversationReadBridge({ root: directory, client }, closes, () => [{ hostId, client }]) })
+    await showSources()
+    await act(async () => {
+      const select = reader()!.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+      select.value = session.agentSessionId
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+  const inputs = () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Available conversation records"] [data-input-message-id]')]
+  const unchanged = () => {
+    expect(onSelect).not.toHaveBeenCalled(); expect(control).not.toHaveBeenCalled()
+    expect(oldPage).not.toHaveBeenCalled(); expect(timeline).not.toHaveBeenCalled()
+    expect(useAppStore.getState().agentComposerDrafts).toEqual({ original: 'Keep my draft' })
+    expect(useAppStore.getState().agentFocus).toEqual(EMPTY_AGENT_FOCUS)
+  }
+  return { node, root, render, projectOrder, trackOrder, bounds, wheel, click, wait, counts, showSources, choose, inputs, page, unchanged }
 }
 
 it('seeds activity from actual Context task facts, never historical visits, and keeps unknown projects name/key ordered', () => {
@@ -134,15 +191,46 @@ it('restores a temporarily invisible historical project to its original rank wit
   await h.click('Previous focus window'); expect(h.projectOrder()).toEqual(original); h.unchanged()
 })
 it('does not acquire a timeline track merely by discovering retained metadata', async () => {
-  const h = await fixture([]); await h.wait(() => expect(h.counts()[0]).toBe(1))
+  const h = await fixture([]); await h.showSources()
   expect(h.projectOrder()).toEqual([]); expect(h.inputs()).toEqual([])
-  expect(h.counts().slice(0, 3)).toEqual([1, 0, 0]); h.unchanged()
+  expect(h.counts()).toEqual({ catalog: 1, pages: 0, changes: 0, projections: 0, watches: 0 }); h.unchanged()
 })
-it('keeps a truly read ninety-raw snapshot, body Range and scrolling across two hundred pan/zoom updates', async () => {
-  const h = await fixture([...visits(), entry('archive-order', 1.2, 'alpha', 'Archived input')]); await h.choose(); await h.wait(() => expect(h.inputs()).toHaveLength(91))
-  expect(h.page.mock.calls.map(call => call[1]?.limit)).toEqual([30, 30, 30])
-  await act(async () => h.inputs()[0]!.click())
-  const body = document.querySelector<HTMLElement>('[data-input-preview-id]')!; expect(body.textContent).toContain('Original native task')
+it('keeps an archived conversation, body Range and scrolling across two hundred pan/zoom updates', async () => {
+  const original = conversationView.useConversationView
+  let inspect: ReturnType<typeof original>['inspect'] | undefined
+  vi.spyOn(conversationView, 'useConversationView').mockImplementation((...args) => {
+    const view = original(...args)
+    if (args[2] && args[1]?.hostId === 'private' && args[1].agentSessionId === 'archive-order') inspect = view.inspect
+    return view
+  })
+  const h = await fixture([...visits(), entry('archive-order', 1.2, 'alpha', 'Archived input')])
+  await h.choose()
+  // Finish the accepted view's observation catch-up before measuring any viewport work.
+  const settled = () => h.wait(() => {
+    const frame = inspect?.()
+    expect(frame).toMatchObject({ loading: false, inFlight: false, dirty: false, error: null, observationError: null,
+      snapshot: { hostId: 'private', sourceHostId: 'local', agentSessionId: 'archive-order' },
+      watch: { binding: false, bound: true, closed: false } })
+    expect(frame!.watch.windowId).toBe(frame!.snapshot!.window.id)
+  })
+  await settled()
+  if (inspect!().snapshot!.window.navigation.older) {
+    const earlier = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-label="Message"] button')]
+      .find(button => button.textContent === 'Read earlier records')
+    expect(earlier?.disabled).toBe(false)
+    await act(async () => earlier!.click())
+  }
+  await h.wait(() => expect(h.inputs().length).toBe(131))
+  await settled()
+  const native = h.inputs().filter(button => button.dataset.recordSource === 'native')
+  expect(new Set(native.map(button => button.dataset.recordRawId))).toEqual(new Set(Array.from({ length: 130 }, (_, i) => `record-${i}`)))
+  expect(h.inputs().filter(button => button.dataset.recordSource === 'captured').map(button => button.dataset.recordRawId)).toEqual(['captured'])
+  expect(h.page().map(([request]) => [request.hostId, request.agentSessionId, request.limit, Boolean(request.cursor)])).toEqual([
+    ['private', 'archive-order', 100, false], ['private', 'archive-order', 100, true]
+  ])
+  await act(async () => native.find(button => button.dataset.recordRawId === 'record-129')!.click())
+  await settled()
+  const body = document.querySelector<HTMLElement>('[data-input-preview-id]')!; expect(body.textContent).toContain('Original native task 129')
   const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); let text: Node | null
   while ((text = walker.nextNode()) && !text.textContent?.includes('Original native task')) {}
   expect(text).not.toBeNull(); const range = document.createRange(); range.selectNodeContents(text!)
@@ -150,10 +238,26 @@ it('keeps a truly read ninety-raw snapshot, body Range and scrolling across two 
   const selected = selection.toString(); expect(selected.length).toBeGreaterThan(0)
   const viewport = h.node.querySelector<HTMLElement>('.recent-focus__viewport')!; viewport.scrollTop = 17; viewport.scrollLeft = 9
   const counts = h.counts(), ids = h.inputs().map(i => i.dataset.inputMessageId), before = h.projectOrder()
-  expect(counts.slice(0, 3)).toEqual([1, 3, 1]); expect(counts[3]).toBeGreaterThan(0); expect(ids).toHaveLength(91)
-  for (let i = 0; i < 100; i++) { await h.wheel(i % 2 ? -10 : 10, i % 3 === 0); await h.click(i % 10 === 9 ? 'Return to current focus window' : i % 2 ? 'Zoom in Focus timeline' : 'Zoom out Focus timeline') }
+  expect(counts).toMatchObject({ catalog: 1, pages: 2 })
+  expect(counts.projections).toBeGreaterThan(0); expect(counts.watches).toBeGreaterThan(0)
+  expect(new Set(ids).size).toBe(131)
+  const size = h.node.querySelector<HTMLSelectElement>('[aria-label="Focus window size"]')!
+  for (let i = 0; i < 100; i++) {
+    await h.wheel(i % 2 ? -10 : 10, i % 3 === 0)
+    if (i % 10 === 9) await h.click('Return to current focus window')
+    else {
+      const previous = size.value
+      await h.click(i % 2 === Math.floor(i / 10) % 2 ? 'Zoom out Focus timeline' : 'Zoom in Focus timeline')
+      expect(size.value).not.toBe(previous)
+      const { start, end } = h.bounds()
+      expect(end - start).toBe(Number(size.value) * HOUR)
+    }
+    expect(h.counts()).toEqual(counts)
+  }
   await act(async () => useAppStore.setState({ timelines: { unrelated: { agentSessionId: 'unrelated', revision: 1, items: [{ id: 'bytes', agentSessionId: 'unrelated', kind: 'tool_call', source: 'native-hook', status: 'complete', createdAt: NOW, updatedAt: NOW, title: 'Unrelated output' }] } } }))
+  await settled()
   expect(h.projectOrder()).toEqual(before); expect(h.counts()).toEqual(counts); expect(h.inputs().map(i => i.dataset.inputMessageId)).toEqual(ids)
-  expect(document.querySelector('[data-input-preview-id]')).toBe(body); expect(selection.toString()).toBe(selected)
+  expect(document.querySelector('[data-input-preview-id]')).toBe(body)
+  expect(selection.getRangeAt(0)).toBe(range); expect(selection.toString()).toBe(selected)
   expect([viewport.scrollTop, viewport.scrollLeft]).toEqual([17, 9]); h.unchanged()
 })

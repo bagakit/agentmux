@@ -2,13 +2,18 @@ import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
-import original from '../../../../../vitest.config'
+import original from '../../../test/vitest.mote-context.config.mts'
 export default defineConfig({ ...original,
   plugins: [...(original.plugins ?? []), { name: 'focus-timeline-order-loaded-source', enforce: 'pre', transform(code, id) {
     const root = resolve(import.meta.dirname, '../../../../..'), file = id.split('?')[0]!
     if (!file.startsWith(`${root}/apps/desktop/src/renderer/src/`) || !/\.[cm]?[jt]sx?$/u.test(file)) return
     const originalCode = code, mutation = process.env.AGENTMUX_FOCUS_ORDER_MUTATION
-    if (mutation && file.endsWith('/lib/focus-history-timeline.ts')) {
+    if (mutation === 'viewport-read' && file.endsWith('/components/RecentFocusTimeline.tsx')) {
+      const anchor = 'const readingScope = JSON.stringify(['
+      if (code.split(anchor).length !== 2) throw new Error('Expected one original conversation reading scope')
+      code = code.replace(anchor, anchor + 'hours, ')
+    }
+    if (mutation && mutation !== 'viewport-read' && file.endsWith('/lib/focus-history-timeline.ts')) {
       const changes: Record<string, [string, string]> = {
         'window-order': ['return [...projects].sort((a, b) => compareRank(order.projects, a, b)).map(project => ({ ...project,', 'return [...projects].map(project => ({ ...project,'],
         'name-order': ['[...project.tracks].sort(compareName)', '[...project.tracks]'],
