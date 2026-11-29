@@ -25,15 +25,9 @@ const changes: Record<string, [string, string, string]> = {
   'freeze-preloaded-head': ['packages/client-ui/src/lib/use-conversation-view.ts', 'current.historical = Boolean(complete.window.anchor || complete.window.navigation.newer)', 'current.historical = true'],
   'follow-exact-anchor': ['packages/client-ui/src/lib/use-conversation-view.ts', 'complete.window.anchor || complete.window.navigation.newer', 'complete.window.navigation.newer'],
   'lose-navigation-catch-up': ['packages/client-ui/src/lib/use-conversation-view.ts', 'if (wasHistorical && !current.historical) queueChanges()', '/* Omit the original return catch-up. */'],
-  'repeat-desktop-projection': ['apps/desktop/src/renderer/src/lib/session-conversation-window.ts',
-    'useMemo(() => view.reading ? describeConversationWindow(view.reading) : null, [view.reading])',
-    'useMemo(() => view.snapshot ? projectConversationWindow(view.snapshot) : null, [view.snapshot])'],
-  'repeat-mobile-projection': ['apps/mobile/src/conversation/use-hosted-conversation.ts',
-    'useMemo(() => view.reading ? describeConversationWindow(view.reading) : null, [view.reading])',
-    'useMemo(() => view.snapshot ? projectConversationWindow(view.snapshot) : null, [view.snapshot])'],
-  'repeat-focus-projection': ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx',
-    'useMemo(() => view.reading ? describeConversationWindow(view.reading) : null, [view.reading])',
-    'useMemo(() => view.snapshot ? projectConversationWindow(view.snapshot) : null, [view.snapshot])']
+  'repeat-window-projection': ['packages/client-ui/src/lib/conversation-records.ts',
+    'original = { reading: projectCoreWindow(snapshot) }',
+    'projectCoreWindow(snapshot); original = { reading: projectCoreWindow(snapshot) }']
 }
 // Capture the harness inputs before each controlled test clears inherited
 // Core/Runtime authority; later transforms must use these exact original flags.

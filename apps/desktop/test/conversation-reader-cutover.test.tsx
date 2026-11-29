@@ -31,29 +31,20 @@ import { composerSession, composerConfig } from './helpers/composer-dom-fixture'
 import { savedQuestionFixture, savedQuestionSource, savedQuestionId, savedQuestionPrompt, savedQuestionAnswer } from '../../../packages/core/test/helpers/codex-saved-question'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
-const projectionWork = vi.hoisted(() => ({ candidateCalls: new Set<number>(), accepted: [] as Array<{
-  snapshot: ConversationWindowSnapshot; reading: ReturnType<typeof projectCoreWindow>; active: boolean
+const projectionWork = vi.hoisted(() => ({ accepted: [] as Array<{
+  snapshot: ConversationWindowSnapshot; reading: ReturnType<typeof projectCoreWindow>; active: boolean; inspect: ReturnType<typeof useConversationView>['inspect']
 }> }))
 vi.mock('@agentmux/core/conversation', async importOriginal => {
   const actual = await importOriginal<typeof import('@agentmux/core/conversation')>()
   return { ...actual, projectConversationWindow: vi.fn(actual.projectConversationWindow) }
 })
-// Observe the original hook and its synchronous candidate work without replacing
-// its Reader, frames, admission result or returned Core reading.
+// Count Core projections by accepted snapshot, including work reused from admission.
 vi.mock('@agentmux/client-ui/use-conversation-view', async importOriginal => {
   const actual = await importOriginal<typeof import('@agentmux/client-ui/use-conversation-view')>()
   return { ...actual, useConversationView: (...args: Parameters<typeof actual.useConversationView>) => {
-    const options = args[3], originalAdmission = options?.beforeCommit
-    const beforeCommit = originalAdmission ? (...values: Parameters<typeof originalAdmission>) => {
-      const start = vi.mocked(projectCoreWindow).mock.calls.length
-      try { return originalAdmission(...values) }
-      finally {
-        for (let index = start; index < vi.mocked(projectCoreWindow).mock.calls.length; index++) projectionWork.candidateCalls.add(index)
-      }
-    } : undefined
-    const view = actual.useConversationView(args[0], args[1], args[2], originalAdmission ? { ...options, beforeCommit: beforeCommit! } : options)
+    const view = actual.useConversationView(...args)
     useLayoutEffect(() => {
-      if (view.snapshot && view.reading) projectionWork.accepted.push({ snapshot: view.snapshot, reading: view.reading, active: args[2] })
+      if (view.snapshot && view.reading) projectionWork.accepted.push({ snapshot: view.snapshot, reading: view.reading, active: args[2], inspect: view.inspect })
     }, [view.snapshot, view.reading, args[2]])
     return view
   } }
@@ -71,29 +62,33 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   getSelection()?.removeAllRanges(); for (const close of closes.splice(0).reverse()) await close()
-  projectionWork.candidateCalls.clear(); projectionWork.accepted.length = 0; vi.mocked(projectCoreWindow).mockClear()
+  projectionWork.accepted.length = 0; vi.mocked(projectCoreWindow).mockClear()
   vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs()
 })
 
-function originalId({ original: { item } }: ConversationWindowSnapshot['units'][number]['records'][number]) {
-  return 'id' in item ? item.id : undefined
+function originalId({ original }: ConversationReadRecord) {
+  return original.kind === 'deferred' ? original.item.item.id : original.item.id
 }
 
 function expectAcceptedProjectionWork(agentSessionId: string, original: ReturnType<typeof unifiedConversationOriginals>) {
   const accepted = projectionWork.accepted.filter(value => value.active && value.snapshot.agentSessionId === agentSessionId)
   expect(accepted.length, 'The actual consumer must commit nonempty original Core readings').toBeGreaterThan(0)
   const snapshots = [...new Set(accepted.map(value => value.snapshot))]
+  expect(accepted.some(({ reading }) => reading.historyPage?.items.some(item => item.id === original.native.id) &&
+    reading.captured.items.some(item => item.id === original.captured.id)), 'Both original sources must reach the same reading').toBe(true)
   for (const snapshot of snapshots) {
     const readings = accepted.filter(value => value.snapshot === snapshot).map(value => value.reading)
     expect(new Set(readings).size, 'Unchanged accepted snapshots keep the original Core reading object').toBe(1)
     const reading = readings[0]!
     expect(snapshot.sourceHostId).toBe('local')
-    expect(reading.historyPage?.source).toEqual(original.source)
-    expect(reading.historyPage?.items.some(item => item.id === original.native.id)).toBe(true)
-    expect(reading.captured.items.some(item => item.id === original.captured.id)).toBe(true)
+    // Either source can arrive first. Every complete item in this frame must be projected.
+    const records = [...snapshot.units].reverse().flatMap(unit => unit.records)
+    if (reading.historyPage) expect(reading.historyPage.source).toEqual(original.source)
+    expect(reading.historyPage?.items.map(item => item.id) ?? []).toEqual(records.filter(r => r.original.kind === 'native').map(originalId))
+    expect(reading.captured.items.map(item => item.id)).toEqual(records.filter(r => r.original.kind === 'captured').map(originalId))
     expect(reading.originalRecords.length).toBeGreaterThan(0)
     const calls = vi.mocked(projectCoreWindow).mock.calls.flatMap(([frame], index) =>
-      frame === snapshot && !projectionWork.candidateCalls.has(index) ? [index] : [])
+      frame === snapshot ? [index] : [])
     expect(calls.length, 'Accepted original frame reuses its Core reading without another host projection').toBe(1)
     expect(vi.mocked(projectCoreWindow).mock.results[calls[0]!]!.value).toBe(reading)
   }
@@ -199,9 +194,11 @@ it('actual Activity reads the retained unified inventory through IPC/RPC and kee
   const { host, root } = mount(), control = { hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run }
   const props = activityReadingProps({ control, workspaceRoot: f.root })
   await act(async () => root.render(<ActivityView {...props} />))
-  await flush(() => expect(host.querySelectorAll('[data-native-record-id]'), host.textContent).toHaveLength(2))
+  await flush(() => {
+    expect(host.querySelectorAll('[data-native-record-id]'), host.textContent).toHaveLength(2)
+    expect(host.querySelector('[data-captured-reply-observation]')?.getAttribute('data-captured-reply-observation')).toBe(original.captured.id)
+  })
   const observation = host.querySelector<HTMLElement>('[data-captured-reply-observation]')!
-  expect(observation.dataset.capturedReplyObservation).toBe(original.captured.id)
   const toggle = observation.querySelector<HTMLButtonElement>('button[aria-expanded]')!
   expect(toggle.getAttribute('aria-expanded')).toBe('false')
   expect(observation.querySelector('.log-turn')).toBeNull()
@@ -518,20 +515,40 @@ it('actual Mobile uses the original Hosted public Reader for the same inventory 
   const render = (visible = true) => root.render(<MobileConversationSurface client={client} agentSessionId={f.session.agentSessionId}
     connection={{ state: 'connected', message: 'Original private Host' }} platform={platform} visible={visible} />)
   await act(async () => render())
-  await flush(() => expect(host.querySelectorAll('[data-native-record-id]'), host.textContent).toHaveLength(2))
-  expect(host.querySelector('[data-captured-reply-observation]')?.getAttribute('data-captured-reply-observation')).toBe(original.captured.id)
+  await flush(() => {
+    expect(host.querySelectorAll('[data-native-record-id]'), host.textContent).toHaveLength(2)
+    expect(host.querySelector('[data-captured-reply-observation]')?.getAttribute('data-captured-reply-observation')).toBe(original.captured.id)
+  })
   expect(host.querySelector('[data-captured-reply-observation] button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false')
   await flush(() => expect(changes).toHaveBeenCalled())
-  await act(async () => render(false)); const count = inspect.mock.calls.length + changes.mock.calls.length
+  const parked = projectionWork.accepted.at(-1)!.snapshot
+  const hosted = vi.spyOn(client, 'readConversationChanges')
+  await act(async () => render(false))
+  const heads = inspect.mock.calls.length, before = changes.mock.calls.length
   await act(async () => { await appendFile(f.path, jsonl([{ type: 'assistant', uuid: 'mobile-hidden-new', sessionId: original.source.nativeSessionId, message: { role: 'assistant', content: 'Mobile hidden original update' } }])); await new Promise(resolve => setTimeout(resolve, 120)) })
-  expect(inspect.mock.calls.length + changes.mock.calls.length).toBe(count)
+  expect(inspect.mock.calls).toHaveLength(heads)
+  expect(changes.mock.calls).toHaveLength(before)
   await act(async () => render())
   await flush(() => expect(host.textContent).toContain('Mobile hidden original update'))
-  expect(inspect.mock.calls.at(-1)![0].view).toBeTruthy()
+  expect(projectionWork.accepted.at(-1)!.snapshot.window.id).toBe(parked.window.id)
+  expect(changes.mock.calls.length).toBeGreaterThan(before)
+  const resumed = hosted.mock.calls[0]![0].view
+  expect(originalRelativeConversationView(resumed) ?? resumed).toBe(parked.window.view)
+  expect(inspect.mock.calls).toHaveLength(heads)
   expect(rawNative).not.toHaveBeenCalled(); expect(rawCaptured).not.toHaveBeenCalled()
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
   expectAcceptedProjectionWork(f.session.agentSessionId, original)
 })
+// Work tracks have their own Store demand. Keep their original timelines available
+// across visibility changes so the reading path cannot hide a redundant raw read.
+async function focusWorkTracks(client: Awaited<ReturnType<typeof nativeHistoryFixture>>['client'], sessions: ReturnType<typeof composerSession>[]) {
+  const timelines = Object.fromEntries(await Promise.all(sessions.map(async session =>
+    [session.id, await client.sessionTimeline(session.id)] as const)))
+  useAppStore.setState({ sessions, config: composerConfig, timelines, tabs: {}, layouts: {}, agentNames: {} })
+  for (const session of sessions) closes.push(useAppStore.getState().observeTimeline(session.id, session.control))
+  return createFocusProjectionSelector()(useAppStore.getState()).contexts
+}
+
 it('actual Focus retains read Context frames and exact pinned versions while unread Contexts perform no conversation reads', async () => {
   const at = new Date().toISOString()
   const row = (id: string, content: string, sessionId = 'native-main') => ({ type: 'user', uuid: id, sessionId, timestamp: at, message: { role: 'user', content } })
@@ -690,9 +707,18 @@ it('the original Codex question and late recorded answer reach actual Activity t
   await act(async () => { await appendFile(f.transcriptPath, jsonl([originals.codexRows[3]])) })
   await flush(() => expect(host.querySelector('[data-question-state="answered"] .agent-question__answer')?.textContent).toContain(savedQuestionAnswer))
   expect(draft).not.toHaveBeenCalled(); expect(terminal).not.toHaveBeenCalled()
-  for (const toggle of host.querySelectorAll<HTMLButtonElement>('.conversation-record-process .wf-head[aria-expanded="false"]')) await act(async () => toggle.click())
-  expect(host.querySelectorAll('[data-native-step-id="original-tool-record"]')).toHaveLength(1)
-  expect(host.querySelectorAll('[data-native-step-id="original-tool-result"]')).toHaveLength(1)
+  const groups = host.querySelectorAll<HTMLButtonElement>('[data-conversation-process-group] .wf-head')
+  expect(groups).toHaveLength(2)
+  for (const group of groups) await act(async () => group.click())
+  await flush(() => expect(host.querySelectorAll('[data-deferred-process-id]')).toHaveLength(2))
+  for (const step of host.querySelectorAll<HTMLButtonElement>('[data-deferred-process-id] > button[aria-expanded="false"]')) {
+    if (!step.hidden) await act(async () => step.click())
+  }
+  await flush(() => {
+    expect(host.querySelectorAll('[data-native-step-id="original-tool-record"]')).toHaveLength(1)
+    expect(host.querySelectorAll('[data-native-step-id="original-tool-result"]')).toHaveLength(1)
+  })
+  expect(draft).not.toHaveBeenCalled(); expect(terminal).not.toHaveBeenCalled()
 })
 
 it('actual Activity retains a selected original native body through changes and reads its exact resource via the original Core capability', async () => {
