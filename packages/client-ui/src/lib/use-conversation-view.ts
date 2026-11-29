@@ -605,7 +605,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
         attempt.localProgress = { loading: true, operation: kind, sourceRead }
         requestSignal.addEventListener('abort', finishProgress, { once: true })
       } else setState(value => ({ ...value, loading: true, operation: kind, sourceRead }))
-      if (change) {
+      // A pending opening spends this wake too. A rejected cursor remains
+      // retryable, but cannot use its own wake as an automatic retry.
+      if (change || openingCursor) {
         if (liveSource) pendingLiveSources.delete(conversationSourceKey(liveSource))
         else pendingCatchUp = false
       }
@@ -878,7 +880,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
                 : sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation?.kind === kind || recoveredBase ? { error: null, errorOperation: null } : {}),
               newerAvailable: kind === 'latest' || kind === 'changes' && !more && !current.held && !current.historical ? false : value.newerAvailable }
           })
-          if (more) queueChanges(liveSource)
+          // An opening returns a frozen first page. Once admitted, close the
+          // gap on the same watch, or let the next binding do so at install.
+          if (more || openingCursor && hasObservation(complete, false)) queueChanges(liveSource)
           // The first watch follows the accepted view while reading may advance its pages.
           // Keep the original source witness through the handoff, independent of later reads.
           if (publishBeforeWatch && !cancellable) {
