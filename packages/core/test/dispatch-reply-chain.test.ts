@@ -87,8 +87,11 @@ describe('original Dispatch reply lineage', () => {
       expect((await new core.DurableAgentMuxMessageQueue(h.queue.path).readDispatch({ sourceMessageId: 'source' }, async () => {}, async () => [])).replies).toEqual(first.replies)
       expect((await h.queue.append(message('late-report', 'recipient', 'caller', 'answer'))).envelope).toEqual(first.replies[2]!.envelope)
       expect((await h.rpc.call('message.dispatch.read', { sourceMessageId: 'source' })).replies).toEqual(first.replies)
-      const unknown = vi.spyOn(h.store, 'readMetadata'), read = core.AgentMuxFileAgentSessionStore.prototype.readMetadata
-      unknown.mockImplementation(async id => { if (id === 'recipient') throw new Error('Participant history unavailable'); return read.call(h.store, id) })
+      // Break the retained identity at its source, independent of the client's choice of reader.
+      const db = new DatabaseSync(h.store.path)
+      try {
+        expect(db.prepare("UPDATE sessions SET json=json_set(json,'$.agentSessionId','other') WHERE id='recipient'").run().changes).toBe(1)
+      } finally { db.close() }
       const recorded = await h.rpc.call('message.dispatch.read', { sourceMessageId: 'source' })
       expect(recorded.replies).toEqual(first.replies)
       expect(recorded.identityDiagnostics).toEqual([expect.objectContaining({ agentSessionId: 'recipient', runId: 'run-recipient', code: 'AGENT_SESSION_STORE_READ_UNCONFIRMED' })])
