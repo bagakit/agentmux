@@ -21,6 +21,9 @@ import * as projectOwner from '@agentmux/host/goal-project-context'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
 import { createWorkbenchTab, fileTabId, documentKey } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
+import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
+import { currentDemandIndex } from '../src/renderer/src/lib/goal-current-work'
+import { applyGoalDelegationResult } from '../src/renderer/src/lib/goal-delegation-work'
 import * as storeModule from '../src/renderer/src/store'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { goalDiscussionBindingKey, readGoalDiscussionBinding } from '@agentmux/host/goal-discussion-bindings'
@@ -254,9 +257,11 @@ describe('original App resource owner and ordinary display', () => {
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove()
   restorePopover?.(); restorePopover = undefined
-  await reading.close()
-  await files.dispose(); await rm(tinyRoot, { recursive: true, force: true })
-  useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear()
+  try { await reading.close() }
+  finally {
+    await files.dispose(); await rm(tinyRoot, { recursive: true, force: true })
+    useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear()
+  }
 })
 
 describe('current mapped Goal project links through the original mounted Pane', () => {
@@ -295,9 +300,55 @@ describe('current mapped Goal project links through the original mounted Pane', 
     expect(container.querySelector('[data-file-reference-scope]')?.textContent).toContain('Home paths are unconfirmed')
     expect(container.querySelector('.service-window')).toBeNull()
     for (const button of buttons()) await click(button)
-    expect(vi.mocked(api.files.read).mock.calls).toEqual([[project.id, 'src/a.ts']])
+    expect(api.files.read).toHaveBeenCalledExactlyOnceWith(project.id, 'src/a.ts', {
+      host: config.hosts.find(host => host.id === project.hostId), workspacePath: project.path
+    })
     expect(useAppStore.getState().documents[documentKey(project.id, 'src/a.ts')]?.content).toBe('REMOTE PROJECT CONTENT')
     placed(); retained()
+  })
+  it('checks the original discussion only when its project or Goal availability changes', async () => {
+    seed('Read src/a.ts.')
+    const remote = discussionBinding()
+    remote.recipient.hostId = 'remote'
+    canonicalGraph!.resources[goalDiscussionBindingKey('unrelated')] = remote
+    await mount()
+    expect(buttons()).toHaveLength(1)
+    const pane = () => rendererPerformance.snapshot().consumers.sessionPane.visible
+    let scans = 0
+    const goals = new Proxy(useAppStore.getState().demands, { ownKeys(value) { scans++; return Reflect.ownKeys(value) } })
+    await act(async () => useAppStore.setState({ demands: goals }))
+    currentDemandIndex(goals)
+    expect(scans).toBeGreaterThan(0)
+    scans = 0
+    const before = pane()
+    await act(async () => {
+      for (let n = 1; n <= 18; n++) applyGoalDelegationResult({
+        goalId: 'goal', goalUpdatedAt: n + 1, diskDurability: 'confirmed', delegations: []
+      })
+      useAppStore.setState(state => ({ demands: {
+        goal: { ...state.demands.goal!, title: 'Progress' }, unrelated: goal('unrelated', 'another-project')
+      } }))
+    })
+    expect(useAppStore.getState().demands.goal?.delegationReadCut?.goalUpdatedAt).toBe(19)
+    // The first immutable replacement copies its input once. No subscriber needs another pass.
+    expect(scans).toBeLessThanOrEqual(1)
+    expect(pane()).toEqual(before)
+    const unassigned = { ...goal(), projectId: null, projectName: null }
+    await act(async () => useAppStore.setState({ demands: { goal: unassigned } }))
+    expect(pane().checks).toBeGreaterThan(before.checks)
+    expect(buttons()).toEqual([])
+    expect(container.querySelector('[data-file-reference-scope]')).toBeNull()
+    await act(async () => useAppStore.setState({ demands: {} }))
+    expect(container.textContent).toContain('The Goal association for this PMO Tab is unavailable.')
+    await act(async () => useAppStore.setState({ demands: { goal: unassigned } }))
+    expect(container.textContent).not.toContain('The Goal association for this PMO Tab is unavailable.')
+    expect(container.querySelector('.service-window')).toBeNull()
+    expect(buttons()).toEqual([])
+    await act(async () => useAppStore.setState({ demands: { goal: goal() } }))
+    expect(buttons()).toHaveLength(1)
+    await click(buttons()[0]!)
+    expect(vi.mocked(api.files.read).mock.calls).toEqual([[project.id, 'src/a.ts']])
+    retained()
   })
   it('keeps a normally unassigned Goal readable without a false recovery notice or borrowed path root', async () => {
     seed('Read `src/a.ts` and [source](./src/a.ts).')
@@ -534,6 +585,7 @@ describe('ordinary split execution project file links', () => {
     config = { ...config, hosts: [...config.hosts, { id: 'remote', kind: 'ssh', label: 'Remote host', hostname: 'project-files-proof' }], workspaces: [project, scratch] }
     seed('Read src/a.ts:7:2.', false)
     const originalSession = { ...agent(), hostId: runtimeHost, control: { ...agent().control, hostId: runtimeHost },
+      workPlacement: { agentHostId: runtimeHost, resourceHostId: resourceHost },
       toolExecution: { bindingId: 'original-file-binding', resourceHostId: resourceHost, resourceRuntimeId: 'resource-runtime', workspacePath: project.path } }
     useAppStore.setState({ sessions: [originalSession] })
     if (runtimeHost !== 'local') {
@@ -550,7 +602,10 @@ describe('ordinary split execution project file links', () => {
     useAppStore.setState({ openFile: open })
     await mount(); expect(buttons()).toHaveLength(1); await click(buttons()[0]!)
     expect(open.mock.calls[0]?.[3]).toBe(project.id)
-    expect(vi.mocked(api.files.read).mock.calls).toEqual([[project.id, 'src/a.ts']])
+    if (resourceHost === 'local') expect(api.files.read).toHaveBeenCalledExactlyOnceWith(project.id, 'src/a.ts')
+    else expect(api.files.read).toHaveBeenCalledExactlyOnceWith(project.id, 'src/a.ts', {
+      host: config.hosts.find(host => host.id === resourceHost), workspacePath: project.path
+    })
     expect(useAppStore.getState().documents[documentKey(project.id, 'src/a.ts')]?.content).toBe(resourceHost === 'local' ? 'REAL PROJECT CONTENT' : 'CONTROLLED REMOTE PROJECT')
     expect(useAppStore.getState().documentRevealTargets[documentKey(project.id, 'src/a.ts')]).toEqual({ line: 7, column: 2 })
     expect(useAppStore.getState().sessions).toEqual([originalSession])
@@ -559,7 +614,8 @@ describe('ordinary split execution project file links', () => {
   })
   it('keeps prose and the healthy original Pane when its bound project registration is missing', async () => {
     seed('Read src/a.ts.', false)
-    const originalSession = { ...agent(), toolExecution: { bindingId: 'missing-project-binding', resourceHostId: 'local', resourceRuntimeId: 'resource-runtime', workspacePath: join(tinyRoot, 'unregistered') } }
+    const originalSession = { ...agent(), workPlacement: { agentHostId: 'local', resourceHostId: 'local' },
+      toolExecution: { bindingId: 'missing-project-binding', resourceHostId: 'local', resourceRuntimeId: 'resource-runtime', workspacePath: join(tinyRoot, 'unregistered') } }
     useAppStore.setState({ sessions: [originalSession] })
     await mount()
     expect(buttons()).toEqual([])
