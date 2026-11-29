@@ -330,6 +330,8 @@ Desktop 时间尺将 [ConversationView](../../packages/client-ui/src/components/
 
 一个阅读位置只有一个在途读取。主动反向且已展示的原窗有对应游标时，共享 Reader 用该游标接替在途的方向读页。被接替的页若先到 Core，Reader 重放同一窗并沿其已确认的新游标继续。Desktop 和 Mobile 的会话阅读入口用 `retainLatest` 打开 Core 窗口。重新可见的最新窗从已接纳切点开始读增量，同时接回观察。历史与最新是两个位置。[最新窗预备](../../packages/client-ui/src/lib/conversation-latest-preparation.ts)只在可见历史保留一个同源、有界的最新位置，复用原观察通知、增量及窗口释放；它没有自己的订阅或持久缓存。显式返回把已备帧交给原接纳流程，也可以立即返回 Core 仍保留的 `navigation.latest` 并接着补读。合法页提交后的几何反馈只推进原有的方向阅读。行为约束见 [History 阅读面](../design/behavior/conversation-mode.md#history-使用共同对话阅读面)。
 
+当一个来源的首批记录仍在读取时，Core 的普通相对增量同时等这批记录和已接入来源的变化。首批记录先到时，只取消本次增量查询，保留已接入来源的原切点，沿已有的 `more` 提示补读。增量先到时，首批记录继续由原窗口持有。Core 在签发新续页游标之前比较切点和覆盖状态，未变化的回执沿用已接纳版本与原游标。指定来源、冻结范围和重放仍各自读取所指的内容。见[来源交错验证](../../packages/core/test/conversation-source-isolation.test.ts)。
+
 [共享视图](../../packages/client-ui/src/lib/use-conversation-view.ts)接通观察后从已接受切点补齐空档。两个来源同时就绪时，同一代观察只需一次补读。首窗先交付原生正文、后补齐 captured 代次时，旧订阅的最后一条通知可能仍在途中。第二代观察接通前，即使已从同一切点读过一次，也无法覆盖随后发生的写入。交接后仍从该切点补读，迟到的旧通知失去提交资格。[首窗交接测试](../../apps/desktop/test/conversation-latest-auto.integration.test.tsx)分别验证这两条路径。
 
 覆盖补读从实际阅读区所属 document 的呈现机会之后开始，沿同一 Reader 读取。显式 Earlier 接管已经发出的同向页时沿用原在途操作和窗版本，同时推进当前用户意图，阻止迟到的首次来源发现替换窗口。仅当 Core 确认原页因保留当前记录的预算无法接纳时，才沿同一原游标续一次普通 Earlier。
