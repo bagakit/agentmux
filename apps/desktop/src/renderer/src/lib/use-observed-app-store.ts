@@ -95,10 +95,11 @@ export function hasLocalNativeWarning(state: Pick<State, 'runtimeEndpointWarning
     warning => warning.observationOrigin?.boundary === 'core-ctxmux')
 }
 type Listener = () => void
-const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener> }>()
+const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener>; goalKey?: string | undefined }>()
 // One group per shared reader. Only primary visible Panes consume navigation.
 const sharedReaders = new Map<ConsumerKind | 'navigation', Set<RetainedConsumerScope>>()
 const scopesBySession = new Map<string, Set<RetainedConsumerScope>>()
+const goalReaders = new Map<string, Set<RetainedConsumerScope>>()
 const panesByRegion = new Map<string, Set<RetainedConsumerScope>>()
 const activeFileReaders = new Map<string, Set<RetainedConsumerScope>>()
 const terminalsByHost = new Map<string, Set<RetainedConsumerScope>>()
@@ -259,17 +260,6 @@ function notify(current: State, previous: State): void {
     if (ids) ids.forEach(addDiscussion)
     else changedKeys(previous.demands, current.demands, addDiscussion)
   }
-  if (scopesBySession.size && graph?.resources !== beforeGraph?.resources) {
-    // Removed or replaced Session identities are handled by the Session publication below.
-    visitChangedGoalDiscussionSessions(beforeGraph, graph, (hostId, agentSessionId) => {
-      for (const row of agentSessionPresentationIndex(current.sessions).forAgent(hostId, agentSessionId)) {
-        for (const scope of scopesBySession.get(row.id) ?? []) {
-          const kind = listenersByScope.get(scope)?.kind
-          if (kind === 'sessionPane' || kind === 'terminal') changed.add(scope)
-        }
-      }
-    })
-  }
   // Shared capabilities/configuration remain live when hidden. Only visible primary
   // Pane autofocus reads navigation facts; Composer and hidden Pane do not.
   const navigationChanged = navigationFacts.some(key => current[key] !== previous[key])
@@ -296,18 +286,27 @@ function notify(current: State, previous: State): void {
       const previousSession = (before ??= sessionPresentationById(previous.sessions)).get(id)
       const nextSession = (after ??= sessionPresentationById(current.sessions)).get(id)
       if (previousSession === nextSession) continue
+      const prior = previousSession?.kind === 'agent' ? previousSession.control : undefined
+      const next = nextSession?.kind === 'agent' ? nextSession.control : undefined
+      const identityChanged = prior?.hostId !== next?.hostId || prior?.agentSessionId !== next?.agentSessionId
       let onlyDisplay: boolean | undefined
       for (const scope of scopes) {
-        if (listenersByScope.get(scope)?.kind === 'terminal') {
-          const before = previousSession?.kind === 'agent' ? previousSession.control : undefined
-          const after = nextSession?.kind === 'agent' ? nextSession.control : undefined
-          if (before?.hostId !== after?.hostId || before?.agentSessionId !== after?.agentSessionId) changed.add(scope)
+        const kind = listenersByScope.get(scope)!.kind
+        if (identityChanged && (kind === 'terminal' || kind === 'sessionPane')) routeGoalReader(scope, nextSession)
+        if (kind === 'terminal') {
+          if (identityChanged) changed.add(scope)
           continue
         }
         // Compare the row once, only if a hidden presentation can skip the update.
         if (scope.liveSessionDisplay !== false || !(onlyDisplay ??= onlyAgentDisplayChanged(previousSession, nextSession))) changed.add(scope)
       }
     }
+  }
+  // A publication can replace both the Agent and its Goal. Route after the identity change.
+  if (goalReaders.size && graph?.resources !== beforeGraph?.resources) {
+    visitChangedGoalDiscussionSessions(beforeGraph, graph, (hostId, agentSessionId) => {
+      for (const scope of goalReaders.get(JSON.stringify([hostId, agentSessionId])) ?? []) changed.add(scope)
+    })
   }
   for (const key of sessionFacts) {
     if (!sessionFactReaders.size || current[key] === previous[key]) continue
@@ -383,12 +382,24 @@ function removeScope(index: Map<string, Set<RetainedConsumerScope>>, id: string,
   if (!scopes.size) index.delete(id)
 }
 
+// Each Pane or terminal association follows one presentation. Retain only its subscription key,
+// never the Session row or a reverse directory for unmounted Agents.
+function routeGoalReader(scope: RetainedConsumerScope, session: State['sessions'][number] | undefined) {
+  const entry = listenersByScope.get(scope)!
+  if (entry.goalKey !== undefined) removeScope(goalReaders, entry.goalKey, scope)
+  entry.goalKey = session?.kind === 'agent' ? JSON.stringify([session.control.hostId, session.control.agentSessionId]) : undefined
+  if (entry.goalKey !== undefined) indexScope(goalReaders, entry.goalKey, scope)
+}
+
 function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listener: Listener): () => void {
   const group = kind === 'sessionPane' && scope.navigation ? 'navigation' : kind
   let listeners = listenersByScope.get(scope)?.listeners
   if (!listeners) {
     listeners = new Set()
     listenersByScope.set(scope, { kind, listeners })
+    const presentationId = scope.sessionIds[0]
+    if (presentationId !== undefined && (kind === 'terminal' || kind === 'sessionPane'))
+      routeGoalReader(scope, sessionPresentationById(useAppStore.getState().sessions).get(presentationId))
     if (sharedFacts[kind].length) indexScope(sharedReaders, group, scope)
     if (scope.activeFileWorkspaceId !== undefined) indexScope(activeFileReaders, scope.activeFileWorkspaceId, scope)
     if (scope.pane?.regionId !== undefined) indexScope(panesByRegion, scope.pane.regionId, scope)
@@ -407,6 +418,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
   return () => {
     listeners!.delete(listener)
     if (listeners!.size === 0) {
+      if (kind === 'terminal' || kind === 'sessionPane') routeGoalReader(scope, undefined)
       listenersByScope.delete(scope)
       if (sharedFacts[kind].length) removeScope(sharedReaders, group, scope)
       if (scope.activeFileWorkspaceId !== undefined) removeScope(activeFileReaders, scope.activeFileWorkspaceId, scope)
