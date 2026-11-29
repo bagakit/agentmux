@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { startHeadlessAgentMux, AgentMuxError } from '../../dist/index.js'
+import { startHeadlessAgentMux, AgentMuxError } from '@agentmux/core'
 
 const owner = await startHeadlessAgentMux({ socketPath: join(process.env.AGENTMUX_RUNTIME_DIRECTORY, 'headless.sock') })
 // Control only the Runtime input boundary; intake, journal, claims and public

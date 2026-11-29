@@ -538,6 +538,33 @@ it.each(['admitted', 'still waiting', 'different input', 'accepted event before 
     expect(rejoin).not.toHaveBeenCalled()
   })
 
+it('retries only the selected unapplied message from the actual Composer and archives its Core successor', async () => {
+  const { archived, inputReceipt, ...entry } = archiveEntry()
+  const original = { ...inputReceipt!, status: 'not-applied' as const }
+  const ref = { key: original.key, waitGeneration: 2 }
+  const retry = { previousKey: original.key, previousWaitGeneration: 1, previousGateId: original.control.gateId!, attemptId: 'second-attempt' }
+  const successor = { ...inputReceipt!, ref, control: { ...original.control, ref, gateId: 'second-gate', retry,
+    deliveryKey: { ...original.key, attemptId: retry.attemptId } } }
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockResolvedValue(successor)
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer')
+  const known = { ...entry, inputReceipt: original, inputIntakeStarted: true as const, origin: 'manual' as const, execution: 'immediate' as const }
+  useAppStore.setState({ sessions: [agent], agentSteerQueues: { [agent.id]: [known] } })
+  await dom.render(<AgentSessionComposer sessionId={agent.id} />)
+  await act(async () => { await useAppStore.getState().flushAgentSteerQueue(agent.id) })
+  expect(rejoin).not.toHaveBeenCalled()
+  const button = document.querySelector<HTMLButtonElement>('.composer-pending__send')
+  expect(button?.getAttribute('aria-label')).toBe('重试原消息')
+  await act(async () => {
+    button!.click()
+    await expect(send.mock.results[0]!.value).resolves.toBe('submitted')
+    useAppStore.getState().applyEvent({ type: 'core', hostId: agent.hostId, event: { type: 'agent-input', receipt: original } })
+  })
+  expect(rejoin).toHaveBeenCalledExactlyOnceWith(agent.control, original.ref)
+  expect(submit).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentSteerQueues[agent.id]).toEqual([{ ...known, inputReceipt: successor, archived: true }])
+})
+
 it.each(['native adopted', 'still unknown', 'empty read', 'another input', 'continuation now offered', 'confirmed'] as const)(
   'checks the original dispatch from the Composer and public pending action without writing (%s)', async outcome => {
     const { archived, inputReceipt, ...entry } = archiveEntry()

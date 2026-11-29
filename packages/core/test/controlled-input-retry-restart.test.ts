@@ -1,12 +1,14 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 
 const close: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const cleanup of close.splice(0).reverse()) await cleanup(); vi.unstubAllEnvs() })
 
 it('retains the original Session and rejected successor across an owner process restart and delivers once to the original real PTY', async () => {
+  vi.stubEnv('AGENTMUX_TEST_HEADLESS_SOURCE', '1')
   vi.stubEnv('AGENTMUX_TEST_OWNER_ENTRY', resolve(import.meta.dirname, 'fixtures/controlled-input-retry-worker.mjs'))
   const h = await headlessFixture(); close.push(h.cleanup)
   let client = await h.client()
@@ -26,10 +28,17 @@ it('retains the original Session and rejected successor across an owner process 
   await h.failInput({ disposition: 'not_applied', confirmedInputBytes: 0 })
   await client.submitAgentPrompt({ agentSessionId: session.agentSessionId, expectedRun: session.run, operationId: key.submissionId,
     prompt: text, execution: 'immediate', admissionIntent: { kind: 'manual-actor' }, authorHuman: true })
-  const first = await until(read, value => value?.status === 'not-applied', 'original whole input rejected').catch(async error => {
+  const first = await until(read, value => value?.status === 'not-applied' && value.ref.waitGeneration === 2, 'automatic successor rejected').catch(async error => {
     throw new Error(String(error) + '\nOriginal receipt: ' + JSON.stringify(await read()))
   })
   const originalClaim = await client.inspectAgentPromptSubmission(key)
+  expect(originalClaim?.admission?.notApplied).toBe(true)
+  const messageId = originalClaim!.admission!.intent!.messageId!
+  expect(messageId).toBeTruthy()
+  const wire = renderHumanMessage(messageId, text)
+  expect(originalClaim!.admission!.intent!.prompt).toBe(wire)
+  const automaticKey = first!.control.deliveryKey!, automaticClaim = await client.inspectAgentPromptSubmission(automaticKey)
+  expect(automaticClaim?.admission?.notApplied).toBe(true)
   await client.rejoinAgentInputWaiting({ ref: first!.ref })
   const second = await until(read, value => value?.status === 'not-applied' && value.ref.waitGeneration === first!.ref.waitGeneration + 1, 'successor whole input rejected')
   const secondKey = second!.control.deliveryKey!, secondClaim = await client.inspectAgentPromptSubmission(secondKey)
@@ -43,6 +52,8 @@ it('retains the original Session and rejected successor across an owner process 
   expect(h.owner.ownerInstanceId).not.toBe(owner.ownerInstanceId)
   expect((await client.statusAgent(session.agentSessionId)).run).toMatchObject({ runId: before!.run.runId, pid: before!.run.pid, state: 'running' })
   expect(await read()).toEqual(second)
+  expect(await client.inspectAgentPromptSubmission(automaticKey)).toEqual(automaticClaim)
+  expect(await terminalInputs()).toEqual([])
   expect(await client.inspectAgentPromptSubmission(key)).toEqual(originalClaim)
   expect(await client.inspectAgentPromptSubmission(secondKey)).toEqual(secondClaim)
   const [a, b] = await Promise.all([client.rejoinAgentInputWaiting({ ref: second!.ref }), client.rejoinAgentInputWaiting({ ref: second!.ref })])
@@ -51,12 +62,12 @@ it('retains the original Session and rejected successor across an owner process 
   expect(complete).toMatchObject({ key, ref: { key, waitGeneration: first!.ref.waitGeneration + 2 },
     control: { deliveryKey: { ...key, attemptId: expect.any(String) }, retry: { previousKey: secondKey } } })
   await until(terminalInputs, values => values.length === 1, 'complete original PTY input once')
-  expect(await terminalInputs()).toEqual([text])
+  expect(await terminalInputs()).toEqual([wire])
   expect((await client.rejoinAgentInputWaiting({ ref: first!.ref })).ref).toEqual(complete!.ref)
   expect(await client.inspectAgentPromptSubmission(key)).toEqual(originalClaim)
   expect(await client.inspectAgentPromptSubmission(secondKey)).toEqual(secondClaim)
   expect((await client.readAgentInputMailbox({ agentSessionId: session.agentSessionId })).items).toHaveLength(1)
-  expect(await terminalInputs()).toEqual([text])
+  expect(await terminalInputs()).toEqual([wire])
   if (process.env.AGENTMUX_INPUT_RETRY_RESTART_EVIDENCE) await writeFile(process.env.AGENTMUX_INPUT_RETRY_RESTART_EVIDENCE,
     JSON.stringify({ ownerBefore: owner, ownerAfter: h.owner, ownerPidBefore: ownerPid, ownerPidAfter: h.ownerProcess.pid,
       sessionBefore: before, sessionAfter: await client.statusAgent(session.agentSessionId), originalKey: key,

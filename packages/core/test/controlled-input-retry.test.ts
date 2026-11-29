@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { originalInputCanRejoin, projectInputReceipt } from '../src/input-receipt-projection.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxError } from '../src/errors.js'
 import { parseAgentInputMailboxPage } from '../src/agent-input-mailbox-codec.js'
@@ -20,8 +21,8 @@ const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 /** Real file Store, original journal, hosted external authority and public RPC; only Runtime I/O is controlled. */
-async function fixture(plan: 'single' | 'render' | 'native' = 'single') {
-  const h = await rpcOwnerFixture(['recipient']); cleanup.push(h.close)
+async function fixture(plan: 'single' | 'render' | 'native' = 'single', neighbors = 0) {
+  const h = await rpcOwnerFixture(['recipient', ...Array.from({ length: neighbors }, (_, i) => 'other-' + i)]); cleanup.push(h.close)
   const nativeHandle = { kind: 'provider' as const, providerId: 'codex', sessionId: 'original-native' }
   const old = (await h.store.readMetadata('recipient'))!
   const nativeActor = { protocolId: 'fixture-native-protocol', actorId: 'original-actor', lifecycleOperationId: 'original-native-launch', token: 'a'.repeat(64), launch: { command: 'codex', args: [] } }
@@ -127,6 +128,137 @@ async function fixture(plan: 'single' | 'render' | 'native' = 'single') {
     advanceCursor: () => baseInput(activeRun, { operationId: 'independent-terminal-input', expectedByte: h.run(activeRun).acceptedInputBytes!, data: 'intervening input' }),
     cli: (ref: AgentInputSubmissionReceipt['ref']) => runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'input', 'rejoin', '--input', '-'], objectCliEnvironment(h.root), JSON.stringify({ ref })) }
 }
+
+async function manualInput(h: Awaited<ReturnType<typeof fixture>>, submissionId = 'manual-original') {
+  const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId }
+  await h.client.submitAgentPrompt({ agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: submissionId,
+    prompt: '原消息 keeps its MID', execution: 'immediate', admissionIntent: { kind: 'manual-actor' }, authorHuman: true })
+  await h.settled()
+  return (await h.client.inspectAgentInput({ key }))!
+}
+
+it.each(['single', 'render'] as const)('automatically continues one wholly refused live manual %s input at the current cursor with its original MID', async plan => {
+  const h = await fixture(plan)
+  const write = h.writes.getMockImplementation()!
+  h.writes.mockImplementationOnce(async (run, operation) => {
+    await h.advanceCursor()
+    try { return await write(run, operation) } finally { h.setMode('accept') }
+  })
+  const result = await manualInput(h)
+  expect(result).toMatchObject({ status: 'terminal-confirmed', ref: { waitGeneration: 2 }, control: { retry: { previousKey: result.key } } })
+  const original = await h.client.inspectAgentPromptSubmission(result.key), intent = original!.admission!.intent!
+  expect(original!.admission!.notApplied).toBe(true)
+  expect(intent.messageId).toBeTruthy()
+  expect(result.admission!.admission!.intent).toMatchObject({ prompt: intent.prompt, messageId: intent.messageId })
+  expect(result.admission!.admission!.startByte).toBe(Buffer.byteLength('intervening input'))
+  const payload = intent.plan.kind === 'render-then-submit' ? intent.plan.payload : intent.prompt + '\r'
+  expect(h.writes.mock.calls.map(([, op]) => op.data)).toEqual(plan === 'single' ? [payload, payload] : [payload, payload, '\r'])
+  expect(h.writes.mock.calls[0]![1].operationId).not.toBe(h.writes.mock.calls[1]![1].operationId)
+})
+
+it('keeps the automatic retry scoped to its own admission and Session as unrelated Sessions grow', async () => {
+  const measure = async (others: number) => {
+    const h = await fixture('single', others)
+    const directory = vi.spyOn(h.store, 'readSessionDirectory'), reads = vi.spyOn(h.store, 'readPromptAdmission')
+    const writes = vi.spyOn(h.store, 'compareAndSwapMetadata')
+    const result = await manualInput(h)
+    expect(result.status).toBe('not-applied')
+    expect(h.writes).toHaveBeenCalledTimes(2)
+    expect(directory).not.toHaveBeenCalled()
+    expect(reads.mock.calls.length).toBeGreaterThan(0)
+    expect(new Set(reads.mock.calls.map(([id]) => id))).toEqual(new Set(['recipient']))
+    expect(writes.mock.calls.length).toBeGreaterThan(0)
+    return [reads.mock.calls.length, writes.mock.calls.length]
+  }
+  expect(await measure(32)).toEqual(await measure(0))
+})
+
+it('preserves a failed message across a later successful identical prompt and retries only the explicitly selected MID', async () => {
+  const h = await fixture('render')
+  const failed = await manualInput(h)
+  expect(failed.status).toBe('not-applied')
+  h.setMode('accept')
+  const later = await manualInput(h, 'second-message')
+  expect(later.status).toBe('terminal-confirmed')
+  const firstIntent = failed.admission!.admission!.intent!, secondIntent = later.admission!.admission!.intent!
+  expect(secondIntent.message!.userContent).toBe(firstIntent.message!.userContent)
+  expect(secondIntent.messageId).not.toBe(firstIntent.messageId)
+  expect(await h.client.inspectAgentInput({ key: failed.key })).toEqual(failed)
+  const before = h.writes.mock.calls.length
+  await h.client.rejoinAgentInputWaiting({ ref: failed.ref })
+  await h.settled()
+  const done = await h.client.inspectAgentInput({ key: failed.key })
+  expect(done).toMatchObject({ key: failed.key, status: 'terminal-confirmed', admission: { admission: {
+    intent: { messageId: firstIntent.messageId, prompt: firstIntent.prompt }, startByte: later.admission!.admission!.endByte } } })
+  expect(h.writes).toHaveBeenCalledTimes(before + 2)
+  expect(await h.client.inspectAgentInput({ key: later.key })).toEqual(later)
+})
+
+it('does not swallow a manual retry between the durable refusal and observer cleanup', async () => {
+  const h = await fixture()
+  const read = h.client.inspectAgentPromptSubmission.bind(h.client)
+  let reveal!: () => void, release!: () => void
+  const visible = new Promise<void>(resolve => { reveal = resolve })
+  const cleanup = new Promise<void>(resolve => { release = resolve })
+  let held = false
+  vi.spyOn(h.client, 'inspectAgentPromptSubmission').mockImplementation(async key => {
+    const record = await read(key)
+    if (!held && key.attemptId && record?.admission?.notApplied) {
+      held = true
+      reveal()
+      await cleanup
+    }
+    return record
+  })
+  const sending = manualInput(h)
+  try {
+    await Promise.race([visible, sending])
+    expect(held).toBe(true)
+    const observed = await h.client.inspectAgentInput({ key: { kind: 'prompt', agentSessionId: 'recipient',
+      expectedRun: h.old.run, submissionId: 'manual-original' } })
+    expect(observed?.status).toBe('not-applied')
+    h.setMode('accept')
+    const response = await h.client.rejoinAgentInputWaiting({ ref: observed!.ref })
+    expect(response.ref.waitGeneration).toBe(observed!.ref.waitGeneration + 1)
+  } finally { release(); await h.settled() }
+  expect((await sending).status).toBe('terminal-confirmed')
+  expect(h.writes).toHaveBeenCalledTimes(3)
+})
+
+it('stops automatic manual retries after one successor and lets only a fresh explicit action advance it', async () => {
+  const h = await fixture(), failed = await manualInput(h)
+  expect(failed.status).toBe('not-applied')
+  expect(failed.ref.waitGeneration).toBe(2)
+  expect(h.writes).toHaveBeenCalledTimes(2)
+  h.setMode('accept')
+  await h.client.rejoinAgentInputWaiting({ ref: failed.ref, scope: 'wake-only' })
+  await h.client.rejoinAgentInputWaiting({ ref: { ...failed.ref, waitGeneration: 1 } })
+  await h.settled()
+  expect(await h.client.inspectAgentInput({ key: failed.key })).toEqual(failed)
+  expect(h.writes).toHaveBeenCalledTimes(2)
+  await Promise.all([1, 2].map(() => h.client.rejoinAgentInputWaiting({ ref: failed.ref })))
+  await h.settled()
+  const done = (await h.client.inspectAgentInput({ key: failed.key }))!
+  expect(done).toMatchObject({ status: 'terminal-confirmed', ref: { waitGeneration: 3 } })
+  expect(h.writes).toHaveBeenCalledTimes(3)
+  expect(projectInputReceipt(failed, done)).toEqual(done)
+  expect(projectInputReceipt(done, failed)).toEqual(done)
+  const bad = structuredClone(done)
+  bad.control.retry!.previousGateId = 'different-gate'
+  expect(() => projectInputReceipt(failed, bad)).toThrowError(expect.objectContaining({ code: 'CONTROL_REQUEST_CONFLICT' }))
+})
+
+it.each(['unknown', 'partial'] as const)('never retries a manual %s write on rejection, inspection or rejoin', async mode => {
+  const h = await fixture('render')
+  h.setMode(mode)
+  const ambiguous = await manualInput(h)
+  expect(ambiguous.status).toBe('unknown')
+  expect(originalInputCanRejoin(ambiguous)).toBe(false)
+  h.setMode('accept')
+  await h.client.rejoinAgentInputWaiting({ ref: ambiguous.ref })
+  await h.settled()
+  expect(h.writes).toHaveBeenCalledTimes(mode === 'unknown' ? 1 : 2)
+})
 
 it.each(['single', 'render'] as const)('public author rejoin creates one %s successor at the current byte fence and preserves the failed receipt', async plan => {
   const h = await fixture(plan), first = await h.submit()
@@ -247,9 +379,11 @@ it('retains each rejected attempt and reads current facts for an older ref witho
   const complete = await h.read()
   expect(complete).toMatchObject({ status: 'terminal-confirmed', ref: { key: h.key, waitGeneration: first.ref.waitGeneration + 2 }, control: { retry: { previousKey: secondKey } } })
   expect(complete.control.deliveryKey).not.toEqual(secondKey)
+  expect(projectInputReceipt(first, complete)).toEqual(complete)
+  expect(projectInputReceipt(second, complete)).toEqual(complete)
   expect(await h.client.inspectAgentPromptSubmission(h.key)).toEqual(original)
   expect(await h.client.inspectAgentPromptSubmission(secondKey)).toEqual(secondRecord)
-  expect(await h.rpc.call('agent.input.inspect', { key: secondKey })).toEqual({ record: secondRecord })
+  expect(await h.rpc.call('agent.input.inspect', { key: secondKey })).toEqual({ record: secondRecord, sourceNow: expect.any(Number) })
   expect((await h.rejoin(first)).ref).toEqual(complete.ref)
   expect(h.writes).toHaveBeenCalledTimes(before + 1)
 })

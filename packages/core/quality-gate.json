@@ -96,7 +96,9 @@
     "native-sdk-archive": "packages/core/test/ctxmux-sdk-archive.test.ts",
     "terminal-input-receipt": "packages/core/test/current-terminal-prompt.test.ts",
     "terminal-readiness": "packages/core/test/prompt-receipt-preservation.test.ts",
-    "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts"
+    "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts",
+    "original-input-retry": "packages/core/test/controlled-input-retry.test.ts",
+    "original-input-retry-restart": "packages/core/test/controlled-input-retry-restart.test.ts"
   },
   "coverage": {
     "performance": [
@@ -149,7 +151,8 @@
       "capsule-quiet-observation",
       "signalled-run-recovery",
       "input-claim-read-cost",
-      "acp-directory-cost"
+      "acp-directory-cost",
+      "original-input-retry"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -181,7 +184,8 @@
       "native-input-listener-cost",
       "backup-independent-restart",
       "signalled-run-recovery",
-      "input-claim-read-cost"
+      "input-claim-read-cost",
+      "original-input-retry"
     ],
     "disk": [
       "terminal-readiness",
@@ -209,7 +213,8 @@
       "session-backup-cut-reuse",
       "terminal-creation-durability",
       "capsule-quiet-observation",
-      "backup-independent-restart"
+      "backup-independent-restart",
+      "original-input-retry-restart"
     ],
     "memory": [
       "session-metadata-cas",
@@ -225,5 +230,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "5bce76177d14a24f5549d1f2deecc0f3ff502288cd633eca394394023ecff68f"
+  "revision": "0d9189c12e5e3baa076592afcf77bcec787c702f60c77976c144934289bb9694"
 }

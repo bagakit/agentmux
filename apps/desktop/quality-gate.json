@@ -248,7 +248,8 @@
     "host-executor-probe": "apps/desktop/test/host-executor-probe.test.tsx",
     "terminal-write-attribution": "apps/desktop/test/renderer-performance-event-coverage.test.tsx",
     "capsule-runtime-recovery": "apps/desktop/test/capsule-runtime-recovery.test.tsx",
-    "runtime-preflight": "apps/desktop/test/package-ui-runtime-preflight.test.ts"
+    "runtime-preflight": "apps/desktop/test/package-ui-runtime-preflight.test.ts",
+    "composer-original-input-retry": "apps/desktop/test/workbench-input-archive.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -566,7 +567,8 @@
       "terminal-search-visibility",
       "host-executor-probe",
       "terminal-write-attribution",
-      "capsule-runtime-recovery"
+      "capsule-runtime-recovery",
+      "composer-original-input-retry"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -602,5 +604,5 @@
       "terminal-write-attribution"
     ]
   },
-  "revision": "0c62724d13459327440513a79058cc0120d8dc7381befb2348b25412dac490e8"
+  "revision": "3e4453659e3adbe058bb9caba737b53f09e7c7a74f735e66788de3be355b22c0"
 }
