@@ -103,6 +103,7 @@ Usage: amux [--endpoint <descriptor> | --source-host <ID>] <object> <action> [ar
        amux <module> --skill
        amux --version
 
+For offline arguments use amux --help MODULE ACTION. A trailing --help or -h can be a literal ID.
 Modules (read amux MODULE --help for operations, MODULE --skill for guidance):
 ${agentMuxCliModuleCatalog().map(module => `  amux ${module.root}\n    ${module.summary}`).join('\n')}
 
@@ -188,6 +189,8 @@ export function agentMuxCommandHelp(path: string, mode: HelpMode = 'brief'): str
     !full && expandable && `Full reference: amux --help --full ${path.replaceAll('.', ' ')}`,
     entry.kind === 'command' && `Usage: ${syntax(entry, true)}`,
     details(path, mode),
+    entry.children.some(child => directory().commands.get(child)?.positionalData === 1) &&
+      `For offline help use amux --help ${path.replaceAll('.', ' ')} ACTION. A trailing --help or -h can be a literal ID.`,
     children && 'Subcommands:\n' + children,
     moduleEntry && `Module guide (local, read-only): ${moduleEntry}`,
     full && !isToolkit && COMMON,

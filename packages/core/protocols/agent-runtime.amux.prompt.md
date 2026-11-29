@@ -35,7 +35,7 @@ AgentMux runtime guide:
 Run "$AGENTMUX_CLI" {{self}} once for your exact identity, capabilities and unavailable facts.
 {{space}}
 When attached, read [space](../guides/modules/space.md "amux:ref args") and inspect your exact Region for its Zone/Tab/Region and display bindings. Inspect the Tab and neighbors as needed. Neither cwd nor human focus locates your presentation. Keep unknowns explicit and preserve the original Session, Run and healthy capabilities.
-Use "$AGENTMUX_CLI" [index](../guides/index.md "amux:ref args") to find a module, MODULE --skill for relevant guidance, and leaf --help for arguments.
+Use "$AGENTMUX_CLI" [index](../guides/index.md "amux:ref args") to find a module, MODULE --skill for relevant guidance, and --help MODULE ACTION for offline arguments. A trailing --help can be a literal ID.
 {{naming}}
 {{messaging}}
 For web work, read [browser](../guides/modules/browser.md "amux:ref args") first, prefer AgentMux's Browser, reuse the confirmed Browser and honor the user's tool choice. Inspect your Tab and prefer a readable Region there for related pages. See [space](../guides/modules/space.md "amux:ref args") for Focus discoverability and exceptions. Preserve content, input and focus. Confirm returned identities/receipts.

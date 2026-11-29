@@ -369,13 +369,16 @@ const RESOURCE_INPUT = {
 }
 const SSH_HOST_INPUT = 'JSON {id,kind:"ssh",label,hostname,user?,port?,identityFile?,remoteCommand?,remoteSocketPath?,transport?,tailcat?}. Include tailcat {address,keyFile} for ssh-tailcat or tailcat transport.'
 const TRUST_INPUT = 'JSON {sourceRuntimeId,publicKey,targetRuntimeId,targetKeyFingerprint,expectedSourceKeyFingerprint?}. Verify both original authorities before approval. Replacing a reviewed pin requires expectedSourceKeyFingerprint.'
-function settings(method: string, usage: string, summary: string, positionalData = 0, input?: string): AgentMuxCliCommand {
+function settings(method: string, usage: string, summary: string, positionalData = 0, details?: string): AgentMuxCliCommand {
   const prefix = method.split('.').slice(1)
-  return { method, usage, summary, positionalData, details: (input ? input + ' ' : '') + SAVE_NOTICE + (method === 'settings.prompts.inspect' ? ' Named --keyword selects a saved Prompt keyword; use --id for an exact literal ID, including one that looks like a named selector.' : ''),
+  return { method, usage, summary, positionalData, ...(details ? { details } : {}),
     parse: args => {
       const selector = method === 'settings.prompts.inspect' && /^--(?:id|keyword)(?:=|$)/u.test(args[0] ?? '')
       return parseSettingsCommand([...prefix, ...expandCliOptionAssignments(args, selector ? 0 : positionalData)])
     } }
+}
+function settingsWrite(method: string, usage: string, summary: string, positionalData = 0, input?: string): AgentMuxCliCommand {
+  return settings(method, usage, summary, positionalData, input ? input + ' ' + SAVE_NOTICE : SAVE_NOTICE)
 }
 function toolkit(action: string, usage: string, summary: string, options: { positionalData?: number; details?: string } = {}): AgentMuxCliCommand {
   const { positionalData = 1, details } = options
@@ -874,7 +877,8 @@ takeover.json = {"hostId":"local","agentSessionId":"session1","organization":nul
   amux agent open --executor exec1 --takeover-source takeover.json --zone zone1 --new-tab --operation-id open2
   amux space inspect --operation-id open2
 
-Use the original opening ID for an uncertain result. Never replay uncertain input. After confirmed handoff, automationOperationId requests Automation transfer. A separate closeOperationId requires expectedRun:{runId}. Transfer must confirm before Stop. Read automationTransfer with space inspect --operation-id ID and check sourceStop on the original Host with agent stop inspect --session SID --run RUN --operation-id STOP_ID.`,
+initialPrompt=confirmed records delivery. Check agent.takeoverRecipient.handoff=confirmed and that the first Run is still running. Inspect the original opening ID above to read pending source actions without advancing them. To continue explicitly, submit the unchanged original request and IDs. Never replay uncertain input.
+Include automationOperationId in the original request for Automation transfer after handoff. A separate closeOperationId requires expectedRun:{runId}. Transfer must confirm before Stop. Read automationTransfer with space inspect --operation-id ID and check sourceStop on the original Host with agent stop inspect --session SID --run RUN --operation-id STOP_ID.`,
     `Takeover source
 Use {hostId,agentSessionId,organization:{runtimeId,spaceId}|null,expectedRun?,expectedRuntimeId?,nativeSource?,executorId?,automationOperationId?,closeOperationId?}. For native-only history use {hostId,nativeSource,executorId,organization:null} and preserve expectedRuntimeId when known. Core generates context for a separate Agent. Automation transfer requires eligible managed Agents on the same local Core. Retain each original operation ID.
 
@@ -2097,24 +2101,25 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
   command('connection.receiver.inspect', '--operation-id ID --runtime ID', 'Read an original receiver recovery decision and its separately scoped current connection observation.', { ...OP, '--runtime': 'data' }, f => parseConnectionParams('connection.receiver.inspect', { operationId: id(f, '--operation-id', true) }),
     'Original user/device management read with --runtime ID retained from the exact hosting endpoint, where connection owner inspect confirms local ownership and runtime owner identity discovers that Runtime. It never reconnects, repeats credential/platform checks or grants management to an Agent that can read its own message receipts.'),
   settings('settings.inspect', '[target]', 'Read supported host settings.'),
-  settings('settings.set', '<key> <value> [--operation-id ID]', 'Set one supported value; reuse the original operation ID to recover a directory move.', 2),
+  settingsWrite('settings.set', '<key> <value> [--operation-id ID]', 'Set one supported value; reuse the original operation ID to recover a directory move.', 2),
   ...(['executors', 'prompts', 'themes'] as const).flatMap(resource => [
     settings(`settings.${resource}.ls`, '', resource === 'themes' ? 'List built-in and custom themes, retained-record issues, and the semantic icon catalog with meanings and default drawings.' : `List configured ${resource}, not active Sessions.`),
     { ...settings(`settings.${resource}.inspect`, resource === 'prompts' ? '<id>|--id <id>|--keyword <code>' : resource === 'themes' ? '<id> [--output FILE]' : '<id>',
-      resource === 'prompts' ? 'Read an exact saved Prompt by ID or its explicit keyword; quick reply meaning is its saved body.' : resource === 'themes' ? 'Inspect a theme or export its exact document to a new file.' : 'Read a saved Executor template without checking availability.', 1), ...(resource === 'themes' ? { documentOutput: true } : {}) },
-    settings(`settings.${resource}.create`, '<id> --input <file|->', {
+      resource === 'prompts' ? 'Read an exact saved Prompt by ID or its explicit keyword; quick reply meaning is its saved body.' : resource === 'themes' ? 'Inspect a theme or export its exact document to a new file.' : 'Read a saved Executor template without checking availability.', 1,
+      resource === 'prompts' ? 'Named --keyword selects a saved Prompt keyword. Use --id for an exact literal ID, including one that looks like a named selector.' : undefined), ...(resource === 'themes' ? { documentOutput: true } : {}) },
+    settingsWrite(`settings.${resource}.create`, '<id> --input <file|->', {
       executors: 'Save a new Executor template without launching an Agent.',
       prompts: 'Create a saved Prompt with a unique keyword.',
       themes: 'Create a custom theme from a complete value or matching exported document.'
     }[resource], 1, RESOURCE_INPUT[resource]),
-    settings(`settings.${resource}.update`, '<id> --input <file|->', {
+    settingsWrite(`settings.${resource}.update`, '<id> --input <file|->', {
       executors: 'Edit a saved Executor template without launching it.',
       prompts: 'Update the editable fields of a saved Prompt by ID.',
       themes: 'Replace a custom theme at its full original value.'
     }[resource], 1, resource === 'themes'
       ? 'JSON {changes,expected}. Use a complete theme value or matching document and the full original value or document from inspect.'
       : 'JSON {changes,expected?}. Supply nonempty changes and optional original field values from inspect. Arrays and objects replace whole fields.'),
-    settings(`settings.${resource}.delete`, resource === 'themes' ? '<id> --input <file|->' : '<id> [--input <file|->]', {
+    settingsWrite(`settings.${resource}.delete`, resource === 'themes' ? '<id> --input <file|->' : '<id> [--input <file|->]', {
       executors: 'Delete a saved Executor template by ID.',
       prompts: 'Remove one saved Prompt and its keyword.',
       themes: 'Delete a custom theme and atomically return to the default if it was active.'
@@ -2123,15 +2128,15 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
   ]),
   settings('settings.derived-actions.ls', '', 'List official and custom derived actions in menu order with their sourceCount. Omitted sourceCount means single. Official definitions are readonly and report hidden and any supported handoff choices and defaults.'),
   settings('settings.derived-actions.inspect', '<id>', 'Inspect the saved instruction, source count, Executor range and launch defaults. Omitted sourceCount means single and omitted allowedExecutorIds allows all Executors.', 1),
-  settings('settings.derived-actions.create', '<id> --input <file|->', 'Create {label, base: new-agent|fork, instruction, sourceCount?: single|multiple|both}. A new-agent action may set allowedExecutorIds, executorId and skipDerivePage. Its default must be allowed. Fork requires single. IDs use lowercase letters, digits or hyphens.', 1),
-  settings('settings.derived-actions.update', '<id> --input <file|->', 'Update using {changes, expected?}. Set sourceCount to single, multiple or both. Fork requires single. Clear optional custom fields with null. Set allowedExecutorIds to a nonempty list of exact IDs or clear it to allow all. skipDerivePage requires a default executorId. Official actions accept hidden and supported handoffDefaults. Use [] to clear handoffDefaults. An explicit Takeover source supplies its current handoff choices.', 1),
-  settings('settings.derived-actions.delete', '<id> [--input <file|->]', 'Delete a custom derived action using optional complete expected fields. Official actions are hidden, never deleted.', 1,
+  settingsWrite('settings.derived-actions.create', '<id> --input <file|->', 'Create {label, base: new-agent|fork, instruction, sourceCount?: single|multiple|both}. A new-agent action may set allowedExecutorIds, executorId and skipDerivePage. Its default must be allowed. Fork requires single. IDs use lowercase letters, digits or hyphens.', 1),
+  settingsWrite('settings.derived-actions.update', '<id> --input <file|->', 'Update using {changes, expected?}. Set sourceCount to single, multiple or both. Fork requires single. Clear optional custom fields with null. Set allowedExecutorIds to a nonempty list of exact IDs or clear it to allow all. skipDerivePage requires a default executorId. Official actions accept hidden and supported handoffDefaults. Use [] to clear handoffDefaults. An explicit Takeover source supplies its current handoff choices.', 1),
+  settingsWrite('settings.derived-actions.delete', '<id> [--input <file|->]', 'Delete a custom derived action using optional complete expected fields. Official actions are hidden, never deleted.', 1,
     'Optional JSON {expected}. Use the complete original editable value from inspect.'),
   settings('settings.executors.refresh', '<executor-id> --host <host-id>', 'Refresh one Executor availability observation.', 1,
     'Exit 0 confirms an observation. Read availability for available, missing or check-failed. A failed check preserves cause.code/message and leaves Agent health unknown.'),
   settings('settings.executors.discover', '--host <id> [--executor <id>] [--refresh true|false] [--view outpost]', 'Discover target Executors. Use --view outpost for the Provider’s declared remote Agent adapter. Launch checks native tools and permissions. Select one with --executor and --refresh false to read its safe launch declarations without an executable probe.'),
-  settings('settings.executors.unregister', '<id> --host <id> --registration-revision <revision>', 'Remove the exact executing Host registration, preserving retained Session/history and in-flight creation. Use discover registrationRevision, not configRevision. Removal may reveal a same-ID Provider default. After unknown discover current facts; never replay automatically.', 1),
-  settings('settings.executors.register', '<id> --host <id> --input <file|->', 'Save an explicit Executor configuration on its executing Host.', 1,
+  settingsWrite('settings.executors.unregister', '<id> --host <id> --registration-revision <revision>', 'Remove the exact executing Host registration, preserving retained Session/history and in-flight creation. Use discover registrationRevision, not configRevision. Removal may reveal a same-ID Provider default. After unknown discover current facts; never replay automatically.', 1),
+  settingsWrite('settings.executors.register', '<id> --host <id> --input <file|->', 'Save an explicit Executor configuration on its executing Host.', 1,
     'JSON {config:{label,providerId,command,args,env,injectAgentMuxGuide,terminalOnly?},expectedRevision?}. To replace a registered command, supply its original configRevision from discover. Registration does not install or launch software.'),
   command('settings.executors.hooks-inspect', '--executor <id> --host <id> --runtime <id> --config-revision <revision> [--workspace <path>]', 'Inspect an exact Host Executor’s managed Hooks. Read runtimeId and configRevision with settings executors discover. Supply a Workspace for relative configuration paths or to check native loading in that directory.',
     { '--executor': 'data', '--host': 'data', '--runtime': 'data', '--workspace': 'data', '--config-revision': 'data' },
@@ -2151,22 +2156,22 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
     f => ({ hostId: id(f, '--host'), providerId: id(f, '--provider'), runtimeId: id(f, '--runtime'),
       scopeId: id(f, '--scope'), scopeRevision: id(f, '--scope-revision'), ...fields(f, { '--workspace': 'workspacePath' }) }))),
   settings('settings.applications.ls', '[--host <id>]', 'Read configured application access and original latest/unresolved operations; no connector is executed.'),
-  settings('settings.applications.configure', '<id> --input <file|->', 'Save user-configured fixed connector commands, exact Host/Runtime/OS accounts, expected application account and scopes using {profile,expectedRevision}; user only.', 1),
-  settings('settings.applications.delete', '<id> --revision <revision>', 'Stop managing this configuration; keeps original operations and does not delete credentials or revoke upstream access.', 1),
+  settingsWrite('settings.applications.configure', '<id> --input <file|->', 'Save user-configured fixed connector commands, exact Host/Runtime/OS accounts, expected application account and scopes using {profile,expectedRevision}; user only.', 1),
+  settingsWrite('settings.applications.delete', '<id> --revision <revision>', 'Stop managing this configuration; keeps original operations and does not delete credentials or revoke upstream access.', 1),
   settings('settings.applications.plan', '<id> --revision <revision>', 'Read only the configured source and target application identities and scope difference; never exports credentials.', 1),
-  settings('settings.applications.apply', '<id> --plan <planId> --operation-id <id>', 'Explicitly apply the original reviewed plan and verify the exact target application account/scopes; user only. Keep the original operation ID after unknown.', 1),
+  settingsWrite('settings.applications.apply', '<id> --plan <planId> --operation-id <id>', 'Explicitly apply the original reviewed plan and verify the exact target application account/scopes; user only. Keep the original operation ID after unknown.', 1),
   settings('settings.applications.operation', '<operationId>', 'Query the original application operation and target verification; never repeats export/import. Unknown must not be replayed with another ID.', 1),
   settings('settings.hosts.inspect', '--host <id>', 'Read one exact Host Runtime: source-scoped identity, capabilities, retained resources and observed SSH/Tailcat connection stages. This read never starts Native or changes Sessions.'),
   settings('settings.hosts.agent-resources', '--host <id> --kind records|running [--expected-runtime <id>]', 'Independently read original Saved/Retired Agent records or Running saved bindings. Counts have separate source times; never starts Native or changes Sessions.'),
   settings('settings.hosts.home', '--host <id> [--session <id>]', 'Read the selected Host Core user home directory; with --session, return the exact execution-Core Agent workspace locator. A locator does not prove existence, creation, trust, ownership or Session-create permission; does not start Native, discover Sessions or scan directories.'),
   settings('settings.hosts.network', '--host <id>', 'Explicitly read one saved Host link: original owner request duration, interface addresses and current SSH configuration; does not change connections or Runs.'),
-  settings('settings.hosts.create', '<id> --input <file|->', 'Register one new SSH Host with a complete record; ID must match and runtimeId must be absent. Saves through the original configuration owner; does not install Core. After unknown read hosts ls, never blindly repeat.', 0,
+  settingsWrite('settings.hosts.create', '<id> --input <file|->', 'Register one new SSH Host with a complete record; ID must match and runtimeId must be absent. Saves through the original configuration owner; does not install Core. After unknown read hosts ls, never blindly repeat.', 1,
     SSH_HOST_INPUT),
-  settings('settings.hosts.configure', '<id> --input <file|->', 'Edit one saved Host with complete expected and candidate records (CAS). Keeps Host identity and learned Runtime binding; bound route changes confirm the same Runtime. After unknown read hosts ls.', 0,
+  settingsWrite('settings.hosts.configure', '<id> --input <file|->', 'Edit one saved Host with complete expected and candidate records (CAS). Keeps Host identity and learned Runtime binding; bound route changes confirm the same Runtime. After unknown read hosts ls.', 1,
     'JSON {expected,candidate}. Copy the full original Host record from hosts ls and supply the complete replacement.'),
-  settings('settings.hosts.delete', '<id> --input <file|->', 'Remove one SSH Host with its complete expected record (CAS); refuses Workspace, durable Session or Run references. Never deletes referenced work. After unknown read hosts ls.', 0,
+  settingsWrite('settings.hosts.delete', '<id> --input <file|->', 'Remove one SSH Host with its complete expected record (CAS); refuses Workspace, durable Session or Run references. Never deletes referenced work. After unknown read hosts ls.', 1,
     'JSON {expected}. Copy the entire original Host record from hosts ls.'),
-  settings('settings.hosts.update', '<id> --input <file|->', 'Repair a bound SSH Host route with complete expected and candidate records. Confirms the same Runtime; preserves Sessions and Runs. If the reply is unknown, read hosts ls before retrying.', 0,
+  settingsWrite('settings.hosts.update', '<id> --input <file|->', 'Repair a bound SSH Host route with complete expected and candidate records. Confirms the same Runtime; preserves Sessions and Runs. If the reply is unknown, read hosts ls before retrying.', 1,
     'JSON {expected,candidate}. Keep the complete original record from hosts ls and its verified runtimeId in the candidate.'),
   command('settings.hosts.tailcat.inspect', '', 'Read the answering App’s original local incoming configuration and independent Host listener observation.',
     {}, () => ({ hostId: 'local' }), 'Saved configuration, listener adoption and remote reachability are separate facts. This query never restarts a listener or reads private keys. local is this answering App; use the original Host route for another App.'),
@@ -2177,33 +2182,33 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
   settings('settings.hosts.test', '<id>|--input <file|->', 'Test an exact saved Host or a complete draft.', 1,
     SSH_HOST_INPUT + ' Keep the original runtimeId when testing a bound draft.'),
   settings('settings.hosts.message-trusted-sources', '--host <id>', 'Read this Host message authority and independently approved message-purpose source keys.'),
-  settings('settings.hosts.trust-message-source', '--host <id> --input <file|->', 'Pin one message-purpose source key through the authenticated user.', 0,
+  settingsWrite('settings.hosts.trust-message-source', '--host <id> --input <file|->', 'Pin one message-purpose source key through the authenticated user.', 0,
     TRUST_INPUT),
   settings('settings.hosts.trusted-sources', '--host <id>', 'Read this Host creation authority and explicitly trusted source keys.'),
-  settings('settings.hosts.trust-source', '--host <id> --input <file|->', 'Trust one creation source key through the authenticated user.', 0,
+  settingsWrite('settings.hosts.trust-source', '--host <id> --input <file|->', 'Trust one creation source key through the authenticated user.', 0,
     TRUST_INPUT),
-  settings('settings.hosts.tailcat-key', '--role <server|client> [--key <name>]', 'Prepare this Mac\'s saved Tailcat key through the official CLI: server (PSK, fixed DERP region) or client; default names agentmux-server and agentmux-client. Creates only a missing key and never overwrites; created tells new from reused. Client returns its public key as the connection code. TAILCAT_CLI_MISSING means the serving service cannot find tailcat in PATH; RPC_METHOD_NOT_FOUND refers to the AgentMux service capability. Requires a transport-approved user.'),
-  settings('settings.hosts.maintenance-request', '--input <file|->', 'Retain one install or upgrade request for the original operator without remote action.', 0,
+  settingsWrite('settings.hosts.tailcat-key', '--role <server|client> [--key <name>]', 'Prepare this Mac\'s saved Tailcat key through the official CLI: server (PSK, fixed DERP region) or client; default names agentmux-server and agentmux-client. Creates only a missing key and never overwrites; created tells new from reused. Client returns its public key as the connection code. TAILCAT_CLI_MISSING means the serving service cannot find tailcat in PATH; RPC_METHOD_NOT_FOUND refers to the AgentMux service capability. Requires a transport-approved user.'),
+  settingsWrite('settings.hosts.maintenance-request', '--input <file|->', 'Retain one install or upgrade request for the original operator without remote action.', 0,
     'JSON {action,id,host,expected,operationId}. Set action to install or upgrade. Use the original saved Host and exact expected result from the corresponding check.'),
   settings('settings.hosts.maintenance-inspect', '--operation-id ID', 'Read original maintenance request/decision/result; never re-executes.'),
-  settings('settings.hosts.maintenance-review', '--operation-id ID --input <file|->', 'Approve or reject the original requestDigest through its operator transport. An authenticated local Agent may review its own request. Approval executes once; inspect after unknown. Input {requestDigest,decision}.', 0,
+  settingsWrite('settings.hosts.maintenance-review', '--operation-id ID --input <file|->', 'Approve or reject the original requestDigest through its operator transport. An authenticated local Agent may review its own request. Approval executes once; inspect after unknown. Input {requestDigest,decision}.', 0,
     'JSON {requestDigest,decision}. Use the digest from maintenance-inspect. Choose approve or reject. Pass the original operationId only as --operation-id.'),
-  settings('settings.hosts.install-check', '<id>', 'Read whether this saved SSH Host qualifies for a first Linux x64 Core install, without installing.'),
-  settings('settings.hosts.install', '<id> --input <file|->', 'Install the reviewed Core with expected (including keepRunning) and original operationId through the original operator transport, including its authenticated local Agent.', 0,
+  settings('settings.hosts.install-check', '<id>', 'Read whether this saved SSH Host qualifies for a first Linux x64 Core install, without installing.', 1),
+  settingsWrite('settings.hosts.install', '<id> --input <file|->', 'Install the reviewed Core with expected (including keepRunning) and original operationId through the original operator transport, including its authenticated local Agent.', 1,
     'JSON {expected,operationId}. Copy the unchanged expected value from install-check. Use install-inspect after an uncertain result.'),
-  settings('settings.hosts.install-inspect', '<id> --operation-id ID', 'Read the original Core install without repeating it or adopting a connection.'),
+  settings('settings.hosts.install-inspect', '<id> --operation-id ID', 'Read the original Core install without repeating it or adopting a connection.', 1),
   settings('settings.hosts.upgrade-check', '<id>|--input <file|->', 'Check the original SSH Core and exact offline update candidate without changing it. reason native-replacement lists the running Runs a Native replacement ends.', 1,
     SSH_HOST_INPUT + ' Keep the original runtimeId for a bound Host.'),
-  settings('settings.hosts.upgrade', '<id> --input <file|->', 'Upgrade the checked original Core, carrying expected and operationId. A native-replacement expected ends the reviewed running Runs; Sessions, history and the Runtime ID are kept.', 0,
+  settingsWrite('settings.hosts.upgrade', '<id> --input <file|->', 'Upgrade the checked original Core, carrying expected and operationId. A native-replacement expected ends the reviewed running Runs; Sessions, history and the Runtime ID are kept.', 1,
     'JSON {expected,operationId}. Use the exact expected value from upgrade-check. Use upgrade-inspect after an uncertain result.'),
-  settings('settings.hosts.upgrade-inspect', '<id> --operation-id ID', 'Inspect the original Core update without replaying it.'),
-  settings('settings.hosts.upgrade-reconnect', '<id> --operation-id ID', 'Explicitly adopt the verified connection from this original completed Core update; never redeploy.'),
-  settings('settings.workspaces.register', '--input <file|->', 'Register an existing directory; this does not run Git, focus or start an Agent.', 0,
+  settings('settings.hosts.upgrade-inspect', '<id> --operation-id ID', 'Inspect the original Core update without replaying it.', 1),
+  settingsWrite('settings.hosts.upgrade-reconnect', '<id> --operation-id ID', 'Explicitly adopt the verified connection from this original completed Core update; never redeploy.', 1),
+  settingsWrite('settings.workspaces.register', '--input <file|->', 'Register an existing directory; this does not run Git, focus or start an Agent.', 0,
     'JSON {hostId,path,name?,expectedHost?}. The directory path is literal. Supply the full saved Host record as expectedHost to check the original connection.'),
   empty('settings.browser-default.inspect', 'Read current HTTP and HTTPS default handlers through this desktop host.'),
   empty('settings.browser-default.open-settings', 'Request system default-browser settings; does not change the default.'),
   settings('settings.browser-links.ls', '', 'List remembered system-application link choices.'),
-  settings('settings.browser-links.forget', '<scheme>|--input <file|->', 'Forget one exact remembered scheme decision.', 1,
+  settingsWrite('settings.browser-links.forget', '<scheme>|--input <file|->', 'Forget one exact remembered scheme decision.', 1,
     'Pass a literal scheme or JSON {scheme}. This removes the current decision. The next link asks again.'),
   command('system.diagnostics.inspect', `--list
               | --input FILE|-

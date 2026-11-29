@@ -82,7 +82,6 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'message.dispatch': 'Supervise a dispatch and collect replies on its original thread.',
   'message.federation': 'Exchange signed messages and review admission across Cores.',
   'message.inbox': 'Check deliveries, acknowledge a batch or stop reminders for handled originals.',
-  'message.inbox.handled': 'Confirm selected handled messages or inspect the original receipt.',
   'message.pending': 'Review, edit, send, stop, archive or restore queued messages.',
   'knowledge.playbook': 'Read one local knowledge procedure.',
   'mote.playbook': 'Read a local Mote coordination manual.',
