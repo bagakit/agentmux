@@ -422,8 +422,14 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       expect(packedPaths).toContain('dist/sharing.d.ts')
       expect(packedPaths).not.toContain('bin/agentmuxd.js')
       expect(packedPaths).toContain('dist/index.d.ts')
-      expect(packedPaths).toContain('vendor/ctxmux/darwin-arm64/manifest.json')
-      expect(packedPaths).toContain('vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz')
+      const vendor = 'vendor/ctxmux/darwin-arm64'
+      const manifestPath = vendor + '/manifest.json'
+      const nativeManifest = await readFile(join(repositoryRoot, 'packages/core', manifestPath), 'utf8')
+      expect(createHash('sha256').update(nativeManifest).digest('hex')).toBe(CTXMUX_MANIFEST_SHA256)
+      const { sdk } = JSON.parse(nativeManifest)
+      const archivePath = vendor + '/' + sdk.archive.path
+      expect(packedPaths).toContain(manifestPath)
+      expect(packedPaths.filter(path => path.startsWith(vendor + '/') && path.endsWith('.tgz'))).toEqual([archivePath])
       expect(packedPaths).toContain('vendor/ctxmux/darwin-arm64/bin/ctxmux')
       expect(packedPaths).toContain('vendor/ctxmux/darwin-arm64/bin/ctxmuxd')
       expect(packedPaths.some((path) => /agentmuxd|daemon-protocol|node-pty/u.test(path))).toBe(false)
@@ -567,13 +573,12 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         cwd: consumerDirectory, env: { AGENTMUX_HOOK_PROVIDER: 'antigravity' }
       })
       expect(packagedHook.stdout).toBe('{"decision":"ask"}\n')
-      const developmentSdk = 'file:vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz'
+      const developmentSdk = 'file:' + archivePath
       expect(installedManifest.devDependencies['@ctxmux/sdk']).toBe(developmentSdk)
       const sdkArchive = await realpath(join(packageRoot, developmentSdk.slice('file:'.length)))
       expect(sdkArchive.startsWith(`${resolvedPackageRoot}/`)).toBe(true)
       expect(sdkArchive.startsWith(repositoryRoot)).toBe(false)
-      const artifactManifest = JSON.parse(await readFile(join(packageRoot, 'vendor/ctxmux/darwin-arm64/manifest.json'), 'utf8'))
-      expect(createHash('sha256').update(await readFile(sdkArchive)).digest('hex')).toBe(artifactManifest.sdk.archive.sha256)
+      expect(createHash('sha256').update(await readFile(sdkArchive)).digest('hex')).toBe(sdk.archive.sha256)
       const publicManifest = structuredClone(installedManifest)
       delete publicManifest.devDependencies['@ctxmux/sdk']
       expect(JSON.stringify(publicManifest)).not.toMatch(/(?:workspace|catalog|file|link):/u)
@@ -623,13 +628,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         }`)
       }
 
-      const artifactBytes = await readFile(
-        join(packageRoot, 'vendor', 'ctxmux', 'darwin-arm64', 'manifest.json'),
-        'utf8'
-      )
-      expect(createHash('sha256').update(artifactBytes).digest('hex')).toBe(CTXMUX_MANIFEST_SHA256)
-      expect(artifactBytes).toBe(await readFile(join(repositoryRoot,
-        'packages/core/vendor/ctxmux/darwin-arm64/manifest.json'), 'utf8'))
+      expect(await readFile(join(packageRoot, manifestPath), 'utf8')).toBe(nativeManifest)
 
       const daemonPath = join(packageRoot, 'vendor', 'ctxmux', 'darwin-arm64', 'bin', 'ctxmuxd')
       const cliPath = join(packageRoot, 'vendor', 'ctxmux', 'darwin-arm64', 'bin', 'ctxmux')

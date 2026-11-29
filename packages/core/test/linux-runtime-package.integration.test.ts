@@ -23,6 +23,7 @@ describe('qualified Darwin and Linux Core package', () => {
   it('binds every shipped native binary and SDK to its platform source and shared protocol', async () => {
     const platforms = Object.keys(contract.manifests)
     expect(platforms).toEqual(['darwin-arm64', 'linux-x64'])
+    const sdkDigests = new Set<string>()
     for (const platform of platforms) {
       const artifactRoot = new URL(`../vendor/ctxmux/${platform}/`, import.meta.url)
       const bytes = await readFile(new URL('manifest.json', artifactRoot))
@@ -32,6 +33,11 @@ describe('qualified Darwin and Linux Core package', () => {
       expect(manifest.product).toEqual({ version: contract.version, protocol: PROTOCOL_VERSION })
       expect(`${manifest.support.platform}-${manifest.support.architecture}`).toBe(platform)
       expect(manifest.binaries.map((entry: { name: string }) => entry.name)).toEqual(['ctxmux', 'ctxmuxd'])
+      expect(manifest.sdk).toMatchObject({ name: '@ctxmux/sdk', protocol: PROTOCOL_VERSION })
+      const archive = fileURLToPath(new URL(manifest.sdk.archive.path, artifactRoot))
+      const { stdout } = await execFileAsync('tar', ['-xOzf', archive, 'package/package.json'])
+      expect(JSON.parse(stdout)).toMatchObject({ name: manifest.sdk.name, version: manifest.sdk.version, private: true })
+      sdkDigests.add(manifest.sdk.archive.sha256)
       for (const artifact of [manifest.sdk.archive, ...manifest.binaries]) {
         const path = new URL(artifact.path, artifactRoot)
         const contents = await readFile(path)
@@ -40,6 +46,7 @@ describe('qualified Darwin and Linux Core package', () => {
         expect((await stat(path)).mode & 0o777).toBe(Number.parseInt(artifact.mode, 8))
       }
     }
+    expect(sdkDigests.size).toBe(1)
   })
 
   it('admits precisely the qualified host pairs and rejects unsupported combinations', () => {
@@ -94,6 +101,6 @@ describe('qualified Darwin and Linux Core package', () => {
     await execFileAsync(process.execPath, [join(root, 'bin/install-ctxmux.mjs')])
     for (const path of binaries) expect((await stat(path)).mode & 0o777).toBe(0o755)
     const result = await execFileAsync(join(root, 'bin/ctxmuxd'), ['--version'])
-    expect(result.stdout).toMatch(new RegExp(`^ctxmuxd 0\\.1\\.0 \\(protocol ${PROTOCOL_VERSION}[,)]`, 'u'))
+    expect(result.stdout).toMatch(new RegExp(`^ctxmuxd ${contract.version.replaceAll('.', '\\.')} \\(protocol ${PROTOCOL_VERSION}[,)]`, 'u'))
   }, 30_000)
 })
