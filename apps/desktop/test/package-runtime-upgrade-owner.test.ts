@@ -66,6 +66,34 @@ afterEach(async () => {
   hooks.gui = null
 })
 
+it('waits only on the original address and never starts a process or signals a task', async () => {
+  const socket = 'original.sock'
+  hooks.live.mockResolvedValueOnce('dead').mockResolvedValueOnce('dead').mockResolvedValueOnce('alive')
+  const signal = vi.spyOn(process, 'kill').mockImplementation(() => { throw new Error('unexpected signal') })
+  await installer.waitForColdListener(socket, performance.now() + 5_000)
+  expect(hooks.live.mock.calls).toEqual([[socket], [socket], [socket]])
+  expect(hooks.exec).not.toHaveBeenCalled()
+  expect(hooks.spawn).not.toHaveBeenCalled()
+  expect(signal).not.toHaveBeenCalled()
+})
+
+it('allows direct owner observation when the preliminary listener probe is inconclusive', async () => {
+  hooks.live.mockResolvedValue('unknown')
+  await installer.waitForColdListener('original.sock', performance.now())
+  expect(hooks.live).toHaveBeenCalledOnce()
+})
+
+it('delivers upgrade information without taking focus or asking for a second decision', async () => {
+  hooks.exec.mockResolvedValue({})
+  await installer.notifyRestartIssue('工作面已打开')
+  expect(hooks.exec).toHaveBeenCalledOnce()
+  const [command, argv] = hooks.exec.mock.calls[0]
+  expect(command).toBe('/usr/bin/osascript')
+  expect(argv.slice(-2)).toEqual(['--', '工作面已打开'])
+  expect(argv).toContain('display notification (item 1 of argv) with title "AgentMux 升级进度"')
+  expect(argv).not.toContain('activate')
+})
+
 async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declarationDelayMs = 0) {
   const root = await mkdtemp(_hygiene_fixturePath("tmp/amx-owner-unit-")); roots.push(root)
   const socket = join(root, 'runtime/ctxmux.sock'), configured = join(root, 'configured/ctxmux')

@@ -18,7 +18,7 @@ const vendor = join(native, 'vendor/ctxmux', platform)
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const restartVersions = [process.env.AGENTMUX_TEST_RESTART_OLD_ARTIFACT, process.env.AGENTMUX_TEST_RESTART_NEW_ARTIFACT]
 const versions = [process.env.AGENTMUX_TEST_COLD_OLD_ARTIFACT, process.env.AGENTMUX_TEST_COLD_NEW_ARTIFACT]
-const gui = vi.hoisted(() => ({ pid: 0, failureAfterExchange: '', failAfterLaunch: false, failHostStop: false,
+const gui = vi.hoisted(() => ({ notify: vi.fn(), pid: 0, failureAfterExchange: '', failAfterLaunch: false, failHostStop: false,
   failAppInstallAt: '', failAppRetirementAt: '', failTrashDirectoryAt: '', workspace: 'original-workspace',
   alterRestartCopy: undefined as undefined | ((path: string) => void),
   beforeDiscardRename: undefined as undefined | (() => Promise<void>),
@@ -50,6 +50,7 @@ vi.mock('../scripts/package-semantic-host.mjs', async original => ({
 }))
 vi.mock('../scripts/package-runtime-upgrade.mjs', async original => ({
   ...await original<typeof import('../scripts/package-runtime-upgrade.mjs')>(),
+  notifyRestartIssue: gui.notify,
   observeUiClient: async (app: string) => {
     const path = join(dirname(app), 'test-workbench')
     return {
@@ -132,6 +133,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && (ver
   }
   afterEach(async () => {
     gui.pid = 0
+    gui.notify.mockReset()
     gui.failureAfterExchange = ''
     gui.failAfterLaunch = false
     gui.failHostStop = false
@@ -328,8 +330,8 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && (ver
         gui.pid = 5101
         return [gui.pid]
       })
-      const install = (confirmRestart: () => Promise<boolean>) => installApplication(candidate, { homeDirectory: home,
-        intent: 'full', launch, confirmRestart })
+      const install = (confirmRestart: () => Promise<boolean>, startApp = launch) => installApplication(candidate, { homeDirectory: home,
+        intent: 'full', launch: startApp, confirmRestart })
       return { app, state, client, runtime, original, run, next: new next.CtxmuxClient({ socketPath: socket }),
         start, install, launch }
     }
@@ -354,6 +356,51 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && (ver
       expect(f.launch).not.toHaveBeenCalled()
       expect((await readPackageIdentity(f.app)).sourceCommit).toBe('b'.repeat(40))
     }, 45_000)
+
+    it('waits for delayed Native startup after the GUI without relaunching or alerting', async () => {
+      const f = await restartFixture()
+      await stop(f.original)
+      let started: Promise<number[]> | undefined
+      const open = vi.fn(async (target: string) => {
+        gui.pid = 5101
+        started = new Promise<void>(resolve => setTimeout(resolve, 1200)).then(() => f.launch(target))
+        return [gui.pid]
+      })
+      try {
+        const receipt = await f.install(async () => true, open)
+        expect(receipt.native).toMatchObject({ status: 'committed', restart: { runtimeId: f.runtime.runtimeId, originalRuns: 1 } })
+        expect(open).toHaveBeenCalledOnce()
+        expect(gui.notify).not.toHaveBeenCalled()
+        await expectReplay(f.next, f.run.id, 7)
+      } finally { await started }
+    }, 45_000)
+
+    it('reports the restored workbench and unverified history without leaking diagnostics or launching again', async () => {
+      const f = await restartFixture()
+      await stop(f.original)
+      const open = vi.fn(async (target: string) => {
+        changeExitCode(f.state, f.run.id)
+        return f.launch(target)
+      })
+      const message = '新版工作面已打开，后台身份或历史记录尚未核实。请保留备份，在设置中查看“诊断与恢复”。'
+      gui.notify.mockRejectedValueOnce(new Error('Notifications disabled'))
+      await expect(f.install(async () => true, open)).rejects.toMatchObject({ transaction: {
+        ui: { status: 'unknown', reason: message, notificationError: 'Notifications disabled',
+          failure: { stage: 'confirm-cold-runtime', reason: expect.stringContaining('original Run') },
+          observation: { main: { pid: 5101 } } },
+        native: { status: 'unknown', previousStateDirectory: expect.any(String) }
+      } })
+      expect(gui.notify).toHaveBeenCalledExactlyOnceWith(message)
+      expect(open).toHaveBeenCalledOnce()
+      await expectReplay(f.next, f.run.id, 0)
+    }, 45_000)
+
+    it('leaves an absent listener unconfirmed at the startup guard without starting a replacement', async () => {
+      const { waitForColdListener } = await import('../scripts/package-runtime-upgrade.mjs')
+      const address = join(sandbox, 'missing.sock')
+      await expect(waitForColdListener(address, performance.now())).rejects.toThrow('has not been observed')
+      await expect(lstat(address)).rejects.toMatchObject({ code: 'ENOENT' })
+    })
 
     for (const active of [true, false]) it('verifies retained bytes and real exit on restart, active=' + active, async () => {
       const f = await restartFixture()
