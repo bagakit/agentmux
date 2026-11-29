@@ -17,8 +17,8 @@ export const variants = {
   'read-receipt-echo': { file: leaf, pattern: 'returns exact control while',
     changes: [["if (bootstrap && value && typeof value === 'object')", "if (value && typeof value === 'object')"]] },
   'late-owner': { file: leaf, pattern: 'released old reply',
-    changes: [["if (disposed || controller.signal.aborted || epoch !== controlEpoch) throw", 'if (disposed) throw'],
-      ['if (controlOwner === previous) acceptOwner(discovered)', 'acceptOwner(discovered)']] },
+    changes: [['if (disposed || controller.signal.aborted || (epoch !== controlEpoch && !replacesRejected))', 'if (disposed)'],
+      ['if (controlOwner === previous || replacesRejected) acceptOwner(discovered)', 'acceptOwner(discovered)']] },
   'old-catalog-body': { file: leaf, pattern: 'old initial Session body',
     changes: [[' || admittedControlEpoch !== undefined && admittedControlEpoch !== controlEpoch', '']] }
 } as const

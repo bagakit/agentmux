@@ -23,6 +23,7 @@ async function fixture() {
   let subscriptionError: Error | undefined
   let replyError: AgentMuxError | undefined
   let identityError: AgentMuxError | undefined
+  let holdIdentity: (() => Promise<void>) | undefined
   let holdFailure: ((error: unknown) => Promise<void>) | undefined
   const port: AgentMuxHostedRpcPort = {
     call: async (method, params, options) => {
@@ -36,7 +37,13 @@ async function fixture() {
       if (method === 'runtime.invoke' && replyError) {
         const error = replyError; replyError = undefined; throw error
       }
-      return structuredClone(result) as never
+      const reply = structuredClone(result)
+      if (method === 'runtime.owner.identity' && holdIdentity) {
+        const hold = holdIdentity
+        holdIdentity = undefined
+        await hold()
+      }
+      return reply as never
     },
     subscribe: async (method: string, params: unknown, handlers: { onInitial(value: unknown): void; onEvent(value: unknown): void }) => {
       if (subscriptionError) throw subscriptionError
@@ -55,6 +62,7 @@ async function fixture() {
     failObservation: () => { subscriptionError = new Error('Original event observation unavailable') },
     failNextReply: (error: AgentMuxError) => { replyError = error },
     failNextIdentity: (error: AgentMuxError) => { identityError = error },
+    holdNextIdentity: (hold: () => Promise<void>) => { holdIdentity = hold },
     holdFailure: (hold?: (error: unknown) => Promise<void>) => { holdFailure = hold } }
 }
 
@@ -107,6 +115,34 @@ describe('Hosted live input owner fence', () => {
     await expect(f.client.writeTerminalBytes(f.ordinary, 'new-intent')).resolves.toMatchObject({ appliedByteRange: { startByte: 0, endByte: 10 } })
     expect(f.identities()).toHaveLength(2); expect(f.invocations()).toHaveLength(2)
     expect(f.rawInput).toHaveBeenCalledExactlyOnceWith(f.ordinary.runId, 'new-intent')
+  })
+
+  it.each(['replacement', 'original'])('separates a stale input refusal from a pending %s identity reply', async which => {
+    const f = await fixture()
+    const replacement = 'replacement-input-owner'
+    if (which === 'replacement') f.owner.ownerInstanceId = replacement
+    let release: (() => void) | undefined
+    f.holdNextIdentity(() => new Promise<void>(resolve => { release = resolve }))
+    f.calls.length = 0
+    const preparing = f.client.connectRuntime()
+    try {
+      await vi.waitFor(() => expect(release).toBeDefined())
+      f.owner.ownerInstanceId = replacement
+      await expect(f.client.writeTerminalBytes(f.ordinary, 'refused')).rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
+      expect(f.rawInput).not.toHaveBeenCalled()
+    } finally { release?.() }
+    if (which === 'original') {
+      await expect(preparing).rejects.toMatchObject({ code: 'CONTROL_CANCELLED' })
+      expect(f.invocations()).toHaveLength(1)
+      expect(f.client.runtimeOwnerIdentity()).toMatchObject({ availability: 'unverified' })
+    } else {
+      await preparing
+      expect(f.invocations()).toHaveLength(2)
+      expect(f.invocations()[1]?.params.fence).toMatchObject({ runtimeId: f.owner.runtimeId, ownerInstanceId: replacement })
+    }
+    await f.client.writeTerminalBytes(f.ordinary, 'later')
+    expect(f.rawInput).toHaveBeenCalledExactlyOnceWith(f.ordinary.runId, 'later')
+    expect(f.identities()).toHaveLength(2)
   })
 
   it('does not revoke a newly observed owner when an older owner refusal arrives late', async () => {
