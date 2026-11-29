@@ -8,7 +8,7 @@ import { canonicalSessionFile, sessionDatabaseFile } from './agent-session-datab
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
 import type { RecoveryInputSelector, RecoveryRestoreMember } from './storage-snapshot.js'
-import { snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, recoveryDirectorySource, recoveryDigest, recoveryFileRevision, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
+import { snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, directoryRevision, recoveryDirectorySource, recoveryDigest, recoveryFileRevision, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
 
 /** Exact file contribution from its composing owner, without a second business parser. */
 export function recoveryFileSource(id: string, path: string, format: 'file' | 'sqlite' = 'file'): RecoverySource {
@@ -273,7 +273,7 @@ export function coreJournalRecoverySource(id: string, paths: readonly string[]):
   const directorySources = paths.map((path, index) => recoveryDirectorySource(id + ':' + index, path))
   return { id, ownedPaths: paths,
     subscribe(changed, unavailable) { const stops = directorySources.map(source => source.subscribe?.(changed, gap => unavailable?.({ ...gap, sourceId: id }))); return () => { for (const stop of stops) stop?.() } },
-    ...recoverySourceCapture(async (directory, reuseFile) => {
+    ...recoverySourceCapture(async (directory, reuseFile, automatic) => {
       const members: RecoveryCaptureMember[] = [], gaps: RecoveryGap[] = []
       for (let index = 0; index < directorySources.length; index++) {
         const source = directorySources[index]!, output = join(directory, String(index)), prefix = `${index}/`
@@ -284,12 +284,12 @@ export function coreJournalRecoverySource(id: string, paths: readonly string[]):
           throw error
         }
         const capture = reuseFile && source.captureIncremental
-          ? await source.captureIncremental(output, (member, revision) => reuseFile({ ...member, id: prefix + member.id }, revision))
+          ? await source.captureIncremental(output, (member, revision) => reuseFile({ ...member, id: prefix + member.id }, revision), automatic)
           : await source.capture(output)
         for (const member of capture.members) members.push({ ...member, id: prefix + member.id })
         gaps.push(...capture.gaps.map(gap => ({ ...gap, sourceId: id })))
       }
-      return { revision: recoveryDigest(JSON.stringify(members.map(member => [member.id, member.revision ?? member.capturedAt]))), members, gaps }
+      return { revision: directoryRevision(members), members, gaps }
     })
   }
 }

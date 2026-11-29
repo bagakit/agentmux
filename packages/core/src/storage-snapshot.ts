@@ -276,9 +276,28 @@ export async function recoveryFileRevision(path: string): Promise<string | undef
   } finally { await file.close() }
 }
 
+// Only a standalone database can be identified by the physical main file.
+// Keep this namespace disjoint from raw file revisions and Provider protocols.
+async function standaloneDatabaseRevision(path: string): Promise<string | undefined> {
+  try {
+    const revision = await recoveryFileRevision(path)
+    for (const suffix of ['-wal', '-journal']) {
+      try { await lstat(path + suffix); return undefined }
+      catch (error) { if (!absent(error)) return undefined }
+    }
+    return revision && 'sqlite:' + revision
+  } catch { return undefined }
+}
+
+// A capture time is not a content revision. For an online cut without a
+// reusable version, the publisher still compares the full member digest.
+export function directoryRevision(members: readonly RecoveryCaptureMember[]): string {
+  return recoveryDigest(JSON.stringify(members.map(member => [member.id, member.revision])))
+}
+
 /** Capture the original file through its owner, reusing confirmed regular-file versions only. */
 export async function captureRecoveryFile(member: RecoveryCaptureIdentity, file: string, format: 'file' | 'sqlite' | 'detect',
-  reuse?: RecoveryFileReuse): Promise<RecoveryCaptureMember> {
+  reuse?: RecoveryFileReuse, automatic = false): Promise<RecoveryCaptureMember> {
   if (reuse && format !== 'sqlite') {
     const revision = await recoveryFileRevision(member.target)
     const retained = revision === undefined ? undefined : await reuse(member, revision)
@@ -289,16 +308,23 @@ export async function captureRecoveryFile(member: RecoveryCaptureIdentity, file:
     }
   }
   if (format === 'sqlite' || format === 'detect' && await isSqliteFile(member.target)) {
+    const before = format === 'detect' ? await standaloneDatabaseRevision(member.target) : undefined
+    if (automatic && before && reuse) {
+      const retained = await reuse(member, before)
+      if (retained && await standaloneDatabaseRevision(member.target) === before)
+        return { ...member, ...retained, revision: before }
+    }
     await mkdir(dirname(file), { recursive: true, mode: 0o700 })
     await snapshotRecoverySqlite(member.target, file)
-    return { ...member, file, capturedAt: Date.now() }
+    const stable = before && await standaloneDatabaseRevision(member.target) === before
+    return { ...member, file, capturedAt: Date.now(), ...(stable ? { revision: before } : {}) }
   }
   const revision = await snapshotRecoveryFile(member.target, file)
   return { ...member, file, revision, capturedAt: Date.now() }
 }
 
 /** A regular export owns staged files. The local backup owner can also reuse its confirmed objects. */
-export function recoverySourceCapture(capture: (output: string, reuseFile?: RecoveryFileReuse) => Promise<RecoverySourceCapture<RecoveryCaptureMember>>):
+export function recoverySourceCapture(capture: (output: string, reuseFile?: RecoveryFileReuse, automatic?: boolean) => Promise<RecoverySourceCapture<RecoveryCaptureMember>>):
   Pick<RecoverySource, 'capture' | 'captureIncremental'> {
   return { captureIncremental: capture, async capture(output) {
     const cut = await capture(output)
@@ -313,7 +339,7 @@ export function recoverySourceCapture(capture: (output: string, reuseFile?: Reco
 /** An original namespace owner may contribute its own files without interpreting their business fields. */
 export function recoveryDirectorySource(id: string, directory: string, options: { exclude?: (path: string) => boolean; watchPaths?: readonly string[]; recursive?: boolean; restoreInertFiles?: boolean } = {}): RecoverySource {
   return { id, ownedPaths: [directory],
-    ...recoverySourceCapture(async (output, reuseFile) => {
+    ...recoverySourceCapture(async (output, reuseFile, automatic) => {
       const members: RecoveryCaptureMember[] = [], gaps: RecoveryGap[] = []
       const visit = async (path: string): Promise<void> => {
         if (options.exclude?.(path)) return
@@ -328,13 +354,13 @@ export function recoveryDirectorySource(id: string, directory: string, options: 
           try {
             const sidecar = path.match(/^(.*)-(?:wal|shm|journal)$/u)
             if (sidecar && await isSqliteFile(sidecar[1]!).catch(() => false)) return
-            members.push(await captureRecoveryFile({ id: memberId, target: path, kind: 'file' }, file, 'detect', reuseFile))
+            members.push(await captureRecoveryFile({ id: memberId, target: path, kind: 'file' }, file, 'detect', reuseFile, automatic))
           }
           catch (error) { gaps.push({ sourceId: id, memberId, code: issueCode(error) }) }
         } else gaps.push({ sourceId: id, memberId: relative(directory, path), code: 'RECOVERY_NON_FILE_UNSUPPORTED' })
       }
       try { await visit(directory) } catch (error) { gaps.push({ sourceId: id, code: issueCode(error) }) }
-      return { revision: recoveryDigest(JSON.stringify(members.map(value => [value.id, value.revision ?? value.capturedAt]))), members, gaps }
+      return { revision: directoryRevision(members), members, gaps }
     }),
     ...(options.restoreInertFiles ? { async restoreMissing(member: RecoveryRestoreMember) {
       if (!isAbsolute(member.target) || relative(directory, member.target).startsWith('..') || options.exclude?.(member.target)) invalid('The recovery target is outside its original owner.')
