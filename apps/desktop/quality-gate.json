@@ -62,6 +62,8 @@
     "agent-menu-section-navigation": "apps/desktop/scripts/capture-focus-project-appearance.mjs",
     "derive-reader-navigation": "apps/desktop/test/derived-action-menu.test.tsx",
     "terminal-menu-first-level": "apps/desktop/scripts/verify-terminal-region-menu.mjs",
+    "survey-page-rendering": "apps/desktop/test/survey-tab-composition.test.tsx",
+    "background-tab-rendering": "apps/desktop/test/workbench-retained-tab-cost.fixture.tsx",
     "survey-opening-latency": "apps/desktop/scripts/verify-browser-profile-survey-workface.mjs",
     "composer-image-preparation": "apps/desktop/test/composer-image-preparation.test.tsx",
     "composer-image-preparation-frames": "apps/desktop/scripts/fixtures/composer-image-preparation/capture.mjs",
@@ -275,6 +277,8 @@
       "conversation-opening-context",
       "ruler-preview-cost",
       "survey-opening-latency",
+      "survey-page-rendering",
+      "background-tab-rendering",
       "survey-agent-input",
       "composer-image-preparation",
       "timeline-return-cost",
@@ -427,6 +431,8 @@
       "derive-reader-navigation",
       "terminal-menu-first-level",
       "survey-opening-latency",
+      "survey-page-rendering",
+      "background-tab-rendering",
       "survey-agent-input",
       "composer-image-preparation-frames",
       "timeline-return-reader",
@@ -594,5 +600,5 @@
       "terminal-write-attribution"
     ]
   },
-  "revision": "acd3f55c3c3944ae8ae030538b53b99646edace2bcd60f8deff4efd9aac529a3"
+  "revision": "29cf140ace9e7ed0d3b5798d9515be0b727db46b9d72d75786e6d8cc79252d30"
 }
