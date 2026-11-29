@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
-import { agentCardConversationFixture, waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
+import { waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { WorkspaceAgentRow } from '../src/renderer/src/components/WorkspaceAgentRow'
 import { agentBookmarks } from '../src/renderer/src/lib/agent-bookmarks'
 import { agentInformationPreview } from '../src/renderer/src/lib/agent-information-preview'
@@ -20,6 +21,7 @@ const panel = () => document.querySelector<HTMLElement>('.agent-information-read
 const entries = () => [...panel().querySelectorAll<HTMLElement>('.agent-input-recall__entry')]
 const inspection = () => panel().querySelector<HTMLElement>('.agent-input-recall__original')
 const sourceModalOpenChange = vi.fn()
+let conversation: Awaited<ReturnType<typeof conversationPagePortFixture>>
 async function open() {
   await dom.render(<WorkspaceAgentRow context={agentContextForSession(agent, timeline, 'Pinned reading', composerConfig.workspaces[0]!, null)} selected={false} selecting={false} disabled={false} onToggle={() => {}} onOpen={() => {}} />)
   await act(async () => dom.container.querySelector<HTMLElement>('.focus-context')!.focus())
@@ -87,13 +89,100 @@ beforeEach(async () => {
   sourceModalOpenChange.mockClear()
   for (const bookmark of agentBookmarks.get().bookmarks) agentBookmarks.remove(bookmark.key)
   useAppStore.setState({ sessions: [agent], timelines: { [agent.id]: timeline }, demands: {}, agentNames: {} })
-  vi.spyOn(api.sessions, 'historyPage').mockResolvedValue({ agentSessionId: agent.id, source: { providerId: 'codex', nativeSessionId: 'pinned-original' }, nextCursor: null,
-    items: [0, 1].map(index => ({ id: 'input-' + index, kind: 'user-message' as const, startedAt: index + 1, contentParts: [{ kind: 'text' as const, text: 'Original input ' + index }] })) })
-  vi.spyOn(api.sessions, 'observeHistory').mockImplementation(async control => ({ agentSessionId: control.agentSessionId, source: { providerId: 'codex', nativeSessionId: 'pinned-original' }, dispose() {} }))
+  const source = { providerId: agent.providerId, nativeSessionId: 'pinned-original' }
+  conversation = await conversationPagePortFixture(agent.control, source, async agentSessionId => ({ agentSessionId, source, nextCursor: null,
+    items: [0, 1].map(index => ({ id: 'input-' + index, kind: 'user-message' as const, startedAt: index + 1, contentParts: [{ kind: 'text' as const, text: 'Original input ' + index }] })) }))
+  onTestFinished(conversation.close)
+  await conversation.publishCaptured(timeline.items)
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
-  await agentCardConversationFixture(() => ({ providerId: 'codex', nativeSessionId: 'pinned-original' }))
 })
 afterEach(async () => { await act(async () => { for (const bookmark of agentBookmarks.get().bookmarks) agentBookmarks.remove(bookmark.key); await agentBookmarks.flush() }) })
+it.each([1, 12])('keeps outside dismissal work off %i pinned readers and restores it on keyboard unpin', async count => {
+  await open()
+  const original = await pin()
+  await act(async () => {
+    for (let index = 1; index < count; index++) {
+      const id = 'saved-' + index
+      agentBookmarks.pin({ hostId: agent.hostId, agentSessionId: id, presentationId: id, label: id,
+        workspaceName: 'Project', bounds: { x: 32, y: 72, width: 460, height: 172 } })
+    }
+  })
+  const pinned = () => [...document.querySelectorAll<HTMLElement>('.agent-information-reader[data-pinned]')]
+  expect(pinned()).toHaveLength(count)
+  const checks = pinned().map(reader => vi.spyOn(reader, 'contains'))
+  const dismiss = vi.spyOn(agentInformationPreview, 'dismiss')
+  const scroll = () => act(async () => { dom.container.dispatchEvent(new Event('scroll')) })
+  await scroll()
+  await pointer(dom.container, 'pointerdown', 9, 10, 10)
+  original.style.width = '1px'
+  await act(async () => { window.dispatchEvent(new Event('resize')) })
+  expect(original.style.width).toBe('460px')
+  expect({ checks: checks.flatMap(check => check.mock.calls).filter(([target]) => target === dom.container).length,
+    dismissals: dismiss.mock.calls.length }).toEqual({ checks: 0, dismissals: 0 })
+  expect(pinned()).toHaveLength(count)
+  await act(async () => original.focus())
+  await dom.press('p', {}, original)
+  expect(original.isConnected).toBe(true)
+  expect(original.dataset.pinned).toBeUndefined()
+  await scroll()
+  expect(original.isConnected).toBe(false)
+  expect(pinned()).toHaveLength(count - 1)
+})
+it.each([1, 512])('reads no unrelated Session IDs on draft edits with %i other Sessions', async count => {
+  let reads = 0
+  const others = Array.from({ length: count }, (_, index) => {
+    const session = composerSession('background-' + index)
+    return { ...session, get id() { reads++; return session.id } }
+  })
+  useAppStore.setState({ sessions: [...others, agent] })
+  await open()
+  expect(reads).toBeGreaterThanOrEqual(count)
+  const original = panel()
+  async function edit(value: string) {
+    reads = 0
+    await act(async () => useAppStore.getState().setAgentComposerDraft('agent-1', value))
+    expect(dom.draft()).toBe(value)
+    expect(reads).toBe(0)
+    expect(panel()).toBe(original)
+    expect(original.querySelector('[data-state-time]')).not.toBeNull()
+  }
+  await edit('a')
+  const conflicts = [
+    { ...agent, hostId: 'elsewhere' },
+    { ...agent, control: { ...agent.control, run: { runId: 'other-run' } } },
+    { ...agent, control: { ...agent.control, agentSessionId: 'other-subject' } },
+    { ...agent, nativeHandle: { kind: 'provider' as const, providerId: agent.providerId, sessionId: 'other-source' } }
+  ]
+  await act(async () => useAppStore.setState({ sessions: [...others, ...conflicts, agent, { ...agent, hostId: 'another-host' }] }))
+  await edit('ab')
+  await act(async () => useAppStore.setState({ sessions: [...others, ...conflicts] }))
+  expect(original.querySelector('[data-state-time]')).toBeNull()
+  expect(original.textContent).toContain('Original reply.')
+  await act(async () => useAppStore.setState({ sessions: [...others, agent] }))
+  await pin()
+  await edit('abc')
+  await act(async () => original.querySelector<HTMLButtonElement>('.agent-information-reader__close')!.click())
+  expect(original.isConnected).toBe(false)
+  expect(agentBookmarks.get().bookmarks).toHaveLength(0)
+  expect(dom.draft()).toBe('abc')
+})
+it('keeps a bookmark on a conflicting source and opens its original workface after confirmation', async () => {
+  await open()
+  const reader = await pin(), state = useAppStore.getState()
+  const other = { ...agent, nativeHandle: { kind: 'provider' as const, providerId: agent.providerId, sessionId: 'other-source' } }
+  const openAgent = () => reader.querySelector<HTMLButtonElement>('.agent-information-reader__open')!.click()
+  await act(async () => useAppStore.setState({ sessions: [agent, other] }))
+  await act(async () => openAgent())
+  expect(useAppStore.getState().agentFocus).toBe(state.agentFocus)
+  expect(useAppStore.getState().tabs).toBe(state.tabs)
+  expect(reader.textContent).toContain('Try Open Agent again')
+  expect(reader.textContent).toContain('Original reply.')
+  await act(async () => useAppStore.setState({ sessions: [agent] }))
+  await act(async () => openAgent())
+  expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(agent.id)
+  expect(panel()).toBe(reader)
+  expect(reader.dataset.pinned).toBe('true')
+})
 it('dismisses a transient reading only on its exact source slot lifecycle receipt before the anchor leaves', async () => {
   const slot = await openFromModal(), original = panel()
   const anchor = agentInformationPreview.get()!.anchor
@@ -236,7 +325,7 @@ it('keeps pinned hover on the summary without changing the Agent workface', asyn
   await hover(entry); await settle()
   expect(inspection()).toBeNull(); expect(entry.getAttribute('aria-expanded')).toBe('false')
   expect(panel().querySelector('.agent-information-reader__reading')!.textContent).toContain('Original reply.')
-  expect(select).not.toHaveBeenCalled(); expect(api.sessions.historyPage).toHaveBeenCalledTimes(1)
+  expect(select).not.toHaveBeenCalled(); expect(conversation.nativeRead).toHaveBeenCalledTimes(1)
 })
 it('keeps original input closed across unpinned hover and pin', async () => {
   await open(); await hover(entries()[0]!); await pin(400); await settle()
