@@ -86,12 +86,15 @@ export function yieldTerminalWork(hiddenUntil?: AbortSignal): Promise<void> {
   })
 }
 
-/** Restores retained terminal bytes without turning a large replay into one uninterruptible write. */
+/** A retired reader must neither schedule the next batch nor acknowledge an unwritten cursor.
+ * Revealing a hidden reader only releases yieldWork; its observation stays alive. */
 async function writeTerminalBytes(
   chunks: Iterable<Uint8Array>,
   write: (data: Uint8Array) => Promise<void>,
-  yieldWork: () => Promise<void> = yieldTerminalWork
+  yieldWork: () => Promise<void>,
+  signal?: AbortSignal
 ): Promise<void> {
+  signal?.throwIfAborted()
   let parts: Uint8Array[] = []
   let length = 0
   const flush = async (): Promise<void> => {
@@ -99,6 +102,7 @@ async function writeTerminalBytes(
     parts = []
     length = 0
     await write(current)
+    signal?.throwIfAborted()
     await yieldWork()
   }
   for (const dataBytes of chunks) {
@@ -112,19 +116,26 @@ async function writeTerminalBytes(
       parts.push(offset === 0 && take === dataBytes.byteLength ? dataBytes : dataBytes.subarray(offset, offset + take))
       length += take
       offset += take
-      if (length === TERMINAL_REPLAY_BATCH_BYTES) await flush()
+      if (length === TERMINAL_REPLAY_BATCH_BYTES) {
+        await flush()
+        signal?.throwIfAborted()
+      }
     }
   }
-  if (length > 0) await flush()
+  if (length > 0) {
+    await flush()
+    signal?.throwIfAborted()
+  }
 }
 
 /** A synthetic seed has no raw byte range and must not pass through output inspectors. */
 export async function restoreTerminalCheckpoint(
   restoreBytes: Uint8Array,
   write: (data: Uint8Array) => Promise<void>,
-  yieldWork: () => Promise<void> = yieldTerminalWork
+  yieldWork: () => Promise<void> = yieldTerminalWork,
+  signal?: AbortSignal
 ): Promise<void> {
-  await writeTerminalBytes([restoreBytes], write, yieldWork)
+  await writeTerminalBytes([restoreBytes], write, yieldWork, signal)
 }
 
 function* replayBytes(chunks: readonly TerminalReplayChunk[]): Generator<Uint8Array> {
@@ -135,10 +146,11 @@ function* replayBytes(chunks: readonly TerminalReplayChunk[]): Generator<Uint8Ar
 export async function hydrateTerminalReplay(
   chunks: readonly TerminalReplayChunk[],
   write: (data: Uint8Array) => Promise<void>,
-  yieldWork: () => Promise<void> = yieldTerminalWork
+  yieldWork: () => Promise<void> = yieldTerminalWork,
+  signal?: AbortSignal
 ): Promise<number | null> {
   if (chunks.length === 0) return null
-  await writeTerminalBytes(replayBytes(chunks), write, yieldWork)
+  await writeTerminalBytes(replayBytes(chunks), write, yieldWork, signal)
   return chunks.at(-1)!.endByte
 }
 
@@ -147,6 +159,7 @@ export async function recoverTerminalRetainedOutput(options: {
   cursor: number
   /** Parse through this original byte boundary even when the owner returns a longer suffix. */
   throughByte: number
+  signal?: AbortSignal
   read(afterByte: number): Promise<TerminalReplayResult>
   write(data: Uint8Array): Promise<void>
 }): Promise<{ cursor: number; gap: boolean; incomplete: boolean }> {
@@ -154,7 +167,7 @@ export async function recoverTerminalRetainedOutput(options: {
   // Validate continuity before the first write, then join only within a parser batch.
   const { parts, cursor, gap } = selectTerminalOutputSpans(result.replay, options.cursor, options.throughByte)
   if (gap && !result.gap) throw new Error('Retained history did not provide a continuous byte range.')
-  await writeTerminalBytes(parts, options.write)
+  await writeTerminalBytes(parts, options.write, yieldTerminalWork, options.signal)
   return { cursor, gap: result.gap !== null, incomplete: result.gap === null && cursor < options.throughByte }
 }
 

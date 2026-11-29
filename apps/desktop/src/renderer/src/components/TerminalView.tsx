@@ -82,7 +82,7 @@ import {
   subscribeTerminalSearchCount
 } from '../lib/terminal-search-count'
 import { boundedTerminalHistoryRead, terminalHistoryPage, type TerminalHistoryRead, finishTerminalReplayRecovery, terminalContinuationOutcome, terminalReplayGeometryOutcome, terminalViewportSyncOutcome, type TerminalContinuationAbsence } from '../lib/terminal-replay'
-import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, recoverTerminalRetainedOutput, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
+import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, recoverTerminalRetainedOutput, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork, type TerminalReplayChunk } from '@agentmux/client-ui/terminal/replay'
 import { acquireTerminalResourceOwners } from '../lib/terminal-resource-owners'
 import { TerminalViewportSynchronizer } from '../lib/terminal-viewport-sync'
 import {
@@ -1618,6 +1618,7 @@ function TerminalViewOwner({
         const recovered = await recoverTerminalRetainedOutput({
           cursor,
           throughByte,
+          signal: observationLifetime.signal,
           read: (afterByte) => observeRead(boundedTerminalHistoryRead(sessions.replay(attachmentId!, afterByte)), observationLifetime.signal),
           write: writeHistoricalOutput
         })
@@ -1648,7 +1649,7 @@ function TerminalViewOwner({
     }
 
     let hiddenCheckpoint: AbortController | undefined
-    const yieldCheckpoint = () => visibleRef.current || disposed ? yieldTerminalWork()
+    const yieldCheckpoint = () => visibleRef.current ? yieldTerminalWork()
       : yieldTerminalWork((hiddenCheckpoint ??= new AbortController()).signal)
 
     // Initial attach and reconnect consume the same authoritative ordering. Synthetic bytes
@@ -1707,6 +1708,8 @@ function TerminalViewOwner({
       replayingContinuation = true
       if (!preserve) readingCutKnown = false
       let gridMatches = true
+      const hydrate = (chunks: readonly TerminalReplayChunk[], cause: 'live' | 'history' = 'history') =>
+        hydrateTerminalReplay(chunks, data => writeOutput(data, cause), yieldTerminalWork, observationLifetime.signal)
       let stopRepairReading: (() => void) | undefined
       const inspectHistoricalSelection = () => {
         if (!historicalSelection) return
@@ -1735,9 +1738,7 @@ function TerminalViewOwner({
             gridMatches = await applyTerminalCheckpoint(terminal, checkpoint, step.restoreBytes, {
               scrollbackRows: historyPolicy.scrollbackRows,
               resize: size => viewport.acceptOwnerSize(size),
-              write: bytes => restoreTerminalCheckpoint(bytes, async data => {
-                if (!disposed) await writeTerminal(data, 'checkpoint')
-              }, yieldCheckpoint),
+              write: bytes => restoreTerminalCheckpoint(bytes, data => writeTerminal(data, 'checkpoint'), yieldCheckpoint, observationLifetime.signal),
               isCancelled: () => disposed
             })
             if (disposed) return false
@@ -1766,7 +1767,7 @@ function TerminalViewOwner({
               // and screen switches then act on the original xterm selection.
               if (cursor < repair.before) {
                 const prior = composeTerminalLiveOutputWrite(step.chunks, cursor, repair.before)
-                await hydrateTerminalReplay([{ dataBytes: prior.dataBytes, endByte: prior.cursor }], data => writeOutput(data, 'history'))
+                await hydrate([{ dataBytes: prior.dataBytes, endByte: prior.cursor }])
                 if (disposed) return false
                 parserAppliedBytes = cursor = prior.cursor
               }
@@ -1791,7 +1792,7 @@ function TerminalViewOwner({
                 const guard = guardLiveReplies(span.live?.unclassifiedNativeReplies, endByte)
                 repairEffects = span.live ? repair.effects : undefined
                 try {
-                  await hydrateTerminalReplay(span.parts, data => writeOutput(data, span.live ? 'live' : 'history'))
+                  await hydrate(span.parts, span.live ? 'live' : 'history')
                 } finally {
                   repairEffects = undefined
                   guard?.dispose()
@@ -1807,13 +1808,15 @@ function TerminalViewOwner({
               const composed = composeTerminalLiveOutputWrite(step.chunks, cursor)
               if (composed.gap) throw new Error('Refresh does not cover this Region’s displayed byte cursor.')
               if (composed.dataBytes.byteLength) {
-                await hydrateTerminalReplay([{ dataBytes: composed.dataBytes, endByte: composed.cursor }], data => writeOutput(data, 'history'))
-                if (!disposed) parserAppliedBytes = composed.cursor
+                await hydrate([{ dataBytes: composed.dataBytes, endByte: composed.cursor }])
+                if (disposed) return false
+                parserAppliedBytes = composed.cursor
               }
               cursor = composed.cursor
             } else {
-              const applied = await hydrateTerminalReplay(step.chunks, data => writeOutput(data, 'history'))
-              if (applied !== null && !disposed) parserAppliedBytes = cursor = applied
+              const applied = await hydrate(step.chunks)
+              if (disposed) return false
+              if (applied !== null) parserAppliedBytes = cursor = applied
             }
           }
           inspectHistoricalSelection()
@@ -1828,6 +1831,9 @@ function TerminalViewOwner({
           if (historyPolicy?.status !== 'unavailable') setHistoryPolicyFailure(null)
           setContinuationAbsence(null)
         }
+      } catch (error) {
+        if (disposed && error === observationLifetime.signal.reason) return false
+        throw error
       } finally {
         hiddenCheckpoint = undefined
         if (repair && !continuationKnown) {
