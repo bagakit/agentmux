@@ -181,25 +181,44 @@ export function uniqueFocusLane(lanes: readonly FocusProjectLane[] | undefined):
 export type FocusRetainedProject = {
   key: string; projectId: string; name: string; hostId: string
   identity: AgentFocusHistoryIdentity; lastFocusedAt: number | null
-  lastActivityAt: number | null; recent: boolean; state: 'active' | 'retired' | 'unknown'
+  lastActivityAt: number | null; state: 'active' | 'retired' | 'unknown'
   /** Original visit observations for reading, never current Session membership. */
   observations: readonly AgentFocusHistoryEntry[]
 }
+export function isRecentFocusProject(project: FocusRetainedProject, now: number) {
+  const lastUsedAt = Math.max(project.lastFocusedAt ?? 0, project.lastActivityAt ?? 0)
+  return project.state !== 'retired' && lastUsedAt > 0 && lastUsedAt <= now && now - lastUsedAt <= FOCUS_RECENT_PROJECT_HOURS * 3_600_000
+}
+
+const projectMemberKey = (hostId: string, projectId: string, sessionId: string) => JSON.stringify([hostId, projectId, sessionId])
+
+/** Execution membership is independent of project ranking and repeated placements. */
+export function focusProjectMembers(lanes: readonly FocusProjectLane[]) {
+  const members = new Map<string, true>()
+  for (const lane of lanes) for (const ref of lane.contextRefs) members.set(projectMemberKey(ref.hostId, lane.projectId, ref.id), true)
+  return members
+}
+
 /** A current Context replaces only its own saved card. An earlier project
  * or a different Host can still need the same Session's Timeline. */
-export function* retainedFocusProjectVisits(entries: readonly AgentFocusHistoryEntry[], lanes: readonly FocusProjectLane[]) {
-  if (!entries.length) return
-  const current = new Set(lanes.flatMap(lane => lane.contextRefs.map(reference => JSON.stringify([reference.hostId, lane.projectId, reference.id]))))
+export function retainedFocusProjectVisits(entries: readonly AgentFocusHistoryEntry[], current: ReadonlyMap<string, true>) {
+  const visits: { entry: AgentFocusHistoryEntry; identity: AgentFocusHistoryIdentity; project: NonNullable<AgentFocusHistoryIdentity['project']> }[] = []
+  const hosts = new Map<string, Set<string>>()
   for (const entry of entries) {
     const identity = entry.identity
     if (identity?.kind !== 'agent' || !identity.hostId || !identity.project?.id || !identity.project.name) continue
-    if (!current.has(JSON.stringify([identity.hostId, identity.project.id, entry.sessionId]))) yield { entry, identity, project: identity.project }
+    if (current.has(projectMemberKey(identity.hostId, identity.project.id, entry.sessionId))) continue
+    visits.push({ entry, identity, project: identity.project })
+    const sessionHosts = hosts.get(entry.sessionId) ?? new Set<string>()
+    sessionHosts.add(identity.hostId)
+    hosts.set(entry.sessionId, sessionHosts)
   }
+  return { visits, hosts }
 }
 
 /** Only retained observations contribute historical projects. Never fabricate
  * current Contexts, control references or task activity from a focus visit. */
-export function deriveRetainedFocusProjects(entries: readonly AgentFocusHistoryEntry[], lanes: readonly FocusProjectLane[], options: {
+export function deriveRetainedFocusProjects(retained: ReturnType<typeof retainedFocusProjectVisits>, options: {
   now?: number; sources?: readonly AgentSessionHistoryDescriptor[]; sourcesAvailable?: boolean
   timelines?: Readonly<Record<string, AgentTimelineSnapshot>>
 } = {}): FocusRetainedProject[] {
@@ -208,7 +227,7 @@ export function deriveRetainedFocusProjects(entries: readonly AgentFocusHistoryE
   const sources = new Map(options.sources?.map(source => [JSON.stringify([source.hostId, source.agentSessionId]), source]))
   const members = new Map<string, Map<string, AgentSessionHistoryDescriptor | undefined>>()
   const observations = new Map<string, Map<string, AgentFocusHistoryEntry>>()
-  for (const { entry, identity, project } of retainedFocusProjectVisits(entries, lanes)) {
+  for (const { entry, identity, project } of retained.visits) {
     const key = focusProjectKey(identity.hostId, project.id)
     const lastFocusedAt = Number.isSafeInteger(entry.focusedAt) && entry.focusedAt > 0 && entry.focusedAt <= now ? entry.focusedAt : null
     const visits = observations.get(key) ?? new Map<string, AgentFocusHistoryEntry>()
@@ -227,7 +246,7 @@ export function deriveRetainedFocusProjects(entries: readonly AgentFocusHistoryE
       if ((previous.lastFocusedAt ?? -Infinity) >= (lastFocusedAt ?? -Infinity)) continue
     }
     projects.set(key, { key, projectId: project.id, name: project.name, hostId: identity.hostId, identity, lastFocusedAt,
-      lastActivityAt: Math.max(previous?.lastActivityAt ?? 0, lastActivityAt ?? 0) || null, recent: false, state: 'unknown', observations: [] })
+      lastActivityAt: Math.max(previous?.lastActivityAt ?? 0, lastActivityAt ?? 0) || null, state: 'unknown', observations: [] })
   }
   for (const project of projects.values()) {
     project.observations = [...observations.get(project.key)!.values()].sort((a, b) => {
@@ -237,8 +256,6 @@ export function deriveRetainedFocusProjects(entries: readonly AgentFocusHistoryE
     const recorded = [...members.get(project.key)!.values()]
     project.state = recorded.every(source => source?.state === 'retired') ? 'retired'
       : recorded.some(source => source?.state === 'active') ? 'active' : 'unknown'
-    const lastUsedAt = Math.max(project.lastFocusedAt ?? 0, project.lastActivityAt ?? 0)
-    project.recent = project.state !== 'retired' && lastUsedAt > 0 && now - lastUsedAt <= FOCUS_RECENT_PROJECT_HOURS * 3_600_000
   }
   return [...projects.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key))
 }

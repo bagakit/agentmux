@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { shallow } from 'zustand/shallow'
 import type { SpaceSnapshot } from '@agentmux/core'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -613,7 +613,11 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
     [onSelectLocation, onChooseLocation, onFocusContext, onCloseOriginal])
   const inputs = useAppStore(state => state.mountedSpaceInputs), observations = useAppStore(state => state.mountedSpaceObservations)
   const metadata = useAppStore(state => state.mountedSpaceSessions), config = useAppStore(state => state.config)
-  const history = useAppStore(state => state.agentFocus.execution.history)
+  // Keep the committed board while hidden. Source names and saved visits must
+  // resume together from the same Store snapshot when Focus becomes visible.
+  const lastHistory = useRef<AppState['agentFocus']['execution']['history']>([])
+  const history = useAppStore(state => visible ? state.agentFocus.execution.history : lastHistory.current)
+  useLayoutEffect(() => { lastHistory.current = history }, [history])
   const historyNames = useMemo(() => focusSourceHistoryNames(history), [history])
   const catalog = useAppStore(workbenchSelectionCatalog), navigationTabs = useAppStore(state => workbenchNavigationTabs(state.tabs)), layouts = useAppStore(state => state.layouts), bindings = useAppStore(agentRegionLocationBindings)
   // Source consumers need original Agent/projected positions, not an unrelated
@@ -815,8 +819,8 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
       }
     }
     presentations.current = { rows: next, config, runtimes, layouts, actions }
-    return { directoryReadings, runtimeByHost: runtimes, contexts: rows.length ? rows : NO_SOURCE_CONTEXTS, identities: identities.size ? identities : NO_SOURCE_IDENTITIES, aliases, issues, readers: <Fragment>{readers}</Fragment> }
-  }, [sources, observations, metadata, candidates, mountedCandidates, mountedSourceKeys, ordinaryContexts, runtimes, facts, historyNames, refreshes, layouts, config, visible, clock, publish, refresh, actions, locationDemands, originalLocations, publishLocations])
+    return { history, directoryReadings, runtimeByHost: runtimes, contexts: rows.length ? rows : NO_SOURCE_CONTEXTS, identities: identities.size ? identities : NO_SOURCE_IDENTITIES, aliases, issues, readers: <Fragment>{readers}</Fragment> }
+  }, [sources, observations, metadata, candidates, mountedCandidates, mountedSourceKeys, ordinaryContexts, runtimes, facts, history, historyNames, refreshes, layouts, config, visible, clock, publish, refresh, actions, locationDemands, originalLocations, publishLocations])
   useEffect(() => {
     if (!visible) return
     const next = result.directoryReadings
