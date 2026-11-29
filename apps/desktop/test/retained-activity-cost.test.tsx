@@ -1,17 +1,17 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { AgentSessionHistoryPage } from '@agentmux/core'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
-import { api } from '../src/renderer/src/lib/api'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { SessionActivityPresentation } from '../src/renderer/src/components/SessionActivityPresentation'
 import type { ConversationReading } from '../src/renderer/src/lib/session-conversation-window'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
-import { agentCardConversationFixture, waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
+import { waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
 
 
 // The config counts entry into the original function bodies; neither ActivityView,
@@ -29,8 +29,8 @@ const dom = composerDOM(), session = composerSession('retained-owner')
 const body = 'Original retained reading body'
 const counts = { activity: 0, sequence: 0 }
 let latest: { conversationReading?: ConversationReading; activitySemantic?: string }
-let runtimeControls: ReturnType<typeof vi.spyOn>[]
-let reading: Awaited<ReturnType<typeof agentCardConversationFixture>>
+let connect: ReturnType<typeof vi.spyOn>
+let reading: Awaited<ReturnType<typeof conversationPagePortFixture>>
 function page(): AgentSessionHistoryPage {
   return { agentSessionId: session.id, source: { providerId: 'codex', nativeSessionId: 'original-source' }, nextCursor: null,
     items: [{ id: 'original-record', kind: 'user-message', contentParts: [{ kind: 'text', text: body }] }] }
@@ -44,7 +44,7 @@ const stage = (visible: boolean, semantic: 'active' | 'unknown' = 'active', nati
   target={{ hostId: 'original-secondary', active: true, visible, reference: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId } }}
   regionId={regionId} sourceKey="original-source" sessionId={session.id} name="Original Agent" executorLabel="Codex"
   executionHost={{ configured: true, id: 'local', cwd: session.workspacePath, label: 'Original host', kind: 'local' }}
-  activity={{ sessionId: session.id, items: [], nativeHistoryPage: nativePage, capability: 'complete-events', activitySemantic: semantic,
+  activity={{ sessionId: session.id, nativeHistoryPage: nativePage, capability: 'complete-events', activitySemantic: semantic,
     conversationReading: { reference: session.control, identity: session.control.run.runId, enabled: visible } }}
   eligible readOnly={false} resourceOrigin={{ workspaceId: 'workspace', tabId: 'tab', regionId: 'region' }} renderFrame={content => content} selectRegion={() => {}} />
 
@@ -54,17 +54,14 @@ beforeEach(async () => {
     activity: (props: typeof latest & { sessionId: string }) => { if (props.sessionId === session.id) { counts.activity++; latest = props } },
     sequence: () => { counts.sequence++ }
   })
-  vi.spyOn(api.sessions, 'historyPage').mockImplementation(async () => page())
-  vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source: page().source, dispose() {} })
   useAppStore.setState({ sessions: [session], viewModes: { [session.id]: 'activity' }, pendingAgentLaunches: {}, recoveryCandidates: [], runtimeOwnershipWarnings: [],
     timelines: { [session.id]: { agentSessionId: session.id, revision: 1, items: [] } }, agentComposerDrafts: { [session.id]: 'Original unsent draft' } })
-  reading = await agentCardConversationFixture(() => page().source)
-  const kernel = Reflect.get(reading.clientFor('local'), 'kernel')
-  runtimeControls = ['connect', 'start', 'input', 'resize', 'stop', 'attach', 'status'].map(name =>
-    vi.spyOn(kernel, name).mockImplementation(() => { throw Error('Retained reading cannot control Runtime: ' + name) }))
+  reading = await conversationPagePortFixture(session.control, page().source, async () => page())
+  onTestFinished(reading.close)
+  connect = vi.spyOn(Reflect.get(reading.client, 'kernel'), 'connect').mockImplementation(() => { throw Error('Reading cannot connect to Runtime') })
 })
 afterEach(() => {
-  expect(runtimeControls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0])
+  for (const control of [connect, ...reading.controls]) expect(control).not.toHaveBeenCalled()
   window.getSelection()?.removeAllRanges()
 })
 afterAll(() => vi.unstubAllGlobals())
@@ -83,13 +80,14 @@ for (const [name, render] of [['primary', pane], ['secondary', stage]] as const)
     window.getSelection()!.addRange(range); feed.scrollTop = 37
     await dom.render(render(false)); await flush()
     expect(latest.conversationReading?.enabled).toBe(false)
-    const before = { ...counts }, reads = vi.mocked(api.sessions.historyPage).mock.calls.length
+    const before = { ...counts }, reads = reading.nativeRead.mock.calls.length, changes = reading.nativeChanges.mock.calls.length
     for (let i = 0; i < 8; i++) {
       await act(async () => useAppStore.setState({ sessions: [session, { ...composerSession('unrelated'), updatedAt: i + 2 }] }))
       await dom.render(render(false)); await flush()
     }
     expect({ activity: counts.activity - before.activity, sequence: counts.sequence - before.sequence }).toEqual({ activity: 0, sequence: 0 })
-    expect(api.sessions.historyPage).toHaveBeenCalledTimes(reads)
+    expect(reading.nativeRead).toHaveBeenCalledTimes(reads)
+    expect(reading.nativeChanges).toHaveBeenCalledTimes(changes)
     expect(dom.container.querySelector('.activity-feed')).toBe(feed); expect(text!.isConnected).toBe(true)
     expect(window.getSelection()!.toString()).toBe('Original'); expect(feed.scrollTop).toBe(37)
     expect(dom.draft(session.id)).toBe('Original unsent draft')
@@ -144,9 +142,10 @@ for (const [name, render] of [
 it('the primary retained tree catches up related captured records when revealed', async () => {
   await dom.render(pane(true)); await flush(); await dom.render(pane(false)); await flush()
   const feed = dom.container.querySelector('.activity-feed')
-  await act(async () => useAppStore.setState({ timelines: { [session.id]: { agentSessionId: session.id, revision: 2,
-    items: [{ id: 'related-input', agentSessionId: session.id, kind: 'user_message', source: 'user', status: 'complete',
-      title: 'Input', content: 'New related captured input', createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 1) }] } } }))
+  await act(async () => {
+    await reading.publishCaptured([{ id: 'related-input', agentSessionId: session.id, kind: 'user_message', source: 'user', status: 'complete',
+      title: 'Input', content: 'New related captured input', createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 1) }])
+  })
   await flush(); expect(feed!.textContent).not.toContain('New related captured input')
   await dom.render(pane(true)); await flush()
   await waitForAgentCardReading(() => expect(feed!.textContent).toContain('New related captured input'))
@@ -159,10 +158,10 @@ it('the secondary retained tree catches up related native records when revealed'
   const feed = dom.container.querySelector('.activity-feed')
   const next = page()
   next.items = [...next.items, { id: 'related-reply', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'New related native reply' }] }]
-  vi.mocked(api.sessions.historyPage).mockResolvedValue(next)
-  vi.mocked(reading.clientFor('local').readSessionHistoryChanges).mockImplementation(async (_id, input) => ({
+  reading.nativeRead.mockResolvedValue({ ...next, changesCursor: 'retained-native-next-cut' })
+  reading.nativeChanges.mockImplementation(async (_id, input) => ({
     hostId: 'local', agentSessionId: session.id, source: next.source,
-    items: input.checkpoint.cursor === 'original-card-source-cut' ? [next.items.at(-1)!] : [],
+    items: input.checkpoint?.cursor !== 'retained-native-next-cut' ? [next.items.at(-1)!] : [],
     checkpoint: { agentSessionId: session.id, source: next.source, cursor: 'retained-native-next-cut' }, more: false
   }))
   await dom.render(stage(false, 'active', next)); await flush()

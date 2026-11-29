@@ -13,21 +13,15 @@ export default defineConfig({ ...base, cacheDir: '.cache/retained-activity',
     const probe = file.endsWith('/ActivityView.tsx')
       ? ['  const logRef = useRef<HTMLDivElement>(null)', '  ;(globalThis as any).__retainedActivityProbe?.activity({ sessionId, conversationReading, activitySemantic })\n']
       : file.endsWith('/ConversationRecordSequence.tsx')
-        ? ['  const committed = useRef<', '  ;(globalThis as any).__retainedActivityProbe?.sequence()\n'] : null
+        ? ['  const previousIndices = useRef<', '  ;(globalThis as any).__retainedActivityProbe?.sequence()\n'] : null
     if (probe) {
       if (code.split(probe[0]!).length !== 2) throw Error('Non-unique retained Activity probe')
       code = code.replace(probe[0]!, probe[1]! + probe[0]!)
     }
     const mutation = process.env.AGENTMUX_RETAINED_MUTANT
-    if ((mutation === 'primary' || mutation === 'secondary') && file.endsWith(mutation === 'primary' ? '/SessionPane.tsx' : '/SessionActivityPresentation.tsx')) {
-      const anchor = mutation === 'primary' ? 'retainActivityControls(activityContent.current, {' : 'retainActivityControls(presented.current.content, {'
-      if (code.split(anchor).length !== 2) throw Error('Non-unique retained Activity mutation')
-      code = code.replace(anchor, anchor.replace('retainActivityControls', 'cloneElement'))
-      if (mutation === 'secondary') code = "import { cloneElement } from 'react'\n" + code
-    }
     if (file.endsWith('/retained-activity.ts') && (mutation === 'reading-shallow' || mutation === 'consumer-ignored')) {
       const anchor = mutation === 'reading-shallow'
-        ? 'sameReadingControls(content.props.conversationReading, controls.conversationReading)'
+        ? 'sameReadingControls(before, after)'
         : 'shallow(previousConsumer, currentConsumer) && '
       if (code.split(anchor).length !== 2) throw Error('Non-unique retained reading controls mutation')
       code = code.replace(anchor, mutation === 'reading-shallow' ? anchor.replace('sameReadingControls', 'shallow') : '')

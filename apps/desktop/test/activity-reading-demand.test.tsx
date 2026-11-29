@@ -52,11 +52,14 @@ async function render(enabled: boolean, facts = { nativeHandle }) {
     expect(consumer?.watch.bound).toBe(true)
   })
 }
-it('a retained hidden reading body keeps its original DOM and Range without feed derivation or geometry; reveal restores demand', async () => {
-  const derive = vi.spyOn(conversationRecords, 'projectConversationWindow')
+it.each([1, 24])('a retained hidden reading body keeps its original DOM and Range without scanning %i captured records or measuring geometry', async count => {
+  await source.publishCaptured(Array.from({ length: count - 1 }, (_, i) => ({
+    ...records[0]!, id: `sibling-${i}`, content: `Sibling ${i}`, createdAt: i + 2, updatedAt: i + 2,
+  })))
+  const project = vi.spyOn(conversationRecords, 'projectConversationWindow')
   await render(true)
   const feed = host.querySelector<HTMLElement>('.activity-feed')!
-  expect(feed).not.toBeNull(); expect(derive).toHaveBeenCalled(); expect(observerBuilds).toBeGreaterThan(0)
+  expect(feed).not.toBeNull(); expect(project).toHaveBeenCalled(); expect(observerBuilds).toBeGreaterThan(0)
   const textWalker = document.createTreeWalker(feed, NodeFilter.SHOW_TEXT)
   let original: Node | null = null
   while (textWalker.nextNode()) if (textWalker.currentNode.textContent?.includes('Original retained input')) { original = textWalker.currentNode; break }
@@ -69,11 +72,24 @@ it('a retained hidden reading body keeps its original DOM and Range without feed
   const add = vi.spyOn(feed, 'addEventListener')
   const reads = vi.mocked(api.conversation.readAgentConversation); reads.mockClear()
   source.nativeRead.mockClear()
-  derive.mockClear(); const builds = observerBuilds
+  // A lookup of the accepted frame is cheap. Count access to the rows that built it.
+  const frame = project.mock.results.at(-1)!.value
+  expect(frame.records).toHaveLength(count)
+  expect(frame.originalRecords).toHaveLength(count)
+  const readsByField = { id: 0, source: 0 }
+  for (const field of ['id', 'source'] as const) {
+    for (const row of field === 'id' ? frame.records : frame.originalRecords) {
+      const value = row[field]
+      Object.defineProperty(row, field, { get() { readsByField[field]++; return value } })
+    }
+  }
+  project.mockClear(); const builds = observerBuilds
   // Like the real SessionPane status-only clone, metadata identity may change without new source facts.
   for (let n = 0; n < 12; n++) await render(false, { nativeHandle: { ...nativeHandle } })
   await act(async () => feed.dispatchEvent(new Event('scroll')))
-  expect(derive).not.toHaveBeenCalled(); expect(geometry).not.toHaveBeenCalled()
+  for (const result of project.mock.results) expect(result.value).toBe(frame)
+  expect(readsByField).toEqual({ id: 0, source: 0 })
+  expect(geometry).not.toHaveBeenCalled()
   expect(reads).not.toHaveBeenCalled(); expect(source.nativeRead).not.toHaveBeenCalled()
   expect(observerBuilds).toBe(builds); expect(add.mock.calls.filter(([kind]) => kind === 'scroll')).toHaveLength(0)
   expect(feed.scrollTop).toBe(37); expect(original!.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('Original')
