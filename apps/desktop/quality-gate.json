@@ -220,7 +220,11 @@
     "session-event-routing": "apps/desktop/test/renderer-session-events.test.ts",
     "session-recovery-projection": "apps/desktop/test/continuity-projection.test.tsx",
     "hidden-session-presentation": "apps/desktop/test/hidden-session-presentation.test.tsx",
-    "input-correlation": "apps/desktop/test/terminal-input-performance.test.ts"
+    "input-correlation": "apps/desktop/test/terminal-input-performance.test.ts",
+    "composer-candidate-cost": "apps/desktop/test/composer-candidate-cost.test.tsx",
+    "terminal-link-demand": "apps/desktop/test/terminal-link-mount.test.tsx",
+    "terminal-observation-lifetime": "apps/desktop/test/terminal-incident-product.test.tsx",
+    "navigation-layout-reads": "apps/desktop/test/window-overlay-layer-contract.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -334,7 +338,10 @@
       "session-event-routing",
       "session-recovery-projection",
       "hidden-session-presentation",
-      "input-correlation"
+      "input-correlation",
+      "composer-candidate-cost",
+      "terminal-link-demand",
+      "navigation-layout-reads"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -497,7 +504,10 @@
       "session-event-admission",
       "session-event-routing",
       "hidden-session-presentation",
-      "input-correlation"
+      "input-correlation",
+      "composer-candidate-cost",
+      "terminal-observation-lifetime",
+      "navigation-layout-reads"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -522,8 +532,10 @@
       "member-replay-payload",
       "semantic-owner-survival",
       "session-projection-cost",
-      "session-recovery-projection"
+      "session-recovery-projection",
+      "terminal-link-demand",
+      "terminal-observation-lifetime"
     ]
   },
-  "revision": "a07e82d4c67482014c51463ad501040f90b3f68b7d14725a20ec890b06f60838"
+  "revision": "f9b60606af48db0cab4b50be89a65866dfdcf1d638c27a8c6177a78a53f72c6e"
 }
