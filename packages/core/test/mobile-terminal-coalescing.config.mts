@@ -12,6 +12,8 @@ for (const name of readdirSync(resolve(root, 'packages'))) {
   for (const [key, value] of Object.entries(pkg.exports ?? {})) {
     const entry = typeof value === 'string' ? value : (value as { import?: string })?.import
     if (!entry?.startsWith('./dist/')) continue
+    // The headless entry resolves its packaged xterm sibling relative to the built module.
+    if (pkg.name === '@agentmux/terminal-semantics' && key === './headless') continue
     const source = resolve(directory, entry.replace(/^\.\/dist\/(?:src\/)?/u, './src/').replace(/\.js$/u, '.ts'))
     if (existsSync(source)) alias.push({ find: new RegExp('^' + (key === '.' ? pkg.name : pkg.name + key.slice(1)).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') + '$'), replacement: source })
   }
