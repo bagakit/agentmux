@@ -11,6 +11,7 @@ import { api } from '../src/renderer/src/lib/api';
 import { useAppStore } from '../src/renderer/src/store';
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs';
 import { createWorkspaceLayout } from '@agentmux/layout';
+import { isObjectId } from '@agentmux/core/object-id';
 // Keep the real Space Workbench/Region/SessionPane restart caller and Store; paint transport alone is isolated.
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ session }: {
         session: SessionSnapshot;
@@ -49,13 +50,31 @@ beforeEach(async () => {
     expect(selectedTab()).toBe('original-tab');
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-async function clickRestart() { const button = container.querySelector<HTMLButtonElement>('[data-workbench-region-id="old-region"] .terminal-recovery__actions button'); expect(button).not.toBeNull(); expect(button!.textContent).toContain('Restart terminal'); await act(async () => button!.click()); expect(recover).toHaveBeenCalledTimes(1); expect(recover).toHaveBeenCalledWith(useAppStore.getState().sessions.find(s => s.id === 'old')!.control, _hygiene_fixturePath("repo"), undefined); }
+async function clickRestart() {
+    const before = useAppStore.getState();
+    const original = before.sessions.find(s => s.id === 'old')!;
+    const region = container.querySelector<HTMLElement>('[data-workbench-region-id="old-region"]')!;
+    const button = region.querySelector<HTMLButtonElement>('.terminal-recovery__actions button')!;
+    expect(button.textContent).toContain('Restart terminal');
+    expect(button.disabled).toBe(false);
+    expect(recover).not.toHaveBeenCalled();
+    await act(async () => button.click());
+    expect(button.disabled).toBe(true);
+    const operationId = recover.mock.calls[0]![2]!;
+    expect(isObjectId(operationId)).toBe(true);
+    expect(recover).toHaveBeenCalledExactlyOnceWith(original.control, original.workspacePath, operationId, { trigger: 'manual' });
+    expect(region.contains(row(original.id))).toBe(true);
+    expect(useAppStore.getState().tabs['original-tab']!.regions['old-region']).toEqual(originalTab.regions['old-region']);
+    expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts);
+    return operationId;
+}
 it('keeps the restarted Terminal and execution focus in its original Space split and working surface', async () => {
     await clickRestart();
     const before = useAppStore.getState(), layout = before.layouts.repo!, sibling = before.sessions.find(s => s.id === 'sibling')!, neighbor = before.sessions.find(s => s.id === 'neighbor')!, drafts = before.agentComposerDrafts;
     await act(async () => { resolveRecovery({ kind: 'terminal-restarted', session: recovered }); await settle(); });
     const after = useAppStore.getState();
     expect(after.sessions.map(s => s.id).sort()).toEqual(['neighbor', 'new', 'sibling']);
+    expect(after.sessions.find(s => s.id === 'new')).toMatchObject({ terminalRecovery: { kind: 'replaced', originalRunId: 'old', interrupted: false } });
     expect(after.sessions.find(s => s.id === 'sibling')).toBe(sibling);
     expect(after.sessions.find(s => s.id === 'neighbor')).toBe(neighbor);
     expect(after.agentComposerDrafts).toBe(drafts);
@@ -111,28 +130,64 @@ it('keeps execution focus cleared during a pending Space Terminal restart', asyn
     expect(after.tabs['original-tab']!.regions['old-region']).toEqual({ ...originalTab.regions['old-region'], sessionId: 'new' });
 });
 
-it('shows the cleanup failure beside the recovered Terminal without losing healthy neighbors', async () => {
-    const before = useAppStore.getState(), old = before.sessions.find(session => session.id === 'old')!, sibling = before.sessions.find(session => session.id === 'sibling')!, neighbor = before.sessions.find(session => session.id === 'neighbor')!, neighborTab = before.tabs['neighbor-tab']!, drafts = before.agentComposerDrafts;
-    const stop = vi.spyOn(api.sessions, 'stop').mockImplementation(async control => {
-        expect(control).toEqual(recovered.control);
-        throw new Error('Recovered terminal cleanup failed');
+it('checks the original pending operation from the same Region without authorizing a second start', async () => {
+    const original = useAppStore.getState().sessions.find(session => session.id === 'old')!;
+    const operationId = await clickRestart();
+    const pending = { kind: 'pending' as const, operationId, expectedRun: original.control.run, runtimeId: 'original-runtime',
+        phase: 'dispatched' as const, message: 'Original start unconfirmed' };
+    await act(async () => { resolveRecovery({ kind: 'terminal-pending', recovery: pending }); await settle(); });
+    const region = container.querySelector<HTMLElement>('[data-workbench-region-id="old-region"]')!;
+    expect(region.contains(row(original.id))).toBe(true);
+    expect(useAppStore.getState().sessions.find(s => s.id === original.id)).toMatchObject({
+        terminalRecovery: { kind: 'pending', operationId, receipt: pending }
     });
-    await clickRestart();
+    const check = region.querySelector<HTMLButtonElement>('.terminal-recovery-notice .service-disclosure__inline-actions button')!;
+    expect(check.textContent).toBe('Check recovery');
+    await act(async () => check.click());
+    expect(recover).toHaveBeenCalledTimes(2);
+    expect(recover).toHaveBeenLastCalledWith(original.control, original.workspacePath, operationId, {
+        trigger: 'manual', terminal: { action: 'inspect', runtimeId: pending.runtimeId }
+    });
+    expect(region.contains(row(original.id))).toBe(true);
+    await act(async () => { resolveRecovery({ kind: 'terminal-restarted', session: recovered }); await settle(); });
+    expect(region.contains(row(recovered.id))).toBe(true);
+    expect(useAppStore.getState().tabs['original-tab']!.regions['old-region']).toEqual({ ...originalTab.regions['old-region'], sessionId: recovered.id });
+});
+
+it('keeps the unconfirmed close notice and healthy neighbors without stopping or reopening a late Core recovery', async () => {
+    // The preview owner closes this projection, but cannot confirm the durable spatial save.
+    const close = vi.spyOn(api.workbenchClose, 'call');
+    const before = useAppStore.getState(), sibling = before.sessions.find(session => session.id === 'sibling')!, neighbor = before.sessions.find(session => session.id === 'neighbor')!, neighborTab = before.tabs['neighbor-tab']!, drafts = before.agentComposerDrafts;
+    const stop = vi.spyOn(api.sessions, 'stop').mockRejectedValue(new Error('Closing this view did not authorize Stop'));
+    const recoveryId = await clickRestart();
     await act(async () => { await useAppStore.getState().closeRegion('repo', 'original-tab', 'old-region');
         expect(useAppStore.getState().tabs['original-tab']!.regions['old-region']).toBeUndefined();
         expect(stop).not.toHaveBeenCalled(); await settle(); });
+    const closed = useAppStore.getState();
+    const closeRequest = close.mock.calls.find(([method]) => method === 'space.close.apply')![1];
+    const closeId = 'operationId' in closeRequest ? closeRequest.operationId : undefined;
+    expect(isObjectId(closeId)).toBe(true);
+    expect(closeId).not.toBe(recoveryId);
+    expect(closed.notificationEvents).toHaveLength(1);
+    expect(closed.notificationEvents[0]!.message).toContain('Original close is unknown');
+    expect(closed.notificationEvents[0]!.message).toContain(closeId);
     await act(async () => { resolveRecovery({ kind: 'terminal-restarted', session: recovered }); await settle(); });
     const after = useAppStore.getState();
-    expect(stop.mock.calls.map(([control]) => control)).toEqual([recovered.control]);
-    expect(after.sessions.find(session => session.id === 'new')).toBe(recovered);
+    expect(stop).not.toHaveBeenCalled();
+    expect(after.agentFocus).toBe(closed.agentFocus);
+    expect(after.tabs).toBe(closed.tabs);
+    expect(after.layouts).toBe(closed.layouts);
+    expect(after.sessions).toBe(closed.sessions);
+    expect(after.sessions.some(session => session.id === recovered.id)).toBe(false);
     expect(after.sessions.find(session => session.id === 'sibling')).toBe(sibling);
     expect(after.sessions.find(session => session.id === 'neighbor')).toBe(neighbor);
     expect(after.tabs['neighbor-tab']).toBe(neighborTab);
     expect(after.tabs['original-tab']!.regions['sibling-region']).toEqual(originalTab.regions['sibling-region']);
     expect(after.agentComposerDrafts).toBe(drafts);
     expect(after.closingWorkbenchViews).toEqual({});
-    expect(String(useAppStore.getState().agentFocus.execution.sessionId === 'new')).toBe('true');
-    expect(container.querySelector('[data-test-terminal-paint="new"]')).not.toBeNull();
+    expect(after.notificationEvents).toBe(closed.notificationEvents);
+    expect(container.querySelector('[data-workbench-region-id="old-region"]')).toBeNull();
+    expect(container.querySelector('[data-test-terminal-paint="new"]')).toBeNull();
     expect(notificationEventRows(container)).toHaveLength(0);
     await toggleNotificationCenter(container, 'open');
     await selectNotificationView(container, 'history');
@@ -140,7 +195,8 @@ it('shows the cleanup failure beside the recovered Terminal without losing healt
     const notices = container.querySelectorAll('.notification-item[data-event-id]');
     expect(notices).toHaveLength(1);
     expect(notices[0]!.getAttribute('role')).toBe('status');
-    expect(notices[0]!.textContent).toContain('Recovered Session owner disappeared and cleanup failed');
+    expect(notices[0]!.textContent).toContain('Original close is unknown');
+    expect(notices[0]!.textContent).toContain(closeId);
     await toggleNotificationCenter(container, 'open');
     await toggleNotificationCenter(container, 'closed');
     expect(notificationTrigger(container).getAttribute('aria-expanded')).toBe('false');
@@ -149,8 +205,9 @@ it('shows the cleanup failure beside the recovered Terminal without losing healt
     await toggleNotificationCenter(container, 'open');
     await selectNotificationView(container, 'history');
     await toggleNotificationDetails(notificationEventRows(container)[0]!);
-    expect(container.querySelector('.notification-item[data-event-id]')!.textContent).toContain('cleanup failed');
-    expect(container.querySelector('[data-test-terminal-paint="new"]')).not.toBeNull();
+    expect(container.querySelector('.notification-item[data-event-id]')!.textContent).toContain(closeId);
+    expect(container.querySelector('[data-test-terminal-paint="new"]')).toBeNull();
+    expect(container.querySelector('[data-test-terminal-paint="sibling"]')).not.toBeNull();
     expect(useAppStore.getState().sessions.find(session => session.id === 'sibling')).toBe(sibling);
 
 });
