@@ -1188,7 +1188,9 @@ export class AgentMuxRpcService {
     } else if (scopes.length > 1) {
       // The ingress Core owns its local caller even when a remote uses the same ID.
       // Never try that capability at another owner to disambiguate routing IDs.
-      const local = scopes.filter(scope => scope.hostId === 'local' && !this.endpointUnverified(scope.client))
+      const local = scopes.filter(scope => scope.hostId === 'local')
+      if (local.some(scope => this.endpointUnverified(scope.client))) throw new AgentMuxError(
+        'The local caller owner is unconfirmed. Restore the original Host connection and retry without forwarding credentials.', 'RUNTIME_UNAVAILABLE')
       if (local.length === 1 && await local[0]!.client.readAgentSession(agentSessionId)) return await authorize(local[0]!)
     }
     const owner = await this.owner(agentSessionId, exactOnly)
