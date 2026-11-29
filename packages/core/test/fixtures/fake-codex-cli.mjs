@@ -6,6 +6,8 @@ import { existsSync, closeSync, constants, mkdirSync, openSync, readFileSync, re
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 const args = process.argv.slice(2)
+// This fixture has no managed release. A version probe must never open a conversation.
+if (args.length === 1 && args[0] === '--version') process.exit(1)
 const nonFlags = args.filter((arg) => !arg.startsWith('-'))
 const resumeIndex = nonFlags.indexOf('resume')
 const isResume = resumeIndex !== -1
