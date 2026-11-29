@@ -6,12 +6,14 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { composerDOM } from './helpers/composer-dom-fixture'
+import { agentCardConversationFixture } from './helpers/agent-card-conversation-fixture'
 import { layoutTimelineMarkers, TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_MAX_OFFSET, TIMELINE_MARKER_SIZE } from '../src/renderer/src/lib/timeline-marker-layout'
 import { conversationAxis, clusterConversationAxis, speaksAsHuman } from '../src/renderer/src/lib/conversation-axis'
 import { ConversationAxis } from '../src/renderer/src/components/ConversationAxis'
 import { focusMessageMarkers } from '../src/renderer/src/lib/focus-message-markers'
 import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
 import type { RulerRecord } from '../src/renderer/src/lib/conversation-ruler'
+afterEach(() => { vi.unstubAllGlobals() })
 const dom = composerDOM()
 const render = dom.render
 const buttons = () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')]
@@ -19,7 +21,57 @@ const buttonNamed = (name: string) => buttons().find(button => button.getAttribu
 const markers = (centers: number[], width=1000) => centers.map((center,index)=>({fraction:center/width,member:index}))
 const records=(points:number[]):RulerRecord[]=>points.map((at,index)=>({kind:'ruler-record',id:'r'+index,recordedAt:at,speaker:{role:'human',id:'author'+index},target:{kind:'observed',index},record:{id:'raw'+index,kind:'user-message',startedAt:at,contentParts:[{kind:'text',text:'Original '+index}]}}))
 const messages=projectConversationRecords({agentSessionId:'s',timeline:{agentSessionId:'s',revision:1,items:[0,20,40].map((at,index)=>({id:'m'+index,agentSessionId:'s',kind:'user_message' as const,source:'native-hook' as const,status:'complete' as const,createdAt:at,updatedAt:at,title:'Recorded input',content:'Original '+index}))}})
+
+// Count actual array iteration (including spreads) and shifted suffix slots only
+// during synchronous packing, with input construction and assertions outside.
+function measurePacking<T>(pack: () => T) {
+  let visits = 0, moved = 0
+  const iterate = Array.prototype[Symbol.iterator], splice = Array.prototype.splice
+  const iterations = vi.spyOn(Array.prototype, Symbol.iterator).mockImplementation(function (this: unknown[]) {
+    const original = iterate.call(this)
+    return { next() { const step = original.next(); if (!step.done) visits++; return step },
+      [Symbol.iterator]() { return this } }
+  })
+  const splices = vi.spyOn(Array.prototype, 'splice').mockImplementation(function (this: unknown[], start) {
+    const length = this.length
+    const removed = Reflect.apply(splice, this, arguments)
+    if (this.length !== length) moved += length - start - removed.length
+    return removed
+  })
+  try { return { result: pack(), visits, moved } }
+  finally { splices.mockRestore(); iterations.mockRestore() }
+}
+
+function checkConsumers(points: number[], expected: [number, number, number[]][]) {
+  const marks = conversationAxis(records(points), speaksAsHuman)
+  const inputs = points.map((recordedAt, index) => ({ ...messages[0]!, id: 'record-' + index, recordedAt }))
+  const axis = measurePacking(() => clusterConversationAxis(marks, 1000))
+  const focus = measurePacking(() => focusMessageMarkers(inputs, { start: 0, end: 1000 }, 1000))
+  expect(axis.result).toEqual(expected.map(([fraction, anchorFraction, indices]) =>
+    ({ fraction, anchorFraction, members: indices.map(i => marks[i]) })))
+  expect(focus.result).toEqual(expected.map(([fraction, anchorFraction, indices]) => ({
+    fraction, anchorFraction, records: indices.map(i => inputs[i]),
+    startAt: Math.min(...indices.map(i => points[i]!)), endAt: Math.max(...indices.map(i => points[i]!))
+  })))
+  for (const [owner, { visits, moved }] of Object.entries({ axis, focus })) {
+    expect(visits).toBeGreaterThan(0)
+    expect.soft(visits, owner + ' iterated entries').toBeLessThanOrEqual(points.length * 8)
+    expect.soft(moved, owner + ' shifted slots').toBeLessThanOrEqual(points.length)
+  }
+}
+
 describe('bounded local packing of original timeline authors',()=>{
+ it.each([64, 1024])('packs %i simultaneous records in both consumers without recopying members or moving pending records', count => {
+   checkConsumers([0, ...Array(count).fill(500), 1000], [
+     [.01, 0, [0]], [.49, .5, [1]], [.51, .5, Array.from({ length: count - 1 }, (_, i) => i + 2)], [.99, 1, [count + 1]]
+   ])
+ })
+ it('keeps the original indices and anchors across out-of-order local merges in both consumers', () => {
+   checkConsumers([0, 525, 500, 524, 501, 541, 538, 515, 560, 1000], [
+     [.01, 0, [0]], [.49, .5, [2, 4]], [.51, .515, [1, 3, 7]], [.53, .538, [6]],
+     [.55, .541, [5]], [.57, .56, [8]], [.99, 1, [9]]
+   ])
+ })
  it.each([-1,-.5,0,.5,1])('keeps both nearby avatars at 20%+d when local space permits',delta=>{const result=layoutTimelineMarkers(markers([100,120+delta]),1000);expect(result).toHaveLength(2);expect(TIMELINE_MARKER_SIZE).toBe(20);expect(TIMELINE_MARKER_HEIGHT).toBe(24);expect(TIMELINE_MARKER_MAX_OFFSET).toBe(10);result.forEach(group=>expect(Math.abs(group.fraction-group.anchorFraction)*1000).toBeLessThanOrEqual(10));expect((result[1]!.fraction-result[0]!.fraction)*1000).toBeGreaterThanOrEqual(20-1e-10)})
  it.each([-1,-.5,0,.5,1])('never uses the former 64px group width at 64%+d',delta=>{expect(layoutTimelineMarkers(markers([100,164+delta]),1000)).toHaveLength(2)})
  it('retains four already free targets and does not chain AB into free C/D',()=>{expect(layoutTimelineMarkers(markers([100,125.92,151.84,177.76]),1000).map(g=>g.members)).toEqual([[0],[1],[2],[3]]);expect(layoutTimelineMarkers(markers([100,120,140,165]),1000).map(g=>g.members)).toEqual([[0],[1],[2],[3]])})
@@ -34,8 +86,17 @@ describe('bounded local packing of original timeline authors',()=>{
  it('keeps single author keyboard/hover indices and nullable recent era',async()=>{const onSelect=vi.fn(),onPeek=vi.fn();await render(<ConversationAxis items={records([0,300,600,1000])} belongs={speaksAsHuman} label="Authors" size={16} describe={s=>({name:s.id!})} selectedIndex={null} width={1000} recentFraction={null} onSelect={onSelect} onPeek={onPeek}/>);const button=buttonNamed('author2');await act(async()=>button.focus());expect(onPeek.mock.calls[0]![0].mark.index).toBe(2);await act(async()=>button.click());expect(onSelect).toHaveBeenCalledWith(2);expect(button.hasAttribute('data-era')).toBe(false);expect(buttons()).toHaveLength(4)})
  it('uses a compact exact count and original member menu for 103 authors',async()=>{const onSelect=vi.fn();await render(<ConversationAxis items={records(Array(103).fill(0))} belongs={speaksAsHuman} label="Authors" size={16} describe={s=>({name:s.id!})} selectedIndex={102} width={24} onSelect={onSelect}/>);const group=buttonNamed('103 messages; choose a record');expect(group.textContent).toBe('99+');expect(group.querySelector('.conversation-axis__avatar')).toBeNull();await act(async()=>group.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true})));let member:HTMLElement|null=null;await vi.waitFor(()=>{member=[...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(item=>item.textContent?.includes('author102'))??null;expect(member).not.toBeNull()});await act(async()=>member!.click());expect(onSelect).toHaveBeenCalledWith(102)})
  it('renders the real Recent consumer with distinct author glyphs and truthful mixed count direction',async()=>{
-  const bounds=HTMLElement.prototype.getBoundingClientRect
-  vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){return this.classList.contains('recent-focus__time-scale')?new DOMRect(0,0,864,18):bounds.call(this)})
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly deliver: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (!target.matches('.recent-focus__time-scale, .recent-focus__tick > time')) return
+      const size = { inlineSize: target.matches('time') ? 40 : 864, blockSize: 18 }
+      this.deliver([{ target, contentRect: new DOMRect(0, 0, size.inlineSize, size.blockSize),
+        borderBoxSize: [size], contentBoxSize: [size], devicePixelContentBoxSize: [size] }], this)
+    }
+    unobserve() {}
+    disconnect() {}
+  })
   const now=Date.now(),id='agent-1',timeline={agentSessionId:id,revision:1,items:[
     {id:'old-input',agentSessionId:id,kind:'user_message' as const,source:'user' as const,status:'complete' as const,createdAt:now-7200000,updatedAt:now-7200000,title:'Input',content:'Original human input',authorHuman:true},
     {id:'input',agentSessionId:id,kind:'user_message' as const,source:'user' as const,status:'complete' as const,createdAt:now-10000,updatedAt:now-10000,title:'Input',content:'Original input',authorHuman:true},
@@ -45,21 +106,32 @@ describe('bounded local packing of original timeline authors',()=>{
   vi.spyOn(api.sessions,'historyPage').mockResolvedValue({agentSessionId:id,source:{providerId:'codex',nativeSessionId:'native'},items:[],nextCursor:null})
   vi.spyOn(api.sessions,'timeline').mockResolvedValue(timeline)
   useAppStore.setState({timelines:{[id]:timeline},agentFocus:{execution:{sessionId:id,history:[]},pmo:{sessionId:null}}})
+  await agentCardConversationFixture(() => ({ providerId: 'codex', nativeSessionId: 'native' }))
   const contexts=createFocusProjectionSelector()(useAppStore.getState()).contexts
   await render(<RecentFocusTimeline entries={[]} currentSessionId={id} currentContext={{id,hostId:'local'}} contexts={contexts} onSelect={()=>{}} />)
-  await vi.waitFor(()=>expect(dom.container.querySelectorAll('.recent-focus__message')).toHaveLength(3))
+  // Keep the asynchronous Reader and the delayed hover updates inside act.
+  async function expectCount(root: ParentNode, selector: string, count: number) {
+    for (let i = 0; i < 100 && root.querySelectorAll(selector).length !== count; i++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    }
+    expect(root.querySelectorAll(selector), selector).toHaveLength(count)
+  }
+  await expectCount(dom.container, '.recent-focus__message', 3)
   const group=dom.container.querySelector<HTMLButtonElement>('.recent-focus__message--group')!,single=dom.container.querySelector<HTMLButtonElement>('.recent-focus__message[data-message-raw-id="old-input"]')!
-  expect(group.dataset.recordKind).toBe('mixed');expect(group.dataset.recordCount).toBe('2');expect(group.querySelector('.recent-focus__message-direction')!.textContent).toBe('↕');expect(group.querySelector('.recent-focus__message-avatar')).toBeNull()
+  expect(group.dataset.recordKind).toBe('mixed');expect(group.dataset.recordCount).toBe('2');expect(group.querySelector('.recent-focus__message-direction use')?.getAttribute('href')).toBe('#agentmux-icon-conversation.mixed');expect(group.querySelector('.recent-focus__message-avatar')).toBeNull()
   expect(single.dataset.messageRawId).toBe('old-input');expect(single.querySelector('.recent-focus__message-avatar')).not.toBeNull();expect(single.querySelector('.recent-focus__message-direction svg')).not.toBeNull()
   await act(async()=>single.dispatchEvent(new MouseEvent('mouseover',{bubbles:true})))
-  await vi.waitFor(()=>expect(document.querySelector('.recent-focus__message-preview[role=tooltip]')).not.toBeNull())
+  await expectCount(document, '.recent-focus__message-preview[role=tooltip]', 1)
   const hover=document.querySelector('.recent-focus__message-preview[role=tooltip]')!,author=hover.querySelector('header strong')!.textContent!,caption=hover.querySelector('.recent-focus__message-caption')!.textContent!
-  expect(author).not.toBe('');expect(caption).toMatch(/^→ /);expect(caption).not.toContain(author)
+  expect(author).not.toBe('');expect(hover.querySelector('.recent-focus__message-caption [aria-label="To"] use')?.getAttribute('href')).toBe('#agentmux-icon-conversation.outgoing');expect(caption).not.toContain(author)
   await act(async()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})))
   const before=vi.mocked(api.sessions.historyPage).mock.calls.length
+  const reads = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
+  expect(reads).toBeGreaterThan(0)
   await act(async()=>group.click())
-  await vi.waitFor(()=>expect(document.querySelectorAll('[aria-label="Available conversation records"] button')).toHaveLength(2))
+  await expectCount(document, '[aria-label="Available conversation records"] button', 2)
   expect([...document.querySelectorAll('[data-record-raw-id]')].map(e=>e.getAttribute('data-record-raw-id'))).toEqual(['extra-input','reply']);expect(vi.mocked(api.sessions.historyPage).mock.calls).toHaveLength(before)
+  expect(vi.mocked(api.conversation.readAgentConversation).mock.calls).toHaveLength(reads)
  })
 
 })
