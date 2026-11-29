@@ -180,3 +180,17 @@ it('preserves a later Survey choice even when the main navigation stamp stays un
   expect((await result).state).toBe('opened')
   expect(f.state.surveyZoneSelection).toBe(later)
 })
+
+it.each([null, 'View save unconfirmed'])('reveals a newly attached default page outside the previous Profile and reports its view save (%s)', async reason => {
+  const f = fixture()
+  f.state.surveyProfileView = { kind: 'profile', profileId: 'previous-environment' }
+  const save = vi.fn(async (view: unknown) => { f.state.surveyProfileView = view; return { reason } })
+  f.state.setSurveyProfileView = save
+  const result = await openSystemUrlInSurvey(f.host, request, new AbortController().signal)
+  expect(save).toHaveBeenCalledExactlyOnceWith({ kind: 'default' })
+  expect(f.state.surveyZoneSelection).toEqual({ kind: 'page', regionId: 'new-region', browserId: 'new-region' })
+  expect(f.state.tabs.original.regions.original).toBe(f.original)
+  expect(f.state.createBrowser).toHaveBeenCalledOnce()
+  expect(result).toMatchObject({ state: reason ? 'unconfirmed' : 'opened', browserId: 'new-region' })
+  if (reason) expect(result).toMatchObject({ message: expect.stringContaining(reason) })
+})
