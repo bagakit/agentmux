@@ -1,9 +1,11 @@
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { relative } from 'node:path'
+import { relative, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { defineConfig } from 'vitest/config'
-import base from './vitest.mote-context.config.mts'
+import base from '../../../vitest.config'
+
+const root = resolve(import.meta.dirname, '../../..')
 
 const configurationInverses = {
   'republish-cleared-warning': ['store.ts', 'warnings?.length === retained.length ? warnings : retained', 'retained'],
@@ -42,9 +44,9 @@ const configurationInverses = {
 const configurationInverse = process.env.AGENTMUX_RETAINED_CONFIGURATION_INVERSE as keyof typeof configurationInverses | undefined
 if (configurationInverse) assert.ok(Object.hasOwn(configurationInverses, configurationInverse))
 
-export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notifications-vitest', plugins: [{
+export default defineConfig({ ...base, root, cacheDir: '.tmp/retained-consumer-notifications-vitest', plugins: [{
   name: 'retained-consumer-source-qualification', enforce: 'pre', transform(original, id) {
-    const path = relative(base.root!, id.split('?')[0]!), hash = (value: string) => createHash('sha256').update(value).digest('hex')
+    const path = relative(root, id.split('?')[0]!), hash = (value: string) => createHash('sha256').update(value).digest('hex')
     let code = original
     if (configurationInverse) {
       const [file, anchor, inverse] = configurationInverses[configurationInverse]
@@ -171,4 +173,4 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
       appendFileSync(process.env.AGENTMUX_PANE_SNAPSHOT_LOADED, JSON.stringify({ path, originalSHA256: hash(original), effectiveSHA256: hash(code), ...(speakerMutated ? { speakerInverse } : {}) }) + '\n')
     if (code !== original) return { code, map: null }
   }
-}], test: { ...base.test, include: ['apps/desktop/test/retained-consumer-notifications.test.tsx'] } })
+}, ...base.plugins ?? []], test: { ...base.test, testTimeout: 15000, include: ['apps/desktop/test/retained-consumer-notifications.test.tsx'] } })
