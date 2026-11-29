@@ -6,9 +6,10 @@ import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxMemoryAgentSessionStore, readAgentSessionHistory, type AgentSessionHistoryDescriptor, type AgentTimelineItem, type AgentSessionHistoryPage } from '@agentmux/core'
 import { createAgentMuxSearchReader } from '../../../packages/core/src/search-reader'
-import { readAgentMuxSearch } from '@agentmux/core/search'
+import { readAgentMuxSearch, type AgentMuxSearchHistoryHit } from '@agentmux/core/search'
 import type { AgentSessionHistoryReadContext, AgentSessionHistoryReadInput, AgentSessionHistoryReadPage } from '@agentmux/core'
 import { api } from '../src/renderer/src/lib/api'
+import { focusHistoryHitKey, useFocusHistorySearch } from '../src/renderer/src/lib/use-focus-history-search'
 import { useAppStore } from '../src/renderer/src/store'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -187,6 +188,72 @@ it('reads an original matching reply beyond the initial query budget at its reta
  expect(retried?.[0].cursor).toBeTruthy(); expect(retried?.[0]).toMatchObject(reference); expect(container.textContent).not.toContain('unavailable')
 })
 
+function originalHit(source: 'native' | 'captured', id: string, text = 'hidden needle', nativeSessionId = 'OriginalNative'): AgentMuxSearchHistoryHit {
+ const item = source === 'native' ? { id, kind: 'assistant-message' as const, contentParts: [{ kind: 'text' as const, text }] } : message(id, text)
+ return { kind: 'history', reference: { ...reference, source, sourceHostId: reference.hostId }, page: {
+  ...reference, source, kind: 'text', revision: 'a'.repeat(64), availability: 'available', order: 'newest-first', budgetBytes: 16 * 1024 * 1024,
+  ...(source === 'native' ? { nativeSource: { providerId: 'generic', nativeSessionId } } : {}), items: [{ kind: 'item', item }], nextCursor: null
+ } }
+}
+// Measure the reader separately from React's per-row rendering and the Core wire codec.
+async function historyWindow() {
+ let search!: ReturnType<typeof useFocusHistorySearch>
+ function Reader() { search = useFocusHistorySearch('hidden needle', true); return null }
+ await act(async () => root.render(<Reader />))
+ return {
+  async read(hits: AgentMuxSearchHistoryHit[]) {
+   const cursor = search.result?.nextCursor
+   vi.mocked(api.search.query).mockResolvedValueOnce({ mode: 'history', query: 'hidden needle', scope: {}, hits,
+    budgetBytes: 16 * 1024 * 1024, nextCursor: 'page-' + vi.mocked(api.search.query).mock.calls.length,
+    coverage: { complete: false, examined: hits.length, completedSources: 0, totalSources: 2, remainingSources: 2, unavailable: [], unavailableCount: 0 } })
+   await act(async () => cursor ? search.more() : search.start())
+   expect(vi.mocked(api.search.query).mock.lastCall![0].cursor).toBe(cursor)
+   return search.result!
+  },
+  expandFirst: () => act(async () => search.expand(focusHistoryHitKey(search.result!.hits[0]!), true))
+ }
+}
+it.each([['native', 90], ['captured', 200]] as const)('bounds %s identity work by the retained window plus each incoming batch', async (kind, limit) => {
+ const window = await historyWindow()
+ const encode = vi.spyOn(JSON, 'stringify')
+ for (let batch = 0; batch < 30; batch++) {
+  encode.mockClear()
+  const result = await window.read(Array.from({ length: 8 }, (_, i) => originalHit(kind, String(batch * 8 + i))))
+  const keys = encode.mock.calls.filter(([v]) => Array.isArray(v) && v.length === 6 && v[0] === reference.hostId && v[1] === reference.agentSessionId)
+  const total = (batch + 1) * 8, retained = Math.min(total, limit)
+  expect(result.hits.map(h => h.entry.item.id)).toEqual(Array.from({ length: retained }, (_, i) => String(total - retained + i)))
+  expect([result.matched, result.trimmed]).toEqual([total, total - retained])
+  expect(keys.length).toBeGreaterThan(0)
+  expect(keys.length).toBeLessThanOrEqual(Math.min(total, limit + 8))
+ }
+ expect(api.search.query).toHaveBeenCalledTimes(30)
+})
+it('deduplicates by exact original source and retains order across both quotas with an expanded item', async () => {
+ const window = await historyWindow(), native = originalHit('native', 'same'), captured = originalHit('captured', 'same')
+ const first = await window.read([native, captured, originalHit('native', 'same', 'hidden needle', 'OtherNative'), native])
+ expect(first.hits.map(hit => hit.nativeSource?.nativeSessionId)).toEqual(['OriginalNative', undefined, 'OtherNative'])
+ await window.expandFirst()
+ let result = await window.read([native, captured])
+ expect(result.matched).toBe(3)
+ const incoming = Array.from({ length: 105 }, (_, i) => [originalHit('captured', 'a' + i), originalHit('native', String(i)), originalHit('captured', 'b' + i)]).flat()
+ for (let i = 0; i < incoming.length; i += 8) result = await window.read(incoming.slice(i, i + 8))
+ expect(result.hits[0]).toBe(first.hits[0])
+ expect([result.matched, result.trimmed]).toEqual([318, 27])
+ expect(result.hits.slice(1).map(h => h.entry)).toEqual(incoming.filter((hit, i) => i >= (hit.reference.source === 'native' ? 45 : 15)).map(h => h.page.items[0]))
+})
+it('uses the UTF-8 byte limit after source quotas and keeps a whole oversized original beside the expanded record', async () => {
+ const window = await historyWindow()
+ const first = await window.read([originalHit('native', 'open'), originalHit('captured', 'small')])
+ await window.expandFirst()
+ const text = '界'.repeat(2 * 1024 * 1024)
+ const pair = await window.read([originalHit('native', 'earlier', text), originalHit('captured', 'later', text)])
+ expect(pair.hits.map(h => h.entry.item.id)).toEqual(['open', 'later'])
+ const large = originalHit('captured', 'oversized', text + text)
+ const last = await window.read([large])
+ expect(last.hits.map(h => h.entry)).toEqual([first.hits[0]!.entry, large.page.items[0]])
+ expect(last.hits[1]!.entry).toBe(large.page.items[0])
+ expect([last.matched, last.trimmed]).toEqual([5, 3])
+})
 it('bounds repeated continuation by the original Focus reading budget while preserving the expanded record', async () => {
  items = Array.from({ length: 250 }, (_, i) => message('bounded-' + i, 'hidden needle ' + 'x'.repeat(80 * 1024)))
  await query('hidden needle'); await enter(); await settle()
