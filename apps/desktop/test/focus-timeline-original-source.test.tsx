@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { recordTotal, scanRecords, scrollRecords } from './helpers/focus-conversation-list'
 import { act, createElement } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -197,15 +198,15 @@ it('continues the original historical read on the fresh view after replacing the
     return dom.render(createElement(RecentFocusTimeline, { contexts: [context], entries: [], currentSessionId: context.id,
       currentContext: context, onSelect: vi.fn(), catalogue: catalogue([]) }))
   }
-  const visible = () => document.querySelectorAll('.recent-focus__input-reader [data-conversation-record-id]').length
   await render(first)
   await showSources()
   async function readWindow(port: typeof first) {
     const reads = port.readAgentConversation.mock
     await h.wait(() => {
-      expect(visible()).toBe(130)
+      expect(recordTotal()).toBe(130)
       expect(reads.settledResults.at(-1)).toMatchObject({ type: 'fulfilled', value: { window: { itemCount: 130 } } })
     })
+    expect(await scanRecords(button => button.dataset.recordRawId)).toEqual(Array.from({ length: 130 }, (_, i) => i ? `other-0-${i}` : 'other-0'))
     const pages: AgentConversationReadPage[] = await Promise.all(reads.results.map(result => result.value))
     expect(reads.calls[0]![0].cursor).toBeUndefined()
     // An empty source can win the opening race. Its continuation still
@@ -385,7 +386,8 @@ it('pins only the original Runtime when 17 readers share the same Host, Session 
   expect(ports[0]!.releaseConversationView).not.toHaveBeenCalled()
   // A new latest frame outside this record must not be held by the other Runtime's pin.
   await render(fresh)
-  await h.wait(() => expect(document.querySelectorAll('.recent-focus__input-reader [data-conversation-record-id]')).toHaveLength(130))
+  await h.wait(() => expect(recordTotal()).toBe(130))
+  expect(await scanRecords(button => button.dataset.recordRawId)).toEqual(Array.from({ length: 130 }, (_, i) => i ? `other-0-${i}` : 'other-0'))
   expect(fresh.readAgentConversation).toHaveBeenCalled()
   expect(body()).toBe(original)
   expect(selection.getRangeAt(0)).toBe(range)
@@ -400,6 +402,10 @@ it('pins only the original Runtime when 17 readers share the same Host, Session 
   expect(group.length).toBeGreaterThan(1)
   await act(async () => group[1]!.click())
   expect(body()?.dataset.recordPreviewId).toBe(group[1]!.dataset.conversationRecordId)
+  const groupEnd = await scrollRecords(recordTotal() - 1)
+  expect(body()?.dataset.recordPreviewId).toBe(group[1]!.dataset.conversationRecordId)
+  await act(async () => groupEnd.click())
+  expect(body()?.dataset.recordPreviewId).toBe(groupEnd.dataset.conversationRecordId)
   expect(recipient()).toContain('Runtime 16')
 })
 
