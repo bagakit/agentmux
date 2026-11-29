@@ -32,24 +32,31 @@ export function queuedPromptNativeResult(record: AgentPromptSubmissionRecord, so
       queuedSubmissionId: claim.native.queuedSubmissionId, nativeRecordId: input.id } }
 }
 
+/** Only a turn named by this ACK can be looked up in Session metadata. */
+export function nativeAckTurnId(record: AgentPromptSubmissionRecord): string | undefined {
+  const claim = record.admission
+  return claim?.transport === 'native' && claim.native.outcome === 'admitted' && claim.acknowledged
+    ? claim.native.turnId : undefined
+}
+
 /** Original native ACK only. Latest activity, Hook admission and semanticIdle are not input consumption. */
 export function promptNativeResult(record: AgentPromptSubmissionRecord, session: AgentMuxStoredAgentSession): AgentPromptNativeResult {
   const claim = record.admission, key = claim?.inputKey
   if (!claim?.intent || !key) return { state: 'unknown', reason: 'not-recorded' }
   if (claim.transport !== 'native') return { state: 'unsupported', reason: 'uncorrelated-carrier' }
-  const plan = claim.native.plan, source = session.nativeHandle
-  if (claim.native.outcome !== 'admitted' || !claim.acknowledged || !claim.native.turnId || !plan.clientCorrelation ||
+  const plan = claim.native.plan, source = session.nativeHandle, turnId = nativeAckTurnId(record)
+  if (!turnId || !plan.clientCorrelation ||
       !dequal(nativeInputCorrelationKey(plan.clientCorrelation), key) || !dequal(claim.intent.plan, plan) ||
       !record.nativeSource || !sameNativeHandle(record.nativeSource.nativeHandle, source) || record.nativeSource.actorId !== plan.actorId ||
       session.nativeActor && session.nativeActor.actorId !== plan.actorId ||
       record.run.runId !== session.run.runId || source?.kind !== 'provider' || plan.threadId !== source.sessionId ||
       plan.sourceId !== nativeInputSourceId({ providerId: session.providerId, nativeSessionId: source.sessionId }))
     return { state: 'unknown', reason: 'native-input-unconfirmed' }
-  const end = agentNativeTurnEnd(session, claim.native.turnId)
+  const end = agentNativeTurnEnd(session, turnId)
   if (!end?.endReason || !['completed', 'failed', 'interrupted'].includes(end.endReason))
     return { state: 'unknown', reason: 'native-outcome-unconfirmed' }
   return { state: end.endReason as 'completed' | 'failed' | 'interrupted', run: { ...record.run }, promptSubmissionId: claim.submissionId!,
-    sourceId: plan.sourceId, nativeSessionId: source.sessionId, nativeTurnId: claim.native.turnId,
+    sourceId: plan.sourceId, nativeSessionId: source.sessionId, nativeTurnId: turnId,
     recordId: end.recordId, observedAt: end.observedAt,
     ...(end.nativeObservedAt === undefined ? {} : { nativeObservedAt: end.nativeObservedAt }),
     ...(end.sequence === undefined ? {} : { sequence: end.sequence }),

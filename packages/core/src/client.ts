@@ -203,7 +203,7 @@ import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentP
 import { parseScheduledPromptHistoryRequest } from './scheduled-prompt-history.js'
 import type { ScheduledPromptHistoryRequest, ScheduledPromptHistory } from './scheduled-prompt-history-contract.js'
 import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
-import { finalPromptNativeResult, promptNativeResult, queuedPromptNativeResult } from './prompt-native-result.js'
+import { finalPromptNativeResult, nativeAckTurnId, promptNativeResult, queuedPromptNativeResult } from './prompt-native-result.js'
 import { transitionAgentSemanticStatus, activityEvidenceSupersedes, nextActivityEvidenceRevision } from './agent-semantic-state.js'
 import { agentEvidenceStale, observeAgent, currentAgentSemanticStatus, isAgentActivityStatusSource } from './agent-status-freshness.js';
 import { runDisplayState } from './agent-run-status.js'
@@ -8552,7 +8552,7 @@ export class AgentMuxClient {
       key = validateAgentPromptInputKey(key)
       const original = await this.store.readPromptAdmission(key.agentSessionId, key.expectedRun, agentPromptInputId(key))
       if (original?.admission?.inputKey && !isDeepStrictEqual(original.admission.inputKey, key)) throw new AgentMuxError('The input key names another original producer.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-      if (original?.admission?.transport === 'native' && original.nativeSource && !finalPromptNativeResult(original.nativeResult)) {
+      if (original?.nativeSource && !finalPromptNativeResult(original.nativeResult) && nativeAckTurnId(original)) {
         try {
           const session = await this.store.readMetadata(key.agentSessionId)
           const result = session && promptNativeResult(original, session)
