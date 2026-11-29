@@ -82,21 +82,39 @@ function focusSpeakerMetadata(ids: readonly string[]) {
   return new Map(ids.map(id => [id, currentConversationSpeakerMetadata(id, { sessions: state.sessions, config: state.config, workspaces: state.config?.workspaces ?? [], agentNames: state.agentNames, timelines: state.timelines, scratchTopicSnapshots: state.scratchTopicSnapshots, spaceObjectIcons: state.spaceObjectIcons })]))
 }
 
+function focusSpeakerResolver(selfLabel: string, profiles?: ReturnType<typeof useChannelActorProfiles>, metadataById?: ReturnType<typeof focusSpeakerMetadata>): FocusDescribeSpeaker {
+  const original = createSpeakerResolver({ selfLabel, lookupExternal: author => profiles?.get(channelProfileKey(author)), lookupAgent: id => {
+    const metadata = metadataById?.get(id)
+    return metadata ? { ...metadata, readDetails: () => {
+      const current = useAppStore.getState()
+      return currentConversationSenderDetails(id, { sessions: current.sessions, config: current.config, workspaces: current.config?.workspaces ?? [], agentNames: current.agentNames, timelines: current.timelines, scratchTopicSnapshots: current.scratchTopicSnapshots, spaceObjectIcons: current.spaceObjectIcons, demands: current.demands })
+    } } : undefined
+  } })
+  // Shared ConversationMessage already accepts an avatar ReactNode; Space facts stay Desktop-owned.
+  return speaker => {
+    if (speaker.role === 'unknown' && !speaker.nativeCollaboration) return { name: 'Author unknown' }
+    const described = original(speaker)
+    const mote = speaker.role === 'agent' ? metadataById?.get(speaker.id)?.mote : undefined
+    return mote ? { ...described, mote, avatar: <ConversationMessageAvatar speaker={speaker} name={described.name} mote={mote}
+      providerId={described.providerId} project={described.project} /> } : described
+  }
+}
+
 // Subscribe only to the canonical authors in this mounted input surface. Session
 // output/status and other senders cannot re-render it or start avatar reads.
-function useFocusSpeakerResolver(messages: readonly ConversationRecord[], visible: boolean, originalSource = false): FocusDescribeSpeaker {
-  const external = useMemo(() => (originalSource ? [] : messages).flatMap(message => message.author?.kind === 'external' ? [message.author] : []), [messages, originalSource])
+function useFocusSpeakerResolver(messages: readonly ConversationRecord[], visible: boolean): FocusDescribeSpeaker {
+  const external = useMemo(() => messages.flatMap(message => message.author?.kind === 'external' ? [message.author] : []), [messages])
   const owner = useMemo(() => {
     const records = messages.filter(message => message.author?.kind === 'external'), first = records[0]
     return first?.executionHostId && first.sourceHostId && records.every(record => record.executionHostId === first.executionHostId && record.sourceHostId === first.sourceHostId)
       ? { hostId: first.executionHostId, sourceHostId: first.sourceHostId } : undefined
   }, [messages])
   const profiles = useChannelActorProfiles(external, owner, visible)
-  const ids = useMemo(() => [...new Set((originalSource ? [] : messages).flatMap(message => message.speaker?.role === 'agent' ? [message.speaker.id] : []))], [messages, originalSource])
+  const ids = useMemo(() => [...new Set(messages.flatMap(message => message.speaker?.role === 'agent' ? [message.speaker.id] : []))], [messages])
   const selectFacts = useMemo(() => {
     let previous: unknown[] = [], result: unknown[] = []
     return (state: ReturnType<typeof useAppStore.getState>) => {
-      if (originalSource) return []
+      if (!ids.length) return result
       const sessions = sessionPresentationById(state.sessions)
       const inputs = [state.config, state.scratchTopicSnapshots, state.spaceObjectIcons, ...ids.flatMap(id => {
         const session = sessions.get(id)
@@ -114,32 +132,23 @@ function useFocusSpeakerResolver(messages: readonly ConversationRecord[], visibl
       })
       return result
     }
-  }, [ids, originalSource])
+  }, [ids])
   const facts = useAppStore(useShallow(selectFacts))
   const selfLabel = useConversationSelfLabel()
   return useMemo(() => {
-    const metadataById = ids.length ? focusSpeakerMetadata(ids) : new Map<string, ReturnType<typeof currentConversationSpeakerMetadata>>()
-    const original = createSpeakerResolver({ selfLabel, lookupExternal: author => profiles.get(channelProfileKey(author)), lookupAgent: id => {
-      const metadata = metadataById.get(id)
-      return metadata ? { ...metadata, readDetails: () => {
-        const current = useAppStore.getState()
-        return currentConversationSenderDetails(id, { sessions: current.sessions, config: current.config, workspaces: current.config?.workspaces ?? [], agentNames: current.agentNames, timelines: current.timelines, scratchTopicSnapshots: current.scratchTopicSnapshots, spaceObjectIcons: current.spaceObjectIcons, demands: current.demands })
-      } } : undefined
-    } })
-    // Shared ConversationMessage already accepts an avatar ReactNode; Space facts stay Desktop-owned.
-    return speaker => {
-      if (speaker.role === 'unknown' && !speaker.nativeCollaboration) return { name: 'Author unknown' }
-      const described = original(speaker)
-      const mote = speaker.role === 'agent' ? metadataById.get(speaker.id)?.mote : undefined
-      return mote ? { ...described, mote, avatar: <ConversationMessageAvatar speaker={speaker} name={described.name} mote={mote}
-        providerId={described.providerId} project={described.project} /> } : described
-    }
+    return focusSpeakerResolver(selfLabel, profiles, ids.length ? focusSpeakerMetadata(ids) : undefined)
   }, [ids, facts, profiles, selfLabel])
 }
 
 type LatestInputs = { messages: readonly ConversationRecord[]; loading: boolean; error: Error | null; observationError: Error | null; windowFrozen: boolean; windowIncomplete: boolean; refresh(): Promise<void> }
 const EMPTY_LATEST_INPUTS: LatestInputs = { messages: [], loading: false, error: null, observationError: null, windowFrozen: false, windowIncomplete: false, refresh: async () => {} }
 type PreviewOrigin = { scope: string; runtimeId: string | null | undefined; presentationReference: SessionHistoryReference }
+function originalRecipient(contexts: readonly FocusContext[], origin: PreviewOrigin, message: ConversationRecord) {
+  const { hostId, agentSessionId } = origin.presentationReference
+  return contexts.find(context => context.id === agentSessionId && context.hostId === hostId &&
+    context.access?.identity.runtimeId === origin.runtimeId && (!context.access || context.access.identity.agentSessionId === message.agentSessionId))
+}
+
 type NativeWindow = {
   scope: string; reference: SessionHistoryReference | undefined
   port?: ConversationReadApi; runtimeId?: string | null | undefined; presentationReference?: SessionHistoryReference | undefined
@@ -306,12 +315,13 @@ function createTrackAgentSelector(sessionId: string, now: number) {
   }
 }
 
-const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMessages, recordedMessageTracks, retainedWork, observeWork, observing, window, now, scaleWidth, lanePath, laneProject, laneSummary, time, onSelect, onPreview, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence }: {
+const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMessages, mountedMessages, recordedMessageTracks, retainedWork, observeWork, observing, window, now, scaleWidth, lanePath, laneProject, laneSummary, time, onSelect, onPreview, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence }: {
   track: FocusTimelineTrack; selected: boolean; window: FocusTimeWindow; now: number; scaleWidth: number
   onEvent(trackKey: string, key: string, facts: FocusTimelineEventFacts, target: HTMLElement, immediate?: boolean): void
   onEventChanged(trackKey: string): void
   onCurrentPresence(present: boolean): void
   nativeMessages?: readonly ConversationRecord[] | undefined
+  mountedMessages: boolean
   recordedMessageTracks?: ReadonlyMap<string, string> | undefined
   retainedWork?: FocusWorkFacts | undefined
   observing: boolean
@@ -325,7 +335,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   const { clock, dateClock } = time
   const { current: context, segments, identity, sessionId } = track
   const gutter = useRef<HTMLSpanElement>(null)
-  const originalSource = !!context?.access
+  const originalSource = !!context?.access || mountedMessages
   const trackHost = context?.hostId ?? track.inputReference?.hostId ?? identity?.hostId
   const localIdentity = useAppStore(state => observing && !originalSource && trackHost !== undefined &&
     sessionPresentationById(state.sessions).get(sessionId)?.hostId === trackHost)
@@ -361,7 +371,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   // Same-fact window replies must not cancel a pending hover. Only the displayed group's facts matter.
   const messageGroupVersion = useMemo(() => JSON.stringify(messageGroups.map(group => [group.startAt, group.endAt,
     group.records.map(record => [record.id, record.role, record.author?.kind, Boolean(record.input)])])), [messageGroups])
-  const describeMessageSpeaker = useFocusSpeakerResolver(messages, observing, originalSource)
+  const describeMessageSpeaker = useFocusSpeakerResolver(originalSource ? EMPTY_LATEST_INPUTS.messages : messages, observing)
   const position = focusTimePosition(now, window)
   const liveNow = context?.processState === 'running' && position >= 0 && position <= 100
   const activitySemantic = agent?.activity ?? context?.activitySemantic
@@ -518,7 +528,7 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, registered, c
   onCurrentPresence(present: boolean): void
   onEvent(trackKey: string, key: string, facts: FocusTimelineEventFacts, target: HTMLElement, immediate?: boolean): void
   onEventChanged(trackKey: string): void
-  messagesByTrack: ReadonlyMap<string, readonly ConversationRecord[]>; messagesByReference: ReadonlyMap<string, readonly ConversationRecord[]>
+  messagesByTrack: ReadonlyMap<string, { messages: readonly ConversationRecord[]; runtimeId: string | null | undefined }>; messagesByReference: ReadonlyMap<string, readonly ConversationRecord[]>
   recordedMessageTracks: ReadonlyMap<string, ReadonlyMap<string, string>>
   workByReference: ReadonlyMap<string, FocusWorkFacts>
   observing: boolean
@@ -547,7 +557,8 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, registered, c
     <div className="recent-focus__project-tracks" data-collapsed={collapsed} inert={collapsed} aria-hidden={collapsed || undefined}>
       {project.tracks.map(track => {
         const lane = track.current ? lanesByContext.get(focusContextIdentityKey(track.current.hostId, track.sessionId)) : undefined
-        return <FocusTimeTrack key={track.key} track={track} selected={!!track.current && track.sessionId === currentContext?.id && track.current.hostId === currentContext.hostId} onEvent={onEvent} onEventChanged={onEventChanged} onCurrentPresence={onCurrentPresence} recordedMessageTracks={recordedMessageTracks.get(JSON.stringify([track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId, track.sessionId]))} retainedWork={workByReference.get(JSON.stringify([track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId, track.sessionId]))} observeWork={observeWork} observing={observing && !collapsed} nativeMessages={track.current ? messagesByReference.get(JSON.stringify([track.current.hostId, track.sessionId])) : messagesByTrack.get(track.key)} window={window} now={now} scaleWidth={scaleWidth} lanePath={lane?.labels.slice(1).join(' / ')} laneProject={lane?.labels[0]} laneSummary={lane?.summary} time={time} onSelect={onSelect} onPreview={onPreview} onDismiss={onDismiss} onInspect={onInspect} onInspectWork={onInspectWork} onPresence={observePresence} />
+        const prior = !track.current ? messagesByTrack.get(track.key) : undefined
+        return <FocusTimeTrack key={track.key} track={track} selected={!!track.current && track.sessionId === currentContext?.id && track.current.hostId === currentContext.hostId} onEvent={onEvent} onEventChanged={onEventChanged} onCurrentPresence={onCurrentPresence} recordedMessageTracks={recordedMessageTracks.get(JSON.stringify([track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId, track.sessionId]))} retainedWork={workByReference.get(JSON.stringify([track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId, track.sessionId]))} observeWork={observeWork} observing={observing && !collapsed} nativeMessages={track.current ? messagesByReference.get(JSON.stringify([track.current.hostId, track.sessionId])) : prior?.messages} mountedMessages={prior?.runtimeId !== undefined} window={window} now={now} scaleWidth={scaleWidth} lanePath={lane?.labels.slice(1).join(' / ')} laneProject={lane?.labels[0]} laneSummary={lane?.summary} time={time} onSelect={onSelect} onPreview={onPreview} onDismiss={onDismiss} onInspect={onInspect} onInspectWork={onInspectWork} onPresence={observePresence} />
       })}
     </div>
   </section>
@@ -980,14 +991,14 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     return result
   }, [readSources])
   const readInputTracks = useMemo(() => {
-    const result = new Map<string, ReturnType<typeof resolveFocusInputTrack> & { reference: SessionHistoryReference; messages: readonly ConversationRecord[]; work: FocusWorkFacts | null }>()
+    const result = new Map<string, ReturnType<typeof resolveFocusInputTrack> & { reference: SessionHistoryReference; messages: readonly ConversationRecord[]; runtimeId: string | null | undefined; work: FocusWorkFacts | null }>()
     const remember = (source: typeof readSources[number], identity: AgentFocusHistoryIdentity | undefined, messages: readonly ConversationRecord[]) => {
       const key = focusTimelineTrackKey(source.reference.agentSessionId, identity, source.reference.hostId), before = result.get(key)
       // Empty work-only partitions cannot replace previously read inputs. IDs
       // come from the public projector; body/time are never deduplication keys.
       const combined = [...(before?.messages ?? []), ...messages]
       const ids = new Set<string>()
-      result.set(key, { sessionId: source.reference.agentSessionId, key, identity, reference: source.reference,
+      result.set(key, { sessionId: source.reference.agentSessionId, key, identity, reference: source.reference, runtimeId: before?.messages.length ? before.runtimeId : source.runtimeId,
         messages: combined.filter(item => { if (ids.has(item.id)) return false; ids.add(item.id); return true }), work: source.work ?? before?.work ?? null })
     }
     for (const source of readSources) {
@@ -1023,7 +1034,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
       const { contexts, selectContext } = previewTargets.current
       previewFocusIntent.current = interactive
       // Resolve the original presentation of the record's recipient, never its author or a same-ID Host.
-      const recipient = interactive && origin && contexts.find(context => context.hostId === origin.presentationReference.hostId && context.id === origin.presentationReference.agentSessionId)
+      const recipient = interactive && origin && originalRecipient(contexts, origin, message)
       // Selecting the recipient can replace this marker in the same commit.
       const initialBounds = recipient ? target.getBoundingClientRect() : undefined
       setPreview(current => !interactive && current?.interactive ? current : { message, interactive, anchor: target, initialBounds, records, origin })
@@ -1032,7 +1043,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     if (interactive || immediate) open()
     else { previewTimers.current.messageId = message.id; previewTimers.current.open = setTimeout(open, 180) }
   }, [cancelPreviewIntent])
-  const messagesByTrack = useMemo(() => new Map(readInputTracks.map(source => [source.key, source.messages])), [readInputTracks])
+  const messagesByTrack = useMemo(() => new Map(readInputTracks.map(source => [source.key, source])), [readInputTracks])
   // Presentation routing of existing bounded records, not another fact store.
   // A read input gets one observed/unknown track even while its Session is live.
   const recordedMessageTracks = useMemo(() => {
@@ -1115,15 +1126,25 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const position = focusTimePosition(now, range)
   const previewRecordStart = preview?.records ? Math.min(...preview.records.map(record => record.recordedAt!)) : undefined
   const previewRecordEnd = preview?.records ? Math.max(...preview.records.map(record => record.recordedAt!)) : undefined
-  const previewReference = preview?.origin?.presentationReference
-  const previewContext = preview?.message ? contexts.find(context => context.id === (previewReference?.agentSessionId ?? preview.message!.agentSessionId) && context.hostId === (previewReference?.hostId ?? preview.message!.executionHostId)) : inputContext
+  const previewContext = preview?.message ? preview.origin && originalRecipient(contexts, preview.origin, preview.message) : inputContext
+  const localPreview = preview?.origin !== undefined && preview.origin.runtimeId === undefined
   const inputName = inputContext?.name ?? listedSources.find(choice => choice.id === inputKey)?.name
   const previewSpeaker = preview?.message ? preview.message.speaker : undefined
   const senderId = previewSpeaker?.role === 'agent' ? previewSpeaker.id : undefined
-  const sender = senderId && !previewContext?.access ? contexts.find(context => context.id === senderId && context.kind === 'agent') : undefined
+  const sender = senderId && localPreview ? contexts.find(context => !context.access && context.id === senderId && context.kind === 'agent') : undefined
   const senderLane = sender ? lanesByContext.get(focusContextIdentityKey(sender.hostId, sender.id)) : undefined
-  const previewMessages = useMemo(() => preview?.message ? [...inputMessages, preview.message] : inputMessages, [inputMessages, preview?.message])
-  const describePreviewSpeaker = useFocusSpeakerResolver(previewMessages, documentVisible && Boolean(preview && !preview.event), !!previewContext?.access)
+  // One local subscription covers only the authors actually presented by this
+  // window. A pinned record and the current menu can belong to different Runtimes.
+  const localMessages = useMemo(() => {
+    if (!preview || preview.event) return EMPTY_LATEST_INPUTS.messages
+    if (preview.records) return localPreview ? preview.records : EMPTY_LATEST_INPUTS.messages
+    const listed = readerOpen && !access ? inputMessages : EMPTY_LATEST_INPUTS.messages
+    return localPreview && preview.message ? [...listed, preview.message] : listed
+  }, [preview, localPreview, readerOpen, access, inputMessages])
+  const describeLocal = useFocusSpeakerResolver(localMessages, documentVisible)
+  const selfLabel = useConversationSelfLabel()
+  const describeRecorded = useMemo(() => focusSpeakerResolver(selfLabel), [selfLabel])
+  const describePreviewSpeaker = localPreview ? describeLocal : describeRecorded
   const inspectWindow = (next: number | null) => { setAnchor(next); setObservation(null); setDateDraft(null); setDateError(null); setDateChoice(null) }
   const inspectDate = (value: string) => {
     setDateDraft(value); setDateChoice(null)
@@ -1218,6 +1239,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         coverage: `${preview.records.length} records ${previewRecordStart === previewRecordEnd ? `at ${time.detailed(previewRecordStart!)}` : `from ${time.detailed(previewRecordStart!)} through ${time.detailed(previewRecordEnd!)}`}. Original source order; select a record to read it.`, error: null,
         onMessage: (message: ConversationRecord) => setPreview(current => current ? { ...current, message } : current)
       } } : readerOpen ? { reader: {
+        describeSpeaker: access ? describeRecorded : describeLocal,
+        selectedId: preview.origin?.scope === readingScope ? preview.message?.id : undefined,
         contexts: listedSources, contextId: inputSource && inputKey ? inputKey : null, messages: inputMessages,
         sourceCoverage: catalogue.loading ? 'Discovering retained conversation sources…' : `${listedSources.length} of ${sources.size} sources listed. ${nativeWindow.window.sourceCount} sources read in this window${nativeWindow.window.trimmed ? ' · Older read records or sources were released to keep this window bounded' : ''}. Sources not yet read are not evidence of no records.`,
         sourceError: catalogue.error, onRefreshSources: catalogue.refresh,

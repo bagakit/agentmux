@@ -28,6 +28,8 @@ export type FocusMessageReader = {
   serviceNotice?: string | null
 } & ({ selectionOnly: true } | {
   selectionOnly?: false
+  describeSpeaker: FocusDescribeSpeaker
+  selectedId: string | undefined
   contexts: readonly { id: string; name: string; workspaceName: string; details?: string }[]; contextId: string | null; canContinue: boolean
   onContext(id: string): void; onContinue(): void; onRefresh(): void
   sourceCoverage?: string; sourceError?: string | null; onMoreSources?: (() => void) | undefined; onRefreshSources?: () => void
@@ -199,10 +201,10 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
       {!reader.selectionOnly ? <div className="recent-focus__input-actions"><button type="button" disabled={reader.loading || !reader.canContinue} onClick={reader.onContinue}>Read earlier records</button><button type="button" disabled={reader.loading} onClick={reader.onRefresh}>{reader.windowFrozen ? 'Read latest records' : 'Refresh source'}</button></div> : null}
       <div className="recent-focus__input-list" aria-label="Available conversation records">{reader.messages.map(item => {
         const itemSpeaker = item.speaker!
-        const itemIdentity = describeSpeaker(itemSpeaker)
+        const itemIdentity = (reader.selectionOnly ? describeSpeaker : reader.describeSpeaker)(itemSpeaker)
         const authorLabel = itemSpeaker.nativeCollaboration ? `Native collaboration from ${itemIdentity.name}` : item.role === 'interaction' ? 'Recorded interaction' : item.role === 'observation' ? COLLECTED_REPLY_TITLE : itemSpeaker.role === 'external' ? `External message from ${itemIdentity.name}` : itemSpeaker.role === 'system' ? `System message from ${itemSpeaker.id}` : itemSpeaker.role === 'human' ? 'Human message' : itemSpeaker.role === 'agent' ? `${item.kind === 'assistant-message' ? 'Agent reply' : 'Agent input'} from ${itemIdentity.name} · Sender ${itemSpeaker.id}` : 'Input, sender not recorded'
         const excerpt = item.content || (item.kind === 'system-message' ? 'System message with resources' : 'Input with resources')
-        return <button type="button" key={item.id} data-input-message-id={item.input?.id} data-input-source={item.input?.source.kind} data-conversation-record-id={item.id} data-conversation-role={item.role} data-record-kind={item.kind} data-record-source={item.source.kind} data-record-raw-id={item.rawId} data-conversation-item-ref={conversationItemRef(item) ? JSON.stringify(conversationItemRef(item)) : undefined} data-message-author={itemSpeaker.role} aria-label={`${authorLabel}: ${excerpt}`} aria-pressed={message?.id === item.id} onClick={() => reader.onMessage(item)}>
+        return <button type="button" key={item.id} data-input-message-id={item.input?.id} data-input-source={item.input?.source.kind} data-conversation-record-id={item.id} data-conversation-role={item.role} data-record-kind={item.kind} data-record-source={item.source.kind} data-record-raw-id={item.rawId} data-conversation-item-ref={conversationItemRef(item) ? JSON.stringify(conversationItemRef(item)) : undefined} data-message-author={itemSpeaker.role} aria-label={`${authorLabel}: ${excerpt}`} aria-pressed={(reader.selectionOnly ? message?.id : reader.selectedId) === item.id} onClick={() => reader.onMessage(item)}>
           <ConversationSpeakerAvatar speaker={itemSpeaker} name={itemIdentity.name} channelProfile={itemIdentity.channelProfile} mote={itemIdentity.mote} {...(itemIdentity.providerId ? { providerId: itemIdentity.providerId } : {})} size={12} /><span>{excerpt}</span><small title={describeConversationRecordSource(item).title}>{describeConversationRecordSource(item).caption} · {item.recordedAt === undefined || !Number.isFinite(item.recordedAt) ? 'Time unknown' : time.dateClock(item.recordedAt)}</small>
         </button>
       })}</div>
