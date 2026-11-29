@@ -164,6 +164,77 @@ it('a ready source completes fragments and its next cut while a hidden view rele
   } finally { held.resolve(); await opening.catch(() => {}); await watch.dispose() }
 })
 
+it('refreshSources resamples both accepted cuts while the other reader still awaits native', async () => {
+  const f = await fixture(); await captured(f, 'captured-first')
+  const base = await frame(f)
+  const request = { ...f.ref, view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint }
+  const provider = f.client.providers.get('claude'), nativeRead = provider.readConversationChanges!.bind(provider)
+  const held = Promise.withResolvers<void>(), sampled = Promise.withResolvers<void>()
+  const readNative = vi.spyOn(provider, 'readConversationChanges').mockImplementation(async input => {
+    await observeRead(held.promise, input.signal)
+    return nativeRead(input)
+  })
+  const original = f.store.readCapturedHistory.bind(f.store)
+  const readCaptured = vi.spyOn(f.store, 'readCapturedHistory').mockImplementationOnce(async (...args) => {
+    const page = await original(...args)
+    sampled.resolve()
+    return page
+  })
+  const peer = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.server.path } })
+  const pending = peer.call('agent.conversation.changes', request)
+    .then(page => ({ page, code: undefined }), error => ({ page: undefined, code: error.code }))
+  try {
+    await sampled.promise
+    const signal = readNative.mock.calls[0]![0].signal
+    expect(signal?.aborted).toBe(false)
+    await appendFile(f.path, jsonl([native('new-native')]))
+    await captured(f, 'captured-second')
+    const fresh = await f.rpc.call('agent.conversation.changes', { ...request, refreshSources: true }, { signal: AbortSignal.timeout(1500) })
+    const next = consumeConversationWindowPage(fresh, undefined, base)
+    if (next.kind !== 'complete') throw Error('The refreshed original frame must complete')
+    expect(fresh.more).toBe(true)
+    expect(next.snapshot.window).toMatchObject({ id: base.window.id, revision: base.window.revision + 1 })
+    expect(ids(next.snapshot).sort()).toEqual(['captured-first', 'captured-second', 'retained-native'])
+    expect(cut(next.snapshot, 'native')).toEqual(cut(base, 'native'))
+    expect(cut(next.snapshot, 'captured')).not.toEqual(cut(base, 'captured'))
+    expect(readNative).toHaveBeenCalledTimes(2); expect(readCaptured).toHaveBeenCalledTimes(2)
+    expect(signal?.aborted).toBe(false)
+    held.resolve()
+    const result = await pending
+    if (result.page) expect(consumeConversationWindowPage(result.page, undefined, base)).toMatchObject({ kind: 'complete', snapshot: { window: { id: base.window.id } } })
+    else expect(result.code).toBe('AGENT_CONVERSATION_VIEW_EXPIRED')
+    untouched(f)
+  } finally { held.resolve(); await pending; await peer.dispose() }
+})
+
+it('refreshSources bypasses a frozen response while its original cursor replays without another source read', async () => {
+  const f = await fixture(); await captured(f, 'retained-captured')
+  const base = await frame(f)
+  const request = { ...f.ref, view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint, maxBytes: 16 * 1024 }
+  const readNative = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
+  const readCaptured = vi.spyOn(f.store, 'readCapturedHistory')
+  const body = 'Frozen original content. '.repeat(1800)
+  await captured(f, 'captured-first', body)
+  const frozen = await f.rpc.call('agent.conversation.changes', { ...request, refreshSources: true })
+  expect(frozen.window.complete).toBe(false)
+  expect(frozen.items.some(item => item.kind === 'fragment')).toBe(true)
+  await captured(f, 'captured-second')
+  let page = await f.rpc.call('agent.conversation.changes', { ...request, refreshSources: true })
+  expect(page.window.itemCount).toBe(frozen.window.itemCount + 1)
+  expect(await f.rpc.call('agent.conversation.changes', { ...request, cursor: frozen.window.replay })).toEqual(frozen)
+  let result = consumeConversationWindowPage(page, undefined, base)
+  for (let count = 0; result.kind !== 'complete' && count < 16; count++) {
+    expect(page.nextCursor).toBeTruthy()
+    page = await f.rpc.call('agent.conversation.changes', { ...request, cursor: page.nextCursor! })
+    result = consumeConversationWindowPage(page, result.pending, base)
+  }
+  if (result.kind !== 'complete') throw Error('The original refreshed fragments did not complete')
+  expect(ids(result.snapshot).sort()).toEqual(['captured-first', 'captured-second', 'retained-captured', 'retained-native'])
+  expect(result.snapshot.units.flatMap(unit => unit.records).find(record => record.original.item.id === 'captured-first')?.original.item).toMatchObject({ content: body })
+  expect(readNative).toHaveBeenCalledTimes(2); expect(readCaptured).toHaveBeenCalledTimes(2)
+  untouched(f)
+})
+
 it('a same-cut no-op and watch disposal leave another original unary read attached', async () => {
   const f = await fixture(); await captured(f, 'retained-captured')
   const base = await frame(f)
