@@ -47,6 +47,17 @@ export function installTerminalOscHandlers(
       return true
     }
   ))
+  // Suppress only xterm's query callbacks across a replay boundary. Its
+  // display parser, real keyboard, mouse and focus events remain connected.
+  for (const id of [
+    { final: 'c' }, { prefix: '>', final: 'c' },
+    { final: 'n' }, { prefix: '?', final: 'n' },
+    { intermediates: '$', final: 'p' }, { prefix: '?', intermediates: '$', final: 'p' },
+    { prefix: '>', final: 'q' }, { prefix: '?', final: 'u' }
+  ]) disposables.push(terminal.parser.registerCsiHandler(id, () => framing.historicalCsi))
+  disposables.push(terminal.parser.registerCsiHandler(
+    { final: 't' }, ([option]) => framing.historicalCsi && (option === 14 || option === 16 || option === 18)
+  ))
   // DECRQSS: let xterm compute every supported status and unknown-status
   // response, but only for a complete, uninterrupted live DCS.
   disposables.push(terminal.parser.registerDcsHandler(

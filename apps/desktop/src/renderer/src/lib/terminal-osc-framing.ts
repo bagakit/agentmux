@@ -8,6 +8,21 @@ const BACKSLASH = 0x5c
 const OSC = 0x5d
 const DCS = 0x50
 
+// One write may finish a historical query and start a live one. A plain
+// '[' in text or an OSC payload does not start a new CSI batch.
+function liveCsiStart(data: Uint8Array, previous: number): number {
+  if ((previous === ESC && data[0] === 0x5b) || (previous === C1 && data[0] === 0x9b)) return 0
+  const escape = data.indexOf(ESC)
+  if (escape === 0) return 0
+  for (let i = data.indexOf(C1); i >= 0; i = data.indexOf(C1, i + 1)) {
+    if (data[i + 1] === 0x9b) return escape >= 0 && escape < i ? escape : i
+  }
+  for (let i = escape; i >= 0; i = data.indexOf(ESC, i + 1)) {
+    if (data[i + 1] === 0x5b) return escape
+  }
+  return -1
+}
+
 type Ending = 'osc' | 'dcs' | 'pending' | 'discard'
 type ScopeChange = { offset: number; ending: Ending }
 
@@ -21,6 +36,7 @@ export class TerminalOscFraming {
   private escaped = false
   private frame: 'osc' | 'dcs' | 'malformed' | undefined
   private afterCut = false
+  private csiFromHistory = false
   private ending: Ending = 'discard'
   private pending: (() => void) | undefined
   private heldDcsEscape = false
@@ -34,6 +50,7 @@ export class TerminalOscFraming {
     this.pending = undefined
     this.ending = 'discard'
     this.afterCut = true
+    this.csiFromHistory = true
   }
 
   dispose(): void {
@@ -41,6 +58,7 @@ export class TerminalOscFraming {
     this.breakContinuity()
   }
 
+  get historicalCsi(): boolean { return this.csiFromHistory }
   get completeDcs(): boolean { return this.ending === 'dcs' }
 
   effect(apply: () => void): void {
@@ -69,6 +87,15 @@ export class TerminalOscFraming {
       if (data[0] === BACKSLASH) apply()
     }
 
+    if (this.csiFromHistory) {
+      const start = liveCsiStart(data, this.previous)
+      if (start > 0) {
+        const suffix = data.subarray(start)
+        return this.write(terminal, data.subarray(0, start), live)
+          .then(() => this.retired ? undefined : this.write(terminal, suffix, live))
+      }
+      if (start === 0) this.csiFromHistory = false
+    }
     const changes = this.scan(data)
     if (this.heldDcsEscape) {
       if (data.length <= 1) return Promise.resolve()
