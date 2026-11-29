@@ -104,7 +104,8 @@ export async function owningBridge(actual?: { client: AgentMuxClient; store: Age
     }),
     session: { flushStorageData: flush, getStoragePath: () => root } })
   let release: () => Promise<void>
-  try { release = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: () => ({ current: { mode: 'prod', filePath: join(root, 'renderer', 'index.html') }, loading: null }), initialConfig: config, window: { setBackgroundColor: vi.fn(), id: 77, webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow, runtime,
+  const workbenchUserState = testWorkbenchUserState()
+  try { release = await registerIpc({ workbenchUserState, appDocumentSources: () => ({ current: { mode: 'prod', filePath: join(root, 'renderer', 'index.html') }, loading: null }), initialConfig: config, window: { setBackgroundColor: vi.fn(), id: 77, webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow, runtime,
     workbenchWindows: { setNativeOwner: () => () => {} } as Parameters<typeof registerIpc>[0]['workbenchWindows'],
     configStore: { get: async () => config, validate: (input: AppConfig) => input, save: async (input: AppConfig) => input } as unknown as ConfigStore,
     progressLoops: { pauseTarget, subscribe: () => () => {} } as never,
@@ -121,5 +122,5 @@ export async function owningBridge(actual?: { client: AgentMuxClient; store: Age
     return await handler!({ sender, senderFrame: mainFrame } as unknown as IpcMainInvokeEvent, ...structuredClone(values))
   })
   expect(bridge.api).not.toBeNull()
-  return { client, sender, flush, pauseTarget, dispose, runtime }
+  return { client, sender, flush, pauseTarget, dispose, runtime, workbenchUserState }
 }

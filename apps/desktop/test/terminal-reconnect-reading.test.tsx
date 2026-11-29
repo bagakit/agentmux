@@ -15,7 +15,7 @@ import { rendererPerformance } from '../src/renderer/src/lib/renderer-performanc
 import { clientIncidentDispatcher } from '../src/renderer/src/lib/client-incident-recorder'
 import { TERMINAL_REVEAL_DEADLINE_MS } from '../src/renderer/src/lib/terminal-reveal'
 import { createRunServiceProjection } from '../src/renderer/src/lib/run-service-projection'
-import { pruneTerminalRegionReading, type TerminalReadingPlacement } from '../src/renderer/src/lib/terminal-region-reading'
+import { attachTerminalReading, pruneTerminalRegionReading, type TerminalReadingPlacement } from '../src/renderer/src/lib/terminal-region-reading'
 import type { TerminalRegionReadingRecord } from '../src/shared/workbench-user-state'
 
 // Actual xterm.open/parser/selection and viewport owner; only transport and font/paint are fixture seams.
@@ -95,6 +95,7 @@ async function ready(value: SessionAttachResult, readingPlacement?: TerminalRead
   return fixture.terminals[0]!
 }
 beforeEach(async () => {
+  pruneTerminalRegionReading(new Set())
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGlobal('OffscreenCanvas', undefined)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const measurement = { font: '', measureText: () => ({ width: 8, actualBoundingBoxDescent: 2, actualBoundingBoxAscent: 10 }) }
@@ -149,13 +150,25 @@ it.each(['retained row', 'active screen', 'evicted duplicate', 'reflow'] as cons
   })
   if (evicted) expect(after.buffer.normal.getLine(300)?.translateToString(true)).toBe('ROW300')
   else expect(after.buffer.normal.getLine(activeRow)?.translateToString(true)).toBe('CHANGED-AFTER-CLOSING')
-  if (scenario === 'retained row') expect(after.buffer.normal.viewportY).toBe(300)
+  if (scenario === 'retained row' || resized) expect(after.buffer.normal.viewportY).toBe(300)
   if (active) expect(after.buffer.normal.viewportY).toBe(after.buffer.normal.baseY)
-  expect(after.getSelection()).toBe(scenario === 'retained row' ? 'ROW300' : '')
+  expect(after.getSelection()).toBe(active || evicted ? '' : 'ROW300')
   expect(api.sessions.write).not.toHaveBeenCalled()
 })
 
-it('cold rebuild rejects an expired read position and reconnects the original input', async () => {
+it.each(['unknown', 'cancelled', 'cancelled after expiry'] as const)('cold rebuild stops attaching when %s', async reason => {
+  const request = { kind: 'terminal-read' as const, position: { seedId: 'old', throughByte: fence, resizeRevision: 3 } }
+  const failure = Object.assign(new Error('Failed read'), {
+    code: reason === 'unknown' ? 'UNKNOWN' : 'TERMINAL_READ_POSITION_UNAVAILABLE'
+  })
+  const attach = vi.fn().mockRejectedValue(failure)
+  const count = reason === 'cancelled after expiry' ? 2 : 1
+  await expect(attachTerminalReading(request, attach, () => reason !== 'unknown' && attach.mock.calls.length === count))
+    .rejects.toBe(failure)
+  expect(attach.mock.calls).toEqual(count === 1 ? [[request]] : [[request], [{ kind: 'terminal-read' }]])
+})
+
+it.each(['expired', 'unsupported'] as const)('cold rebuild rejects an %s read position and reconnects the original input', async reason => {
   const seedId = '8ff30d99-6cad-4711-83b4-4df115e878e2'
   const original = attachment(history)
   if (original.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
@@ -169,10 +182,12 @@ it('cold rebuild rejects an expired read position and reconnects the original in
   const expired = Object.assign(new Error('Original terminal read expired'), {
     code: 'TERMINAL_READ_POSITION_UNAVAILABLE'
   })
+  if (reason === 'unsupported') vi.mocked(api.sessions.attach).mockRejectedValueOnce(expired)
   const current = await ready(attachment(history, '\r\nCURRENT-ORIGINAL-RUN'), undefined, expired)
   expect(vi.mocked(api.sessions.attach).mock.calls).toEqual([
     [session.control, 0, { kind: 'terminal-read', position: original.terminal.checkpoint.readPosition }],
-    [session.control, 0]
+    [session.control, 0, { kind: 'terminal-read' }],
+    ...(reason === 'unsupported' ? [[session.control, 0]] : [])
   ])
   expect(current.buffer.normal.getLine(current.buffer.normal.length - 1)?.translateToString(true)).toBe('CURRENT-ORIGINAL-RUN')
   expect(current.buffer.normal.viewportY).toBe(current.buffer.normal.baseY)
@@ -197,6 +212,35 @@ it('cold rebuild restores the original reading through an explicit source in a l
   expect(replacement.buffer.normal.viewportY).toBe(300)
   expect(replacement.getSelection()).toBe('ROW300')
   expect(api.sessions.write).not.toHaveBeenCalled()
+})
+
+it('cold rebuild keeps the later Region position across an older reply and a second release', async () => {
+  const tail = 'CONFIRMED'
+  const position = { seedId: 'd04816ae-21e2-4f3c-a15a-24536d835243', throughByte: fence + tail.length, resizeRevision: 3 }
+  const at = (bytes: string) => {
+    const value = attachment(history, bytes)
+    if (value.terminal.type !== 'basic-vt') throw new Error('Expected a checkpoint')
+    value.terminal.checkpoint.readPosition = { ...position, throughByte: fence + bytes.length }
+    return value
+  }
+  const rebuild = async (bytes: string) => {
+    await act(async () => root.unmount())
+    root = createRoot(container)
+    fixture.terminals.length = 0
+    const next = await ready(at(bytes))
+    expect(api.sessions.attach).toHaveBeenLastCalledWith(session.control, 0, { kind: 'terminal-read', position })
+    return next
+  }
+  const original = await ready(at(tail))
+  await act(async () => { original.scrollToLine(300); original.select(0, 300, 6) })
+  const older = await rebuild('')
+  expect(older.getSelection()).toBe('')
+  expect(container.textContent).toContain('Original terminal reading position unavailable')
+  await checkpointTerminalViewReadings()
+  const restored = await rebuild(tail)
+  expect(restored.buffer.normal.viewportY).toBe(300)
+  expect(restored.getSelection()).toBe('ROW300')
+  expect(container.textContent).not.toContain('Original terminal reading position unavailable')
 })
 
 it('cold rebuild rejects identical rows from a newer checkpoint', async () => {
@@ -581,6 +625,91 @@ it('keeps an unreadable saved position until the user chooses to follow the late
   expect(vi.mocked(api.sessions.write).mock.calls[0]?.slice(0, 3)).toEqual([session.control, 'approved-input', 'user'])
 })
 
+it.each(['pointerup', 'pointercancel', 'keyup', 'wheel'] as const)(
+  'cold rebuild accepts a new position only during its own gesture (%s)', async end => {
+  const position = { seedId: '63d53437-6c5b-47a8-9f5f-d59c90577a32', throughByte: fence, resizeRevision: 3 }
+  vi.spyOn(api.ui, 'readTerminalRegionReading').mockResolvedValue({
+    source: { hostId: session.hostId, sessionId: session.id, runId: session.id }, line: 290,
+    ...position, cols: 80, rows: 24, historyRows: 776
+  })
+  const write = vi.spyOn(api.ui, 'writeTerminalRegionReading').mockResolvedValue()
+  const current = attachment(history)
+  if (current.terminal.type !== 'basic-vt') throw new Error('Missing test checkpoint')
+  const seedId = '9cd12b1f-e1a9-436c-8a4d-58d8d109414d'
+  current.terminal.checkpoint.readPosition = { ...position, seedId }
+  const view = await ready(current, undefined, Object.assign(new Error('expired'), { code: 'TERMINAL_READ_POSITION_UNAVAILABLE' }))
+  const gesture = (move: boolean) => {
+    const host = view.element!
+    const keyboard = { bubbles: true, key: 'PageUp', shiftKey: true }
+    if (end === 'wheel') host.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -80 }))
+    else if (end === 'keyup') host.dispatchEvent(new KeyboardEvent('keydown', keyboard))
+    else host.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    if (move) view.scrollToLine(42)
+    else if (end === 'pointerup') view.select(0, 300, 6)
+    if (end === 'keyup') host.dispatchEvent(new KeyboardEvent('keyup', keyboard))
+    else if (end !== 'wheel') host.dispatchEvent(new Event(end, { bubbles: true }))
+  }
+  await act(async () => gesture(false))
+  await act(() => view.scrollToLine(133))
+  await checkpointTerminalViewReadings()
+  expect(write).not.toHaveBeenCalled()
+  expect(container.textContent).toContain('Original terminal reading position unavailable')
+  if (end === 'pointerup') {
+    expect(view.getSelection()).toBe('ROW300')
+    await act(() => {
+      view.element!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      view.select(0, 301, 6)
+      view.element!.dispatchEvent(new Event('pointerup', { bubbles: true }))
+    })
+    await deliver(snapshot(attachment(history, '', fence, [
+      { throughByte: fence, resizeRevision: 4, size: { cols: 72, rows: 24 } }
+    ])))
+    expect(view.cols).toBe(72)
+    expect(view.getSelection()).toBe('ROW301')
+    await checkpointTerminalViewReadings()
+    expect(write).not.toHaveBeenCalled()
+  }
+  await act(() => gesture(true))
+  await checkpointTerminalViewReadings()
+  expect(write).toHaveBeenCalledExactlyOnceWith(origin.regionId, expect.objectContaining({ line: 42, seedId }))
+  expect(container.textContent).not.toContain('Original terminal reading position unavailable')
+})
+
+it('cold rebuild follows the current window after the same terminal host is adopted', async () => {
+  // happy-dom shares event constructors between documents. Give the original
+  // window distinct constructors so using it after adoption is observable.
+  vi.stubGlobal('WheelEvent', class extends WheelEvent {})
+  vi.stubGlobal('KeyboardEvent', class extends KeyboardEvent {})
+  vi.spyOn(api.ui, 'readTerminalRegionReading').mockRejectedValue(new Error('Reading unavailable'))
+  const write = vi.spyOn(api.ui, 'writeTerminalRegionReading').mockResolvedValue()
+  const current = attachment(history)
+  if (current.terminal.type !== 'basic-vt') throw new Error('Missing test checkpoint')
+  current.terminal.checkpoint.readPosition = { seedId: '9cd12b1f-e1a9-436c-8a4d-58d8d109414d', throughByte: fence, resizeRevision: 3 }
+  const view = await ready(current)
+  const host = view.element!.parentElement!
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  const child = frame.contentDocument!, owner = child.defaultView!
+  child.body.append(child.adoptNode(host))
+  view.open(host)
+  expect(view.element!.ownerDocument).toBe(child)
+  const wheel = new owner.WheelEvent('wheel', { bubbles: true, deltaX: 80 })
+  const shift = new owner.KeyboardEvent('keydown', { bubbles: true, key: 'Shift' })
+  expect(wheel).not.toBeInstanceOf(WheelEvent)
+  expect(shift).not.toBeInstanceOf(KeyboardEvent)
+  for (const [event, line] of [[wheel, 72], [shift, 133]] as const) {
+    await act(async () => { host.dispatchEvent(event) })
+    await act(() => view.scrollToLine(line))
+    expect(view.buffer.normal.viewportY).toBe(line)
+    await checkpointTerminalViewReadings()
+    expect(write).not.toHaveBeenCalled()
+  }
+  await act(() => view.scrollToLine(view.buffer.normal.baseY))
+  await act(() => { host.dispatchEvent(new owner.WheelEvent('wheel', { bubbles: true, deltaY: 80 })) })
+  await checkpointTerminalViewReadings()
+  expect(write).toHaveBeenCalledExactlyOnceWith(origin.regionId, null)
+})
+
 it('keeps the old reading preference and live input when its durable checkpoint is unavailable', async () => {
   const position = { seedId: '63d53437-6c5b-47a8-9f5f-d59c90577a32', throughByte: fence, resizeRevision: 3 }
   vi.spyOn(api.ui, 'readTerminalRegionReading').mockResolvedValue({
@@ -593,6 +722,11 @@ it('keeps the old reading preference and live input when its durable checkpoint 
   expect(view.buffer.normal.viewportY).toBe(view.buffer.normal.baseY)
   expect(readTerminalViewObservation({ regionId: origin.regionId, sessionId: session.id, runId: session.id }))
     .toMatchObject({ acceptsInput: true, liveReady: true })
+  expect(container.textContent).toContain('Original terminal reading position unavailable')
+  await act(() => {
+    view.element!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    view.element!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaX: 80 }))
+  })
   expect(container.textContent).toContain('Original terminal reading position unavailable')
   await checkpointTerminalViewReadings()
   expect(write).not.toHaveBeenCalled()

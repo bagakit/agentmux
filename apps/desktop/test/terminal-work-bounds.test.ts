@@ -57,6 +57,7 @@ function owner(onYield?: (count: number) => void) {
     let disposed = false, continuationKnown = true, replayingContinuation = false, historyPolicyPending = false;
     const readyForLiveOutput = true;
     let droppedPendingThrough = 0, liveGapRedrawPending = false;
+    let historicalSelection;
     const acceptUncontinuedSnapshot = () => { throw new Error('unexpected discontinuity') };
     const applyContinuation = ${arrow('applyContinuation')};
     const drainLiveOutput = ${arrow('drainLiveOutput')};

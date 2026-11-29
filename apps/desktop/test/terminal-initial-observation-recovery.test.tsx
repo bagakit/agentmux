@@ -3,6 +3,7 @@ const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => awa
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
+import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { readFileSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -21,9 +22,9 @@ import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { TuiToolkitResult } from '../src/renderer/src/components/toolkit/TuiToolkitResult'
 import type { ToolkitScriptSnapshot } from '@agentmux/core/control'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
+import { checkpointTerminalViewReadings, readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
-import { SESSION_EVENT_CHANNEL, type AppConfig, type RuntimeEvent, type SessionControl, type SessionSnapshot } from '../src/shared/contracts'
+import { SESSION_EVENT_CHANNEL, type AppConfig, type RuntimeEvent, type SessionControl, type SessionSnapshot, type TerminalReadingRequest } from '../src/shared/contracts'
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false))
 const fixture = vi.hoisted(() => ({ terminals: [] as BrowserTerminal[], reports: [] as import('@agentmux/core').AgentMuxClientIncidentReport[] }))
@@ -861,6 +862,211 @@ it('live reconnect preserves the original Native Agent history and selection aft
   } finally { releaseEvents() }
 }, 30000)
 
+async function prepareColdReading() {
+  const { tabs, layouts } = useAppStore.getState()
+  const receipt = await owner.workbenchUserState.write(JSON.stringify({ version: 1, state: { tabs, layouts } }))
+  expect(receipt.diskDurability).toBe('confirmed')
+}
+
+async function visibleNeighbor(rows: number) {
+  const client = owner.client as Awaited<ReturnType<typeof scope.client>>
+  const output = join(scope.root, 'neighbor-output.txt')
+  const log = join(scope.root, 'neighbor.bytes')
+  const other = await client.createTerminal({ createOperationId: 'cold-neighbor', workspacePath: scope.root, command: process.execPath,
+    args: [resolve('apps/desktop/test/fixtures/input-authority-pty.mjs'), log, output, '--echo'], cols: 80, rows: 24 })
+  resource({ event: 'neighbor', pid: other.pid, runId: other.runId })
+  const neighbor = await owner.runtime.refresh({ kind: 'terminal', hostId: 'local', runId: other.runId, run: { runId: other.runId } }, config)
+  const adjacent = createRoot(document.body.appendChild(document.createElement('div')))
+  disposeUi = () => adjacent.unmount()
+  await act(async () => adjacent.render(createElement(TerminalView, { session: neighbor!, interactiveResize: false,
+    visible: true, autoFocus: false, themeId: config.appearance.terminalTheme, linkOrigin: { ...origin, regionId: 'neighbor' } })))
+  await act(async () => await until(() => fixture.terminals[1] && text(fixture.terminals[1]),
+    value => value?.includes('private-input-owner-ready') === true, 'neighbor attached'))
+  const view = fixture.terminals[1]!
+  await writeFile(output, 'other\n'.repeat(rows) + 'NEIGHBOR')
+  await act(async () => await until(() => text(view), value => value.includes('NEIGHBOR'), 'visible neighbor history'))
+  expect(view.buffer.active.length).toBeGreaterThanOrEqual(rows)
+  return { view, output, log }
+}
+
+it.each([
+  { mode: 'resized', rows: 1 }, { mode: 'resized', rows: 1024 }, { mode: 'alternate', rows: 1 },
+  { mode: 'wrapped', rows: 1 }, { mode: 'evicted after width', rows: 1 }, { mode: 'evicted after height', rows: 1 },
+  { mode: 'evicted', rows: 1 }, { mode: 'expired', rows: 1 }, { mode: 'memory only', rows: 1 }, { mode: 'no seed', rows: 1 }
+])('cold rebuild of the original PTY ($mode, $rows neighbor rows)', async ({ mode, rows }) => {
+  const output = join(scope.root, 'original.txt')
+  const session = await create('terminal', output, true)
+  const ref = session.control.run
+  const client = owner.client as Awaited<ReturnType<typeof scope.client>>
+  const nativePid = scope.nativeProcessId
+  const original = await mount(session)
+  await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'reader ready'))
+  await prepareColdReading()
+  const neighbor = await visibleNeighbor(rows)
+  const alternate = mode === 'alternate', noSeed = mode === 'no seed'
+  const expired = mode === 'expired' || mode === 'memory only' || noSeed
+  const evicted = mode.startsWith('evicted')
+  const resize = mode === 'resized' || mode === 'wrapped' || mode.startsWith('evicted after')
+  const cols = mode === 'evicted after height' ? 80 : 72
+  const prefix = mode === 'wrapped' ? 'x'.repeat(70) : ''
+  const limit = original.options.scrollback!
+  const history = Array.from({ length: 2600 }, (_, i) => i === 299 ? prefix + 'ORIGINAL' : 'ROW' + i).join('\n')
+  await writeFile(output, history + (alternate ? '\x1b[?1049h\x1b[HALT' : ''))
+  await act(async () => await until(() => text(original), value => value.includes(alternate ? 'ALT' : 'ROW2599'), 'long original history'))
+  if (!alternate) await act(async () => { original.scrollToLine(300); original.select(prefix.length, 300, 8) })
+  const reading = (view: BrowserTerminal) => ({ type: view.buffer.active.type, top: view.buffer.active.viewportY,
+    line: view.buffer.active.getLine(view.buffer.active.viewportY)?.translateToString(true), selection: view.getSelection() })
+  const before = reading(original)
+  expect(before).toEqual(alternate ? { type: 'alternate', top: 0, line: 'ALT', selection: '' }
+    : { type: 'normal', top: 300, line: prefix + 'ORIGINAL', selection: 'ORIGINAL' })
+  const previous = (await client.readRunReplay(ref)).run.latestOutputBytes
+  const disposed = vi.spyOn(original, 'dispose'), detached = vi.spyOn(owner.runtime, 'detachSession')
+  await act(async () => root.unmount())
+  expect(disposed).toHaveBeenCalledOnce()
+  expect(detached).toHaveBeenCalledOnce()
+  await detached.mock.results[0]!.value
+  expect(original.element?.isConnected ?? false).toBe(false)
+  expect(observation(session)).toBeFalsy()
+  if (!alternate) {
+    await until(() => api.ui.readTerminalRegionReading(origin.regionId), saved => saved?.line === 300, 'durable reading')
+    if (mode === 'memory only') await api.ui.writeTerminalRegionReading(origin.regionId, null)
+  }
+  const retiredWrites = vi.spyOn(original, 'write')
+  if (resize) expect(await client.resizeTerminal(ref, cols, 31)).toMatchObject({ cols, rows: 31 })
+  await writeFile(output, (evicted ? 'ORIGINAL\n'.repeat(limit + 40) : '') + (alternate ? '\x1b[2;1H' : '\n') + 'ABSENT')
+  await writeFile(neighbor.output, '\nWHILE-ABSENT')
+  await act(async () => await until(() => text(neighbor.view), value => value.includes('WHILE-ABSENT'), 'visible neighbor advances'))
+  const cold = await until(() => client.readRunReplay(ref),
+    value => value.replay.some(chunk => chunk.data.includes('ABSENT')), 'original PTY advances with no view')
+  expect(cold.run.latestOutputBytes).toBeGreaterThan(previous)
+  expect(cold.run).toMatchObject({ pid: run.pid, runId: run.runId, state: 'running', acceptedInputBytes: 0 })
+  if (resize) expect(await client.resizeTerminal(ref, 80, 24)).toMatchObject({ cols: 80, rows: 24 })
+  expect(fixture.terminals).toEqual([original, neighbor.view])
+  expect(retiredWrites).not.toHaveBeenCalled()
+
+  const attach = owner.runtime.attachSession.bind(owner.runtime)
+  const watch = vi.spyOn(owner.runtime, 'attachSession')
+  if (expired) watch.mockImplementationOnce((...args) => {
+    const request = args[5] as TerminalReadingRequest
+    expect(request.position?.throughByte).toBe(previous)
+    // Submit an unavailable seed through the original Hosted protocol; the real owner must refuse it.
+    args[5] = { ...request, position: { ...request.position, seedId: randomUUID() } }
+    return attach(...args)
+  })
+  if (noSeed) watch.mockImplementationOnce(async (...args) => {
+    expect(args[5]).toEqual({ kind: 'terminal-read' })
+    throw failure('TERMINAL_READ_POSITION_UNAVAILABLE')
+  })
+  const writes = vi.spyOn(Object.getPrototypeOf(original) as BrowserTerminal, 'write')
+  root = createRoot(container)
+  const started = performance.now()
+  await renderTerminal(session, origin)
+  await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'rebuilt reader ready'))
+  const rebuildMs = performance.now() - started
+  let replacement = fixture.terminals[2]!
+  expect(replacement).not.toBe(original)
+  expect(replacement.element?.isConnected).toBe(true)
+  expect(watch).toHaveBeenCalledTimes(noSeed ? 3 : expired ? 2 : 1)
+  const result: Awaited<ReturnType<typeof attach>> = await watch.mock.results.at(-1)!.value
+  if (result.terminal.type !== 'basic-vt') throw new Error('Missing private Native checkpoint')
+  const { checkpoint, resizes, restoreBytes } = result.terminal
+  expect(checkpoint.runId).toBe(run.runId)
+  expect(result.gap).toBeFalsy()
+  const raw = result.session.latestOutputBytes - checkpoint.throughByte
+  const sizes = writes.mock.calls.map(([data]) => data.length)
+  expect(sizes.reduce((sum, n) => sum + n, 0)).toBe(raw + restoreBytes.length)
+  expect(writes.mock.contexts.every(view => view === replacement)).toBe(true)
+  expect(retiredWrites).not.toHaveBeenCalled()
+  writes.mockRestore()
+  expect(text(replacement)).toContain('ABSENT')
+  const restored = reading(replacement)
+  if (resize) {
+    expect(resizes.slice(-2).map(item => [item.throughByte, item.size.cols, item.size.rows]))
+      .toEqual([[previous, cols, 31], [cold.run.latestOutputBytes, 80, 24]])
+    expect(checkpoint.readPosition?.throughByte).toBe(previous)
+  }
+  if (expired || evicted) {
+    expect(restored.selection).toBe('')
+    if (evicted) expect(restored).toMatchObject({ top: 0, line: 'ORIGINAL' })
+    else expect(restored.top).toBe(replacement.buffer.active.baseY)
+    expect(container.textContent).toContain('Original terminal reading position unavailable')
+    expect(container.textContent).toContain('Scroll to continue reading')
+    await act(async () => {
+      replacement.textarea!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Shift', shiftKey: true }))
+      replacement.textarea!.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Shift' }))
+    })
+    expect(reading(replacement)).toEqual(restored)
+    if (!noSeed) await act(() => replacement.scrollToLine(133))
+    expect(container.textContent).toContain('Original terminal reading position unavailable')
+    await checkpointTerminalViewReadings()
+    expect((await api.ui.readTerminalRegionReading(origin.regionId))?.line).toBe(mode === 'memory only' ? undefined : 300)
+    await act(async () => {
+      replacement.element!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -80 }))
+      replacement.scrollToLine(42)
+    })
+    expect(replacement.buffer.active.viewportY).toBe(42)
+    await checkpointTerminalViewReadings()
+    const saved = await api.ui.readTerminalRegionReading(origin.regionId)
+    if (noSeed) {
+      expect(checkpoint.readPosition).toBeUndefined()
+      expect(saved).toMatchObject({ line: 300, throughByte: previous })
+      expect(container.textContent).toContain('Original terminal reading position unavailable')
+      await act(() => {
+        replacement.element!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 80 }))
+        replacement.scrollToLine(replacement.buffer.normal.baseY)
+      })
+      expect(replacement.buffer.normal.viewportY).toBe(replacement.buffer.normal.baseY)
+      await checkpointTerminalViewReadings()
+      expect(await api.ui.readTerminalRegionReading(origin.regionId)).toBeNull()
+      expect(watch).toHaveBeenCalledTimes(3)
+      resource({ event: 'unavailable-reading', attempts: watch.mock.calls.length, retained: saved!.line,
+        followed: replacement.buffer.normal.viewportY, runId: run.runId, pid: run.pid })
+    } else {
+      expect(saved).toMatchObject({ line: 42, throughByte: cold.run.latestOutputBytes, seedId: checkpoint.readPosition?.seedId })
+    }
+    expect(container.textContent).not.toContain('Original terminal reading position unavailable')
+    if (expired && !noSeed) {
+      expect(watch.mock.calls[1]![5]).toEqual({ kind: 'terminal-read' })
+      const chosen = reading(replacement)
+      await act(async () => root.unmount())
+      await detached.mock.results.at(-1)!.value
+      await writeFile(output, '\nAGAIN-ABSENT')
+      await until(() => client.readRunReplay(ref), value => value.replay.some(chunk => chunk.data.includes('AGAIN-ABSENT')), 'second release')
+      root = createRoot(container)
+      await renderTerminal(session, origin)
+      await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'new reading restored'))
+      expect(watch.mock.calls[2]![5]).toMatchObject({ kind: 'terminal-read', position: {
+        seedId: saved!.seedId, throughByte: saved!.throughByte, resizeRevision: saved!.resizeRevision } })
+      expect(replacement.element?.isConnected ?? false).toBe(false)
+      replacement = fixture.terminals[3]!
+      expect(text(replacement)).toContain('AGAIN-ABSENT')
+      expect(reading(replacement)).toEqual(chosen)
+      expect(container.textContent).not.toContain('Original terminal reading position unavailable')
+      resource({ event: 'cold-again', mode, chosen, current: reading(replacement), runId: run.runId, pid: run.pid })
+    }
+  } else {
+    expect(restored).toEqual(before)
+    expect(container.textContent).not.toContain('Original terminal reading position unavailable')
+  }
+  await writeFile(output, alternate ? '\x1b[?1049l\nAFTER-ALT' : '\nLIVE')
+  await act(async () => await until(() => text(replacement), v => v.includes(alternate ? 'AFTER-ALT' : 'LIVE'), 'live after release'))
+  expect(replacement.buffer.active.type).toBe('normal')
+  expect(replacement.buffer.normal.getLine(300)?.translateToString(true)).toBe(prefix + 'ORIGINAL')
+  if (resize && !evicted) expect(reading(replacement)).toEqual(before)
+  expect(scope.nativeProcessId).toBe(nativePid)
+  await originalRunRemains(session)
+  await act(async () => { replacement.input('k', true); neighbor.view.input('n', true) })
+  await bytes(Buffer.from('k'))
+  await act(async () => await until(() => text(neighbor.view), v => v.includes('echo:6e'), 'neighbor input echo'))
+  expect(await readFile(neighbor.log)).toEqual(Buffer.from('n'))
+  await act(async () => await until(() => text(replacement), v => v.includes('echo:6b'), 'rebuilt input echo'))
+  const after = (await client.readRunReplay(ref)).run
+  expect(after).toMatchObject({ pid: run.pid, runId: run.runId, state: 'running', acceptedInputBytes: 1 })
+  resource({ event: 'cold-reader', mode, rows, pid: run.pid, runId: run.runId, nativePid, previous,
+    whileCold: cold.run.latestOutputBytes, checkpoint: checkpoint.throughByte, restoreBytes: restoreBytes.length,
+    resizes, raw, sizes, restored, rebuildMs, attaches: watch.mock.calls.length, acceptedInputBytes: after.acceptedInputBytes })
+}, 30000)
+
 it.each(['preserves the retained reading', 'preserves reading after promotion', 'leaves replaced history unselected'] as const)(
   'cold rebuild %s in the original Region', async scenario => {
     const promoted = scenario === 'preserves reading after promotion'
@@ -871,6 +1077,7 @@ it.each(['preserves the retained reading', 'preserves reading after promotion', 
     const nativePid = scope.nativeProcessId
     const original = await mount(session)
     await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'original reader ready'))
+    await prepareColdReading()
     const numberedLines = (prefix: string) => Array.from({ length: 800 }, (_, index) =>
       prefix + String(index).padStart(3, '0')).join('\r\n')
     await writeFile(output, numberedLines('ORIGINAL'))
