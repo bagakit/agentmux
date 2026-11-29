@@ -85,13 +85,17 @@ export interface ConnectionPort {
   receiver?: import('./connection-receiver-contract.js').ConnectionReceiverPort
   api?: import('./connection-api-contract.js').ConnectionApiPort
   applicationAccess?: import('./connection-application-access-contract.js').ConnectionApplicationAccessPort
+  tokenEnrollment?: {
+    adapters(): Promise<string[]>
+    enroll(input: import('./connection-credential-contract.js').ConnectionTokenEnrollment, context: import('./connection-credential-contract.js').ConnectionTokenEnrollmentContext): Promise<ConnectionOperation>
+  }
   credential?: import('./connection-credential-contract.js').ConnectionCredentialPort
   identifyCredential?(input: import('./connection-credential-contract.js').ConnectionCredentialIdentifyInput, signal?: AbortSignal): Promise<import('./connection-credential-contract.js').ConnectionCredentialIdentity>
   metadata?: import('./channel-metadata-contract.js').ChannelMetadataPort
   delete?(input: import('./connection-deletion-contract.js').ConnectionDeleteInput, context?: import('./connection-enrollment-contract.js').ConnectionEnrollmentCallContext): Promise<import('./connection-deletion-contract.js').ConnectionDeleteOperation>
   inspectDeletion?(input: { operationId: string }): Promise<{ operation: import('./connection-deletion-contract.js').ConnectionDeleteOperation | null }>
   /** Original enrollment journal ownership, never a display label or credential-derived grant. */
-  ownsEnrollmentConnection?(connectionId: string, agentSessionId: string): Promise<boolean>
+  ownsEnrollmentConnection?(connectionId: string, agentSessionId: string, hostId?: string): Promise<boolean>
   setup?: import('./connection-setup-contract.js').ConnectionSetupPort
   service?: import('./connection-service-contract.js').ConnectionServicePort
   profile?: import('./connection-profile-contract.js').ConnectionProfilePort

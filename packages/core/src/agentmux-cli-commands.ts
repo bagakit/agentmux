@@ -2032,6 +2032,18 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
     return parseConnectionParams('connection.enrollment.inspect', { operationId: id(f, '--operation-id', true), ...(trace ? { requestTrace: { ...fields(f, { '--trace-cursor': 'cursor' }), ...numbers(f, { '--trace-limit': 'limit' }) } } : {}) })
   }, 'Request trace is a bounded ordered projection of this actor-owned operation journal. It does not load QR/account/secret material, call the platform or retry. network:null means HTTP details were not recorded; settled is a journal result, not proof of request success. Copy next with --trace-cursor on the same original operation.'),
   command('connection.enrollment.ls', '[--cursor CURSOR] [--limit N]', 'Discover original enrollment operations and implemented issuer capabilities without platform requests.', { '--cursor': 'data', '--limit': 'value' }, f => parseConnectionParams('connection.enrollment.ls', { ...fields(f, { '--cursor': 'cursor' }), ...numbers(f, { '--limit': 'limit' }) })),
+  empty('connection.credential.discover', 'List token enrollment adapters and the exact connector Runtime fence. Reads no secrets and makes no platform request.'),
+  { method: 'connection.credential.enroll', usage: '--adapter ID --operation-id ID --secret-stdin',
+    summary: 'Connect an existing bot as the original caller using its token on protected stdin.',
+    flags: { ...OP, '--adapter': 'data', '--secret-stdin': 'boolean' },
+    details: 'Use connection credential discover on the exact Host. With explicit delegation, a managed Agent may create a new connection for itself. Never pass credentials in argv or env. Existing applications cannot be claimed. After an unknown result use connection inspect --operation-id ID. Use connection test and connection bind separately. No member access is granted.',
+    parse: async args => {
+      try {
+        const f = flags(args, { ...OP, '--adapter': 'data', '--secret-stdin': 'boolean' })
+        if (!f.booleans.has('--secret-stdin')) invalid('Bot token enrollment requires verbatim stdin.')
+        return { adapterId: id(f, '--adapter', true), operationId: id(f, '--operation-id', true) }
+      } catch { return invalid('Use only --adapter ID --operation-id ID --secret-stdin. Supply the token verbatim through stdin.') }
+    } },
   { method: 'connection.credential.store', usage: '--operation-id ID --secret-stdin',
     summary: 'Store UTF-8 stdin in the original private Host database, returning only an opaque reference.',
     flags: { ...OP, '--secret-stdin': 'boolean' },

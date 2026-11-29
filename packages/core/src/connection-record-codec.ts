@@ -1,7 +1,7 @@
 import { parseConnectionApplication } from './room-binding-codec.js'
 import { AgentMuxError } from './errors.js'
 import { CONNECTION_STAGE_REASONS } from './connections-contract.js'
-import type { ConnectionConfig, ConnectionObservation, ConnectionQueryReactions, ConnectionQueryReactionSupport, ConnectionRecord, ConnectionReceiverObservation } from './connections-contract.js'
+import type { ConnectionOperation, ConnectionConfig, ConnectionObservation, ConnectionQueryReactions, ConnectionQueryReactionSupport, ConnectionRecord, ConnectionReceiverObservation } from './connections-contract.js'
 
 const fail = (): never => { throw new AgentMuxError('Connection data is malformed or belongs to another original object.', 'INVALID_CONNECTION_DATA') }
 function object(value: unknown, fields: string[]): Record<string, unknown> {
@@ -51,6 +51,11 @@ export function parseConnectionObservation(value: unknown): ConnectionObservatio
     return { state: s.state, ...(s.reason === undefined ? {} : { reason: s.reason }) } as ConnectionObservation['authentication']
   }
   return { authentication: stage(p.authentication), transport: stage(p.transport), intake: stage(p.intake), delivery: stage(p.delivery) }
+}
+export function parseConnectionOperation(value: unknown): ConnectionOperation {
+  const p = object(value, ['operationId', 'status', 'connection'])
+  if (p.status !== 'configured') fail()
+  return { operationId: identity(p.operationId), status: 'configured', connection: parseConnectionRecord(p.connection) }
 }
 export function parseConnectionRecord(value: unknown): ConnectionRecord {
   const p = object(value, ['config', 'revision', 'observation', 'initialSetup', 'capabilities', 'receiver'])

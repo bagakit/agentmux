@@ -2029,7 +2029,7 @@ export class AgentMuxRpcService {
         }
         if (method === 'space.mote.connection.sync') {
           const sync = input as import('./mote/connection-contract.js').MoteConnectionSync
-          if (!await this.ports.connections?.ownsEnrollmentConnection?.(sync.connection.connectionId, caller.agentSessionId)) throw new AgentMuxError('This bot was not enrolled by the original Agent.', 'CONTROL_PERMISSION_DENIED')
+          if (!await this.ports.connections?.ownsEnrollmentConnection?.(sync.connection.connectionId, caller.agentSessionId, caller.hostId)) throw new AgentMuxError('This bot was not enrolled by the original Agent.', 'CONTROL_PERMISSION_DENIED')
         }
       }
       const result = method === 'space.mote.connection.create' ? await owner.create(parseMoteConnectionParams(method, params), administration)
@@ -2064,9 +2064,28 @@ export class AgentMuxRpcService {
         return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
       }
       if (isConnectionCredentialMethod(method)) {
-        if (caller || !context.runtimeFence) throw new AgentMuxError('Credential administration requires the original person/device and exact Runtime owner.', 'CONTROL_PERMISSION_DENIED')
+        if (method === 'connection.credential.discover') {
+          const runtime = await this.ports.hostedRuntime?.(), enrollment = this.ports.connections?.tokenEnrollment
+          if (!runtime || !enrollment) throw new AgentMuxError('Select the original connector Host with token enrollment. No credential was read.', 'CONTROL_UNAVAILABLE')
+          const { owner } = await runtime.call('runtime.owner.identity', {})
+          return parseConnectionResult(method, { runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId },
+            adapters: await enrollment.adapters() }, input) as unknown as AgentMuxRpcResult<M>
+        }
+        if (!context.runtimeFence || (caller && method !== 'connection.credential.enroll')) throw new AgentMuxError('Credential administration requires the original person/device and exact Runtime owner.', 'CONTROL_PERMISSION_DENIED')
         if (method !== 'connection.credential.inspect' && context.transport !== 'unix' && context.transport !== 'relay') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
+        if (method === 'connection.credential.enroll') {
+          const enrollment = this.ports.connections?.tokenEnrollment
+          if (!enrollment) throw new AgentMuxError('Select the original connector Host with token enrollment.', 'CONTROL_UNAVAILABLE')
+          const actor = caller ? { kind: 'agent' as const, hostId: caller.hostId, id: caller.agentSessionId } : { kind: context.principal!.kind as 'user' | 'device', id: context.principal!.id }
+          const assertCurrent = async () => {
+            context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context)
+            if (caller) await this.authenticated(context)
+          }
+          const result = await enrollment.enroll(input as import('./connection-credential-contract.js').ConnectionTokenEnrollment, { actor, assertCurrent, ...(context.signal ? { signal: context.signal } : {}) })
+          await assertCurrent()
+          return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
+        }
         if (method === 'connection.credential.identify') {
           const owner = this.ports.connections
           if (!owner?.identifyCredential) throw new AgentMuxError('Bot credential identity is unavailable on this Host.', 'CONTROL_UNAVAILABLE')
@@ -2171,7 +2190,7 @@ export class AgentMuxRpcService {
           assertCurrent: async () => { await administration.assertCurrent(); await this.assertRuntimeFence(context) } })
         return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
       }
-      if (caller) await assertAgentConnectionAccess(owner, method, input, caller.agentSessionId)
+      if (caller) await assertAgentConnectionAccess(owner, method, input, caller.agentSessionId, caller.hostId)
       if (isConnectionDeletionMethod(method)) {
         if (caller) throw new AgentMuxError('Deleting saved identities requires the original person or device.', 'CONTROL_PERMISSION_DENIED')
         const result = method === 'connection.delete'
@@ -2303,8 +2322,8 @@ export class AgentMuxRpcService {
         }
         if (caller && method === 'connection.binding.ls') {
           const page = result as import('./room-binding-contract.js').RoomBindingResultMap['connection.binding.ls']
-          const owned = await Promise.all(page.bindings.map(async binding => binding.authorizedBy.kind === 'agent' && binding.authorizedBy.id === caller.agentSessionId &&
-            await owner.ownsEnrollmentConnection?.(binding.connectionId, caller.agentSessionId) ? binding : null))
+          const owned = await Promise.all(page.bindings.map(async binding => binding.executionHostId === caller.hostId && binding.authorizedBy.kind === 'agent' && binding.authorizedBy.id === caller.agentSessionId &&
+            await owner.ownsEnrollmentConnection?.(binding.connectionId, caller.agentSessionId, caller.hostId) ? binding : null))
           page.bindings = owned.filter((binding): binding is NonNullable<typeof binding> => binding !== null)
         }
         return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
@@ -2315,7 +2334,7 @@ export class AgentMuxRpcService {
         : await owner.test(parseConnectionParams('connection.test', params))
       if (caller && method === 'connection.ls') {
         const page = result as import('./connections-contract.js').ConnectionResultMap['connection.ls']
-        const owned = await Promise.all(page.connections.map(async connection => await owner.ownsEnrollmentConnection?.(connection.config.connectionId, caller.agentSessionId) ? connection : null))
+        const owned = await Promise.all(page.connections.map(async connection => await owner.ownsEnrollmentConnection?.(connection.config.connectionId, caller.agentSessionId, caller.hostId) ? connection : null))
         page.connections = owned.filter((connection): connection is NonNullable<typeof connection> => connection !== null)
       }
       return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>

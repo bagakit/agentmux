@@ -339,7 +339,7 @@ async function main(): Promise<number> {
   selectedSource = client.source
   try {
     let callOptions: AgentMuxRpcCallOptions | undefined
-    if (isConnectionCredentialMethod(method)) {
+    if (isConnectionCredentialMethod(method) && method !== 'connection.credential.discover') {
       const prepared = await prepareConnectionCredentialCli(client, method, invocation.params)
       invocation.params = prepared.params; callOptions = prepared.options
     }

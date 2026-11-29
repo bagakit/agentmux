@@ -18,7 +18,9 @@ import { createChannelMetadata } from './channel-metadata.js'
 import { credentialLookupFailure } from './credential-observation.js'
 import { parseConnectionReceiverParams, parseConnectionReceiverResult, type ConnectionReceiverPort, type ConnectionReceiverRecoverInput,
   type ConnectionReceiverRecoveryOperation, type ConnectionReceiverCallContext } from '@agentmux/core/connections'
-import { AgentMuxError } from '@agentmux/core'
+import { AgentMuxError, mintObjectId } from '@agentmux/core'
+import type { ConnectionTokenEnrollment, ConnectionTokenEnrollmentContext } from '@agentmux/core/connections'
+import { ConnectionSecrets } from './connection-secrets.js'
 import { parseConnectionConfig, parseConnectionObservation, parseConnectionParams, parseConnectionRecord, parseConnectionResult, parseConnectionServiceParams, parseConnectionServiceResult, parseConnectionServiceState, type ConnectionConfig, type ConnectionConfigureInput, type ConnectionInspectInput, type ConnectionInspectResult, type ConnectionObservation, type ConnectionOperation, type ConnectionPort, type ConnectionRecord, type ConnectionServiceState, type ConnectionServicePort, type ConnectionServiceConfigure, type ConnectionServiceOperation, type ConnectionServiceSelector } from '@agentmux/core/connections'
 
 /** A Host-owned resolver. Never expose this port or its results through RPC/Renderer diagnostics. */
@@ -105,6 +107,12 @@ export class ConnectionHost implements ConnectionPort {
       if (!options.database && options.databasePath !== ':memory:') mkdirSync(dirname(options.databasePath!), { recursive: true, mode: 0o700 })
       this.database = options.database ?? (ownedDatabase = new DatabaseSync(options.databasePath!))
       this.database.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS connection_configuration (connection_id TEXT PRIMARY KEY, config_json TEXT NOT NULL, revision INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS connection_configuration_operation (operation_id TEXT PRIMARY KEY, input_json TEXT NOT NULL, result_json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS connection_room_link_operation (operation_id TEXT PRIMARY KEY, operation_json TEXT NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS connection_deleted_identity ON connection_configuration_operation(json_extract(input_json,\'$.deletion.connectionId\')) WHERE json_extract(input_json,\'$.deletion.connectionId\') IS NOT NULL;')
+      this.database.exec(`
+        CREATE INDEX IF NOT EXISTS connection_application_lookup ON connection_configuration (
+          json_extract(config_json,'$.application.domain'), json_extract(config_json,'$.application.appId'), json_extract(config_json,'$.application.issuer'));
+        CREATE UNIQUE INDEX IF NOT EXISTS connection_token_origin ON connection_configuration_operation (
+          json_extract(input_json,'$.tokenEnrollment.connection.connectionId')) WHERE json_type(input_json,'$.tokenEnrollment')='object';
+      `)
     } catch {
       try { ownedDatabase?.close() } catch { /* Preserve the original initialization failure without exposing storage details. */ }
       throw new AgentMuxError('Connection configuration storage is unavailable. Existing Agents are retained.', 'CONNECTION_STORAGE_UNAVAILABLE')
@@ -158,7 +166,16 @@ export class ConnectionHost implements ConnectionPort {
       throw new AgentMuxError('Application enrollment storage is unavailable. Existing connections remain available; retry this original enrollment after restoring storage access.', 'CONNECTION_ENROLLMENT_UNAVAILABLE')
     }
   }
-  async ownsEnrollmentConnection(connectionId: string, agentSessionId: string): Promise<boolean> { return this.enrollmentOwner().ownsConnection(connectionId, agentSessionId) }
+  async ownsEnrollmentConnection(connectionId: string, agentSessionId: string, hostId?: string): Promise<boolean> {
+    const origin = this.safe(() => this.database.prepare(`SELECT operation_id FROM connection_configuration_operation
+      WHERE json_type(input_json,'$.tokenEnrollment')='object' AND json_extract(input_json,'$.tokenEnrollment.connection.connectionId')=?`).get(connectionId))
+    if (!origin) return this.enrollmentOwner().ownsConnection(connectionId, agentSessionId)
+    const saved = this.safe(() => this.storedOperation(String(origin.operation_id)))
+    if (saved?.kind !== 'application' || saved.actor?.kind !== 'agent' || saved.actor.hostId !== hostId || saved.actor.id !== agentSessionId) return false
+    const current = this.readConfiguration(connectionId), original = saved.operation.connection.config
+    return !!current && original.connectionId === connectionId && current.config.adapterId === original.adapterId &&
+      sameConnectionApplication(current.config.application, original.application)
+  }
   private read(connectionId: string, includeReceiver = true): ConnectionRecord | null {
     const row = this.database.prepare('SELECT config_json, revision FROM connection_configuration WHERE connection_id = ?').get(connectionId)
     if (!row) return null
@@ -217,7 +234,7 @@ export class ConnectionHost implements ConnectionPort {
     }
   }
   private storedOperation(operationId: string):
-    | { kind: 'application'; input: ConnectionConfigureInput; operation: ConnectionOperation }
+    | { kind: 'application'; input: ConnectionConfigureInput; operation: ConnectionOperation; actor?: ConnectionTokenEnrollmentContext['actor'] }
     | { kind: 'service'; input: ConnectionServiceConfigure; operation: ConnectionServiceOperation }
     | { kind: 'deletion'; input: ConnectionDeleteInput; operation: ConnectionDeleteOperation }
     | { kind: 'receiver'; input: ConnectionReceiverRecoverInput; operation: ConnectionReceiverRecoveryOperation; actor: ConnectionReceiverCallContext['actor'] }
@@ -237,6 +254,13 @@ export class ConnectionHost implements ConnectionPort {
     if (Object.hasOwn(raw, 'service')) {
       const input = parseConnectionServiceParams('connection.service.configure', raw)
       return { kind: 'service', input, operation: parseConnectionServiceResult('connection.service.configure', result, input) }
+    }
+    if (Object.hasOwn(raw, 'tokenEnrollment')) {
+      const input = parseConnectionParams('connection.configure', raw.tokenEnrollment)
+      if (input.operationId !== operationId || input.expectedRevision !== null || !raw.actor || !['agent', 'user', 'device'].includes(raw.actor.kind) || typeof raw.actor.id !== 'string' || !raw.actor.id ||
+          raw.actor.kind === 'agent' && (typeof raw.actor.hostId !== 'string' || !raw.actor.hostId))
+        throw new AgentMuxError('Original enrollment identity is unconfirmed. Inspect the retained operation.', 'CONNECTION_STORAGE_UNCONFIRMED')
+      return { kind: 'application', input, operation: parseConnectionResult('connection.configure', result, input), actor: raw.actor }
     }
     const input = parseConnectionParams('connection.configure', raw)
     return { kind: 'application', input, operation: parseConnectionResult('connection.configure', result, input) }
@@ -347,6 +371,65 @@ export class ConnectionHost implements ConnectionPort {
       } catch (error) { try { this.database.exec('ROLLBACK') } catch { /* The same original deletion receipt remains the recovery target. */ } throw error }
     })
   }
+  private saveConfiguration(input: ConnectionConfigureInput, config: ConnectionConfig, actor?: ConnectionTokenEnrollmentContext['actor']): ConnectionOperation {
+    const capabilities = this.adapterCapabilities(config)
+    const connection: ConnectionRecord = { config, revision: (input.expectedRevision ?? 0) + 1,
+      observation: input.connection.enabled ? unknown() : disabled(), ...(capabilities ? { capabilities } : {}) }
+    const operation: ConnectionOperation = { operationId: input.operationId, status: 'configured', connection }
+    const write = input.expectedRevision === null
+      ? this.database.prepare('INSERT INTO connection_configuration (connection_id, config_json, revision) VALUES (?, ?, ?)').run(connection.config.connectionId, JSON.stringify(config), connection.revision)
+      : this.database.prepare('UPDATE connection_configuration SET config_json=?, revision=? WHERE connection_id=? AND revision=?').run(JSON.stringify(config), connection.revision, config.connectionId, input.expectedRevision)
+    if (write.changes !== 1) throw new AgentMuxError('The original connection changed. Inspect it before continuing.', 'CONNECTION_REVISION_CONFLICT')
+    this.database.prepare('INSERT INTO connection_configuration_operation (operation_id, input_json, result_json) VALUES (?, ?, ?)').run(input.operationId, JSON.stringify(actor ? { tokenEnrollment: input, actor } : input), JSON.stringify(operation))
+    return operation
+  }
+  /** Only authenticated token possession can create a fresh application. Never adopt a pre-existing Connection. */
+  async enrollToken(value: ConnectionTokenEnrollment, context: ConnectionTokenEnrollmentContext): Promise<ConnectionOperation> {
+    const input = parseConnectionParams('connection.credential.enroll', value)
+    const { operationId, adapterId, secret } = input, { actor } = context, secrets = this.options.secrets
+    if (!(secrets instanceof ConnectionSecrets)) throw new AgentMuxError('Token enrollment requires the original private connection database.', 'CONTROL_UNAVAILABLE')
+    const original = () => {
+      const saved = this.storedOperation(operationId)
+      if (!saved) return null
+      if (saved.kind !== 'application' || saved.actor?.kind !== actor.kind || saved.actor.id !== actor.id ||
+          saved.actor.kind === 'agent' && (actor.kind !== 'agent' || saved.actor.hostId !== actor.hostId) || saved.input.connection.adapterId !== adapterId)
+        throw new AgentMuxError('This operation already has another caller or intent. Inspect the original operation.', 'CONNECTION_OPERATION_CONFLICT')
+      return saved.operation
+    }
+    const previous = this.safe(original)
+    const identity = previous ? null : await this.identifyCredential({ adapterId, secret }, context.signal)
+    await secrets.assertAvailable()
+    await context.assertCurrent?.()
+    return this.safe(() => {
+      this.database.exec('BEGIN IMMEDIATE')
+      try {
+        const saved = original()
+        // The credential operation is private and separate from caller-chosen configuration IDs.
+        if (saved) {
+          const ref = secrets.storeInTransaction(this.database, 'enroll.' + saved.connection.config.connectionId, secret)
+          if (ref.credentialRef !== saved.connection.config.credentialRef) throw new AgentMuxError('The original credential reference is unconfirmed.', 'CONNECTION_CREDENTIAL_UNCONFIRMED')
+          this.database.exec('COMMIT')
+          return saved
+        }
+        if (!identity) throw new AgentMuxError('The original enrollment receipt is unavailable. Inspect that operation.', 'CONNECTION_STORAGE_UNCONFIRMED')
+        const { application, name } = identity
+        const existing = this.database.prepare(`SELECT 1 FROM connection_configuration WHERE
+          json_extract(config_json,'$.application.domain')=? AND json_extract(config_json,'$.application.appId')=?
+          AND json_extract(config_json,'$.application.issuer') IS ? LIMIT 1`).get(application.domain, application.appId, application.issuer ?? null)
+        if (existing) throw new AgentMuxError('This application is already connected. Use the original operator to manage its binding.', 'CONNECTION_IDENTITY_CONFLICT')
+        const connectionId = mintObjectId()
+        const { credentialRef } = secrets.storeInTransaction(this.database, 'enroll.' + connectionId, secret)
+        const request = parseConnectionParams('connection.configure', { operationId, expectedRevision: null,
+          connection: { connectionId, adapterId, application, label: name ?? application.appId, enabled: true, credentialRef } })
+        const result = this.saveConfiguration(request, request.connection, actor)
+        this.database.exec('COMMIT')
+        return result
+      } catch (error) {
+        try { this.database.exec('ROLLBACK') } catch { /* The original operation is inspectable after an unknown commit. */ }
+        throw error
+      }
+    })
+  }
   async configure(value: ConnectionConfigureInput): Promise<ConnectionOperation> {
     const input = parseConnectionParams('connection.configure', value)
     return this.safe(() => {
@@ -354,7 +437,7 @@ export class ConnectionHost implements ConnectionPort {
       try {
         const saved = this.storedOperation(input.operationId)
         if (saved) {
-          if (saved.kind !== 'application' || JSON.stringify(saved.input) !== JSON.stringify(input)) throw new AgentMuxError('The original configuration operation has different input. Inspect it without replacing its identity.', 'CONNECTION_OPERATION_CONFLICT')
+          if (saved.kind !== 'application' || saved.actor || JSON.stringify(saved.input) !== JSON.stringify(input)) throw new AgentMuxError('The original configuration operation has different input. Inspect it without replacing its identity.', 'CONNECTION_OPERATION_CONFLICT')
           this.database.exec('COMMIT'); return saved.operation
         }
         if (this.database.prepare("SELECT 1 FROM connection_configuration_operation WHERE json_extract(input_json,'$.deletion.connectionId')=?").get(input.connection.connectionId)) throw new AgentMuxError('This original local identity was deleted. Connect the application with a new identity; its old receipts and conversations are retained.', 'CONNECTION_IDENTITY_DELETED')
@@ -368,12 +451,8 @@ export class ConnectionHost implements ConnectionPort {
             throw new AgentMuxError('Choose a reaction offered by the original connection adapter.', 'CONNECTION_QUERY_REACTION_UNSUPPORTED')
         }
         const config = !policy && current?.config.queryReactions ? { ...input.connection, queryReactions: current.config.queryReactions } : input.connection
-        const capabilities = this.adapterCapabilities(config)
-        const connection: ConnectionRecord = { config, revision: (current?.revision ?? 0) + 1,
-          observation: input.connection.enabled ? unknown() : disabled(), ...(capabilities ? { capabilities } : {}) }
-        const operation: ConnectionOperation = { operationId: input.operationId, status: 'configured', connection }
-        this.database.prepare('INSERT INTO connection_configuration (connection_id, config_json, revision) VALUES (?, ?, ?) ON CONFLICT(connection_id) DO UPDATE SET config_json=excluded.config_json, revision=excluded.revision').run(connection.config.connectionId, JSON.stringify(connection.config), connection.revision)
-        this.database.prepare('INSERT INTO connection_configuration_operation (operation_id, input_json, result_json) VALUES (?, ?, ?)').run(input.operationId, JSON.stringify(input), JSON.stringify(operation))
+        const operation = this.saveConfiguration(input, config)
+        const { connection } = operation
         this.database.exec('COMMIT')
         this.observations.delete(connection.config.connectionId)
         if (current && (!connection.config.enabled || current.config.credentialRef !== connection.config.credentialRef)) {

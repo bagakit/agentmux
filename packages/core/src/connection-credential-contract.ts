@@ -6,12 +6,20 @@ export type ConnectionCredentialReference = { credentialRef: string }
 export type ConnectionCredentialStoreInput = { operationId: string; secret: string }
 export type ConnectionCredentialIdentifyInput = { adapterId: string; secret: string }
 export type ConnectionCredentialIdentity = { application: ConnectionApplication; name: string | null }
+export type ConnectionTokenEnrollment = ConnectionCredentialIdentifyInput & { operationId: string }
+export type ConnectionTokenEnrollmentContext = Omit<import('./connection-enrollment-contract.js').ConnectionEnrollmentCallContext, 'actor'> & {
+  actor: { kind: 'agent'; hostId: string; id: string } | { kind: 'user' | 'device'; id: string }
+}
 export type ConnectionCredentialParamsMap = {
+  'connection.credential.discover': Record<string, never>
+  'connection.credential.enroll': ConnectionTokenEnrollment
   'connection.credential.store': ConnectionCredentialStoreInput
   'connection.credential.identify': ConnectionCredentialIdentifyInput
   'connection.credential.inspect': { operationId: string }
 }
 export type ConnectionCredentialResultMap = {
+  'connection.credential.discover': { runtimeFence: import('./hosted-client-contract.js').AgentMuxRuntimeFence; adapters: string[] }
+  'connection.credential.enroll': import('./connections-contract.js').ConnectionOperation
   'connection.credential.store': ConnectionCredentialReference
   'connection.credential.identify': ConnectionCredentialIdentity
   'connection.credential.inspect': { receipt: ConnectionCredentialReference | null }

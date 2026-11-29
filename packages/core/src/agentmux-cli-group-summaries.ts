@@ -58,7 +58,7 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'connection.application.access': 'Read or change member access and check the save receipt.',
   'connection.binding': 'Inspect or change the relationship between a room and an Agent.',
   'connection.binding.member': 'Restore application access for one group member.',
-  'connection.credential': 'Identify a bot, store a secret or check its opaque reference.',
+  'connection.credential': 'Discover token enrollment, connect a bot or administer private credentials.',
   'connection.delivery': 'Trace outbound messages and retry or recover an existing delivery.',
   'connection.delivery.source': 'Recover the original source or review a frozen recovery range.',
   'connection.enrollment': 'Begin or continue registration of a bot application.',

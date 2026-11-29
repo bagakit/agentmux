@@ -56,14 +56,9 @@ export class ConnectionSecrets implements WritableSecretPort {
     try {
       this.database.exec('BEGIN IMMEDIATE')
       try {
-        const original = this.database.prepare('SELECT credential_ref, ciphertext FROM connection_credential WHERE operation_id = ?').get(operationId)
-        if (original) {
-          if (this.value(original.ciphertext) !== secret) throw new AgentMuxError('The original credential operation has different input. Inspect it without replacing its identity.', 'CONNECTION_OPERATION_CONFLICT')
-          this.database.exec('COMMIT'); return { credentialRef: original.credential_ref as string }
-        }
-        const credentialRef = mintObjectId()
-        this.database.prepare('INSERT INTO connection_credential (credential_ref, operation_id, ciphertext) VALUES (?, ?, ?)').run(credentialRef, operationId, encodeConnectionCredential(secret))
-        this.database.exec('COMMIT'); return { credentialRef }
+        const reference = this.storeInTransaction(this.database, operationId, secret)
+        this.database.exec('COMMIT')
+        return reference
       } catch (error) {
         try { this.database.exec('ROLLBACK') } catch { /* A committed original remains inspectable after a lost ACK. */ }
         throw error
@@ -72,6 +67,18 @@ export class ConnectionSecrets implements WritableSecretPort {
       if (error instanceof AgentMuxError) throw error
       throw new AgentMuxError('Private credential storage could not confirm the original operation. Inspect it before retrying.', 'CONNECTION_CREDENTIAL_UNCONFIRMED')
     }
+  }
+  /** Token enrollment commits the credential and the original configuration together. */
+  storeInTransaction(database: DatabaseSync, operationId: string, secret: string): { credentialRef: string } {
+    if (database !== this.database || !database.isTransaction) return unavailable()
+    const original = this.database.prepare('SELECT credential_ref, ciphertext FROM connection_credential WHERE operation_id = ?').get(operationId)
+    if (original) {
+      if (this.value(original.ciphertext) !== secret) throw new AgentMuxError('The original credential operation has different input. Inspect it without replacing its identity.', 'CONNECTION_OPERATION_CONFLICT')
+      return { credentialRef: original.credential_ref as string }
+    }
+    const credentialRef = mintObjectId()
+    this.database.prepare('INSERT INTO connection_credential (credential_ref, operation_id, ciphertext) VALUES (?, ?, ?)').run(credentialRef, operationId, encodeConnectionCredential(secret))
+    return { credentialRef }
   }
   async resolve(credentialRef: string): Promise<string | null> {
     await this.assertAvailable()

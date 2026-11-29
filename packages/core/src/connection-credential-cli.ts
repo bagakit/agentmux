@@ -6,7 +6,9 @@ import { parseConnectionCredentialParams } from './connection-credential-codec.j
 
 /** Only this stdin boundary consumes plaintext; existing protected transports carry it to the original Host. */
 export async function prepareConnectionCredentialCli(client: Pick<AgentMuxRpcClient, 'call'>, method: ConnectionCredentialMethod, params: Record<string, unknown>): Promise<{ params: Record<string, unknown>; options: AgentMuxRpcCallOptions }> {
-  const { owner } = await client.call('runtime.owner.identity', {})
+  const owner = method === 'connection.credential.enroll'
+    ? (await client.call('connection.credential.discover', {})).runtimeFence
+    : (await client.call('runtime.owner.identity', {})).owner
   const options = { runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } }
   if (method === 'connection.credential.inspect') return { params, options }
   const chunks: Buffer[] = []

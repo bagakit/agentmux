@@ -7,7 +7,7 @@ import { CONNECTION_DELETION_RPC_METHODS, isConnectionDeletionMethod, parseConne
 import { parseConnectionDiagnosisInput, parseConnectionDiagnosis } from './connection-diagnosis-codec.js'
 import { CONNECTION_SETUP_RPC_METHODS, isConnectionSetupMethod, parseConnectionSetupParams, parseConnectionSetupResult } from './connection-setup-codec.js'
 import { CONNECTION_SERVICE_RPC_METHODS, isConnectionServiceMethod, parseConnectionServiceParams, parseConnectionServiceResult } from './connection-service-codec.js'
-import { parseConnectionConfig, parseConnectionRecord } from './connection-record-codec.js'
+import { parseConnectionConfig, parseConnectionRecord, parseConnectionOperation as operation } from './connection-record-codec.js'
 export { parseConnectionConfig, parseConnectionQueryReactions, parseConnectionRecord, parseConnectionObservation, parseConnectionReceiverObservation } from './connection-record-codec.js'
 import { CONNECTION_PROFILE_RPC_METHODS, isConnectionProfileMethod, parseConnectionProfileParams, parseConnectionProfileResult } from './connection-profile-codec.js'
 import { CONNECTION_ENROLLMENT_RPC_METHODS, isConnectionEnrollmentMethod, parseConnectionEnrollmentParams, parseConnectionEnrollmentResult } from './connection-enrollment-codec.js'
@@ -19,7 +19,7 @@ import { ROOM_DISCOVERY_RPC_METHODS, isRoomDiscoveryMethod, parseRoomDiscoveryPa
 import { AgentMuxError } from './errors.js'
 import { LINK_PREVIEW_METHOD, parseLinkPreviewInput, parseLinkPreviewResult } from './connection-link-preview.js'
 import { CONNECTION_REPLY_METHODS, isConnectionReplyMethod, parseConnectionReplyInput, parseConnectionReplyResult } from './connection-reply.js'
-import type { ConnectionMethod, ConnectionOperation, ConnectionParamsMap, ConnectionResultMap } from './connections-contract.js'
+import type { ConnectionMethod, ConnectionParamsMap, ConnectionResultMap } from './connections-contract.js'
 
 export const CONNECTION_RPC_METHODS = { ...CONNECTION_RECEIVER_RPC_METHODS, ...CONNECTION_API_RPC_METHODS, ...CONNECTION_APPLICATION_ACCESS_RPC_METHODS, ...CONNECTION_CREDENTIAL_RPC_METHODS, ...CHANNEL_METADATA_RPC_METHODS, ...CONNECTION_DELETION_RPC_METHODS, ...CONNECTION_SETUP_RPC_METHODS, ...CONNECTION_SERVICE_RPC_METHODS, ...CONNECTION_PROFILE_RPC_METHODS, ...CONNECTION_ENROLLMENT_RPC_METHODS, ...ROOM_DISCOVERY_RPC_METHODS, ...ROOM_PROVISIONING_RPC_METHODS, ...ROOM_BINDING_RPC_METHODS, ...CONNECTION_DELIVERY_RPC_METHODS, ...CONNECTION_REPLY_METHODS, ...INGRESS_RPC_METHODS, [LINK_PREVIEW_METHOD]: 'long', 'connection.owner.inspect': 'long', 'connection.diagnose': 'long', 'connection.ls': 'long', 'connection.inspect': 'long', 'connection.configure': 'long', 'connection.test': 'long' } as const
 export const isConnectionMethod = (value: unknown): value is ConnectionMethod => typeof value === 'string' && Object.hasOwn(CONNECTION_RPC_METHODS, value)
@@ -33,11 +33,6 @@ function object(value: unknown, fields: string[]): Record<string, unknown> {
 function text(value: unknown): string { if (typeof value !== 'string' || !value.trim() || /[\0\r\n]/u.test(value)) fail(); return value as string }
 function identity(value: unknown): string { const result = text(value); if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/u.test(result)) fail(); return result }
 function revision(value: unknown): number { if (!Number.isSafeInteger(value) || (value as number) < 1) fail(); return value as number }
-function operation(value: unknown): ConnectionOperation {
-  const p = object(value, ['operationId', 'status', 'connection'])
-  if (p.status !== 'configured') fail()
-  return { operationId: identity(p.operationId), status: 'configured', connection: parseConnectionRecord(p.connection) }
-}
 export function parseConnectionParams<M extends ConnectionMethod>(method: M, value: unknown): ConnectionParamsMap[M] {
   if (method === LINK_PREVIEW_METHOD) return parseLinkPreviewInput(value) as ConnectionParamsMap[M]
   if (isConnectionReplyMethod(method)) return parseConnectionReplyInput(method, value) as ConnectionParamsMap[M]
@@ -78,6 +73,11 @@ export function parseConnectionResult<M extends ConnectionMethod>(method: M, val
     return { ownership: p.ownership } as ConnectionResultMap[M]
   }
   if (isConnectionApplicationAccessMethod(method)) return parseConnectionApplicationAccessResult(method, value, input as never) as ConnectionResultMap[M]
+  if (method === 'connection.credential.enroll') {
+    const saved = parseConnectionCredentialResult('connection.credential.enroll', value), expected = input as ConnectionParamsMap['connection.credential.enroll']
+    if (saved.operationId !== expected.operationId || saved.connection.config.adapterId !== expected.adapterId) fail()
+    return saved as ConnectionResultMap[M]
+  }
   if (isConnectionCredentialMethod(method)) return parseConnectionCredentialResult(method, value) as ConnectionResultMap[M]
   if (isChannelMetadataMethod(method)) return parseChannelMetadataResult(method, value, input as never) as ConnectionResultMap[M]
   if (isConnectionDeletionMethod(method)) return parseConnectionDeletionResult(method, value, input as never) as ConnectionResultMap[M]
