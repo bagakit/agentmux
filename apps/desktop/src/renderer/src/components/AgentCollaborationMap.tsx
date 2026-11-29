@@ -1,3 +1,4 @@
+import type { CollaborationLocate } from '../lib/collaboration-map-camera'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { retainedFocusContext } from '../lib/focus-context'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -81,7 +82,7 @@ const CollaborationReadingMap = memo(function CollaborationReadingMap({ request,
   const [sourcesOpen, setSourcesOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(Boolean(subjectKey))
-  const [locate, setLocate] = useState<{ token: object; agentId?: string; areaIds?: readonly string[] }>()
+  const [locate, setLocate] = useState<CollaborationLocate>()
   const [selection, setSelection] = useState<CollaborationSelection>(subjectKey ? { kind: 'agent', id: subjectKey } : null)
   const [kinds, setKinds] = useState<ReadonlySet<CollaborationRelation['kind']>>(allKinds)
   const areaSelector = useMemo(() => createCollaborationAreasSelector(agentRegionExecution), [])
@@ -118,7 +119,7 @@ const CollaborationReadingMap = memo(function CollaborationReadingMap({ request,
     setCollapsed(false)
     setDetailsOpen(Boolean(subjectKey))
     if (subjectKey) focusAddress?.(subjectKey)
-    setLocate({ token: request, ...(subjectKey ? { agentId: subjectKey } : { areaIds: scope.current }) })
+    setLocate({ token: request, neighborhood: request.kind === 'focus' && Boolean(request.neighborhood), ...(subjectKey ? { agentId: subjectKey } : { areaIds: scope.current }) })
   }, [request])
   useEffect(() => {
     if (addressedKey) setSelection(current => current?.kind === 'relation' || current?.id === addressedKey ? current : { kind: 'agent', id: addressedKey })

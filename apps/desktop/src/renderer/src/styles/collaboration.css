@@ -185,7 +185,7 @@
 .collaboration-area-issues { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
 
 .collaboration-agent__mark { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; color: var(--text-2); text-align: left; cursor: pointer; }
-.collaboration-agent__mark strong { position: absolute; right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; line-height: 1.25; }
+.collaboration-agent__mark strong { color: var(--text); position: absolute; right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; line-height: 1.25; }
 .collaboration-agent__status { position: absolute; right: 6px; display: flex; align-items: center; gap: 4px; overflow: hidden; color: var(--text-3); pointer-events: none; }
 .collaboration-agent__status small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: inherit; }
 .collaboration-agent__essential { position: absolute; right: -5px; bottom: -3px; background: var(--surface-1); border-radius: 50%; line-height: 0; }
@@ -206,8 +206,8 @@
  * pointer is not hover intent. :where() keeps each rule's original specificity. */
 .collaboration-agent--closed:is(:focus-within, [data-reading=true]) .agent-avatar, :where(.collaboration-canvas:not([data-camera-moving])) .collaboration-agent--closed:hover .agent-avatar { filter: none; opacity: 1; }
 /* A raised disc reads as a shape on any region fill; its absence is the closed signal. */
-.collaboration-canvas { --collaboration-closed-ink: .55; --collaboration-disc: color-mix(in srgb, var(--text) 12%, var(--surface-3)); --collaboration-disc-line: color-mix(in srgb, var(--text) 22%, transparent); }
-:root[data-appearance="light"] .collaboration-canvas { --collaboration-closed-ink: .5; --collaboration-disc: var(--surface-0); --collaboration-disc-line: color-mix(in srgb, var(--text) 30%, transparent); }
+:is(.collaboration-canvas, .focus-map-reading) { --collaboration-closed-ink: .55; --collaboration-disc: color-mix(in srgb, var(--text) 7%, var(--surface-3)); --collaboration-disc-line: color-mix(in srgb, var(--text) 22%, transparent); }
+:root[data-appearance="light"] :is(.collaboration-canvas, .focus-map-reading) { --collaboration-closed-ink: .5; --collaboration-disc: var(--surface-0); --collaboration-disc-line: color-mix(in srgb, var(--text) 30%, transparent); }
 .collaboration-canvas__progress { position: absolute; top: 12px; right: 12px; color: var(--text-2); font-size: var(--fs-micro); pointer-events: none; }
 
 @container collaboration-map (max-width: 850px) {
@@ -388,7 +388,8 @@
 .focus-map-reading .collaboration-inspector h4 { margin: 0 0 3px; }
 .focus-map-reading .collaboration-inspector__eyebrow { float: left; margin: 2px 8px 0 0; }
 .focus-map-reading .collaboration-inspector__heading h3 { margin-bottom: 6px; }
-.focus-map-reading .collaboration-relation { padding-block: 6px; }
+.focus-map-reading .collaboration-relation { padding-block: 4px; }
+.focus-map-reading .collaboration-relation__body { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
 .focus-map-reading .collaboration-identity { margin-block: 6px; }
 .focus-map-reading .collaboration-inspector [aria-label='Area affiliation'] dl { margin-top: 6px; }
 .focus-map-reading .collaboration-inspector [aria-label='Area affiliation'] dl div { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -400,5 +401,8 @@
 @container focus-map-reading (max-width: 660px) {
   .focus-map-reading .collaboration-agent-reading { display: block; margin-right: 0; }
   .focus-map-reading .collaboration-inspector { padding: 10px 12px; height: min(22vh, 182px); }
-  .focus-map-reading .collaboration-inspector h4 { margin-top: 8px; }
+  .focus-map-reading .collaboration-inspector h4 { margin-top: 6px; }
+  .focus-map-reading .collaboration-agent-reading > div { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 16px; }
+  .focus-map-reading .collaboration-agent-reading :is(.collaboration-inspector__heading, .collaboration-inspector__actions) { flex-basis: 100%; }
+  .focus-map-reading .collaboration-identity { margin-bottom: 0; }
 }

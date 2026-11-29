@@ -22,7 +22,7 @@ export function CollaborationMapToolbar({ embedded, active, agents, selectedKind
       {!embedded ? <MapSearch agents={agents} active={active} onLocate={onLocate} /> : null}
       <Menu.Root open={active && filtersOpen} onOpenChange={setFiltersOpen}>
         <Menu.Trigger asChild><Button type="button" className="collaboration-map__filter" aria-label="Filter map relations" title="Filter map relations" data-active={selectedKinds.size !== COLLABORATION_RELATION_KINDS.length || undefined}>
-          <SemanticIcon name="action.filter" size={14} /><span>Relations</span>{selectedKinds.size !== COLLABORATION_RELATION_KINDS.length ? <small>{selectedKinds.size}</small> : null}
+          <SemanticIcon name="object.link" size={14} /><span>Relations</span>{selectedKinds.size !== COLLABORATION_RELATION_KINDS.length ? <small>{selectedKinds.size}</small> : null}
         </Button></Menu.Trigger>
         <Menu.Portal><Menu.Content className="tab-context-menu collaboration-filter-menu" align="end" sideOffset={6} collisionPadding={8}>
           <Menu.Label className="tab-context-menu__hint">Show relations</Menu.Label>

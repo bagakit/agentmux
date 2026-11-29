@@ -1,13 +1,13 @@
 import type { CollaborationAgent, CollaborationArea } from './agent-collaboration'
 import type { CollaborationLayoutBox } from './collaboration-layout-engine'
 import { createCollaborationHierarchy } from './collaboration-hierarchy'
-import { collaborationAgentNode, collaborationAreaNode } from './collaboration-presentation'
+import { collaborationAgentNode, collaborationAreaNode, type CollaborationConnection } from './collaboration-presentation'
 import { DEFAULT_FOCUS_MAP_PREFERENCES, type FocusMapPreferences } from '../../../shared/focus-map-preferences'
 
 export const COLLABORATION_OVERVIEW_ZOOM = .45
 export const COLLABORATION_READING_ZOOM = .7
 
-export type CollaborationLocate = { token: object; agentId?: string; areaIds?: readonly string[] }
+export type CollaborationLocate = { token: object; neighborhood?: boolean; agentId?: string; areaIds?: readonly string[] }
 
 /** A reading destination in the existing world, never a filter or a second spatial identity. */
 export function collaborationCameraTarget(
@@ -15,6 +15,7 @@ export function collaborationCameraTarget(
   agents: ReadonlyMap<string, CollaborationAgent>, viewport: { width: number; height: number },
   locate?: CollaborationLocate,
   preferences: FocusMapPreferences = DEFAULT_FOCUS_MAP_PREFERENCES,
+  connections: readonly Pick<CollaborationConnection, 'source' | 'target'>[] = [],
 ) {
   const readable = Math.max(COLLABORATION_READING_ZOOM, preferences.levels.find(level => level.information === 'summary')?.to ?? preferences.levels.find(level => level.form !== 'point')?.to ?? COLLABORATION_READING_ZOOM)
   const occurrence = (area: CollaborationArea, id: string) => geometry.get(collaborationAgentNode(area.id, id))
@@ -22,7 +23,27 @@ export function collaborationCameraTarget(
     for (const area of areas) {
       if (!area.members.includes(locate.agentId)) continue
       const box = occurrence(area, locate.agentId)
-      if (box) return { x: box.x + box.width / 2, y: box.y + box.height / 2, zoom: Math.max(1, readable), anchor: box.id }
+      if (box) {
+        const x = box.x + box.width / 2, y = box.y + box.height / 2
+        let zoom = Math.max(1, readable)
+        // Only an implicit Focus entry frames peers. Explicit Locate always opens the readable card.
+        if (locate.neighborhood) {
+          let fit = zoom
+          for (const edge of connections) {
+            const peerId = edge.source === box.id ? edge.target : edge.target === box.id ? edge.source : undefined
+            const peer = peerId && geometry.get(peerId)
+            if (peer && peer.id !== box.id) {
+              fit = Math.min(fit, (viewport.width / 2 - 16) / Math.max(x - peer.x, peer.x + peer.width - x),
+                (viewport.height / 2 - 64) / Math.max(y - peer.y, peer.y + peer.height - y))
+            }
+          }
+          // Stop on a fully drawn level, even when distant peers extend far beyond the viewport.
+          const compact = preferences.levels.filter(level => level.form === 'compact' && level.to <= readable).at(-1)
+          if (fit >= readable) zoom = fit
+          else if (compact) zoom = compact.to
+        }
+        return { x, y, zoom, anchor: box.id }
+      }
     }
     return null
   }

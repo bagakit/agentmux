@@ -9,7 +9,7 @@ import { collaborationAreaAncestors, createCollaborationHierarchy, collaboration
 import type { CollaborationPulse } from '../lib/use-collaboration-reading'
 import type { CollaborationLayoutBox as CollaborationBox, CollaborationLayoutInput, CollaborationPath } from '../lib/collaboration-layout-engine'
 import { useCollaborationLayout } from '../lib/use-collaboration-layout'
-import { collaborationEnvelope, collaborationVisibleRoute } from '../lib/collaboration-map-geometry'
+import { collaborationCaptionAnchor, collaborationEnvelope, collaborationVisibleRoute } from '../lib/collaboration-map-geometry'
 import { collaborationDistantFaceInk, collaborationMapReadsSummary, COLLABORATION_OVERVIEW_MARK_SIZE, collaborationCameraDuration, collaborationIdentityInk, collaborationMapContentInk, collaborationMapLod, collaborationMapTextBudget, collaborationOverviewScale, collaborationVisibleHull } from '../lib/collaboration-map-lod'
 import { collaborationCameraTarget, COLLABORATION_OVERVIEW_ZOOM, type CollaborationLocate } from '../lib/collaboration-map-camera'
 import { COLLABORATION_ACTIVITY_MS, collaborationCardSlot, collaborationNodeSize, collaborationRecencyLabel, collaborationRecencyStep, collaborationAgentName, collaborationAgentGlyph, useCollaborationRecencyClock, type CollaborationRecencyStep } from '../lib/collaboration-map-presentation'
@@ -142,7 +142,7 @@ const AreaNodeView = memo(function AreaNodeView({ data }: NodeProps<AreaNode>) {
 const nodeTypes = { agent: AgentNodeView, area: AreaNodeView }
 
 export function CollaborationLegend() {
-  return <div className="collaboration-canvas__legend" aria-label="Map legend"><div aria-label="Agent states">{(['active', 'idle', 'closed', 'unknown'] as const).map(tier => <span key={tier}><i className="collaboration-node-key" data-tier={tier} aria-hidden="true"><ResolvedAgentAvatar label="" size={11} tintMark={false} /></i>{TIER_LABELS[tier]}</span>)}</div><div aria-label="Recency"><span><i className="collaboration-recency-key" aria-hidden="true">{([14, 11, 9] as const).map(size => <ResolvedAgentAvatar key={size} label="" size={size} tintMark={false} />)}</i>Recent → older</span></div><div aria-label="Relation legend">{Object.entries(COLLABORATION_LABELS).map(([kind, label]) => <span key={kind}><CollaborationRelationKey kind={kind as CollaborationRelation['kind']} />{label}</span>)}</div></div>
+  return <div className="collaboration-canvas__legend" aria-label="Map legend"><div aria-label="Agent states">{(['active', 'idle', 'closed', 'unknown'] as const).map(tier => <span key={tier}><i className="collaboration-node-key" data-tier={tier} aria-hidden="true"><ResolvedAgentAvatar label="" size={11} tintMark={false} /></i>{TIER_LABELS[tier]}</span>)}</div><div aria-label="Recency"><span><i className="collaboration-recency-key" aria-hidden="true">{([16, 12, 8] as const).map(size => <ResolvedAgentAvatar key={size} label="" size={size} tintMark={false} />)}</i>Recent → older</span></div><div aria-label="Relation legend">{Object.entries(COLLABORATION_LABELS).map(([kind, label]) => <span key={kind}><CollaborationRelationKey kind={kind as CollaborationRelation['kind']} />{label}</span>)}</div></div>
 }
 
 /** Metadata and pulses reuse geometry; physical size changes retain the current reading occurrence. */
@@ -421,7 +421,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       onMoveStart={onMoveStart} onMoveEnd={onMoveEnd}
       panOnScroll panOnScrollSpeed={1} paneClickDistance={4} onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesReconnectable={false} deleteKeyCode={null} zoomOnDoubleClick={false} minZoom={.05} maxZoom={1.4} proOptions={{ hideAttribution: true }}>
       <CollaborationMapGround />
-      <CollaborationViewport canvas={canvas} hud={hud} contextControl={contextControl} ready={ready && active && !(areaLocate && areaLocate.request === effectiveLocate && effectiveLocate.areaIds?.some(id => geometry.get(collaborationAreaNode(id))?.folded))} geometry={geometry} areas={graphAreas} agents={agents} locate={effectiveLocate} gestures={gestures} readingAnchor={readingAnchor} cameraAnimation={cameraAnimation} gate={gate} onVisibleAgents={onVisibleAgents} /><CollaborationRelations paths={paths} active={active} onSelect={selectConnection} onClear={clearSelection} /><CollaborationRegionLabels areas={areaNodes} geometry={geometry} active={active} selectedAgent={selection?.kind === 'agent' ? selection.id : effectiveLocate?.agentId} locatedAreas={effectiveLocate?.areaIds} hud={hud} contextControl={context ? contextControl : null} readingProxies={readingProxies} />
+      <CollaborationViewport connections={allConnections} canvas={canvas} hud={hud} contextControl={contextControl} ready={ready && active && !(areaLocate && areaLocate.request === effectiveLocate && effectiveLocate.areaIds?.some(id => geometry.get(collaborationAreaNode(id))?.folded))} geometry={geometry} areas={graphAreas} agents={agents} locate={effectiveLocate} gestures={gestures} readingAnchor={readingAnchor} cameraAnimation={cameraAnimation} gate={gate} onVisibleAgents={onVisibleAgents} /><CollaborationRelations paths={paths} active={active} onSelect={selectConnection} onClear={clearSelection} /><CollaborationRegionLabels areas={areaNodes} geometry={geometry} active={active} selectedAgent={selection?.kind === 'agent' ? selection.id : effectiveLocate?.agentId} locatedAreas={effectiveLocate?.areaIds} hud={hud} contextControl={context ? contextControl : null} readingProxies={readingProxies} />
     </ReactFlow>
     {context ? <button ref={contextControl} type="button" className="collaboration-map__locate" title="Locate original context" onClick={context.onLocate}><SemanticIcon name="action.locate" size={14} /><span>{context.name}</span></button> : null}
     <div ref={hud} className="collaboration-canvas__hud">{layout.issues.size ? <CollaborationLayoutNotice issues={layout.issues} onRetry={layout.retry} /> : null}<div className="collaboration-canvas__controls" aria-label="Graph viewport">
@@ -508,21 +508,19 @@ const RelationView = memo(function RelationView({ record, markerId, zoom, active
   const routeLength = useMemo(() => points.reduce((total, point, index) => index ? total + Math.hypot(point.x - points[index - 1]!.x, point.y - points[index - 1]!.y) : 0, 0), [points])
   const caption = end && length > 0 && (record.unconfirmed || zoom >= .7 || record.emphasis === 'related')
   const detachedCaption = routeLength * zoom < 160
-  const captionRow = kind === 'communication' ? 0 : kind === 'creation' ? 1 : kind === 'derivation' ? 2 : 3
-  let captionX = end && length > 0 ? end.x - dx / length * 24 / zoom : 0
-  let captionY = end && length > 0 ? end.y - dy / length * 24 / zoom : 0
+  const anchor = caption && (detachedCaption || record.unconfirmed)
+    ? collaborationCaptionAnchor(points, sourceHull, targetHull, zoom, record.title) : null
+  const captionX = anchor?.x ?? (end && length ? end.x - dx / length * 24 / zoom : 0)
+  const captionY = anchor?.y ?? (end && length ? end.y - dy / length * 24 / zoom : 0)
   let captionAlignX = horizontal ? dx > 0 ? '-100%' : '0' : '-50%'
   let captionAlignY = horizontal ? 'calc(-100% - 5px)' : dy > 0 ? '-100%' : '0'
-  if (detachedCaption) {
-    if (horizontal) {
-      captionY = dx > 0 ? Math.min(sourceHull.y, targetHull.y) - captionRow * 22 / zoom
-        : Math.max(sourceHull.y + sourceHull.height, targetHull.y + targetHull.height) + captionRow * 22 / zoom
-      captionAlignY = dx > 0 ? 'calc(-100% - 6px)' : '6px'
+  if (anchor) {
+    if (Math.abs(anchor.dx) >= Math.abs(anchor.dy)) {
+      captionAlignX = '-50%'
+      captionAlignY = 'calc(-100% - 5px)'
     } else {
-      captionX = dy > 0 ? Math.max(sourceHull.x + sourceHull.width, targetHull.x + targetHull.width) + 6 / zoom
-        : Math.min(sourceHull.x, targetHull.x) - 6 / zoom
-      captionY += (dy > 0 ? 1 : -1) * captionRow * 22 / zoom
-      captionAlignX = dy > 0 ? '0' : '-100%'
+      captionAlignX = anchor.dy > 0 ? '6px' : 'calc(-100% - 6px)'
+      captionAlignY = '-50%'
     }
   }
   return <><g className={`react-flow__edge selectable collaboration-edge-group--${kind}`} data-id={record.id} data-emphasis={record.emphasis} data-recent={record.active ? true : undefined} tabIndex={0} role="button" aria-label={record.label} aria-pressed={record.selected} {...tooltip.props}
@@ -539,7 +537,7 @@ const RelationView = memo(function RelationView({ record, markerId, zoom, active
   </g>{tooltip.content}</>
 })
 
-function CollaborationViewport({ canvas, hud, contextControl, ready, geometry, areas, agents, locate, gestures, readingAnchor, cameraAnimation, gate, onVisibleAgents }: { canvas: RefObject<HTMLDivElement | null>; hud: RefObject<HTMLDivElement | null>; contextControl: RefObject<HTMLButtonElement | null>; ready: boolean; geometry: ReadonlyMap<string, CollaborationBox>; areas: readonly CollaborationArea[]; agents: ReadonlyMap<string, CollaborationAgent>; locate?: CollaborationLocate | undefined; gestures: { current: number }; readingAnchor: { current: string | null }; cameraAnimation: { current: object | null }; gate: PointerRestGate; onVisibleAgents?: ((ids: readonly string[]) => void) | undefined }) {
+function CollaborationViewport({ connections, canvas, hud, contextControl, ready, geometry, areas, agents, locate, gestures, readingAnchor, cameraAnimation, gate, onVisibleAgents }: { connections: readonly CollaborationConnection[]; canvas: RefObject<HTMLDivElement | null>; hud: RefObject<HTMLDivElement | null>; contextControl: RefObject<HTMLButtonElement | null>; ready: boolean; geometry: ReadonlyMap<string, CollaborationBox>; areas: readonly CollaborationArea[]; agents: ReadonlyMap<string, CollaborationAgent>; locate?: CollaborationLocate | undefined; gestures: { current: number }; readingAnchor: { current: string | null }; cameraAnimation: { current: object | null }; gate: PointerRestGate; onVisibleAgents?: ((ids: readonly string[]) => void) | undefined }) {
   const flow = useReactFlow(), initialized = useRef(false), applied = useRef<object | undefined>(undefined), pending = useRef<{ token: object | undefined; gesture: number }>({ token: undefined, gesture: gestures.current })
   const locatedAgent = useRef<{ id: string; width: number; height: number } | null>(null)
   const motion = useContext(MapMotionContext), preferences = useContext(CollaborationMapPreferences)
@@ -568,6 +566,13 @@ function CollaborationViewport({ canvas, hud, contextControl, ready, geometry, a
         const previous = locatedAgent.current
         if (!previous) return
         locatedAgent.current = { ...previous, width: viewportWidth, height: viewportHeight }
+        if (locate.neighborhood && (viewportWidth !== previous.width || viewportHeight !== previous.height)) {
+          // Stay on the same world point when Focus releases or restores the workface.
+          // A manual gesture above ends automatic framing for this request.
+          const { x, y, zoom } = flow.getViewport()
+          void flow.setViewport({ x: x + (viewportWidth - previous.width) / 2, y: y + (viewportHeight - previous.height) / 2, zoom }, { duration: 0 })
+          return
+        }
         if (viewportWidth >= previous.width && viewportHeight >= previous.height) return
         const box = geometry.get(previous.id)
         if (!box || box.kind !== 'agent') return
@@ -584,7 +589,7 @@ function CollaborationViewport({ canvas, hud, contextControl, ready, geometry, a
         if (dx || dy) void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: 0 })
         return
       }
-      const target = collaborationCameraTarget(geometry, areas, agents, { width: viewportWidth, height: viewportHeight }, locate, preferences)
+      const target = collaborationCameraTarget(geometry, areas, agents, { width: viewportWidth, height: viewportHeight }, locate, preferences, connections)
       if (!target) return
       if (target.anchor) readingAnchor.current = target.anchor
       const duration = collaborationCameraDuration(motion, !initialized.current), animation = {}
@@ -595,6 +600,6 @@ function CollaborationViewport({ canvas, hud, contextControl, ready, geometry, a
       initialized.current = true
     })
     return () => cancelAnimationFrame(frame)
-  }, [canvas, hud, contextControl, ready, geometry, locate, width, height, areas, agents, flow, readingAnchor, motion, cameraAnimation, gate, preferences])
+  }, [canvas, hud, contextControl, ready, geometry, connections, locate, width, height, areas, agents, flow, readingAnchor, motion, cameraAnimation, gate, preferences])
   return null
 }

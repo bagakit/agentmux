@@ -7346,7 +7346,7 @@ export async function applyNoteResourceChanges(resourceChanges: NotesStorageInsp
 }
 
 /** Snapshot the original Space occurrence for a camera intent; never reuse Focus's last target. */
-function collaborationMapSpaceTarget(state: AppState): CollaborationMapTarget {
+function collaborationMapSpaceTarget(state: AppState, neighborhood = false): CollaborationMapTarget {
   const workspaceId = state.activeWorkspaceId ?? ''
   const choice = workspaceId ? workbenchObjectLayout(state, workspaceId).choice : null
   const region = choice?.tabId && choice.regionId ? state.tabs[choice.tabId]?.regions[choice.regionId] : undefined
@@ -7354,7 +7354,7 @@ function collaborationMapSpaceTarget(state: AppState): CollaborationMapTarget {
     ? agentRegionExecution({ tabId: choice.tabId, regionId: region.regionId, agentSessionId: region.sessionId }) : null
   if (region?.kind === 'agent' && execution) {
     const session = state.sessions.find(value => value.kind === 'agent' && value.id === region.sessionId && value.control.hostId === execution.hostId)
-    return { kind: 'focus', subject: { hostId: execution.hostId, agentSessionId: region.sessionId }, name: state.agentNames[region.sessionId] ?? session?.label ?? region.sessionId }
+    return { kind: 'focus', ...(neighborhood ? { neighborhood: true } : {}), subject: { hostId: execution.hostId, agentSessionId: region.sessionId }, name: state.agentNames[region.sessionId] ?? session?.label ?? region.sessionId }
   }
   return { kind: 'space', workspaceId, choice }
 }
@@ -11537,7 +11537,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   openCollaborationMap(target) {
     const state = get()
-    set({ mainSurface: 'agents', focusView: 'map', collaborationMapTarget: target ?? state.collaborationMapTarget ?? collaborationMapSpaceTarget(state),
+    set({ mainSurface: 'agents', focusView: 'map', collaborationMapTarget: target ?? state.collaborationMapTarget ?? collaborationMapSpaceTarget(state, true),
       regionCaretFocus: null, workbenchNavigationInputPolicy: null })
   },
   locateSpaceInCollaborationMap() { get().openCollaborationMap(collaborationMapSpaceTarget(get())) },

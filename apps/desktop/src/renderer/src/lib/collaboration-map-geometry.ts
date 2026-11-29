@@ -1,4 +1,4 @@
-import { relationPathData, splitRelationCubic, type RelationCubic, type RelationSegment } from './relation-curve'
+import { relationCubicPoint, relationPathData, splitRelationCubic, type RelationCubic, type RelationSegment } from './relation-curve'
 import type { CollaborationLayoutBox, CollaborationLayoutPoint, CollaborationPath } from './collaboration-layout-engine'
 import { COLLABORATION_ENVELOPE_PAD, collaborationVisibleHull, type CollaborationVisibleHull } from './collaboration-map-lod'
 import { DEFAULT_FOCUS_MAP_PREFERENCES, type FocusMapBoundary, type FocusMapPreferences } from '../../../shared/focus-map-preferences'
@@ -97,4 +97,32 @@ export function collaborationVisibleRoute(route: CollaborationPath, source: Coll
 
 export function collaborationVisiblePath(...args: Parameters<typeof collaborationVisibleRoute>) {
   return collaborationVisibleRoute(...args).path
+}
+
+/** Keep the label on the visible curve even when clipping leaves only a short terminal stub. */
+export function collaborationCaptionAnchor(
+  points: readonly CollaborationLayoutPoint[], source: CollaborationVisibleHull, target: CollaborationVisibleHull,
+  zoom: number, title: string,
+) {
+  let best = 0, longest = 0
+  for (let i = 0; i + 3 < points.length; i += 3) {
+    const a = points[i]!, d = points[i + 3]!
+    const span = (d.x - a.x) ** 2 + (d.y - a.y) ** 2
+    if (span > longest) { best = i; longest = span }
+  }
+  const a = points[best]!, b = points[best + 1]!, c = points[best + 2]!, d = points[best + 3]!
+  const anchor = relationCubicPoint([a, b, c, d], .5)
+  const dx = d.x - a.x, dy = d.y - a.y
+  // Reserve a single line at 11px with padding, without measuring DOM during zoom.
+  // A long phase description may be wider than the entire remaining gap.
+  const halfWidth = (title.length * 3.25 + 5) / zoom
+  for (const hull of [source, target]) {
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (anchor.x + halfWidth > hull.x && anchor.x - halfWidth < hull.x + hull.width &&
+          anchor.y > hull.y && anchor.y - 24 / zoom < hull.y + hull.height) anchor.y = hull.y
+    } else if (anchor.y + 10 / zoom > hull.y && anchor.y - 10 / zoom < hull.y + hull.height) {
+      anchor.x = dy > 0 ? Math.max(anchor.x, hull.x + hull.width) : Math.min(anchor.x, hull.x)
+    }
+  }
+  return { ...anchor, dx, dy }
 }
