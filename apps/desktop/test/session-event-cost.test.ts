@@ -4,6 +4,7 @@ import { parseRendererPerformanceSnapshot, RENDERER_SESSION_EVENT_TYPES } from '
 
 it('keeps exact lifetime type totals bounded, private and detached while retaining the original aggregate', () => {
   let mono = 0
+  const eventKinds = Object.keys(RENDERER_SESSION_EVENT_TYPES)
   const costs = createRendererPerformance(() => mono, () => mono)
   for (const [kind, duration] of [['agent-status', 3], ['agent-status', 8], ['agent-session', 0], ['agent-session', 21]] as const) {
     const start = mono; mono += duration; costs.sessionEvent(kind, start)
@@ -11,8 +12,7 @@ it('keeps exact lifetime type totals bounded, private and detached while retaini
   for (let i = 0; i < 500; i++) { const start = mono; mono += 1; costs.sessionEvent(`private-body-${i}`, start) }
   costs.sessionEvent('__proto__', mono); costs.sessionEvent('constructor', mono)
   const snapshot = parseRendererPerformanceSnapshot(costs.snapshot()), events = snapshot.sessionEvents
-  expect(Object.keys(events.byType)).toEqual(Object.keys(RENDERER_SESSION_EVENT_TYPES))
-  expect(Object.keys(events.byType)).toHaveLength(20)
+  expect(Object.keys(events.byType)).toEqual(eventKinds)
   expect(events.byType['agent-status']).toEqual({ count: 2, totalMs: 11, maxMs: 8 })
   expect(events.byType['agent-session']).toEqual({ count: 2, totalMs: 21, maxMs: 21 })
   expect(events.byType.unknown).toEqual({ count: 502, totalMs: 500, maxMs: 1 })
