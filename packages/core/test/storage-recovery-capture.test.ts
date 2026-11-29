@@ -11,6 +11,8 @@ import { DatabaseSync } from 'node:sqlite'
 type BackupIo = (operation: 'clone' | 'copy' | 'link' | 'sync' | 'lstat' | 'open' | 'read', path: string, bytes?: number) => void
 const control = vi.hoisted(() => ({ directoryFailure: '', afterTarget: '', availableBytes: undefined as bigint | (() => bigint) | undefined,
   backupIo: undefined as BackupIo | undefined,
+  hashed: undefined as ((bytes: number) => void) | undefined,
+  afterLink: undefined as ((target: string) => Promise<void>) | undefined,
   beforeRecord: undefined as ((path: string) => Promise<void>) | undefined,
   backupRate: undefined as number | undefined,
   backupProgress: undefined as ((info: import('node:sqlite').BackupProgressInfo) => void) | undefined,
@@ -22,9 +24,10 @@ vi.mock('node:worker_threads', async original => {
   const threads = await original<typeof import('node:worker_threads')>()
   return { ...threads, Worker: class extends threads.Worker {
     constructor(entry: URL, options: import('node:worker_threads').WorkerOptions) {
-      const hold = basename(options.workerData) === 'mutex.sqlite' ? undefined : control.holdCheck
+      const hold = typeof options.workerData === 'number' || basename(options.workerData) === 'mutex.sqlite' ? undefined : control.holdCheck
       const pause = "import { parentPort } from 'node:worker_threads'; await new Promise(resolve => parentPort.once('message', resolve))"
       super(entry, hold ? { ...options, execArgv: ['--import', 'data:text/javascript,' + encodeURIComponent(pause)] } : options)
+      if (typeof options.workerData === 'number') this.on('message', message => control.hashed?.(message.bytes))
       if (hold) this.once('online', () => hold(this))
     }
   } }
@@ -61,7 +64,8 @@ vi.mock('node:fs/promises', async original => {
     return file
   }, async link(...args: Parameters<typeof fs.link>) {
     control.backupIo?.('link', String(args[1]))
-    return await fs.link(...args)
+    await fs.link(...args)
+    await control.afterLink?.(String(args[1]))
   }, async copyFile(...args: Parameters<typeof fs.copyFile>) {
     await fs.copyFile(...args)
     if (control.backupIo) control.backupIo('copy', String(args[1]), (await fs.stat(args[1])).size)
@@ -116,6 +120,7 @@ function fileSource(id: string, path: string) {
   return { id, capture }
 }
 afterEach(async () => {
+  control.hashed = undefined; control.afterLink = undefined
   control.directoryFailure = ''; control.afterTarget = ''; control.availableBytes = undefined; control.beforeBackup = undefined; control.beforeRecord = undefined
   control.backupRate = undefined; control.backupProgress = undefined; control.afterBackup = undefined; control.holdCheck = undefined; control.backupIo = undefined
   for (const value of owners.splice(0)) await value.dispose()
@@ -168,12 +173,30 @@ it('checks the reserve after the unreported final step without debiting the allo
     await expect(snapshotRecoverySqlite(original, candidate)).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
     expect(finished).toBe(true)
     expect((await readdir(path)).filter(name => name.startsWith('candidate'))).toEqual([])
-    control.availableBytes = undefined
+    control.availableBytes = reserve + BigInt(Number(writer.prepare('PRAGMA page_count').get()?.page_count) *
+      Number(writer.prepare('PRAGMA page_size').get()?.page_size))
     control.afterBackup = () => { control.availableBytes = reserve }
     await snapshotRecoverySqlite(original, candidate)
     const copy = new DatabaseSync(candidate, { readOnly: true })
     try { expect(copy.prepare('SELECT count(*) AS n FROM original').get()?.n).toBe(64) }
     finally { copy.close() }
+  } finally { writer.close() }
+})
+
+it('yields SQLite staging to observed foreground disk use before reaching the fixed reserve', async () => {
+  const path = await root(), original = join(path, 'original.sqlite'), candidate = join(path, 'candidate.sqlite')
+  const writer = walOriginal(original)
+  try {
+    // The copy fits, but the same volume just consumed more than the remaining margin.
+    control.availableBytes = 512n * 1024n * 1024n
+    control.beforeBackup = async () => { control.availableBytes = 128n * 1024n * 1024n }
+    await expect(snapshotRecoverySqlite(original, candidate)).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(existsSync(candidate)).toBe(false)
+    writer.exec('UPDATE original SET value = 7 WHERE id = 0')
+    expect(writer.prepare('SELECT value FROM original WHERE id = 0').get()?.value).toBe(7)
+    control.beforeBackup = undefined
+    await snapshotRecoverySqlite(original, candidate)
+    expect(existsSync(candidate)).toBe(true)
   } finally { writer.close() }
 })
 
@@ -401,6 +424,126 @@ it('slow online backup keeps a consistent original incarnation while ordinary sa
   expect((await store.readMetadata(original.agentSessionId))?.updatedAt).toBe(2)
 })
 
+it('keeps the previous cut on a notification alone, but publishes changed coverage and explicit requests', async () => {
+  const path = await root(), data = join(path, 'journal')
+  await mkdir(data)
+  await writeFile(join(data, 'draft'), 'retained')
+  const source = recoveryDirectorySource('journal', data), recovery = owner(path, [source])
+  const initial = await recovery.capture()
+  const writes: string[] = []
+  control.backupIo = (op, target) => { if (op === 'sync' || op === 'copy' || op === 'clone') writes.push(target) }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  try {
+    const automatic = async () => {
+      recovery.changed('journal')
+      vi.advanceTimersByTime(30_000)
+      expect(recovery.status().state).toBe('capturing')
+      return await recovery.capture({ changedOnly: true })
+    }
+    const unchanged = await automatic()
+    expect(unchanged.generationId).toBe(initial.generationId)
+    expect(recovery.status().pending).toBe(false)
+    expect(writes).toEqual([])
+    expect(await readdir(join(recovery.directory, 'generations'))).toEqual([initial.generationId + '.json'])
+    await symlink('draft', join(data, 'unsupported'))
+    const partial = await automatic()
+    expect(partial.gaps).toContainEqual({ sourceId: source.id, memberId: 'unsupported', code: 'RECOVERY_NON_FILE_UNSUPPORTED' })
+    await unlink(join(data, 'unsupported'))
+    const complete = await automatic()
+    expect(complete.gaps).toEqual([])
+    expect(complete.generationId).not.toBe(initial.generationId)
+    expect((await recovery.capture()).generationId).not.toBe(complete.generationId)
+  } finally { vi.useRealTimers() }
+})
+
+it('paces expensive successful sources without delaying a changed draft or forgetting an in-flight write', async () => {
+  const path = await root(), large = join(path, 'database'), small = join(path, 'draft')
+  await writeFile(large, 'before'); await writeFile(small, 'before')
+  const database = fileSource('large', large), draft = fileSource('small', small)
+  const recovery = owner(path, [database, draft])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  try {
+    database.capture.mockImplementationOnce(async output => {
+      const cut = await fileSource('large', large).capture(output)
+      vi.advanceTimersByTime(120_000)
+      await writeFile(large, 'latest database')
+      recovery.changed('large')
+      return cut
+    })
+    recovery.changed()
+    vi.advanceTimersByTime(30_000)
+    await recovery.capture({ changedOnly: true })
+    await writeFile(small, 'latest draft')
+    recovery.changed('small')
+    vi.advanceTimersByTime(30_000)
+    const interim = await recovery.capture({ changedOnly: true })
+    expect(database.capture).toHaveBeenCalledTimes(1)
+    expect(draft.capture).toHaveBeenCalledTimes(2)
+    expect(recovery.status().pending).toBe(true)
+    const contents = async (id: string, sourceId: string) => {
+      const { manifest } = await recovery.readManifest(id)
+      const member = manifest.sources.find(s => s.id === sourceId)!.members[0]!
+      return await readFile(recovery.blobPath(member.sha256), 'utf8')
+    }
+    expect(await contents(interim.generationId, 'small')).toBe('latest draft')
+    expect(await contents(interim.generationId, 'large')).toBe('before')
+    vi.advanceTimersByTime(90_000)
+    expect(recovery.status().state).toBe('capturing')
+    const last = await recovery.capture({ changedOnly: true })
+    expect(await contents(last.generationId, 'large')).toBe('latest database')
+    expect(recovery.status().pending).toBe(false)
+  } finally { vi.useRealTimers() }
+})
+
+it('charges retention object checks to distinct objects even across many identical historical cuts', async () => {
+  const path = await root(), file = join(path, 'history')
+  await writeFile(file, 'original')
+  const recovery = owner(path, [fileSource('file', file)], 16)
+  const first = await recovery.capture()
+  const blob = recovery.blobPath(recoveryDigest('original'))
+  const checks = async () => {
+    let probes = 0
+    control.backupIo = (op, target) => { if (op === 'lstat' && target === blob) probes++ }
+    try { await recovery.retentionPreview({ ordinaryGenerations: 1 }) } finally { control.backupIo = undefined }
+    return probes
+  }
+  const baseline = await checks()
+  expect(baseline).toBeGreaterThan(0)
+  for (let i = 0; i < 8; i++) await recovery.capture()
+  expect((await recovery.list()).length).toBe(9)
+  expect(await checks()).toBe(baseline)
+  expect((await recovery.inspect(first.generationId)).manifestHash).toBe(first.manifestHash)
+  await writeFile(blob, 'tampered')
+  await expect(recovery.retentionPreview({ ordinaryGenerations: 1 })).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+  expect((await recovery.list()).length).toBe(9)
+})
+
+it('hashes a large cut outside the Host and rechecks the published bytes if the link changes', async () => {
+  const path = await root(), file = join(path, 'large'), data = Buffer.alloc(8 * 1024 * 1024, 7)
+  const source = fileSource('native', file), recovery = owner(path, [source])
+  await writeFile(file, data)
+  const reads: number[] = []
+  control.hashed = bytes => reads.push(bytes)
+  const first = await recovery.capture()
+  expect(first.gaps).toEqual([])
+  expect(reads.length).toBeGreaterThan(0)
+  expect(reads.every(bytes => bytes === data.length)).toBe(true)
+  expect(reads.length).toBeLessThanOrEqual(2)
+  const { manifest } = await recovery.readManifest(first.generationId)
+  const retained = manifest.sources[0]!.members[0]!
+  expect((await readFile(recovery.blobPath(retained.sha256))).equals(data)).toBe(true)
+  data[0] = 8
+  await writeFile(file, data)
+  control.afterLink = async target => {
+    const fd = openSync(target, 'r+')
+    try { writeSync(fd, Buffer.from([9]), 0, 1, 0) } finally { closeSync(fd) }
+  }
+  const changed = await recovery.capture()
+  expect(changed.gaps).toContainEqual({ sourceId: source.id, code: 'STORAGE_RECOVERY_INVALID' })
+  expect(changed.memberCount).toBe(0)
+  expect(await recovery.inspect(first.generationId)).toMatchObject({ manifestHash: first.manifestHash })
+}, 30_000)
+
 it('automatic capture updates only changed owners and retains original cuts for unrelated sources', async () => {
   const path = await root(), first = join(path, 'draft.json'), second = join(path, 'native.jsonl')
   await writeFile(first, 'draft-1'); await writeFile(second, 'native-original')
@@ -502,7 +645,8 @@ it('keeps fixed Unix RPC input responsive while automatic Core and Provider capt
         expect.soft(cost.copies + cost.clones).toBe(2)
         expect.soft(cost).toMatchObject({ stagedBytes: Buffer.byteLength('changed-journal-' + cut) + Buffer.byteLength(JSON.stringify({ cut }) + '\n'),
           links: 2, stageSyncs: 4, objectSyncs: 2, directorySyncs: 2 })
-        expect.soft(cost.verificationReadBytes).toBe(2 * cost.stagedBytes)
+        expect.soft(cost.verificationReadBytes).toBeGreaterThanOrEqual(cost.stagedBytes)
+        expect.soft(cost.verificationReadBytes).toBeLessThanOrEqual(2 * cost.stagedBytes)
       }
       const cold = new AgentMuxStorageRecovery(recoveryDirectory, 'original-namespace', sources)
       const historical = (await cold.readManifest(initial.generationId, true)).manifest
@@ -637,7 +781,7 @@ it('a corrupt preexisting content object never becomes a verified member of a ne
   const path = await root(), file = join(path, 'original'); await writeFile(file, 'exact-original')
   const recovery = owner(path, [fileSource('owner', file)]), original = await recovery.capture()
   const member = (await recovery.readManifest(original.generationId)).manifest.sources[0]!.members[0]!
-  await writeFile(recovery.blobPath(member.sha256), 'corrupt')
+  await writeFile(recovery.blobPath(member.sha256), 'false-original')
   const result = await recovery.capture()
   expect(result.memberCount).toBe(0); expect(result.gaps.length).toBeGreaterThan(0)
   await expect(recovery.inspect(original.generationId)).rejects.toThrow()
@@ -701,6 +845,7 @@ it('Grok retains the whole summary-qualified cohort and detects late members or 
   await writeFile(join(directory, 'chat_history.jsonl.gz'), 'synthetic-compressed-original')
   const cohort = await grokRecoveryFiles(context)
   expect(cohort.files.map(file => file.id)).toEqual(['chat_history.jsonl.gz', 'summary.json', 'updates.jsonl'])
+  if (!cohort.assertCurrent) throw Error('Missing cohort verification')
   await cohort.assertCurrent(); await writeFile(join(directory, 'late-original'), 'late')
   await expect(cohort.assertCurrent()).rejects.toMatchObject({ code: 'RECOVERY_NATIVE_COHORT_CHANGED' })
   await unlink(join(directory, 'late-original'))
