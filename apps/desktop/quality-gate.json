@@ -195,7 +195,18 @@
     "notification-receipt-writes": "apps/desktop/test/notification-receipt-demand.test.tsx",
     "space-icon-projection-cost": "apps/desktop/test/space-object-appearance-persistence.test.ts",
     "space-icon-receipt": "apps/desktop/test/space-object-avatar-picker-durable.test.tsx",
-    "reply-workspace-images": "apps/desktop/test/session-pane-project-file-links.test.tsx"
+    "reply-workspace-images": "apps/desktop/test/session-pane-project-file-links.test.tsx",
+    "terminal-menu-demand": "apps/desktop/test/terminal-region-menu-consumer.test.tsx",
+    "terminal-composition-geometry": "apps/desktop/test/terminal-multiline-paste.test.tsx",
+    "pending-queue-layout": "apps/desktop/test/composer-pending-layout-cost.test.tsx",
+    "pending-interaction-geometry": "apps/desktop/test/composer-pending-interaction-geometry.test.tsx",
+    "terminal-input-authority": "apps/desktop/test/terminal-input-authority.integration.test.tsx",
+    "focus-device-demand": "apps/desktop/test/agent-work-mode.test.tsx",
+    "terminal-replay-payload": "apps/desktop/test/runtime-controller.test.ts",
+    "member-replay-payload": "apps/desktop/test/source-member-workface.test.tsx",
+    "focus-map-selection": "apps/desktop/test/collaboration-canvas-product.test.tsx",
+    "focus-navigation-preview": "apps/desktop/test/focus-navigation-preview.test.tsx",
+    "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts"
   },
   "coverage": {
     "performance": [
@@ -288,7 +299,16 @@
       "conversation-selection-commit",
       "notification-receipt-writes",
       "space-icon-projection-cost",
-      "reply-workspace-images"
+      "reply-workspace-images",
+      "terminal-menu-demand",
+      "terminal-composition-geometry",
+      "pending-queue-layout",
+      "pending-interaction-geometry",
+      "focus-device-demand",
+      "terminal-replay-payload",
+      "member-replay-payload",
+      "focus-map-selection",
+      "focus-navigation-preview"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -431,7 +451,15 @@
       "conversation-live-handoff",
       "conversation-selection-commit",
       "space-icon-receipt",
-      "reply-workspace-images"
+      "reply-workspace-images",
+      "terminal-menu-demand",
+      "terminal-composition-geometry",
+      "pending-queue-layout",
+      "pending-interaction-geometry",
+      "terminal-input-authority",
+      "focus-device-demand",
+      "focus-map-selection",
+      "focus-navigation-preview"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -449,8 +477,13 @@
       "original-input-projection",
       "representative-resource-evidence",
       "renderer-allocation-transport",
-      "reply-workspace-images"
+      "reply-workspace-images",
+      "terminal-menu-demand",
+      "terminal-copy-scope",
+      "terminal-replay-payload",
+      "member-replay-payload",
+      "semantic-owner-survival"
     ]
   },
-  "revision": "246cc909bbc04f9d977b0bdf8969fe99fe4313fa74dad0fb1cd7b7c7207d9666"
+  "revision": "89ae5999e510a45500ab17a87af17d5564a18593086299b5ca722ce589a44238"
 }

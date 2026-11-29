@@ -14,11 +14,13 @@
     "original-reading-window": "apps/mobile/test/mobile-mote-reading-protection.test.tsx",
     "reading-return-geometry": "apps/mobile/scripts/fixtures/mobile-product-redesign/conversation-status.cjs",
     "reading-return-hit": "apps/mobile/scripts/fixtures/mobile-product-redesign/auxiliary-density.cjs",
-    "hosted-reading-continuity": "apps/mobile/scripts/fixtures/conversation-progressive-reading/exercise.mjs"
+    "hosted-reading-continuity": "apps/mobile/scripts/fixtures/conversation-progressive-reading/exercise.mjs",
+    "terminal-reader": "apps/mobile/test/terminal-reader.test.ts"
   },
   "coverage": {
     "performance": [
-      "hidden-directory-cost"
+      "hidden-directory-cost",
+      "terminal-reader"
     ],
     "fluency": {
       "gap": "缺少真实设备的帧与交互延迟对照。"
@@ -30,5 +32,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "86d736f5d7a6be4c6d679b44a5b032096ed9b4351ebf4c656bc70b943336b77f"
+  "revision": "789ac3b1db2ff379002c966a4652ab37d52bd702fb2c28e4ca40e82d1ad0612c"
 }

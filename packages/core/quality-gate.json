@@ -71,7 +71,10 @@
     "retained-backup-references": "packages/core/test/storage-recovery-retention.test.ts",
     "launch-option-precedence": "packages/core/test/agent-open-launch-contract.test.ts",
     "managed-account-preflight": "packages/core/test/codex-managed-initialization.test.ts",
-    "native-queue-source": "packages/core/test/codex-durable-queue.test.ts"
+    "native-queue-source": "packages/core/test/codex-durable-queue.test.ts",
+    "hosted-input-owner": "packages/core/test/hosted-input-owner.test.ts",
+    "hosted-exact-read": "packages/core/test/hosted-exact-first-read.test.ts",
+    "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts"
   },
   "coverage": {
     "performance": [
@@ -103,7 +106,9 @@
       "exact-name-history",
       "ticket-placement",
       "outline-window-reuse",
-      "native-queue-source"
+      "native-queue-source",
+      "hosted-input-owner",
+      "hosted-exact-read"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -128,7 +133,9 @@
       "takeover-cli-receipt",
       "cli-usage-modes",
       "launch-option-precedence",
-      "managed-account-preflight"
+      "managed-account-preflight",
+      "hosted-input-owner",
+      "hosted-exact-read"
     ],
     "disk": [
       "session-metadata-cas",
@@ -157,8 +164,9 @@
       "native-receipt-lifetime",
       "local-input-reader-isolation",
       "exact-name-history",
-      "cli-help-navigation"
+      "cli-help-navigation",
+      "semantic-owner-survival"
     ]
   },
-  "revision": "f549cf87e86cd9b14ad58cb1ab14193c39c1da27142290f48b4ced23db82f248"
+  "revision": "ed6a06a548b6f8a4ed3079efa39fee1e68d36a967d2d08751701371700dd075f"
 }

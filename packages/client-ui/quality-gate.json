@@ -46,7 +46,10 @@
     "conversation-live-handoff": "apps/desktop/test/conversation-live-source.test.tsx",
     "conversation-selection-commit": "apps/desktop/test/conversation-reading-transaction.test.tsx",
     "conversation-opening-context": "apps/desktop/test/conversation-coverage-batch.test.tsx",
-    "reply-workspace-images": "packages/client-ui/test/conversation-files.test.tsx"
+    "reply-workspace-images": "packages/client-ui/test/conversation-files.test.tsx",
+    "terminal-replay-contention": "apps/desktop/test/terminal-webgl-visibility.test.tsx",
+    "terminal-replay-payload": "apps/desktop/test/runtime-controller.test.ts",
+    "mobile-terminal-reader": "apps/mobile/test/terminal-reader.test.ts"
   },
   "coverage": {
     "performance": [
@@ -75,7 +78,10 @@
       "conversation-live-handoff",
       "conversation-selection-commit",
       "conversation-opening-context",
-      "reply-workspace-images"
+      "reply-workspace-images",
+      "terminal-replay-contention",
+      "terminal-replay-payload",
+      "mobile-terminal-reader"
     ],
     "fluency": [
       "conversation-frames",
@@ -113,7 +119,8 @@
       "conversation-live-handoff",
       "conversation-selection-commit",
       "conversation-opening-context",
-      "reply-workspace-images"
+      "reply-workspace-images",
+      "terminal-replay-contention"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -122,5 +129,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "d76ad715d43cd2b438299a5f5007f247626f25a12bd81d85d030d44040e348fa"
+  "revision": "68add9c8c10d86485109f262c4f31b352f5f34543c00c06816ef88c48d47f275"
 }
