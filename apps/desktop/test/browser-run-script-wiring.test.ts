@@ -2256,6 +2256,51 @@ describe('versioned task assets via the actual Browser Manager', () => {
     } finally { finishClick(); await Promise.allSettled([running]); await f.close() }
   }, 30_000)
 
+  it.each(['run', 'batch'])('original browser continuity allows a fresh %s and still respects Take control', async kind => {
+    const f = await fixture()
+    try {
+      const saved = await version(f), args = { assetId: saved.id, version: 1, browserId: 'b1', parameters: {} }
+      const click = vi.fn(async () => true)
+      expect(f.manager.target('b1')).toMatchObject({ runRequiresHandoff: false, control: { owner: 'human' } })
+      createDispatch.mockImplementationOnce(() => pageDispatch(click))
+      const start = () => kind === 'batch'
+        ? f.manager.runControlledTaskBatch({ ...args, items: [{ id: 'item', parameters: {} }] })
+        : f.manager.runControlledTaskAsset(args)
+      await expect(start()).resolves.toMatchObject({ status: 'completed' })
+      f.manager.takeControl('b1')
+      await expect(start()).rejects.toThrow('Return control')
+      expect(click).toHaveBeenCalledOnce()
+      expect(f.manager.target('b1')).toMatchObject({ runRequiresHandoff: true, control: { owner: 'human' } })
+    } finally { await f.close() }
+  })
+
+  it('original browser continuity keeps the exact checkpoint pending across an unrelated toolbar return', async () => {
+    const f = await fixture()
+    try {
+      const saved = await version(f, { ...f.imported.draft, steps: [
+        { id: 'review', kind: 'checkpoint', url: f.imported.draft.url, reviewed: true },
+        ...f.imported.draft.steps.map(step => ({ ...step, reviewed: true }))
+      ] })
+      const args = { assetId: saved.id, version: 1, browserId: 'b1', parameters: {} }
+      const paused = await f.manager.runTaskAsset(args)
+      const continuation = { ...args, runId: paused.id }
+      await f.manager.returnControl('b1')
+      await expect(f.manager.runControlledTaskAsset(continuation)).rejects.toThrow('waiting for the person')
+      await expect(f.manager.runTaskAsset(continuation)).rejects.toThrow('Take control')
+      expect(await f.assets.readExactFact(continuation, 'review')).toEqual({ status: 'not-recorded' })
+      expect(dispatchCalls).toEqual([])
+      expect(paused.warning).toContain('Return control and continue')
+      f.manager.takeControl('b1')
+      const click = vi.fn(async () => true)
+      createDispatch.mockImplementationOnce(() => pageDispatch(click))
+      const done = await f.manager.runTaskAsset(continuation)
+      expect(done).toMatchObject({ id: paused.id, status: 'completed', nextStep: 2 })
+      expect(done.humanCheckpoints).toHaveLength(1)
+      expect(await f.assets.readExactFact(continuation, 'review')).toMatchObject({ status: 'available' })
+      expect(click).toHaveBeenCalledOnce()
+    } finally { await f.close() }
+  })
+
   it('an initial checkpoint blocks Agent execution and the trusted Client continues the exact cursor once', async () => {
     const f = await fixture()
     try {
