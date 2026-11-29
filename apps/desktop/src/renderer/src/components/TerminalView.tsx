@@ -1658,9 +1658,9 @@ function TerminalViewOwner({
       }
     }
 
-    let hiddenCheckpoint: AbortController | undefined
-    const yieldCheckpoint = () => visibleRef.current ? yieldTerminalWork()
-      : yieldTerminalWork((hiddenCheckpoint ??= new AbortController()).signal)
+    let hiddenReplay: AbortController | undefined
+    const yieldReplay = () => visibleRef.current ? yieldTerminalWork()
+      : yieldTerminalWork((hiddenReplay ??= new AbortController()).signal)
 
     // Initial attach and reconnect consume the same authoritative ordering. Synthetic bytes
     // bypass original-output inspectors, while input readiness keeps its existing live owner.
@@ -1719,7 +1719,8 @@ function TerminalViewOwner({
       if (!preserve) readingCutKnown = false
       let gridMatches = true
       const hydrate = (chunks: readonly TerminalReplayChunk[], cause: 'live' | 'history' = 'history') =>
-        hydrateTerminalReplay(chunks, data => writeOutput(data, cause), yieldTerminalWork, observationLifetime.signal)
+        hydrateTerminalReplay(chunks, data => writeOutput(data, cause),
+          cause === 'history' ? yieldReplay : yieldTerminalWork, observationLifetime.signal)
       let stopRepairReading: (() => void) | undefined
       const inspectHistoricalSelection = () => {
         if (!historicalSelection) return
@@ -1731,6 +1732,10 @@ function TerminalViewOwner({
         historicalSelection = undefined
       }
       try {
+        // Admit the first hidden batch through the same queue even when the
+        // checkpoint is unavailable or the existing canvas only needs a suffix.
+        if (!visibleRef.current && steps.length && (!preserve ||
+          snapshot.run.latestOutputBytes > cursor || snapshot.resizeRevision > resizeRevision)) await yieldReplay()
         let geometrySteps = 0
         for (let index = 0; index < steps.length; index += 1) {
           const step = steps[index]!
@@ -1739,15 +1744,11 @@ function TerminalViewOwner({
             if (preserve) continue
             const checkpoint = step.checkpoint
             if (historyPolicy?.status !== 'observed') return false
-            // Per-parser byte bounds alone still let every hidden view post its first
-            // xterm write at once. Admit that first batch through the same task owner.
-            if (!visibleRef.current) await yieldCheckpoint()
-            if (disposed) return false
             parserAppliedBytes = undefined
             gridMatches = await applyTerminalCheckpoint(terminal, checkpoint, step.restoreBytes, {
               scrollbackRows: historyPolicy.scrollbackRows,
               resize: size => viewport.acceptOwnerSize(size),
-              write: bytes => restoreTerminalCheckpoint(bytes, data => writeTerminal(data, 'checkpoint'), yieldCheckpoint, observationLifetime.signal),
+              write: bytes => restoreTerminalCheckpoint(bytes, data => writeTerminal(data, 'checkpoint'), yieldReplay, observationLifetime.signal),
               isCancelled: () => disposed
             })
             if (disposed) return false
@@ -1767,7 +1768,7 @@ function TerminalViewOwner({
             // Metadata can reflow long history too. It gets the same host-task opportunity as bytes.
             if (++geometrySteps >= TERMINAL_REPLAY_RESIZES_PER_TASK) {
               geometrySteps = 0
-              await yieldTerminalWork()
+              await yieldReplay()
             }
           } else {
             geometrySteps = 0
@@ -1844,7 +1845,7 @@ function TerminalViewOwner({
         if (disposed && error === observationLifetime.signal.reason) return false
         throw error
       } finally {
-        hiddenCheckpoint = undefined
+        hiddenReplay = undefined
         if (repair && !continuationKnown) {
           // A second partial write has no settled effects. Keep the original
           // attachment cut and require a fresh seed before draining anything.
@@ -2565,8 +2566,8 @@ function TerminalViewOwner({
       () => refreshObservation(true))
     const observeInitialVisibility = (shown: boolean) => {
       if (shown) {
-        hiddenCheckpoint?.abort()
-        hiddenCheckpoint = undefined
+        hiddenReplay?.abort()
+        hiddenReplay = undefined
       }
       initialRecovery?.setVisible(shown)
     }
@@ -2604,7 +2605,7 @@ function TerminalViewOwner({
       // Pending requests retain this marker; an Error created here would also retain its old effect stack.
       historyAction.current = null
       observationLifetime.abort(Symbol('retired-terminal-observation'))
-      hiddenCheckpoint?.abort()
+      hiddenReplay?.abort()
       let disposalFailure: { error: unknown } | undefined
       const cleanup = (release: () => void): void => {
         try { release() } catch (error) { disposalFailure ??= { error } }
