@@ -513,6 +513,37 @@ it('bucket placement scopes two mounted occurrences of the same original Context
   expect(document.getElementById(second!.parentElement!.id)).toBe(currentSecond!.parentElement)
 })
 
+it.each(['forward', 'backward'])('bucket placement holds both ends of a %s selection without forcing a Selection layout check', async direction => {
+  const session = useAppStore.getState().sessions.find(item => item.id === 'alpha')!
+  const original = agentContextForSession(session, undefined, undefined, undefined, null)
+  const draw = (bucket: FocusContext['bucket']) => act(async () => root.render(<>
+    {['First', 'Second', 'Third'].map(label => <Occurrence key={label} label={label} context={{ ...original, bucket }} />)}
+  </>))
+  await draw('working')
+  const buttons = () => [...host.querySelectorAll('button')]
+  const [first, second, third] = buttons()
+  const a = first!.firstChild!, b = second!.firstChild!
+  const selection = document.getSelection()!
+  const forced = vi.spyOn(selection, 'isCollapsed', 'get')
+  try {
+    const [start, end] = direction === 'forward' ? [a, b] as const : [b, a] as const
+    selection.setBaseAndExtent(start, 1, end, 2)
+    await draw('attention')
+    expect(buttons()[0]).toBe(first)
+    expect(buttons()[1]).toBe(second)
+    expect(buttons()[2]).not.toBe(third)
+    expect(selection.anchorNode).toBe(start)
+    expect(selection.focusNode).toBe(end)
+    await act(async () => selection.setBaseAndExtent(b, 1, b, 2))
+    expect(buttons()[0]).not.toBe(first)
+    expect(buttons()[1]).toBe(second)
+    await act(async () => selection.collapse(b, 1))
+    expect(buttons()[1]).not.toBe(second)
+    expect(host.querySelectorAll('[data-test-placement="attention"]')).toHaveLength(3)
+    expect(forced).not.toHaveBeenCalled()
+  } finally { selection.removeAllRanges() }
+})
+
 it('bucket placement sees focus released during commit before listeners attach', async () => {
   const session = useAppStore.getState().sessions.find(session => session.id === 'alpha')!
   const context = agentContextForSession(session, undefined, undefined, undefined, null)
