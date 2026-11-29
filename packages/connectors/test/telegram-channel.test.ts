@@ -9,10 +9,12 @@ import * as core from '../../core/src/index.js'
 import { agentPromptCondition } from '../../core/src/agent-prompt-condition.js'
 import { createWorkspaceLayout } from '../../core/src/spatial-layout.js'
 import { rpcOwnerFixture } from '../../core/test/helpers/public-rpc-owner.js'
+import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { createConnectionServices } from '../src/connection-services.js'
 import { createPublicationConversationPort } from '../src/core-conversation-port.js'
 import { createBuiltinConnectionAdapters } from '../src/platform-adapters.js'
 import { TelegramAdapter } from '../src/adapters/telegram/index.js'
+import type { TelegramMessage } from '../src/adapters/telegram/protocol.js'
 import { ChannelStorage } from '../src/channel-storage.js'
 import { telegramConfig, telegramCredential, telegramTransport } from './fixtures/telegram.js'
 import { context } from './fixtures/room-binding.js'
@@ -191,18 +193,36 @@ it('Telegram retains a full native page of long messages beyond the public API b
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 30_000)
 
+async function telegramHistory(f: Awaited<ReturnType<typeof fixture>>, message?: TelegramMessage) {
+  const page = await settledConversationOpening(input => f.client.readAgentConversation(input), { hostId: 'local', agentSessionId: 'original-agent', limit: 30 })
+  expect(page).toMatchObject({ hostId: 'local', sourceHostId: 'local', agentSessionId: 'original-agent', window: { complete: true } })
+  expect(page.coverage.flatMap(source => source.gaps)).toEqual([])
+  expect(page.coverage.find(source => source.source.kind === 'captured')).toMatchObject({ earlier: 'complete' })
+  const units = page.items.flatMap(entry => entry.kind === 'item' ? [entry.item] : [])
+  expect(units.find(unit => unit.event.reference?.source.kind === 'native')?.event.reference).toMatchObject({
+    hostId: 'local', agentSessionId: 'original-agent', source: { providerId: 'claude', nativeSessionId: 'original-native', recordId: 'header' }
+  })
+  const external = units.filter(unit => unit.event.author.kind === 'external')
+  expect(external).toMatchObject(message ? [{
+    event: { author: { connectionId: telegramConfig.connectionId, bindingId: f.binding.bindingId, bindingRevision: f.binding.revision,
+      actor: { application: telegramConfig.application, userId: String(message.from!.id) },
+      externalConversationId: '-300', externalMessageId: '-300:' + message.message_id } },
+    records: [{ original: { kind: 'captured', item: { agentSessionId: 'original-agent', content: message.text } } }]
+  }] : [])
+  return page.items
+}
+
 it('Telegram shares untriggered group and App conversation text across original audiences without granting input or echoing the source group', async () => {
   const f = await fixture(), credential = await f.services.secrets.store({ operationId: 'telegram-peer-secret', secret: '101:fixture-token' })
   const peer = { ...telegramConfig, connectionId: 'telegram-peer', application: { ...telegramConfig.application, appId: '101' }, credentialRef: credential.credentialRef }
   await f.services.connections.configure({ operationId: 'telegram-peer-config', expectedRevision: null, connection: peer })
   await f.bind('-301', 'telegram-peer-binding', peer)
-  f.wire.message('Untriggered original group text', { mention: false, actorId: 401 })
+  const shared = f.wire.message('Untriggered original group text', { mention: false, actorId: 401 })
   await until(async () => expect([...f.wire.messages.values()].some(message => message.chat.id === -301 && message.text?.includes('Untriggered original group text')),
     JSON.stringify({ ingress: await f.services.ingress!.list({ connectionId: telegramConfig.connectionId }), deliveries: await f.services.publication!.list({ connectionId: peer.connectionId, bindingId: 'telegram-peer-binding', bindingRevision: 1 }) })).toBe(true), { timeout: 8000 })
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
   expect([...f.wire.messages.values()].some(message => message.chat.id === -300 && message.text?.includes('Untriggered original group text'))).toBe(false)
-  const conversation = await f.client.readAgentConversation({ hostId: 'local', agentSessionId: 'original-agent', limit: 30 })
-  expect(JSON.stringify(conversation)).toContain('Untriggered original group text')
+  await telegramHistory(f, shared.message!)
   await f.submit('telegram-app-user', 'Original App user text'); f.services.publication!.refresh()
   await until(() => {
     for (const chatId of [-300, -301]) expect([...f.wire.messages.values()].some(message => message.chat.id === chatId && message.text?.includes('Original App user text'))).toBe(true)
@@ -328,7 +348,7 @@ it('Telegram never promotes a pending pre-connection update into the new sharing
   expect(intake.code).toBe('INGRESS_SOURCE_BOUNDARY_UNCONFIRMED')
   expect(intake.input).toBeUndefined()
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
-  expect(JSON.stringify(await f.client.readAgentConversation({ hostId: 'local', agentSessionId: 'original-agent', limit: 30 }))).not.toContain(body)
+  expect(JSON.stringify(await telegramHistory(f))).not.toContain(body)
   await until(() => expect(f.wire.calls.some(call => call.method === 'getUpdates' && call.body.timeout === 30)).toBe(true))
   const originalUpdate = f.wire.updates[0]!
   f.wire.message(body, { messageId: originalUpdate.message!.message_id })
@@ -336,8 +356,9 @@ it('Telegram never promotes a pending pre-connection update into the new sharing
   expect((await original()).ingresses).toEqual([intake])
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
   await f.restart()
-  f.wire.message('Fresh original Telegram message after the initial cut and owner reopen')
+  const fresh = f.wire.message('Fresh original Telegram message after the initial cut and owner reopen')
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  expect(JSON.stringify(await telegramHistory(f, fresh.message!))).not.toContain(body)
   expect((await original()).ingresses.find(record => record.ingressId === intake.ingressId)).toEqual(intake)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
