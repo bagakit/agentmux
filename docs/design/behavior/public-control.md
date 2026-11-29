@@ -2,6 +2,8 @@
 
 Agent、自建工具和手机怎样找到原对象、请求操作并核对回执？这里定义跨客户端的行为要求。核对已有接口和命令，见[公共能力与源码](../../specs/public-capabilities.md)。
 
+仓库外的 TypeScript 客户端只安装 Core 发布包，就能在严格模式下检查根入口和公共控制接口。客户端无需引入 Node 全局声明、ctxmux SDK 或 WebSocket 实现的类型，也无需跳过依赖声明检查。
+
 [返回交互合同](../agentmux-desktop-interaction.md) · [同主题视觉](../presentation/public-control.md)
 
 **本页章节**
