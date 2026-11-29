@@ -1,6 +1,6 @@
 import { appendFile, readFile, writeFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, assert, expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js';
 import { initialHumanMessageId } from '../src/agent-message-identity.js'
 import { renderHumanMessage } from '../src/agent-message-render.js'
@@ -35,8 +35,9 @@ it('a healthy original frontend can record its new startup more than once after 
   await executedOwner(f.scope.ownerProcess.pid, 'frontend-reattach')
   await f.configure([], false)
   const original = (await f.store.readMetadata(f.original.agentSessionId))!, now = Date.now()
+  assert(original.nativeHandle?.kind === 'provider')
   const old = { operationId: 'old-policy', agentSessionId: original.agentSessionId, trigger: 'startup' as const, previousRun: original.run,
-    nativeTarget: original.nativeHandle as NonNullable<typeof original.continuity>['nativeTarget'], policy: normalizeAgentContinuityPolicy(policy),
+    nativeTarget: original.nativeHandle, policy: normalizeAgentContinuityPolicy(policy),
     admittedAt: now, observedAt: now, rechecks: 0, kind: 'pending' as const, reason: 'not-active', evidence: { kind: 'run-missing' as const, observedAt: now },
     supervision: { phase: 'paused' as const, reason: 'not-active', activeAttemptOperationId: 'old-policy', attemptCount: 0, attemptLimit: 1, observedAt: now } }
   // Native observations may update metadata while this exact historical receipt is seeded.
@@ -84,6 +85,11 @@ async function legacyHost(state: 'working' | 'done' = 'working') {
   const lifecycle = agentLifecycleOperationIdentity('create', original.agentSessionId, 'original-create')
   const message = renderHumanMessage(initialHumanMessageId(original.agentSessionId, lifecycle), 'ORIGINAL_PROMPT_DO_NOT_REPLAY')
   expect(initialLaunches).toEqual([['original-native', expect.stringContaining(message)]])
+  const observation = { agentSessionId: original.agentSessionId, expectedRun: original.run,
+    operationId: 'observed-running', trigger: 'startup' as const, policy }
+  const observed = await sdk.ensureAgentContinuity(observation)
+  expect(observed.kind).toBe('reattachable')
+  expect((await store.readMetadata(original.agentSessionId))?.continuityOperations?.[observation.operationId]).toEqual(observed.continuity)
   // Produce the old policy receipt through its actual former admission path,
   // then discard that owner and load the candidate from unchanged source.
   await sdk.dispose(); await scope.stopOwner(); await scope.restartNativeDaemon()
@@ -107,7 +113,7 @@ async function legacyHost(state: 'working' | 'done' = 'working') {
   expect((await store.readMetadata(original.agentSessionId))!.continuityOperations!['legacy-startup']).toEqual(journal)
   expect(await rows(launches)).toHaveLength(1)
   const request = { agentSessionId: original.agentSessionId, expectedRun: original.run, operationId: 'fresh-startup', trigger: 'startup' as const, policy }
-  return { scope, durable, sdk, store, original, journal, launches, initialLaunches, request }
+  return { scope, durable, sdk, store, original, journal, launches, initialLaunches, request, observation, observed }
 }
 
 it.each(['working', 'done'] as const)('a fresh %s startup consumes the retained native facts after a real Host restart and preserves the old policy journal', async state => {
@@ -118,13 +124,30 @@ it.each(['working', 'done'] as const)('a fresh %s startup consumes the retained 
   expect(current.run).toMatchObject({ state: 'running' }); expect(current.run.runId).not.toBe(f.original.run.runId)
   const stored = (await f.store.readMetadata(f.original.agentSessionId))!
   expect(stored.continuityOperations?.['legacy-startup']).toBeUndefined()
+  expect(stored.continuityOperations?.[f.observation.operationId]).toBeUndefined()
+  await expect(f.sdk.ensureAgentContinuity(f.observation)).resolves.toMatchObject({
+    kind: 'conflict', reason: 'session-run-changed', currentRun: stored.run,
+    previousRun: f.original.run, continuity: f.observed.continuity
+  })
+  await expect(f.sdk.ensureAgentContinuity({ ...f.observation, expectedRun: stored.run }))
+    .rejects.toMatchObject({ code: 'CONTINUITY_OPERATION_MISMATCH' })
+  for (const operationId of [f.observation.operationId, 'legacy-startup']) {
+    const identity = { agentSessionId: stored.agentSessionId, expectedRun: stored.run, operationId }
+    await expect(f.sdk.inspectAgentRestart(identity)).rejects.toMatchObject({ code: 'AGENT_RESTART_CONFLICT' })
+    await expect(f.sdk.restartAgent(identity)).rejects.toMatchObject({ code: 'AGENT_RESTART_CONFLICT' })
+    await expect(f.sdk.resumeAgent({ agentSessionId: stored.agentSessionId, operationId, prompt: 'must not be sent' }))
+      .rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  }
+  expect((await f.sdk.statusAgent(stored.agentSessionId)).run).toMatchObject({ runId: stored.run.runId, state: 'running' })
   const inspected = await f.sdk.readAgentSessionForInspection(f.original.agentSessionId)
+  expect(inspected?.continuityOperations?.[f.observation.operationId]).toEqual(f.observed.continuity)
   expect(inspected?.continuityOperations?.['legacy-startup']).toEqual(f.journal)
   expect((await f.sdk.readAgentSession(f.original.agentSessionId))?.continuityOperations?.['legacy-startup']).toBeUndefined()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.scope.socketPath } })
   try {
     const inspection = await rpc.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: f.original.agentSessionId } })
     expect(inspection.session.continuityOperations!['legacy-startup']).toEqual(f.journal)
+    expect(inspection.session.continuityOperations![f.observation.operationId]).toEqual(f.observed.continuity)
   } finally { await rpc.dispose() }
   const target = { kind: 'agent-session' as const, agentSessionId: f.original.agentSessionId }
   const spatialState = new AgentMuxSpatialStateStore(join(f.scope.root, 'private-spatial.json'))
@@ -252,6 +275,7 @@ async function originalDecision() {
   const f = await rpcOwnerFixture(['original'], undefined, () => ({ nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'original-native' } }))
   closes.push(f.close)
   const before = (await f.store.readMetadata('original'))!, now = Date.now()
+  assert(before.nativeHandle?.kind === 'provider')
   const root = { operationId: 'old-policy', agentSessionId: 'original', trigger: 'startup' as const, policy: normalizeAgentContinuityPolicy(policy),
     previousRun: before.run, kind: 'pending' as const, reason: 'not-active', nativeTarget: before.nativeHandle,
     admittedAt: now, observedAt: now, rechecks: 0, evidence: { kind: 'run-ended' as const, state: 'interrupted' as const, observedAt: now },
