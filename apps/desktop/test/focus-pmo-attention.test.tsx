@@ -9,15 +9,19 @@ import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { api } from '../src/renderer/src/lib/api'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
+import { topicSpaceIconTarget } from '../src/renderer/src/lib/space-object-appearance'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { usePmoTeamsTopicFloatingState } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { addWorkbenchRegion, createWorkbenchTab, type WorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
+import { customAgent, installNativePopover, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 // The production floating window, target selection and Store remain mounted.
 // This bounded flow does not qualify its workbench contents or a native Provider.
 vi.mock('../src/renderer/src/components/WorkspaceWorkbench', () => ({
-  WorkspaceWorkbench: ({ projectionTabId }: { projectionTabId?: string }) => createElement('output', { 'data-pmo-workbench-target': projectionTabId })
+  WorkspaceWorkbench: ({ retainedTabId }: { retainedTabId?: string }) => createElement('output', { 'data-pmo-workbench-target': retainedTabId })
 }))
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { PmoTeamsTopicFloatingPanel } from '../src/renderer/src/components/PmoTeamsTopicFloatingPanel'
@@ -57,7 +61,9 @@ function Floating() {
 }
 const baseline = useAppStore.getState()
 let root: Root, container: HTMLDivElement
+let restorePopover: () => void
 beforeEach(() => {
+  restorePopover = installNativePopover()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.localStorage.clear()
   useAppStore.setState({ config, sessions: [execution, mote('mote-one'), mote('mote-two')], tabs: {}, layouts: {}, timelines: {},
@@ -68,6 +74,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove(); window.localStorage.clear()
+  restorePopover()
   vi.restoreAllMocks(); useAppStore.setState(baseline, true)
 })
 
@@ -97,6 +104,61 @@ it('publishes PMO request changes in the mounted Focus without any execution cha
   }
 })
 
+it.each([2, 128, 512])('keeps the mounted Focus reminder independent of %i other Sessions', async count => {
+  let reads = 0
+  const others = Array.from({ length: count }, (_, index) => {
+    const other = mote(`other-${index}`)
+    return { ...other, get id() { reads++; return other.id } }
+  })
+  const background = mote('background'), recipient = mote('recipient')
+  const sessions = [execution, background, ...others, recipient]
+  useAppStore.setState({ sessions })
+  const show = (visible: boolean) => act(async () => root.render(createElement(GlobalFocusSurface, { visible })))
+  const attention = () => container.querySelector('.focus-pmo-attention')
+  const publishDraft = async (text: string) => {
+    reads = 0
+    await act(async () => useAppStore.setState(state => ({ agentComposerDrafts: { ...state.agentComposerDrafts, background: text } })))
+    return reads
+  }
+  await show(true)
+  expect(reads).toBeGreaterThanOrEqual(count)
+  expect(attention()).toBeNull()
+  const absent = await publishDraft('absent')
+  let locationReads = 0
+  const pending = { ...mote('recipient', true),
+    get hostId() { locationReads++; return recipient.hostId },
+    get workspacePath() { locationReads++; return recipient.workspacePath } }
+  await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, recipient, pending) }))
+  expect(attention()?.textContent).toContain('1 to review')
+  expect(locationReads).toBeGreaterThan(0)
+  const visible = await publishDraft('visible')
+  await show(false)
+  locationReads = 0
+  const hidden = await publishDraft('hidden')
+  const next = replaceSessionPresentation(useAppStore.getState().sessions, background, { ...background, latestOutputBytes: 42 })
+  reads = 0
+  await act(async () => useAppStore.setState({ sessions: next }))
+  const hiddenOutput = reads
+  expect({ absent, visible, hidden, hiddenOutput }).toEqual({ absent: 0, visible: 0, hidden: 0, hiddenOutput: 0 })
+  expect(locationReads).toBe(0)
+  expect(useAppStore.getState().sessions).toBe(next)
+  await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(next, pending, recipient) }))
+  await show(true)
+  expect(attention()).toBeNull()
+  expect(useAppStore.getState().agentComposerDrafts).toMatchObject({ execution: 'My unsent draft', background: 'hidden' })
+})
+
+it('shows the indexed Mote title for a repeated presentation ID', async () => {
+  const topic = { ...moteTopics[0]!, title: 'Review desk' }
+  const pending = mote('recipient', true)
+  const other = { ...mote('recipient'), workspacePath: customAgent.workspacePath }
+  useAppStore.setState({ sessions: [execution, other, pending], scratchTopicSnapshots: {
+    [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: [topic, ...moteTopics.slice(1)], error: null, reading: false }
+  } })
+  await act(async () => root.render(createElement(GlobalFocusSurface)))
+  expect(container.querySelector('.focus-pmo-attention strong')?.textContent).toBe(topic.title)
+})
+
 it.each([false, true])('opens the original pending Mote tab and closes back to its Focus entry (split=%s)', async (split) => {
   const selectedMote = mote('mote-one', true), otherMote = mote('mote-two')
   const work = createWorkbenchTab('work-tab', { kind: 'agent', phase: 'attached', workspaceId: 'project', regionId: 'work-region', sessionId: execution.id })
@@ -112,29 +174,38 @@ it.each([false, true])('opens the original pending Mote tab and closes back to i
   const decoy = { ...createWorkbenchTab('other-mote-tab', { kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, regionId: 'other-region', sessionId: otherMote.id }), topicId: PMO_TEAMS_TOPIC_ID }
   const tabs = { [work.id]: work, [decoy.id]: decoy, [target.id]: target }
   const layouts = { project: createWorkspaceLayout('work-group', [work.id]), [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('mote-group', [decoy.id, target.id]) }
-  useAppStore.setState({ sessions: [execution, selectedMote, otherMote], tabs, layouts })
-  const ensure = vi.spyOn(api.scratch, 'ensureTopic').mockResolvedValue({ id: PMO_TEAMS_TOPIC_ID, directoryPath: selectedMote.workspacePath, topicPath: `${selectedMote.workspacePath}/topic.md`, title: 'Mote', summary: '', collaborators: [] })
-  const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(undefined)
+  useAppStore.setState({ sessions: [execution, mote('mote-one'), otherMote], tabs, layouts })
+  const topic = { ...moteTopics[0]!, title: 'Review desk' }
+  vi.spyOn(api.sessions, 'timeline').mockResolvedValue({ agentSessionId: execution.id, revision: 1, items: [] })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([topic])
+  const ensure = vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue(topic)
+  const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(true)
   const launch = vi.spyOn(useAppStore.getState(), 'launchAgent')
   const submit = vi.spyOn(api.sessions, 'submitPrompt')
-  await act(async () => root.render(createElement(Fragment, null, createElement(GlobalFocusSurface), createElement(Floating))))
+  const show = (visible: boolean) => act(async () => root.render(createElement(Fragment, null, createElement(GlobalFocusSurface, { visible }), createElement(Floating))))
+  await show(false)
+  const iconKey = topicSpaceIconTarget(scratchWorkspace, topic)!.key
+  await act(async () => useAppStore.setState({ sessions: [execution, selectedMote, otherMote], spaceObjectIcons: { [iconKey]: 'brain' } }))
+  await show(true)
   const original = useAppStore.getState()
   const entry = container.querySelector<HTMLButtonElement>('.focus-pmo-attention')!
-  expect(entry?.textContent).toContain('Mote· 1 to review')
-  entry.focus()
-  await act(async () => entry.click())
+  expect(entry?.textContent).toContain('Review desk· 1 to review')
+  expect(entry.querySelector('[data-space-icon="brain"]')).not.toBeNull()
+  await act(async () => { entry.focus(); entry.click() })
   const dialog = container.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]')!
   expect(dialog.getAttribute('data-state')).toBe('open')
   expect(document.activeElement).toBe(dialog)
   expect(container.querySelector('[data-pmo-workbench-target]')?.getAttribute('data-pmo-workbench-target')).toBe(target.id)
   expect(useAppStore.getState().agentFocus.pmo.sessionId).toBe(selectedMote.id)
-  expect(useAppStore.getState().tabs[target.id]?.layout.activeRegionId).toBe('pending-region')
+  // The floating projection selects the request without moving the original Space selection.
+  expect(dialog.dataset.moteTargetRegion).toBe('pending-region')
+  expect(dialog.dataset.moteTargetSession).toBe(selectedMote.id)
+  expect(useAppStore.getState().tabs[target.id]?.layout.activeRegionId).toBe(target.layout.activeRegionId)
   expect(ensure).toHaveBeenCalledExactlyOnceWith(SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID)
-  expect(open).toHaveBeenCalledExactlyOnceWith(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, { reveal: false, tabId: target.id })
-  const close = dialog.querySelector<HTMLButtonElement>('button[title="Close"]')!
+  expect(open).toHaveBeenCalledExactlyOnceWith(PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, { reveal: false, tabId: target.id, reportFailure: false })
+  const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close Mote"]')!
   expect(close).not.toBeNull()
-  close.focus()
-  await act(async () => close.click())
+  await act(async () => { close.focus(); close.click() })
   await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
   expect(dialog.getAttribute('data-state')).toBe('closed')
   expect(document.activeElement).toBe(entry)
@@ -145,7 +216,7 @@ it.each([false, true])('opens the original pending Mote tab and closes back to i
   expect(state.tabs[target.id]?.regions).toBe(target.regions)
   expect(state.tabs[target.id]?.layout.root).toBe(target.layout.root)
   expect(state.layouts.project).toBe(layouts.project)
-  if (!split) { expect(state.tabs).toBe(tabs); expect(state.layouts).toBe(layouts) }
+  expect(state.tabs).toBe(tabs); expect(state.layouts).toBe(layouts)
   expect(state.sessions).toEqual([execution, selectedMote, otherMote])
   expect(state.agentComposerDrafts).toBe(original.agentComposerDrafts)
   expect(state.activeWorkspaceId).toBe('project')
