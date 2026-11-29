@@ -299,8 +299,12 @@ function FocusRecordList({ messages, selectedId, describeSpeaker, onMessage, tim
     const target = messages[next]
     if (!target) return
     event.preventDefault()
-    moving.current = true
-    setFocused({ id: target.id, index: next })
+    // Focusing the same button again won't reveal it after a manual scroll.
+    if (next === index) list.scrollToIndex(index)
+    else {
+      moving.current = true
+      setFocused({ id: target.id, index: next })
+    }
   }
   return <div ref={viewport} className="recent-focus__input-list" role="list" aria-label="Available conversation records"
     style={{ overflowAnchor: 'none' }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined) }}>
