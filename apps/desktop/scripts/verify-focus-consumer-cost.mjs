@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { stripVTControlCharacters } from 'node:util'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { verifyRendererSourceMutations } from './lib/verify-renderer-source-mutations.mjs'
+import { rendererMutationInputs, verifyRendererSourceMutations } from './lib/verify-renderer-source-mutations.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const argument = process.argv.indexOf('--evidence')
@@ -32,6 +33,7 @@ const sources = ['vitest.config.ts', 'vitest.setup.ts', 'test/fixture-values.mjs
   'apps/desktop/src/renderer/src/components/FocusScanLaneContent.tsx',
   'apps/desktop/src/renderer/src/components/FocusLaneGroups.tsx',
   'apps/desktop/src/renderer/src/components/FocusContextCards.tsx',
+  'apps/desktop/src/renderer/src/components/FocusPlacementCard.tsx',
   'apps/desktop/src/renderer/src/components/FocusContextCardBody.tsx',
   'apps/desktop/src/renderer/src/components/AgentContextContent.tsx',
   'apps/desktop/src/renderer/src/components/FocusContextRow.tsx',
@@ -76,11 +78,54 @@ const mutations = [
     before: 'if (projected.collection) entry.topics.push(...projected.collection.topics)',
     after: 'if (projected.collection) entry.topics = [...entry.topics, ...projected.collection.topics]' },
   { label: 'current-bucket-remounts-active-agent-editor', file: placements,
-    before: 'const bucket = previous && previous !== context.bucket && interacting.has(id) ? previous : context.bucket',
-    after: 'const bucket = context.bucket' }
+    before: 'bucket = previous', after: 'bucket = context.bucket' }
 ]
+const expectedFailures = {
+  'hidden-focus-rebuilds-complete-directory': ['hidden original Global Focus avoids full aggregation'],
+  'closed-heading-eagerly-scans-categories': ['closed real Collection menus avoid per-heading full Category lookup'],
+  'related-directory-change-keeps-stale-index': ['actual related Agent state, Topic title, Topic membership'],
+  'abandoned-render-overwrites-committed-membership': ['keeps committed membership through an abandoned render'],
+  'held-context-borrows-current-lane-identity': ['the last original Topic becoming unknown keeps its active editor'],
+  'held-topic-merge-copies-accumulated-prefixes': ['held merging visits Topic entries linearly'],
+  'current-bucket-remounts-active-agent-editor': [
+    'a relevant Agent bucket transition preserves its active rename input',
+    'bucket placement holds every occurrence in a forward selection',
+    'bucket placement holds every occurrence in a backward selection'
+  ]
+}
+
+// Require each requested file once and account for every case, including in mutant runs.
+function verifyRun(output, files, mutant) {
+  const lines = stripVTControlCharacters(output).split(/\r?\n/).map(line => line.trim())
+  const results = lines.flatMap(line => {
+    const match = /^[✓❯] (\S+) \(([1-9]\d*) tests?(?: \| ([1-9]\d*) failed)?\)/.exec(line)
+    return match ? [{ file: match[1], total: Number(match[2]), failed: Number(match[3] ?? 0) }] : []
+  })
+  assert.deepEqual(results.map(row => row.file).sort(), [...files].sort())
+  const total = results.reduce((sum, row) => sum + row.total, 0)
+  const failed = results.reduce((sum, row) => sum + row.failed, 0)
+  const summary = (title, count, failures) => {
+    const parts = [failures && `${failures} failed`, count > failures && `${count - failures} passed`].filter(Boolean)
+    assert.deepEqual(lines.filter(line => line.startsWith(title + ' ')).map(line => line.replace(/\s+/g, ' ')),
+      [`${title} ${parts.join(' | ')} (${count})`])
+  }
+  summary('Test Files', files.length, results.filter(row => row.failed).length)
+  summary('Tests', total, failed)
+  assert.equal(failed > 0, Boolean(mutant))
+  if (mutant) {
+    // Vitest reports consecutive cases together when they failed at the same assertion.
+    const failures = [...lines.join('\n').matchAll(/((?:^FAIL [^\n]+\n)+)^AssertionError:/gm)]
+      .flatMap(([, group]) => group.trim().split('\n').map(line => line.replace(/^FAIL\s+/, '')))
+    assert.equal(failures.length, failed, `${mutant} must fail through assertions only`)
+    const file = mutant === 'abandoned-render-overwrites-committed-membership' ? tests[1] : tests[0]
+    for (const target of expectedFailures[mutant]) {
+      assert.ok(failures.some(test => test.startsWith(file + ' > ' + target)), `${mutant} must fail ${target}`)
+    }
+  }
+  return files.map(file => results.find(row => row.file === file).total)
+}
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const inputs = [...new Set([...tests, ...sources, config])]
+const inputs = rendererMutationInputs({ tests, sources, owningConfig: config })
 const sourceBefore = Object.fromEntries(await Promise.all(inputs.map(async file => {
   const bytes = await readFile(join(root, file)); assert.ok(bytes.length > 0, `Nonempty owning input: ${file}`)
   return [file, digest(bytes)]
@@ -117,14 +162,10 @@ assert.deepEqual(receipt.sourceAfter, sourceBefore); assert.deepEqual(receipt.co
 assert.deepEqual(receipt.cases.map(({ label, file, before, after }) => ({ label, file, before, after })), mutations)
 assert.equal(receipt.cleanup.copyRemoved, true)
 const regressionBytes = await readFile(join(directory, 'regression-green.log')), regressionLog = regressionBytes.toString()
-for (const [file, count] of [['focus-group-heading-menu.test.tsx', 15], ['focus-collection-layout.test.tsx', 14]]) {
-  assert.ok(regressionLog.includes(`${file} (${count} tests)`), `Actual adjacent regression: ${file}`)
-}
-assert.match(regressionLog, /Tests\s+29 passed \(29\)/); assert.doesNotMatch(regressionLog, /Tests\s+[1-9]\d* failed/)
+const adjacentRegressionTests = verifyRun(regressionLog, regressions).reduce((sum, count) => sum + count, 0)
 const baselineBytes = await readFile(join(directory, 'baseline-green.log')), baseline = baselineBytes.toString()
-assert.ok(baseline.includes('focus-consumer-cost.test.tsx (27 tests)'))
-assert.ok(baseline.includes('focus-collection-concurrent.test.tsx (1 test)'))
-assert.match(baseline, /Tests\s+28 passed \(28\)/); assert.doesNotMatch(baseline, /Tests\s+[1-9]\d* failed/)
+const baselineCounts = verifyRun(baseline, tests)
+const [consumerTests, concurrentTests] = baselineCounts
 const observations = baseline.split('\n').filter(line => line.startsWith('FOCUS_COST ')).map(line => JSON.parse(line.slice('FOCUS_COST '.length)))
 const fields = ['renders', 'derive', 'index', 'project', 'zones', 'spaces', 'bindings', 'categories', 'bindingEntries', 'cachedIndexEntries', 'indexLookups', 'menuCategories', 'categoryFindCalls', 'categoryComparisons']
 const fullReads = row => ['zones', 'spaces', 'bindings', 'categories', 'bindingEntries', 'cachedIndexEntries'].reduce((sum, key) => sum + row.counts[key], 0)
@@ -156,12 +197,15 @@ assert.deepEqual(sourceAfter, sourceBefore, 'The observed candidate must remain 
 const mutationArtifacts = []
 for (const item of receipt.cases) for (const file of [item.log, item.restore.log, `${item.label}-red-loaded.json`, `${item.label}-restore-green-loaded.json`]) {
   const bytes = await readFile(join(directory, file)); assert.ok(bytes.length > 0)
+  if (file === item.log || file === item.restore.log) {
+    assert.deepEqual(verifyRun(bytes.toString(), tests, file === item.log ? item.label : undefined), baselineCounts)
+  }
   mutationArtifacts.push({ file, sha256: digest(bytes) })
 }
 const summary = { schema: 'agentmux.focus-consumer-cost.v1', passed: true,
   mutationReceipt: { file: 'receipt.json', sha256: digest(receiptBytes) },
   logs: [{ file: 'baseline-green.log', sha256: digest(baselineBytes) }, { file: 'regression-green.log', sha256: digest(regressionBytes) }],
-  sourceBefore, sourceAfter, mutationArtifacts, consumerTests: 27, concurrentTests: 1, adjacentRegressionTests: 29, actualSourceMutants: mutations.length,
+  sourceBefore, sourceAfter, mutationArtifacts, consumerTests, concurrentTests, adjacentRegressionTests, actualSourceMutants: mutations.length,
   observations, heldObservations, aggregationDirectoryReads: { fields: ['zones', 'spaces', 'bindings', 'categories', 'bindingEntries', 'cachedIndexEntries'],
     lookups: 'indexLookups counts direct original Map.get/has calls separately; iteration of the cached Maps is included in full traversal counts.' },
   heldTopicIteration: 'Original Array iterator entry steps for exact participating Context IDs, observed only during the related held update; original computation and DOM remain in place.',
@@ -175,5 +219,5 @@ const summary = { schema: 'agentmux.focus-consumer-cost.v1', passed: true,
 if (reused) assert.deepEqual(JSON.parse(await readFile(join(directory, 'consumer-cost-receipt.json'), 'utf8')), summary)
 else await writeFile(join(directory, 'consumer-cost-receipt.json'), `${JSON.stringify(summary, null, 2)}\n`)
 console.log(JSON.stringify({ passed: true, exactEvidenceReused: reused, actualSourceMutants: mutations.length,
-  consumerTests: 27, concurrentTests: 1, adjacentRegressionTests: 29, observations: observations.length,
+  consumerTests, concurrentTests, adjacentRegressionTests, observations: observations.length,
   receipt: join(directory, 'consumer-cost-receipt.json') }))
