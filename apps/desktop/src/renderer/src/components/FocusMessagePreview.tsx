@@ -65,7 +65,11 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
   const time = timeFormatters ?? createFocusTimeFormatters('system')
   const element = useRef<HTMLDivElement>(null)
   const previewId = useId()
-  const returnFocus = useRef(true)
+  const returnFocus = useRef<'previous' | 'marker' | false>('previous')
+  const closePreview = useCallback((keyboard: boolean) => {
+    if (keyboard && returnFocus.current) returnFocus.current = 'marker'
+    onClose()
+  }, [onClose])
   const focusIntent = useRef(autoFocus); focusIntent.current = autoFocus
   const [navigationFeedback, setNavigationFeedback] = useState<{ kind: 'pending' | 'unavailable'; message: string } | null>(null)
   const revealGeneration = useRef(0)
@@ -97,10 +101,9 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
     if (!surface) return
     const priorDescription = anchor.getAttribute('aria-describedby')
     anchor.setAttribute('aria-describedby', previewId)
-    returnFocus.current = true
+    returnFocus.current = 'previous'
     let disposed = false
     let positioned = false
-    let keyboardClose = false
     const header = headerRef?.current ?? anchor.closest('.recent-focus')!.querySelector<HTMLElement>('.recent-focus__header')!
     let markerBounds = initialBounds ?? anchor.getBoundingClientRect()
     const reference: VirtualElement = {
@@ -131,8 +134,7 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
     const dismiss = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) {
         event.preventDefault(); event.stopPropagation()
-        keyboardClose = true
-        onClose()
+        closePreview(true)
       }
     }
     const outside = (event: PointerEvent) => {
@@ -152,13 +154,13 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
         else anchor.removeAttribute('aria-describedby')
       }
       if (interactive && returnFocus.current && surface.contains(document.activeElement)) {
-        const target = keyboardClose && anchor.dataset.messageId
+        const target = returnFocus.current === 'marker' && anchor.dataset.messageId
           ? anchor.isConnected ? anchor : replacementMarker(header, anchor)
           : previous
         if (target?.isConnected) target.focus()
       }
     }
-  }, [anchor, headerRef, initialBounds, interactive, onClose, previewId])
+  }, [anchor, headerRef, initialBounds, interactive, onClose, closePreview, previewId])
   const navigate = (context: FocusContext | undefined) => {
     if (!context) return
     returnFocus.current = false
@@ -183,7 +185,7 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
     onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave} onPointerDownCapture={event => { insidePointer.current = event.nativeEvent }} role={interactive ? 'dialog' : 'tooltip'} aria-label="Message">
     <header>{!interactive && speaker ? <ConversationSpeakerAvatar speaker={speaker} name={described!.name} channelProfile={described?.channelProfile} mote={described?.mote} {...(described?.providerId ? { providerId: described.providerId } : {})} size={20} /> : <ThemeObjectConversationIcon size={14} aria-hidden="true" />}<strong>{interactive ? reader ? 'Conversation records' : targetName : described?.name ?? 'Input'}</strong>
       {!interactive ? <span className="recent-focus__author-kind">{roleName}</span> : null}
-      {interactive ? <button type="button" className="icon-button" aria-label="Close message" onClick={onClose}><ThemeActionCloseIcon size={12} /></button> : null}</header>
+      {interactive ? <button type="button" className="icon-button" aria-label="Close message" onClick={event => closePreview(event.detail === 0)}><ThemeActionCloseIcon size={12} /></button> : null}</header>
     {reader ? <div className="recent-focus__input-reader">
       {!reader.selectionOnly ? <><label>Context <select aria-label="Conversation records Context" value={reader.contextId ?? ''} onChange={event => reader.onContext(event.target.value)}><option value="" disabled>Choose a Context</option>{reader.contexts.map(context => <option key={context.id} value={context.id} title={context.details}>{context.name} · {context.workspaceName}</option>)}</select></label>
       {reader.contexts.find(context => context.id === reader.contextId)?.details ? <details className="recent-focus__source-details"><summary>Source details</summary><p>{reader.contexts.find(context => context.id === reader.contextId)!.details}</p></details> : null}
