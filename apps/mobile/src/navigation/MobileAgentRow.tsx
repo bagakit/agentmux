@@ -22,7 +22,7 @@ export type MobileAgentMenuTarget = { agentSessionId: string; identity: MobileOb
 export const MobileAgentMenuContext = createContext<((target: MobileAgentMenuTarget) => void) | null>(null)
 
 export function MobileAgentRow({ agentSessionId, identity, presentation, refreshStatus, location, onOpen, beforeMenu, children, selected = false, className = '' }: MobileAgentMenuTarget & {
-  onOpen(): void; beforeMenu?(): boolean; children: ReactNode; selected?: boolean; className?: string
+  onOpen(keyboardTrigger?: HTMLButtonElement): void; beforeMenu?(): boolean; children: ReactNode; selected?: boolean; className?: string
 }) {
   const showMenu = useContext(MobileAgentMenuContext)
   const alive = useRef(true)
@@ -56,7 +56,7 @@ export function MobileAgentRow({ agentSessionId, identity, presentation, refresh
       onPointerUp={cancel} onPointerCancel={cancel} onLostPointerCapture={cancel}
       onContextMenu={event => { if (!showMenu) return; event.preventDefault(); if (press.current && press.current.type !== 'mouse') suppressClick.current = true; cancel(); openMenu() }}
       onKeyDown={event => { if (showMenu && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) { event.preventDefault(); cancel(); openMenu() } }}
-      onClick={event => { if (suppressClick.current && event.detail > 0) { event.preventDefault(); suppressClick.current = false; return }; suppressClick.current = false; onOpen() }}>
+      onClick={event => { if (suppressClick.current && event.detail > 0) { event.preventDefault(); suppressClick.current = false; return }; suppressClick.current = false; onOpen(event.detail === 0 ? event.currentTarget : undefined) }}>
       {children}
     </button>
     {showMenu && <IconButton className="mobile-icon-button mobile-agent-row__more" aria-label={`${identity.name} · 更多操作`} onClick={openMenu}><SemanticIcon name="action.more" size={16} /></IconButton>}

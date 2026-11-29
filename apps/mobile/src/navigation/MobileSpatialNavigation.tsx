@@ -42,7 +42,7 @@ export type MobileSpatialNavigationProps = { home: MobileHome; client: AgentMuxH
   /** A view of this same directory, without retargeting its Space/Mote context. */
   focusTarget?: HTMLElement | null; moteDirectoryTarget?: HTMLElement | null; focusVisible?: boolean;
   focusSelected?: { hostId: string; agentSessionId: string } | null;
-  openFocusSession?(id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest): void;
+  openFocusSession?(id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest, keyboardTrigger?: HTMLButtonElement): void;
   recentMoteSpaceId?: string | null; onSelectMote?(spaceId: string): void; onOpenGroups?(trigger: HTMLButtonElement): void;
   openMainAgent?(id: string, identity: MobileObjectIdentity, hostId: string): void;
   visible?: boolean; sessions?: AgentMuxAgentSession[]; openSession(id: string, identity: MobileObjectIdentity): void; openProfile?(identity: MobileObjectIdentity): void;
@@ -314,7 +314,10 @@ export const MobileSpatialNavigation = memo(function MobileSpatialNavigation({ h
     const attention = mobileNeedsYouReason(row)
     const title = object.name !== '名称未确认' ? object.name : tabName || object.name
     return <li key={key} className="mobile-agent-row" data-current={isCurrent || undefined} {...(attention ? { 'data-needs-you': attention === 'error' ? 'error' : 'waiting' } : {})}
-      {...(row?.group === 'results' ? { 'data-unread': '' } : {})}><MobileAgentRow agentSessionId={session.agentSessionId} identity={object} presentation={row} refreshStatus={refreshStatus} selected={isCurrent} location={{ catalog, group, current: currentScope, onChoose: choice => (focus ? openFocusSession ?? openSession : openSession)(session.agentSessionId, identity(session, undefined, row, choice)) }} onOpen={() => (focus ? openFocusSession ?? openSession : openSession)(session.agentSessionId, object)}>
+      {...(row?.group === 'results' ? { 'data-unread': '' } : {})}><MobileAgentRow agentSessionId={session.agentSessionId} identity={object} presentation={row} refreshStatus={refreshStatus} selected={isCurrent} location={{ catalog, group, current: currentScope, onChoose: choice => (focus ? openFocusSession ?? openSession : openSession)(session.agentSessionId, identity(session, undefined, row, choice)) }} onOpen={trigger => {
+        if (focus && openFocusSession) openFocusSession(session.agentSessionId, object, undefined, trigger)
+        else openSession(session.agentSessionId, object)
+      }}>
       <MobileAgentRowContent title={title} presentation={row} providerId={providerId} detail={tabName && tabName !== title ? tabName : undefined} />
     </MobileAgentRow></li>
   }

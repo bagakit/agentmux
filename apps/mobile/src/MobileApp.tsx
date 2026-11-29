@@ -3,7 +3,7 @@ import { mobileMemberDraftScope, mobileMemberSelection } from './navigation/mobi
 import { hasMobileTerminal } from './conversation/mobile-conversation-client'
 import { useMobileMember } from './conversation/mobile-member'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
@@ -596,9 +596,21 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const focusVisible = exposed && focusShown
   const spatialPresented = current.directory === 'mote' || current.directory === 'space' || current.directory === 'focus'
   const directoryVisible = exposed && (spatialPresented || moteDirectoryShown)
-  const openFocusSession = useCallback((id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest) => {
+  const sessionBack = useRef<HTMLButtonElement>(null)
+  const keyboardOpen = useRef<{ id: string; trigger: HTMLButtonElement } | null>(null)
+  const openFocusSession = useCallback((id: string, identity: MobileObjectIdentity, origin?: MobileFocusRequest, trigger?: HTMLButtonElement) => {
+    keyboardOpen.current = trigger && trigger.ownerDocument.activeElement === trigger ? { id, trigger } : null
     setHome('focus'); setSecondary(null); openSession(id, identity, origin)
   }, [openSession])
+  useLayoutEffect(() => {
+    const request = keyboardOpen.current
+    keyboardOpen.current = null
+    if (request && !focusShown && exposed && request.id === workface.selectedSessionId) {
+      // Hiding the list can leave focus on its row or drop it on the document.
+      const doc = request.trigger.ownerDocument
+      if (doc.activeElement === request.trigger || doc.activeElement === doc.body) sessionBack.current?.focus({ preventScroll: true })
+    }
+  }, [workface, exposed, focusShown])
   const focusSelected = useMemo(() => selected ? { hostId: selected.hostId, agentSessionId: selected.agentSessionId } : null, [selected?.hostId, selected?.agentSessionId])
   const attention = useMobileAttentionCatalog(client, connected && workspaceVisible, directoryVisible || focusVisible || !exposed)
   const needsYou = attention.items
@@ -751,7 +763,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     {wideWorkface && <button type="button" className="mobile-sidebar-toggle mobile-icon-button" aria-label={`${sidebarCollapsed ? '展开' : '收起'}${sidebarLabel}`} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed(value => !value)}>{sidebarCollapsed ? <ThemeOpenSidebarIcon size={18} /> : <ThemeCloseSidebarIcon size={18} />}</button>}
     {!primaryHeader && <header className={`mobile-header${workspaceVisible && current.session ? ' mobile-header--session' : ''}`}>
       {workspaceVisible && current.session ? <div className="mobile-session-toolbar">
-        <button type="button" className="mobile-session-origin" data-mobile-back aria-label={sessionBackLabel} title={sessionBackLabel} {...(backBadge ? { 'aria-description': attention.unconfirmed ? '需要你列表尚未确认，可打开 Focus 重新读取' : `另有 ${needsYouElsewhere} 个需要你` } : {})} onClick={requestBack}><ThemeNavigationBackIcon size={20} />{backBadge ? <span className="mobile-back-badge" aria-hidden="true" data-count={attention.unconfirmed ? undefined : needsYouElsewhere} data-unconfirmed={attention.unconfirmed || undefined}>{attention.unconfirmed ? '?' : needsYouElsewhere > 99 ? '99+' : needsYouElsewhere}</span> : null}</button>
+        <button ref={sessionBack} type="button" className="mobile-session-origin" data-mobile-back aria-label={sessionBackLabel} title={sessionBackLabel} {...(backBadge ? { 'aria-description': attention.unconfirmed ? '需要你列表尚未确认，可打开 Focus 重新读取' : `另有 ${needsYouElsewhere} 个需要你` } : {})} onClick={requestBack}><ThemeNavigationBackIcon size={20} />{backBadge ? <span className="mobile-back-badge" aria-hidden="true" data-count={attention.unconfirmed ? undefined : needsYouElsewhere} data-unconfirmed={attention.unconfirmed || undefined}>{attention.unconfirmed ? '?' : needsYouElsewhere > 99 ? '99+' : needsYouElsewhere}</span> : null}</button>
         {objectIdentity?.mote ? <button type="button" className="mobile-mote-heading mobile-session-identity" aria-label={`${headerName} · 查看身份与状态`} onClick={() => openProfile(objectIdentity)}>{sessionHeading}</button>
           : <div className="mobile-session-identity">{sessionHeading}</div>}
         <div ref={setConversationToolsTarget} className="mobile-session-tool-slot" hidden={!conversationVisible || welcomeVisible || historyVisible} />
