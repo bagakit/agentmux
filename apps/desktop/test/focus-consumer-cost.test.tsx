@@ -30,7 +30,7 @@ import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 
 const observed = vi.hoisted(() => {
-  const counts = { renders: 0, derive: 0, index: 0, project: 0, zones: 0, spaces: 0, bindings: 0, categories: 0, bindingEntries: 0, cachedIndexEntries: 0, indexLookups: 0, menuCategories: 0, categoryFindCalls: 0, categoryComparisons: 0, visitRows: 0 }
+  const counts = { renders: 0, derive: 0, index: 0, project: 0, zones: 0, spaces: 0, bindings: 0, categories: 0, bindingEntries: 0, cachedIndexEntries: 0, indexLookups: 0, menuCategories: 0, categoryFindCalls: 0, categoryComparisons: 0, visitRows: 0, timelineItems: 0 }
   const arrays = new WeakMap<object, Map<string, object>>(), objects = new WeakMap<object, Map<string, object>>()
   function counted<T extends object>(value: T, name: string): T {
     const cache = arrays.get(value) ?? new Map(); arrays.set(value, cache)
@@ -138,9 +138,10 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); do
 
 it.each([16, 1024])('does not reread %i Focus visits after unrelated Store updates and still consumes the original Timeline', async count => {
   const id = 'original-history-subject', now = Date.now(), original = useAppStore.getState()
-  const history = observed.counted(Array.from({ length: count }, (_, index) => ({ sessionId: id, focusedAt: now - index - 1,
-    identity: { kind: 'agent' as const, hostId: 'local', providerId: 'codex', name: 'Original history subject',
-      workspacePath: original.config!.workspaces[0]!.path, project: { id: 'original-history-project', name: 'Original history project' } } })), 'visitRows')
+  const project = { id: 'original-history-project', name: 'Original history project' }
+  const history = observed.counted(Array.from({ length: count }, (_, index) => ({ sessionId: id, focusedAt: now - 72 * 3_600_000 - index,
+    identity: { kind: 'agent' as const, hostId: index === 0 ? 'remote' : 'local', providerId: 'codex', name: 'Original history subject',
+      workspacePath: original.config!.workspaces[0]!.path, project } })), 'visitRows')
   useAppStore.setState({ agentFocus: { ...original.agentFocus, execution: { ...original.agentFocus.execution, history } } })
   const projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
   await render()
@@ -156,9 +157,16 @@ it.each([16, 1024])('does not reread %i Focus visits after unrelated Store updat
   expect(observed.counts.visitRows).toBe(0)
   expect(projection).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts).toBe(sameDrafts)
-  const timeline = { agentSessionId: id, sourceHostId: 'local', revision: 1, items: [] }
+  const items = observed.counted(Array.from({ length: 3 }, (_, index): AgentTimelineItem => ({
+    id: `item-${index}`, agentSessionId: id, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+    title: 'Assistant response', content: 'Original message', createdAt: now - index, updatedAt: now
+  })), 'timelineItems')
+  const timeline = { agentSessionId: id, sourceHostId: 'local', revision: 1, items }
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines, [id]: timeline } })))
   expect(projection.mock.calls.some(([, input]) => input?.timelines?.[id] === timeline)).toBe(true)
+  expect(host.querySelector<HTMLElement>('[data-recent-project]')?.dataset.recentProject).toBe(focusProjectKey('local', project.id))
+  expect(host.querySelector<HTMLElement>('[data-retained-project]')?.dataset.retainedProject).toBe(focusProjectKey('remote', project.id))
+  expect(observed.counts.timelineItems).toBe(items.length)
 })
 
 it.each([16, 1024])('does not read any of %i distinct Focus Timeline keys for an unrelated Runtime update', async count => {
@@ -210,6 +218,7 @@ it.each([16, 1024])('keeps %i retained visits stable when activity swaps two exe
       name: 'Saved agent', project: { id: 'past', name: 'Past project' } } })), 'visitRows')
   const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
   const lanes = vi.spyOn(focusProjects, 'deriveFocusProjectLanes')
+  const members = vi.spyOn(focusProjects, 'focusProjectMembers')
   vi.stubGlobal('__agentmuxFocusTimelineRead', reads)
   const sessions = (activeAt: number) => state.sessions.filter(session => session.id === 'alpha' || session.id === 'outside-board')
     .map(session => {
@@ -232,6 +241,14 @@ it.each([16, 1024])('keeps %i retained visits stable when activity swaps two exe
   expect(host.querySelector<HTMLElement>('[data-retained-project]')?.dataset.retainedProject).toBe(focusProjectKey('local', 'past'))
   expect({ reads: reads.mock.calls.length, projections: projection.mock.calls.length, visits: observed.counts.visitRows })
     .toEqual({ reads: 0, projections: 0, visits: 0 })
+  const latest = members.mock.results.at(-1)!.value as ReturnType<typeof focusProjects.focusProjectMembers>
+  expect(latest.size).toBe(2)
+  const checks = vi.spyOn(latest, 'has')
+  members.mockClear(); observed.reset()
+  await openFocusFilters(host)
+  expect(observed.counts.renders).toBeGreaterThan(0)
+  expect(members).not.toHaveBeenCalled()
+  expect(checks).not.toHaveBeenCalled()
 })
 
 it.each([16, 1024])('skips a current Focus visit among %i retained visits until the original project leaves the board', async count => {
@@ -270,6 +287,15 @@ it.each([16, 1024])('skips a current Focus visit among %i retained visits until 
     renders: observed.counts.renders }).toEqual({ reads: 0, projections: 0, visits: 0, renders: 0 })
   expect(initialKeys).toEqual(others.map(entry => entry.sessionId))
   expect(card(id)).toBe(activeCard)
+
+  const replacement = composerSession('replacement')
+  await act(async () => useAppStore.setState({ sessions: original.sessions.map(session => session.id === id ? replacement : session) }))
+  expect(card(replacement.id)).not.toBeNull()
+  expect(retained()).toContain(key)
+  expect(projection.mock.calls.at(-1)![1]?.timelines?.[id]?.revision).toBe(2)
+  await act(async () => useAppStore.setState({ sessions: original.sessions }))
+  expect(retained()).not.toContain(key)
+  expect(projection.mock.calls.at(-1)![1]?.timelines?.[id]).toBeUndefined()
 
   await act(async () => useAppStore.setState({ sessions: original.sessions.filter(session => session.id !== id) }))
   expect(retained()).toContain(key)
