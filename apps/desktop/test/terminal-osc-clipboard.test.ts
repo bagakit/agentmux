@@ -136,6 +136,7 @@ describe('OSC host actions through the production write path', () => {
   })
 
   const coloredLine = '\x1b[31m' + '条'.repeat(17) + '\x1b[0m\r\n'
+  const denseColors = '\x1b[38;5;7mP'.repeat(12)
   it.each([
     ...[8, 1024, 65536].map(size => ({ name: 'bracketed logs', size, readsPerChunk: 2, searchesPerChunk: 3,
       text: '[ok] ' + 'x'.repeat(size - 7) + '\r\n' })),
@@ -148,7 +149,10 @@ describe('OSC host actions through the production write path', () => {
       text: '\x1b[31m' + prefix + 'x'.repeat(size - 11 - prefix.length) + '\x1b[0m\r\n'
     }))),
     // A search per color change would bounce through indexOf twelve times.
-    { name: 'dense CSI', size: 60, readsPerChunk: 60, searchesPerChunk: 5, text: '\x1b[0mP'.repeat(12) }
+    { name: 'dense CSI', size: 60, readsPerChunk: 60, searchesPerChunk: 5, text: '\x1b[0mP'.repeat(12) },
+    // A trailing command must not make framing scan the checked prefix twice.
+    { name: 'dense CSI before OSC', size: 130, readsPerChunk: 130, searchesPerChunk: 16, text: denseColors + '\x1b]0;title\x07' },
+    { name: 'dense CSI before DCS', size: 130, readsPerChunk: 130, searchesPerChunk: 16, text: denseColors + '\x1bPqtitle\x1b\\' }
   ])('bounds JS byte reads for $name in $size-byte live writes', async ({ text, size, readsPerChunk, searchesPerChunk }) => {
     view = terminalFixture()
     // Neither adjacent ESC belongs to the original typed-array view.
@@ -181,6 +185,17 @@ describe('OSC host actions through the production write path', () => {
     writes.mockRestore()
     await view.write('\x1b]52;c;QQ==\x07')
     expect(view.writeClipboard.mock.calls).toEqual([['A']])
+  })
+
+  it('keeps absolute OSC and DCS boundaries after dense CSI', async () => {
+    view = terminalFixture()
+    const writes = vi.spyOn(view.terminal, 'write')
+    const first = denseColors + '\x1b]52;c;QQ==\x07\x1bP$qm'
+    const second = '\x1b\\\x1b]52;c;Qg=='
+    await view.write(first + second + '\x07')
+    expect(writes.mock.calls.map(([data]) => data)).toEqual([first, second, '\x07'].map(part => new TextEncoder().encode(part)))
+    expect(view.writeClipboard.mock.calls).toEqual([['A'], ['B']])
+    expect(view.sendInput.mock.calls).toEqual([['\x1bP1$r0m\x1b\\']])
   })
 
   it('leaves mixed CSI logs at the first non-CSI escape and keeps a trailing ESC across writes', async () => {
