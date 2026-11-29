@@ -49,16 +49,16 @@ export function useReadReceipts(scope: string, current: Readonly<Record<string, 
   const signature = useMemo(() => JSON.stringify(current), [current])
   useEffect(() => {
     if (!available || !complete) return
-    useAppStore.setState((state) => {
-      const prior = state.noticeReadReceipts[scope]
-      if (!prior) return state
-      const retained = Object.fromEntries(Object.entries(prior).filter(([id, value]) => current[id] === value))
-      if (JSON.stringify(prior) === JSON.stringify(retained)) return state
-      const next = { ...state.noticeReadReceipts }
-      if (Object.keys(retained).length) next[scope] = retained
-      else delete next[scope]
-      return { noticeReadReceipts: next }
-    })
+    // Even a no-op setState runs persistence.
+    const all = useAppStore.getState().noticeReadReceipts, prior = all[scope]
+    if (!prior) return
+    const entries = Object.entries(prior)
+    const retained = entries.filter(([id, value]) => current[id] === value)
+    if (retained.length === entries.length) return
+    const next = { ...all }
+    if (retained.length) next[scope] = Object.fromEntries(retained)
+    else delete next[scope]
+    useAppStore.setState({ noticeReadReceipts: next })
   }, [scope, signature, available, complete])
   function acknowledge(ids: readonly string[]) {
     if (!ids.length) return
