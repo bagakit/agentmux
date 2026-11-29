@@ -135,9 +135,18 @@ describe('OSC host actions through the production write path', () => {
     vi.restoreAllMocks()
   })
 
-  it.each([8, 1024, 65536])('bounds JS byte reads for bracketed logs in %i-byte live writes', async size => {
+  const coloredLine = '\x1b[31m' + '条'.repeat(17) + '\x1b[0m\r\n'
+  it.each([
+    ...[8, 1024, 65536].map(size => ({ name: 'bracketed logs', size, readsPerChunk: 2,
+      text: '[ok] ' + 'x'.repeat(size - 7) + '\r\n' })),
+    ...[1, 21333].map(count => ({ name: 'UTF-8 containing 9D', size: 3 * count, readsPerChunk: 1,
+      text: '条'.repeat(count) })),
+    ...[1, 1024].map(count => ({ name: 'colored CRLF lines', size: 62 * count, readsPerChunk: 3,
+      text: coloredLine.repeat(count) }))
+  ])('bounds JS byte reads for $name in $size-byte live writes', async ({ text, size, readsPerChunk }) => {
     view = terminalFixture()
-    const raw = new TextEncoder().encode('[ok] ' + 'x'.repeat(size - 7) + '\r\n')
+    const raw = new TextEncoder().encode(text)
+    expect(raw.length).toBe(size)
     let reads = 0, searches = 0
     // Count framing work only. Native typed-array searches and xterm both receive the real bytes.
     const measured = new Proxy(raw, {
@@ -158,10 +167,13 @@ describe('OSC host actions through the production write path', () => {
     const chunks = 8
     for (let i = 0; i < chunks; i++) await view.handlers.write(measured, true)
     expect(writes).toHaveBeenCalledTimes(chunks)
-    expect(reads).toBeLessThanOrEqual(2 * chunks)
+    expect(reads).toBeLessThanOrEqual(readsPerChunk * chunks)
     expect(searches).toBeLessThanOrEqual(3 * chunks)
     expect(view.sendInput).not.toHaveBeenCalled()
     expect(view.writeClipboard).not.toHaveBeenCalled()
+    writes.mockRestore()
+    await view.write('\x1b]52;c;QQ==\x07')
+    expect(view.writeClipboard.mock.calls).toEqual([['A']])
   })
 
   it('preserves split OSC openers, UTF-8 and CSI across ordinary bracketed output', async () => {
@@ -199,6 +211,27 @@ describe('OSC host actions through the production write path', () => {
     await view.write('\x1b]52;c;')
     await view.write('RA==\x07')
     expect(view.writeClipboard.mock.calls).toEqual([['D']])
+    expect(view.sendInput).not.toHaveBeenCalled()
+  })
+
+  it('accepts a split C1 opener only when both bytes are live, even without another C2', async () => {
+    view = terminalFixture()
+    const c1 = new TextEncoder().encode('\u009d52;c;QQ==\x07')
+    view.replay(true)
+    await view.handlers.write(c1.subarray(0, 1), true)
+    view.replay(false)
+    await view.handlers.write(c1.subarray(1), true)
+    expect(view.writeClipboard).not.toHaveBeenCalled()
+    await view.handlers.write(c1.subarray(0, 1), true)
+    await view.handlers.write(c1.subarray(1), true)
+    expect(view.writeClipboard.mock.calls).toEqual([['A']])
+  })
+
+  it('keeps an ESC followed by controls separate from a later valid frame', async () => {
+    view = terminalFixture()
+    await view.write(coloredLine + '\x1b\r\n')
+    await view.write(']52;c;Qg==\x07\x1b]52;c;Qw==\x07')
+    expect(view.writeClipboard.mock.calls).toEqual([['C']])
     expect(view.sendInput).not.toHaveBeenCalled()
   })
 
