@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { CtxmuxClient, PROTOCOL_VERSION, type InputChannel, type RunInfo, type RuntimeIdentity } from '@ctxmux/sdk'
-import { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
+import { CTXMUX_VERSION, CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { fixturePath } from './helpers/fixture-values.js'
 
 const adapters: CtxmuxRunAdapter[] = []
 afterEach(() => { for (const adapter of adapters.splice(0)) adapter.disconnect(); vi.restoreAllMocks() })
 const identity = (daemonInstanceId: string): RuntimeIdentity => ({ daemonInstanceId: daemonInstanceId === 'original' ? '11111111-1111-4111-8111-111111111111' : '22222222-2222-4222-8222-222222222222', runtimeId: '33333333-3333-4333-8333-333333333333', runtimeIdPersistence: 'state_dir',
-  buildId: 'ctxmuxd/0.1.0', protocolGeneration: PROTOCOL_VERSION, platform: 'macos', arch: 'aarch64', capabilities: {} })
+  buildId: `ctxmuxd/${CTXMUX_VERSION}`, protocolGeneration: PROTOCOL_VERSION, platform: 'macos', arch: 'aarch64', capabilities: {} })
 function channel() {
   const closed = Promise.withResolvers<void>()
   const snapshot: RunInfo = { id: 'original-run', spec: { program: 'shell', args: [], cwd: fixturePath('original-cwd'), env: {},

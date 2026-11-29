@@ -18,7 +18,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
 
 const runtime: RuntimeIdentity = {
   daemonInstanceId: '11111111-1111-4111-8111-111111111111', runtimeId: '22222222-2222-4222-8222-222222222222', runtimeIdPersistence: 'state_dir',
-  buildId: 'ctxmuxd/0.1.0', protocolGeneration: PROTOCOL_VERSION, platform: 'macos', arch: 'aarch64',
+  buildId: `ctxmuxd/${CTXMUX_VERSION}`, protocolGeneration: PROTOCOL_VERSION, platform: 'macos', arch: 'aarch64',
   capabilities: {
     'native.start': 1, 'native.recoverable_input': 1, 'native.recoverable_stop': 1,
     'services.persistent_state': 1, 'services.planned_exec_upgrade_continuity': 1

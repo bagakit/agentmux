@@ -92,7 +92,8 @@
     "capsule-quiet-observation": "packages/core/test/capsule-recovery.test.ts",
     "backup-independent-restart": "packages/core/test/headless-runtime-backup-boundary.integration.test.ts",
     "signalled-run-recovery": "packages/core/test/startup-recovery-lifecycle.test.ts",
-    "input-claim-read-cost": "packages/core/test/session-input-recovery.test.ts"
+    "input-claim-read-cost": "packages/core/test/session-input-recovery.test.ts",
+    "native-sdk-archive": "packages/core/test/ctxmux-sdk-archive.test.ts"
   },
   "coverage": {
     "performance": [
@@ -216,5 +217,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "216ad94e461f9bbbbee99e7b53caacee6a8e97fd2ca11bbb770a670b3f9f338c"
+  "revision": "b84939011133f14680dffcc1b9dbe03db971f24a9519c41f58afe93acc9b9b65"
 }

@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 import { PROTOCOL_VERSION, type AttachedSnapshot, type AttachmentEvent, type OutputChunk, type RunInfo, type RuntimeIdentity } from '@ctxmux/sdk'
-import { CtxmuxRunAdapter, type CtxmuxAdapterEvent } from '../../src/ctxmux-run-adapter.js'
+import { CTXMUX_VERSION, CtxmuxRunAdapter, type CtxmuxAdapterEvent } from '../../src/ctxmux-run-adapter.js'
 import { AgentMuxClient } from '../../src/client.js'
 import { AgentMuxMemoryAgentSessionStore } from '../../src/agent-session-store.js'
 import type { AgentMuxClientEvent } from '../../src/types.js'
@@ -82,7 +82,7 @@ export async function attachmentFixture() {
       return { run: info(input.runId), receipt: { start_byte: input.expectedByte, end_byte: value.input } }
     }) }
   const runtime: RuntimeIdentity = { daemonInstanceId: '11111111-1111-4111-8111-111111111111', runtimeId: '22222222-2222-4222-8222-222222222222', runtimeIdPersistence: 'state_dir',
-    protocolGeneration: PROTOCOL_VERSION, buildId: 'ctxmuxd/0.1.0', platform: 'macos', arch: 'aarch64', capabilities: {
+    protocolGeneration: PROTOCOL_VERSION, buildId: `ctxmuxd/${CTXMUX_VERSION}`, platform: 'macos', arch: 'aarch64', capabilities: {
       'native.start': 1, 'native.recoverable_input': 1, 'native.recoverable_stop': 1, 'services.persistent_state': 1,
       'services.planned_exec_upgrade_continuity': 1
     } }
