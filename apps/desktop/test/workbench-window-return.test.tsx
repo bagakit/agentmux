@@ -5,7 +5,7 @@ import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js'))
 import { createClientUiRoot } from './helpers/client-ui-render'
-import { observeWorkbenchNativeVisibility, placeWorkbenchWindow, registerWorkbenchDocument, workbenchWindowPlacement } from '../src/renderer/src/lib/workbench-window-registry'
+import { observeWorkbenchNativeVisibility, originalWorkbenchHost, placeWorkbenchWindow, registerWorkbenchDocument, workbenchWindowPlacement } from '../src/renderer/src/lib/workbench-window-registry'
 
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
@@ -145,7 +145,9 @@ it.each(['tab', 'region', 'cross-display-tab', 'cross-display-region'] as const)
   const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 60, 640, 320))
   const mediaDescriptor = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: vi.fn().mockRejectedValue(new Error('Capture is unavailable in this bounded consumer')) } })
-  const container = document.createElement('div'), frame = document.createElement('iframe'); document.body.append(container, frame)
+  const container = document.createElement('div'), frame = document.createElement('iframe')
+  const mainInput = document.createElement('input')
+  document.body.append(container, frame, mainInput)
   const child = frame.contentDocument!, destination = child.createElement('div'); destination.id = 'original-native-window-root'; child.body.append(destination)
   // happy-dom pins ownerDocument as non-configurable on first adoption. Chromium
   // supports repeated adoption; keep that platform property mutable in this IO fixture.
@@ -163,27 +165,38 @@ it.each(['tab', 'region', 'cross-display-tab', 'cross-display-region'] as const)
   try {
     await act(async () => root.render(createElement('div', null,
       createElement(WorkspaceWorkbench, { workspaceId: workspace.id, visible: false, viewTargets: {}, windowTargets: [{ windowId: childScope.windowId, target }] }))))
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
+    // Existing pages load BrowserPane on demand. Settle the real import without
+    // making the hidden Tab visible or registering a native presentation.
+    await act(async () => { await vi.dynamicImportSettled() })
+    // Let each mounted stage run its deferred geometry observation.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(activate).not.toHaveBeenCalled()
     expect(register, 'Hidden primary stages must not wake cold Browser resources').not.toHaveBeenCalled()
     const originalStage = container.querySelector(`[data-native-browser-stage="${page.id}"]`)!
+    expect(originalStage, 'The original background page must mount before moving its host').not.toBeNull()
     const address = originalStage.closest('.browser-surface')!.querySelector<HTMLInputElement>('[aria-label="Browser address"]')!
+    expect(address).not.toBeNull()
+    expect(container.querySelector(`[data-native-browser-stage="${siblingPage.id}"]`)).not.toBeNull()
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(address, 'https://unsubmitted.invalid/original')
       address.dispatchEvent(new Event('input', { bubbles: true })); address.setSelectionRange(3, 8)
     })
-    expect(originalStage).not.toBeNull()
+    const originalHost = originalWorkbenchHost(target)?.host
+    expect(originalHost?.contains(originalStage), 'The exact window target must own the original page').toBe(true)
     let moving!: Promise<void>
     await act(() => { moving = placeWorkbenchWindow(target, { destination, window: childScope }) })
     await act(async () => { await moving })
     expect(child.querySelector(`[data-native-browser-stage="${page.id}"]`)).toBe(originalStage)
     expect(child.querySelector('[aria-label="Browser address"]')).toBe(address)
     expect(address.value).toBe('https://unsubmitted.invalid/original')
-    await vi.waitFor(() => expect(register.mock.calls.some(([request]) => request.browserId === page.id &&
-      request.window?.windowId === childScope.windowId && request.window.documentGeneration === childScope.documentGeneration && request.geometry.visible &&
-      !('kind' in request.occurrence.location) && request.occurrence.location.displayWorkspaceId === reference.displayWorkspaceId &&
-      request.occurrence.location.groupId === reference.groupId && request.occurrence.location.tabId === tab.id && request.occurrence.location.regionId === surface.regionId)).toBe(true))
-    await vi.waitFor(() => expect(activate.mock.calls.some(([leaseId]) => held.get(leaseId)?.window?.windowId === childScope.windowId)).toBe(true))
+    const pageRegistration = (window: WorkbenchWindowDocument, displayWorkspaceId: string) => expect.objectContaining({
+      browserId: page.id, window, geometry: expect.objectContaining({ visible: true }),
+      occurrence: expect.objectContaining({ location: { ...reference, displayWorkspaceId, regionId: surface.regionId } })
+    })
+    await act(async () => {
+      await vi.waitFor(() => expect(register).toHaveBeenCalledWith(pageRegistration(childScope, reference.displayWorkspaceId)))
+      await vi.waitFor(() => expect(activate.mock.calls.some(([leaseId]) => held.get(leaseId)?.window?.windowId === childScope.windowId)).toBe(true))
+    })
     const childRegions = register.mock.calls.filter(([request]) => request.window?.windowId === childScope.windowId && request.geometry.visible)
       .map(([request]) => 'kind' in request.occurrence.location ? null : request.occurrence.location.regionId)
     expect(new Set(childRegions)).toEqual(new Set(windowKind === 'tab' ? [surface.regionId, sibling.regionId] : [surface.regionId]))
@@ -215,13 +228,22 @@ it.each(['tab', 'region', 'cross-display-tab', 'cross-display-region'] as const)
         expect(call).toHaveBeenCalledWith('app.window.return', expect.objectContaining(childScope))
       } finally { call.mockRestore() }
     }
+    await act(async () => { address.focus() })
+    expect(child.activeElement).toBe(address)
+    expect([address.selectionStart, address.selectionEnd]).toEqual([3, 8])
+    // Later input in Main must survive the child host returning.
+    await act(async () => { mainInput.focus() })
     let returned = false, returning!: Promise<void>
     await act(() => { returning = placeWorkbenchWindow(target, null); void returning.then(() => { returned = true }, () => {}) })
     await act(async () => {})
     expect(returned, 'the exact original host physically returns before its ACK').toBe(true)
     await returning
+    expect(document.activeElement).toBe(mainInput)
+    expect(originalWorkbenchHost(target)?.host).toBe(originalHost)
+    expect(container.contains(originalHost!)).toBe(true)
     if (kind === 'tab') {
       const focus = document.getElementById(workbenchRegionProjectionSlotId('focus-workbench-slot', { ...reference, regionId: surface.regionId }))!
+      // A Region in Focus presents the page with its own controls.
       expect(focus.querySelector<HTMLInputElement>('[aria-label="Browser address"]')?.value).toBe('https://unsubmitted.invalid/original')
       expect(focus.querySelector(`[data-native-browser-stage="${page.id}"]`)).toBeTruthy()
       expect(focus.querySelector('.detached-workface')).toBeNull()
@@ -242,8 +264,14 @@ it.each(['tab', 'region', 'cross-display-tab', 'cross-display-region'] as const)
       root.render(createElement('div', null,
         createElement(WorkspaceWorkbench, { workspaceId: workspace.id, visible: true, viewTargets: {}, windowTargets: [{ windowId: childScope.windowId, target }] })))
     })
-    await vi.waitFor(() => expect(register.mock.calls.some(([request]) => request.browserId === page.id && request.window?.windowId === mainScope.windowId && request.geometry.visible &&
-      !('kind' in request.occurrence.location) && request.occurrence.location.displayWorkspaceId === workspace.id)).toBe(true))
+    await act(async () => {
+      await vi.waitFor(() => expect(register).toHaveBeenCalledWith(pageRegistration(mainScope, workspace.id)))
+    })
+    expect([...held.values()].some(entry => entry.window?.windowId === childScope.windowId)).toBe(false)
+    const returnedStage = container.querySelector(`[data-native-browser-stage="${page.id}"]`)!
+    expect(originalHost?.contains(returnedStage)).toBe(true)
+    expect(returnedStage.closest('.browser-surface')!.querySelector<HTMLInputElement>('[aria-label="Browser address"]')?.value)
+      .toBe('https://unsubmitted.invalid/original')
     expect(register.mock.calls.filter(([request]) => request.browserId === page.id && request.window?.windowId === mainScope.windowId && request.geometry.visible)
       .every(([request]) => !('kind' in request.occurrence.location) && request.occurrence.location.displayWorkspaceId === workspace.id),
     'A detached occurrence never replaces Main’s already confirmed display address').toBe(true)
@@ -254,7 +282,7 @@ it.each(['tab', 'region', 'cross-display-tab', 'cross-display-region'] as const)
       await act(async () => returning)
     }
     adoption.forEach(spy => spy.mockRestore())
-    await act(async () => root.unmount()); releaseChild(); releaseMain(); container.remove(); frame.remove(); useAppStore.setState(before, true)
+    await act(async () => root.unmount()); releaseChild(); releaseMain(); container.remove(); frame.remove(); mainInput.remove(); useAppStore.setState(before, true)
     if (mediaDescriptor) Object.defineProperty(navigator, 'mediaDevices', mediaDescriptor)
     else delete (navigator as unknown as Record<string, unknown>).mediaDevices
     for (const spy of [register, update, remove, activate, arm, ack, events, rect, unscopedBounds]) spy.mockRestore()

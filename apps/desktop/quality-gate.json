@@ -7,6 +7,8 @@
     "attachment-receipt-gallery": "apps/desktop/scripts/fixtures/conversation-reading-density/capture.mjs",
     "terminal-input-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
     "resource-lifetime": "apps/desktop/scripts/measure-desktop-resources.mjs",
+    "browser-window-return": "apps/desktop/test/workbench-window-return.test.tsx",
+    "window-presentation-demand": "apps/desktop/test/workbench-window-presentations.test.tsx",
     "browser-sharing": "apps/desktop/test/browser-external-target.test.ts",
     "browser-overlay-recovery": "apps/desktop/test/native-overlay-surfaces.test.ts",
     "browser-mote-overlap": "apps/desktop/scripts/fixtures/mote-shortcut/browser-overlap.cjs",
@@ -262,6 +264,8 @@
       "native-permission-card",
       "visible-conversation-latest",
       "local-render-work",
+      "browser-window-return",
+      "window-presentation-demand",
       "browser-sharing",
       "browser-overlay-recovery",
       "mote-settings-disclosure",
@@ -473,6 +477,7 @@
       "launcher-creation-target",
       "phone-network",
       "browser-task-handoff",
+      "browser-window-return",
       "browser-control",
       "remote-application-receipts",
       "restart-target",
@@ -595,6 +600,8 @@
       "timeline-return-cost",
       "terminal-history-batches",
       "original-source-reopen",
+      "browser-window-return",
+      "window-presentation-demand",
       "window-ipc-lifetime",
       "file-thumbnail-lifetime",
       "focus-former-names",
@@ -619,5 +626,5 @@
       "recall-card-receipts"
     ]
   },
-  "revision": "22d03f26ded999baffa5db0d50c92a91b5cded29cd5c881c0083aa8d48eb8d18"
+  "revision": "202776caa70a3119106e6bbaee062cd09adb612ea63d6034230e0ea0bb62d00d"
 }
