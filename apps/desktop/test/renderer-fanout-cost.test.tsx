@@ -383,6 +383,36 @@ it.each([1, 32, 100])('avoids attention scans for working and timeline clocks at
   expect(badge.mock.calls).toEqual([[0], [1]])
 })
 
+it.each([[1, false], [100, false], [100, true]] as const)(
+  'reasserts a previous badge after a lost receipt with %i peers (changed in flight: %s)', async (count, inFlight) => {
+    const reads = countPeerStatusReads(count)
+    const report = vi.spyOn(useAppStore.getState(), 'reportError')
+    const notify = vi.spyOn(api.ui, 'notifyAgentAttention').mockResolvedValue({ status: 'shown', presentation: 'as-requested' })
+    let rejectWrite!: (error: Error) => void
+    const badge = vi.spyOn(api.ui, 'setAgentAttentionCount').mockResolvedValue(true)
+      .mockResolvedValueOnce(true).mockImplementationOnce(() => new Promise((_, reject) => { rejectWrite = reject }))
+    await dom.render(<Attention />)
+    await status('unrelated', 'working', 2)
+    await status('unrelated', 'waiting', 3)
+    if (inFlight) await status('unrelated', 'working', 4)
+    expect(badge.mock.calls).toEqual([[0], [1]])
+    await act(async () => rejectWrite(new Error('Lost Dock receipt')))
+    expect(report.mock.calls.at(-1)?.[1]).toMatchObject({ kind: 'process-degraded', event: { source: 'desktop-notifications' } })
+    if (!inFlight) {
+      expect(badge.mock.calls).toEqual([[0], [1]])
+      await status('unrelated', 'working', 4)
+    }
+    expect.soft(badge.mock.calls).toEqual([[0], [1], [0]])
+    const before = reads()
+    expect(before).toBeGreaterThanOrEqual(count)
+    await appendTimeline(1, 5)
+    await appendTimeline(2, 6)
+    sample('badge-recovery', count, { inFlight, peerReads: reads() - before })
+    expect(reads() - before).toBe(0)
+    expect(badge.mock.calls).toEqual([[0], [1], [0]])
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
 it('retries a failed badge on a repeated state and preserves per-Run crash reports and pending requests', async () => {
   fixture(1)
   const badge = vi.spyOn(api.ui, 'setAgentAttentionCount').mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue(true)
