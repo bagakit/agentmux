@@ -81,12 +81,15 @@ async function setup(unrelated = 0, controlWatch = true) {
 
 async function awaitNextCapture(recovery: AgentMuxStorageRecovery, previous: RecoveryGeneration) {
   await vi.waitFor(() => expect(recovery.status().pending).toBe(true))
-  await vi.advanceTimersByTimeAsync(30_001)
-  await vi.waitFor(() => {
-    expect(recovery.status().state).not.toBe('capturing')
-    expect(recovery.status().lastGeneration?.generationId).not.toBe(previous.generationId)
-  })
-  return recovery.status().lastGeneration!
+  vi.advanceTimersByTime(30_001)
+  // Assert the real scheduler fired before joining its operation. A polling
+  // timeout cannot establish whether the filesystem finished publication.
+  expect(recovery.status().state).toBe('capturing')
+  const published = await recovery.capture({ changedOnly: true })
+  expect(recovery.status().state).not.toBe('capturing')
+  expect(recovery.status().lastGeneration?.generationId).toBe(published.generationId)
+  expect(published.generationId).not.toBe(previous.generationId)
+  return published
 }
 
 afterEach(async () => {
