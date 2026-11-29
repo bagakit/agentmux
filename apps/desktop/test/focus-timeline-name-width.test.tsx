@@ -6,6 +6,7 @@ import { fixtureIso as _hygiene_fixtureIso } from "../scripts/lib/fixture-values
 import { jsonl, nativeHistoryFixture } from '../../../packages/core/test/fixtures/native-history-session'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { waitForConversation } from './helpers/wait-for-conversation'
+import { historySourcesReader } from './helpers/startup-observation-api-fixture'
 import { act, createElement } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
@@ -43,7 +44,7 @@ const entries: AgentFocusHistoryEntry[] = ['one', 'two', 'three'].map((id, i) =>
   identity: { name: `非空工作轨道 ${id}`, kind: 'agent', providerId: 'claude', hostId: 'local', workspacePath: i < 2 ? _hygiene_fixturePath("first") : _hygiene_fixturePath("second"), project: { id: i < 2 ? 'first' : 'second', name: i < 2 ? '第一项目 · 日常工作' : '第二项目 · 已完成历史' } } }))
 async function fixture(global = true, emptyCatalogue = true) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.spyOn(Date, 'now').mockReturnValue(NOW)
-  if (emptyCatalogue) vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+  if (emptyCatalogue) vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
   useAppStore.setState({ mainSurface: 'agents', focusTimelineNameWidth: 112, focusTimelineHeight: 168, sessions: [agent('one', _hygiene_fixturePath("first")), agent('two', _hygiene_fixturePath("first")), agent('three', _hygiene_fixturePath("second"))],
     config: null, timelines: {}, tabs: {}, layouts: {}, agentComposerDrafts: { one: 'Original unsent draft' },
     agentFocus: { execution: { sessionId: null, history: entries }, pmo: { sessionId: null } } })
@@ -113,8 +114,9 @@ it('narrow actual geometry only limits the rendered column and an unchanged gest
       return { target, borderBoxSize: [{ inlineSize: rect.width, blockSize: rect.height }], contentRect: rect } as unknown as ResizeObserverEntry
     }), this as unknown as ResizeObserver)
     constructor(private callback: ResizeObserverCallback) { observers.add(this.update) }
-    observe(target: Element) { this.targets.add(target); this.update() }
-    disconnect() { observers.delete(this.update) }
+    observe(target: Element) { this.targets.add(target) }
+    unobserve(target: Element) { this.targets.delete(target) }
+    disconnect() { this.targets.clear(); observers.delete(this.update) }
   })
   const original = HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -125,12 +127,14 @@ it('narrow actual geometry only limits the rendered column and an unchanged gest
     if (this.classList.contains('recent-focus__time-scale')) return rectangle(width - name - 24)
     return original.call(this)
   })
+  const deliver = () => act(async () => { for (const update of [...observers]) update() })
   const h = await fixture()
+  await deliver()
   await act(async () => useAppStore.getState().setFocusTimelineNameWidth(320))
   expect(h.timeline.style.getPropertyValue('--focus-name-width')).toBe('136px'); expect(h.handle.getAttribute('aria-valuemax')).toBe('136')
   expect(h.host.querySelector('.recent-focus__time-scale')!.getBoundingClientRect().width).toBe(160)
   await h.down(136); await h.up(); await h.key('ArrowRight'); expect(useAppStore.getState().focusTimelineNameWidth).toBe(320)
-  width = 800; await act(async () => { for (const update of observers) update() })
+  width = 800; await deliver()
   expect(h.timeline.style.getPropertyValue('--focus-name-width')).toBe('320px'); expect(useAppStore.getState().focusTimelineNameWidth).toBe(320)
 })
 it('200 draft/keyboard width updates preserve actual native/captured records, body DOM, Range and scroll with zero new read or projection work', async () => {
