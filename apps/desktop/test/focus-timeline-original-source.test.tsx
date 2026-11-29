@@ -19,15 +19,15 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
 afterEach(async () => { await dom.render(null); for (const close of cleanup.splice(0).reverse()) await close() })
-async function fixture(count: number, records = 1, nativePrefix = 'native-') {
+async function fixture(count: number, records = 1, nativePrefix = 'native-', role: 'user' | 'assistant' = 'user') {
   const directory = await mkdtemp(join(tmpdir(), 'focus-original-port-'))
   cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
   for (let index = 0; index < count; index++) {
     const id = `archived-${index}`, path = join(directory, `${id}.jsonl`), at = Date.now() - 3_600_000
     await writeFile(path, Array.from({ length: records }, (_, row) => JSON.stringify({
-      sessionId: nativePrefix + id, uuid: row ? `other-${index}-${row}` : `other-${index}`, type: 'user',
-      message: { role: 'user', content: `Original source body ${index}` }, timestamp: new Date(at + row).toISOString()
+      sessionId: nativePrefix + id, uuid: row ? `other-${index}-${row}` : `other-${index}`, type: role,
+      message: { role, content: [{ type: 'text', text: `Original source body ${index}` }] }, timestamp: new Date(at + row).toISOString()
     })).join('\n') + '\n')
     await store.compareAndSwap(null, { kind: 'agent', agentSessionId: id, providerId: 'claude', executorId: 'claude', hostId: 'private-host', workspacePath: directory,
       run: { runId: `not-controlled-${id}` }, retiredRuns: [], createdAt: at, updatedAt: at, hookBindingId: `binding-${id}`, hookToken: 'private-secret',
@@ -274,13 +274,74 @@ it('accepted partitions retain their own original port when two Runtime scopes s
   }
 })
 
+function connectLocalReader(client: AgentMuxClient) {
+  const read = vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(client.readAgentConversation.bind(client))
+  const observe = vi.spyOn(api.conversation, 'observeConversation').mockImplementation(client.observeConversation.bind(client))
+  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(client.releaseConversationView.bind(client))
+  vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(client.readConversationChanges.bind(client))
+  return { read, observe }
+}
+
+it('describes a pinned reply and a same-ID list row through their own Runtime, including after its presentation leaves', async () => {
+  const h = await fixture(1, 1, 'native-', 'assistant')
+  const port = recordedPort(h.client)
+  const local = retainedFocusContext(retained, 'Local subject')
+  const remote: FocusContext = { ...local, id: 'mounted', hostId: 'carrier', name: 'Mounted subject',
+    access: { identity: { runtimeId: 'original-runtime', agentSessionId: retained.agentSessionId },
+      locations: [], select() {}, open() {}, refresh() {}, conversationPort: port,
+      conversationReference: { hostId: retained.hostId, agentSessionId: retained.agentSessionId } } }
+  const snapshot = agent(retained.agentSessionId)
+  useAppStore.setState({ sessions: [{ ...snapshot, hostId: retained.hostId, control: { ...snapshot.control, hostId: retained.hostId } }],
+    agentNames: { [retained.agentSessionId]: 'Local author only' } })
+  connectLocalReader(h.client)
+  const render = (contexts: FocusContext[]) => dom.render(createElement(RecentFocusTimeline, {
+    contexts, entries: [], currentSessionId: local.id, currentContext: local, onSelect: vi.fn(), catalogue: catalogue([])
+  }))
+  await render([local, remote])
+  await showSources()
+  const row = () => document.querySelector<HTMLButtonElement>('.recent-focus__input-reader [data-conversation-record-id]')
+  const caption = () => document.querySelector('.recent-focus__sender-details summary')?.textContent
+  const choose = async (index: number) => {
+    await act(async () => {
+      selector().selectedIndex = index
+      selector().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await h.wait(() => expect(row()?.textContent).toContain('Original source body 0'))
+  }
+  await h.wait(() => expect(row()?.getAttribute('aria-label')).toContain('Local author only'))
+  await act(async () => row()!.click())
+  expect(caption()).toContain('Local subject')
+  const id = row()!.dataset.conversationRecordId
+  await choose(2)
+  expect(port.readAgentConversation).toHaveBeenCalled()
+  expect(row()!.dataset.conversationRecordId).toBe(id)
+  expect(row()!.getAttribute('aria-label')).not.toContain('Local author only')
+  expect(row()!.getAttribute('aria-pressed')).toBe('false')
+  expect(caption()).toContain('Local subject')
+  await act(async () => row()!.click())
+  expect(row()!.getAttribute('aria-pressed')).toBe('true')
+  expect(caption()).toContain('Unavailable')
+  await choose(1)
+  expect(row()!.getAttribute('aria-label')).toContain('Local author only')
+  expect(row()!.getAttribute('aria-pressed')).toBe('false')
+  const body = document.querySelector<HTMLElement>('[data-record-preview-id]')!
+  const { selection, range } = selectOriginalText(body)
+  await render([local])
+  expect(caption()).toContain('Unavailable')
+  expect(document.querySelector('[data-record-preview-id]')).toBe(body)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(document.querySelector('.recent-focus__message-caption')?.textContent).not.toContain('Local subject')
+})
+
 it('pins only the original Runtime when 17 readers share the same Host, Session and message ID', async () => {
   vi.stubGlobal('ResizeObserver', class {
     constructor(private readonly deliver: ResizeObserverCallback) {}
     observe(target: Element) {
       if (!target.matches('.recent-focus__time-scale, .recent-focus__tick > time')) return
       const inlineSize = target.matches('time') ? 40 : 800
-      this.deliver([{ target, borderBoxSize: [{ inlineSize, blockSize: 18 }] } as ResizeObserverEntry], this)
+      const size = { inlineSize, blockSize: 18 }
+      this.deliver([{ target, contentRect: new DOMRect(0, 0, inlineSize, size.blockSize),
+        borderBoxSize: [size], contentBoxSize: [size], devicePixelContentBoxSize: [size] }], this)
     }
     unobserve() {}
     disconnect() {}
@@ -314,6 +375,7 @@ it('pins only the original Runtime when 17 readers share the same Host, Session 
     })
     await h.wait(() => expect(row()?.dataset.conversationRecordId).toBe(id))
     expect(ports[index]!.readAgentConversation).toHaveBeenCalled()
+    expect(row()!.getAttribute('aria-pressed')).toBe('false')
   }
   const timeline = h.element.querySelector('.recent-focus')!
   expect(timeline.getAttribute('data-mounted-reader-count')).toBe('16')
@@ -345,10 +407,7 @@ it('keeps an explicit archive choice on its own Host when a current namesake app
   const archive = retained
   const other = { ...archive, hostId: 'other-host' }
   const local = retainedFocusContext(other, 'Other current task')
-  const read = vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(h.client.readAgentConversation.bind(h.client))
-  const observe = vi.spyOn(api.conversation, 'observeConversation').mockImplementation(h.client.observeConversation.bind(h.client))
-  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(h.client.releaseConversationView.bind(h.client))
-  vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(h.client.readConversationChanges.bind(h.client))
+  const { read, observe } = connectLocalReader(h.client)
   const render = (sources: AgentSessionHistoryDescriptor[], contexts: FocusContext[] = []) =>
     h.root.render(createElement(RecentFocusTimeline, {
       contexts, entries: [], currentSessionId: null, onSelect: vi.fn(), catalogue: catalogue(sources)
