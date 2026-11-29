@@ -64,6 +64,17 @@ for (const kind of ['memory', 'file'] as const) describe(kind + ' original PTY r
       const persisted = await f.store.readMetadata(one.agentSessionId)
       expect(persisted).toEqual({ ...confirmed, terminalPromptReadiness: next.terminalPromptReadiness })
       expect(publish).toHaveBeenCalledWith(persisted)
+      const repeated = vi.fn()
+      await f.store.compareAndSwapMetadata(before, { ...next, updatedAt: 12 }, undefined, undefined, undefined, repeated, 'terminal-readiness')
+      expect(repeated).toHaveBeenCalledExactlyOnceWith(persisted)
+      const different = { ...next, terminalPromptReadiness: { ...pending, readyThroughByte: 74 } }
+      await expect(f.store.compareAndSwapMetadata(before, different, undefined, undefined, undefined, undefined, 'terminal-readiness'))
+        .rejects.toMatchObject({ code: 'AGENT_PROMPT_READINESS_CONFLICT' })
+      for (const moved of [{ inputEpoch: 'new' }, { hookBindingId: 'new' }, { run: { runId: 'new' } }]) {
+        await expect(f.store.compareAndSwapMetadata({ ...before, ...moved }, { ...next, ...moved },
+          undefined, undefined, undefined, undefined, 'terminal-readiness')).rejects.toMatchObject({ code: 'AGENT_PROMPT_READINESS_CONFLICT' })
+      }
+      expect(await f.store.readMetadata(one.agentSessionId)).toEqual(persisted)
       expect((await f.read())?.admission?.acknowledged).toBe(true)
     } finally { await f.close() }
   })

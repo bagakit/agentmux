@@ -122,7 +122,8 @@ function runProjection(cols: number, rows: number, latestOutputBytes = 0): Ctxmu
  * 空屏 checkpoint 不算原输出或 composer 帧，readiness 保持 pending，直到原字节里真的出现空 composer。
  */
 async function resizeClient(
-  readiness: NonNullable<AgentMuxStoredAgentSession['terminalPromptReadiness']>
+  readiness: NonNullable<AgentMuxStoredAgentSession['terminalPromptReadiness']>,
+  existing?: InstanceType<typeof AgentMuxMemoryAgentSessionStore>
 ): Promise<{
   client: AgentMuxClient
   state: Internals
@@ -134,8 +135,8 @@ async function resizeClient(
   swapRunDuringResize: (nextRunId: string) => void
   retireDuringResize: () => void
 }> {
-  const store = new AgentMuxMemoryAgentSessionStore()
-  await store.compareAndSwap(null, storedSession(readiness))
+  const store = existing ?? new AgentMuxMemoryAgentSessionStore()
+  if (!existing) await store.compareAndSwap(null, storedSession(readiness))
   const client = new Client({ store })
   clients.push(client)
   const state = client as unknown as Internals
@@ -398,4 +399,23 @@ describe('别的客户端 resize 后，长连接 readiness 观察按 Resized 继
     })
     expect(fixture.observeCalls(), '有序 Resized 不应重放历史或替换健康 Attachment').toBe(1)
   })
+})
+
+it('converges on an identical readiness observation from a second client', async () => {
+  const shared = new AgentMuxMemoryAgentSessionStore()
+  await shared.compareAndSwap(null, storedSession(PENDING_READINESS))
+  const a = await resizeClient(PENDING_READINESS, shared)
+  const b = await resizeClient(PENDING_READINESS, shared)
+  const errors: string[] = []
+  b.client.onEvent(event => { if (event.type === 'agent-error') errors.push(event.code ?? 'unknown') })
+  await armPendingObservation(a)
+  await armPendingObservation(b)
+  const data = '\x1b[?2026h\x1b[2J\x1b[22;1H› \x1b[22;3H\x1b[?2026l'
+  const dataBytes = new TextEncoder().encode(data)
+  for (const fixture of [a, b]) {
+    fixture.emit({ type: 'data', runId: RUN_ID, startByte: 0, endByte: dataBytes.length, data, dataBytes })
+    await vi.waitFor(() => expect(fixture.cancelCount()).toBe(0))
+    expect(errors).toEqual([])
+    expect(fixture.client.agentSession(AGENT_SESSION_ID).terminalPromptReadiness?.readyThroughByte).toBe(dataBytes.length)
+  }
 })
