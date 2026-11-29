@@ -253,7 +253,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     }
   }, [queued.length > 0, suppressed])
 
-  useLayoutEffect(() => { if (!suppressed && editingId) surfaceRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus() }, [suppressed, editingId])
+  useLayoutEffect(() => { if (!suppressed && editingId) surfaceRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true }) }, [suppressed, editingId])
 
   if (!selected && !notice) return null
   const select = (id: string) => {
@@ -375,7 +375,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
               tabIndex={0} aria-label={'待发 ' + (index + 1) + ': ' + entry.text}
               onPointerMove={event => { if (!editingId && !detailsId && event.pointerType !== 'touch' && entry.id !== hoveredId) setHoveredId(entry.id) }}
               onPointerLeave={() => setHoveredId(current => current === entry.id ? null : current)} onFocus={() => select(entry.id)}>
-              {editing && onEdit ? <ComposerQueuedMessageEditor key={entry.id} entry={entry} status={status} tools={actions} onSave={onEdit} onCancel={() => {
+              {editing && onEdit ? <ComposerQueuedMessageEditor key={entry.id} entry={entry} positionedByList status={status} tools={actions} onSave={onEdit} onCancel={() => {
                 setEditingId(null)
                 if (surfaceRef.current?.contains(document.activeElement)) listRef.current?.querySelector<HTMLElement>('[data-selected="true"]')?.focus()
               }} /> : <button type="button" className="composer-pending__preview" aria-label="编辑这条待发消息" disabled={!entry.editable || !onEdit || Boolean(editingId)}

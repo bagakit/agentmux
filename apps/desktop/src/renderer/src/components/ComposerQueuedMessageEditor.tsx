@@ -12,12 +12,13 @@ export type EditQueuedMessage = (id: string, expectedText: string, nextText: str
 const editorLabel = '编辑待发消息'
 
 /** Local edit draft; the queue owner rechecks identity, original text and admission on Save. */
-export function ComposerQueuedMessageEditor({ entry, onSave, onCancel, status, tools }: {
+export function ComposerQueuedMessageEditor({ entry, onSave, onCancel, status, tools, positionedByList = false }: {
   entry: ComposerQueuedMessage
   onSave: EditQueuedMessage
   onCancel: () => void
   status?: ReactNode
   tools?: ReactNode
+  positionedByList?: boolean
 }) {
   const fieldId = useId()
   const editorRef = useRef<HTMLDivElement>(null)
@@ -28,7 +29,9 @@ export function ComposerQueuedMessageEditor({ entry, onSave, onCancel, status, t
   const inFlight = useRef(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  useLayoutEffect(() => { editorRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [error, entry.editable])
+  useLayoutEffect(() => {
+    if (!positionedByList) editorRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [positionedByList, error, entry.editable])
   const save = async () => {
     if (inFlight.current || !entry.editable || !text.trim()) return
     inFlight.current = true
@@ -46,7 +49,7 @@ export function ComposerQueuedMessageEditor({ entry, onSave, onCancel, status, t
       <label htmlFor={fieldId}>{editorLabel}</label>
       {status}
     </div>
-    <ComposerTextarea variant="compact" expanded={expanded} syntax="markdown" id={fieldId} ref={textareaRef} autoFocus aria-label={editorLabel}
+    <ComposerTextarea variant="compact" expanded={expanded} syntax="markdown" id={fieldId} ref={textareaRef} autoFocus={!positionedByList} aria-label={editorLabel}
       aria-describedby={error ? `${fieldId}-save-error` : undefined} rows={3} value={text} onValueChange={setText} readOnly={saving} />
     <ActionFeedback bounded tabIndex={error ? 0 : undefined}>
       {!entry.editable ? <span role="status">原消息已锁定，编辑稿仍可复制。</span> : null}
