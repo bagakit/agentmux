@@ -30,7 +30,7 @@ async function fixture() {
   const submit = vi.spyOn(useAppStore.getState(), 'respondInteraction')
   await dom.render(createElement(AttentionRequestPanel, { sessionId: AGENT_SESSION_ID, onClose: () => {} }))
   const rejectLabel = request.options.find(option => option.id === 'reject-once')!.label
-  const button = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent?.trim() === rejectLabel)!
+  const button = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(value => value.querySelector('.agent-interaction__label')?.textContent === rejectLabel)!
   expect(button).toBeTruthy()
   return { ...h, request, runtime, reservations, respond, inspect, submit, button }
 }
@@ -119,7 +119,21 @@ it('an unknown callback keeps the original question and reports its receipt with
   expect(check).toBeTruthy()
   await act(async () => { check.click(); await h.inspect.mock.results.at(-1)!.value })
   expect(h.inspect).toHaveBeenCalledTimes(2)
-  expect(h.client.agentSession(AGENT_SESSION_ID).pendingInteraction?.request.id).toBe(h.request.id)
+  const pending = h.client.agentSession(AGENT_SESSION_ID).pendingInteraction?.request
+  expect(pending?.id).toBe(h.request.id)
+  // Reproject the actual stored callback. Its operation must survive folding, without a second lookup.
+  const session = useAppStore.getState().sessions[0]!
+  if (session.kind !== 'agent' || pending?.kind !== 'permission') throw new Error('Original permission missing')
+  await act(async () => useAppStore.setState({ sessions: [{ ...session, pendingInteraction: pending }] }))
+  const summary = dom.container.querySelector('.attention-request-panel__context')
+  expect(summary?.textContent).toContain(h.respond.mock.calls[0]![2].operationId)
+  expect(summary?.querySelector('summary')?.textContent).toContain('Delivery unknown')
+  const toggle = dom.container.querySelector<HTMLButtonElement>('.attention-request-panel__actions button[aria-expanded]')!
+  await act(async () => toggle.click())
+  expect(dom.container.querySelector('.attention-request-panel__later')?.textContent).toBe(h.request.title)
+  await act(async () => toggle.click())
+  expect(h.inspect).toHaveBeenCalledTimes(2)
+  expect(h.button.isConnected).toBe(true)
   await act(async () => h.button.click())
   expect(dispatch).toHaveBeenCalledOnce()
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
@@ -184,7 +198,7 @@ it('keeps native question edits with their request when a replacement reuses its
   expect(choice().disabled).toBe(true)
   await observe(original)
   expect(choice().disabled).toBe(false)
-  expect(field().value).toBe('')
+  expect(field().value).toBe('Original private draft')
   await act(async () => finishResponse())
   expect(choice().disabled).toBe(false)
   expect(respond).toHaveBeenCalledTimes(1)

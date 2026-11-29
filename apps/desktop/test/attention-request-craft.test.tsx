@@ -96,7 +96,9 @@ it('attention craft keeps current Run input available when auxiliary observation
   const request = { ...session.pendingInteraction, evidence }
   useAppStore.setState({ sessions: [{ ...session, pendingInteraction: request,
     timelineObservation: { run: session.control.run, code: 'OBSERVATION_UNAVAILABLE', message: 'Retained history observation is unavailable.' } }] })
-  const respond = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
+  const respond = vi.spyOn(api.sessions, 'respondInteraction').mockImplementation(async (control, value, intent) => ({
+    ...intent, agentSessionId: control.agentSessionId, run: control.run, response: value, delivery: 'bytes-accepted', nativeAdoption: 'unknown'
+  }))
   await dom.render(<AttentionRequestPanel sessionId={session.id} onClose={() => {}} />)
   const allow = dom.container.querySelector<HTMLButtonElement>('.agent-interaction__actions .is-primary')!
   expect(allow.disabled).toBe(false)
@@ -168,4 +170,140 @@ it('attention craft preserves existing panel focus when a replacement request ar
   await act(async () => useAppStore.setState({ sessions: [next] }))
   expect(document.activeElement).toBe(header)
   expect(dom.container.querySelector('[data-request-id="next-question"]')).not.toBeNull()
+})
+
+const toggleReview = '.attention-request-panel__actions button[aria-expanded]'
+const context = '.attention-request-panel__context'
+
+it('Review later keeps the original unsent form mounted, without replying or carrying over to a different target', async () => {
+  const session = pending()
+  const request = { kind: 'question' as const, id: 'single', agentSessionId: session.id, evidence: session.pendingInteraction.evidence,
+    questions: [{ id: 'notes', prompt: 'Any release notes?', acceptsText: true as const, options: [] }] }
+  const current = { ...session, pendingInteraction: request }
+  const respond = vi.spyOn(api.sessions, 'respondInteraction')
+  const inspect = vi.spyOn(api.sessions, 'inspectInteraction')
+  const write = vi.spyOn(api.ui, 'editAttentionQuestionDraft')
+  useAppStore.setState({ sessions: [current] })
+  await dom.render(<AttentionRequestPanel sessionId={session.id} onClose={() => {}} />)
+  const field = () => container.querySelector<HTMLTextAreaElement>('.agent-interaction textarea')!
+  const input = field()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Keep me')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(container.querySelector(context)).toBeNull()
+  await dom.click(toggleReview)
+  expect(container.querySelector(toggleReview)?.textContent).toBe('Resume review')
+  expect(container.querySelector('.attention-request-panel__later')?.textContent).toBe('Any release notes?')
+  expect(input.closest('[hidden]')?.id).toBe(container.querySelector(toggleReview)?.getAttribute('aria-controls'))
+  await act(async () => useAppStore.setState({ sessions: [structuredClone(current)] }))
+  expect(container.querySelector(toggleReview)?.getAttribute('aria-expanded')).toBe('false')
+  await dom.click(toggleReview)
+  expect(field()).toBe(input)
+  expect(field().value).toBe('Keep me')
+  expect(field().closest('[hidden]')).toBeNull()
+  await dom.click(toggleReview)
+  const next = { ...current, pendingInteraction: { ...request, id: 'same-copy-new-id' } }
+  await act(async () => useAppStore.setState({ sessions: [next] }))
+  expect(container.querySelector(toggleReview)?.getAttribute('aria-expanded')).toBe('true')
+  expect(field().value).toBe('')
+  await dom.click(toggleReview)
+  await act(async () => useAppStore.setState({ sessions: [{ ...next, control: { ...session.control, run: { runId: 'other' } } }] }))
+  expect(container.querySelector(toggleReview)?.getAttribute('aria-expanded')).toBe('true')
+  expect(field().closest('fieldset')?.disabled).toBe(true)
+  await dom.click(toggleReview)
+  await act(async () => useAppStore.setState({ sessions: [composerSession()] }))
+  expect(container.querySelector(toggleReview)).toBeNull()
+  expect(container.querySelector('.attention-request-panel__later')).toBeNull()
+  expect(respond).not.toHaveBeenCalled()
+  expect(inspect).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('shows only a matching original hook receipt and distinguishes saved, uncertain and returned decisions', async () => {
+  const session = pending()
+  const request = session.pendingInteraction
+  const response = { delivery: 'saved' as const, operationId: 'operation-original', responseDigest: 'digest',
+    value: { kind: 'permission' as const, requestId: request.id, decision: { outcome: 'selected' as const, optionId: 'once' } } }
+  const original = { ...request, permissionHook: { receiptId: request.evidence.hookReceiptId, response } }
+  const current = { ...session, pendingInteraction: original, interactionResponseUnavailableReason: 'Check the original terminal.' }
+  const respond = vi.spyOn(api.sessions, 'respondInteraction')
+  const inspect = vi.spyOn(api.sessions, 'inspectInteraction')
+  useAppStore.setState({ sessions: [current] })
+  await dom.render(<AttentionRequestPanel sessionId={session.id} onClose={() => {}} />)
+  const detail = () => container.querySelector<HTMLDetailsElement>(context)
+  expect(detail()?.open).toBe(false)
+  expect(detail()?.querySelector('summary')?.textContent).toBe('Hook response · Allow once · Saved · delivery unconfirmed')
+  for (const id of ['receipt-1', request.id, session.id, session.control.run.runId, response.operationId]) {
+    expect(detail()?.querySelector('dl')?.textContent).toContain(id)
+  }
+  for (const [delivery, status] of [['unknown', 'Delivery unknown'], ['connection-written', 'Returned to hook · adoption unknown']] as const) {
+    await act(async () => useAppStore.setState({ sessions: [{ ...current, pendingInteraction: { ...original, permissionHook: {
+      ...original.permissionHook, response: { ...response, delivery }
+    } } }] }))
+    expect(detail()?.querySelector('summary')?.textContent).toContain(status)
+  }
+  for (const changed of [
+    { ...original, id: 'other-request' },
+    { ...original, agentSessionId: 'other-session' },
+    { ...original, evidence: { ...request.evidence, run: { runId: 'old-run' } } },
+    { ...original, evidence: { ...request.evidence, hookReceiptId: 'other-hook' } },
+    { ...original, options: [{ ...request.options[0]!, id: 'different' }] },
+    request
+  ]) {
+    await act(async () => useAppStore.setState({ sessions: [{ ...current, pendingInteraction: changed }] }))
+    expect(detail()).toBeNull()
+    expect(container.textContent).toContain(request.title)
+    expect(container.textContent).not.toContain(response.operationId)
+  }
+  expect(respond).not.toHaveBeenCalled()
+  expect(inspect).not.toHaveBeenCalled()
+})
+
+it.each([0, 128])('restores only this local draft once with %i unrelated sessions and no history reads or metadata writes', async count => {
+  const session = pending()
+  const subject = { ...session, pendingInteraction: { kind: 'question' as const, id: 'multi', agentSessionId: session.id,
+    questions: ['first', 'second'].map(id => ({ id, prompt: id, acceptsText: true as const, options: [] })),
+    evidence: session.pendingInteraction.evidence } }
+  const read = vi.spyOn(api.ui, 'readAttentionQuestionDraft').mockResolvedValue({ answers: [{ questionId: 'first', text: 'Private draft' }], changedVersion: false })
+  const edit = vi.spyOn(api.ui, 'editAttentionQuestionDraft')
+  const page = vi.spyOn(api.sessions, 'historyPage')
+  const timeline = vi.spyOn(api.sessions, 'timeline')
+  const inspect = vi.spyOn(api.sessions, 'inspectInteraction')
+  const respond = vi.spyOn(api.sessions, 'respondInteraction')
+  const unrelated = Array.from({ length: count }, (_, index) => ({ ...composerSession(), id: 'unrelated-' + index }))
+  useAppStore.setState({ sessions: [subject, ...unrelated] })
+  await dom.render(<AttentionRequestPanel sessionId={session.id} onClose={() => {}} />)
+  const source = container.querySelector(context)
+  expect(source?.querySelector('summary')?.textContent).toBe('Draft restored from this device')
+  expect(source?.textContent).not.toContain('Private draft')
+  expect(source?.textContent).not.toContain('Operation')
+  expect(source?.textContent).toContain('multi')
+  const field = container.querySelector<HTMLTextAreaElement>('textarea')!
+  expect(field.value).toBe('Private draft')
+  await dom.click(toggleReview)
+  await act(async () => useAppStore.setState({ sessions: [subject, ...unrelated.map(item => ({ ...item, updatedAt: 8 }))] }))
+  await dom.click(toggleReview)
+  expect(container.querySelector('textarea')).toBe(field)
+  expect(container.querySelector(context)).toBe(source)
+  expect(read).toHaveBeenCalledExactlyOnceWith({ hostId: subject.hostId, agentSessionId: subject.id, runId: subject.control.run.runId, request: subject.pendingInteraction })
+  for (const call of [edit, page, timeline, inspect, respond]) expect(call).not.toHaveBeenCalled()
+})
+
+it('reopens a folded request when its Session reports an error with a healthy Run', async () => {
+  const session = pending()
+  const respond = vi.spyOn(api.sessions, 'respondInteraction')
+  useAppStore.setState({ sessions: [session] })
+  await dom.render(<AttentionRequestPanel sessionId={session.id} onClose={() => {}} />)
+  await dom.click(toggleReview)
+  const button = container.querySelector<HTMLButtonElement>('.agent-interaction__actions .is-primary')!
+  expect(button.closest('[hidden]')).not.toBeNull()
+  await act(async () => useAppStore.setState({ sessions: [{ ...session, status: { ...session.status, state: 'error' } }] }))
+  expect(container.querySelector(toggleReview)).toBeNull()
+  expect(container.querySelector('.agent-interaction__actions .is-primary')).toBe(button)
+  expect(button.closest('[hidden]')).toBeNull()
+  expect(button.disabled).toBe(false)
+  await act(async () => useAppStore.setState({ sessions: [session] }))
+  expect(container.querySelector(toggleReview)?.getAttribute('aria-expanded')).toBe('true')
+  expect(respond).not.toHaveBeenCalled()
 })

@@ -243,6 +243,7 @@
   },
   "coverage": {
     "performance": [
+      "native-permission-card",
       "visible-conversation-latest",
       "local-render-work",
       "browser-overlay-recovery",
@@ -550,6 +551,7 @@
       "gap": "缺少物理写入量与稳定占用对照。"
     },
     "memory": [
+      "native-permission-card",
       "resource-lifetime",
       "focus-history-window",
       "composer-image-preparation",
@@ -578,5 +580,5 @@
       "terminal-search-visibility"
     ]
   },
-  "revision": "5675cce66ac4b60bf033032dbf7518b634ee7fd644e72222b95595c1647ab4a5"
+  "revision": "e2a258232d2d571836a631ab94f1aa906cdb02c2159129d9b10ef5831aa1b359"
 }

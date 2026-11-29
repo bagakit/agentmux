@@ -30,6 +30,9 @@ import { useAppStore } from '../src/renderer/src/store.js'
 import { api } from '../src/renderer/src/lib/api.js'
 
 type AgentSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
+const accepted: typeof api.sessions.respondInteraction = async (control, response, intent) => ({
+  ...intent, agentSessionId: control.agentSessionId, run: control.run, response, delivery: 'bytes-accepted', nativeAdoption: 'unknown'
+})
 const request = { kind: 'question', id: 'request-a', agentSessionId: 'attention-a', evidence: { source: 'native-hook', observedAt: 2, run: { runId: 'run-a' } }, questions: [{ id: 'channel', title: 'Choose a release channel', prompt: 'Where should this go?', options: [{ id: 'stable', label: 'Stable' }, { id: 'canary', label: 'Canary' }] }] } satisfies AgentMuxInteractionRequest
 const session = {
   ...composerSession('attention-a'),
@@ -65,7 +68,7 @@ describe('Needs you request panel', () => {
     const next = { ...session, id: 'b', label: 'Other work', status: { ...session.status, state },
       control: { ...session.control, agentSessionId: 'b', run: { runId: 'run-b' } },
       pendingInteraction: { ...request, id: 'request-b', agentSessionId: 'b', evidence: { ...request.evidence, run: { runId: 'run-b' } } } } satisfies AgentSnapshot
-    const respond = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
+    const respond = vi.spyOn(api.sessions, 'respondInteraction').mockImplementation(accepted)
     useAppStore.setState({ sessions: [session, next] })
     await act(async () => root.render(<AttentionRequestPanel sessionId={session.id} onClose={vi.fn()} />))
     const answer = () => [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Canary')!
@@ -87,7 +90,7 @@ describe('Needs you request panel', () => {
 
   async function renderFocus() {
     const workspace = testConfig!.workspaces[0]!
-    const choice = { workspaceId: workspace.id, groupId: 'release-group', tabId: 'release-tab', regionId: 'release-region' }
+    const choice = { spaceId: null, zoneId: null, topicId: null, workspaceId: workspace.id, groupId: 'release-group', tabId: 'release-tab', regionId: 'release-region' }
     const tab = createWorkbenchTab(choice.tabId, { kind: 'agent', phase: 'attached', workspaceId: workspace.id,
       regionId: choice.regionId, sessionId: session.id })
     await act(async () => useAppStore.setState({ tabs: { [tab.id]: tab },
@@ -98,7 +101,7 @@ describe('Needs you request panel', () => {
     const state = useAppStore.getState()
     const presentation = mainFocusPresentation(choice, state.tabs, workbenchSelectionCatalog(state), () => {})
     expect(presentation.projection?.selection[0]?.regionId).toBe(choice.regionId)
-    await act(async () => root.render(createElement(GlobalFocusSurface, { presentation, workspaceOpen: false })))
+    await act(async () => root.render(<GlobalFocusSurface presentation={presentation} workspaceOpen={false} />))
   }
 
   function reviewButton(): HTMLButtonElement {
@@ -135,6 +138,11 @@ describe('Needs you request panel', () => {
     await act(async () => reviewButton().click())
     expect(button('Canary').getAttribute('aria-pressed')).toBe('true')
     expect(textarea().value).toBe('Keep the current rollout')
+    expect(container.querySelector('.attention-request-panel__context summary')?.textContent).toContain('Draft restored')
+    await act(async () => button('Review later').click())
+    expect(container.querySelector('.attention-request-panel__later')?.textContent).toBe('Where should this go?')
+    expect(textarea().closest('[hidden]')).not.toBeNull()
+    expect(summarizeAgentAttention(useAppStore.getState().sessions).needsYou).toBe(1)
     expect(respond).not.toHaveBeenCalled()
 
     const changed = { ...original, questions: [original.questions[0]!, { ...original.questions[1]!, prompt: 'New release instructions' }] }
@@ -142,7 +150,7 @@ describe('Needs you request panel', () => {
     expect(textarea().value).toBe('')
     expect(button('Canary').getAttribute('aria-pressed')).toBe('false')
     expect(button('Send answers').disabled).toBe(true)
-    expect(container.querySelector('.agent-interaction__source-notice')?.textContent).toContain('Earlier answers are kept.')
+    expect(container.querySelector('.attention-request-panel__context summary')?.textContent).toContain('Earlier answers are kept.')
     expect(container.querySelectorAll('.agent-question__unanswered button')).toHaveLength(2)
 
     await act(async () => useAppStore.setState({ sessions: [source] }))
@@ -160,7 +168,7 @@ describe('Needs you request panel', () => {
       questions: [...request.questions, { id: 'notes', prompt: 'Release notes', options: [], acceptsText: true as const },
         { id: 'destination', prompt: 'Send where?', acceptsText: true as const, options: [{ id: 'team', label: 'Team' }] }] }
     useAppStore.setState({ sessions: [{ ...session, pendingInteraction: original }] })
-    const respond = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
+    const respond = vi.spyOn(api.sessions, 'respondInteraction').mockImplementation(accepted)
     const save = vi.spyOn(api.ui, 'editAttentionQuestionDraft')
     await act(async () => root.render(<AttentionRequestPanel sessionId={session.id} onClose={vi.fn()} />))
     const submit = container.querySelector<HTMLButtonElement>('button[type="submit"]')!
@@ -202,7 +210,7 @@ describe('Needs you request panel', () => {
       id: 'notes', prompt: 'Release notes', options: [], acceptsText: true as const, textInitialValue: 'Original starting text'
     }] }
     vi.spyOn(api.ui, 'readAttentionQuestionDraft').mockRejectedValueOnce(new Error('Private draft file unavailable'))
-    const deliver = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
+    const deliver = vi.spyOn(api.sessions, 'respondInteraction').mockImplementation(accepted)
     await act(async () => useAppStore.setState({ sessions: [{ ...session, pendingInteraction: original }] }))
     await act(async () => root.render(createElement(AttentionRequestPanel, { sessionId: session.id, onClose: vi.fn() })))
     const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.trim() === label)!
@@ -228,7 +236,7 @@ describe('Needs you request panel', () => {
   })
 
   it('routes the response through the existing Core interaction owner', async () => {
-    const respondInteraction = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
+    const respondInteraction = vi.spyOn(api.sessions, 'respondInteraction').mockImplementation(accepted)
     await renderFocus()
     await act(async () => (container.querySelector('[data-session-id="attention-a"]') as HTMLElement).click())
     await act(async () => reviewButton().click())
@@ -283,7 +291,7 @@ describe('Needs you request panel', () => {
       control: { kind: 'agent', hostId: 'local', agentSessionId: 'healthy-neighbor', run: { runId: 'neighbor-run' } }
     } satisfies AgentSnapshot
     useAppStore.setState({ sessions: [permission, neighbor] })
-    const respondInteraction = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
+    const respondInteraction = vi.spyOn(api.sessions, 'respondInteraction').mockImplementation(accepted)
     await renderFocus()
     const card = container.querySelector<HTMLElement>('[data-session-id="attention-a"]')
     expect(card).not.toBeNull()
