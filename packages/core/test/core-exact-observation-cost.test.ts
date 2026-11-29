@@ -9,6 +9,12 @@ const { AgentMuxRpcService } = await import(/* @vite-ignore */ new URL('../dist/
 const { AgentMuxControlServer } = await import(/* @vite-ignore */ new URL('../dist/public-rpc-server.js', import.meta.url).href) as typeof import('../src/public-rpc-server.js')
 const { connectAgentMuxRpc } = await import(/* @vite-ignore */ new URL('../dist/public-rpc-client.js', import.meta.url).href) as typeof import('../src/public-rpc-client.js')
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
+function forwarded(client: InstanceType<typeof core.AgentMuxClient>, forward: () => unknown): AgentMuxRpcCorePort {
+  return new Proxy(client, { get(target, property) {
+    if (property === 'forwardRpc') return forward
+    const value = Reflect.get(target, property); return typeof value === 'function' ? value.bind(target) : value
+  } }) as unknown as AgentMuxRpcCorePort
+}
 async function fixture() {
   const h = await rpcOwnerFixture(['caller', 'recipient'], core)
   h.inner.kernel.identity = () => ({ daemonInstanceId: 'exact-observation-runtime', protocolVersion: 1, buildIdentity: 'private' })
@@ -26,9 +32,10 @@ async function fixture() {
   return { ...h, metadata, catalog, inventories, rpc, queue, server, path, clear, counts,
     close: async () => { await rpc.dispose(); await server.stop(); await h.close() } }
 }
-describe('exact Core status and single confirmed Host authentication', () => {
+describe('exact Core status and caller authentication across Hosts', () => {
   it('keeps actual FileStore status and managed CLI reads bounded when one hundred unrelated Sessions are added', async () => {
     const h = await fixture()
+    const lookup = vi.spyOn(h.client, 'readAgentSession')
     const env = objectCliEnvironment(h.root, { AGENTMUX_AGENT_SESSION_ID: 'caller', AGENTMUX_AGENT_CAPABILITY: h.capability })
     const observe = async () => {
       h.clear()
@@ -44,8 +51,9 @@ describe('exact Core status and single confirmed Host authentication', () => {
       expect(JSON.parse(cli.stdout).result.message.envelope.body).toBe('Original source')
       const callerReads = h.counts()
       expect(callerReads.catalogs).toBe(0); expect(callerReads.inventories).toBe(0)
-      expect(callerReads.metadata.length).toBeGreaterThan(0)
-      expect(new Set(callerReads.metadata)).toEqual(new Set(['caller']))
+      // Ingress and the original message owner each verify the current capability.
+      expect(callerReads.metadata).toEqual(['caller', 'caller'])
+      expect(lookup).not.toHaveBeenCalled()
       return { statusReads, callerReads }
     }
     try {
@@ -202,21 +210,69 @@ describe('exact Core status and single confirmed Host authentication', () => {
     } finally { await h.close() }
   })
 
-  it('keeps prefix rejection and multi-Host ambiguity in the original discovery boundary', async () => {
-    const h = await fixture(), other = await rpcOwnerFixture(['caller'], core)
+  it('keeps exact-only requests out of prefix discovery and rejects a discovered caller alias', async () => {
+    const h = await fixture()
     try {
       const alias = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: h.path }, credentials: { ...h.credentials, agentSessionId: 'call' } })
-      try { await expect(alias.call('message.read', { operationId: 'source-operation' })).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' }) }
-      finally { await alias.dispose() }
+      try {
+        await expect(alias.call('device.link', {})).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' })
+        expect(h.inventories).not.toHaveBeenCalled()
+        await expect(alias.call('message.read', { operationId: 'source-operation' })).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
+      } finally { await alias.dispose() }
       expect(h.inventories).toHaveBeenCalled()
-      const remote = new Proxy(other.client, { get(target, property) {
-        if (property === 'forwardRpc') return async () => { throw new Error('No operation can cross an ambiguous owner') }
-        const value = Reflect.get(target, property); return typeof value === 'function' ? value.bind(target) : value
-      } }) as unknown as AgentMuxRpcCorePort
-      const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: h.client }, { hostId: 'remote', client: remote }] })
+    } finally { await h.close() }
+  })
+
+  it('authenticates the original local caller without trying its credentials on a namesake remote', async () => {
+    const h = await fixture(), other = await rpcOwnerFixture(['caller'], core)
+    const forward = vi.fn(), authorize = vi.spyOn(other.client, 'authorizeRetainedAgentCaller')
+    const lookup = vi.spyOn(other.client, 'readAgentSession')
+    const remote = forwarded(other.client, forward)
+    const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'remote', client: remote }, ...h.coreClients()] })
+    try {
+      const read = (caller = h.credentials) => service.call('message.read', { operationId: 'source-operation' }, { caller })
+      expect((await read()).message?.envelope.messageId).toBe('source')
+      await expect(read(other.credentials)).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
+      const original = h.client.agentSession('caller')
+      vi.spyOn(h.client, 'authorizeRetainedAgentCaller').mockResolvedValueOnce({ ...original, hostId: 'remote' })
+      await expect(read()).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
+      expect(lookup).not.toHaveBeenCalled()
+      expect(authorize).not.toHaveBeenCalled()
+      expect(forward).not.toHaveBeenCalled()
+      expect(h.inventories).not.toHaveBeenCalled()
+    } finally { await service.dispose(); await other.close(); await h.close() }
+  })
+
+  it('rejects duplicate remote caller identities before sending a credential to either Host', async () => {
+    const h = await fixture(), other = await rpcOwnerFixture(['caller'], core)
+    const forward = vi.fn(), first = vi.spyOn(h.client, 'authorizeRetainedAgentCaller'), second = vi.spyOn(other.client, 'authorizeRetainedAgentCaller')
+    const secondInventory = vi.spyOn(other.client, 'readAgentSessions')
+    const routes = [h, other].map((owner, index) => ({ hostId: 'remote-' + index, client: forwarded(owner.client, forward) }))
+    const service = new AgentMuxRpcService({ coreClients: () => routes })
+    try {
       await expect(service.call('message.read', { operationId: 'source-operation' }, { caller: h.credentials })).rejects.toMatchObject({ code: 'AMBIGUOUS_AGENT_SESSION' })
+      expect(h.inventories).not.toHaveBeenCalled(); expect(secondInventory).not.toHaveBeenCalled()
+      expect(first).not.toHaveBeenCalled(); expect(second).not.toHaveBeenCalled()
+      expect(forward).not.toHaveBeenCalled()
       expect(h.inner.kernel.stop).not.toHaveBeenCalled(); expect(other.inner.kernel.stop).not.toHaveBeenCalled()
-    } finally { await other.close(); await h.close() }
+    } finally { await service.dispose(); await other.close(); await h.close() }
+  })
+
+  it('checks a discovered remote caller against its original Core identity, not its route label', async () => {
+    const h = await rpcOwnerFixture(['caller'], core), other = await rpcOwnerFixture(['other'], core)
+    const forward = vi.fn(), authorize = vi.spyOn(h.client, 'authorizeRetainedAgentCaller')
+    const unrelated = vi.spyOn(other.client, 'authorizeRetainedAgentCaller')
+    const routes = [h, other].map((owner, index) => ({ hostId: 'remote-' + index, client: forwarded(owner.client, forward) }))
+    const service = new AgentMuxRpcService({ coreClients: () => routes })
+    try {
+      const read = () => service.call('device.link', {}, { caller: h.credentials })
+      // An authenticated remote cannot administer this ingress device.
+      await expect(read()).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      expect(authorize).toHaveBeenCalledOnce()
+      authorize.mockResolvedValueOnce({ ...h.client.agentSession('caller'), hostId: routes[0]!.hostId })
+      await expect(read()).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
+      expect(unrelated).not.toHaveBeenCalled(); expect(forward).not.toHaveBeenCalled()
+    } finally { await service.dispose(); await other.close(); await h.close() }
   })
 
   it('keeps an unverified endpoint unknown instead of authenticating through its cached inventory', async () => {
