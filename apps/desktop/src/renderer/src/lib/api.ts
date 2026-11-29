@@ -264,7 +264,7 @@ function mockRetainedReplay(control: SessionControl, afterByte: number): Session
   const startByte = Math.min(afterByte, bytes.length)
   return {
     replay: startByte < bytes.length ? [{ type: 'data', runId: control.run.runId,
-      startByte, endByte: bytes.length, data: new TextDecoder().decode(bytes.subarray(startByte)), dataBytes: bytes.subarray(startByte) }] : [],
+      startByte, endByte: bytes.length, dataBytes: bytes.subarray(startByte) }] : [],
     gap: null
   }
 }

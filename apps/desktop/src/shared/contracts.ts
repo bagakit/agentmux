@@ -38,7 +38,8 @@ import type {
 import type { ToolkitPreferences } from './toolkit-preferences'
 import type { WorkspaceFilePreviewReadOptions, WorkspaceFilePreviewResult } from './workspace-file-preview'
 import type { ContinuousProgressApi } from './continuous-progress'
-import type { AgentCatalogEntry, AgentPromptCondition, AgentPromptExecution, AgentMessageChannel, AgentMuxSessionQuestionReplyInput, AgentSessionQuestionReplyReceipt, AgentMuxAgentCreateInput, AgentMuxAgentSession, AgentMuxAgentCreationInspection, AgentMuxNativeSessionConfirmationInput, AgentMuxNativeSessionConfirmation, AgentCapabilities, AgentDisplayState, AgentStatus, AgentExecutorConfig as CoreAgentExecutorConfig, AgentExecutorId, AgentProviderId, LaunchOptionSelection, AgentMuxClientEvent, AgentMuxNativeService, AgentMuxControlFailure, AgentMuxEvidenceSource, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxRunDataEvent, AgentMuxRunAttachment, AgentMuxRunExitReason, AgentMuxRunInputData, AgentMuxAgentWriteInput, AgentMuxRunRef, AgentMuxRunReplayGap, AgentMuxRunState, AgentTerminalCapabilityState, AgentTerminalPromptDeliveryState, AgentTerminalOutputChannelState, AgentTurnUsage, AgentMuxControlError, AgentMuxControlErrorCode, AgentMuxControlBrowserRunOutcome, AgentMuxControlBrowserOperation, AgentMuxControlRequest, AgentMuxControlResult, AgentMuxControlCrashLogFact, AgentMuxExecutorProbeResult, AgentTimelineItem, AgentTimelineSnapshot, AgentSessionHistoryPage, AgentSessionHistoryResourceRequest, AgentSessionHistoryResourceReadResult, AgentSessionHistoryDescriptor, AgentSessionHistoryPageOptions, AgentSessionHistoryObservation, AgentSessionHistoryObservationHandle } from '@agentmux/core'
+import type { TerminalByteSnapshot } from '@agentmux/client-ui/terminal/live-output'
+import type { AgentCatalogEntry, AgentPromptCondition, AgentPromptExecution, AgentMessageChannel, AgentMuxSessionQuestionReplyInput, AgentSessionQuestionReplyReceipt, AgentMuxAgentCreateInput, AgentMuxAgentSession, AgentMuxAgentCreationInspection, AgentMuxNativeSessionConfirmationInput, AgentMuxNativeSessionConfirmation, AgentCapabilities, AgentDisplayState, AgentStatus, AgentExecutorConfig as CoreAgentExecutorConfig, AgentExecutorId, AgentProviderId, LaunchOptionSelection, AgentMuxClientEvent, AgentMuxNativeService, AgentMuxControlFailure, AgentMuxEvidenceSource, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxRunExitReason, AgentMuxRunInputData, AgentMuxAgentWriteInput, AgentMuxRunRef, AgentMuxRunState, AgentTerminalCapabilityState, AgentTerminalPromptDeliveryState, AgentTerminalOutputChannelState, AgentTurnUsage, AgentMuxControlError, AgentMuxControlErrorCode, AgentMuxControlBrowserRunOutcome, AgentMuxControlBrowserOperation, AgentMuxControlRequest, AgentMuxControlResult, AgentMuxControlCrashLogFact, AgentMuxExecutorProbeResult, AgentTimelineItem, AgentTimelineSnapshot, AgentSessionHistoryPage, AgentSessionHistoryResourceRequest, AgentSessionHistoryResourceReadResult, AgentSessionHistoryDescriptor, AgentSessionHistoryPageOptions, AgentSessionHistoryObservation, AgentSessionHistoryObservationHandle } from '@agentmux/core'
 import type { AgentMuxAgentContinuityResult, AgentMuxAgentContinuityConflictReason, AgentMuxAgentContinuityUnavailableReason, AgentMuxContinuityOperation, AgentMuxContinuityControlResult } from '@agentmux/core/agent-session-recovery'
 export type CrashLogRevealResult = Exclude<AgentMuxControlCrashLogFact, { outcome: 'present' }> | { path: string; outcome: 'requested' }
 
@@ -1135,7 +1136,8 @@ export type DesktopAgentSessionDisplay = Omit<DesktopRecoverySession, 'promptCom
   promptCompletionAdmission?: import('@agentmux/core/hosted').AgentMuxHostedPromptAdmissionSummary
   workPlacement?: AgentWorkPlacement
 }
-export type DesktopRuntimeEvent = Exclude<AgentMuxClientEvent, { type: 'agent-session' | 'terminal-output' }> |
+export type DesktopRuntimeEvent = Exclude<AgentMuxClientEvent, { type: 'agent-session' | 'terminal-output' | 'terminal-snapshot' }> |
+  (Omit<Extract<AgentMuxClientEvent, { type: 'terminal-snapshot' }>, 'replay'> & Pick<TerminalByteSnapshot, 'replay'>) |
   Omit<Extract<AgentMuxClientEvent, { type: 'terminal-output' }>, 'data'> |
   import('@agentmux/core/timeline').AgentTimelineAppendPreview |
   (Omit<Extract<AgentMuxClientEvent, { type: 'agent-session' }>, 'session'> & { session: DesktopAgentSessionDisplay })
@@ -1427,15 +1429,11 @@ export type TerminalAttachResult = Omit<SessionAttachResult, 'session'> & { sess
 
 export type TerminalReadingRequest = Extract<import('@agentmux/core').AgentMuxRunAttachmentRequest, { kind: 'terminal-read' }>
 
-export type SessionAttachResult = {
+export type SessionAttachResult = Omit<TerminalByteSnapshot, 'run'> & {
   attachmentId: string
   session: SessionSnapshot
   /** Geometry confirmed by the Runtime snapshot that supplied this replay. */
   currentSize: { cols: number; rows: number } | null
-  replay: AgentMuxRunDataEvent[]
-  gap: AgentMuxRunReplayGap | null
-  terminal: AgentMuxRunAttachment['terminal']
-  resizeRevision: number
 }
 
 /** Ordered retained bytes for an already-owned attachment; creates no Desktop lease. */

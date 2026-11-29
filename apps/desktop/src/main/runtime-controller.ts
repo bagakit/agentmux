@@ -3,7 +3,7 @@ import { MeshSpaceConnections, openNativeMeshSpaceConnection, readMeshSpaceSourc
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
-import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
+import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopReplay, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
 import { agentTimelineAppendPreview } from '@agentmux/core/timeline'
 import { parseFocusTaskReference } from '@agentmux/core/focus-control'
 import { createSpaceMemberSurface } from './space-member-surface.js'
@@ -1991,7 +1991,7 @@ export class RuntimeController {
           currentSize: attached.run.cols === null || attached.run.rows === null
             ? null
             : { cols: attached.run.cols, rows: attached.run.rows },
-          replay: attached.replay,
+          replay: projectDesktopReplay(attached.replay),
           gap: attached.gap,
           terminal: attached.terminal,
           resizeRevision: attached.resizeRevision
@@ -2051,7 +2051,7 @@ export class RuntimeController {
       if (result.run.runId !== owner.control.run.runId) {
         throw new Error('Retained history returned a different Run.')
       }
-      return { replay: result.replay, gap: result.gap }
+      return { replay: projectDesktopReplay(result.replay), gap: result.gap }
     })()
     this.sessionReplayReads.set(attachmentId, read)
     try { return await read }

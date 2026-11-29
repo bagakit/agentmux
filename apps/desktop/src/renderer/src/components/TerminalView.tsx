@@ -1664,7 +1664,7 @@ function TerminalViewOwner({
 
     // Initial attach and reconnect consume the same authoritative ordering. Synthetic bytes
     // bypass original-output inspectors, while input readiness keeps its existing live owner.
-    const applyContinuation = async (snapshot: Pick<AgentMuxRunAttachment, 'terminal' | 'replay' | 'resizeRevision'> & { run: Pick<AgentMuxRunAttachment['run'], 'runId' | 'latestOutputBytes'> }, preserve = false,
+    const applyContinuation = async (snapshot: Parameters<typeof terminalContinuationSteps>[0], preserve = false,
       restoreAtCut?: () => boolean): Promise<boolean> => {
       latestObservedOutputBytes = Math.max(latestObservedOutputBytes, snapshot.run.latestOutputBytes)
       continuationObservation = { type: snapshot.terminal.type,

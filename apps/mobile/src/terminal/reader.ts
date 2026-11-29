@@ -2,7 +2,7 @@ import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal
 import type { AgentMuxClientEvent, AgentMuxRunAttachment, AgentMuxRunRef } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
-import { TerminalLiveOutputQueue, composeTerminalLiveOutputWrite } from '@agentmux/client-ui/terminal/live-output'
+import { TerminalLiveOutputQueue, composeTerminalLiveOutputWrite, type TerminalByteSnapshot } from '@agentmux/client-ui/terminal/live-output'
 import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 
 export type MobileTerminalCanvas = {
@@ -54,7 +54,7 @@ export function createMobileTerminalReader({ client, agentSessionId, canvas, rep
     publish({ phase: ready ? 'reading' : 'unavailable', message, notice: message })
   }
 
-  async function applySnapshot(snapshot: AgentMuxRunAttachment) {
+  async function applySnapshot(snapshot: TerminalByteSnapshot) {
     if (!expected || !sameRun(snapshot.run, expected) || snapshot.run.agentSessionId !== agentSessionId) throw new Error('返回的输出不属于这个终端。')
     if (snapshot.run.latestOutputBytes < cursor || snapshot.resizeRevision < resizeRevision) return
     // Exhaust validation before touching the canvas. A synthetic seed never acknowledges its encoded length.

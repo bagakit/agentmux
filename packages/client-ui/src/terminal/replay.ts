@@ -2,7 +2,10 @@ import type { AgentMuxRunAttachment } from '@agentmux/core'
 import type { AgentMuxTerminalContinuationStep } from '@agentmux/core/terminal-continuation'
 import { joinTerminalByteSpans, selectTerminalOutputSpans } from './live-output.js'
 
-export type TerminalReplayResult = Pick<AgentMuxRunAttachment, 'replay' | 'gap'>
+export type TerminalReplayResult = {
+  replay: readonly (TerminalReplayChunk & { startByte: number })[]
+  gap: AgentMuxRunAttachment['gap']
+}
 
 export type TerminalReplayChunk = {
   dataBytes: Uint8Array

@@ -8,7 +8,7 @@ import { isSpaceMemberNativeWrite, SPACE_MEMBER_NATIVE_SESSION_CALLS, SPACE_MEMB
 import { fileUploadRevision, parseFileUploadIdentity, parseFileUploadResult } from '@agentmux/core/files'
 import { spaceMountMemberCallHasReceipt } from '../shared/space-mount.js'
 import type { AgentMuxRpcClient } from '@agentmux/core'
-import { projectDesktopRuntimeEvent } from './session-continuity-display'
+import { projectDesktopReplay, projectDesktopRuntimeEvent } from './session-continuity-display'
 import type { SessionSnapshot, TerminalSessionSnapshot } from '../shared/contracts.js'
 import type { SpaceMountMemberRoute, SpaceMountMemberSurface, SpaceMountMemberEvent, SpaceMountMemberMethods } from '../shared/space-mount.js'
 
@@ -100,7 +100,7 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
       if (!subject) throw new AgentMuxError('The original attachment Session projection is unavailable. Its Run remains available.', 'SPACE_MEMBER_OBSERVATION_UNAVAILABLE')
       const session = project(ports.projectTerminal({ ...subject, hostId: initial.hostId })), attachmentId = previous ?? mintObjectId(); leases.add(attachmentId)
       return { attachmentId, session, currentSize: attached.run.cols === null || attached.run.rows === null ? null : { cols: attached.run.cols, rows: attached.run.rows },
-        replay: attached.replay, gap: attached.gap, terminal: attached.terminal, resizeRevision: attached.resizeRevision }
+        replay: projectDesktopReplay(attached.replay), gap: attached.gap, terminal: attached.terminal, resizeRevision: attached.resizeRevision }
     } catch (cause) { if (!leases.size) await client.releaseRunAttachment(originalRun()).catch(report); throw cause }
   }
   const nativeCall = async <M extends import('@agentmux/core').AgentProgressMethod | import('@agentmux/core/space-member').SpaceMemberNativeMailMethod>(method: M, value: import('@agentmux/core').AgentMuxRpcParams<M>, requestSignal?: AbortSignal): Promise<import('@agentmux/core').AgentMuxRpcResult<M>> => {
@@ -188,7 +188,7 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     conversationUnwatch: async value => { const reader = conversations.get(value.readerId); conversations.delete(value.readerId); reader?.dispose() },
     attach: value => attach(value.afterByte, undefined, value.reading),
     refreshAttachment: value => attach(value.afterByte, value.attachmentId),
-    replay: async value => { check(); requireLease(value.attachmentId); const result = await client.readRunReplay(originalRun(), value.afterByte, 'raw'); check(); return { replay: result.replay, gap: result.gap } },
+    replay: async value => { check(); requireLease(value.attachmentId); const result = await client.readRunReplay(originalRun(), value.afterByte, 'raw'); check(); return { replay: projectDesktopReplay(result.replay), gap: result.gap } },
     detach: async value => { requireLease(value.attachmentId); leases.delete(value.attachmentId); if (!leases.size) await client.releaseRunAttachment(originalRun()) },
     resize: async value => { check(); requireLease(value.attachmentId); const result = await client.resizeAgent(input.target.agentSessionId, originalRun(), value.cols, value.rows); return { cols: result.cols, rows: result.rows } },
     write: async value => { check(); await client.writeAgent({ agentSessionId: input.target.agentSessionId, expectedRun: originalRun(), ...value }) },

@@ -1,10 +1,10 @@
-import type { AgentMuxAgentSession, AgentMuxClientEvent } from '@agentmux/core'
+import type { AgentMuxAgentSession, AgentMuxClientEvent, AgentMuxRunDataEvent } from '@agentmux/core'
 import { hostedPromptAdmissionSummary } from '@agentmux/core/hosted'
 import type { AgentMuxContinuityOperation } from '@agentmux/core/agent-session-recovery'
 import {
   DESKTOP_CONTINUITY_OPERATION_FIELDS,
   type DesktopContinuityFacts, type DesktopContinuityOperation,
-  type DesktopRecoverySession, type DesktopRuntimeEvent
+  type DesktopRecoverySession, type DesktopRuntimeEvent, type SessionReplayResult
 } from '../shared/contracts'
 
 export function projectContinuityOperation(operation: AgentMuxContinuityOperation): DesktopContinuityOperation {
@@ -29,11 +29,16 @@ export function projectDesktopRecoverySession(session: AgentMuxAgentSession): De
   return { ...fields, ...projectSessionContinuity(session) }
 }
 
+export function projectDesktopReplay(replay: readonly AgentMuxRunDataEvent[]): SessionReplayResult['replay'] {
+  return replay.map(({ data: _text, ...chunk }) => chunk)
+}
+
 export function projectDesktopRuntimeEvent(event: AgentMuxClientEvent): DesktopRuntimeEvent {
   if (event.type === 'terminal-output') {
     const { data: _text, ...output } = event
     return output
   }
+  if (event.type === 'terminal-snapshot') return { ...event, replay: projectDesktopReplay(event.replay) }
   if (event.type !== 'agent-session') return event
   const { promptCompletionAdmission, ...session } = projectDesktopRecoverySession(event.session)
   return { ...event, session: { ...session,

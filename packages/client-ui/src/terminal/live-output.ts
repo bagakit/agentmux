@@ -15,10 +15,15 @@ export function terminalPresentationBytes(chunk: TerminalLiveOutputChunk, queryE
   return presentation
 }
 
+/** The presentation queue needs original byte ranges, never a second decoded copy. */
+export type TerminalByteSnapshot = Omit<AgentMuxRunAttachment, 'replay'> & {
+  replay: Omit<AgentMuxRunAttachment['replay'][number], 'data'>[]
+}
+
 /** Unknown snapshots retain metadata only; their historical bytes cannot prove geometry. */
 export type TerminalLiveSnapshot = {
   type: 'snapshot'
-  snapshot: AgentMuxRunAttachment
+  snapshot: TerminalByteSnapshot
 }
 
 export type TerminalLiveItem = TerminalLiveOutputChunk | AgentMuxTerminalResize | TerminalLiveSnapshot
@@ -29,7 +34,7 @@ type SnapshotAdmission = 'replace-covered' | 'preserve-live'
  * unsettled. Then even covered live views retain their original reply owner. */
 function admitTerminalLiveSnapshot(
   chunks: readonly TerminalLiveItem[],
-  snapshot: AgentMuxRunAttachment,
+  snapshot: TerminalByteSnapshot,
   mode: SnapshotAdmission
 ): TerminalLiveItem[] {
   const known = snapshot.terminal.type === 'basic-vt'
@@ -181,7 +186,7 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
   }
 
   /** Snapshot cuts inspect pending work once; they do not add a second queue owner. */
-  admitSnapshot(snapshot: AgentMuxRunAttachment, mode: SnapshotAdmission = 'replace-covered'): void {
+  admitSnapshot(snapshot: TerminalByteSnapshot, mode: SnapshotAdmission = 'replace-covered'): void {
     const retained = admitTerminalLiveSnapshot([...this], snapshot, mode)
     this.head = this.tail = this.firstOrdinary = this.lastSnapshot = null
     this.bytes = this.ordinaryCount = this.count = 0
