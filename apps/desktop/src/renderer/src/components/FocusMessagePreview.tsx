@@ -191,6 +191,7 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
     else setNavigationFeedback(result.kind === 'unavailable' ? { kind: 'unavailable', message: result.message } : null)
   }
   return <WindowOverlayPortal layer={interactive ? 'popover' : 'tooltip'}><div ref={element} id={previewId} tabIndex={interactive ? -1 : undefined} className="recent-focus__message-preview" data-interactive={interactive} data-state="open"
+    data-record-list={reader && reader.messages.length > 1 ? '' : undefined}
     data-preview-message-id={message?.id} data-message-author={speaker?.role}
     onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave} onPointerDownCapture={event => { insidePointer.current = event.nativeEvent }} role={interactive ? 'dialog' : 'tooltip'} aria-label="Message">
     <header>{!interactive && speaker ? <ConversationSpeakerAvatar speaker={speaker} name={described!.name} channelProfile={described?.channelProfile} mote={described?.mote} {...(described?.providerId ? { providerId: described.providerId } : {})} size={20} /> : <ThemeObjectConversationIcon size={14} aria-hidden="true" />}<strong>{interactive ? reader ? 'Conversation records' : targetName : described?.name ?? 'Input'}</strong>
