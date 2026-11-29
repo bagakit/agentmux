@@ -1,10 +1,25 @@
-import { defineConfig } from 'vitest/config'
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { defineConfig, mergeConfig } from 'vitest/config'
+import { candidateResolve } from '../../candidate-package-resolve.mjs'
 import owning from '../mote-navigation-footer/vitest.owning.config.mts'
 
+// Match terminal-semantics/src/copy-headless.mjs beside the current source, as in verify-survey-opening.
+const repository = resolve(import.meta.dirname, '../../../../..')
+const headless = '@agentmux/terminal-semantics/headless'
+const source = candidateResolve(repository, headless, { source: true })
+const directory = mkdtempSync(join(tmpdir(), 'avatar-headless-'))
+process.once('exit', () => rmSync(directory, { recursive: true, force: true }))
+const entry = join(directory, 'headless.ts')
+copyFileSync(source, entry)
+copyFileSync(createRequire(source).resolve('@xterm/headless'), join(directory, 'xterm-headless.cjs'))
 const omission = process.env.AGENTMUX_AVATAR_MUTATION === 'omit-config-save'
 
 export default defineConfig({
-  ...owning,
+  ...mergeConfig(owning, { resolve: { alias: { [headless]: entry } } }),
+  server: { fs: { allow: [repository, directory] } },
   plugins: [...owning.plugins ?? [], {
     name: 'avatar-config-owner-mutation',
     enforce: 'pre',
