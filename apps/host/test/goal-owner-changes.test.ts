@@ -1,4 +1,5 @@
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
+import { goalTickets } from '../../../packages/demand/test/helpers/goal-tickets.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { appendFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -12,6 +13,7 @@ import { GoalPatrolOwner } from '../src/goal-patrol-owner.js'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { deliverContinuousProgress } from '../src/continuous-progress-delivery.js'
+import { createHostGoals } from '../src/goals.js'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -100,6 +102,147 @@ async function fixture() {
   return { root, demands, create, seed, emit, settle, runtime }
 }
 
+async function responsibilityEvents(count: number, reuseFormerRun = false) {
+  const root = await mkdtemp(join(tmpdir(), 'goal-responsibility-events-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const tickets = goalTickets(join(root, 'demands')), { store } = tickets
+  const sessions = ['manager', 'former', 'worker', 'review']
+  await seedStoredDemand(store, { id: 'goal', title: 'Original work', sessionIds: sessions, assigneeSessionIds: sessions, supervisorSessionId: 'manager', status: 'in_progress' })
+  await store.proposeAlignment('goal', { summary: 'Original scope', criteria: [{ id: 'criterion', text: 'Observable result' }], openQuestions: [] })
+  const nodes = Array.from({ length: count }, (_, i) => ({ id: 'node-' + i, title: 'Work ' + i, outcome: 'Observable result', check: 'node --test',
+    dependsOn: [], criterionIds: ['criterion'], executor: { hostId: 'local', agentSessionId: 'former' } }))
+  const manager = { kind: 'agent' as const, id: 'manager' }
+  await tickets.revise('goal', { operationId: 'plan', expectedRevision: 0, alignmentRevision: 1, nodes }, manager)
+  const prepare = async (id: string, nodeId: string, worker: string) => {
+    const value = { operationId: id, sourceMessageId: 'source-' + id, hostId: 'local', ownerAgentSessionId: 'manager', workerAgentSessionId: worker,
+      ownerRunId: 'manager-run', workerRunId: worker + '-run', threadId: 'thread-' + id, text: 'Original work', alignmentRevision: 1, criterionIds: ['criterion'], planNodeId: tickets.id(nodeId) }
+    await store.prepareDelegation('goal', value, 'manager')
+    await store.linkDelegation('goal', id, value.sourceMessageId, 'manager')
+  }
+  for (const node of nodes) await prepare('old-' + node.id, node.id, 'former')
+  const retained = reuseFormerRun ? ['former', 'review'].map(id => ({ ...nodes[0]!, id, executor: { hostId: 'local', agentSessionId: id } })) : []
+  await tickets.revise('goal', { operationId: 'replace', expectedRevision: 1, alignmentRevision: 1,
+    nodes: [...nodes.map(node => ({ ...node, executor: { hostId: 'local', agentSessionId: 'worker' } })), ...retained] }, manager)
+  const report = (id: string, worker: string) => tickets.submit('goal', id, { operationId: 'report-' + id, replyMessageId: 'reply-' + id,
+    authorAgentSessionId: worker, grounding: { alignmentRevision: 1, summary: 'Result', checks: [{ criterionId: 'criterion', outcome: 'met', evidence: ['checks.log'], note: '' }] } }, worker)
+  await report('old-node-0', 'former')
+  await prepare('active', 'node-0', 'worker')
+  for (const node of retained) await prepare(node.id, node.id, node.id)
+  if (reuseFormerRun) {
+    await report('review', 'review')
+    await store.collectDelegationReport('goal', 'review', { operationId: 'collect', replyMessageId: 'reply-review' }, manager)
+  }
+  const saved = (await store.get('goal'))!.delegations!
+  const bySource = new Map(saved.map(entry => [entry.sourceMessageId, entry]))
+  const dispatches: string[] = [], runs: string[] = [], statuses: string[] = []
+  const subscriptions = new Set<(event: AgentMuxClientEvent) => void>()
+  const observedAt = Date.now()
+  const client = {
+    agentSession: (agentSessionId: string) => ({ agentSessionId, hostId: 'local', run: { runId: agentSessionId + '-run' } }),
+    onEvent(listener: (event: AgentMuxClientEvent) => void) { subscriptions.add(listener); return () => subscriptions.delete(listener) },
+    runtimeSubject: async ({ runId }: { runId: string }) => { runs.push(runId); return { run: { runId, state: 'running' } } },
+    statusAgent: async (id: string) => {
+      statuses.push(id)
+      const run = { runId: id + '-run', state: 'running' }, semanticStatus = { state: 'working' as const, source: 'native-hook' as const, observedAt }
+      return { session: { agentSessionId: id, hostId: 'local', run, semanticStatus }, run, observation: observeAgent({ process: 'running', status: semanticStatus,
+        timelineCapability: 'complete-events', awaitingRequest: false, terminalCapabilityUnverified: false }, Date.now()) }
+    }
+  }
+  const changed = vi.fn(), duringRead = vi.fn(), unavailable = new Set<string>()
+  const host = createHostGoals({ configurationPath: join(root, 'configuration.json'), projects: async () => [], changed,
+    runtime: () => ({ client, ownerIdentity: () => tickets.owner }) as never,
+    coreCall: async (hostId, method, params) => {
+      if (method !== 'message.dispatch.read' || hostId !== 'local') throw new Error('Unexpected operation: ' + method)
+      const { sourceMessageId } = params as { sourceMessageId: string }
+      dispatches.push(sourceMessageId)
+      duringRead(sourceMessageId)
+      if (unavailable.has(sourceMessageId)) throw new Error('Original dispatch offline')
+      const d = bySource.get(sourceMessageId)!
+      return { source: { delivery: { state: 'delivered' }, envelope: { operationId: d.operationId, messageId: sourceMessageId, threadId: d.threadId, body: d.text, replyTo: null,
+        sender: { kind: 'agent-session', agentSessionId: d.ownerAgentSessionId }, senderSessionId: d.ownerAgentSessionId, senderRunId: d.ownerRunId,
+        recipient: { kind: 'agent-session', agentSessionId: d.workerAgentSessionId }, recipientSessionId: d.workerAgentSessionId, recipientRunId: d.workerRunId } }, replies: [] } as never
+    } })
+  cleanup.push(() => host.dispose())
+  const reads = vi.spyOn(host.demands, 'get')
+  const observe = vi.spyOn(GoalResponsibilityOwner.prototype, 'observe')
+  const settle = async () => {
+    let previous = -1
+    while (reads.mock.calls.length !== previous) {
+      previous = reads.mock.calls.length
+      await Promise.all(reads.mock.results.map(item => item.value))
+      await new Promise<void>(yes => setImmediate(yes))
+    }
+    await Promise.all(observe.mock.results.map(item => item.value))
+  }
+  const emit = (event: AgentMuxClientEvent) => { for (const listener of subscriptions) listener(event) }
+  const send = async (event: AgentMuxClientEvent) => {
+    dispatches.length = runs.length = statuses.length = 0
+    reads.mockClear(); observe.mockClear(); changed.mockClear()
+    emit(event)
+    await settle()
+    return { dispatches: [...dispatches], runs: [...runs], statuses: statuses.slice().sort(), reads: reads.mock.calls.length }
+  }
+  await host.start(); await settle()
+  const status = (agentSessionId: string) => ({ type: 'agent-status' as const, agentSessionId, state: 'working' as const, evidence: { source: 'native-hook' as const, observedAt: Date.now() } })
+  const input = (agentSessionId: string) => ({ type: 'agent-input', receipt: { ref: { key: { agentSessionId } } } } as AgentMuxClientEvent)
+  const owner = observe.mock.contexts[0] as GoalResponsibilityOwner
+  return { host, saved, dispatches, runs, current: () => owner.current('goal'), nodes, settle, send, emit, duringRead, status, input, unavailable, changed }
+}
+
+it.each([1, 8])('observes current responsibilities without reopening %i replaced attempts on each Core event', async count => {
+  const { host, saved, dispatches, runs, current, nodes, settle, send, status, input, changed } = await responsibilityEvents(count)
+  const active = { dispatches: ['source-active'], runs: ['worker-run'], statuses: ['manager', 'worker'], reads: 1 }
+  const ignored = { dispatches: [], runs: [], statuses: [], reads: 0 }
+  expect(await send(status('worker'))).toEqual(active)
+  expect(await send(status('former'))).toEqual(ignored)
+  expect(await send(input('former'))).toEqual(ignored)
+  expect(await send({ type: 'process-state', run: { runId: 'former-run' }, state: 'exited' } as AgentMuxClientEvent)).toEqual(ignored)
+  expect(await send({ type: 'dispatch-changed', sourceMessageId: 'source-old-node-0' } as AgentMuxClientEvent)).toEqual(ignored)
+  const user = { kind: 'user' as const, id: 'original-user' }
+  dispatches.length = runs.length = 0
+  const result = await host.goalDelegations.call('goal.delegations', { goalId: 'goal' }, { principal: user }, { actor: user })
+  expect(dispatches).toEqual(saved.map(entry => entry.sourceMessageId))
+  expect(runs).toEqual(saved.map(entry => entry.workerRunId))
+  expect(result.delegations[0]?.report?.replyMessageId).toBe('reply-old-node-0')
+  expect(result.responsibility!.executions.map(row => [row.execution.operationId, row.binding, row.phase])).toEqual([
+    ...nodes.map(node => ['old-' + node.id, 'confirmed', 'closed']), ['active', 'confirmed', 'executing']])
+  expect(changed).not.toHaveBeenCalled()
+  expect(await send(input('worker'))).toEqual(active)
+  expect(changed).not.toHaveBeenCalled()
+  await host.demands.update('goal', { supervisorSessionId: 'former' }); await settle()
+  const reassigned = await send(status('former'))
+  expect({ ...reassigned, statuses: [...new Set(reassigned.statuses)] }).toEqual({ ...active, statuses: ['former', 'worker'] })
+  expect(current()?.supervisor).toMatchObject({ agentSessionId: 'former', runId: 'former-run' })
+}, 30_000)
+
+it('keeps the same Run on another live Ticket, collected work awaiting review and unknown original input', async () => {
+  const { current, send, status, input, changed, unavailable } = await responsibilityEvents(1, true)
+  const related = { dispatches: ['source-active', 'source-former', 'source-review'], runs: ['worker-run', 'former-run', 'review-run'],
+    statuses: ['former', 'manager', 'review', 'worker'], reads: 1 }
+  unavailable.add('source-active')
+  expect(await send(input('former'))).toEqual(related)
+  expect(current()?.executions).toMatchObject([
+    { execution: { operationId: 'active' }, binding: 'unconfirmed', phase: 'unknown', reason: 'Original dispatch offline' },
+    { execution: { operationId: 'former' }, binding: 'confirmed', phase: 'executing' },
+    { execution: { operationId: 'review' }, binding: 'confirmed', phase: 'result-review' }])
+  expect(changed).toHaveBeenCalledWith(['goal'])
+  unavailable.clear()
+  expect(await send(status('review'))).toEqual(related)
+  expect(current()?.executions[0]).toMatchObject({ binding: 'confirmed', phase: 'executing' })
+  expect(changed).toHaveBeenCalledWith(['goal'])
+})
+
+it('rechecks current receipts once when status and input change during an original dispatch read', async () => {
+  const { send, emit, current, input, status, duringRead, unavailable } = await responsibilityEvents(1)
+  duringRead.mockImplementationOnce(() => {
+    unavailable.add('source-active')
+    emit(status('worker')); emit(input('worker'))
+  }).mockImplementationOnce(() => unavailable.clear())
+  expect(await send(status('worker'))).toEqual({ dispatches: ['source-active', 'source-active'], runs: ['worker-run', 'worker-run'],
+    statuses: ['manager', 'manager', 'worker', 'worker'], reads: 2 })
+  expect(current()?.executions).toMatchObject([{ execution: { operationId: 'active' }, binding: 'confirmed', phase: 'executing' }])
+})
+
 it('publishes exact changed records and tombstones from the acknowledged Demand revision', async () => {
   const f = await fixture(), received: Array<{ revision: number; ids: readonly string[]; records: DemandStoreChanges }> = []
   const off = f.demands.subscribe((snapshot, ids, records) => { received.push({ revision: snapshot.revision, ids, records }) })
@@ -155,7 +298,7 @@ it.each(kinds)('%s does not resurrect a removed Goal when its initial snapshot f
     const observed = owner instanceof GoalDelegationAttentionOwner ? await owner.observe(goal.id, goal.delegations![0]!)
       : owner instanceof GoalStartResponsibilityOwner ? await owner.observe(goal, goal.dispatches![0]!)
       : owner instanceof GoalPatrolOwner ? await owner.observe(goal)
-      : await owner.observe(goal, { goalId: goal.id, goalUpdatedAt: goal.updatedAt, dispatches: goal.dispatches ?? [], delegations: goal.delegations ?? [], diskDurability: 'confirmed' })
+      : await owner.observe(goal, { delegations: goal.delegations ?? [] })
     expect(JSON.stringify(observed) ?? '').not.toContain(failure)
   }
 })
