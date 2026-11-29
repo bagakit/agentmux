@@ -22,7 +22,7 @@ const excludedPatrolUiTests = [
 ].map(title => 'actual original PMO patrol CLI, Core Input and mounted business consumer ' + title)
 const exactPattern = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const baselinePattern = '^(?!(?:' + excludedPatrolUiTests.map(exactPattern).join('|') + ')$)'
-const source = ['packages/core/src/goal-role-guidance.ts', 'packages/core/src/agent-outbound-message.ts', 'packages/core/src/agentmux-pmo-playbook.ts',
+const source = ['packages/core/src/goal-role-guidance.ts', 'packages/core/src/agent-outbound-message.ts', 'packages/core/protocols/goal-task.amux.prompt.md',
   'packages/core/src/generated/agentmux-guides.ts', 'packages/core/guides/shared/goal/common.md', 'packages/core/guides/shared/goal/executor.md',
   'packages/core/guides/shared/goal/manager.md', 'packages/core/guides/shared/goal/contract.md', 'packages/core/scripts/verify-goal-role-guidance-mutations.mjs',
   'packages/core/src/agentmux-cli-module-skills.ts', 'apps/host/src/goal-role-input.ts', 'apps/desktop/src/main/ipc.ts',
@@ -32,19 +32,19 @@ const source = ['packages/core/src/goal-role-guidance.ts', 'packages/core/src/ag
   'apps/desktop/test/helpers/injected-context-core.ts', 'apps/desktop/test/helpers/local-runtime-connector.ts', ...tests]
 const cases = [
   { name: 'shared-lifecycle-precedes-selected-responsibility', file: 'packages/core/src/goal-role-guidance.ts',
-    from: "${role === 'manager' ? manager : executor}\\n\\n${shared}",
-    to: "${shared}\\n\\n${role === 'manager' ? manager : executor}",
+    from: "[role === 'manager' ? manager : executor, shared]",
+    to: "[shared, role === 'manager' ? manager : executor]",
     oracle: 'presents the selected responsibility before shared lifecycle guidance with one module entry' },
   { name: 'role-header-repeats-the-required-module', file: 'packages/core/src/goal-role-guidance.ts',
-    from: 'Known original context: ${JSON.stringify(identity)}\\n\\n',
-    to: 'Known original context: ${JSON.stringify(identity)}\\nRequired module: ${AGENTMUX_GOAL_SKILL_ENTRY}\\n\\n',
+    from: "identity: JSON.stringify(identity),",
+    to: "identity: JSON.stringify(identity) + ' amux goal --skill',",
     oracle: 'presents the selected responsibility before shared lifecycle guidance with one module entry' },
   { name: 'role-input-discards-original-identities', file: 'packages/core/src/goal-role-guidance.ts',
     from: 'JSON.stringify(identity)', to: 'JSON.stringify({})',
     oracle: 'launch and reused input keep application role/source distinct from the exact user body' },
   { name: 'human-finish-stops-original-agents', file: 'packages/core/src/goal-role-guidance.ts',
-    from: "guideText(guideSharedGoalCommon, { 'goal-skill-entry': AGENTMUX_GOAL_SKILL_ENTRY })",
-    to: "guideText(guideSharedGoalCommon, { 'goal-skill-entry': AGENTMUX_GOAL_SKILL_ENTRY }).replace('without stopping its original Agents', 'by stopping its original Agents')",
+    from: "guideText(guideSharedGoalCommon)",
+    to: "guideText(guideSharedGoalCommon).replace('without stopping its original Agents', 'by stopping its original Agents')",
     oracle: 'preserves original execution and uncertain-input facts and both human closeout choices' },
   { name: 'fresh-executor-input-loses-role', file: 'apps/host/src/goal-role-input.ts',
     from: "return [note, goalRoleGuidance(role)].filter(Boolean).join('\\n\\n')", to: 'return note',

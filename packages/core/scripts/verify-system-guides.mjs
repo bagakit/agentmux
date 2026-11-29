@@ -76,15 +76,21 @@ async function transpileCore(destination, sourceCore = core) {
 
 async function capture(directory) {
   const load = file => import(pathToFileURL(join(directory, file + '.js')).href)
-  const [modules, help, commands, outbound, messaging, goal, patrol, pmo, shared, browser, resource, note, client] =
+  const [modules, help, commands, outbound, messaging, goal, patrol, routes, shared, browser, resource, note, client] =
     await Promise.all(['agentmux-cli-module-skills', 'agentmux-cli-help', 'agentmux-cli-commands',
       'agent-outbound-message', 'agent-messaging-guidance', 'goal-role-guidance', 'goal-patrol',
-      'agentmux-pmo-playbook', 'agentmux-cli-shared-guides', 'agentmux-cli-browser-guide',
+      'agentmux-cli-guide-commands', 'agentmux-cli-shared-guides', 'agentmux-cli-browser-guide',
       'agentmux-cli-resource-guide', 'agentmux-cli-note-guide', 'cli-help'].map(load))
   const strings = module => Object.fromEntries(Object.entries(module).filter(([, value]) => typeof value === 'string'))
   const catalog = modules.agentMuxCliModuleCatalog()
+  assert.equal(goal.AGENTMUX_GOAL_SKILL_ENTRY, modules.agentMuxModuleSkillEntry('goal'))
   assert(catalog.length > 1, 'Module coverage cannot be empty')
   assert.equal(catalog.length, new Set(commands.AGENTMUX_CLI_COMMANDS.map(x => x.method.split('.')[0])).size)
+  const registered = commands.AGENTMUX_CLI_COMMANDS.filter(command => command.playbook)
+  assert(registered.length > 0, 'Playbook coverage cannot be empty')
+  assert.deepEqual(registered.map(({ method, playbook }) => [method, playbook]),
+    routes.AGENTMUX_CLI_PLAYBOOKS.map(({ method, guide }) => [method, guide]), 'Playbook routes differ from the executable registry')
+  const playbooks = Object.fromEntries(registered.map(({ method, playbook }) => [method, modules.agentMuxPlaybook(playbook)]))
   const generated = await load('generated/agentmux-guides-index')
   const documents = await load('generated/agentmux-guides')
   assert.deepEqual(Object.keys(generated.MODULE_GUIDES).sort(), catalog.map(x => x.root).sort(),
@@ -122,7 +128,7 @@ async function capture(directory) {
       managerEmpty: goal.goalRoleGuidance({ role: 'manager' }), executorEmpty: goal.goalRoleGuidance({ role: 'executor' }) },
     patrol: { guidance: patrol.GLOBAL_GOAL_PATROL_GUIDANCE, observed: patrol.globalGoalPatrolPrompt(17),
       unavailable: patrol.globalGoalPatrolPrompt(17, 'baseline inventory unavailable') },
-    pmo: pmo.agentMuxPmoPlaybook(), shared: strings(shared), browser: strings(browser),
+    playbooks, shared: strings(shared), browser: strings(browser),
     resource: strings(resource), note: strings(note)
   }
 }
@@ -273,12 +279,13 @@ async function packageProof(root, expected) {
     AGENTMUX_AGENT_SESSION_ID: 'uncredentialed-guide-reader' }
   const cli = join(installed, 'bin/amux')
   let reads = 0
-  async function read(args, expectedText) {
+  async function read(args, expectedOutput) {
     const result = await exec(process.execPath, ['--disable-warning=ExperimentalWarning', cli, '--endpoint', `unix:${socketPath}`, ...args], {
       cwd: consumer, env, maxBuffer: 8 * 1024 * 1024
     })
     assert.equal(result.stderr, '')
-    assert.equal(result.stdout.trim(), expectedText.trim(), 'Packaged CLI differed for ' + args.join(' '))
+    if (typeof expectedOutput === 'string') assert.equal(result.stdout.trim(), expectedOutput.trim(), 'Packaged CLI differed for ' + args.join(' '))
+    else assert.deepEqual(JSON.parse(result.stdout), expectedOutput, 'Packaged CLI differed for ' + args.join(' '))
     reads++
   }
   try {
@@ -296,18 +303,14 @@ async function packageProof(root, expected) {
       await read(['--help', ...path.split('.')], expected.commandHelp[path])
     }
     for (const path of extended) await read(['--help', '--full', ...path.split('.')], expected.fullHelp[path])
-    const manual = await exec(process.execPath, ['--disable-warning=ExperimentalWarning', cli, '--endpoint', `unix:${socketPath}`, 'mote', 'playbook', 'pmo'], {
-      cwd: consumer, env, maxBuffer: 8 * 1024 * 1024
-    })
-    assert.equal(manual.stderr, '')
-    assert.deepEqual(JSON.parse(manual.stdout), { ok: true, operation: 'mote.playbook.pmo', result: expected.pmo })
-    reads++
+    for (const [operation, result] of Object.entries(expected.playbooks))
+      await read(operation.split('.'), { ok: true, operation, result })
     assert.equal(connections, 0, 'Local system guidance connected to a Runtime endpoint')
     assert.deepEqual((await readdir(isolation, { recursive: true })).sort(), originalFiles, 'Local guide reads changed isolated user files')
     assert.equal(await readFile(sentinel, 'utf8'), 'Preserve the original draft.\n')
   } finally { await new Promise((resolveClosed, reject) => server.close(error => error ? reject(error) : resolveClosed())) }
   return { markdownFiles: guideSources.length, modules: expected.catalog.length, commands: expected.commandMetadata.length,
-    cliReads: reads, endpointConnections: connections, archiveSha256: sha(await readFile(packedCore.archive)),
+    playbooks: Object.keys(expected.playbooks).length, cliReads: reads, endpointConnections: connections, archiveSha256: sha(await readFile(packedCore.archive)),
     packageOutputSha256: sha(JSON.stringify(installedOutputs)), ...links }
 }
 
@@ -442,7 +445,7 @@ async function mutationProof(root, original) {
       const path = join(destination, 'protocols/agent-runtime.amux.prompt.md')
       await writeFile(path, replaceOnce(await readFile(path, 'utf8'), '## await', '## omitted'))
     } },
-    { label: 'unregistered-playbook-command', registryDiagnostic: /Unknown playbook command:? (?:command:)?does\.not\.exist/u,
+    { label: 'unregistered-playbook-command', registryDiagnostic: /Missing code-owned guide fact: actions\/mote-pmo: command:does\.not\.exist/u,
       change: async destination => {
         const path = join(destination, 'guides/actions/mote-pmo.md')
         await writeFile(path, replaceOnce(await readFile(path, 'utf8'),
@@ -714,7 +717,7 @@ async function main() {
     assert.equal(receipt.schema, 'agentmux.system-guides-verification.v1')
     assert.equal(receipt.passed, true)
     assert.deepEqual(receipt.inputs, inputs, 'System-guide proof is stale; run this command with --prepare')
-    assert(receipt.package.cliReads > receipt.package.modules && receipt.package.commands > 0)
+    assert(receipt.package.playbooks > 0 && receipt.package.cliReads > receipt.package.modules + receipt.package.playbooks && receipt.package.commands > 0)
     assert.equal(receipt.package.endpointConnections, 0)
     assert.equal(receipt.browser.generatedConsumed, true)
     assert.equal(receipt.browser.unrelatedGuideIsolated, true)

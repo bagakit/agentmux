@@ -14,7 +14,7 @@ const sha = value => createHash('sha256').update(value).digest('hex')
 const sources = [
   'packages/core/src/agentmux.ts', 'packages/core/src/agentmux-cli-help.ts',
   'packages/core/src/agentmux-cli-module-skills.ts', 'packages/core/src/agentmux-cli-shared-guides.ts',
-  'packages/core/src/goal-role-guidance.ts', 'packages/core/src/agentmux-pmo-playbook.ts',
+  'packages/core/src/goal-role-guidance.ts', 'packages/core/src/agentmux-cli-guide-commands.ts',
   'packages/core/src/agentmux-cli-commands.ts', 'packages/core/src/agentmux-cli-browser-guide.ts',
   'packages/core/src/agentmux-cli-resource-guide.ts', 'packages/core/src/agentmux-cli-note-guide.ts',
   'packages/core/src/agent-messaging-guidance.ts', 'packages/core/src/browser-page-capability.ts',
@@ -32,7 +32,7 @@ const mutations = [
     from: 'const definition = definitions[root]!', to: 'const definition = definitions.goal!',
     failure: 'actual compiled CLI reads every selected module' },
   { id: 'module-directory-omission', file: 'packages/core/src/agentmux-cli-module-skills.ts',
-    from: 'return registeredRoots().map(root => {', to: 'return registeredRoots().slice(1).map(root => {',
+    from: 'return [...registeredRoots].map(root => {', to: 'return [...registeredRoots].slice(1).map(root => {',
     failure: 'actual compiled base discovery lists roots' },
   { id: 'module-local-routing-removed', file: 'packages/core/src/agentmux.ts',
     from: "if (args.length === 2 && args[1] === '--skill') {", to: 'if (false) {',

@@ -8,8 +8,7 @@ import { AgentMuxControlServer } from '../src/control-host.js'
 import { AgentMuxError } from '../src/errors.js'
 import type { AgentMuxControlRequest, AgentMuxControlResult, AgentMuxDemand } from '../src/control.js'
 import { AGENTMUX_CLI_COMMANDS, parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
-import { agentMuxPmoPlaybook } from '../src/agentmux-pmo-playbook.js'
-import { agentMuxModuleSkillEntry } from '../src/agentmux-cli-module-skills.js'
+import { agentMuxModuleSkillEntry, agentMuxPlaybook } from '../src/agentmux-cli-module-skills.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { privateRpcCorePort } from './helpers/private-rpc-core.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
@@ -157,7 +156,7 @@ describe('compiled object discovery through the actual public service and origin
 
   it('uses the nonempty actual registration as the read-only manual and help source', async () => {
     expect(AGENTMUX_CLI_COMMANDS.length).toBeGreaterThan(0)
-    const playbook = agentMuxPmoPlaybook()
+    const playbook = agentMuxPlaybook('actions/mote-pmo')
     expect(playbook.readOnly).toBe(true)
     const referenced = [...playbook.document.matchAll(/amux ([a-z-]+(?: [a-z-]+)*)/g)]
     expect(referenced.length).toBeGreaterThan(0)

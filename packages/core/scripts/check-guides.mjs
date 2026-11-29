@@ -12,9 +12,9 @@ if (args.length && (args[0] !== '--dist' || args.length > 2)) throw new Error('U
 // second command or guide manifest. These functions render local documents only.
 async function check(directory) {
   const load = name => import(pathToFileURL(join(directory, name + '.js')).href)
-  const [modules, help, commands, generated, pmo, outbound, goal, patrol] = await Promise.all([
+  const [modules, help, commands, generated, outbound, goal, patrol] = await Promise.all([
     'agentmux-cli-module-skills', 'cli-help', 'agentmux-cli-commands', 'generated/agentmux-guides-index',
-    'agentmux-pmo-playbook', 'agent-outbound-message', 'goal-role-guidance', 'goal-patrol'
+    'agent-outbound-message', 'goal-role-guidance', 'goal-patrol'
   ].map(load))
   const paths = [...new Set(commands.AGENTMUX_CLI_COMMANDS.flatMap(({ method }) =>
     method.split('.').map((_, index, parts) => parts.slice(0, index + 1).join('.'))))]
@@ -27,7 +27,7 @@ async function check(directory) {
   const texts = [modules.agentMuxBaseSkill(), ...roots.map(modules.agentMuxModuleSkill),
     ...commands.AGENTMUX_CLI_COMMANDS.flatMap(({ playbook }) => playbook ? [modules.agentMuxPlaybook(playbook).document] : []),
     ...paths.flatMap(path => [help.agentMuxCommandHelp(path), help.agentMuxCommandHelp(path, 'full')]),
-    pmo.agentMuxPmoPlaybook().document, outbound.composeAgentLaunchPrompt('guide check', true).systemContext,
+    outbound.composeAgentLaunchPrompt('guide check', true).systemContext,
     outbound.composeAgentResumePrompt('guide check').systemContext,
     goal.goalRoleGuidance({ role: 'executor' }), goal.goalRoleGuidance({ role: 'manager' }), patrol.GLOBAL_GOAL_PATROL_GUIDANCE]
   if (texts.some(text => typeof text !== 'string' || !text.trim() || text.includes('<!-- amux:generated ')))

@@ -12,6 +12,17 @@ import { formatGoalConfirmation } from '../src/goal-confirmation.js'
 import { parseAmuxObjectLink } from '../src/sharing.js'
 
 describe('source-owned amux reading catalog', () => {
+  it('keeps the public Goal entry parameters on both bootstrap and role templates', () => {
+    const entry = 'read-goal {{role}} [literal](guide.md "amux:ref")'
+    const bootstrap = renderAmuxProtocol('agent-runtime', 'bootstrap', {
+      self: 'whoami', space: 'space', naming: 'name', messaging: 'message', goal: entry
+    })
+    const role = renderAmuxProtocol('goal-task', 'role', {
+      role: 'manager', identity: '{}', task: 'review', entry
+    })
+    for (const text of [bootstrap, role]) expect(text.split(entry)).toHaveLength(2)
+  })
+
   it('uses actual production formats and retains the real reaction producer boundary', () => {
     expect(AGENTMUX_PROTOCOL_CATALOG.length).toBeGreaterThan(0)
     expect(AGENTMUX_PROTOCOL_CATALOG.map(entry => entry.id)).toEqual(Object.keys(AMUX_PROTOCOL_DEFINITIONS))

@@ -5,9 +5,8 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { AGENTMUX_CLI_COMMANDS, parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { AGENTMUX_CLI_SKILL, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
-import { agentMuxCliModuleCatalog, agentMuxModuleSkill, agentMuxModuleSkillEntry } from '../src/agentmux-cli-module-skills.js'
-import { AGENTMUX_GOAL_SKILL_ENTRY, goalRoleGuidance, goalRoleGuidanceContract } from '../src/goal-role-guidance.js'
-import { agentMuxPmoPlaybook } from '../src/agentmux-pmo-playbook.js'
+import { agentMuxCliModuleCatalog, agentMuxModuleSkill, agentMuxModuleSkillEntry, agentMuxPlaybook } from '../src/agentmux-cli-module-skills.js'
+import { goalRoleGuidance, goalRoleGuidanceContract } from '../src/goal-role-guidance.js'
 import { AGENTMUX_AGENT_MESSAGING_GUIDANCE } from '../src/agent-messaging-guidance.js'
 import { AGENT_OPEN_WORKFLOW, DIAGNOSTIC_GUIDE, NATIVE_RESUME_GUIDE, SPATIAL_GUIDE } from '../src/agentmux-cli-shared-guides.js'
 import { AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE } from '../src/agentmux-cli-browser-guide.js'
@@ -303,7 +302,7 @@ describe('local progressive AgentMux module skills', () => {
   })
 
   it('PMO operational references use the actual registered command syntax', () => {
-    const manual = agentMuxPmoPlaybook().document
+    const manual = agentMuxPlaybook('actions/mote-pmo').document
     // Preserve wrapped selectors and shared options as well as alternative modes.
     const lines = manual.split('\n\n').filter(block => block.startsWith('amux '))
       .flatMap(block => block.split(/\n(?=amux )/u))
@@ -351,8 +350,8 @@ describe('local progressive AgentMux module skills', () => {
     const line = guidance.split('\n').find(value => value.startsWith('Known original context: '))!
     expect(JSON.parse(line.slice('Known original context: '.length))).toEqual({ goalId: context.goalId,
       agentSessionId: context.agentSessionId, runId: context.runId, source: context.source })
-    expect(guidance.split(AGENTMUX_GOAL_SKILL_ENTRY)).toHaveLength(2)
-    expect(agentMuxPmoPlaybook().document).toContain(goalRoleGuidance({ role: 'manager' }))
+    expect(guidance.split('amux goal --skill')).toHaveLength(2)
+    expect(agentMuxPlaybook('actions/mote-pmo').document).toContain(goalRoleGuidance({ role: 'manager' }))
     expect(goalRoleGuidance({ role: 'executor' })).toContain('Report each criterion as met, gap or unknown with evidence')
     expect(guidance).toContain('inspect the frozen scope')
     expect(guidance).toContain('do not establish acceptance')
