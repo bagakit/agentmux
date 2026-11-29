@@ -445,3 +445,94 @@ it('retains an unconfirmed export when a manual inspection inserts its confirmed
   await click(button(view.element, '确认已另存')); await click(button(view.element, '已保存，移除副本'))
   expect(await apply()).toEqual({ status: 'navigating' })
 })
+
+it.each(['interrupted', 'success', 'cancelled', 'replaced run'])('retains the submitted attachment text separately from the next edit on %s', async scenario => {
+  const f = bound(), release = deferred<void>(), received = deferred<void>(), originalForward = f.forward.getMockImplementation()!
+  f.forward.mockImplementation(async (method, params) => {
+    const result = await originalForward(method, params)
+    if (method === 'file.upload') {
+      received.resolve()
+      await release.promise
+      if (scenario === 'interrupted') throw new Error('lost receipt')
+    }
+    return result
+  })
+  const view = await mount(render(f)), first = '请核对日志和截图。', next = '另外，汇总昨天的进展。'
+  const record = () => getDeviceWorkface().snapshot().record
+  await paste(view.element, first)
+  await click(button(view.element, 'Reference files for the Agent to read'))
+  await click(button(view.element, 'Send'))
+  await act(async () => received.promise)
+  const original = record().fileUploads![0]!
+  await act(async () => {
+    editor(view.element).replaceChildren(document.createElement('p'))
+    editor(view.element).dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }))
+  })
+  await paste(view.element, next)
+  await vi.waitFor(() => expect(record().conversation.drafts.map(([, value]) => value)).toContain(next))
+  expect(JSON.stringify(record().conversation)).toContain(first)
+  expect(f.submit).not.toHaveBeenCalled()
+  if (scenario === 'cancelled') await click(button(view.element, '取消发送准备'))
+  if (scenario === 'replaced run') {
+    const previous = f.sessions.get('session-original')!
+    f.sessions.set('session-original', { ...previous, run: { ...previous.run, runId: 'replacement' } })
+  }
+  await act(async () => release.resolve())
+  if (scenario === 'success') {
+    await vi.waitFor(() => expect(f.submit).toHaveBeenCalledOnce())
+    const prompt = f.submit.mock.calls[0]![0].prompt
+    expect(prompt).toContain(first)
+    expect(prompt).not.toContain(next)
+    const receipt = await f.owner.inspect(original.identity)
+    expect(receipt.status).toBe('uploaded')
+    if (receipt.status !== 'uploaded') throw new Error('The exact original upload must be readable')
+    expect(prompt).toContain(receipt.path)
+    expect(record().conversation.attachmentDrafts ?? []).toHaveLength(0)
+  } else {
+    await vi.waitFor(() => expect(record().fileUploads![0]!.phase).toBe(scenario === 'interrupted' ? 'unknown' : 'uploaded'))
+    await view.render(<div />)
+    await view.render(render(f))
+    const copy = vi.spyOn(platform, 'copyText').mockResolvedValue(true)
+    const summary = await vi.waitFor(() => {
+      const entry = Array.from(view.element.querySelectorAll('summary')).find(node => node.textContent?.includes('未发送的附件正文'))
+      expect(entry).toBeTruthy()
+      return entry!
+    })
+    await click(summary)
+    expect(summary.parentElement!.textContent).toContain(original.identity.operationId)
+    expect(summary.parentElement!.textContent).toContain(first)
+    await click(button(summary.parentElement!, '复制原文'))
+    expect(copy.mock.calls[0]![0]).toBe(first)
+    expect(f.submit).not.toHaveBeenCalled()
+    expect(editor(view.element).textContent).toBe(next)
+    if (scenario === 'interrupted') {
+      await click(button(view.element, '本次仅发送正文'))
+      await vi.waitFor(() => expect(f.submit).toHaveBeenCalledOnce())
+      expect(f.submit.mock.calls[0]![0].prompt).toBe(next)
+      expect(record().fileUploads![0]!).toMatchObject({ phase: 'unknown', identity: original.identity })
+      expect(JSON.stringify(record().conversation.attachmentDrafts)).toContain(first)
+      expect(summary.parentElement!.textContent).toContain(first)
+    }
+  }
+  if (scenario !== 'interrupted') expect(editor(view.element).textContent).toBe(next)
+  expect(f.forward.mock.calls.map(([method]) => method)).toEqual(['file.upload'])
+})
+
+it('keeps the original body and offers recovery when its device save fails before upload', async () => {
+  const f = bound(), view = await mount(render(f)), device = getDeviceWorkface()
+  await paste(view.element, 'original A')
+  await click(button(view.element, 'Reference files for the Agent to read'))
+  vi.spyOn(device, 'editConversation').mockRejectedValueOnce(new Error('device unavailable'))
+  await click(button(view.element, 'Send'))
+  await vi.waitFor(() => expect(view.element.textContent).toContain('附件正文还没存好'))
+  expect(f.forward).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+  expect(editor(view.element).textContent).toBe('original A')
+  await click(button(view.element, '重试保存'))
+  await vi.waitFor(() => expect(JSON.stringify(device.snapshot().record.conversation.attachmentDrafts)).toContain('original A'))
+  expect(f.forward).not.toHaveBeenCalled()
+  await click(button(view.element, 'Send'))
+  await vi.waitFor(() => expect(f.submit).toHaveBeenCalledOnce())
+  expect(f.forward.mock.calls.map(([method]) => method)).toEqual(['file.upload'])
+  expect(device.snapshot().record.conversation.attachmentDrafts ?? []).toHaveLength(0)
+})

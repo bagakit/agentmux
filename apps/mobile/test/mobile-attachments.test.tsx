@@ -275,7 +275,7 @@ describe('actual Mobile picker, attachment chip, shared Composer and original se
     pickFiles([{ name: 'screen.png', mimeType: 'image/png', size: 4, blob: new NodeBlob(['file'], { type: 'image/png' }) as Blob }])
     const ui = await mount(<MobileConversationSurface client={f.client} agentSessionId="session-original" connection={connected} platform={platform} />)
     await click(button(ui.element, 'Reference files for the Agent to read'))
-    expect(button(ui.element, '本次仅发送正文').disabled).toBe(true)
+    expect([...ui.element.querySelectorAll('button')].some(value => (value.getAttribute('aria-label') ?? value.textContent) === '本次仅发送正文')).toBe(false)
     await paste(ui.element, 'Unknown original body')
     f.submit.mockRejectedValueOnce(new Error('Original input receipt lost'))
     await click(button(ui.element, '本次仅发送正文')); await vi.waitFor(() => expect(f.submit).toHaveBeenCalledOnce())

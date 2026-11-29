@@ -15,12 +15,16 @@
     "reading-return-geometry": "apps/mobile/scripts/fixtures/mobile-product-redesign/conversation-status.cjs",
     "reading-return-hit": "apps/mobile/scripts/fixtures/mobile-product-redesign/auxiliary-density.cjs",
     "hosted-reading-continuity": "apps/mobile/scripts/fixtures/conversation-progressive-reading/exercise.mjs",
-    "terminal-reader": "apps/mobile/test/terminal-reader.test.ts"
+    "terminal-reader": "apps/mobile/test/terminal-reader.test.ts",
+    "attachment-body-recovery": "apps/mobile/test/mobile-attachment-upload-exit.test.tsx",
+    "attachment-process-reopen": "apps/mobile/scripts/fixtures/mobile-product-redesign/attachment-draft.cjs",
+    "draft-page-cost": "apps/mobile/test/device-draft-pages.test.ts"
   },
   "coverage": {
     "performance": [
       "hidden-directory-cost",
-      "terminal-reader"
+      "terminal-reader",
+      "draft-page-cost"
     ],
     "fluency": {
       "gap": "缺少真实设备的帧与交互延迟对照。"
@@ -32,5 +36,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "789ac3b1db2ff379002c966a4652ab37d52bd702fb2c28e4ca40e82d1ad0612c"
+  "revision": "6904610c8a8247b7fd649378e5227faddf1ae464e6bbca7aa62aefd203d25199"
 }

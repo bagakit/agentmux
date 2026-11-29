@@ -86,7 +86,11 @@ describe('one durable mobile workface owner', () => {
       const survey = document.body.querySelector('.mobile-drawer-workfaces button')!
       expect(survey.textContent).toContain('Survey'); await click(survey)
     }
-    await vi.waitFor(async () => { await act(async () => {}); expect(view.element.textContent).toContain(primary === 'space' ? '长 ID 原空间' : '长 ID 原研究') })
+    // The spatial panel is loaded on first navigation. Let the real deferred consumer mount before checking the original row.
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+      expect(view.element.textContent).toContain(primary === 'space' ? '长 ID 原空间' : '长 ID 原研究')
+    }, { timeout: 4_000 })
     const contentButton = (label: string) => {
       const found = [...view.element.querySelectorAll<HTMLButtonElement>('button')].find(value => !value.closest('[hidden]') && value.querySelector('strong')?.textContent === label)
       expect(found, label).toBeDefined(); return found!

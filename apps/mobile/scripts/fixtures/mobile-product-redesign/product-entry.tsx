@@ -49,6 +49,8 @@ let permissionInput: Parameters<AgentMuxHostedClient['respondAgentInteraction']>
 let questionReplyRequests = 0
 const responsiveFixture = new URLSearchParams(location.search).get('responsive-primary-workfaces') === '1'
 const focusAvailabilityFixture = new URLSearchParams(location.search).get('focus-availability') === '1'
+const attachmentDraftFixture = new URLSearchParams(location.search).has('attachment-draft')
+const attachmentDraftFresh = attachmentDraftFixture && localStorage.getItem('mobile-product-fixture-initialized') !== 'true'
 const exactFirstReadFixture = new URLSearchParams(location.search).get('exact-first-read') === '1'
 const exactFirstReadFresh = exactFirstReadFixture && localStorage.getItem('mobile-product-fixture-initialized') !== 'true'
 const composerFixture = new URLSearchParams(location.search).get('mote-composer') === '1'
@@ -715,7 +717,7 @@ const alternateReloadClient = {
 } as AgentMuxHostedClient
 if (!localStorage.getItem('mobile-product-fixture-initialized')) {
   localStorage.setItem('agentmux-mobile-home', densityWorkfacesFixture || exactFirstReadFixture || focusAvailabilityFixture ? 'focus' : 'mote')
-  if (responsiveFixture || densityWorkfacesFixture || composerFixture || exactFirstReadFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture) {
+  if (attachmentDraftFresh || responsiveFixture || densityWorkfacesFixture || composerFixture || exactFirstReadFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture) {
     await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
     await getDeviceWorkface().confirmHost({ origin: 'http://127.0.0.1', hostId: 'relay-original' })
   } else getDeviceWorkface().confirmHost({ origin: 'http://127.0.0.1', hostId: 'relay-original' })
@@ -726,7 +728,7 @@ if (questionReceiptFixture) await getDeviceWorkface().updatePresentation({ selec
     identity: { name: '资料整理', project: '我的 Mote', mote: { spaceId: 'mote-original' }, context: { spaceId: 'mote-original',
       zoneId: 'zone-mote', tabId: 'tab-mote', regionId: 'region-waiting', workspaceId: 'workspace-mote', displayWorkspaceId: 'workspace-mote',
       groupId: 'group-mote' } } })
-if (exactFirstReadFresh || pendingDeliveryFixture || mailboxCurrentObservationFixture || agentOperationDetailsFixture) await getDeviceWorkface().updatePresentation({ selectedSessionId: result.agentSessionId, hostUrl: '', panel: 'conversation' },
+if (attachmentDraftFresh || exactFirstReadFresh || pendingDeliveryFixture || mailboxCurrentObservationFixture || agentOperationDetailsFixture) await getDeviceWorkface().updatePresentation({ selectedSessionId: result.agentSessionId, hostUrl: '', panel: 'conversation' },
   { primary: 'focus', showSession: true, showGoalWork: false, identity: { name: '实验建议', project: '并行项目' }, profile: null })
 if (moteGroupsFresh) {
   const fact = catalog.motePresentation!.find(value => value.spaceId === 'mote-original')!
@@ -1163,7 +1165,7 @@ function Scene() {
   } })
   if (connectScene) return <MobileApp key={'connect-' + connectScene.state + String(connectScene.paired)} client={null} connection={connectScene} platform={platform}
     connectionPanel={connectScene.paired === false ? undefined : connectScene.state === 'unavailable' ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button">重新检查连接</button></> : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} />
-  const app = <MobileApp key={densityMount} restoreWorkface={restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture || agentOperationDetailsFixture} client={unconfirmedClient ? null : alternateReload ? alternateReloadClient : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
+  const app = <MobileApp key={densityMount} restoreWorkface={attachmentDraftFixture || restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture || agentOperationDetailsFixture} client={unconfirmedClient ? null : alternateReload ? alternateReloadClient : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
   return webUpdateScene ? <MobileWebUpdateSafetyProvider verifyConnection={verifyWebUpdateConnection}>{app}{topicReloadFixture && <TopicReloadUpdateControl />}</MobileWebUpdateSafetyProvider> : app
 }
 createRoot(document.getElementById('root')!).render(<Scene />)

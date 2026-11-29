@@ -27,8 +27,8 @@ export async function attachmentHostedFixture(root: string) {
   const template = new AgentProviderRegistry().get('codex').catalog
   // Strip capabilities that require specific contributions not provided by this file-consumer fixture:
   // nativeConversationInput→prepareNativeInput, asyncQuestionReply→prepareNativeInput+planQuestionReply,
-  // providerResume→buildResumeArgs, providerFork→buildForkArgs (already removed).
-  const { promptExecution: _execution, providerFork: _fork, nativeConversationInput: _nci, asyncQuestionReply: _aqr, providerResume: _res, ...ordinaryCapabilities } = template.capabilities
+  // providerResume→buildResumeArgs, providerFork→buildForkArgs, followUpPrompts→readSessionHistoryPage.
+  const { promptExecution: _execution, providerFork: _fork, nativeConversationInput: _nci, asyncQuestionReply: _aqr, providerResume: _res, followUpPrompts: _followUp, ...ordinaryCapabilities } = template.capabilities
   const provider = defineAgentProvider({ catalog: { ...template, id: providerId, label: 'Private ordinary file consumer',
     // resumeStrategy must agree with providerResume (removed above); override to 'none'.
     resumeStrategy: { kind: 'none' },

@@ -4,12 +4,16 @@ import { DEVICE_WORKFACE_KEY, DeviceWorkfaceStore, emptyDeviceWorkface } from '.
 
 function device() {
   const values = new Map<string, string>()
-  const writes: number[] = []
+  const writes: number[] = [], reads: number[] = []
   let refuseIndex = false
   const page = () => ({
     get length() { return values.size },
     key: (index: number) => [...values.keys()][index] ?? null,
-    getItem: (key: string) => values.get(key) ?? null,
+    getItem(key: string) {
+      const value = values.get(key)
+      reads.push(value ? new TextEncoder().encode(value).byteLength : 0)
+      return value ?? null
+    },
     setItem(key: string, value: string) {
       if (refuseIndex && key === DEVICE_WORKFACE_KEY) throw new Error('Device storage did not commit the index')
       writes.push(new TextEncoder().encode(value).byteLength)
@@ -17,7 +21,7 @@ function device() {
     },
     removeItem: (key: string) => { values.delete(key) }
   })
-  return { values, writes, page, refuse: (refuse: boolean) => { refuseIndex = refuse } }
+  return { values, writes, reads, page, refuse: (refuse: boolean) => { refuseIndex = refuse } }
 }
 
 it('persists a focused keystroke independently of unrelated draft bodies and restores it on a new page', async () => {
@@ -87,4 +91,40 @@ it('can reread a temporarily missing draft page without replacing the stored ind
   expect(disk.values.get(DEVICE_WORKFACE_KEY)).toBe(index)
   disk.values.set(...entry)
   expect(reopened.snapshot()).toMatchObject({ issue: null, record: { conversation: { drafts: [['subject','original text']] } } })
+})
+
+it('retains an ordered attachment draft without rewriting other bodies or increasing metadata on retry', async () => {
+  const costs: number[][] = []
+  for (const count of [0, 30]) {
+    const disk = device(), page = disk.page(), reader = () => page
+    const seeded = emptyDeviceWorkface(), first = 'check both originals', next = 'a later edit'
+    for (let index = 0; index < count; index++) seeded.conversation.drafts.push(['other-' + index, 'x'.repeat(30 * 1024)])
+    await new DeviceWorkfaceStore(reader).replaceBackup(seeded)
+    const local = createLocalDrafts(reader), key = 'send-from-original'
+    const frozen = JSON.stringify({ sessionId: 'original', hostId: 'mac', runtimeId: 'one', runId: 'run', uploadIds: ['two', 'one'], body: first })
+    local.drafts.set('current', first)
+    await local.saveText('current', undefined)
+    disk.reads.length = disk.writes.length = 0
+    expect(await local.saveAttachmentDraft(key, undefined, frozen)).toBe(true)
+    const pages = disk.values.size
+    for (let i = 0; i < 8; i++) expect(await local.saveAttachmentDraft(key, undefined, frozen)).toBe(true)
+    expect(disk.values.size).toBe(pages)
+    local.drafts.set('current', next)
+    await local.saveText('current', first)
+    const size = (values: number[]) => values.reduce((sum, value) => sum + value, 0)
+    costs.push([disk.reads.length, size(disk.reads), disk.writes.length, size(disk.writes)])
+    const cold = new DeviceWorkfaceStore(disk.page).snapshot()
+    expect(cold.issue).toBeNull()
+    expect(cold.record.conversation.attachmentDrafts).toEqual([[key, frozen]])
+    expect(cold.record.conversation.drafts).toEqual([...seeded.conversation.drafts, ['current', next]])
+    expect(JSON.parse(local.exportBackup()).workface.conversation).toEqual(cold.record.conversation)
+    expect(await local.saveAttachmentDraft(key, frozen, undefined)).toBe(true)
+    expect(new DeviceWorkfaceStore(disk.page).snapshot().record.conversation.attachmentDrafts ?? []).toHaveLength(0)
+  }
+  const [small, large] = costs as [number[], number[]]
+  expect(small[2]).toBeGreaterThan(0)
+  expect(large[0]).toBe(small[0])
+  expect(large[2]).toBe(small[2])
+  expect(large[1]!).toBeLessThan(small[1]! + 128)
+  expect(large[3]!).toBeLessThan(small[3]! + 128)
 })

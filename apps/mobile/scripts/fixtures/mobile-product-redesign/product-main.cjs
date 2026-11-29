@@ -22,7 +22,7 @@ app.whenReady().then(async () => {
   if (html.startsWith('http://127.0.0.1:')) await win.loadURL(html)
   else if (mode === 'directory-corners') await win.loadFile(html, { query: { 'topic-organization': '1' } })
   else if (mode === 'mote-discussion-restore') await win.loadFile(html, { query: { 'mote-dialogue': '1', 'mote-thread-layout': '1' } })
-  else if (['topic-organization', 'pending-delivery', 'mailbox-current-observation', 'agent-operation-details'].includes(mode) || topicDirectoryModes.includes(mode)) await win.loadFile(html, { query: { [mode]: '1' } })
+  else if (['attachment-draft', 'topic-organization', 'pending-delivery', 'mailbox-current-observation', 'agent-operation-details'].includes(mode) || topicDirectoryModes.includes(mode)) await win.loadFile(html, { query: { [mode]: '1' } })
   else await win.loadFile(html, ['agent-locations', 'question-receipts', 'focus-availability', 'mote-composer', 'mote-notice-join', 'mote-dialogue', 'mote-direct', 'mote-groups', 'mote-main-setup', 'mote-main-retention', 'mote-start'].includes(mode) ? { query: { [['mote-main-setup','mote-main-retention','mote-start'].includes(mode) ? 'mote-dialogue' : mode]: '1' } } : undefined)
   win.webContents.debugger.attach('1.3')
   await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
@@ -622,6 +622,10 @@ app.whenReady().then(async () => {
   }
   if (mode === 'goal-recovery') {
     await require('./goal-recovery.cjs')({ win, read, until, resize, tap, button, capture, result, evidence, phase })
+    result.passed = true; return
+  }
+  if (mode === 'attachment-draft') {
+    await require('./attachment-draft.cjs')({ win, read, until, resize, tap, button, capture, result, evidence, phase })
     result.passed = true; return
   }
   if (mode === 'attachment-upload-exit') {
