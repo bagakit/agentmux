@@ -12,7 +12,8 @@ import { ExecutionRouteLink } from '../src/renderer/src/components/AgentExecutio
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { chooseField } from './helpers/selection-field'
-import { retainedFocusContext, createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import { agentContextForSession, retainedFocusContext, createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import { FocusTaskListContent } from '../src/renderer/src/components/FocusTaskListContent'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 const dom = composerDOM()
 const hosts = [...composerConfig.hosts, { id: 'other', kind: 'ssh' as const, hostname: 'fixture.invalid', label: 'Other Mac' }]
@@ -163,6 +164,40 @@ it('a suppressed relation tooltip never adds an inactive focus stop inside its o
   await act(async () => dom.container.querySelector('button')!.focus())
   expect(document.activeElement).toBe(dom.container.querySelector('button'))
   expect(document.querySelector('[role="tooltip"]')).toBeNull()
+})
+
+it.each([1, 100])('reads current channels only inside open details with %i unrelated Focus rows', async count => {
+  const reads = vi.fn()
+  function channels(state: 'connected' | 'disconnected') {
+    return new Proxy({ other: { state, transport: 'ssh' as const, establishedAt: 1, observedAt: 2, fallback: false } }, {
+      get(target, key, receiver) {
+        if (key === 'local' || key === 'other') reads(key)
+        return Reflect.get(target, key, receiver)
+      }
+    })
+  }
+  const publish = async (state: 'connected' | 'disconnected') =>
+    act(async () => useAppStore.setState({ hostTransports: channels(state) }))
+  useAppStore.setState({ config: { ...composerConfig, hosts }, hostTransports: channels('disconnected') })
+  const rows = Array.from({ length: count }, (_, i) => agentContextForSession(composerSession('row-' + i), undefined, undefined, undefined, null))
+  await dom.render(<>
+    {rows.map(context => <FocusTaskListContent key={context.id} context={context} visible={false} placeholder />)}
+    <AgentWorkModeBadge source={{ hostId: 'other', workspacePath: binding.workspacePath }} />
+  </>)
+  expect(dom.container.querySelectorAll('[data-work-mode]')).toHaveLength(1)
+  await publish('connected')
+  expect(reads).not.toHaveBeenCalled()
+  await act(async () => dom.container.querySelector<HTMLElement>('[data-work-mode]')!.focus())
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Channel connected')
+  expect(reads).toHaveBeenCalledWith('other')
+  expect(reads).not.toHaveBeenCalledWith('local')
+  await publish('disconnected')
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('channel disconnected')
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  expect(document.querySelector('[role="tooltip"]')).toBeNull()
+  reads.mockClear()
+  await publish('connected')
+  expect(reads).not.toHaveBeenCalled()
 })
 
 it('a connected observer channel never becomes an execution route or hop count', async () => {
