@@ -27,12 +27,14 @@ const summaryBaseline = useAppStore.getState()
 Object.assign(window.cardInteractionScene, { summaryReady: true, completeReason, originalReply,
   theme: appearance => window.recapProof.theme(appearance),
   showFocus: visible => useAppStore.setState({ mainSurface: visible ? 'agents' : 'workbench' }),
-  titleLayout(count = 60, replyLines = 2) {
-    const work = summaryBaseline.sessions.find(session => session.id === 'result')
+  titleLayout(count = 60, replyLines = 2, workingCount = 0) {
+    const finished = summaryBaseline.sessions.find(session => session.id === 'result')
+    const active = summaryBaseline.sessions.find(session => session.id === 'recap-a')
     const request = summaryBaseline.sessions.find(session => session.id === 'permission')
     const titles = ['AgentMux 能力全景梳理与工作台交互核对', '提交', 'Extract workbench-input lessons from recent sessions']
     const names = {}, timelines = {}
     const sessions = Array.from({ length: count }, (_, i) => {
+      const work = i < workingCount ? active : finished
       const id = 'title-' + i, at = now - i * 60_000
       names[id] = titles[i % titles.length]
       timelines[id] = { agentSessionId: id, revision: 1, items: [{
@@ -44,7 +46,7 @@ Object.assign(window.cardInteractionScene, { summaryReady: true, completeReason,
         control: { ...work.control, agentSessionId: id, run: { runId: 'run-' + id } } }
     })
     const question = '允许查看最近的输入记录并核对本次提交吗？'
-    useAppStore.setState({ sessions: [{ ...request, pendingInteraction: { ...request.pendingInteraction, title: question } }, ...sessions],
+    useAppStore.setState({ sessions: workingCount ? sessions : [{ ...request, pendingInteraction: { ...request.pendingInteraction, title: question } }, ...sessions],
       config: { ...summaryBaseline.config, focus: { ...summaryBaseline.config.focus, replyLines } },
       timelines, agentNames: { ...names, permission: '核对输入记录' } })
     return { titles, question }
