@@ -24,7 +24,7 @@ import { beginAnchorSample, patternWheelStart } from './anchor-sample.mjs'
 import { surfaceRows, surfaceCaptured, exerciseSurfaces } from './surfaces.mjs'
 import { exerciseIsolation } from './isolation.mjs'
 import { integrityCaptured, updateIntegrityCaptured, exerciseIntegrity } from './integrity.mjs'
-import { continueReading } from './directional-reading.mjs'
+import { continueReading, currentBodyExpression, visibleRangeRect } from './directional-reading.mjs'
 import { adjacentOriginalReply, directionEdge, exerciseDirectionalInput } from './directional-input.mjs'
 
 const [html, privateRoot, phase, preload, evidence, nodeExecutable, scene, mobileExercise, mobilePreload, proofMode] = process.argv.slice(2)
@@ -298,18 +298,19 @@ app.whenReady().then(async () => {
   }
   const selectOriginal = () => ready(`(() => {
       const feed=document.querySelector('.activity-feed'), bounds=feed.getBoundingClientRect();
+      const visible=${visibleRangeRect};
       let body,text,range;
       for(const candidateBody of feed.querySelectorAll('.log-turn__body')){
         const bodyRect=candidateBody.getBoundingClientRect();if(bodyRect.bottom<=bounds.top||bodyRect.top>=bounds.bottom)continue;
         const walker=document.createTreeWalker(candidateBody,NodeFilter.SHOW_TEXT);
         while(text=walker.nextNode()){for(let start=0;start<=text.textContent.length-12;start++){
           const candidate=document.createRange();candidate.setStart(text,start);candidate.setEnd(text,start+12);
-          const r=candidate.getBoundingClientRect();if(r.top>=bounds.top&&r.bottom<=bounds.bottom){range=candidate;body=candidateBody;break}
+          if(candidate.getClientRects().length===1&&visible(feed,text.parentElement,candidate)){range=candidate;body=candidateBody;break}
         }if(range)break}if(range)break;
       }
       if(!range)return null;
       const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
-      window.readingSelectedNode=text;window.readingSelectedBody=body;
+      window.readingSelectedNode=text;window.readingSelectedBody=body;window.readingSelectedRange=range;
       window.readingSelectedOffsets={start:range.startOffset,end:range.endOffset};
       return {text:selection.toString(),top:range.getBoundingClientRect().top,bodyTop:body.getBoundingClientRect().top,
         source:body.closest('[data-message-source-key]')?.dataset.messageSourceKey}; })()`, 'A presented original record offers a visible text range')
@@ -317,11 +318,12 @@ app.whenReady().then(async () => {
     const selection=getSelection(),range=selection.rangeCount===1?selection.getRangeAt(0):null;
     const node=readingSelectedNode,body=readingSelectedBody,offsets=readingSelectedOffsets;
     return {text:selection.toString(),sameNode:node.isConnected,sameBody:body.isConnected&&body.contains(node),
-      sameRange:range?.startContainer===node&&range.endContainer===node&&range.startOffset===offsets.start&&range.endOffset===offsets.end,
+      sameRange:range===readingSelectedRange&&range.startContainer===node&&range.endContainer===node&&range.startOffset===offsets.start&&range.endOffset===offsets.end,
+      visible:!!range&&range.getClientRects().length===1&&!!(${visibleRangeRect})(document.querySelector('.activity-feed'),node.parentElement,range),
       top:range?.getBoundingClientRect().top??null,bodyTop:body.getBoundingClientRect().top};
   })()`)
   const retainsSelection = (before: Awaited<ReturnType<typeof selectOriginal>>, after: Awaited<ReturnType<typeof inspectSelection>>) =>
-    after.text === before.text && after.sameRange && after.sameNode && after.sameBody &&
+    after.text === before.text && after.sameRange && after.sameNode && after.sameBody && after.visible &&
       Math.abs(after.top - before.top) <= 2 && Math.abs(after.bodyTop - before.bodyTop) <= 2
   const taskMetrics = async () => {
     const { metrics } = await win.webContents.debugger.sendCommand('Performance.getMetrics')
@@ -619,6 +621,15 @@ app.whenReady().then(async () => {
     result.appendCost.after = await appendedMounts()
     assert.ok(retainsSelection(result.selected, result.afterAppend), 'Appending preserves the exact original selected range and its visible position')
     await shot('selected'); await sample('selected-append')
+    result.selectedAtCapture = await inspectSelection()
+    assert.ok(retainsSelection(result.selected, result.selectedAtCapture), 'The same selected text is still exposed through the captured frame')
+    if (result.afterRapidReturn) {
+      // No click or scroll before observing the effect of releasing just the selection.
+      await read('getSelection().removeAllRanges()')
+      const last = appended.payload.content[0].text.split('\n\n').at(-1)
+      result.followedAfterRelease = await ready(currentBodyExpression(appended.payload.id, [last]),
+        'Releasing the selection alone resumes following the last line of the original append')
+    }
     if (proofMode === 'cost') {
       await read('getSelection().removeAllRanges()')
       result.appendCost.disposition = await ready(`readingProof.appendDisposition(${JSON.stringify(beforeAppend)},${JSON.stringify(appended.payload.id)},false)`)

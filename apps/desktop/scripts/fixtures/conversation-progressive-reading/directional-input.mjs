@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { CONVERSATION_MAX_WINDOW_RECORDS } from '@agentmux/core/conversation'
 import { sceneRows, appendRow } from './scene.mjs'
-import { continueReading, passageExpression, visiblePassage } from './directional-reading.mjs'
+import { continueReading, currentBodyExpression, visiblePassage } from './directional-reading.mjs'
 import { originalCursorForms } from './earlier-frame.mjs'
 
 // Evaluated in the fixture Renderer against its original transport ledger.
@@ -67,12 +67,8 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
   appended.payload.content[0].text = '返程后原会话继续跟随新增正文。'
   const bodies = new Map([...sceneRows(scene), appended].filter(row => row.payload?.content)
     .map(row => [row.payload.id, row.payload.content[0].text.split('\n\n')]))
-  const inspect = id => passageExpression(id, bodies.get(id))
-  const currentBody = id => ready(`(() => {
-    const settled = readingProof.directionState();
-    const { readable, tail } = ${inspect(id)};
-    return settled && readable?.windowId === settled.id && readable.revision === settled.revision && tail <= 1 && readable;
-  })()`, `The current original ${id} is visible at the reading tail`)
+  const currentBody = id => ready(currentBodyExpression(id, bodies.get(id)),
+    `The current original ${id} is visible at the reading tail`)
   const original = await currentBody(head)
   await shot('original-readable')
   if (phase === 'restore') return { restored: original, followed: await currentBody(appended.payload.id) }

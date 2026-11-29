@@ -2,27 +2,34 @@ import assert from 'node:assert/strict'
 
 // These functions run in the original Renderer. A mounted answer, a placeholder
 // and the bounding box of a multi-screen article are insufficient evidence.
-export function visiblePassage(viewport, body, passages) {
+export function visibleRangeRect(viewport, parent, range) {
   const doc = viewport.ownerDocument
   const bounds = viewport.getBoundingClientRect()
+  const rect = range.getBoundingClientRect()
+  if (!(rect.width > 0 && rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom &&
+    rect.left >= bounds.left && rect.right <= bounds.right)) return null
+  if (!parent?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null
+  const style = doc.defaultView.getComputedStyle(parent)
+  if ([style.color, style.webkitTextFillColor].some(value => value === 'transparent' || /, 0\)$/.test(value))) return null
+  const y = (rect.top + rect.bottom) / 2
+  return [.1, .5, .9].every(fraction => doc.elementFromPoint(rect.left + rect.width * fraction, y) === parent) ? rect : null
+}
+
+function findVisiblePassage(textRect, viewport, body, passages) {
+  const doc = viewport.ownerDocument
   const texts = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT)
   for (let node = texts.nextNode(); node; node = texts.nextNode()) {
-    const parent = node.parentElement
     const text = node.data.trim()
-    if (!passages.includes(text) || !parent.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
-    const style = doc.defaultView.getComputedStyle(parent)
-    if ([style.color, style.webkitTextFillColor].some(value => value === 'transparent' || /, 0\)$/.test(value))) continue
+    if (!passages.includes(text)) continue
     const range = doc.createRange()
     range.selectNodeContents(node)
-    const rect = range.getBoundingClientRect()
-    if (!(rect.width > 0 && rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom &&
-      rect.left >= bounds.left && rect.right <= bounds.right)) continue
-    const y = (rect.top + rect.bottom) / 2
-    if (![.1, .5, .9].every(fraction => doc.elementFromPoint(rect.left + rect.width * fraction, y) === parent)) continue
-    return { range, passage: { text, rect: rect.toJSON(), viewport: bounds.toJSON() } }
+    const rect = textRect(viewport, node.parentElement, range)
+    if (rect) return { range, passage: { text, rect: rect.toJSON(), viewport: viewport.getBoundingClientRect().toJSON() } }
   }
   return null
 }
+
+export const visiblePassage = `(${findVisiblePassage}).bind(null, ${visibleRangeRect})`
 
 function inspectDirection(recordId, passages, visiblePassage) {
   const startedAt = performance.now()
@@ -38,8 +45,17 @@ function inspectDirection(recordId, passages, visiblePassage) {
     readable: visible && { ...witness, ...visible.passage } }
 }
 
-export function passageExpression(id, passages) {
+function passageExpression(id, passages) {
   return `(${inspectDirection})(${JSON.stringify(id)},${JSON.stringify(passages)},${visiblePassage})`
+}
+
+export function currentBodyExpression(id, passages) {
+  return `(() => {
+    const settled = readingProof.directionState();
+    if (!settled || settled.navigation.newer) return null;
+    const { readable, tail } = ${passageExpression(id, passages)};
+    return readable?.windowId === settled.id && readable.revision === settled.revision && tail <= 1 && readable;
+  })()`
 }
 
 // Only Chromium input can move the reader from a prepared page to its

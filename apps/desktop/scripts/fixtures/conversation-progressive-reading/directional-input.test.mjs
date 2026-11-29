@@ -188,14 +188,14 @@ test('a prepared answer must expose an original text fragment inside the unobstr
       createTreeWalker: root => { const nodes = [root]; return { nextNode: () => nodes.pop() } },
       createRange: () => ({ selectNodeContents: node => assert.equal(node, body),
         getBoundingClientRect: () => ({ ...rect, toJSON: () => rect }) }),
-      elementFromPoint: x => occluded && x === left + rect.width / 2 ? {} : parent
+      elementFromPoint: x => x === left + rect.width * occluded ? {} : parent
     }
     const feed = { ownerDocument: doc, getBoundingClientRect: () => ({ ...bounds, toJSON: () => bounds }) }
     return evaluate(feed, body, [original])?.passage ?? null
   }
   assert.equal(inspect().text, original)
   for (const mutation of [{ top: 503 }, { left: -220 }, { top: 499 }, { text: '另一段原文' },
-    { visible: false }, { color: 'rgba(255, 255, 255, 0)' }, { occluded: true }]) {
+    { visible: false }, { color: 'rgba(255, 255, 255, 0)' }, { occluded: .1 }, { occluded: .5 }, { occluded: .9 }]) {
     assert.equal(inspect(mutation), null, JSON.stringify(mutation))
   }
 })
