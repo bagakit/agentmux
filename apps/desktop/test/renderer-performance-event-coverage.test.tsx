@@ -1,4 +1,4 @@
-import { terminalWriteContextFixture } from '../../../packages/core/test/helpers/renderer-performance'
+import { terminalWriteArgsFixture } from '../../../packages/core/test/helpers/renderer-performance'
 import { rendererMemoryFixture } from '../../../packages/core/test/helpers/toolkit-metrics.js'
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest'
@@ -36,24 +36,27 @@ afterEach(() => { vi.restoreAllMocks() })
 it('counts fast terminal writes without materializing slow-event details', () => {
   let mono = 0
   const costs = createRendererPerformance(() => mono)
-  const details = terminalWriteContextFixture()
+  const [details, regionId, cause] = terminalWriteArgsFixture()
   const snapshotContext = vi.fn(Reflect.ownKeys)
-  const context = new Proxy(details, { ownKeys: snapshotContext })
+  const readOwner = vi.fn(Reflect.get)
+  const context = new Proxy(details, { ownKeys: snapshotContext, get: readOwner })
   const bytes = new Uint8Array(4)
 
   mono = 49
-  for (let index = 0; index < 1_000; index++) costs.terminalWrite(false, bytes, 0, context)
+  for (let index = 0; index < 1_000; index++) costs.terminalWrite(false, bytes, 0, context, regionId, cause)
   expect(snapshotContext).not.toHaveBeenCalled()
+  expect(readOwner).not.toHaveBeenCalled()
   mono = 50
-  costs.terminalWrite(true, '中文', 0, context)
+  costs.terminalWrite(true, '中文', 0, context, regionId, cause)
 
   const snapshot = parseRendererPerformanceSnapshot(costs.snapshot())
   expect(snapshotContext).toHaveBeenCalledTimes(1)
+  expect(readOwner).toHaveBeenCalledTimes(4)
   expect(snapshot.terminalWrites).toEqual({ hidden: { count: 1_000, totalMs: 49_000, maxMs: 49 },
     visible: { count: 1, totalMs: 50, maxMs: 50 }, bytes: 4_000, stringCodeUnits: 2 })
   expect(snapshot.timingEpochs.current.timings['terminal-write']).toEqual({ count: 1_001, totalMs: 49_050, maxMs: 50 })
   expect(snapshot.slowEvents).toHaveLength(1)
-  expect(snapshot.slowEvents[0]!.terminal).toEqual({ ...details, payload: { unit: 'string-code-units', length: 2 } })
+  expect(snapshot.slowEvents[0]!.terminal).toEqual({ ...details, regionId, cause, payload: { unit: 'string-code-units', length: 2 } })
 })
 
 it('keeps rare observer categories under an actual hidden-write flood with exact per-kind omissions', () => {
@@ -62,7 +65,7 @@ it('keeps rare observer categories under an actual hidden-write flood with exact
   mono = 120
   observer.emit('longtask', [{ startTime: 1, duration: 80 }])
   observer.emit('event', [{ startTime: 2, processingStart: 72, duration: 90 }])
-  for (let i = 0; i < 1000; i++) costs.terminalWrite(false, new Uint8Array(1), 10, terminalWriteContextFixture())
+  for (let i = 0; i < 1000; i++) costs.terminalWrite(false, new Uint8Array(1), 10, ...terminalWriteArgsFixture())
   const snap = parseRendererPerformanceSnapshot(costs.snapshot())
   expect(snap.slowEvents.filter(event => event.kind === 'long-task')).toHaveLength(1)
   expect(snap.slowEvents.filter(event => event.kind === 'input-delay')).toHaveLength(1)
@@ -81,7 +84,7 @@ it('retains at most six of each of five categories and globally orders ids indep
   for (let i = 0; i < 12; i++) {
     wall -= 10
     costs.sessionEvent('private prompt body', 1)
-    costs.terminalWrite(false, 'private terminal body', 1, terminalWriteContextFixture())
+    costs.terminalWrite(false, 'private terminal body', 1, ...terminalWriteArgsFixture())
     observer.emit('longtask', [{ startTime: 1, duration: 80 }])
     observer.emit('event', [{ startTime: 1, processingStart: 81, duration: 90 }])
     costs.terminalInteraction('wheel-dispatch', 80, 20)
@@ -98,7 +101,7 @@ it('retains at most six of each of five categories and globally orders ids indep
   for (let i = 0; i < 12; i++) {
     wall -= 10
     costs.sessionEvent('private prompt body', 10001)
-    costs.terminalWrite(false, 'private terminal body', 10001, terminalWriteContextFixture())
+    costs.terminalWrite(false, 'private terminal body', 10001, ...terminalWriteArgsFixture())
     observer.emit('longtask', [{ startTime: 10001, duration: 80 }])
     observer.emit('event', [{ startTime: 10001, processingStart: 10081, duration: 90 }])
     costs.terminalInteraction('wheel-dispatch', 80, 10020)
@@ -122,7 +125,7 @@ it('records all five timing categories below the slow threshold without creating
   const costs = createRendererPerformance(() => mono), observer = observed(costs)
   mono = 40
   costs.sessionEvent('status', 35)
-  costs.terminalWrite(true, new Uint8Array(1), 34, terminalWriteContextFixture())
+  costs.terminalWrite(true, new Uint8Array(1), 34, ...terminalWriteArgsFixture())
   costs.terminalInteraction('keydown-dispatch', 7, 33)
   observer.emit('longtask', [{ startTime: 10, duration: 20 }])
   observer.emit('event', [{ startTime: 10, processingStart: 18, duration: 24 }])
@@ -221,8 +224,8 @@ it('preserves occurrence start versus delivery for asynchronous writes without i
   let mono = 0
   const costs = createRendererPerformance(() => mono)
   mono = 130
-  costs.terminalWrite(false, new Uint8Array(1), 10, terminalWriteContextFixture())
-  costs.terminalWrite(false, new Uint8Array(1), 20, terminalWriteContextFixture())
+  costs.terminalWrite(false, new Uint8Array(1), 10, ...terminalWriteArgsFixture())
+  costs.terminalWrite(false, new Uint8Array(1), 20, ...terminalWriteArgsFixture())
   const snap = costs.snapshot()
   expect(snap.terminalWrites.hidden.totalMs).toBe(230)
   expect(snap.slowEvents.map(event => [event.occurredAtMonoMs, event.deliveredAtMonoMs])).toEqual([[10, 130], [20, 130]])
@@ -273,7 +276,7 @@ it('executes the actual Store metrics.renderer callback and strict result parser
   const invoke = new Function('isWorkbenchCloseRendererRequest', 'readContinuousProgressInput', 'get', 'readRendererResourceOwnerCounts', 'rendererPerformance', 'api', expression + ';return invoke')(
     isWorkbenchCloseRendererRequest, () => { throw new Error('wrong branch') }, () => { throw new Error('wrong branch') }, () => counts, rendererPerformance, { readRendererMemory: () => rendererMemoryFixture() })
   rendererPerformance.sessionEvent('must-not-leak', rendererPerformance.start())
-  rendererPerformance.terminalWrite(false, 'must-not-leak', rendererPerformance.start() - 80, terminalWriteContextFixture())
+  rendererPerformance.terminalWrite(false, 'must-not-leak', rendererPerformance.start() - 80, ...terminalWriteArgsFixture())
   const request = { operation: 'metrics.renderer', window: { windowId: 1, webContentsId: 1, generation: 1 } }
   let response: unknown
   expect(() => {
@@ -365,7 +368,7 @@ it('keeps disposal context detached, records fast calls and rejects write metada
     { ...cleanup, cleanup: { ...cleanup.cleanup, operation: 'detach-ack' } },
     { ...cleanup, cleanup: { ...cleanup.cleanup, outcome: 'released' } },
     { ...cleanup, cleanup: { ...cleanup.cleanup, payload: { unit: 'bytes', length: 1 } } },
-    { ...cleanup, terminal: { ...terminalWriteContextFixture(), payload: { unit: 'bytes', length: 1 } } }
+    { ...cleanup, terminal: { ...terminalWriteArgsFixture()[0], regionId: null, cause: 'history', payload: { unit: 'bytes', length: 1 } } }
   ]) expect(() => parseRendererPerformanceSnapshot({ ...valid, slowEvents: [malformed] })).toThrow()
 })
 
@@ -379,7 +382,7 @@ it('retains six categories fairly within thirty-six records and classifies late 
     mono = start + 100
     for (let i = 0; i < 12; i++) {
       costs.sessionEvent('status', start)
-      costs.terminalWrite(false, new Uint8Array(1), start, terminalWriteContextFixture())
+      costs.terminalWrite(false, new Uint8Array(1), start, ...terminalWriteArgsFixture())
       observer.emit('longtask', [{ startTime: start, duration: 80 }])
       observer.emit('event', [{ startTime: start, processingStart: start + 81, duration: 90 }])
       costs.terminalInteraction('wheel-dispatch', 80, start)

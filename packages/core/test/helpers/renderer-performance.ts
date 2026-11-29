@@ -25,8 +25,12 @@ export function performanceFixture(): RendererPerformanceSnapshot {
     observerCost: { snapshots: timing(), performanceCallbacks: timing() } }
 }
 
-export function terminalWriteContextFixture(): RendererTerminalWriteContext {
-  return { hostId: 'local', sessionId: 'fixture-session', runId: 'fixture-run', regionId: 'fixture-region', instanceId: 1, cause: 'history' }
+export function terminalWriteArgsFixture(overrides: Partial<RendererTerminalWriteContext> = {}) {
+  const { regionId, cause, ...owner }: RendererTerminalWriteContext = {
+    hostId: 'local', sessionId: 'fixture-session', runId: 'fixture-run', instanceId: 1,
+    regionId: 'fixture-region', cause: 'history', ...overrides
+  }
+  return [owner, regionId, cause] as const
 }
 
 export function terminalCostFixture(instanceId: number): RendererTerminalCost {

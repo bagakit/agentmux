@@ -1,5 +1,5 @@
 import { rendererMemoryFixture } from '../../../packages/core/test/helpers/toolkit-metrics'
-import { terminalWriteContextFixture, terminalCostFixture as terminal } from '../../../packages/core/test/helpers/renderer-performance'
+import { terminalWriteArgsFixture, terminalCostFixture as terminal } from '../../../packages/core/test/helpers/renderer-performance'
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -115,8 +115,8 @@ it('distinguishes selector checks and changed selections from committed renders 
 it('reports parser callback wall time and queue bytes in constant time, without treating text units as bytes', () => {
   let time = 0
   const costs = createRendererPerformance(() => time)
-  const start = costs.start(); time = 75; costs.terminalWrite(false, '中文', start, terminalWriteContextFixture())
-  time = 80; costs.terminalWrite(true, new Uint8Array(6), start, terminalWriteContextFixture())
+  const start = costs.start(); time = 75; costs.terminalWrite(false, '中文', start, ...terminalWriteArgsFixture())
+  time = 80; costs.terminalWrite(true, new Uint8Array(6), start, ...terminalWriteArgsFixture())
   expect(costs.snapshot().terminalWrites).toEqual({ visible: { count: 1, totalMs: 80, maxMs: 80 }, hidden: { count: 1, totalMs: 75, maxMs: 75 }, stringCodeUnits: 2, bytes: 6 })
   const queue = new TerminalLiveOutputQueue()
   queue.admit({ dataBytes: new Uint8Array(6), startByte: 0, endByte: 6 })

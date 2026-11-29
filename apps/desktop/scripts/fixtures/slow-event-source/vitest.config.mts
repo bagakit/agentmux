@@ -14,7 +14,9 @@ const mutations = {
     'rendererPerformance.sessionEvent(event.event.type, observationStarted, null)'],
   request: [interaction, "current.slow('write-request', elapsed, startedAt, source)",
     "current.slow('write-request', elapsed, startedAt, { ...current.readSource() })"],
-  'eager-write-details': [performance, 'elapsed < SLOW_EVENT_MIN_MS ? null : { ...context,', 'false ? null : { ...context,'],
+  'eager-write-details': [performance, 'elapsed < SLOW_EVENT_MIN_MS ? null : { ...owner, regionId, cause,', 'false ? null : { ...owner, regionId, cause,'],
+  'eager-write-owner': [terminalView, 'observationStarted, performanceOwner, observationRegion, cause)',
+    'observationStarted, { ...performanceOwner }, observationRegion, cause)'],
   'retain-retired-attachment': [terminalView, 'observationLifetime.signal, attachmentId, sessions.detach.bind(sessions))',
     'observationLifetime.signal, attachmentId, id => sessions.detach(id))']
 } as const

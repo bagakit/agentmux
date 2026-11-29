@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { openToolkitResultChannel } from '../src/toolkit-result-channel.js'
-import { terminalWriteContextFixture } from './helpers/renderer-performance.js'
+import { terminalWriteArgsFixture } from './helpers/renderer-performance.js'
 import { expect, it, vi } from 'vitest'
 import { createRendererPerformance } from '../../../apps/desktop/src/renderer/src/lib/renderer-performance'
 import { createTabSwitchObservation } from '../../../apps/desktop/src/renderer/src/lib/tab-switch-observation'
@@ -47,8 +47,8 @@ it('preserves nonempty stage evidence and unknown sources through actual Unix RP
   time = 1170; renderer.terminalInteraction('keydown-dispatch', 80, 1090, {
     hostId: 'original-input-host', sessionId: 'original-input-session', runId: 'original-input-run', regionId: 'original-input-region', instanceId: 7
   })
-  time = 2900; renderer.terminalWrite(false, 'private-output', 1083.3, { ...terminalWriteContextFixture(), runId: 'exact-peak-run', cause: 'checkpoint' })
-  for (let i = 0; i < 40; i++) { time += 100; renderer.terminalWrite(false, new Uint8Array(1), time - 70, terminalWriteContextFixture()) }
+  time = 2900; renderer.terminalWrite(false, 'private-output', 1083.3, ...terminalWriteArgsFixture({ runId: 'exact-peak-run', cause: 'checkpoint' }))
+  for (let i = 0; i < 40; i++) { time += 100; renderer.terminalWrite(false, new Uint8Array(1), time - 70, ...terminalWriteArgsFixture()) }
   const callbacks: FrameRequestCallback[] = []
   const navigation = createTabSwitchObservation(() => time, () => 1000 + time,
     callback => { callbacks.push(callback); return callbacks.length }, () => {})

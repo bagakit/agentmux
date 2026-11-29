@@ -2,14 +2,14 @@
 import { expect, it } from 'vitest'
 import { createRendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { parseRendererPerformanceSnapshot } from '../../../packages/core/src/metrics'
-import { terminalWriteContextFixture } from '../../../packages/core/test/helpers/renderer-performance'
+import { terminalWriteArgsFixture } from '../../../packages/core/test/helpers/renderer-performance'
 
 it('retains a displaced current maximum, the first tied event, and deduplicates latest membership', () => {
   let mono = 0
   const recorder = createRendererPerformance(() => mono, () => 0)
-  mono = 1900; recorder.terminalWrite(false, '秘密', 83.3, terminalWriteContextFixture())
-  mono = 2000; recorder.terminalWrite(true, new Uint8Array(3), 183.3, { ...terminalWriteContextFixture(), cause: 'live' })
-  for (let i = 0; i < 8; i++) { mono += 100; recorder.terminalWrite(false, new Uint8Array(4), mono - 80, terminalWriteContextFixture()) }
+  mono = 1900; recorder.terminalWrite(false, '秘密', 83.3, ...terminalWriteArgsFixture())
+  mono = 2000; recorder.terminalWrite(true, new Uint8Array(3), 183.3, ...terminalWriteArgsFixture({ cause: 'live' }))
+  for (let i = 0; i < 8; i++) { mono += 100; recorder.terminalWrite(false, new Uint8Array(4), mono - 80, ...terminalWriteArgsFixture()) }
   const snapshot = parseRendererPerformanceSnapshot(recorder.snapshot()), events = snapshot.slowEvents
   expect(events).toHaveLength(5)
   expect(events.map(event => event.id)).toEqual([1, 7, 8, 9, 10])
@@ -50,9 +50,9 @@ it('snapshots detach retention flags, exact context and payload; terminal serial
   const recorder = createRendererPerformance(() => mono)
   const first = recorder.allocateTerminalInstance(), second = recorder.allocateTerminalInstance()
   expect(second).toBe(first + 1)
-  const context = { ...terminalWriteContextFixture(), instanceId: first }
-  mono = 80; recorder.terminalWrite(false, new Uint8Array(7), 0, context)
-  context.runId = 'changed-after-delivery'
+  const [owner, regionId, cause] = terminalWriteArgsFixture({ instanceId: first })
+  mono = 80; recorder.terminalWrite(false, new Uint8Array(7), 0, owner, regionId, cause)
+  owner.runId = 'changed-after-delivery'
   const snapshot = recorder.snapshot(), event = snapshot.slowEvents[0]!
   expect(snapshot.slowEvents).toHaveLength(1)
   expect(event.retainedAs).toEqual(['latest', 'current-peak'])
@@ -64,7 +64,7 @@ it('snapshots detach retention flags, exact context and payload; terminal serial
 it('rejects wrong or unbounded retention/context at the public strict owner without reading accessor payloads', () => {
   let mono = 0
   const recorder = createRendererPerformance(() => mono)
-  mono = 80; recorder.terminalWrite(false, 'x', 0, terminalWriteContextFixture())
+  mono = 80; recorder.terminalWrite(false, 'x', 0, ...terminalWriteArgsFixture())
   const snapshot = recorder.snapshot(), event = snapshot.slowEvents[0]!
   let invoked = 0
   const getter = { ...event.terminal! }; Object.defineProperty(getter, 'runId', { get: () => { invoked++; return 'private' }, enumerable: true })
