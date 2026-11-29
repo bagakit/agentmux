@@ -183,7 +183,9 @@
     "expired-window-repair": "apps/desktop/test/conversation-expired-window.test.tsx",
     "representative-resource-evidence": "apps/desktop/scripts/verify-representative-resource-gate.mjs",
     "composer-recall": "apps/desktop/test/composer-history-recall.integration.test.tsx",
-    "original-input-sources": "apps/desktop/test/composer-history-live-seed.test.tsx"
+    "original-input-sources": "apps/desktop/test/composer-history-live-seed.test.tsx",
+    "renderer-allocation-transport": "apps/desktop/test/performance-scene-allocations.mjs",
+    "composer-submission": "apps/desktop/test/composer-local-feedback.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -404,7 +406,8 @@
       "timeline-visible-range",
       "cli-reference",
       "expired-window-repair",
-      "composer-recall"
+      "composer-recall",
+      "composer-submission"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -420,8 +423,9 @@
       "focus-former-names",
       "cli-reference",
       "original-input-projection",
-      "representative-resource-evidence"
+      "representative-resource-evidence",
+      "renderer-allocation-transport"
     ]
   },
-  "revision": "c567411b6d899e456069987d765ff16e2d058bc8bcfd0c5cbf928272a1ee6672"
+  "revision": "43116e7ebbb92de5eb0d25aa7b9b789f1eed3bd6f1b60bd06f66b28b8d490957"
 }
