@@ -7,6 +7,16 @@ import { aliases, installedDependency, root } from '../scripts/fixtures/settings
 const evidence = process.env.AGENTMUX_SETTINGS_RUNTIME_TEST_RECEIPT
 const mutant = process.env.AGENTMUX_SETTINGS_RUNTIME_MUTANT
 const runtimeEdits = {
+  'executor-probe-scope': {
+    file: 'HostExecutorProbe.tsx',
+    before: 'result.providerId !== providerId',
+    after: 'false'
+  },
+  'executor-probe-workspace': {
+    file: 'HostExecutorProbe.tsx',
+    before: 'key={workspacePath}',
+    after: 'key="fixed"'
+  },
   'provider-structured-choices': {
     file: 'ProviderComparisonPane.tsx',
     before: "choice => choice.id !== 'terminal'",
@@ -41,7 +51,7 @@ const runtimeEdits = {
 const edit = mutant ? runtimeEdits[mutant as keyof typeof runtimeEdits] : undefined
 if (mutant && !edit) throw Error('Unknown Runtime Settings input mutation')
 const owners = new Set([
-  'AgentSettingsPane.tsx', 'HostExecutorSettings.tsx', 'ProviderComparisonPane.tsx', 'ProviderHooksPane.tsx', 'HostSettingsPane.tsx',
+  'AgentSettingsPane.tsx', 'HostExecutorSettings.tsx', 'HostExecutorProbe.tsx', 'ProviderComparisonPane.tsx', 'ProviderHooksPane.tsx', 'HostSettingsPane.tsx',
   'HostProjectsPane.tsx', 'HostTailcatListenerFields.tsx', 'MeshNetworkSettings.tsx', 'MeshPeerPairing.tsx',
   'NetworkNodeSettingsPane.tsx', 'RemoteRoutesPane.tsx'
 ])
@@ -51,7 +61,10 @@ const hash = (source: string) => createHash('sha256').update(source).digest('hex
 export default defineConfig({
   root,
   define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
-  resolve: { alias: aliases },
+  resolve: { alias: [
+    { find: '@agentmux/terminal-semantics/headless', replacement: resolve(root, 'packages/terminal-semantics/dist/headless.js') },
+    ...aliases
+  ] },
   plugins: [{
     name: 'settings-inputs-runtime-product-source',
     enforce: 'pre',
@@ -73,7 +86,7 @@ export default defineConfig({
   test: {
     setupFiles: [resolve(root, 'vitest.setup.ts')],
     include: [
-      'settings-product-polish', 'settings-executor-creation', 'settings-host-registration-drafts', 'provider-comparison-pane', 'executor-hook-maintenance',
+      'host-executor-probe', 'settings-product-polish', 'settings-executor-creation', 'settings-host-registration-drafts', 'provider-comparison-pane', 'executor-hook-maintenance',
       'host-tailcat-settings', 'tailcat-connection-draft', 'mesh-settings', 'network-node-settings', 'remote-routes'
     ].map(test => 'apps/desktop/test/' + test + '.test.tsx'),
     maxWorkers: 1,

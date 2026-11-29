@@ -238,7 +238,8 @@
     "retained-activity-cost": "apps/desktop/test/retained-activity-cost.test.tsx",
     "retained-status-motion": "apps/desktop/test/semantic-icon-activity-observation.test.tsx",
     "mounted-input-release": "apps/desktop/test/session-pane-retention.test.tsx",
-    "terminal-search-visibility": "apps/desktop/test/terminal-search-visibility.test.tsx"
+    "terminal-search-visibility": "apps/desktop/test/terminal-search-visibility.test.tsx",
+    "host-executor-probe": "apps/desktop/test/host-executor-probe.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -363,7 +364,8 @@
       "terminal-osc-framing",
       "activity-reading-demand",
       "retained-activity-cost",
-      "terminal-search-visibility"
+      "terminal-search-visibility",
+      "host-executor-probe"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -541,7 +543,8 @@
       "activity-reading-demand",
       "retained-activity-cost",
       "retained-status-motion",
-      "terminal-search-visibility"
+      "terminal-search-visibility",
+      "host-executor-probe"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -575,5 +578,5 @@
       "terminal-search-visibility"
     ]
   },
-  "revision": "3aac83330b3d4ba75a47f43061a60d4e6f2fa633da21dcabacf28ee88c44b9d9"
+  "revision": "25ed5bb444f982a19992ba9d535936f13c80427a4fc198188a682e8e678d0526"
 }

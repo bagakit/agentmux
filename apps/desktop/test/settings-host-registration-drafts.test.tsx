@@ -19,7 +19,7 @@ beforeEach(async () => {
   config = await api.config.get()
   const catalog = await api.providers.list()
   owner = new AgentMuxHostExecutorOwner({ path: join(directory, 'executors.json'), runtimeId: 'controlled-runtime', catalog: () => catalog })
-  useAppStore.setState({ config, providerCatalog: catalog, activeWorkspaceId: null, hostExecutorInventories: {},
+  useAppStore.setState({ config, providerCatalog: catalog, providerCatalogsByHost: { local: catalog }, activeWorkspaceId: null, hostExecutorInventories: {},
     detectExecutors: vi.fn(async () => {}), discoverHostExecutors: vi.fn(async () => {}) })
   receipt = undefined
   let first = true
