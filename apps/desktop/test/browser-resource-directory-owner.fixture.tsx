@@ -306,3 +306,26 @@ it('reads a long native title and an ordinary neighbor from the original standal
     expect(JSON.parse(await readFile(registry, 'utf8'))).toEqual(saved)
   } finally { await host.stop() }
 })
+
+it('original browser continuity keeps adjacent targets discoverable for long live and saved addresses', async () => {
+  const graph = savedGraph(2)
+  const address = 'https://fixture.invalid/document?source=' + 'x'.repeat(9000)
+  const cold = graph.resources['region:region-0'] as { url: string }
+  cold.url = address
+  const f = await fixture(graph)
+  await f.manager.create('live', address, 'workspace', 'original')
+  const server = new AgentMuxControlServer({ socketPath: join(f.directory, 'targets.sock'), coreClients: () => [], execute: f.execute })
+  try {
+    await server.start()
+    const reply = await runDirectoryCli(server.path, 'workspace')
+    expect(reply.exit, reply.stderr).toBe(0)
+    const result = parseBrowserTargetsResult(objectCliReceipt(JSON.parse(reply.stdout)).result)
+    expect(result.coverage).toBe('complete')
+    for (const id of ['live', 'cold-0']) {
+      expect(result.targets.find(row => row.id === id)).toMatchObject({ url: '', warning: expect.stringContaining('address') })
+    }
+    expect(result.targets.find(row => row.id === 'cold-1')?.url).toBe('https://fixture.invalid/cold-1')
+    expect(f.views[0]!.webContents.getURL()).toBe(address)
+    expect(cold.url).toBe(address)
+  } finally { await server.stop() }
+})
