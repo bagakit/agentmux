@@ -77,7 +77,8 @@
     "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts",
     "hook-launch-reentry": "packages/core/test/hook-launch-reentry.test.ts",
     "native-read-policy": "packages/core/test/provider-hook-activation.test.ts",
-    "passive-hook-load": "packages/core/test/launch-scoped-hook.test.ts"
+    "passive-hook-load": "packages/core/test/launch-scoped-hook.test.ts",
+    "input-correlation": "packages/core/test/performance-input-correlation.test.ts"
   },
   "coverage": {
     "performance": [
@@ -114,7 +115,8 @@
       "hosted-exact-read",
       "hook-launch-reentry",
       "native-read-policy",
-      "passive-hook-load"
+      "passive-hook-load",
+      "input-correlation"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -141,7 +143,8 @@
       "launch-option-precedence",
       "managed-account-preflight",
       "hosted-input-owner",
-      "hosted-exact-read"
+      "hosted-exact-read",
+      "input-correlation"
     ],
     "disk": [
       "session-metadata-cas",
@@ -176,5 +179,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "3422804985d3fc4228acf61a283de82a2f5f1328f48f338ed4f3ea30f907c3db"
+  "revision": "99e041f54780a5797ea26b51f52dd0e2dbd6d6b776d138ce758a5cccb3f715e9"
 }

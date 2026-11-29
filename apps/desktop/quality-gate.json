@@ -219,7 +219,8 @@
     "session-event-admission": "apps/desktop/test/rejected-agent-status-performance.test.tsx",
     "session-event-routing": "apps/desktop/test/renderer-session-events.test.ts",
     "session-recovery-projection": "apps/desktop/test/continuity-projection.test.tsx",
-    "hidden-session-presentation": "apps/desktop/test/hidden-session-presentation.test.tsx"
+    "hidden-session-presentation": "apps/desktop/test/hidden-session-presentation.test.tsx",
+    "input-correlation": "apps/desktop/test/terminal-input-performance.test.ts"
   },
   "coverage": {
     "performance": [
@@ -332,7 +333,8 @@
       "session-event-admission",
       "session-event-routing",
       "session-recovery-projection",
-      "hidden-session-presentation"
+      "hidden-session-presentation",
+      "input-correlation"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -494,7 +496,8 @@
       "pinned-reader-cost",
       "session-event-admission",
       "session-event-routing",
-      "hidden-session-presentation"
+      "hidden-session-presentation",
+      "input-correlation"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -522,5 +525,5 @@
       "session-recovery-projection"
     ]
   },
-  "revision": "5131f091f302726f75d0ae0bc84f608832c962fe664f986a9dc30f7607304201"
+  "revision": "a07e82d4c67482014c51463ad501040f90b3f68b7d14725a20ec890b06f60838"
 }
