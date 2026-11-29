@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { useAppStore } from '../src/renderer/src/store'
-import * as tabs from '../src/renderer/src/lib/workbench-tabs'
+import * as displayName from '@agentmux/client-ui/display-name'
 import * as topics from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { createSessionViewModeSelector } from '../src/renderer/src/lib/session-presentation'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -29,12 +29,14 @@ async function unrelatedUpdates() {
 it('retained Composer avoids unrelated prompt and topic walks while own drafts and prompts stay fresh', async () => {
   const own = timeline('agent-1')
   useAppStore.setState({ sessions: [composerSession(), composerSession('other')], timelines: { 'agent-1': own },
-    viewModes: { 'agent-1': 'terminal' }, scratchTopicSnapshots: {} })
-  const prompt = vi.spyOn(tabs, 'firstPromptFromTimeline'), catalog = vi.spyOn(topics, 'scratchTopicsForConfig')
-  await dom.render(<AgentSessionComposer sessionId="agent-1" visible={false} />)
+    viewModes: {}, scratchTopicSnapshots: {} })
+  const prompt = vi.spyOn(displayName, 'firstPromptFromTimeline'), catalog = vi.spyOn(topics, 'scratchTopicsForConfig')
+  const show = (visible: boolean) => dom.render(<AgentSessionComposer sessionId="agent-1" visible={visible} />)
+  await show(true)
   expect(dom.container.querySelector('[contenteditable="true"]')).not.toBeNull()
   expect(prompt.mock.calls.length).toBeGreaterThan(0)
   expect(catalog.mock.calls.length).toBeGreaterThan(0)
+  await show(false)
   prompt.mockClear(); catalog.mockClear()
   await unrelatedUpdates()
   expect(prompt).not.toHaveBeenCalled()
@@ -44,6 +46,8 @@ it('retained Composer avoids unrelated prompt and topic walks while own drafts a
   own.items.push(timeline('agent-1', 'Original first prompt').items[0]!)
   own.revision++
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines }, agentComposerDrafts: { 'agent-1': 'New draft' } })))
+  expect(prompt).not.toHaveBeenCalled()
+  await show(true)
   expect(dom.container.querySelector('.composer-agent-identity button')?.getAttribute('aria-label')).toContain('Original first prompt')
   expect(prompt).toHaveBeenCalled()
   expect(dom.draft()).toBe('New draft')
@@ -55,7 +59,7 @@ it('retained Composer avoids unrelated prompt and topic walks while own drafts a
 it('mounted Pane keeps speaker derivation scoped while related names and histories invalidate', async () => {
   useAppStore.setState({ sessions: [composerSession(), composerSession('other')], timelines: { 'agent-1': timeline('agent-1', 'Own first prompt') },
     viewModes: { 'agent-1': 'activity' }, scratchTopicSnapshots: {} })
-  const prompt = vi.spyOn(tabs, 'firstPromptFromTimeline')
+  const prompt = vi.spyOn(displayName, 'firstPromptFromTimeline')
   await dom.render(<SessionPane sessionId="agent-1" surfaceKind="agent" visible interactiveResize={false} linkOrigin={{ workspaceId: 'workspace' }} />)
   expect(dom.container.querySelector('.agent-input-stack')).not.toBeNull()
   expect(prompt.mock.calls.length).toBeGreaterThan(0)
@@ -99,23 +103,29 @@ it('mounted Composer follows its original host, path and fresh hashed-directory 
   const scratch = { ...composerConfig.workspaces[0]!, id: '__scratch__', path: _hygiene_fixturePath("private/.agentmux/scratch") }
   const moved = { ...composerConfig.workspaces[0]!, id: 'moved', path: _hygiene_fixturePath("moved") }
   const path = _hygiene_fixturePath("private/.agentmux/motes/0123456789abcdef")
-  useAppStore.setState({ config: { ...composerConfig, workspaces: [...composerConfig.workspaces, moved, scratch] },
+  useAppStore.setState({ config: { ...composerConfig, messageToolInitialLayout: 'two-line', workspaces: [...composerConfig.workspaces, moved, scratch] },
     lastActiveFileByWorkspace: { workspace: _hygiene_fixturePath("repo/original.ts"), moved: _hygiene_fixturePath("moved/updated.ts"), __scratch__: `${path}/SOUL.md` },
     scratchTopicSnapshots: {}, viewModes: { 'agent-1': 'terminal' } })
-  await dom.render(<AgentSessionComposer sessionId="agent-1" visible={false} />)
+  const show = (visible: boolean) => dom.render(<AgentSessionComposer sessionId="agent-1" visible={visible} />)
+  await show(true)
+  await show(false)
   const reference = () => dom.container.querySelector('button[aria-label^="Reference /"]')?.getAttribute('aria-label')
   expect(reference()).toBe(("Reference " + _hygiene_fixturePath("repo/original.ts")))
   await act(async () => useAppStore.setState({ sessions: [{ ...composerSession(), workspacePath: moved.path }] }))
+  expect(reference()).not.toBe("Reference " + _hygiene_fixturePath("repo/original.ts"))
+  await show(true)
   expect(reference()).toBe(("Reference " + _hygiene_fixturePath("moved/updated.ts")))
   await act(async () => useAppStore.setState({ sessions: [{ ...composerSession(), hostId: 'remote', workspacePath: moved.path }] }))
   expect(reference()).toBeUndefined()
   await act(async () => useAppStore.setState({ sessions: [{ ...composerSession(), workspacePath: path }] }))
   expect(reference()).toBeUndefined()
+  await show(false)
   await act(async () => useAppStore.setState({ scratchTopicSnapshots: { __scratch__: {
     scope: JSON.stringify(['local', scratch.path]), revision: 1, reading: false, error: null,
     topics: [{ id: 'launcher:original', title: 'Mote', summary: '', directoryPath: 'original', topicPath: 'original/topic.md',
       collaborators: [], kind: 'mote', confirmedDirectoryPaths: [path] }]
   } } }))
+  await show(true)
   expect(reference()).toBe(`Reference ${path}/SOUL.md`)
   expect(dom.draft()).toBe('Keep my draft')
 })
