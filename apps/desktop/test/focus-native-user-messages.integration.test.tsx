@@ -342,6 +342,61 @@ it('explicit continuation rotates the full public window only after releasing th
   h.verifyNoRuntime()
 }, 20_000)
 
+it.each(['Home', 'End'])('restores visible keyboard focus with %s after scrolling away from the focused endpoint', async key => {
+  const h = await fixture(Array.from({ length: 200 }, (_, i) => record(`row-${i}`, `Record ${i}`)))
+  await h.show(); await h.windowSize(100)
+  // happy-dom has no layout. Deliver differently sized rows through the real
+  // virtualizer's observer and use its rendered extent as the scroll range.
+  vi.stubGlobal('ResizeObserver', class extends ResizeObserver {
+    constructor(private readonly deliver: ResizeObserverCallback) { super(deliver) }
+    override observe(target: Element, options?: ResizeObserverOptions) {
+      if (!(target instanceof HTMLElement) || !target.matches('.recent-focus__input-list [role="listitem"]')) return super.observe(target, options)
+      const size = { inlineSize: 300, blockSize: Number(target.dataset.index) % 2 ? 56 : 32 }
+      queueMicrotask(() => {
+        if (target.isConnected) this.deliver([{ target, contentRect: new DOMRect(0, 0, size.inlineSize, size.blockSize),
+          borderBoxSize: [size], contentBoxSize: [size], devicePixelContentBoxSize: [size] }], this)
+      })
+    }
+  })
+  await h.readInputs()
+  const list = recordList()
+  Object.defineProperties(list, {
+    clientHeight: { value: 120 },
+    scrollHeight: { get: () => parseFloat((list.firstElementChild as HTMLElement).style.height) }
+  })
+  const scroll = (top: number) => act(async () => {
+    list.scrollTop = top
+    list.dispatchEvent(new Event('scroll'))
+  })
+  const rowTop = (button: HTMLElement) => parseFloat(button.parentElement!.style.top) - list.scrollTop
+  const [first, second, third] = recordButtons()
+  expect([rowTop(second!) - rowTop(first!), rowTop(third!) - rowTop(second!)]).toEqual([32, 56])
+  await scroll(39)
+  expect(second!.dataset.recordRawId).toBe('row-101')
+  expect(rowTop(second!)).toBe(-7)
+  await earlier(h, 200)
+  expect(second!.isConnected).toBe(true)
+  expect(second!.dataset.recordRawId).toBe('row-101')
+  expect(rowTop(second!)).toBe(-7)
+  const reads = h.read.mock.calls.length
+  await scroll(key === 'Home' ? 0 : list.scrollHeight - list.clientHeight)
+  const endpoint = recordButtons().at(key === 'Home' ? 0 : -1)!
+  expect(endpoint.dataset.recordRawId).toBe(key === 'Home' ? 'row-0' : 'row-199')
+  await act(async () => endpoint.focus())
+  await scroll(2500)
+  expect(document.activeElement).toBe(endpoint)
+  expect(Math.abs(rowTop(endpoint))).toBeGreaterThan(list.clientHeight)
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  await act(async () => { endpoint.dispatchEvent(event) })
+  // happy-dom's scrollTo updates scrollTop without delivering a scroll event.
+  await act(async () => { list.dispatchEvent(new Event('scroll')) })
+  expect(event.defaultPrevented).toBe(true)
+  expect(document.activeElement).toBe(endpoint)
+  expect(rowTop(endpoint)).toBe(key === 'Home' ? 0 : list.clientHeight - 56)
+  expect(h.read).toHaveBeenCalledTimes(reads)
+  h.verifyNoRuntime()
+})
+
 it('a focused record remains reachable across scroll, keyboard traversal and prepend until its source changes', async () => {
   const h = await fixture(Array.from({ length: 230 }, (_, i) => record(`key-${i}`, `Keyboard input ${i}`)))
   await h.show(); await h.windowSize(100); await h.readInputs()
@@ -365,7 +420,9 @@ it('a focused record remains reachable across scroll, keyboard traversal and pre
   await key('Tab', 229)
   await key('Tab', 228, true)
   await key('Home', 130)
+  const scroll = vi.spyOn(list, 'scrollTo')
   await key('ArrowDown', 131)
+  expect(scroll).not.toHaveBeenCalled()
   const focused = document.activeElement
   const middle = await scrollRecords(46)
   expect(document.activeElement).toBe(focused)
