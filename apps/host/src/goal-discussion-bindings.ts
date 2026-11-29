@@ -34,11 +34,12 @@ export function readGoalDiscussionBinding(graph: AgentMuxSpatialGraph, goalId: s
 }
 const noGoals: readonly string[] = []
 export type GoalDiscussionLauncherReference = { goalId: string; binding: GoalDiscussionBinding }
-const indexes = new WeakMap<AgentMuxSpatialGraph['resources'], { recipients: Map<string, readonly string[]>; sessions: Map<string, readonly string[]>; launchers: Map<string, readonly GoalDiscussionLauncherReference[]> }>()
+type SessionBindings = { hostId: string; agentSessionId: string; bindings: string[] }
+const indexes = new WeakMap<AgentMuxSpatialGraph['resources'], { recipients: Map<string, readonly string[]>; sessions: Map<string, SessionBindings>; launchers: Map<string, readonly GoalDiscussionLauncherReference[]> }>()
 function bindingIndex(graph: AgentMuxSpatialGraph) {
   let index = indexes.get(graph.resources)
   if (!index) {
-    const recipients = new Map<string, string[]>(), sessions = new Map<string, string[]>(), launchers = new Map<string, GoalDiscussionLauncherReference[]>()
+    const recipients = new Map<string, string[]>(), sessions = new Map<string, SessionBindings>(), launchers = new Map<string, GoalDiscussionLauncherReference[]>()
     for (const [key, value] of Object.entries(graph.resources)) {
       if (!key.startsWith('owned:goal-discussion:')) continue
       let binding: GoalDiscussionBinding
@@ -52,7 +53,10 @@ function bindingIndex(graph: AgentMuxSpatialGraph) {
       const target = JSON.stringify([binding.tabId, binding.regionId, recipient.hostId, recipient.agentSessionId])
       recipients.set(target, [...recipients.get(target) ?? [], goalId])
       const session = JSON.stringify([recipient.hostId, recipient.agentSessionId])
-      sessions.set(session, [...sessions.get(session) ?? [], JSON.stringify([goalId, binding.tabId, binding.regionId])])
+      const entry = sessions.get(session)
+      const occurrence = JSON.stringify([goalId, binding.tabId, binding.regionId])
+      if (entry) entry.bindings.push(occurrence)
+      else sessions.set(session, { ...recipient, bindings: [occurrence] })
     }
     index = { recipients, sessions, launchers }; indexes.set(graph.resources, index)
   }
@@ -64,9 +68,17 @@ export function goalDiscussionGoalsForRecipient(graph: AgentMuxSpatialGraph | nu
 }): readonly string[] {
   return graph ? bindingIndex(graph).recipients.get(JSON.stringify([target.tabId, target.regionId, target.hostId, target.agentSessionId])) ?? noGoals : noGoals
 }
-/** Only a notification fingerprint; canonical records remain in the same Core graph. */
-export function goalDiscussionSessionBindings(graph: AgentMuxSpatialGraph | null, hostId: string, agentSessionId: string): readonly string[] {
-  return graph ? bindingIndex(graph).sessions.get(JSON.stringify([hostId, agentSessionId])) ?? noGoals : noGoals
+/** Notify both former and current recipients, including a move between occurrences. */
+export function visitChangedGoalDiscussionSessions(before: AgentMuxSpatialGraph | null, after: AgentMuxSpatialGraph | null,
+  visit: (hostId: string, agentSessionId: string) => void): void {
+  const prior = before && bindingIndex(before).sessions, next = after && bindingIndex(after).sessions
+  for (const [key, original] of prior ?? []) {
+    const current = next?.get(key)
+    if (current && original.bindings.length === current.bindings.length &&
+      original.bindings.every((value, index) => value === current.bindings[index])) continue
+    visit(original.hostId, original.agentSessionId)
+  }
+  for (const [key, current] of next ?? []) if (!prior?.has(key)) visit(current.hostId, current.agentSessionId)
 }
 /** The saved recipient never follows a later occupant of the same Region. */
 export function resolveGoalDiscussionBinding(graph: AgentMuxSpatialGraph, binding: GoalDiscussionBinding) {

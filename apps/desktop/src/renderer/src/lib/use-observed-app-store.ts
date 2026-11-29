@@ -1,4 +1,4 @@
-import { goalDiscussionSessionBindings, readGoalDiscussionBinding } from '@agentmux/host/goal-discussion-bindings'
+import { readGoalDiscussionBinding, visitChangedGoalDiscussionSessions } from '@agentmux/host/goal-discussion-bindings'
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { configValuesEqual } from '../../../shared/config-edit'
@@ -249,18 +249,17 @@ function notify(current: State, previous: State): void {
     if (ids) ids.forEach(addDiscussion)
     else changedKeys(previous.demands, current.demands, addDiscussion)
   }
-  if (graph?.resources !== beforeGraph?.resources) {
-    const before = sessionPresentationById(previous.sessions), after = sessionPresentationById(current.sessions)
-    for (const id of scopesBySession.keys()) {
-      const old = before.get(id), next = after.get(id)
-      const original = old?.kind === 'agent' ? goalDiscussionSessionBindings(beforeGraph, old.control.hostId, old.control.agentSessionId) : []
-      const actual = next?.kind === 'agent' ? goalDiscussionSessionBindings(graph, next.control.hostId, next.control.agentSessionId) : []
-      if (original.length === actual.length && original.every((value, index) => value === actual[index])) continue
-      for (const scope of scopesBySession.get(id) ?? []) {
-        const kind = listenersByScope.get(scope)?.kind
-        if (kind === 'sessionPane' || kind === 'terminal') changed.add(scope)
+  if (scopesBySession.size && graph?.resources !== beforeGraph?.resources) {
+    // Removed or replaced Session identities are handled by the Session publication below.
+    visitChangedGoalDiscussionSessions(beforeGraph, graph, (hostId, agentSessionId) => {
+      for (const row of agentSessionPresentationIndex(current.sessions).get(agentSessionId) ?? []) {
+        if (row.control.hostId !== hostId || row.control.agentSessionId !== agentSessionId) continue
+        for (const scope of scopesBySession.get(row.id) ?? []) {
+          const kind = listenersByScope.get(scope)?.kind
+          if (kind === 'sessionPane' || kind === 'terminal') changed.add(scope)
+        }
       }
-    }
+    })
   }
   // Shared capabilities/configuration remain live when hidden. Only visible primary
   // Pane autofocus reads navigation facts; Composer and hidden Pane do not.
