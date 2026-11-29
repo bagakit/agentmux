@@ -1,9 +1,11 @@
 import { fixtureIso as _hygiene_fixtureIso, fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act, createElement } from 'react'
+import * as floating from '@floating-ui/dom'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentSessionHistoryPage } from '@agentmux/core'
+import { jsonl, nativeHistoryFixture } from '../../../packages/core/test/fixtures/native-history-session'
+import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import type { SessionSnapshot, WorkspaceRecord } from '../src/shared/contracts'
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from '../src/renderer/src/lib/agent-focus'
 import { api } from '../src/renderer/src/lib/api'
@@ -15,6 +17,8 @@ import { deriveRetainedFocusProjects, focusProjectMembers, retainedFocusProjectV
 import { historySourcesReader } from './helpers/startup-observation-api-fixture'
 import * as Avatars from '../src/renderer/src/components/AgentAvatar'
 
+// Observe the virtual reference passed to the actual positioning engine.
+vi.mock('@floating-ui/dom', async importOriginal => ({ ...await importOriginal<typeof import('@floating-ui/dom')>() }))
 // Only PTY painting is isolated. Global, original Timeline/reader, Store,
 // Original project components, SessionPane and shared Markdown remain real.
 vi.mock('../src/renderer/src/components/TerminalView', () => ({
@@ -39,11 +43,7 @@ function history(sessionId: string, projectId: string, name: string, at: number,
   return { sessionId, focusedAt: at, identity: { name: `Observed ${sessionId}`, kind: 'agent', providerId: 'generic', hostId: 'local',
     workspacePath: (_hygiene_fixturePath("observed/") + (projectId) + ""), project: { id: projectId, name }, ...extra } }
 }
-function nativePage(id: string): AgentSessionHistoryPage {
-  return { agentSessionId: id, source: { providerId: 'generic', nativeSessionId: `retention-native-${id}` },
-    items: id === 'live' ? [{ id: 'record-live', kind: 'user-message', startedAt: NOW - 1000,
-      contentParts: [{ kind: 'text', text: 'Keep this original native message selected.' }] }] : [], nextCursor: null }
-}
+const closes: Array<() => unknown | Promise<unknown>> = []
 const key = (hostId: string, projectId: string) => JSON.stringify([hostId, projectId])
 function boardLanes(): HTMLElement[] {
   return [...container!.querySelectorAll<HTMLElement>('.focus-project-board__live .focus-project-lanes__row')]
@@ -75,9 +75,15 @@ async function search(value: string): Promise<void> {
   expect(input).not.toBeNull()
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
 }
-function readCounts(): number[] {
-  return [api.sessions.historyPage, api.sessions.observeHistory, api.sessions.historySources, api.sessions.timeline,
-    api.workspaces.listBranches, api.workspaces.appearance, api.scratch.listTopics, api.ui.readPastedImage, api.files.read].map(fn => vi.mocked(fn).mock.calls.length)
+function readCounts() {
+  return {
+    timeline: vi.mocked(api.sessions.timeline).mock.calls.map(([ref]) => [ref.hostId, ref.agentSessionId]),
+    appearances: vi.mocked(api.workspaces.appearance).mock.calls.map(call => [...call]),
+    other: [api.sessions.historyPage, api.sessions.observeHistory, api.sessions.historySources,
+      api.workspaces.listBranches, api.scratch.listTopics, api.ui.readPastedImage, api.files.read,
+      api.conversation.readAgentConversation, api.conversation.readConversationChanges,
+      api.conversation.observeConversation, api.conversation.releaseConversationView].map(fn => vi.mocked(fn).mock.calls.length)
+  }
 }
 
 beforeEach(async () => {
@@ -96,11 +102,9 @@ beforeEach(async () => {
     agentComposerDrafts: { live: 'Original unsent draft' }
   }, true)
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
-  vi.spyOn(api.sessions, 'historyPage').mockImplementation(async control => nativePage(control.agentSessionId))
+  vi.spyOn(api.sessions, 'historyPage'); vi.spyOn(api.sessions, 'observeHistory')
+  for (const method of ['readAgentConversation', 'readConversationChanges', 'observeConversation', 'releaseConversationView'] as const) vi.spyOn(api.conversation, method)
   vi.spyOn(api.sessions, 'timeline').mockImplementation(async control => ({ agentSessionId: control.agentSessionId, revision: 0, items: [] }))
-  vi.spyOn(api.sessions, 'observeHistory').mockImplementation(async (control) => ({
-    agentSessionId: control.agentSessionId, source: nativePage(control.agentSessionId).source, dispose: vi.fn()
-  }))
   vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: _hygiene_fixturePath("current") })
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'repository', icon: null })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
@@ -111,9 +115,10 @@ beforeEach(async () => {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount())
   await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))
+  for (const close of closes.splice(0).reverse()) await close()
   root = undefined; container?.remove(); container = undefined
   document.getElementById('agentmux-window-overlay-host')?.remove(); window.getSelection()?.removeAllRanges()
-  useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  useAppStore.setState(initial, true); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
 it('shows original saved tasks before the startup directory resolves, then yields to current Session cards without input or recovery', async () => {
@@ -131,11 +136,12 @@ it('shows original saved tasks before the startup directory resolves, then yield
   expect([...localTasks.querySelectorAll<HTMLElement>('[data-saved-focus-session]')].map(node => node.dataset.savedFocusSession)).toEqual(['same-sid', 'second-task'])
   expect(container!.querySelector('[aria-label="Saved tasks in Other Host project"]')?.textContent).toContain('Other Host original task')
   expect(localTasks.querySelectorAll('.focus-saved-task')).toHaveLength(2)
-  expect(localTasks.closest('.focus-project-lanes__groups')).not.toBeNull()
+  expect(localTasks.closest<HTMLElement>('[data-observed-project]')?.dataset.projectKey).toBe(key('local', 'startup'))
   const pendingCard = localTasks.querySelector('[data-saved-focus-session="second-task"]')!
   expect(container!.querySelectorAll('.focus-context[data-session-id]')).toHaveLength(0)
   const counts = readCounts()
-  await click(container!.querySelector('[data-recent-project]')!)
+  await act(async () => pendingCard.querySelector('button')!.focus())
+  await click(localTasks.closest('[data-observed-project]')!.querySelector('[data-recent-project]')!)
   expect(readCounts()).toEqual(counts)
   expect(useAppStore.getState().agentFocus).toBe(original.agentFocus)
   expect(useAppStore.getState().tabs).toBe(original.tabs)
@@ -208,28 +214,28 @@ it('shows one real source-read indicator, settles errors and retry, and reads th
   for (const method of ['launchAgent', 'resume', 'recover', 'stop', 'write', 'paste'] as const) expect(api.sessions[method]).not.toHaveBeenCalled()
 })
 
-it('keeps saved card bodies asleep through parent minute clocks, unrelated bytes, source reads and partial arrival', async () => {
+it('keeps saved card bodies asleep through live timeline ticks, unrelated bytes, source reads and partial arrival', async () => {
   const avatar = vi.spyOn(Avatars, 'ResolvedAgentAvatar')
-  const clocks: Array<() => void> = [], interval = globalThis.setInterval
-  vi.spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void, ms: number, ...args: unknown[]) => {
-    if (ms === 60_000) clocks.push(callback)
-    return interval(callback, ms, ...args)
-  }) as typeof setInterval)
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   vi.mocked(api.sessions.historySources).mockImplementation(() => new Promise(() => {}) as never)
   const entries = Array.from({ length: 80 }, (_, index) => history(`saved-${index}`, 'startup', 'Startup project', NOW - (index + 1) * 1000))
   await mount([agent('unrelated-live', _hygiene_fixturePath('elsewhere'))], [workspace('startup', 'Startup project', _hygiene_fixturePath('startup'))], entries)
   const renders = () => avatar.mock.calls.filter(([props]) => props.label.startsWith('Observed saved-')).length
   const baseline = renders(), cards = [...container!.querySelectorAll('[data-saved-focus-session]')], reads = readCounts()
-  expect(baseline).toBe(80); expect(clocks.length).toBeGreaterThan(0)
+  expect(baseline).toBe(80)
+  const playhead = () => container!.querySelector<HTMLElement>('.recent-focus__playhead--ruler')?.dataset.now
+  expect(playhead()).toBe(String(NOW))
   for (let index = 0; index < 8; index++) {
     vi.mocked(Date.now).mockReturnValue(NOW + (index + 1) * 60_000)
-    await act(async () => { for (const tick of clocks) tick() })
+    await act(async () => { vi.advanceTimersByTime(60_000) })
+    expect(playhead()).toBe(String(Date.now()))
     await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => ({ ...session, latestOutputBytes: session.latestOutputBytes + 1 })),
       timelines: { ...state.timelines, unrelated: { agentSessionId: 'unrelated', revision: index + 1, items: [] } } })))
   }
   expect(renders()).toBe(baseline)
   expect([...container!.querySelectorAll('[data-saved-focus-session]')]).toEqual(cards)
   expect(readCounts()).toEqual(reads)
+  await act(async () => cards[1]!.querySelector('button')!.focus())
   await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, agent('saved-0', _hygiene_fixturePath('startup'))] })))
   expect(container!.querySelector('[data-session-id="saved-0"]')).not.toBeNull()
   expect(container!.querySelector('[data-saved-focus-session="saved-0"]')).toBeNull()
@@ -271,7 +277,12 @@ it('keeps interrupted and retained project entry points together with the origin
   await mount(sessions,[workspace('current','Current project',_hygiene_fixturePath("current")),workspace('offline','Offline project',_hygiene_fixturePath("offline"))],entries)
   expect(boardLanes().map(row=>row.dataset.projectKey).sort()).toEqual([key('local','current'),key('local','offline')].sort())
   const original=container!.querySelector('[data-session-id="live"]'),offline=boardLanes().find(row=>row.dataset.projectId==='offline')!
-  expect(offline.querySelectorAll('.focus-context[data-session-id]')).toHaveLength(2);expect(offline.textContent).toContain('Run interrupted')
+  expect(offline.querySelectorAll('.focus-context[data-session-id]')).toHaveLength(2);expect(offline.textContent).toContain('Recovery unconfirmed')
+  for (const id of ['off-one', 'off-two']) {
+    const card = offline.querySelector(`[data-session-id="${id}"]`)
+    expect(card?.getAttribute('data-bucket')).toBe('idle')
+    expect(card?.getAttribute('aria-description')).toContain('Run interrupted · Cause unknown')
+  }
   expect(retainedRows().map(row=>row.dataset.retainedProject)).toEqual([key('local','past')]);const before=useAppStore.getState()
   await click(button('Retained projects'));expect(retainedRow('local','past').title).toContain('old-branch')
   expect(container!.querySelector('[data-session-id="live"]')).toBe(original);expect(useAppStore.getState().sessions).toBe(sessions);expect(useAppStore.getState().agentFocus).toBe(before.agentFocus);expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
@@ -318,23 +329,27 @@ it('retains only recorded Agent Host/Project facts without inventing current car
   expect(api.sessions.recover).not.toHaveBeenCalled(); expect(api.sessions.launchAgent).not.toHaveBeenCalled()
 })
 
-it('isolates project filtering and offline ownership across Hosts with identical project IDs and paths', async () => {
+it('isolates same-path projects and identical retained project IDs across Hosts', async () => {
   const sessions = [agent('local-off', _hygiene_fixturePath("same/repo"), 'local', true), agent('other-off', _hygiene_fixturePath("same/repo"), 'other', true)]
   const entries = [history('past-local', 'same-past-id', 'Same past', NOW - 3 * DAY), history('past-other', 'same-past-id', 'Same past', NOW - 4 * DAY, { hostId: 'other' })]
-  await mount(sessions, [workspace('same-id', 'Same project', _hygiene_fixturePath("same/repo")), workspace('same-id', 'Same project', _hygiene_fixturePath("same/repo"), 'other')], entries)
+  await mount(sessions, [workspace('same-id', 'Same project', _hygiene_fixturePath("same/repo")), workspace('remote-id', 'Same project', _hygiene_fixturePath("same/repo"), 'other')], entries)
   expect(boardLanes()).toHaveLength(2); expect(new Set(boardLanes().map(row => row.dataset.laneId)).size).toBe(2)
-  expect(boardLanes().map(row => row.dataset.projectKey).sort()).toEqual([key('local', 'same-id'), key('other', 'same-id')].sort())
+  expect(boardLanes().map(row => row.dataset.projectKey).sort()).toEqual([key('local', 'same-id'), key('other', 'remote-id')].sort())
   expect(container!.querySelectorAll('.focus-context[data-session-id]')).toHaveLength(2)
   const options = await focusFilterOptions(container!, 'project')
   expect(options.filter(option => option.value === key('local', 'same-id'))).toHaveLength(1)
   expect(options.find(option => option.value === key('local', 'same-id'))?.text).toContain('Local proof')
-  expect(options.find(option => option.value === key('other', 'same-id'))?.text).toContain('Other proof')
+  expect(options.find(option => option.value === key('other', 'remote-id'))?.text).toContain('Other proof')
   await chooseFocusFilter(container!, 'project', key('local', 'same-id')); expect([...container!.querySelectorAll<HTMLElement>('.focus-context[data-session-id]')].map(node=>node.dataset.sessionId)).toEqual(['local-off'])
-  await chooseFocusFilter(container!, 'project', key('other', 'same-id')); expect([...container!.querySelectorAll<HTMLElement>('.focus-context[data-session-id]')].map(node=>node.dataset.sessionId)).toEqual(['other-off'])
-  await click(button('Retained projects'))
+  await chooseFocusFilter(container!, 'project', key('other', 'remote-id')); expect([...container!.querySelectorAll<HTMLElement>('.focus-context[data-session-id]')].map(node=>node.dataset.sessionId)).toEqual(['other-off'])
   await chooseFocusFilter(container!, 'project', key('local', 'same-past-id'))
+  await click(button('Retained projects'))
   expect([...container!.querySelectorAll<HTMLElement>('.focus-context[data-session-id]')].map(node=>node.dataset.sessionId)).toHaveLength(0); expect(retainedRows().map(row => row.dataset.retainedProject)).toEqual([key('local', 'same-past-id')])
-  expect(button('Retained projects').querySelector('.focus-retained-projects__count')?.textContent).toBe('1 of 2')
+  expect(button('Retained projects').querySelector('.focus-retained-projects__count')?.textContent).toBe('1')
+  expect(retainedRow('local', 'same-past-id').querySelector('time')?.dateTime).toBe(new Date(NOW - 3 * DAY).toISOString())
+  await chooseFocusFilter(container!, 'project', key('other', 'same-past-id'))
+  expect(retainedRows().map(row => row.dataset.retainedProject)).toEqual([key('other', 'same-past-id')])
+  expect(retainedRow('other', 'same-past-id').querySelector('time')?.dateTime).toBe(new Date(NOW - 4 * DAY).toISOString())
   expect(useAppStore.getState().sessions).toBe(sessions); expect(useAppStore.getState().agentFocus.execution.history).toBe(entries)
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBeNull()
 })
@@ -344,12 +359,15 @@ it('deduplicates historical projects before filtering and keeps hidden or unrela
   const entries = [history('a-new', 'archive-a', 'Archive A', NOW - 3 * DAY), history('a-old', 'archive-a', 'Old label A', NOW - 4 * DAY),
     history('b', 'archive-b', 'Archive B', NOW - 3 * DAY), history('current-before', 'current', 'Current previous name', NOW - 3 * DAY)]
   await mount(sessions, [workspace('current', 'Current project', _hygiene_fixturePath("current"))], entries)
-  expect(retainedRows()).toHaveLength(3); expect(retainedRow('local', 'archive-a').textContent).toContain('Archive A')
+  const currentHistory = () => container!.querySelector<HTMLElement>('[data-project-history]')
+  expect(currentHistory()?.dataset.projectHistory).toBe(key('local', 'current'))
+  expect(currentHistory()?.querySelector('button')?.getAttribute('aria-expanded')).toBe('false')
+  expect(retainedRows()).toHaveLength(2); expect(retainedRow('local', 'archive-a').textContent).toContain('Archive A')
   expect(retainedRow('local', 'archive-a').querySelector('time')?.dateTime).toBe(new Date(NOW - 3 * DAY).toISOString())
   const toggle = button('Retained projects'), originalRows = retainedRows(), originalCurrent = container!.querySelector('.focus-context[data-session-id="live"]')!
   expect(originalCurrent).not.toBeNull()
   await click(toggle); const reads = readCounts()
-  const appearanceCalls = vi.mocked(api.workspaces.appearance).mock.calls.map(call => [...call])
+  expect(reads.timeline).toEqual([['local', 'live']])
   await click(toggle); await click(toggle)
   for (let index = 0; index < 20; index++) await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => ({
     ...session, latestOutputBytes: session.latestOutputBytes + 1, status: { ...session.status, observedAt: session.status.observedAt + 1 }
@@ -359,15 +377,22 @@ it('deduplicates historical projects before filtering and keeps hidden or unrela
   await search('Archive'); expect(boardLanes()).toHaveLength(0); expect(retainedRows()).toHaveLength(2)
   expect(retainedRows().some(row => row.dataset.retainedProject === key('local', 'current'))).toBe(false)
   await chooseFocusFilter(container!, 'state', 'working'); expect(retainedRows()).toHaveLength(0)
-  expect(button('Retained projects').querySelector('.focus-retained-projects__count')?.textContent).toBe('0 of 3')
+  expect(currentHistory()).toBeNull()
+  expect(container!.querySelector('[aria-label="Retained projects"]')).toBeNull()
   await chooseFocusFilter(container!, 'state', 'all'); await chooseFocusFilter(container!, 'project', key('local', 'archive-b'))
   expect(retainedRows().map(row => row.dataset.retainedProject)).toEqual([key('local', 'archive-b')])
-  await chooseFocusFilter(container!, 'project', 'all'); await search('')
-  // Restoring the filtered current card adds a related ProjectIcon consumer.
-  // It may read only that exact workspace; all other eight ports stay flat.
-  expect(vi.mocked(api.workspaces.appearance).mock.calls).toEqual([...appearanceCalls, ['current']])
-  expect(readCounts().filter((_, index) => index !== 5)).toEqual(reads.filter((_, index) => index !== 5))
-  const restoredReads = readCounts()
+  expect(container!.querySelector('[data-timeline-project]')).toBeNull()
+  expect(readCounts()).toEqual(reads)
+  // Restoring project scope remounts the Timeline track and its icon. Search then restores the board icon.
+  await chooseFocusFilter(container!, 'project', 'all')
+  expect(container!.querySelector('[data-timeline-project]')).not.toBeNull()
+  const restoredTrack = { ...reads, timeline: [...reads.timeline, ['local', 'live']], appearances: [...reads.appearances, ['current']] }
+  expect(readCounts()).toEqual(restoredTrack)
+  await search('')
+  expect(currentHistory()?.dataset.projectHistory).toBe(key('local', 'current'))
+  expect(retainedRows()).toHaveLength(2)
+  const restoredReads = { ...restoredTrack, appearances: [...restoredTrack.appearances, ['current']] }
+  expect(readCounts()).toEqual(restoredReads)
   await act(async () => useAppStore.setState({ sessions: [] }))
   expect(retainedRows()).toHaveLength(3); expect(retainedRow('local', 'current').textContent).toContain('Current previous name')
   expect(useAppStore.getState().agentFocus.execution.history).toBe(entries)
@@ -375,17 +400,37 @@ it('deduplicates historical projects before filtering and keeps hidden or unrela
 })
 
 it('moves the original Timeline viewport from Now through a real retained-date caller without rereading or replacing the pinned native body and Range', async () => {
-  const live = agent('live', _hygiene_fixturePath("current")), entries = [history('past', 'past-project', 'Past project', NOW - 4 * DAY)]
-  await mount([live], [workspace('current', 'Current project', _hygiene_fixturePath("current"))], entries, live.id)
-  const messageId = 'native:generic:retention-native-live:record-live'
-  let marker: HTMLButtonElement | null = null
-  await act(async () => vi.waitFor(() => { marker = container!.querySelector<HTMLButtonElement>(`[data-input-message-id="${messageId}"]`); expect(marker).not.toBeNull() }))
+  const native = await nativeHistoryFixture('claude', jsonl([{ type: 'user', sessionId: 'native-main', uuid: 'record-live',
+    timestamp: new Date(NOW - 1000).toISOString(), message: { role: 'user', content: 'Keep this original native message selected.' } }]),
+    { agentSessionId: 'live' })
+  closes.push(() => native.close())
+  await desktopConversationReadBridge(native, closes)
+  const live = agent('live', native.root), entries = [history('past', 'past-project', 'Past project', NOW - 4 * DAY)]
+  live.control.run = native.session.run
+  live.providerId = native.session.providerId
+  await mount([live], [workspace('current', 'Current project', native.root)], entries, live.id)
+  const messageId = 'native:claude:native-main:record-live'
+  // A marker can precede the final catch-up of the two original sources.
+  await act(async () => vi.waitFor(() => {
+    expect(vi.mocked(api.conversation.readConversationChanges).mock.settledResults.at(-1))
+      .toMatchObject({ type: 'fulfilled', value: { update: 'unchanged', more: false } })
+  }, { timeout: 2000 }))
+  const marker = container!.querySelector<HTMLButtonElement>(`[data-input-message-id="${messageId}"]`)!
+  expect(marker).not.toBeNull()
   expect(button('Return to current focus window').getAttribute('aria-pressed')).toBe('true')
   await click(button('Retained projects'))
   const date = retainedRow('local', 'past-project'); expect(date.disabled).toBe(false)
-  await act(async () => { marker!.focus(); marker!.click() })
+  expect(marker.isConnected).toBe(true)
+  const header = marker.closest('.recent-focus')!.querySelector('.recent-focus__header')
+  const position = vi.spyOn(floating, 'computePosition')
+  vi.spyOn(marker, 'getBoundingClientRect').mockImplementation(() => marker.isConnected ? new DOMRect(257, 290, 11, 18) : new DOMRect())
+  await act(async () => { marker.focus(); marker.click() })
+  expect(marker.isConnected).toBe(false)
   let preview: HTMLElement | null = null
   await act(async () => vi.waitFor(() => { preview = document.querySelector<HTMLElement>('.recent-focus__message-preview[data-interactive="true"]'); expect(preview?.style.visibility).toBe('visible') }))
+  const reference = position.mock.calls.find(([, surface]) => surface === preview)?.[0] as floating.VirtualElement
+  expect(reference.contextElement).toBe(header)
+  expect(reference.getBoundingClientRect()).toMatchObject({ left: 257, width: 11 })
   const body = preview!.querySelector<HTMLElement>('[data-input-preview-id]')!
   expect(body).not.toBeNull(); expect(body.dataset.inputPreviewId).toBe(messageId); expect(body.dataset.inputSource).toBe('native')
   expect(body.textContent).toContain('Keep this original native message selected.')
@@ -396,8 +441,14 @@ it('moves the original Timeline viewport from Now through a real retained-date c
   const range = document.createRange(); range.setStart(text!, 0); range.setEnd(text!, 4)
   const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); expect(selection.toString()).toBe('Keep')
   const before = useAppStore.getState(), counts = readCounts()
-  expect(counts[0]).toBeGreaterThan(0); expect(counts[1]).toBeGreaterThan(0); expect(counts[2]).toBeGreaterThan(0)
-  const sourceCalls = vi.mocked(api.sessions.historyPage).mock.calls.map(call => [call[0].hostId, call[0].agentSessionId, call[1]])
+  expect(api.sessions.historySources).toHaveBeenCalled()
+  expect(api.conversation.readAgentConversation).toHaveBeenCalled()
+  expect(api.conversation.observeConversation).toHaveBeenCalled()
+  const sourceCalls = () => [...vi.mocked(api.conversation.readAgentConversation).mock.calls,
+    ...vi.mocked(api.conversation.readConversationChanges).mock.calls,
+    ...vi.mocked(api.conversation.observeConversation).mock.calls].map(([request]) => request)
+  const originalRequests = sourceCalls()
+  for (const request of originalRequests) expect(request).toMatchObject({ hostId: 'local', agentSessionId: 'live' })
   await act(async () => { date.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true, cancelable: true })); date.click() })
   await act(async () => new Promise<void>(resolve => setTimeout(resolve, 60)))
   expect(container!.querySelector<HTMLInputElement>('[aria-label="Focus history date and time"]')!.value).toBe(createFocusTimeFormatters('UTC').dateInput(NOW - 4 * DAY))
@@ -407,7 +458,8 @@ it('moves the original Timeline viewport from Now through a real retained-date c
   expect(selection.rangeCount).toBe(1); expect(selection.getRangeAt(0)).toBe(range)
   expect(selection.getRangeAt(0).startContainer).toBe(text); expect(selection.toString()).toBe('Keep')
   expect(readCounts()).toEqual(counts)
-  expect(vi.mocked(api.sessions.historyPage).mock.calls.map(call => [call[0].hostId, call[0].agentSessionId, call[1]])).toEqual(sourceCalls)
+  expect(sourceCalls()).toEqual(originalRequests)
+  for (const operation of native.controls) expect(operation).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentFocus).toBe(before.agentFocus); expect(useAppStore.getState().sessions).toBe(before.sessions)
   expect(useAppStore.getState().sessions[0]!.control).toBe(live.control); expect(live.processState).toBe('running')
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
