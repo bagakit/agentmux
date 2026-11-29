@@ -177,32 +177,62 @@ it('cancels a held exact-record candidate without releasing its original rollbac
   await expect(f.replay(candidate)).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
 })
 
-it('resumes an interrupted change on the original view after cancelling a held location', async () => {
+it.each(['cancelling a held location', 'superseding a pending watch with a failed selection'] as const)('resumes an interrupted change on the original view after %s', async interruption => {
   const f = await fixture(); await f.render()
-  await until(() => Boolean(f.view().snapshot && !f.view().loading && !f.view().inspect().dirty))
-  const first = f.view().snapshot!, controller = new AbortController(), reply = gate()
+  await until(() => {
+    const state = f.view().inspect()
+    return state.snapshot?.window.checkpoint.frontier.cuts.length === 2 && state.watch.bound && !state.watch.binding &&
+      !state.loading && !state.inFlight && !state.dirty
+  })
+  const first = f.view().snapshot!, reply = gate(), opening = gate()
   const read = f.client.readConversationChanges.bind(f.client)
   const changes = vi.spyOn(f.client, 'readConversationChanges').mockImplementationOnce(async (...args) => {
     await reply.promise
     return read(...args)
   })
   const content = 'Captured while locating an earlier message'
-  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.ref.agentSessionId, item: {
+  const mutation = { type: 'append', agentSessionId: f.ref.agentSessionId, item: {
     id: 'during-location', agentSessionId: f.ref.agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
     content, status: 'complete', createdAt: 2, updatedAt: 2
-  } })
+  } } as const
   try {
-    await act(async () => { void f.view().changes() })
-    expect(changes).toHaveBeenCalledTimes(1)
-    f.hold(true)
-    await act(async () => { await f.view().selectRecord(first.units[0]!.records[0]!.reference!, { signal: controller.signal }) })
-    expect(f.view().held).toBe(true)
-    f.hold(false)
-    await act(async () => controller.abort())
+    if (interruption === 'cancelling a held location') {
+      await f.store.applyTimelineMutation(mutation)
+      await act(async () => { void f.view().changes() })
+      expect(changes).toHaveBeenCalledTimes(1)
+      const controller = new AbortController()
+      f.hold(true)
+      await act(async () => { await f.view().selectRecord(first.units[0]!.records[0]!.reference!, { signal: controller.signal }) })
+      expect(f.view().held).toBe(true)
+      f.hold(false)
+      await act(async () => controller.abort())
+    } else {
+      await act(async () => f.client['persistAndPublishTimeline'](mutation, { source: 'agentmux', observedAt: 2 }, 'local'))
+      await until(() => changes.mock.calls.length === 1)
+      expect(changes.mock.calls[0]![0].source?.kind).toBe('captured')
+      const observe = f.client.observeConversation.bind(f.client)
+      let binding = false
+      vi.spyOn(f.client, 'observeConversation').mockImplementationOnce(async (...args) => {
+        const handle = await observe(...args)
+        binding = true; await opening.promise
+        return handle
+      })
+      const target = { providerId: 'claude', nativeSessionId: 'native-main' } as const
+      let superseded!: Promise<void>
+      await act(async () => { superseded = f.view().selectSource(target) })
+      await until(() => binding)
+      expect(f.view().inspect().watch).toMatchObject({ binding: true, windowId: first.window.id })
+      vi.spyOn(f.client, 'readAgentConversation').mockRejectedValueOnce(new Error('Newer selection failed'))
+      await act(async () => { await f.view().selectSource(target) })
+      expect(f.view().error?.message).toBe('Newer selection failed')
+      await act(async () => { opening.release(); await superseded })
+    }
     await until(() => Boolean(f.host.textContent?.includes(content)))
     expect(f.view().snapshot!.window.id).toBe(first.window.id)
+    expect(f.view().inspect().watch).toMatchObject({ bound: true, closed: false, windowId: first.window.id })
     expect(changes.mock.calls.map(([input]) => input.checkpoint)).toEqual([first.window.checkpoint, first.window.checkpoint])
-  } finally { reply.release() }
+    expect(changes.mock.calls[1]![0].source).toEqual(changes.mock.calls[0]![0].source)
+  } finally { opening.release(); reply.release() }
 })
 
 it.each(['complete', 'partial'] as const)('releases a late %s candidate after a newer original window owns presentation', async representation => {
