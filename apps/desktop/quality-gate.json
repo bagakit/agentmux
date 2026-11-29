@@ -188,7 +188,9 @@
     "composer-submission": "apps/desktop/test/composer-local-feedback.test.tsx",
     "conversation-live-handoff": "apps/desktop/test/conversation-live-source.test.tsx",
     "conversation-selection-commit": "apps/desktop/test/conversation-reading-transaction.test.tsx",
-    "notification-receipt-writes": "apps/desktop/test/notification-receipt-demand.test.tsx"
+    "notification-receipt-writes": "apps/desktop/test/notification-receipt-demand.test.tsx",
+    "space-icon-projection-cost": "apps/desktop/test/space-object-appearance-persistence.test.ts",
+    "space-icon-receipt": "apps/desktop/test/space-object-avatar-picker-durable.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -277,7 +279,8 @@
       "terminal-refresh-pty",
       "conversation-live-handoff",
       "conversation-selection-commit",
-      "notification-receipt-writes"
+      "notification-receipt-writes",
+      "space-icon-projection-cost"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -415,7 +418,8 @@
       "composer-recall",
       "composer-submission",
       "conversation-live-handoff",
-      "conversation-selection-commit"
+      "conversation-selection-commit",
+      "space-icon-receipt"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -435,5 +439,5 @@
       "renderer-allocation-transport"
     ]
   },
-  "revision": "450ab3a384faa0ce58e3c23356242d4de6ed2d02cf5d515a4607766c59b5d74a"
+  "revision": "cff33c2e210134083b6f0a98cc599f976cf24fa4c7fb2e5cfdfc6788152d90bc"
 }

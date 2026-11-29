@@ -15,7 +15,8 @@
     "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts",
     "ticket-discovery": "apps/host/test/goal-ticket-discovery.test.ts",
     "ticket-placement": "apps/host/test/goal-work-progression.test.ts",
-    "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts"
+    "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts",
+    "host-listener-lifetime": "apps/host/test/mesh-network-host-lifetime.test.ts"
   },
   "coverage": {
     "performance": [
@@ -24,7 +25,8 @@
       "topic-path-lookup",
       "goal-loop-cost",
       "ticket-discovery",
-      "ticket-placement"
+      "ticket-placement",
+      "host-listener-lifetime"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -36,5 +38,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "79d39550854e2c6e2fcf1ae171852e56d05f079274190d4c32c5793f2ecaddbe"
+  "revision": "38b1c9e16d11834ce1c6898888182a2823ccf6d48a7025b419e741a0b29e4a8c"
 }
