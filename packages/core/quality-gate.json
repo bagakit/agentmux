@@ -98,7 +98,9 @@
     "terminal-readiness": "packages/core/test/prompt-receipt-preservation.test.ts",
     "acp-directory-cost": "packages/core/test/provider-acp-probe-cost.test.ts",
     "original-input-retry": "packages/core/test/controlled-input-retry.test.ts",
-    "original-input-retry-restart": "packages/core/test/controlled-input-retry-restart.test.ts"
+    "original-input-retry-restart": "packages/core/test/controlled-input-retry-restart.test.ts",
+    "cli-leaf-help": "packages/core/test/cli-leaf-help-disambiguation.test.ts",
+    "system-context-history": "packages/core/test/message-system-context.integration.test.ts"
   },
   "coverage": {
     "performance": [
@@ -185,7 +187,8 @@
       "backup-independent-restart",
       "signalled-run-recovery",
       "input-claim-read-cost",
-      "original-input-retry"
+      "original-input-retry",
+      "cli-leaf-help"
     ],
     "disk": [
       "terminal-readiness",
@@ -214,7 +217,8 @@
       "terminal-creation-durability",
       "capsule-quiet-observation",
       "backup-independent-restart",
-      "original-input-retry-restart"
+      "original-input-retry-restart",
+      "system-context-history"
     ],
     "memory": [
       "session-metadata-cas",
@@ -230,5 +234,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "767faa75ae460181a96bf0c7476585b5586f2d455f2ffd1dab49d2c187063b67"
+  "revision": "c11a0d73c0988d23150ccf3ea3c6c5afbd415e2aa2f38f403f4f3ecc907dd405"
 }

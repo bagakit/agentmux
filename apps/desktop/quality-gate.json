@@ -253,7 +253,9 @@
     "survey-page-location": "apps/desktop/test/survey-browser-preferences.test.tsx",
     "recall-author-visibility": "apps/desktop/test/note-file-surface.test.tsx",
     "recall-card-receipts": "apps/desktop/test/recall-knowledge-cards.test.tsx",
-    "recall-reading-points": "apps/desktop/test/conversation-landmarks.test.tsx"
+    "recall-reading-points": "apps/desktop/test/conversation-landmarks.test.tsx",
+    "cli-reference-ipc": "apps/desktop/test/cli-reference-ipc.test.ts",
+    "takeover-main-cost": "apps/desktop/test/takeover-flow-main.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -388,7 +390,8 @@
       "host-executor-probe",
       "terminal-write-attribution",
       "recall-author-visibility",
-      "recall-card-receipts"
+      "recall-card-receipts",
+      "takeover-main-cost"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -578,7 +581,8 @@
       "composer-original-input-retry",
       "recall-author-visibility",
       "recall-card-receipts",
-      "recall-reading-points"
+      "recall-reading-points",
+      "cli-reference-ipc"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -615,5 +619,5 @@
       "recall-card-receipts"
     ]
   },
-  "revision": "a0e453b6893fadb91329f86588a23a4472754f95b84807d19ebf2c4620ca9b3a"
+  "revision": "22d03f26ded999baffa5db0d50c92a91b5cded29cd5c881c0083aa8d48eb8d18"
 }
