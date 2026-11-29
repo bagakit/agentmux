@@ -2,6 +2,7 @@ import type { ISelectionSnapshot, Terminal } from '@xterm/xterm'
 import type { AgentMuxTerminalReadPosition } from '@agentmux/core'
 import type { TerminalReadingRequest } from '../../../shared/contracts'
 import { api } from './api'
+import { terminalObservationErrorCode } from './terminal-attach-recovery'
 import type { TerminalRegionReadingRecord } from '../../../shared/workbench-user-state'
 import { rememberTerminalViewport, type TerminalViewportMemory } from './terminal-viewport-memory'
 
@@ -52,8 +53,7 @@ export async function attachTerminalReading<T>(request: TerminalReadingRequest |
   onUnavailable?: () => void): Promise<T> {
   try { return await attach(request) }
   catch (error) {
-    const code = (error as { code?: string })?.code
-    if (!request || interrupted?.() || code !== 'TERMINAL_READ_POSITION_UNAVAILABLE') throw error
+    if (!request || interrupted?.() || terminalObservationErrorCode(error) !== 'TERMINAL_READ_POSITION_UNAVAILABLE') throw error
     onUnavailable?.()
     // Try the Run's current cut after an expired one. Only rejection of a
     // position-free read establishes that a plain attachment is needed.

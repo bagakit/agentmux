@@ -2368,7 +2368,8 @@ function TerminalViewOwner({
         if (refresh && !disposed) incidents?.capture('terminal-refresh', 'refresh-completed', undefined, refreshOccurrence ?? null)
       }
       const preserve = refresh && readyForLiveOutput
-      let applyingReplay = false
+      // A missing Run is authoritative only when the original attachment request rejects.
+      let phase: 'prepare' | 'attach' | 'replay' | 'present' = 'prepare'
       try {
         if (refresh && !automatic) {
           // Refresh supplemental Session facts independently. The attachment below
@@ -2408,7 +2409,9 @@ function TerminalViewOwner({
           : request ? sessions.attach(session.control, 0, request) : sessions.attach(session.control, 0),
         observationLifetime.signal, attachmentId, sessions.detach.bind(sessions))
         let readingUnavailable = false
+        phase = 'attach'
         const result = await attachTerminalReading(readingRequest, observeAttachment, () => disposed, () => { readingUnavailable = true })
+        phase = 'present'
         if (disposed) {
           if (attachmentId === null) await sessions.detach(result.attachmentId)
           return
@@ -2457,7 +2460,7 @@ function TerminalViewOwner({
           if (pendingLiveRepair === null) skipUnparsedOutput(result.gap.firstAvailableByte)
         }
         if (hasReplay) observeOutput()
-        applyingReplay = true
+        phase = 'replay'
         const recoveringWrite = pendingLiveRepair !== null
         let readingRestored = false
         const restoreReading = () => {
@@ -2476,7 +2479,7 @@ function TerminalViewOwner({
           run: { ...session.control.run, latestOutputBytes: result.session.latestOutputBytes },
           terminal: result.terminal, replay: result.replay, resizeRevision: result.resizeRevision
         }, preserve, requestedPosition ? restoreReading : undefined)
-        applyingReplay = false
+        phase = 'present'
         if (disposed) return
         if (recoveringWrite && !continued) {
           incidents?.capture('terminal-replay-failed', 'refresh-failed', undefined, refreshOccurrence ?? null)
@@ -2546,6 +2549,7 @@ function TerminalViewOwner({
         if (!disposed) {
           const detail = (error instanceof Error ? error.message : String(error))
             .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+          const applyingReplay = phase === 'replay'
           const failureOccurrence = incidents?.capture(applyingReplay ? 'terminal-replay-failed' : 'terminal-attach-failed',
             refresh ? 'refresh-failed' : applyingReplay ? 'replay-failed' : 'attach-failed', error,
             refreshOccurrence ?? initialFailureOccurrence ?? attachDeadlineOccurrence)
@@ -2553,7 +2557,7 @@ function TerminalViewOwner({
             initialRecovery?.failure(error)
             initialFailureOccurrence = failureOccurrence ?? initialFailureOccurrence
           }
-          const vanishedAgentRun = session.kind === 'agent' && isVanishedAgentRunError(error)
+          const vanishedAgentRun = phase === 'attach' && session.kind === 'agent' && isVanishedAgentRunError(error)
           if (!sessionSource && !refresh && vanishedAgentRun && recoverVanishedRunRef.current !== session.control.run.runId) {
             // The durable Agent Session is still the owner. Ask the store to perform the
             // Core continuity decision; when it produces a new Run, this component's existing

@@ -1,16 +1,10 @@
+import { terminalObservationErrorCode } from './terminal-attach-recovery'
+
 const RETRY_DELAYS_MS = [500, 1000, 2000] as const
 
-/** These are connection facts, never display text or an unknown business result. */
 export function recoverableInitialTerminalObservation(error: unknown): boolean {
-  try {
-    const descriptor = error !== null && (typeof error === 'object' || typeof error === 'function')
-      ? Object.getOwnPropertyDescriptor(error, 'code') : undefined
-    const code = descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined
-    return code === 'CONTROL_UNAVAILABLE' || code === 'CONTROL_CONNECTION_FAILED' || code === 'CTXMUX_DISCONNECTED'
-  } catch {
-    // Missing connection evidence must leave the original failure and manual recovery usable.
-    return false
-  }
+  const code = terminalObservationErrorCode(error)
+  return code === 'CONTROL_UNAVAILABLE' || code === 'CONTROL_CONNECTION_FAILED' || code === 'CTXMUX_DISCONNECTED'
 }
 
 /** One finite wake window for a visible consumer that has not received its first lease. */
