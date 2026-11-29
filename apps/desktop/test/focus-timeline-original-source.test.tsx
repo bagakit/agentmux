@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { AgentMuxClient, AgentMuxFileAgentSessionStore } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentSessionHistoryDescriptor } from '@agentmux/core'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { retainedFocusContext } from '../src/renderer/src/lib/focus-context'
@@ -78,14 +78,49 @@ it('the production Timeline uses and retains each original source port and Runti
   expect(local).not.toHaveBeenCalled(); expect(localObserve).not.toHaveBeenCalled(); expect(resync).not.toHaveBeenCalled()
 })
 
-it('an unconfirmed original-source reader never falls back to local API even when local state has the same id', async () => {
-  const h = await fixture(undefined, 1)
+const retained = { hostId: 'private-host', agentSessionId: 'archived-0', state: 'retired' } as const
+function catalogue(sources: readonly AgentSessionHistoryDescriptor[]) {
+  return { sources, loading: false, available: true, error: null, readError: null, warnings: [], completedReads: 1,
+    refresh() {}, acceptDeletion() {} }
+}
+const selector = () => document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+const showSources = () => act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')!.click())
+
+it('reserves an unconfirmed mounted address without borrowing the local archive', async () => {
+  const observe = vi.spyOn(api.conversation, 'observeConversation').mockRejectedValue(Error('Wrong local target'))
   const read = vi.spyOn(api.conversation, 'readAgentConversation').mockRejectedValue(Error('Wrong local target'))
-  const context = { ...retainedFocusContext({ hostId: 'private-host', agentSessionId: 'archived-0', state: 'retained', history: null } as never),
-    access: { identity: { runtimeId: 'original-runtime', agentSessionId: 'archived-0' }, locations: [], select() {}, open() {}, refresh() {}, issue: 'Original conversation owner unavailable' } }
-  await act(async () => h.root.render(createElement(RecentFocusTimeline, { contexts: [context], entries: [], currentContext: context, currentSessionId: context.id, onSelect: vi.fn(), catalogue: { sources: [], loading: false, error: null, refresh() {} } as never })))
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+  const refresh = vi.fn()
+  const context = { ...retainedFocusContext(retained),
+    access: { identity: { runtimeId: 'original-runtime', agentSessionId: retained.agentSessionId }, locations: [], select() {}, open() {}, refresh, issue: 'Original conversation owner unavailable' } }
+  await dom.render(createElement(RecentFocusTimeline, { contexts: [context], entries: [], currentContext: context,
+    currentSessionId: context.id, onSelect: vi.fn(), catalogue: catalogue([retained, { ...retained, hostId: 'other-host' }]) }))
+  await showSources()
+  expect(selector().value).toBe('')
+  expect(selector().options.length).toBe(2)
+  expect(selector().options[1]!.textContent).toContain('other-host')
+  expect(document.querySelector('.recent-focus__input-reader')?.textContent).toContain(context.access.issue)
+  await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-reader button'))
+    .find(button => button.textContent === 'Refresh source')!.click())
+  expect(refresh).toHaveBeenCalledTimes(1)
+  expect(observe).not.toHaveBeenCalled()
   expect(read).not.toHaveBeenCalled()
+})
+
+it('does not let Context order pick a Host on an ambiguous automatic read', async () => {
+  const observe = vi.spyOn(api.conversation, 'observeConversation').mockRejectedValue(Error('Unexpected automatic read'))
+  const first = retainedFocusContext(retained, 'Shared task')
+  const second = retainedFocusContext({ ...retained, hostId: 'other-host' }, 'Shared task')
+  const render = (contexts: FocusContext[]) => dom.render(createElement(RecentFocusTimeline, {
+    contexts, entries: [], currentContext: second, currentSessionId: first.id, onSelect: vi.fn(), catalogue: catalogue([retained])
+  }))
+  await render([first, second])
+  await showSources()
+  expect(selector().options.length).toBe(3)
+  expect(selector().value).toBe('')
+  expect(selector().options[1]!.textContent).not.toBe(selector().options[2]!.textContent)
+  await render([second, first])
+  expect(selector().value).toBe('')
+  expect(observe).not.toHaveBeenCalled()
 })
 
 it('accepted partitions retain their own original port when two Runtime scopes share the exact Host and SID', async () => {
@@ -117,4 +152,83 @@ it('accepted partitions retain their own original port when two Runtime scopes s
     expect(port.readAgentConversation).toHaveBeenCalled()
     for (const [reference] of port.readAgentConversation.mock.calls) expect(reference).toMatchObject({ hostId: 'private-host', agentSessionId: 'archived-0' })
   }
+})
+
+it('keeps an explicit archive choice on its own Host when a current namesake appears', async () => {
+  const h = await fixture(undefined, 1)
+  const archive = retained
+  const other = { ...archive, hostId: 'other-host' }
+  const local = retainedFocusContext(other, 'Other current task')
+  const read = vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(h.client.readAgentConversation.bind(h.client))
+  const observe = vi.spyOn(api.conversation, 'observeConversation').mockImplementation(h.client.observeConversation.bind(h.client))
+  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(h.client.releaseConversationView.bind(h.client))
+  vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(h.client.readConversationChanges.bind(h.client))
+  const render = (sources: AgentSessionHistoryDescriptor[], contexts: FocusContext[] = []) =>
+    h.root.render(createElement(RecentFocusTimeline, {
+      contexts, entries: [], currentSessionId: null, onSelect: vi.fn(), catalogue: catalogue(sources)
+    }))
+  await render([archive])
+  await showSources()
+  await act(async () => {
+    selector().selectedIndex = 1
+    selector().dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await h.wait(() => expect(document.querySelector('.recent-focus__input-reader')?.textContent).toContain('Original source body 0'))
+  const original = selector().value
+  const reads = read.mock.calls.length
+  expect(reads).toBeGreaterThan(0)
+  await render([other, archive])
+  expect(selector().options.length).toBe(3)
+  expect(selector().value).toBe(original)
+  expect(selector().options[1]!.textContent).not.toBe(selector().options[2]!.textContent)
+  await render([other, archive], [local])
+  expect(selector().value).toBe(original)
+  expect(selector().options.length).toBe(3)
+  expect(document.querySelector('.recent-focus__input-reader')?.textContent).toContain('Original source body 0')
+  expect(read).toHaveBeenCalledTimes(reads)
+  const others = Array.from({ length: 64 }, (_, i) => ({ ...other, agentSessionId: 'older-' + i }))
+  await render([...others, archive], [local])
+  expect(selector().options.length).toBe(32)
+  expect(selector().value).toBe(original)
+  expect(read).toHaveBeenCalledTimes(reads)
+  await render([other], [local])
+  expect(selector().value).toBe('')
+  await render([archive, other], [local])
+  expect(selector().value).toBe(original)
+  await h.wait(() => expect(document.querySelector('.recent-focus__input-reader')?.textContent).toContain('Original source body 0'))
+  expect(observe).toHaveBeenCalled()
+  for (const [reference] of [...read.mock.calls, ...observe.mock.calls]) {
+    expect(reference).toMatchObject({ hostId: archive.hostId, agentSessionId: archive.agentSessionId })
+  }
+})
+
+it.each([64, 1024])('formats only requested record choices across %i retained sources', async count => {
+  const touched = new Set<number>()
+  let keys = 0
+  const sources = Array.from({ length: count }, (_, index) => new Proxy({
+    hostId: 'source', agentSessionId: `candidate-${index}`, state: 'retired' as const
+  }, {
+    get(row, key, receiver) {
+      if (key === 'history') touched.add(index)
+      if (key === 'agentSessionId') keys++
+      return Reflect.get(row, key, receiver)
+    }
+  }))
+  const render = () => dom.render(createElement(RecentFocusTimeline, {
+    contexts: [], entries: [], currentSessionId: null, onSelect: vi.fn(), catalogue: catalogue(sources)
+  }))
+  await render()
+  const initialKeys = keys
+  expect(initialKeys).toBeGreaterThanOrEqual(count)
+  await render()
+  expect(keys).toBe(initialKeys)
+  expect(touched.size).toBe(0)
+  await showSources()
+  const options = () => document.querySelectorAll('[aria-label="Conversation records Context"] option:not([disabled])')
+  expect(options().length).toBe(30)
+  expect([...touched]).toEqual(Array.from({ length: 30 }, (_, i) => i))
+  await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-reader button'))
+    .find(button => button.textContent === 'Show more record sources')!.click())
+  expect(options().length).toBe(60)
+  expect([...touched]).toEqual(Array.from({ length: 60 }, (_, i) => i))
 })
