@@ -944,11 +944,23 @@ async function signedSourceIdentity(appPath) {
     seal: await sha256(join(appPath, 'Contents', '_CodeSignature', 'CodeResources')) }
 }
 
+// Keep paths and raw diagnostics in the transaction, outside the notification.
+function restartIssue(stage) {
+  switch (stage) {
+    case 'launch-candidate-app': return '新版已安装，尚未确认应用启动。请先查看 AgentMux 是否已打开，暂勿重复安装。'
+    case 'observe-candidate-workbench': return '新版已安装，工作面恢复情况还未确认。请先查看原标签页，暂勿重复安装。'
+    case 'wait-for-cold-listener': return '新版工作面已打开，尚未连接到后台。请在设置中查看“诊断与恢复”，无需重复安装。'
+    case 'confirm-cold-runtime': return '新版工作面已打开，后台身份或历史记录尚未核实。请保留备份，在设置中查看“诊断与恢复”。'
+    case 'confirm-semantic-host-reload': return '新版工作面和历史已核实，核心服务版本尚未确认。请在设置中查看“诊断与恢复”。'
+  }
+}
+
 export async function installApplication(appPath, { intent = installIntent, homeDirectory = homedir(),
   quit = quitInstalledApplication, launch: launchApp = relaunchInstalledApplication, preparedApplicationPath = null,
   coldRuntime = coldRuntimeRequested, reviewedRuntime, confirmRestart, installationPath = canonicalInstallPath(homeDirectory), runtimeEnvironment } = {}) {
   const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
-    requestRuntimeRestart, stopAndPrepareRestart, prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion, unconfirmedRunRegions } = await import('./package-runtime-upgrade.mjs')
+    requestRuntimeRestart, stopAndPrepareRestart, waitForColdListener, notifyRestartIssue,
+    prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion, unconfirmedRunRegions } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
   assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
@@ -1292,12 +1304,15 @@ export async function installApplication(appPath, { intent = installIntent, home
           native = { status: 'unknown', reason: 'The candidate may initialize a new Runtime during its cold startup.' }
         }
         stage = 'launch-candidate-app'
+        const startupDeadline = performance.now() + GUI_STARTUP_HANG_GUARD_MS
         relaunched = await launch(destination)
         stage = 'observe-candidate-workbench'
         const activation = await awaitUiActivation(destination, before, uiRuntime ?? (coldPlan ? null : runtimeUpgrade),
           coldPlan?.restart ? new Set(coldPlan.originalRuns.map(run => run.id)) : null)
         observed = activation.observation; terminalRebindings = activation.terminalRebindings; workbenchContinuity = activation.workbenchContinuity
         if (coldPlan) {
+          stage = 'wait-for-cold-listener'
+          await reportPackageStage(stage, () => waitForColdListener(coldPlan.candidate.socketPath, startupDeadline))
           stage = 'confirm-cold-runtime'
           const receipt = await confirmColdRuntimeConversion(coldPlan, destination)
           native = { status: 'committed', ...(coldPlan.restart ? { restart: receipt } : { coldConversion: receipt }) }
@@ -1306,7 +1321,16 @@ export async function installApplication(appPath, { intent = installIntent, home
         await confirmSemanticHostReload(semanticHost, destination)
       } catch (error) {
         const result = { intent, ui: { status: 'unknown', error: error.message }, native, candidate: destination, previous: previousInstall ?? null }
-        if (coldPlan && !coldStateMayAcceptWork) {
+        if (coldPlan?.restart && coldStateMayAcceptWork) {
+          const message = restartIssue(stage)
+          result.ui.failure = { stage, reason: error.message }
+          if (observed) result.ui.observation = observed
+          if (message) {
+            result.ui.reason = message
+            try { await notifyRestartIssue(message) }
+            catch (noticeError) { result.ui.notificationError = noticeError.message }
+          }
+        } else if (coldPlan && !coldStateMayAcceptWork) {
           result.ui.failure = { stage, reason: error.message }
           await restoreOriginal(result, null)
         } else if (before && !coldReplacement && native.status !== 'committed' && previousInstall) {

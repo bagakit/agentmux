@@ -1300,6 +1300,25 @@ export async function closeRuntimeUpgrade(plan) {
   if (plan) await rm(plan.temporary, { recursive: true, force: true })
 }
 
+// The restored GUI can answer app.inspect before Native creates its socket.
+// Poll only the original address. Never repeat activation or the inventory
+// scan. An inconclusive probe still permits direct owner verification.
+export async function waitForColdListener(socket, deadline) {
+  let delay = 100
+  while (await probeSocketLiveness(socket) === 'dead') {
+    const remaining = deadline - performance.now()
+    fail(remaining > 0, 'The original Native listener has not been observed since relaunch.')
+    await sleep(Math.min(remaining, delay))
+    delay = Math.min(1_000, delay * 2)
+  }
+}
+
+export async function notifyRestartIssue(message) {
+  await exec('/usr/bin/osascript', ['-e', 'on run argv',
+    '-e', 'display notification (item 1 of argv) with title "AgentMux 升级进度"',
+    '-e', 'end run', '--', message], { timeout: 5_000 })
+}
+
 /** Confirm the actual canonical listener after a reviewed cold exchange. */
 export async function confirmColdRuntimeConversion(plan, currentApp) {
   const { source, targetLock } = plan
