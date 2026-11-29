@@ -1,6 +1,7 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixtureIso as _hygiene_fixtureIso } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { recordTotal, scanRecords, scrollRecords } from './helpers/focus-conversation-list'
 import { act, type ComponentProps, type ReactNode } from 'react'
 import { type Root } from 'react-dom/client'
@@ -271,6 +272,15 @@ it('an already-read source without a current Context admits its new input using 
   await seedCaptured([captured('readonly-fresh', 'user_message', { createdAt: Date.now(), authorAgentSessionId: 'other-agent', content: 'Original already-read input without a current Context' })])
   await act(async () => useAppStore.setState({ sessions: [] }))
   await records()
+  // Only a current Context can be selected automatically. Its accepted
+  // records remain on the track until we explicitly read the stored source.
+  expect(rawIds()).toEqual(expect.arrayContaining(['u', 'a']))
+  const select = overlay().querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+  const key = focusContextIdentityKey('local', ID)
+  await wait(() => expect([...select.options].map(option => option.value)).toContain(key))
+  expect(select.value).toBe('')
+  const focus = useAppStore.getState().agentFocus
+  await act(async () => { select.value = key; select.dispatchEvent(new Event('change', { bubbles: true })) })
   await wait(() => {
     expect(overlay().querySelector('[data-record-raw-id="readonly-fresh"]')).not.toBeNull()
     expect(overlay().querySelector('[data-record-raw-id="u"][data-record-source="native"]')).not.toBeNull()
@@ -280,6 +290,7 @@ it('an already-read source without a current Context admits its new input using 
   expect(track, 'An already-read in-range source remains visible without a current Context').not.toBeNull()
   expect([...track!.querySelectorAll<HTMLElement>('.recent-focus__message')].flatMap(node => JSON.parse(node.dataset.messageRawIds!))).toContain('readonly-fresh')
   expect(reads.mock.calls.length).toBeLessThanOrEqual(2)
+  expect(useAppStore.getState().agentFocus).toBe(focus)
   expect(useAppStore.getState().agentComposerDrafts[ID]).toBe(DRAFT)
 })
 
