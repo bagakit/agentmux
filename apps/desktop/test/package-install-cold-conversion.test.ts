@@ -1,3 +1,4 @@
+import { ctxmuxSdkArchive } from '../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -190,7 +191,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && (ver
   }
   async function sdk(artifact: string, root: string) {
     await mkdir(root)
-    await exec('/usr/bin/tar', ['-xzf', join(artifact, 'ctxmux-sdk-0.0.0.tgz'), '-C', root])
+    await exec('/usr/bin/tar', ['-xzf', ctxmuxSdkArchive(artifact), '-C', root])
     return import(pathToFileURL(join(root, 'package/dist/index.js')).href)
   }
   async function fixture({ candidateAlreadyInstalled = false, exitCode = 0 } = {}) {

@@ -243,7 +243,8 @@
     "terminal-search-visibility": "apps/desktop/test/terminal-search-visibility.test.tsx",
     "host-executor-probe": "apps/desktop/test/host-executor-probe.test.tsx",
     "terminal-write-attribution": "apps/desktop/test/renderer-performance-event-coverage.test.tsx",
-    "capsule-runtime-recovery": "apps/desktop/test/capsule-runtime-recovery.test.tsx"
+    "capsule-runtime-recovery": "apps/desktop/test/capsule-runtime-recovery.test.tsx",
+    "runtime-preflight": "apps/desktop/test/package-ui-runtime-preflight.test.ts"
   },
   "coverage": {
     "performance": [
@@ -591,5 +592,5 @@
       "terminal-write-attribution"
     ]
   },
-  "revision": "a4932ea981a4d08c96ec2750e55d7f94a7c6f024e58d12ff78101d5b11181dfb"
+  "revision": "a4dbeac22b3b05b0a573929fdd1902479060351231364e9593181d5dd568b970"
 }

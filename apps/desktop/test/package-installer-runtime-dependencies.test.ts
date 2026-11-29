@@ -1,3 +1,4 @@
+import { ctxmuxSdkArchive } from '../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -86,7 +87,7 @@ it('the original installer compares live kernel code to the signed artifact whil
   let daemon: ChildProcess | undefined, client: any, run: any
   try {
     const sdkRoot = join(scope.directory, 'sdk'); await mkdir(sdkRoot)
-    await exec('/usr/bin/tar', ['-xzf', join(core, 'vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz'), '-C', sdkRoot])
+    await exec('/usr/bin/tar', ['-xzf', ctxmuxSdkArchive(join(core, 'vendor/ctxmux/darwin-arm64')), '-C', sdkRoot])
     const sdk = await import(/* @vite-ignore */ pathToFileURL(join(sdkRoot, 'package/dist/index.js')).href)
     await mkdir(scope.stateDirectory, { recursive: true, mode: 0o700 })
     daemon = spawn(scope.daemonPath, ['--socket', scope.socketPath, '--state-dir', scope.stateDirectory, '--readiness-fd', '3'],

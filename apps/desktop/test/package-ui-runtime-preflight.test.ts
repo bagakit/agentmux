@@ -1,3 +1,4 @@
+import { ctxmuxSdkArchive } from '../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
@@ -70,12 +71,13 @@ async function stopDaemon(): Promise<void> {
 beforeAll(async () => {
   root = await mkdtemp(_hygiene_fixturePath("tmp/amx-uipre-"))
   runtimeDirectory = join(root, 'runtime'); socket = join(runtimeDirectory, 'ctxmux.sock')
-  await mkdir(runtimeDirectory); await mkdir(join(root, 'codex'))
+  await mkdir(join(runtimeDirectory, 'state'), { recursive: true, mode: 0o700 })
+  await mkdir(join(root, 'codex'))
   process.env.AGENTMUX_RUNTIME_DIRECTORY = runtimeDirectory
   process.env.AGENTMUX_STATE_DIRECTORY = join(runtimeDirectory, 'state')
   process.env.AGENTMUX_MESSAGE_QUEUE_PATH = join(root, 'messages.jsonl')
   const unpacked = join(root, 'sdk'); await mkdir(unpacked)
-  await exec('/usr/bin/tar', ['-xzf', join(vendor, 'ctxmux-sdk-0.0.0.tgz'), '-C', unpacked])
+  await exec('/usr/bin/tar', ['-xzf', ctxmuxSdkArchive(vendor), '-C', unpacked])
   const api = await import(pathToFileURL(join(unpacked, 'package/dist/index.js')).href)
   sdk = new api.CtxmuxClient({ socketPath: socket })
   await launchDaemon(); runtime = await sdk.runtimeInfo()
@@ -97,7 +99,15 @@ beforeAll(async () => {
     renderer: { kind: 'bundled', id: 'a'.repeat(64), identity: { shell: 'fixture', ctxmux: 'fixture' } }, runtimes: [{ hostId: 'local', identity: {
       hostId: 'local', buildIdentity: runtime.buildId, protocolVersion: runtime.protocolGeneration, processId: daemon.pid!, instanceId: runtime.daemonInstanceId, ownership: 'unverified'
     } }] }, workbench: { loading: false, startupProgress: { step: 'layout' }, startupAgentAvailability: null, activeWorkspaceId: 'workspace', mainSurface: 'workbench',
-    focus: { executionSessionId: 'agent-region', pmoSessionId: null }, tabs: [
+    focus: { executionSessionId: 'agent-region', pmoSessionId: null },
+    desktop: { selection: { surface: 'space', mainSurface: 'workbench', focusView: null, space: null, goalId: null },
+      presentation: { provenance: 'observed', state: 'main-visible', tabId: 'live-tab', regionId: 'agent-region', blockers: [] },
+      input: { provenance: 'observed', scope: 'main', ownerKind: 'terminal', tabId: 'live-tab', regionId: 'agent-region',
+        sessionId: 'agent-region', connected: true, visible: true, inert: false },
+      floating: { provenance: 'observed', state: 'closed', topicId: null, tabId: null, regionId: null, sessionId: null, presentation: 'hidden' },
+      overlays: { provenance: 'observed', settings: false, quickSwitcher: false },
+      focus: { executionSessionId: 'agent-region', pmoSessionId: null, agent: null } },
+    tabs: [
       { id: 'live-tab', workspaceId: 'workspace', titleRegionId: 'agent-region', layout: { activeRegionId: 'agent-region', root: {
         type: 'split', direction: 'horizontal', ratio: 0.6, first: { type: 'leaf', regionId: 'agent-region' }, second: {
           type: 'split', direction: 'vertical', ratio: 0.4, first: { type: 'leaf', regionId: 'terminal-region' }, second: { type: 'leaf', regionId: 'browser-region' }
