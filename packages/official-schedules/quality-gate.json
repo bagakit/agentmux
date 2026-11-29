@@ -1,6 +1,7 @@
 {
   "checks": {
-    "catalog-consumer": "packages/core/test/agent-schedule-plugin.test.ts"
+    "catalog-consumer": "packages/core/test/agent-schedule-plugin.test.ts",
+    "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts"
   },
   "coverage": {
     "performance": {
@@ -16,5 +17,5 @@
       "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
     }
   },
-  "revision": "1af0a280784f273d56cf2e6458a431294a2cfe294b6929a2c12333638d83d6a6"
+  "revision": "d0a8b81c5ee5cee073c1ac73277f1e623b33ff543cc0847963da7dbc072db3f3"
 }

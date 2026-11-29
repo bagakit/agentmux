@@ -109,6 +109,25 @@ function retained(): Extract<Operation, { kind: 'takeover' }> {
 function retainedOperations() {
   return Object.values(useAppStore.getState().agentOperations).filter((item): item is Extract<Operation, { kind: 'takeover' }> => item.kind === 'takeover')
 }
+async function expectTakeoverInput(operationId: string, task: 'initialize' | 'integrate' | 'ordinary') {
+  const record = spatialAgentOpenRecord((await f.spatial.read())!.graph, operationId)!
+  const prompt = record.takeoverContent!.prompt!
+  expect(prompt).toContain("Take over the original Agent's unfinished work")
+  const wire = f.started[0].args.find((arg: string) => arg.includes(prompt))
+  expect(wire).toContain('Original Agent Session: ' + f.source.agentSessionId)
+  if (task === 'ordinary') {
+    expect(prompt).not.toContain('Destination Mote Space:')
+    expect(prompt).not.toContain('Compare with the closest existing entry')
+  } else {
+    expect(prompt).toContain('Destination Mote Space: ' + f.b.spaceId)
+    expect(prompt).toContain((task === 'initialize' ? 'Destination home Zone: ' : 'Destination Zone: ') + f.b.zoneId)
+    expect(prompt).toContain('Compare with the closest existing entry')
+    expect(prompt).toContain('MEMORY.md')
+  }
+  if (task === 'initialize') expect(prompt).toContain('Initialize this Mote')
+  else expect(prompt).not.toContain('Initialize this Mote')
+  if (task === 'integrate') expect(prompt).toContain('Continue in this Mote as a work Thread')
+}
 async function chooseDestination(spaceId: string) {
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
   await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
@@ -319,10 +338,7 @@ it.each(['confirmed', 'executor-override', 'interrupted', 'before-writer', 'unkn
   expect(setup.record).not.toHaveProperty('takeoverContent')
   expect(setup.record).not.toHaveProperty('takeoverSourceAgentMuxNote')
   expect(await readFile(join(f.directory, 'MOTE.md'), 'utf8')).toContain(`executorId: ${expectedExecutor}`)
-  const renderedInput = JSON.stringify([f.started, f.inner.kernel.input.mock.calls])
-  expect(renderedInput).toContain("Take over the original Agent's unfinished work")
-  expect(renderedInput).toContain('Initialize this Mote')
-  expect(renderedInput).toContain('MEMORY.md')
+  await expectTakeoverInput(request.operationId, 'initialize')
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
   expect(await f.rpc.call('agent.open', request)).toMatchObject({ outcome: 'opened', agent: { agentSessionId: result.agent!.agentSessionId } })
   expect(f.started).toHaveLength(1)
@@ -366,6 +382,7 @@ it('the actual shared picker sends typed Takeover through SDK/Core/Host, with th
   expect(vi.mocked(api.spatial.openAgent).mock.calls[0]![0].content).not.toHaveProperty('prompt')
   expect(f.started).toHaveLength(1); expect(f.started[0].cwd).toBe(f.directory)
   expect(retained().report?.agent?.takeover?.nature).toBe('transfer')
+  await expectTakeoverInput(operation.operationId, 'ordinary')
   expect(useAppStore.getState().executeControl).not.toHaveBeenCalled()
   expect(useAppStore.getState().sessions).toEqual([original]); expect(dom.draft(original.id)).toBe('Keep the unsent original.')
   const graph = (await f.spatial.read())!.graph
@@ -828,6 +845,7 @@ it('Promotion uses the same stage, never picks the first Mote, and the original 
   expect(document.querySelector('[data-promotion-complete] h2')?.textContent).toBe('The work continues.')
   expect(focus).not.toHaveBeenCalled()
   expect(retained().report?.agent?.takeover?.nature).toBe('promotion')
+  await expectTakeoverInput(retained().operationId, 'integrate')
   const target = retained().report!.to!
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== original.id) })))
   await stageButton('Open new Thread')
@@ -836,6 +854,17 @@ it('Promotion uses the same stage, never picks the first Mote, and the original 
   expect(retained().report?.agent?.agentSessionId).not.toBe(f.source.agentSessionId)
   expect(await f.spatial.readSpaceAgentMembership({ spaceId: f.b.spaceId, hostId: 'local', agentSessionId: retained().report!.agent!.agentSessionId })).toMatchObject({ member: true })
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+})
+
+it('an unconfirmed Takeover source organization preserves the original task without a new Mote consolidation request', async () => {
+  await makeClub()
+  const operationId = 'unknown-organization-to-mote'
+  const result = await f.rpc.call('agent.open', { operationId, focus: false,
+    destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true },
+    content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local',
+      agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, organization: null } } })
+  expect(result).toMatchObject({ outcome: 'opened', agent: { takeover: { nature: null } } })
+  await expectTakeoverInput(operationId, 'ordinary')
 })
 
 it('archived Motes leave the Promotion chooser and a new exact destination becomes available after restore', async () => {

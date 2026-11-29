@@ -46,7 +46,9 @@ const mutations = {
   'promotion-repeat-unknown-main': ['components/SessionTakeoverSurface.tsx', "(!mainIssue || mainIssue.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE')", 'true'],
   'promotion-cancel-leaves-main-write': ['spatial-state.ts', 'takeoverCancellationRecord(current.graph, record.requestId)) throw new AgentMuxError(', 'false) throw new AgentMuxError('],
   'promotion-main-dropped': ['public-rpc-service.ts', 'await this.settleTakeoverMain(produced, true, operationContext, request.moteMain)', 'produced'],
-  'promotion-file-task-dropped': ['agent-takeover-context.ts', "mote ? takeover + '\\n\\n' + renderAmuxProtocol('mote-promotion', 'initialize', { space: mote.spaceId, zone: mote.zoneId }) : takeover", 'takeover']
+  'promotion-file-task-dropped': ['agent-takeover-context.ts', "mote ? takeover + '\\n\\n' + renderAmuxProtocol('mote-promotion', mote.task ?? 'initialize', { space: mote.spaceId, zone: mote.zoneId }) : takeover", 'takeover'],
+  'promotion-thread-task-dropped': ['public-rpc-service.ts', "nature === 'promotion' && destination && located.address.zoneId", 'false'],
+  'promotion-unconfirmed-task': ['public-rpc-service.ts', "nature === 'promotion' && destination && located.address.zoneId", "destination?.kind === 'mote' && located.address.zoneId"]
 } as const
 const mutation = process.env.TAKEOVER_FLOW_MUTANT as keyof typeof mutations | undefined
 if (mutation && !mutations[mutation]) throw Error('Choose an exact Takeover flow mutation')

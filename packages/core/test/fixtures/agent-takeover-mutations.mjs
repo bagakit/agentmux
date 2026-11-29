@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 export const takeoverMutations = {
+  'promotion-display-space': { path: 'packages/core/src/public-rpc-service.ts', before: 'spaceId: destination.reference.spaceId, zoneId: located.address.zoneId', after: 'spaceId: located.address.spaceId, zoneId: located.address.zoneId', test: 'category display selector' },
+  'promotion-forces-home-zone': { path: 'packages/core/src/public-rpc-service.ts', before: 'spaceId: destination.reference.spaceId, zoneId: located.address.zoneId', after: "spaceId: destination.reference.spaceId, zoneId: JSON.stringify([destination.reference.spaceId, 'home'])", test: 'category display selector' },
   'trust-lookalike-creation-error': { path: 'apps/host/src/spatial-agent-control.ts', before: "if (!(error instanceof AgentMuxError) || error.code !== 'AGENT_CREATION_UNKNOWN') throw error", after: "if (error.code !== 'AGENT_CREATION_UNKNOWN') throw error", test: 'a lookalike creation error' },
   'skip-handoff-close': { path: 'packages/core/src/public-rpc-service.ts', before: 'return this.closeTakeoverSource(transferred, request, context)', after: 'return transferred', test: 'the CLI closes only the opted-in' },
   'hide-source-stop-after-recipient-retired': { path: 'packages/core/src/public-rpc-service.ts', before: 'if (!canStopSource && !retiredRecipient && !recipientExited) return report', after: 'if (!canStopSource && !recipientExited) return report', test: 'recipient retirement keeps source Stop evidence independent' },

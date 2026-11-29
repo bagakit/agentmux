@@ -278,8 +278,16 @@ it.each(['zone', 'region'] as const)('disabled Promotion cannot be bypassed thro
   expect(f.started).toHaveLength(0); expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
   expect((await f.spatial.read())!.graph.resources['core:agent-open']).toBeUndefined()
 })
-it('a category display selector cannot hide the actual Club membership of its promoted Topic Zone', async () => {
-  const f = await fixture(), { spaceId, zoneId, categorySpaceId } = await registerLocalMote(f)
+it.each(['home', 'external'])('a category display selector cannot hide the actual Club membership of its promoted Topic Zone (%s)', async placement => {
+  const f = await fixture(), { spaceId, zoneId: home, categorySpaceId } = await registerLocalMote(f)
+  const zoneId = placement === 'home' ? home : f.b.zoneId
+  if (placement === 'external') {
+    const { graph, revision } = (await f.spatial.read())!
+    graph.bindings = graph.bindings.filter(binding => binding.zoneId !== zoneId)
+    graph.bindings.push({ spaceId, zoneId }, { spaceId: categorySpaceId, zoneId })
+    await f.spatial.commit({ expectedRevision: revision, graph })
+    expect(zoneId).not.toBe(home)
+  }
   await setPromotion(f.configurationPath, false)
   const input = { operationId: 'category-alias', content: { kind: 'takeover-agent' as const, executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: categorySpaceId, zoneId, newTab: true }, focus: false }
   await expect(f.rpc.call('agent.open', input)).rejects.toMatchObject({ code: 'PROMOTION_DISABLED' })
@@ -289,6 +297,11 @@ it('a category display selector cannot hide the actual Club membership of its pr
   expect(result.outcome, JSON.stringify(result)).toBe('opened')
   expect(result.to!.spaceId).toBe(categorySpaceId)
   expect(result.agent!.takeover).toMatchObject({ nature: 'promotion', destination: { organization: { kind: 'mote', reference: { spaceId } } } })
+  expect(f.started[0].args).toContainEqual(expect.stringContaining('Destination Mote Space: ' + spaceId))
+  expect(f.started[0].args).toContainEqual(expect.stringContaining('Destination Zone: ' + zoneId))
+  expect(f.started[0].args).toContainEqual(expect.stringContaining('Confirm the File Base through the destination Mote Space'))
+  expect(f.started[0].args).not.toContainEqual(expect.stringContaining('Destination home Zone:'))
+  expect(f.started[0].args).not.toContainEqual(expect.stringContaining('Destination Mote Space: ' + categorySpaceId))
   expect(await f.spatial.readSpaceAgentMembership({ spaceId, hostId: 'local', agentSessionId: result.agent!.agentSessionId })).toMatchObject({ member: true })
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
 })
@@ -532,6 +545,7 @@ it.each(['takeover', 'project-takeover', 'transfer'] as const)('original Mote id
   const target = nature === 'takeover' ? f.a : f.b
   const result = await f.rpc.call('agent.open', { operationId: 'mote-' + nature, content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: target.spaceId, zoneId: target.zoneId, newTab: true }, focus: false })
   expect(result.outcome, JSON.stringify(result)).toBe('opened'); expect(result.agent!.takeover!.nature).toBe(nature === 'project-takeover' ? 'takeover' : nature)
+  expect(f.started[0].args).not.toContainEqual(expect.stringContaining('Destination Mote Space:'))
   if (nature === 'project-takeover') expect(parseAgentTakeoverProvenance({ ...result.agent!.takeover!, nature: 'handson' }).nature).toBe('handson')
   expect((await f.client.readAgentSession(result.agent!.agentSessionId))!.creation!.createdBy).toBeUndefined()
   expect(await f.client.readAgentSession('source')).toEqual(f.source)

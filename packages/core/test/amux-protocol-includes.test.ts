@@ -1,0 +1,43 @@
+import { spawnSync } from 'node:child_process'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { expect, it } from 'vitest'
+
+it('compiles nested prompt links and rejects missing, parameterized, incomplete and cyclic links before publishing', async () => {
+  const root = resolve(import.meta.dirname, '../../..')
+  await mkdir(join(root, '.tmp'), { recursive: true })
+  const dir = await mkdtemp(join(root, '.tmp/amux-include-'))
+  try {
+    const core = join(dir, 'core'), official = join(dir, 'official-schedules')
+    for (const folder of ['scripts', 'protocols', 'src/generated']) await mkdir(join(core, folder), { recursive: true })
+    await mkdir(official)
+    const script = 'scripts/generate-amux-protocols.mjs'
+    await copyFile(join(root, 'packages/core', script), join(core, script))
+    await writeFile(join(official, 'definitions.json'), JSON.stringify([{ schedules: [{ promptTemplate: ['test', 'start'] }] }]))
+    const include = (variant: string) => '[Use](test.amux.prompt.md#' + variant + ' "amux:include")'
+    const compile = async (nested: string) => {
+      const lines = ['---', 'tag: test', 'form: prompt', 'title: Test', 'description: Test', 'examples:', '  - label: Test', '    template: start', '---']
+      for (const [name, body] of Object.entries({ start: include('nested'), nested, leaf: 'Verified', slot: '{{input}}' })) {
+        lines.push('', '## ' + name, '', '~~~text', body, '~~~')
+      }
+      await writeFile(join(core, 'protocols/test.amux.prompt.md'), lines.join('\n') + '\n')
+      return spawnSync(process.execPath, [join(core, script)], { encoding: 'utf8' })
+    }
+    const valid = await compile(include('leaf'))
+    expect(valid.status, valid.stderr).toBe(0)
+    const read = () => readFile(join(official, 'catalog.json'), 'utf8')
+    const catalog = await read()
+    expect(JSON.parse(catalog)[0].schedules[0].prompt).toBe('Verified')
+    for (const [body, failure] of [
+      [include('missing'), 'Invalid'], [include('slot'), 'Invalid'],
+      [include('start'), 'Cyclic'], [include('leaf').slice(0, -1), 'Unresolved']
+    ] as const) {
+      const invalid = await compile(body)
+      expect(invalid.status).toBe(1)
+      expect(invalid.stderr).toContain(failure + ' AMUX include')
+      expect(await read()).toBe(catalog)
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

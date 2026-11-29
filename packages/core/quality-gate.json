@@ -78,7 +78,9 @@
     "hook-launch-reentry": "packages/core/test/hook-launch-reentry.test.ts",
     "native-read-policy": "packages/core/test/provider-hook-activation.test.ts",
     "passive-hook-load": "packages/core/test/launch-scoped-hook.test.ts",
-    "input-correlation": "packages/core/test/performance-input-correlation.test.ts"
+    "input-correlation": "packages/core/test/performance-input-correlation.test.ts",
+    "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
+    "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts"
   },
   "coverage": {
     "performance": [
@@ -116,7 +118,8 @@
       "hook-launch-reentry",
       "native-read-policy",
       "passive-hook-load",
-      "input-correlation"
+      "input-correlation",
+      "knowledge-consolidation"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -179,5 +182,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "74eff83bce2dfe4bed9e6b63c89019ea9ae520c010b0839f87dfe1acedc35b19"
+  "revision": "844ec3a15abda56c71cb82a0cf1336d2738aa12a9c547f1dda04fa1b2398bddd"
 }
