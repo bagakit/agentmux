@@ -2715,18 +2715,22 @@ export class DurableAgentMuxMessageQueue {
   /** No cursor or consumption mutation. Only the original participants may use Agent authority. */
   async readDispatch(
     input: { readonly sourceMessageId: string; readonly callerAgentSessionId?: string },
-    reauthorize: (messages: readonly AgentMuxMessageEnvelope[]) => Promise<readonly DispatchIdentityDiagnostic[]>
+    reauthorize: (source: AgentMuxMessageEnvelope) => Promise<void>,
+    diagnose: (messages: readonly AgentMuxMessageEnvelope[]) => Promise<readonly DispatchIdentityDiagnostic[]>
   ): Promise<DispatchObservation> {
     return this.withLock(async () => {
       const { dispatch, messages } = this.dispatchProjection(input.sourceMessageId)
       if (input.callerAgentSessionId !== undefined && input.callerAgentSessionId !== dispatch.ownerAgentSessionId &&
         input.callerAgentSessionId !== dispatch.workerAgentSessionId) throw new AgentMuxError(
         'Only a Dispatch participant can read it with Agent authority.', 'DISPATCH_PARTICIPANT_MISMATCH')
-      // Authorize the caller before building a read projection, then include each
-      // original Run in diagnostics even when its reply has no dispatch event.
-      await reauthorize(messages)
+      const source = messages[0]!
+      await reauthorize(source)
       const replies = this.dispatchReplies(dispatch)
-      const identityDiagnostics = await reauthorize([messages[0]!, ...replies.map(reply => this.dispatchMessage(reply.envelope.messageId))])
+      // Verify the complete chain, including replies without a Dispatch event,
+      // before the final authorization and the single participant observation.
+      const chain = [source, ...replies.map(reply => this.dispatchMessage(reply.envelope.messageId))]
+      await reauthorize(source)
+      const identityDiagnostics = await diagnose(chain)
       return structuredClone({ dispatch, source: this.message(dispatch.sourceMessageId)!, replies, identityDiagnostics })
     })
   }

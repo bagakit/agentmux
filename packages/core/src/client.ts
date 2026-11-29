@@ -6927,11 +6927,10 @@ export class AgentMuxClient {
     this.messageParticipantRuntime(participant, caller?.agentSessionId)
     const sessionId = participant?.participantSessionId ?? caller?.agentSessionId
     return this.messageQueue.readDispatch({ sourceMessageId: input.sourceMessageId,
-      ...(sessionId ? { callerAgentSessionId: sessionId } : {}) }, async messages => {
+      ...(sessionId ? { callerAgentSessionId: sessionId } : {}) }, async source => {
       if (caller) await this.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
-      if (sessionId && !await this.localMessageParticipant(messages[0]!, sessionId)) throw new AgentMuxError('Only an original Runtime-qualified participant can read this Dispatch.', 'DISPATCH_PARTICIPANT_MISMATCH')
-      return this.dispatchIdentityDiagnostics(messages)
-    })
+      if (sessionId && !await this.localMessageParticipant(source, sessionId)) throw new AgentMuxError('Only an original Runtime-qualified participant can read this Dispatch.', 'DISPATCH_PARTICIPANT_MISMATCH')
+    }, messages => this.dispatchIdentityDiagnostics(messages))
   }
 
   async listDispatches(input: { participantSessionId: string; participantRuntimeId?: string; afterSourceMessageId?: string; limit?: number;
