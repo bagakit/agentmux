@@ -16,6 +16,7 @@ import { goalDiscussionBindingKey } from '@agentmux/host/goal-discussion-binding
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { editComposerDraft } from '../src/renderer/src/lib/composer-draft-edits'
 import { observeTerminalAssociation, useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
+import { agentSessionPresentationIndex, replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
 import * as fileContext from '../src/renderer/src/lib/session-project-file-context'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -260,7 +261,7 @@ it.each([1, 500])('routes changed Goal recipients past %i unrelated retained Ses
   const remote = { ...session, id: 'remote-presentation', hostId: 'remote', control: { ...session.control, hostId: 'remote' } }
   const others = Array.from({ length: count }, (_, i) => {
     const id = `unrelated-${i}`
-    return { ...session, id, control: { ...session.control, agentSessionId: id } }
+    return { ...session, id, hostId: id, control: { ...session.control, hostId: id } }
   })
   const reads = vi.fn(), visited = vi.fn()
   const sessions = new Proxy([local, remote, ...others], { get(target, key, receiver) {
@@ -282,8 +283,11 @@ it.each([1, 500])('routes changed Goal recipients past %i unrelated retained Ses
     useAppStore.setState({ demands: {} })
     expect(visited.mock.calls.flat().sort()).toEqual(ids.sort())
   }
-  publish(binding('local'), local.id)
   reads.mockClear()
+  const index = agentSessionPresentationIndex(sessions)
+  expect(reads).toHaveBeenCalledTimes(count)
+  reads.mockClear()
+  publish(binding('local'), local.id)
   publish(binding('local'))
   publish(binding('local', 'another-region'), local.id)
   publish(binding('remote'), local.id, remote.id)
@@ -291,6 +295,14 @@ it.each([1, 500])('routes changed Goal recipients past %i unrelated retained Ses
   publish(binding('local'), local.id)
   publish(null, local.id)
   expect(reads).not.toHaveBeenCalled()
+  const id = session.control.agentSessionId
+  expect(index.get(id)).toEqual([local, remote, ...others])
+  const moved = { ...remote, hostId: 'local', control: { ...remote.control, hostId: 'local' } }
+  const replacement = agentSessionPresentationIndex(replaceSessionPresentation(sessions, remote, moved))
+  expect(replacement.forAgent('remote', id)).toEqual([])
+  expect(replacement.forAgent('local', id)).toEqual([local, moved])
+  expect(replacement.forAgent('local', id)[1]).toBe(moved)
+  expect(index.forAgent('remote', id)[0]).toBe(remote)
 })
 
 it('remembers a hidden original Goal association even when removed before React commits', async () => {
