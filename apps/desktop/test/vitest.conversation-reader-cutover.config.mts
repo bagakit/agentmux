@@ -18,7 +18,7 @@ const changes: Record<string, [string, string, string]> = {
   'replace-pinned-version': ['apps/desktop/src/renderer/src/components/RecentFocusTimeline.tsx', 'record.id === pinned.id && record.event?.revision === pinned.event?.revision', 'record.id === pinned.id'],
   'freeze-preloaded-head': ['packages/client-ui/src/lib/use-conversation-view.ts', 'current.historical = Boolean(complete.window.anchor || complete.window.navigation.newer)', 'current.historical = true'],
   'follow-exact-anchor': ['packages/client-ui/src/lib/use-conversation-view.ts', 'complete.window.anchor || complete.window.navigation.newer', 'complete.window.navigation.newer'],
-  'lose-navigation-catch-up': ['packages/client-ui/src/lib/use-conversation-view.ts', 'if (wasHistorical && !current.historical) current.dirty = true', 'if (wasHistorical && !current.historical) current.dirty = false'],
+  'lose-navigation-catch-up': ['packages/client-ui/src/lib/use-conversation-view.ts', 'if (wasHistorical && !current.historical) queueChanges()', '/* Omit the original return catch-up. */'],
   'repeat-desktop-projection': ['apps/desktop/src/renderer/src/lib/session-conversation-window.ts',
     'useMemo(() => view.reading ? describeConversationWindow(view.reading) : null, [view.reading])',
     'useMemo(() => view.snapshot ? projectConversationWindow(view.snapshot) : null, [view.snapshot])'],
