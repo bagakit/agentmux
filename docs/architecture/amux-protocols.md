@@ -8,6 +8,12 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 模板参数由调用方按原业务类型取值。协议的 formatter 继续负责 canonical 转义、JSON 编码和内容分界，再把编码后的值交给模板渲染。用户正文只在原输入的正文边界拼接。模板参数的一次替换保留值中的字面模板字符。模板名称和变体是编译定义，构建可校对缺少的参数和样本。新增或修改模板后一并运行 `node packages/core/scripts/generate-guides.mjs`。语言和平台适配可沿同一模板身份增加匹配的内容。
 
+### 共用知识沉淀提示
+
+[知识沉淀模块](../../packages/core/protocols/knowledge-consolidation.amux.prompt.md)分别维护召回、提炼、对照、方法、整合与核验。场景模板和 CLI guide 用带 `"amux:include"` 标题的 Markdown 链接引用无参数片段。编译器按源文件解析相对路径和片段名，展开嵌套引用，拒绝未知、循环或含参数的引用。运行时传入的正文和候选不参与展开。
+
+日常启动只引入召回，完整步骤放在 Mote guide。晋升的两个目标共用接手步骤。转正的提案和确认学习按各自授权组合片段。DreamingRSI 复用提炼、对照、方法与核验，只保存候选。新增入口在自己的场景模板中限定来源、授权和停止条件。
+
 ### 内置 Schedule 的发布入口
 
 在 [definitions.json](../../packages/official-schedules/definitions.json) 编辑定义，在 [Schedule 模板](../../packages/official-schedules/official-schedules.amux.prompt.md) 编辑任务。仓库根目录运行 `node packages/core/scripts/generate-amux-protocols.mjs` 后，Core 文案与[可分发目录](../../packages/official-schedules/catalog.json) 来自同一次编译。用 `pnpm --filter @agentmux/official-schedules pack` 单独打包[资源包](../../packages/official-schedules/README.md)。

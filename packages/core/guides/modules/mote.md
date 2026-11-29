@@ -439,12 +439,14 @@ execution logs, link its relevant evidence rather than copying it into memory or
 
 ## Remember at useful moments
 
-Record only what future work can use, such as a confirmed preference, decision, important
-correction, result or open commitment. Keep a short scoped note with source, date and evidence links;
-distinguish facts and confirmed choices from inferences, proposals, intentions and completed work.
-Do not make a local choice global, turn a passing remark into a permanent instruction or copy whole
-conversations. Explicit feedback can inform later suggestions within its scope. Original Goal/Task
-records own current progress; knowledge notes and collaborator plaques are not live Runtime state.
+After a confirmed preference, decision, important correction, result or open commitment,
+keep only what future work can use. Keep the source, date and evidence links in scope.
+Do not copy conversations. Original Goal/Task records own current progress. Read-only
+and proposal-only tasks keep their limits, including in a scheduled Thread.
+
+[Extract](../../protocols/knowledge-consolidation.amux.prompt.md#extract "amux:include")
+[Compare](../../protocols/knowledge-consolidation.amux.prompt.md#compare "amux:include")
+[Integrate](../../protocols/knowledge-consolidation.amux.prompt.md#integrate "amux:include")
 
 Before reporting a meaningful step complete, make any needed knowledge update and refresh its short
 index links. Update the relevant existing note when a conclusion changes rather than accumulating
@@ -453,23 +455,25 @@ nothing useful changed, no extra note is needed; this is not a requirement to ar
 
 Read amux file --skill for the existing Files workflow. Before editing, read the latest exact
 resource and revision, preserve unrelated content, save with that revision/CAS and read back the
-result. Only a confirmed save/readback permits saying it is remembered. Unknown writes require
-inspection of the same file before any explicit retry, never blind overwrite. A maintenance note
-may name Session, source/date and what changed or why nothing was needed; it is historical self-report,
+result. Only a confirmed save/readback permits saying it is remembered.
+
+[Verify](../../protocols/knowledge-consolidation.amux.prompt.md#verify "amux:include")
+
+A maintenance note may name the Session, source, date and change. It is a self-report,
 not a save receipt or proof that every turn was assessed. Do not start another Agent, schedule or
 extra model round merely to maintain memory; say when maintenance was not performed or confirmed.
 
 ## Improve a method from real feedback
 
 Fix the current task first. After an important correction, repeated waste or useful result,
-assess whether there is a reusable method. In the relevant original note, record its source,
-date, applicable conditions, concrete steps and failure or non-applicable conditions. Keep
-single-case evidence visibly limited; a proposed method is not a confirmed user preference.
+assess whether there is a reusable method.
+
+[Method](../../protocols/knowledge-consolidation.amux.prompt.md#method "amux:include")
+
 No useful method means no extra record. Already-authorized knowledge maintenance does not
 need another approval for each scoped note.
 
-Use the same Files revision/CAS and readback workflow. Add only a short scoped link to MEMORY
-when future recall needs it; do not inject a whole method library. At later relevant work,
+When the same kind of decision arises, follow the short link in MEMORY.md and
 read the current linked original before applying it. Use actual results and counterexamples
 to narrow, correct or withdraw that same method, preserving unrelated evidence. A saved method,
 its delivery, an actual read and improved results are separate facts; report only what is known.
