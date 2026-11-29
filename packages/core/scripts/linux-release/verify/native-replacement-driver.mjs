@@ -6,8 +6,10 @@
 // emulator and Node's cmdline gains "--no-opt -r /proc/.reset"; only those facts are mapped back.
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
+import { tmpdir } from 'node:os'
 
 const [state, runtime, oldDigest, candidateRelease] = process.argv.slice(2)
 const fail = message => { console.log(`FAIL: ${message}`); process.exit(1) }
@@ -20,10 +22,24 @@ await mkdir(staged, { recursive: true })
 execFileSync('tar', ['-xzf', join(candidateRelease, 'core', 'core.tar.gz'), '-C', staged])
 const { RemoteCoreUpgradeManager, LocalExecutionHost, createPortableCoreArtifact, inspectInstalledRuntimeAddress } = await import(pathToFileURL(join(staged, 'dist/index.js')).href)
 
-// The old Native's own SDK, from the old release's own artifact.
-const sdkScratch = await mkdtemp('/tmp/old-sdk-')
-execFileSync('tar', ['-xzf', join(oldRoot, 'vendor/ctxmux/linux-x64/ctxmux-sdk-0.0.0.tgz'), '-C', sdkScratch])
-const { CtxmuxClient } = await import(pathToFileURL(join(sdkScratch, 'package/dist/index.js')).href)
+// This standalone driver runs from the mounted verification directory. Resolve
+// each release separately so one SDK cannot stand in for the other.
+async function loadSdk(core) {
+  const root = join(core, 'vendor/ctxmux/linux-x64')
+  const { sdk } = JSON.parse(await readFile(join(root, 'manifest.json')))
+  if (sdk.archive.path !== basename(sdk.archive.path)) fail('SDK archive is outside the release')
+  const file = join(root, sdk.archive.path)
+  const bytes = await readFile(file)
+  if (bytes.length !== sdk.archive.bytes || createHash('sha256').update(bytes).digest('hex') !== sdk.archive.sha256) {
+    fail('SDK archive does not match the selected release')
+  }
+  const directory = await mkdtemp(join(tmpdir(), 'release-sdk-'))
+  execFileSync('tar', ['-xzf', file, '-C', directory])
+  const pkg = JSON.parse(await readFile(join(directory, 'package/package.json')))
+  if (pkg.name !== sdk.name || pkg.version !== sdk.version) fail('SDK package identity does not match the release')
+  return import(pathToFileURL(join(directory, 'package/dist/index.js')).href)
+}
+const { CtxmuxClient } = await loadSdk(oldRoot)
 const nativeSocket = join(runtime, 'ctxmux.sock')
 const oldNative = new CtxmuxClient({ socketPath: nativeSocket })
 const hello = await oldNative.runtimeInfo()
@@ -113,9 +129,7 @@ if (!receipt.nativeReplacement.endedRunIds.includes(running.id)) fail('the recei
 
 step('the new Native keeps the durable Runtime, the Runs and their history')
 // The old SDK speaks only the old protocol; read the new Native through the candidate's own SDK.
-const newSdk = await mkdtemp('/tmp/new-sdk-')
-execFileSync('tar', ['-xzf', join(staged, 'vendor/ctxmux/linux-x64/ctxmux-sdk-0.0.0.tgz'), '-C', newSdk])
-const { CtxmuxClient: NewClient } = await import(pathToFileURL(join(newSdk, 'package/dist/index.js')).href)
+const { CtxmuxClient: NewClient } = await loadSdk(staged)
 const next = await new NewClient({ socketPath: nativeSocket }).runtimeInfo()
 if (next.runtimeId !== hello.runtimeId) fail('the Runtime ID changed')
 if (next.daemonInstanceId === hello.daemonInstanceId) fail('the Native instance did not change')
