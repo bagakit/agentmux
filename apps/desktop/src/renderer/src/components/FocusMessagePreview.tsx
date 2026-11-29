@@ -50,11 +50,12 @@ function replacementMarker(header: HTMLElement, anchor: HTMLElement) {
 }
 
 /** One inspected recorded message. Current Context facts never become its historical author or Run. */
-export function FocusMessagePreview({ headerRef, initialBounds, active = true, autoFocus = true, message, sender, recipient, recipientName, workspaceRoot, lane, hierarchy, interactive, anchor, reader, describeSpeaker, timeFormatters, onSelect, onReveal, onClose, onMouseEnter, onMouseLeave }: {
+export function FocusMessagePreview({ headerRef, initialBounds, active = true, autoFocus = true, message, originalSource, sender, recipient, recipientName, workspaceRoot, lane, hierarchy, interactive, anchor, reader, describeSpeaker, timeFormatters, onSelect, onReveal, onClose, onMouseEnter, onMouseLeave }: {
   headerRef?: RefObject<HTMLElement | null>
   initialBounds?: DOMRect | undefined
   autoFocus?: boolean
   active?: boolean
+  originalSource?: boolean
   describeSpeaker: FocusDescribeSpeaker
   message: ConversationRecord | undefined; sender: FocusContext | undefined; recipient: FocusContext | undefined
   lane: FocusProjectLane | undefined; hierarchy: FocusHierarchyFacts | undefined
@@ -92,10 +93,15 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
   const targetName = recipient?.name ?? recipientName ?? message?.agentSessionId ?? 'Context'
   const roleName = speaker?.nativeCollaboration ? 'Native collaboration' : message?.role === 'interaction' ? 'Recorded interaction' : message?.role === 'observation' ? COLLECTED_REPLY_TITLE : system ? 'System message' : speaker?.role === 'external' ? 'External message' : speaker?.role === 'human' ? 'Human message' : agent ? reply ? 'Agent reply' : 'Agent input' : 'Prompt · Sender not recorded'
   const executionHostId = message?.executionHostId, agentSessionId = message?.agentSessionId
+  const originalResource = recipient?.access?.conversationPort?.resource
   const readHistoryResource = useCallback(async (input: AgentSessionHistoryResourceRequest) => {
+    if (originalSource) {
+      if (originalResource) return originalResource(input)
+      throw new Error('The original source is unavailable. The message is still readable. Reconnect the source to load this resource.')
+    }
     if (!executionHostId || !agentSessionId) throw new Error('The original conversation Host is unknown. Its recorded text remains readable; reopen its original source to read this resource.')
     return api.sessions.historyResource({ hostId: executionHostId, agentSessionId }, input)
-  }, [executionHostId, agentSessionId])
+  }, [originalSource, originalResource, executionHostId, agentSessionId])
   const resources = message?.contentParts.filter(part => part.kind !== 'text').map(part => part.kind === 'resource' ? `${part.label ?? part.reference}` : part.kind === 'tool-call' ? `Tool call · ${part.name}` : part.kind === 'tool-result' ? `Tool result${part.name ? ` · ${part.name}` : ''}` : 'Reasoning record') ?? []
   useLayoutEffect(() => {
     const previous = document.activeElement as HTMLElement | null
@@ -242,7 +248,7 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
       {...(message.original.kind === 'native' && message.original.item.questionDiagnostic ? { questionDiagnostic: message.original.item.questionDiagnostic } : {})}
       timeFormatter={time}
       {...(message.recordedAt === undefined || !Number.isFinite(message.recordedAt) ? {} : { createdAt: message.recordedAt })}
-      workspaceRoot={recipient?.workspacePath ?? workspaceRoot ?? ''} readPastedImage={readPastedImage} />{!conversationA2ANotificationId(message) && message.records && message.records.length > 1 ? <details><summary>Contributing source records</summary>{message.records.map(record => <pre key={record.id} data-original-contribution={record.id}>{JSON.stringify(record.original.item, null, 2)}</pre>)}</details> : null}</div>
+      workspaceRoot={recipient?.workspacePath ?? workspaceRoot ?? ''} {...(!originalSource ? { readPastedImage } : {})} />{!conversationA2ANotificationId(message) && message.records && message.records.length > 1 ? <details><summary>Contributing source records</summary>{message.records.map(record => <pre key={record.id} data-original-contribution={record.id}>{JSON.stringify(record.original.item, null, 2)}</pre>)}</details> : null}</div>
     <footer className="recent-focus__navigation">
     {agent ? <button type="button" className="recent-focus__sender-link" disabled={!sender} onClick={() => navigate(sender)}>View sender</button> : null}
     <button type="button" disabled={!recipient && !onReveal} onClick={() => { void reveal() }}>Return to Context</button>

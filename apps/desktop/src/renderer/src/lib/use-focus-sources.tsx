@@ -6,7 +6,6 @@ import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { nativeSubagentRefreshDelay } from './agent-observation'
 import type { AgentNameTarget, NameObservation } from '@agentmux/core/name-control'
 import type { ConversationObservation, projectConversationWindow } from '@agentmux/core/conversation'
-import type { ConversationReadApi } from '../../../shared/conversation-read'
 import type { AppConfig, HostConfig, SessionSnapshot } from '../../../shared/contracts'
 import type { SourceWorkbenchCloseDestination, SourceWorkbenchCloseMember } from '../../../shared/source-workbench-close'
 import { sourcePositionKey, spaceMountKey, type SourceAgentLocation, type SourceAgentLocations, type SpaceMountMemberSurface, type SpaceMountMemberTarget, type SpaceMountRecord } from '../../../shared/space-mount'
@@ -26,7 +25,7 @@ import type { FocusNameEditor } from './focus-name-edit'
 import { focusContextIdentityKey, type FocusContextIdentity, type FocusContextOccurrence, type FocusSourceObject } from './focus-context-identity'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceKey, focusSourceMembers, boundedFocusAgentRecap, focusSourceReadingKey, mergeFocusSourceReadings, retainedFocusSnapshot, type FocusSourceDirectoryReading, focusSourceWorkspace, matchingFocusContext, unobservedFocusContext } from './focus-source-model'
-import { readSourceConversationRecap, sourceConversationPort } from './focus-source-conversation'
+import { readSourceConversationRecap, sourceConversationPort, type SourceConversationPort } from './focus-source-conversation'
 import { originalSpaceResource, originalSourceDisplayGroup, originalSourceGroupProjectionId, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from './original-space-navigation'
 import { originalLocationReaderKey, useFocusSourceLocations, type FocusSourceLocationObservation } from './focus-source-locations'
 
@@ -42,7 +41,7 @@ const candidateFactKey = (candidate: Candidate) => candidate.readingTarget ? sou
 type SourceChoice = { locations: FocusContextAccess['locations']; choose(location: FocusContextAccess['locations'][number]): void }
 export type FocusSourceIssue = { key: string; label: string; host: string; hostId: string; reference?: SpaceMountRecord['reference']; message: string; upgradeRuntimeId?: string; reading: boolean; refresh(): void }
 type ReadFact = { key: string; session?: SessionSnapshot; name?: NameObservation;
-  conversationPort?: ConversationReadApi; readConversation?: () => Promise<void>; reading?: ReturnType<typeof projectConversationWindow>;
+  conversationPort?: SourceConversationPort; readConversation?: () => Promise<void>; reading?: ReturnType<typeof projectConversationWindow>;
   rename?: FocusNameEditor | undefined; nameSaveIssue?: string | undefined; sessionIssue?: string | undefined; nameIssue?: string | undefined; readingIssue?: string | undefined; readingCurrent?: () => boolean }
 
 const NO_SOURCE_CONTEXTS: FocusContext[] = []

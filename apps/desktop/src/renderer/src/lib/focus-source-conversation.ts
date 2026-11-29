@@ -4,15 +4,17 @@ import type { SpaceMountReadingSurface } from '../../../shared/space-mount'
 import type { ConversationReadApi } from '../../../shared/conversation-read'
 import type { ComposerInputReading } from './use-composer-input-history'
 
+export type SourceConversationPort = ConversationReadApi & Pick<ComposerInputReading, 'resource'>
+
 /** The same original surface feeds the common input reader, without a configured-Host fallback. */
-export function sourceComposerInputReading(surface: SpaceMountReadingSurface, port: ConversationReadApi, agentSessionId: string, identity: string): ComposerInputReading {
+export function sourceComposerInputReading(surface: SpaceMountReadingSurface, port: SourceConversationPort, agentSessionId: string, identity: string): ComposerInputReading {
   return {
     skills: () => surface.call('skills', {}),
     inputEpoch: () => surface.call('inputEpoch', {}),
     reference: { hostId: surface.initial.hostId, agentSessionId },
     conversation: { reference: { hostId: 'local', agentSessionId }, identity, port },
     readHistory: (input, signal) => surface.call('history', { input }, signal),
-    resource: input => surface.call('historyResource', { input }),
+    resource: port.resource,
     inputMailbox: input => {
       if (input.agentSessionId !== agentSessionId) throw Error('This input journal belongs to another original Agent. The original draft is kept.')
       const { agentSessionId: _sid, ...selection } = input
@@ -23,11 +25,12 @@ export function sourceComposerInputReading(surface: SpaceMountReadingSurface, po
 
 /** The common Reader's port, fixed to one original member; no observer-local fallback. */
 export function sourceConversationPort(surface: SpaceMountReadingSurface, agentSessionId: string,
-  observations: Map<string, (event: ConversationObservation) => void>, lifetime: AbortSignal): ConversationReadApi {
+  observations: Map<string, (event: ConversationObservation) => void>, lifetime: AbortSignal): SourceConversationPort {
   const original = (input: { hostId: string; agentSessionId: string }) => {
     if (input.hostId !== 'local' || input.agentSessionId !== agentSessionId) throw Error('This reading belongs to another original Agent. The original task and reading are retained.')
   }
   return {
+    resource: input => surface.call('historyResource', { input }, lifetime),
     readAgentConversation: (input, options) => {
       original(input)
       const { hostId: _host, agentSessionId: _sid, ...selection } = input
