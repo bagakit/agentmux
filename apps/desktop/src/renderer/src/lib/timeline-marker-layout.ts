@@ -30,8 +30,9 @@ export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], 
     }
     // Adjacent merges always leave contiguous ranges in screen order. Removing
     // a start extends its left neighbour without touching pending records.
-    const starts: number[] = [], centers: number[] = []
+    const starts: number[] = [], centers: number[] = [], closest: number[] = []
     const anchor = (index: number) => block[starts[index]!]!
+    const gap = (index: number) => anchor(index).center - anchor(index - 1).center
     for (let next = 0; next < block.length; next++) {
       starts.push(next)
       while (centers.length < starts.length) {
@@ -39,14 +40,17 @@ export function layoutTimelineMarkers<T>(markers: readonly TimelineMarker<T>[], 
         const left = Math.max(half, mark.raw - TIMELINE_MARKER_MAX_OFFSET)
         const right = Math.min(width - half, mark.raw + TIMELINE_MARKER_MAX_OFFSET)
         const center = Math.max(left, index ? centers[index - 1]! + TIMELINE_MARKER_SIZE : left)
-        if (center <= right) { centers.push(center); continue }
-
-        // Only this prefix is constrained. The last closest pair wins a tie,
-        // keeping the earlier avatar. All placements before the removal stand.
-        let remove = 1, distance = Infinity
-        for (let i = 1; i <= index; i++) {
-          const gap = anchor(i).center - anchor(i - 1).center
-          if (gap <= distance) { distance = gap; remove = i }
+        // Store the right index of each prefix's closest pair. On a tie
+        // the newest pair wins. Only the suffix after a merge is rebuilt.
+        let remove = index
+        if (index > 1) {
+          const previous = closest[index - 1]!
+          if (gap(previous) < gap(index)) remove = previous
+        }
+        if (center <= right) {
+          centers.push(center)
+          closest[index] = remove
+          continue
         }
         starts.splice(remove, 1)
         centers.length = remove
