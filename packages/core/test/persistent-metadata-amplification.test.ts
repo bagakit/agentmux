@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
-import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
+import { normalizeAgentSession } from '../src/agent-session-codec.js'
 import { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
-import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
+import { normalizeAgentContinuityOperation, normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
 import type { AgentMuxPendingInteraction, AgentMuxStoredAgentSession } from '../src/types.js'
 
 const sessionId = 'original-saved-session'
@@ -60,8 +61,8 @@ function seedInlineHistory(path: string, initial: AgentMuxStoredAgentSession, co
   return { oldOperations, scheduled, executor }
 }
 
-async function ordinaryReadWrite(path: string, pendingInteraction: AgentMuxPendingInteraction) {
-  let sourceBytes = 0, savedBytes = 0, historyStatements = 0
+function observeSessionStorage() {
+  const cost = { sourceBytes: 0, savedBytes: 0, historyStatements: 0 }
   const originalPrepare = DatabaseSync.prototype.prepare
   const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, query: string) {
     const stmt = originalPrepare.call(this, query)
@@ -69,20 +70,25 @@ async function ordinaryReadWrite(path: string, pendingInteraction: AgentMuxPendi
       const get = stmt.get.bind(stmt)
       stmt.get = (...args: unknown[]) => {
         const row = Reflect.apply(get, undefined, args)
-        if (typeof row?.json === 'string') sourceBytes += Buffer.byteLength(row.json)
+        if (typeof row?.json === 'string') cost.sourceBytes += Buffer.byteLength(row.json)
         return row
       }
     }
     if (query.startsWith('INSERT INTO sessions VALUES')) {
       const run = stmt.run.bind(stmt)
       stmt.run = (...args: unknown[]) => {
-        savedBytes += Buffer.byteLength(String(args[1]))
+        cost.savedBytes += Buffer.byteLength(String(args[1]))
         return Reflect.apply(run, undefined, args)
       }
     }
-    if (/\b(?:FROM|INTO|UPDATE)\s+startup_observation_history\b/i.test(query)) historyStatements++
+    if (/\b(?:FROM|INTO|UPDATE)\s+startup_observation_history\b/i.test(query)) cost.historyStatements++
     return stmt
   })
+  return { cost, stop: () => spy.mockRestore() }
+}
+
+async function ordinaryReadWrite(path: string, pendingInteraction: AgentMuxPendingInteraction) {
+  const storage = observeSessionStorage()
   try {
     const reader = new AgentMuxFileAgentSessionStore(path)
     const before = await reader.readMetadata(sessionId)
@@ -90,9 +96,100 @@ async function ordinaryReadWrite(path: string, pendingInteraction: AgentMuxPendi
     await reader.compareAndSwapMetadata(before, { ...before!, updatedAt: now + 2, pendingInteraction })
     const reopened = new AgentMuxFileAgentSessionStore(path)
     expect(await reopened.readMetadata(sessionId)).toMatchObject({ updatedAt: now + 2, pendingInteraction })
-  } finally { spy.mockRestore() }
-  return { sourceBytes, savedBytes, historyStatements }
+  } finally { storage.stop() }
+  return storage.cost
 }
+
+it.each([4, 1024])('reads %i active operations once without copying the decoded row', async count => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-live-metadata-'))
+  try {
+    const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.json'))
+    const operations = Array.from({ length: count }, (_, i) => running(`active-${i}`, run))
+    const executors = Object.fromEntries(operations.map(op => [op.operationId, { args: [op.operationId] }]))
+    await store.compareAndSwap(null, { ...seed(root), continuity: operations[0]!,
+      continuityOperations: Object.fromEntries(operations.map(op => [op.operationId, op])),
+      continuityExecutors: executors, executorInvocation: { args: ['original'] } })
+    const db = new DatabaseSync(store.path)
+    let rowBytes: number
+    try { rowBytes = Number(db.prepare('SELECT length(CAST(json AS BLOB)) AS bytes FROM sessions WHERE id=?').get(sessionId)!.bytes) }
+    finally { db.close() }
+    const storage = observeSessionStorage(), clones = vi.spyOn(globalThis, 'structuredClone')
+    let first: AgentMuxStoredAgentSession, copiedBytes: number
+    try {
+      first = (await store.readMetadata(sessionId))!
+      copiedBytes = clones.mock.calls.reduce((sum, [value]) => sum + Buffer.byteLength(JSON.stringify(value) ?? ''), 0)
+    } finally { clones.mockRestore(); storage.stop() }
+    expect(rowBytes).toBeGreaterThan(Buffer.byteLength(JSON.stringify(operations)))
+    expect(storage.cost).toEqual({ sourceBytes: rowBytes, savedBytes: 0, historyStatements: 0 })
+    expect(Object.values(first.continuityOperations!)).toEqual(operations)
+    expect(first.continuityExecutors).toEqual(executors)
+    first.continuityOperations!['active-0']!.previousRun.runId = 'modified'
+    const firstExecutors = first.continuityExecutors as typeof executors
+    firstExecutors['active-0']!.args[0] = 'modified'
+    expect(first.continuity).toEqual(operations[0])
+    const reopened = await new AgentMuxFileAgentSessionStore(store.path).readMetadata(sessionId)
+    expect(reopened?.continuityOperations?.['active-0']).toEqual(operations[0])
+    expect(reopened?.continuityExecutors).toEqual(executors)
+    expect(copiedBytes).toBe(0)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('keeps caller objects and both snapshots of a real metadata write independent', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-metadata-owner-'))
+  try {
+    const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.json'))
+    const initial = { ...seed(root), continuityExecutors: { active: { args: ['original'] } }, executorInvocation: { args: ['original'] } }
+    const stored = normalizeStoredAgentSession(initial), caller = normalizeAgentSession(initial)
+    const operation = normalizeAgentContinuityOperation(initial.continuity)
+    initial.continuity!.supervision!.attemptCount++
+    initial.continuityExecutors.active.args.push('caller')
+    initial.executorInvocation.args.push('caller')
+    expect(operation.supervision!.attemptCount).toBe(0)
+    for (const session of [stored, caller]) {
+      expect(session.continuity!.supervision!.attemptCount).toBe(0)
+      expect(session.continuityOperations!['current-paused-startup']!.supervision!.attemptCount).toBe(0)
+    }
+    expect(stored.continuityExecutors).toEqual({ active: { args: ['original'] } })
+    expect(stored.executorInvocation).toEqual({ args: ['original'] })
+    await store.compareAndSwap(null, stored)
+    type Snapshots = { original: AgentMuxStoredAgentSession; current: AgentMuxStoredAgentSession }
+    const rows = vi.spyOn(store as unknown as { sessionWriteRow(): Snapshots }, 'sessionWriteRow')
+    try {
+      await store.compareAndSwapMetadata(stored, { ...stored, updatedAt: now + 1 })
+      const { original, current } = rows.mock.results[0]!.value as Snapshots
+      expect(current.continuity!.evidence).not.toBe(original.continuity!.evidence)
+      expect(current.continuityOperations!['current-paused-startup']!.previousRun)
+        .not.toBe(original.continuityOperations!['current-paused-startup']!.previousRun)
+      expect(current.continuityExecutors).not.toBe(original.continuityExecutors)
+      expect(current.executorInvocation).not.toBe(original.executorInvocation)
+    } finally { rows.mockRestore() }
+    expect((await store.readMetadata(sessionId))?.updatedAt).toBe(now + 1)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('checks operation identity and supervision on every freshly decoded row', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-metadata-identity-'))
+  try {
+    const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.json'))
+    const initial = seed(root)
+    await store.compareAndSwap(null, initial)
+    const db = new DatabaseSync(store.path)
+    try {
+      const save = db.prepare('UPDATE sessions SET json=? WHERE id=?')
+      const original = initial.continuity!
+      for (const wrong of [{ ...original, agentSessionId: 'foreign' }, paused('another')]) {
+        save.run(JSON.stringify({ ...initial, continuityOperations: { [original.operationId]: wrong } }), sessionId)
+        await expect(store.readMetadata(sessionId)).rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_STORE' })
+      }
+      save.run(JSON.stringify({ ...initial, continuity: { ...original, supervision: { ...original.supervision, attemptCount: -1 } } }), sessionId)
+      await expect(store.readMetadata(sessionId)).rejects.toMatchObject({
+        code: 'AGENT_SESSION_STORE_UNAVAILABLE', cause: { message: expect.stringContaining('supervision') }
+      })
+      save.run(JSON.stringify(initial), sessionId)
+      expect(await store.readMetadata(sessionId)).toEqual(initial)
+    } finally { db.close() }
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
 
 it.each(['paused', 'retired'] as const)('keeps %s startup observations out of ordinary reads and writes after a real SQLite reopen', async history => {
   const pendingInteraction: AgentMuxPendingInteraction = { request: { kind: 'permission', id: 'original-bash-request', agentSessionId: sessionId,
