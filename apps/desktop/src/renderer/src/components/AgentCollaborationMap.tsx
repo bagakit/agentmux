@@ -1,6 +1,6 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { retainedFocusContext } from '../lib/focus-context'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useShallow } from 'zustand/react/shallow'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
@@ -10,6 +10,7 @@ import type { AgentMuxRpcResult, AgentSessionHistoryDescriptor } from '@agentmux
 import { MailboxOriginalMessage } from './MailboxCollaboration'
 import { collaborationWorkfaces } from '../lib/collaboration-workface'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
+import { useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import type { FocusContext } from '../lib/focus-context'
 import { agentContextForSession } from '../lib/focus-context'
@@ -43,16 +44,17 @@ type MapActions = { onOpen(context: FocusContext, reference?: WorkbenchProjectio
 export function AgentCollaborationMap({ request, active = true, addressing, ...actions }: MapActions & {
   request: CollaborationMapTarget | null; active?: boolean; addressing?: MapAddressing
 }) {
-  return request ? <CollaborationReadingMap request={request} visible={active} addressing={addressing} {...actions} /> : null
+  const presented = useWorkbenchPresentationActive()
+  const documentVisible = useWorkbenchDocumentVisibility(useWorkbenchDocument())
+  const enabled = active && presented && documentVisible
+  return request ? <CollaborationReadingMap request={request} visible={active} enabled={enabled} addressing={addressing} {...actions} /> : null
 }
 
-function CollaborationReadingMap({ request, visible, addressing, onOpen, onViewInFocus }: MapActions & {
-  request: CollaborationMapTarget; visible: boolean; addressing: MapAddressing | undefined
+// Deliver both visibility edges. While parked, keep the camera and selection without
+// running the graph for fresh Focus props. Closing the request still unmounts it.
+const CollaborationReadingMap = memo(function CollaborationReadingMap({ request, visible, enabled, addressing, onOpen, onViewInFocus }: MapActions & {
+  request: CollaborationMapTarget; visible: boolean; enabled: boolean; addressing: MapAddressing | undefined
 }) {
-  const active = useWorkbenchPresentationActive(), workbenchDocument = useWorkbenchDocument()
-  const [documentVisible, setDocumentVisible] = useState(!workbenchDocument.hidden)
-  useEffect(() => { const update = () => setDocumentVisible(!workbenchDocument.hidden); workbenchDocument.addEventListener('visibilitychange', update); return () => workbenchDocument.removeEventListener('visibilitychange', update) }, [workbenchDocument])
-  const enabled = active && documentVisible && visible
   const ownHistory = useFocusHistorySources(enabled && !addressing)
   const history = addressing?.history ?? ownHistory
   type Facts = WorkspaceAgentScopeState & { names: ReturnType<typeof useAppStore.getState>['agentNames'] }
@@ -316,8 +318,7 @@ function CollaborationReadingMap({ request, visible, addressing, onOpen, onViewI
         </>, addressing.reading) : inspector}
       </div>
     </section></WorkbenchPresentationContext.Provider>
-
-}
+}, (before, after) => !before.enabled && !after.enabled && before.visible === after.visible)
 
 function RelationButton({ relation, agents, subjectId, onSelect }: { relation: CollaborationRelation; agents: ReturnType<typeof collaborationAgents>; subjectId?: string; onSelect(selection: CollaborationSelection): void }) {
   const from = agents.get(relation.source), to = agents.get(relation.target), outgoing = relation.source === subjectId
