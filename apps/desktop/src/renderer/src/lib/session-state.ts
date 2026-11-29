@@ -11,7 +11,7 @@ import type {
   SessionSnapshot
 } from '../../../shared/contracts'
 import { runInterruptionFact } from '../../../shared/contracts'
-import { nativeBindingKey, projectNativeSourceFacts } from '../../../shared/agent-native-source'
+import { nativeBindingKey, pickNativeSourceFacts } from '../../../shared/agent-native-source'
 import { configValuesEqual } from '../../../shared/config-edit'
 import type { AgentMuxEvidence, AgentMuxRunRef, AgentMuxAttachmentGapObservation, AgentMuxOutputGapCauses, AgentMuxLifecycleDiagnosticSource } from '@agentmux/core'
 import { agentInteractionActiveRequest, agentInteractionResponseUnavailableReason } from '@agentmux/core/agent-interaction-state'
@@ -999,6 +999,8 @@ export function projectRuntimeEvent(
     if (!item || item.kind !== 'agent' || !acceptsAgentSessionTransition(item, core.session)) return { state }
     const {
       workPlacement: _workPlacement,
+      toolExecution: _toolExecution,
+      creation: _creation,
       pendingInteraction: _pendingInteraction,
       completedInteractionResponse: _completedInteractionResponse,
       interactionResponseUnavailableReason: _interactionResponseUnavailableReason,
@@ -1040,15 +1042,11 @@ export function projectRuntimeEvent(
     const next = {
       ...current,
       providerId: core.session.providerId,
-      ...projectNativeSourceFacts(core.session),
-      ...(core.session.workPlacement ? { workPlacement: { ...core.session.workPlacement } } : {}),
-      ...(core.session.toolExecution ? { toolExecution: structuredClone(core.session.toolExecution) } : {}),
-      ...(core.session.hookIngressObservation
-        ? { hookIngressObservation: structuredClone(core.session.hookIngressObservation) }
-        : {}),
-      ...(core.session.hookDeliveryObservation
-        ? { hookDeliveryObservation: structuredClone(core.session.hookDeliveryObservation) }
-        : {}),
+      ...pickNativeSourceFacts(core.session),
+      ...(core.session.workPlacement ? { workPlacement: core.session.workPlacement } : {}),
+      ...(core.session.toolExecution ? { toolExecution: core.session.toolExecution } : {}),
+      ...(core.session.hookIngressObservation ? { hookIngressObservation: core.session.hookIngressObservation } : {}),
+      ...(core.session.hookDeliveryObservation ? { hookDeliveryObservation: core.session.hookDeliveryObservation } : {}),
       nativeService: sameRun(item.control.run, core.session.run) ? item.nativeService ?? null : null,
       ...(timelineObservation && sameRun(timelineObservation.run, core.session.run) ? { timelineObservation } : {}),
       ...(core.session.nativeHandle ? { nativeSessionId: core.session.nativeHandle.sessionId } : {}),
@@ -1056,7 +1054,7 @@ export function projectRuntimeEvent(
       workspacePath: core.session.workspacePath,
       updatedAt: Math.max(item.updatedAt, core.session.updatedAt),
       agentSessionUpdatedAt: core.session.updatedAt,
-      ...(core.session.creation ? { creation: structuredClone(core.session.creation) } : {}),
+      ...(core.session.creation ? { creation: core.session.creation } : {}),
       ...(core.session.inputEpoch === undefined ? {} : { inputEpoch: core.session.inputEpoch }),
       promptSubmissionPredecessor: agentPromptPredecessor(core.session),
       promptInputNotApplied: agentPromptNotApplied(core.session),
@@ -1065,38 +1063,26 @@ export function projectRuntimeEvent(
         : {}),
       // Mirror the Core fact independently of the display freshness gate below.
       // An accepted snapshot may clear an idle epoch without a new observation.
-      ...(core.session.semanticStatus
-        ? { semanticStatus: structuredClone(core.session.semanticStatus) }
-        : {}),
-      ...(core.session.mainSessionActivity ? { mainSessionActivity: structuredClone(core.session.mainSessionActivity) } : {}),
+      ...(core.session.semanticStatus ? { semanticStatus: core.session.semanticStatus } : {}),
+      ...(core.session.mainSessionActivity ? { mainSessionActivity: core.session.mainSessionActivity } : {}),
       ...(core.session.retainedTaskIdle ? { retainedTaskIdle: true as const } : {}),
-      ...(core.session.currentActivity
-        ? { currentActivity: structuredClone(core.session.currentActivity) }
-        : {}),
-      ...(core.session.nativeSubagents ? { nativeSubagents: structuredClone(core.session.nativeSubagents) } : {}),
+      ...(core.session.currentActivity ? { currentActivity: core.session.currentActivity } : {}),
+      ...(core.session.nativeSubagents ? { nativeSubagents: core.session.nativeSubagents } : {}),
       ...(core.session.structuredPromptInput ? { structuredPromptInput: true as const } : {}),
-      ...(core.session.nativeConfiguration ? { nativeConfiguration: structuredClone(core.session.nativeConfiguration) } : {}),
-      ...(core.session.nativeInformation ? { nativeInformation: structuredClone(core.session.nativeInformation) } : {}),
-      ...(core.session.contextWindowUsage ? { contextWindowUsage: { ...core.session.contextWindowUsage } } : {}),
-      ...(core.session.terminalFrontend ? { terminalFrontend: structuredClone(core.session.terminalFrontend) } : {}),
+      ...(core.session.nativeConfiguration ? { nativeConfiguration: core.session.nativeConfiguration } : {}),
+      ...(core.session.nativeInformation ? { nativeInformation: core.session.nativeInformation } : {}),
+      ...(core.session.contextWindowUsage ? { contextWindowUsage: core.session.contextWindowUsage } : {}),
+      ...(core.session.terminalFrontend ? { terminalFrontend: core.session.terminalFrontend } : {}),
       ...projectContinuityFacts(core.session, item.hostId === core.session.hostId &&
         item.control.hostId === core.session.hostId ? item : undefined),
-      ...(core.session.terminalCapability
-        ? { terminalCapability: structuredClone(core.session.terminalCapability) }
-        : {}),
-      ...(core.session.terminalPromptDelivery
-        ? { terminalPromptDelivery: structuredClone(core.session.terminalPromptDelivery) }
-        : {}),
-      ...(core.session.terminalOutputChannel
-        ? { terminalOutputChannel: structuredClone(core.session.terminalOutputChannel) }
-        : {}),
+      ...(core.session.terminalCapability ? { terminalCapability: core.session.terminalCapability } : {}),
+      ...(core.session.terminalPromptDelivery ? { terminalPromptDelivery: core.session.terminalPromptDelivery } : {}),
+      ...(core.session.terminalOutputChannel ? { terminalOutputChannel: core.session.terminalOutputChannel } : {}),
       // 最近一 turn 的真实用量随收尾事件的 agent-session 快照到达 —— 权威镜像 Core：带就复制、
       // 缺就丢弃（destructure 把陈旧值从 ...current 里剔掉）。缺一条条件复制，live 路径就永远读不到
       // 真数、状态栏卡在等待记号「—」；只加复制不加 destructure，则 Core 侧清空（读 transcript 失败
       // 那一轮）永远传不到 UI，上一轮的数字会一直挂在「Last turn」标签下。两半必须成对。
-      ...(core.session.turnUsage
-        ? { turnUsage: structuredClone(core.session.turnUsage) }
-        : {}),
+      ...(core.session.turnUsage ? { turnUsage: core.session.turnUsage } : {}),
       // status 走 observedAt 严格单调门禁，与核心侧 persistSemanticStatus 的 `>` 同口径。
       // agent-session 是「会话快照」：同一条 semanticStatus 会随任意会话变更（终端能力降级、
       // prompt 投递清理等约十处）被反复重发，其 observedAt 不变。若无门禁，一条被本地衰减为
@@ -1112,11 +1098,9 @@ export function projectRuntimeEvent(
         item.processState === 'running' &&
         item.status.state !== 'disconnected' &&
         (semantic.observedAt > item.status.observedAt || currentActivityAdvanced)
-        ? { status: structuredClone(semantic) }
+        ? { status: semantic }
         : {}),
-      ...(activeRequest
-        ? { pendingInteraction: structuredClone(activeRequest) }
-        : {}),
+      ...(activeRequest ? { pendingInteraction: activeRequest } : {}),
       ...(pending?.response && activeRequest?.id !== pending.request.id ? { completedInteractionResponse: {
         requestId: pending.request.id, operationId: pending.response.operationId, acknowledged: pending.response.acknowledged
       } } : {}),
@@ -1125,20 +1109,28 @@ export function projectRuntimeEvent(
         kind: 'agent' as const,
         hostId: core.session.hostId,
         agentSessionId: core.session.agentSessionId,
-        run: { ...core.session.run }
+        run: core.session.run
       }
     }
-    // Preserve the identity of unchanged facts in an accepted full snapshot. Compare the
-    // projected keys as well so that a removed fact still reaches its consumers.
+    // The candidate still borrows IPC objects. Reuse equal fields, then isolate changed
+    // objects together so shared references survive. Continuity already owns its graph.
     const previous = item as unknown as Record<string, unknown>
     const projected = next as Record<string, unknown>
     const keys = Object.keys(projected)
     let changed = keys.length !== Object.keys(previous).length
+    let incoming: Record<string, unknown> | undefined
     for (const key of keys) {
-      if (!Object.hasOwn(previous, key) || !configValuesEqual(previous[key], projected[key])) changed = true
-      else projected[key] = previous[key]
+      const value = projected[key]
+      const continuity = key === 'continuity' || key === 'continuityOperations'
+      if (Object.hasOwn(previous, key) && (continuity ? previous[key] === value : configValuesEqual(previous[key], value))) {
+        projected[key] = previous[key]
+      } else {
+        changed = true
+        if (!continuity && value !== null && typeof value === 'object') (incoming ??= {})[key] = value
+      }
     }
     if (!changed) return { state }
+    if (incoming) Object.assign(next, structuredClone(incoming))
     const sessions = replaceSessionPresentation(state.sessions, item, next)
     return { state: { ...state, sessions, ...(next.status.state !== 'working' || next.pendingInteraction ||
       !sameRun(item.control.run, next.control.run) || next.semanticStatus?.stateEnteredAt !== item.semanticStatus?.stateEnteredAt
