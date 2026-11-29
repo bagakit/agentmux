@@ -18,6 +18,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, type Rea
 import { useShallow } from 'zustand/react/shallow'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import { AgentContextUsage } from './AgentContextUsage'
+import { SemanticIcon } from './semantic-icons'
 import { AgentComposerTools } from './AgentComposerTools'
 import type { AppConfig, ComposerShortcut, SessionSnapshot } from '../../../shared/contracts'
 import { configValuesEqual } from '../../../shared/config-edit'
@@ -213,6 +214,19 @@ function rolloverDeliveryLayout(pendingLayout: PendingDeliveryLayout | undefined
 }
 
 
+/** Only an open tool row consumes this shortcut. Hidden rows read the current path on reveal. */
+function ActiveFileReference({ visible, workspaceId, onReference }: {
+  visible: boolean; workspaceId: string; onReference(path: string): void
+}) {
+  const scope = useMemo(() => ({ sessionIds: [], navigation: false, activeFileWorkspaceId: visible ? workspaceId : undefined }),
+    [visible, workspaceId])
+  const path = useObservedAppStore('composer', visible, scope, state => state.lastActiveFileByWorkspace[workspaceId])
+  return path ? <button type="button" className="composer-tool" onClick={() => onReference(path)}
+    aria-label={`Reference ${path}`} title={`Reference ${path}`}>
+    <SemanticIcon name="action.mention" size={14} /> <span className="composer-tool__label">{path.split('/').at(-1)}</span>
+  </button> : null
+}
+
 /** Direct Session intent keeps its editor; logical Mote intent publishes to its permanent Host. */
 function SessionComposerSurface({ source, inputOwner, surfaceRef, value, onChange, ...props }: Omit<AgentComposerProps, 'surfaceRef'> & {
   source?: { ownerKey: string; sourceKey: string; enabled: boolean; connection?: ComposerConnection | null | undefined; submitFrozen?: SubmitFrozenComposerInput | undefined } | undefined
@@ -396,9 +410,6 @@ export function AgentSessionComposer({
       session?.kind === 'agent' ? session.workPlacement?.resourceHostId : undefined])
   const { runtimeWorkspace, resource } = useObservedAppStore('composer', visible, consumerScope, readResources)
   const workspace = resource.workspace
-  const activeFile = useObservedAppStore('composer', visible, consumerScope, (state) =>
-    workspace ? state.lastActiveFileByWorkspace[workspace.id] : undefined
-  )
   // Mounted foreign sources use their original metadata, independently of the local catalogue.
   const observedProviderCatalogEntry = useObservedAppStore('composer', visible, consumerScope, (state) =>
     !source && providerCatalogEntry === undefined
@@ -762,7 +773,9 @@ export function AgentSessionComposer({
       commands={completion.commands} skills={completion.skills} references={completion.references}
       promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
       completionFeedback={completion.completionFeedback}
-      tools={(referenceTools) => <AgentComposerTools key={completion.scope} active={visible} disabled={!submitMode.canType} commands={completion.commands} referenceTools={referenceTools}
+      tools={(referenceTools) => <AgentComposerTools key={completion.scope} active={visible} disabled={!submitMode.canType} commands={completion.commands}
+        referenceTools={<>{referenceTools}{submitMode.canType && workspace ? <ActiveFileReference visible={visible}
+          workspaceId={workspace.id} onReference={path => { void attachments.referencePaths([path]) }} /> : null}</>}
         viewMode={viewMode} onViewModeChange={(mode) => source ? setViewMode(sessionId, mode, { focus: false }) : setViewMode(sessionId, mode)}
         skillDirectory={completion.skillDirectory} loadSkills={completion.loadSkills} onChooseSkill={skill => { void feedback.run(() => completion.insertCandidate(skillComposerSuggestion(skill))) }}
         onCommand={(_command, candidate) => { void feedback.run(() => completion.insertCandidate(candidate)) }}
@@ -780,7 +793,6 @@ export function AgentSessionComposer({
       } : {})}
       onHistoryRecall={historyRecall}
       {...(historyPhase ? { historyNavigation: historyPhase } : {})}
-      {...(activeFile ? { activeFile } : {})}
       onChange={(value) => setAgentComposerDraft(ownerKey, value, moteDraftKey)}
       // Core’s interrupt operation remains available independently of draft submission and pending requests.
       {...(submitMode.workingTurn ? { onInterrupt: () => { void (source ? interrupt(ownerKey, source.target) : interrupt(ownerKey)) } } : {})}
@@ -789,8 +801,7 @@ export function AgentSessionComposer({
       {...(submitMode.canType ? {
         onAttach: () => { void attachments.chooseFiles() },
         onPasteImage: attachments.pasteImage,
-        onDropFiles: attachments.dropFiles,
-        ...(activeFile ? { onReferenceActiveFile: () => { void attachments.referencePaths([activeFile]) } } : {})
+        onDropFiles: attachments.dropFiles
       } : {})}
       {...(submitMode.canSubmit ? { onSubmit: () => void submit() } : {})}
       {...(session?.kind === 'agent' ? {

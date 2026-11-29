@@ -18,7 +18,7 @@ type State = ReturnType<typeof useAppStore.getState>
 // This is the read protocol for the retained Pane/Composer, not a second Store.
 // A new fact read must join its notification owner here; actions are imperative.
 const sharedFacts = {
-  composer: ['config', 'scratchTopicSnapshots', 'providerCatalogsByHost', 'lastActiveFileByWorkspace'],
+  composer: ['config', 'scratchTopicSnapshots', 'providerCatalogsByHost'],
   sessionPane: ['config', 'workbenchSaveWarning', 'scratchTopicSnapshots', 'providerCatalogsByHost',
     'localHome', 'layouts', 'spaceZoneBindings', 'spatialRequests', 'topicCategories', 'projectGroups'],
   reactions: ['config'],
@@ -48,12 +48,14 @@ type ConsumerFacts<K extends ConsumerKind> = Pick<State,
   typeof sharedFacts[K][number] | typeof sessionFactsByKind[K][number] | 'sessions' | 'recoveryCandidates' |
   (K extends 'sessionPane' ? 'tabs' | 'demands' | 'sessionNameMetadata' | 'conversationRevealIntent' | 'regionDerivedActionRequest' |
     'runtimeEndpointWarnings' | typeof navigationFacts[number] :
+    K extends 'composer' ? 'lastActiveFileByWorkspace' :
     K extends 'workbenchTab' ? 'tabs' | 'sessionNameMetadata' :
     K extends 'terminal' ? 'runtimeEndpointWarnings' | 'regionCaretFocus' :
     K extends 'noticeReceipts' ? 'noticeReadReceipts' : never)>
 export type RetainedConsumerScope = {
   readonly sessionIds: readonly string[]
   readonly navigation: boolean
+  readonly activeFileWorkspaceId?: string | undefined
   readonly pane?: { readonly tabId: string | undefined; readonly regionId: string | undefined }
   readonly terminal?: { readonly hostId: string; readonly regionId: string | undefined }
   readonly timeline?: boolean
@@ -98,6 +100,7 @@ const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; li
 const sharedReaders = new Map<ConsumerKind | 'navigation', Set<RetainedConsumerScope>>()
 const scopesBySession = new Map<string, Set<RetainedConsumerScope>>()
 const panesByRegion = new Map<string, Set<RetainedConsumerScope>>()
+const activeFileReaders = new Map<string, Set<RetainedConsumerScope>>()
 const terminalsByHost = new Map<string, Set<RetainedConsumerScope>>()
 const terminalsByRegion = new Map<string, Set<RetainedConsumerScope>>()
 // The inbox owner reads the whole scope (undefined). Other readers only need their original keys.
@@ -164,6 +167,13 @@ function changedKeys<T>(before: Record<string, T>, after: Record<string, T>, vis
 
 function notify(current: State, previous: State): void {
   const changed = new Set<RetainedConsumerScope>()
+  if (current.lastActiveFileByWorkspace !== previous.lastActiveFileByWorkspace) {
+    // Compare only displayed resource Workspaces, including removed paths.
+    for (const [id, scopes] of activeFileReaders) {
+      if (current.lastActiveFileByWorkspace[id] !== previous.lastActiveFileByWorkspace[id])
+        for (const scope of scopes) changed.add(scope)
+    }
+  }
   if (current.runtimeEndpointWarnings !== previous.runtimeEndpointWarnings) {
     if (listenersByScope.has(localNativeWarningScope) && hasLocalNativeWarning(current) !== hasLocalNativeWarning(previous)) changed.add(localNativeWarningScope)
     if (terminalsByHost.size) {
@@ -380,6 +390,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
     listeners = new Set()
     listenersByScope.set(scope, { kind, listeners })
     if (sharedFacts[kind].length) indexScope(sharedReaders, group, scope)
+    if (scope.activeFileWorkspaceId !== undefined) indexScope(activeFileReaders, scope.activeFileWorkspaceId, scope)
     if (scope.pane?.regionId !== undefined) indexScope(panesByRegion, scope.pane.regionId, scope)
     if (scope.terminal) indexScope(terminalsByHost, scope.terminal.hostId, scope)
     if (scope.terminal?.regionId !== undefined) indexScope(terminalsByRegion, scope.terminal.regionId, scope)
@@ -398,6 +409,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
     if (listeners!.size === 0) {
       listenersByScope.delete(scope)
       if (sharedFacts[kind].length) removeScope(sharedReaders, group, scope)
+      if (scope.activeFileWorkspaceId !== undefined) removeScope(activeFileReaders, scope.activeFileWorkspaceId, scope)
       if (scope.pane?.regionId !== undefined) removeScope(panesByRegion, scope.pane.regionId, scope)
       if (scope.terminal) removeScope(terminalsByHost, scope.terminal.hostId, scope)
       if (scope.terminal?.regionId !== undefined) removeScope(terminalsByRegion, scope.terminal.regionId, scope)

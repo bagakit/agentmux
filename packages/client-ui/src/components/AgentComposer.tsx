@@ -23,7 +23,6 @@ export type AgentComposerProps = ComposerCompletionProps & {
   disabled: boolean
   editorLabel?: string
   placeholder: string
-  activeFile?: string
   contextUsage?: ReactNode
   mailbox?: ReactNode
   aboveInput?: ReactNode | ((draft: string) => ReactNode)
@@ -46,7 +45,6 @@ export type AgentComposerProps = ComposerCompletionProps & {
   onSubmit?: () => void
   onQueue?: () => void
   onInterrupt?: () => void
-  onReferenceActiveFile?: () => void
   onAttach?: () => void
   onPasteImage?: ComposerPasteImage
   onDropFiles?: ComposerDropFiles
@@ -67,7 +65,6 @@ export function AgentComposer({
   disabled,
   editorLabel = 'Message Agent',
   placeholder,
-  activeFile,
   tools,
   contextUsage,
   mailbox,
@@ -93,7 +90,6 @@ export function AgentComposer({
   onSubmit,
   onQueue,
   onInterrupt,
-  onReferenceActiveFile,
   onAttach,
   onPasteImage,
   onDropFiles,
@@ -106,23 +102,8 @@ export function AgentComposer({
   const hasContent = Boolean(value.trim()) || hasPendingContent
   const canSubmit = !disabled && !preparingImage && !!onSubmit && hasContent
   const sendLabel = submitLabel ?? 'Send'
-  const referenceTools = <>
-          {onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
-            label="Reference files for the Agent to read" /> : null}
-          {/* A shortcut to the file already open, not a second way to attach — so it appears only
-              when there is one, rather than sitting permanently greyed out. */}
-          {activeFile && onReferenceActiveFile ? (
-            <button
-              type="button"
-              className="composer-tool"
-              disabled={disabled}
-              onClick={onReferenceActiveFile}
-              aria-label={`Reference ${activeFile}`} title={`Reference ${activeFile}`}
-            >
-              <SemanticIcon name="action.mention" size={14} /> <span className="composer-tool__label">{activeFile.split('/').at(-1)}</span>
-            </button>
-          ) : null}
-  </>
+  const referenceTools = onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
+    label="Reference files for the Agent to read" /> : null
   const interruptButton = onInterrupt ? <button type="button" className="composer-send composer-send--working"
     disabled={disabled} onClick={onInterrupt} aria-label="Interrupt the current turn" title="Interrupt the current reply. Keep this session.">
     <SemanticIcon name="conversation.interrupt-turn" size={16} aria-hidden="true" />
