@@ -20,28 +20,8 @@ export function withFixtureMessageQueue<T>(root: string, construct: () => T): T 
   }
 }
 
-/** Real built-in Provider → public Client → FileStore, with no Runtime connection or model. */
-export async function nativeHistoryFixture(
-  providerId: 'codex' | 'claude' | 'pi' | 'antigravity' | 'droid' | 'grok' | 'kimi',
-  data: string | Buffer | ((root: string) => string),
-  options: { nativeSessionId?: string; relativePath?: string; agentSessionId?: string; compiled?: boolean } = {}
-) {
-  const compiledEntry = options.compiled ? pathToFileURL(join(import.meta.dirname, '../../dist/index.js')).href : undefined
-  const core = compiledEntry
-    ? await import(/* @vite-ignore */ compiledEntry) as Pick<typeof import('../../src/index.js'), 'AgentMuxClient' | 'AgentMuxFileAgentSessionStore'>
-    : { AgentMuxClient, AgentMuxFileAgentSessionStore }
-  const root = await mkdtemp(join(tmpdir(), `agentmux-${providerId}-history-`))
-  const path = join(root, options.relativePath ?? 'native.jsonl')
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, typeof data === 'function' ? data(root) : data)
-  const storePath = join(root, 'agent-sessions.json')
-  const store = new core.AgentMuxFileAgentSessionStore(storePath)
-  const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: options.agentSessionId ?? 'private-agent', providerId,
-    executorId: providerId, hostId: 'local', workspacePath: root, run: { runId: 'unchanged-private-run' },
-    retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'private-binding', hookToken: 'private-token',
-    nativeHandle: { kind: 'provider', providerId, sessionId: options.nativeSessionId ?? 'native-main', transcriptPath: path } }
-  await store.compareAndSwap(null, session)
-  const before = { native: await readFile(path), store: await readFile(storePath) }
+/** Own the reads of every client sharing one private history Store. */
+export function historyFixtureClient(root: string, store: AgentMuxFileAgentSessionStore, construct: () => AgentMuxClient) {
   // Cancellation stops delivery before the fixture's physical I/O has settled.
   const pendingIo = new Set<Promise<unknown>>()
   function trackIo<T>(operation: Promise<T>): Promise<T> {
@@ -64,15 +44,43 @@ export async function nativeHistoryFixture(
     queue['withLock'] = (operation, durableReceipt, transaction) => trackIo(withLock(operation, durableReceipt, transaction))
     return client
   }
-  const client = createClient(() => new core.AgentMuxClient({ store }))
+  const client = createClient(construct)
+  return { client, createClient, async dispose() {
+    try { await client.dispose() }
+    finally { while (pendingIo.size) await Promise.allSettled([...pendingIo]) }
+  } }
+}
+
+/** Real built-in Provider → public Client → FileStore, with no Runtime connection or model. */
+export async function nativeHistoryFixture(
+  providerId: 'codex' | 'claude' | 'pi' | 'antigravity' | 'droid' | 'grok' | 'kimi',
+  data: string | Buffer | ((root: string) => string),
+  options: { nativeSessionId?: string; relativePath?: string; agentSessionId?: string; compiled?: boolean } = {}
+) {
+  const compiledEntry = options.compiled ? pathToFileURL(join(import.meta.dirname, '../../dist/index.js')).href : undefined
+  const core = compiledEntry
+    ? await import(/* @vite-ignore */ compiledEntry) as Pick<typeof import('../../src/index.js'), 'AgentMuxClient' | 'AgentMuxFileAgentSessionStore'>
+    : { AgentMuxClient, AgentMuxFileAgentSessionStore }
+  const root = await mkdtemp(join(tmpdir(), `agentmux-${providerId}-history-`))
+  const path = join(root, options.relativePath ?? 'native.jsonl')
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, typeof data === 'function' ? data(root) : data)
+  const storePath = join(root, 'agent-sessions.json')
+  const store = new core.AgentMuxFileAgentSessionStore(storePath)
+  const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: options.agentSessionId ?? 'private-agent', providerId,
+    executorId: providerId, hostId: 'local', workspacePath: root, run: { runId: 'unchanged-private-run' },
+    retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'private-binding', hookToken: 'private-token',
+    nativeHandle: { kind: 'provider', providerId, sessionId: options.nativeSessionId ?? 'native-main', transcriptPath: path } }
+  await store.compareAndSwap(null, session)
+  const before = { native: await readFile(path), store: await readFile(storePath) }
+  const { client, createClient, dispose } = historyFixtureClient(root, store, () => new core.AgentMuxClient({ store }))
   const kernel = (client as unknown as { kernel: CtxmuxRunAdapter }).kernel
   const controls = ['start', 'input', 'resize', 'stop', 'attach', 'status'].map((name) => vi.spyOn(kernel, name as 'start'))
   return { root, path, storePath, store, session, client, createClient, controls, before,
     bytes: async () => ({ native: await readFile(path), store: await readFile(storePath) }),
     close: async (removeDirectory: typeof rm = rm) => {
       const failures: unknown[] = []
-      try { await client.dispose() } catch (error) { failures.push(error) }
-      while (pendingIo.size) await Promise.allSettled([...pendingIo])
+      try { await dispose() } catch (error) { failures.push(error) }
       try { await removeDirectory(root, { recursive: true, force: true }) } catch (error) { failures.push(error) }
       if (failures.length) throw new AggregateError(failures, 'Native history fixture cleanup failed')
     } }

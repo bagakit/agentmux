@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgentSession } from '@agentmux/core'
+import { historyFixtureClient } from '../../../packages/core/test/fixtures/native-history-session'
 import { readCapturedHistoryOpening, readCapturedProcessHistory } from '../../../packages/core/src/captured-history'
 import type { AgentSessionControl } from '../src/shared/contracts'
 import type { AgentNativeSourceFacts } from '../src/shared/agent-native-source'
@@ -28,6 +29,7 @@ const sid = 'automatic-current-session', native = 'automatic-native-source'
 const control: AgentSessionControl = { kind: 'agent', hostId: 'local', agentSessionId: sid, run: { runId: 'healthy-original-run' } }
 const initial = useAppStore.getState()
 let container: HTMLDivElement, root: Root, directory: string, transcript: string, client: AgentMuxClient
+let disposeHistory: () => Promise<void>
 let store: AgentMuxFileAgentSessionStore
 let originalStore: Buffer, expectedTranscript: Buffer, stored: AgentMuxStoredAgentSession
 let requests: Parameters<AgentMuxClient['readAgentConversation']>[0][], reads: Promise<unknown>[]
@@ -147,7 +149,10 @@ beforeEach(async () => {
   nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: native, transcriptPath: transcript } }
  await store.compareAndSwap(null, stored); await store.readCapturedHistory(sid)
  originalStore = await readFile(join(directory, 'sessions.json')); expectedTranscript = await readFile(transcript)
- client = new AgentMuxClient({ store }); const kernel = Reflect.get(client, 'kernel')
+ const history = historyFixtureClient(directory, store, () => new AgentMuxClient({ store }))
+ client = history.client
+ disposeHistory = history.dispose
+ const kernel = Reflect.get(client, 'kernel')
  controls = ['connect', 'start', 'input', 'resize', 'stop', 'attach', 'status'].map(name => vi.spyOn(kernel, name).mockImplementation(() => { throw Error('Reading cannot control Runtime ' + name) }))
  bridgeCloses = []; requests = []; consumerRequests = []; reads = []; observation = null; commits = []; extent = 1500; viewportHeight = 600; physicalTop = 0
  const readConversation = client.readAgentConversation.bind(client), readChanges = client.readConversationChanges.bind(client)
@@ -184,18 +189,25 @@ beforeEach(async () => {
  })
 })
 afterEach(async () => {
- try {
- await act(async () => root.unmount()); container.remove(); window.getSelection()?.removeAllRanges()
- expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0])
- expect(requests.length).toBeGreaterThan(0); expect(requests.every(input => input.limit !== undefined && input.limit > 0 && input.limit <= 100)).toBe(true)
- expect(consumerRequests.length).toBeGreaterThan(0)
- expect(await readFile(join(directory, 'sessions.json'))).toEqual(originalStore)
- expect(await readFile(transcript)).toEqual(expectedTranscript)
- expect(useAppStore.getState().agentComposerDrafts[sid]).toBe('Original unsent draft')
- } finally {
- for (const close of bridgeCloses.reverse()) await close()
- await client.dispose(); await rm(directory, { recursive: true }); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
+ const failures: unknown[] = []
+ const release = async (close: () => unknown) => {
+  try { await close() } catch (error) { failures.push(error) }
  }
+ await release(() => act(async () => root.unmount()))
+ container.remove(); window.getSelection()?.removeAllRanges()
+ for (const close of bridgeCloses.reverse()) await release(close)
+ await release(disposeHistory)
+ await release(async () => {
+  expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0])
+  expect(requests.length).toBeGreaterThan(0); expect(requests.every(input => input.limit !== undefined && input.limit > 0 && input.limit <= 100)).toBe(true)
+  expect(consumerRequests.length).toBeGreaterThan(0)
+  expect(await readFile(join(directory, 'sessions.json'))).toEqual(originalStore)
+  expect(await readFile(transcript)).toEqual(expectedTranscript)
+  expect(useAppStore.getState().agentComposerDrafts[sid]).toBe('Original unsent draft')
+ })
+ await release(() => rm(directory, { recursive: true }))
+ useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
+ if (failures.length) throw new AggregateError(failures, 'Private reading cleanup failed')
 })
 
 it('opens the exact captured original when the reading window contains only its detail gap', async () => {
