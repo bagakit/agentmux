@@ -102,7 +102,7 @@ type Snapshot = { acceptedCoverage?: readonly ConversationSourceCoverage[]; proc
 type NativeLocation = { witness: string; offset: number; revisioned?: true }
 type ReadingView = ConversationRef & { frozenCaptured?: { epoch: string; sequence: number; byFirst: Map<number, CapturedPageRank> }; group?: ConversationGroupSpan; openingScope?: ConversationFrontier['scope']; pendingOpening?: PendingOpening; nativeLocations: Map<string, NativeLocation>; processDetails?: 'deferred' | 'outline'; id: string; scope: ConversationFrontier['scope']; revision: number; rows: ConversationReadRecord[];
   checkpoint: ConversationFrontier; snapshots: Map<string, Snapshot>; accepted?: { id: string; frame: Snapshot }; retainLatest: boolean; latest?: { id: string; frame: Snapshot };
-  outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; capturedBodyGap?: CapturedBodyGap; inputWitnesses: ConversationInputWitnessIndex; liveChanges?: LiveChanges; observers: number }
+  outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; capturedBodyGap?: CapturedBodyGap; inputWitnesses: ConversationInputWitnessIndex; liveChanges?: LiveChanges; liveLifetime?: AbortController; observers: number }
 /** Temporary views live until their explicit release or this Reader owner's disposal.
  * Stopping observation parks a workface; unrelated reads cannot expire its continuation. */
 export class ConversationReaderState {
@@ -142,6 +142,9 @@ export class ConversationReaderState {
   private discard(view: ReadingView) {
     view.pendingOpening?.listeners.clear()
     view.pendingOpening?.controller.abort()
+    // A parallel refresh may already have replaced the batch in liveChanges.
+    // Only closing the view ends every reader still attached to it.
+    view.liveLifetime?.abort(new AgentMuxError('The original conversation view closed.', 'AGENT_SESSION_HISTORY_CANCELLED'))
     releaseLiveChanges(view)
     return this.views.delete(view.id)
   }
@@ -891,13 +894,15 @@ function startLiveChanges(ref: ConversationRef, port: ConversationReaderPort, st
     work.next.set(captured.source, captured.lower)
   }
   if (work.next.size) {
+    const lifetime = (view.liveLifetime ??= new AbortController()).signal
     const acceptedRows = view.rows
     let orders: Map<string, ConversationReadRecord['order']> | undefined
     for (const [source, cut] of work.next) {
       const controller = new AbortController()
+      const signal = AbortSignal.any([lifetime, controller.signal])
       let ready: LoadedBatch | undefined
       const sample = async (): Promise<LoadedBatch> => {
-        const result = await changesBatch(ref, { ...port, signal: controller.signal }, { ...state, changeSource: source }, work.limit,
+        const result = await changesBatch(ref, { ...port, signal }, { ...state, changeSource: source }, work.limit,
           id => (orders ??= new Map(acceptedRows.map(record => [record.id, record.order]))).get(id), supplemental, coverage)
         // A sample started before the wake can be empty. Refresh it here
         // instead of publishing an empty revision or waiting for its peer.
