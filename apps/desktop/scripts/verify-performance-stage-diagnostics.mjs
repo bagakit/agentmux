@@ -6,9 +6,9 @@ provePerformanceOwner({ name:'stage-diagnostics', owners: ['packages/core/src/pe
   mutantTests: ['packages/core/test/performance-stage-diagnostics.test.ts','apps/desktop/test/performance-stage-sampler.test.ts'], mutants: [
     ['active-bound-removed','packages/core/src/performance-diagnostics.ts','if (active.size < 64)','if (true)'],
     ['recent-bound-removed','packages/core/src/performance-diagnostics.ts','if (recent.length === 32)','if (false)'],
-    ['queue-delay-lost','packages/core/src/performance-diagnostics.ts','add(queueWait, Math.max(0, now() - start))','add(queueWait, 0)'],
-    ['native-stage-lost','packages/core/src/client.ts',"result = await diagnostic.measure('native-input'","result = await diagnostic.measure('operation'"],
-    ['main-input-stage-lost','apps/desktop/src/main/runtime-controller.ts',"const accepted = await diagnostic.measure('native-input'","const accepted = await diagnostic.measure('operation'",['apps/desktop/test/main-terminal-input-diagnostics.test.ts']],
+    ['queue-delay-lost','packages/core/src/performance-diagnostics.ts','add(queueWait, elapsed)','add(queueWait, 0)'],
+    ['native-stage-lost','packages/core/src/client.ts',"diagnostic.measure('native-input', () => completion)","diagnostic.measure('operation', () => completion)"],
+    ['main-input-stage-lost','apps/desktop/src/main/runtime-controller.ts',"diagnostic.measure('host-call', () => control.kind === 'agent' ? inputClient.writeAgent(","diagnostic.measure('operation', () => control.kind === 'agent' ? inputClient.writeAgent(",['apps/desktop/test/main-terminal-input-diagnostics.test.ts']],
     ['get-lease-once-lost','packages/core/src/public-rpc-service.ts','if (released === value) return','void released',['packages/core/test/metrics-control-host.test.ts']],
     ['mouse-category-lost','packages/core/src/client.ts',"mousePreparation ? 'mouse' : 'user'","'user'"],
     ['cpu-basis-lost','apps/desktop/src/main/process-resource-sampler.ts','100_000 * (seconds - previous.seconds)','12_500 * (seconds - previous.seconds)'],
@@ -21,5 +21,5 @@ provePerformanceOwner({ name:'stage-diagnostics', owners: ['packages/core/src/pe
     ['renderer-paste-observation-lost','apps/desktop/src/renderer/src/components/TerminalView.tsx',"observation.observe(request)\n            void request.catch(reportError)","void request\n            void request.catch(reportError)",['apps/desktop/test/terminal-input-performance.test.ts']],
     ['old-generation-accepted','apps/desktop/src/main/process-resource-sampler.ts','if (generation !== this.generation) return\n        this.diagnostics','if (false) return\n        this.diagnostics'],
     ['public-bound-lost','packages/core/src/metrics.ts','active: boundedArray(64, inputEntryParser)','active: boundedArray(4096, inputEntryParser)',['packages/core/test/performance-public-diagnostics.test.ts']]
-  ], callers: [['apps/desktop/src/main/runtime-controller.ts','this.performanceObservation.observe('],['apps/desktop/src/main/performance-diagnostics.ts','client.clientPerformanceDiagnostics('],['apps/desktop/src/main/ipc.ts','args.runtime.performanceDiagnostics(signal)'],
+  ], callers: [['apps/desktop/src/main/runtime-controller.ts','this.performanceObservation.observe('],['apps/desktop/src/main/performance-diagnostics.ts','client.clientPerformanceDiagnostics('],['apps/desktop/src/main/ipc.ts','args.runtime.performanceDiagnostics(signal, generation)'],
     ['apps/desktop/src/main/resource-usage-control.ts','diagnostics: source('],['apps/desktop/src/renderer/src/components/TerminalView.tsx','rendererPerformance.beginInputRequest('],['apps/desktop/src/renderer/src/hooks/useNativeOverlayChrome.ts','rendererPerformance.observeOverlay(']] })
