@@ -94,6 +94,8 @@ export function hasLocalNativeWarning(state: Pick<State, 'runtimeEndpointWarning
 }
 type Listener = () => void
 const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener> }>()
+// One group per shared reader. Only primary visible Panes consume navigation.
+const sharedReaders = new Map<ConsumerKind | 'navigation', Set<RetainedConsumerScope>>()
 const scopesBySession = new Map<string, Set<RetainedConsumerScope>>()
 const panesByRegion = new Map<string, Set<RetainedConsumerScope>>()
 const terminalsByHost = new Map<string, Set<RetainedConsumerScope>>()
@@ -267,14 +269,13 @@ function notify(current: State, previous: State): void {
   const configuration = changedConfiguration(previous.config, current.config)
   // These readers consume the published directory, never its in-flight indicator.
   const directoryChanged = topicDirectoriesChanged(previous.scratchTopicSnapshots, current.scratchTopicSnapshots)
-  const sharedChanged = new Set<ConsumerKind>((Object.keys(sharedFacts) as ConsumerKind[])
-    .filter(kind => sharedFacts[kind].some(key => key === 'scratchTopicSnapshots' ? directoryChanged :
-      key === 'config' ? configuration?.[kind] : current[key] !== previous[key])))
-  if (sharedChanged.size || tabsChanged || navigationChanged) {
-    for (const [scope, group] of listenersByScope) {
-      if (sharedChanged.has(group.kind) || (group.kind === 'sessionPane' || group.kind === 'workbenchTab') && tabsChanged ||
-        group.kind === 'sessionPane' && scope.navigation && navigationChanged) changed.add(scope)
-    }
+  for (const [group, readers] of sharedReaders) {
+    const kind = group === 'navigation' ? 'sessionPane' : group
+    const sharedChanged = sharedFacts[kind].some(key => key === 'scratchTopicSnapshots' ? directoryChanged :
+      key === 'config' ? configuration?.[kind] : current[key] !== previous[key])
+    if (!sharedChanged && !(tabsChanged && (kind === 'sessionPane' || kind === 'workbenchTab')) &&
+      !(navigationChanged && group === 'navigation')) continue
+    for (const scope of readers) changed.add(scope)
   }
   if (current.sessions !== previous.sessions) {
     const owner = sessionPresentationReplacementOwner(previous.sessions, current.sessions)
@@ -377,10 +378,12 @@ function removeScope(index: Map<string, Set<RetainedConsumerScope>>, id: string,
 }
 
 function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listener: Listener): () => void {
+  const group = kind === 'sessionPane' && scope.navigation ? 'navigation' : kind
   let listeners = listenersByScope.get(scope)?.listeners
   if (!listeners) {
     listeners = new Set()
     listenersByScope.set(scope, { kind, listeners })
+    if (sharedFacts[kind].length) indexScope(sharedReaders, group, scope)
     if (scope.pane?.regionId !== undefined) indexScope(panesByRegion, scope.pane.regionId, scope)
     if (scope.terminal) indexScope(terminalsByHost, scope.terminal.hostId, scope)
     if (scope.terminal?.regionId !== undefined) indexScope(terminalsByRegion, scope.terminal.regionId, scope)
@@ -398,6 +401,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
     listeners!.delete(listener)
     if (listeners!.size === 0) {
       listenersByScope.delete(scope)
+      if (sharedFacts[kind].length) removeScope(sharedReaders, group, scope)
       if (scope.pane?.regionId !== undefined) removeScope(panesByRegion, scope.pane.regionId, scope)
       if (scope.terminal) removeScope(terminalsByHost, scope.terminal.hostId, scope)
       if (scope.terminal?.regionId !== undefined) removeScope(terminalsByRegion, scope.terminal.regionId, scope)
