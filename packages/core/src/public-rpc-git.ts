@@ -1,6 +1,6 @@
 import type {
   GitBranchComparisonSnapshot, GitBranchCompareInput, GitBranchComparisonResult, GitCommitDetailsInput, GitCommitDetailsResult, GitCommitSnapshot,
-  GitDiffDescriptor, GitDiffSide, GitFileDiff, GitHistoryInput, GitHistoryResult, GitHistorySnapshot, GitReviewResult, GitWorktreesResult
+  GitDiffDescriptor, GitDiffSide, GitFileDiff, GitHistoryInput, GitHistoryResult, GitHistorySnapshot, GitReviewResult, GitLinesTarget, GitLinesResult, GitWorktreesResult
 } from '@agentmux/git/types'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
@@ -22,6 +22,7 @@ export type WorktreeCloseoutReceipt = {
 export type GitParameterMap = {
   'git.worktrees': GitTarget
   'git.worktree.close': WorktreeCloseoutParams
+  'git.lines': GitLinesTarget
   'git.review': GitTarget & { url: string }
   'git.history': GitTarget & GitHistoryInput
   'git.commit': GitTarget & GitCommitDetailsInput
@@ -31,6 +32,7 @@ export type GitParameterMap = {
 export type GitResultMap = {
   'git.worktrees': GitWorktreesResult
   'git.worktree.close': WorktreeCloseoutReceipt
+  'git.lines': GitLinesResult
   'git.review': GitReviewResult
   'git.history': GitHistoryResult
   'git.commit': GitCommitDetailsResult
@@ -48,7 +50,7 @@ export interface AgentMuxRpcGitOwner {
   call<M extends GitMethod>(method: M, params: GitParameterMap[M], context?: AgentMuxRpcCallContext): Promise<GitResultMap[M]>
 }
 export const AGENTMUX_RPC_GIT_METHODS = {
-  'git.worktrees': 'long', 'git.review': 'long',
+  'git.worktrees': 'long', 'git.review': 'long', 'git.lines': 'long',
   'git.compare': 'long', 'git.history': 'long', 'git.commit': 'long', 'git.diff': 'long', 'git.worktree.close': 'long'
 } as const satisfies Record<GitMethod, 'short' | 'long'>
 export function isGitMethod(value: unknown): value is GitMethod {
@@ -68,6 +70,10 @@ function absolutePath(value: unknown, code: string): asserts value is string {
 function filePath(value: unknown, code: string): asserts value is string {
   text(value, code)
   if (!value || value.startsWith('/') || value.split('/').some(part => !part || part === '.' || part === '..')) invalid('A repository-relative Git file path is required.', code)
+}
+function reviewUrl(value: unknown, code: string): void {
+  identity(value, code)
+  if (!/^https:\/\/[^/\s@?#]+\/[^?#\s]+$/u.test(value)) invalid('Use the original full HTTPS review URL without credentials, query or fragment.', code)
 }
 function oid(value: unknown, code: string): asserts value is string {
   if (typeof value !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(value)) invalid('A complete immutable Git commit OID is required.', code)
@@ -136,8 +142,12 @@ export function parseGitParams<M extends GitMethod>(method: M, value: unknown, c
     ...(method === 'git.worktrees' ? [] : method === 'git.review' ? ['url'] : method === 'git.worktree.close' ? ['operationId', 'discardChanges'] : method === 'git.history' ? ['ref', 'limit', 'cursor'] : method === 'git.commit' ? ['oid', 'parentOid'] : ['input'])], code)
   parseTarget(p, code)
   if (method === 'git.review') {
-    identity(p.url, code)
-    if (!/^https:\/\/[^/\s@?#]+\/[^?#\s]+$/u.test(p.url)) invalid('Use the original full HTTPS review URL without credentials, query or fragment.', code)
+    reviewUrl(p.url, code)
+  } else if (method === 'git.lines') {
+    const input = rpcRecord(p.input, ['repoPath', 'url', 'commitOid', 'path', 'line'], code)
+    absolutePath(input.repoPath, code); reviewUrl(input.url, code)
+    oid(input.commitOid, code); filePath(input.path, code); count(input.line, code)
+    if (!input.line) invalid('Use a positive file line number.', code)
   } else if (method === 'git.worktree.close') {
     identity(p.operationId, code)
     if (p.discardChanges !== undefined && typeof p.discardChanges !== 'boolean') invalid('Discard changes must be an explicit boolean.', code)
@@ -213,12 +223,28 @@ export function parseGitResult<M extends GitMethod>(method: M, value: unknown, p
         if (note.outdated !== undefined && note.outdated !== true) invalid('Invalid review revision status.', code)
         if (note.resolved !== null && typeof note.resolved !== 'boolean') invalid('Invalid review resolution state.', code)
         if (note.position === null) return
-        const pos = rpcRecord(note.position, ['path', 'line', 'side', 'headOid'], code)
+        const pos = rpcRecord(note.position, ['path', 'line', 'side', 'headOid', 'commitOid'], code)
         filePath(pos.path, code); count(pos.line, code)
         if (!pos.line || pos.side !== 'old' && pos.side !== 'new') invalid('Invalid review position.', code)
         if (pos.headOid !== null) oid(pos.headOid, code)
+        if (pos.commitOid !== null) {
+          oid(pos.commitOid, code)
+          if (pos.side === 'new' && pos.commitOid !== pos.headOid) invalid('Invalid new-side revision.', code)
+        }
       })
     }
+  } else if (method === 'git.lines') {
+    rpcRecord(p, ['hostId', 'workspacePath', 'input', 'firstLine', 'lines'], code)
+    const { input } = params as GitLinesTarget
+    if (p.hostId !== params.expectedResource.hostId || p.workspacePath !== params.expectedResource.workspacePath ||
+        !isDeepStrictEqual(p.input, input)) invalid('File lines belong to another target.', code)
+    count(p.firstLine, code)
+    array(p.lines, code, line => {
+      text(line, code)
+      if (line.includes('\n')) invalid('Unexpected line break in a file line.', code)
+    })
+    if (p.firstLine !== Math.max(1, input.line - 3) || p.lines.length <= input.line - p.firstLine ||
+        p.firstLine + p.lines.length > input.line + 4) invalid('The file preview does not cover the requested line.', code)
   } else if (method === 'git.worktrees') {
     rpcRecord(p, ['kind', 'hostId', 'workspacePath', 'checkedAt', 'directories', ...(p.kind === 'ready' ? ['repoPath', 'worktrees', 'warnings'] : p.kind === 'unavailable' ? ['reason'] : [])], code)
     identity(p.hostId, code); absolutePath(p.workspacePath, code)

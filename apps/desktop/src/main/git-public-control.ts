@@ -7,7 +7,7 @@ import type { WorktreeService } from './worktree-service.js'
 export class GitPublicControl implements AgentMuxRpcGitOwner {
   constructor(private readonly ports: {
     config(): AppConfig
-    git: Pick<GitService, 'review' | 'history' | 'commitDetails' | 'commitDiff' | 'branchDiff' | 'compareBranches'>
+    git: Pick<GitService, 'review' | 'lines' | 'history' | 'commitDetails' | 'commitDiff' | 'branchDiff' | 'compareBranches'>
     worktrees?: Pick<WorktreeService, 'observe'>
     closeWorktree?(params: WorktreeCloseoutParams): Promise<WorktreeCloseoutReceipt>
   }) {}
@@ -33,6 +33,9 @@ export class GitPublicControl implements AgentMuxRpcGitOwner {
     } else if (method === 'git.history') {
       const { workspaceId, expectedResource: _resource, ...input } = params as GitParameterMap['git.history']
       result = await this.ports.git.history(workspaceId, input, config)
+    } else if (method === 'git.lines') {
+      const { workspaceId, input } = params as GitParameterMap['git.lines']
+      result = await this.ports.git.lines(workspaceId, input, config)
     } else if (method === 'git.review') {
       const { workspaceId, url } = params as GitParameterMap['git.review']
       result = await this.ports.git.review(workspaceId, url, config)

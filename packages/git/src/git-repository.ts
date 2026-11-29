@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 import type {
-  GitAheadBehind, GitBranchChange, GitBranchCompareInput, GitBranchComparisonResult,
+  GitLinesInput, GitLinesResult, GitAheadBehind, GitBranchChange, GitBranchCompareInput, GitBranchComparisonResult,
   GitBranchComparisonSnapshot, GitBranchDiffDescriptor, GitDiffSide, GitDiscardReview, GitDiscardTarget, GitFileChange, GitFileDiff,
   GitPullStrategy, GitPushOptions, GitProjectIdentityResult, GitRemoteOptions, GitRemoteResult,
   GitStatusResult, GitHistoryCommit, GitHistoryInput, GitHistoryRef, GitHistoryResult, GitHistorySnapshot,
@@ -761,17 +761,53 @@ export class GitRepository {
   }
 
   async review(url: string) {
+    return this.withReviewSource(url, async (target, original) => {
+      const read = target.route === 'pull' ? readGitHubReview : readGitLabReview
+      const result = await read(this.runner, target)
+      return { ...result, hostId: this.location.hostId, workspacePath: this.location.path, repoPath: original }
+    })
+  }
+
+  /** Local immutable coordinates supplied by a reader. Only the service can attest a review note. */
+  async lines(input: GitLinesInput): Promise<GitLinesResult> {
+    const { commitOid, path, line } = input
+    assertComparisonPath(path)
+    if (this.commitOid(commitOid) !== commitOid || !Number.isSafeInteger(line) || line < 1) throw new Error('Use an exact commit and a positive line number.')
+    return this.withReviewSource(input.url, async (_target, repoPath) => {
+      if (input.repoPath !== repoPath) throw new Error('Return to the original review repository and retry.')
+      const local: GitCommandRunner = { run: (command, args, options) => this.runner.run(command, args, {
+        ...options, env: { ...options?.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' }
+      }) }
+      const kind = await this.comparisonGit(local, repoPath, ['cat-file', '-t', commitOid], 'This revision is unavailable locally')
+      if (kind.stdout.trim() !== 'commit') throw new Error('The requested revision is not a commit.')
+      const blob = await this.readComparisonBlob(local, repoPath, commitOid, path)
+      if (!blob.present) throw new Error('The file is missing at this revision.')
+      if (blob.binary) throw new Error('The file is binary or too large to preview.')
+      // Scan once, retaining just the requested line and up to three neighbors on each side.
+      const firstLine = Math.max(1, line - 3)
+      const lines: string[] = []
+      for (let at = 0, n = 1; at < blob.text.length && n <= line + 3; n++) {
+        const end = blob.text.indexOf('\n', at)
+        if (n >= firstLine) lines.push(blob.text.slice(at, end < 0 ? undefined : end).replace(/\r$/u, ''))
+        if (end < 0) break
+        at = end + 1
+      }
+      if (lines.length <= line - firstLine) throw new Error('This line is missing at the requested revision.')
+      return { hostId: this.location.hostId, workspacePath: this.location.path, input, firstLine, lines }
+    })
+  }
+
+  private async withReviewSource<T>(url: string, read: (target: ReturnType<typeof reviewTarget>, repoPath: string) => Promise<T>): Promise<T> {
     const original = await this.projectIdentity()
     if (original.kind !== 'known' || original.identities.length !== 1) {
       throw new Error('Could not confirm a single project for this repository. Check its origin or sole remote and retry.')
     }
     const target = reviewTarget(original.identities[0]!, url)
-    const read = target.route === 'pull' ? readGitHubReview : readGitLabReview
-    const result = await read(this.runner, target)
+    const result = await read(target, original.repoPath)
     const current = await this.projectIdentity()
     if (current.kind !== 'known' || current.repoPath !== original.repoPath || current.identities.length !== 1 ||
         current.identities[0] !== original.identities[0]) throw new Error('The repository source changed. Check the original remote and retry.')
-    return { ...result, hostId: original.hostId, workspacePath: this.location.path, repoPath: original.repoPath }
+    return result
   }
 
   async history(input: GitHistoryInput = {}): Promise<GitHistoryResult> {

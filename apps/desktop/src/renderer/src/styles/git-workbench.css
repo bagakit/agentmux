@@ -109,3 +109,11 @@
 .git-remote-review article strong { color: var(--text-2); font-weight: 500; }
 .git-remote-review p { margin: var(--sp-1) 0; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .git-remote-review__scope { margin-top: var(--sp-3); }
+.git-remote-review__source { margin-inline-start: var(--sp-2); padding: 0; color: var(--blue); background: none; white-space: nowrap; border: 0; font: inherit; cursor: pointer; }
+.git-remote-review__source:hover { text-decoration: underline; }
+.git-review-lines { margin-top: var(--sp-2); }
+.git-review-lines pre { margin: 0 0 var(--sp-2); padding-block: var(--sp-1); border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: auto; color: var(--text-2); font: var(--fs-meta)/1.65 var(--font-mono); }
+.git-review-lines pre > span { display: block; width: max-content; min-width: 100%; padding-right: var(--sp-3); }
+.git-review-lines pre > span[aria-current] > span { color: var(--blue); }
+.git-review-lines pre > span > span { display: inline-block; min-width: 4ch; margin-right: var(--sp-3); color: var(--text-3); text-align: right; user-select: none; }
+.git-review-lines [aria-current] { background: color-mix(in srgb, var(--blue) 13%, transparent); box-shadow: inset 2px 0 var(--blue); color: var(--text); }

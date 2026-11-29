@@ -7,9 +7,10 @@ const unavailable = 'Could not read this review. Check glab installation and log
 function position(value: unknown): GitReviewNote['position'] {
   if (!value) return null
   const p = record(value)
+  if (p.position_type != null && p.position_type !== 'text') return null
   const headOid = oid(p.head_sha) ? p.head_sha : null
-  if (positive(p.new_line)) return { path: text(p.new_path), line: p.new_line, side: 'new', headOid }
-  if (positive(p.old_line)) return { path: text(p.old_path), line: p.old_line, side: 'old', headOid }
+  if (positive(p.new_line)) return { path: text(p.new_path), line: p.new_line, side: 'new', headOid, commitOid: headOid }
+  if (positive(p.old_line)) return { path: text(p.old_path), line: p.old_line, side: 'old', headOid, commitOid: oid(p.base_sha) ? p.base_sha : null }
   return null
 }
 

@@ -275,10 +275,18 @@ export type GitReviewNote = {
   outdated?: true
   body: string
   resolved: boolean | null
-  position: { path: string; line: number; side: 'old' | 'new'; headOid: string | null } | null
+  // headOid identifies the reviewed change. Only commitOid identifies this side's file.
+  position: { path: string; line: number; side: 'old' | 'new'; headOid: string | null; commitOid: string | null } | null
 }
 export type GitReviewTarget = GitResourceTarget & { url: string }
-export interface GitReviewApi { review(input: GitReviewTarget): Promise<GitReviewResult> }
+/** The review URL scopes the source project. A local blob read does not attest a comment. */
+export type GitLinesInput = { url: string; repoPath: string; commitOid: string; path: string; line: number }
+export type GitLinesTarget = GitResourceTarget & { input: GitLinesInput }
+export type GitLinesResult = { hostId: string; workspacePath: string; input: GitLinesInput; firstLine: number; lines: string[] }
+export interface GitReviewApi {
+  review(input: GitReviewTarget): Promise<GitReviewResult>
+  lines(target: GitLinesTarget): Promise<GitLinesResult>
+}
 export type GitReviewResult = {
   hostId: string
   workspacePath: string

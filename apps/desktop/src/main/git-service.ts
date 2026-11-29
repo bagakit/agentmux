@@ -3,7 +3,7 @@ import { GitRepository, readLocalWorktreeFile, createRunnerWorktreeReader, scrub
 import type { AppConfig } from '../shared/contracts.js'
 import type {
   GitBranchCompareInput, GitBranchDiffDescriptor, GitCommitDetailsInput, GitCommitDiffDescriptor,
-  GitHistoryInput, GitDiscardReview, GitDiscardTarget, GitPullStrategy, GitPushOptions, GitRemoteOptions
+  GitLinesInput, GitHistoryInput, GitDiscardReview, GitDiscardTarget, GitPullStrategy, GitPushOptions, GitRemoteOptions
 } from '@agentmux/git/types'
 
 /** Desktop authorization/config adapter; all Git facts and operations belong to @agentmux/git. */
@@ -35,6 +35,10 @@ export class GitService {
 
   history(workspaceId: string, input: GitHistoryInput = {}, config: AppConfig) {
     return this.repository(workspaceId, config).history(input)
+  }
+
+  lines(workspaceId: string, input: GitLinesInput, config: AppConfig) {
+    return this.repository(workspaceId, config).lines(input)
   }
 
   review(workspaceId: string, url: string, config: AppConfig) {

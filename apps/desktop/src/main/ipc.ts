@@ -1372,6 +1372,7 @@ export async function registerIpc(args: {
   handle('git:commitDiff', async (workspaceId: string, descriptor: import('../shared/git-contracts').GitCommitDiffDescriptor) =>
     await git.commitDiff(workspaceId, descriptor, config))
   handle('git:projectIdentity', async (workspaceId: string) => await git.projectIdentity(workspaceId, config))
+  handle('git:lines', async (input: import('../shared/git-contracts').GitLinesTarget) => await publicGit.call('git.lines', input))
   handle('git:review', async (input: import('../shared/git-contracts').GitReviewTarget) => await publicGit.call('git.review', input))
   handle('git:worktrees', async (input: import('../shared/git-contracts').GitWorktreesTarget) => await publicGit.call('git.worktrees', input))
   handle('git:history', async (workspaceId: string, input: import('../shared/git-contracts').GitHistoryInput) =>

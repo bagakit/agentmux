@@ -15,7 +15,7 @@ const query = `query ReadReview($owner: String!, $name: String!, $number: Int!) 
         pageInfo { hasNextPage }
         nodes {
           isResolved isOutdated path diffSide line originalLine
-          comments(first: 4) { pageInfo { hasNextPage } nodes { author { login } body originalCommit { oid } } }
+          comments(first: 4) { pageInfo { hasNextPage } nodes { author { login } body originalCommit { oid } originalLine path } }
         }
       }
     }
@@ -54,9 +54,12 @@ function feedback(pr: Record<string, unknown>, partial: boolean): Summary['feedb
     const side = thread.diffSide === 'LEFT' ? 'old' : thread.diffSide === 'RIGHT' ? 'new' : null
     page(thread.comments, 4, item => {
       const original = item.originalCommit ? record(item.originalCommit).oid : null
-      const headOid = outdated ? original : pr.headRefOid
+      const revision = outdated ? original : pr.headRefOid
+      const headOid = oid(revision) ? revision : null
+      // LEFT needs the merge base and pre-rename path. A PR head cannot prove either.
+      const commitOid = side === 'new' && (!outdated || item.originalLine === line && item.path === thread.path) ? headOid : null
       notes.push({ author: text(record(item.author).login), body: text(item.body), resolved, ...(outdated ? { outdated: true } : {}),
-        position: side && positive(line) ? { path: text(thread.path), line, side, headOid: oid(headOid) ? headOid : null } : null })
+        position: side && positive(line) ? { path: text(thread.path), line, side, headOid, commitOid } : null })
     })
   })
   if (partial && notes.length === 0) return null
