@@ -59,6 +59,12 @@ describe('Claude native input initialization', () => {
     expect(await readFile(config, 'utf8')).toBe(JSON.stringify({ hasCompletedOnboarding: true, projects: { [workspace]: { hasTrustDialogAccepted: true } } }))
   })
 
+  it.each(['--resume', '-r'])('keeps real settings after a bare %s and omits plugin-shaped name values', async resume => {
+    context.args = [resume, '--settings={}', '-n', '--safe-mode', '--plugin-dir', '/original-plugin']
+    expect(await read()).toEqual(unconfirmed)
+    expect(JSON.parse(await readFile(observation, 'utf8')).args).toEqual(['--settings={}', 'auth', 'status'])
+  })
+
   it('uses native JSON and exit status to identify an authentication prerequisite without reading credentials', async () => {
     await status({ loggedIn: false, authMethod: 'none', configDirectory: join(home, '.claude') }, 1)
     await rm(config)
@@ -175,8 +181,10 @@ describe('Claude native input initialization', () => {
   })
 
   it('does not inspect a remote, missing command or incomplete original environment', async () => {
-    for (const change of [{ processId: undefined }, { command: undefined }, { env: {} }, { command: 'native-command', env: { ...context.env, PATH: undefined } }]) {
-      expect(await readClaudeInputInitialization({ ...context, ...change })).toEqual(unavailable)
+    const { processId: _pid, ...remote } = context
+    const { command: _command, ...missing } = context
+    for (const input of [remote, missing, { ...context, env: {} }, { ...context, command: 'native-command', env: { ...context.env, PATH: undefined } }]) {
+      expect(await readClaudeInputInitialization(input)).toEqual(unavailable)
     }
     await expect(stat(observation)).rejects.toMatchObject({ code: 'ENOENT' })
   })

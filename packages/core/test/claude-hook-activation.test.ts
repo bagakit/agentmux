@@ -49,6 +49,19 @@ describe('Claude launch-carried Hook activation sources', () => {
     expect(await inspect(['--setting-sources=', '--system-prompt', '--safe-mode'])).toMatchObject({ active: true })
   })
 
+  it('shares required and optional value boundaries with Claude plugin selection', async () => {
+    for (const name of ['--name', '-n', '--debug-file', '--fallback-model', '--json-schema']) {
+      expect(await inspect([name, '--safe-mode'])).toMatchObject({ active: true })
+      expect(await inspect([name, '--settings={"disableAllHooks":true}'])).toMatchObject({ active: true })
+    }
+    for (const resume of ['--resume', '-r']) {
+      expect(await inspect([resume])).toMatchObject({ active: true })
+      expect(await inspect([resume, '--safe-mode'])).toMatchObject({ active: false })
+      expect(await inspect([resume, '--settings={"disableAllHooks":true}'])).toMatchObject({ active: false })
+      expect(await inspect([resume, '--', '--safe-mode'])).toMatchObject({ active: true })
+    }
+  })
+
   it('resolves explicit launch settings relative to the exact workspace and fails for a missing explicit file', async () => {
     put(workspacePath + '/options.json', { disableAllHooks: true })
     expect(await inspect(['--settings', 'options.json'])).toMatchObject({ active: false })

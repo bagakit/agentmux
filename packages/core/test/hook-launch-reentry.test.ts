@@ -67,6 +67,24 @@ describe('Hook carriers on repeated launch preparation', () => {
     for (const plan of plans) expect(plan.args.slice(plan.args.indexOf('--system-prompt'))).toEqual(expected)
   })
 
+  it('keeps Claude required values opaque and recognizes a plugin after an omitted resume value', () => {
+    const { directory } = claudeManagedPlugin()
+    const plugin = '--plugin-dir=' + directory
+    const split = ['--plugin-dir', directory]
+    const prefixes = launches('claude', []).map(plan => plan.args.slice(0, -split.length))
+    const check = (args: string[], expected: string[]) => {
+      for (const input of [args, expected]) {
+        expect(launches('claude', input).map(plan => plan.args)).toEqual(prefixes.map(prefix => [...prefix, ...expected]))
+      }
+    }
+    for (const name of ['--name', '-n', '--debug-file', '--fallback-model', '--json-schema']) {
+      check([name, plugin], [name, plugin, ...split])
+    }
+    for (const args of [['--resume', ...split], ['-r', plugin], ['--resume', 'session', plugin], ['--add-dir', '/foreign', plugin]]) {
+      check(args, args)
+    }
+  })
+
   it('does not count a Claude plugin-shaped prompt, a value or a literal footer as a configured plugin', () => {
     const { directory } = claudeManagedPlugin()
     const data = '--plugin-dir=' + directory
