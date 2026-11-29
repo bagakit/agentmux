@@ -652,11 +652,10 @@ export class AgentPromptSubmissionCoordinator {
       ...(message === undefined ? {} : { message: structuredClone(message) })
     })
     // Future admission reads and CAS only this intent, alongside the original Session/Run.
-    const withClaim = (write: () => Promise<AgentMuxStoredAgentSession>) => {
-      const claim = () => observeInput(diagnostic, 'input-claim', write)
-      return !control?.authorizeDispatch && this.deps.withUncontrolledInputClaim
-        ? this.deps.withUncontrolledInputClaim(inputKey, claim, control?.futureReminderNoticeId) : claim()
-    }
+    const withClaim = (write: () => Promise<AgentMuxStoredAgentSession>) =>
+      observeInput(diagnostic, 'input-claim', () => !control?.authorizeDispatch && this.deps.withUncontrolledInputClaim
+        ? this.deps.withUncontrolledInputClaim(inputKey, write, control?.futureReminderNoticeId ?? message?.a2aNotificationId)
+        : write())
     const updateSession: PromptSubmissionDeps['updateExactAgentSession'] = (id, expectedRun, update) =>
       withClaim(() => this.deps.updateExactAgentSession(id, expectedRun, update, expectedFutureIntent?.intentId))
     const beginClaim = () => {
@@ -714,8 +713,7 @@ export class AgentPromptSubmissionCoordinator {
           next.promptCompletionAdmission?.submissionId === submissionId && isDeepStrictEqual(next.promptCompletionAdmission.inputKey, inputKey)
         return next
       }, expectedFutureIntent?.intentId, control?.authority?.binding)
-      const result = await observeInput(diagnostic, 'input-claim', () => !control?.authorizeDispatch && this.deps.withUncontrolledInputClaim
-        ? this.deps.withUncontrolledInputClaim(inputKey, claim, control?.futureReminderNoticeId ?? message?.a2aNotificationId) : claim())
+      const result = await withClaim(claim)
       if (createsClaim) {
         newClaim = { admission: structuredClone(result.promptCompletionAdmission!), terminal: structuredClone(result.terminalPromptSubmission) }
         await this.deps.onInputAccepted?.(inputKey, result.updatedAt)
