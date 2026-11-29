@@ -40,8 +40,9 @@ async function fixture(count: number, records = 1, nativePrefix = 'native-', rol
     markers: () => Array.from(dom.container.querySelectorAll<HTMLElement>('[data-message-id]')) }
 }
 
-function recordedPort(client: AgentMuxClient) {
+function recordedPort(client: AgentMuxClient, sessionId = 'archived-0') {
   return {
+    resource: vi.fn(client.sessionHistoryResource.bind(client, sessionId)),
     readAgentConversation: vi.fn(client.readAgentConversation.bind(client)),
     readConversationChanges: vi.fn(client.readConversationChanges.bind(client)),
     observeConversation: vi.fn(client.observeConversation.bind(client)),
@@ -54,7 +55,7 @@ it('the production Timeline uses and retains each original source port and Runti
   const local = vi.spyOn(api.conversation, 'readAgentConversation').mockRejectedValue(Error('Local reader must not be used'))
   const localObserve = vi.spyOn(api.conversation, 'observeConversation').mockRejectedValue(Error('Local observation must not be used'))
   const resync = vi.fn(async () => {})
-  const ports = [0, 1].map(() => recordedPort(h.client))
+  const ports = [0, 1].map(i => recordedPort(h.client, `archived-${i}`))
   const contexts = ports.map((port, i): FocusContext => ({ ...retainedFocusContext({ hostId: 'private-host', agentSessionId: `archived-${i}`, state: 'retained', history: null } as never, `Original task ${i}`),
     id: `presentation-runtime-${i}`, hostId: 'source-carrier', access: { identity: { runtimeId: `original-runtime-${i}`, agentSessionId: `archived-${i}` },
       locations: [], select() {}, open() {}, refresh() {}, conversationReference: { hostId: 'private-host', agentSessionId: `archived-${i}` }, conversationPort: port } }))

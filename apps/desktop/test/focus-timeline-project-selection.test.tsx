@@ -49,7 +49,7 @@ async function observed(check: () => void) {
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW)
-  vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
   vi.spyOn(api.sessions, 'historyPage').mockResolvedValue(producer.nativePage)
   vi.spyOn(api.sessions, 'observeHistory').mockImplementation(async (_control, _listener, options) => {
     const closed = new AbortController()
@@ -148,8 +148,8 @@ it('a source Context name uses its original access selection and disclosure desp
   const original = contexts.find(context => context.id === ID)!, accessSelect = vi.fn()
   const source: FocusContext = { ...original, id: 'source-presentation', hostId: 'source-carrier', name: 'Original source task',
     access: { identity: { runtimeId: 'source-runtime', agentSessionId: ID }, locations: [], select: accessSelect, open() {}, refresh() {},
-      session: producer.sessions.find(session => session.id === ID), timeline: producer.captured,
-      conversationReference: { hostId: 'local', agentSessionId: ID }, conversationPort: api.conversation } }
+      session: producer.sessions.find(session => session.id === ID)!, timeline: producer.captured,
+      conversationReference: { hostId: 'local', agentSessionId: ID }, conversationPort: { ...api.conversation, resource: vi.fn() } } }
   useAppStore.setState({ agentNames: { ...producer.agentNames, [source.id]: 'Wrong local alias' } })
   select.mockImplementation((_id, context) => context?.access?.select())
   await render([source, ...contexts], [], source.id)
@@ -244,7 +244,7 @@ it('selecting an original readable source with unknown Session facts keeps its j
   const original = contexts.find(context => context.id === ID)!, accessSelect = vi.fn()
   const source: FocusContext = { ...original, id: 'unknown-source-presentation', hostId: 'original-carrier', name: 'Original readable source',
     access: { identity: { runtimeId: 'original-runtime', agentSessionId: ID }, locations: [], select: accessSelect, open() {}, refresh() {},
-      timeline: producer.captured, conversationReference: { hostId: 'local', agentSessionId: ID }, conversationPort: api.conversation } }
+      timeline: producer.captured, conversationReference: { hostId: 'local', agentSessionId: ID }, conversationPort: { ...api.conversation, resource: vi.fn() } } }
   expect(source.access!.session).toBeUndefined()
   const rows = [source, ...contexts]
   useAppStore.setState({ agentFocus: { execution: { sessionId: source.id, history: [] }, pmo: { sessionId: null } } })

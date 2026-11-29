@@ -113,7 +113,9 @@ async function fixture(options: { foreign?: boolean; unavailable?: boolean; nati
   }
   const before = await owner.put(SID)
   const transcriptPath = join(owner.root, 'original-native.jsonl')
-  const originalInput = '原远端自己的输入，不是同 SID 本机输入。' + (options.largeHistory ? '这是原始长正文。'.repeat(12000) + '原始长正文末尾' : '')
+  const originalInput = '原远端自己的输入，不是同 SID 本机输入。'
+    + (options.historyImage ? ' @' + join(owner.root, '.agentmux', 'pasted', 'private-icon.png') : '')
+    + (options.largeHistory ? '这是原始长正文。'.repeat(12000) + '原始长正文末尾' : '')
   const originalParts = [{ type: 'input_text', text: originalInput }, ...(options.historyImage ? [{ type: 'input_image', image_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+i8egAAAAASUVORK5CYII=' }] : [])]
   await writeFile(transcriptPath, [{ type: 'session_meta', payload: { id: 'original-native-history', cwd: executionWorkspacePath } }, { type: 'response_item', timestamp: new Date(now - 2000).toISOString(), payload: { type: 'message', id: 'original-native-prompt', role: 'user', content: originalParts } }, { type: 'response_item', timestamp: new Date(now - 1000).toISOString(), payload: { type: 'message', id: 'original-native-response', role: 'assistant', content: [{ type: 'output_text', text: foreignRecap }] } }].map(value => JSON.stringify(value)).join('\n')+'\n')
   const session: AgentMuxStoredAgentSession = { ...before, updatedAt: now, workspacePath: executionWorkspacePath,
@@ -146,6 +148,13 @@ async function fixture(options: { foreign?: boolean; unavailable?: boolean; nati
     { id: 'source-route', carrier: { forwardRpc: original.b.rpc.call.bind(original.b.rpc), subscribeRpc: original.b.rpc.subscribe.bind(original.b.rpc) } },
     { id: 'original-d-route', carrier: { forwardRpc: original.d.rpc.call.bind(original.d.rpc), subscribeRpc: original.d.rpc.subscribe.bind(original.d.rpc) } }
   ], config)
+  // Preload sends cancellation without blocking the UI. Let Main finish releasing
+  // each original conversation view before dismantling its private RPC carrier.
+  const opened = vi.spyOn(main.runtime, 'openMountedSpaceMember')
+  cleanup.push(async () => {
+    const surfaces = await Promise.allSettled(opened.mock.results.map(result => result.value))
+    await Promise.all(surfaces.map(result => result.status === 'fulfilled' ? result.value.dispose() : undefined))
+  })
   const sourceDocument = (await original.b.spatial.read())!
   const originalTab = sourceDocument.graph.tabs.find(tab => tab.tabId === admitted.address.tabId)!
   const originalRegion = sourceDocument.graph.regions.find(region => region.regionId === admitted.address.regionId)!
@@ -1450,6 +1459,65 @@ it('the original Source input history is consumable by the actual public member 
   const failure = await invoke()
   expect(failure.code).toBe(1)
   expect(failure.stderr).toContain('SPACE_MEMBER_TARGET_MISMATCH')
+  expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+})
+
+it('the original Source preview reads its own image without touching the same-SID local Session', async () => {
+  const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, historyImage: true, unobservedRun: true })
+  await f.settle(2)
+  const original = vi.spyOn(f.d.core, 'sessionHistoryResource')
+  const local = vi.spyOn(api.sessions, 'historyResource').mockRejectedValue(new Error('Unexpected direct resource'))
+  const pasted = vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
+  const list = () => document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+  const open = dom.container.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')
+  expect(open).not.toBeNull()
+  await act(async () => open!.click())
+  const index = () => Array.from(list().options).findIndex(option => option.textContent?.includes('真正远端的独立任务'))
+  await vi.waitFor(async () => { await act(async () => {}); expect(index()).toBeGreaterThan(0) })
+  await act(async () => {
+    list().selectedIndex = index()
+    list().dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const input = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-list button'))
+    .find(button => button.textContent?.includes('原远端自己的输入'))
+  await vi.waitFor(async () => { await act(async () => {}); expect(input()).toBeDefined() })
+  expect(local).not.toHaveBeenCalled()
+  expect(original).not.toHaveBeenCalled()
+  await act(async () => input()!.click())
+  const body = () => document.querySelector('.recent-focus__message-body')
+  expect(body()?.textContent).toContain('原远端自己的输入')
+  expect(local).not.toHaveBeenCalled()
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(body()?.querySelector('img[src^="data:image/png;base64,"]')).not.toBeNull()
+  })
+  expect(original).toHaveBeenCalledTimes(1)
+  expect(original.mock.calls[0]![0]).toBe(SID)
+  const access = () => sourceProjectionObservation.value!.contexts.find(row => row.access?.identity.runtimeId === f.d.owner.runtimeId &&
+    row.access.identity.agentSessionId === SID)!.access!
+  const first = access().conversationPort
+  expect(first).toBeDefined()
+  const content = body()
+  vi.mocked(api.spaceMounts.reading).mockRejectedValueOnce(new Error('Reader disconnected'))
+  await act(async () => access().refresh())
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(access().conversationPort).toBeUndefined()
+    expect(body()).toBe(content)
+    expect(body()?.textContent).toContain('原远端自己的输入')
+    expect(body()?.querySelector('img')).toBeNull()
+  })
+  await act(async () => access().refresh())
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(access().conversationPort).toBeDefined()
+    expect(access().conversationPort).not.toBe(first)
+    expect(body()).toBe(content)
+    expect(body()?.querySelector('img[src^="data:image/png;base64,"]')).not.toBeNull()
+  })
+  expect(original).toHaveBeenCalledTimes(2)
+  expect(local).not.toHaveBeenCalled()
+  expect(pasted).not.toHaveBeenCalled()
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
 
