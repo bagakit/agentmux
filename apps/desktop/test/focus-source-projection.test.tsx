@@ -69,7 +69,11 @@ it('independent source conversation readers retain separate leases through dismi
   expect(listeners.has('reader-2')).toBe(true)
   expect(b.closed.aborted).toBe(false)
   lifetime.abort()
-  expect(call).toHaveBeenCalledWith('conversationUnwatch', { readerId: 'reader-2' })
+  // Main closes the remaining reader with its surface. Never send a late
+  // unwatch through a disposed surface or accidentally release the first twice.
+  expect(call.mock.calls.filter(([method]) => method === 'conversationUnwatch')).toEqual([
+    ['conversationUnwatch', { readerId: 'reader-1' }]
+  ])
   expect(listeners.size).toBe(0)
   expect(b.closed.aborted).toBe(true)
 })
@@ -85,8 +89,11 @@ it('changing a Host configuration revokes only its old alias witness until the c
   vi.spyOn(api.spaceMounts, 'watch').mockResolvedValue({ initial: snapshot, dispose() {} })
   vi.spyOn(api.spaceMounts, 'sessions').mockResolvedValue({ initial: { reference, source, revision: 1 }, dispose() {} })
   let answer: ((value: { hostId: string; runtimeId: string; workspaces: [] }) => void) | undefined
-  const witness = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
-    if (method !== 'resources') throw Error('Only the original owner witness may be read')
+  const witness = vi.fn()
+  vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input) => {
+    if (method === 'agentNameInspect') throw Error('Independent name observation unavailable')
+    if (method !== 'resources') throw Error('Unexpected Source request')
+    witness(input)
     if (witness.mock.calls.length === 1) return { hostId: 'local', runtimeId: 'runtime-b', workspaces: [] } as never
     return await new Promise(resolve => { answer = resolve }) as never
   })
@@ -103,6 +110,7 @@ it('changing a Host configuration revokes only its old alias witness until the c
   await act(async () => { useAppStore.setState({ config: { ...before, hosts: before.hosts.map(host => ({ ...host, label: 'Changed original configuration' })) } }) })
   expect(dom.container.querySelector('[data-aliases]')?.textContent).toBe('0')
   expect(dom.container.querySelector('[data-source-contexts]')?.textContent).toBe('1')
+  expect(witness.mock.calls).toEqual([[{ hostId: 'local' }], [{ hostId: 'local' }]])
   await act(async () => { answer!({ hostId: 'local', runtimeId: 'runtime-c', workspaces: [] }) })
   expect(dom.container.querySelector('[data-aliases]')?.textContent).toBe('0')
   expect(context.name).toBe('Keep original task')

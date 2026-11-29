@@ -226,8 +226,19 @@ it('releases each member conversation view once across partial frames, revisions
   expect(receipts.map(({ viewId, released }) => [viewId, released])).toEqual([[first.window.id, true], [partial.window.id, true]])
 })
 
-it('releases a member conversation view whose first fragment returns after the surface closes', async () => {
-  const { f, reference, close, release, fragment } = await memberConversationFixture()
+it('closes independent member readers before releasing a late first conversation fragment', async () => {
+  const { f, sid, surface, reference, close, release, fragment } = await memberConversationFixture()
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const first = await surface.call('conversationWatch', {})
+  const second = await surface.call('conversationWatch', {})
+  expect(first.readerId).not.toBe(second.readerId)
+  expect(watches).toHaveBeenCalledTimes(2)
+  const a = await watches.mock.results[0]!.value, b = await watches.mock.results[1]!.value
+  expect([a.agentSessionId, b.agentSessionId]).toEqual([sid, sid])
+  await surface.call('conversationUnwatch', { readerId: first.readerId })
+  await vi.waitFor(() => expect(a.closed.aborted).toBe(true))
+  expect(b.closed.aborted).toBe(false)
+
   const read = f.d.core.readAgentConversation.bind(f.d.core)
   const late = holdSourceReply<Awaited<ReturnType<typeof read>>>()
   vi.spyOn(f.d.core, 'readAgentConversation').mockImplementationOnce(async (...args) => late.hold(await read(...args)))
@@ -235,9 +246,15 @@ it('releases a member conversation view whose first fragment returns after the s
   const page = await late.minted
   const closed = close()
   const rejected = expect(reading).rejects.toThrow()
-  late.resume()
+  try {
+    // A pending fragment holds the transport open. Main must release the
+    // remaining reader now, before client teardown could mask a leaked lease.
+    await vi.waitFor(() => expect(b.closed.aborted).toBe(true))
+  } finally {
+    late.resume()
+    await Promise.all([closed, rejected])
+  }
   expect(page.window).toMatchObject({ complete: false, view: null, replay: expect.any(String) })
-  await Promise.all([closed, rejected])
   await expect(Promise.all(release.mock.results.map(result => result.value))).resolves.toEqual([
     expect.objectContaining({ ...reference, viewId: page.window.id, released: true }),
   ])
