@@ -78,7 +78,8 @@ export type AgentMuxHostOptions = {
   /** The saved Host record behind each served route, read by Host observations. */
   hostConfiguration?: (hostId: string) => import('./host-configuration.js').HostConfig | null
   mobileBuildDirectory?: string
-  mobilePort?: number
+  /** false selects local-only startup. Zero still requests an ephemeral listener. */
+  mobilePort?: number | false
   /** Explicit private configuration, read once by this original Host after Core is serving. */
   outboundRelayConfigurationPath?: string
   relayGateway?: import('@agentmux/core/relay-gateway').AgentMuxRelayGatewaySource
@@ -415,7 +416,8 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       } catch (error) { await desktop.dispose(); throw error }
     }
   }
-  const initializeMobile = (): Promise<void> => {
+  const mobilePort = options.mobilePort ?? 8443
+  const initializeMobile = (port: number): Promise<void> => {
     if (initializingMobile) return initializingMobile
     if (closing || disposal || local) return Promise.resolve()
     initializingMobile = (async () => {
@@ -433,7 +435,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
           const offer: ConnectionOffer = { v: 2, serverId: owner.hostId, daemonPublicKeyB64: exportPublicKey(keyPair.publicKey), relay: { endpoint, useTls: false } }
           return { offer, url: connectionLinkUrl(`http://${endpoint}/`, offer) }
         }
-        const localOpening = startLocalRelay({ serverId: owner.hostId, port: options.mobilePort ?? 8443, route: (request, response) => {
+        const localOpening = startLocalRelay({ serverId: owner.hostId, port, route: (request, response) => {
           let path: URL
           try { path = new URL(request.url ?? '/', 'http://localhost') } catch { mobileAssets.route(request, response); return }
           if (path.pathname !== CONNECTION_METADATA_PATH) { mobileAssets.route(request, response); return }
@@ -543,15 +545,18 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     await motePresence?.start()
     if (automation) void automation.progress.start().catch(error => process.emitWarning(`Starting original Automation is unconfirmed: ${error instanceof Error ? error.message : String(error)}. Saved arrangements and manual Agent input remain available.`, { code: 'AUTOMATION_UNCONFIRMED' }))
     if (goals) void goals.start().catch(error => process.emitWarning(`Starting original Goal automation is unconfirmed: ${error instanceof Error ? error.message : String(error)}. Goal records and manual Agent input remain available.`, { code: 'GOAL_AUTOMATION_UNCONFIRMED' }))
-    await initializeMobile()
+    if (mobilePort === false) mobileState = { state: 'unavailable', message: '这个本地 Host 未启用手机连接。' }
+    else await initializeMobile(mobilePort)
 
   } catch (error) {
     try { await closeResources() }
     catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Host startup failed and some resource releases are unconfirmed. Original Agent Runs are retained.') }
     throw error
   }
-  const retryMobile = setInterval(() => { if (!closing && !disposal && !local) void initializeMobile() }, 5000)
-  retryMobile.unref()
+  const retryMobile = mobilePort === false ? undefined : setInterval(() => {
+    if (!closing && !disposal && !local) void initializeMobile(mobilePort)
+  }, 5000)
+  retryMobile?.unref()
 
   return { client: runtime.client, hosted: runtime.hosted, server: runtime.server, mobileAccessState,
     /** The local Relay port once the phone page is served; tests reach the page on loopback with it. */

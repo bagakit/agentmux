@@ -4,10 +4,19 @@ import { startAgentMuxHost, agentMuxHostStore } from './host.js'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { configuredHostClients } from './configured-host-clients.js'
-const storePath = process.env.AGENTMUX_AGENT_SESSION_STORE
+// A local-only measurement has one explicit durable Store. An older executable
+// receives no inherited Store and therefore cannot silently start a mobile listener.
+const localArgument = process.argv.indexOf('--local-store')
+const originalStore = process.env.AGENTMUX_AGENT_SESSION_STORE
+const storePath = localArgument < 0 ? originalStore : process.argv[localArgument + 1]
 if (!storePath || !isAbsolute(storePath)) throw new Error('The Host requires the original absolute Agent Session Store path.')
 const storeArgument = process.argv.indexOf('--store')
 if (storeArgument !== -1 && process.argv[storeArgument + 1] !== storePath) throw new Error('The Host Store argument and original namespace do not agree.')
+if (localArgument >= 0) {
+  if (process.argv.lastIndexOf('--local-store') !== localArgument || storeArgument >= 0 ||
+      (originalStore !== undefined && originalStore !== storePath)) throw new Error('The local Host requires one original Store.')
+  process.env.AGENTMUX_AGENT_SESSION_STORE = storePath
+}
 const connectionDirectory = process.env.AGENTMUX_CONNECTOR_DIRECTORY
 const moteConfigurationPath = process.env.AGENTMUX_MOTE_CONFIGURATION_PATH
 const configurationPath = process.env.AGENTMUX_HOST_CONFIGURATION_PATH
@@ -53,6 +62,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => {
   void shutdown().catch(error => { console.error(error); process.exit(1) })
 })
 startup = startAgentMuxHost({ prepareExecutionEnvironment, store: agentMuxHostStore(storePath), mobileBuildDirectory, shutdown,
+  ...(localArgument >= 0 ? { mobilePort: false } : {}),
   ...(outboundRelayConfigurationPath === undefined ? {} : { outboundRelayConfigurationPath }),
   ...(relayGatewayConfigurationPath === undefined ? {} : { relayGateway: { configurationPath: relayGatewayConfigurationPath } }),
   hostConfiguration: hostId => configured.configuration(hostId),
