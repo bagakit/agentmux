@@ -680,8 +680,7 @@ function assertPromptSettlement(expected: AgentPromptSubmissionRecord, next: Age
   parsePromptSubmissionRecord(next)
 }
 
-/** Routine Session writes cannot rebind or settle an already claimed native or launch input. */
-function assertPromptRecordWrite(original: AgentPromptSubmissionRecord | undefined, next: AgentPromptSubmissionRecord, receipt = false): void {
+function retainPromptEvidence(original: AgentPromptSubmissionRecord | undefined, next: AgentPromptSubmissionRecord): void {
   if (original) {
     if (original.nativeSource) next.nativeSource = structuredClone(original.nativeSource)
     else delete next.nativeSource
@@ -691,13 +690,23 @@ function assertPromptRecordWrite(original: AgentPromptSubmissionRecord | undefin
   if (original?.nativeResult && !finalPromptNativeResult(original.nativeResult) && !finalPromptNativeResult(next.nativeResult))
     next.nativeResult = structuredClone(original.nativeResult)
   // The original input's first exact native idle is immutable. Later platform turns cannot renew its clock.
-  if(original?.semanticIdle)next.semanticIdle=structuredClone(original.semanticIdle)
-  if(original&&(next.semanticIdle || next.nativeResult)) {
+  if (original?.semanticIdle) next.semanticIdle = structuredClone(original.semanticIdle)
+}
+
+/** Routine Session writes cannot rebind or settle an already claimed native or launch input. */
+function assertPromptRecordWrite(original: AgentPromptSubmissionRecord | undefined, next: AgentPromptSubmissionRecord, receipt = false): void {
+  if (!original) return
+  retainPromptEvidence(original, next)
+  if (!next.semanticIdle && !next.nativeResult && isDeepStrictEqual(original, next)) return
+  assertPromptRecordChange(original, next, receipt)
+}
+
+function assertPromptRecordChange(original: AgentPromptSubmissionRecord, next: AgentPromptSubmissionRecord, receipt: boolean): void {
+  if (next.semanticIdle || next.nativeResult) {
     parsePromptSubmissionRecord(next)
     const {semanticIdle:_previous,nativeResult:_oldResult,...before}=original,{semanticIdle:_next,nativeResult:_newResult,...after}=next
     if(isDeepStrictEqual(before,after))return
   }
-  if (!original || isDeepStrictEqual(original, next)) return
   if (original.launch || next.launch) throw new AgentMuxError('An original Runtime launch input cannot be replaced by another carrier or body.', 'AGENT_PROMPT_OPERATION_CONFLICT')
   if (!['native', 'launch'].includes(original.admission?.transport ?? 'pty') && !['native', 'launch'].includes(next.admission?.transport ?? 'pty')) {
     Object.assign(next, mergePtyPromptRecord(original, next, receipt))
@@ -5166,8 +5175,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const row = db.prepare('SELECT json FROM prompt_admissions WHERE session_id=? AND run_id=? AND record_id=?')
       .get(value.agentSessionId, value.run.runId, promptRecordId(value))
     const original = row ? JSON.parse(String(row.json)) as AgentPromptSubmissionRecord : undefined
+    retainPromptEvidence(original, value)
     if (isDeepStrictEqual(original, value)) return
-    assertPromptRecordWrite(original, value, receipt)
+    if (original) assertPromptRecordChange(original, value, receipt)
     // Keep the original stored receipt order; the parser's read projection is
     // also hashed by already-admitted recovery operations and stays unchanged.
     const { nativeResult, ...stored } = value
