@@ -1,13 +1,17 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
+import { waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
 import { agentHistoryMenuEntry, openAgentHistory } from './helpers/agent-history-menu'
 import { act, type ReactNode } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { RuntimeEvent, SessionSnapshot, SessionAttachResult } from '../src/shared/contracts'
+import { useAppStore } from '../src/renderer/src/store'
+import { api } from '../src/renderer/src/lib/api'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -37,7 +41,6 @@ const fixture = vi.hoisted(() => ({
   menuHistoryBoundary: null as string | null,
   observeHistoryBoundary: null as (() => () => void) | null,
   reveal: null as (() => void) | null,
-  state: {noticeReadReceipts:{},sessions: [] as SessionSnapshot[],config:{appearance:{terminalTheme:'graphite'},executors:{},workspaces:[]},pendingAgentLaunches:{},recoveryCandidates:[],timelines:{},agentNames:{},viewModes:{},regionCaretFocus:null,clearRegionCaretFocus:vi.fn(),focusRegion:vi.fn(),appendAgentComposerDraft:vi.fn(),refreshSession:vi.fn(),recoverSession:vi.fn(),respondInteraction:vi.fn(),openFile:vi.fn(),reportError:vi.fn(),openHttpLink:vi.fn()}
 }))
 
 vi.mock('@xterm/xterm', async () => {
@@ -101,20 +104,8 @@ vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class {
   }
   loseContext() { this.contextLoss?.() }
 } }))
-vi.mock('../src/renderer/src/lib/api', () => ({ api: { sessions: {
-  attach: fixture.attach, replay: fixture.replay, historyPage: fixture.historyPage, write: fixture.write, resize: fixture.resize,
-  detach: fixture.detach,
-  onEvent: (receive: (event: RuntimeEvent) => void) => {
-    fixture.receive = receive
-    return fixture.unsubscribe
-  }
-} } }))
-vi.mock('../src/renderer/src/store', () => ({useAppStore: Object.assign(
-  (select: (state: typeof fixture.state) => unknown) => select(fixture.state), {getState:()=>fixture.state,setState:(update:Partial<typeof fixture.state>|((value:typeof fixture.state)=>Partial<typeof fixture.state>))=>Object.assign(fixture.state,typeof update==='function'?update(fixture.state):update)}
-)}))
 vi.mock('../src/renderer/src/components/AgentSessionComposer', () => ({AgentSessionComposer:()=> <textarea aria-label="Original Agent composer"/>}))
 vi.mock('../src/renderer/src/components/SessionResultReview', () => ({SessionResultReview:()=>null}))
-vi.mock('../src/renderer/src/components/ActivityView', () => ({ActivityView:()=> <div>Captured Activity</div>}))
 vi.mock('../src/renderer/src/lib/terminal-viewport-sync', () => ({
   TerminalViewportSynchronizer: class {
     beginReplay() {}
@@ -138,7 +129,8 @@ vi.mock('../src/renderer/src/components/TerminalContextMenu', () => ({
   }
 }))
 
-const session: SessionSnapshot = {
+const source = { providerId: 'codex', nativeSessionId: 'native-main' } as const
+const session: Extract<SessionSnapshot, { kind: 'agent' }> = {
   id:'agent-history-retained',hostId:'local',workspacePath:_hygiene_fixturePath("synthetic"),label:'Retained',createdAt:_tailFixtureEpoch(0, 0, 1),updatedAt:_tailFixtureEpoch(0, 0, 1),agentSessionUpdatedAt:_tailFixtureEpoch(0, 0, 1),
   processState:'running',status:{state:'running',source:'run-process',observedAt:_tailFixtureEpoch(0, 0, 1)},latestOutputBytes:0,
   kind:'agent',providerId:'codex',executorId:'codex',
@@ -147,27 +139,59 @@ const session: SessionSnapshot = {
 }
 let root:Root
 let container:HTMLDivElement
-beforeEach(() => {
+const initialState = useAppStore.getState()
+beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
   vi.clearAllMocks();fixture.terminals.length=0;fixture.webgl.length=0;fixture.receive=null
   fixture.menuHistoryBoundary = null; fixture.observeHistoryBoundary = null
-  fixture.blockFirstWrite=false;fixture.releaseWrite=null;fixture.nativeFocusAllowed=true;fixture.state.sessions=[session]
-  Object.assign(fixture.state, { mainSurface: 'board', activeWorkspaceId: undefined, layouts: {}, tabs: {}, retainedSpatialFocus: null, regionCaretFocus: null })
-  fixture.state.clearRegionCaretFocus.mockImplementation((nonce: number) => {
-    const request = fixture.state.regionCaretFocus as { regionId: string; nonce: number } | null
-    if (request?.nonce === nonce) Object.assign(fixture.state, { regionCaretFocus: null })
+  fixture.blockFirstWrite=false;fixture.releaseWrite=null;fixture.nativeFocusAllowed=true
+  useAppStore.setState({ ...initialState, config: await api.config.get(), sessions: [session], mainSurface: 'board',
+    layouts: {}, tabs: {}, retainedSpatialFocus: null, regionCaretFocus: null }, true)
+  vi.spyOn(useAppStore.getState(), 'clearRegionCaretFocus')
+  vi.spyOn(api.sessions, 'attach').mockImplementation(fixture.attach)
+  vi.spyOn(api.sessions, 'replay').mockImplementation(fixture.replay)
+  vi.spyOn(api.sessions, 'historyPage').mockImplementation(fixture.historyPage)
+  vi.spyOn(api.sessions, 'write').mockImplementation(fixture.write)
+  vi.spyOn(api.sessions, 'resize').mockImplementation(fixture.resize)
+  vi.spyOn(api.sessions, 'detach').mockImplementation(fixture.detach)
+  vi.spyOn(api.sessions, 'onEvent').mockImplementation((receive, control) => {
+    if (control?.kind === 'agent' && control.run.runId === session.control.run.runId) fixture.receive = receive
+    return fixture.unsubscribe
   })
+  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
   fixture.attach.mockResolvedValue({session: { ...session, latestOutputBytes: 1 }, attachmentId:'retained-attachment',currentSize:{cols:80,rows:24},gap:null,
     terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
     replay:[{type: 'data', runId: session.control.run.runId, startByte:0,endByte:1,dataBytes:new Uint8Array([0xe4])}]} satisfies SessionAttachResult)
-  fixture.historyPage.mockResolvedValue({agentSessionId:session.id,source:{providerId:'codex',nativeSessionId:'native-main'},
-    items:[{id:'history-entry',kind:'assistant-message',contentParts:[{kind:'text',text:'Persisted conversation entry'}]}],nextCursor:null})
+  fixture.historyPage.mockResolvedValue({agentSessionId:session.id, source,
+    items:[{id:'history-entry',kind:'assistant-message',contentParts:[{kind:'text',text:'Short recap'}]}],nextCursor:null})
   fixture.detach.mockResolvedValue(undefined);fixture.write.mockResolvedValue(undefined)
   fixture.redraw.mockResolvedValue(true)
   container=document.createElement('div');document.body.append(container);root=createRoot(container)
 })
-afterEach(async()=>{await act(async()=>root.unmount());document.body.replaceChildren();vi.restoreAllMocks();vi.unstubAllGlobals()})
-function action(text:string){const found=Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(item=>item.textContent?.trim()===text);expect(found).toBeDefined();return found!}
+afterEach(async()=>{await act(async()=>root.unmount());document.body.replaceChildren();useAppStore.setState(initialState, true);vi.restoreAllMocks();vi.unstubAllGlobals()})
+async function historyReader() {
+  const reader = await conversationPagePortFixture(session.control, source, async agentSessionId => ({
+    agentSessionId, source, nextCursor: null,
+    items: [{ id: 'history-entry', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'Persisted conversation entry' }] }]
+  }))
+  onTestFinished(reader.close)
+  return reader
+}
+async function expectOriginalConversation(reader: Awaited<ReturnType<typeof historyReader>>) {
+  await waitForAgentCardReading(() => expect(container.querySelector('.activity-feed [data-native-record-id="history-entry"]')?.textContent)
+    .toContain('Persisted conversation entry'))
+  expect(reader.nativeRead).toHaveBeenCalledOnce()
+  expect(reader.nativeRead.mock.calls[0]?.[0]).toBe(session.control.agentSessionId)
+  for (const control of reader.controls) expect(control).not.toHaveBeenCalled()
+}
+async function returnToTerminal() {
+  const button = container.querySelector<HTMLButtonElement>('[aria-label="Return to Terminal"]')
+  expect(button).not.toBeNull()
+  await act(async () => button!.click())
+  expect(container.querySelector('[aria-label="Return to Terminal"]')).toBeNull()
+  expect(container.querySelector('.activity-feed [data-native-record-id="history-entry"]')?.closest('[hidden][inert]')).toBeInstanceOf(HTMLElement)
+  expect(fixture.terminals[0]!.element!.closest('[hidden], [inert]')).toBeNull()
+}
 async function terminalReady() {
   await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({
     regionId: 'region', sessionId: session.id, runId: session.control.run.runId
@@ -179,6 +203,7 @@ function historyEntries() {
 
 it.each(['normal', 'alternate', 'Runtime gap', 'retained read failure', 'line boundary'] as const)(
   'keeps one real Session-owned history entry through the %s terminal state', async (state) => {
+    const reader = await historyReader()
     const output = state === 'alternate' ? '\x1b[?1049hPrivate full-screen fixture'
       : state === 'line boundary' ? 'line\r\n'.repeat(5_030) : 'Private terminal fixture'
     const dataBytes = new TextEncoder().encode(output)
@@ -203,8 +228,11 @@ it.each(['normal', 'alternate', 'Runtime gap', 'retained read failure', 'line bo
         dataBytes: later, evidence: { source: 'terminal-output', observedAt: _tailFixtureEpoch(0, 0, 2), run: session.control.run,
           outputByteRange: { startByte, endByte } } } }))
       await act(async () => await vi.waitFor(() => expect(fixture.replay).toHaveBeenCalledExactlyOnceWith('retained-attachment', dataBytes.length)))
-      await act(async () => await vi.waitFor(() => expect(document.body.textContent).toContain('Retained history could not be read')))
-      expect(document.body.textContent).toContain('Live input remains available')
+      await act(async () => await vi.waitFor(() => expect(document.querySelector('.terminal-service-window')?.textContent).toContain('Couldn’t read earlier output')))
+      expect(document.querySelector('.terminal-service-window')?.textContent).toContain('Live input remains available')
+      const retry = [...document.querySelectorAll<HTMLButtonElement>('.terminal-service-window button')]
+        .find(button => button.textContent?.trim() === 'Retry reading history')
+      expect(retry?.disabled).toBe(false)
     } else if (state === 'alternate') {
       expect(terminal.buffer.active.type).toBe('alternate')
       expect(document.querySelector('.terminal-replay-gap--compact')).toBeNull()
@@ -229,16 +257,16 @@ it.each(['normal', 'alternate', 'Runtime gap', 'retained read failure', 'line bo
     await agentHistoryMenuEntry()
     expect(historyEntries()).toHaveLength(1)
     expect(historyEntries()[0]?.closest('.agent-region-menu')).not.toBeNull()
-    expect(fixture.historyPage).not.toHaveBeenCalled()
+    expect(fixture.historyPage).toHaveBeenCalledExactlyOnceWith({ hostId: session.hostId, agentSessionId: session.id }, { limit: 6 })
+    expect(reader.nativeRead).not.toHaveBeenCalled()
     fixture.write.mockClear(); fixture.resize.mockClear(); fixture.detach.mockClear()
     await act(async () => historyEntries()[0]!.click())
     expect(historyEntries()).toEqual([])
-    expect(fixture.historyPage).toHaveBeenCalledExactlyOnceWith(session.control, undefined)
-    expect(document.body.textContent).toContain('Persisted conversation entry')
+    await expectOriginalConversation(reader)
     expect(fixture.terminals).toEqual([terminal])
     expect(terminal.dispose).not.toHaveBeenCalled()
     expect(fixture.write).not.toHaveBeenCalled(); expect(fixture.resize).not.toHaveBeenCalled(); expect(fixture.detach).not.toHaveBeenCalled()
-    await act(async () => action('Terminal').click())
+    await returnToTerminal()
     await agentHistoryMenuEntry()
     expect(historyEntries()).toHaveLength(1)
     expect(document.querySelector('[aria-label="Conversation history"]')).toBeNull()
@@ -249,14 +277,15 @@ it.each(['normal', 'alternate', 'Runtime gap', 'retained read failure', 'line bo
 )
 
 it('history open/live output/return keeps the actual xterm parser, Session and healthy input',async()=>{
+  const reader = await historyReader()
   await act(async()=>root.render(<SessionPane sessionId={session.id} surfaceKind="agent" interactiveResize={false} visible linkOrigin={{workspaceId:'workspace',tabGroupId:'group',tabId:'tab',regionId:'region'}}/>))
   await terminalReady()
   expect(fixture.terminals).toHaveLength(1)
   const terminal=fixture.terminals[0]!
   fixture.resize.mockClear();fixture.write.mockClear();fixture.detach.mockClear()
+  expect(reader.nativeRead).not.toHaveBeenCalled()
   await openAgentHistory()
-  expect(document.body.textContent).toContain('Persisted conversation entry')
-  expect(fixture.historyPage).toHaveBeenCalledExactlyOnceWith(session.control,undefined)
+  await expectOriginalConversation(reader)
   expect(fixture.write).not.toHaveBeenCalled();expect(fixture.resize).not.toHaveBeenCalled();expect(fixture.detach).not.toHaveBeenCalled()
   const suffix=new Uint8Array([0xb8,0xad,...new TextEncoder().encode('\x1b[31mR\x1b[0m')])
   const endByte=1+suffix.byteLength
@@ -265,13 +294,14 @@ it('history open/live output/return keeps the actual xterm parser, Session and h
   await act(async () => await vi.waitFor(() => expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('中R')))
   expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('中R')
   expect(terminal.buffer.active.getLine(0)?.getCell(2)?.getFgColor()).toBe(1)
-  await act(async()=>action('Terminal').click())
+  await returnToTerminal()
   expect(document.querySelector('[aria-label="Conversation history"]')).toBeNull()
   expect(fixture.terminals).toEqual([terminal]);expect(terminal.dispose).not.toHaveBeenCalled()
   expect(fixture.attach).toHaveBeenCalledOnce();expect(fixture.detach).not.toHaveBeenCalled();expect(fixture.resize).not.toHaveBeenCalled()
   expect(document.querySelector('[aria-label="Original Agent composer"]')).not.toBeNull()
   await act(async()=>terminal.input('healthy synthetic input',true))
-  expect(fixture.write).toHaveBeenCalledExactlyOnceWith(session.control, 'healthy synthetic input', 'user')
+  expect(fixture.write).toHaveBeenCalledExactlyOnceWith(session.control, 'healthy synthetic input', 'user',
+    expect.objectContaining({ source: 'user', sequence: 1, observerId: expect.any(String) }))
 })
 
 // Controlled Store input with actual SessionPane/TerminalView/xterm parser. Native focus is the
@@ -287,12 +317,15 @@ it.each(['selected-region', 'retained-origin', 'background-split'] as const)(
       tab = addWorkbenchRegion(tab, 'foreground-region', 'right', { regionId: 'region', kind: 'agent', phase: 'attached', workspaceId: 'workspace', sessionId: session.id })
       tab = { ...tab, layout: { ...tab.layout, activeRegionId: 'foreground-region' } }
     }
-    Object.assign(fixture.state, {
+    useAppStore.setState({
       sessions: mode === 'background-split' ? [foreground, session] : [session],
       mainSurface: 'workbench', activeWorkspaceId: 'workspace',
+      workbenchSpaceSelection: { workspaceId: origin.workspaceId, spaceId: null, zoneId: null, topicId: null,
+        groupId: origin.tabGroupId, tabId: origin.tabId, regionId: tab.layout.activeRegionId },
       layouts: { workspace: createWorkspaceLayout('group', ['tab']) }, tabs: { tab },
       retainedSpatialFocus: mode === 'retained-origin'
-        ? { workspaceId: 'workspace', tabId: 'tab', regionId: 'moved-origin-region' } : null
+        ? { workspaceId: origin.workspaceId, displayWorkspaceId: origin.workspaceId, spaceId: null, zoneId: null,
+          groupId: origin.tabGroupId, tabId: origin.tabId, regionId: 'moved-origin-region' } : null
     })
     await act(async () => root.render(<SessionPane sessionId={session.id} surfaceKind="agent" interactiveResize={false} visible linkOrigin={origin} />))
     await terminalReady()
@@ -319,7 +352,7 @@ async function settleCaretFrame() {
 
 it.each(['inert parking', 'disconnected host'] as const)(
   'retains the exact pending caret until the first mounted terminal leaves %s', async mode => {
-    Object.assign(fixture.state, { regionCaretFocus: { regionId: caretOrigin.regionId, nonce: 41 } })
+    useAppStore.setState({ regionCaretFocus: { regionId: caretOrigin.regionId, nonce: 41 } })
     if (mode === 'inert parking') container.setAttribute('inert', '')
     else container.remove()
     await act(async () => root.render(pendingTerminal()))
@@ -328,21 +361,21 @@ it.each(['inert parking', 'disconnected host'] as const)(
     expect(fixture.terminals).toHaveLength(1)
     expect(fixture.attach).toHaveBeenCalledOnce()
     expect(fixture.focus).not.toHaveBeenCalled()
-    expect(fixture.state.clearRegionCaretFocus).not.toHaveBeenCalled()
-    expect(fixture.state.regionCaretFocus).toEqual({ regionId: caretOrigin.regionId, nonce: 41 })
+    expect(useAppStore.getState().clearRegionCaretFocus).not.toHaveBeenCalled()
+    expect(useAppStore.getState().regionCaretFocus).toEqual({ regionId: caretOrigin.regionId, nonce: 41 })
     await act(async () => {
       if (mode === 'inert parking') container.removeAttribute('inert')
       else document.body.append(container)
     })
-    await act(async () => await vi.waitFor(() => expect(fixture.state.clearRegionCaretFocus).toHaveBeenCalledExactlyOnceWith(41)))
-    expect(fixture.state.regionCaretFocus).toBeNull()
+    await act(async () => await vi.waitFor(() => expect(useAppStore.getState().clearRegionCaretFocus).toHaveBeenCalledExactlyOnceWith(41)))
+    expect(useAppStore.getState().regionCaretFocus).toBeNull()
     expect(document.activeElement).toBe(fixture.terminals[0]!.element?.querySelector('textarea'))
     expect(fixture.attach).toHaveBeenCalledOnce()
   }
 )
 
 it('keeps the pending caret when native focus refuses it, then clears only after actual DOM focus', async () => {
-  Object.assign(fixture.state, { regionCaretFocus: { regionId: caretOrigin.regionId, nonce: 42 } })
+  useAppStore.setState({ regionCaretFocus: { regionId: caretOrigin.regionId, nonce: 42 } })
   fixture.nativeFocusAllowed = false
   await act(async () => root.render(pendingTerminal()))
   await terminalReady()
@@ -350,36 +383,36 @@ it('keeps the pending caret when native focus refuses it, then clears only after
   expect(fixture.terminals).toHaveLength(1)
   expect(fixture.focus).toHaveBeenCalledWith(fixture.terminals[0])
   expect(document.activeElement).toBe(document.body)
-  expect(fixture.state.clearRegionCaretFocus).not.toHaveBeenCalled()
-  expect(fixture.state.regionCaretFocus).toEqual({ regionId: caretOrigin.regionId, nonce: 42 })
+  expect(useAppStore.getState().clearRegionCaretFocus).not.toHaveBeenCalled()
+  expect(useAppStore.getState().regionCaretFocus).toEqual({ regionId: caretOrigin.regionId, nonce: 42 })
   fixture.nativeFocusAllowed = true
   await act(async () => { container.setAttribute('inert', ''); container.removeAttribute('inert') })
-  await act(async () => await vi.waitFor(() => expect(fixture.state.clearRegionCaretFocus).toHaveBeenCalledExactlyOnceWith(42)))
+  await act(async () => await vi.waitFor(() => expect(useAppStore.getState().clearRegionCaretFocus).toHaveBeenCalledExactlyOnceWith(42)))
   expect(document.activeElement).toBe(fixture.terminals[0]!.element?.querySelector('textarea'))
-  expect(fixture.state.regionCaretFocus).toBeNull()
+  expect(useAppStore.getState().regionCaretFocus).toBeNull()
   expect(fixture.attach).toHaveBeenCalledOnce()
 })
 
 it('does not let the old pending caret observer consume a newer navigation nonce', async () => {
   container.setAttribute('inert', '')
-  Object.assign(fixture.state, { regionCaretFocus: { regionId: caretOrigin.regionId, nonce: 43 } })
+  useAppStore.setState({ regionCaretFocus: { regionId: caretOrigin.regionId, nonce: 43 } })
   await act(async () => root.render(pendingTerminal()))
   await terminalReady()
   await settleCaretFrame()
   expect(fixture.terminals).toHaveLength(1)
   expect(fixture.focus).not.toHaveBeenCalled()
-  expect(fixture.state.clearRegionCaretFocus).not.toHaveBeenCalled()
+  expect(useAppStore.getState().clearRegionCaretFocus).not.toHaveBeenCalled()
   // Replace the actual Store input without refreshing the mounted effect. Its old callback
   // must dispose; only a render that observes nonce 44 may consume the new navigation.
-  Object.assign(fixture.state, { regionCaretFocus: { regionId: caretOrigin.regionId, nonce: 44 } })
+  Object.assign(useAppStore.getState(), { regionCaretFocus: { regionId: caretOrigin.regionId, nonce: 44 } })
   await act(async () => container.removeAttribute('inert'))
   await settleCaretFrame()
   expect(fixture.focus).not.toHaveBeenCalled()
-  expect(fixture.state.clearRegionCaretFocus).not.toHaveBeenCalled()
-  expect(fixture.state.regionCaretFocus).toEqual({ regionId: caretOrigin.regionId, nonce: 44 })
+  expect(useAppStore.getState().clearRegionCaretFocus).not.toHaveBeenCalled()
+  expect(useAppStore.getState().regionCaretFocus).toEqual({ regionId: caretOrigin.regionId, nonce: 44 })
   await act(async () => root.render(pendingTerminal()))
-  await act(async () => await vi.waitFor(() => expect(fixture.state.clearRegionCaretFocus).toHaveBeenCalledExactlyOnceWith(44)))
-  expect(fixture.state.regionCaretFocus).toBeNull()
+  await act(async () => await vi.waitFor(() => expect(useAppStore.getState().clearRegionCaretFocus).toHaveBeenCalledExactlyOnceWith(44)))
+  expect(useAppStore.getState().regionCaretFocus).toBeNull()
   expect(document.activeElement).toBe(fixture.terminals[0]!.element?.querySelector('textarea'))
   expect(fixture.attach).toHaveBeenCalledOnce()
 })
