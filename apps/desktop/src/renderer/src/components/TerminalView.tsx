@@ -79,7 +79,7 @@ import {
   subscribeTerminalSearchCount
 } from '../lib/terminal-search-count'
 import { boundedTerminalHistoryRead, terminalHistoryPage, type TerminalHistoryRead, finishTerminalReplayRecovery, terminalContinuationOutcome, terminalReplayGeometryOutcome, terminalViewportSyncOutcome, type TerminalContinuationAbsence } from '../lib/terminal-replay'
-import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, recoverTerminalRetainedOutput, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork, type TerminalReplayChunk } from '@agentmux/client-ui/terminal/replay'
+import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, recoverTerminalRetainedOutput, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork as yieldTerminalTask, type TerminalReplayChunk } from '@agentmux/client-ui/terminal/replay'
 import { acquireTerminalResourceOwners } from '../lib/terminal-resource-owners'
 import { TerminalViewportSynchronizer } from '../lib/terminal-viewport-sync'
 import {
@@ -1622,6 +1622,18 @@ function TerminalViewOwner({
         if (!disposed && missed === pendingRead) publishHistory({ ...range, failure: presentError(error) })
       }
     }
+    // One wait per reader. Reveal releases the pending batch immediately. On
+    // hide, move a queued foreground turn behind the other background readers.
+    let workVisibility: AbortController | undefined
+    const yieldTerminalWork = async (hidden: 'hidden-live' | 'hidden-replay' = 'hidden-live') => {
+      let turn: AbortSignal
+      do {
+        turn = (workVisibility ??= new AbortController()).signal
+        await yieldTerminalTask(turn, visibleRef.current ? 'visible' : hidden)
+      } while (turn.aborted && !disposed && !visibleRef.current)
+    }
+    const yieldReplay = () => yieldTerminalWork('hidden-replay')
+
     const backfillRetainedOutput = async (throughByte: number): Promise<void> => {
       if (attachmentId === null || disposed) return
       try {
@@ -1629,7 +1641,16 @@ function TerminalViewOwner({
           cursor,
           throughByte,
           signal: observationLifetime.signal,
-          read: (afterByte) => observeRead(boundedTerminalHistoryRead(sessions.replay(attachmentId!, afterByte)), observationLifetime.signal),
+          read: async (afterByte) => {
+            try {
+              return await observeRead(boundedTerminalHistoryRead(sessions.replay(attachmentId!, afterByte)), observationLifetime.signal)
+            } finally {
+              // Reads may settle together. Even empty or failed reads can lead
+              // directly to a parser write (cancel a split sequence, then go live).
+              if (!disposed && !visibleRef.current) await yieldReplay()
+            }
+          },
+          yieldWork: yieldReplay,
           write: writeHistoricalOutput
         })
         if (disposed) return
@@ -1657,10 +1678,6 @@ function TerminalViewOwner({
         console.warn('[terminal] retained history recovery failed', error)
       }
     }
-
-    let hiddenReplay: AbortController | undefined
-    const yieldReplay = () => visibleRef.current ? yieldTerminalWork()
-      : yieldTerminalWork((hiddenReplay ??= new AbortController()).signal)
 
     // Initial attach and reconnect consume the same authoritative ordering. Synthetic bytes
     // bypass original-output inspectors, while input readiness keeps its existing live owner.
@@ -1845,7 +1862,6 @@ function TerminalViewOwner({
         if (disposed && error === observationLifetime.signal.reason) return false
         throw error
       } finally {
-        hiddenReplay = undefined
         if (repair && !continuationKnown) {
           // A second partial write has no settled effects. Keep the original
           // attachment cut and require a fresh seed before draining anything.
@@ -1984,6 +2000,7 @@ function TerminalViewOwner({
           // A replay can include the queued query itself. Only parse the missing prefix
           // as history so the original live bytes keep their parser side effects.
           await backfillRetainedOutput(Math.max(droppedPendingThrough, taken.batch[0]!.startByte))
+          if (disposed) return
           if (cursor !== beforeRecovery) composed = composeTerminalLiveOutputWrite(taken.batch, cursor)
         }
         if (composed.gap) {
@@ -2565,10 +2582,8 @@ function TerminalViewOwner({
       () => !disposed && attachmentId === null && operation === null,
       () => refreshObservation(true))
     const observeInitialVisibility = (shown: boolean) => {
-      if (shown) {
-        hiddenReplay?.abort()
-        hiddenReplay = undefined
-      }
+      workVisibility?.abort()
+      workVisibility = undefined
       initialRecovery?.setVisible(shown)
     }
     initialObservationVisibilityRef.current = observeInitialVisibility
@@ -2605,7 +2620,7 @@ function TerminalViewOwner({
       // Pending requests retain this marker; an Error created here would also retain its old effect stack.
       historyAction.current = null
       observationLifetime.abort(Symbol('retired-terminal-observation'))
-      hiddenReplay?.abort()
+      workVisibility?.abort()
       let disposalFailure: { error: unknown } | undefined
       const cleanup = (release: () => void): void => {
         try { release() } catch (error) { disposalFailure ??= { error } }

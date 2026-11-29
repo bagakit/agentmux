@@ -49,37 +49,46 @@ export function* batchTerminalReplay(steps: Iterable<AgentMuxTerminalContinuatio
 // continuation leaves the queue; idle terminals retain no callback or posted work.
 let workChannel: MessageChannel | undefined
 let workPosted = false
-const pendingWork: Array<() => void> = []
+const visibleWork = new Set<() => void>()
+const hiddenLive = new Set<() => void>()
 const hiddenReplay = new Set<() => void>()
 let hiddenTurn = false
+let replayTurn = false
 
-/** A hidden reader can leave the wait early on reveal or disposal. The caller still owns its parser. */
-export function yieldTerminalWork(hiddenUntil?: AbortSignal): Promise<void> {
-  if (hiddenUntil?.aborted) return Promise.resolve()
+/** Visibility changes and disposal release only this reader's scheduling wait. */
+export function yieldTerminalWork(
+  until?: AbortSignal,
+  priority: 'visible' | 'hidden-live' | 'hidden-replay' = until ? 'hidden-replay' : 'visible'
+): Promise<void> {
+  if (until?.aborted) return Promise.resolve()
   return new Promise((resolve) => {
     if (!workChannel) {
       const channel = new MessageChannel()
       workChannel = channel
       channel.port1.onmessage = () => {
-        // Alternate FIFO turns when both are busy. N background parsers can put
-        // at most one replay batch ahead of ordinary work, without waiting for a parser callback.
-        const runHidden = hiddenReplay.size > 0 && (hiddenTurn || !pendingWork.length)
+        // Alternate foreground and background. Within background, alternate live
+        // and replay so a burst of checkpoint restores cannot bury protocol replies.
+        const runHidden = (hiddenLive.size || hiddenReplay.size) && (hiddenTurn || !visibleWork.size)
         hiddenTurn = !runHidden
-        if (runHidden) hiddenReplay.values().next().value?.()
-        else pendingWork.shift()?.()
-        if (pendingWork.length || hiddenReplay.size) channel.port2.postMessage(null)
+        let next = visibleWork
+        if (runHidden) {
+          const runReplay = hiddenReplay.size > 0 && (replayTurn || !hiddenLive.size)
+          replayTurn = !runReplay
+          next = runReplay ? hiddenReplay : hiddenLive
+        }
+        next.values().next().value?.()
+        if (visibleWork.size || hiddenLive.size || hiddenReplay.size) channel.port2.postMessage(null)
         else workPosted = false
       }
     }
-    if (hiddenUntil) {
-      const resume = () => {
-        hiddenReplay.delete(resume)
-        hiddenUntil.removeEventListener('abort', resume)
-        resolve()
-      }
-      hiddenReplay.add(resume)
-      hiddenUntil.addEventListener('abort', resume)
-    } else pendingWork.push(resolve)
+    const queue = priority === 'visible' ? visibleWork : priority === 'hidden-live' ? hiddenLive : hiddenReplay
+    const resume = () => {
+      queue.delete(resume)
+      until?.removeEventListener('abort', resume)
+      resolve()
+    }
+    queue.add(resume)
+    until?.addEventListener('abort', resume)
     // A message task avoids background timer throttling; reusing its ports avoids
     // repeated native port allocation/closure for every small live-output write.
     if (!workPosted) {
@@ -163,6 +172,7 @@ export async function recoverTerminalRetainedOutput(options: {
   /** Parse through this original byte boundary even when the owner returns a longer suffix. */
   throughByte: number
   signal?: AbortSignal
+  yieldWork?: () => Promise<void>
   read(afterByte: number): Promise<TerminalReplayResult>
   write(data: Uint8Array): Promise<void>
 }): Promise<{ cursor: number; gap: boolean; incomplete: boolean }> {
@@ -170,7 +180,7 @@ export async function recoverTerminalRetainedOutput(options: {
   // Validate continuity before the first write, then join only within a parser batch.
   const { parts, cursor, gap } = selectTerminalOutputSpans(result.replay, options.cursor, options.throughByte)
   if (gap && !result.gap) throw new Error('Retained history did not provide a continuous byte range.')
-  await writeTerminalBytes(parts, options.write, yieldTerminalWork, options.signal)
+  await writeTerminalBytes(parts, options.write, options.yieldWork ?? yieldTerminalWork, options.signal)
   return { cursor, gap: result.gap !== null, incomplete: result.gap === null && cursor < options.throughByte }
 }
 
