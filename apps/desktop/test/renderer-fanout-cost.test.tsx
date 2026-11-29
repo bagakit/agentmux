@@ -6,6 +6,8 @@ import { appendFileSync } from 'node:fs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { PROMPT_REACTION_STARTERS } from '@agentmux/core/prompt-reaction'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
+import { agentTimelineAppendPreview, applyAgentTimelineMutation } from '@agentmux/core/timeline'
+import { conversationRevision } from '@agentmux/core/conversation'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { WorkbenchCloseRequests } from '../src/renderer/src/hooks/useWorkbenchTabsClose'
 import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
@@ -14,7 +16,7 @@ import { useAgentAttentionNotifications } from '../src/renderer/src/hooks/useAge
 import { useConversationReactions } from '../src/renderer/src/lib/conversation-reactions'
 import { createSessionServiceNoticeSelector } from '../src/renderer/src/lib/session-service-notices'
 import { serviceNoticeFingerprint, type ServiceNoticeItem } from '../src/renderer/src/lib/use-service-notices'
-import { sessionPresentationById } from '../src/renderer/src/lib/session-presentation'
+import { replaceSessionPresentation, sessionPresentationById } from '../src/renderer/src/lib/session-presentation'
 import { createWorkbenchTab, documentKey, type WorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 import { SurfaceMemoryBudgetProvider, type SurfaceMemoryBudgetState } from '../src/renderer/src/lib/surface-memory-budget-coordinator'
 import type { BrowserControlConfirmation } from '../src/renderer/src/lib/workbench-presentation'
@@ -297,6 +299,54 @@ it.each([1, 32, 100])('reuses structural visibility but reconciles current atten
   await status('owned-0', 'done', Date.now() + 3)
   expect(notify).toHaveBeenCalledTimes(1)
   expect(counts().visibility ?? 0).toBe(0)
+})
+
+function countPeerStatusReads(count: number) {
+  const { sessions } = fixture(count)
+  let reads = 0
+  for (const session of sessions) {
+    const original = session.status
+    Object.defineProperty(session, 'status', { get() { reads++; return original } })
+  }
+  return () => reads
+}
+
+async function appendTimeline(revision: number, observedAt: number) {
+  const agentSessionId = 'unrelated'
+  const item = { id: `reply-${revision}`, agentSessionId, kind: 'assistant_message' as const, source: 'native-hook' as const,
+    title: 'Reply', status: 'complete' as const, content: 'Original reply', createdAt: observedAt, updatedAt: observedAt }
+  const mutation = { type: 'append' as const, agentSessionId, item }
+  const [normalized] = applyAgentTimelineMutation([], mutation)
+  const event = { type: 'agent-timeline' as const, agentSessionId, sourceHostId: 'local', revision, mutation,
+    stream: { epoch: 'notice-timeline', revision, sequence: revision, origin: 'beginning' as const, gaps: [] },
+    position: { id: item.id, firstSequence: revision, sequence: revision, revision: conversationRevision(normalized!) },
+    evidence: { source: 'native-hook' as const, observedAt, run: { runId: 'run-unrelated' } } }
+  const published = revision === 1 ? event : agentTimelineAppendPreview(event)
+  expect(published).toBeDefined()
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: published! }))
+  const state = useAppStore.getState()
+  expect(state.timelines[agentSessionId]?.revision).toBe(revision)
+  expect(state.sessions.at(-1)?.updatedAt).toBe(observedAt)
+}
+
+it.each([1, 32, 100])('keeps global notices quiet on committed timeline and preview clocks at %i peer Sessions', async count => {
+  const reads = countPeerStatusReads(count)
+  await dom.render(<Profiler id="notices" onRender={() => { commitCount++ }}><GlobalSystemNotices /></Profiler>)
+  const now = Date.now()
+  await status('unrelated', 'working', now)
+  expect(reads()).toBeGreaterThanOrEqual(count)
+  const before = reads()
+  reset(); commitCount = 0
+  await appendTimeline(1, now + 1)
+  await appendTimeline(2, now + 2)
+  sample('notice-clock', count, { commits: commitCount, peerReads: reads() - before })
+  expect({ commits: commitCount, peerReads: reads() - before }).toEqual({ commits: 0, peerReads: 0 })
+  const bell = dom.container.querySelector('.global-system-notices__trigger')!
+  const previous = bell.getAttribute('aria-label')
+  const { sessions } = useAppStore.getState(), target = sessions.at(-1)!
+  vi.spyOn(Date, 'now').mockReturnValue(now + msUntilSemanticStatusStale(target.status, now) + 1)
+  await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, target, { ...target }) }))
+  expect(bell.getAttribute('aria-label')).not.toBe(previous)
 })
 
 it.each([1, 32, 100])('reuses unrelated global Session notice projections and fingerprints at %i Sessions', async count => {
