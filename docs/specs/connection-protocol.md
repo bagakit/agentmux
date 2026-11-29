@@ -6,7 +6,7 @@
 
 ## 宿主接入与可用性
 
-Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcServiceOptions.connections` 注入一个 [`ConnectionPort`](../../packages/core/src/connections-contract.ts)；其中 `rooms`、`bindings`、`delivery`、`ingress`、`setup`、`enrollment`、`profile`、`metadata`、`service`、`applicationAccess`、`credential`、`receiver`、`api` 与删除方法都是可选子端口。某个子端口没有注入时，只有对应方法返回 `CONTROL_UNAVAILABLE`，其他方法、已有连接和 Agent 照常可用。
+Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcServiceOptions.connections` 注入一个 [`ConnectionPort`](../../packages/core/src/connections-contract.ts)；其中 `rooms`、`bindings`、`delivery`、`ingress`、`setup`、`enrollment`、`profile`、`metadata`、`service`、`applicationAccess`、`tokenEnrollment`、`credential`、`receiver`、`api` 与删除方法都是可选子端口。某个子端口没有注入时，只有对应方法返回 `CONTROL_UNAVAILABLE`，其他方法、已有连接和 Agent 照常可用。
 
 一个 endpoint 没有注入 `ConnectionPort` 但配置了控制转发时，除 `connection.owner.inspect`（由本 endpoint 应答）、`connection.credential.*` 和 `connection.link-preview`（只在持有连接器的 endpoint 执行）外，请求转发到持有连接器的 Host；两者都没有时返回 `CONTROL_UNAVAILABLE`。`connection.owner.inspect` 报告本 endpoint 的注册情况：`local`（本 endpoint 持有连接器）、`forwarded`（只有转发入口）或 `unavailable`。这里的 `local` 指这个 endpoint，不是用户的本机；该读取不打开连接器数据库，不说明凭据、平台连接或投递状态，也不授予配置或成员管理权限。
 
@@ -18,10 +18,12 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 | 方法 | 人或设备 | 托管 Agent |
 | --- | --- | --- |
-| `connection.credential.*` | 允许；需要 Runtime fence，`store` 与 `identify` 只接受 Unix（含 SSH 转发到 Unix）或端到端加密 Relay 传输 | 拒绝 |
+| `connection.credential.discover` | 允许 | 允许，读取本端接入能力与 Runtime 身份 |
+| `connection.credential.enroll` | 允许，要求 Runtime fence 和受保护传输 | 同左，只能接入尚未配置的应用，归属当前执行 Host 和 Session |
+| `connection.credential.store/identify/inspect` | 允许；需要 Runtime fence，`store` 与 `identify` 只接受 Unix（含 SSH 转发到 Unix）或端到端加密 Relay 传输 | 拒绝 |
 | `connection.receiver.*` | 允许；需要 Runtime fence | 拒绝 |
 | `connection.configure`、`connection.delete*`、`connection.service.*`、`connection.application.access.*`、`connection.grant`、`connection.binding.member.inherit`、`connection.ingress.ls/authority/record-authority`、`connection.metadata.watch` | 允许 | 拒绝 |
-| `connection.ls`、`connection.inspect`、`connection.test`、`connection.setup.*`、`connection.profile.*`、`connection.metadata.get/ls/refresh/clear`、`connection.room.ls/search/get/members/link.*` | 允许 | 只限该 Agent 自己通过 `connection.enrollment.*` 接入的应用；`connection.ls` 只返回这些应用；`setup.inspect/advance` 与 `room.link.inspect` 另由 owner 核对原操作者 |
+| `connection.ls`、`connection.inspect`、`connection.test`、`connection.setup.*`、`connection.profile.*`、`connection.metadata.get/ls/refresh/clear`、`connection.room.ls/search/get/members/link.*` | 允许 | 只限该 Agent 自己通过 `connection.enrollment.*` 或 `connection.credential.enroll` 接入的应用；`connection.ls` 只返回这些应用；`setup.inspect/advance` 与 `room.link.inspect` 另由 owner 核对原操作者 |
 | `connection.enrollment.*` | 允许 | 允许；enrollment owner 只向原操作者返回私密确认材料 |
 | `connection.room.create`、`connection.bind`、`connection.binding.relink/pause/resume/detach/inspect/ls` | 允许 | 只限自己接入的应用、目标是自己的 Session、且由自己授权的 Binding；`inspect` 不返回成员访问和映射冲突，`ls` 只返回自己授权的 Binding |
 | `connection.delivery.*`、`connection.ingress.inspect/rejoin` | 允许 | 只限执行 Host 与 Session 是自己的 Binding；`delivery.source.recover` 不能带扩大共享范围的 `review` |
@@ -54,7 +56,11 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ## 凭据
 
-方法包括 `connection.credential.identify`、`connection.credential.store` 和 `connection.credential.inspect`。合同：[connection-credential-contract](../../packages/core/src/connection-credential-contract.ts)。
+方法包括 `connection.credential.discover`、`connection.credential.enroll`、`connection.credential.identify`、`connection.credential.store` 和 `connection.credential.inspect`。合同：[connection-credential-contract](../../packages/core/src/connection-credential-contract.ts)。
+
+接入已有机器人时，在准确托管端运行 `amux connection credential discover`，读取可用的 `adapters` 和 `runtimeFence`。此查询不访问凭据或平台。`amux connection credential enroll --adapter ID --operation-id OP --secret-stdin` 自动取得本次 Runtime 身份，沿 Unix、SSH 转 Unix 或端到端加密 Relay 提交。RPC 调用以 `{ adapterId, operationId, secret }` 和相同的 Runtime fence 发起。令牌从标准输入原样传入，不加换行。
+
+Host 通过适配器核验原生应用，只能新建连接。原生身份已配置时拒绝接管。凭据、配置和操作者归属在同一事务中保存，返回 `connection.configure` 形状的首版回执。结果未知时用 `amux connection inspect --operation-id OP` 核对。原操作者以相同输入重入不重建连接，换人、换渠道或换令牌均冲突。之后用 `connection test` 确认认证，用原生来源切点和准确外部会话执行 `connection bind`。接入本身不授予成员输入、全局配置或管理其他连接的权限。
 
 `identify` 接收 `{ adapterId, secret }`，从原托管 Host 调用适配器的原生身份读取，返回确认的应用和可选名称。CLI 使用 `connection credential identify --adapter ID --secret-stdin`。该动作不保存凭据或应用，也不确认人类账号、接收或投递。
 

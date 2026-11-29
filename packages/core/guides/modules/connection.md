@@ -267,7 +267,20 @@ not prove complete synchronization.
 
 ## Set up and manage an identity
 
-Start with connection enrollment ls to discover adapterId/domain and your own original operations.
+To connect an existing bot with the user's explicit delegation, run
+`connection credential discover` on its original hosting endpoint. For a listed adapter use
+`connection credential enroll --adapter ID --operation-id OP --secret-stdin` with the token
+verbatim on protected stdin. Do not copy it to the clipboard or put it in tool commands,
+history or environment variables. The Host verifies the native identity and atomically
+saves a new caller-owned connection. It cannot claim an already configured application.
+This does not create a platform bot or grant anyone access. After an unknown reply use
+`connection inspect --operation-id OP` on the same Host. Retain OP and the original input.
+Use the returned connection ID and revision with connection test and room discovery.
+For an explicitly chosen group and sharing scope, use agent conversation checkpoint,
+then connection bind for your own original Session. Keep member grants with the user/device.
+Check connection diagnose separately for receiver and delivery state.
+
+To create a platform bot, start with connection enrollment ls to discover adapterId/domain and your own original operations.
 Use connection enrollment begin --input FILE|- with exact operationId, connectionId, adapterId,
 domain, label and preset {name,avatar:{pngDataUrl}}. Only a person can scan/authorize the platform
 challenge; keep active QR data on its original confirmation surface and out of ordinary logs.
@@ -499,8 +512,8 @@ After an unknown delivery, inspect the original delivery identity. Retry only as
 supported delivery operation with its frozen facts; never generate a second logical message
 because a response was lost. Unavailable adapters retain configured bindings and known receipts.
 
-Credential administration belongs to the original authenticated person/device, never a managed
-Agent. Use connection credential store --operation-id ORIGINAL_OPERATION --secret-stdin for
+General credential administration belongs to the original authenticated person/device.
+Use connection credential store --operation-id ORIGINAL_OPERATION --secret-stdin for
 verbatim UTF-8 stdin through the selected Host's original Unix, SSH-to-Unix or end-to-end relay
 transport. The CLI obtains and fences that exact current Runtime owner. Secret values never
 belong in arguments, environment variables, input files, activity, device audit or diagnosis.
