@@ -268,6 +268,83 @@ it('the original scheduler defers busy input, preserves claimed unknown across r
   expect(f.loop().pendingCompletion).toEqual(claimed);expect(f.loop().status).toBe('paused');expect(f.loop().everyMs).toBe(120000)
   await f.restart();expect(f.loop().pendingCompletion).toEqual(claimed);expect(f.sent).toHaveLength(1);expect(f.loop().status).toBe('paused')
 })
+async function faultPausedMain() {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  cleanup.push(async () => { vi.useRealTimers() })
+  const f = await managedFixture()
+  f.outcome('unknown')
+  const due = f.advance(), tick = (seconds: number) => f.manager.check(f.at(due + seconds * 1000))
+  await f.manager.check(due)
+  const held = structuredClone(f.loop())
+  expect(f.sent).toHaveLength(1)
+  expect(held).toMatchObject({ status: 'paused', pause: { reason: 'input-unconfirmed' },
+    pendingCompletion: { operationId: f.sent[0].operationId }, lastInputRef: { inputKey: { submissionId: f.sent[0].operationId } } })
+  // Consume the schedule change while the Run is healthy, before a silent interruption.
+  await tick(1)
+  const { session, run } = await f.f.client.statusAgent('main')
+  const recover = vi.spyOn(f.f.client, 'ensureAgentContinuity').mockResolvedValue({
+    kind: 'reattachable', session, previousRun: session.run, run, evidence: { kind: 'run-running', observedAt: run.observedAt }
+  })
+  const reads = vi.spyOn(f.files, 'read')
+  return { f, held, tick, recover, reads }
+}
+it('a fault pause observes a later silent Main interruption without releasing or repeating the held input', async () => {
+  const { f, held, tick, recover, reads } = await faultPausedMain()
+  const run = f.f.client.agentSession('main').run
+  const status = vi.fn(async (id: string) => f.f.run(id))
+  f.f.inner.kernel.status = status
+  await tick(2); await tick(3)
+  expect(status.mock.calls).toEqual([[run.runId], [run.runId]])
+  expect(reads).not.toHaveBeenCalled()
+  status.mockImplementation(async id => ({ ...f.f.run(id), state: { type: 'interrupted', reason: 'daemon_restart' } }))
+  await tick(4)
+  status.mockImplementation(async id => f.f.run(id))
+  await tick(65)
+  expect(recover).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    agentSessionId: 'main', expectedRun: run, trigger: 'standing-maintenance',
+    standingIntent: { ...held.managedSource, intentId: held.futureIntentId, operationId: held.creationOperationId },
+    policy: { continuationEnabled: false, reminderMode: 'off' }
+  }))
+  expect(recover.mock.calls[0]![0]).not.toHaveProperty('input')
+  expect(status.mock.calls.every(([id]) => id === run.runId)).toBe(true)
+  expect(f.loop()).toEqual(held)
+  expect(await f.store.load([held.loopId])).toEqual([held])
+  expect(f.sent).toHaveLength(1)
+  expect(f.f.rawInput).not.toHaveBeenCalled()
+})
+it('a fault pause backs off unknown Run observations and respects later explicit stops without rereading files', async () => {
+  const { f, held, tick, recover, reads } = await faultPausedMain()
+  const observation = await f.f.client.statusAgent('main')
+  const status = vi.spyOn(f.f.client, 'statusAgent').mockRejectedValue(new Error('Original Run unavailable'))
+  await tick(2); await tick(3); await tick(4)
+  expect(status).toHaveBeenCalledTimes(3)
+  expect(reads).toHaveBeenCalledTimes(2)
+  expect(f.presence.read(f.target)).toMatchObject({ status: 'unconfirmed', schedule: held })
+  status.mockResolvedValue({ ...observation, run: { ...observation.run, state: 'exited', exitReason: 'user-stopped' } })
+  await tick(5)
+  expect(f.presence.read(f.target)).toMatchObject({ status: 'paused', schedule: held })
+  reads.mockClear()
+  await tick(6); await tick(7)
+  expect(reads).not.toHaveBeenCalled()
+  expect(recover).not.toHaveBeenCalled()
+  expect(f.loop()).toEqual(held)
+  expect(f.sent).toHaveLength(1)
+})
+it.each(['pause', 'cancel'] as const)('a fault pause yields to a later user %s before a silent interruption', async action => {
+  const { f, held, tick, recover, reads } = await faultPausedMain()
+  await f.manager.call(action === 'pause' ? 'schedule.pause' : 'schedule.cancel',
+    { scheduleId: held.loopId, expectedRevision: held.revision!, operationId: 'user-' + action })
+  await tick(2)
+  const status = vi.spyOn(f.f.client, 'statusAgent')
+  f.f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.f.run(id), state: { type: 'interrupted', reason: 'daemon_restart' } }))
+  reads.mockClear()
+  await tick(3); await tick(4)
+  expect(f.loop().status).toBe(action === 'pause' ? 'paused' : 'stopped')
+  expect(status).not.toHaveBeenCalled()
+  expect(reads).not.toHaveBeenCalled()
+  expect(recover).not.toHaveBeenCalled()
+  expect(f.sent).toHaveLength(1)
+})
 it('a source gap at a due occurrence keeps the heartbeat active and the next occurrence runs',async()=>{
   const f=await managedFixture(), id=f.loop().loopId, due=f.loop().nextCheckAt
   f.filesAvailable(false,false);await f.manager.check(f.at(due))
