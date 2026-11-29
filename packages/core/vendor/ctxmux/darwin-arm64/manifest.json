@@ -1,13 +1,14 @@
 {
   "schema": "ctxmux.local-artifacts.v1",
   "source": {
-    "commit": "2bdb993213470b6e8db39d22020e788cf0e4d820",
-    "tree": "d2518621061255bad6f326446d3f4742eddf3c8d",
+    "commit": "787c1ad6398ebc197bee9131ca95ebc86c8fbca5",
+    "tree": "0783a8a80d8cbde56aefc87d437b946d1821bea6",
+    "commit_time_unix": "1796508899",
     "worktree_clean": true
   },
   "product": {
     "version": "0.1.0",
-    "protocol": 31
+    "protocol": 32
   },
   "support": {
     "platform": "darwin",
@@ -18,21 +19,22 @@
   "build": {
     "profile": "release",
     "locked": true,
+    "source_date_epoch": "1796508899",
     "rustc": "1.96.0",
-    "cargo": "cargo 1.96.0",
+    "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)",
     "node": "v24.14.1",
     "npm": "11.12.1"
   },
   "sdk": {
     "name": "@ctxmux/sdk",
     "version": "0.0.0",
-    "protocol": 31,
+    "protocol": 32,
     "entry_count": 406,
-    "unpacked_bytes": 670944,
+    "unpacked_bytes": 672716,
     "archive": {
       "path": "ctxmux-sdk-0.0.0.tgz",
-      "sha256": "3397e7b87b772aab07608083ab5716e4b5ea7c03bd076f0c18c375756250eced",
-      "bytes": 147192,
+      "sha256": "b5bffa7c63104b521d4e96be04b84c8d77169a2294ae199131277b4aeef977db",
+      "bytes": 147925,
       "mode": "0644"
     }
   },
@@ -40,19 +42,19 @@
     {
       "name": "ctxmux",
       "version": "0.1.0",
-      "protocol": 31,
+      "protocol": 32,
       "path": "bin/ctxmux",
-      "sha256": "09de2c0b7f2d76a3644fac7b347c5d64ddef5978ab2497104ac9d02904f448a3",
-      "bytes": 4384592,
+      "sha256": "ed20f9b4bee89251a23fc36b7ed0b0e3f6af7604dd24d6354e331fc778489355",
+      "bytes": 4365680,
       "mode": "0755"
     },
     {
       "name": "ctxmuxd",
       "version": "0.1.0",
-      "protocol": 31,
+      "protocol": 32,
       "path": "bin/ctxmuxd",
-      "sha256": "14638385c97e8aec4fd691cfb782d408b8965030081409170f91fb11637e2f6a",
-      "bytes": 9107408,
+      "sha256": "b008a8edd92c28af0a572d47984870911de6ff8fa7a3619feaf3b4e6140ef509",
+      "bytes": 9159840,
       "mode": "0755"
     }
   ],
