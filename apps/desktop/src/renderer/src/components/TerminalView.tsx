@@ -718,7 +718,12 @@ function TerminalViewOwner({
     // A const the closures below can capture without TypeScript re-widening it to null.
     const terminalRoot = root
     const terminalGeneration = ++terminalGenerationRef.current
-    const performanceInstance = rendererPerformance.allocateTerminalInstance()
+    const performanceOwner = {
+      hostId: session.control.hostId,
+      sessionId: session.control.kind === 'agent' ? session.control.agentSessionId : session.id,
+      runId: session.control.run.runId,
+      instanceId: rendererPerformance.allocateTerminalInstance()
+    } as const
     let linkPreviewWrites = 0
     viewportMemoryRef.current = { kind: 'latest' }
     setHydrating(true)
@@ -942,11 +947,11 @@ function TerminalViewOwner({
         ? current : { scope: writeObservationScope, step, message })
     }
     async function writeTerminal(data: string | Uint8Array, cause: RendererTerminalWriteContext['cause']): Promise<void> {
-      const observationStarted = rendererPerformance.start()
       const observationVisible = visibleRef.current
-      const observationContext: RendererTerminalWriteContext = { hostId: session.control.hostId,
-        sessionId: session.control.kind === 'agent' ? session.control.agentSessionId : session.id,
-        runId: session.control.run.runId, regionId: linkOriginRef.current?.regionId ?? null, instanceId: performanceInstance, cause }
+      const observationRegion = linkOriginRef.current?.regionId ?? null
+      let observationStarted: number | undefined
+      try { observationStarted = rendererPerformance.start() }
+      catch (error) { recordWriteObservationFailure('Measuring terminal write start', error) }
       linkPreviewWrites++
       if (cancelLinkPreviewRef.current && terminalRef.current === terminal) cancelLinkPreviewRef.current()
       const cost = writes[cause]
@@ -957,21 +962,25 @@ function TerminalViewOwner({
         await oscHandlers.write(data, cause === 'live')
         writeCompletions++
         cost.completed++
-        try {
-          const elapsed = Math.max(0, rendererPerformance.start() - observationStarted)
-          cost.callbackWall.count++
-          cost.callbackWall.totalMs += elapsed
-          cost.callbackWall.maxMs = Math.max(cost.callbackWall.maxMs, elapsed)
-        } catch (error) {
-          recordWriteObservationFailure('Measuring terminal write completion', error)
+        if (observationStarted !== undefined) {
+          try {
+            const elapsed = Math.max(0, rendererPerformance.start() - observationStarted)
+            cost.callbackWall.count++
+            cost.callbackWall.totalMs += elapsed
+            cost.callbackWall.maxMs = Math.max(cost.callbackWall.maxMs, elapsed)
+          } catch (error) {
+            recordWriteObservationFailure('Measuring terminal write completion', error)
+          }
         }
       } finally {
         // Observation cannot replace a parser result, including its original rejection.
         linkPreviewWrites--
-        try {
-          rendererPerformance.terminalWrite(observationVisible, data, observationStarted, observationContext)
-        } catch (error) {
-          recordWriteObservationFailure('Recording terminal write diagnostics', error)
+        if (observationStarted !== undefined) {
+          try {
+            rendererPerformance.terminalWrite(observationVisible, data, observationStarted, performanceOwner, observationRegion, cause)
+          } catch (error) {
+            recordWriteObservationFailure('Recording terminal write diagnostics', error)
+          }
         }
       }
     }
@@ -1059,10 +1068,7 @@ function TerminalViewOwner({
       let start: number | undefined, context: Omit<RendererTerminalCleanupContext, 'outcome'> | undefined
       try {
         start = rendererPerformance.start()
-        context = { hostId: session.control.hostId,
-          sessionId: session.control.kind === 'agent' ? session.control.agentSessionId : session.id,
-          runId: session.control.run.runId, regionId: linkOriginRef.current?.regionId ?? null,
-          instanceId: performanceInstance, operation }
+        context = { ...performanceOwner, regionId: linkOriginRef.current?.regionId ?? null, operation }
       } catch { console.warn('[terminal] Cleanup timing observation unavailable') }
       let outcome: RendererTerminalCleanupContext['outcome'] = 'threw'
       try { dispose(); outcome = 'returned' }
@@ -1162,9 +1168,7 @@ function TerminalViewOwner({
       readContext: () => ({ visible: visibleRef.current, liveReady: readyForLiveOutput,
         acceptsInput: acceptsCurrentInput(), readOnly: readOnlyRef.current,
         buffer: terminal.buffer.active.type, mouseTrackingMode: terminal.modes.mouseTrackingMode }),
-      readSource: () => ({ hostId: session.control.hostId,
-        sessionId: session.control.kind === 'agent' ? session.control.agentSessionId : session.id,
-        runId: session.control.run.runId, regionId: linkOriginRef.current?.regionId ?? null, instanceId: performanceInstance }),
+      readSource: () => ({ ...performanceOwner, regionId: linkOriginRef.current?.regionId ?? null }),
       slow: (detail, duration, occurrenceMonoMs, source) => rendererPerformance.terminalInteraction(detail, duration, occurrenceMonoMs, source)
     })
     const readObservation = (): AgentMuxTerminalViewObservation | undefined => {
@@ -1339,8 +1343,7 @@ function TerminalViewOwner({
     // Count callbacks only; no buffer, geometry or archive work is scheduled per frame.
     const incidentRender = terminal.onRender(() => { renderCallbacks++ })
     const releasePerformance = rendererPerformance.registerTerminal(() => ({
-      hostId: session.control.hostId, sessionId: session.control.kind === 'agent' ? session.control.agentSessionId : session.id, runId: session.control.run.runId,
-      regionId: linkOriginRef.current?.regionId ?? null, instanceId: performanceInstance,
+      ...performanceOwner, regionId: linkOriginRef.current?.regionId ?? null,
       writes: { live: { ...writes.live, callbackWall: { ...writes.live.callbackWall } },
         history: { ...writes.history, callbackWall: { ...writes.history.callbackWall } },
         checkpoint: { ...writes.checkpoint, callbackWall: { ...writes.checkpoint.callbackWall } } }, renderCallbacks,

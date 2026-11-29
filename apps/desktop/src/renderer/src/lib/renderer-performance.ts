@@ -153,14 +153,16 @@ export function createRendererPerformance(now = () => performance.now(), wall = 
       add(sessionEventTypes[type], elapsed)
       add(sessionEvents, elapsed); record('session-event', type, elapsed, start, delivered, null, null, source)
     },
-    terminalWrite(visible: boolean, data: string | Uint8Array, start: number, context: RendererTerminalWriteContext) {
+    terminalWrite(visible: boolean, data: string | Uint8Array, start: number,
+      owner: Readonly<Omit<RendererTerminalWriteContext, 'regionId' | 'cause'>>,
+      regionId: RendererTerminalWriteContext['regionId'], cause: RendererTerminalWriteContext['cause']) {
       const delivered = now(), elapsed = Math.max(0, delivered - start)
       const text = typeof data === 'string'
       const length = text ? data.length : data.byteLength
       add(terminalWrites[visible ? 'visible' : 'hidden'], elapsed)
       if (text) terminalWrites.stringCodeUnits += length
       else terminalWrites.bytes += length
-      const terminal = elapsed < SLOW_EVENT_MIN_MS ? null : { ...context,
+      const terminal = elapsed < SLOW_EVENT_MIN_MS ? null : { ...owner, regionId, cause,
         payload: { unit: text ? 'string-code-units' as const : 'bytes' as const, length } }
       record('terminal-write', visible ? 'visible' : 'hidden', elapsed, start, delivered, terminal)
     },
