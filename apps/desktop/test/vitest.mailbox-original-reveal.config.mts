@@ -54,7 +54,7 @@ const cases = [
   ...[false, true].map(detail => `real Inbox captured action (detail=${detail}) locates receiving conversation rather than declared sender or duplicate native raw id`),
   ...[false, true].map(detail => `real Inputs native action (detail=${detail}) selects complete provider/session/record namespace with stable projection and handoff`),
   'an original queued unsent message keeps Send and shared body/Copy without inventing a conversation location or dispatch',
-  ...['focus', 'mode', 'run', 'hidden'].map(change => `late native result is isolated from later ${change} intent or scope`),
+  ...['focus', 'mode', 'run', 'hidden'].map(change => `the held first conversation frame is isolated from later ${change} intent or scope`),
   'later user wheel alone cancels the pending exact-node reveal without stealing its current focus',
   'focus on an equal-source message in another display is later intent rather than this reveal handoff',
   'the presented Mailbox reveals only its proven display occurrence, without broadcasting to another projection',

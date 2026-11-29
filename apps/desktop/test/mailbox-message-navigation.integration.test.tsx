@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { AgentMuxError, connectAgentMuxRpc, defaultAgentMuxMessageQueuePath, DurableAgentMuxMessageQueue, type AgentMuxRpcClient } from '@agentmux/core'
 import type { AgentSessionHistoryPage, AgentSessionUserMessage } from '@agentmux/core'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
-import { consumeConversationWindowPage, projectConversationWindow } from '@agentmux/core/conversation'
+import { projectConversationWindow } from '@agentmux/core/conversation'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
@@ -15,7 +15,7 @@ import { useSessionUserMessages } from '../src/renderer/src/lib/session-user-mes
 import { workbenchSessionStageHostId, type WorkbenchViewTarget } from '../src/renderer/src/lib/workbench-presentation'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { readStyleSheet } from './helpers/styles'
-import * as readingDiagnostics from '../src/renderer/src/lib/reading-diagnostic-publication'
+import { readCapturedProcessHistory } from '../../../packages/core/src/captured-history'
 
 // Real host, composer, mailbox, Activity and shared readers. Only terminal rendering is a leaf
 // witness here; exact xterm geometry/input is qualified separately by the finite Native command.
@@ -37,7 +37,8 @@ let originalDirectory: string | undefined
 type ConversationInput = Parameters<typeof api.conversation.readAgentConversation>[0]
 type ConversationPage = Awaited<ReturnType<typeof api.conversation.readAgentConversation>>
 let originalReads: Array<{ input: ConversationInput; page?: ConversationPage; error?: unknown }> = []
-type OriginalResponseHold = { receipt?: (typeof originalReads)[number]; pending: Promise<void>; done: Promise<void>; release(): void; finish(): void }
+type OriginalResponseHold = { receipt?: (typeof originalReads)[number]; pending: Promise<void>; done: Promise<void>
+  release(): void; finish(): void; checkIntentListeners(phase: 'pending' | 'cancelled'): void }
 let originalResponseHold: OriginalResponseHold | undefined
 // composerDOM registers later: its original root unmounts before these private sources close.
 afterEach(async () => {
@@ -134,6 +135,14 @@ async function navigate(key: string, detail = false, content = panel()) {
 async function nativeActionReady() {
   await vi.waitFor(() => expect(panel().querySelector('[data-record-key="native:native:codex:native-a:same"]')).not.toBeNull(), { timeout: 8000 })
 }
+function observeChanges() {
+  const changes: Awaited<ReturnType<typeof api.conversation.readConversationChanges>>[] = []
+  const readChanges = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!
+  vi.mocked(api.conversation.readConversationChanges).mockImplementation(async (...args) => {
+    const page = await readChanges(...args); changes.push(page); return page
+  })
+  return changes
+}
 async function replaceOriginalNativeSource(source: AgentSessionHistoryPage['source']) {
   const original = originalReading!
   const before = await original.store.readMetadata('agent-1')
@@ -157,23 +166,49 @@ async function replaceOriginalNativeSource(source: AgentSessionHistoryPage['sour
 }
 function holdNextOriginalResponse(): OriginalResponseHold {
   expect(originalResponseHold).toBeUndefined()
-  let release!: () => void, finish!: () => void
-  const pending = new Promise<void>(resolve => { release = resolve }), done = new Promise<void>(resolve => { finish = resolve })
-  return originalResponseHold = { pending, done, release, finish }
+  const add = vi.spyOn(document, 'addEventListener'), remove = vi.spyOn(document, 'removeEventListener')
+  const events = ['focusin', 'keydown', 'pointerdown', 'touchmove', 'wheel']
+  let release!: () => void, resolveDone!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve }), done = new Promise<void>(resolve => { resolveDone = resolve })
+  let delivered = false
+  return originalResponseHold = { pending, done, release, finish() { delivered = true; resolveDone() },
+    checkIntentListeners(phase) {
+      expect(delivered).toBe(false)
+      const captures = add.mock.calls.filter(([, listener, capture]) => typeof listener === 'function' && capture === true)
+      const owners = [...new Set(captures.map(([, listener]) => listener))].filter(listener =>
+        events.every(event => captures.some(([type, owner]) => owner === listener && type === event)))
+      expect(owners).toHaveLength(1)
+      expect(captures.filter(([, owner]) => owner === owners[0]).map(([type]) => type).sort()).toEqual(events)
+      const removed = remove.mock.calls.filter(([, owner, capture]) => owner === owners[0] && capture === true)
+      expect(removed.map(([type]) => type).sort()).toEqual(phase === 'pending' ? [] : events)
+    }
+  }
 }
 async function heldResponse(hold: OriginalResponseHold) {
-  await vi.waitFor(() => {
-    expect(hold.receipt?.input).toMatchObject({ hostId: 'local', agentSessionId: 'agent-1' })
-    expect(hold.receipt?.page?.window.complete).toBe(true)
-    const originals = hold.receipt!.page!.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.reference) : [])
-    expect(originals).toHaveLength(2)
-    expect(originals).toEqual(expect.arrayContaining([
-      { hostId: 'local', agentSessionId: 'agent-1', source: { kind: 'native', providerId: 'codex', nativeSessionId: 'native-a', recordId: 'same' } },
-      { hostId: 'local', agentSessionId: 'agent-1', source: { kind: 'captured', recordId: 'same' } }
-    ]))
-  }, { timeout: 8000 })
+  await vi.waitFor(() => expect(hold.receipt).toBeDefined(), { timeout: 8000 })
+  hold.checkIntentListeners('pending')
+  const { input, page: first } = hold.receipt!
+  expect(input).toMatchObject({ hostId: 'local', agentSessionId: 'agent-1' })
+  expect([input.view, input.cursor, input.record, input.anchor]).toEqual([undefined, undefined, undefined, undefined])
+  expect(first!.window.complete).toBe(true)
+  // A complete first frame can arrive before the other source opens. This
+  // hold prevents the reader from accepting it and following its continuation.
+  expect(first!.coverage.map(entry => entry.source.kind).sort()).toEqual(['captured', 'native'])
+  const opening = first!.coverage.filter(entry => entry.gaps.length)
+  for (const entry of opening) expect(entry).toMatchObject({ current: 'partial',
+    gaps: [{ code: 'AGENT_CONVERSATION_SOURCE_OPENING', continuation: expect.stringMatching(/.+/) }] })
+  const ready = [
+    { hostId: 'local', agentSessionId: 'agent-1', source: { kind: 'native', providerId: 'codex', nativeSessionId: 'native-a', recordId: 'same' } },
+    { hostId: 'local', agentSessionId: 'agent-1', source: { kind: 'captured', recordId: 'same' } }
+  ].filter(record => !opening.some(entry => entry.source.kind === record.source.kind))
+  expect(ready.length).toBeGreaterThan(0)
+  expect(first!.window.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(ready.map(record => record.source.kind).sort())
+  const originals = first!.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.reference) : [])
+  expect(originals).toHaveLength(ready.length)
+  expect(originals).toEqual(expect.arrayContaining(ready))
 }
 async function releaseResponse(hold: OriginalResponseHold) {
+  hold.checkIntentListeners('cancelled')
   await act(async () => { hold.release(); await hold.done }); await flush()
 }
 async function located(source: AgentSessionUserMessage['source']) {
@@ -259,8 +294,15 @@ it.each([false, true])('real Inbox captured action (detail=%s) locates receiving
   const send = vi.spyOn(api.sessions, 'write')
   await dom.render(pane()); await open(); await navigate(`a2a:${originalMessageId}`, detail)
   const target = await located({ kind: 'captured', submissionId: 'same' })
-  const duplicate = [...dom.container.querySelectorAll<HTMLElement>('.activity-feed .log-turn')].find(node => node.dataset.messageSourceKey === conversationMessageSourceKey('agent-1', page().source ? { ...page().source, kind: 'native', recordId: 'same' } : undefined))
-  expect(duplicate).toBeDefined(); expect(duplicate).not.toBe(target); expect(duplicate!.dataset.messageLocated).toBeUndefined()
+  const nativeKey = conversationMessageSourceKey('agent-1', { kind: 'native', providerId: 'codex', nativeSessionId: 'native-a', recordId: 'same' })
+  await vi.waitFor(async () => {
+    await act(async () => { await Promise.resolve() })
+    const { consumers } = inspectConversationConsumers({ hostId: 'local', agentSessionId: 'agent-1' })
+    expect(consumers).toHaveLength(1)
+    expect(consumers[0]!.accepted?.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
+    const duplicate = [...dom.container.querySelectorAll<HTMLElement>('.activity-feed .log-turn')].find(node => node.dataset.messageSourceKey === nativeKey)
+    expect(duplicate).toBeDefined(); expect(duplicate).not.toBe(target); expect(duplicate!.dataset.messageLocated).toBeUndefined()
+  }, { timeout: 8000 })
   expect(useAppStore.getState().viewModes).toEqual({ 'agent-1': 'activity', other: 'terminal' })
   expect(dom.draft()).toBe('Keep my draft'); expect(terminals.mounted).toBe(1); expect(terminals.disposed).toBe(0)
   expect(dom.container.querySelector('[data-terminal-witness]')?.getAttribute('data-visible')).toBe('false')
@@ -310,9 +352,9 @@ it('an original queued unsent message keeps Send and shared body/Copy without in
   const detailCopy = detail.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!
   expect(detailCopy).not.toBeNull(); await act(async () => detailCopy.click())
   await vi.waitFor(() => expect(copy).toHaveBeenCalledTimes(2)); expect(copy).toHaveBeenLastCalledWith(queue[0]!.text)
-  const info = detail.querySelector<HTMLButtonElement>('button[aria-label="Message details"]')!
-  expect(info).not.toBeNull(); await act(async () => info.click())
-  const delivery = [...detail.querySelectorAll('dt')].find(node => node.textContent === 'Delivery')!.nextElementSibling!
+  const delivery = detail.querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!
+  expect(delivery.querySelector('summary')?.textContent).toContain('排队中')
+  await act(async () => { delivery.open = true; delivery.dispatchEvent(new Event('toggle')) })
   // This exact original queue record is known unsent; no claim is made about
   // uncertain, submitted or confirmed delivery without a corresponding record.
   expect(delivery.textContent).toContain('尚未发送')
@@ -333,9 +375,14 @@ it.each([{ providerId: 'claude', nativeSessionId: 'native-a' }, { providerId: 'c
   await vi.waitFor(() => expect(panel().querySelector('.composer-mailbox__navigation-feedback')?.textContent).toContain('原生来源已变化'), { timeout: 8000 })
   const returned = originalReads.slice(reads).flatMap(receipt => receipt.page ? [receipt.page] : [])
   expect(returned.length).toBeGreaterThan(0)
-  expect(returned.every(page => page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : [])
-    .filter(record => record.reference.source.kind === 'native').every(record => record.reference.source.kind === 'native' &&
-      record.reference.source.providerId === source.providerId && record.reference.source.nativeSessionId === source.nativeSessionId))).toBe(true)
+  for (const page of returned) {
+    expect(page.coverage.map(entry => entry.source).filter(origin => origin.kind === 'native'))
+      .toEqual([{ kind: 'native', ...source }])
+    const records = page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : [])
+    for (const { reference } of records) {
+      if (reference?.source.kind === 'native') expect(reference.source).toMatchObject(source)
+    }
+  }
   expect(panel().textContent).not.toContain('当前有界对话窗口中没有这条记录')
   expect(panel().querySelector('.log-turn__body')!.textContent).toBe(body)
   const action = panel().querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!
@@ -356,7 +403,7 @@ it('a changed public Session provider in the same Host/Session/Run cannot use th
   expect(dom.container.querySelector('[data-message-located]')).toBeNull()
 })
 
-it.each(['focus', 'mode', 'run', 'hidden'])('late native result is isolated from later %s intent or scope', async change => {
+it.each(['focus', 'mode', 'run', 'hidden'] as const)('the held first conversation frame is isolated from later %s intent or scope', async change => {
   await dom.render(pane()); await open('user'); await nativeActionReady()
   const hold = holdNextOriginalResponse(), run = originalControl().run
   const external = document.createElement('button'); document.body.append(external)
@@ -443,7 +490,6 @@ it('same-control native reader performs at most one bounded request, or joins in
 })
 
 it.each([{ providerId: 'claude', nativeSessionId: 'native-a' }, { providerId: 'codex', nativeSessionId: 'native-b' }])('an accepted original view still locates its original record after durable source replacement %s without granting the new source', async source => {
-  const diagnostics = vi.spyOn(readingDiagnostics, 'publishReadingDiagnostic')
   useAppStore.setState({ viewModes: { 'agent-1': 'activity', other: 'terminal' } })
   const originalSource = { kind: 'native' as const, providerId: 'codex', nativeSessionId: 'native-a', recordId: 'same' }, run = originalControl().run
   await dom.render(pane())
@@ -453,37 +499,25 @@ it.each([{ providerId: 'claude', nativeSessionId: 'native-a' }, { providerId: 'c
     target = dom.container.querySelector(`.activity-feed [data-message-source-key='${key}']`)
     expect(target).not.toBeNull()
   }, { timeout: 8000 })
-  // Activity rendering does not prove that this Pane's separate input reader
-  // has admitted its original window before being hidden.
-  await vi.waitFor(() => {
-    const records = diagnostics.mock.calls.map(([record]) => record).filter(record =>
-      record.scope.hostId === 'local' && record.scope.agentSessionId === 'agent-1' &&
-      record.scope.runId === run.runId && record.scope.consumerKind === 'input-summary')
-    const consumers = new Set(records.map(record => record.scope.consumerId))
-    expect(consumers.size).toBe(1)
-    const events = records.flatMap(record => record.events)
-    expect(events.some(event => event.phase === 'consumer-ended')).toBe(false)
-    const accepted = events.find(event => event.phase === 'admission-accepted')
-    expect(accepted?.windowId).toBeTruthy()
-    expect(events.some(event => event.phase === 'read-ended' && event.attemptId === accepted?.attemptId)).toBe(true)
-    const page = originalReads.find(receipt => receipt.page?.window.id === accepted?.windowId)?.page
-    expect(page?.window.complete).toBe(true)
-    expect(page?.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.reference) : []))
-      .toContainEqual({ hostId: 'local', agentSessionId: 'agent-1', source: originalSource })
-  }, { timeout: 8000 })
-  const acceptedIds = new Set(originalReads.flatMap(receipt => receipt.page?.window.complete ? [receipt.page.window.id] : []))
-  expect(acceptedIds.size).toBeGreaterThan(0)
+  // Inputs acquires its own reader on demand. Capture the accepted Activity
+  // view separately before opening Inputs and replacing the durable source.
+  const { consumers } = inspectConversationConsumers({ hostId: 'local', agentSessionId: 'agent-1' })
+  expect(consumers).toHaveLength(1)
+  const activityId = consumers[0]!.accepted!.id
   await act(async () => useAppStore.getState().setViewMode('agent-1', 'terminal', { focus: false }))
-  await open('user'); await nativeActionReady(); await replaceOriginalNativeSource(source)
+  await open('user'); await nativeActionReady()
+  await replaceOriginalNativeSource(source)
   const reads = originalReads.length, physicalReads = originalReading!.nativeRead.mock.calls.length
+  const resumed = observeChanges()
   await navigate('native:native:codex:native-a:same', true)
   expect(await located(originalSource)).toBe(target)
-  const replayed = originalReads.slice(reads).flatMap(receipt => receipt.page ? [receipt.page] : [])
-  expect(replayed.length).toBeGreaterThan(0)
-  expect(replayed.every(page => acceptedIds.has(page.window.id))).toBe(true)
-  expect(replayed.flatMap(page => page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : []))
-    .filter(record => record.reference.source.kind === 'native').every(record => record.reference.source.kind === 'native' &&
-      record.reference.source.providerId === originalSource.providerId && record.reference.source.nativeSessionId === originalSource.nativeSessionId)).toBe(true)
+  expect(originalReads).toHaveLength(reads)
+  const activity = resumed.filter(page => page.window.id === activityId && page.window.complete)
+  expect(activity.length).toBeGreaterThan(0)
+  for (const delta of activity) {
+    expect(delta.window.checkpoint.frontier.cuts.filter(cut => cut.kind === 'native'))
+      .toMatchObject([{ checkpoint: { source: page().source } }])
+  }
   expect(originalReading!.nativeRead).toHaveBeenCalledTimes(physicalReads)
   expect(target!.dataset.messageSourceKey).not.toBe(conversationMessageSourceKey('agent-1', { kind: 'native', ...source, recordId: 'same' }))
   expect(panel().dataset.state).toBe('closed'); expect(originalControl().run).toEqual(run); expect(dom.draft()).toBe('Keep my draft')
@@ -499,11 +533,7 @@ it('an accepted complete native target remains locatable when only captured chan
   const consumers = inspectConversationConsumers({ hostId: 'local', agentSessionId: 'agent-1' }).consumers
   expect(consumers).toHaveLength(1)
   const acceptedId = consumers[0]!.accepted!.id
-  const changes: Awaited<ReturnType<typeof api.conversation.readConversationChanges>>[] = []
-  const readChanges = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!
-  vi.mocked(api.conversation.readConversationChanges).mockImplementation(async (...args) => {
-    const page = await readChanges(...args); changes.push(page); return page
-  })
+  const changes = observeChanges()
   // Opening history is partial. A real native invalidation and a later
   // typed Provider cut establish the native target's complete changes coverage.
   // The next captured-only invalidation is allowed to reuse that exact receipt.
@@ -523,58 +553,52 @@ it('an accepted complete native target remains locatable when only captured chan
     change.coverage.some(entry => entry.source.kind === 'native' && entry.current === 'complete-through-cut') &&
     change.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native' && cut.checkpoint.cursor === nextCut.cursor))).toBe(true),
     { timeout: 8000 })
-  const capturedOwner = originalReading!.store.readCapturedHistory.bind(originalReading!.store)
   const failure = 'The original captured delta is temporarily unavailable'
   let unavailableReads = 0
-  const capturedRead = vi.spyOn(originalReading!.store, 'readCapturedHistory').mockImplementation(async (sessionId, input) => {
+  const originalProcessRead = native.store[readCapturedProcessHistory].bind(native.store)
+  const capturedRead = vi.spyOn(native.store, readCapturedProcessHistory).mockImplementation(async (sessionId, input, ...rest) => {
     if (sessionId === 'agent-1' && input?.afterSequence !== undefined) {
       unavailableReads++
       throw new AgentMuxError(failure, 'AGENT_CONVERSATION_SOURCE_UNAVAILABLE')
     }
-    return capturedOwner(sessionId, input)
+    return originalProcessRead(sessionId, input, ...rest)
   })
   try {
     // Publish an actual durable captured delta. Only its original changes leaf
     // fails; Core still reads the independently healthy native cut itself.
     await originalReading!.publishCaptured([{ id: 'later-captured-original', agentSessionId: 'agent-1', kind: 'assistant_message',
       source: 'native-hook', status: 'complete', title: 'Original captured update', content: 'Later original captured update', createdAt: 2, updatedAt: 2 }])
-    const captured = await capturedOwner('agent-1', { limit: 1 })
+    const captured = await native.store.readCapturedHistory('agent-1', { limit: 1 })
     originalCaptured = { stream: captured.stream, records: captured.records }
     originalMetadata = await originalReading!.store.loadMetadata()
-    let accepted: (typeof changes)[number] | undefined
+    const record = { hostId: 'local', agentSessionId: 'agent-1', source }
     await vi.waitFor(() => {
       expect(unavailableReads).toBeGreaterThan(0)
-      accepted = changes.findLast(page => page.window.id === acceptedId && page.window.complete &&
-        page.coverage.some(coverage => coverage.source.kind === 'captured' && coverage.current === 'unavailable'))
-      expect(accepted).toBeDefined()
-      expect(accepted!.coverage.filter(coverage => coverage.source.kind === 'native' && coverage.source.providerId === source.providerId &&
-        coverage.source.nativeSessionId === source.nativeSessionId)).toMatchObject([{ current: 'complete-through-cut' }])
+      // Inspect the mounted reader after accepting its delta. A second full
+      // read would prove only that Core can still return the record.
+      const { consumers: current } = inspectConversationConsumers({ hostId: 'local', agentSessionId: 'agent-1',
+        consumerId: consumers[0]!.consumerId, records: [record] })
+      const frame = current[0]?.accepted
+      expect(frame).toMatchObject({ id: acceptedId, membership: [{ record, present: true }] })
+      expect(frame!.coverage.find(entry => entry.source.kind === 'captured')?.current).toBe('unavailable')
+      expect(frame!.coverage.find(entry => entry.source.kind === 'native'))
+        .toMatchObject({ source: { kind: 'native', ...page().source }, current: 'complete-through-cut' })
       expect(dom.container.querySelector(`.activity-feed [data-message-source-key='${key}']`)).toBe(target)
       expect(dom.container.querySelector('.activity-feed')!.textContent).toContain(failure)
     }, { timeout: 8000 })
-    // Relative frames can preserve originals by referencing their accepted base.
-    const replay = await originalRpc!.call('agent.conversation.inspect', { hostId: 'local', agentSessionId: 'agent-1',
-      view: accepted!.window.view!, ...(accepted!.processDetails ? { processDetails: accepted!.processDetails } : {}), limit: 100 })
-    expect(replay.window).toMatchObject({ id: acceptedId, revision: accepted!.window.revision, complete: true })
-    const result = consumeConversationWindowPage(replay)
-    if (result.kind !== 'complete') throw Error('The accepted changes frame is incomplete')
-    expect(result.snapshot.units.flatMap(unit => unit.records.map(record => record.reference)))
-      .toContainEqual({ hostId: 'local', agentSessionId: 'agent-1', source })
     const run = originalControl().run
     await act(async () => useAppStore.getState().setViewMode('agent-1', 'terminal', { focus: false }))
     await open('user'); await nativeActionReady()
-    const reads = originalReads.length, physicalReads = originalReading!.nativeRead.mock.calls.length
+    const reads = originalReads.length, priorChanges = changes.length, physicalReads = originalReading!.nativeRead.mock.calls.length
     await navigate('native:native:codex:native-a:same', true)
     await vi.waitFor(() => expect(target!.dataset.messageLocated === 'true' ||
       Boolean(panel().querySelector('.composer-mailbox__navigation-feedback'))).toBe(true), { timeout: 8000 })
     expect(target!.dataset.messageLocated, 'An accepted complete native target remains locatable when only captured changes are unavailable').toBe('true')
     expect(await located(source)).toBe(target)
     expect(JSON.parse(target!.dataset.conversationItemRef!)).toEqual({ hostId: 'local', agentSessionId: 'agent-1', source })
-    const replayed = originalReads.slice(reads).flatMap(receipt => receipt.page ? [receipt.page] : [])
-    expect(replayed.length).toBeGreaterThan(0)
-    expect(replayed.every(page => page.window.id === acceptedId && page.window.complete)).toBe(true)
+    expect(originalReads).toHaveLength(reads)
+    expect(changes.slice(priorChanges).some(page => page.window.id === acceptedId && page.window.complete)).toBe(true)
     expect(originalReading!.nativeRead).toHaveBeenCalledTimes(physicalReads)
-    expect(originalReads.slice(reads).filter(receipt => receipt.input.record && !receipt.input.cursor)).toHaveLength(0)
     expect(dom.container.querySelector('.activity-feed')!.textContent).toContain(failure)
     expect(panel().dataset.state).toBe('closed'); expect(useAppStore.getState().viewModes['agent-1']).toBe('activity')
     expect(originalControl().run).toEqual(run); expect(dom.draft()).toBe('Keep my draft')
@@ -589,40 +613,27 @@ it('an already loaded native target joins current revalidation (failed) before d
   await vi.waitFor(() => expect(dom.container.querySelector(`.activity-feed [data-message-source-key='${key}']`)).not.toBeNull(), { timeout: 8000 })
   const acceptedActivity = inspectConversationConsumers({ hostId: 'local', agentSessionId: 'agent-1' }).consumers
   expect(acceptedActivity).toHaveLength(1)
-  const acceptedActivityId = acceptedActivity[0]!.accepted!.id
+  const accepted = acceptedActivity[0]!.accepted!
   await act(async () => useAppStore.getState().setViewMode('agent-1', 'terminal', { focus: false }))
   await open('user'); await nativeActionReady()
-  const run = originalControl().run, knownViews = originalReads.flatMap(receipt => receipt.page?.window.view ? [receipt.page.window.view] : [])
-  const knownFrameIds = originalReads.flatMap(receipt => receipt.page ? [receipt.page.window.id] : [])
-  expect(knownViews.length).toBeGreaterThan(0)
-  const original = originalReading!.client.readAgentConversation.bind(originalReading!.client)
-  let requested: Parameters<typeof original>[0] | undefined, produced: Awaited<ReturnType<typeof original>> | undefined
+  const run = originalControl().run
+  const original = originalReading!.client.readConversationChanges.bind(originalReading!.client)
+  let produced: Awaited<ReturnType<typeof original>> | undefined
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined), send = vi.spyOn(api.sessions, 'write')
-  vi.spyOn(originalReading!.client, 'readAgentConversation').mockImplementation(async (...args) => {
+  vi.spyOn(originalReading!.client, 'readConversationChanges').mockImplementation(async (...args) => {
     const page = await original(...args)
-    if (page.window.id !== acceptedActivityId) return page
-    requested = args[0]
+    if (page.window.id !== accepted.id) return page
     produced = page
-    // The real Core response exists; this exact RPC invocation stays pending,
-    // then reports its controlled transport failure through Main and preload.
+    // Fail the actual reactivation delta after Core has resolved the original view.
     await gate
     throw new AgentMuxError('Original revalidation read unavailable', 'CONTROL_UNAVAILABLE')
   })
   try {
     await navigate('native:native:codex:native-a:same', true)
-    await vi.waitFor(() => {
-      expect(requested).toMatchObject({ hostId: 'local', agentSessionId: 'agent-1' })
-      expect(produced?.window.complete).toBe(true)
-      expect(produced?.window.itemCount).toBe(2)
-      expect(requested?.view).toBeTruthy(); expect(knownFrameIds).toContain(produced!.window.id)
-    }, { timeout: 8000 })
-    // Compare opaque tokens only at their original Renderer route boundary;
-    // the RPC service may wrap the Core token without changing the view ID.
-    const failureReceipt = originalReads.at(-1)!
-    expect(failureReceipt.input).toMatchObject({ hostId: 'local', agentSessionId: 'agent-1' })
-    expect(knownViews).toContain(failureReceipt.input.view); expect(failureReceipt.page).toBeUndefined(); expect(failureReceipt.error).toBeUndefined()
+    await vi.waitFor(() => expect(produced?.window.complete).toBe(true), { timeout: 8000 })
+    expect(produced).toMatchObject({ hostId: 'local', agentSessionId: 'agent-1', window: { id: accepted.id } })
     const originalBody = panel().querySelector('.log-turn__body')!
     expect(originalBody.textContent).toBe(body); expect(useAppStore.getState().viewModes['agent-1']).toBe('terminal')
     expect(panel().querySelector('.composer-mailbox__navigation-feedback')).toBeNull()
@@ -636,7 +647,6 @@ it('an already loaded native target joins current revalidation (failed) before d
     expect(panel().querySelector('.log-turn__body')).toBe(originalBody)
     expect(panel().dataset.state).toBe('open'); expect(useAppStore.getState().viewModes['agent-1']).toBe('terminal')
     expect(dom.container.querySelector('[data-message-located]')).toBeNull()
-    expect(failureReceipt.error).toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
     const action = panel().querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!
     expect(action).not.toBeNull(); await act(async () => action.click())
     await vi.waitFor(() => expect(copy).toHaveBeenCalledWith(body))
@@ -644,50 +654,38 @@ it('an already loaded native target joins current revalidation (failed) before d
   } finally { release() }
 })
 
-it.each(['mode', 'hidden'])('programmatic %s change removes every pending reveal intent listener while its bounded read is still unresolved', async change => {
+it.each(['mode', 'hidden'] as const)('programmatic %s change removes every pending reveal intent listener while its bounded read is still unresolved', async change => {
   await dom.render(pane()); await open('user'); await nativeActionReady()
   const hold = holdNextOriginalResponse()
-  const add = vi.spyOn(document, 'addEventListener'), remove = vi.spyOn(document, 'removeEventListener')
   try {
     await navigate('native:native:codex:native-a:same'); await heldResponse(hold)
-    let delivered = false; void hold.done.then(() => { delivered = true })
-    const registered = add.mock.calls.filter(call => typeof call[1] === 'function' && call[1].name === 'changedIntent')
-    expect(registered.map(call => call[0])).toEqual(['pointerdown', 'keydown', 'wheel', 'touchmove', 'focusin'])
     if (change === 'mode') await act(async () => useAppStore.getState().setViewMode('agent-1', 'activity', { focus: false }))
     else await dom.render(<SessionPane sessionId="agent-1" surfaceKind="agent" interactiveResize={false} visible={false}
       linkOrigin={{ workspaceId: 'workspace', tabId: 'tab', regionId: 'region' }} />)
-    expect(delivered).toBe(false)
-    for (const call of registered) expect(remove.mock.calls.some(removed => removed[0] === call[0] && removed[1] === call[1] && removed[2] === true)).toBe(true)
     await releaseResponse(hold)
-    expect(delivered).toBe(true); expect(dom.container.querySelector('[data-message-located]')).toBeNull()
+    expect(dom.container.querySelector('[data-message-located]')).toBeNull()
     expect(useAppStore.getState().viewModes['agent-1']).toBe(change === 'mode' ? 'activity' : 'terminal')
   } finally { hold.release() }
 })
 
-it.each(['exited', 'interrupted', 'theme'])('programmatic %s unavailability resolves the pending reveal and removes its intent listeners before its read returns', async change => {
+it.each(['exited', 'interrupted', 'config'] as const)('programmatic %s unavailability resolves the pending reveal and removes its intent listeners before its read returns', async change => {
   await dom.render(pane()); await open('user'); await nativeActionReady()
   const hold = holdNextOriginalResponse(), run = originalControl().run
-  const add = vi.spyOn(document, 'addEventListener'), remove = vi.spyOn(document, 'removeEventListener')
   try {
     await navigate('native:native:codex:native-a:same', true); await heldResponse(hold)
-    let delivered = false; void hold.done.then(() => { delivered = true })
-    const registered = add.mock.calls.filter(call => typeof call[1] === 'function' && call[1].name === 'changedIntent')
-    expect(registered.map(call => call[0])).toEqual(['pointerdown', 'keydown', 'wheel', 'touchmove', 'focusin'])
     await act(async () => {
-      if (change === 'theme') useAppStore.setState(state => ({ config: { ...state.config!, appearance: { ...state.config!.appearance, terminalTheme: undefined } } }))
+      if (change === 'config') useAppStore.setState({ config: null })
       else useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'agent-1'
         ? { ...session, processState: change } : session) }))
     })
-    expect(delivered).toBe(false)
-    for (const call of registered) expect(remove.mock.calls.some(removed => removed[0] === call[0] && removed[1] === call[1] && removed[2] === true)).toBe(true)
     expect(useAppStore.getState().viewModes['agent-1']).toBe('terminal'); expect(originalControl().run).toEqual(run)
-    if (change !== 'theme') {
+    if (change !== 'config') {
       expect(panel().textContent).toContain('当前对话位置尚不可用，Session 已保留')
       expect(panel().querySelector('.log-turn__body')!.textContent).toBe(body)
       expect(panel().querySelector('[aria-label="Copy message"]')).not.toBeNull()
     }
     await releaseResponse(hold)
-    expect(delivered).toBe(true); expect(dom.container.querySelector('[data-message-located]')).toBeNull()
+    expect(dom.container.querySelector('[data-message-located]')).toBeNull()
     expect(useAppStore.getState().viewModes['agent-1']).toBe('terminal'); expect(dom.draft()).toBe('Keep my draft')
   } finally { hold.release() }
 })
@@ -713,11 +711,12 @@ it('creates Terminal only after it opens and retains it through Activity and hid
   await dom.render(pane('agent-1', false)); expect(terminals.disposed).toBe(0); expect(terminals.mounted).toBe(1)
 })
 
-it('a theme/connecting early return does not invent an already-opened Terminal', async () => {
-  useAppStore.setState(state => ({ config: { ...state.config!, appearance: { ...state.config!.appearance, terminalTheme: undefined } } }))
+it('connecting before configuration arrives does not invent an already-opened Terminal', async () => {
+  const config = useAppStore.getState().config!
+  useAppStore.setState({ config: null })
   await dom.render(pane()); expect(terminals.mounted).toBe(0)
   await act(async () => useAppStore.getState().setViewMode('agent-1', 'activity', { focus: false }))
-  await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, appearance: { ...state.config!.appearance, terminalTheme: 'graphite' } } })))
+  await act(async () => useAppStore.setState({ config }))
   await dom.render(pane()); expect(terminals.mounted).toBe(0)
 })
 
