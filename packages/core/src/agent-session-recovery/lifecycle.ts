@@ -1,3 +1,4 @@
+import { readContinuityRequest } from './startup-observation-contract.js'
 import { assertAgentInputEpoch, optionalInputEpoch } from '../agent-prompt-condition.js'
 import { deletedAgentSessionRecord } from '../agent-session-record.js'
 import type { AgentMuxCreationRuntime } from '../terminal-creation-retirement.js'
@@ -87,7 +88,8 @@ export class AgentSessionRunLifecycle {
     try {
       await this.ports.sessions.resolveRawAgentSession(input.agentSessionId)
       const canonical = await this.ports.sessions.registry.refresh(input.agentSessionId)
-      const prior = canonical.continuityOperations?.[input.operationId]
+      const prior = canonical.continuityOperations?.[input.operationId] ??
+        (await this.ports.sessions.store.readMetadataForContinuity?.(input.agentSessionId, input.operationId))?.archivedObservation
       if (identityOnly && prior?.action === 'restart' && prior.requestDigest) digest = prior.requestDigest
       if (prior) {
         if (prior.action !== 'restart' || prior.requestDigest !== digest || !sameRun(prior.previousRun, input.expectedRun)) {
@@ -150,8 +152,7 @@ export class AgentSessionRunLifecycle {
   async inspectAgentRestart(value: AgentMuxAgentRestartIdentity): Promise<AgentMuxAgentRestartInspection> {
     const input = parseAgentRestartInput(value, true)
     const result: AgentMuxAgentRestartInspection = { ...input, previousRun: { ...input.expectedRun }, phase: 'not-found', canRetry: true, observedAt: Date.now() }
-    const canonical = await this.ports.sessions.store.readMetadata(input.agentSessionId)
-    const prior = canonical?.continuityOperations?.[input.operationId]
+    const { session: canonical, operation: prior } = await readContinuityRequest(this.ports.sessions.store, input)
     if (prior) {
       const operation = agentLifecycleOperationIdentity('restart', input.agentSessionId, input.operationId)
       const reservation = await this.ports.sessions.store.loadResumeCorrelation(input.agentSessionId, operation)
@@ -217,10 +218,10 @@ export class AgentSessionRunLifecycle {
     const requestDigest = agentCreationIntentDigest(input)
     return await this.serializeAgentContinuity(input.agentSessionId, async () => {
       await this.ports.sessions.resolveRawAgentSession(input.agentSessionId)
-      const canonical = await this.ports.sessions.store.readMetadata(input.agentSessionId)
+      const { session: canonical, operation } = await readContinuityRequest(this.ports.sessions.store, input)
       if (!canonical || canonical.hostId !== 'local') throw new AgentMuxError('The original Session is unavailable on this Host.', 'UNKNOWN_AGENT_SESSION')
       const reservation = await this.ports.sessions.store.loadResumeCorrelation(input.agentSessionId, lifecycleId)
-      const prior = canonical.continuityOperations?.[input.operationId] ?? reservation?.preparedSession?.continuityOperations?.[input.operationId]
+      const prior = operation ?? reservation?.preparedSession?.continuityOperations?.[input.operationId]
       if (prior) {
         if (prior.requestDigest !== requestDigest || !matchesProviderNativeSessionTarget(prior.nativeTarget, canonical.nativeHandle)) throw new AgentMuxError(
           'This original resume has another frozen request or native target. Its original Run and input are kept.', 'AGENT_PROMPT_OPERATION_CONFLICT')

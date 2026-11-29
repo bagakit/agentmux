@@ -1,3 +1,4 @@
+import { isPriorRunObservation, readContinuityRequest } from './startup-observation-contract.js'
 import { resumeResolutionRequest, resumeResolutionDigest } from '../agent-prepared-resume.js'
 import type { RecoveryCheck } from '@agentmux/resurge'
 import { sameAutomaticInputSource } from '../automatic-input-source.js'
@@ -120,9 +121,7 @@ export async function performAgentContinuity(
   // A different public Core owner may already have frozen or completed this
   // same operation. Admit only this exact current binding, never a registry catalog.
   const epoch = ports.connection.connectionEpoch
-  let original = ports.sessions.store.readMetadataForContinuity
-    ? await ports.sessions.store.readMetadataForContinuity(input.agentSessionId, input.operationId)
-    : { session: await ports.sessions.store.readMetadata(input.agentSessionId), archivedObservation: null }
+  let original = await readContinuityRequest(ports.sessions.store, input)
   let current = original.session
   const retirement = await ports.sessions.store.readRetiredAgentSession(input.agentSessionId)
   ports.connection.assertConnectionEpoch(epoch)
@@ -135,7 +134,7 @@ export async function performAgentContinuity(
     if (!current.continuityOperations?.[input.operationId] && ports.sessions.store.readMetadataForContinuity &&
         (original.session?.continuityOperations?.[input.operationId] || original.session?.updatedAt !== current.updatedAt ||
           original.session?.continuity?.operationId !== current.continuity?.operationId)) {
-      const confirmed = await ports.sessions.store.readMetadataForContinuity(input.agentSessionId, input.operationId)
+      const confirmed = await readContinuityRequest(ports.sessions.store, input)
       ports.connection.assertConnectionEpoch(epoch)
       if (confirmed.archivedObservation) original = confirmed
     }
