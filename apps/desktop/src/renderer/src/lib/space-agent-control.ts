@@ -62,7 +62,8 @@ export type SpatialControlPorts = {
   recordRemovedTab?(tabId: string): void
 }
 /** Local UI context, separate from the public spatial request and user prompt. */
-export type SpatialControlOptions = { agentMuxNote?: string; purpose?: SpatialRequestBinding['purpose']; recovery?: SpatialRequestBinding['recovery']; browserAgent?: SpatialRequestBinding['browserAgent']; authorize?: () => boolean; fileOpenIntent?: 'default' | 'source'; fileInputPolicy?: 'preserve' | 'target';
+export type SpatialControlOptions = { agentMuxNote?: string; purpose?: SpatialRequestBinding['purpose']; recovery?: SpatialRequestBinding['recovery']; browserAgent?: SpatialRequestBinding['browserAgent']; authorize?: (launch?: AgentLaunchInput) => boolean; fileOpenIntent?: 'default' | 'source'; fileInputPolicy?: 'preserve' | 'target';
+  executorRevision?: string
   /** Local display order: a new Tab goes right after this exact Tab when it is in the target Group. */
   besideTabId?: string
   /** Local UI activation, independent of public cross-context spatial focus. */
@@ -629,7 +630,8 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
   }
   try {
     const inputDigest = await digest({ operation, destination: request.destination, focus: request.focus,
-      ...(operation === 'agent.open' ? { content: request.content, caller: request.caller, agentMuxNote: options?.agentMuxNote, purpose: options?.purpose, recovery: options?.recovery, browserAgent: options?.browserAgent } : { fromRegionId: request.fromRegionId, expectedAgentSessionId: request.expectedAgentSessionId, fromLocation: request.fromLocation }) })
+      ...(operation === 'agent.open' ? { content: request.content, caller: request.caller, agentMuxNote: options?.agentMuxNote, purpose: options?.purpose, recovery: options?.recovery, browserAgent: options?.browserAgent,
+        ...(options?.executorRevision === undefined ? {} : { executorRevision: options.executorRevision }) } : { fromRegionId: request.fromRegionId, expectedAgentSessionId: request.expectedAgentSessionId, fromLocation: request.fromLocation }) })
     const existing = ports.get().spatialRequests[request.requestId]
     if (existing) {
       if (existing.inputDigest !== inputDigest) failure('SPACE_REQUEST_CONFLICT', 'This request ID is already bound to different input.')
@@ -870,16 +872,17 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
       return { operation, ...reconciled, save }
     }
     if (binding.createAgent && operation === 'agent.open' && (request.content.kind === 'new-agent' || request.content.kind === 'fork-agent')) {
-      if (options?.authorize && !options.authorize()) failure('RECOVERY_SOURCE_CHANGED', 'The original recovery selection changed after intent was saved. Its reserved identity is retained; creation was not dispatched.')
       const resourceWorkspace = ports.get().config?.workspaces.find(workspace => workspace.id === zone.workspaceId)
       const topicId = !executionWorkspace && zone.kind === 'home' && resourceWorkspace ? topics.find(topic => topicContentZoneId(resourceWorkspace, topic) === zone.zoneId)?.id : undefined
       const launchHostId = forkExecutionHostId ?? executionWorkspace?.hostId ?? zone.hostId
-      const launched = await ports.launch({ executorId: executorId!, hostId: launchHostId, workspacePath: forkParent?.workspacePath ?? executionWorkspace?.path ?? (topicId && target.address.workspaceId === SCRATCH_WORKSPACE_ID
+      const launch: Parameters<SpatialControlPorts['launch']>[0] = { executorId: executorId!, hostId: launchHostId, workspacePath: forkParent?.workspacePath ?? executionWorkspace?.path ?? (topicId && target.address.workspaceId === SCRATCH_WORKSPACE_ID
           ? ports.get().config!.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)!.path : zone.directoryPath),
         agentSessionId: sessionId, createOperationId: request.requestId,
         ...(toolWorkspace && executionWorkspace ? { executionWorkspaceId: executionWorkspace.id } : {}),
         ...(toolWorkspace ? { toolWorkspace: structuredClone(toolWorkspace) } : {}),
         ...(request.content.kind === 'fork-agent' ? { forkSource: request.content.source, launchOptions: forkParent!.launchOptions } : {}),
+        ...(request.content.kind === 'new-agent' && request.content.launchOptions !== undefined ? { launchOptions: request.content.launchOptions } : {}),
+        ...(options?.executorRevision === undefined ? {} : { executorRevision: options.executorRevision }),
         ...(request.content.kind === 'new-agent' && request.content.derivedFrom ? { derivedFrom: request.content.derivedFrom } : {}),
         ...(request.content.kind === 'new-agent' && request.content.nativeResumeSource ? { nativeResumeSource: request.content.nativeResumeSource } : {}),
         ...(!forkParent && topicId && target.address.workspaceId === SCRATCH_WORKSPACE_ID ? { scratchTopicId: topicId } : {}),
@@ -888,7 +891,9 @@ export async function executeSpatialControl(ports: SpatialControlPorts,
         ...(request.content.inputRuntimeId === undefined ? {} : { inputRuntimeId: request.content.inputRuntimeId }),
         ...(options?.agentMuxNote === undefined ? {} : { agentMuxNote: options.agentMuxNote }),
         ...(request.caller ? { creationCaller: { agentSessionId: request.caller.agentSessionId, capability: request.caller.capability ?? '' } } : {}),
-        ...(request.caller && request.content.prompt !== undefined ? { initialMessage: { callerAgentSessionId: request.caller.agentSessionId, capability: request.caller.capability ?? '' } } : {}) })
+        ...(request.caller && request.content.prompt !== undefined ? { initialMessage: { callerAgentSessionId: request.caller.agentSessionId, capability: request.caller.capability ?? '' } } : {}) }
+      if (options?.authorize && !options.authorize(launch)) failure('RECOVERY_SOURCE_CHANGED', 'The original recovery selection changed after intent was saved. Its reserved identity is retained; creation was not dispatched.')
+      const launched = await ports.launch(launch)
       report.agent = agentFact({ ...launched.created, ...(launched.creation ? { creation: launched.creation } : {}) }, launchHostId)
       if (launched.created.agentSessionId !== sessionId) return await fail('Core returned another Session; its healthy Run has been retained for inspection.', 'creation')
       await ports.attach(target.address.regionId, launched)

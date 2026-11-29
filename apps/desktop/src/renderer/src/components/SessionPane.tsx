@@ -66,6 +66,7 @@ import { ActivityView } from './ActivityView'
 import { OpenDestinationPopover } from './OpenDestinationBar'
 import { TerminalView } from './TerminalView'
 import {
+  canStartNewConversationBeside,
   classifyContinuityFailure,
   continuityRefreshEnabled,
   continuityRetryEnabled
@@ -780,10 +781,6 @@ export function SessionPane({
     session?.status.continuityConflict
   )
   const takeoverOriginal = takeoverExecution(sessionId, historyCatalogue.sources)
-  // Core holds no native conversation to continue: the one working action starts a new one with the
-  // original Executor. A neutral, final fact; not a failure and not a second notice.
-  const startNew = continuityNotice?.remedy.kind === 'start-new' && session?.status.continuityReason === 'native-conversation-absent' && takeoverOriginal?.executorId
-    ? { executorId: takeoverOriginal.executorId } : undefined
   const takeoverKey = JSON.stringify([activitySourceKey, agentControl?.agentSessionId, takeoverOriginal?.hostId, takeoverOriginal?.cwd])
   useEffect(() => {
     if (derivedSelection && derivedSelection.key !== takeoverKey) setDerivedSelection(null)
@@ -870,6 +867,9 @@ export function SessionPane({
     ...(linkOrigin.tabGroupId ? { groupId: linkOrigin.tabGroupId } : {}),
     diagnostic: session?.status.detail ?? continuityNotice?.reason ?? 'Original Session state is not confirmed.'
   } : null
+  const startNew = recoveryActionSource && canStartNewConversationBeside(session)
+    ? { executorId: session.executorId, runId: session.control.run.runId } : undefined
+  const noNativeConversation = Boolean(startNew && session?.status.continuityReason === 'native-conversation-absent')
 
   async function refreshUnobserved(): Promise<void> {
     if (!unobservedIdentity || refreshing) return
@@ -1249,7 +1249,7 @@ export function SessionPane({
   const gaveUpReconnecting =
     disconnected && session.status.detail === CONNECTION_UNRECOVERABLE_DETAIL
   const exitNotice = sessionExitPresentation(session)
-  const recoveryTitle = pendingResume || startNew ? continuityNotice!.title : exitNotice?.title ?? recoverableFrontendNotice?.title ?? (continuityNotice
+  const recoveryTitle = pendingResume || noNativeConversation ? continuityNotice!.title : exitNotice?.title ?? recoverableFrontendNotice?.title ?? (continuityNotice
       ? continuityNotice.title
       : gaveUpReconnecting
         ? `Can’t reach this host`
@@ -1258,8 +1258,8 @@ export function SessionPane({
           : exited
             ? `${noun} process exited`
             : `${noun} session unavailable`)
-  const recoveryDetail = pendingResume || startNew ? continuityNotice!.reason : [exitNotice?.detail ?? recoverableFrontendNotice?.detail,
-    continuityNotice ? session.status.detail ?? continuityNotice.reason : undefined].filter(Boolean).join(' ') ||
+  const recoveryDetail = pendingResume || noNativeConversation ? continuityNotice!.reason : [exitNotice?.detail ?? recoverableFrontendNotice?.detail,
+    startNew ? `${continuityNotice!.reason} A new conversation opens beside this Tab.` : continuityNotice ? session.status.detail ?? continuityNotice.reason : undefined].filter(Boolean).join(' ') ||
     humanizeDetail(session.interruptionReason, session.status.detail, exited || missing, session.status.exitReason)
 
   async function refreshOriginal(): Promise<void> {
@@ -1295,15 +1295,20 @@ export function SessionPane({
       <ThemeActionResumeSessionIcon size={12} /> {recovering ? 'Checking…' : recoverableFrontendNotice.actionLabel ?? 'Resume'}
     </button>
   ) : recoveryActionSource ? <SessionRecoveryActions source={recoveryActionSource} onTakeOver={takeOverAt(origin, displayId)} restoring={recovering || refreshing} startNew={startNew}
+    hideRestore={noNativeConversation}
     workingLabel={refreshing ? 'Re-reading…' : 'Restoring…'}
     restoreIcon={continuityNotice && continuityRefreshEnabled(continuityNotice) ? 'action.refresh' : continuityNotice?.remedy.kind === 'wait' ? 'status.waiting' : 'action.resume-session'}
     restoreDisabled={continuityNotice ? !(continuityRetryEnabled(continuityNotice) || continuityRefreshEnabled(continuityNotice)) : false}
     restoreLabel={continuityNotice && continuityRefreshEnabled(continuityNotice) ? 'Re-read original' : continuityNotice?.remedy.kind === 'wait' ? 'Waiting for operation' : 'Restore original'}
-    onRestore={() => { if (continuityNotice && continuityRefreshEnabled(continuityNotice)) void refreshOriginal(); else void recover() }} /> : (
+    onRestore={() => { if (continuityNotice && continuityRefreshEnabled(continuityNotice)) void refreshOriginal(); else void recover() }} /> : continuityRefreshEnabled(continuityNotice) ? (
+    <Button type="button" disabled={refreshing} onClick={() => void refreshOriginal()}>
+      <ThemeActionRefreshIcon size={12} /> {refreshing ? 'Re-reading…' : 'Re-read original'}
+    </Button>
+  ) : !continuityNotice || continuityRetryEnabled(continuityNotice) ? (
     <Button type="button" disabled={recovering} onClick={() => void recover()}>
       <ThemeActionResumeSessionIcon size={12} /> {recovering ? 'Resuming…' : 'Resume'}
     </Button>
-  )
+  ) : null
   const originalReadNotice = originalReadError?.source === activitySourceKey ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
     step: 'Original Session recheck failed', mode: originalReadError.message,
     restore: 'Re-read original to check again. Your Session and draft are kept.'
@@ -1342,14 +1347,14 @@ export function SessionPane({
   const recoveryOperation = session.kind === 'agent' && exited ? currentRunRecoveryOperation(session) : frontendRecovery
   const recoveryJoin = session.kind === 'agent' && recoveryOperation ? currentContinuitySupervision(session) : null
   const recoverySupervision = recoveryJoin?.attempt.operationId === recoveryOperation?.operationId ? recoveryJoin?.root.supervision : undefined
-  const restoreFailed = !startNew && (continuityNotice || session.status.state === 'error' && coreRestorePresentation?.kind !== 'unconfirmed')
+  const restoreFailed = !noNativeConversation && (continuityNotice || session.status.state === 'error' && coreRestorePresentation?.kind !== 'unconfirmed')
   const restorePresentation = pendingResume ? { phase: recovering ? 'recovering' as const : 'parked' as const,
     title: recovering ? 'Checking recovery' : continuityNotice!.title, detail: continuityNotice!.reason } : coreRestorePresentation?.kind === 'restoring' ? { ...coreRestorePresentation, phase: 'recovering' as const } : pendingAgentRestore ? {
     phase: recovering ? 'recovering' as const : restoreFailed ? 'failed' as const : 'parked' as const,
-    title: recovering ? 'Restoring your session' : startNew ? continuityNotice!.title : exitNotice?.title ?? (continuityNotice ? continuityNotice.title
+    title: recovering ? 'Restoring your session' : noNativeConversation ? continuityNotice!.title : exitNotice?.title ?? (continuityNotice ? continuityNotice.title
       : restoreFailed ? recoveryTitle
         : coreRestorePresentation?.title ?? (exited ? 'Agent process exited' : 'Session state unconfirmed')),
-    detail: startNew ? continuityNotice!.reason : exitNotice?.detail ?? (continuityNotice ? session.status.detail ?? continuityNotice.reason : undefined) ?? (restoreFailed
+    detail: startNew ? recoveryDetail : exitNotice?.detail ?? (continuityNotice ? session.status.detail ?? continuityNotice.reason : undefined) ?? (restoreFailed
       ? humanizeDetail(session.interruptionReason, session.status.detail, exited, session.status.exitReason)
       : coreRestorePresentation?.detail ?? (exited && !session.runUnobserved
         ? humanizeDetail(session.interruptionReason, session.status.detail, exited, session.status.exitReason)
@@ -1426,11 +1431,13 @@ export function SessionPane({
     <span>{frontendNotice.kind === 'initialization' ? 'Startup diagnostic' : 'Terminal diagnostic'}</span><pre>{frontendNotice.diagnostic}</pre>
   </div> : null
 
+  const creationFailure = session.kind === 'agent' && session.creation?.createdRun?.runId === session.control.run.runId ? session.creation.failure : undefined
   const retainedDetailsAt = (origin = mailboxOrigin, displayId: string | null = null) => <><dl>
                   {pendingResume ? <><dt>Previous process</dt><dd>{exitNotice?.detail ?? session.status.detail ?? 'Original process observation is retained.'}</dd><dt>Original observation</dt><dd>{pendingResume.error ?? session.status.detail ?? 'Recovery remains unconfirmed.'}</dd></> : null}
                   <dt>Session</dt><dd>{session.label}</dd>
                   <dt>Session ID</dt><dd>{session.id}</dd>
                   <dt>Retained Run</dt><dd>{session.control.run.runId}</dd>
+                  {creationFailure ? <><dt>Startup failure</dt><dd>{creationFailure.message}</dd></> : null}
                   {frontendSurface && session.kind === 'agent' ? <>{session.terminalFrontend?.exitCode !== undefined ? <><dt>Terminal exit code</dt><dd>{session.terminalFrontend.exitCode}</dd></> : null}
                     {session.terminalFrontend?.initialization ? <><dt>Initialization</dt><dd>{session.terminalFrontend.initialization.phase}</dd>
                     <dt>Startup operation</dt><dd>{session.terminalFrontend.initialization.lifecycleOperationId}</dd>
@@ -1454,8 +1461,8 @@ export function SessionPane({
                 title={!recovering && recoveryStorage ? recoveryStorage.title
                   : pendingResume ? restorePresentation!.title : frontendSurface ? frontendNotice.title : restorePresentation?.title ?? 'Session state unconfirmed'}
                 description={recoveryStorage ? `${recoveryStorage.instruction}${pendingResume && projectionPolicy.allowsRecovery ? ' Then choose Continue original.' : ''}`
-                  : startNew ? continuityNotice!.reason : !pendingResume && frontendSurface ? frontendNotice.description : undefined}
-                detail={startNew ? '' : pendingResume ? restorePresentation!.detail : frontendSurface ? frontendNotice.surfaceDetail ?? frontendNotice.detail : restorePresentation?.detail ?? 'The saved Session is retained. Its process state is not yet confirmed.'}
+                  : noNativeConversation ? continuityNotice!.reason : !pendingResume && frontendSurface ? frontendNotice.description : undefined}
+                detail={noNativeConversation ? '' : pendingResume ? restorePresentation!.detail : frontendSurface ? frontendNotice.surfaceDetail ?? frontendNotice.detail : restorePresentation?.detail ?? 'The saved Session is retained. Its process state is not yet confirmed.'}
                 actions={!historyOpen ? agentRecoveryAction : null}
                 supplement={<>{frontendDiagnostic}{identityNotice}{originalReadNotice}{session.kind === 'agent' && !frontendSurface ? <SessionRecap session={session.control} presentationId={session.id} visible={visible && !historyOpen} context /> : null}</>}
                 details={{ summary: frontendSurface ? frontendNotice.kind === 'initialization' ? 'Session and startup details' : 'Session and failure details' : 'Retained session', content: retainedDetailsAt() }} />
@@ -1466,7 +1473,7 @@ export function SessionPane({
     !visible && !terminalLifetime.current.opened
   const resumeFeedback = session.kind === 'agent' ? {
     owner: { subject: session.control }, visible, busy: recovering || refreshing,
-    ...(projectionPolicy.allowsRecovery ? { retry: () => void recover() } : {}),
+    ...(projectionPolicy.allowsRecovery && (!continuityNotice || continuityRetryEnabled(continuityNotice)) ? { retry: () => void recover() } : {}),
     ...(observationMounted ? { refreshObservation: () => void refresh(true) } : {})
   } : undefined
   const nativeRepairReceipt = visible && projectionPolicy.allowsRecovery && session.kind === 'agent' &&

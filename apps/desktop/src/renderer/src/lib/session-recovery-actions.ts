@@ -11,6 +11,7 @@ import { api } from './api'
 import { confirmedResumeInputDelivery } from './steer-queue-delivery'
 import { scratchTopicsForWorkspace, scratchTopicKind } from './scratch-topic-snapshots'
 import { spatialCatalog } from './space-agent-control'
+import { canStartNewConversationBeside } from './continuity-failure-notice'
 import { useAppStore, consumeInputReceipt, retainRecoveryMessageIntent, agentRegionExecution, rereadAgentRegionExecution, adoptAgentRegionObservation } from '../store'
 
 export type RecoveryMode = 'analyze' | 'start-new'
@@ -234,11 +235,9 @@ export async function createRecoveryAgent(source: RecoverySource, mode: 'analyze
 }
 
 /**
- * The one working path once Core holds no native conversation to continue: a new conversation with
- * the original Executor and execution directory, in a new Tab beside the original. It is a user's
- * new Session, not recovery; it sends nothing, and the original Session, Tab and draft stay.
+ * Start a separate Session with the original execution context. The original input and its receipts stay put.
  */
-export async function startNewConversation(source: RecoverySource, executorId: string, current: () => boolean): Promise<RecoveryActionResult> {
+export async function startNewConversation(source: RecoverySource, expected: { executorId: string; runId: string }, current: () => boolean): Promise<RecoveryActionResult> {
   const requestId = await recoveryOperationId(source, 'start-new')
   assertSource(source, current)
   const original = await inspectRecoveryRequest(source, 'start-new')
@@ -246,7 +245,14 @@ export async function startNewConversation(source: RecoverySource, executorId: s
   assertSource(source, current)
   const state = useAppStore.getState()
   const session = state.sessions.find(item => item.id === source.agentSessionId)
-  if (session?.kind !== 'agent' || session.executorId !== executorId) throw new Error('The original execution configuration is unconfirmed. Re-read this Session; its work and draft are kept.')
+  const { executorId, runId } = expected
+  if (!canStartNewConversationBeside(session) || session.executorId !== executorId || session.control.run.runId !== runId)
+    throw new Error('The original Run or recovery state changed. Re-read that Session to see its current actions.')
+  if (session.toolExecution)
+    throw new Error('The original work uses a separate tool Workspace. Choose an explicit tool Workspace for a new Agent, or use Take over to review the original work.')
+  const launchOptions = session.launchOptions ? structuredClone(session.launchOptions) : undefined
+  const hostId = session.control.hostId
+  const executorRevision = state.config?.hosts.find(host => host.id === hostId)?.kind === 'ssh' ? session.creation?.executorRevision : undefined
   const scratch = state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID)
   const catalog = spatialCatalog(state, scratchTopicsForWorkspace(state.scratchTopicSnapshots, scratch) ?? [])
   const location = catalog.locations.find(item => item.tabId === source.tabId && item.regionId === source.regionId &&
@@ -257,16 +263,21 @@ export async function startNewConversation(source: RecoverySource, executorId: s
   if (!zone) throw new Error('The original execution location is unconfirmed. Re-read its Project; the original Session and draft are kept.')
   const ownsExecution = () => {
     const latest = useAppStore.getState().sessions.find(item => item.id === source.agentSessionId)
-    return current() && ownsRecoverySource(source) && latest?.kind === 'agent' && latest.executorId === executorId &&
-      latest.control.hostId === session.control.hostId && latest.workspacePath === session.workspacePath
+    return current() && ownsRecoverySource(source) && canStartNewConversationBeside(latest) && !latest.toolExecution &&
+      latest.control.run.runId === runId && latest.executorId === executorId && latest.control.hostId === hostId &&
+      latest.workspacePath === session.workspacePath && dequal(latest.launchOptions, launchOptions)
   }
   // The source Session supplies execution; its current display only places the new Tab.
   // The original Host's launch owner validates its Executor, including remote-only templates.
   const result = await state.executeControl({ schemaVersion: 5, requestId, operation: 'agent.open', focus: true,
     destination: { zoneId: zone.zoneId, displayWorkspaceId: location.displayWorkspaceId,
       groupId: location.groupId, newTab: true },
-    content: { kind: 'new-agent', executorId }
-  }, undefined, { besideTabId: source.tabId, authorize: ownsExecution, recovery: {
+    content: { kind: 'new-agent', executorId, ...(launchOptions ? { launchOptions } : {}) }
+  }, undefined, { besideTabId: source.tabId, ...(executorRevision ? { executorRevision } : {}), authorize: launch => {
+    if (!ownsExecution()) return false
+    return !launch || launch.hostId === hostId && launch.workspacePath === session.workspacePath &&
+      launch.executorId === executorId && launch.executorRevision === executorRevision && dequal(launch.launchOptions, launchOptions)
+  }, recovery: {
     hostId: source.hostId, agentSessionId: source.agentSessionId, tabId: source.tabId, regionId: source.regionId, mode: 'start-new', executorId
   } })
   if (result.operation !== 'agent.open') throw new Error('Creation returned another operation; its result is unknown. Check the original request.')

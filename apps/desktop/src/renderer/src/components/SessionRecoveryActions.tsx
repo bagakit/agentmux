@@ -20,8 +20,7 @@ const ThemeActionCreateConversationIcon = semanticIconComponent('action.create-c
 /** Explicit choices share the existing spatial/queue correlation across dialog and Renderer mounts. */
 export function SessionRecoveryActions({ source, restoring, hideRestore = false, restoreDisabled = false, restoreLabel = 'Restore original', restoreIcon = 'action.resume-session', workingLabel = 'Restoring…', onRestore, onTakeOver, startNew }: {
   source: RecoverySource; restoring: boolean; hideRestore?: boolean; restoreDisabled?: boolean; restoreLabel?: string; restoreIcon?: 'action.resume-session' | 'action.refresh' | 'status.waiting'; workingLabel?: string; onRestore: () => void; onTakeOver?: ((trigger: HTMLButtonElement) => void) | undefined
-  /** Core holds no native conversation to continue: one primary action starts a new one with the original Executor. Replaces Restore. */
-  startNew?: { executorId: string } | undefined
+  startNew?: { executorId: string; runId: string } | undefined
 }) {
   const ownerDocument = useWorkbenchDocument()
   const [mode, setMode] = useState<'analyze' | null>(null), [destination, setDestination] = useState<'agent' | 'mote'>('agent')
@@ -82,7 +81,8 @@ export function SessionRecoveryActions({ source, restoring, hideRestore = false,
   }
   const canSubmit = checking || (destination === 'agent' ? Boolean(executorId && config?.executors[executorId]) : Boolean(target))
   return <div className="session-recovery-actions">
-    {startNew ? <StartNewConversation source={source} executorId={startNew.executorId} /> : hideRestore ? null : <Button type="button" disabled={restoreDisabled || restoring} title={source.diagnostic} onClick={onRestore}>
+    {startNew ? <StartNewConversation source={source} executorId={startNew.executorId} runId={startNew.runId} /> : null}
+    {hideRestore ? null : <Button type="button" disabled={restoreDisabled || restoring} title={source.diagnostic} onClick={onRestore}>
       <SemanticIcon name={restoreIcon} size={12} /> {restoring ? workingLabel : restoreLabel}
     </Button>}
     {onTakeOver ? <Button type="button" data-takeover-session-id={source.agentSessionId} data-takeover-region-id={source.regionId} onClick={event => onTakeOver(event.currentTarget)}><ThemeNavigationForwardIcon size={12} /> Take over</Button> : null}
@@ -127,14 +127,12 @@ export function SessionRecoveryActions({ source, restoring, hideRestore = false,
 }
 
 /**
- * The one working action once Core holds no native conversation to continue. Its operation identity is
- * derived from the original Session and placement, so repeated clicks, remounts and the retired surface
- * all read the one original creation rather than starting another.
+ * Repeated clicks and remounts read the same independent creation, tied to this Session and placement.
  */
-function StartNewConversation({ source, executorId }: { source: RecoverySource; executorId: string }) {
+function StartNewConversation({ source, executorId, runId }: { source: RecoverySource; executorId: string; runId: string }) {
   const [busy, setBusy] = useState(false), [issue, setIssue] = useState<string | null>(null)
   const active = useRef(true), submitting = useRef(false)
-  const scope = JSON.stringify([source.hostId, source.agentSessionId, source.tabId, source.regionId, executorId]), selection = useRef(scope)
+  const scope = JSON.stringify([source.hostId, source.agentSessionId, source.tabId, source.regionId, executorId, runId]), selection = useRef(scope)
   selection.current = scope
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
   useEffect(() => setIssue(null), [scope])
@@ -143,7 +141,7 @@ function StartNewConversation({ source, executorId }: { source: RecoverySource; 
     submitting.current = true; setBusy(true); setIssue(null)
     const captured = scope, current = () => active.current && selection.current === captured
     try {
-      const result = await startNewConversation(source, executorId, current)
+      const result = await startNewConversation(source, { executorId, runId }, current)
       if (current() && result.kind !== 'confirmed') setIssue(result.message)
     } catch (failure) { if (current()) setIssue(presentError(failure)) }
     finally { submitting.current = false; if (active.current) setBusy(false) }

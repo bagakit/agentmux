@@ -1,4 +1,13 @@
 import type { SessionSnapshot } from '../../../shared/contracts'
+import { currentUnconfirmedResumeOperation } from './continuity-presentation'
+
+/** An independent conversation can help after a confirmed exit without settling the original identity. */
+export function canStartNewConversationBeside(session: SessionSnapshot | undefined): session is Extract<SessionSnapshot, { kind: 'agent' }> {
+  return session?.kind === 'agent' && session.processState !== 'running' && !session.runUnobserved &&
+    session.status.continuity === 'unavailable' &&
+    (session.status.continuityReason === 'native-handle-unavailable' || session.status.continuityReason === 'native-conversation-absent') &&
+    !currentUnconfirmedResumeOperation(session)
+}
 
 /**
  * 恢复不了的时候，到底是哪一类恢复不了——判定层。
@@ -114,7 +123,7 @@ export function classifyContinuityFailure(
     case 'native-handle-unavailable':
       return {
         title: 'Recovery identity is unconfirmed',
-        reason: 'Recovery identity is not confirmed. The original Session, output and draft are kept.',
+        reason: 'Recovery identity is unconfirmed. The original Session, output and draft are kept.',
         remedy: { kind: 'refresh' },
         actionLabel: 'Re-read original'
       }
@@ -123,7 +132,7 @@ export function classifyContinuityFailure(
       // the one action that works; the original Session stays readable beside the new one.
       return {
         title: 'No conversation to continue',
-        reason: 'The original Tab, history and draft stay. A new conversation opens beside it with the same Agent.',
+        reason: 'The original Tab, history and draft stay. A new conversation opens beside it with the same Executor.',
         remedy: { kind: 'start-new' },
         actionLabel: 'Start a new conversation here'
       }
