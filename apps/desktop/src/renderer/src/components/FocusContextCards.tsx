@@ -293,7 +293,6 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const isSearchActive = Boolean(primary && activeSearchKey && activeSearchKey === sourceKey)
     const interactionAt = interactionTimes?.get(sourceKey)
     const branch = creationRows?.get(key)
-    const listDepth = hasTree && branch && (branch.depth || branch.childCount) ? branch.depth : undefined
     const parent = creation?.parents.get(key), children = creation?.children.get(key)
     const createdBy = parent && `${parent.kind === 'spawn' ? 'Created by' : 'Derived from'} ${parent.creatorName}`
     const createdAgents = children?.length
@@ -319,7 +318,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
         <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={deriveSelection.has(key)} onChange={() => onToggleDerive(context)} />
         <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
       </label> : null}
-      {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} listDepth={listDepth} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
+      {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
         menuSelection={deriveSelection && deriveSelection.size > 1 && deriveSelection.has(key) ? deriveSelection : undefined}
         identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
         pinControl={pinControl} onUnpin={pinPlacement?.onUnpin} onSelect={select} changedGroup={changedGroup} groupChangeSlot={groupChangeSlot} />
@@ -334,7 +333,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
             const button = reveal(context, event.currentTarget.parentElement as HTMLDivElement)
             button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY }))
           }}>
-            {shortcut ? <FocusShortcutHeading context={context} /> : list ? <FocusTaskListContent context={context} listDepth={listDepth} interactionAt={interactionAt} visible={false} placeholder
+            {shortcut ? <FocusShortcutHeading context={context} /> : list ? <FocusTaskListContent context={context} interactionAt={interactionAt} visible={false} placeholder
               creationLabel={listCreationMark ? createdBy : undefined} groupChangeSlot={groupChangeSlot} /> : <span className="focus-context__copy">
                 <span className="focus-context__pending-heading"><AgentContextAvatar context={context} placeholder /><strong title={context.name}>{context.name}</strong>
                   <span className="focus-context__scan-meta"><FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={false} />{groupChangeSlot}</span>

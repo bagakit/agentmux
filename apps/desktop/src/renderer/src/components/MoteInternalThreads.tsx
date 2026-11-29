@@ -181,12 +181,11 @@ function MoteMemberThreadsPage({ page, rows, creations, spaceId, active, onOpen,
 
   const choices = listed.map(({ member, observed, context, name, hostId, role, provenance, key }) => {
     const branch = tree?.rows.get(key)
-    const listDepth = branch && (branch.depth || branch.childCount) ? branch.depth : undefined
     const description = [context?.stateLabel ?? '状态未确认', context && focusTaskListDescription(context),
       context?.lastActivityAt == null ? '活跃时间未确认' : null, provenance, role].filter(Boolean).join(' · ')
     return { id: member.key, title: name, description,
       row: <span data-mote-member={member.agentSessionId} data-member-host={hostId ?? ''}>
-        {context ? <FocusTaskListContent context={context} title={name} listDepth={listDepth} visible={active} /> : <FocusListLine title={name} identity={<Team size={18} />}
+        {context ? <FocusTaskListContent context={context} title={name} visible={active} /> : <FocusListLine title={name} identity={<Team size={18} />}
           supporting={<span className="focus-task-list__summary">状态未确认</span>} />}
         {provenance || role ? <span className="focus-task-list__detail mote-internal-threads__provenance">{[provenance, role].filter(Boolean).join(' · ')}</span> : null}
       </span>,

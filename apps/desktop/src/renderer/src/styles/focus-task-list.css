@@ -88,19 +88,8 @@
 .focus-context-group__cards[data-focus-card-layout='list'] .focus-task-list__line {
   grid-template-columns: minmax(18px, max-content) minmax(0, 1fr) max-content 14px;
 }
-.focus-context-group__cards .focus-task-list__line:has(> .focus-task-list__level) {
-  grid-template-columns: minmax(18px, max-content) max-content minmax(0, 1fr) max-content 14px;
-}
 .focus-context-group__cards[data-focus-card-layout='list'] .focus-task-list__mark { order: 1; }
 .focus-context-group__cards .focus-task-list__title { font-size: var(--fs-body); font-weight: 400; }
-.focus-task-list__level {
-  padding-inline: 3px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--surface-1);
-  color: var(--text-2);
-  font: 600 10px/14px var(--font-mono);
-}
 .focus-task-list__line .agent-avatar__status { display: none; }
 .focus-task-list__mark { display: inline-flex; justify-content: center; }
 .focus-task-list__mark .focus-state-mark { width: 14px; height: 14px; background: transparent; }

@@ -28,9 +28,8 @@ export function focusTaskListDescription(context: FocusContext): string | undefi
 }
 
 /** The same presentation in a lightweight slot and in the original task button. */
-export function FocusTaskListContent({ context, identity, listDepth, title, detailAction, device, placeholder = false, interactionAt, creationLabel, createdAgents, visible = true, groupChangeSlot }: {
+export function FocusTaskListContent({ context, identity, title, detailAction, device, placeholder = false, interactionAt, creationLabel, createdAgents, visible = true, groupChangeSlot }: {
   createdAgents?: string | undefined
-  listDepth?: number | undefined
   creationLabel?: string | undefined
   interactionAt?: number | undefined
   context: FocusContext
@@ -70,10 +69,7 @@ export function FocusTaskListContent({ context, identity, listDepth, title, deta
   </>
   const excerpt = recap ? <MarkdownExcerpt content={launcherRecapExcerpt(recap)} /> : summary
   return <>
-    <FocusListLine identity={<>
-      {identity ?? <AgentContextAvatar context={context} placeholder={placeholder} />}
-      {listDepth !== undefined ? <span className="focus-task-list__level" title={`List level ${listDepth}`}>L{listDepth}</span> : null}
-    </>} mark={mark}
+    <FocusListLine identity={identity ?? <AgentContextAvatar context={context} placeholder={placeholder} />} mark={mark}
       title={title ?? context.name} agentTitleSource={title == null && context.kind === 'agent' ? context.nameSource ?? '' : undefined} trailing={metadata}
       supporting={<>
         {device}
