@@ -3,7 +3,8 @@ import { lstat, mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
-import { confirmRecoveryDirectory, hashRecoveryFile, recoveryDigest, type AgentMuxStorageRecovery, type RecoveryRestoreMember, type RecoverySource, type RecoveryInputSelector } from './storage-recovery.js'
+import { confirmRecoveryDirectory, hashRecoveryFile, recoveryDigest } from './storage-snapshot.js'
+import { type AgentMuxStorageRecovery, type RecoveryRestoreMember, type RecoverySource, type RecoveryInputSelector } from './storage-recovery.js'
 import { isObjectId, mintObjectId } from './object-id.js'
 
 export type RecoverySelector = { sourceId: string; memberId: string }

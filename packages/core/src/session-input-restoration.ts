@@ -6,7 +6,7 @@ import { readInputNamespace, writeInputNamespace } from './agent-input-epoch.js'
 import { AgentMuxError } from './errors.js'
 import { normalizeStoredAgentSession } from './agent-session-store.js'
 import { initializeLegacyClosedCreationSchema, readCurrentSessionDatabase, syncSessionDatabase } from './agent-session-database.js'
-import { hashRecoveryFile, requireRecoverySpace } from './storage-recovery.js'
+import { hashRecoveryFile, requireRecoverySpace } from './storage-snapshot.js'
 
 import type { SessionInputRestorePreparation, SessionInputRestorePrepared, RestoredInputSelector } from './input-restoration-contract.js'
 

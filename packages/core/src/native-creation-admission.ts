@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { setTimeout as delay } from 'node:timers/promises'
 import { AgentMuxError } from './errors.js'
-import { recoveryDirectorySource, type RecoverySource } from './storage-recovery.js'
+import { recoveryDirectorySource, type RecoverySource } from './storage-snapshot.js'
 import { relative } from 'node:path'
 const native = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
 /** Empty stable per-key coordination only. Roles remain in the original Agent Store. */

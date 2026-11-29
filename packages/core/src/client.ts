@@ -5,7 +5,7 @@ import { parseAgentCreationCancellation, type AgentCreationCancellationInput, ty
 import { goalApprovalObservation, parseGoalApprovalAttribution } from './goal-approval.js'
 import { parseCreationResolveInput, type AgentMuxCreationResolveInput } from './agent-creation-resolution.js'
 import { assertPreparedAgentBinding } from './agent-prepared-resume.js'
-import { captureRecoveryFile, recoveryDigest, recoverySourceCapture, type RecoverySource, type RecoveryCaptureMember, type RecoveryGap } from './storage-recovery.js'
+import { captureRecoveryFile, recoveryDigest, recoverySourceCapture, type RecoverySource, type RecoveryCaptureMember, type RecoveryGap } from './storage-snapshot.js'
 import { coreJournalRecoverySource } from './storage-recovery-sources.js'
 import { parseInputInitialization } from './agent-initialization.js'
 import { invalidateSubagentSource, agentHasActiveSubagents, agentSubagentActivityUnconfirmed, subagentScopeMatches } from './agent-subagent-state.js'

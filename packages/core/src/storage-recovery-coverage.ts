@@ -1,6 +1,7 @@
 import { AgentMuxError } from './errors.js'
 import { deriveObjectId } from './object-id.js'
-import { recoveryDigest, type RecoveryManifest, type RecoveryMember, type RecoveryRetentionSource, type RecoveryRetentionReason } from './storage-recovery.js'
+import { recoveryDigest } from './storage-snapshot.js'
+import { type RecoveryManifest, type RecoveryMember, type RecoveryRetentionSource, type RecoveryRetentionReason } from './storage-recovery.js'
 
 const providerSource = 'provider.native'
 const sessionSource = 'core.sessions'

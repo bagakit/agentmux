@@ -19,7 +19,7 @@ import { issueMessageId } from './agent-message-identity.js'
 import { chmod, mkdir } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, relative, sep } from 'node:path'
-import type { RecoverySource } from './storage-recovery.js'
+import type { RecoverySource } from './storage-snapshot.js'
 import { openMessageJournalMutex, messageRestorationHold, restoreMessageJournalMember, captureMessageJournalRecovery, messageJournalAbsent, hasLegacyMessageJournal,
   assertMessageJournalMutex, MessageJournalBootstrapPending, MessageJournalPublicationError } from './agent-message-journal.js'
 import { encodeAppendedInputIntent, decodeMessageJournalRecord } from './agent-message-journal-payload.js'
@@ -285,7 +285,7 @@ function assertGeneration(value: number): void {
   }
 }
 
-type QueueRecoveryMember=import('./storage-recovery.js').RecoveryRestoreMember & {originalSHA256?:string}
+type QueueRecoveryMember=import('./storage-snapshot.js').RecoveryRestoreMember & {originalSHA256?:string}
 type QueueRecoveryContext={original(memberId:string):Promise<QueueRecoveryMember|null>;inputCutSourceSHA256:string}
 type QueueRecoveryPreparation={state:'prepared';members:QueueRecoveryMember[];metadata?:Record<string,string|number|boolean>}|{state:'unavailable';selectors:Array<{memberId?:string;reason:string}>}
 export class DurableAgentMuxMessageQueue {
@@ -303,7 +303,7 @@ export class DurableAgentMuxMessageQueue {
     }
   }
 
-  async restoreRecoveryMember(member: import('./storage-recovery.js').RecoveryRestoreMember & {originalSHA256?:string}) {
+  async restoreRecoveryMember(member: import('./storage-snapshot.js').RecoveryRestoreMember & {originalSHA256?:string}) {
     return restoreMessageJournalMember(this.path,member)
   }
 
@@ -336,7 +336,7 @@ export class DurableAgentMuxMessageQueue {
         const archives=members.filter(member=>/^original-[a-f0-9]{64}$/u.test(member.id)),selected=members.filter(member=>!archives.includes(member))
         if(archives.some(member=>member.target!==this.path+'.'+member.id))return unavailable('original-archive-target-unconfirmed')
         if(selected.length>1||selected.some(member=>member.id!=='journal'||member.target!==this.path)||selected.length&&!context)return unavailable('qualified-original-message-pair-required')
-        const {snapshotRecoveryFile,hashRecoveryFile}=await import('./storage-recovery.js'),{join}=await import('node:path'),{rm,lstat}=await import('node:fs/promises')
+        const {snapshotRecoveryFile,hashRecoveryFile}=await import('./storage-snapshot.js'),{join}=await import('node:path'),{rm,lstat}=await import('node:fs/promises')
         let pair:{journal:QueueRecoveryMember;mutex:QueueRecoveryMember;incarnation:string}|undefined
         if(selected.length){
           if(!/^[a-f0-9]{64}$/u.test(context!.inputCutSourceSHA256))return unavailable('qualified-input-cut-source-required')

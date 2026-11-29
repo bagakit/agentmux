@@ -12,7 +12,7 @@ import type { AgentMuxMessageJournalRecord } from './agent-global-message-queue.
 import { verifyJournalRecoveryContent } from './agent-message-journal-recovery-content.js'
 import { matchesOriginalJournalPayloads } from './agent-message-journal-payload.js'
 import { agentInputJournalKey, validateAgentInputDeliveryKey, validateAgentInputWaitRef } from './agent-input-wait.js'
-import type { RecoveryGap, RecoverySourceMember } from './storage-recovery.js'
+import type { RecoveryGap, RecoverySourceMember } from './storage-snapshot.js'
 
 const applicationId = 0x414d514a
 const sqliteHeader = Buffer.from('SQLite format 3\0')
@@ -21,7 +21,7 @@ const sqliteHeader = Buffer.from('SQLite format 3\0')
 export async function prepareMessageJournalRestore(livePath: string, input: MessageJournalRestorePreparation) {
   const { isAbsolute, resolve } = await import('node:path')
   const { rm } = await import('node:fs/promises')
-  const { hashRecoveryFile, requireRecoverySpace } = await import('./storage-recovery.js')
+  const { hashRecoveryFile, requireRecoverySpace } = await import('./storage-snapshot.js')
   const { DatabaseSync, backup } = await import('node:sqlite')
   const invalid = (): never => { throw new Error('The original message recovery pair or isolated staging path is invalid.') }
   if (![input.sourcePath,input.sourceMutexPath,input.stagingPath].every(isAbsolute) ||
@@ -346,7 +346,7 @@ export async function captureMessageJournalRecovery(path: string, directory: str
   revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[]; archives: string[]
 }> {
   const { DatabaseSync } = await import('node:sqlite'), sourceId = 'core.message-intents'
-  const { backupRecoverySqlite, snapshotRecoveryFile, verifyRecoverySqlite } = await import('./storage-recovery.js')
+  const { backupRecoverySqlite, snapshotRecoveryFile, verifyRecoverySqlite } = await import('./storage-snapshot.js')
   const members: RecoverySourceMember[] = [], gaps: RecoveryGap[] = [], archives: string[] = []
   const unavailable = (id: string, error?: unknown) => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code
@@ -757,11 +757,11 @@ export function messageRestorationHold(db: DatabaseSync) {
 
 /** Publish only under the surviving original mutex. A missing mutex has no safe recreated-writer proof. */
 export async function restoreMessageJournalMember(path:string,member:RecoverySourceMember & {sha256:string;operationId:string;originalSHA256?:string}):Promise<'restored'|'same'|'conflict'> {
-  const {DatabaseSync}=await import('node:sqlite'),{hashRecoveryFile,snapshotRecoveryFile}=await import('./storage-recovery.js')
+  const {DatabaseSync}=await import('node:sqlite'),{hashRecoveryFile,snapshotRecoveryFile}=await import('./storage-snapshot.js')
   if(/^original-[a-f0-9]{64}$/u.test(member.id)){
     const hash=member.id.slice('original-'.length)
     if(member.target!==path+'.original-'+hash||member.sha256!==hash||member.originalSHA256!==hash)throw new Error('The exact immutable original message archive is required.')
-    return (await import('./storage-recovery.js')).restoreMissingRecoveryFile(member.file,member.target,hash)
+    return (await import('./storage-snapshot.js')).restoreMissingRecoveryFile(member.file,member.target,hash)
   }
   if(member.id!=='journal'||member.target!==path||!member.originalSHA256||!/^[a-f0-9]{64}$/u.test(member.originalSHA256)||!member.operationId?.trim())throw new Error('The exact prepared original journal member is required.')
   const candidateStat=await lstat(member.file)

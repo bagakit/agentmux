@@ -6,7 +6,7 @@ import { mintObjectId } from './object-id.js';
 import { watch, type FSWatcher } from 'node:fs';
 import { createRequire } from 'node:module';
 import { lstat, mkdir, open, readFile, type FileHandle } from 'node:fs/promises';
-import { recoveryFileRevision, snapshotRecoveryFile, restoreMissingRecoveryFile, type RecoverySource, type RecoverySourceMember } from './storage-recovery.js';
+import { recoveryFileRevision, snapshotRecoveryFile, restoreMissingRecoveryFile, type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
