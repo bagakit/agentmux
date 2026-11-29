@@ -235,7 +235,7 @@ import { isUserMessageHistoryRead, readAgentSessionHistory, type AgentSessionHis
 import { deriveAgentSessionId, mintAgentSessionId } from './agent-session-id.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxSessionDurabilityError, loadAgentSessionMetadata, loadSessionHistorySources, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation } from './agent-session-store.js';
 import { normalizeAgentInteractionRequest, parseAgentCreationSpatialIntent } from "./agent-session-codec.js";
-import { agentLifecycleOperationIdentity } from "./agent-session-identity.js";
+import { agentLifecycleOperationIdentity, assertMetadataIdentity } from "./agent-session-identity.js";
 import {
   AgentMuxAgentSessionRegistry,
   type AgentMuxAgentSessionLookup
@@ -3079,8 +3079,6 @@ export class AgentMuxClient {
       let canonical!: AgentMuxStoredAgentSession | null
       await this.registry.readMetadata(agentSessionId, session => { canonical = session }, undefined, options)
       if (canonical) {
-        if (canonical.agentSessionId !== agentSessionId) throw new AgentMuxError(
-          'The original Session metadata belongs to another identity. Existing Runs are retained.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
         const live = await this.registry.readStartedResume(canonical)
         if (options?.includeArchivedStartupObservations && live !== canonical && canonical.continuityOperations) {
           return this.projectSession({ ...live, continuityOperations: { ...canonical.continuityOperations, ...live.continuityOperations } })
@@ -6617,6 +6615,7 @@ export class AgentMuxClient {
     // Do not mutate/reload the active registry or trust a connect-time capability cache. Session
     // persistence is read at the admission boundary; no Session write/Provider probe.
     const session = await this.store.readMetadata(agentSessionId)
+    if (session) assertMetadataIdentity(agentSessionId, session)
     if (!session || session.hostId !== 'local') throw new AgentMuxError('Agent Session is unknown.', 'UNKNOWN_AGENT_SESSION')
     return session
   }

@@ -1,10 +1,16 @@
 import { dequal } from 'dequal'
+import { AgentMuxError } from './errors.js'
 import { hostedPromptAdmissionSummary } from './hosted-session-summary.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { base64urlnopad } from '@scure/base'
 import { agentHasActiveSubagents, subagentScopeMatches } from './agent-subagent-state.js'
 import { canonicalHookLifecycleEvent } from './agent-hook-event.js'
 import type { AgentHookReceipt, AgentMuxAgentSession, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentNativeSessionHandle } from './types.js'
+
+export function assertMetadataIdentity(agentSessionId: string, session: AgentMuxStoredAgentSession): void {
+  if (session.agentSessionId !== agentSessionId) throw new AgentMuxError(
+    'The original Session metadata belongs to another identity. Existing Runs are retained.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
+}
 
 export function sameRun(left: AgentMuxRunRef, right: AgentMuxRunRef): boolean {
   return left.runId === right.runId

@@ -7,7 +7,7 @@ import { mintObjectId } from './object-id.js'
 import { AgentMuxError } from './errors.js'
 import { observeRead } from './observation-read.js'
 import { isDeepStrictEqual } from 'node:util'
-import { cloneSession } from './agent-session-identity.js'
+import { assertMetadataIdentity, cloneSession } from './agent-session-identity.js'
 import { resolveAgentSessionId } from './agent-session-id.js'
 import type { AgentCapabilityBinding } from './agent-capability.js'
 import { loadAgentSessionMetadata, agentSessionMetadata, AgentMuxSessionDurabilityError, normalizeStoredAgentSession, reopenedPriorRuns, stopRetiredRuns, stoppablePreparedResume, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation, type AgentMuxPreparedResumeDispatch, type AgentMuxRecoverableStopOperation, type AgentMuxRetiredAgentSession } from './agent-session-store.js';
@@ -21,11 +21,6 @@ import type {
 
 function sameRun(left: AgentMuxRunRef, right: AgentMuxRunRef): boolean {
   return left.runId === right.runId
-}
-
-function assertMetadataIdentity(agentSessionId: string, session: AgentMuxStoredAgentSession): void {
-  if (session.agentSessionId !== agentSessionId) throw new AgentMuxError(
-    'The original Session metadata belongs to another identity. Existing Runs are retained.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
 }
 
 function nativeKey(session: AgentMuxAgentSession): string | null {
@@ -199,7 +194,9 @@ export class AgentMuxAgentSessionRegistry {
     options?: { includeArchivedStartupObservations: true }): Promise<void> {
     await this.enqueue(agentSessionId, async readSignal => {
       const session = await this.store.readMetadata(agentSessionId, options)
-      readSignal.throwIfAborted(); consume(session)
+      readSignal.throwIfAborted()
+      if (session) assertMetadataIdentity(agentSessionId, session)
+      consume(session)
     }, signal)
   }
 
