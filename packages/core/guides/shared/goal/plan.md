@@ -1,6 +1,18 @@
 # plan
 
 <!-- amux:content -->
+### Review which Tickets are still needed
+
+Read `goal plan --goal ID`. When `planState.scopeReview` is present, compare its
+Tickets to the independent Goal report and inspect the actual evidence. A mention
+in activity is a lead only. Keep necessary checks, including tests of a different
+environment. For redundant work use `goal plan revise --input FILE` with
+`{goalId,revision:{operationId,expectedRevision,alignmentRevision,retire:{submissionId,workRound,nodeIds},explanation:{reason,evidence:[reference]}}}`.
+Use the suggested submissionId and select only unused Tickets. Include all live
+dependents or keep their prerequisites. Read back `retiredFor`, `changedNodes` and
+the cancelled Tickets. A changed report or attempt requires a fresh review.
+Cancellation leaves the Goal result for separate acceptance.
+
 ### Recheck an original Ticket
 
 Use `goal plan revise --input FILE` as the current Supervisor or a person. Submit
@@ -99,6 +111,13 @@ form. After an uncertain write, keep the original operation and read back
 the settings. Selecting `off` disables workflow use in settings. Start and
 delegation use the original Goal and role authorization independently of
 these settings. Goal acceptance follows the authorization described by [goal](../../modules/goal.md "amux:ref args code").
+
+If only a later Supervisor input is unconfirmed, check its original receipt. The
+current Supervisor can name its exact `pendingCompletion.operationId` with
+`--held-input OP` on `goal plan dispatch` for an independent, unused ready Ticket
+outside scope review. Use a new dispatch operation for the other worker. Keep
+the same pair of operations on retry. This leaves the original Loop paused and
+preserves its budget. Manual pause and unconfirmed Start never grant this option.
 
 For automatic dispatch, use `goal plan dispatch --help` with the active Goal
 continuation and the current plan revision. Read `goal delegations` to find

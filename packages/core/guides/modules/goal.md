@@ -54,6 +54,13 @@ workflows and proof verification with `goal plan verify`.
 
 ### Reconcile existing work
 
+Read `planState.scopeReview` before assigning more work. Check each candidate
+against the current artifact and original criteria. Use an evidenced `retire`
+decision for redundant work only. See `goal plan revise --help`.
+For a Loop paused on unconfirmed subsequent input, use `goal continuation-action`
+with `--action check` to inspect the frozen operation. Keep working on independent
+reports and plan decisions without resending that input.
+
 Use `goal plan revise` with an evidenced `recheck` to verify parallel work,
 a lost delivery or an ended execution on the same Ticket. Read `amux --help --full goal plan`.
 A missing observation leaves the original operation unresolved. Reconcile that operation.
