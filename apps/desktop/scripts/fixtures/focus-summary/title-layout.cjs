@@ -4,7 +4,8 @@ const assert = require('node:assert/strict')
 // fragment on the same line, so count distinct vertical positions.
 function measureTitles() {
   return [...document.querySelectorAll('.global-focus-main [data-focus-presentation-session^="title-"]')].map(slot => {
-    const title = slot.querySelector('.focus-context__identity strong, .focus-context__copy > strong')
+    const pending = slot.dataset.focusCardBody === 'pending'
+    const title = slot.querySelector(pending ? '.focus-context__pending-heading > strong' : '.focus-context__identity strong')
     const text = document.createRange()
     text.selectNodeContents(title)
     const box = slot.getBoundingClientRect()
@@ -13,7 +14,7 @@ function measureTitles() {
     return {
       id: slot.dataset.focusPresentationSession, phase: slot.dataset.focusCardBody, name: title.textContent,
       width: box.width, top: box.top, lines: lines.size, clipped: title.scrollWidth > title.clientWidth,
-      overflow: getComputedStyle(title).textOverflow, bodyTop: slot.querySelector('.focus-context__detail').getBoundingClientRect().top
+      overflow: getComputedStyle(title).textOverflow, bodyTop: pending ? null : slot.querySelector('.focus-context__detail').getBoundingClientRect().top
     }
   })
 }
