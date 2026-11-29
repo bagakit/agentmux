@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentMuxRunAttachment } from '@agentmux/core'
 import { planTerminalRepair } from '../src/renderer/src/lib/terminal-repair'
@@ -288,39 +288,6 @@ describe('已写过的字节不重写，没缺的段不报缺', () => {
     expect(composed.gap).toBe(true)
   })
 })
-
-describe('TerminalView 真的经过了这道闸', () => {
-  // 本仓有「抽进 lib 只解决一半」的先例：内容变可测了，而那层壳有没有被执行到照旧无人守——
-  // 搬完再往壳里插一句早退，测试仍全绿。所以这里钉住组件里那个唯一入队点确实**经过** admit。
-  const source = readFileSync(
-    new URL('../src/renderer/src/components/TerminalView.tsx', import.meta.url),
-    'utf8'
-  )
-
-  it('唯一的 live 入队点走同一 queue owner，而不是裸 push', () => {
-    expect(source).toContain('const liveOutputQueue = new TerminalLiveOutputQueue()')
-    expect(source).toContain('liveOutputQueue.admit(output)')
-    // 裸 push 一处都不许剩：留一条旁路就等于没有上界。注意 splice(…, ...admitted.queue) 是写回，
-    // 不是入队，所以这条不会误伤。
-    expect(source).not.toContain('liveOutputQueue.push(')
-  })
-
-  it('从 lib 导入，不是就地又抄了一份判据', () => {
-    // 判据要是 import 关系。本仓栽过「not.toContain('name(') 被裸标识符绕过」，所以这里查导入路径。
-    expect(source).toContain("from '@agentmux/client-ui/terminal/live-output'")
-  })
-
-  it('重叠判定也走 lib，组件里不许再有自己的告示与 cursor 推进', () => {
-    // 抽进 lib 只解决一半：内容变可测了，而那层壳有没有**用**它照旧要有人守。此前这段判定就
-    // 内联在组件里，于是「部分重叠」那一支缺席也没有任何测试执行到。
-    expect(source).toContain('composeTerminalLiveOutputWrite(taken.batch, cursor)')
-    // 缺口只能由结构化结果传给服务窗，组件里不再拥有一份会污染 xterm 的告示字面量。
-    expect(source, '告示的措辞回到了组件里').not.toContain('Output sequence gap')
-    // 逐块推进 cursor 的循环也不许留在壳里：留着就是第二个判定点。
-    expect(source, '壳里又出现了逐块推进 cursor 的循环').not.toContain('nextCursor = output.endByte')
-  })
-})
-
 
 it('does not allocate merge payloads for repeated single original live spans', () => {
   const backing = new Uint8Array(65540), original = backing.subarray(2, 65538)

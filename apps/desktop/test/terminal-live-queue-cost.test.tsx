@@ -479,6 +479,30 @@ it.each([128,256])('admits %i real held-parser items with linear boundary work a
   })
 })
 
+it('drains overlaps received during a held write once and resumes at the first unseen byte', async () => {
+  const terminal = await ready(replay(''))
+  const held = holdWrite(terminal, 'ABCD')
+  const before = fixture.writes.length
+  await act(async () => {
+    receive(output(0, 'ABCD'))
+    await held.started
+    receive(output(0, 'ABCD'))
+    receive(output(2, 'CDEFG'))
+    receive(output(5, 'FGHI'))
+  })
+  expect(contents(terminal).trim()).toBe('ABCD')
+  await act(async () => {
+    held.release()
+    await vi.waitFor(() => expect(contents(terminal).trim()).toBe('ABCDEFGHI'))
+    receive(output(7, 'HIJ'))
+    await vi.waitFor(() => expect(contents(terminal).trim()).toBe('ABCDEFGHIJ'))
+  })
+  expect(Buffer.concat(fixture.writes.slice(before))).toEqual(Buffer.from('ABCDEFGHIJ'))
+  expect(fixture.terminals).toEqual([terminal])
+  expect(attach).toHaveBeenCalledTimes(1)
+  expect(recover).not.toHaveBeenCalled()
+})
+
 it('composes a normal nonempty same-turn batch only once through the mounted consumer', async () => {
   const terminal=await ready(replay(repaint))
   fixture.composeCalls=0
