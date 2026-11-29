@@ -829,28 +829,42 @@ it('a hidden shared reader retains its exact anchored frame across more than twe
 })
 
 it('a shared reader releases an incomplete replacement when its next wire page fails', async () => {
+  // Either source may open first. Both need a second wire page.
+  const content = 'Original fragment body. '.repeat(2400)
   const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'fragmented-original', sessionId: 'native-main',
-    message: { role: 'user', content: 'Original fragment body. '.repeat(2400) } }]))
-  closes.push(f.close); await desktopBridge(f)
+    message: { role: 'user', content } }]))
+  closes.push(f.close)
   const reference = { hostId: 'local', agentSessionId: f.session.agentSessionId }
-  const read = f.client.readAgentConversation.bind(f.client), released = vi.spyOn(f.client, 'releaseConversationView')
-  let first: Awaited<ReturnType<typeof read>> | undefined
-  vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (input, options) => {
-    if (first) throw new Error('Original next wire page failed')
-    // The original Reader uses its supported smaller wire budget. The actual
-    // public route still owns the outer budget and preserves these fragments.
-    first = await read({ ...input, maxBytes: 16 * 1024 }, options)
-    expect(first.window.complete).toBe(false)
-    return first
-  })
+  const at = _historyFixtureEpoch(0, 0, 1)
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: reference.agentSessionId, item: {
+    id: 'fragmented-answer', agentSessionId: reference.agentSessionId, kind: 'assistant_message', source: 'native-hook',
+    status: 'complete', title: 'Captured answer', content, createdAt: at, updatedAt: at
+  } })
+  await desktopBridge(f)
+  const read = f.client.readAgentConversation.bind(f.client)
+  const coreRelease = vi.spyOn(f.client, 'releaseConversationView')
+  const rendererRelease = vi.mocked(api.conversation.releaseConversationView)
+  const reads = vi.spyOn(f.client, 'readAgentConversation')
+    .mockImplementationOnce((input, options) => read({ ...input, maxBytes: 16 * 1024 }, options))
+    .mockRejectedValueOnce(new Error('Original next wire page failed'))
   let view: ReturnType<typeof useConversationView>
   function IncompleteConsumer() { view = useConversationView(api.conversation, reference, true); return <output>{view.error?.message}</output> }
   const { root } = mount(); await act(async () => root.render(<IncompleteConsumer />))
   await flush(() => {
     expect(view!.loading).toBe(false); expect(view!.error?.message).toContain('Original next wire page failed')
-    expect(released).toHaveBeenCalledWith({ ...reference, view: first!.window.replay })
+    expect(rendererRelease).toHaveBeenCalledTimes(1)
   })
-  await expect(read({ ...reference, ...(first!.processDetails ? { processDetails: first!.processDetails } : {}), cursor: first!.window.replay })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  expect(reads).toHaveBeenCalledTimes(2)
+  const first = await reads.mock.results[0]!.value
+  expect(first.window.complete).toBe(false)
+  expect(first.nextCursor).toBeTruthy()
+  expect(reads.mock.calls[1]![0].cursor).toBe(first.nextCursor)
+  // The read can fail before Core finishes discarding the incomplete window.
+  await expect(rendererRelease.mock.results[0]!.value).resolves.toEqual({
+    ...reference, sourceHostId: first.sourceHostId, viewId: first.window.id, released: true
+  })
+  expect(coreRelease).toHaveBeenCalledExactlyOnceWith({ ...reference, view: first.window.replay })
+  await expect(read({ ...reference, ...(first.processDetails ? { processDetails: first.processDetails } : {}), cursor: first.window.replay })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
   expect(view!.snapshot).toBeNull()
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
