@@ -288,16 +288,26 @@ describe('exact Core status and caller authentication across Hosts', () => {
     } finally { await service.dispose(); await other.close(); await h.close() }
   })
 
-  it('checks a discovered remote caller against its original Core identity, not its route label', async () => {
+  it.each(['local', 'remote-1'])('checks a discovered remote caller once per route alongside %s', async otherHost => {
     const h = await rpcOwnerFixture(['caller'], core), other = await rpcOwnerFixture(['other'], core)
     const forward = vi.fn(), authorize = vi.spyOn(h.client, 'authorizeRetainedAgentCaller')
     const unrelated = vi.spyOn(other.client, 'authorizeRetainedAgentCaller')
-    const routes = [h, other].map((owner, index) => ({ hostId: 'remote-' + index, client: forwarded(owner.client, forward) }))
-    const service = new AgentMuxRpcService({ coreClients: () => routes })
+    const callerLookup = vi.spyOn(h.client, 'readAgentSession'), otherLookup = vi.spyOn(other.client, 'readAgentSession')
+    const routes = [{ hostId: 'remote-0', client: forwarded(h.client, forward) },
+      { hostId: otherHost, client: otherHost === 'local' ? other.client : forwarded(other.client, forward) }]
+    const coreClients = vi.fn(() => routes)
+    const service = new AgentMuxRpcService({ coreClients })
     try {
       const read = () => service.call('device.link', {}, { caller: h.credentials })
       // An authenticated remote cannot administer this ingress device.
       await expect(read()).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      expect(authorize).toHaveBeenCalledOnce()
+      expect(otherLookup.mock.calls).toEqual([['caller']])
+      expect(callerLookup.mock.calls).toEqual([['caller']])
+      expect(coreClients).toHaveBeenCalledOnce()
+      // An exact miss does not remove this route's retained names from prefix discovery.
+      await expect(service.call('message.read', { operationId: 'source-operation' },
+        { caller: { ...other.credentials, agentSessionId: 'oth' } })).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
       expect(authorize).toHaveBeenCalledOnce()
       authorize.mockResolvedValueOnce({ ...h.client.agentSession('caller'), hostId: routes[0]!.hostId })
       await expect(read()).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
@@ -305,7 +315,7 @@ describe('exact Core status and caller authentication across Hosts', () => {
     } finally { await service.dispose(); await other.close(); await h.close() }
   })
 
-  it('keeps local credentials away from a namesake remote while the ingress Host is unverified', async () => {
+  it.each([true, false])('keeps local credentials away from a namesake remote while ingress is unverified (remote initially present: %s)', async present => {
     const h = await fixture(), other = await rpcOwnerFixture(['caller'], core)
     const forward = vi.fn(), remote = forwarded(other.client, forward)
     const authorize = vi.spyOn(other.client, 'authorizeRetainedAgentCaller')
@@ -315,12 +325,16 @@ describe('exact Core status and caller authentication across Hosts', () => {
       if (property === 'runtimeOwnerIdentity') return () => ({ availability: connected ? 'connected' : 'unverified' })
       const value = Reflect.get(target, property); return typeof value === 'function' ? value.bind(target) : value
     } }) as unknown as AgentMuxRpcCorePort
-    const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'remote', client: remote }, { hostId: 'local', client: local }], execute })
+    const routes = [{ hostId: 'remote', client: remote }, { hostId: 'local', client: local }]
+    const coreClients = vi.fn(() => routes)
+    if (!present) coreClients.mockReturnValueOnce(routes.slice(1))
+    const service = new AgentMuxRpcService({ coreClients, execute })
     try {
       const read = () => service.call('message.read', { operationId: 'source-operation' }, { caller: h.credentials })
       const failure = await read().catch(error => error)
       expect(authorize.mock.calls.length).toBe(0)
       expect(failure).toMatchObject({ code: 'RUNTIME_UNAVAILABLE' })
+      expect(coreClients).toHaveBeenCalledOnce()
       await service.call('space.ls', { target: {} })
       expect(execute).toHaveBeenCalledOnce()
       connected = true
