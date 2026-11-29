@@ -8,7 +8,7 @@ import { useAppStore } from '../src/renderer/src/store'
 // Exercise the actual cascade and state changes here. Chromium owns used rectangles,
 // native hit testing and Focus count containment in the mote-navigation-footer fixture.
 const css = allStyleRules()
-const viewport = (window as Window & Pick<import('happy-dom').Window, 'happyDOM'>).happyDOM
+const viewport = (window as unknown as import('happy-dom').Window).happyDOM
 const originalWidth = window.innerWidth
 function px(value: string) {
   const number = Number.parseFloat(value)
