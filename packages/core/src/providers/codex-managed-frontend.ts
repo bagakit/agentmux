@@ -4,7 +4,7 @@ import { createConnection, createServer, type Socket } from 'node:net'
 import { once } from 'node:events'
 import type { AgentProvider } from '../agent-provider.js'
 import { AgentMuxError } from '../errors.js'
-import { nativeProcessBirth, nativeProcessTcpListeners } from '../agent-native-process.js'
+import { nativeProcessBirth, nativeProcessTcpListeners, verifyNativeLoopbackListener } from '../agent-native-process.js'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
 import { parseTerminalFrontendObservation, type AgentTerminalFrontendObservation, type AgentTerminalFrontendRecoveryRequest } from '../agent-terminal-frontend.js'
 import { parseCodexConfigurationPacket, type CodexConfigurationPacket } from './codex-configuration-source.js'
@@ -198,9 +198,13 @@ export async function originalCodexListener(context: Pick<Parameters<NonNullable
     original = { ...listeners[0]!, birth: await nativeProcessBirth(listeners[0]!.processId, signal) }
   }
   const assertCurrent = async (): Promise<void> => {
+    if (nativeActor.listenerControl) {
+      if (!await verifyNativeLoopbackListener(processId, birth, original, signal)) throw unconfirmed()
+      return
+    }
     const listeners = await nativeProcessTcpListeners(processId, signal)
     if (await nativeProcessBirth(processId, signal) !== birth || await nativeProcessBirth(original.processId, signal) !== original.birth ||
-        (!nativeActor.listenerControl && listeners.length !== 1) || !listeners.some(entry => entry.processId === original.processId && entry.endpoint === original.endpoint)) throw unconfirmed()
+        listeners.length !== 1 || listeners[0]!.processId !== original.processId || listeners[0]!.endpoint !== original.endpoint) throw unconfirmed()
   }
   await assertCurrent()
   return { ...original, runBirth: birth, assertCurrent }

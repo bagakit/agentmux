@@ -79,6 +79,26 @@ export type NativeProcessFile = {
   access?: 'r' | 'w' | 'u'
 }
 
+/** Revalidate the original receiver across a fresh kernel observation of both process generations. */
+export async function verifyNativeLoopbackListener(runPid: number, runBirth: string,
+  receiver: { processId: number; birth: string; endpoint: string }, signal: AbortSignal): Promise<boolean> {
+  signal.throwIfAborted()
+  const port = Number(/^ws:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/u.exec(receiver.endpoint)?.[1])
+  if (process.platform !== 'darwin' || !Number.isInteger(port) || port > 65535 ||
+      !Number.isSafeInteger(runPid) || runPid <= 0 || !Number.isSafeInteger(receiver.processId) || receiver.processId <= 0) return false
+  const executable = fileURLToPath(new URL('../dist/native-socket-peer-darwin', import.meta.url))
+  const result = await runProcess(executable, ['--verify-loopback-listener', String(runPid), String(receiver.processId), String(port)],
+    { signal, timeoutMs: 2_000, maxOutputBytes: 4096 })
+  signal.throwIfAborted()
+  if (result.exitCode !== 0 || result.stderr) return false
+  let packet: unknown
+  try { packet = JSON.parse(result.stdout) } catch { return false }
+  return !!packet && typeof packet === 'object' && 'type' in packet && packet.type === 'native-loopback-listener' &&
+    'schema' in packet && packet.schema === 1 && 'port' in packet && packet.port === port &&
+    'run' in packet && processBirthReceipt(packet.run, runPid, 'native-process-identity') === runBirth &&
+    'owner' in packet && processBirthReceipt(packet.owner, receiver.processId, 'native-process-identity') === receiver.birth
+}
+
 /** OS-owned listeners in this exact Runtime process group, independent of native logs. */
 export async function nativeProcessTcpListeners(processId: number, signal: AbortSignal): Promise<{ processId: number; endpoint: string }[]> {
   signal.throwIfAborted()
