@@ -155,6 +155,36 @@ describe('exact Core status and caller authentication across Hosts', () => {
     } finally { await h.close() }
   })
 
+  it('rejects a different Session stored at the requested key before cold admission or a warm status refresh', async () => {
+    const h = await fixture(), cold = new core.AgentMuxClient({ store: h.store })
+    const inner = cold as unknown as typeof h.inner
+    inner.connected = true; inner.kernel.isConnected = () => true
+    inner.kernel.status = vi.fn(async (id: string) => h.run(id)); inner.kernel.identity = h.inner.kernel.identity
+    try {
+      const { DatabaseSync } = await import('node:sqlite')
+      const db = new DatabaseSync(h.store.path)
+      const original = h.client.agentSession('recipient'), neighbor = h.client.agentSession('caller')
+      try {
+        const row = db.prepare("SELECT json FROM sessions WHERE id='recipient'").get()!
+        db.exec("UPDATE sessions SET json=(SELECT json FROM sessions WHERE id='caller') WHERE id='recipient'")
+        h.clear()
+        for (const client of [h.client, cold]) {
+          await expect(client.statusAgent('recipient')).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_READ_UNCONFIRMED' })
+        }
+        expect(h.counts()).toEqual({ metadata: ['recipient', 'recipient'], catalogs: 0, inventories: 0 })
+        expect(h.inner.kernel.status).not.toHaveBeenCalled()
+        expect(inner.kernel.status).not.toHaveBeenCalled()
+        expect(cold.agentSessions()).toEqual([])
+        for (const session of [original, neighbor]) {
+          expect(h.client.resolveAgentSession({ kind: 'run', run: session.run })).toEqual(session)
+        }
+        db.prepare("UPDATE sessions SET json=? WHERE id='recipient'").run(row.json!)
+      } finally { db.close() }
+      for (const client of [h.client, cold]) expect((await client.statusAgent('recipient')).run.runId).toBe(original.run.runId)
+      expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+    } finally { await cold.dispose(); await h.close() }
+  })
+
   it('rejects another Run workspace or shared binding while retaining the original healthy identities', async () => {
     const h = await fixture()
     try {
