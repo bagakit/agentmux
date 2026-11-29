@@ -126,6 +126,11 @@
 }
 .mote-cooperation--threads .mote-internal-threads__provenance { padding-inline-start: 29px; }
 @container mote-thread-directory (max-width: 680px) {
+  /* The compact launcher extends above the status bar beside the last row. */
+  .mote-cooperation--threads .mote-conversation-browser[data-list-first] > .mote-conversation-browser__list {
+    padding-block-end: var(--sp-7);
+    scroll-padding-block-end: var(--sp-7);
+  }
   .mote-conversation-browser__group > h3 { padding-inline: 12px; }
 }
 @container focus-task-rows (max-width: 399px) {
