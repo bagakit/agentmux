@@ -13,7 +13,9 @@ export const RENDERER_ALLOCATIONS_MAX_BYTES = 8 * 1024 * 1024
 export const RENDERER_ALLOCATION_ATTRIBUTION_GAP = 'METRICS_ALLOCATION_ATTRIBUTION_GAP'
 export const RENDERER_ALLOCATION_POLICY = {
   samplingIntervalBytes: 32768,
-  stackDepth: 128,
+  // Each CDP frame adds both a node and a children array. Electron 43 delivered
+  // 97 frames but no stop reply at 98. Leave one frame for transport overhead.
+  stackDepth: 96,
   includeObjectsCollectedByMajorGC: false,
   includeObjectsCollectedByMinorGC: false
 } as const
@@ -35,7 +37,7 @@ export type RendererAllocationsResult = Omit<
 > & {
   schema: 'agentmux.renderer-allocations.v1'
   scope: 'renderer-v8-isolate-sampled-allocations'
-  policy: typeof RENDERER_ALLOCATION_POLICY
+  policy: Omit<typeof RENDERER_ALLOCATION_POLICY, 'stackDepth'> & { readonly stackDepth: number }
   cleanup: RendererV8ProfileResult['cleanup'] & { startRequested: boolean; startAcknowledged: boolean }
   profile: RendererAllocationsProfile | null
 }
@@ -166,7 +168,8 @@ export function rendererAllocationsJSON(profile: RendererAllocationsProfile): st
 }
 export function parseRendererAllocationsResult(
   value: unknown,
-  input?: RendererAllocationsInput
+  input?: RendererAllocationsInput,
+  origin: 'capture' | 'retained' = 'capture'
 ): RendererAllocationsResult {
   const r = fields(value, [
     'target',
@@ -193,7 +196,13 @@ export function parseRendererAllocationsResult(
   )
     bad()
   const policy = fields(r.policy, Object.keys(RENDERER_ALLOCATION_POLICY))
-  for (const [key, expected] of Object.entries(RENDERER_ALLOCATION_POLICY)) if (policy[key] !== expected) bad()
+  // A retained scene describes its original request. Never apply today's
+  // sampling depth to an existing tree or rewrite the recorded policy.
+  for (const [key, expected] of Object.entries(RENDERER_ALLOCATION_POLICY)) {
+    if (key === 'stackDepth' && origin === 'retained') {
+      if (!count(policy.stackDepth) || policy.stackDepth === 0) bad()
+    } else if (policy[key] !== expected) bad()
+  }
   const timing = fields(r.timing, [
     'requestedAt',
     'startedAt',

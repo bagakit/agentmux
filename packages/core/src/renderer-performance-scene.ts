@@ -176,7 +176,7 @@ export function parseRendererSceneResources(
     )
   return observation
 }
-export function parseRendererPerformanceScene(v: unknown, input?: RendererSceneCaptureInput): RendererPerformanceScene {
+export function parseRendererPerformanceScene(v: unknown, input?: RendererSceneCaptureInput | 'retained'): RendererPerformanceScene {
   const r = fields(v, [
     'schema',
     'captureId',
@@ -193,7 +193,7 @@ export function parseRendererPerformanceScene(v: unknown, input?: RendererSceneC
     'after'
   ])
   const target = parseRendererV8Target(r.target, 'CONTROL_PROTOCOL_ERROR')
-  if (input && !sameRendererV8ProfileTarget(target, input.target)) bad()
+  if (input && input !== 'retained' && !sameRendererV8ProfileTarget(target, input.target)) bad()
   if (
     r.schema !== 'agentmux.performance-scene.v1' ||
     !id(r.captureId) ||
@@ -251,7 +251,7 @@ export function parseRendererPerformanceScene(v: unknown, input?: RendererSceneC
     phase(p.memory, (v) => parseRendererMemoryResult(v, { target }))
   }
   phase(r.cpu, (v) => parseRendererV8ProfileResult(v, nativeInput))
-  phase(r.allocations, (v) => parseRendererAllocationsResult(v, nativeInput))
+  phase(r.allocations, (v) => parseRendererAllocationsResult(v, nativeInput, input === 'retained' ? 'retained' : 'capture'))
   phase(r.timeline, (v) => parseRendererTraceResult(v, nativeInput))
   const scene = r as unknown as RendererPerformanceScene
   if (scene.status !== rendererSceneStatus(scene)) bad()
@@ -290,7 +290,7 @@ export function parseRendererSceneInspection(
   if (!['available', 'absent', 'unavailable', 'mismatch'].includes(String(r.status))) bad()
   issue(r.issue)
   if (r.status === 'available') {
-    const scene = parseRendererPerformanceScene(r.scene)
+    const scene = parseRendererPerformanceScene(r.scene, 'retained')
     if (r.issue !== null || (input.captureId !== undefined && scene.captureId !== input.captureId)) bad()
   } else if (
     r.scene !== null ||

@@ -68,7 +68,7 @@ export class PerformanceSceneOwner {
       }
       if (length > stat.size)
         throw new AgentMuxError('Retained scene exceeds its original byte budget.', 'CONTROL_PROTOCOL_ERROR')
-      const scene = parseRendererPerformanceScene(JSON.parse(bytes.subarray(0, length).toString('utf8')))
+      const scene = parseRendererPerformanceScene(JSON.parse(bytes.subarray(0, length).toString('utf8')), 'retained')
       if (input.captureId !== undefined && scene.captureId !== input.captureId)
         return {
           status: 'mismatch',
