@@ -73,7 +73,7 @@ import { executionFocusSessionId, focusLaneForSession } from '../lib/agent-focus
 import { workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { sameWorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { agentSessionPresentationIndex, sessionPresentationById, uniqueSessionPresentation } from '../lib/session-presentation'
-import { sourceRegionProjectionReference, topicIdForSession, workspaceForSession } from '../lib/workbench-tabs'
+import { sourceRegionProjectionReference, workspaceForSession, workspaceTopicForSession } from '../lib/workbench-tabs'
 import { useWorkbenchTabRecord, useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
 import { originalSessionNameMetadata } from '../lib/session-name-metadata'
 import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
@@ -236,15 +236,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }, [selectedSourceKey, sourceChoice, sourceRegion, tabs, executionRows, sourceFacts.aliases])
   const goalLinksSelector = useMemo(createFocusGoalLinksSelector, [])
   const goalLinks = useAppStore(state => goalLinksSelector(state, visible))
-  const moteIdentity = useAppStore(useShallow(state => {
-    const session = state.sessions.find(item => item.id === pmoAttention[0])
-    const workspace = session && workspaceForSession(state.config, session, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))
-    const id = session && topicIdForSession(state.config, session, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))
-    const topic = id && scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)?.find(item => item.id === id)
-    const target = workspace && topic && !topic.readError ? topicSpaceIconTarget(workspace, topic) : null
-    const key = target?.key
-    return { name: topic && !topic.readError ? topic.title || 'Mote' : 'Mote', icon: key ? state.spaceObjectIcons[key] ?? null : null, avatarWorkspaceId: target?.avatarTarget?.workspaceId, avatarTopicId: target?.avatarTarget?.topicId, avatarObjectKey: key }
-  }))
   const config = useAppStore((state) => state.config)
   const workfaceLauncherKeys = useMemo(() => new Set(projectRailNavigation(config?.workspaces ?? []).projects.map(project => project.id)), [config?.workspaces])
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
@@ -261,6 +252,21 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const topicPresentation = resolveFocusTopicPresentation(config?.focus?.topicPresentation)
   const topicSnapshots = useAppStore(state => state.scratchTopicSnapshots)
   const spaceObjectIcons = useAppStore(state => state.spaceObjectIcons)
+  const reminderId = taskScanVisible && !filtering ? pmoAttention[0] : undefined
+  const reminderLocation = useAppStore(useShallow(state => {
+    // Resolve the same presentation as openMoteContext, including repeated IDs.
+    const session = reminderId === undefined ? undefined : sessionPresentationById(state.sessions).get(reminderId)
+    return session ? { hostId: session.hostId, workspacePath: session.workspacePath } : null
+  }))
+  const moteIdentity = useMemo(() => {
+    const { workspace, topicId } = reminderLocation
+      ? workspaceTopicForSession(config, reminderLocation, scratchTopicsForConfig(config, topicSnapshots))
+      : { workspace: undefined, topicId: null }
+    const topic = topicId && scratchTopicsForWorkspace(topicSnapshots, workspace)?.find(item => item.id === topicId)
+    const target = workspace && topic && !topic.readError ? topicSpaceIconTarget(workspace, topic) : null
+    const key = target?.key
+    return { name: topic && !topic.readError ? topic.title || 'Mote' : 'Mote', icon: key ? spaceObjectIcons[key] ?? null : null, avatarWorkspaceId: target?.avatarTarget?.workspaceId, avatarTopicId: target?.avatarTarget?.topicId, avatarObjectKey: key }
+  }, [reminderLocation, config, topicSnapshots, spaceObjectIcons])
   const layouts = useAppStore(state => state.layouts)
   const selectedId = useAppStore((state) => executionFocusSessionId(state.agentFocus))
   const selectedMoteId = useAppStore(state => state.agentFocus.pmo.sessionId)
@@ -371,8 +377,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     if (session) {
       const context = executionRows.find(row => row.hostId === session.hostId && row.id === session.id)
       if (context) return { context, lane: 'execution' as const }
-      const topics = scratchTopicsForConfig(config, topicSnapshots), workspace = workspaceForSession(config, session, topics)
-      const topicId = topicIdForSession(config, session, topics)
+      const { workspace, topicId } = workspaceTopicForSession(config, session, scratchTopicsForConfig(config, topicSnapshots))
       return { context: agentContextForSession(session, undefined, revealName, workspace, topicId, revealNameMetadata?.promptTitle),
         lane: focusLaneForSession(topicId, scratchTopicsForWorkspace(topicSnapshots, workspace)) }
     }
@@ -788,8 +793,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const current = useAppStore.getState()
     const session = sessionPresentationById(current.sessions).get(id)
     const topicSnapshots = scratchTopicsForConfig(current.config, current.scratchTopicSnapshots)
-    const workspace = session && workspaceForSession(current.config, session, topicSnapshots)
-    const topicId = session ? topicIdForSession(current.config, session, topicSnapshots) : null
+    const { workspace, topicId } = session ? workspaceTopicForSession(current.config, session, topicSnapshots) : { workspace: undefined, topicId: null }
     if (!topicId || focusLaneForSession(topicId, scratchTopicsForWorkspace(current.scratchTopicSnapshots, workspace)) !== 'pmo') {
       current.reportError(new Error('This context is no longer confirmed as Mote. The original work and locations remain available.'))
       return

@@ -524,7 +524,7 @@ export function workspaceRootForPath(config: AppConfig | null, session: Pick<Ses
   return best
 }
 
-export function workspaceTopicForSession(config: AppConfig | null, session: SessionSnapshot, topics?: Parameters<typeof workspaceOwnsSessionPath>[2]) {
+export function workspaceTopicForSession(config: AppConfig | null, session: Pick<SessionSnapshot, 'hostId' | 'workspacePath'>, topics?: Parameters<typeof workspaceOwnsSessionPath>[2]) {
   const workspace = workspaceForSession(config, session, topics)
   const topicId = workspace ? scratchTopicIdFromWorkspacePath(workspace.path, session.workspacePath, topics) : null
   return { workspace, topicId }
