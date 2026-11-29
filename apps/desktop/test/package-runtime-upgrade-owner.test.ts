@@ -803,7 +803,10 @@ it('uses the declared writer and store schema for a directional handoff even whe
   f.outgoingVersionResponse('ctxmuxd 0.1.0 (protocol 18, handoff opaque-public-declaration)\n' + JSON.stringify(source))
   await expect(f.prepare()).rejects.toThrow(/handoff/i)
   f.versionResponse(directionalVersion())
-  await expect(f.prepare()).rejects.toThrow(/handoff/i)
+  const reason = expect.stringContaining('source -> next')
+  await expect(f.prepare()).rejects.toMatchObject({ code: 'HANDOFF_FORMAT_MISMATCH', message: reason })
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toMatchObject({ status: 'incompatible', reason })
+  expect(f.signal).not.toHaveBeenCalled()
   const accepts = [{ protocol: 18, handoff: 'source' }, { protocol: 19, handoff: 'next' }]
   f.versionResponse(directionalVersion({ accepts, stateSchema: 7 }))
   await expect(f.prepare()).rejects.toThrow(/handoff/i)
