@@ -16,6 +16,21 @@ describe('native Browser source provenance', () => {
     expect(target.control?.owner).toBe('human')
   })
 
+  it('keeps the handoff requirement unknown outside a coherent live embedded observation', () => {
+    const page = { id: 'page', workspaceId: 'workspace', source: 'embedded', status: 'ready', navigationId: 'nav',
+      url: 'https://example.invalid/', title: 'Example', capabilities: ['snapshot'],
+      control: { owner: 'human', activeOperationId: null, revision: 1, inputIsolation: 'inactive' } }
+    const read = (overrides: object) => parseBrowserTargetsResult({ coverage: 'complete', targets: [{ ...page, ...overrides }] }).targets[0]!
+    for (const runRequiresHandoff of [true, false]) expect(read({ runRequiresHandoff }).runRequiresHandoff).toBe(runRequiresHandoff)
+    for (const change of [{}, { runRequiresHandoff: 'false' }, { runRequiresHandoff: true, source: 'external' },
+      { runRequiresHandoff: false, source: 'standalone' }, { runRequiresHandoff: false, status: 'unavailable' },
+      { runRequiresHandoff: true, control: { ...page.control, owner: 'agent' } }, { runRequiresHandoff: true, control: undefined }]) {
+      const target = read(change)
+      expect(target.id).toBe(page.id)
+      expect(target).not.toHaveProperty('runRequiresHandoff')
+    }
+  })
+
   it('retains known source Browser when no exact presentation was observed', () => {
     expect(parseBrowserSource({ browserId: 'original-page', navigationId: 'original-navigation' })).toEqual({
       browserId: 'original-page', navigationId: 'original-navigation'

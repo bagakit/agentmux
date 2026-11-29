@@ -134,14 +134,14 @@ describe('Browser control chooses an existing collaborator before creation', () 
     await act(async () => action.click()); expect(create).toHaveBeenCalledOnce(); expect(give).not.toHaveBeenCalled()
   })
 
-  it('shows actual operator B beside the action while keeping associated A as the return target', async () => {
+  it('keeps operator B in history and associated A as the visible return target after completion', async () => {
     const resume = vi.fn(), give = vi.fn(), host = await render({ control: control(a), associatedAgent: choice(a, 'Atlas'), agents: [choice(a, 'Atlas'), choice(b, 'Boreal')],
       onReturnControl: resume, onGiveControl: give, activity: { control: 'agent', operation: { id: 'operation-b', browserId: 'page',
         operator: { id: b.agentSessionId, name: 'Boreal' }, phase: 'completed', startedAt: 1, finishedAt: 2, summary: 'Observed', steps: [], url: 'https://example.test/' } } })
-    expect(host.querySelector('.browser-operation-status__agent')?.textContent).toBe('Boreal')
+    expect(host.querySelector('.browser-operation-status__agent')?.textContent).toBe('Atlas')
     expect(host.querySelector('[aria-label^="Browser activity:"]')?.getAttribute('title')).toContain('Linked Agent: Atlas')
     const menu = await open(host.querySelector('[aria-label^="Browser activity:"]')!)
-    expect(menu.textContent).toContain('Operation by Boreal'); expect(menu.textContent).toContain('Switch to Boreal')
+    expect(menu.textContent).toContain('Last operation: Boreal'); expect(menu.textContent).toContain('Switch to Boreal')
     expect(menu.textContent).toContain('Linked to Atlas')
     expect(menu.textContent).not.toContain('Switch to Atlas')
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Return to Atlas"]')!.click())

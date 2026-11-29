@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { BROWSER_OPERATION_FEEDBACK_WORLD_ID } from '../src/main/browser-operation-feedback.js'
 import { AgentMuxControlServer, BROWSER_PAGE_CAPABILITY_NAMES, browserPageCapabilityNames } from '@agentmux/core'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { browserRunResult, unwrapBrowserRunResult } from '../src/shared/browser-run-result.js'
 import { projectBrowserControlResult } from '../src/main/browser-completion-control.js'
 import { rpcControlRequest, rpcControlResult, parseRpcControlResult } from '../../../packages/core/src/rpc-business-codec.js'
 import { mkdtempSync } from 'node:fs'
@@ -922,6 +923,66 @@ describe('explicit Browser control', () => {
       expect(await manager.runScript('b1', 'return 41')).toMatchObject({ outcome: { kind: 'completed' }, result: 41 })
     } finally { release(); await pending; manager.dispose(); await rm(directory, { recursive: true, force: true }) }
   }, 30_000)
+
+  it('reports the browser.run handoff requirement through CLI independently of human input ownership', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'amx-handoff-'))
+    const { manager } = await managerWithBrowser()
+    const socketPath = join(directory, 'control.sock')
+    const server = new AgentMuxControlServer({ socketPath, coreClients: () => [], async execute(request) {
+      if (request.operation === 'browser.targets') return { operation: request.operation, coverage: 'complete', targets: manager.resourceTargets(null) }
+      if (request.operation !== 'browser.run') throw new Error('Unexpected operation ' + request.operation)
+      const report = unwrapBrowserRunResult(await browserRunResult(() =>
+        manager.runScript(request.browserId, request.code, undefined, undefined, request.operationId)))
+      return projectBrowserControlResult({ operation: request.operation, ...report })
+    } })
+    const cli = (args: string[], input = '') => runCompiledObjectCli(['--endpoint', `unix:${socketPath}`, 'browser', ...args], objectCliEnvironment(directory), input)
+    try {
+      await server.start()
+      await manager.create('neighbor', 'https://example.invalid/other')
+      const before = await cli(['targets'])
+      expect(before.code, before.stderr).toBe(0)
+      expect(JSON.parse(before.stdout).result.targets).toContainEqual(expect.objectContaining({
+        id: 'b1', control: expect.objectContaining({ owner: 'human' }), runRequiresHandoff: false
+      }))
+      const started = await cli(['run', '--browser', 'b1', '--operation-id', 'edit-draft'], 'await fillInput("@e1", "draft")')
+      expect(started.code, started.stdout + started.stderr).toBe(0)
+      expect(JSON.parse(started.stdout).result).toMatchObject({ outcome: { kind: 'completed' }, runOperation: { id: 'edit-draft', browserId: 'b1' } })
+      manager.takeControl('b1')
+      const held = await cli(['targets'])
+      expect(held.code, held.stderr).toBe(0)
+      expect(JSON.parse(held.stdout).result.targets).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'b1', control: expect.objectContaining({ owner: 'human' }), runRequiresHandoff: true }),
+        expect.objectContaining({ id: 'neighbor', control: expect.objectContaining({ owner: 'human' }), runRequiresHandoff: false })
+      ]))
+      const refused = await cli(['run', '--browser', 'b1', '--operation-id', 'held'], 'await click("@e2")')
+      expect(refused.code).not.toBe(0)
+      expect(JSON.parse(refused.stdout || refused.stderr)).toMatchObject({ ok: false, error: {
+        code: 'BROWSER_HUMAN_CONTROL_ACTIVE', message: expect.stringMatching(/Browser b1.*not dispatched.*linked Agent.*toolbar/)
+      } })
+      await manager.returnControl('b1')
+      expect(manager.target('b1')).toMatchObject({ control: { owner: 'agent' }, runRequiresHandoff: false })
+      expect(dispatchCalls.map(call => call.name)).toEqual(['fillInput'])
+    } finally {
+      await server.stop()
+      manager.dispose()
+      await rm(directory, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it('explains the handoff requirement without inventing a linked Agent', async () => {
+    const { manager } = await managerWithBrowser()
+    try {
+      await manager.create('unlinked', 'https://example.invalid/draft')
+      await manager.create('unknown', 'https://example.invalid/draft', null, undefined, undefined, 'responsive', {})
+      for (const [id, action] of [['unlinked', 'choose an available Agent'], ['unknown', 'linked Agent is unconfirmed']] as const) {
+        manager.takeControl(id)
+        await expect(manager.runScript(id, 'await click("@e1")')).rejects.toMatchObject({
+          code: 'BROWSER_HUMAN_CONTROL_ACTIVE', message: expect.stringContaining(action)
+        })
+      }
+      expect(dispatchCalls).toEqual([])
+    } finally { manager.dispose() }
+  })
 
   it('the built CLI stops the exact live operation through the public socket and actual client branch', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'amx-explicit-cli-'))

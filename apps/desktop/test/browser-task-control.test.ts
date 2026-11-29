@@ -189,7 +189,9 @@ it('actual CLI → socket → Store → Main read/stop and checkpoint refusal pr
     expect(seen).toEqual(['browser.task.assets', 'browser.task.reliability', 'browser.task.run', 'browser.task.stop']); expect(forward).toHaveBeenCalledTimes(4)
     const after = useAppStore.getState(); expect([after.tabs, after.layouts, after.activeWorkspaceId, after.regionCaretFocus, after.mainSurface]).toEqual([before.tabs, before.layouts, before.activeWorkspaceId, before.regionCaretFocus, before.mainSurface])
     expect(document.activeElement).toBe(focused); expect([focused.value, focused.selectionStart, focused.selectionEnd]).toEqual(['unsent', 1, 4])
-    expect(agentMuxCommandHelp('browser.task')).toContain('cannot approve'); expect(agentMuxCommandHelp('browser.task.run')).toContain('stdin')
+    expect(agentMuxCommandHelp('browser.task')).toContain('Only the person can approve a human checkpoint')
+    expect(agentMuxCommandHelp('browser.task.run')).toContain('cannot approve a human checkpoint')
+    expect(agentMuxCommandHelp('browser.task.run')).toContain('stdin')
   } finally { await server.stop(); focused.remove() }
 })
 

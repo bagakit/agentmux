@@ -61,7 +61,8 @@ async function fixture() {
   const entry = { id: browserId, activity: { control: 'agent', operation }, humanControl: false, controlRevision: 1, inputIsolation: 'unconfirmed', activeRun: { operationId: operation.id, stop } }
   const neighbor = { ...entry, id: neighborId, activeRun: { operationId: 'neighbor-operation', stop: neighborStop } }
   Object.assign(manager, { taskAssets: assets, operationJournal: journal, entries: new Map([[browserId, entry], [neighborId, neighbor]]) })
-  const targets = [browserId, neighborId].map(id => ({ id, workspaceId: null, source: 'embedded' as const, status: 'ready' as const, url: 'https://sdk.invalid/', title: 'Fixture', navigationId: id+'-document', capabilities: ['snapshot', 'click'] }))
+  const targets = [browserId, neighborId].map(id => ({ id, workspaceId: null, source: 'embedded' as const, status: 'ready' as const, url: 'https://sdk.invalid/', title: 'Fixture', navigationId: id+'-document', capabilities: ['snapshot', 'click'],
+    control: { owner: 'human' as const, activeOperationId: null, revision: 1, inputIsolation: 'inactive' as const }, runRequiresHandoff: id === browserId }))
   const seen: Array<{ operation: string; actor: unknown; caller?: string }> = []
   const methods = new Set<any>(['system.endpoint', 'system.subscription.cancel', 'browser.targets', 'browser.inspect', 'browser.stop', 'browser.follow', 'browser.task.import', 'browser.task.import-inspect', 'browser.task.draft', 'browser.task.export', 'browser.profile.ls', 'browser.profile.delete', 'browser.profile.proxy-sign-in.clear'])
   const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), exposedMethods: methods, coreClients: core.clients,
@@ -101,7 +102,11 @@ it('the official MCP client initializes an independent stdio process, discovers 
   const f = await fixture(), peer = await mcp(f), listed = await peer.client.listTools()
   expect(listed.tools.map(tool => tool.name)).toEqual(['browser_discover', 'browser_call', 'browser_follow'])
   const discovered = body(await peer.client.callTool({ name: 'browser_discover', arguments: {} }))
-  expect(discovered.targets.targets.map((target: any) => target.id)).toEqual([browserId, neighborId])
+  expect(listed.tools.find(tool => tool.name === 'browser_discover')?.description).toContain('runRequiresHandoff')
+  expect(discovered.targets.targets).toMatchObject([
+    { id: browserId, control: { owner: 'human' }, runRequiresHandoff: true },
+    { id: neighborId, control: { owner: 'human' }, runRequiresHandoff: false }
+  ])
   expect(discovered.availability).toBe('advertised')
   const input = browserTaskImportInput(browserId, portable())
   const imported = body(await peer.client.callTool({ name: 'browser_call', arguments: { method: 'browser.task.import', params: { browserId, input } } }))
@@ -166,7 +171,7 @@ it('preserves unsupported and disconnect as original service errors, leaves the 
 
 
 it('unmanaged MCP tool JSON cannot manufacture real Profile approval DTOs or replace caller authority before the original RPC ingress', async () => {
-  const f = await fixture(), disposable = await f.profiles.createProfile('Retained Profile'), peer = await mcp(f)
+  const f = await fixture(), disposable = await f.profiles.createProfile('Retained Profile', 'retain-profile', { kind: 'user', id: 'fixture-user', verified: true }), peer = await mcp(f)
   const accepted = vi.spyOn(f.server as any, 'accept') // Observe the real server ingress without replacing it.
   const beforeConnections = accepted.mock.calls.length, beforeRequests = f.seen.length, bytes = await readFile(join(f.root, 'profiles.json'), 'utf8')
   const approval: import('../src/shared/contracts.js').BrowserProfileDeleteApproval = { kind: 'user-confirmed', operation: 'delete-profile', scope: 'profile', profileId: disposable.id }
