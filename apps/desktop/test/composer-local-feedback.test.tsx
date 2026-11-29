@@ -5,6 +5,7 @@ import type { Editor } from '@tiptap/core'
 import { expect, it, vi } from 'vitest'
 import { expandComposerInput, parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
 import { fileUploadRevision } from '@agentmux/core/files'
+import { createWorkspaceLayout } from '@agentmux/layout'
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
@@ -31,6 +32,15 @@ async function pasteImage(bytes: Uint8Array<ArrayBuffer>) {
   const event = new Event('paste', { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'clipboardData', { value: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }], getData: () => '' } })
   await act(async () => dom.container.querySelector('.tiptap')!.dispatchEvent(event))
+}
+
+async function appendToDraft(text: string) {
+  const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!.editor
+  expect(editor.isEditable).toBe(true)
+  await act(async () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+    editor.commands.insertContent(text)
+  })
 }
 
 it('keeps file errors next to the Session draft, retries, and appends every chosen file to the latest draft', async () => {
@@ -62,11 +72,13 @@ it('pasted-image failures are visible locally and retry the same image without l
   expect(dom.draft()).toBe('Keep my draft')
   expect(useAppStore.getState().error).toBeNull()
   expect(retain).not.toHaveBeenCalled()
+  await appendToDraft(' after failure')
   await retryFeedback()
   expect(save).toHaveBeenCalledTimes(2)
   expect(save.mock.calls[1]).toEqual(save.mock.calls[0])
   expect(retain).toHaveBeenCalledExactlyOnceWith({ session: composerSession().control, bytes, mimeType: 'image/png' })
   const input = expandComposerInput(dom.draft()!)
+  expect(input.text).toContain('Keep my draft after failure')
   expect(input.text).toContain('@' + source)
   expect(input.inputImages).toMatchObject([{ upload }])
   expect(failure()).toBeNull()
@@ -84,44 +96,101 @@ it.each(['send', 'queue'] as const)('keeps the current draft and its preparing i
   const original = composerSession(sid)
   const session = action === 'send' ? original : { ...original, status: { ...original.status, state: 'working' as const } }
   useAppStore.setState({ sessions: [session], agentComposerDrafts: { [sid]: 'Keep my draft' } })
-  vi.spyOn(api.ui, 'savePastedImage').mockReturnValue(save.promise)
+  const saved = vi.spyOn(api.ui, 'savePastedImage').mockReturnValue(save.promise)
   const uploaded = vi.spyOn(api.ui, 'retainInputImage').mockReturnValue(retain.promise)
   vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
   vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
-  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_c, _t, id) => promptCarrierWaiting(sid, runId, id))
+  const reply = Promise.withResolvers<ReturnType<typeof promptCarrierWaiting>>()
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockReturnValue(reply.promise)
   const flush = vi.spyOn(useAppStore.getState(), 'flushAgentSteerQueue')
-  if (action === 'queue') flush.mockResolvedValue(undefined)
   await dom.render(<AgentSessionComposer sessionId={sid} />)
-  const send = () => action === 'send' ? dom.click('.composer-send') : act(async () => {
-    dom.container.querySelector('.tiptap')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
-  })
+  const send = () => action === 'send' ? dom.click('.composer-send') : dom.press('Enter', {}, dom.container.querySelector<HTMLElement>('.tiptap')!)
   await pasteImage(bytes)
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith({ bytes, extension: 'png' }))
+  expect(uploaded).not.toHaveBeenCalled()
   expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toContain('Preparing image attachment')
   await send()
   expect(dom.draft(sid)).toBe('Keep my draft')
   expect(submit).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentSteerQueues[sid]).toBeUndefined()
 
+  await appendToDraft(' while saving')
   await act(async () => save.resolve(path))
-  await vi.waitFor(() => expect(uploaded).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(uploaded).toHaveBeenCalledExactlyOnceWith({ session: session.control, bytes, mimeType: 'image/png' }))
   await send()
-  expect(dom.draft(sid)).toBe('Keep my draft')
+  expect(dom.draft(sid)).toBe('Keep my draft while saving')
   expect(submit).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentSteerQueues[sid]).toBeUndefined()
 
+  await appendToDraft(' and uploading')
   await act(async () => retain.resolve({ upload, observation: 'confirmed' }))
-  expect(expandComposerInput(dom.draft(sid)!).inputImages).toMatchObject([{ upload }])
+  const { text, inputImages } = expandComposerInput(dom.draft(sid)!)
+  expect(text).toContain('Keep my draft while saving and uploading')
+  expect(inputImages).toHaveLength(1)
+  const image = inputImages[0]!
+  expect(image.upload).toEqual(upload)
+  expect(image.bodyRevision).toBe(fileUploadRevision(new TextEncoder().encode(text)))
+  expect(text.slice(image.start, image.end).trim()).toBe('@' + path)
   expect(submit).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentSteerQueues[sid]).toBeUndefined()
   await send()
   if (action === 'send') {
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
-    expect(submit.mock.calls[0]?.[1]).toContain('Keep my draft')
-    expect(submit.mock.calls[0]?.[1]).toContain(path)
+    // The Store owns the original intent. Echoing the API argument would also accept a misrouted submission.
+    const inFlight = useAppStore.getState()
+    const operationId = inFlight.agentSteerInFlight[sid]!
+    expect(operationId).toBeTruthy()
+    expect(operationId).not.toBe(upload.operationId)
+    expect(inFlight.agentSteerQueues[sid]).toMatchObject([{ operationId, runId, text, inputImages }])
+    const call = submit.mock.calls[0]!
+    expect(call[0]).toMatchObject(session.control)
+    expect(call[1]).toBe(text)
+    expect(call[2]).toBe(operationId)
+    expect(call[12]).toEqual(inputImages)
+    const receipt = promptCarrierWaiting(sid, runId, operationId)
+    await act(async () => reply.resolve(receipt))
+    const settled = useAppStore.getState()
+    expect(settled.agentSteerInFlight[sid]).toBeUndefined()
+    expect(settled.agentSteerQueues[sid]).toMatchObject([
+      { operationId, runId, text, inputImages, status: 'deferred', inputReceipt: receipt }
+    ])
+    expect(submit).toHaveBeenCalledOnce()
   } else {
-    expect(useAppStore.getState().agentSteerQueues[sid]).toMatchObject([{ inputImages: [{ upload }] }])
+    expect(flush).toHaveBeenCalledWith(sid)
+    await flush.mock.results.at(-1)!.value
+    const queue = useAppStore.getState().agentSteerQueues[sid]!
+    expect(queue).toMatchObject([{ runId, text, inputImages, status: 'queued' }])
+    expect(queue[0]!.operationId).toBeTruthy()
+    expect(queue[0]!.operationId).not.toBe(upload.operationId)
     expect(submit).not.toHaveBeenCalled()
   }
+  expect(saved).toHaveBeenCalledOnce()
+  expect(uploaded).toHaveBeenCalledOnce()
   expect(dom.draft(sid)).toBeUndefined()
+})
+
+it('keeps a late preparing image upload out of the next Session and the reopened draft', async () => {
+  const original = composerSession(), neighbor = composerSession('agent-2')
+  useAppStore.setState({ sessions: [original, neighbor], agentComposerDrafts: { 'agent-1': 'Original', 'agent-2': 'Other' } })
+  const bytes = new Uint8Array([1, 2, 3])
+  const upload = Promise.withResolvers<Awaited<ReturnType<typeof api.ui.retainInputImage>>>()
+  vi.spyOn(api.ui, 'savePastedImage').mockResolvedValue(_hygiene_fixturePath('repo/late.png'))
+  const retain = vi.spyOn(api.ui, 'retainInputImage').mockReturnValue(upload.promise)
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await pasteImage(bytes)
+  await vi.waitFor(() => expect(retain).toHaveBeenCalledExactlyOnceWith({ session: original.control, bytes, mimeType: 'image/png' }))
+  await dom.render(<AgentSessionComposer sessionId="agent-2" />)
+  await appendToDraft(' edit')
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await appendToDraft(' later edit')
+  await act(async () => upload.resolve({ observation: 'confirmed', upload: {
+    hostId: 'local', agentSessionId: 'agent-1', expectedRun: { runId: 'run-agent-1' },
+    operationId: 'late-image', name: 'image', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes)
+  } }))
+  expect(dom.draft()).toBe('Original later edit')
+  expect(dom.draft('agent-2')).toBe('Other edit')
+  expect(retain).toHaveBeenCalledOnce()
+  expect(failure()).toBeNull()
 })
 
 it('capture failure stays local, can fail repeatedly, and cancellation preserves the draft', async () => {
@@ -197,28 +266,49 @@ async function launcher() {
   expect(dom.container.querySelector('.tiptap[contenteditable="true"]')).not.toBeNull()
 }
 
-it('keeps the Launcher draft with its preparing image on mouse and keyboard launch', async () => {
+it.each(['mouse', 'keyboard'])('keeps the Launcher draft with its preparing image on %s launch', async route => {
   const path = _hygiene_fixturePath('repo/launcher.png')
+  const bytes = new Uint8Array([1, 2, 3])
   const save = Promise.withResolvers<string>()
-  vi.spyOn(api.ui, 'savePastedImage').mockReturnValue(save.promise)
-  const launch = vi.fn(async (..._args: unknown[]) => null)
-  useAppStore.setState({ launchAgent: launch })
+  const saved = vi.spyOn(api.ui, 'savePastedImage').mockReturnValue(save.promise)
+  const uploaded = vi.spyOn(api.ui, 'retainInputImage')
+  const creation = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.launchAgent>>>()
+  const launch = vi.spyOn(api.sessions, 'launchAgent').mockReturnValue(creation.promise)
+  useAppStore.setState({ layouts: { workspace: createWorkspaceLayout('group', ['launcher']) }, pendingAgentLaunches: {} })
   await launcher()
-  await pasteImage(new Uint8Array([1, 2, 3]))
+  const attempt = () => route === 'mouse' ? dom.click('.launcher-launch-button') :
+    dom.press('Enter', { ctrlKey: !isMacPlatform(), metaKey: isMacPlatform() }, dom.container.querySelector<HTMLElement>('.tiptap')!)
+  await pasteImage(bytes)
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith({ bytes, extension: 'png' }))
   expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toContain('Preparing image attachment')
-  await dom.click('.launcher-launch-button')
-  await act(async () => dom.container.querySelector('.tiptap')!.dispatchEvent(new KeyboardEvent('keydown',
-    { key: 'Enter', ctrlKey: !isMacPlatform(), metaKey: isMacPlatform(), bubbles: true, cancelable: true })))
+  await attempt()
   expect(launch).not.toHaveBeenCalled()
+  expect(useAppStore.getState().pendingAgentLaunches).toEqual({})
   expect(dom.draft('region')).toBe('Launch draft')
 
+  await appendToDraft(' edited')
   await act(async () => save.resolve(path))
-  expect(dom.draft('region')).toContain(path)
+  const { text: prompt, inputImages } = expandComposerInput(dom.draft('region')!)
+  expect(prompt).toContain('Launch draft edited')
+  expect(prompt).toContain('@' + path)
+  expect(inputImages).toEqual([])
+  expect(uploaded).not.toHaveBeenCalled()
   expect(launch).not.toHaveBeenCalled()
-  await dom.click('.launcher-launch-button')
+  expect(useAppStore.getState().pendingAgentLaunches).toEqual({})
+  await attempt()
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce())
+  const request = structuredClone(launch.mock.calls[0]![0])
+  expect(request).toMatchObject({ hostId: 'local', launcher: { tabId: 'launcher', regionId: 'region' }, prompt })
+  expect(request.agentSessionId).toBeTruthy()
+  expect(request.createOperationId).toBeTruthy()
+  const pending = () => useAppStore.getState().pendingAgentLaunches[request.agentSessionId!]!
+  expect(pending().request).toEqual(request)
+  await act(async () => creation.reject(Object.assign(new Error('Launch reply unavailable'), { code: 'TEST_OFFLINE' })))
+  expect(pending().requestIssue?.code).toBe('TEST_OFFLINE')
+  expect(pending().request).toEqual(request)
   expect(launch).toHaveBeenCalledOnce()
-  expect(launch.mock.calls[0]?.[1]).toContain(path)
-  expect(launch.mock.calls[0]?.[1]).toContain('Launch draft')
+  expect(saved).toHaveBeenCalledOnce()
+  expect(uploaded).not.toHaveBeenCalled()
 })
 it('Launcher exposes usable tools without a dead layout toggle; multi-selection keeps all files and intervening edits', async () => {
   let resolve!: (paths: string[]) => void
