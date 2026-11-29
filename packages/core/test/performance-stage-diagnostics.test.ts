@@ -1,12 +1,8 @@
-import { fixturePath } from './helpers/fixture-values.js'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
-import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import { createInputPerformanceRecorder } from '../src/performance-diagnostics.js'
-import type { AgentMuxStoredAgentSession } from '../src/types.js'
+import { flushInput, inputDeferred, liveInputCore } from './helpers/input-correlation.js'
 
-const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
-const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 describe('process-local input diagnostics', () => {
   it('keeps bounded detached evidence, stage times and all category counts without input bodies', async () => {
     let ms = 0
@@ -31,52 +27,47 @@ describe('process-local input diagnostics', () => {
   })
 
   it('observes actual Core FIFO status/native phases, preserves ordered bytes and errors, and never connects for reads', async () => {
-    const stored: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'diagnostic-session', providerId: 'codex', executorId: 'codex',
-      hostId: 'local', workspacePath: fixturePath("synthetic"), run: { runId: 'diagnostic-run' }, retiredRuns: [], hookBindingId: 'synthetic-binding',
-      hookToken: 'synthetic-token', createdAt: 1, updatedAt: 2 }
-    const store = new AgentMuxMemoryAgentSessionStore(); await store.compareAndSwap(null, stored)
-    const client = new AgentMuxClient({ store })
-    const inner = client as any
-    const connect = vi.spyOn(client, 'connectRuntime')
-    expect((await client.clientPerformanceDiagnostics()).input.started).toBe(0)
-    expect(connect).not.toHaveBeenCalled()
-    await inner.registry.load('local'); inner.connected = true; inner.kernel.isConnected = () => true
-    inner.kernel.identity = () => ({ daemonInstanceId: 'synthetic-daemon' })
-    let accepted = 0
-    const run = () => ({ nativeService: null, runId: 'diagnostic-run', lifecycleOperationId: null, program: 'codex', args: [],
-      workspacePath: fixturePath("synthetic"), pid: 123, state: { type: 'running' }, cols: 80, rows: 24, latestOutputBytes: 0,
-      firstAvailableByte: 0, acceptedInputBytes: accepted })
-    const status = deferred<void>(), native = deferred<void>(), sent: string[] = []
-    let statusCalls = 0
-    inner.kernel.status = async () => { if (++statusCalls === 1) await status.promise; return run() }
-    inner.kernel.input = async (_id: string, input: { data: string; expectedByte: number }) => {
-      sent.push(input.data)
-      if (sent.length === 1) await native.promise
-      if (input.data === 'failure') throw new Error('native rejection')
-      expect(input.expectedByte).toBe(accepted)
-      const start = accepted; accepted += Buffer.byteLength(input.data)
-      return { run: run(), appliedByteRange: { startByte: start, endByte: accepted } }
-    }
+    const f = await liveInputCore(), client = f.core
+    const cold = new AgentMuxClient({ store: f.store })
+    const coldConnect = vi.spyOn(cold, 'connectRuntime').mockRejectedValue(new Error('Read attempted a connection'))
+    const stored = client.agentSession('private-agent')
+    // Hosted initialization prepares the Runtime before this observation.
+    const setupConnections = vi.mocked(client.connectRuntime).mock.calls.length
+    const status = inputDeferred(), native = inputDeferred(), capacity = inputDeferred()
+    f.gates.status = status
+    f.gates.native = native
+    f.waitWritable.mockResolvedValueOnce(undefined).mockImplementationOnce(() => capacity.promise)
     try {
+      expect((await cold.clientPerformanceDiagnostics()).input.started).toBe(0)
+      expect(coldConnect).not.toHaveBeenCalled()
+      expect((await client.clientPerformanceDiagnostics()).input.started).toBe(0)
       const one = client.writeAgent({ agentSessionId: stored.agentSessionId, expectedRun: stored.run, data: 'first', source: 'user' })
       const two = client.writeAgent({ agentSessionId: stored.agentSessionId, expectedRun: stored.run, data: '\u001b[1;2R', source: 'terminal-protocol' })
-      await flush()
+      const settled = Promise.allSettled([one, two])
+      await flushInput()
       const waiting = (await client.clientPerformanceDiagnostics()).input
       expect(waiting.active.map(item => item.stage)).toEqual(['current-run', 'queued'])
       expect(waiting.kinds).toMatchObject({ user: 1, protocol: 1 })
-      expect(sent).toEqual([])
-      status.resolve(); await flush()
-      expect((await client.clientPerformanceDiagnostics()).input.active[0]?.stage).toBe('native-input')
-      expect(sent).toEqual(['first'])
-      native.resolve(); await Promise.all([one, two])
-      expect(sent).toEqual(['first', '\u001b[1;2R'])
-      await expect(client.writeAgent({ agentSessionId: stored.agentSessionId, expectedRun: stored.run, data: 'failure', source: 'user' })).rejects.toThrow('native rejection')
+      expect(f.native).not.toHaveBeenCalled()
+      status.resolve(); await flushInput()
+      expect((await client.clientPerformanceDiagnostics()).input.active.map(item => item.stage)).toEqual(['native-input', 'input-capacity'])
+      expect(f.native.mock.calls).toEqual([['first']])
+      // Capacity orders sends. The second send need not wait for the first ACK.
+      capacity.resolve(); await flushInput()
+      expect((await client.clientPerformanceDiagnostics()).input.active.map(item => item.stage)).toEqual(['native-input', 'native-input'])
+      expect(f.native.mock.calls).toEqual([['first'], ['\u001b[1;2R']])
+      native.resolve()
+      expect(await settled).toMatchObject([
+        { status: 'fulfilled', value: { appliedByteRange: { startByte: 0, endByte: 5 } } },
+        { status: 'fulfilled', value: { appliedByteRange: { startByte: 5, endByte: 11 } } }
+      ])
+      await expect(client.writeAgent({ agentSessionId: stored.agentSessionId, expectedRun: stored.run, data: 'failure', source: 'user' })).rejects.toBe(f.originalError)
       expect((await client.clientPerformanceDiagnostics()).input).toMatchObject({ started: 3, completed: 2, failed: 1, pending: 0,
         currentRun: { count: 3 }, nativeInput: { count: 3 } })
       expect((await client.clientPerformanceDiagnostics()).input.recent.at(-1)?.stage).toBe('native-input')
       await client.writeAgent({ agentSessionId: stored.agentSessionId, expectedRun: stored.run, data: '', source: 'user' })
       await client.writeAgent({ agentSessionId: stored.agentSessionId, expectedRun: stored.run, data: new Uint8Array(), source: 'terminal-protocol' })
-      expect(sent).toHaveLength(3)
+      expect(f.native).toHaveBeenCalledTimes(3)
       expect((await client.clientPerformanceDiagnostics()).input).toMatchObject({ started: 5, completed: 4, failed: 1,
         kinds: { user: 3, protocol: 2, semantic: 0 }, nativeInput: { count: 3 } })
       expect((await client.clientPerformanceDiagnostics()).input.recent.slice(-2).map(entry => entry.bytes)).toEqual([0, 0])
@@ -84,7 +75,10 @@ describe('process-local input diagnostics', () => {
       await client.writeAgent({ agentSessionId: stored.agentSessionId, expectedRun: stored.run, data: '\u001b[<0;10;20Mtext', source: 'user' })
       expect((await client.clientPerformanceDiagnostics()).input).toMatchObject({ kinds: { mouse: 1, user: 4, protocol: 2 } })
       expect((await client.clientPerformanceDiagnostics()).input.recent.slice(-2).map(entry => entry.kind)).toEqual(['mouse', 'user'])
-      expect(connect).not.toHaveBeenCalled()
-    } finally { native.resolve(); status.resolve(); await client.dispose() }
+      expect(f.received.map(({ data, startByte }) => [data, startByte])).toEqual([
+        ['first', 0], ['\u001b[1;2R', 5], ['failure', 11], ['\u001b[<0;10;20M', 11], ['\u001b[<0;10;20Mtext', 22]
+      ])
+      expect(client.connectRuntime).toHaveBeenCalledTimes(setupConnections)
+    } finally { capacity.resolve(); native.resolve(); status.resolve(); await cold.dispose(); await f.dispose() }
   })
 })
