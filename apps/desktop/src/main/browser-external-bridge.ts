@@ -70,7 +70,7 @@ export class ExternalBrowserBridge {
   private readonly observers = new Map<string, Set<(event: ExternalBrowserEvent) => void>>()
   private readonly availability = new Map<string, Set<() => void>>()
   private readonly readyPromise: Promise<void>
-  private refreshing?: Promise<void>
+  private refreshing: Promise<void> | undefined
   private saveTail: Promise<void> = Promise.resolve()
   private server: Server | null = null
   private sockets: WebSocketServer | null = null
