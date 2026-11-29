@@ -18,6 +18,13 @@ const key = (hostId: string, id: string) => JSON.stringify([hostId, id])
 const describe = (value: unknown) => value instanceof Error ? value.message : String(value)
 const principal = { kind: 'user' as const, id: 'local-user:' + (process.getuid?.() ?? 'current') }
 
+function register(index: Map<string, Set<string>>, id: string, goalId: string) {
+  const goals = index.get(id) ?? new Set<string>()
+  if (goals.has(goalId)) return
+  goals.add(goalId); index.set(id, goals)
+  return () => { goals.delete(goalId); if (!goals.size) index.delete(id) }
+}
+
 /** Re-evaluate the same Ticket rule at registration and on the latest durable Goal. */
 export function currentResponsibilityWork(goal: Demand) {
   const dispatches = goal.dispatches ?? []
@@ -48,7 +55,7 @@ export class GoalResponsibilityOwner {
   private disposed = false
   private startupIssue: string | undefined
   private revision = -1
-  private readonly indexed = new Map<string, () => void>()
+  private readonly indexed = new Map<string, { remove(): void; supervisorRun?: { id: string; release: (() => void) | undefined } }>()
   constructor(private readonly demands: DemandStore, private readonly runtime: GoalResponsibilityRuntime,
     private readonly read: (goalId: string, context: AgentMuxRpcCallContext, purpose: 'refresh' | 'handoff') => Promise<Pick<GoalDelegationResult, 'responsibility'>>,
     private readonly changed: (goalIds: string[]) => void) {}
@@ -68,15 +75,15 @@ export class GoalResponsibilityOwner {
     this.revision = snapshot.revision
     let deadlinesChanged = false
     for (const [goalId, goal] of records) {
-      this.indexed.get(goalId)?.(); this.indexed.delete(goalId)
+      const previous = this.indexed.get(goalId)
+      previous?.supervisorRun?.release?.(); previous?.remove(); this.indexed.delete(goalId)
       if (!goal) { this.versions.delete(goalId); this.observations.delete(goalId); deadlinesChanged = this.deadlines.delete(goalId) || deadlinesChanged; continue }
       const removals: Array<() => void> = []
-      const add = (index: Map<string, Set<string>>, id: string, goalId: string) => {
-        const set = index.get(id) ?? new Set<string>(); if (set.has(goalId)) return
-        set.add(goalId); index.set(id, set)
-        removals.push(() => { const current = index.get(id)!; current.delete(goalId); if (!current.size) index.delete(id) })
+      const add = (index: Map<string, Set<string>>, id: string) => {
+        const release = register(index, id, goalId)
+        if (release) removals.push(release)
       }
-      this.indexed.set(goalId, () => { for (const remove of removals) remove() })
+      this.indexed.set(goalId, { remove: () => { for (const remove of removals) remove() } })
       const version = demandResponsibilityScope(goal), changed = this.versions.get(goal.id) !== version
       this.versions.set(goal.id, version)
       const work = goal.status === 'done' || goal.status === 'cancelled' ? undefined : currentResponsibilityWork(goal)
@@ -85,13 +92,21 @@ export class GoalResponsibilityOwner {
       if (!work || !refs.length && !goal.delegations?.length) { this.observations.delete(goal.id); deadlinesChanged = this.deadlines.delete(goal.id) || deadlinesChanged; continue }
       for (const ref of refs) {
         if ('target' in ref) continue // Full qualified records remain in read(); no immediate Host/SID event alias exists.
-        add(this.sessions, key(ref.hostId, ref.agentSessionId), goal.id); add(this.runs, key(ref.hostId, ref.runId), goal.id); add(this.hosts, ref.hostId, goal.id)
+        add(this.sessions, key(ref.hostId, ref.agentSessionId)); add(this.runs, key(ref.hostId, ref.runId)); add(this.hosts, ref.hostId)
       }
-      for (const delegation of work.delegations) add(this.sources, key(delegation.hostId, delegation.sourceMessageId), goal.id)
-      if (typeof goal.supervisorSessionId === 'string') add(this.managers, goal.supervisorSessionId, goal.id)
+      for (const delegation of work.delegations) add(this.sources, key(delegation.hostId, delegation.sourceMessageId))
+      if (typeof goal.supervisorSessionId === 'string') add(this.managers, goal.supervisorSessionId)
+      if (!changed && previous?.supervisorRun) this.watchSupervisorRun(goalId, previous.supervisorRun.id)
       if (changed) queueMicrotask(() => { void this.refresh(goal.id) })
     }
     if (deadlinesChanged) this.schedule()
+  }
+  private watchSupervisorRun(goalId: string, id: string): void {
+    const entry = this.indexed.get(goalId)
+    if (!entry || entry.supervisorRun?.id === id) return
+    entry.supervisorRun?.release?.()
+    // A finite Start or live Ticket may already own this exact Run registration.
+    entry.supervisorRun = { id, release: register(this.runs, id, goalId) }
   }
   private event(hostId: string, event: AgentMuxClientEvent): void {
     const ids = new Set<string>()
@@ -129,6 +144,10 @@ export class GoalResponsibilityOwner {
   private remember(goalId: string, value: GoalResponsibilityObservation): void {
     const before = this.observations.get(goalId)
     if (this.disposed || before && before.observedAt > value.observedAt || this.versions.get(goalId) !== value.scope) return
+    const { agentSessionId, hostId, runId } = value.supervisor
+    // A read gap keeps the last exact wake-up route, never a claim about liveness.
+    if (agentSessionId && hostId && runId && this.managers.get(agentSessionId)?.has(goalId))
+      this.watchSupervisorRun(goalId, key(hostId, runId))
     const meaning = (observation: GoalResponsibilityObservation | undefined) => observation && JSON.stringify({
       ...observation, observedAt: undefined, executions: observation.executions.map(row => ({ ...row, observation: row.observation && { ...row.observation, observedAt: undefined } })) })
     this.observations.set(goalId, value)
