@@ -31,7 +31,7 @@ import { resolveGoalLoopExecution } from './goal-loop-execution.js'
 import { isGoalSupervisor } from './goal-supervisor-identity.js'
 import type { DemandAlignmentConfirmer } from '@agentmux/demand/goals'
 import { createHostAutomation, type HostAutomationOptions } from './automation-owner.js'
-import { unsubmittedGoalInitial, waitingGoalInitial } from './continuous-progress-loop-manager.js'
+import { heldGoalInput, unsubmittedGoalInitial, waitingGoalInitial } from './continuous-progress-loop-manager.js'
 import { createGoalParticipationOwner } from './goal-participation-owner.js'
 import { createGoalApprovalOwner } from './goal-approval-owner.js'
 import { admittedDemandParticipation } from './demand-participation.js'
@@ -162,18 +162,21 @@ export function createHostGoals(options: HostAutomationOptions & {
     return result.agentSessionId === target.agentSessionId && result.occupation?.runId === target.runId && result.occupation.state === 'clear'
   }
   delegations.inputClear = inputClear
-  delegations.workflowBudget = async (goalId, intent) => {
+  delegations.workflowBudget = async (goalId, intent, heldInput) => {
     const loop = (await progress.listGoals(goalId)).find(item => item.loopId === intent.workflowLoopId)
-    if (loop?.status !== 'active' || loop.hostId !== intent.hostId || loop.agentSessionId !== intent.ownerAgentSessionId ||
-        loop.taskSource?.kind !== 'goal' || loop.taskSource.alignmentRevision !== intent.alignmentRevision)
+    const authorized = loop && (heldInput === undefined ? loop.status === 'active'
+      : heldGoalInput(loop) === heldInput && intent.operationId !== heldInput && intent.workerAgentSessionId !== loop.agentSessionId)
+    if (!authorized || loop.hostId !== intent.hostId || loop.agentSessionId !== intent.ownerAgentSessionId ||
+        loop.taskSource?.kind !== 'goal' || loop.taskSource.goalId !== goalId || loop.taskSource.alignmentRevision !== intent.alignmentRevision)
       throw new AgentMuxError('This workflow attempt does not name the active original Goal continuation. Inspect that Goal and its original input; manual work remains available.', 'CONTROL_REQUEST_CONFLICT')
     const observed = await runtime.observeGoalAgent(intent.hostId, intent.ownerAgentSessionId)
     const destination = resolveGoalLoopExecution(loop, observed.session)
     if (destination.state !== 'ready' || destination.destination.runId !== intent.ownerRunId)
       throw new AgentMuxError('This workflow attempt does not name the current Run of the original Goal Supervisor.', 'CONTROL_REQUEST_CONFLICT')
-    return readGoalWorkflowBudget(options.configurationPath).catch(() => {
+    const budget = await readGoalWorkflowBudget(options.configurationPath).catch(() => {
       throw new AgentMuxError('The saved Workflow budget is unconfirmed. Inspect Goals → Workflows before a new automatic dispatch; original work remains available.', 'CONTROL_UNAVAILABLE')
     })
+    return heldInput === undefined ? budget : { ...budget, heldWorkRound: loop.taskSource.workRound ?? 0 }
   }
   const readDelegations = (goalId: string, context: AgentMuxRpcCallContext) => delegations.call('goal.delegations', { goalId }, context, { actor: person })
   const reportInbox = createGoalReportInbox(runtime)

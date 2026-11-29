@@ -1,6 +1,6 @@
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { Demand } from '@agentmux/demand/types'
-import { currentGoalGrounding } from '@agentmux/demand/goal-grounding'
+import { currentGoalGrounding, goalScopeReview, goalPlanNeedsResult } from '@agentmux/demand/goal-grounding'
 import { goalPlanReviewState, goalWorkEnded, isDemandEvidenceReference } from '@agentmux/demand/goals'
 import { createHash } from 'node:crypto'
 import { goalTicketStep, type GoalTicketStep } from '@agentmux/demand/goal-patrol'
@@ -78,7 +78,7 @@ export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskS
   if (goal.plan) {
     const projection = projectGoalPlan(goal.plan, goal.delegations ?? [], goal.alignment.criteria, undefined, goal.alignment.revision)
     const progress = prefix + `plan r${projection.revision} ${projection.done}/${projection.total} done; `
-    if (!projection.total || projection.done !== projection.total)
+    if (!goalPlanNeedsResult(goal, projection))
       return decideGoalPlanProgress(progress, goal, projection, source, supervisorHostId, observation, lastRecovery)
     if (currentGoalWorkStatus(goal, projection) === 'in_progress')
       return { action: 'continue', reason: progress + 'independent execution still needs attention. Inspect its original responsibility.' }
@@ -151,17 +151,18 @@ function executionFeedback(observation: GoalResponsibilityObservation | undefine
 }
 
 const priority: Record<GoalTicketStep['kind'] | Intervention['kind'], number> = {
-  'inspect-report': 0, recover: 3, 'inspect-input': 7,
+  'review-scope': 4, 'inspect-report': 0, recover: 3, 'inspect-input': 7,
   collect: 0, 'inspect-review': 1, review: 2, rework: 3, reconcile: 4, dispatch: 5, assign: 6, claim: 7, observe: 8, wait: 9,
 }
 
 /** Freeze only references from the qualifying snapshot. Keep plan order and identify one first action. */
 function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projection: GoalPlanProjection, source: GoalSource, supervisorHostId?: string,
   observation?: GoalResponsibilityObservation, lastRecovery?: string): GoalProgressDecision {
+  const scope = goalScopeReview(goal, projection)
   const feedback = executionFeedback(observation, goal)
   const latest = latestDemandProgress(goal)
   const nodes = projection.nodes.flatMap(item => {
-    let next: GoalTicketStep | Intervention | undefined = goalTicketStep(goal, item, latest)
+    let next: GoalTicketStep | Intervention | undefined = goalTicketStep(goal, item, latest, scope)
     if (!next) return []
     const attempt = item.delegation
     if (attempt && (next.kind === 'observe' || next.kind === 'wait' && next.phase !== 'handed-off')) {
@@ -184,13 +185,15 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
       ? `remaining nodes wait on cancelled dependencies (${waiting.join(', ')}). Revise the plan to move them.`
       : 'No active Tickets. Review the original plan.') }
   }
-  // A confirmed recovery request must not keep winning over independent ready work.
-  const recoveries = nodes.filter(item => item.next.kind === 'recover')
+  // One confirmed request for a given failure or scope must leave room for independent work.
+  const recoveries = nodes.filter(item => item.next.kind === 'recover' || item.next.kind === 'review-scope')
   const goalRecoveryCheck = recoveries.length ? createHash('sha256').update(JSON.stringify([source.goalId, source.workRound ?? 0,
     source.alignmentRevision, recoveries.map(item => JSON.stringify([item.id, item.next])).sort()
   ])).digest('hex') : undefined
   const available = goalRecoveryCheck && goalRecoveryCheck === lastRecovery
-    ? nodes.filter(item => item.next.kind !== 'recover' && item.next.kind !== 'wait') : nodes
+    ? nodes.filter(item => item.next.kind !== 'recover' && item.next.kind !== 'review-scope' && item.next.kind !== 'wait') : nodes
+  if (!available.length && recoveries[0]?.next.kind === 'review-scope')
+    return { action: 'pause', pauseReason: 'goal-wait', reason: prefix + 'Review the existing Goal evidence for Ticket ' + recoveries[0].id + ' before assigning more work.' }
   if (!available.length)
     return { action: 'pause', pauseReason: 'goal-wait', reason: prefix + 'Recovery requested for Ticket ' + recoveries[0]!.id +
       '. Inspect the original attempt, recover its Session or explicitly transfer responsibility. Independent work resumes on change.' }

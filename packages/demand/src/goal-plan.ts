@@ -59,7 +59,9 @@ export type GoalTicketRecheck = { nodeId: string } & (
   | { kind: 'delivery-lost'; delegationOperationId: string; completionHash: string }
   | { kind: 'execution-ended' | 'takeover'; delegationOperationId: string; workerRunId: string })
 export type GoalRecheckReceipt = { target: GoalTicketRecheck; ended?: 'exited' | 'interrupted'; affected: { nodeId: string; delegationOperationId: string }[] }
-export type GoalPlanRevisionRecord = { recheck?: GoalRecheckReceipt; explanation?: GoalPlanRevisionExplanation; operationId: string; revision: number; author: GoalPlanReviewer; revisedAt: number; change?: GoalPlanAssignmentChange; claim?: GoalPlanClaim; changedNodes?: string[]; requestHash?: string; createdTickets?: GoalTicketProof[]; proposals?: GoalPlanProposalReceipt[] }
+type GoalScopeSource = { submissionId: string; workRound: number }
+export type GoalScopeReview = GoalScopeSource & { nodeIds: string[] }
+export type GoalPlanRevisionRecord = { retiredFor?: GoalScopeSource; recheck?: GoalRecheckReceipt; explanation?: GoalPlanRevisionExplanation; operationId: string; revision: number; author: GoalPlanReviewer; revisedAt: number; change?: GoalPlanAssignmentChange; claim?: GoalPlanClaim; changedNodes?: string[]; requestHash?: string; createdTickets?: GoalTicketProof[]; proposals?: GoalPlanProposalReceipt[] }
 export type GoalPlan = {
   revision: number
   /** The Goal proposal version the node criteria were written against. */
@@ -70,9 +72,10 @@ export type GoalPlan = {
   history: GoalPlanRevisionRecord[]
 }
 export type GoalPlanRevisionInput = { operationId: string; alignmentRevision: number; proposals?: GoalPlanProposal[]; explanation?: GoalPlanRevisionExplanation } & (
-  { expectedRevision: number; nodes: GoalPlanNodeInput[]; appendNodes?: never; recheck?: never } |
-  { appendNodes: GoalPlanNodeInput[]; expectedRevision?: never; nodes?: never; recheck?: never } |
-  { expectedRevision: number; recheck: GoalTicketRecheck; explanation: GoalPlanRevisionExplanation; nodes?: never; appendNodes?: never; proposals?: never })
+  { expectedRevision: number; nodes: GoalPlanNodeInput[]; appendNodes?: never; recheck?: never; retire?: never } |
+  { appendNodes: GoalPlanNodeInput[]; expectedRevision?: never; nodes?: never; recheck?: never; retire?: never } |
+  { expectedRevision: number; retire: GoalScopeReview; explanation: GoalPlanRevisionExplanation; recheck?: never; nodes?: never; appendNodes?: never; proposals?: never } |
+  { expectedRevision: number; retire?: never; recheck: GoalTicketRecheck; explanation: GoalPlanRevisionExplanation; nodes?: never; appendNodes?: never; proposals?: never })
 
 function object(value: unknown, label: string, keys: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`)
@@ -312,7 +315,7 @@ export function parseGoalPlan(value: unknown, source?: { goalId: string; delegat
   if (new Set(reviews.map(review => review.operationId)).size !== reviews.length) throw new Error('plan reviews repeat an operation')
   if (reviews.some(review => !ids.has(review.nodeId))) throw new Error('plan review names an absent node')
   const history = data.history.map(value => {
-    const item = object(value, 'plan revision record', ['operationId', 'revision', 'author', 'revisedAt', 'change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation', 'recheck'], ['change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation', 'recheck'])
+    const item = object(value, 'plan revision record', ['operationId', 'revision', 'author', 'revisedAt', 'change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation', 'recheck', 'retiredFor'], ['change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation', 'recheck', 'retiredFor'])
     const change = item.change === undefined ? undefined : parseAssignmentChange(item.change)
     const claim = item.claim === undefined ? undefined : object(item.claim, 'plan claim', ['token', 'basis', 'predecessors', 'proof'])
     const changedNodes = item.changedNodes === undefined ? undefined : identities(item.changedNodes, 'plan changed nodes')
@@ -328,6 +331,11 @@ export function parseGoalPlan(value: unknown, source?: { goalId: string; delegat
     const proposals = (item.proposals as unknown[] | undefined)?.map(proposalReceipt)
     const explanation = item.explanation === undefined ? undefined : revisionExplanation(item.explanation)
     const recheck = item.recheck === undefined ? undefined : recheckReceipt(item.recheck, ids)
+    const retiredFor = item.retiredFor === undefined ? undefined : scopeSource(object(item.retiredFor, 'scope source', ['submissionId', 'workRound']))
+    if (retiredFor && (!changedNodes?.length ||
+        changedNodes.some(id => !ids.has(id)) || !item.requestHash || !explanation?.evidence?.length ||
+        !explanation.evidence.every(isDemandEvidenceReference) || recheck || createdTickets || proposals || change))
+      throw new Error('A scope decision needs its original Goal report, Tickets and evidence.')
     if (recheck && (!explanation?.evidence?.length || createdTickets || proposals || !item.requestHash || change ||
         !changedNodes || changedNodes.length !== (recheck.affected.length || 1) ||
         changedNodes.some((id, i) => id !== (recheck.affected[i]?.nodeId ?? recheck.target.nodeId))))
@@ -340,6 +348,7 @@ export function parseGoalPlan(value: unknown, source?: { goalId: string; delegat
     if (proof && (proof.record.kind !== 'claim' || proof.record.ticketId !== change?.nodeId || proof.record.operationId !== item.operationId))
       throw new Error('Goal Ticket claim proof belongs to another operation or Ticket')
     return { operationId: identity(item.operationId, 'plan revision operationId'), revision: positive(item.revision, 'plan revision'),
+      ...(retiredFor ? { retiredFor } : {}),
       ...(recheck ? { recheck } : {}), ...(change ? { change } : {}), ...(changedNodes ? { changedNodes } : {}), ...(explanation ? { explanation } : {}),
       ...(createdTickets ? { createdTickets } : {}), ...(proposals ? { proposals } : {}),
       ...(typeof item.requestHash === 'string' ? { requestHash: item.requestHash } : {}),
@@ -354,7 +363,27 @@ export function parseGoalPlan(value: unknown, source?: { goalId: string; delegat
   return plan
 }
 
+function scopeSource(data: Record<string, unknown>): GoalScopeSource {
+  if (!isObjectId(data.submissionId)) throw new Error('Name the original Goal report.')
+  return { submissionId: data.submissionId, workRound: count(data.workRound, 'Goal work round') }
+}
+
+function parseScopeReview(value: unknown): GoalScopeReview {
+  const data = object(value, 'Goal scope review', ['submissionId', 'workRound', 'nodeIds'])
+  const nodeIds = identities(data.nodeIds, 'scope review Tickets')
+  if (!nodeIds.length) throw new Error('Name at least one Ticket.')
+  return { ...scopeSource(data), nodeIds }
+}
+
 export function parseGoalPlanRevisionInput(value: unknown): GoalPlanRevisionInput {
+  if (value && typeof value === 'object' && Object.hasOwn(value, 'retire')) {
+    const data = object(value, 'scope decision', ['operationId', 'expectedRevision', 'alignmentRevision', 'retire', 'explanation'])
+    const explanation = revisionExplanation(data.explanation)
+    if (!explanation.evidence?.length || !explanation.evidence.every(isDemandEvidenceReference))
+      throw new Error('Identify the replacement work in explanation.evidence.')
+    return { operationId: identity(data.operationId, 'scope operation'), expectedRevision: positive(data.expectedRevision, 'expectedRevision'),
+      alignmentRevision: positive(data.alignmentRevision, 'alignmentRevision'), retire: parseScopeReview(data.retire), explanation }
+  }
   if (value && typeof value === 'object' && Object.hasOwn(value, 'recheck')) {
     const data = object(value, 'plan recheck', ['operationId', 'expectedRevision', 'alignmentRevision', 'recheck', 'explanation'])
     const explanation = revisionExplanation(data.explanation)
@@ -564,7 +593,7 @@ export function projectGoalPlan(plan: GoalPlan, delegations: readonly DemandDele
 export type GoalPlanStateAttempt = { delegationOperationId: string; reported: boolean }
 export type GoalPlanStateNode = { id: string; state: GoalPlanNodeState; column: number; attempts: number; staleCriteria: string[]; unknown: GoalPlanUnknownReason[]; attempt: GoalPlanStateAttempt | null; claimToken?: string }
 /** The read-only form of the derivation that the Goal owner returns with its plan. */
-export type GoalPlanState = { revision: number; done: number; total: number; next: string[]; nodes: GoalPlanStateNode[] }
+export type GoalPlanState = { scopeReview?: GoalScopeReview; revision: number; done: number; total: number; next: string[]; nodes: GoalPlanStateNode[] }
 
 export type GoalPlanAttemptState = GoalPlanNodeState | 'previous'
 
@@ -592,7 +621,7 @@ export function goalPlanState(projection: GoalPlanProjection): GoalPlanState {
  * delegations it accompanies.
  */
 export function parseGoalPlanState(value: unknown, plan: GoalPlan, delegations: readonly DemandDelegation[]): GoalPlanState {
-  const data = object(value, 'plan state', ['revision', 'done', 'total', 'next', 'nodes'])
+  const data = object(value, 'plan state', ['revision', 'done', 'total', 'next', 'nodes', 'scopeReview'], ['scopeReview'])
   if (data.revision !== plan.revision) throw new Error('plan state describes another plan revision')
   if (!Array.isArray(data.nodes) || data.nodes.length !== plan.nodes.length) throw new Error('plan state must describe every plan node')
   const nodes = data.nodes.map((value, index): GoalPlanStateNode => {
@@ -622,7 +651,12 @@ export function parseGoalPlanState(value: unknown, plan: GoalPlan, delegations: 
   if (next.some(id => !plan.nodes.some(node => node.id === id))) throw new Error('plan state next names a node outside the plan')
   const done = count(data.done, 'plan state done'), total = count(data.total, 'plan state total')
   if (done > total || total > plan.nodes.length) throw new Error('plan state counts exceed its nodes')
-  return { revision: plan.revision, done, total, next, nodes }
+  const scopeReview = data.scopeReview === undefined ? undefined : parseScopeReview(data.scopeReview)
+  if (scopeReview) {
+    const available = new Set(nodes.filter(row => !row.attempts && (row.state === 'ready' || row.state === 'waiting')).map(row => row.id))
+    if (scopeReview.nodeIds.some(id => !available.has(id))) throw new Error('Scope review must name unused Tickets in the current plan.')
+  }
+  return { revision: plan.revision, done, total, next, nodes, ...(scopeReview ? { scopeReview } : {}) }
 }
 
 /** Prepared attempts occupy the worker until the original report arrives. */

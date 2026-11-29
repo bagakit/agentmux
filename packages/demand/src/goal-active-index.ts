@@ -6,7 +6,7 @@ import { goalPlanWorkRoles, type GoalPlanWorkRole } from './relations.js'
 import { delegationWorkerHostId, type GoalPlanPredecessor } from './delegations.js'
 import { goalTicketStep, type GoalTicketStep } from './goal-patrol.js'
 import { currentGoalWorkStatus, latestDemandProgress } from './responsibility.js'
-import { currentGoalGrounding } from './goal-grounding.js'
+import { currentGoalGrounding, goalScopeReview, goalPlanNeedsResult } from './goal-grounding.js'
 import { goalCloseoutHandoff } from './discussion.js'
 import { goalPlanReviewState } from './goals.js'
 
@@ -36,10 +36,12 @@ function activePlan(goal: Demand): GoalActivePlan | null {
   const plan = goal.plan
   const projection = projectGoalPlan(plan, goal.delegations ?? [], goal.alignment?.criteria ?? [], undefined, goal.alignment?.revision)
   const latest = latestDemandProgress(goal)
+  const scope = goalScopeReview(goal, projection)
   const nodes = projection.nodes.flatMap((row): GoalActiveNode[] => {
     const { node, state, unknown, predecessors, delegation, claimBasis, claimOpeningOperationId } = row
     if (state === 'done' || state === 'cancelled' || state === 'waiting') return []
-    const action = goalTicketStep(goal, row, latest)!
+    const action = goalTicketStep(goal, row, latest, scope)
+    if (!action) return []
     const executor = node.executor ?? (delegation && { hostId: delegationWorkerHostId(delegation), agentSessionId: delegation.workerAgentSessionId })
     return [{ nodeId: node.id, title: node.title, state, unknown, predecessors, next: action.kind,
       ...(executor ? { executor } : {}),
@@ -48,7 +50,7 @@ function activePlan(goal: Demand): GoalActivePlan | null {
   })
   const { done, total } = projection
   let resultState: GoalActivePlan['resultState']
-  if (total && done === total && currentGoalWorkStatus(goal, projection) === 'in_review') {
+  if (goalPlanNeedsResult(goal, projection) && currentGoalWorkStatus(goal, projection) === 'in_review') {
     const result = currentGoalGrounding(goal, projection)
     const review = goalPlanReviewState('in_review', goal.alignment, result)
     const handoff = review === 'awaiting-acceptance' && !result?.checks.some(check => check.outcome === 'gap')
@@ -62,7 +64,7 @@ function activePlan(goal: Demand): GoalActivePlan | null {
 }
 
 // The cache is disposable. A stale shape takes the existing index repair path, never a change to a Goal.
-const projectionKey = (generation: string) => 'ticket-progress:' + generation
+const projectionKey = (generation: string) => 'ticket-scope-review:' + generation
 
 /** Only a projection of the original snapshot. A generation is published in the same transaction as its rows. */
 export class GoalActiveIndex {

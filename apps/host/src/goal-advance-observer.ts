@@ -22,6 +22,7 @@ export type GoalAdvancePort = {
   reportInbox?: GoalReportInbox
 }
 const advanceSteps: Record<AdvanceScope['first']['kind'], { title: string; instruction: string }> = {
+  'review-scope': { title: 'Review existing work', instruction: renderAmuxProtocol('goal-task', 'review-scope') },
   assign: { title: 'Assign Ticket', instruction: 'Check for existing delivery, then name an executor or open claim on this ready Ticket.' },
   dispatch: { title: 'Dispatch Ticket', instruction: 'Check for existing delivery, then dispatch this ready Ticket to its recorded executor.' },
   rework: { title: 'Coordinate rework', instruction: 'Read the original review and coordinate rework in this Ticket’s thread.' },
@@ -220,7 +221,7 @@ export class GoalAdvanceObserver {
     const note = renderAmuxProtocol('goal-task', 'advance', { ...links, operation: operationId,
       headline: step.title + ' · ' + title.replace(/\s+/gu, ' ').trim(),
       alignment: String(scope.alignmentRevision), plan: String(scope.planRevision),
-      basis: action.attempt ? 'Original attempt ' + action.attempt + (typeof action.basis === 'string' ? ', delivery ' + action.basis : '')
+      basis: action.kind === 'review-scope' ? String(action.basis) : action.attempt ? 'Original attempt ' + action.attempt + (typeof action.basis === 'string' ? ', delivery ' + action.basis : '')
         : 'The original plan records this Ticket as ready.',
       step: step.instruction })
     signal.throwIfAborted()

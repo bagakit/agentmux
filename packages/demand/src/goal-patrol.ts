@@ -1,3 +1,4 @@
+import { goalScopeReview } from './goal-grounding.js'
 import type { Demand, DemandStatus } from './demand-types.js'
 import { alignmentConfirmationIssue, parseAlignment, parseGroundingProposal, type DemandAlignment, type DemandGroundingProposal } from './goals.js'
 import { delegationWorkerHostId, goalAllowsDelegation } from './delegations.js'
@@ -151,6 +152,7 @@ export function goalAdvancementAuthority(goal: GoalPatrolFacts) {
 type TicketProgressIndex = ReturnType<typeof latestDemandProgress>
 type DeliveryStep = { delegationOperationId: string; deliveryHash: string }
 export type GoalTicketStep =
+  | { kind: 'review-scope'; submissionId: string }
   | { kind: 'assign' } | { kind: 'claim' } | { kind: 'rework' } | { kind: 'observe' }
   | { kind: 'dispatch'; executor: GoalPlanExecutor; predecessors: NonNullable<GoalPlanNodeProjection['predecessors']> }
   | (DeliveryStep & { kind: 'collect'; replyMessageId: string })
@@ -166,7 +168,9 @@ function ticketProgress(delegation: GoalPlanNodeProjection['delegation'], latest
 
 /** Describe the next step on this attempt. Each caller retains its own input and delegation authority. */
 export function goalTicketStep(goal: Pick<Demand, 'alignment' | 'supervisorSessionId'>,
-  { state, node, delegation, predecessors, unknown }: GoalPlanNodeProjection, latest: TicketProgressIndex): GoalTicketStep | undefined {
+  { state, node, delegation, predecessors, unknown }: GoalPlanNodeProjection, latest: TicketProgressIndex,
+  scope?: ReturnType<typeof goalScopeReview>): GoalTicketStep | undefined {
+  if (scope?.nodeIds.has(node.id)) return { kind: 'review-scope', submissionId: scope.submissionId }
   if (state === 'done' || state === 'cancelled' || state === 'waiting') return
   if (state === 'unknown') return { kind: 'reconcile', reasons: unknown }
   if (state === 'ready') {
@@ -187,7 +191,7 @@ export function goalTicketStep(goal: Pick<Demand, 'alignment' | 'supervisorSessi
   return request ? { kind: 'inspect-review', ...delivery, workflowReviewOperationId: request.operationId } : { kind: 'review', ...delivery }
 }
 
-type GoalAdvanceAction = { nodeId: string; kind: 'assign' | 'dispatch' | 'rework' | 'collect' | 'review'; basis: string | readonly unknown[]; attempt: string | null }
+type GoalAdvanceAction = { nodeId: string; kind: 'review-scope' | 'assign' | 'dispatch' | 'rework' | 'collect' | 'review'; basis: string | readonly unknown[]; attempt: string | null }
 /** The original business work which can use a Supervisor input window. Acknowledgements are not progress. */
 export function goalAdvancement(goal: GoalPatrolFacts) {
   const authority = goalAdvancementAuthority(goal)
@@ -198,9 +202,11 @@ export function goalAdvancement(goal: GoalPatrolFacts) {
   for (const entry of plan.history) for (const id of entry.changedNodes ?? []) definitionOperations.set(id, entry.operationId)
   const current = projectGoalPlan(plan, goal.delegations ?? [], alignment.criteria, undefined, alignment.revision)
   const supervisor = { hostId, agentSessionId: supervisorSessionId }
+  const scope = goalScopeReview(goal, current)
   const actions = current.nodes.flatMap<GoalAdvanceAction>(item => {
     const { node, delegation, predecessors } = item
-    const step = goalTicketStep(goal, item, latest)
+    const step = goalTicketStep(goal, item, latest, scope)
+    if (step?.kind === 'review-scope') return [{ nodeId: node.id, kind: step.kind, basis: step.submissionId, attempt: null }]
     if (step?.kind === 'collect' || step?.kind === 'review' || step?.kind === 'inspect-review') {
       if (step.kind === 'collect' && delegation?.attention) return [] // The earlier delivery reminder retains its original responsibility.
       return [{ nodeId: node.id, kind: step.kind === 'collect' ? 'collect' : 'review', basis: step.deliveryHash,
@@ -219,7 +225,7 @@ export function goalAdvancement(goal: GoalPatrolFacts) {
   })
   // Finish existing deliveries before dispatching new work. Preserve plan order in the deduplication basis.
   const first = actions.find(action => action.kind === 'collect') ?? actions.find(action => action.kind === 'review') ??
-    actions.find(action => action.kind === 'rework') ?? actions[0]
+    actions.find(action => action.kind === 'rework') ?? actions.find(action => action.kind === 'review-scope') ?? actions[0]
   if (!first) return
   return { supervisorSessionId, hostId, author, first, actions, planRevision: plan.revision, alignmentRevision: alignment.revision,
     scope: JSON.stringify([goal.id, goal.workRound ?? 0, alignment.revision, alignment.confirmedAt, supervisorSessionId,

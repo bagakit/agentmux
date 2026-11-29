@@ -2,7 +2,7 @@ import type { Demand } from './demand-types.js'
 import { delegationWorkerHostId } from './delegations.js'
 import { demandAgentReferenceKey, parseDemandAgentReference, type DemandSpaceMemberReference } from './agent-reference.js'
 import { qualifiedDemandDispatch, runBoundDemandDispatch } from './dispatch.js'
-import { currentGoalGrounding } from './goal-grounding.js'
+import { currentGoalGrounding, goalPlanNeedsResult } from './goal-grounding.js'
 import type { GoalPlanState } from './goal-plan.js'
 
 /** Business responsibility references original execution; it never owns Runtime state. */
@@ -127,9 +127,9 @@ export const demandExecutionKey = (reference: DemandExecutionReference) => 'targ
   : JSON.stringify([reference.kind, reference.operationId, reference.hostId, reference.agentSessionId, reference.runId])
 
 /** A planned Goal's work phase follows its verified Tickets and independent responsibilities. */
-export function currentGoalWorkStatus(goal: Pick<Demand, 'status' | 'alignment' | 'supervisorSessionId' | 'dispatches' | 'delegations' | 'progressUpdates'>,
+export function currentGoalWorkStatus(goal: Pick<Demand, 'id' | 'workRound' | 'plan' | 'patrols' | 'grounding' | 'acceptedGroundingSource' | 'status' | 'alignment' | 'supervisorSessionId' | 'dispatches' | 'delegations' | 'progressUpdates'>,
   plan: Pick<GoalPlanState, 'done' | 'total'> | undefined): Demand['status'] {
-  if (!plan?.total || goal.status !== 'in_progress' && goal.status !== 'in_review') return goal.status
+  if (!plan || !plan.total && !goalPlanNeedsResult(goal, plan) || goal.status !== 'in_progress' && goal.status !== 'in_review') return goal.status
   return plan.done !== plan.total || hasUnresolvedIndependentGoalWork(goal) ? 'in_progress' : 'in_review'
 }
 

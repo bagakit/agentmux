@@ -198,10 +198,16 @@ Read the original direction. Choose the smallest reversible comparison that dist
 {{original}}
 ~~~
 
+## review-scope
+
+~~~text
+Check planState.scopeReview against the current product and the original Goal. Retire only redundant Tickets with evidence. Preserve necessary work and all unresolved attempts.
+~~~
+
 ## continuation
 
 ~~~text
-As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in [goal](../guides/modules/goal.md "amux:ref"). Match existing delivery to its original Ticket before dispatch and at handoff. Check first and each Ticket’s next action against current receipts. Prioritize collection, independent review of the frozen delivery and rework on the original Ticket. Reconcile unknown receipts at the original owner. For dispatch, verify the assigned executor and original predecessor receipts. Advance independent ready Tickets while a blocker is being resolved. For recover, inspect the original Run, reply and saved work first. Prefer recovering its Session. For inspect-report or inspect-input, reconcile only the original operation. Never infer loss from silence. If a linked execution ended without a report, use goal plan revise with an evidenced execution-ended recheck. Only a person can authorize unresolved takeover. For a report based on changed predecessors, retain its delivery and use a dependency-changed recheck. For recheck, read that revision’s evidence and verify the current implementation first. For boundaries, compare actual examples and counterexamples. Add only distinct uncovered work required by current criteria. When execution is complete, use the result handoff in [goal](../guides/modules/goal.md "amux:ref").
+As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in [goal](../guides/modules/goal.md "amux:ref"). For review-scope, verify the independent Goal report and retire only unnecessary work with evidence. Match existing delivery to its original Ticket before dispatch and at handoff. Check first and each Ticket’s next action against current receipts. Prioritize collection, independent review of the frozen delivery and rework on the original Ticket. Reconcile unknown receipts at the original owner. For dispatch, verify the assigned executor and original predecessor receipts. Advance independent ready Tickets while a blocker is being resolved. For recover, inspect the original Run, reply and saved work first. Prefer recovering its Session. For inspect-report or inspect-input, reconcile only the original operation. Never infer loss from silence. If a linked execution ended without a report, use goal plan revise with an evidenced execution-ended recheck. Only a person can authorize unresolved takeover. For a report based on changed predecessors, retain its delivery and use a dependency-changed recheck. For recheck, read that revision’s evidence and verify the current implementation first. For boundaries, compare actual examples and counterexamples. Add only distinct uncovered work required by current criteria. When execution is complete, use the result handoff in [goal](../guides/modules/goal.md "amux:ref").
 
 {{original}}
 ~~~

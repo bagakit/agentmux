@@ -98,7 +98,7 @@ export type GoalDelegationParamsMap = {
   'goal.patrol.report': { goalId: string; patrolOperationId: string; report: DemandPatrolReportInput }
   'goal.plan': GoalPlanTarget & { hostId?: string }
   'goal.plan.active': GoalActivePlanQuery
-  'goal.plan.dispatch': GoalPlanNodeWrite & { expectedRevision: number; workflowLoopId: string }
+  'goal.plan.dispatch': GoalPlanNodeWrite & { expectedRevision: number; workflowLoopId: string; heldInput?: string }
   'goal.plan.assignment': GoalPlanNodeWrite & { expectedRevision: number; assignment: GoalPlanAssignment }
   'goal.plan.claim': GoalPlanNodeWrite & { hostId?: string; claimToken: string }
   'goal.plan.revise': GoalPlanTarget & { revision: GoalPlanRevisionInput }
@@ -106,7 +106,8 @@ export type GoalDelegationParamsMap = {
   'goal.plan.review': { goalId: string; review: GoalPlanReviewInput }
 }
 export function goalDispatchSource(input: GoalDelegationParamsMap['goal.plan.dispatch']): string {
-  return deriveObjectId('goal-workflow-dispatch', JSON.stringify([input.goalId, input.nodeId, input.expectedRevision, input.workflowLoopId, input.operationId]))
+  return deriveObjectId('goal-workflow-dispatch', JSON.stringify([input.goalId, input.nodeId, input.expectedRevision, input.workflowLoopId, input.operationId,
+    ...(input.heldInput === undefined ? [] : [input.heldInput])]))
 }
 
 type GoalReviewInputObservation = { state: 'prepared' | 'confirmed' | 'unknown'; reason: string }
@@ -168,7 +169,7 @@ export function parseGoalDelegationParams<M extends GoalDelegationMethod>(method
   if (method === 'goal.plan' || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.revise' || method === 'goal.plan.dispatch') {
     const keys = ['goalId', 'expectedOwner']
     if (method === 'goal.plan' || method === 'goal.plan.claim') keys.push('hostId')
-    if (method === 'goal.plan.dispatch') keys.push('expectedRevision', 'workflowLoopId')
+    if (method === 'goal.plan.dispatch') keys.push('expectedRevision', 'workflowLoopId', 'heldInput')
     if (method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.dispatch') keys.push('nodeId', 'operationId')
     if (method === 'goal.plan.revise') keys.push('revision')
     if (method === 'goal.plan.assignment') keys.push('expectedRevision', 'assignment')
@@ -196,7 +197,8 @@ export function parseGoalDelegationParams<M extends GoalDelegationMethod>(method
     if (method === 'goal.plan.claim') return { ...node, claimToken: id(p.claimToken) } as GoalDelegationParamsMap[M]
     if (typeof p.expectedRevision !== 'number' || !Number.isSafeInteger(p.expectedRevision) || p.expectedRevision < 1)
       throw new AgentMuxError('Read the original saved plan and supply its positive revision.', 'INVALID_CONTROL_REQUEST')
-    if (method === 'goal.plan.dispatch') return { ...node, expectedRevision: p.expectedRevision, workflowLoopId: id(p.workflowLoopId) } as GoalDelegationParamsMap[M]
+    if (method === 'goal.plan.dispatch') return { ...node, expectedRevision: p.expectedRevision, workflowLoopId: id(p.workflowLoopId),
+      ...(p.heldInput === undefined ? {} : { heldInput: id(p.heldInput) }) } as GoalDelegationParamsMap[M]
     try {
       return { ...node, expectedRevision: p.expectedRevision, assignment: parseGoalPlanAssignment(p.assignment) } as GoalDelegationParamsMap[M]
     } catch (error) {
@@ -299,6 +301,16 @@ export function parseGoalDelegationRpcResult<M extends GoalDelegationMethod>(met
     throw new AgentMuxError('The saved plan belongs to another Goal owner. Read it at the original Runtime and store.', 'CONTROL_PROTOCOL_ERROR')
   if (method === 'goal.plan.revise') {
     const { revision } = input as GoalDelegationParamsMap['goal.plan.revise']
+    if (revision.retire) {
+      const saved = result.plan?.history[revision.expectedRevision]
+      const cancelled = new Set(result.plan?.nodes.filter(node => node.cancelled).map(node => node.id))
+      if (saved?.operationId !== revision.operationId || saved.retiredFor?.submissionId !== revision.retire.submissionId ||
+          saved.retiredFor.workRound !== revision.retire.workRound ||
+          JSON.stringify(saved.changedNodes) !== JSON.stringify(revision.retire.nodeIds) ||
+          JSON.stringify(saved.explanation) !== JSON.stringify(parseGoalPlanRevisionInput(revision).explanation) ||
+          revision.retire.nodeIds.some(id => !cancelled.has(id)))
+        throw new AgentMuxError('Read the original scope decision and retired Tickets before continuing.', 'CONTROL_PROTOCOL_ERROR')
+    }
     if (revision.recheck) {
       const expected = parseGoalPlanRevisionInput(revision)
       const saved = result.plan?.history[revision.expectedRevision]
@@ -348,7 +360,7 @@ function parseGoalActivePlanResult(value: unknown, input: GoalActivePlanQuery): 
     const summary = record(value, ['goalId', 'goalUpdatedAt', 'title', 'projectId', 'projectName', 'done', 'total', 'resultState', 'nodes'])
     const { done, total, resultState } = summary
     if (typeof done !== 'number' || typeof total !== 'number' || !Number.isSafeInteger(done) || !Number.isSafeInteger(total) ||
-        done < 0 || done > total || total < 1 || !Array.isArray(summary.nodes) || summary.nodes.length > total - done ||
+        done < 0 || done > total || !Array.isArray(summary.nodes) || summary.nodes.length > total - done ||
         (resultState === undefined ? !summary.nodes.length : input.view !== 'manage' || done !== total)) return invalid()
     if (resultState !== undefined &&
           (resultState !== 'awaiting-acceptance' && resultState !== 'awaiting-report' && resultState !== 'awaiting-evidence' &&
@@ -364,7 +376,7 @@ function parseGoalActivePlanResult(value: unknown, input: GoalActivePlanQuery): 
       const next = node.next as import('@agentmux/demand').GoalActiveNode['next']
       const nodeId = id(node.nodeId)
       if (nodeIds.has(nodeId) || !['ready', 'working', 'review', 'changes', 'unknown'].includes(String(node.state)) ||
-          !['claim', 'assign', 'dispatch', 'collect', 'inspect-review', 'review', 'rework', 'observe', 'wait', 'reconcile'].includes(next) ||
+          !['review-scope', 'claim', 'assign', 'dispatch', 'collect', 'inspect-review', 'review', 'rework', 'observe', 'wait', 'reconcile'].includes(next) ||
           (input.view === 'claimable' && (next !== 'claim' || executor !== undefined)) ||
           (input.view === 'claimable' ? node.state !== 'ready' || !isObjectId(node.claimToken) : node.claimToken !== undefined) ||
           !Array.isArray(node.unknown) || node.unknown.some(reason => !GOAL_PLAN_UNKNOWN_REASONS.includes(reason)) ||

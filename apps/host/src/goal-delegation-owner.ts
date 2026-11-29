@@ -37,7 +37,7 @@ export interface GoalDelegationCorePort {
 export class GoalDelegationOwner implements GoalDelegationsOwner {
   private readonly pendingInboxSettlements = new Set<string>()
   inputClear?: import('./goal-advance-observer.js').GoalAdvancePort['inputClear']
-  workflowBudget?: (goalId: string, intent: DemandDelegationIntent) => Promise<{ maxConcurrent: number; maxAttempts: number }>
+  workflowBudget?: (goalId: string, intent: DemandDelegationIntent, heldInput?: string) => Promise<{ maxConcurrent: number; maxAttempts: number; heldWorkRound?: number }>
   closeout?: ReturnType<typeof import('./goal-worker-closeout.js').createGoalWorkerCloseout>
   constructor(private readonly demands: DemandStore,
     private readonly runtime: Pick<GoalRuntimePort, 'agentCreation'> & Partial<Pick<GoalRuntimePort, 'resolveGoalAgent' | 'locateGoalAgentHost' | 'goalHostRuntimeId'>>,
@@ -244,11 +244,11 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           throw new AgentMuxError('The selected worker Runtime changed before dispatch. Keep the original Ticket.', 'CONTROL_REQUEST_CONFLICT')
         participants = { ownerRuntimeId: authority.runtimeId, workerRuntimeId }
       }
-      let budget: { maxConcurrent: number; maxAttempts: number } | undefined
+      let budget: { maxConcurrent: number; maxAttempts: number; heldWorkRound?: number } | undefined
       if ((!original || dispatch && !alreadyLinked) && intent.workflowLoopId) {
         if (method === 'goal.delegation.bind' || !this.workflowBudget) throw new AgentMuxError(
           'A new workflow attempt requires the original Goal continuation to budget its first dispatch. Keep an existing message under its original operation.', 'CONTROL_REQUEST_CONFLICT')
-        budget = await this.workflowBudget(input.goalId, intent)
+        budget = await this.workflowBudget(input.goalId, intent, dispatch?.heldInput)
       }
       if (dispatch) await context.assertCurrent?.()
       await this.demands.prepareDelegation(input.goalId, intent, authority.actor.id, participants,

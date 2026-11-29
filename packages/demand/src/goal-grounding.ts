@@ -1,7 +1,7 @@
 import { deriveObjectId } from '@agentmux/identity'
 import type { Demand } from './demand-types.js'
 import { projectGoalPlan, type GoalPlanProjection } from './goal-plan.js'
-import { isDemandEvidenceReference, type DemandEvidence, type DemandGrounding, type DemandGroundingCheck } from './goals.js'
+import { goalWorkEnded, isDemandEvidenceReference, type DemandEvidence, type DemandGrounding, type DemandGroundingCheck } from './goals.js'
 
 /** Freeze the Goal facts a person reviews for a closure decision. Activity and link edits are independent. */
 export function goalClosureBasis(goal: Demand, grounding: DemandGrounding | null | undefined = currentGoalGrounding(goal)): string {
@@ -11,7 +11,7 @@ export function goalClosureBasis(goal: Demand, grounding: DemandGrounding | null
   ]))
 }
 
-type GoalGroundingFacts = Pick<Demand, 'id' | 'alignment' | 'grounding' | 'acceptedGroundingSource' | 'plan' | 'delegations' | 'patrols'>
+type GoalGroundingFacts = Pick<Demand, 'id' | 'alignment' | 'grounding' | 'acceptedGroundingSource' | 'plan' | 'delegations' | 'patrols' | 'workRound'>
 
 /** Distinguish an original Goal report from the prior flat collection of worker reports. */
 export function independentGoalGrounding(goal: GoalGroundingFacts): DemandGrounding | undefined {
@@ -86,4 +86,45 @@ export function currentGoalGrounding(goal: GoalGroundingFacts, projection?: Goal
   const identity = independent ? [goal.id, proposal, basis, independent.submissionId] : [goal.id, proposal, basis]
   const submissionId = deriveObjectId('agentmux.goal-current-grounding.v1', JSON.stringify(identity))
   return grounding?.submissionId === submissionId ? grounding : { ...proposal, submissionId, acceptedAt: null }
+}
+
+/** Only the independent report can suggest redundant work. Aggregating this plan's
+ * own passes would let one narrow check erase another Ticket on the same criterion. */
+export function goalScopeReview(goal: GoalGroundingFacts & Pick<Demand, 'status'>, projection: GoalPlanProjection) {
+  const { alignment, plan } = goal
+  if (!plan || !alignment?.confirmedAt || plan.alignmentRevision !== alignment.revision || goalWorkEnded(goal.status)) return
+  const report = independentGoalGrounding(goal)
+  if (!report) return
+  const covered = new Set(report.checks.filter(check => check.outcome === 'met' && check.evidence.length &&
+    check.evidence.every(isDemandEvidenceReference)).map(check => check.criterionId))
+  if (!covered.size) return
+  const claimed = new Set<string>()
+  for (const { change } of plan.history) {
+    if (!change) continue
+    if (change.assignment.kind === 'claim') claimed.add(change.nodeId)
+    else claimed.delete(change.nodeId)
+  }
+  // A current counterexample takes precedence even when other missing checks
+  // mask it in the combined Goal outcome.
+  for (const row of projection.nodes) {
+    if (row.state === 'cancelled') continue
+    for (const check of row.delegation?.report?.grounding.checks ?? [])
+      if (check.outcome === 'gap') covered.delete(check.criterionId)
+  }
+  const nodeIds = new Set<string>(), parents = new Map<string, string[]>(), keep: string[] = []
+  for (const { node, state, attempts, staleCriteria } of projection.nodes) {
+    if (state === 'cancelled') continue
+    parents.set(node.id, node.dependsOn)
+    if ((state === 'ready' || state === 'waiting') && !attempts && !node.claimOpen && !claimed.has(node.id) &&
+        !staleCriteria.length && node.criterionIds.length && node.criterionIds.every(id => covered.has(id))) nodeIds.add(node.id)
+    else keep.push(node.id)
+  }
+  // Propagate the need for a prerequisite backwards once, regardless of plan order.
+  for (const id of keep) for (const parent of parents.get(id) ?? []) if (nodeIds.delete(parent)) keep.push(parent)
+  return nodeIds.size ? { submissionId: report.submissionId, workRound: goal.workRound ?? 0, nodeIds } : undefined
+}
+
+/** A deliberate retirement returns to the Goal result even if no live Ticket remains. */
+export function goalPlanNeedsResult(goal: GoalGroundingFacts, plan: Pick<GoalPlanProjection, 'done' | 'total'>) {
+  return plan.done === plan.total && (plan.total > 0 || Boolean(goal.plan?.history.some(item => item.retiredFor?.workRound === (goal.workRound ?? 0)) && independentGoalGrounding(goal)))
 }

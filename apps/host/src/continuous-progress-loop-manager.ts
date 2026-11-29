@@ -103,6 +103,11 @@ function hasHeldLoopInput(loop: Readonly<ContinuousProgressLoop>): boolean {
     (loop.pendingCompletion.restoredFrom !== undefined || loop.taskSource?.kind === 'goal' && loop.initialDelivery?.state === 'confirmed')
 }
 
+export function heldGoalInput(loop: Readonly<ContinuousProgressLoop>): string | undefined {
+  if (loop.taskSource?.kind === 'goal' && loop.status === 'paused' && loop.pause?.reason === 'input-unconfirmed' &&
+      loop.initialDelivery?.state === 'confirmed' && hasHeldLoopInput(loop)) return loop.pendingCompletion?.operationId
+}
+
 /** A maintenance source's answer for one due occurrence. Only a confirmed change pauses; a gap only defers. */
 export type MaintenanceSourceDecision = { action: 'continue' } | { action: 'pause'; reason: string; pauseReason?: ContinuousProgressPauseReason } | { action: 'defer'; reason: string }
 /** The first wait after an unconfirmed source, doubling to the limit. Shared by the scheduler and its maintenance owner. */
@@ -747,7 +752,15 @@ export class ContinuousProgressLoopManager {
       }
       if (loop.status === 'stopped' && action !== 'stop') throw new AgentMuxError('This original Goal loop was stopped. Its operation and Agent are retained; inspect it before explicitly starting new work.', 'CONTROL_REQUEST_CONFLICT')
       if (loop.revision !== expectedRevision) throw new AgentMuxError('The original loop revision changed. Inspect before another action.', 'CONTROL_REQUEST_CONFLICT')
-      if (action === 'resume' || action === 'check') {
+      // Looking up an already frozen operation needs neither a fresh destination
+      // nor authority to send a new prompt. Never resume to inspect a missing ACK.
+      const receiptOnly = action === 'check' && heldGoalInput(loop) !== undefined
+      if (receiptOnly) {
+        context?.signal?.throwIfAborted(); await context?.assertCurrent?.()
+        assertActivation()
+        if (!isDeepStrictEqual(this.require(loopId), loop))
+          throw new AgentMuxError('The held Goal input changed. Inspect the original operation again.', 'CONTROL_REQUEST_CONFLICT')
+      } else if (action === 'resume' || action === 'check') {
         const source = await this.goalSource(loop)
         if (source.action !== 'continue') { await this.pauseForSource(loop, source); throw new AgentMuxError(source.reason, 'CONTROL_REQUEST_CONFLICT') }
         if (action === 'check' && loop.status !== 'active') throw new AgentMuxError('Resume this original loop before checking it.', 'CONTROL_REQUEST_CONFLICT')
@@ -772,8 +785,12 @@ export class ContinuousProgressLoopManager {
       if (action === 'pause' || action === 'stop') this.cancelDelivery(loopId)
       // Pure state changes and the operation are one durable write. A retry repeats that same state;
       // a check persists its operation before the original scheduler can cross the input boundary.
+      const committed = this.require(loopId)
       await this.persist(loopId)
-      if (action === 'check') await this.checkNow(loopId, assertActivation)
+      if (receiptOnly) {
+        const timeout = AbortSignal.timeout(5000)
+        await this.reconcileLoopInput(committed, this.now(), context?.signal ? AbortSignal.any([timeout, context.signal]) : timeout)
+      } else if (action === 'check') await this.checkNow(loopId, assertActivation)
       return this.require(loopId)
     }))
   }

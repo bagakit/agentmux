@@ -50,7 +50,7 @@ import { assertIssuedGoalTicket, freezeGoalTicketDependencies, issueGoalTickets 
 import type { GoalTicketProof, GoalTicketSigner } from './goal-ticket-proof.js'
 import { demandNameContext, parseDemandNameChange } from './demand-name-change.js'
 import { alignmentConfirmationIssue, currentGoalClosure, deriveBoundGoalId, goalConclusion, goalWorkEnded, groundingAcceptanceIssue, parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGoalWorkRound, parseGrounding, parseGroundingProposal, parseUnknownGoalResultDecision, type DemandAlignmentConfirmer, type DemandAlignmentInput, type DemandGroundingProposal, type GoalClosure, type GoalClosureRequest, type GoalFinishRequest, type UnknownGoalResultDecision } from './goals.js'
-import { goalClosureBasis, currentGoalGrounding, independentGoalGrounding } from './goal-grounding.js'
+import { goalClosureBasis, goalScopeReview, currentGoalGrounding, independentGoalGrounding } from './goal-grounding.js'
 
 const requireNative = createRequire(import.meta.url)
 const WRITER_LOCK_MARKER = 'agentmux.demand-writer-lock.v1\n'
@@ -992,7 +992,7 @@ export class DemandStore {
 
   /** The host admits the caller and original Session/Run identities before preparing. */
   async prepareDelegation(id: string, input: DemandDelegationIntent, actorSessionId: string, participants?: { ownerRuntimeId: string; workerRuntimeId: string },
-    workflowBudget?: { maxConcurrent: number; maxAttempts: number; expectedRevision?: number }): Promise<DemandReceipt> {
+    workflowBudget?: { maxConcurrent: number; maxAttempts: number; expectedRevision?: number; heldWorkRound?: number }): Promise<DemandReceipt> {
     const intent = parseDemandDelegationIntent(input)
     const signing = intent.planNodeId ? await this.readTicketSigner() : undefined
     return this.mutate('delegation.prepare', snapshot => {
@@ -1023,6 +1023,10 @@ export class DemandStore {
           if (!workflowBudget) this.rejectDelegation('The original Goal workflow budget is unavailable for this new attempt. Inspect the Goal continuation before dispatch.')
           if (alignment.confirmedAt === null || demand.status === 'blocked' || demand.status === 'done' || demand.status === 'cancelled')
             this.rejectDelegation('This Goal no longer qualifies for a new automatic Ticket dispatch. Read its current status and confirmed scope.')
+          if (workflowBudget.heldWorkRound !== undefined && (workflowBudget.heldWorkRound !== (demand.workRound ?? 0) ||
+              workflowBudget.expectedRevision === undefined || target?.state !== 'ready' || target.attempts ||
+              goalScopeReview(demand, projection)?.nodeIds.has(intent.planNodeId)))
+            this.rejectDelegation('The original input is held. Choose only independent unused work from the current round after scope review.')
           if (workflowBudget.expectedRevision !== undefined) {
             if (projection.revision !== workflowBudget.expectedRevision)
               this.rejectDelegation('The plan changed during placement. Read the current Ticket and assignment.')
@@ -1111,6 +1115,25 @@ export class DemandStore {
         this.rejectDelegation('A plan must be written against the current Goal proposal version.')
       if (!isDeepStrictEqual(revision.proposals ?? [], proposalRefs(proposals)))
         this.rejectDelegation('A Ticket proposal requires its verified original Core reply.')
+      if (revision.retire) {
+        if (!current) this.rejectDelegation('Read the original plan before retiring work.')
+        const projection = projectGoalPlan(current, demand.delegations ?? [], demand.alignment.criteria, undefined, demand.alignment.revision)
+        const scope = goalScopeReview(demand, projection)
+        const selected = new Set(revision.retire.nodeIds)
+        if (!scope || scope.submissionId !== revision.retire.submissionId || scope.workRound !== revision.retire.workRound ||
+            revision.retire.nodeIds.some(id => !scope.nodeIds.has(id)))
+          this.rejectDelegation('The original report or unused Tickets changed. Read the current plan scope review before retiring work.')
+        if (current.nodes.some(node => !node.cancelled && !selected.has(node.id) && node.dependsOn.some(id => selected.has(id))))
+          this.rejectDelegation('Another live Ticket needs that work. Keep its prerequisites or review the whole branch together.')
+        for (const node of current.nodes) if (selected.has(node.id)) node.cancelled = true
+        const now = Date.now()
+        current.revision++
+        current.history.push({ operationId: revision.operationId, revision: current.revision, author, revisedAt: now, requestHash,
+          changedNodes: revision.retire.nodeIds, retiredFor: { submissionId: scope.submissionId, workRound: scope.workRound }, explanation: revision.explanation })
+        demand.updatedAt = Math.max(now, demand.updatedAt + 1)
+        validateNewDemand(demand, this.storePath)
+        return demand
+      }
       if (revision.recheck) {
         if (!current) this.rejectDelegation('Read the original plan before requesting a recheck.')
         let recheck

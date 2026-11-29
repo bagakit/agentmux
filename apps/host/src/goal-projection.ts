@@ -1,5 +1,5 @@
 import { formatGoalAddress, type AmuxGoalAddress } from '@agentmux/core/sharing'
-import { currentGoalGrounding, goalClosureBasis } from '@agentmux/demand/goal-grounding'
+import { goalScopeReview, currentGoalGrounding, goalClosureBasis } from '@agentmux/demand/goal-grounding'
 import { currentGoalWorkStatus } from '@agentmux/demand/responsibility'
 import { goalPlanState, projectGoalPlan, type GoalPlanOwner } from '@agentmux/demand/goal-plan'
 import type { Demand } from '@agentmux/demand/types'
@@ -22,6 +22,8 @@ export function hostGoalResult(goal: Demand, owner?: Pick<AmuxGoalAddress, 'runt
   const projection = plan ? hostPlanProjection(goal, plan, owner) : undefined
   const grounding = currentGoalGrounding(goal, projection)
   const planState = projection && goalPlanState(projection)
+  const scope = projection && goalScopeReview(goal, projection)
+  if (planState && scope) planState.scopeReview = { submissionId: scope.submissionId, workRound: scope.workRound, nodeIds: [...scope.nodeIds] }
   return { status: currentGoalWorkStatus(goal, planState), ...(plan && planState ? { plan, planState } : {}), ...(grounding ? { grounding } : {}) }
 }
 
