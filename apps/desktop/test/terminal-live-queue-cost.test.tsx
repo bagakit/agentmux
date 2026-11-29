@@ -12,6 +12,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { TERMINAL_REPLAY_BATCH_BYTES } from '@agentmux/client-ui/terminal/replay'
+import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
 
 // Real public xterm parser/buffers/modes, TerminalView, Store and viewport synchronizer.
@@ -77,9 +78,10 @@ function state(current: SessionSnapshot = session) {
     activeWorkspaceId: origin.workspaceId, config: configuration, closingWorkbenchViews: {}, regionCaretFocus: null, timelines: {},
     pendingAgentLaunches: {}, recoveryCandidates: [], runtimeOwnershipWarnings: [], viewModes: {}, agentNames: {} })
 }
-function replay(data: string, current: SessionSnapshot = session): SessionAttachResult {
+function replay(data: string | Uint8Array, current: SessionSnapshot = session): SessionAttachResult {
+  const dataBytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
   return { attachmentId: 'wheel-attachment', session: current, currentSize: { cols: 80, rows: 24 }, gap: null, terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
-    replay: [{ type: 'data', runId: current.control.run.runId, startByte: 0, endByte: data.length, dataBytes: new TextEncoder().encode(data) }] }
+    replay: [{ type: 'data', runId: current.control.run.runId, startByte: 0, endByte: dataBytes.length, dataBytes }] }
 }
 async function render(current: SessionSnapshot = session) {
   await act(async () => root.render(createElement(TerminalView, { session: current,
@@ -136,8 +138,8 @@ vi.mock('@agentmux/client-ui/terminal/live-output', async original => {
   }
 })
 
-function output(startByte: number, data: string, terminalReplies?: AgentMuxTerminalReplyProjection): RuntimeEvent {
-  const dataBytes = new TextEncoder().encode(data)
+function output(startByte: number, data: string | Uint8Array, terminalReplies?: AgentMuxTerminalReplyProjection): RuntimeEvent {
+  const dataBytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
   return {type:'core',hostId:session.hostId,event:{type:'terminal-output',agentSessionId:session.id,run:session.control.run,dataBytes,
     ...(terminalReplies ? { terminalReplies } : {}),
     evidence:{source:'terminal-output',observedAt:1,outputByteRange:{startByte,endByte:startByte+dataBytes.byteLength}}}}
@@ -171,17 +173,148 @@ it('suppresses marked query completions across writes and keeps C1 and manual in
   expect(marked.event).toMatchObject({ dataBytes: new TextEncoder().encode(suffix) })
 })
 
+const ordinaryTerminal: Extract<SessionSnapshot, { kind: 'terminal' }> = {
+  ...session,
+  kind: 'terminal',
+  providerId: null,
+  control: { kind: 'terminal', hostId: session.hostId, runId: session.control.run.runId, run: session.control.run }
+}
+
+const clipboard = '\x1b]52;c;YQ=='
+const background = '\x1b]11;?'
+
+// Wait for each byte range to reach the real parser before sending the next.
+// A queued write or an unmounted terminal would make the negative checks vacuous.
+function liveWriter(startByte = 0) {
+  return async (data: string | Uint8Array) => {
+    const completed = () => rendererPerformance.snapshot().terminals[0]!.writes.live.completed
+    const before = completed()
+    await act(async () => {
+      receive(output(startByte, data))
+      await vi.waitFor(() => expect(completed()).toBe(before + 1), { interval: 5 })
+    })
+    startByte += typeof data === 'string' ? new TextEncoder().encode(data).length : data.length
+  }
+}
+
+it('waits for the whole live terminator and uses the palette at completion', async () => {
+  const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const terminal = await ready(replay('', ordinaryTerminal))
+  const send = liveWriter()
+  terminal.options.theme = { background: '#000000' }
+  for (const part of ['\x1b', ']5', '2;c;YQ==', '\x1b']) await send(part)
+  expect(copied).not.toHaveBeenCalled()
+  await send('\\' + background + '\x1b')
+  expect(copied.mock.calls).toEqual([['a']])
+  expect(write).not.toHaveBeenCalled()
+  terminal.options.theme = { background: '#123456' }
+  await send('\\\x1b[5n' + clipboard + '\x07Done')
+  expect(copied.mock.calls).toEqual([['a'], ['a']])
+  expect(write.mock.calls.map(([, data]) => data)).toEqual(['\x1b]11;rgb:1212/3434/5656\x1b\\', '\x1b[0n'])
+  expect(contents(terminal)).toContain('Done')
+})
+
+it('rejects invalid OSC tails without consuming the following CSI or a new identical request', async () => {
+  const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const terminal = await ready(replay('', ordinaryTerminal))
+  const send = liveWriter()
+  await send(clipboard + '\x1b[5n' + background + '\x1b[0m' + clipboard + '\x18' + clipboard + '\x1a' + clipboard + '\x07')
+  expect(copied.mock.calls).toEqual([['a']])
+  expect(write.mock.calls.map(([, data]) => data)).toEqual(['\x1b[0n'])
+  await send(clipboard + '\x1b')
+  await send('[0mTail')
+  expect(copied.mock.calls).toEqual([['a']])
+  expect(contents(terminal)).toContain('Tail')
+})
+
+it.each([1, 4, clipboard.length, clipboard.length + 1])(
+  'does not borrow historical bytes for a live clipboard action at cut %i', async cut => {
+    const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+    const frame = clipboard + '\x1b\\'
+    const terminal = await ready(replay(frame.slice(0, cut)))
+    const send = liveWriter(cut)
+    await send(frame.slice(cut) + frame + 'Next')
+    expect(copied.mock.calls).toEqual([['a']])
+    expect(contents(terminal)).toContain('Next')
+    await act(async () => terminal.input('z', true))
+    expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([['z', 'user']])
+  })
+
+it('keeps split UTF-8 C1 controls live and never dispatches an Agent color reply from the view', async () => {
+  const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  await ready(replay(''))
+  const send = liveWriter()
+  const frame = new TextEncoder().encode('\u009d52;c;YQ==\u009c')
+  await send(frame.subarray(0, 1))
+  await send(frame.subarray(1, -1))
+  expect(copied).not.toHaveBeenCalled()
+  await send(frame.subarray(-1))
+  await send(background + '\x1b\\')
+  expect(copied.mock.calls).toEqual([['a']])
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('drops an unfinished OSC at a gap and accepts a later complete request', async () => {
+  const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const history = vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: [], gap: null })
+  const terminal = await ready(replay(''))
+  const partial = clipboard + '\x1b'
+  await liveWriter()(partial)
+  await liveWriter(partial.length + 1)('\\' + clipboard + '\x07Suffix')
+  expect(history).toHaveBeenCalledWith('wheel-attachment', partial.length)
+  expect(copied.mock.calls).toEqual([['a']])
+  expect(contents(terminal)).toContain('Suffix')
+})
+
+it('does not join an OSC terminator around invalid bytes or a stripped byte order mark', async () => {
+  const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  await ready(replay(''))
+  const send = liveWriter()
+  const prefix = new TextEncoder().encode(clipboard + '\x1b')
+  await send(Uint8Array.of(...prefix, 0xff, 0x5c, ...prefix, 0xef, 0xbb, 0xbf, 0x5c))
+  expect(copied).not.toHaveBeenCalled()
+  await send(clipboard + '\x07')
+  expect(copied.mock.calls).toEqual([['a']])
+})
+
+it.each([false, true])('keeps an ambiguous C1 tail after history inert (lead byte present: %s)', async lead => {
+  const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const prefix = new TextEncoder().encode(clipboard)
+  const history = lead ? Uint8Array.of(...prefix, 0xc2) : prefix
+  await ready(replay(history))
+  const send = liveWriter(history.length)
+  await send(Uint8Array.of(0x9c))
+  await send('\x07\x1b]52;c;Yg==\x07')
+  expect(copied.mock.calls).toEqual([['b']])
+})
+
+it('does not share a valid command with malformed neighbors or change the presentation stream', async () => {
+  const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const terminal = await ready(replay(''))
+  const send = liveWriter()
+  const before = fixture.writes.length
+  const mixed = '\x1b\0]52;c;QQ==\x07' + clipboard + '\x07\x1b\x7f]52;c;Qg==\x1b[0m' +
+    '\x1b]8;;https://example.invalid\x07OK\x1b]8;;\x1b[0mTail'
+  await send(mixed)
+  expect(copied.mock.calls).toEqual([['a']])
+  expect(Buffer.concat(fixture.writes.slice(before))).toEqual(Buffer.from(mixed))
+  expect(contents(terminal)).toContain('OKTail')
+})
+
+it('keeps ordinary logs and OSC links in one parser write even at high density', async () => {
+  const terminal = await ready(replay(''))
+  const before = fixture.writes.length
+  const text = '[INFO] \x1b]8;;https://example.invalid\x07OK\x1b]8;;\x1b\\\r\n'.repeat(512) + 'Tail'
+  await liveWriter()(text)
+  expect(fixture.writes.length - before).toBe(1)
+  expect(contents(terminal)).toContain('Tail')
+})
+
 it.each(['native_dsr_da', 'xterm_sixel_identity'] as const)(
   'keeps live color, clipboard and input while holding unclassified %s replies',
   async (profile) => {
-    const raw: Extract<SessionSnapshot, { kind: 'terminal' }> = {
-      ...session,
-      kind: 'terminal',
-      providerId: null,
-      control: { kind: 'terminal', hostId: session.hostId, runId: session.control.run.runId, run: session.control.run }
-    }
     const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
-    const terminal = await ready(replay('', raw))
+    const terminal = await ready(replay('', ordinaryTerminal))
     const before = 'First\x1b[6'
     const unclassified = 'n\x1b[5n\x1b[c\x1b[>c\x1b[?6n\x1b]11;?\x07\x1b]52;c;bGl2ZQ==\x07Unclassified'
     const after = '\x1b[cLast'

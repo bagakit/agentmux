@@ -4,7 +4,7 @@ import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
-import type { AppConfig, SessionAttachResult, SessionSnapshot } from '../src/shared/contracts'
+import type { AppConfig, RuntimeEvent, SessionAttachResult, SessionSnapshot } from '../src/shared/contracts'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -38,7 +38,7 @@ const sanitizedText = 'first\nsecond\r\nthird␛[201~'
 const normalizedText = 'first\rsecond\rthird␛[201~'
 const initialState = useAppStore.getState()
 const session: Extract<SessionSnapshot, { kind: 'agent' }> = {
-  id: 'paste-agent', hostId: 'local', workspacePath: _hygiene_fixturePath("synthetic"), label: 'Paste Agent', createdAt: 1, updatedAt: 1,
+  id: 'paste-agent', hostId: 'local', workspacePath: _hygiene_fixturePath("synthetic"), label: 'Paste Agent', createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1,
   kind: 'agent', providerId: 'codex', executorId: 'codex', processState: 'running',
   status: { state: 'running', source: 'run-process', observedAt: 1 }, latestOutputBytes: 0,
   capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
@@ -52,6 +52,7 @@ let attach: MockInstance<typeof api.sessions.attach>
 let paste: MockInstance<typeof api.sessions.paste>
 let raw: MockInstance<typeof api.sessions.write>
 let recover: MockInstance<typeof api.sessions.recover>
+let receive: (event: RuntimeEvent) => void
 let nativeRead: ReturnType<typeof vi.fn>
 let nativeWrite: ReturnType<typeof vi.fn>
 const inputParent = (source: string) => ({ observerId: expect.any(String), source, sequence: expect.any(Number) })
@@ -109,12 +110,12 @@ beforeEach(async () => {
   vi.stubGlobal('OffscreenCanvas', undefined)
   // Only glyph measurement is mocked. xterm's actual open constructs its public textarea,
   // installs its paste listeners and owns encoding; no private Core fields are replaced.
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(vi.fn().mockReturnValue({
     font: '', measureText: () => ({ width: 8, actualBoundingBoxDescent: 2, actualBoundingBoxAscent: 10 })
-  }) as unknown as CanvasRenderingContext2D)
+  }))
   attach = vi.spyOn(api.sessions, 'attach')
   vi.spyOn(api.sessions, 'detach').mockResolvedValue(undefined)
-  vi.spyOn(api.sessions, 'onEvent').mockReturnValue(() => {})
+  vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => { receive = listener; return () => {} })
   vi.spyOn(api.sessions, 'resize').mockResolvedValue({ cols: 80, rows: 24 })
   paste = vi.spyOn(api.sessions, 'paste').mockResolvedValue(undefined)
   raw = vi.spyOn(api.sessions, 'write').mockResolvedValue(undefined)
@@ -125,7 +126,7 @@ beforeEach(async () => {
   const handlers = new Map<string, (...args: any[]) => any>()
   registerNativeDesktopIpc({ capture: vi.fn(async () => null), native: () => ({ readClipboardText: nativeRead,
     captureScreenshot: vi.fn(), writeClipboardText: nativeWrite, writeClipboardImage: vi.fn() }),
-    handle: (channel, handler) => { handlers.set(channel, handler) }, trust: () => {} })
+    handle: (channel, handler) => { handlers.set(channel, handler) } })
   vi.spyOn(api.ui, 'readClipboardText').mockImplementation(() => handlers.get('ui:readClipboardText')!({}))
   vi.spyOn(api.ui, 'writeClipboardText').mockImplementation(text => handlers.get('ui:writeClipboardText')!({}, text))
   config = await api.config.get()
@@ -171,13 +172,21 @@ it('a native clipboard failure is reported while the same live terminal keeps ac
 })
 
 it('ordinary copy and real xterm OSC 52 write through the same native clipboard owner', async () => {
-  const terminal = await ready(), report = vi.fn()
+  await ready()
+  const report = vi.fn()
   const text = 'Original text\r\n  中文 😀'
   expect(await copyTextToClipboard(text, report)).toBe(true)
   expect(nativeWrite).toHaveBeenCalledExactlyOnceWith(text)
   nativeWrite.mockClear()
-  await act(async () => { await new Promise<void>(resolve => terminal.write('\x1b]52;c;' + Buffer.from(text).toString('base64') + '\x07', resolve)) })
-  expect(nativeWrite).toHaveBeenCalledExactlyOnceWith(text)
+  const startByte = snapshot(session).session.latestOutputBytes
+  const dataBytes = new TextEncoder().encode('\x1b]52;c;' + Buffer.from(text).toString('base64') + '\x07')
+  await act(async () => {
+    receive({ type: 'core', hostId: session.hostId, event: {
+      type: 'terminal-output', run: session.control.run, agentSessionId: session.id, dataBytes,
+      evidence: { source: 'terminal-output', observedAt: 1, outputByteRange: { startByte, endByte: startByte + dataBytes.length } }
+    } })
+    await vi.waitFor(() => expect(nativeWrite).toHaveBeenCalledExactlyOnceWith(text))
+  })
   expect(report).not.toHaveBeenCalled()
   expect(nativeRead).not.toHaveBeenCalled()
   expect(paste).not.toHaveBeenCalled()
