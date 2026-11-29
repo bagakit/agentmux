@@ -6,8 +6,9 @@ import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.j
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxError } from '../src/errors.js'
+import { readCapturedHistoryOpening, readCapturedProcessHistory } from '../src/captured-history.js'
 import { observeRead } from '../src/observation-read.js'
-import { consumeConversationWindowPage, parseConversationChangesPage, requestRelativeConversationView, type ConversationWindowSnapshot, type ConversationWindowAssembly, type ConversationChangesInput } from '../src/conversation.js'
+import { consumeConversationWindowPage, parseConversationChangesPage, requestRelativeConversationView, type AgentConversationReadPage, type ConversationWindowSnapshot, type ConversationWindowAssembly, type ConversationChangesInput } from '../src/conversation.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { const errors: unknown[] = []; for (const close of closes.splice(0).reverse()) { try { await close() } catch (error) { errors.push(error) } }; vi.restoreAllMocks(); if (errors.length) throw new AggregateError(errors, 'Private isolation cleanup failed') })
@@ -46,6 +47,148 @@ async function availableFrame(f: Fixture, before: ConversationWindowSnapshot) {
 const ids = (snapshot: ConversationWindowSnapshot) => snapshot.units.flatMap(unit => unit.records.map(record => record.original.item.id))
 const cut = (snapshot: ConversationWindowSnapshot, kind: 'native' | 'captured') => snapshot.window.checkpoint.frontier.cuts.find(cut => cut.kind === kind)
 const untouched = (f: Fixture) => expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+
+function complete(page: AgentConversationReadPage, base?: ConversationWindowSnapshot) {
+  const result = consumeConversationWindowPage(page, undefined, base)
+  if (result.kind !== 'complete') throw Error('The small original outline must fit in one frame')
+  expect(result.snapshot.processDetails).toBe('outline')
+  expect(result.snapshot.window.checkpoint.frontier.inputProjection).toBe('committed')
+  return result.snapshot
+}
+
+async function pendingOpening(kind: 'native' | 'captured') {
+  const f = await fixture(); await captured(f, 'retained-captured')
+  const resume = Promise.withResolvers<void>()
+  closes.push(resume.resolve)
+  const hold = <A extends unknown[], T>(read: (...args: A) => Promise<T>) => async (...args: A) => {
+    await resume.promise; return read(...args)
+  }
+  const provider = f.client.providers.get('claude')
+  const nativePage = provider.readSessionHistoryPage!.bind(provider), capturedPage = f.store[readCapturedHistoryOpening].bind(f.store)
+  const opening = kind === 'native'
+    ? vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(hold(nativePage))
+    : vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(hold(capturedPage))
+  const input = { ...f.ref, inputProjection: 'committed' as const, processDetails: 'outline' as const }
+  const request = (base: ConversationWindowSnapshot) => ({ ...input,
+    view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint })
+  return { f, input, request, opening, resume: resume.resolve }
+}
+
+function openingCursor(snapshot: ConversationWindowSnapshot) {
+  const cursor = snapshot.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+  if (!cursor) throw Error('Expected the original opening continuation')
+  return cursor
+}
+
+it('relative changes deliver the original native opening while afterSequence is still pending over RPC', async () => {
+  const { f, input, request, opening, resume } = await pendingOpening('native')
+  const base = complete(await f.rpc.call('agent.conversation.inspect', input))
+  expect(ids(base)).toEqual(['retained-captured'])
+  const lower = cut(base, 'captured')
+  if (lower?.kind !== 'captured') throw Error('Expected the original captured cut')
+  const read = f.store[readCapturedProcessHistory].bind(f.store)
+  const entered = Promise.withResolvers<void>(), unblock = Promise.withResolvers<void>()
+  const delta = vi.spyOn(f.store, readCapturedProcessHistory).mockImplementationOnce(async (...args) => {
+    entered.resolve(); await observeRead(unblock.promise, args[3]); return read(...args)
+  })
+  const pending = f.rpc.call('agent.conversation.changes', request(base), { signal: AbortSignal.timeout(2000) })
+  try {
+    await Promise.race([entered.promise, pending])
+    expect(delta.mock.calls[0]?.[1]).toMatchObject({ epoch: lower.epoch, afterSequence: lower.sequence })
+    await captured(f, 'new-captured')
+    resume()
+    const page = await pending
+    const joined = complete(page, base)
+    expect(page.more).toBe(true)
+    expect(joined.window).toMatchObject({ id: base.window.id, revision: base.window.revision + 1 })
+    expect(ids(joined).sort()).toEqual(['retained-captured', 'retained-native'])
+    expect(cut(joined, 'captured')).toEqual(lower)
+    expect(cut(joined, 'native')).toBeDefined()
+    expect(delta.mock.calls[0]?.[3]?.aborted).toBe(true)
+    unblock.resolve()
+    const next = await f.rpc.call('agent.conversation.changes', request(joined))
+    const caughtUp = complete(next, joined)
+    expect(ids(caughtUp).sort()).toEqual(['new-captured', 'retained-captured', 'retained-native'])
+    expect(cut(caughtUp, 'captured')).toMatchObject({ epoch: lower.epoch, sequence: lower.sequence + 1 })
+    expect(cut(caughtUp, 'native')).toEqual(cut(joined, 'native'))
+    expect(await f.rpc.call('agent.conversation.changes', { ...request(base), cursor: page.window.replay })).toEqual(page)
+    expect(opening).toHaveBeenCalledTimes(1)
+    expect(delta.mock.calls.map(([, query]) => query.afterSequence)).toEqual([lower.sequence, lower.sequence])
+    untouched(f)
+  } finally { unblock.resolve(); await pending.catch(() => {}) }
+})
+
+it('cancelling a concurrent SDK probe preserves the other reader and the original opening', async () => {
+  const { f, input, request, opening, resume } = await pendingOpening('native')
+  const base = complete(await f.client.readAgentConversation(input))
+  const read = f.store[readCapturedProcessHistory].bind(f.store)
+  const entered = Promise.withResolvers<AbortSignal>(), held = Promise.withResolvers<void>()
+  vi.spyOn(f.store, readCapturedProcessHistory).mockImplementationOnce(async (...args) => {
+    entered.resolve(args[3]!)
+    await observeRead(held.promise, args[3])
+    return read(...args)
+  })
+  const controller = new AbortController()
+  const probe = f.client.readConversationChanges(request(base), { signal: controller.signal })
+  try {
+    const signal = await entered.promise
+    expect(await f.client.readConversationChanges(request(base))).toMatchObject({ update: 'unchanged', more: false })
+    controller.abort()
+    await expect(probe).rejects.toMatchObject({ name: 'AbortError' })
+    expect(signal.aborted).toBe(true)
+    resume()
+    const joined = complete(await f.client.readAgentConversation({ ...input, cursor: openingCursor(base) }))
+    expect(ids(joined).sort()).toEqual(['retained-captured', 'retained-native'])
+    expect(opening).toHaveBeenCalledTimes(1)
+  } finally { controller.abort(); held.resolve(); await probe.catch(() => {}) }
+})
+
+it.each(['native', 'captured'] as const)('repeated empty SDK changes preserve the original pending %s continuation', async kind => {
+  const { f, input, request, opening, resume } = await pendingOpening(kind)
+  const base = complete(await f.client.readAgentConversation(input))
+  const continuation = { ...input, cursor: openingCursor(base) }
+  const controller = new AbortController()
+  const waiting = f.client.readAgentConversation(continuation, { signal: controller.signal })
+    .then(() => undefined, error => error)
+  try {
+    for (let i = 0; i < 2; i++) {
+      const same = await f.client.readConversationChanges(request(base))
+      expect(same).toMatchObject({ update: 'unchanged', items: [], more: false, checkpoint: base.window.checkpoint })
+      expect(complete(same, base)).toBe(base)
+    }
+  } finally { controller.abort(); await waiting }
+  expect(await waiting).toMatchObject({ name: 'AbortError' })
+  resume()
+  const joined = complete(await f.client.readAgentConversation(continuation))
+  expect(joined.window).toMatchObject({ id: base.window.id, revision: base.window.revision + 1 })
+  expect(ids(joined).sort()).toEqual(['retained-captured', 'retained-native'])
+  expect(opening).toHaveBeenCalledTimes(1)
+  untouched(f)
+})
+
+it.each(['append', 'replace'] as const)('native %s remains visible before the captured opening joins', async change => {
+  const { f, input, request, opening, resume } = await pendingOpening('captured')
+  const base = complete(await f.rpc.call('agent.conversation.inspect', input))
+  expect(ids(base)).toEqual(['retained-native'])
+  if (change === 'append') await appendFile(f.path, jsonl([native('new-native')]))
+  else await writeFile(f.path, jsonl([native('replacement-source-bytes')]))
+  const first = complete(await f.rpc.call('agent.conversation.changes', request(base)), base)
+  const updated = change === 'append'
+  expect(first.window).toMatchObject({ id: base.window.id, revision: base.window.revision + 1 })
+  expect(ids(first).sort()).toEqual(updated ? ['new-native', 'retained-native'] : ['retained-native'])
+  if (updated) expect(cut(first, 'native')).not.toEqual(cut(base, 'native'))
+  else expect(cut(first, 'native')).toEqual(cut(base, 'native'))
+  const coverage = first.coverage.find(entry => entry.source.kind === 'native')
+  expect(coverage?.current).toBe(updated ? 'complete-through-cut' : 'unavailable')
+  const cursor = openingCursor(first)
+  resume()
+  const joined = complete(await f.rpc.call('agent.conversation.inspect', { ...input, cursor }))
+  expect(ids(joined).sort()).toEqual([...ids(first), 'retained-captured'].sort())
+  expect(cut(joined, 'native')).toEqual(cut(first, 'native'))
+  expect(joined.coverage.find(entry => entry.source.kind === 'native')).toEqual(coverage)
+  expect(opening).toHaveBeenCalledTimes(1)
+  untouched(f)
+})
 
 it.each(['native', 'captured'] as const)('relative live changes expose the ready source while the original %s read waits', async heldKind => {
   const f = await fixture(); await captured(f, 'retained-captured')
