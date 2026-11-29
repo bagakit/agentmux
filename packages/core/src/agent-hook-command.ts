@@ -1,18 +1,10 @@
-import { mintObjectId } from './object-id.js'
-import { assertAgentToolContextAvailable } from './agent-tool-context.js'
 import process from 'node:process'
-import { sendHookReceipt, requestHookPermissionDecision } from './agent-hook-delivery.js'
-import {
-  HOOK_PAYLOAD_USAGE_KEY,
-  readTurnUsageFromTranscript
-} from './agent-usage-transcript.js'
 import {
   resolveHookEventName,
   HOOK_EVENT_NAME_PAYLOAD_KEYS,
   type AgentHookEventNameSource,
   type HookEventNamePayloadKey
 } from './agent-hook-event.js'
-import { usageTranscriptDecoder } from './provider-usage.js'
 import { isLeftoverHookInvocation } from './launch-scoped-hook.js'
 import { hookResponseFor } from './hook-passive-response.js'
 export { hookResponseFor } from './hook-passive-response.js'
@@ -137,18 +129,18 @@ export async function runAgentHookCommand(): Promise<void> {
   const passive = () => {
     if (!wroteResponse) { process.stdout.write(hookResponseFor(resolveHookProvider(), flagEvent ?? envEvent)); wroteResponse = true }
   }
-  if (!isAgentMuxManagedHookEnvironment() || isLeftoverHookInvocation(process.argv.slice(2), process.env) ||
-      hookResponseFor(resolveHookProvider(), earlyEvent) !== '{}\n') passive()
+  // A foreign process and an unmarked leftover in a prepared Run both stop before stdin.
+  // A native passive response alone (e.g. Antigravity ask) does not suppress delivery.
+  const passiveOnly = !isAgentMuxManagedHookEnvironment() || isLeftoverHookInvocation(process.argv.slice(2), process.env)
+  if (passiveOnly || hookResponseFor(resolveHookProvider(), earlyEvent) !== '{}\n') passive()
   try {
-    assertAgentToolContextAvailable()
-
-    // The command is stored in shared Provider config. A foreign Provider process may therefore
-    // execute it; keep the passive stdout contract, but never let that process read AgentMux
-    // credentials or send an ingress request. The marker is injected by AgentMux terminal env.
-    if (!isAgentMuxManagedHookEnvironment()) return
-    // This Run's Hooks travel with its launch; an unmarked call is an AgentMux entry an earlier
-    // version wrote into the workspace, and the launch-carried Hook already delivers its event.
-    if (isLeftoverHookInvocation(process.argv.slice(2), process.env)) return
+    // The context diagnostic imports identity via errors. Keep it for every control operation
+    // and any explicit context, without requiring the delivery stack for an ordinary leftover.
+    if (!passiveOnly || process.env.AGENTMUX_TOOL_CONTEXT !== undefined) {
+      const { assertAgentToolContextAvailable } = await import('./agent-tool-context.js')
+      assertAgentToolContextAvailable()
+    }
+    if (passiveOnly) return
 
     const chunks: Buffer[] = []
     const input = process.stdin[Symbol.asyncIterator]()
@@ -190,14 +182,18 @@ export async function runAgentHookCommand(): Promise<void> {
     if (url && token) {
       // 在收尾事件上，为声明了 usage 能力的 Provider 读一次 transcript 尾部，把本 turn 的真实 token 数并进
       // 既有回执——usage 由此「随既有事件流到达」，不新增轮询、不新增通道。读失败/无用量一律不写，缺席保持缺席。
-      const decodeUsage = usageTranscriptDecoder(resolveHookProvider() ?? undefined, process.env.AGENTMUX_USAGE_TRANSCRIPT_FORMAT)
-      if (eventName && decodeUsage && usageFinalizationEvents().has(eventName)) {
-        const transcriptPath = transcriptPathFromPayload(payload)
-        if (transcriptPath) {
+      const transcriptPath = eventName && usageFinalizationEvents().has(eventName) && transcriptPathFromPayload(payload)
+      if (transcriptPath) {
+        const { usageTranscriptDecoder } = await import('./provider-usage.js')
+        const decodeUsage = usageTranscriptDecoder(resolveHookProvider() ?? undefined, process.env.AGENTMUX_USAGE_TRANSCRIPT_FORMAT)
+        if (decodeUsage) {
+          const { readTurnUsageFromTranscript, HOOK_PAYLOAD_USAGE_KEY } = await import('./agent-usage-transcript.js')
           const usage = await readTurnUsageFromTranscript(decodeUsage, transcriptPath, Date.now())
           if (usage) payload = { ...payload, [HOOK_PAYLOAD_USAGE_KEY]: usage }
         }
       }
+      const { mintObjectId } = await import('./object-id.js')
+      const { sendHookReceipt, requestHookPermissionDecision } = await import('./agent-hook-delivery.js')
       const receiptId = mintObjectId()
       // 无法解析的 eventName 在 body 中省略（不能写 null，Ingress validator 只接受 undefined 或 string）。
       const bodyObj: Record<string, unknown> = {
