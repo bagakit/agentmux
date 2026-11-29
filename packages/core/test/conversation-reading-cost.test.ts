@@ -1,8 +1,14 @@
 import { fixtureEpoch as _followupFixtureEpoch } from '../../../test/fixture-values.mjs'
 import { appendFile, rename, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
+import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
+import { initialHumanMessageId } from '../src/agent-message-identity.js'
+import { renderHumanMessage } from '../src/agent-message-render.js'
+import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
@@ -107,6 +113,178 @@ it('opens the same latest page in bounded work and replays it without rereading 
     ]) }) }))
   }
   expect(coldByteCounts[1]).toBe(coldByteCounts[0])
+})
+
+function writerExit(agentSessionId: string, run: { runId: string }): AgentMuxContinuityOperation {
+  const operationId = 'current-launch'
+  return { operationId, agentSessionId, trigger: 'creation', policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY },
+    previousRun: run, admittedAt: 1, observedAt: 1, rechecks: 0, kind: 'reattachable', reason: 'original-creation',
+    evidence: { kind: 'run-running', observedAt: 1 }, supervision: { phase: 'settled', reason: 'frontend-backend-ended',
+      activeAttemptOperationId: operationId, attemptCount: 1, attemptLimit: 1, observedAt: 1,
+      process: { run, state: 'interrupted', observedAt: 1 } } }
+}
+
+it.each([1, 128])('native delta metadata keeps signing and the original human claim with %i unrelated operations', async count => {
+  const f = await nativeHistoryFixture('claude', jsonl([native('before')]))
+  closes.push(f.close)
+  const { agentSessionId, run } = f.session
+  const key = { kind: 'prompt' as const, agentSessionId, expectedRun: run, submissionId: 'original-prompt' }
+  const lifecycleOperationId = 'original-launch', body = 'Original human message'
+  const prompt = renderHumanMessage(initialHumanMessageId(agentSessionId, lifecycleOperationId), body)
+  const continuityOperations: Record<string, AgentMuxContinuityOperation> = {}
+  for (let index = 0; index < count; index++) {
+    const operationId = 'prior-resume-' + index
+    continuityOperations[operationId] = { operationId, agentSessionId, trigger: 'standing-maintenance',
+      policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY, continuationPrompt: 'unrelated recovery body '.repeat(128) },
+      previousRun: run, kind: 'unavailable', reason: 'prior-attempt', admittedAt: 1, observedAt: 1,
+      rechecks: 0, evidence: { kind: 'agent-session-store' } }
+  }
+  await f.store.compareAndSwap(f.session, { ...f.session, continuityOperations, continuity: writerExit(agentSessionId, run),
+    creation: { createOperationId: 'original-create', initialPrompt: 'confirmed', initialInputKey: key },
+    initialInput: { key, lifecycleOperationId, input: { submissionId: key.submissionId, prompt: body },
+      message: { authorHuman: true, userContent: body }, prompt, digest: createHash('sha256').update(prompt).digest('base64url'),
+      delivery: 'launch', state: 'launch-carried', receipt: { kind: 'runtime-launch', operationId: lifecycleOperationId, run, observedAt: 1 } } })
+  const { rpc, ref } = await localReader(f)
+  const opening = await settledConversationOpening(input => rpc.call('agent.conversation.inspect', input), { ...ref, limit: 10 })
+  const base = consumeConversationWindowPage(opening)
+  if (base.kind !== 'complete') throw Error('Expected the original conversation')
+  const input = { ...ref, view: requestRelativeConversationView(base.snapshot.window.view!), checkpoint: base.snapshot.window.checkpoint }
+  const db = new DatabaseSync(f.storePath, { readOnly: true })
+  let rowBytes: number
+  try { rowBytes = Number(db.prepare('SELECT octet_length(json) AS bytes FROM sessions WHERE id=?').get(agentSessionId)!.bytes) }
+  finally { db.close() }
+  const source = f.client.providers.get('claude')
+  const provider = vi.spyOn(source, 'readConversationChanges')
+  const history = vi.spyOn(source, 'readSessionHistoryPage'), exact = vi.spyOn(source, 'readSessionHistoryRecord')
+  const fullReads = vi.spyOn(f.store, 'readMetadata')
+  const rows: number[] = []
+  let readMs = 0, cloned = 0
+  const get = StatementSync.prototype.get, clone = globalThis.structuredClone
+  const reads = vi.spyOn(StatementSync.prototype, 'get').mockImplementation(function(this: StatementSync, ...args: Parameters<StatementSync['get']>) {
+    const started = performance.now(), row = get.apply(this, args)
+    const elapsed = performance.now() - started
+    if (typeof row?.json === 'string' && row.json.includes(f.session.hookToken)) {
+      rows.push(Buffer.byteLength(row.json)); readMs += elapsed
+    }
+    return row
+  })
+  const copies = vi.spyOn(globalThis, 'structuredClone').mockImplementation((value, options) => {
+    if (value && typeof value === 'object' && 'operationId' in value && String(value.operationId).startsWith('prior-resume-')) cloned++
+    return clone(value, options)
+  })
+  const unchanged = await rpc.call('agent.conversation.changes', input)
+  expect(unchanged.update).toBe('unchanged')
+  await appendFile(f.path, jsonl([native('adopted', prompt)]))
+  const page = await rpc.call('agent.conversation.changes', input)
+  const result = consumeConversationWindowPage(page, undefined, base.snapshot)
+  if (result.kind !== 'complete') throw Error('Expected the updated conversation')
+  const adopted = result.snapshot.units.flatMap(unit => unit.records).find(record => record.original.item.id === 'adopted')!
+  expect(adopted.original.item.conversation?.adoptedInput?.key).toEqual(key)
+  const deltaRows = rows.slice(), deltaReadMs = readMs
+  const later = await f.client.sessionHistoryPage(agentSessionId)
+  expect(later.items.find(item => item.id === 'adopted')?.conversation?.adoptedInput?.key).toEqual(key)
+  const located = await rpc.call('agent.conversation.inspect', { ...ref, anchor: {
+    record: adopted.reference!, revision: adopted.revision, frontier: result.snapshot.window.checkpoint } })
+  expect(located.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.original) : []))
+    .toContainEqual(adopted.original)
+  expect(await provider.mock.calls[0]![0].confirmNativeWriterEnded!()).toBe(true)
+  reads.mockRestore(); copies.mockRestore()
+  expect(provider).toHaveBeenCalledTimes(2)
+  expect(history).toHaveBeenCalledOnce()
+  expect(exact).toHaveBeenCalledOnce()
+  for (const [request] of [...provider.mock.calls, ...history.mock.calls, ...exact.mock.calls]) {
+    expect(request.contentSigningSecret).toBe(f.session.hookToken)
+    expect(request.confirmNativeWriterEnded).toBeTypeOf('function')
+  }
+  samples.push({ phase: 'native-delta-metadata', count, rowBytes, deltaRows, deltaReadMs, rows, readMs, cloned, fullReads: fullReads.mock.calls.length })
+  expect(rowBytes).toBeGreaterThan(count * 3000)
+  expect(deltaRows).toHaveLength(2)
+  expect(rows).toHaveLength(5)
+  expect.soft(Math.max(...rows)).toBeLessThan(3000)
+  expect.soft(cloned).toBe(0)
+  expect.soft(fullReads).not.toHaveBeenCalled()
+  expect((await new AgentMuxFileAgentSessionStore(f.storePath).readMetadata(agentSessionId))?.continuityOperations).toEqual(continuityOperations)
+  // A matching wire cannot overcome a broken link to the original creation key.
+  const checkpoint = await f.client.sessionHistoryCheckpoint(agentSessionId)
+  const corrupt = new DatabaseSync(f.storePath)
+  try { corrupt.prepare("UPDATE sessions SET json=json_set(json,'$.creation.initialInputKey.submissionId','different') WHERE id=?").run(agentSessionId) }
+  finally { corrupt.close() }
+  provider.mockClear()
+  await expect(f.client.readSessionHistoryChanges(agentSessionId, { checkpoint })).rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_STORE' })
+  expect(provider).not.toHaveBeenCalled()
+})
+
+it.each(['operation', 'row'])('native delta metadata fences a foreign %s on the same Run and handle', async target => {
+  const f = await nativeHistoryFixture('claude', jsonl([native('before')]))
+  closes.push(f.close)
+  const { agentSessionId, run } = f.session
+  const provider = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
+  await f.store.compareAndSwap(f.session, { ...f.session, continuity: writerExit(agentSessionId, run) })
+  const checkpoint = await f.client.sessionHistoryCheckpoint(agentSessionId)
+  const confirm = provider.mock.calls[0]![0].confirmNativeWriterEnded!
+  expect(await confirm()).toBe(true)
+  const db = new DatabaseSync(f.storePath)
+  try {
+    const foreign = writerExit('foreign-session', run)
+    db.prepare(`UPDATE sessions SET json=json_set(json,'$.agentSessionId',?,'$.continuity',json(?),
+      '$.continuityOperations',json(?)) WHERE id=?`).run(target === 'row' ? foreign.agentSessionId : agentSessionId,
+        JSON.stringify(foreign), JSON.stringify({ [foreign.operationId]: foreign }), agentSessionId)
+    expect.soft(await confirm()).toBe(false)
+    if (target === 'row') {
+      await expect(f.client.readSessionHistoryChanges(agentSessionId, { checkpoint })).rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_STORE' })
+      expect(provider).toHaveBeenCalledOnce()
+    } else {
+      await expect(f.store.readMetadata(agentSessionId)).rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_STORE' })
+      await appendFile(f.path, jsonl([native('original-record')]))
+      const changes = await f.client.readSessionHistoryChanges(agentSessionId, { checkpoint })
+      expect(changes.items.map(item => item.id)).toContain('original-record')
+      expect(provider.mock.calls[1]![0].confirmNativeWriterEnded).toBeUndefined()
+    }
+  } finally { db.close() }
+})
+
+it.each(['withdrawn', 'other Run'])('native delta metadata rechecks %s exit evidence without blocking the original Run', async mode => {
+  const f = await nativeHistoryFixture('claude', jsonl([native('before')]))
+  closes.push(f.close)
+  const { agentSessionId, run } = f.session
+  const provider = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
+  const original = { ...f.session, continuity: writerExit(agentSessionId, run) }
+  await f.store.compareAndSwap(f.session, original)
+  const checkpoint = await f.client.sessionHistoryCheckpoint(agentSessionId)
+  const confirm = provider.mock.calls[0]![0].confirmNativeWriterEnded!
+  expect(await confirm()).toBe(true)
+  const continuity = { ...original.continuity }
+  if (mode === 'withdrawn') delete continuity.supervision
+  else continuity.supervision = writerExit(agentSessionId, { runId: 'other-run' }).supervision!
+  await f.store.compareAndSwap(original, { ...original, continuity })
+  expect.soft(await confirm()).toBe(false)
+  await appendFile(f.path, jsonl([native('still-readable')]))
+  const changes = await f.client.readSessionHistoryChanges(agentSessionId, { checkpoint })
+  expect(changes.items.map(item => item.id)).toContain('still-readable')
+  expect(provider.mock.calls[1]![0].confirmNativeWriterEnded).toBeUndefined()
+})
+
+it('native delta metadata retains current writer exit evidence and rechecks the original source', async () => {
+  const f = await nativeHistoryFixture('claude', jsonl([native('before')]))
+  closes.push(f.close)
+  const { agentSessionId, run } = f.session
+  const provider = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
+  const checkpoint = await f.client.sessionHistoryCheckpoint(agentSessionId)
+  expect(provider.mock.calls[0]![0].confirmNativeWriterEnded).toBeUndefined()
+  await f.store.compareAndSwap(f.session, { ...f.session, continuity: writerExit(agentSessionId, run) })
+  await f.client.readSessionHistoryChanges(agentSessionId, { checkpoint })
+  const confirm = provider.mock.calls[1]![0].confirmNativeWriterEnded!
+  expect(await confirm()).toBe(true)
+  const db = new DatabaseSync(f.storePath)
+  try {
+    db.prepare("UPDATE sessions SET json=json_set(json,'$.nativeHandle.sessionId','replacement') WHERE id=?").run(agentSessionId)
+    expect(await confirm()).toBe(false)
+    await expect(f.client.readSessionHistoryChanges(agentSessionId, { checkpoint })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+    // SQLite's JSON5 reader would silently accept the trailing comma without the strict guard.
+    db.prepare("UPDATE sessions SET json=substr(json,1,length(json)-1)||',}' WHERE id=?").run(agentSessionId)
+    await expect(f.client.sessionHistoryCheckpoint(agentSessionId)).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_UNAVAILABLE' })
+    expect(provider).toHaveBeenCalledTimes(2)
+  } finally { db.close() }
 })
 
 it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as const)('a %i-record public window with %i unrelated Sessions reuses the accepted body and reads a later append', async (total, unrelated) => {
