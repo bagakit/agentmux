@@ -14,6 +14,9 @@ These instructions ship with Core. A person can read the source here or ask the 
 
 ## Maintaining system guides
 
+Start with the [scenario index](../protocols/README.md) to trace a task from its
+producer to the initial prompt, any on-demand guide and the tests for each.
+
 Edit the owning Markdown once. Keep product requirements in their owning design
 document and executable facts in their original code registry. This directory explains
 how to use those capabilities; it does not create commands, grant permissions or prove

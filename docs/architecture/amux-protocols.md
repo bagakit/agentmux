@@ -2,6 +2,17 @@
 
 Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协议与内置 Prompt](../design/behavior/amux-protocols.md)，精确字节形状见[可读协议](../specs/amux-protocol.md)。
 
+## 仓库阅读路径
+
+从[场景索引](../../packages/core/protocols/README.md)选择正在排查的任务。仓库按内容的维护责任存放文件，索引按实际业务入口把它们连起来。同一场景可以由不同层参与，正文只在原文件维护。
+
+| 想确认的事实 | 读到哪里就够了 |
+| --- | --- |
+| 初始输入包含哪些固定文字 | 读场景的 `.amux.prompt.md` 变体，沿 `amux:include` 查看静态展开的片段。任务里引用的 CLI 命令只占命令本身的文字 |
+| 谁选中变体、填入目标、确认权限 | 查调用 [Core 模板 API](../../packages/core/src/amux-protocol.ts) 的业务代码和上游请求。条件可能在 Core、Host 或客户端，由持有该事实的一侧决定 |
+| 后续可以读到哪些说明 | 从 [Guide 入口](../../packages/core/guides/README.md) 找到模块或专项手册。核对实际返回内容时再查 CLI 注册与分发 |
+| 构建是否交付了正确版本 | 用生成检查和实际消费测试核对。编译输出在 [Core 生成目录](../../packages/core/src/generated/) 和[官方日程目录](../../packages/official-schedules/catalog.json)，修改回到上游源文件 |
+
 ## 模板到调用者
 
 `packages/core/protocols/` 中的 `.amux.prompt.md` 分别持有协议或内置 prompt 的元数据、文本模板和必要的显示样本。构建把这些文件编译为 Core 静态模块。源文件变更由同一生成步骤刷新，生成物可用构建检查核对。运行时由 [Core AMUX 模块](../../packages/core/src/amux-protocol.ts) 提供目录、原模板与参数化渲染。Desktop 协议参考和 CLI 的 Settings guide 直接消费这个目录。CLI guide 用 Markdown 引用需要复用的无参数片段，编译时从同一模板展开。
@@ -14,26 +25,11 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 日常启动只展开召回。长步骤在构建时组成独立手册，实际任务只带权限边界和读取命令。CLI 根据[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)中的静态文档标识，在本地返回一个手册的 Markdown。操作名、只读标志和正文可核对。没有远端资源、模型调用或业务写入。读取回执只能证明返回过说明，采用与复用由[后续任务评测](../testing/mote-knowledge-reuse.md)另行验证。
 
-| 修改目的 | 从这里读 | 需要时继续读 |
-| --- | --- | --- |
-| 改日常召回、判断何时沉淀 | [角色](../../packages/core/protocols/topic-context.amux.prompt.md)和 [Mote 路由](../../packages/core/guides/modules/mote.md) | 有变化时与晋升共用 [consolidate](../../packages/core/guides/actions/knowledge-consolidate.md) |
-| 改新建 Main 或加入既有 Mote 的接手范围 | [晋升](../../packages/core/protocols/mote-promotion.amux.prompt.md) | [consolidate](../../packages/core/guides/actions/knowledge-consolidate.md) 组合全部五步 |
-| 改转正提案或确认范围 | [经验转正](../../packages/core/protocols/agent-learning.amux.prompt.md) | [extract](../../packages/core/guides/actions/knowledge-extract.md) 生成提案，[learn](../../packages/core/guides/actions/knowledge-learn.md) 只对照、整合和核验已批准的内容 |
-| 改 Dreaming 时机或取材 | [日程定义](../../packages/official-schedules/definitions.json)和[任务](../../packages/official-schedules/official-schedules.amux.prompt.md) | [dream](../../packages/core/guides/actions/knowledge-dream.md) 核验候选，省略正式整合 |
-
-改共用判断时只改对应片段。改阶段组合时只改该手册。改交付范围或授权时回到原场景和业务 owner。验证从[实际任务输入](../../apps/host/test/knowledge-consolidation.test.ts)、[晋升接手](../../apps/desktop/test/takeover-flow.test.tsx)和[本地命令回执](../../packages/core/test/knowledge-playbook.test.ts)进入。生成物供构建和比对使用。
+场景模板限定本次工作，阶段手册组合步骤，共用片段定义单个判断。日常维护与晋升共用一份手册，转正提案、确认学习和 Dreaming 各自只组合本阶段需要的片段。具体调用者和验证入口见[知识沉淀场景索引](../../packages/core/protocols/README.md#mote-知识沉淀)。
 
 ### 项目资料如何按问题读取
 
-沿用项目的文件和权限。让下一位 Agent 从当前要做的决定找到适用原文，链接可跨层直达。每层只负责一种信息。
-
-| 读者要解决的问题 | 读取位置 | 何时继续 |
-| --- | --- | --- |
-| 这件事由谁定义 | 项目指令与已有短入口。Mote 的 `MEMORY.md` 按任务写链接，注明适用对象 | 已知原条目就直达。相近条目多时再加专题目录 |
-| 现在该怎么做 | 一个现行条目，包含范围、步骤或判断、例外、核对办法和失效条件 | 遇到冲突、例外或需要举证时追原始资料 |
-| 结论从何而来 | 原项目里带日期和修订的决定、验证或结果。记录替代关系 | 已足以决策就停止。缺失时在相关主题内查找，仍无法确认则保留未知 |
-
-例如核算标准件时，索引可写「核定东仓标准件数量 → 仓库项目的结算口径」。项目规则链接原始确认记录。改口径时在同一原文标明撤回与替代，只在路径或适用范围变化时改索引。资料迁移后先核实新位置，旧草稿不能补作当前依据。单条知识可以一页写完，按需分层，无需给现有项目批量建目录、复制正文或重排文件。
+Agent 在用户项目中如何找原文、处理断链和例外，由[知识指南](../../packages/core/guides/modules/knowledge.md)与[维护手册](../../packages/core/guides/actions/knowledge-consolidate.md)说明。读取范围见[评测方法](../testing/mote-knowledge-reuse.md#按需读取的补充对照)。
 
 ### 内置 Schedule 的发布入口
 

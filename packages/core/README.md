@@ -2,6 +2,8 @@
 
 `@agentmux/core` 是一个面向 Node.js 24+ 的 ESM 包。你可以用同一套类型化 API 启动不同的 Agent CLI、发送输入、响应权限请求，并在断线后找回原会话。Core 不依赖 Electron、React 或编辑器。
 
+维护内置指令时，从[场景索引](protocols/README.md)查找 Prompt、Guide、发送入口和对应测试。
+
 ## 选择连接方式
 
 | 你的程序要做什么 | 从这里开始 | 成功返回说明什么 |
