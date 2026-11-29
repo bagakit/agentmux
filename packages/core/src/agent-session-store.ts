@@ -27,7 +27,7 @@ import { parseAgentExternalInteractionAuthor } from './external-author.js'
 import { parseAgentContinuityControlReceipts, type AgentMuxContinuityControlReceipt } from './agent-session-recovery/control-contract.js'
 import { normalizeAgentContinuityOperation, normalizeAgentContinuityLaunchInput, normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from './agent-session-recovery/continuity-contract.js'
 import { agentPromptInputId, validateAgentPromptInputKey, optionalInputEpoch, assertAgentInputEpoch } from './agent-prompt-condition.js'
-import { MAX_STORED_TEXT_BYTES, parsePromptSubmissionRecord, normalizePromptCompletionAdmission, terminalPromptSubmission, terminalPromptReadinessSource, mergePtyPromptRecord, assertTerminalReceiptOwner } from './prompt-submission-record.js'
+import { MAX_STORED_TEXT_BYTES, parsePromptSubmissionRecord, normalizePromptCompletionAdmission, terminalPromptSubmission, terminalPromptReadinessSource, mergePtyPromptRecord, assertTerminalReceiptOwner, sameTerminalOwner, type TerminalMetadataWrite } from './prompt-submission-record.js'
 export { parsePromptSubmissionRecord, normalizePromptCompletionAdmission } from './prompt-submission-record.js'
 import { normalizeOperationDevice } from './operation-device.js'
 import { AgentMuxError } from './errors.js'
@@ -423,11 +423,12 @@ export type AgentMuxAgentSessionStore = {
    * request digest or native target, retaining any conflicting receipt/input.
    * Unrelated operation IDs remain writable.
    * A terminal receipt compares the frozen input on the locked row and
-   * changes only its receipt. Ordinary metadata still requires a full CAS.
+   * changes only its receipt. A readiness observation changes only the
+   * cursor of the same unconsumed boundary. Ordinary writes keep full CAS.
    */
   compareAndSwapMetadata(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null,
     signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>,
-    committed?: SessionMetadataCommitted, scope?: 'terminal-receipt'): Promise<void>
+    committed?: SessionMetadataCommitted, scope?: TerminalMetadataWrite): Promise<void>
   /** One live Session CAS and its optional history contribution, under the original owner.
    * A thrown failure belongs to required persistence; history failure is returned only
    * after metadata ACK. Unknown metadata writes must never be attempted again here.
@@ -614,10 +615,21 @@ function samePromptReceiptClaim(original: AgentPromptSubmissionRecord | null | u
   return isDeepStrictEqual(claim, expectedClaim)
 }
 
-function terminalReceiptUpdate(current: AgentMuxStoredAgentSession | null, expected: AgentMuxStoredAgentSession | null,
+function terminalMetadataUpdate(scope: TerminalMetadataWrite, current: AgentMuxStoredAgentSession | null, expected: AgentMuxStoredAgentSession | null,
   next: AgentMuxStoredAgentSession | null): AgentMuxStoredAgentSession {
-  if (!current || !expected || !next || expected.inputEpoch !== next.inputEpoch || !isDeepStrictEqual(expected.run, next.run)) {
+  if (!current || !expected || !next || !sameTerminalOwner(expected, next)) {
     throw new AgentMuxError('The original Session or Run is no longer current.', 'STALE_AGENT_SESSION')
+  }
+  if (scope === 'terminal-readiness') {
+    const boundary = expected.terminalPromptReadiness
+    const observed = next.terminalPromptReadiness
+    if (!sameTerminalOwner(expected, current) || !boundary || boundary.outputCursorBytes === undefined ||
+        boundary.consumedBySubmissionId !== undefined || boundary.readyThroughByte !== undefined ||
+        !isDeepStrictEqual(current.terminalPromptReadiness, boundary) || observed?.readyThroughByte === undefined ||
+        !isDeepStrictEqual(observed, { ...boundary, readyThroughByte: observed.readyThroughByte })) {
+      throw new AgentMuxError('The original terminal readiness boundary changed.', 'AGENT_PROMPT_READINESS_CONFLICT')
+    }
+    return { ...current, terminalPromptReadiness: observed, updatedAt: Math.max(current.updatedAt, next.updatedAt) }
   }
   assertTerminalReceiptOwner(expected, current)
   const before = promptAdmissionRecord(expected), after = promptAdmissionRecord(next)
@@ -2443,15 +2455,15 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   }
   async compareAndSwapMetadata(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null,
     signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>,
-    committed?: SessionMetadataCommitted, scope?: 'terminal-receipt'): Promise<void> {
-    if (scope === 'terminal-receipt') {
+    committed?: SessionMetadataCommitted, scope?: TerminalMetadataWrite): Promise<void> {
+    if (scope) {
       const live = expected && this.sessions.get(expected.agentSessionId)
       const current = live ? agentSessionMetadata(live) : null
-      next = terminalReceiptUpdate(current, expected, next)
+      next = terminalMetadataUpdate(scope, current, expected, next)
       expected = current
     }
     this.stageMetadataSwap(expected, next, signal, future, author)()
-    if (scope === 'terminal-receipt' && next) committed?.(next)
+    if (scope && next) committed?.(next)
   }
 
   async compareAndSwapMetadataWithTimeline(expected: AgentMuxStoredAgentSession, next: AgentMuxStoredAgentSession,
@@ -3906,7 +3918,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   async compareAndSwapMetadata(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null,
     signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>,
-    committed?: SessionMetadataCommitted, scope?: 'terminal-receipt'): Promise<void> {
+    committed?: SessionMetadataCommitted, scope?: TerminalMetadataWrite): Promise<void> {
     expected = captureSessionRuns(expected); next = captureSessionRuns(next)
     const migrated = this.startupHistoryMigrated
     let stored: AgentMuxStoredAgentSession | null = null
@@ -4131,7 +4143,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   private async swapSession(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null,
     complete: boolean, signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>,
-    scope?: 'terminal-receipt'): Promise<AgentMuxStoredAgentSession | null> {
+    scope?: TerminalMetadataWrite): Promise<AgentMuxStoredAgentSession | null> {
     signal?.throwIfAborted()
     const id = expected?.agentSessionId ?? next?.agentSessionId
     let row: SessionWriteRow | undefined
@@ -4146,7 +4158,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     if (!id || expected && next && expected.agentSessionId !== next.agentSessionId) throw new AgentMuxError('Agent Session CAS identity is invalid.', 'INVALID_AGENT_SESSION_STORE')
     row ??= this.sessionWriteRow(this.db, id)
     const current = complete ? this.completeSession(this.db, id, row) : row.current
-    if (scope === 'terminal-receipt') next = terminalReceiptUpdate(current, expected, next)
+    if (scope) next = terminalMetadataUpdate(scope, current, expected, next)
     else if (!(complete ? sameSession(current, expected) : sameSessionAfterStartupArchive(this.db, current, expected))) throw new AgentMuxError(
       'Agent Session changed before persistence completed.', 'STALE_AGENT_SESSION')
     if (!current && next) assertClosedCreationImport(current, next, this.closedCreationRow(this.db, id))

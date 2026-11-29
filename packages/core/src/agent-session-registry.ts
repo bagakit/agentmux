@@ -1,3 +1,4 @@
+import type { TerminalMetadataWrite } from './prompt-submission-record.js'
 import { optionalInputEpoch } from './agent-prompt-condition.js'
 import type { AgentMuxAgentStopProgress, AgentMuxAgentStopRecord, AgentMuxStopSupersededResume } from './agent-stop-receipt.js'
 import type { ResumeResolutionRequest } from './agent-prepared-resume.js'
@@ -608,7 +609,7 @@ export class AgentMuxAgentSessionRegistry {
     signal?: AbortSignal,
     futureIntentId?: string,
     author?: Readonly<AgentCapabilityBinding>,
-    scope?: 'terminal-receipt'
+    scope?: TerminalMetadataWrite
   ): Promise<AgentMuxStoredAgentSession> {
     const result = await this.updateSession(agentSessionId, expectedCurrentRun,
       current => ({ session: operation(current) }), signal, futureIntentId, author, scope)
@@ -623,7 +624,7 @@ export class AgentMuxAgentSessionRegistry {
 
   private async updateSession(agentSessionId: string, expectedCurrentRun: AgentMuxRunRef,
     operation: (current: AgentMuxStoredAgentSession) => { session: AgentMuxStoredAgentSession; mutation?: AgentTimelineMutation },
-    signal?: AbortSignal, futureIntentId?: string, author?: Readonly<AgentCapabilityBinding>, scope?: 'terminal-receipt'
+    signal?: AbortSignal, futureIntentId?: string, author?: Readonly<AgentCapabilityBinding>, scope?: TerminalMetadataWrite
   ): Promise<{ session: AgentMuxStoredAgentSession; timeline?: AgentMuxMetadataTimelineResult }> {
     return await this.enqueue(agentSessionId, async (writeSignal) => {
       writeSignal.throwIfAborted()

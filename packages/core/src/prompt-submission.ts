@@ -2157,7 +2157,8 @@ export class AgentPromptSubmissionCoordinator {
     readiness: AgentTerminalPromptReadinessState
   ): void {
     const matcher = this.deps.providers.get(session.providerId).terminalPromptRender
-    if (!matcher || readiness.outputCursorBytes === undefined || readiness.consumedBySubmissionId !== undefined) return
+    if (!matcher || readiness.outputCursorBytes === undefined || readiness.consumedBySubmissionId !== undefined ||
+        readiness.readyThroughByte !== undefined) return
     this.readinessCancels.get(session.agentSessionId)?.()
     const controller = new AbortController()
     const cancel = (): void => {
@@ -2171,7 +2172,8 @@ export class AgentPromptSubmissionCoordinator {
       try {
         const markReady = (current: AgentMuxStoredAgentSession): AgentMuxStoredAgentSession => {
           const currentReadiness = current.terminalPromptReadiness
-          if (!currentReadiness || currentReadiness.id !== readiness.id) {
+          if (current.inputEpoch !== session.inputEpoch || !currentReadiness ||
+              !isDeepStrictEqual(currentReadiness, readiness)) {
             throw new AgentMuxError(
               'Prompt readiness epoch changed before readiness was persisted.',
               'AGENT_PROMPT_READINESS_CONFLICT',
@@ -2183,30 +2185,18 @@ export class AgentPromptSubmissionCoordinator {
               })
             )
           }
-          if (currentReadiness.readyThroughByte !== undefined) return current
-          if (currentReadiness.consumedBySubmissionId !== undefined) return current
           return {
             ...current,
             terminalPromptReadiness: { ...currentReadiness, readyThroughByte },
-            updatedAt: Date.now()
+            updatedAt: Math.max(current.updatedAt, Date.now())
           }
         }
-        let next: AgentMuxStoredAgentSession
-        try {
-          next = await this.deps.registry.update(session.agentSessionId, session.run, markReady)
-        } catch (error) {
-          if (!(error instanceof AgentMuxError) || error.code !== 'STALE_AGENT_SESSION') throw error
-          await this.deps.registry.load(session.hostId)
-          const canonical = this.deps.requireAgentSession(session.agentSessionId)
-          if (!sameRun(canonical.run, session.run)) return
-          const canonicalReadiness = canonical.terminalPromptReadiness
-          if (!canonicalReadiness || canonicalReadiness.id !== readiness.id) return
-          next = canonicalReadiness.readyThroughByte !== undefined
-            ? canonical
-            : await this.deps.registry.update(session.agentSessionId, session.run, markReady)
-        }
+        if (controller.signal.aborted) return
+        const next = await this.deps.registry.update(session.agentSessionId, session.run, markReady,
+          controller.signal, undefined, undefined, 'terminal-readiness')
         this.deps.publisher.publish({ type: 'agent-session', session: cloneSession(next) })
       } catch (error) {
+        if (controller.signal.aborted && error === controller.signal.reason) return
         this.deps.publisher.publish({
           type: 'agent-error',
           agentSessionId: session.agentSessionId,

@@ -209,15 +209,21 @@ const ptyConflict = (): never => { throw new AgentMuxError('The original PTY inp
 type PtyAdmission = Extract<NonNullable<AgentPromptSubmissionRecord['admission']>, { transport?: 'pty' }>
 type Refresh = NonNullable<PtyAdmission['frameRefresh']>
 
+export type TerminalMetadataWrite = 'terminal-receipt' | 'terminal-readiness'
+
+export function sameTerminalOwner(original: AgentMuxStoredAgentSession, current: AgentMuxStoredAgentSession): boolean {
+  return original.agentSessionId === current.agentSessionId && original.hostId === current.hostId &&
+    original.providerId === current.providerId && original.executorId === current.executorId &&
+    original.workspacePath === current.workspacePath && original.capabilityHash === current.capabilityHash &&
+    original.hookBindingId === current.hookBindingId && original.hookToken === current.hookToken &&
+    original.inputEpoch === current.inputEpoch && dequal(original.run, current.run) &&
+    dequal(original.nativeHandle, current.nativeHandle)
+}
+
 /** A live terminal receipt belongs to one frozen input, even when a newer
  * observation now owns the Session's activity, readiness or Hook metadata. */
 export function assertTerminalReceiptOwner(original: AgentMuxStoredAgentSession, current: AgentMuxStoredAgentSession): void {
-  if (original.agentSessionId !== current.agentSessionId || original.hostId !== current.hostId ||
-      original.providerId !== current.providerId || original.executorId !== current.executorId ||
-      original.workspacePath !== current.workspacePath || original.capabilityHash !== current.capabilityHash ||
-      original.hookBindingId !== current.hookBindingId || original.hookToken !== current.hookToken ||
-      original.inputEpoch !== current.inputEpoch || !dequal(original.run, current.run) ||
-      !dequal(original.nativeHandle, current.nativeHandle) ||
+  if (!sameTerminalOwner(original, current) ||
       !original.promptCompletionAdmission || !dequal(original.promptCompletionAdmission, current.promptCompletionAdmission) ||
       !dequal(original.terminalPromptSubmission, current.terminalPromptSubmission)) {
     return ptyConflict()
