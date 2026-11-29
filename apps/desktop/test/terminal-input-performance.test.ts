@@ -20,6 +20,8 @@ import { createRendererPerformance } from '../src/renderer/src/lib/renderer-perf
 // source and IPC promises are controlled; no copied input/diagnostic implementation lives here.
 // The gate can inject a production source mutant through the same define used by work-bounds.
 declare const __AGENTMUX_TERMINAL_VIEW_SOURCE__: string | undefined
+// The private IPC fixture clears Runtime variables before opening a client.
+const evidencePath = process.env.AGENTMUX_TERMINAL_INPUT_LOADED
 const sourcePath = process.env.AGENTMUX_TERMINAL_INPUT_SOURCE_PATH ?? resolve('apps/desktop/src/renderer/src/components/TerminalView.tsx')
 const source = typeof __AGENTMUX_TERMINAL_VIEW_SOURCE__ === 'string' ? __AGENTMUX_TERMINAL_VIEW_SOURCE__ : readFileSync(sourcePath, 'utf8')
 const syntax = ts.createSourceFile('TerminalView.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -74,7 +76,7 @@ export function terminalInputFixture(transport?: { write(...args: any[]): Promis
   const create = new Function(...Object.keys(bindings), 'const replayingContinuation = false, historicalOutputDepth = 0;\n' + declarations + '\nreturn { input, pasteInput, oscHandlers };')
   const callbacks = create(...Object.values(bindings)) as { input: Disposable; pasteInput: ReturnType<typeof createTerminalPasteInput>; oscHandlers: ReturnType<typeof installTerminalOscHandlers> }
   owners.push(() => { callbacks.input.dispose(); callbacks.oscHandlers.dispose(); parser.dispose() })
-  if (process.env.AGENTMUX_TERMINAL_INPUT_LOADED) appendFileSync(process.env.AGENTMUX_TERMINAL_INPUT_LOADED, JSON.stringify(loaded) + '\n')
+  if (evidencePath) appendFileSync(evidencePath, JSON.stringify(loaded) + '\n')
   return { data, binary: (value: string) => binaryListeners.forEach(listener => listener(value)),
     ...callbacks, rendererPerformance, api, reportError, interaction, control, pending, readOnlyRef, access,
     settle: async (index: number, error?: Error) => { now += 7; if (error) pending[index]!.reject(error); else pending[index]!.resolve(); await Promise.resolve(); await Promise.resolve() } }
@@ -187,7 +189,7 @@ it('actual Renderer callback → preload → registered IPC → Main → Hosted/
       (!('parent' in args[0]) && !('observation' in args[0]))))
     expect(nativeMetadataAbsent).toBe(true)
     expect(view.reportError).not.toHaveBeenCalled()
-    if (process.env.AGENTMUX_TERMINAL_INPUT_LOADED) appendFileSync(process.env.AGENTMUX_TERMINAL_INPUT_LOADED + '.correlation', JSON.stringify({ case: 'actual-renderer-ipc-main-hosted-core',
+    if (evidencePath) appendFileSync(evidencePath + '.correlation', JSON.stringify({ case: 'actual-renderer-ipc-main-hosted-core',
       main: complete, core, renderer: view.rendererPerformance.snapshot().inputRequestDetails,
       nativeCalls: f.native.mock.calls.length, nativeMetadataAbsent }) + '\n')
   } finally { f.gates.connect.resolve(); f.gates.status.resolve(); f.gates.native.resolve(); await owner.dispose(); await f.dispose() }
