@@ -3,7 +3,7 @@ import { fixtureEpoch as _tailRefreshFixtureEpoch } from "../../../test/fixture-
 import { createHash } from 'node:crypto'
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { AgentSessionHistoryContentPart, AgentSessionHistoryPage } from '@agentmux/core'
 import { projectConversationRecords, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
@@ -13,6 +13,8 @@ import { conversationRulerRecords } from '../src/renderer/src/lib/conversation-r
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
+import { waitForConversation } from './helpers/wait-for-conversation'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 
@@ -158,9 +160,18 @@ it('conversation Ruler preserves the native system identity and original objects
 })
 
 it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline marks %s groups with accurate system counts and direction', async mode => {
-  const bounds = HTMLElement.prototype.getBoundingClientRect
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return this.classList.contains('recent-focus__time-scale') ? new DOMRect(0, 0, 864, 18) : bounds.call(this)
+  // The mounted ruler waits for both its scale and tick label border boxes.
+  // happy-dom supplies no layout. Production still owns all marker grouping.
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private deliver: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (!target.matches('.recent-focus__time-scale, .recent-focus__tick > time')) return
+      const size = { inlineSize: target.matches('time') ? 40 : 864, blockSize: 18 }
+      const contentRect = new DOMRect(0, 0, size.inlineSize, size.blockSize)
+      this.deliver([{ target, contentRect, borderBoxSize: [size], contentBoxSize: [size], devicePixelContentBoxSize: [size] }], this)
+    }
+    unobserve() {}
+    disconnect() {}
   })
   const id = 'agent-1', at = now - 10_000
   const native: AgentSessionHistoryPage = { agentSessionId: id, source, nextCursor: null, items: [
@@ -168,16 +179,21 @@ it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline mar
     { id: 'second', kind: mode === 'mixed' ? 'user-message' : 'system-message', startedAt: at, contentParts: [{ kind: 'text', text: 'Second original message' }] },
     { id: 'third-system', kind: 'system-message', startedAt: at, contentParts: [{ kind: 'text', text: 'Third original system message' }] }
   ] }
-  const timeline = { agentSessionId: id, revision: 1, items: [] }
+  const session = composerSession(id, source.providerId)
+  const fixture = await conversationPagePortFixture(session.control, source, async () => native)
+  onTestFinished(fixture.close)
   vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
-  vi.spyOn(api.sessions, 'historyPage').mockResolvedValue(native)
-  vi.spyOn(api.sessions, 'timeline').mockResolvedValue(timeline)
-  vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source, dispose: () => {} })
-  useAppStore.setState({ timelines: { [id]: timeline }, agentFocus: { execution: { sessionId: id, history: [] }, pmo: { sessionId: null } } })
+  const history = vi.spyOn(api.sessions, 'historyPage')
+  useAppStore.setState({ sessions: [session], timelines: {}, agentFocus: { execution: { sessionId: id, history: [] }, pmo: { sessionId: null } } })
   const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
   await act(async () => root.render(<RecentFocusTimeline entries={[]} currentSessionId={id} currentContext={{ id, hostId: 'local' }}
     contexts={contexts} onSelect={select} />))
-  await vi.waitFor(() => expect(container.querySelectorAll('.recent-focus__message')).toHaveLength(2))
+  await waitForConversation(() => expect(container.querySelectorAll('.recent-focus__message')).toHaveLength(2))
+  expect(history).not.toHaveBeenCalled()
+  expect(fixture.nativeRead).toHaveBeenCalledOnce()
+  expect(fixture.nativeRead.mock.calls[0]![0]).toBe(id)
+  expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.filter(([input]) => !input.cursor)
+    .map(([input]) => [input.hostId, input.agentSessionId])).toEqual([['local', id]])
   const single = container.querySelector<HTMLElement>('.recent-focus__message[data-record-count="1"]')!
   const group = container.querySelector<HTMLButtonElement>('.recent-focus__message--group')!
   expect(single.dataset.recordKind).toBe('system-message')
@@ -191,4 +207,5 @@ it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline mar
   await act(async () => group.click())
   expect(overlay().querySelector('[data-record-raw-id="third-system"]')?.getAttribute('aria-label')).toContain('System message from fixture-provider')
   expect(native.items.map(item => item.id)).toEqual(['first-system', 'second', 'third-system'])
+  for (const control of fixture.controls) expect(control).not.toHaveBeenCalled()
 })
