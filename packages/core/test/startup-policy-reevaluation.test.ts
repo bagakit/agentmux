@@ -2,6 +2,9 @@ import { appendFile, readFile, writeFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js';
+import { agentLifecycleOperationIdentity } from '../src/agent-session-identity.js'
+import { initialHumanMessageId } from '../src/agent-message-identity.js'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
 import { normalizeAgentContinuityPolicy } from '../src/agent-session-recovery/continuity-contract.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -79,7 +82,9 @@ async function legacyHost(state: 'working' | 'done' = 'working') {
   await until(() => store.readMetadata(original.agentSessionId), value => value?.semanticStatus?.state === state, 'original native activity')
   const launches = join(durable, 'native-launches.ndjson')
   const initialLaunches = await until(() => rows(launches), value => value.length === 1, 'original Native launch')
-  expect(initialLaunches).toEqual([['original-native', expect.stringMatching(/(?:^|\n\n)ORIGINAL_PROMPT_DO_NOT_REPLAY$/u)]])
+  const lifecycle = agentLifecycleOperationIdentity('create', original.agentSessionId, 'original-create')
+  const message = renderHumanMessage(initialHumanMessageId(original.agentSessionId, lifecycle), 'ORIGINAL_PROMPT_DO_NOT_REPLAY')
+  expect(initialLaunches).toEqual([['original-native', expect.stringContaining(message)]])
   // Produce the old policy receipt through its actual former admission path,
   // then discard that owner and load the candidate from unchanged source.
   await sdk.dispose(); await scope.stopOwner(); await scope.restartNativeDaemon()

@@ -45,7 +45,7 @@ it('validates exact supervision subjects and signal facts without narrowing real
   expect(() => core.normalizeAgentContinuityOperation({ ...operation, supervision: { ...operation.supervision,
     process: { ...operation.supervision.process, run: { runId: '' } } } })).toThrow(TypeError)
 })
-async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options: { code?: number; signal?: boolean; alwaysFail?: boolean; delayMs?: number; handshake?: boolean; unconfirmedFrontend?: boolean } = {}) {
+async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options: { code?: number; signal?: 'SIGTERM' | 'SIGKILL'; alwaysFail?: boolean; delayMs?: number; handshake?: boolean; unconfirmedFrontend?: boolean } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'adr-')))
   for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key) && !key.startsWith('AGENTMUX_TEST_')) vi.stubEnv(key, undefined)
   const runtime = join(root, 'r'), state = join(root, 's')
@@ -60,7 +60,7 @@ async function fixture(exitMode: 'immediate' | 'deferred' = 'immediate', options
     await rm(root, { recursive: true, force: true })
   })
   await Promise.race([once(daemon.stdio[3]!, 'data'), once(daemon, 'exit').then(() => { throw new Error(daemonError) })])
-  const terminate = options.signal ? "process.kill(process.pid,'SIGTERM')" : exitMode === 'immediate'
+  const terminate = options.signal ? `process.kill(process.pid,'${options.signal}')` : exitMode === 'immediate'
     ? 'process.exit(' + (options.code ?? 7) + ')' : 'setImmediate(()=>{process.exitCode=' + (options.code ?? 23) + '})'
   const fail = options.delayMs ? 'setTimeout(()=>{' + terminate + '},' + options.delayMs + ')' : terminate
   const program = "const fs=require('node:fs');console.log('LAUNCH:'+JSON.stringify(process.argv.slice(1)));if(" +
@@ -356,12 +356,35 @@ it('dispose cancels a never-replying status observation and ignores its late res
   const reader = await f.reader(); await f.write(current, reader)
 })
 it('keeps signal-only termination unknown rather than inferring a nonzero crash', async () => {
-  const f = await fixture('immediate', { signal: true, delayMs: 50 }), first = await f.recover()
+  const f = await fixture('immediate', { signal: 'SIGTERM', delayMs: 50 }), first = await f.recover()
   expect(first.kind).toBe('resumed')
   const root = await phase(f, 'paused')
   expect(root.supervision!.reason).toBe('exit-outcome-unverified'); expect(f.start).toHaveBeenCalledTimes(1)
   const run = await f.inner.kernel.status(f.client.agentSession(f.previous.agentSessionId).run.runId)
   expect(run.state.type).toBe('exited'); expect(run.state.signal).not.toBeNull()
+})
+it('restores the original managed Session on explicit Resume after a signal, across an owner reopen and concurrent requests', async () => {
+  const f = await fixture('immediate', { signal: 'SIGKILL', delayMs: 100, unconfirmedFrontend: true })
+  expect((await f.recover()).kind).toBe('resumed')
+  const original = await phase(f, 'paused')
+  expect(original.supervision).toMatchObject({ reason: 'exit-outcome-unverified', attemptCount: 1 })
+  const expectedRun = original.newRun!, agentSessionId = f.previous.agentSessionId
+  await f.client.dispose()
+  const reader = await f.reader()
+  const resume = () => reader.client.ensureAgentContinuity({ agentSessionId, expectedRun, trigger: 'manual', operationId: 'explicit-after-kill' })
+  const [first, duplicate] = await Promise.all([resume(), resume()])
+  const restored = reader.client.agentSession(agentSessionId)
+  for (const result of [first, duplicate]) expect(result).toMatchObject({ kind: 'resumed', session: { run: restored.run } })
+  expect(restored.run).not.toEqual(expectedRun)
+  expect(restored.nativeHandle).toEqual(f.previous.nativeHandle)
+  expect(reader.start).toHaveBeenCalledOnce()
+  expect(reader.inner.kernel.originalInvocation(reader.start.mock.calls[0]![0]).args).toEqual(['-e', f.program, 'original-native'])
+  expect(reader.input).not.toHaveBeenCalled()
+  expect(reader.stop).not.toHaveBeenCalled()
+  await f.write(restored, reader)
+  const saved = await reader.store.readMetadata(agentSessionId)
+  expect(saved?.continuityOperations?.['automatic-root']?.supervision).toMatchObject({ attemptCount: 1, attemptLimit: 4 })
+  expect(saved?.continuityOperations?.['explicit-after-kill']?.newRun).toEqual(restored.run)
 })
 it('pauses at the frozen total attempt limit without resetting input or policy', async () => {
   const f = await fixture('immediate', { alwaysFail: true }); await f.recover({ retryInitialDelayMs: 10, retryMaxDelayMs: 40, retryMaxAttempts: 2 })

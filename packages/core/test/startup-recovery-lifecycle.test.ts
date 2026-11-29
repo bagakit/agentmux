@@ -14,7 +14,7 @@ async function fixture() {
     kind: 'resumed', reason: 'interrupted-working', nativeTarget: before.nativeHandle, admittedAt: 1, observedAt: 1, rechecks: 0,
     evidence: { kind: 'run-ended', state: 'interrupted', observedAt: 1 },
     supervision: { phase: 'paused', reason: 'exit-outcome-unverified', activeAttemptOperationId: 'previous-boot', attemptCount: 1, attemptLimit: 4, observedAt: 1 } }
-  const session = { ...before, continuity: operation, continuityOperations: { [operation.operationId]: operation } }
+  const session = { ...before, continuity: operation, continuityOperations: { 'previous-boot': operation } }
   await f.store.compareAndSwap(before, session)
   await f.inner.registry.load('local')
   const unexpected = async (): Promise<never> => { throw Error('Unexpected supervisor side effect') }
@@ -51,8 +51,11 @@ it.each(['cancelled', 'unknown-start', 'unknown-input', 'foreign-native', 'forei
   if (scenario === 'explicit-input') expect(retained).toBeUndefined()
   else expect(retained).toBe(f.session.continuityOperations['previous-boot'])
 })
-it('public continuity consumes the exact restart before initialization recursion, then reapplies the current policy', async () => {
+it.each(['daemon restart', 'signal'] as const)('public continuity consumes the exact %s before initialization recursion, then reapplies the current policy', async end => {
   const f = await fixture()
+  const status = vi.fn(async () => end === 'signal'
+    ? { ...f.observed, state: { type: 'exited', code: 1, signal: 'Killed: 9' } }
+    : f.observed)
   await (f.client as any).registry.update('original', f.session.run, (value: any) => {
     const operation = { ...value.continuityOperations['previous-boot'], initializationRecovery: {
       actorId: 'original-actor', lifecycleOperationId: 'original-lifecycle', run: value.run, previousFrontendId: 'original-frontend', outputAfterByte: 0,
@@ -61,12 +64,36 @@ it('public continuity consumes the exact restart before initialization recursion
     } }
     return { ...value, continuity: operation, continuityOperations: { ...value.continuityOperations, 'previous-boot': operation } }
   })
-  f.inner.kernel.status = vi.fn(async () => f.observed)
+  f.inner.kernel.status = status
   f.inner.kernel.start = vi.fn()
   const result = await f.client.ensureAgentContinuity({ ...f.request, policy: { resumeAfterExit: false } })
   expect(result).toMatchObject({ kind: 'pending', reason: 'resume-disabled', continuity: { operationId: 'this-boot' } })
   expect((await f.store.readMetadata('original'))!.continuityOperations!['previous-boot']!.supervision!.attemptCount).toBe(1)
+  expect(status).toHaveBeenCalledTimes(1)
+  expect(status).toHaveBeenCalledWith(f.session.run.runId, expect.any(AbortSignal))
   expect(f.inner.kernel.start).not.toHaveBeenCalled()
+})
+it.each([0, 2000])('checks only the signalled Run and its exact owner with %i unrelated operations', async count => {
+  const f = await fixture()
+  const seen: PropertyKey[] = []
+  const operations = new Proxy({ ...Object.fromEntries(Array.from({ length: count }, (_, i) => [`unrelated-${i}`, {
+    ...f.operation, operationId: `unrelated-${i}`, newRun: { runId: `other-${i}` }
+  }])), ...f.session.continuityOperations }, {
+    get(target, key, receiver) { seen.push(key); return Reflect.get(target, key, receiver) },
+    ownKeys() { throw Error('unexpected history scan') }
+  })
+  const session = { ...f.session, continuityOperations: operations, nativeActor: {
+    protocolId: 'controlled-native', actorId: 'actor', lifecycleOperationId: 'lifecycle', token: 'a'.repeat(64), frontendControl: true as const,
+    launch: { command: 'controlled', args: [] }
+  } }
+  const run = { ...f.observed, state: { type: 'exited' as const, code: 1, signal: 'SIGKILL' } }
+  const manual = { ...f.request, trigger: 'manual' }
+  expect(f.supervisor.retainedAutomaticIntent(session, manual, run)).toBeUndefined()
+  expect(new Set(seen)).toEqual(new Set(['previous-boot', 'this-boot']))
+  expect(f.supervisor.retainedAutomaticIntent(session, { ...manual, trigger: 'custom' }, run)).toBe(f.operation)
+  expect(f.supervisor.retainedAutomaticIntent(session, manual)).toBe(f.operation)
+  f.operation.launchInput = { state: 'unknown' }
+  expect(f.supervisor.retainedAutomaticIntent(session, manual, run)).toBe(f.operation)
 })
 it('a failed exact Runtime observation keeps the original operation and permits no replacement', async () => {
   const f = await fixture()

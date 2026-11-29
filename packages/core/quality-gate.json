@@ -89,7 +89,8 @@
     "session-backup-cut-reuse": "packages/core/test/storage-recovery-session-reuse.test.ts",
     "terminal-creation-durability": "packages/core/test/terminal-initial-creation.test.ts",
     "capsule-quiet-observation": "packages/core/test/capsule-recovery.test.ts",
-    "backup-independent-restart": "packages/core/test/headless-runtime-backup-boundary.integration.test.ts"
+    "backup-independent-restart": "packages/core/test/headless-runtime-backup-boundary.integration.test.ts",
+    "signalled-run-recovery": "packages/core/test/startup-recovery-lifecycle.test.ts"
   },
   "coverage": {
     "performance": [
@@ -136,7 +137,8 @@
       "spatial-backup-idle",
       "session-backup-cut-reuse",
       "terminal-creation-durability",
-      "capsule-quiet-observation"
+      "capsule-quiet-observation",
+      "signalled-run-recovery"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -166,7 +168,8 @@
       "hosted-exact-read",
       "input-correlation",
       "native-input-listener-cost",
-      "backup-independent-restart"
+      "backup-independent-restart",
+      "signalled-run-recovery"
     ],
     "disk": [
       "session-metadata-cas",
@@ -208,5 +211,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "267171a81dba9cd61930557e34b056a901799f3084793686a07451261b6ebee6"
+  "revision": "1e78d9c88d89241b88f3eaeb2664cf365bd757778196ce4a11bcdcb5334fb308"
 }
