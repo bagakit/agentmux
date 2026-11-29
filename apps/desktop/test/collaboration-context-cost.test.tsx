@@ -124,3 +124,36 @@ it.each([
   expect(api.sessions.readMessage).not.toHaveBeenCalled(); expect(api.sessions.dispatch).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts[task.id]).toBe('Original unsent task')
 })
+
+it('parks the retained map across Focus parent updates and resumes at the latest selection', async () => {
+  const canvas = vi.spyOn(graphOwner, 'AgentCollaborationGraph')
+  const request = { kind: 'focus' as const, subject, name: 'Scoped task' }
+  const render = (active: boolean) => dom.render(<AgentCollaborationMap request={request} active={active}
+    onViewInFocus={() => { throw Error('Observation cannot navigate') }} onOpen={() => { throw Error('Observation cannot open') }} />)
+  const graph = () => document.querySelector<HTMLElement>('.collaboration-map')
+  await render(true)
+  await settleCollaborationCanvas(() => expect(graph()?.querySelector('.focus-context[data-session-id="scoped-task"]')).toBeTruthy())
+  const original = graph(), id = collaborationSubjectKey(subject)
+  await dom.click('[aria-label="Close map details"]')
+  await render(false)
+  await settleCollaborationCanvas(() => expect(canvas.mock.calls.at(-1)?.[0].active).toBe(false))
+  canvas.mockClear()
+  const reads = vi.mocked(api.sessions.messageEvents).mock.calls.length
+  for (const name of ['First change', 'Latest change']) {
+    await act(async () => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, [task.id]: name } })))
+    await render(false)
+  }
+  expect(canvas).not.toHaveBeenCalled()
+  expect(api.sessions.messageEvents).toHaveBeenCalledTimes(reads)
+  await render(true)
+  await settleCollaborationCanvas(() => {
+    const latest = canvas.mock.calls.at(-1)![0]
+    expect(latest.active).toBe(true)
+    expect(latest.agents.get(id)?.name).toBe('Latest change')
+    expect(latest.selection).toMatchObject({ kind: 'agent', id })
+    expect(graph()).toBe(original)
+    expect(graph()?.querySelector<HTMLElement>('.collaboration-inspector')?.hidden).toBe(true)
+  })
+  await dom.render(<AgentCollaborationMap request={null} active={false} onViewInFocus={vi.fn()} onOpen={vi.fn()} />)
+  expect(graph()).toBeNull()
+})
