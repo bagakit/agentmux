@@ -111,9 +111,12 @@ export default defineConfig({ ...base, root, cacheDir: '.tmp/retained-consumer-n
     }
     const paneInverse = process.env.AGENTMUX_PANE_NOTIFICATION_INVERSE
     if (path === 'apps/desktop/src/renderer/src/lib/use-observed-app-store.ts') {
-      const visit = 'for (const [scope, group] of listenersByScope) {'
+      const visit = 'for (const scope of readers) changed.add(scope)'
       assert.equal(code.split(visit).length - 1, 1)
-      code = code.replace(visit, visit + "\n      ;(globalThis as any).__agentmuxRetainedScopeVisit?.(group.kind)")
+      code = code.replace(visit, `for (const scope of readers) {
+        ;(globalThis as any).__agentmuxRetainedScopeVisit?.(kind)
+        changed.add(scope)
+      }`)
       const receipt = 'for (const reader of changedReaders ?? []) reader()'
       assert.equal(code.split(receipt).length - 1, 1)
       code = code.replace(receipt, `for (const reader of changedReaders ?? []) {
