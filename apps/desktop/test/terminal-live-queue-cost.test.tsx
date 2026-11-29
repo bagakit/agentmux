@@ -481,6 +481,72 @@ function holdWrite(terminal: BrowserTerminal, marker: string) {
   return {started,release:()=>release()}
 }
 
+async function holdAttach() {
+  let release!: (result: SessionAttachResult) => void
+  attach.mockReturnValueOnce(new Promise<SessionAttachResult>(resolve => { release = resolve }))
+  state()
+  await render()
+  await vi.waitFor(() => expect(attach).toHaveBeenCalledOnce())
+  return { release, terminal: fixture.terminals[0]! }
+}
+
+it.each([1, 255])('releases the transport event at admission with %i live fragments awaiting attach', async count => {
+  const { release, terminal } = await holdAttach()
+  let lateReads = 0
+  function deliver(incoming: RuntimeEvent) {
+    let admitted = false
+    receive({ ...incoming, event: new Proxy(incoming.event, {
+      get(target, key, receiver) {
+        if (admitted) lateReads++
+        return Reflect.get(target, key, receiver)
+      }
+    }) })
+    admitted = true
+  }
+
+  // The replay already covers A. At capacity it and the resize fall off
+  // the startup queue, but the retained bytes still belong to that grid.
+  await act(async () => {
+    const tail = '\x1b[6nTail\x1b[?6n'
+    deliver(output(0, 'A'))
+    deliver({ type: 'core', hostId: session.hostId, event: { type: 'terminal-resized',
+      run: session.control.run, throughByte: 1, resizeRevision: 1, cols: 88, rows: 24 } })
+    for (let i = 0; i < count; i++) deliver(output(i + 1, '.'))
+    deliver(output(count + 1, tail, { profile: 'xterm_sixel_identity', queryEndBytes: [count + 5] }))
+    expect(rendererPerformance.snapshot().terminals[0]).toMatchObject(count === 1
+      ? { pendingItems: 4, pendingBytes: 2 + tail.length }
+      : { pendingItems: 256, pendingBytes: count + tail.length })
+    expect(contents(terminal)).not.toContain('Tail')
+    release(replay('A'))
+    await vi.waitFor(() => expect(contents(terminal)).toContain('Tail'))
+  })
+  expect(contents(terminal).replace(/\n/g, '')).toContain('A' + '.'.repeat(count) + 'Tail')
+  // Native already answered the first query. Only the live private query
+  // may reply, at the cursor reached by parsing those bytes on the new grid.
+  expect(write.mock.calls.map(([target, data, source]) => [target, data, source])).toEqual([
+    [session.control, count === 1 ? '\x1b[?1;7R' : '\x1b[?3;85R', 'terminal-protocol']
+  ])
+  expect(recover).not.toHaveBeenCalled()
+  expect(rendererPerformance.snapshot().terminals[0]).toMatchObject({ pendingItems: 0, pendingBytes: 0 })
+  expect(lateReads).toBe(0)
+})
+
+it('recovers an oversized startup event from the original attachment even without a following event', async () => {
+  const { release, terminal } = await holdAttach()
+  const bytes = new Uint8Array(512 * 1024 + 1)
+  bytes.set(new TextEncoder().encode('Recovered'), bytes.length - 9)
+  const history = vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: replay(bytes).replay, gap: null })
+  await act(async () => {
+    receive(output(0, bytes))
+    expect(rendererPerformance.snapshot().terminals[0]).toMatchObject({ pendingItems: 0, pendingBytes: 0 })
+    release(replay(''))
+    await vi.waitFor(() => expect(contents(terminal)).toContain('Recovered'))
+  })
+  expect(history.mock.calls).toEqual([['wheel-attachment', 0]])
+  expect(recover).not.toHaveBeenCalled()
+  expect(attach).toHaveBeenCalledOnce()
+})
+
 it('renders split original UTF-8 from byte-only Desktop events', async () => {
   const terminal = await ready(replay(''))
   const bytes = new TextEncoder().encode('前景终端')
