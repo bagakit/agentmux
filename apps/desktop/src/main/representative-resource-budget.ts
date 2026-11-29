@@ -62,9 +62,15 @@ function summarizeWindow(phase: 'warm' | 'activity', evidence: RepresentativeRes
   let previous: number | undefined
   let longestGapMs: number | null = null
   let collectionMs = 0
+  let maxCollectionMs = 0
+  let lateCount = 0
+  let overrunCount = 0
   let maxWorkingSetKiB: number | null = null
   for (const { sampledAtMs, elapsedMs, documentPid, creationTime, documentGeneration, workingSetKiB, collectionMs: cost } of samples) {
-    if (Number.isFinite(cost) && cost >= 0) collectionMs += cost
+    if (Number.isFinite(cost) && cost >= 0) {
+      collectionMs += cost
+      maxCollectionMs = Math.max(maxCollectionMs, cost)
+    }
     if (!(documentPid === rendererPid && rendererPid > 0 && documentGeneration === 0 &&
       creationTime === rendererCreationTime && creationTime !== null && Number.isFinite(creationTime) && creationTime > 0 && workingSetKiB !== null &&
       Number.isSafeInteger(workingSetKiB) && workingSetKiB > 0)) continue
@@ -74,13 +80,20 @@ function summarizeWindow(phase: 'warm' | 'activity', evidence: RepresentativeRes
     if (start === undefined || !Number.isFinite(sampledAtMs) || sampledAtMs - start !== elapsedMs ||
       slot < 0 || slot >= expectedCount || !Number.isFinite(cost) || cost < 0 ||
       (previous !== undefined && sampledAtMs <= previous)) continue
-    slots.add(slot)
     if (previous !== undefined) longestGapMs = Math.max(longestGapMs ?? 0, sampledAtMs - previous)
     previous = sampledAtMs
+    // A sample belongs to its own deadline only while that deadline is the nearest one.
+    // Never credit a slow process-table read that ran through the next deadline.
+    const lagMs = elapsedMs - slot * REPRESENTATIVE_SAMPLE_INTERVAL_MS
+    const late = lagMs >= REPRESENTATIVE_SAMPLE_INTERVAL_MS / 2
+    const overrun = lagMs + cost >= REPRESENTATIVE_SAMPLE_INTERVAL_MS
+    if (late) lateCount++
+    if (overrun) overrunCount++
+    if (!late && !overrun) slots.add(slot)
   }
   return {
     expectedCount, sampleCount: samples.length, validCount: slots.size, missingCount: expectedCount - slots.size,
-    elapsedMs: samples.at(-1)?.elapsedMs ?? null, longestGapMs, collectionMs,
+    elapsedMs: samples.at(-1)?.elapsedMs ?? null, longestGapMs, collectionMs, maxCollectionMs, lateCount, overrunCount,
     watermarks: { requested: reads.length, returned: latencies.length, maxLatencyMs: latencies.length ? Math.max(...latencies) : null },
     maxWorkingSetKiB, limitKiB, exceeded: maxWorkingSetKiB !== null && maxWorkingSetKiB > limitKiB
   }
