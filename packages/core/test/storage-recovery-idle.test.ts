@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -14,10 +14,11 @@ const control = vi.hoisted(() => ({
 }))
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
-  return { ...fs, watch(path: string, listener: (event: string, name: string | null) => void) {
-    if (path !== control.root) return fs.watch(path, listener)
+  type Listener = NonNullable<typeof control.notify>
+  return { ...fs, watch(path: string, options: Listener | { recursive: boolean }, listener?: Listener) {
+    if (path !== control.root) return typeof options === 'function' ? fs.watch(path, options) : fs.watch(path, options, listener!)
     const watcher = new EventEmitter()
-    control.notify = listener
+    control.notify = typeof options === 'function' ? options : listener
     return Object.assign(watcher, { close: () => { control.notify = undefined } })
   } }
 })
@@ -35,6 +36,7 @@ vi.mock('../src/storage-recovery.js', async original => {
 })
 
 import { AgentMuxStorageRecovery, type RecoveryGeneration } from '../src/storage-recovery.js'
+import { coreJournalRecoverySource } from '../src/storage-recovery-sources.js'
 import { AgentMuxSpatialStateStore, type AgentMuxSpatialGraph } from '../src/spatial-state.js'
 import { createWorkbenchViewLayout, createWorkspaceLayout } from '../src/spatial-layout.js'
 
@@ -212,4 +214,47 @@ it('rechecks a new cut once when the closing version is unknown and no event arr
   const next = await awaitNextCapture(recovery, original)
   expect(next.memberCount).toBe(2)
   expect(recovery.status().pending).toBe(false)
+})
+
+it('rechecks a previously confirmed version if a silent replacement races the closing observation', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const { store, recovery } = await setup()
+  const baseline = await recovery.capture()
+  expect(baseline.gaps).toEqual([])
+  control.afterSnapshot = async source => {
+    if (source !== store.path + '.previous') return
+    control.afterSnapshot = undefined
+    const replacement = join(root, 'external.json')
+    await writeFile(replacement, (await readFile(store.path, 'utf8')).replace('next draft', 'late draft'), { mode: 0o600 })
+    await rename(replacement, store.path)
+    control.unknown = store.path
+  }
+  const raced = await recovery.capture()
+  expect(raced.gaps).toContainEqual({ sourceId: 'core.spatial', memberId: 'original', code: 'RECOVERY_SOURCE_CHANGED' })
+  control.unknown = ''
+  const settled = await awaitNextCapture(recovery, raced)
+  const { manifest } = await recovery.readManifest(settled.generationId, true)
+  const primary = manifest.sources[0]!.members.find(member => member.id === 'original')!
+  expect(await readFile(recovery.blobPath(primary.sha256), 'utf8')).toContain('late draft')
+  expect(recovery.status().pending).toBe(false)
+})
+
+it('keeps an absent journal subscribed to its own creation without following unrelated siblings', async () => {
+  root = control.root = await realpath(await mkdtemp(join(tmpdir(), 'amux-journal-idle-')))
+  const target = join(root, 'terminal-recoveries')
+  const source = coreJournalRecoverySource('core.journals', [target])
+  const changed = vi.fn()
+  const stop = source.subscribe!(changed)
+  try {
+    await vi.waitFor(() => expect(control.notify).toBeTypeOf('function'))
+    for (let i = 0; i < 100; i++) control.notify!('rename', 'unrelated-' + i)
+    control.notify!('change', 'recovery.owner.lock')
+    expect(changed).not.toHaveBeenCalled()
+    await mkdir(target)
+    await writeFile(join(target, 'original'), 'confirmed receipt')
+    control.notify!('rename', basename(target))
+    expect(changed).toHaveBeenCalledOnce()
+    const cut = await source.capture(join(root, 'output'))
+    expect(cut.members.map(member => member.target)).toEqual([join(target, 'original')])
+  } finally { stop() }
 })
