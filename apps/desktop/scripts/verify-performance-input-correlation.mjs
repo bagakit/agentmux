@@ -52,20 +52,32 @@ const mutants = [
   ['active-retention-unbounded', recorder, 'if (active.size < 64)', 'if (active.size < 4096)', [coreTest]],
   ['recent-retention-unbounded', recorder, 'if (recent.length === 32)', 'if (recent.length === 4096)', [coreTest]]
 ]
-const inputs = [...owners, ...tests, config, 'pnpm-lock.yaml',
+const callers = [
+  [terminal, 'rendererPerformance.beginInputRequest('], [terminal, 'sessions.write(session.control, data, source, observation.parent)'],
+  ['apps/desktop/src/renderer/src/lib/api.ts', 'preload.sessions.write(...args).then(result => { unwrapSessionInputWriteResult(result) })'],
+  [preload, "ipcRenderer.invoke('sessions:write'"], [ipc, "handleWithEvent('sessions:write'"], [ipc, 'args.runtime.write(session, data, source,'],
+  [main, 'this.inputPerformance.begin('], [main, "diagnostic.measure('connected-client'"], [main, 'inputClient.writeTerminalBytes(control.run,'],
+  [hosted, 'args = sanitizeInputObservationArguments(method, args)'], [service, 'decodeHostedValue(sanitizeHostedInputInvocation(p.invocation))'],
+  [core, 'this.serializeAgentInput(requestedSession,'], [core, 'this.kernel.openInput(runId)'], [core, 'owner.input(data)'],
+  ['apps/desktop/src/renderer/src/store.ts', 'rendererPerformance.snapshot()'],
+  ['packages/core/src/public-rpc.ts', "'system.metrics.get': 'metrics.get'"], ['packages/core/src/public-rpc.ts', "'toolkit.inspect': 'toolkit.get'"]
+]
+const inputs = new Set([...owners, ...callers.map(([path]) => path), ...tests, config, 'pnpm-lock.yaml',
+  'vitest.setup.ts', 'packages/core/package.json', 'apps/desktop/src/shared/terminal-osc-color-query.ts',
+  'apps/desktop/src/shared/terminal-osc-clipboard.ts',
   'apps/desktop/src/renderer/src/lib/terminal-capability-replies.ts', 'apps/desktop/src/renderer/src/lib/terminal-osc-framing.ts',
   'apps/desktop/test/helpers/isolate-core-environment.ts', 'packages/client-ui/src/terminal/input.ts',
   'apps/desktop/src/renderer/src/lib/terminal-reveal.ts', 'apps/desktop/src/renderer/src/lib/terminal-paste.ts',
   'packages/core/src/types.ts', 'packages/core/src/control.ts', 'packages/core/src/index.ts', 'packages/core/src/renderer-performance.ts',
-  'apps/desktop/src/shared/contracts.ts', 'apps/desktop/src/renderer/src/lib/api.ts', 'apps/desktop/src/shared/session-input-result.ts',
+  'apps/desktop/src/shared/contracts.ts', 'apps/desktop/src/shared/session-input-result.ts',
   'packages/core/test/helpers/input-correlation.ts', 'packages/core/test/helpers/renderer-performance.ts', 'packages/core/test/helpers/toolkit-metrics.ts',
   'packages/core/test/helpers/object-cli-rpc.ts', 'packages/core/test/helpers/hosted-runtime-port.ts', 'apps/desktop/test/helpers/first-execution-ipc-bridge.ts',
   'apps/desktop/scripts/performance-owner-proof.mjs', 'apps/desktop/scripts/verify-performance-input-correlation.mjs',
   'vitest.config.ts', 'vitest.dist-freshness.ts', 'packages/core/bin/amux',
   'packages/core/src/agentmux-cli-resource-guide.ts', 'docs/design/behavior/settings-and-observation.md',
   ...['agentmux', 'agentmux-cli-commands', 'agentmux-cli-resource-guide', 'control', 'control-codec', 'metrics', 'performance-diagnostics',
-    'renderer-performance', 'toolkit', 'public-rpc-client', 'public-rpc-service', 'client', 'hosted-client', 'hosted-runtime-service', 'index'].map(name => `packages/core/dist/${name}.js`)]
-const hashes = () => Object.fromEntries(inputs.map(path => [path, sha(readFileSync(join(root, path)))]))
+    'renderer-performance', 'toolkit', 'public-rpc-client', 'public-rpc-service', 'client', 'hosted-client', 'hosted-runtime-service', 'index'].map(name => `packages/core/dist/${name}.js`)])
+const hashes = () => Object.fromEntries(Array.from(inputs, path => [path, sha(readFileSync(join(root, path)))]))
 const directory = join(root, '.local/state/t002-input')
 mkdirSync(directory, { recursive: true })
 const locator = join(directory, 'qualification.json')
@@ -109,16 +121,7 @@ if (prior && isDeepStrictEqual(prior.inputs, before)) {
   process.stdout.write(JSON.stringify({ passed: true, exactEvidenceReused: true, normal, mutants: mutants.length, receipt: locator }) + '\n')
 } else {
   const proof = provePerformanceOwner({ name: 'input-correlation', owners, tests, config, minimumTests: 28, mutantTests: [coreTest, inputTest], mutants,
-    astOwners: [[terminal, '__AGENTMUX_TERMINAL_VIEW_SOURCE__']], callers: [
-      [terminal, 'rendererPerformance.beginInputRequest('], [terminal, 'sessions.write(session.control, data, source, observation.parent)'],
-      ['apps/desktop/src/renderer/src/lib/api.ts', 'preload.sessions.write(...args).then(result => { unwrapSessionInputWriteResult(result) })'],
-      [preload, "ipcRenderer.invoke('sessions:write'"], [ipc, "handleWithEvent('sessions:write'"], [ipc, 'args.runtime.write(session, data, source,'],
-      [main, 'this.inputPerformance.begin('], [main, "diagnostic.measure('connected-client'"], [main, 'inputClient.writeTerminalBytes(control.run,'],
-      [hosted, 'args = sanitizeInputObservationArguments(method, args)'], [service, 'decodeHostedValue(sanitizeHostedInputInvocation(p.invocation))'],
-      [core, 'this.serializeAgentInput(requestedSession,'], [core, 'this.kernel.openInput(runId)'], [core, 'owner.input(data)'],
-      ['apps/desktop/src/renderer/src/store.ts', 'rendererPerformance.snapshot()'],
-      ['packages/core/src/public-rpc.ts', "'system.metrics.get': 'metrics.get'"], ['packages/core/src/public-rpc.ts', "'toolkit.inspect': 'toolkit.get'"]
-    ] })
+    astOwners: [[terminal, '__AGENTMUX_TERMINAL_VIEW_SOURCE__']], callers })
   const executionEvidence = join(proof.directory, 'normal.ast-loaded.jsonl.correlation')
   const evidencePaths = [join(proof.directory, 'receipt.json'), executionEvidence,
     ...['normal', ...mutants.map(m => m[0])].flatMap(name => [join(proof.directory, name + '.json'), join(proof.directory, name + '.loaded.json')]),
