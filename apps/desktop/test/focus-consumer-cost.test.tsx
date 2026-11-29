@@ -513,33 +513,39 @@ it('bucket placement scopes two mounted occurrences of the same original Context
   expect(document.getElementById(second!.parentElement!.id)).toBe(currentSecond!.parentElement)
 })
 
-it.each(['forward', 'backward'])('bucket placement holds both ends of a %s selection without forcing a Selection layout check', async direction => {
+it.each(['forward', 'backward'])('bucket placement holds every occurrence in a %s selection until released', async direction => {
   const session = useAppStore.getState().sessions.find(item => item.id === 'alpha')!
   const original = agentContextForSession(session, undefined, undefined, undefined, null)
   const draw = (bucket: FocusContext['bucket']) => act(async () => root.render(<>
-    {['First', 'Second', 'Third'].map(label => <Occurrence key={label} label={label} context={{ ...original, bucket }} />)}
+    {['Before', 'First', 'Middle', 'Last', 'After'].map(label => <Occurrence key={label} label={label} context={{ ...original, bucket }} />)}
   </>))
   await draw('working')
   const buttons = () => [...host.querySelectorAll('button')]
-  const [first, second, third] = buttons()
-  const a = first!.firstChild!, b = second!.firstChild!
+  const [before, first, middle, last, after] = buttons()
+  const a = first!.firstChild!, b = last!.firstChild!, inner = middle!.firstChild!
   const selection = document.getSelection()!
   const forced = vi.spyOn(selection, 'isCollapsed', 'get')
   try {
     const [start, end] = direction === 'forward' ? [a, b] as const : [b, a] as const
     selection.setBaseAndExtent(start, 1, end, 2)
     await draw('attention')
-    expect(buttons()[0]).toBe(first)
-    expect(buttons()[1]).toBe(second)
-    expect(buttons()[2]).not.toBe(third)
+    const current = buttons()
+    expect(current).toHaveLength(5)
+    expect(current[0]).not.toBe(before)
+    expect(current[1]).toBe(first)
+    expect(current[2]).toBe(middle)
+    expect(current[3]).toBe(last)
+    expect(current[4]).not.toBe(after)
     expect(selection.anchorNode).toBe(start)
     expect(selection.focusNode).toBe(end)
-    await act(async () => selection.setBaseAndExtent(b, 1, b, 2))
-    expect(buttons()[0]).not.toBe(first)
-    expect(buttons()[1]).toBe(second)
-    await act(async () => selection.collapse(b, 1))
-    expect(buttons()[1]).not.toBe(second)
-    expect(host.querySelectorAll('[data-test-placement="attention"]')).toHaveLength(3)
+    expect(selection.toString()).toContain('Middle')
+    await act(async () => selection.setBaseAndExtent(inner, 1, inner, 2))
+    expect(buttons()[1]).not.toBe(first)
+    expect(buttons()[2]).toBe(middle)
+    expect(buttons()[3]).not.toBe(last)
+    await act(async () => direction === 'forward' ? selection.collapse(inner, 1) : selection.removeAllRanges())
+    expect(buttons()[2]).not.toBe(middle)
+    expect(host.querySelectorAll('[data-test-placement="attention"]')).toHaveLength(5)
     expect(forced).not.toHaveBeenCalled()
   } finally { selection.removeAllRanges() }
 })
