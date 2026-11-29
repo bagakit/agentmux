@@ -30,8 +30,8 @@ import { useConversationSelfLabel } from '@agentmux/client-ui/platform'
 import { createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
 import { currentConversationSenderDetails, currentConversationSpeakerMetadata, type FocusDescribeSpeaker } from '../lib/conversation-sender-details'
 import { agentDisplayName } from '../lib/workbench-tabs'
-import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
-import { sessionPresentationById } from '../lib/session-presentation'
+import { semanticStatusStale } from '@agentmux/core/agent-status'
+import { createFirstPromptSelector, sessionPresentationById } from '../lib/session-presentation'
 import { observeAgentSession } from '../lib/agent-observation'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { ProjectIcon } from './ProjectIcon'
@@ -259,6 +259,33 @@ function focusTrackEventCleanup(key: string, onEventChanged: (key: string) => vo
   return () => onEventChanged(key)
 }
 
+function trackAgentFacts(session: Parameters<typeof observeAgentSession>[0], now: number) {
+  const semantic = session.semanticStatus
+  return { control: session.control, label: session.label, processState: session.processState,
+    disconnected: session.status.state === 'disconnected', activity: observeAgentSession(session, now).semantic,
+    semantic, stale: semantic && semanticStatusStale(semantic, now) }
+}
+
+// Observe the original row once per replacement or clock tick. Other Store writes
+// must not spread a Session or traverse its native children.
+function createTrackAgentSelector(sessionId: string, now: number) {
+  let previous: Parameters<typeof observeAgentSession>[0] | undefined
+  let facts: ReturnType<typeof trackAgentFacts> | undefined
+  return (state: ReturnType<typeof useAppStore.getState>) => {
+    const row = sessionPresentationById(state.sessions).get(sessionId)
+    const agent = row?.kind === 'agent' ? row : undefined
+    if (agent === previous) return facts
+    previous = agent
+    if (!agent) return facts = undefined
+    const next = trackAgentFacts(agent, now)
+    // Core pairs a working tail by state, entry time and freshness. A clock
+    // refresh within that same interval does not change the displayed segment.
+    if (facts && facts.control === next.control && facts.semantic?.state === next.semantic?.state &&
+      facts.semantic?.stateEnteredAt === next.semantic?.stateEnteredAt && facts.stale === next.stale) next.semantic = facts.semantic
+    return facts = next
+  }
+}
+
 const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMessages, recordedMessageTracks, retainedWork, observeWork, observing, window, now, scaleWidth, lanePath, laneProject, laneSummary, time, onSelect, onPreview, onDismiss, onInspect, onInspectWork, onPresence, onEvent, onEventChanged, onCurrentPresence }: {
   track: FocusTimelineTrack; selected: boolean; window: FocusTimeWindow; now: number; scaleWidth: number
   onEvent(trackKey: string, key: string, facts: FocusTimelineEventFacts, target: HTMLElement, immediate?: boolean): void
@@ -282,23 +309,27 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   const trackHost = context?.hostId ?? track.inputReference?.hostId ?? identity?.hostId
   const localIdentity = useAppStore(state => observing && !originalSource && trackHost !== undefined &&
     sessionPresentationById(state.sessions).get(sessionId)?.hostId === trackHost)
-  const localSession = useAppStore(useShallow(state => {
-    const own = localIdentity ? sessionPresentationById(state.sessions).get(sessionId) : undefined
-    // Ordered output bytes are not a timeline identity, activity or name input.
-    return own ? { ...own, latestOutputBytes: 0 } : undefined
-  }))
-  const session = context?.access ? context.access.session : localSession
+  // Coalesce Store notifications only until this row renders. A new work record
+  // must pair with the latest heartbeat at the same instant as Core's projection.
+  const observedAt = Date.now()
+  const selectAgent = localIdentity ? createTrackAgentSelector(sessionId, observedAt) : () => undefined
+  const local = useAppStore(useShallow(selectAgent))
+  const source = context?.access?.session
+  const agent = source?.kind === 'agent' ? trackAgentFacts(source, observedAt) : local
   const userName = useAppStore(state => localIdentity ? state.agentNames[sessionId] : undefined)
-  // A track observes only its own canonical timeline; unrelated output never scans its messages.
-  const sessionControl = session?.kind === 'agent' ? session.control : undefined
+  const sessionControl = agent?.control
   const canonicalSessionId = sessionControl?.agentSessionId ?? context?.control?.agentSessionId ?? context?.access?.identity.agentSessionId
-  const localTimeline = useAppStore(state => localIdentity ? focusTimelineForSession(state.timelines[sessionId], canonicalSessionId) : undefined)
-  const timeline = context?.access ? context.access.timeline : localTimeline
+  const selectPrompt = useMemo(() => createFirstPromptSelector(sessionId), [sessionId])
+  const selectWork = useMemo(() => createFocusWorkSelector(sessionId), [sessionId])
+  const firstPrompt = useAppStore(state => local && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId) ? selectPrompt(state) : null)
+  const localWorkItems = useAppStore(state => localIdentity && focusTimelineForSession(state.timelines[sessionId], canonicalSessionId)
+    ? selectWork(state) : EMPTY_FOCUS_WORK_ITEMS)
+  const timeline = context?.access?.timeline
   useSessionTimelineObservation(sessionId, sessionControl,
     !originalSource && observing && context?.kind === 'agent' && sessionControl?.hostId === context.hostId)
   const name = context?.access ? context.name : agentDisplayName({ userName,
-    firstPrompt: session?.kind === 'agent' ? firstPromptFromTimeline(timeline) : undefined,
-    fallbackLabel: session?.kind === 'agent' ? session.label : context?.name ?? identity?.name ?? sessionId,
+    firstPrompt,
+    fallbackLabel: agent?.label ?? context?.name ?? identity?.name ?? sessionId,
     providerLabel: agentProviderLabel(context?.providerId ?? identity?.providerId ?? '') })
   const observedName = !context && identity?.name && identity.name !== name ? identity.name : undefined
   const captured = EMPTY_LATEST_INPUTS.messages
@@ -313,12 +344,10 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   const describeMessageSpeaker = useFocusSpeakerResolver(messages, observing, originalSource)
   const position = focusTimePosition(now, window)
   const liveNow = context?.processState === 'running' && position >= 0 && position <= 100
-  const activitySemantic = session?.kind === 'agent' ? observeAgentSession(session, now).semantic : context?.activitySemantic
+  const activitySemantic = agent?.activity ?? context?.activitySemantic
   const semanticActive = activitySemantic === undefined || activitySemantic === 'active'
   const currentStateLabel = activitySemantic === 'unknown' ? 'Activity unknown' : activitySemantic === 'unsupported' ? 'Activity not reported' : context?.stateLabel
   const working = context?.kind === 'agent' && context.processState === 'running' && context.state === 'working' && semanticActive
-  const workSelector = useMemo(() => createFocusWorkSelector(sessionId), [sessionId])
-  const localWorkItems = useAppStore(!localTimeline ? () => EMPTY_FOCUS_WORK_ITEMS : workSelector)
   const ownWorkItems = useMemo(() => originalSource ? timeline?.items.filter(item => !!item.activityState) ?? EMPTY_FOCUS_WORK_ITEMS : localWorkItems, [originalSource, timeline, localWorkItems])
   const retainedHere = retainedWork
   const retainedItems = useMemo(() => {
@@ -328,14 +357,14 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
     return matching.length ? matching : undefined
   }, [retainedHere?.items, canonicalSessionId])
   const workItems = retainedItems ?? (context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS)
-  const semantic = session?.kind === 'agent' ? session.semanticStatus : undefined
-  const runId = session?.kind === 'agent' ? session.control.run.runId : undefined
-  const available = working && session?.kind === 'agent' && session.status.state !== 'disconnected'
+  const semantic = agent?.semantic
+  const runId = sessionControl?.run.runId
+  const available = working && !!agent && !agent.disconnected
   // The public projector sees changes to typed facts/current semantic truth.
   // Viewport/Now changes only clip its current/open result below.
-  const workHistory = useMemo(() => projectFocusWorkHistory(workItems, context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS, { now: Date.now(), ...(runId ? { current: {
-    run: { runId }, processState: session!.processState, ...(semantic ? { semanticStatus: semantic } : {}), available
-  } } : {}) }), [workItems, ownWorkItems, !!context, runId, session?.processState, semantic?.state, semantic?.stateEnteredAt, available])
+  const workHistory = useMemo(() => projectFocusWorkHistory(workItems, context ? ownWorkItems : EMPTY_FOCUS_WORK_ITEMS, { now: observedAt, ...(runId ? { current: {
+    run: { runId }, processState: agent!.processState, ...(semantic ? { semanticStatus: semantic } : {}), available
+  } } : {}) }), [workItems, ownWorkItems, !!context, runId, agent?.processState, semantic?.state, semantic?.stateEnteredAt, agent?.stale, available])
   useLayoutEffect(() => {
     if (observing && context && ownWorkItems.length) observeWork({ hostId: context.hostId, agentSessionId: sessionId }, ownWorkItems, identity)
   }, [observing, context?.hostId, sessionId, ownWorkItems, identity?.name, identity?.kind, identity?.hostId, identity?.workspacePath, identity?.providerId, identity?.project?.id, identity?.project?.name, identity?.branch, identity?.topicId, observeWork])
@@ -374,7 +403,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   useLayoutEffect(() => {
     onEventChanged(track.key)
     return focusTrackEventCleanup(track.key, onEventChanged)
-  }, [track.key, runId, session?.processState, semantic?.state, semantic?.stateEnteredAt, activitySemantic, ownWorkItems, retainedWork?.items, visitVersion, messageGroupVersion, time.zone, onEventChanged])
+  }, [track.key, runId, agent?.processState, semantic?.state, semantic?.stateEnteredAt, agent?.stale, activitySemantic, ownWorkItems, retainedWork?.items, visitVersion, messageGroupVersion, time.zone, onEventChanged])
   if (!present) return null
   const currentFact = `Run alive · ${currentStateLabel}${working && !work && !workIntervals.some(item => item.segment.end === 'current') ? ' · Work start unknown' : ''} · Run start unknown`
   const path = [identity?.branch, identity?.topicId].filter(Boolean).join(' / ')
