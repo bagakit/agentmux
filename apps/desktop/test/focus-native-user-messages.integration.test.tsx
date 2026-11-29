@@ -1,6 +1,9 @@
+import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { fixtureIso as _hygiene_fixtureIso } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act, createElement, useEffect } from 'react'
+import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
+import { waitForConversation } from './helpers/wait-for-conversation'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -26,6 +29,7 @@ const NOW = Date.parse(_hygiene_fixtureIso(23803200000, "second"))
 const HOUR = 3_600_000
 const A = 'native-focus-a', B = 'native-focus-b', C = 'native-focus-c'
 const baseline = useAppStore.getState()
+const conversationCleanups: Array<() => unknown | Promise<unknown>> = []
 const roots: Root[] = [], nodes: HTMLElement[] = [], clients: AgentMuxClient[] = [], directories: string[] = []
 type NativeRecord = { uuid: string; type: string; message: { role: string; content: unknown }; timestamp?: string }
 const record = (uuid: string, content: unknown, at: number | null = NOW - HOUR, type = 'user'): NativeRecord => ({ uuid, type, message: { role: type, content }, ...(at === null ? {} : { timestamp: new Date(at).toISOString() }) })
@@ -33,6 +37,7 @@ const nativeId = (id: string) => `native:claude:native-${A}:${id}`
 afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => root.unmount())
   for (const node of nodes.splice(0)) node.remove()
+  for (const close of conversationCleanups.splice(0).reverse()) await close()
   for (const client of clients.splice(0)) await client.dispose()
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
   useAppStore.setState(baseline, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers()
@@ -58,9 +63,9 @@ async function fixture(records: NativeRecord[], captured = false) {
   // The captured-only controlled input adapter has no physical screen. Native
   // records still use the unchanged built-in Claude history contribution.
   const base = new AgentProviderRegistry().get('claude')
-  const captureProvider = defineAgentProvider({ catalog: base.catalog, hook: base.hook, buildArgs: (_prompt, args) => [...args],
+  const captureProvider = captured && defineAgentProvider({ catalog: base.catalog, hook: base.hook, buildArgs: (_prompt, args) => [...args],
     planManagedHooks: base.planManagedHooks!, readSessionHistoryPage: base.readSessionHistoryPage! })
-  const client = new AgentMuxClient({ store, ...(captured ? { providers: [captureProvider] } : {}) }); clients.push(client)
+  const client = new AgentMuxClient({ store, ...(captureProvider ? { providers: [captureProvider] } : {}) }); clients.push(client)
   const inner = client as unknown as { connected: boolean; registry: { load(host: string): Promise<void> }; kernel: {
     isConnected(): boolean; identity(): object; status(runId: string): Promise<CtxmuxAdapterRun>; input(runId: string, operation: { expectedByte: number; data: string }): Promise<{ run: CtxmuxAdapterRun; appliedByteRange: { startByte: number; endByte: number } }>
   } & Record<string, unknown> }
@@ -148,14 +153,27 @@ it('unknown-time native inputs stay accessible in Focus and ordered parts use th
 
 it('out-of-window, future and missing-time records never get guessed time positions; only the explicit Context is read', async () => {
   const h = await fixture([record('old', 'Old input', NOW - 8 * HOUR), record('future', 'Future input', NOW + HOUR / 2), record('missing', 'Untimed input', null), record('current', 'Current input')])
-  await h.render(); await h.wait(() => expect(h.element.querySelectorAll('.recent-focus__message')).toHaveLength(1))
+  await desktopConversationReadBridge({ root: h.directory, client: h.client }, conversationCleanups)
+  const reads = () => vi.mocked(api.conversation.readAgentConversation).mock.calls.map(([ref]) => [ref.hostId, ref.agentSessionId])
+  await h.render()
+  // This source has no recorded project at message time. Inspect all projects.
+  await h.click('[aria-label="Show all timeline projects"]')
+  await waitForConversation(() => {
+    expect(h.element.querySelector('.recent-focus')?.getAttribute('data-native-record-count')).toBe('4')
+    expect(h.element.querySelectorAll('.recent-focus__message')).toHaveLength(1)
+  }, 2000)
   expect([...h.element.querySelectorAll<HTMLElement>('.recent-focus__message')].map(item => item.dataset.inputMessageId)).toEqual([nativeId('current')])
-  expect(h.reads.map(read => read.id)).toEqual([A])
+  expect(reads()).toEqual([['local', A]])
   const focus = useAppStore.getState().agentFocus
   await h.readInputs()
-  await act(async () => { const select = floating().querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!; select.value = B; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  await h.wait(() => expect(h.reads.map(read => read.id)).toEqual([A, B]))
-  expect(useAppStore.getState().agentFocus).toBe(focus); expect(floating().querySelector(`[data-input-message-id="native:claude:native-${B}:other"]`)).not.toBeNull(); h.verifyNoRuntime()
+  const select = floating().querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+  const key = focusContextIdentityKey('local', B)
+  expect([...select.options].map(option => option.value)).toContain(key)
+  await act(async () => { select.value = key; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  await waitForConversation(() => expect(floating().querySelector(`[data-input-message-id="native:claude:native-${B}:other"]`)).not.toBeNull(), 2000)
+  expect(reads()).toEqual([['local', A], ['local', B]])
+  expect(h.history).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentFocus).toBe(focus); h.verifyNoRuntime()
 })
 
 it('an old window beyond the first page uses opaque cursors and three raw pages even when most records are assistant/tool', async () => {
