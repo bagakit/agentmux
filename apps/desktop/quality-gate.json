@@ -214,7 +214,11 @@
     "conversation-source-retry": "apps/desktop/test/conversation-source-retry.test.tsx",
     "navigation-snapshot-cost": "apps/desktop/scripts/verify-spatial-navigation-cost.mjs",
     "retained-map-cost": "apps/desktop/test/collaboration-context-cost.test.tsx",
-    "pinned-reader-cost": "apps/desktop/test/agent-bookmark-interaction.test.tsx"
+    "pinned-reader-cost": "apps/desktop/test/agent-bookmark-interaction.test.tsx",
+    "session-projection-cost": "apps/desktop/test/session-event-store.test.tsx",
+    "session-event-admission": "apps/desktop/test/rejected-agent-status-performance.test.tsx",
+    "session-event-routing": "apps/desktop/test/renderer-session-events.test.ts",
+    "session-recovery-projection": "apps/desktop/test/continuity-projection.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -322,7 +326,11 @@
       "conversation-view-admission",
       "navigation-snapshot-cost",
       "retained-map-cost",
-      "pinned-reader-cost"
+      "pinned-reader-cost",
+      "session-projection-cost",
+      "session-event-admission",
+      "session-event-routing",
+      "session-recovery-projection"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -481,7 +489,9 @@
       "conversation-source-retry",
       "navigation-snapshot-cost",
       "retained-map-cost",
-      "pinned-reader-cost"
+      "pinned-reader-cost",
+      "session-event-admission",
+      "session-event-routing"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -504,8 +514,10 @@
       "terminal-copy-scope",
       "terminal-replay-payload",
       "member-replay-payload",
-      "semantic-owner-survival"
+      "semantic-owner-survival",
+      "session-projection-cost",
+      "session-recovery-projection"
     ]
   },
-  "revision": "4f1ddf7ba2f0798f50b3aa7ee7c60c6ce944177d1b6b56f629234549f00f1baa"
+  "revision": "39dbb021b119a317aebf38a4a3c57ccdd3053a0aa74c151075ba3faca5a89c89"
 }
