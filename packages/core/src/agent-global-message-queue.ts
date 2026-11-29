@@ -1012,6 +1012,13 @@ export class DurableAgentMuxMessageQueue {
       state: 'not-applied', reselected: true, at: Date.now(), reason: 'An original reference was handled before input admission.' })
   }
 
+  /** A previous refusal never authorizes a new attempt at the same idle boundary. */
+  async releasedForReselection(notificationId: string): Promise<boolean> {
+    return Boolean(await this.readInputSnapshot(async () => this.db.prepare(`SELECT 1 FROM a2a_notifications n
+      JOIN records result ON result.sequence=n.result_sequence WHERE n.notification_id=?
+      AND json_extract(result.json, '$.state')='not-applied' AND json_extract(result.json, '$.reselected')=1`).get(notificationId)))
+  }
+
   private handledReceipt(consumerId: string, operationId: string): AgentMuxInboxHandledReceipt | null {
     if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='a2a_handled_operations'").get()) return null
     const row = this.db.prepare(`SELECT r.json FROM a2a_handled_operations h JOIN records r ON r.sequence=h.sequence
@@ -1045,22 +1052,30 @@ export class DurableAgentMuxMessageQueue {
       }
       const frontier = this.restoredInputFrontier()
       const notices = new Map<string, AgentMuxMessageNotification>()
+      // An explicit submission can take over the displayed position while an earlier automatic
+      // batch is still frozen. Only unfinished links for this MID can own that batch.
+      const automatic = this.db.prepare(`SELECT refs.notification_id FROM a2a_unresolved_notification_references refs
+        CROSS JOIN a2a_notifications n ON n.notification_id=refs.notification_id
+        WHERE refs.message_id=? AND n.active=1 LIMIT 1`)
       const originals = [...ids].map(messageId => {
         const row = this.messageReference(messageId)
         if (!row || row.recipient_id !== consumerId || row.recipient_runtime !== null && row.recipient_runtime !== authority.runtimeId)
           throw new AgentMuxError('Select only original messages in your own Inbox.', 'MESSAGE_RECIPIENT_MISMATCH')
         const settled = this.referenceSettlement(messageId)
         const notificationId = typeof row.notification_id === 'string' ? row.notification_id : undefined
-        const notice = notificationId ? notices.get(notificationId) ?? this.notification(notificationId) : undefined
+        const unresolved = row.submitted === 1 ? automatic.get(messageId)?.notification_id : undefined
+        const owner = typeof unresolved === 'string' ? unresolved : notificationId
+        const notice = owner ? notices.get(owner) ?? this.notification(owner) : undefined
         if (row.delivery_mode !== 'reference' || row.inbox_only === 1 || row.application_kind !== null ||
             settled?.handled_at === null || notice?.futureIntent || notice?.moteObservation ||
-            notificationId && !notice || !settled && row.submitted === null)
+            owner && !notice || !settled && row.submitted === null)
           throw new AgentMuxError(`Select ordinary Inbox references only. Omit MID ${messageId} and use its original owner.`, 'INVALID_A2A_NOTIFICATION')
         if (Number(row.message_sequence) <= frontier || (row.input_epoch ?? undefined) !== authority.inputEpoch) this.refuseRestoredInput()
         if (!authority.sourceRuns.includes(String(row.run_id)))
           throw new AgentMuxError('The original Run is outside this reader’s confirmed resume history.', 'MESSAGE_RECIPIENT_MISMATCH')
         if (notice) notices.set(notice.notificationId, notice)
-        return { messageId, row, notificationId, first: settled?.handled_at }
+        const pendingId = row.submitted === 1 && unresolved === undefined ? undefined : owner
+        return { messageId, row, notificationId, pendingId, first: settled?.handled_at }
       }).sort((a, b) => Number(a.row.message_sequence) - Number(b.row.message_sequence))
 
       // Never rewrite a frozen wire or supersede a provider claim. Callback handoff has its own locked check.
@@ -1071,16 +1086,23 @@ export class DurableAgentMuxMessageQueue {
       if (notices.size && !isDeepStrictEqual(authority, await authorize()))
         throw new AgentMuxError('The original reader changed before confirmation. Inspect the original Inbox.', 'MESSAGE_ACK_GENERATION_STALE')
       const at = Date.now()
-      const items: AgentMuxInboxHandledReceipt['items'][number][] = []
-      for (const { messageId, row, notificationId, first } of originals) {
-        const alreadyHandled = typeof first === 'number'
-        if (!alreadyHandled) await this.appendRecord({ kind: 'a2a-reference-settled', sequence: this.nextSequence, messageId,
+      for (const { messageId, row, first } of originals) {
+        if (typeof first !== 'number') await this.appendRecord({ kind: 'a2a-reference-settled', sequence: this.nextSequence, messageId,
           recipientSessionId: consumerId, sourceMessageId: row.reply_to as string | null, operationId, handledAt: at })
-        items.push({ messageId, handledAt: alreadyHandled ? first : at, alreadyHandled,
-          reminder: row.submitted === 1 ? 'submitted' : notificationId && !release.has(notificationId) ? 'in-flight' : 'stopped',
-          ...(notificationId ? { notificationId } : {}) })
       }
       for (const notificationId of release) await this.releaseForReselection(notificationId)
+      // The release may have exposed a separate unresolved explicit input. Freeze what actually
+      // survived the transaction, retaining the old ID for a wholly stopped notification.
+      const retained = release.size ? this.db.prepare(
+        'SELECT notification_id FROM a2a_message_notifications WHERE message_id=? AND submitted=0') : undefined
+      const items = originals.map<AgentMuxInboxHandledReceipt['items'][number]>(({ messageId, row, notificationId, pendingId, first }) => {
+        const alreadyHandled = typeof first === 'number'
+        const pending = pendingId && release.has(pendingId) ? retained?.get(messageId)?.notification_id : pendingId
+        const id = typeof pending === 'string' ? pending : notificationId
+        return { messageId, handledAt: alreadyHandled ? first : at, alreadyHandled,
+          reminder: pending ? 'in-flight' : row.submitted === 1 ? 'submitted' : 'stopped',
+          ...(id ? { notificationId: id } : {}) }
+      })
       const receipt = { consumerId, operationId, readerRun, incarnation, at, items }
       await this.appendRecord({ kind: 'a2a-inbox-handled', sequence: this.nextSequence, receipt })
       return receipt

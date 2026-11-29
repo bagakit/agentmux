@@ -54,7 +54,7 @@ export class AgentMuxMessageNotifications {
   private readonly recipients = new Set<string>()
   private readonly drains = new Map<string, { pending: Promise<void>; wake?: DrainWake }>()
   private readonly preparationRetries = new Map<string, PreparationRetry>()
-  private readonly attempted = new Map<string, string>()
+  private readonly attempted = new Map<string, { fence: string; position: number; notificationId: string; checkRelease?: boolean }>()
   /** Native turns whose first stop this owner has already decided; one notice per native turn. */
   private readonly turnEnds = new Map<string, string>()
   private readonly unconfirmedSources = new Map<string, string>()
@@ -97,9 +97,10 @@ export class AgentMuxMessageNotifications {
     this.changed(agentSessionId)
   }
 
-  /** Retiring a frozen, unclaimed batch releases its other references at this same idle opportunity. */
+  /** Only the release of our exact unclaimed batch can reopen the same opportunity. */
   referencesChanged(agentSessionId: string): void {
-    this.attempted.delete(agentSessionId)
+    const previous = this.attempted.get(agentSessionId)
+    if (previous) previous.checkRelease = true
     this.changed(agentSessionId)
   }
 
@@ -227,10 +228,18 @@ export class AgentMuxMessageNotifications {
     }
     // Our own rejected claim changes the predecessor, not the idle opportunity.
     if (!observing()) return
-    const opportunity = JSON.stringify([fence, position])
-    if (!retryDue && this.attempted.get(agentSessionId) === opportunity) return
-    this.attempted.set(agentSessionId, opportunity)
+    const previous = this.attempted.get(agentSessionId)
+    if (!retryDue && previous?.fence === fence && position <= previous.position) {
+      if (!previous.checkRelease) return
+      // Consume this wake before yielding so a later settlement can request its own check.
+      previous.checkRelease = false
+      const released = await this.deps.queue.releasedForReselection(previous.notificationId)
+        .catch(error => { previous.checkRelease = true; throw error })
+      if (!released || !observing()) return
+    }
     const notificationId = `a2a-notice-${mintObjectId()}`
+    const attempt = { fence, position, notificationId }
+    this.attempted.set(agentSessionId, attempt)
     const notice = await this.deps.queue.prepareNotification({ agentSessionId,
       notificationId, condition, idle, sourceRuns,
       originalInputAbsent: () => this.deps.inputAbsent({ kind: 'prompt', agentSessionId, expectedRun: condition.expectedRun, submissionId: notificationId }) })
@@ -239,6 +248,7 @@ export class AgentMuxMessageNotifications {
         'The notification owner stopped observing this Run before submitting the original input.')
       return
     }
+    if (notice) attempt.notificationId = notice.notificationId
     const result = notice && await this.deps.submit(notice, sameRetry !== undefined)
     if (!observing()) return
     if (result === 'unclaimed-native-observation') {
