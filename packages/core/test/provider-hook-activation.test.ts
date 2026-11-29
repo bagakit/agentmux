@@ -64,7 +64,7 @@ input.on('line',line=>{
       await vi.waitFor(() => expect(() => process.kill(helper.pid, 0)).toThrowError(/ESRCH/), {timeout:4000,interval:10})
     }
   }
-  return { hooks, result, options, calls, assertCleanup, update: async () => writeFile(responses, JSON.stringify(result)) }
+  return { hooks, result, options, calls, assertCleanup, args: async () => JSON.parse(await readFile(pids,'utf8')).args as string[], update: async () => writeFile(responses, JSON.stringify(result)) }
 }
 
 describe('native Hook activation through public scoped Core API', () => {
@@ -97,6 +97,35 @@ describe('native Hook activation through public scoped Core API', () => {
     expect((await fixture.calls())[2]!.params).toEqual({cwds:[root]})
     for (const control of controls) expect(control).not.toHaveBeenCalled()
     await fixture.assertCleanup()
+  })
+
+  it.each([
+    ['--sandbox', 'read-only', '--ask-for-approval', 'never'],
+    ['--sandbox=danger-full-access', '--ask-for-approval=on-request'],
+    ['-s', 'workspace-write', '-a', 'on-request'],
+    ['-sread-only', '-a=never', '-s=danger-full-access', '-aon-request'],
+    ['--yolo', '--approve-for-me', '--dangerously-bypass-approvals-and-sandbox'],
+    ['-c', 'sandbox_mode="danger-full-access"', '--config=approval_policy="on-request"']
+  ].map(policy => ({ policy })))('keeps the private reader read-only for $policy without changing the Executor', async ({ policy }) => {
+    const f = await nativeFixture()
+    const original = ['--model', '--sandbox', '-c', 'model="--yolo"', '--profile', '-anever', '--cd', '--']
+    const args = [...f.options.args, ...policy, ...original]
+    const inspected = await client.inspectManagedHooks('codex', { ...f.options, args: Object.freeze(args) })
+    expect(inspected).toMatchObject({ status: 'installed', code: 'HOOK_NATIVE_CURRENT_AND_TRUSTED' })
+    const launch = new AgentProviderRegistry().get('codex').buildLaunch({ workspacePath: root, prompt: '', args: original, env: {} })
+    expect(await f.args()).toEqual(['configured-arg', ...launch.args,
+      '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"', '-s', 'read-only', '-a', 'never', 'app-server', '--stdio'])
+    expect(args).toEqual([...f.options.args, ...policy, ...original])
+    await f.assertCleanup()
+  })
+
+  it('retains the literal argument footer outside the private reader options', async () => {
+    const f = await nativeFixture()
+    const footer = ['--', '--sandbox', 'workspace-write', '-aon-request', '--yolo']
+    await withAppServerNativeRead({ ...f.options, command: process.execPath, args: [...f.options.args, '-sread-only', ...footer],
+      signal: new AbortController().signal }, 'history', async () => {})
+    expect(await f.args()).toEqual(['configured-arg', '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"',
+      '-s', 'read-only', '-a', 'never', 'app-server', '--stdio', ...footer])
   })
 
   it.each(['sourcePath','source','handlerType','eventName','command','matcher','timeoutSec','async','omitted','duplicate'] as const)('rejects native %s mismatch instead of counting enabled unrelated Hooks as installed', async field => {
@@ -136,7 +165,7 @@ describe('native Hook activation through public scoped Core API', () => {
     for (const hook of fixture.hooks) hook.trustStatus = 'untrusted'
     await fixture.update()
     expect(await inspectCodexHookActivation({ ...fixture.options, command: process.execPath,
-      plan: { providerId: 'codex', mutations: [] }, signal: new AbortController().signal }))
+      signal: new AbortController().signal }))
       .toMatchObject({ active: false, code: 'HOOK_NATIVE_TRUST_UNCONFIRMED' })
     await fixture.assertCleanup()
   })

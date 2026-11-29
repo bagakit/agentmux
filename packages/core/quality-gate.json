@@ -75,7 +75,8 @@
     "hosted-input-owner": "packages/core/test/hosted-input-owner.test.ts",
     "hosted-exact-read": "packages/core/test/hosted-exact-first-read.test.ts",
     "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts",
-    "hook-launch-reentry": "packages/core/test/hook-launch-reentry.test.ts"
+    "hook-launch-reentry": "packages/core/test/hook-launch-reentry.test.ts",
+    "native-read-policy": "packages/core/test/provider-hook-activation.test.ts"
   },
   "coverage": {
     "performance": [
@@ -110,7 +111,8 @@
       "native-queue-source",
       "hosted-input-owner",
       "hosted-exact-read",
-      "hook-launch-reentry"
+      "hook-launch-reentry",
+      "native-read-policy"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -170,5 +172,5 @@
       "semantic-owner-survival"
     ]
   },
-  "revision": "b2cbfa555938629f8073248e0ca74a7d227cd5f5fc0319e6563f1d304862716a"
+  "revision": "6afee275f7ab6c6fba98f644deb21002b9dcfdb87ee9ff8b389a268e7cac6b72"
 }

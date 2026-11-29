@@ -437,8 +437,8 @@ input.on('line', (line) => {
     nativeHandle: {
       kind: 'provider',
       providerId: 'codex',
-      sessionId: nativeId,
-      transcriptPath: fixturePath("synthetic/codex-transcript.jsonl")
+      // A saved transcript would select local history instead of this app-server.
+      sessionId: nativeId
     }
   })
   const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(storePath) })
@@ -502,6 +502,12 @@ describe('Codex provider completeness & session analysis', () => {
     })
 
     // Native Hook normalization and handle extraction
+    const context = { processNativeHandle: {
+      kind: 'provider' as const,
+      providerId: 'codex',
+      sessionId: 'test-session-uuid-42',
+      transcriptPath: fixturePath("tmp/codex-session.jsonl")
+    } }
     const normalizedStart = codex.normalizeHook({
       receiptId: 'r-start',
       agentSessionId: 's-1',
@@ -513,7 +519,7 @@ describe('Codex provider completeness & session analysis', () => {
         session_id: 'test-session-uuid-42',
         transcript_path: fixturePath("tmp/codex-session.jsonl")
       }
-    }, {})
+    }, context)
     expect(normalizedStart.nativeHandle).toEqual({
       kind: 'provider',
       providerId: 'codex',
@@ -529,7 +535,7 @@ describe('Codex provider completeness & session analysis', () => {
       providerId: 'codex',
       eventName: 'PermissionRequest',
       payload: { hook_event_name: 'PermissionRequest', session_id: 'test-session-uuid-42' }
-    }, {})
+    }, context)
     expect(normalizedPerm.semanticState).toBe('waiting')
 
     const normalizedStop = codex.normalizeHook({
@@ -539,8 +545,8 @@ describe('Codex provider completeness & session analysis', () => {
       providerId: 'codex',
       eventName: 'Stop',
       payload: { hook_event_name: 'Stop', session_id: 'test-session-uuid-42' }
-    }, {})
-    expect(normalizedStop.semanticState).toBe('done')
+    }, context)
+    expect(normalizedStop.semanticState).toBe('unknown')
 
     // Hook declarations travel with the launch; no project configuration is installed.
     expect(codex.planManagedHooks).toBeUndefined()
@@ -695,7 +701,7 @@ describe('Codex provider completeness & session analysis', () => {
       // Verify helper process invocation
       const owners = await helpers()
       expect(owners.length).toBeGreaterThanOrEqual(1)
-      expect(owners[0]!.args).toEqual(['read-helper-arg', '-s', 'read-only', '-a', 'never', 'app-server', '--stdio'])
+      expect(owners[0]!.args).toEqual(['read-helper-arg', '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"', '-s', 'read-only', '-a', 'never', 'app-server', '--stdio'])
     })
   })
 
@@ -827,7 +833,7 @@ describe('Codex provider completeness & session analysis', () => {
         { kind: 'tool-result', output: 'Step 2: Found audio narration', name: 'multimedia_inspect', callId: 'dyn-ordered' },
         { kind: 'resource', resourceType: 'audio', reference: 'https://example.com/narration.mp3' },
         { kind: 'tool-result', output: JSON.stringify({ type: 'unsupportedCustomFormat', rawValue: 42 }, null, 2), name: 'multimedia_inspect', callId: 'dyn-ordered' }
-      ])
+      ].map(part => ({ ...part, contentEligibility: 'public' })))
 
       // 9. Mixed MCP tool call preserves text/image/audio/embedded/link resource + structuredContent + _meta with native status: 'failed'
       const mcpMixed = itemMap.get('mcp-mixed')
@@ -851,7 +857,7 @@ describe('Codex provider completeness & session analysis', () => {
         { kind: 'tool-result', output: expect.not.stringContaining('data:;base64,'), name: 'media_server/fetch_bundle', callId: 'mcp-mixed', failed: true },
         { kind: 'tool-result', output: JSON.stringify({ bundleId: 'b-99', warnings: ['deprecated codec'] }, null, 2), name: 'media_server/fetch_bundle', callId: 'mcp-mixed', failed: true },
         { kind: 'tool-result', output: JSON.stringify({ traceId: 'trace-mcp-99' }, null, 2), name: 'media_server/fetch_bundle', callId: 'mcp-mixed', failed: true }
-      ])
+      ].map(part => ({ ...part, contentEligibility: 'public' })))
 
       // 10. Resource-only MCP tool call with status='failed' and error=null preserves failed: true outcome (without any cast)
       const mcpResFail = itemMap.get('mcp-resource-failure')
@@ -866,7 +872,7 @@ describe('Codex provider completeness & session analysis', () => {
         { kind: 'tool-call', name: 'generate_chart', input: '{\n  "type": "pie"\n}', callId: 'dyn-image-failed' },
         { kind: 'resource', resourceType: 'image', reference: 'https://example.com/partial-chart.png' },
         { kind: 'tool-result', output: 'Dynamic tool failed', name: 'generate_chart', callId: 'dyn-image-failed', failed: true }
-      ])
+      ].map(part => ({ ...part, contentEligibility: 'public' })))
 
       // 12. Audio-only dynamic tool call with status='failed' preserves native failure in a typed tool-result
       const dynAudFail = itemMap.get('dyn-audio-failed')
@@ -875,7 +881,7 @@ describe('Codex provider completeness & session analysis', () => {
         { kind: 'tool-call', name: 'synthesize_speech', input: '{\n  "voice": "en-US"\n}', callId: 'dyn-audio-failed' },
         { kind: 'resource', resourceType: 'audio', reference: 'https://example.com/truncated-audio.mp3' },
         { kind: 'tool-result', output: 'Dynamic tool failed', name: 'synthesize_speech', callId: 'dyn-audio-failed', failed: true }
-      ])
+      ].map(part => ({ ...part, contentEligibility: 'public' })))
 
       // 13. Genuine in-progress dynamic tool call with media does NOT gain a fake result
       const dynInProgress = itemMap.get('dyn-media-in-progress')
@@ -883,7 +889,7 @@ describe('Codex provider completeness & session analysis', () => {
       expect(dynInProgress!.contentParts).toEqual([
         { kind: 'tool-call', name: 'stream_media', input: '{}', callId: 'dyn-media-in-progress' },
         { kind: 'resource', resourceType: 'image', reference: 'https://example.com/streaming-frame.png' }
-      ])
+      ].map(part => ({ ...part, contentEligibility: 'public' })))
       expect(dynInProgress!.contentParts.some(part => part.kind === 'tool-result')).toBe(false)
 
       // 14. Genuine success dynamic tool call with media retains success and does NOT gain a fake failure
@@ -892,7 +898,7 @@ describe('Codex provider completeness & session analysis', () => {
       expect(dynSuccess!.contentParts).toEqual([
         { kind: 'tool-call', name: 'render_media', input: '{}', callId: 'dyn-media-success' },
         { kind: 'resource', resourceType: 'image', reference: 'https://example.com/done-image.png' }
-      ])
+      ].map(part => ({ ...part, contentEligibility: 'public' })))
       expect(dynSuccess!.contentParts.some(part => part.kind === 'tool-result' && part.failed === true)).toBe(false)
     }, 'repair-mode')
   })

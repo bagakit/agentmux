@@ -93,11 +93,11 @@ input.on('line', line => {
   await store.compareAndSwap(null, { kind:'agent',agentSessionId:'main-session',providerId:'codex',executorId:'codex',
     hostId:'local',workspacePath:workspace,run:{runId:'original-run'},retiredRuns:[],
     hookBindingId:'synthetic-binding',hookToken:'synthetic-token',createdAt:1,updatedAt:1,
-    nativeHandle:{kind:'provider',providerId:'codex',sessionId:nativeId,
-      transcriptPath:fixturePath("synthetic/untrusted-child-path-is-ignored.jsonl")} })
+    // No saved transcript: this fixture exercises the native stdio reader.
+    nativeHandle:{kind:'provider',providerId:'codex',sessionId:nativeId} })
   const client = new AgentMuxClient({store:new AgentMuxFileAgentSessionStore(path)})
   const invocation: AgentSessionHistoryPageOptions = {commandOverride:process.execPath,
-    args:[script,'configured-argument'],env:{CODEX_HOME:home,AMX_NATIVE_MODE:mode,
+    args:[script,'configured-argument','--sandbox','workspace-write','-aon-request'],env:{CODEX_HOME:home,AMX_NATIVE_MODE:mode,
       AMX_REQUEST_FILE:requestFile,AMX_HELPER_FILE:helperFile,AMX_DELETE_ME:undefined}}
   try {
     await verify({client,store,home,requests,helpers,
@@ -133,9 +133,9 @@ describe('actual public Client to owned native stdio read protocol', () => {
         {kind:'resource',resourceType:'audio',reference:fixturePath("synthetic/local.wav")},
         {kind:'resource',resourceType:'file',reference:fixturePath("synthetic/SKILL.md"),label:'skill'},
         {kind:'resource',resourceType:'file',reference:fixturePath("synthetic/file.ts"),label:'file'}
-      ])
+      ].map(part => ({...part, contentEligibility:'unconfirmed'})))
       expect(first.items[1]).toEqual({id:'unknown-activity',turnId:'turn-2',kind:'activity',title:'futureActivity',
-        contentParts:[{kind:'text',text:JSON.stringify(entries[1]!.item,null,2)}]})
+        contentParts:[{kind:'text',contentEligibility:'unconfirmed',text:JSON.stringify(entries[1]!.item,null,2)}]})
       expect(first.items[2]).toMatchObject({kind:'assistant-message',startedAt:100,completedAt:200,
         contentParts:[{kind:'text',text:'\n  exact assistant 中\n'}]})
       const older=await read({limit:3,cursor:first.nextCursor!})
@@ -152,7 +152,7 @@ describe('actual public Client to owned native stdio read protocol', () => {
       const owners=await helpers()
       expect(owners).toHaveLength(2)
       expect(owners[0]).toMatchObject({home,cwd:await realpath(join(home,'workspace')),deletedEnv:true,
-        args:['configured-argument','-s','read-only','-a','never','app-server','--stdio']})
+        args:['configured-argument','-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"', '-s','read-only','-a','never','app-server','--stdio']})
       expect(owners[0]!.pid).not.toBe(owners[1]!.pid)
       expect((await loadAgentSessions(store)).map(session=>session.run)).toEqual([{runId:'original-run'}])
     })
@@ -166,7 +166,7 @@ describe('actual public Client to owned native stdio read protocol', () => {
   it('preserves empty continuation and delegates foreign cursor scope refusal to the native owner',async()=>{
     await fixture(async({read})=>{
       expect(await read({cursor:'empty-window'})).toEqual({agentSessionId:'main-session',
-        source:{providerId:'codex',nativeSessionId:nativeId},items:[],nextCursor:'native-opaque-next'})
+        sourceHostId:'local',source:{providerId:'codex',nativeSessionId:nativeId},items:[],nextCursor:'native-opaque-next'})
       await expect(read({cursor:'foreign-source-cursor'})).rejects.toMatchObject({code:'AGENT_SESSION_HISTORY_UNAVAILABLE'})
     })
   })
@@ -177,7 +177,7 @@ describe('actual public Client to owned native stdio read protocol', () => {
     await fixture(async({read})=>{await expect(read()).rejects.toMatchObject({code:'AGENT_SESSION_HISTORY_TOO_LARGE'})},mode)
   })
   it('decodes UTF-8 carried across native stdout chunks without changing text',async()=>{
-    await fixture(async({read})=>{expect((await read()).items[2]!.contentParts).toEqual([{kind:'text',text:'\n  exact assistant 中\n'}])},'split-unicode')
+    await fixture(async({read})=>{expect((await read()).items[2]!.contentParts).toEqual([{kind:'text',contentEligibility:'public',text:'\n  exact assistant 中\n'}])},'split-unicode')
   })
   it('rejects malformed native UTF-8 rather than silently replacing characters',async()=>{
     await fixture(async({read})=>{await expect(read()).rejects.toMatchObject({code:'INVALID_AGENT_SESSION_HISTORY_PAGE'})},'invalid-utf8')
@@ -257,12 +257,12 @@ describe('public native process semantics', () => {
     await fixture(async ({ read, store }) => {
       const page = await read({limit:30})
       expect(page.items.map(item => item.id)).toEqual(processRecords.map(record => record.item.id))
-      for (const id of ['empty-a', 'empty-b']) expect(page.items.find(item => item.id === id)?.contentParts).toEqual([{kind:'reasoning',text:''}])
+      for (const id of ['empty-a', 'empty-b']) expect(page.items.find(item => item.id === id)?.contentParts).toEqual([{kind:'reasoning',contentEligibility:'public',text:''}])
       expect(page.items.find(item => item.id === 'empty-a')).toMatchObject({id:'empty-a',kind:'activity',turnId:'process-turn',startedAt:100,completedAt:101})
-      expect(page.items.find(item => item.id === 'content-r')?.contentParts).toEqual([{kind:'reasoning',text:'\n  Visible content 中\n\nAfter'}])
-      expect(page.items.find(item => item.id === 'summary-r')?.contentParts).toEqual([{kind:'reasoning',text:'\n  Visible summary 中\n'}])
+      expect(page.items.find(item => item.id === 'content-r')?.contentParts).toEqual([{kind:'reasoning',contentEligibility:'public',text:'\n  Visible content 中\n\nAfter'}])
+      expect(page.items.find(item => item.id === 'summary-r')?.contentParts).toEqual([{kind:'reasoning',contentEligibility:'public',text:'\n  Visible summary 中\n'}])
       for (const id of ['extended-r','unknown-r','incomplete-r']) expect(page.items.find(item => item.id === id)?.contentParts)
-        .toEqual([{kind:'text',text:JSON.stringify(processRecords.find(record => record.item.id === id)!.item,null,2)}])
+        .toEqual([{kind:'text',contentEligibility:'unconfirmed',text:JSON.stringify(processRecords.find(record => record.item.id === id)!.item,null,2)}])
       expect((await loadAgentSessions(store)).map(session => session.run)).toEqual([{runId:'original-run'}])
     },'normal',[...processRecords].reverse())
   })
@@ -275,7 +275,7 @@ describe('public native process semantics', () => {
       expect(page.items.find(item => item.id === 'wait')?.collaboration).toMatchObject({kind:'operation',operation:'wait',status:'completed',agentStates:[{state:'completed'},{state:'failed'}]})
       expect(page.items.find(item => item.id === 'activity')?.collaboration).toEqual({kind:'agent-activity',event:'interacted',agent:{providerId:'codex',nativeSessionId:'worker-a'},path:'root/reviewer'})
       for (const id of ['spawn','send','wait','activity']) expect(page.items.find(item => item.id === id)?.contentParts)
-        .toEqual([{kind:'text',text:JSON.stringify(processRecords.find(record => record.item.id === id)!.item,null,2)}])
+        .toEqual([{kind:'text',contentEligibility:'public',text:JSON.stringify(processRecords.find(record => record.item.id === id)!.item,null,2)}])
       expect((await requests()).map(request => request.method)).toEqual(['initialize','initialized','thread/read','thread/items/list'])
       if (process.env.AGENTMUX_NATIVE_PROCESS_PUBLIC_PAGE) await writeFile(process.env.AGENTMUX_NATIVE_PROCESS_PUBLIC_PAGE,JSON.stringify(page,null,2)+'\n')
     },'normal',[...processRecords].reverse())

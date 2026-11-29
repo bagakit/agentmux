@@ -48,7 +48,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       const nativeProcesses = rows.filter(row => row.pid)
       expect(nativeProcesses.length).toBeGreaterThan(0)
       for (const [index, row] of nativeProcesses.entries()) {
-        expect(row.args).toEqual([...(prefixes[index] ?? []), '-s', 'read-only', '-a', 'never', 'app-server', '--stdio'])
+        expect(row.args).toEqual([...(prefixes[index] ?? []), '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"', '-s', 'read-only', '-a', 'never', 'app-server', '--stdio'])
         expect(() => process.kill(row.pid, 0)).toThrow(/ESRCH/u)
       }
       expect(rows.filter(row => row.method).every(row => ['initialize', 'initialized', 'thread/read', 'thread/items/list', 'hooks/list'].includes(row.method))).toBe(true)
