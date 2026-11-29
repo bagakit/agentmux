@@ -53,7 +53,7 @@ function sourceStopRequest(f: Awaited<ReturnType<typeof createTakeoverOwnerFixtu
 }
 
 it('fences the source Stop when cancellation commits after handoff delivery but before Stop dispatch', async () => {
-  const f = await createTakeoverOwnerFixture(cleanup)
+  const f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: true })
   const { request, target, expectedRuntimeId } = sourceStopRequest(f, 'cancel-before-source-stop')
   const reached = deferred(), release = deferred()
   const admit = f.spatial.admitTakeoverSourceStop.bind(f.spatial)
@@ -79,7 +79,7 @@ it('fences the source Stop when cancellation commits after handoff delivery but 
 })
 
 it('can cancel while an already dispatched source Stop waits for its owner and can still read its receipt', async () => {
-  const f = await createTakeoverOwnerFixture(cleanup)
+  const f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: true })
   const { request, target, expectedRuntimeId } = sourceStopRequest(f, 'cancel-after-source-stop')
   const reached = deferred(), release = deferred()
   const dispatch = f.client.stopAgent.bind(f.client)
@@ -104,7 +104,7 @@ it('can cancel while an already dispatched source Stop waits for its owner and c
 })
 
 it.each([false, true])('retains a source Stop dispatch claim if its response is lost before dispatch (later cancelled: %s)', async cancelled => {
-  const f = await createTakeoverOwnerFixture(cleanup)
+  const f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: true })
   const { request, target, expectedRuntimeId } = sourceStopRequest(f, 'lost-stop-dispatch-claim')
   const admit = f.spatial.admitTakeoverSourceStop.bind(f.spatial)
   vi.spyOn(f.spatial, 'admitTakeoverSourceStop').mockImplementationOnce(async (...args) => {
@@ -136,7 +136,7 @@ it.each([false, true])('retains a source Stop dispatch claim if its response is 
 })
 
 it('preserves the original cancellation through a public layout commit and refuses contributions to its owner record', async () => {
-  const f = await createTakeoverOwnerFixture(cleanup)
+  const f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: true })
   const { request, expectedRuntimeId } = sourceStopRequest(f, 'cancel-before-layout-save')
   const input = { expectedRuntimeId, operationId: 'cancel-saved-layout-takeover', request }
   expect(await f.rpc.call('agent.takeover.cancel', input)).toMatchObject({ outcome: 'cancelled', diskDurability: 'confirmed' })

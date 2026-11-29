@@ -80,7 +80,7 @@ it('a lookalike creation error cannot authorize a spatial takeover or a new Star
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
 })
 it('the CLI closes only the opted-in source Run after receiving the handoff and keeps its records readable', async () => {
-  const f = await fixture(), closeOperationId = 'close-original-run'
+  const f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: true }), closeOperationId = 'close-original-run'
   const source = { hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRun: f.source.run,
     expectedRuntimeId: f.owner.runtimeId, organization: null, closeOperationId }
   const command = ['--endpoint', 'unix:' + f.endpointPath]
@@ -109,12 +109,12 @@ it.each(['Stop', 'Automation'] as const)('rechecks a previously opened Takeover 
     expectedRuntimeId: f.owner.runtimeId, organization: null, closeOperationId, ...(effect === 'Automation' ? { automationOperationId } : {}),
   } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true }, focus: false }
   const stop = vi.spyOn(f.client, 'stopAgent')
-  if (effect === 'Stop') stop.mockRejectedValueOnce(Error('The original Stop owner is temporarily unavailable'))
   const opened = await f.rpc.call('agent.open', input)
-  expect(opened).toMatchObject({ outcome: 'opened', agent: { takeoverRecipient: { run: { state: 'running' }, initialInput: 'launch-carried' } } })
-  if (effect === 'Automation') expect(transfer.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ assertCurrent: expect.any(Function) }))
-  else expect(stop).toHaveBeenCalledOnce()
-  // The original handoff returned no transfer receipt, so it never dispatched Stop.
+  expect(opened).toMatchObject({ outcome: 'partial', agent: { takeoverRecipient: { run: { state: 'running' },
+    nativeIdentity: 'unconfirmed', initialInput: 'launch-carried' } }, issues: [{ code: 'TAKEOVER_HANDOFF_UNCONFIRMED' }] })
+  expect(stop).not.toHaveBeenCalled()
+  expect(transfer.mock.calls.map(call => call[1])).toEqual(effect === 'Automation' ? [undefined] : [])
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
   const runId = opened.agent!.runId!, status = f.inner.kernel.status.getMockImplementation()
   f.inner.kernel.status.mockImplementation(async (id: string) => {
     const run = await status(id)
@@ -136,6 +136,29 @@ it.each(['Stop', 'Automation'] as const)('rechecks a previously opened Takeover 
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   expect(f.started).toHaveLength(1)
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+})
+
+it('when a recipient becomes ready, inspection keeps the same handoff actionable without dispatching Stop', async () => {
+  const f = await fixture(), operationId = 'late-handoff', closeOperationId = 'after-readiness'
+  const input = { operationId, content: { kind: 'takeover-agent' as const, executorId: 'codex', source: {
+    hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRun: f.source.run,
+    expectedRuntimeId: f.owner.runtimeId, organization: null, closeOperationId,
+  } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true }, focus: false }
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  const opened = await f.rpc.call('agent.open', input), recipient = opened.agent!
+  expect(opened).toMatchObject({ outcome: 'partial', agent: { takeoverRecipient: { handoff: 'unconfirmed' } } })
+  await f.inner.registry.update(recipient.agentSessionId, recipient.createdRun!,
+    (value: import('../src/types.js').AgentMuxStoredAgentSession) => ({ ...value,
+      nativeHandle: { kind: 'provider', providerId: value.providerId, sessionId: 'late-native' } }))
+  const read = await f.rpc.call('space.inspect', { target: { operationId } })
+  expect(read.request?.report).toMatchObject({ outcome: 'partial', agent: { takeoverRecipient: { handoff: 'confirmed' } },
+    issues: [{ code: 'TAKEOVER_SOURCE_ACTION_PENDING' }] })
+  expect(stop).not.toHaveBeenCalled()
+  const continued = await f.rpc.call('agent.open', input)
+  expect(continued.sourceStop).toMatchObject({ operationId: closeOperationId, expectedRun: f.source.run })
+  expect(continued.agent?.agentSessionId).toBe(recipient.agentSessionId)
+  expect(stop).toHaveBeenCalledOnce()
+  expect(f.started).toHaveLength(1)
 })
 
 it('keeps Takeover reinspection scoped to the same Sessions and Run as unrelated saved data grows', async () => {
@@ -170,7 +193,7 @@ it('keeps Takeover reinspection scoped to the same Sessions and Run as unrelated
 })
 
 it.each(['handoff-unconfirmed', 'run-replaced', 'stop-reply-lost'] as const)('an opted-in takeover preserves the original on %s and observation stays read-only', async scenario => {
-  const f = await fixture()
+  const f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: true })
   const operationId = 'bounded-takeover', closeOperationId = 'close-original'
   const input = { operationId, content: { kind: 'takeover-agent' as const, executorId: 'codex',
     source: { hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRuntimeId: f.owner.runtimeId, expectedRun: f.source.run, organization: null, closeOperationId } },
@@ -226,7 +249,7 @@ it.each(['handoff-unconfirmed', 'run-replaced', 'stop-reply-lost'] as const)('an
 })
 
 it.each([true, false])('recipient retirement keeps source Stop evidence independent (Stop completed: %s)', async stopped => {
-  const f = await fixture(), operationId = 'handoff-with-independent-stop', closeOperationId = 'stop-exact-source'
+  const f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: true }), operationId = 'handoff-with-independent-stop', closeOperationId = 'stop-exact-source'
   const source = { hostId: 'local', agentSessionId: f.source.agentSessionId, expectedRuntimeId: f.owner.runtimeId,
     expectedRun: f.source.run, organization: null, closeOperationId }
   const input = { operationId, content: { kind: 'takeover-agent' as const, executorId: 'codex', source },

@@ -13,11 +13,15 @@ import type { AgentMuxClient } from '../../src/client.js'
 
 /** Real original Core/Host admission and first input with an isolated deterministic Native port. */
 export async function createTakeoverOwnerFixture(cleanup: Array<() => unknown | Promise<unknown>>, options: {
-  authoritySocketPath?: string; postLaunch?: boolean; runtimeId?: string
+  authoritySocketPath?: string; postLaunch?: boolean; runtimeId?: string; recipientIdentity?: boolean
   motePorts?(owner: { root: string; client: AgentMuxClient; spatial: AgentMuxSpatialStateStore; configurationPath: string }):
     Pick<AgentMuxRpcServiceOptions, 'moteDialogue' | 'moteQuickPreferences' | 'topics' | 'schedules' | 'progress'>
 } = {}) {
   const h = await creationInputOwner(options.postLaunch); cleanup.push(() => h.close())
+  // Tests of a subsequent Stop need a real persisted recipient identity.
+  if (options.recipientIdentity) h.inner.ensureTerminalHandshakeOrDegrade = async (session: import('../../src/types.js').AgentMuxStoredAgentSession) =>
+    h.inner.registry.update(session.agentSessionId, session.run, (value: typeof session) => ({ ...value,
+      nativeHandle: { kind: 'provider', providerId: value.providerId, sessionId: 'recipient-' + value.agentSessionId } }))
   const runtimeId = options.runtimeId ?? 'original-takeover-core', owner = { runtimeId, ownerInstanceId: 'original-takeover-instance', protocolVersion: 2 as const, processId: process.pid, ctxmux: null, availability: 'connected' as const }
   h.inner.creationAuthority = new AgentMuxCreationAuthority({ stateDirectory: join(h.root, 'creation-authority'), runtimeId })
   const executors = new AgentMuxHostExecutorOwner({ path: join(h.root, 'executors.json'), runtimeId, catalog: () => h.client.catalog() })
