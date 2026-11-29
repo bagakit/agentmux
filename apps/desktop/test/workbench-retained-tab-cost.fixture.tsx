@@ -353,3 +353,36 @@ it('keeps original names, Region layout, visibility, resize and explicit target 
   expect(useAppStore.getState().sessions.find(session => session.id === b)!.control.run).toBe(original.run)
   for (const port of noNative()) expect(port).not.toHaveBeenCalled()
 })
+
+const tabSorts = vi.hoisted(() => new Map<string, number>())
+vi.mock('@dnd-kit/sortable', async importOriginal => {
+  const kit = await importOriginal<typeof import('@dnd-kit/sortable')>()
+  return { ...kit, useSortable(options: Parameters<typeof kit.useSortable>[0]) {
+    if (options.data?.kind === 'tab') tabSorts.set(options.data.tabId, (tabSorts.get(options.data.tabId) ?? 0) + 1)
+    return kit.useSortable(options)
+  } }
+})
+
+it.each([2, 32])('keeps a background tab strip idle while updating one of %i original pages', async count => {
+  const tabs = Array.from({ length: count }, (_, i) => createWorkbenchTab('page-' + i, {
+    ...browser, browserId: i ? 'other-' + i : browser.id, kind: 'browser', workspaceId: 'workspace', regionId: 'region-' + i
+  }))
+  useAppStore.setState({ config: composerConfig, loading: false, sessions: [],
+    tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])), layouts: { workspace: createWorkspaceLayout('group', tabs.map(tab => tab.id)) },
+    mainSurface: 'agents', activeWorkspaceId: 'workspace', workbenchSpaceSelection: null, retainedSpatialFocus: null })
+  await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible />); await settle()
+  const button = () => dom.container.querySelector('button[data-workbench-tab-id="page-0"]')
+  const original = button()
+  expect(original).toBeTruthy()
+  expect(tabSorts.get('page-1')).toBeGreaterThan(0)
+  await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible={false} />); await settle()
+  tabSorts.clear()
+  const next = { ...browser, navigationId: 'next-navigation', url: 'https://example.test/next', title: 'Updated original page', loading: false }
+  await act(async () => useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: next })); await settle()
+  expect(useAppStore.getState().tabs['page-0']!.regions['region-0']).toMatchObject({ title: next.title })
+  expect(tabSorts.get('page-1') ?? 0).toBe(0)
+  await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible />); await settle()
+  expect(tabSorts.get('page-1')).toBeGreaterThan(0)
+  expect(button()).toBe(original)
+  expect(button()?.textContent).toContain(next.title)
+})
