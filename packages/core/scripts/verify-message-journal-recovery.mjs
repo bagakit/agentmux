@@ -12,7 +12,7 @@ const evidence = resolve(process.env.AGENTMUX_MESSAGE_RECOVERY_EVIDENCE ?? join(
 await mkdir(evidence, { recursive: true, mode: 0o700 })
 const digest = value => createHash('sha256').update(value).digest('hex')
 const queuePath = 'packages/core/src/agent-global-message-queue.ts', journalPath = 'packages/core/src/agent-message-journal.ts'
-const sourcePaths = [queuePath, journalPath, 'packages/core/src/storage-recovery.ts',
+const sourcePaths = [queuePath, journalPath, 'packages/core/src/storage-snapshot.ts',
   'packages/core/test/message-journal-namespace.test.ts','packages/core/test/helpers/message-journal-crash-loader.mjs','packages/core/test/message-journal-recovery.test.ts', 'packages/core/test/agent-global-message-queue.test.ts',
   'packages/core/test/helpers/message-journal-recovery-worker.mjs', 'packages/core/test/helpers/prompt-receipt-source-loader.mjs',
   'packages/core/test/vitest.message-journal-recovery.config.mts', 'packages/core/test/tsconfig.message-journal-recovery.json',
@@ -47,7 +47,7 @@ async function tests(label, pattern) {
   for (const item of loaded) {
     if (!item.path.startsWith(join(root, 'packages/core/src/')) || digest(await readFile(item.path)) !== item.sha256) throw Error('Loaded Core source changed or escaped the candidate: ' + item.path)
   }
-  const required = pattern ? [queuePath, journalPath] : [queuePath, journalPath, 'packages/core/src/storage-recovery.ts']
+  const required = pattern ? [queuePath, journalPath] : [queuePath, journalPath, 'packages/core/src/storage-snapshot.ts']
   for (const path of required) if (!loaded.some(item => item.path === join(root, path))) throw Error('Actual owner was not consumed: ' + path)
   return { code: result.code, total: parsed.numTotalTests, passed: parsed.numPassedTests, failed: parsed.numFailedTests,
     runtimeErrors: parsed.numRuntimeErrorTestSuites ?? 0, failures: failures.map(value => ({ name: value.fullName, messages: value.failureMessages })),

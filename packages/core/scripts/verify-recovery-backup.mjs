@@ -50,7 +50,7 @@ async function tests(label, mutation, pattern) {
     assert.equal(sha(await readFile(row.path)), row.sha256, 'An actual cold/dependency source changed under the proof')
     receipt.sourceHashes[row.path.slice(root.length + 1)] = row.sha256
   }
-  for (const name of ['agent-session-store.ts', 'storage-recovery.ts', 'storage-recovery-sources.ts']) assert.ok(sources.some(source => source.path === join(root, 'packages/core/src', name)), 'The actual owner must be consumed: ' + name)
+  for (const name of ['agent-session-store.ts', 'storage-recovery.ts', 'storage-snapshot.ts', 'storage-recovery-sources.ts']) assert.ok(sources.some(source => source.path === join(root, 'packages/core/src', name)), 'The actual owner must be consumed: ' + name)
   if (mutation) {
     assert.equal(result.status, 1)
     assert.ok(failures.length > 0 && !(report.numRuntimeErrorTestSuites ?? 0), 'A nonempty business assertion kills the mutant')
@@ -94,7 +94,7 @@ try {
   ]
   for (const [mutation, pattern] of variants) await tests('mutation-' + mutation, mutation, pattern)
   await tests('restored')
-  const paths = ['storage-recovery.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
+  const paths = ['storage-recovery.ts', 'storage-snapshot.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
     'headless-runtime.ts', 'client.ts', 'agent-provider.ts', 'native-creation-admission.ts',
     'providers/grok-history.ts']
   for (const path of paths) receipt.sourceHashes['packages/core/src/' + path] = sha(await readFile(join(root, 'packages/core/src', path)))

@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 
 const core = resolve(import.meta.dirname, '..'), mutation = process.env.AGENTMUX_BACKUP_MUTATION ?? ''
-const changes: Record<string, { file: string; edits: [string, string][] }> = {
+type Edits = { file: string; edits: [string, string][] }
+const changes: Record<string, Edits | Edits[]> = {
   'reorder-original-receipt': { file: 'agent-session-store.ts', edits: [["const bytes = JSON.stringify(nativeResult === undefined ? stored : { ...stored, nativeResult })", 'const bytes = JSON.stringify(value)']] },
   'restore-trust-preflight': { file: 'storage-recovery-sources.ts', edits: [['if (unavailable.length) return', 'if (false) return']] },
   'restore-trust-publication': { file: 'storage-recovery-sources.ts', edits: [['if (authorityFile(member.target)) throw', 'if (false) throw']] },
@@ -18,8 +19,8 @@ const changes: Record<string, { file: string; edits: [string, string][] }> = {
   'publish-idle-cut': { file: 'storage-recovery.ts', edits: [['const same = automatic && previous', 'const same = false && previous']] },
   'repeat-slow-source': { file: 'storage-recovery.ts', edits: [['if (cost > captureDelay)', 'if (false)']] },
   'probe-repeated-references': { file: 'storage-recovery.ts', edits: [['if (!checked.has(member.sha256)) checked.set', 'checked.set']] },
-  'ignore-concurrent-disk-use': { file: 'storage-recovery.ts', edits: [['remaining + (consumed > 0n ? consumed : 0n)', 'remaining']] },
-  'hash-large-on-host': { file: 'storage-recovery.ts', edits: [['if ((await file.stat()).size >= 8 * 1024 * 1024)', 'if (false)']] },
+  'ignore-concurrent-disk-use': { file: 'storage-snapshot.ts', edits: [['remaining + (consumed > 0n ? consumed : 0n)', 'remaining']] },
+  'hash-large-on-host': { file: 'storage-snapshot.ts', edits: [['if ((await file.stat()).size >= 8 * 1024 * 1024)', 'if (false)']] },
   'backup-default-five': { file: 'storage-recovery.ts', edits: [['const defaultOrdinaryGenerations = 2', 'const defaultOrdinaryGenerations = 5']] },
   'backup-settings-reads-history': { file: 'storage-recovery.ts', edits: [[
     "(await this.generationInventoryNames()).names.some(name => name.endsWith('.json'))",
@@ -43,18 +44,18 @@ const changes: Record<string, { file: string; edits: [string, string][] }> = {
   'reclaim-preparation-with-receipt': { file: 'storage-restore.ts', edits: [['if (await lstat(path).catch(error => { if (absent(error)) return null; throw error })) return', '/* Ignore the visible receipt. */']] },
   'clog-backup-with-abandoned-preparation': { file: 'storage-recovery.ts', edits: [['try { await this.restoreOperations.reclaimAbandonedPreparations() }', 'try { /* Leave aborted preparation during pressure. */ }']] },
   'forget-capacity-gapped-source': { file: 'storage-recovery.ts', edits: [['if (resourceGaps.has(id))', 'if (false)']] },
-  'skip-online-backup-reserve': { file: 'storage-recovery.ts', edits: [['checkVolume(pageSize * BigInt(totalPages))', '/* Skip the live target-volume check. */']] },
-  'skip-final-backup-reserve': { file: 'storage-recovery.ts', edits: [['checkDeadline()\n    checkVolume(0n)', 'checkDeadline()']] },
-  'keep-failed-online-copy': { file: 'storage-recovery.ts', edits: [['if (created) await rm(destination, { force: true })', '/* Keep the failed database. */']] },
-  'ignore-online-backup-deadline': { file: 'storage-recovery.ts', edits: [['if (performance.now() >= deadline)', 'if (false)']] },
-  'ignore-online-backup-stalls': { file: 'storage-recovery.ts', edits: [['&& ++stalledBatches >= 8', '&& false']] },
-  'keep-stalls-after-net-progress': { file: 'storage-recovery.ts', edits: [['        stalledBatches = 0', '        /* Keep old stalls after genuine progress. */']] },
+  'skip-online-backup-reserve': { file: 'storage-snapshot.ts', edits: [['checkVolume(pageSize * BigInt(totalPages))', '/* Skip the live target-volume check. */']] },
+  'skip-final-backup-reserve': { file: 'storage-snapshot.ts', edits: [['checkDeadline()\n    checkVolume(0n)', 'checkDeadline()']] },
+  'keep-failed-online-copy': { file: 'storage-snapshot.ts', edits: [['if (created) await rm(destination, { force: true })', '/* Keep the failed database. */']] },
+  'ignore-online-backup-deadline': { file: 'storage-snapshot.ts', edits: [['if (performance.now() >= deadline)', 'if (false)']] },
+  'ignore-online-backup-stalls': { file: 'storage-snapshot.ts', edits: [['&& ++stalledBatches >= 8', '&& false']] },
+  'keep-stalls-after-net-progress': { file: 'storage-snapshot.ts', edits: [['        stalledBatches = 0', '        /* Keep old stalls after genuine progress. */']] },
   'no-capture-backoff': { file: 'storage-recovery.ts', edits: [['const delay = previous?.delay ? Math.min(previous.delay * 2, maximumRetryDelay) : captureDelay', 'const delay = captureDelay']] },
   'healthy-source-waits-for-backoff': { file: 'storage-recovery.ts', edits: [['if (this.timer && this.timerDue <= due) return', 'if (this.timer) return']] },
   'retain-source-staging-until-publication': { file: 'storage-recovery.ts', edits: [['await this.releaseCaptureStage(sourceOutput)', '/* Retain all source cuts until publication. */']] },
   'reclaim-selected-import': { file: 'storage-recovery.ts', edits: [[' || selected.has(entry.name)', '']] },
   'follow-replaced-staging-root': { file: 'storage-recovery.ts', edits: [['if (root && (!root.isDirectory() || (root.mode & 0o077) !== 0))', 'if (false)']] },
-  'same-path-no-sync': { file: 'storage-recovery.ts', edits: [['await syncFile(target); await confirmDirectoryAncestry(dirname(target))', '/* mutation: accept visible equal bytes */']] },
+  'same-path-no-sync': { file: 'storage-snapshot.ts', edits: [['await syncFile(target); await confirmDirectoryAncestry(dirname(target))', '/* mutation: accept visible equal bytes */']] },
   'operation-rebind': { file: 'storage-restore.ts', edits: [['if (old.requestHash !== requestHash)', 'if (false)']] },
   'discard-input-hold': { file: 'storage-restore.ts', edits: [['if (!actor.prepareRestore)', 'if (true)']] },
   'omit-operation-pin': { file: 'storage-recovery.ts', edits: [['      retained.add(generationId)\n    }', '      /* Retire even an admitted original operation. */\n    }']] },
@@ -64,19 +65,20 @@ const changes: Record<string, { file: string; edits: [string, string][] }> = {
   'partial-database': { file: 'agent-session-store.ts', edits: [['await backupRecoverySqlite(db!, file)', "await backupRecoverySqlite(db!, file); { const { DatabaseSync } = await import('node:sqlite'); const incomplete = new DatabaseSync(file); incomplete.exec('DROP TABLE IF EXISTS preservation_probe'); incomplete.close() }"]] },
   'hold-save-lock': { file: 'agent-session-store.ts', edits: [['finally { await release() }\n    // Do not hold', 'finally {}\n    // Do not hold'], ['finally { db!.close() }', 'finally { db!.close(); await release() }']] },
   'recopy-unrelated': { file: 'storage-recovery.ts', edits: [['if (selected && !selected.has(source.id) && previous && (retainedSource || this.sourceSchedule.has(source.id)))', 'if (false)']] },
-  'recopy-confirmed-members': { file: 'storage-recovery.ts', edits: [
-    ["if (reuse && format !== 'sqlite') {", "if (false && reuse && format !== 'sqlite') {"],
+  'recopy-confirmed-members': [{ file: 'storage-snapshot.ts', edits: [
+    ["if (reuse && format !== 'sqlite') {", "if (false && reuse && format !== 'sqlite') {"]
+  ] }, { file: 'storage-recovery.ts', edits: [
     ['if (checked.published || acknowledged.get(member.sha256) === checked || sourceObjects.get(member.sha256) === checked) continue', 'if (false) continue'],
     ['await syncPath(this.blobPath(member.sha256))', 'await syncFile(this.blobPath(member.sha256))'],
     ['await syncPath(objectDirectory)', '/* Prior capture synchronized each member and its directory. */']
-  ] },
+  ] }],
   'skip-capture-object-directory-ack': { file: 'storage-recovery.ts', edits: [['await syncPath(objectDirectory)', '/* Ignore the unpublished object directory entry. */']] },
-  'recopy-archive-file': { file: 'storage-recovery.ts', edits: [['const cloned = await cloneRecoveryFile(source, destination)', 'const cloned = undefined']] },
+  'recopy-archive-file': { file: 'storage-snapshot.ts', edits: [['const cloned = await cloneRecoveryFile(source, destination)', 'const cloned = undefined']] },
   'inherit-archive-flags': { file: 'native-file-clone.ts', edits: [
     ['if ((flags & unsafeCloneFlags) !== 0 || (dataOnly && (flags !== 0 || onlyProvenanceXattr(source) === undefined)))', 'if (false)'],
     ['await validateDarwinClone(destination, dataOnly)', '/* Leave inherited clone flags in place. */']
   ] },
-  'inherit-archive-xattrs': { file: 'storage-recovery.ts', edits: [['undefined, { dataOnly: true })', 'undefined, { dataOnly: false })']] },
+  'inherit-archive-xattrs': { file: 'storage-snapshot.ts', edits: [['undefined, { dataOnly: true })', 'undefined, { dataOnly: false })']] },
   'expire-only-member': { file: 'storage-recovery-coverage.ts', edits: [['if (incompleteSources.has(source.id)) for (const member of source.members)', 'if (false) for (const member of source.members)']] },
   'latest-session-witness-only': { file: 'storage-recovery-coverage.ts', edits: [['if (!sessionWitness && (retained.has(manifest.generationId) || sources.some(source => source.sourceId !== providerSource)))', 'if (!sessionWitness && manifest === latest)']] },
   'skip-retention-witness-binding': { file: 'storage-recovery-coverage.ts', edits: [['!await confirm(originalDatabase, newerDatabase, ids)', 'false']] },
@@ -98,7 +100,8 @@ export default defineConfig({
     const path = id.split('?')[0]!
     if (!(path.startsWith(resolve(core, 'src') + '/') || path.startsWith(resolve(core, '../providers/src') + '/')) || !path.endsWith('.ts')) return
     let code = source
-    const change = changes[mutation]
+    const spec = changes[mutation]
+    const change = Array.isArray(spec) ? spec.find(edit => path === resolve(core, 'src', edit.file)) : spec
     if (change && path === resolve(core, 'src', change.file)) for (const [before, after] of change.edits) {
       if (code.split(before).length !== 2) throw Error('Backup mutation anchor changed: ' + mutation)
       code = code.replace(before, after)

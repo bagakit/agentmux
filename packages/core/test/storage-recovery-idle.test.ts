@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,8 +24,8 @@ vi.mock('node:fs', async original => {
     return Object.assign(watcher, { close: () => { control.notify = undefined } })
   } }
 })
-vi.mock('../src/storage-recovery.js', async original => {
-  const recovery = await original<typeof import('../src/storage-recovery.js')>()
+vi.mock('../src/storage-snapshot.js', async original => {
+  const recovery = await original<typeof import('../src/storage-snapshot.js')>()
   return { ...recovery, async snapshotRecoveryFile(source: string, destination: string) {
     const revision = await recovery.snapshotRecoveryFile(source, destination)
     control.snapshots.push(source)
@@ -258,3 +260,25 @@ it('keeps an absent journal subscribed to its own creation without following unr
     expect(cut.members.map(member => member.target)).toEqual([join(target, 'original')])
   } finally { stop() }
 })
+
+it('opens the real stores in a cold process without loading automatic backup, retention or restore services', async () => {
+  const { store, saved, recovery } = await setup()
+  await recovery.dispose()
+  const loads = join(root, 'loads.jsonl')
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    '--experimental-loader', join(import.meta.dirname, 'helpers/prompt-receipt-source-loader.mjs'), '--input-type=module', '-e',
+    `import { AgentMuxSpatialStateStore } from './spatial-state.ts'
+     import { AgentMuxFileAgentSessionStore } from './agent-session-store.ts'
+     import { DurableAgentMuxMessageQueue } from './agent-global-message-queue.ts'
+     const spatial = await new AgentMuxSpatialStateStore(process.argv[1]).read()
+     const sessions = new AgentMuxFileAgentSessionStore(process.argv[2])
+     await sessions.loadMetadata()
+     const queue = new DurableAgentMuxMessageQueue(process.argv[3])
+     console.log(JSON.stringify({spatial, queue:queue.path}))`,
+    store.path, join(root, 'sessions.sqlite'), join(root, 'messages')
+  ], { cwd: join(import.meta.dirname, '../src'), env: { ...process.env, HOME: root, AGENTMUX_TEST_RECEIPT_SOURCE_LOADS: loads } })
+  expect(JSON.parse(stdout)).toEqual({ spatial: saved, queue: join(root, 'messages') })
+  const files = (await readFile(loads, 'utf8')).trim().split('\n').map(line => basename(JSON.parse(line).path))
+  expect(files).toEqual(expect.arrayContaining(['spatial-state.ts', 'agent-session-store.ts', 'agent-global-message-queue.ts']))
+  expect(files.filter(file => ['storage-recovery.ts', 'storage-backup-scheduler.ts', 'storage-recovery-coverage.ts', 'storage-restore.ts'].includes(file))).toEqual([])
+}, 30000)
