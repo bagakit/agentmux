@@ -1,5 +1,5 @@
 import type { AgentMuxBrowserTarget } from '@agentmux/core'
-import { parseBrowserSource, projectBrowserTargetTitle } from '@agentmux/core'
+import { parseBrowserSource, projectBrowserTargetAddress, projectBrowserTargetTitle } from '@agentmux/core'
 import type { AgentMuxSpatialGraph, SpatialJson } from '@agentmux/core/spatial-graph'
 import type { CapsuleInspection } from '@agentmux/core/capsule'
 import { cloneBrowserViewport, isBrowserViewport, type BrowserViewport } from '../shared/browser-viewport.js'
@@ -117,13 +117,13 @@ export function coldBrowserTargets(graph: AgentMuxSpatialGraph | null, live: rea
         members.get(region.tabId)?.has(region.regionId) === true)
       const objectLink = browserObjectLink(saved)
       const label = saved.mode === 'normal' && !saved.capsuleId && saved.profileId ? labelOf(saved.profileId) : undefined
-      return { id, workspaceId: saved.workspaceId, source: 'embedded', mode: saved.mode,
+      return projectBrowserTargetAddress({ id, workspaceId: saved.workspaceId, source: 'embedded', mode: saved.mode,
         ...(label === undefined ? {} : { profile: { id: saved.profileId!, label } }),
         ...(saved.source ? { openedFrom: saved.source } : {}),
         status: 'unavailable', url: saved.url, ...(objectLink ? { objectLink } : {}), title: projectBrowserTargetTitle(saved.title), capabilities: [],
         control: { owner: 'unknown', activeOperationId: null, revision: 0, inputIsolation: 'unconfirmed',
           ...(saved.agent === undefined ? {} : { agent: saved.agent }) },
-        warning: [saved.warning, 'The saved page has no confirmed native owner. Display it or run a Browser operation to restore this same identity.'].filter(Boolean).join(' ') }
+        warning: [saved.warning, 'The saved page has no confirmed native owner. Display it or run a Browser operation to restore this same identity.'].filter(Boolean).join(' ') })
     } catch (error) {
       return { id, workspaceId: null, source: 'embedded', status: 'unavailable',
         url: '', title: '', capabilities: [], warning: error instanceof Error ? error.message : String(error) }
