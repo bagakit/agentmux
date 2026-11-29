@@ -1,13 +1,16 @@
-import { fixtureEpoch as _followupFixtureEpoch } from "../../../test/fixture-values.mjs"
 // @vitest-environment happy-dom
+/// <reference lib="es2024.promise" />
+import { fixtureEpoch as _followupFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { DatabaseSync } from 'node:sqlite'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxError, type AgentSessionHistoryPage, type AgentTimelineItem } from '@agentmux/core'
+import { requestRelativeConversationView } from '@agentmux/core/conversation'
 import { commitCapturedMutation, readCapturedHistoryOpening, readCapturedProcessHistory } from '../../../packages/core/src/captured-history'
 import { rebuildCapturedOrder } from '../../../packages/core/src/captured-history-order'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { api } from '../src/renderer/src/lib/api'
 import { useSessionConversationWindow } from '../src/renderer/src/lib/session-conversation-window'
 import type { AgentNativeSourceFacts } from '../src/shared/agent-native-source'
 
@@ -387,7 +390,7 @@ it.each([
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
 
-it('Desktop reads adjacent captured pages without retrying a known unavailable native head', async () => {
+it.each(['unchanged', 'advanced'])('Desktop retries the rejected captured page on an %s window without probing the unavailable native head', async freshness => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const reference = { hostId: 'local', agentSessionId: 'partial-adjacent-desktop' }
   const source = { providerId: 'codex', nativeSessionId: 'partial-adjacent-original' }
@@ -433,7 +436,7 @@ it('Desktop reads adjacent captured pages without retrying a known unavailable n
 
   // A rejected read did not accept a partial frame. Retry the exact readable
   // direction, without probing the known unavailable peer.
-  const displayed = current.snapshot
+  const displayed = current.snapshot!
   const previousRetry = current.retry
   const read = vi.spyOn(f.client, 'readAgentConversation').mockRejectedValueOnce(new AgentMuxError('Earlier read rejected', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
   await act(async () => {
@@ -446,9 +449,30 @@ it('Desktop reads adjacent captured pages without retrying a known unavailable n
   expect(current.error).toContain('Earlier read rejected')
   expect(current.snapshot).toBe(displayed)
   expect(read.mock.calls[0]![0].cursor).toBeTruthy()
+  if (freshness === 'advanced') {
+    await act(async () => {
+      await f.publishCaptured([{ id: 'following-turn', agentSessionId: reference.agentSessionId, kind: 'user_message', source: 'user',
+        status: 'complete', title: 'Captured input', content: 'Following message', createdAt: 351, updatedAt: 351 }])
+    })
+    await wait(() => { expect(host.textContent).toContain('Following message'); expectCaughtUp(current) })
+    expect(current.snapshot!.window.id).toBe(displayed.window.id)
+    expect(current.snapshot!.window.revision).toBeGreaterThan(displayed.window.revision)
+    expect(current.error).toContain('Earlier read rejected')
+    expect(current.inspect().errorOperation).toBe('older')
+    expect(read).toHaveBeenCalledOnce()
+  }
+  const cursor = current.snapshot!.window.navigation.available!.older!
+  expect(cursor).toBeTruthy()
   await act(async () => current.retry())
   await wait(() => expect(host.textContent).toContain('Original input 0'))
-  expect(read.mock.calls[1]![0].cursor).toBe(read.mock.calls[0]![0].cursor)
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.at(-1)![0].cursor).toBe(requestRelativeConversationView(cursor))
+  if (freshness === 'unchanged') expect(read.mock.calls[1]![0].cursor).toBe(read.mock.calls[0]![0].cursor)
+  else {
+    expect(read.mock.calls[1]![0].cursor).not.toBe(read.mock.calls[0]![0].cursor)
+    expect(host.textContent).toContain('Following message')
+  }
+  expect(current.inspect().errorOperation).toBeNull()
   expect(f.nativeRead).toHaveBeenCalledTimes(failed)
   expect(current.error).toContain('Original native head unavailable')
 

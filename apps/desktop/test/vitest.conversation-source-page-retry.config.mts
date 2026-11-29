@@ -11,8 +11,13 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-source-pag
     const path = relative(root, id.split('?')[0]!)
     if (!observed.includes(path)) return
     const mutation = process.env.AGENTMUX_SOURCE_PAGE_RETRY_MUTATION
-    if (mutation && !['failure-as-eof', 'keep-unaccepted-native-page', 'ignore-missing-native-cut', 'retry-readable-only', 'overwrite-source-retry'].includes(mutation)) throw new Error('Unknown source-page retry mutation')
+    if (mutation && !['failure-as-eof', 'keep-unaccepted-native-page', 'ignore-missing-native-cut', 'retry-readable-only', 'overwrite-source-retry', 'drop-live-page-retry'].includes(mutation)) throw new Error('Unknown source-page retry mutation')
     let code = source
+    if (mutation === 'drop-live-page-retry' && path === view) {
+      const before = "if (pageRetry && (kind === 'changes' || kind === 'resume')"
+      if (code.split(before).length !== 2) throw new Error('Live page retry must match exactly once')
+      code = code.replace(before, 'if (false')
+    }
     if (mutation === 'overwrite-source-retry' && path === view) {
       const before = 'let retry: ReadIntent | null = { kind, selection, directional: readOptions.directional }'
       if (code.split(before).length !== 2) throw new Error('Rejected operation Retry must match exactly once')
