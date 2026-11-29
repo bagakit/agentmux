@@ -18,8 +18,9 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
 })
 const item = (fields: Partial<AgentTimelineItem>): AgentTimelineItem => ({ id: 'original', agentSessionId: 'original-session', source: 'native-hook', kind: 'assistant_message', title: 'Original captured source', status: 'complete', content: 'Complete original contribution', createdAt: _historyFixtureEpoch(0, 0, 10), updatedAt: _historyFixtureEpoch(0, 0, 10), ...fields })
-async function preview(original: AgentTimelineItem, host: string | null = 'local') {
-  const records = projectConversationRecords({ agentSessionId: original.agentSessionId, executionHostId: host ?? undefined, timeline: { agentSessionId: original.agentSessionId, revision: 1, items: [original] } })
+async function preview(original: AgentTimelineItem, sourceHostId: string | null = 'local') {
+  const records = projectConversationRecords({ agentSessionId: original.agentSessionId, executionHostId: 'route', timeline: { agentSessionId: original.agentSessionId,
+    ...(sourceHostId ? { sourceHostId } : {}), revision: 1, items: [original] } })
   await dom.render(<FocusMessagePreview message={records[0]} describeSpeaker={speaker => ({ name: speaker.role === 'human' ? 'You' : speaker.role === 'agent' ? speaker.id : 'Author unknown' })}
     sender={undefined} recipient={undefined} lane={undefined} hierarchy={undefined} interactive anchor={anchor} onSelect={() => {}} onClose={() => {}} />)
   expect(document.querySelector('.recent-focus__message-body')?.textContent ?? '').toContain(original.content)
@@ -42,10 +43,16 @@ it.each([{ authorHuman: true }, { authorAgentSessionId: 'actual-author' }])('the
 it('an unread canonical anchor or unknown Host never hides accepted contribution content in the actual Focus component', async () => {
   const original = item({ conversation: { sameEvent: { hostId: 'local', agentSessionId: 'original-session', source: { kind: 'native', providerId: 'claude', nativeSessionId: 'original-native', recordId: 'unread' } } } })
   const record = await preview(original)
-  expect(record.event?.coalesces).toHaveLength(1)
+  expect(record.executionHostId).toBe('route')
+  expect(record.event?.coalesces).toMatchObject([{ relation: { kind: 'same-event', to: original.conversation!.sameEvent } }])
+  expect(record.coverage?.flatMap(source => source.gaps)).toContainEqual(expect.objectContaining({
+    code: 'CONVERSATION_ANCHOR_UNREAD', record: original.conversation!.sameEvent
+  }))
   expect(document.querySelector('.recent-focus__message-body')?.textContent).toContain(original.content)
   const hostless = await preview(original, null)
+  expect(hostless.executionHostId).toBe('route')
   expect(hostless.event?.reference).toBeNull()
+  expect(hostless.event?.coalesces).toBeUndefined()
   expect(document.querySelector('.recent-focus__message-body')?.textContent).toContain(original.content)
 })
 
