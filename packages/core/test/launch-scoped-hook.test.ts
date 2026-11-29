@@ -84,6 +84,61 @@ describe('launch-scoped Hooks through the real Hook entry', () => {
     })
   })
 
+  it('loads the delivery dependencies only for an actual delivery through the absolute entry', async () => {
+    // Observe the real Node loader in a fresh process for every invocation.
+    const monitor = `import { registerHooks } from 'node:module'
+      const loaded = { files: [], bytes: 0 }
+      registerHooks({ load(url, context, next) {
+        const result = next(url, context)
+        if (url.startsWith('file:')) {
+          loaded.files.push(url.split('/').pop())
+          loaded.bytes += Buffer.byteLength(result.source ?? '')
+        }
+        return result
+      } })
+      process.on('exit', () => process.stderr.write(JSON.stringify(loaded)))`
+    const args = ['--import', 'data:text/javascript,' + encodeURIComponent(monitor), runner, '--event', 'PreToolUse']
+    const delivery = ['object-id.js', 'agent-hook-delivery.js', 'agent-usage-transcript.js', 'provider-usage.js']
+    await withCapture(async (env, bodies) => {
+      let passiveBytes = 0
+      for (const [settings, stdout] of [
+        [{ AGENTMUX_HOOK_LAUNCH_SCOPED: '1' }, '{}\n'],
+        [{ AGENTMUX_ENV: '', AGENTMUX_HOOK_PROVIDER: 'antigravity' }, '{"decision":"ask"}\n']
+      ] as const) {
+        const result = await invoke(process.execPath, args, { ...env, ...settings }, payload)
+        expect(result).toMatchObject({ code: 0, signal: null, stdout })
+        const loaded: { files: string[]; bytes: number } = JSON.parse(result.stderr)
+        expect(loaded.bytes).toBeGreaterThan(0)
+        passiveBytes = Math.max(passiveBytes, loaded.bytes)
+        expect(loaded.files).toContain('agent-hook-command.js')
+        expect(loaded.files.filter(name => delivery.includes(name))).toEqual([])
+        expect(bodies).toEqual([])
+      }
+      const active = await invoke(process.execPath, args, env, payload)
+      expect(active).toMatchObject({ code: 0, signal: null, stdout: '{}\n' })
+      const loaded = JSON.parse(active.stderr)
+      expect(loaded.bytes).toBeGreaterThan(passiveBytes)
+      expect(loaded.files).toEqual(expect.arrayContaining(['object-id.js', 'agent-hook-delivery.js']))
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]).toMatchObject({ eventName: 'PreToolUse', decision: true })
+
+      const gated = await invoke(process.execPath, args, { ...env, AGENTMUX_HOOK_PROVIDER: 'antigravity' }, payload)
+      expect(gated).toMatchObject({ code: 0, signal: null, stdout: '{"decision":"ask"}\n' })
+      expect(bodies).toHaveLength(2)
+      expect(bodies[1]).toMatchObject({ eventName: 'PreToolUse' })
+      expect(bodies[1]).not.toHaveProperty('decision')
+    })
+  })
+
+  it('preserves diagnostics for an unavailable tool context even on a leftover', async () => {
+    await withCapture(async (env, bodies) => {
+      const result = await invoke(process.execPath, [runner],
+        { ...env, AGENTMUX_HOOK_LAUNCH_SCOPED: '1', AGENTMUX_TOOL_CONTEXT: 'unconfigured' }, payload)
+      expect(result).toMatchObject({ code: 1, signal: null, stdout: '{}\n', stderr: expect.stringContaining('Agent control is unavailable') })
+      expect(bodies).toEqual([])
+    })
+  })
+
   it('keeps a launch declaration passive outside a Run whose Core provides its runner', async () => {
     await withCapture(async (env, bodies) => {
       const result = await invoke('/bin/sh', ['-c', runScopedHookCommand('claude')], {

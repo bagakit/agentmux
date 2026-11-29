@@ -76,7 +76,8 @@
     "hosted-exact-read": "packages/core/test/hosted-exact-first-read.test.ts",
     "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts",
     "hook-launch-reentry": "packages/core/test/hook-launch-reentry.test.ts",
-    "native-read-policy": "packages/core/test/provider-hook-activation.test.ts"
+    "native-read-policy": "packages/core/test/provider-hook-activation.test.ts",
+    "passive-hook-load": "packages/core/test/launch-scoped-hook.test.ts"
   },
   "coverage": {
     "performance": [
@@ -112,7 +113,8 @@
       "hosted-input-owner",
       "hosted-exact-read",
       "hook-launch-reentry",
-      "native-read-policy"
+      "native-read-policy",
+      "passive-hook-load"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -158,7 +160,8 @@
       "browser-export-identity",
       "exact-name-history",
       "ticket-workflow-review",
-      "retained-backup-references"
+      "retained-backup-references",
+      "passive-hook-load"
     ],
     "memory": [
       "session-metadata-cas",
@@ -169,8 +172,9 @@
       "local-input-reader-isolation",
       "exact-name-history",
       "cli-help-navigation",
-      "semantic-owner-survival"
+      "semantic-owner-survival",
+      "passive-hook-load"
     ]
   },
-  "revision": "6afee275f7ab6c6fba98f644deb21002b9dcfdb87ee9ff8b389a268e7cac6b72"
+  "revision": "20acc765e54bab4260429cefce85baee5a76d58ba63fa832ce6e8040649e97ce"
 }
