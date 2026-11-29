@@ -34,7 +34,8 @@ export function sessionPresentationSettings({ config }: { config: AppConfig | nu
 }
 
 type AgentSessionSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
-type AgentPresentationPositions = ReadonlyMap<string, readonly number[]>
+type AgentPositions = number[] | { all: number[]; byHost: Map<string, number[]> }
+type AgentPresentationPositions = ReadonlyMap<string, AgentPositions>
 const agentPresentationPositions = new WeakMap<readonly SessionSnapshot[], AgentPresentationPositions>()
 type SessionPresentationPositions = { byId: ReadonlyMap<string, number>; duplicates: ReadonlySet<string>; takeovers: readonly number[] }
 class SessionPresentationIndex {
@@ -199,25 +200,47 @@ export function sessionTakeoverPresentations(sessions: readonly SessionSnapshot[
 export function agentSessionPresentationIndex(sessions: readonly SessionSnapshot[]) {
   let positions = agentPresentationPositions.get(sessions)
   if (!positions) {
-    const indexed = new Map<string, number[]>()
+    const indexed = new Map<string, AgentPositions>()
+    // Only collisions need a second key. Preserve the original order for unqualified lookups.
+    const addHost = (byHost: Map<string, number[]>, position: number, hostId: string) => {
+      const rows = byHost.get(hostId)
+      if (rows) rows.push(position)
+      else byHost.set(hostId, [position])
+    }
     for (const [position, session] of sessions.entries()) {
       const agentSessionId = presentedAgentId(session)
       if (agentSessionId === undefined) continue
       for (const id of session.id === agentSessionId ? [session.id] : [session.id, agentSessionId]) {
-        const matches = indexed.get(id)
-        if (matches) matches.push(position)
-        else indexed.set(id, [position])
+        let matches = indexed.get(id)
+        if (!matches) { indexed.set(id, [position]); continue }
+        if (Array.isArray(matches)) {
+          matches = { all: matches, byHost: new Map() }
+          indexed.set(id, matches)
+          const first = matches.all[0]!
+          addHost(matches.byHost, first, sessions[first]!.control.hostId)
+        }
+        matches.all.push(position)
+        addHost(matches.byHost, position, session.control.hostId)
       }
     }
     positions = indexed
     agentPresentationPositions.set(sessions, positions)
   }
   const index = positions
+  const positionsOf = (id: string) => {
+    const matches = index.get(id)
+    return Array.isArray(matches) ? matches : matches?.all
+  }
+  const read = (position: number) => sessions[position] as AgentSessionSnapshot
   return {
     has: (id: string) => index.has(id),
-    positionsOf: (id: string): readonly number[] => index.get(id) ?? [],
-    get: (id: string): readonly AgentSessionSnapshot[] | undefined =>
-      index.get(id)?.map(position => sessions[position] as AgentSessionSnapshot)
+    positionsOf: (id: string): readonly number[] => positionsOf(id) ?? [],
+    get: (id: string): readonly AgentSessionSnapshot[] | undefined => positionsOf(id)?.map(read),
+    forAgent: (hostId: string, agentSessionId: string): readonly AgentSessionSnapshot[] => {
+      const matches = index.get(agentSessionId)
+      const slots = Array.isArray(matches) ? matches : matches?.byHost.get(hostId)
+      return slots?.map(read).filter(row => row.control.hostId === hostId && row.control.agentSessionId === agentSessionId) ?? []
+    }
   }
 }
 
@@ -244,7 +267,8 @@ export function replaceSessionPresentation(sessions: SessionSnapshot[], current:
     sessionIndexes.set(updated, new SessionPresentationIndex(updated, positions))
   }
   sessionReplacements.set(updated, { before: new WeakRef(sessions), position })
-  return presentedAgentId(current) === presentedAgentId(next) ? retainAgentPresentationPositions(sessions, updated) : updated
+  return presentedAgentId(current) === presentedAgentId(next) && current.control.hostId === next.control.hostId
+    ? retainAgentPresentationPositions(sessions, updated) : updated
 }
 
 /** Only the exact preceding collection proves which slot changed, even for duplicate presentation IDs. */

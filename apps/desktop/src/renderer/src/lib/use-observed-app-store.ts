@@ -252,8 +252,7 @@ function notify(current: State, previous: State): void {
   if (scopesBySession.size && graph?.resources !== beforeGraph?.resources) {
     // Removed or replaced Session identities are handled by the Session publication below.
     visitChangedGoalDiscussionSessions(beforeGraph, graph, (hostId, agentSessionId) => {
-      for (const row of agentSessionPresentationIndex(current.sessions).get(agentSessionId) ?? []) {
-        if (row.control.hostId !== hostId || row.control.agentSessionId !== agentSessionId) continue
+      for (const row of agentSessionPresentationIndex(current.sessions).forAgent(hostId, agentSessionId)) {
         for (const scope of scopesBySession.get(row.id) ?? []) {
           const kind = listenersByScope.get(scope)?.kind
           if (kind === 'sessionPane' || kind === 'terminal') changed.add(scope)
@@ -320,9 +319,7 @@ function notify(current: State, previous: State): void {
     const active = agentSessionPresentationIndex(current.sessions), retained = graph && namePresentationAliases(graph)
     const addName = ({ hostId, agentSessionId }: State['sessionNameMetadata'][string]): void => {
       addSession(agentSessionId, 'sessionNameMetadata')
-      for (const presentation of active.get(agentSessionId) ?? []) {
-        if (presentation.control.hostId === hostId && presentation.control.agentSessionId === agentSessionId) addSession(presentation.id, 'sessionNameMetadata')
-      }
+      for (const presentation of active.forAgent(hostId, agentSessionId)) addSession(presentation.id, 'sessionNameMetadata')
       for (const id of retained?.get(sessionNameMetadataKey(hostId, agentSessionId)) ?? []) addSession(id, 'sessionNameMetadata')
     }
     for (const [key, value] of Object.entries(current.sessionNameMetadata)) {
