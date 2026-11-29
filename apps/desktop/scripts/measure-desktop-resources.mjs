@@ -20,7 +20,9 @@ const coreRoot = join(repositoryRoot, 'packages', 'core')
 const daemonPath = join(coreRoot, 'vendor', 'ctxmux', 'darwin-arm64', 'bin', 'ctxmuxd')
 const manifestPath = join(coreRoot, 'vendor', 'ctxmux', 'darwin-arm64', 'manifest.json')
 const directory = await realpath(await mkdtemp(join(tmpdir(), 'agentmux-desktop-resource-')))
-const runtimeDirectory = await realpath(await mkdtemp(_hygiene_fixturePath("tmp/amx-desktop-resource-")))
+const paired = process.argv.includes('--paired')
+// Packaged pairs use the Runtime scope supplied by the package verifier.
+const runtimeDirectory = paired ? directory : await realpath(await mkdtemp(_hygiene_fixturePath("tmp/amx-desktop-resource-")))
 const userData = join(directory, 'user-data')
 const workspaceRoot = join(directory, 'workspaces')
 const measuredWorkspaces = [
@@ -30,7 +32,7 @@ const measuredWorkspaces = [
 ]
 const reportPath = join(directory, 'report.json')
 const desktopRoot = join(directory, 'app')
-const entry = join(desktopRoot, 'out', 'main', 'index.js')
+const entry = join(desktopRoot, 'out', 'main', 'launch.mjs')
 const stagedDaemonPath = join(desktopRoot, PACKAGED_CTXMUX_ROOT, 'darwin-arm64', 'bin', 'ctxmuxd')
 const socketPath = join(runtimeDirectory, 'ctxmux.sock')
 const stateDirectory = join(runtimeDirectory, 'state', 'ctxmux')
@@ -177,7 +179,7 @@ async function stopOwnedDaemons(...scope) {
   return owned.length
 }
 
-async function prepareStage({ root, userData, runtimeRoot, workspaces }) {
+async function prepareStage({ root, userData, runtimeRoot, workspaces, mode }) {
   const configurationPath = join(userData, 'agentmux.config.json')
   const { AGENTMUX_DESKTOP_READY_FILE, AGENTMUX_DESKTOP_EXIT_AFTER_READY, ...environment } =
     privatePackageSmokeEnvironment(process.env, { userData, runtimeRoot })
@@ -188,10 +190,11 @@ async function prepareStage({ root, userData, runtimeRoot, workspaces }) {
   const paths = { home: environment.HOME, appData: join(userData, 'appData'), userData, sessionData: join(userData, 'sessionData') }
   await Promise.all([...new Set([...Object.values(paths), environment.TMPDIR,
     ...workspaces.map(({ path }) => path)])].map(path => mkdir(path, { recursive: true, mode: 0o700 })))
+  const workload = mode ? await (await import('./representative-resource-fixture.mjs')).preparePairedProgram(root, environment) : null
   await writeFile(configurationPath, `${JSON.stringify({
     version: 9,
     hosts: [{ id: 'local', kind: 'local', label: 'Resource Probe' }],
-    executors: {
+    executors: workload ? { 'resource-agent': workload.executor } : {
       codex: { label: 'Codex', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: true },
       claude: { label: 'Claude', providerId: 'claude', command: 'claude', args: [], env: {}, injectAgentMuxGuide: true },
       traex: { label: 'TraeX', providerId: 'traex', command: 'traex', args: [], env: {}, injectAgentMuxGuide: true },
@@ -219,35 +222,23 @@ async function prepareStage({ root, userData, runtimeRoot, workspaces }) {
     appearance: { terminalTheme: 'graphite' },
     browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } }
   }, null, 2)}\n`, { mode: 0o600 })
-  const bootstrap = join(root, 'launch.cjs')
-  await writeFile(bootstrap, `const {app}=require('electron');
-for (const [name,path] of Object.entries(${JSON.stringify(paths)})) {
-  app.setPath(name,path);
-  if (app.getPath(name)!==path) throw new Error('Private Electron path mismatch: '+name);
-}
-app.setAppPath(${JSON.stringify(desktopRoot)});
-import(${JSON.stringify(pathToFileURL(entry).href)}).catch(error=>{console.error(error);app.exit(1)});`)
-  return { bootstrap, environment, configurationPath, hostPaths: paths }
+  return { bootstrap: desktopRoot, environment, configurationPath, workload }
 }
 
-async function loadResourceWorkbenchFixture() {
+async function loadResourceWorkbenchFixture(output = join(desktopRoot, 'out', 'main')) {
   const { build } = await import(createRequire(join(coreRoot, 'package.json')).resolve('esbuild'))
-  const fixtureModule = join(desktopRoot, 'out', 'main', 'resource-workbench-documents.mjs')
+  const fixtureModule = join(output, 'resource-workbench-documents.mjs')
   await build({ entryPoints: [join(import.meta.dirname, 'resource-workbench-documents.ts')],
     platform: 'node', format: 'esm', bundle: true, packages: 'external', outfile: fixtureModule })
   return await import(pathToFileURL(fixtureModule).href)
 }
 
-async function runStage(stage, identity, run) {
-  const { root, runtimeRoot, userData, reportPath, workspaces } = stage
-  const fixturePath = stage.representative ? join(root, 'workface.json') : undefined
-  const { bootstrap, environment, configurationPath, hostPaths } = await prepareStage(stage)
-  await stage.initializeResourceWorkbench(userData, stage.representative ? undefined : workspaces[0].id)
-  const storePath = environment.AGENTMUX_AGENT_SESSION_STORE
-  const hostEntry = join(desktopRoot, 'out', 'main', 'agentmux-host.js')
-  const host = spawn(electron, [hostEntry, '--store', storePath], {
-    env: { ...environment, ELECTRON_RUN_AS_NODE: '1',
-      AGENTMUX_MOBILE_BUILD_DIRECTORY: join(desktopRoot, 'out', 'mobile'),
+function startResourceHost({ root, executable, userData, environment, configurationPath }) {
+  const { AGENTMUX_AGENT_SESSION_STORE: storePath, ...hostEnvironment } = environment
+  const hostEntry = join(root, 'out', 'main', 'agentmux-host.js')
+  const host = spawn(executable, [hostEntry, '--local-store', storePath], {
+    env: { ...hostEnvironment, ELECTRON_RUN_AS_NODE: '1',
+      AGENTMUX_MOBILE_BUILD_DIRECTORY: join(root, 'out', 'mobile'),
       AGENTMUX_HOST_CONFIGURATION_PATH: configurationPath,
       AGENTMUX_MOTE_CONFIGURATION_PATH: configurationPath,
       AGENTMUX_CONNECTOR_DIRECTORY: join(userData, 'connectors') },
@@ -255,14 +246,10 @@ async function runStage(stage, identity, run) {
   })
   let hostError
   host.on('error', error => { hostError = error })
-  let stdout = '', hostStderr = '', stderr = ''
+  let stdout = '', hostStderr = ''
   host.stdout.setEncoding('utf8').on('data', chunk => { stdout = (stdout + chunk).slice(-65_536) })
   host.stderr.setEncoding('utf8').on('data', chunk => { hostStderr = (hostStderr + chunk).slice(-65_536) })
-  const daemonSocket = join(runtimeRoot, 'ctxmux.sock')
-  const daemonState = join(runtimeRoot, 'state', 'ctxmux')
-  let desktopPid = null
-  const failures = []
-  try {
+  async function readyIdentity() {
     const deadline = Date.now() + 30_000
     let ready
     while (!ready && Date.now() < deadline) {
@@ -280,7 +267,29 @@ async function runStage(stage, identity, run) {
       if (!ready) await delay(100)
     }
     if (!ready) throw new Error('Private resource Host did not emit an exact ready receipt.')
-    const hostIdentity = JSON.parse(ready).owner
+    const receipt = JSON.parse(ready)
+    if (receipt.mobileAccess?.state !== 'unavailable') throw new Error('The private resource Host must not serve mobile access.')
+    return receipt.owner
+  }
+  return { host, readyIdentity, log: () => [hostStderr.trim(), stdout.trim()].filter(Boolean).join('\n') }
+}
+
+async function runStage(stage, identity, run) {
+  const { root, runtimeRoot, userData, reportPath, workspaces } = stage
+  const fixturePath = stage.representative ? join(root, 'workface.json') : undefined
+  const { bootstrap, environment, configurationPath } = await prepareStage(stage)
+  const { checkResourceIsolation } = await import('./representative-resource-fixture.mjs')
+  const readyPath = join(root, 'ready.json')
+  await stage.initializeResourceWorkbench(userData, stage.representative ? undefined : workspaces[0].id)
+  const storePath = environment.AGENTMUX_AGENT_SESSION_STORE
+  const { host, readyIdentity, log } = startResourceHost({ root: desktopRoot, executable: electron, userData, environment, configurationPath })
+  let stderr = ''
+  const daemonSocket = join(runtimeRoot, 'ctxmux.sock')
+  const daemonState = join(runtimeRoot, 'state', 'ctxmux')
+  let desktopPid = null
+  const failures = []
+  try {
+    const hostIdentity = await readyIdentity()
     let servingOwner = hostIdentity
 
     if (fixturePath) {
@@ -303,7 +312,7 @@ async function runStage(stage, identity, run) {
       bootstrap
     ], {
       cwd: desktopRoot,
-      env: { ...environment, AGENTMUX_DESKTOP_RESOURCE_REPORT: reportPath,
+      env: { ...environment, AGENTMUX_DESKTOP_READY_FILE: readyPath, AGENTMUX_DESKTOP_RESOURCE_REPORT: reportPath,
         ...(fixturePath ? { AGENTMUX_DESKTOP_RESOURCE_WORKFACE: fixturePath }
           : { AGENTMUX_DESKTOP_RESOURCE_WORKSPACES: JSON.stringify(workspaces.map(workspace => workspace.id)) }),
         AGENTMUX_DESKTOP_RESOURCE_IDENTITY: JSON.stringify(identity),
@@ -314,18 +323,20 @@ async function runStage(stage, identity, run) {
       onLine: line => { stderr = (stderr + line + '\n').slice(-65_536) }
     })
     run.report = JSON.parse(await readFile(reportPath, 'utf8'))
-    run.isolation = { paths: hostPaths, hostPid: host.pid, desktopPid, runtimeId: hostIdentity.runtimeId,
+    const { isolation } = JSON.parse(await readFile(readyPath, 'utf8'))
+    checkResourceIsolation(isolation, userData, desktopPid)
+    run.isolation = { ...isolation, hostPid: host.pid, desktopPid, runtimeId: hostIdentity.runtimeId,
       ownerInstanceId: hostIdentity.ownerInstanceId, ...(fixturePath ? { servingOwner } : {}) }
     if (result.exitCode !== 0 || run.report.error) throw new Error(run.report.error ?? `Desktop resource probe exited ${result.exitCode}.`)
     if (fixturePath && run.report.mainPid !== desktopPid) throw new Error('Representative probe reported a different Main process.')
   } catch (error) {
-    failures.push(new Error([error.message, stderr.trim(), hostStderr.trim(), stdout.trim()].filter(Boolean).join('\n'), { cause: error }))
+    failures.push(new Error([error.message, stderr.trim(), log()].filter(Boolean).join('\n'), { cause: error }))
   } finally {
     for (const clean of [
       async () => { if (desktopPid) await stopProbeProcesses(desktopPid, '') },
       async () => { if (host.pid) await stopProbeProcesses(host.pid, '', 2_000) },
       async () => { run.daemonCount = await stopOwnedDaemons(daemonSocket, daemonState, stagedDaemonPath) },
-      async () => { await stopProbeProcesses(0, root) }
+      async () => { await stopProbeProcesses(undefined, root) }
     ]) {
       try { await clean() } catch (error) { failures.push(error); run.cleanup = false }
     }
@@ -460,4 +471,9 @@ async function main() {
   if (failures.length) throw new AggregateError(failures, 'Desktop resource probe failed.')
 }
 
-await main()
+if (paired) {
+  const { runPackagedPair } = await import('./representative-resource-pair.mjs')
+  await runPackagedPair({ args: process.argv.slice(2), repositoryRoot, directory, userData,
+    workspaces: measuredWorkspaces.map(workspace => ({ ...workspace, hostId: 'local', kind: 'folder' })),
+    prepareStage, startResourceHost, loadResourceWorkbenchFixture, sameLocalService })
+} else await main()
