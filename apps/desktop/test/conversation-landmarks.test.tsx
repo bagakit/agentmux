@@ -60,7 +60,7 @@ beforeEach(async () => {
 })
 afterEach(async () => { getSelection()?.removeAllRanges(); await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); await rm(directory, { recursive: true, force: true }) })
 
-it('finds saved Recall cards when the list opens, shares its lookup and cancels it when closed', async () => {
+async function linkedPoint() {
   await saved()
   const noteId = 'research-note'
   const catalog = applyNotebookChange(emptyNotebookState(), {
@@ -83,6 +83,11 @@ it('finds saved Recall cards when the list opens, shares its lookup and cancels 
     noteId, resource: catalog.pages[noteId]!.resource, status: 'read', revision: 'original-revision',
     content: serializeNoteDocument(note), actualNoteId: noteId, blockIds: ['research-block', 'complete-body']
   })
+  return { noteId, snapshot, originalCard, content }
+}
+
+it('finds saved Recall cards when the list opens, shares its lookup and cancels it when closed', async () => {
+  const { snapshot, content } = await linkedPoint()
   let finish!: (snapshot: Awaited<ReturnType<typeof api.notebooks.graph>>) => void
   const graph = vi.spyOn(api.notebooks, 'graph')
     .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
@@ -116,6 +121,100 @@ it('finds saved Recall cards when the list opens, shares its lookup and cancels 
   expect(named('打开笔记「Research note」')).toBeNull()
   expect(graph).toHaveBeenCalledTimes(4)
   expect(content).toHaveBeenCalledTimes(1)
+})
+
+it('refreshes the same block as one revision and keeps the bookmark distinct from its saved title and first sentence', async () => {
+  const { noteId, snapshot, originalCard, content } = await linkedPoint()
+  const graph = vi.spyOn(api.notebooks, 'graph').mockResolvedValue(snapshot)
+  const reveal = vi.fn(async () => ({ kind: 'located' as const }))
+  const body = () => document.querySelector('.recall-knowledge-card .note-embedded-content')
+  const title = () => document.querySelector('.recall-knowledge-card__title')?.textContent
+  const sharesName = () => document.querySelector('.recall-knowledge-card')?.hasAttribute('data-shows-bookmark')
+  const updated = (title: string, text: string, revision: string) => {
+    const note = newNoteDocument('Outside.', noteId, 'outside')
+    note.content.content!.push(recallCardNoteBlock({ ...originalCard, title }, 'research-block', [
+      { type: 'paragraph', attrs: { blockId: 'complete-body' }, content: [{ type: 'text', text }] }
+    ]))
+    return { noteId, resource: snapshot.catalog.pages[noteId]!.resource, status: 'read' as const, revision,
+      content: serializeNoteDocument(note), actualNoteId: noteId, blockIds: ['research-block', 'complete-body'] }
+  }
+  await render(<ConversationLandmarkList reference={scope} reveal={reveal} active/>)
+  await click(named('阅读点'))
+  await until(() => expect(body()?.textContent).toBe('Read the saved body without another click.'))
+  const first = body(), bookmark = named('回到原消息：Original point')
+  expect(title()).toBe('Original point')
+  expect(sharesName()).toBe(true)
+  expect(bookmark.querySelector('[data-semantic-icon="object.bookmark"]')).not.toBeNull()
+  expect(named('复制卡片链接').querySelector('[data-semantic-icon="action.copy"]')).not.toBeNull()
+  expect(named('打开笔记「Research note」').querySelector('[data-semantic-icon="object.link"]')).not.toBeNull()
+  expect(first?.querySelector('.note-block-author')).toBeNull()
+  await click(named('显示作者'))
+  expect(first?.querySelector('.note-block-author')).not.toBeNull()
+  await click(named('显示作者'))
+  expect(first?.querySelector('.note-block-author')).toBeNull()
+  expect(body()).toBe(first)
+  expect(graph).toHaveBeenCalledTimes(1)
+  expect(content).toHaveBeenCalledTimes(1)
+  let resolveOld!: (value: ReturnType<typeof updated>) => void
+  content.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+  graph.mockResolvedValue({ ...snapshot, graph: { ...snapshot.graph, recallCards: [
+    { source: { noteId, blockId: 'research-block' }, card: { ...originalCard, title: 'Stale graph caption' } }
+  ] } })
+  await click(button('刷新阅读点'))
+  await until(() => expect(content).toHaveBeenCalledTimes(2))
+  expect(body()).toBe(first)
+  expect(title()).toBe('Original point')
+  expect(document.body.textContent).toContain('当前显示上次读取的内容')
+  content.mockResolvedValue(updated('Edited finding', 'The new body.', 'newer'))
+  await click(button('刷新阅读点'))
+  await until(() => expect(body()?.textContent).toBe('The new body.'))
+  expect(content.mock.calls[1]![1]!.signal!.aborted).toBe(true)
+  await act(async () => resolveOld(updated('Older title', 'Late draft.', 'older')))
+  expect(title()).toBe('Edited finding')
+  expect(body()?.textContent).toBe('The new body.')
+  expect(sharesName()).toBe(false)
+  expect(named('回到原消息：Original point')).toBe(bookmark)
+  await click(named('重命名：Original point'))
+  expect(input().value).toBe('Original point')
+  await edit('先复核。')
+  await submit()
+  await until(() => expect(named('重命名：先复核。')).not.toBeNull())
+  expect(content).toHaveBeenCalledTimes(3)
+  content.mockResolvedValue(updated('核对清单', '先复核。继续确认地址。', 'opening'))
+  await click(button('刷新阅读点'))
+  await until(() => expect(title()).toBe('核对清单'))
+  expect(sharesName()).toBe(true)
+  expect(body()?.textContent).toBe('先复核。继续确认地址。')
+  await click(named('回到原消息：先复核。'))
+  expect(reveal).toHaveBeenCalledExactlyOnceWith(ref(), scope.hostId)
+  expect(graph).toHaveBeenCalledTimes(4)
+  content.mockResolvedValue(updated('先复核。', '先复核。继续确认地址。', 'identical'))
+  await click(button('刷新阅读点'))
+  await until(() => expect(title()).toBeUndefined())
+  expect(sharesName()).toBe(true)
+  expect(body()?.textContent).toBe('先复核。继续确认地址。')
+  expect((await store.list(scope)).points[0]?.name).toBe('先复核。')
+})
+
+it('keeps the original card actions and retries when the latest graph or saved body is incomplete', async () => {
+  const { snapshot, content } = await linkedPoint()
+  const graph = vi.spyOn(api.notebooks, 'graph').mockResolvedValue(snapshot)
+  await render(<ConversationLandmarkList reference={scope} reveal={vi.fn()} active/>)
+  await click(named('阅读点'))
+  const body = () => document.querySelector('.recall-knowledge-card .note-embedded-content')
+  await until(() => expect(body()?.textContent).toBe('Read the saved body without another click.'))
+  graph.mockResolvedValueOnce({ ...snapshot, graph: { ...snapshot.graph, completeness: 'partial', recallCards: [] } })
+  content.mockRejectedValueOnce(new Error('Original source unavailable'))
+  await click(button('刷新阅读点'))
+  await until(() => expect(document.body.textContent).toContain('Original source unavailable'))
+  expect(document.body.textContent).toContain('部分关联笔记暂时无法确认')
+  expect(named('打开笔记「Research note」')).not.toBeNull()
+  expect(named('回到原消息：Original point')).not.toBeNull()
+  expect(body()).toBeNull()
+  await click(button('重新读取正文'))
+  await until(() => expect(body()?.textContent).toBe('Read the saved body without another click.'))
+  expect(content).toHaveBeenCalledTimes(3)
+  expect(graph).toHaveBeenCalledTimes(2)
 })
 it('names the actual common native record without reading metadata on mount or replacing its body/Range', async () => {
   await render(<ConversationView page={page()} sessionId={scope.agentSessionId} executionHostId={scope.hostId} renderRecordActions={renderConversationLandmarkAction}/>)
@@ -238,6 +337,37 @@ it('contributes the same exact action to actual captured Activity records withou
   await openBookmarkOptions(named('保存到今日日记')); await edit('Captured point'); await submit(); await until(savedStatus)
   expect((await store.list(scope)).points[0]?.reference).toEqual({ ...scope, source: { kind: 'captured', recordId: 'captured-answer' } })
 })
+it('focuses only explicit rename requests, preserves another draft and returns to the matching button on cancel', async () => {
+  const { snapshot, content } = await linkedPoint()
+  vi.spyOn(api.notebooks, 'graph').mockResolvedValue(snapshot)
+  await saved(ref('other-source'), 'Second point', 'other')
+  await render(<ConversationLandmarkList reference={scope} reveal={vi.fn()} active/>)
+  await click(named('阅读点'))
+  await until(() => expect(content).toHaveBeenCalledTimes(1))
+  await click(named('重命名：Original point'))
+  expect(document.activeElement).toBe(input())
+  expect([input().selectionStart, input().selectionEnd]).toEqual([0, 'Original point'.length])
+  await edit('First draft')
+  const cancel = button('取消')
+  cancel.focus()
+  await click(button('刷新阅读点'))
+  await until(() => expect(content).toHaveBeenCalledTimes(2))
+  expect(document.activeElement).toBe(cancel)
+  expect(input().value).toBe('First draft')
+  await click(named('重命名：Second point'))
+  expect(document.activeElement).toBe(input())
+  expect(input().value).toBe('Second point')
+  await click(button('取消'))
+  expect(document.activeElement).toBe(named('重命名：Second point'))
+  await click(named('重命名：Original point'))
+  expect(input().value).toBe('First draft')
+  expect(input().selectionStart).toBe(input().selectionEnd)
+  await click(button('取消'))
+  expect(document.activeElement).toBe(named('重命名：Original point'))
+  expect(content).toHaveBeenCalledTimes(2)
+  expect(api.landmarks.apply).not.toHaveBeenCalled()
+})
+
 it('lazily lists original points and renames/removes through the actual durable owner', async () => {
   await saved(); const reveal = vi.fn(async () => ({ kind: 'located' as const }))
   await render(<ConversationLandmarkList reference={scope} reveal={reveal} active/>); await until(() => expect(named('阅读点').textContent).toBe('1'))
