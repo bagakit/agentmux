@@ -1,6 +1,25 @@
 # plan
 
 <!-- amux:content -->
+### Recheck an original Ticket
+
+Use `goal plan revise --input FILE` as the current Supervisor or a person. Submit
+`{goalId,revision:{operationId,expectedRevision,alignmentRevision,recheck,explanation:{reason,evidence:[reference]}}}`.
+Supply the actual observation and a locatable reference. Omit nodes and appendNodes.
+
+- `{nodeId,kind:"existing-work"}` records a candidate from parallel work on a Ticket without a current attempt. Respect dependencies.
+- `{nodeId,kind:"delivery-lost",delegationOperationId,completionHash}` names a signed delivery whose original check now fails. Use the current review's completion.hash. Check the actual artifact, since a rewritten commit can preserve the implementation.
+- `{nodeId,kind:"dependency-changed",delegationOperationId,deliveryHash}` lets the Supervisor revisit a reported attempt after a prerequisite changed. Read the exact report.delivery.hash. A still-running consumer keeps its original operation.
+- `{nodeId,kind:"execution-ended",delegationOperationId,workerRunId}` requires the linked worker Run to have ended. Inspect and recover the original reply or Session first. If an unresolved linked execution needs explicit transfer, only a person may choose `kind:"takeover"` with the same fields. Preserve the old Run and operation. Neither action sends input.
+
+Read plan.history for the exact operation, recheck.target and recheck.affected. Use
+the same operation after a lost reply. Completed consumers of a lost delivery
+require fresh checks in dependency order. Keep unresolved attempts on their original
+operation. Verify the current result before making changes, then report and obtain an
+independent verdict on the original Ticket. Never automatically accept a replacement.
+
+### Work from the current plan
+
 1. **Read.** Use `goal plan --goal ID`. Read the owner's `planState`, then match
    the node's current `delegationOperationId` to its original report, worker and thread.
    To find active Tickets across Goals, use `goal plan active --view manage` at one

@@ -29,6 +29,13 @@ reply. Current values give the current record. Plan history identifies the saved
 and issued Ticket IDs. Share the returned `goal.address.goalUrl`, `planUrl` or
 `ticketLinks` in the conversation. For explicit display, check navigation and `presentation.goal`.
 
+## Start with a direction
+
+Use alignment `{"summary":"Keep reading","boundaries":[{"id":"place","is":"stay on the paragraph","isNot":"snap to the newest output"}]}` with goal update.
+Either side suffices. Keep stable IDs. The owner exposes these terms as criteria for the
+original Ticket and result protocols. Retain examples while exploring. Put only blocking
+decisions in openQuestions. Confirming a direction leaves the outcome to be checked.
+
 ## Plan and review
 
 Keep decomposition and follow-up work within the original Goal. The current Supervisor or
@@ -46,6 +53,10 @@ Use `goal plan --help` for commands and `amux --help --full goal plan` for plann
 workflows and proof verification with `goal plan verify`.
 
 ### Reconcile existing work
+
+Use `goal plan revise` with an evidenced `recheck` to verify parallel work,
+a lost delivery or an ended execution on the same Ticket. Read `amux --help --full goal plan`.
+A missing observation leaves the original operation unresolved. Reconcile that operation.
 
 Before dispatch, handoff or result reporting, match existing work to the original Ticket.
 For existing work, keep the current attempt or delegate verification on the original Ticket
