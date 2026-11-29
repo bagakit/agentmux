@@ -216,7 +216,9 @@ it.each(['resume', 'release'] as const)('refreshSources resamples both accepted 
 
 it('refreshSources bypasses a frozen response while its original cursor replays without another source read', async () => {
   const f = await fixture(); await captured(f, 'retained-captured')
-  const base = await frame(f)
+  const prior = await frame(f)
+  await captured(f, 'before-refresh')
+  const base = await frame(f, prior)
   const request = { ...f.ref, view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint, maxBytes: 16 * 1024 }
   const readNative = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
   const original = f.store.readCapturedHistory.bind(f.store)
@@ -240,6 +242,10 @@ it('refreshSources bypasses a frozen response while its original cursor replays 
   const frozen = await refresh()
   expect(frozen.window.complete).toBe(false)
   expect(frozen.items.some(item => item.kind === 'fragment')).toBe(true)
+  await expect(f.rpc.call('agent.conversation.changes', { ...f.ref, refreshSources: true,
+    view: requestRelativeConversationView(prior.window.view!), checkpoint: prior.window.checkpoint }))
+    .rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  expect(await f.rpc.call('agent.conversation.changes', request)).toEqual(frozen)
   await captured(f, 'captured-second')
   let page = await refresh()
   expect(page.window.itemCount).toBe(frozen.window.itemCount + 1)
@@ -251,7 +257,7 @@ it('refreshSources bypasses a frozen response while its original cursor replays 
     result = consumeConversationWindowPage(page, result.pending, base)
   }
   if (result.kind !== 'complete') throw Error('The original refreshed fragments did not complete')
-  expect(ids(result.snapshot).sort()).toEqual(['captured-first', 'captured-second', 'retained-captured', 'retained-native'])
+  expect(ids(result.snapshot).sort()).toEqual(['before-refresh', 'captured-first', 'captured-second', 'retained-captured', 'retained-native'])
   expect(result.snapshot.units.flatMap(unit => unit.records).find(record => record.original.item.id === 'captured-first')?.original.item).toMatchObject({ content: body })
   expect(readNative).toHaveBeenCalledTimes(2); expect(readCaptured).toHaveBeenCalledTimes(2)
   untouched(f)
