@@ -27,8 +27,8 @@ export function prepareSlackPublication(operation: Readonly<PublicationOperation
       ...(withdraw ? {} : { text, parse: 'none', ...(ts ? {} : { mrkdwn: false, unfurl_links: false, unfurl_media: false }) }) }) } }
 }
 const unknown = { state: 'unknown', reason: 'effect-unconfirmed' } as const
-const refused = new Set(['invalid_auth', 'token_revoked', 'missing_scope', 'channel_not_found', 'not_in_channel', 'is_archived',
-  'not_authed', 'account_inactive', 'restricted_action', 'no_permission', 'message_not_found', 'cant_update_message', 'cant_delete_message',
+const refused = new Set(['missing_scope', 'channel_not_found', 'not_in_channel', 'is_archived',
+  'restricted_action', 'no_permission', 'message_not_found', 'cant_update_message', 'cant_delete_message',
   'invalid_arguments', 'invalid_blocks', 'msg_too_long', 'no_text'])
 export function slackPublication(client: SlackClient): PublicationAdapter {
   return { ...SLACK_PUBLICATION, supportedRenderVersions: [SLACK_PUBLICATION.renderVersion], prepare: prepareSlackPublication,
@@ -47,7 +47,7 @@ export function slackPublication(client: SlackClient): PublicationAdapter {
         attempted = true
         const result = await client.call(credential, method as 'chat.postMessage' | 'chat.update' | 'chat.delete', prepared.request.body!, signal)
         const data = result.data
-        if (result.status === 200 && data.ok === false && refused.has(String(data.error))) return { state: 'not-applied', reason: 'platform-rejected' }
+        if (result.status === 200 && data.ok === false && typeof data.error === 'string' && refused.has(data.error)) return { state: 'not-applied', reason: 'platform-rejected' }
         if (result.status !== 200 || data.ok !== true || data.channel !== channel) return unknown
         const messageId = channel + ':' + messageTs(data.ts)
         if (mapping && messageId !== mapping.messageId) return unknown

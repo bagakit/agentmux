@@ -16,6 +16,7 @@ export class SlackRateLimit extends AgentMuxError {
     this.retrySeconds = Number.isSafeInteger(Date.now() + seconds * 1000) ? seconds : undefined
   }
 }
+const credentialErrors = new Set(['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive'])
 export const credentialRejected = (error: unknown) => error instanceof AgentMuxError &&
   (error.code === 'CONNECTION_CREDENTIAL_REJECTED' || error.code === 'SLACK_APPLICATION_MISMATCH')
 
@@ -61,7 +62,11 @@ export class SlackClient {
       const parsed = await readConnectionApiResponse({ body: response.body, contentType: response.headers.get('content-type'),
         contentLength: response.headers.get('content-length'), cancel: () => response.body?.cancel() })
       if (parsed.format !== 'json') slackFailure()
-      return { status: response.status, data: object(parsed.value) }
+      const data = object(parsed.value)
+      if (response.status === 200 && data.ok === false && typeof data.error === 'string' && credentialErrors.has(data.error)) {
+        slackFailure('CONNECTION_CREDENTIAL_REJECTED')
+      }
+      return { status: response.status, data }
     } catch (error) {
       if (error instanceof SlackRateLimit || credentialRejected(error)) throw error
       return slackFailure()
@@ -69,7 +74,6 @@ export class SlackClient {
   }
   async read(credential: string, method: Exclude<Method, `chat.${string}`>, params: Record<string, string>, signal?: AbortSignal) {
     const { status, data } = await this.call(credential, method, params, signal)
-    if (data.ok === false && ['invalid_auth', 'not_authed', 'token_revoked', 'token_expired', 'account_inactive'].includes(String(data.error))) slackFailure('CONNECTION_CREDENTIAL_REJECTED')
     if (status !== 200 || data.ok !== true) slackFailure()
     return data
   }
