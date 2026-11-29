@@ -1,4 +1,5 @@
-import { decodePreparedRun, type PreparedRun } from './prepared-run.js'
+import { decodePreparedRun } from './prepared-run.js'
+import type { PreparedRun } from './prepared-run-contract.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 

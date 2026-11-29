@@ -103,7 +103,7 @@ import { SessionHistoryObservationPool } from './session-history-observation-poo
 import { createInputPerformanceRecorder, hostedCarrierPerformance, readInputObservation, readInputObservationField, type InputObservationReference, type ClientPerformanceDiagnostics, type InputPerformanceHandle, type InputPerformanceWork } from './performance-diagnostics.js'
 import { DeliveryAttemptStore } from './delivery-attempt-store.js'
 import { deliveryFailure, newDeliveryLogId, type DeliveryAttempt, type DeliveryAttemptLookup, type DeliveryInputPhase } from './delivery-attempt.js'
-import type { AgentMuxRunStorageObservation } from './run-storage-observation.js'
+import type { AgentMuxRunStorageObservation } from './run-storage-contract.js'
 
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
@@ -6171,7 +6171,7 @@ export class AgentMuxClient {
 
   /** A private output lease; closing it never detaches the visible Terminal. */
   async observeTerminalOutput(target: { runtimeId: string; run: AgentMuxRunRef }, afterByte: number,
-    listener: (event: import('./ctxmux-run-adapter.js').CtxmuxAdapterObservationEvent) => void): Promise<import('./terminal-observation.js').TerminalInspection & {
+    listener: (event: import('./run-observation.js').CtxmuxAdapterObservationEvent) => void): Promise<import('./terminal-observation.js').TerminalInspection & {
       replay: AgentMuxRunDataEvent[]; gap: import('./types.js').AgentMuxRunReplayGap | null; close(): Promise<void>
     }> {
     const original = await this.inspectTerminal(target)

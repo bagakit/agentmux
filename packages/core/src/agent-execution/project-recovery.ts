@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { AgentMuxError } from '../errors.js'
-import { decodePreparedRun, type PreparedRun } from '../prepared-run.js'
+import { decodePreparedRun } from '../prepared-run.js'
+import type { PreparedRun } from '../prepared-run-contract.js'
 import type { AgentExecutionBridgePort, AgentExecutionBridgePosition, AgentExecutionBridgeState } from './bridge.js'
 import { EXECUTION_FRAME_LIMIT } from './channel.js'
 import { frontendRequestSequence } from './protocol.js'

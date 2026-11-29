@@ -111,8 +111,8 @@ function executionFailure(error: unknown, input: AgentExecutionOpenInput, step: 
 
 export interface AgentExecutionCoordinatorOptions {
   localProjectExecutor?(input: AgentExecutionOpenInput): Promise<import('./agent-execution-helper.js').AgentExecutionHelperPreparation>
-  startLocalProjectExecutor?(prepared: import('./prepared-run.js').PreparedRun, expectedInstanceId: string): Promise<import('./types.js').AgentMuxRun>
-  reconcileLocalProjectExecutor?(prepared: import('./prepared-run.js').PreparedRun, expectedInstanceId: string):
+  startLocalProjectExecutor?(prepared: import('./prepared-run-contract.js').PreparedRun, expectedInstanceId: string): Promise<import('./types.js').AgentMuxRun>
+  reconcileLocalProjectExecutor?(prepared: import('./prepared-run-contract.js').PreparedRun, expectedInstanceId: string):
     Promise<NonNullable<ProjectExecutionRecovery['previousAttemptSettled']>>
   resolveHost(hostId: string, adoptedRoute?: AdoptedHostRoute, access?: HostRouteExecutionAccess): Promise<{ runtimeId: string; client: AgentExecutionHostPort; adoptedRoute?: AdoptedHostRoute; dispose?(): Promise<void> }>
   authorize?(input: AgentExecutionOpenInput, context: AgentMuxRpcCallContext | undefined, retained: HostRouteExecutionAuthorization | undefined, existing: boolean): Promise<HostRouteExecutionAuthorization | undefined>

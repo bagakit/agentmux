@@ -570,7 +570,7 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'app.snapshot': AgentMuxRpcSnapshot
   'goal.activity.history': import('./goal-activity-history.js').GoalActivityHistory
   'goal.activity': { activity: Array<import('./control.js').AgentMuxDemandActivity & { goalId: string }>; diskDurability: 'confirmed'; coverage: { scope: 'matching-goals'; observation: 'selected-goals-then-confirmed-activity'; order: 'goal-order-then-append'; matchedGoalCount: number; totalActivityCount: number; returnedActivityCount: number; limit: number; truncated: boolean } }
-  'system.storage': import('./run-storage-observation.js').AgentMuxRunStorageObservation
+  'system.storage': import('./run-storage-contract.js').AgentMuxRunStorageObservation
   'system.doctor': AgentMuxDoctorReport
   'system.endpoint': { protocol: 'jsonrpc-2.0'; framing: 'json-lines'; endpoint: AgentMuxRpcEndpoint; connection: 'responded'; publication: import('./control-endpoint-state.js').AgentMuxControlEndpointState | null; methods?: AgentMuxRpcMethod[] }
   'system.relay.inspect': import('./public-rpc-relay-contract.js').AgentMuxRelayInspection

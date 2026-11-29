@@ -1,6 +1,6 @@
 import { AgentMuxError } from './errors.js'
 import { stripVTControlCharacters } from 'node:util'
-import type { CtxmuxAdapterRun } from './ctxmux-run-adapter.js'
+import type { CtxmuxAdapterRun } from './run-observation.js'
 
 /** Auxiliary terminal observation never proves that an otherwise healthy Run is unusable.
  * Timeout and a retained reply's changed input boundary have explicit degraded outcomes.

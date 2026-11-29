@@ -1,15 +1,8 @@
 import type { RunSpec } from '@ctxmux/sdk'
+import type { PreparedRun } from './prepared-run-contract.js'
 import { AgentMuxError } from './errors.js'
 import { isTerminalReplyProfile } from './terminal-native-receipt.js'
 import { rpcRecord } from './rpc-data.js'
-
-/** Sensitive Host material. Retain privately and return unchanged only to its execution Host. */
-export type PreparedRun = {
-  createOperationId: string
-  workspacePath: string
-  /** Opaque Core-owned launch material, including sensitive Host environment. */
-  launch: string
-}
 
 /** Internal adapter boundary; Native wire values are never exported from the public Core entry. */
 export function decodePreparedRun(value: unknown, code = 'INVALID_PREPARED_RUN'): {

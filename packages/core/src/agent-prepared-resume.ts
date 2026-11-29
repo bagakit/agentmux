@@ -4,7 +4,8 @@ import type { AgentMuxAgentContinuityInput } from './agent-session-recovery/cont
 import { createHash } from 'node:crypto'
 import { hookBindingIdentity, hashAgentCapability } from './agent-capability.js'
 import { matchesProviderNativeSessionTarget } from './agent-native-locator.js'
-import { decodePreparedRun, type PreparedRun } from './prepared-run.js'
+import { decodePreparedRun } from './prepared-run.js'
+import type { PreparedRun } from './prepared-run-contract.js'
 import { AgentMuxError } from './errors.js'
 import type { AgentMuxStoredAgentSession } from './types.js'
 
