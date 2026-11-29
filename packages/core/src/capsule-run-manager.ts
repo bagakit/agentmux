@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile, realpath, readdir } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, realpath, readdir } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { capsuleRuntimeEntrypoint, connectCapsuleRuntime } from '@agentmux/capsule/runtime'
@@ -107,14 +107,16 @@ export class CapsuleRunManager {
     if (this.closed) return
     this.timer = setTimeout(() => { void this.serial(async () => {
       const binding = await this.load()
-      await this.settlePending()
-      if (binding) {
-        const current = (await this.converge(await this.load() ?? binding)).binding
-        if (current.command) {
-          const saved = await this.commandRecord(current.command.params.operationId)
-          const observed = await this.observe(current, current.command, undefined, saved?.receipt)
-          if (observed.operation?.phase === 'confirmed') await this.retainReceipt(current.command.params.operationId, 'confirmed')
-        }
+      if (!binding) { await this.settlePending(); return }
+      const current = await this.converge(binding)
+      const command = current.binding.command
+      if (!command) return
+      const saved = await this.commandRecord(command.params.operationId)
+      if (saved?.receipt?.phase === 'confirmed' || saved?.receipt?.phase === 'not_applied') return
+      const observed = await this.observe(current.binding, command, undefined, saved?.receipt, current)
+      if (observed.operation?.phase === 'confirmed') {
+        await this.confirmDurable(this.path, current.binding)
+        await this.retainReceipt(command.params.operationId, 'confirmed')
       }
     }).catch(() => {}).finally(() => this.schedule()) }, delay)
     this.timer.unref()
@@ -155,11 +157,22 @@ export class CapsuleRunManager {
     if (b.command) parseCapsuleRuntimeParams(`capsule.runtime.${b.command.kind}`, b.command.params)
     return b
   }
-  private async confirmDurable(path: string): Promise<void> {
+  private async confirmDurable(path: string, expected?: Binding): Promise<void> {
+    const changed = () => unavailable('The original service intent changed before durability confirmation. Inspect its current Run and intent.', 'CAPSULE_RUNTIME_INTENT_CHANGED')
+    const generation = (file: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
+      [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':')
+    let stamp: string | undefined
     const file = await open(path, 'r')
-    try { await file.sync() } finally { await file.close() }
+    try {
+      if (expected) {
+        stamp = generation(await file.stat({ bigint: true }))
+        if (!isDeepStrictEqual(JSON.parse(await file.readFile('utf8')), expected)) throw changed()
+      }
+      await file.sync()
+    } finally { await file.close() }
     const directory = await open(resolve(path, '..'), 'r')
     try { await directory.sync() } finally { await directory.close() }
+    if (stamp && generation(await lstat(path, { bigint: true })) !== stamp) throw changed()
   }
   private async save(b: Binding): Promise<void> {
     await durableWriteFile(this.path, JSON.stringify(b) + '\n', { requireDirectorySync: true })
@@ -220,28 +233,31 @@ export class CapsuleRunManager {
   }
   /** Only the existing effect owner repairs its binding from an already durable exact receipt. */
   private async restoreOutcomes(b: Binding): Promise<Binding> {
-    const before = JSON.stringify(b)
+    let current = b
     for (const kind of ['start', 'stop'] as const) {
       // An already bound Run is verified directly; historical command data cannot retarget it.
-      if (kind === 'start' && b.run) continue
-      const receipt = await this.nativeReceipt(b, kind)
+      if (kind === 'start' && current.run) continue
+      const receipt = await this.nativeReceipt(current, kind)
       if (!receipt) continue
-      const commandId = kind === 'start' ? b.launchCommandId : b.stopCommandId
-      await this.confirmDurable(join(this.commandsDirectory, `${commandId}.json`))
+      const restored = { ...current }
       if (kind === 'start') {
-        b.launchOutcome = receipt.outcome!
-        if (receipt.outcome!.disposition === 'not_applied') b.launchPhase = 'not_applied'
+        restored.launchOutcome = receipt.outcome!
+        if (receipt.outcome!.disposition === 'not_applied') restored.launchPhase = 'not_applied'
         if (receipt.outcome!.disposition === 'applied' && receipt.runId) {
-          b.run = { runId: receipt.runId }; b.launchPhase = 'confirmed'
+          restored.run = { runId: receipt.runId }; restored.launchPhase = 'confirmed'
         }
       } else {
-        b.stopOutcome = receipt.outcome!
-        if (receipt.outcome!.disposition === 'not_applied') b.stopPhase = 'not_applied'
-        else if (receipt.outcome!.disposition === 'applied' && b.stopPhase === 'prepared') b.stopPhase = 'dispatched'
+        restored.stopOutcome = receipt.outcome!
+        if (receipt.outcome!.disposition === 'not_applied') restored.stopPhase = 'not_applied'
+        else if (receipt.outcome!.disposition === 'applied' && current.stopPhase === 'prepared') restored.stopPhase = 'dispatched'
       }
+      if (isDeepStrictEqual(current, restored)) continue
+      const commandId = kind === 'start' ? current.launchCommandId : current.stopCommandId
+      await this.confirmDurable(join(this.commandsDirectory, `${commandId}.json`))
+      current = restored
     }
-    if (JSON.stringify(b) !== before) await this.save(b)
-    return b
+    if (current !== b) await this.save(current)
+    return current
   }
   private async commandRecord(id: string): Promise<CommandRecord | null> {
     try {
@@ -397,15 +413,21 @@ export class CapsuleRunManager {
   }
   /** Only authoritative terminal/removal facts allow a fresh service generation. */
   private async converge(b: Binding): Promise<{ binding: Binding; run: AgentMuxRun | null }> {
-    // Only an effect owner reconfirms a previously unacknowledged durable intent.
     await this.settlePending()
     b = await this.restoreOutcomes(await this.load() ?? b)
-    await this.confirmDurable(this.path)
     if ((await this.outcome(b, b.desired === 'running' ? 'start' : 'stop'))?.disposition === 'not_applied') return { binding: b, run: b.run ? await this.originalRun(b) : null }
     await this.native('connect', () => this.client.connectRuntime())
     let run = await this.originalRun(b)
-    if (b.run && terminalRun(run)) {
-      if (b.desired === 'stopped') { if (b.stop && b.stopPhase !== 'confirmed') { b.stopPhase = 'confirmed'; await this.save(b) }; return { binding: b, run } }
+    const ended = b.run !== null && terminalRun(run)
+    if (ended) {
+      if (b.desired === 'stopped') {
+        if (b.stop && b.stopPhase !== 'confirmed') {
+          await this.confirmDurable(this.path, b)
+          b.stopPhase = 'confirmed'; await this.save(b)
+        }
+        return { binding: b, run }
+      }
+      await this.confirmDurable(this.path, b)
       b.run = null; b.launch = null; b.launchPhase = null; b.stop = null; b.stopPhase = null
       delete b.launchOutcome; delete b.stopOutcome; delete b.launchCommandId; delete b.stopCommandId; delete b.recoveryOperationId
       await this.save(b)
@@ -413,23 +435,28 @@ export class CapsuleRunManager {
     if (b.desired === 'stopped') {
       if (!b.run && b.launchPhase === 'dispatched' && b.launch) {
         run = await this.native(`creation:${launchKey(b.launch)}`, () => this.client.inspectPreparedTerminal(b.launch!))
-        if (run) { b.run = { runId: run.runId }; b.launchPhase = 'confirmed'; await this.save(b) }
+        if (run) {
+          await this.confirmDurable(this.path, b)
+          b.run = { runId: run.runId }; b.launchPhase = 'confirmed'; await this.save(b)
+        }
       }
       if (!b.run) return { binding: b, run: null }
       if (!b.stop) {
+        await this.confirmDurable(this.path, b)
         b.stop = await this.client.prepareTerminalStop(b.run); b.stopPhase = 'prepared'
         b.stopCommandId = b.command?.kind === 'stop' ? b.command.params.operationId : null
         await this.save(b)
-      }
+      } else if (b.stopPhase === 'prepared') await this.confirmDurable(this.path, b)
       if (b.stopPhase === 'prepared') {
         await this.dispatch(b, 'stop')
         b = await this.load() ?? b
+        run = await this.originalRun(b)
       }
-      run = await this.originalRun(b)
       if (terminalRun(run) && b.stopPhase !== 'not_applied') { b.stopPhase = 'confirmed'; await this.save(b); await this.retainReceipt(b.stopCommandId, 'confirmed') }
       return { binding: b, run }
     }
     if (!b.run) {
+      if (!ended) await this.confirmDurable(this.path, b)
       if (!b.launch) {
         await this.client.withExecutionDirectoryAdmission(b.stateDirectory, async () => {
         await mkdir(b.stateDirectory, { recursive: true, mode: 0o700 })
@@ -452,7 +479,7 @@ export class CapsuleRunManager {
       if (!run) throw unavailable('The original service creation is unconfirmed. Inspect the retained operation; do not resend Start.', 'CAPSULE_RUNTIME_CREATION_UNKNOWN')
       b.run = { runId: run.runId }; b.launchPhase = 'confirmed'; await this.save(b)
     }
-    return { binding: b, run: run ?? await this.originalRun(b) }
+    return { binding: b, run }
   }
   /** Read the original Run or already-dispatched creation; never dispatch or save lifecycle work. */
   private async observedRun(b: Binding): Promise<AgentMuxRun | null> {
@@ -463,7 +490,7 @@ export class CapsuleRunManager {
     return await this.native(`creation:${launchKey(b.launch!)}`, () => this.client.inspectPreparedTerminal(b.launch!,
       receipt?.outcome?.disposition === 'applied' && receipt.runId ? { runId: receipt.runId } : undefined))
   }
-  private async observe(b: Binding | null, requested?: Command, originalFailure?: unknown, retained?: CapsuleRuntimeOperation): Promise<CapsuleRuntimeObservation> {
+  private async observe(b: Binding | null, requested?: Command, originalFailure?: unknown, retained?: CapsuleRuntimeOperation, current?: { run: AgentMuxRun | null }): Promise<CapsuleRuntimeObservation> {
     const base: CapsuleRuntimeObservation = { revision: b?.revision ?? 0, desired: b?.desired ?? 'unconfigured', phase: b ? 'unavailable' : 'unconfigured',
       stateDirectory: b?.stateDirectory ?? this.stateDirectory, socketPath: b?.socketPath ?? this.socketPath,
       run: b?.run ? { hostId: 'local', ...b.run } : null, runtime: null, operation: null, issue: null }
@@ -483,7 +510,7 @@ export class CapsuleRunManager {
         return base
       }
       if (originalFailure !== undefined) throw originalFailure
-      const run = await this.observedRun(b)
+      const run = current ? current.run : await this.observedRun(b)
       base.run = run ? { hostId: 'local', runId: run.runId } : base.run
       if (!run && b.launchPhase === 'dispatched') throw unavailable('The original service creation is unconfirmed. Inspect the retained operation; do not resend Start.', 'CAPSULE_RUNTIME_CREATION_UNKNOWN')
       if (b.desired === 'stopped') {

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile, opendir } from 'node:fs/promises'
+import type { BigIntStats } from 'node:fs'
+import { lstat, mkdir, open, readFile, opendir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { durableWriteFile } from './durable-write.js'
+import { durableWriteFile, type DurableWriteOptions } from './durable-write.js'
 import { AgentMuxError } from './errors.js'
 import { mintObjectId } from './object-id.js'
 import { rpcRecord } from './rpc-data.js'
@@ -67,7 +68,14 @@ function parseIntent(value: unknown): Intent {
 
 type InitialMarker = { schemaVersion: 1; kind: 'initial-terminal-start'; createOperationId: string; workspacePath: string; preparedDigest: string; runtime: AgentMuxCreationRuntime }
 type InitialRecord = InitialMarker & { phase: 'dispatched' | 'published' | 'retired'; prepared: AgentMuxPreparedTerminal | null; run: AgentMuxRun | null; startFailure?:NonNullable<TerminalCreationInspection['admission']>['startFailure'] }
+type InitialImage = { digest: string; stamp: string | null; publication: string | null }
+const initialFileIdentity = (file: Parameters<NonNullable<DurableWriteOptions['observeWrittenFile']>>[0]) =>
+  [file.dev, file.ino, file.birthtimeNs, file.size, file.mtimeNs].join(':')
 const initialDigest = (prepared: AgentMuxPreparedTerminal) => agentCreationIntentDigest({ createOperationId: prepared.createOperationId, ...decodePreparedRun(prepared).request })
+function initialPublication(marker: InitialMarker, run: AgentMuxRun): string {
+  const { observedAt: _observedAt, ...facts } = run
+  return agentCreationIntentDigest({ marker, run: facts })
+}
 function initialMarker(value: unknown): InitialMarker {
   const r = rpcRecord(value, ['schemaVersion', 'kind', 'createOperationId', 'workspacePath', 'preparedDigest', 'runtime'])
   if (r.schemaVersion !== 1 || r.kind !== 'initial-terminal-start' || [r.createOperationId, r.workspacePath].some(v => typeof v !== 'string' || !v || v.includes('\0')) ||
@@ -87,8 +95,8 @@ function initialRecord(value: unknown): InitialRecord {
 
 /** Private Host material only. No frozen environment enters the spatial graph or public receipt. */
 export class TerminalRecoveryOwner {
-  // Only this Core writer's confirmed content digest, never historical JSON or launch environment.
-  private readonly initialImages = new Map<string, string>()
+  // Proof for this Core writer's own file generation. No frozen launch or historical JSON is cached.
+  private readonly initialImages = new Map<string, InitialImage>()
   private readonly initialObserved = new Map<string, InitialRecord>()
   private readonly initialWrites = new Map<string, Promise<void>>()
   private readonly initialUnconfirmed = new Map<string, number>()
@@ -138,12 +146,37 @@ export class TerminalRecoveryOwner {
       const base=await open(dirname(this.directory),'r');try{await base.sync()}finally{await base.close()}
     }
   }
+  private async initialFile(id: string): Promise<BigIntStats | null> {
+    try {
+      const file = await lstat(this.initialPath(id), { bigint: true })
+      return file.isFile() ? file : null
+    } catch { return null }
+  }
+  private initialStamp(file: BigIntStats | null): string | null {
+    return file ? `${initialFileIdentity(file)}:${file.ctimeNs}` : null
+  }
+  private async samePublishedInitial(marker: InitialMarker, run: AgentMuxRun): Promise<boolean> {
+    const id = marker.createOperationId, image = this.initialImages.get(id)
+    if (!image?.stamp || this.initialUnconfirmed.has(id)) return false
+    try {
+      return image.publication === initialPublication(marker, run) && this.initialStamp(await this.initialFile(id)) === image.stamp &&
+        this.initialImages.get(id) === image && !this.initialUnconfirmed.has(id)
+    } catch { return false }
+  }
   private async saveInitial(record: InitialRecord): Promise<void> {
+    const id = record.createOperationId
+    this.initialImages.delete(id)
     await this.ensureMemberDirectory()
     initialRecord(record)
     const image = JSON.stringify(record) + '\n'
-    await durableWriteFile(this.initialPath(record.createOperationId), image, { mode: 0o600, requireDirectorySync: true })
-    this.initialImages.set(record.createOperationId, this.initialHash(image))
+    const publication = record.phase === 'published' && record.run ? initialPublication(this.markerOf(record), record.run) : null
+    let written: string | undefined
+    await durableWriteFile(this.initialPath(id), image, { mode: 0o600, requireDirectorySync: true,
+      observeWrittenFile: file => { written = initialFileIdentity(file) } })
+    // The destination can already have been replaced when the write returns. Compare it to the writer's own file.
+    const current = await this.initialFile(id)
+    const stamp = current && initialFileIdentity(current) === written ? this.initialStamp(current) : null
+    this.initialImages.set(id, { digest: this.initialHash(image), stamp, publication })
   }
   private async settleInitial(marker: InitialMarker, phase: 'published' | 'retired', run: AgentMuxRun | null): Promise<void> {
     const id = marker.createOperationId, observed: InitialRecord = { ...marker, phase, prepared: null, run }
@@ -223,7 +256,7 @@ export class TerminalRecoveryOwner {
     const runtime = this.port.runtime()
     if (marker && runtime.runtimeId !== marker.runtime.runtimeId) throw failure('The prepared Terminal belongs to another persistent Runtime.')
     const run = await this.port.inspect(prepared, ref)
-    if (marker && run) await this.settleInitial(marker, 'published', run)
+    if (marker && run && !await this.samePublishedInitial(marker, run)) await this.settleInitial(marker, 'published', run)
     return run
   }
   async retireInitialPrepared(value: AgentMuxPreparedTerminal, runtime: AgentMuxCreationRuntime): Promise<AgentMuxTerminalCreationRetirement> {
@@ -408,10 +441,13 @@ export class TerminalRecoveryOwner {
         issue ??= 'The original Agent creation-key role could not be read. No retirement or release was authorized.'
       }
     }
+    const image = this.initialImages.get(id)
+    const diskConfirmed = latest && image?.stamp && image.digest === this.initialHash(JSON.stringify(latest) + '\n') &&
+      this.initialStamp(await this.initialFile(id)) === image.stamp && this.initialImages.get(id) === image && !this.initialUnconfirmed.has(id)
     return { hostId: 'local', operationId: id, known: true, admission: { runtime: marker.runtime, workspacePath: marker.workspacePath,
       phase, run: phase === 'retired' ? null : run, observation: { availability, runtime: observedRuntime },
       ...(latest?.startFailure?{startFailure:latest.startFailure}:{}), ...(retirement?{retirement}:{}), ...(retirementBlocker ? { retirementBlocker } : {}),
-      diskDurability: latest && !this.initialUnconfirmed.has(id) && this.initialImages.get(id) === this.initialHash(JSON.stringify(latest) + '\n') ? 'confirmed' : 'unconfirmed', ...(issue ? { issue } : {}) } }
+      diskDurability: diskConfirmed ? 'confirmed' : 'unconfirmed', ...(issue ? { issue } : {}) } }
   }
   /** Explicit cold directory reference read; never a Native query or hot-path history scan. */
   async retainedExecutionDirectories(isRelated?: (cwd: string) => Promise<boolean>): Promise<readonly string[]> {

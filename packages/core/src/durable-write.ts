@@ -1,7 +1,10 @@
 import { mintObjectId } from './object-id.js'
+import type { BigIntStats } from 'node:fs'
 import { open, rename, unlink } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
 import { directoryRenameAt, directoryUnlinkAt, syncDirectoryWriteParent, writeDirectoryFile, type DirectoryWriteParent } from './directory-write.js'
+
+type WrittenFileIdentity = Pick<BigIntStats, 'dev' | 'ino' | 'birthtimeNs' | 'size' | 'mtimeNs'>
 
 export interface DurableWriteOptions {
   /** 新文件的权限位。默认 0o600——状态文件只给属主读写。 */
@@ -13,6 +16,8 @@ export interface DurableWriteOptions {
   readonly assertDirectory?: () => Promise<void>
   /** Hold the proven parent descriptor for openat/renameat/unlinkat publication. */
   readonly directory?: DirectoryWriteParent
+  /** Path-based writes can report the synced temporary file's identity before replacement. */
+  readonly observeWrittenFile?: (file: WrittenFileIdentity) => void
 }
 
 /** Replacement is a producer fact; a failed directory ACK cannot undo it. */
@@ -61,6 +66,7 @@ export async function durableWriteFile(
   const temporaryPath = `${path}.${process.pid}.${mintObjectId()}.tmp`
   const temporaryName = basename(temporaryPath), targetName = basename(path)
   let committed = false
+  let writtenFile: WrittenFileIdentity | undefined
   let directoryTemporaryCreated = false
   let failure: DurableWriteError | undefined
   const primary = (error: unknown) => failure ??= new DurableWriteError(path, committed ? 'after-replace' : 'before-replace', error)
@@ -76,6 +82,7 @@ export async function durableWriteFile(
         await handle.writeFile(content)
         // rename 之前先把这份新内容刷进磁盘，否则原子 rename 换上来的是一个可能还在页缓存里的空壳。
         await handle.sync()
+        if (options.observeWrittenFile) writtenFile = await handle.stat({ bigint: true }).catch(() => undefined)
       } catch (error) { throw primary(error) } finally {
         try { await handle.close() } catch (error) {
           if (failure) failure.addCleanupFailure('close', error)
@@ -102,6 +109,10 @@ export async function durableWriteFile(
         if (failure) failure.addCleanupFailure('directory-close', error)
         else if (options.requireDirectorySync) throw error
       }
+    }
+    if (writtenFile) {
+      const { dev, ino, birthtimeNs, size, mtimeNs } = writtenFile
+      options.observeWrittenFile?.({ dev, ino, birthtimeNs, size, mtimeNs })
     }
   } catch (error) {
     throw primary(error)
