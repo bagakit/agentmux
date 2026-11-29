@@ -274,10 +274,61 @@ it('keeps reaction provider/config/queue facts live while hidden and after revea
   expect(dom.container.querySelector('.conversation-reactions')).toBeNull()
 })
 function Attention() { useAgentAttentionNotifications(); return null }
+it.each([1, 32, 100])('avoids attention scans for working and timeline clocks at %i peer Sessions', async count => {
+  const reads = countPeerStatusReads(count)
+  const badge = vi.spyOn(api.ui, 'setAgentAttentionCount').mockResolvedValue(true)
+  const notify = vi.spyOn(api.ui, 'notifyAgentAttention').mockResolvedValue({ status: 'shown', presentation: 'as-requested' })
+  await dom.render(<Attention />)
+  await status('unrelated', 'working', 2)
+  expect(reads()).toBeGreaterThanOrEqual(count)
+  const before = reads()
+  await status('unrelated', 'working', 3)
+  expect(useAppStore.getState().sessions.at(-1)?.status.observedAt).toBe(3)
+  await appendTimeline(1, 4)
+  await appendTimeline(2, 5)
+  sample('attention-clock', count, { peerReads: reads() - before })
+  expect(reads() - before).toBe(0)
+  expect(notify).not.toHaveBeenCalled()
+  expect(badge.mock.calls).toEqual([[0]])
+  await status('unrelated', 'waiting', 6)
+  expect(notify).toHaveBeenCalledTimes(1)
+  expect(badge.mock.calls).toEqual([[0], [1]])
+})
+
+it('retries a failed badge on a repeated state and preserves per-Run crash reports and pending requests', async () => {
+  fixture(1)
+  const badge = vi.spyOn(api.ui, 'setAgentAttentionCount').mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue(true)
+  const report = vi.spyOn(useAppStore.getState(), 'reportError')
+  await dom.render(<Attention />)
+  expect(badge.mock.calls).toEqual([[0]])
+  await appendTimeline(1, 2)
+  expect(badge.mock.calls).toEqual([[0], [0]])
+  const session = useAppStore.getState().sessions.at(-1)!
+  if (session.kind !== 'agent') throw new Error('Expected the original Agent')
+  const replace = async (next: typeof session) => act(async () => useAppStore.setState(({ sessions }) =>
+    ({ sessions: replaceSessionPresentation(sessions, sessions.at(-1)!, next) })))
+  await replace({ ...session, pendingInteraction: { kind: 'question', id: 'attention-request', agentSessionId: session.id,
+    evidence: { source: 'native-hook', observedAt: 3, run: session.control.run },
+    questions: [{ id: 'question', title: 'Release', prompt: 'Which release?', options: [], acceptsText: true }] } })
+  expect(badge.mock.calls.at(-1)).toEqual([1])
+  await replace(session)
+  expect(badge.mock.calls.at(-1)).toEqual([0])
+  report.mockClear()
+  const crash = { ...session, processState: 'exited' as const,
+    status: { ...session.status, state: 'exited' as const, exitReason: 'crashed' as const } }
+  await replace(crash)
+  await replace({ ...crash, updatedAt: 4 })
+  expect(report).toHaveBeenCalledTimes(1)
+  const control = { ...session.control, run: { runId: 'next-run' } }
+  await replace({ ...crash, control })
+  expect(report).toHaveBeenCalledTimes(2)
+  expect(report.mock.calls.at(-1)?.[1]).toMatchObject({ kind: 'agent-broken', subject: control })
+})
+
 it.each([1, 32, 100])('reuses structural visibility but reconciles current attention facts at %i Tabs', async count => {
   const f = fixture(count)
   vi.spyOn(document, 'hasFocus').mockReturnValue(true)
-  const notify = vi.spyOn(api.ui, 'notifyAgentAttention').mockResolvedValue({ status: 'delivered', requestedMode: 'normal', actualMode: 'normal' } as never)
+  const notify = vi.spyOn(api.ui, 'notifyAgentAttention').mockResolvedValue({ status: 'shown', presentation: 'as-requested' })
   vi.spyOn(api.ui, 'setAgentAttentionCount').mockResolvedValue(true)
   await dom.render(<Attention />)
   await status('unrelated', 'working')
