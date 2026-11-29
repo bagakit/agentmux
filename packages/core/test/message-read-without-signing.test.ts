@@ -6,6 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxCreationAuthority } from '../src/agent-creation-authority.js'
 import { AgentMuxFileAgentSessionStore, type AgentMuxAgentSessionStore } from '../src/agent-session-store.js'
+import { normalizeAgentContinuityPolicy } from '../src/agent-session-recovery/continuity-contract.js'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -34,27 +35,90 @@ async function dispatchFixture() {
     close: async () => { vi.restoreAllMocks(); db.close(); await managed.dispose(); await reader.dispose(); await server.stop(); await h.close() } }
 }
 
+async function measureDispatch(f: Awaited<ReturnType<typeof dispatchFixture>>) {
+  const ids: string[] = []
+  let returned = 0
+  const prepare = DatabaseSync.prototype.prepare
+  const queries = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+    const stmt = prepare.call(this, sql)
+    if (/FROM sessions WHERE id=\?/i.test(sql)) {
+      const get = stmt.get.bind(stmt)
+      stmt.get = (...parameters: unknown[]) => {
+        const row = Reflect.apply(get, undefined, parameters)
+        if (typeof row?.json === 'string') {
+          ids.push(String(parameters[0]))
+          returned += Buffer.byteLength(row.json)
+        }
+        return row
+      }
+    }
+    return stmt
+  })
+  try {
+    const result = await f.read()
+    expect(ids.sort()).toEqual(['caller', 'recipient'])
+    expect(returned).toBeGreaterThan(0)
+    return { result, returned }
+  } finally { queries.mockRestore() }
+}
+
 it('reads each participant once for the full Dispatch including replies without an event', async () => {
   const f = await dispatchFixture()
   try {
-    const ids: string[] = []
-    const prepare = DatabaseSync.prototype.prepare
-    vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
-      const stmt = prepare.call(this, sql)
-      if (/FROM sessions WHERE id=\?/i.test(sql)) {
-        const get = stmt.get.bind(stmt)
-        stmt.get = (...parameters: unknown[]) => {
-          const row = Reflect.apply(get, undefined, parameters)
-          if (typeof row?.json === 'string') ids.push(String(parameters[0]))
-          return row
-        }
-      }
-      return stmt
-    })
-    const first = await f.read()
+    const { result: first } = await measureDispatch(f)
     expect(first.replies.map(reply => reply.envelope.messageId)).toEqual(['reply'])
     expect(first.identityDiagnostics).toMatchObject([{ agentSessionId: 'recipient', runId: 'earlier-run', code: 'DISPATCH_IDENTITY_UNAVAILABLE' }])
-    expect(ids.sort()).toEqual(['caller', 'recipient'])
+    const recipient = (await f.store.readMetadata('recipient'))!
+    await f.store.compareAndSwap(recipient, { ...recipient, run: { runId: 'earlier-run' }, retiredRuns: [recipient.run],
+      updatedAt: recipient.updatedAt + 1 })
+    const policy = normalizeAgentContinuityPolicy(undefined)
+    const measure = async (count: number) => {
+      const caller = (await f.store.readMetadata('caller'))!
+      const operations = Array.from({ length: count }, (_, i) => ({ operationId: 'active-' + i,
+        agentSessionId: 'caller', trigger: 'startup', previousRun: caller.run, kind: 'reattachable', reason: 'reattachable',
+        policy, admittedAt: 1, observedAt: 1, rechecks: 0, evidence: { kind: 'run-running', observedAt: 1 } } as const))
+      await f.store.compareAndSwap(caller, { ...caller, continuity: operations[0]!,
+        continuityOperations: Object.fromEntries(operations.map(op => [op.operationId, op])),
+        continuityExecutors: Object.fromEntries(operations.map(op => [op.operationId, { args: [op.operationId] }])) })
+      const source = Number(f.db.prepare('SELECT sum(length(CAST(json AS BLOB))) AS bytes FROM sessions').get()!.bytes)
+      const { result, returned } = await measureDispatch(f)
+      expect(result.identityDiagnostics).toEqual([])
+      expect(result.replies).toEqual(first.replies)
+      const reopened = await new AgentMuxFileAgentSessionStore(f.store.path).readMetadata('caller')
+      expect(Object.values(reopened!.continuityOperations!)).toEqual(operations)
+      return { source, returned }
+    }
+    const small = await measure(4), large = await measure(512)
+    expect(large.source).toBeGreaterThan(small.source * 20)
+    expect(large.returned).toBe(small.returned)
+  } finally { await f.close() }
+})
+
+it('diagnoses only the original participant identity while retaining malformed and missing sources', async () => {
+  const f = await dispatchFixture()
+  try {
+    const caller = (await f.store.readMetadata('caller'))!
+    const update = f.db.prepare("UPDATE sessions SET json=? WHERE id='caller'")
+    const issues = async () => {
+      const result = await f.read()
+      expect(result.replies.map(reply => reply.envelope.messageId)).toEqual(['reply'])
+      return result.identityDiagnostics.filter(issue => issue.agentSessionId === 'caller').map(issue => issue.code)
+    }
+    // SQLite accepts trailing commas, but the Session document requires strict JSON.
+    for (const row of [JSON.stringify(caller).slice(0, -1) + ',}', JSON.stringify({ ...caller, agentSessionId: 'other' }),
+      JSON.stringify({ ...caller, retiredRuns: [caller.run] }), JSON.stringify({ ...caller, run: null })]) {
+      update.run(row)
+      expect.soft(await issues()).toEqual(['AGENT_SESSION_STORE_READ_UNCONFIRMED'])
+    }
+    for (const replacement of [{ ...caller, hostId: 'other-host' }, { ...caller, run: { runId: 'another-run' } }]) {
+      update.run(JSON.stringify(replacement))
+      expect(await issues()).toEqual(['DISPATCH_IDENTITY_UNAVAILABLE'])
+    }
+    update.run(JSON.stringify({ ...caller, continuityOperations: { unrelated: {} } }))
+    await expect(f.store.readMetadata('caller')).rejects.toMatchObject({ code: 'INVALID_AGENT_CONTINUITY_TRIGGER' })
+    expect.soft(await issues()).toEqual([])
+    f.db.prepare("DELETE FROM sessions WHERE id='caller'").run()
+    expect(await issues()).toEqual(['DISPATCH_IDENTITY_UNAVAILABLE'])
   } finally { await f.close() }
 })
 
@@ -110,6 +174,7 @@ it('public message and Dispatch reads retain the original Runtime identity witho
     expect((await rpc.call('message.events', {})).events.length).toBeGreaterThan(0)
     expect((await rpc.call('message.dispatch.ls', {})).dispatches).toHaveLength(2)
     expect((await rpc.call('message.dispatch.read', { sourceMessageId: 'local-message' })).dispatch.sourceMessageId).toBe('local-message')
+    expect((await rpc.call('message.dispatch.read', { sourceMessageId: 'remote-message' })).identityDiagnostics).toEqual([])
     expect(keyReads).not.toHaveBeenCalled()
     await expect(h.client.prepareFederatedMessage({ caller: h.credentials, target, targetKeyFingerprint: 'f'.repeat(64),
       text: 'A new signed operation.', operationId: 'new-remote-operation', messageId: 'new-remote-message' })).rejects.toThrow(/identity|authority/i)
