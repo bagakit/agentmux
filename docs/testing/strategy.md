@@ -182,9 +182,9 @@ Fast 与 Native 分开是为了让失败归因清晰，不允许用 Mock 代替 
 
 用私有 Host 的就绪身份和原连接的 Runtime 身份核对主窗口所见的本地服务实例与构建标识。协议相同不能证明服务相同，实例匹配也不能代替实际加载镜像的校验。
 
-每窗沿单调时钟从起点每 200 毫秒采样，包含首尾。只计实际主窗口文档唯一匹配的 Renderer PID、进程创建时间和文档代次，工作集取 Electron 的 `workingSetSize`，单位为 KiB。回执分列应采、实采、有效点、缺失数、最长间隔与采样开销。跳过的时段不能靠补采、重复点或拼接另一轮填满。按[产品预算](../design/behavior/settings-and-observation.md#资源观察诊断与释放)单列已观测超限的阶段，即使同窗有缺口也保留有效点的峰值。
+短试每窗沿单调时钟从起点每 200 毫秒采样，包含首尾。只计实际主窗口文档唯一匹配的 Renderer PID、进程创建时间和文档代次，工作集取 Electron 的 `workingSetSize`，单位为 KiB。回执分列应采、实采、有效点、缺失数、最长间隔与采样开销。跳过的时段不能靠补采、重复点或拼接另一轮填满。按[产品预算](../design/behavior/settings-and-observation.md#资源观察诊断与释放)单列已观测超限的阶段，即使同窗有缺口也保留有效点的峰值。
 
-短试回执以 `scope: terminal-short` 标明范围，机器容量另列。覆盖缺失、候选不符或观测到超限时，命令保留回执并以非零退出。短试成功只确认本轮负载和采样链完整、有效点均在限内。正式验收另需在目标容量上绑定同一实际安装包、服务镜像和原工作面，分别在 Focus 与单活跃终端预热后连续测量至少 45 分钟，覆盖普通暖态、活动短峰及回落，核对同一档案重启后的原身份和输入恢复。短试在目标容量上也不能代签正式通过。
+短试回执以 `scope: terminal-short` 标明范围，机器容量另列。覆盖缺失、候选不符或观测到超限时，命令保留回执并以非零退出。短试成功只确认本轮负载和采样链完整、有效点均在限内。正式验收按[主界面双场资源测量](#主界面双场资源测量)在目标容量上单独取证。
 
 默认资源命令运行两个场景。复用当前已构建的 Desktop 单独复测代表场景时，使用 `node apps/desktop/scripts/measure-desktop-resources.mjs --representative-only`。回执标明选中的场景，代表预算和证据要求保持相同。
 
@@ -207,6 +207,21 @@ Run 观察成本用 [冷 Host／Main 集成用例](../../apps/desktop/test/runti
 live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明 child 消失、同 Run ID 恢复为 historical/interrupted、崩溃前 Replay marker 保留，并由 replacement daemon 的不同 instance identity 证明没有复用死亡 Owner。slow Consumer 从 byte 0 读取时得到真实 Gap，另一 fast Consumer 仍连续收到超过 4 MiB 和最终 marker。
 
 保活与资源停放须显式断言隐藏消费者不新增 fit／resize／绘制／定时器／监听及无关 Session 工作；画面正确不能证明相关成本。内存结果按原进程和 surface owner 分层：至少分别记录 Main、Renderer、GPU／Utility 与 Browser target 进程，以及 Terminal、Monaco、Browser 与 Attachment owner 的数量。不能把 Chromium helper 的 RSS、共享页或 V8 保留容量相加后称为应用泄漏，也不能只看进程退出；只有同一场景的工作集与 owner 数量同时收敛，才把冷停（cold-park）记为有效回收。与其他客户端比较时按同样的分层记录；没有测量证据的数值不写成产品承诺。
+
+### 主界面双场资源测量
+
+用 `node apps/desktop/scripts/measure-desktop-resources.mjs --paired rehearsal <App绝对路径>` 检查同包双场与重启。把 `rehearsal` 换成 `long` 执行长测。运行前记录机器容量、主线来源、签名程序、Native、[负载与判据](../../apps/desktop/src/main/representative-resource-budget.ts) 和[夹具](../../apps/desktop/scripts/representative-resource-fixture.mjs)身份。测试只用本次私有档案和 Host。掉线后仍沿同一 Unix 端点观察，不能注册或替换系统服务。
+
+私有实例只播种一次，三个工作区共 478 个 Tab、34 个 Run。每个 Run 先写 256 KiB。随后每半秒，前台 Agent 写 4 KiB，其余 33 个 Run 合计写 20 KiB。先从 Focus 卡片进入，再从 Space 的 Tab 进入同一 Agent。两场共享主窗口文档、Renderer 进程和原 Run。每场只保留一个可见终端。先核实预热按键、原 PTY 回包与 xterm 绘制，再计分。每个活动窗向原终端输入一次，触发 256 KiB 输出。按原 Run 的实际读取间隔核对各段输出进度，扣除该次突发与回显。独立核验 Host 的输入与输出游标。
+
+| 模式 | 每场的暖态、活动、回落 | 每场应采点数 | 证明范围 |
+| --- | --- | --- | --- |
+| 预演 | 5、10、5 秒，连续一轮 | 201 | 量具是否可用，独立报告已观测超限 |
+| 长测 | 160、10、10 秒，连续十五轮 | 27,001 | 在记录的机器与负载下判断[工作集预算](../design/behavior/settings-and-observation.md#资源观察诊断与释放) |
+
+双场按单调时钟每 100 毫秒取一次主 Renderer 工作集。每场独立计时，阶段交界只记下一段的首点。为识别持续 200 毫秒的峰值，前次有效读取开始至本次有效读取返回的间隔必须小于 200 毫秒。分报应采、实采、有效、缺失、最长间隔、采集开销及各段实测超限。换进程、换文档、漏采或后台未按负载推进，均保留缺口。有效点已出现的超限不随后续失败消失。
+
+关闭私有 GUI 后先确认原进程组已退出，再从同一包打开原档案。先核对原身份、焦点、选区、读位、草稿和输入回执，随后回到末尾，验证新按键和原 Run 继续输出。工作集结果只覆盖该项预算。点击到正文可读和可输入、按键到可见帧、进程 CPU 及长期持有者分别取证。xterm 绘制回调不能证明屏幕像素已呈现。
 
 ### 混合负载下的前台响应
 
