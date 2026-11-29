@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { watch, type FSWatcher } from 'node:fs'
 import { dirname, basename } from 'node:path'
-import { AgentMuxError, type AgentMuxSpatialStateStore, type AgentMuxSpatialGraph } from '@agentmux/core'
+import { AgentMuxError, type AgentMuxAgentRuntimeStatus, type AgentMuxSpatialStateStore, type AgentMuxSpatialGraph } from '@agentmux/core'
 import { DEFAULT_MOTE_PRESENCE, motePresenceSourceId, type MotePreferencesTarget, type MotePresenceReading, type MoteQuickPreferencesSaveParams, type MoteQuickPreferencesSaveResult } from '@agentmux/core/mote-preferences'
 import type { ConnectionEnrollmentCallContext } from '@agentmux/core/connections'
 import { MOTE_SUPERVISION_GUIDANCE, moteHeartbeatFaultPause, type MoteMainReader, type MoteMainSnapshot } from '@agentmux/core/mote-dialogue'
@@ -23,6 +23,8 @@ import { homeZoneId } from './mote-model.js'
 import { createMoteMainObservation, moteTargetKey } from './mote-main-observation.js'
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const requiresExplicitResume = ({ run, session }: AgentMuxAgentRuntimeStatus) =>
+  run.exitCode === 0 || run.exitReason === 'user-stopped' || Boolean(session.continuity?.supervision?.cancellation)
 const heartbeat = getAmuxProtocolTemplate('official-schedules', 'mote-heartbeat')
 const heartbeatGuidance = getAmuxProtocolTemplate('mote-task', 'heartbeat-source')
 const heartbeatNote = (target: MotePreferencesTarget) => {
@@ -238,7 +240,7 @@ export function createHostMotePresence(options: {
       const observed = await read(() => client.statusAgent(original.agentSessionId))
       assertExecutionCurrent()
       if (observed.run.state === 'running') return
-      if (observed.run.exitCode === 0 || observed.run.exitReason === 'user-stopped' || observed.session.continuity?.supervision?.cancellation) {
+      if (requiresExplicitResume(observed)) {
         if (loop.status === 'active') loop = (await options.schedules.call('schedule.pause', { scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'mote-ended-' + digest([loop.loopId, observed.session.run]) }, undefined, 'execution-ended')).schedule
         readings.set(id, { status: 'paused', schedule: loop, issue: 'The original Agent exited normally or was cancelled. Resume the original arrangement explicitly.' }); return
       }
@@ -291,10 +293,11 @@ export function createHostMotePresence(options: {
         if ((reading?.status === 'unconfirmed' || !watchers.has(id)) && now >= (retries.get(id)?.at ?? now)) dirty.add(id)
         // A headless Run may not publish output events. An unconfirmed observation already has a retry above.
         const loop = reading?.status !== 'unconfirmed' && reading?.schedule ? options.schedules.inspectLoop(reading.schedule.loopId) : undefined
-        if (loop?.status === 'active' && !dirty.has(id)) {
+        if (loop && (loop.status === 'active' || moteHeartbeatFaultPause(loop)) && !dirty.has(id)) {
           try {
             const observed = await awaitUntilCancelled(() => exact(loop.hostId).statusAgent(loop.agentSessionId), signal)
-            if (observed.run.state !== 'running') dirty.add(id)
+            // Only an active arrangement needs to record a stop. A held input stays on its original pause.
+            if (observed.run.state !== 'running' && (loop.status === 'active' || !requiresExplicitResume(observed))) dirty.add(id)
           } catch (error) {
             if (closed || signal.aborted) return
             readings.set(id, { status: 'unconfirmed', schedule: loop, issue: 'Observing the original main Run is unconfirmed. Its identity and manual input are retained: ' + String(error) })
