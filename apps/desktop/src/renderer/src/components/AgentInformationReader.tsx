@@ -22,10 +22,11 @@ import { AgentReadingBody as ReadingBody } from './AgentReadingBody'
 import { currentAgentSemanticStatus, msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { nativeBindingKey } from '../../../shared/agent-native-source'
 import { agentContextForSession, type FocusContext } from '../lib/focus-context'
-import { sessionPresentationById } from '../lib/session-presentation'
-import { type AgentInformationPreview as PreviewRequest, agentInformationPreview } from '../lib/agent-information-preview'
+import { sessionPresentationById, uniqueSessionPresentation } from '../lib/session-presentation'
+import { sameAgentControl } from '../lib/agent-menu-target'
+import { type AgentInformationPreview as PreviewRequest, agentInformationPreview, originalPreviewSession } from '../lib/agent-information-preview'
 import { captureReadingAnchor, restoreReadingAnchor } from '../lib/reading-anchor'
-import { useAppStore } from '../store'
+import { type AppState, useAppStore } from '../store'
 import { agentStateEnteredAt } from '../lib/agent-state-time'
 import { elapsedShort } from '../lib/project-activity-row'
 import { nativeSubagentRefreshDelay, observeAgentSession } from '../lib/agent-observation'
@@ -50,8 +51,27 @@ const ResetIcon = semanticIconComponent('action.reset-view')
 const SpaceIcon = semanticIconComponent('navigation.space')
 const PinIcon = semanticIconComponent('action.pin')
 
-function FocusContextStateSummary({ context }: { context: FocusContext }) {
-  const session = useAppStore(state => context.access ? context.access.session : state.sessions.find(session => session.id === context.id && session.hostId === context.hostId && session.control.run.runId === context.runId))
+// Reading can match one exact observation. Navigation passes only the display ID
+// through selection and pane lookup, so every owner of that ID must agree.
+function conflictingWorkface(sessions: AppState['sessions'], { context, control, sourceKey }: PreviewRequest) {
+  return uniqueSessionPresentation(sessions, context.id) === null && sessions.some(candidate => candidate.id === context.id && (
+    candidate.kind !== context.kind || candidate.hostId !== context.hostId || candidate.control.hostId !== context.hostId ||
+    candidate.control.run.runId !== context.runId || candidate.kind === 'agent' &&
+      (!control || !sameAgentControl(candidate.control, control) || nativeBindingKey(candidate) !== sourceKey)))
+}
+
+function ReaderLocations({ request, runtimeId }: { request: PreviewRequest; runtimeId: string | undefined }) {
+  const { context } = request
+  const collisions = useAppStore(state => uniqueSessionPresentation(state.sessions, context.id) === null ? state.sessions : undefined)
+  if (collisions && conflictingWorkface(collisions, request)) {
+    return <p role="status">This location points to more than one session or source. Your reading is kept. Try Open Agent again when the original location is confirmed.</p>
+  }
+  return context.kind === 'agent' ? <AgentLocationsButton context={context} subject={request.control ?? request.bookmark} runtimeId={runtimeId} beforeOpen={() => {
+    if (!request.pinned) { request.restoreFocus(); agentInformationPreview.dismiss(request.token) }
+  }} /> : null
+}
+
+function FocusContextStateSummary({ context, session }: { context: FocusContext; session: PreviewRequest['session'] }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     if (context.stateEnteredAt === undefined && context.lastActivityAt === null) return
@@ -198,9 +218,22 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
   }), [document, readingHost])
   useLayoutEffect(() => () => { readingHost.remove() }, [readingHost])
   const lastVisibleSession = useRef(request.session)
-  const session = useAppStore(state => context.access ? context.access.session : !visible ? lastVisibleSession.current : request.bookmark ? request.session : state.sessions.find(session => session.id === context.id && session.hostId === context.hostId &&
-    session.control.run.runId === context.runId && (context.kind !== 'agent' || session.kind === 'agent' &&
-      session.control.hostId === request.control?.hostId && session.control.agentSessionId === request.control?.agentSessionId && nativeBindingKey(session) === request.sourceKey)))
+  const selectSession = useMemo(() => {
+    // Even an ambiguous presentation needs resolution only once per immutable Session list.
+    let observed: AppState['sessions'] | undefined, selected: PreviewRequest['session']
+    return ({ sessions }: AppState) => {
+      if (context.access) return context.access.session
+      if (!visible) return lastVisibleSession.current
+      if (request.bookmark) return request.session
+      if (observed !== sessions) {
+        selected = originalPreviewSession(sessions, context, candidate => context.kind !== 'agent' || candidate.kind === 'agent' &&
+          candidate.control.hostId === request.control?.hostId && candidate.control.agentSessionId === request.control?.agentSessionId && nativeBindingKey(candidate) === request.sourceKey)
+        observed = sessions
+      }
+      return selected
+    }
+  }, [context, request, visible])
+  const session = useAppStore(selectSession)
   useLayoutEffect(() => { if (visible) lastVisibleSession.current = session }, [visible, session])
   const [observationNow, setObservationNow] = useState(Date.now)
   useEffect(() => {
@@ -296,9 +329,7 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
     : request.control ?? request.bookmark
   const source = <>
     <h3>Status and source</h3><p>{currentContext.detail}</p>{context.access ? <><button type="button" onClick={context.access.refresh}>Refresh observation</button><button type="button" onClick={() => context.access!.open()}>View in Space</button></> : null}
-    {context.kind === 'agent' && !context.access ? <AgentLocationsButton context={context} subject={request.control ?? request.bookmark} runtimeId={sourceRuntimeId} beforeOpen={() => {
-      if (!request.pinned) { request.restoreFocus(); agentInformationPreview.dismiss(request.token) }
-    }} /> : null}
+    {!context.access ? <ReaderLocations request={request} runtimeId={sourceRuntimeId} /> : null}
     {context.access ? <p>Project · {context.workspaceName}</p> : affiliation?.mote ? <p>Mote · {affiliation.mote.name}</p> : affiliation?.project ? <p>Project · {affiliation.project.name}</p> : <p>Project or Mote affiliation is not confirmed. The Executor identity is retained.</p>}
     {currentContext.detail !== context.detail ? <p>At opening: {context.detail}</p> : null}
     <dl className="agent-information-reader__source">
@@ -456,21 +487,28 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
     else close(true)
   }
   useEffect(() => {
-    const outside = (event: Event) => {
-      if (!panel.current?.contains(event.target as Node) && !request.anchor.contains(event.target as Node)) agentInformationPreview.dismiss(request.token)
-    }
     const detachBranch = panel.current ? request.readingBranch?.attach(panel.current) : undefined
     document.addEventListener('keydown', escapeReading)
-    document.addEventListener('pointerdown', outside, true)
-    window.addEventListener('scroll', outside, true)
-    const resize = () => agentInformationPreview.dismiss(request.token)
-    window.addEventListener('resize', resize)
     return () => {
       detachBranch?.()
       document.removeEventListener('keydown', escapeReading)
-      document.removeEventListener('pointerdown', outside, true); window.removeEventListener('scroll', outside, true); window.removeEventListener('resize', resize)
     }
   }, [request, tab, document])
+  useEffect(() => {
+    if (request.pinned) return
+    const outside = (event: Event) => {
+      if (!panel.current?.contains(event.target as Node) && !request.anchor.contains(event.target as Node)) agentInformationPreview.dismiss(request.token)
+    }
+    const resize = () => agentInformationPreview.dismiss(request.token)
+    document.addEventListener('pointerdown', outside, true)
+    window.addEventListener('scroll', outside, true)
+    window.addEventListener('resize', resize)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('scroll', outside, true)
+      window.removeEventListener('resize', resize)
+    }
+  }, [request.pinned, request.anchor, request.token, document])
   return createPortal(<WorkbenchDocumentContext.Provider value={{ document, window: workbenchDocumentIdentity(document) }}><DesktopClientUiProvider document={document}><div ref={panel} id={request.id} className="focus-context-hover agent-information-reader" role="region"
     data-state="open" data-focus-card-reader={request.anchor?.hasAttribute('data-focus-scan-card') || undefined} data-drag-to-pin={canDrag || undefined} data-pinned={request.pinned || undefined} data-bookmark-key={request.bookmark?.key} hidden={!visible} aria-label={`Full context for ${context.name}`} tabIndex={-1} style={{ visibility: 'hidden', zIndex: 'var(--layer-popover)' }}
     onPointerDownCapture={() => { if (request.bookmark) agentBookmarks.bringToFront(request.bookmark.key) }}
@@ -485,7 +523,7 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
       <div className="agent-information-reader__heading"><small title={context.originAddress ?? path}>{context.workspaceName}</small><div className="agent-information-reader__name"><strong title={context.name}>{context.name}</strong>{request.pinned ? <ReadingCopy text={context.name} label="Copy Agent title" identity={request.bookmark?.key ?? request.token} /> : null}</div></div>
       <button type="button" className="agent-information-reader__status" title={currentContext.detail} aria-label={`${sameSource ? currentContext.stateLabel : 'Reading snapshot'} · Status and source`}
         onPointerDown={event => { if (event.button === 0) event.preventDefault() }} onClick={() => showMetadata('source')}>
-        {sameSource && visible ? <FocusContextStateSummary context={currentContext} /> : <span className="focus-context-hover__state">Reading snapshot</span>}
+        {sameSource && visible ? <FocusContextStateSummary context={currentContext} session={session} /> : <span className="focus-context-hover__state">Reading snapshot</span>}
       </button>
       <button type="button" className="agent-information-reader__pin" aria-label={request.pinned ? 'Remove Agent bookmark' : 'Pin Agent bookmark'} aria-pressed={request.pinned} aria-keyshortcuts="P" onClick={togglePin} title={request.pinned ? 'Remove bookmark · P' : 'Pin Agent bookmark · P'}>
         <PinIcon size={13} aria-hidden="true" />
@@ -519,7 +557,8 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
 
       <button type="button" className="agent-information-reader__open" aria-label="Open Agent" title="Open Agent" onClick={() => {
         if (context.access) { context.access.open(); agentInformationPreview.dismiss(request.token); return }
-        const original = useAppStore.getState().sessions.find(session => session.id === context.id && session.hostId === context.hostId && session.control.run.runId === context.runId)
+        const { sessions } = useAppStore.getState()
+        const original = conflictingWorkface(sessions, request) ? undefined : originalPreviewSession(sessions, context)
         if (original?.control.hostId === context.hostId && (context.kind !== 'agent' || original.kind === 'agent' && original.control.agentSessionId === request.control?.agentSessionId)) {
           request.openWorkface(); agentInformationPreview.dismiss(request.token)
         } else showMetadata('source')
