@@ -63,6 +63,34 @@ it('retains only unsettled live views across a covering cut, duplicate and delay
   }
 })
 
+it('trims duplicate source bytes before projecting only query ends in the selected live interval', () => {
+  const raw = chunkOf(10, 'ABCDxyz')
+  const marked = { ...raw, queryEndBytes: [11, 13, 14] }
+  const original = raw.dataBytes.slice()
+  const queue = new TerminalLiveOutputQueue()
+  queue.admit(marked)
+  const first = queue.take(3).batch
+  expect(composeTerminalLiveOutputWrite(first, 11).dataBytes).toEqual(Uint8Array.of(66, 24))
+  const remaining = queue.take().batch
+  expect(composeTerminalLiveOutputWrite(remaining, 13, 14).dataBytes).toEqual(Uint8Array.of(24))
+  const suffix = composeTerminalLiveOutputWrite([marked, marked], 14)
+  expect(suffix.dataBytes.buffer).toBe(raw.dataBytes.buffer)
+  expect(suffix.dataBytes).toEqual(new TextEncoder().encode('xyz'))
+  expect(suffix).toMatchObject({ cursor: 17, gap: false })
+  expect(raw.dataBytes).toEqual(original)
+})
+
+it('uses the same original completion positions across a repair cut without marking history', () => {
+  const queue = new TerminalLiveOutputQueue()
+  queue.admit({ ...chunkOf(0, 'ABCDEFG'), queryEndBytes: [2, 4, 6] })
+  const spans = planTerminalRepair(queue, 2, 7)
+  const parts = [...spans([chunkOf(0, 'abcd'), chunkOf(4, 'efg')], 0)]
+  expect(parts.map(group => Boolean(group.live))).toEqual([false, true])
+  expect(parts.map(group => group.parts.map(part => new TextDecoder().decode(part.dataBytes)))).toEqual([
+    ['ab'], ['C\x18', 'E\x18G']
+  ])
+})
+
 it('orders late overlapping live ranges across a resize and keeps the failed prefix historical', () => {
   const queue = new TerminalLiveOutputQueue()
   queue.admit(chunkOf(8, 'IJK'))

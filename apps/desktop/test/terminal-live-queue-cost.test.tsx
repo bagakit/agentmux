@@ -148,6 +148,29 @@ function contents(terminal: BrowserTerminal) {
   const buffer = terminal.buffer.active
   return Array.from({length:buffer.length},(_,i)=>buffer.getLine(i)!.translateToString(true)).join('\n')
 }
+it('drops an already parsed query without reading its marks or copying the live suffix', async () => {
+  const terminal = await ready(replay(''))
+  const profile = 'xterm_sixel_identity'
+  const prefix = 'Start\x1b[6n'
+  const ends = [prefix.length]
+  await act(async () => {
+    receive(output(0, prefix, { profile, queryEndBytes: ends }))
+    await vi.waitFor(() => expect(contents(terminal)).toContain('Start'))
+  })
+  let reads = 0
+  const duplicate = new Proxy(ends, { get(target, key, receiver) {
+    if (key === '0') reads++
+    return Reflect.get(target, key, receiver)
+  } })
+  await act(async () => {
+    receive(output(0, prefix, { profile, queryEndBytes: duplicate }))
+    receive(output(0, prefix + 'Tail', { profile, queryEndBytes: ends }))
+    await vi.waitFor(() => expect(contents(terminal)).toContain('StartTail'))
+  })
+  expect(reads).toBe(0)
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('suppresses marked query completions across writes and keeps C1 and manual input', async () => {
   const terminal = await ready(replay(''))
   const profile = 'xterm_sixel_identity'
