@@ -1,5 +1,6 @@
 import { Button } from '@agentmux/client-ui/components/Button'
-import { lifecycleNotification, useAppStore } from '../store'
+import { lifecycleNotification } from '../store'
+import { useObservedAppStore } from '../lib/use-observed-app-store'
 import { agentLifecycleFailureNotice, lifecycleFeedbackOwnerKey, type AgentLifecycleFeedbackOwner } from '../lib/agent-lifecycle-feedback'
 import { ServiceNoticeDisclosure } from './ServiceNoticeDisclosure'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
@@ -12,8 +13,11 @@ export type AgentLifecycleFeedbackProps = {
   visible?: boolean
 }
 
+const lifecycleScope = { sessionIds: [], navigation: false }
+
 export function useAgentLifecycleNotice(owner?: AgentLifecycleFeedbackOwner) {
-  const record = useAppStore(state => owner ? lifecycleNotification(state.notificationEvents, owner) : undefined)
+  const record = useObservedAppStore('lifecycle', true, lifecycleScope,
+    state => owner ? lifecycleNotification(state.notificationEvents, owner) : undefined)
   const failure = record?.context?.lifecycle
   if (!owner || !record || !failure) return null
   return { id: 'lifecycle', cause: record.id, readKey: record.id, readScope: 'global:events' as const,
@@ -32,7 +36,7 @@ export function AgentLifecycleNoticeActions({ owner, retry, busy = false, refres
 export function AgentLifecycleFeedback(props: AgentLifecycleFeedbackProps) {
   const { owner, visible = true } = props
   const item = useAgentLifecycleNotice(owner)
-  const loading = useAppStore(state => state.loading)
+  const loading = useObservedAppStore('lifecycle', visible, lifecycleScope, state => state.loading)
   const identity = lifecycleFeedbackOwnerKey(owner)
   const scope = `local:lifecycle:${identity}`
   const launch = 'regionId' in owner

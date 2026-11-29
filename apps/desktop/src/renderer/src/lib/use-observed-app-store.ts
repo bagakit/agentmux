@@ -13,7 +13,7 @@ import { sessionNameMetadataKey } from './session-name-metadata'
 import { changedTimelineIds } from './session-timeline-patch'
 
 type MeasuredConsumerKind = 'composer' | 'sessionPane'
-type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation' | 'noticeReceipts' | 'terminal'
+type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation' | 'noticeReceipts' | 'terminal' | 'lifecycle'
 type State = ReturnType<typeof useAppStore.getState>
 // This is the read protocol for the retained Pane/Composer, not a second Store.
 // A new fact read must join its notification owner here; actions are imperative.
@@ -25,6 +25,7 @@ const sharedFacts = {
   avatar: [],
   workbenchTab: ['layouts', 'config', 'scratchTopicSnapshots'],
   agentOperation: ['agentOperations'],
+  lifecycle: ['notificationEvents', 'loading'],
   terminal: [],
   noticeReceipts: []
 } as const satisfies Record<ConsumerKind, readonly (keyof State)[]>
@@ -41,6 +42,7 @@ const sessionFactsByKind = {
   avatar: [],
   workbenchTab: ['agentNames', 'pendingAgentLaunches', 'timelines', 'viewModes'],
   agentOperation: [],
+  lifecycle: [],
   terminal: [],
   noticeReceipts: []
 } as const satisfies Record<ConsumerKind, readonly (typeof sessionFacts[number])[]>
