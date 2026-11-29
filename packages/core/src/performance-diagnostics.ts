@@ -14,7 +14,8 @@ export type InputPerformanceWork = typeof INPUT_PERFORMANCE_WORK[number]
 /** The actual running entry observed at enqueue, not a claim about the entire wait. */
 export type InputPerformanceBlocker = { id: number; sessionId: string | null; runId: string; kind: InputPerformanceKind;
   work: InputPerformanceWork | null; stage: InputPerformanceStage }
-// Outside the input lane. An unobserved interval has no value, including on a different owner.
+// Agent lookup precedes the lane. Shell lookup overlaps raw admission.
+// An unobserved interval has no value, including on a different owner.
 export const INPUT_LOCAL_PHASES = ['runtime-prepare', 'target-resolution'] as const
 type InputLocalPhase = typeof INPUT_LOCAL_PHASES[number]
 export type InputPerformancePhases = Record<InputPerformanceStage, number | null> & Partial<Record<InputLocalPhase, number>>

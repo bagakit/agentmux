@@ -6121,9 +6121,14 @@ export class AgentMuxClient {
     return await this.kernel.observePreparedStartRetirement(prepared.createOperationId, runtime)
   }
 
-  private async assertRawTerminal(ref: AgentMuxRunRef): Promise<void> {
-    if (this.registry.findByRun(ref) || this.registry.isRetiredRun(ref) || await this.store.hasAgentRun(ref) ||
-      this.registry.findByRun(ref) || this.registry.isRetiredRun(ref))
+  private async assertRawTerminal(ref: AgentMuxRunRef, diagnostic?: InputPerformanceHandle): Promise<void> {
+    let owned = !!this.registry.findByRun(ref) || this.registry.isRetiredRun(ref)
+    if (!owned) {
+      const start = diagnostic ? performance.now() : 0
+      try { owned = await this.store.hasAgentRun(ref) }
+      finally { diagnostic?.localPhase('target-resolution', performance.now() - start) }
+    }
+    if (owned || this.registry.findByRun(ref) || this.registry.isRetiredRun(ref))
       throw new AgentMuxError('This Run belongs to an Agent Session. Use its original semantic owner.', 'RUN_KIND_MISMATCH')
   }
 
@@ -6314,7 +6319,7 @@ export class AgentMuxClient {
     diagnostic.localPhase('runtime-prepare', call.runtimePreparationMs)
     try { const identity = this.runtimeIdentity(); diagnostic.executionOwner(operation.ownerInstanceId, identity.hostId) } catch { /* Read-only identity cannot gate input. */ }
     try {
-      await this.assertRawTerminal(ref)
+      await this.assertRawTerminal(ref, diagnostic)
       await this.assertRawInputCurrent(call)
       // This is the dispatch boundary. Cancellation afterward only ends the
       // caller's observation; the original native operation must settle once.
@@ -13472,7 +13477,7 @@ export class AgentMuxClient {
       await diagnostic.measure('input-order', () => observePromptInput(call.signal, () => previous))
       const owner = channel ?? await diagnostic.measure('current-run', () => observePromptInput(call.signal, () => this.kernel.openInput(runId)))
       await diagnostic.measure('input-capacity', () => owner.waitWritable(Buffer.byteLength(data), call.signal))
-      if (!assertAgentBinding) await this.assertRawTerminal(runRef(runId))
+      if (!assertAgentBinding) await this.assertRawTerminal(runRef(runId), diagnostic)
       await diagnostic.measure('input-authority', () => this.assertRawInputCurrent(call))
       assertAgentBinding?.()
       diagnostic.executionOwner(this.kernel.identity().daemonInstanceId)
