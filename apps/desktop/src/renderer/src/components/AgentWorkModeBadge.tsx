@@ -41,7 +41,7 @@ export function AgentWorkModeBadge({ source, sourceSelection, placement: supplie
 function WorkModeIndicator({ hosts, reference, placement, sourceSelection, planned, hideTooltip }: {
   hosts: AppConfig['hosts']
   reference: string | null
-  placement: ReturnType<typeof agentWorkPlacement> | null
+  placement: ReturnType<typeof launcherWorkPlacement> | null
   sourceSelection: LauncherSourceExecution | undefined
   planned: boolean
   hideTooltip: boolean
