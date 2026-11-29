@@ -171,13 +171,14 @@ it('uses original external load membership rather than ready or mutable persiste
     externalBridge: failed, coldBrowserTargets, browserResourceLocations, workspace: vi.fn() }).list
   const result = parseBrowserTargetsResult(await list())
   expect(result.coverage).toBe('partial'); expect(failed.membershipCoverage).toBe('partial'); expect(result.targets).toHaveLength(2); expect(result.warning).toContain('Shared Browser membership')
-  // Exercise the original save owner only, without adding grants or opening the loopback transport.
-  await Reflect.get(failed, 'persist').call(failed)
-  expect(failed.warning).toBeUndefined(); expect(failed.membershipCoverage).toBe('partial')
-  expect(f.bridge.membershipCoverage).toBe('complete') // Original ENOENT confirms empty saved membership.
-  const valid = new ExternalBrowserBridge(path); bridges.push(valid); await valid.ready()
-  expect(valid.membershipCoverage).toBe('complete'); expect(valid.list()).toEqual([])
-  fact('external-membership-load-owner', { result, afterSuccessfulPersist: failed.membershipCoverage, missingFile: f.bridge.membershipCoverage, validDocument: valid.membershipCoverage })
+  expect(await readFile(path, 'utf8')).toBe('{invalid JSON')
+  expect(failed.warning).toBeDefined()
+  expect(f.bridge.membershipCoverage).toBe('complete')
+  await writeFile(path, JSON.stringify({ version: 1, targets: [] }))
+  const repaired = parseBrowserTargetsResult(await list())
+  expect(repaired.coverage).toBe('complete')
+  expect(failed.warning).toBeUndefined()
+  fact('external-membership-load-owner', { result, repaired, missingFile: f.bridge.membershipCoverage })
 })
 
 it('rejects absent or invented required coverage without changing the original row validation', async () => {

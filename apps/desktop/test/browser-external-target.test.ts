@@ -7,7 +7,7 @@ import { browserOperationAlreadyExistsError } from '@agentmux/browser/operations
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { WebSocket } from 'ws'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isNativeInputCheck } from './browser-native-input-double.js'
@@ -1036,5 +1036,92 @@ describe('original browser continuity across page metadata changes', () => {
     expect(second.status).not.toBe('ready')
     expect(f.worker.grants.has(2)).toBe(false)
     expect((await f.share(2)).id).not.toBe(second.id)
+  })
+})
+
+describe('original browser continuity across saved shares', () => {
+  it('lets the user share after repeated withdrawals without rewriting unrelated history', async () => {
+    const f = await fixture()
+    const first = await f.share()
+    const withdraw = async (row: typeof first) => {
+      expect((await f.popup({ type: 'unshare', tabId: 1 })).ok).toBe(true)
+      await vi.waitFor(() => expect(row.status).toBe('revoked'), { interval: 1 })
+    }
+    await withdraw(first)
+    for (let n = 1; n < 80; n++) await withdraw(await f.share())
+    const next = await f.share()
+    const { stat, readdir } = await import('node:fs/promises')
+    // Observe the latest grant on disk before measuring an independent update.
+    await vi.waitFor(async () => {
+      const files = await readdir(dirname(f.path))
+      const saved = await Promise.all(files.filter(file => !file.endsWith('.tmp')).map(file => readFile(join(dirname(f.path), file), 'utf8')))
+      expect(saved.some(text => text.includes(next.id))).toBe(true)
+    })
+    const history = await readFile(f.path, 'utf8')
+    const originalFile = (await stat(f.path)).ino
+    await withdraw(next)
+    const last = await f.share()
+    await f.bridge.dispose()
+    expect(await readFile(f.path, 'utf8')).toBe(history)
+    expect((await stat(f.path)).ino).toBe(originalFile)
+    const restored = new ExternalBrowserBridge(f.path)
+    try {
+      await restored.ready()
+      expect(restored.require(first.id).status).toBe('revoked')
+      expect(restored.require(next.id).status).toBe('revoked')
+      expect(restored.require(last.id).status).toBe('disconnected')
+      expect(restored.list()).toHaveLength(82)
+      const pair = await restored.createPairing('fixture-workspace')
+      expect((await f.popup({ type: 'connect', link: pair.link })).ok).toBe(true)
+      expect(restored.require(last.id).status).toBe('ready')
+      expect(restored.require(first.id).status).toBe('revoked')
+    } finally { await restored.dispose() }
+  })
+
+  it('releases a live share slot on withdrawal and restores all still-authorized tabs', async () => {
+    const f = await fixture()
+    const originals = []
+    for (let id = 1; id <= 65; id++) {
+      f.tabs.set(id, { id, title: 'Document', url: 'https://fixture.invalid/page/' + id })
+      if (id < 65) originals.push(await f.share(id))
+    }
+    f.select(65)
+    expect(await f.popup({ type: 'share', tabId: 65 })).toMatchObject({ ok: false, error: expect.stringContaining('active tabs') })
+    expect((await f.popup({ type: 'unshare', tabId: 1 })).ok).toBe(true)
+    const added = await f.share(65)
+    expect((await f.popup({ type: 'connect', link: f.pairing.link })).ok).toBe(true)
+    expect(originals[0]!.status).toBe('revoked')
+    expect(added.status).toBe('ready')
+    expect(originals.slice(1).every(row => row.status === 'ready')).toBe(true)
+  })
+
+  it('preserves unreadable originals and new shares independently until repair', async () => {
+    const f = await fixture()
+    const first = await f.share()
+    await f.bridge.dispose()
+    const original = await readFile(f.path, 'utf8')
+    await writeFile(f.path, '{incomplete')
+    const recovered = new ExternalBrowserBridge(f.path)
+    let added: string
+    try {
+      const pair = await recovered.createPairing('fixture-workspace')
+      expect((await f.popup({ type: 'connect', link: pair.link })).ok).toBe(true)
+      f.select(2)
+      const reply = await f.popup({ type: 'share', tabId: 2 })
+      expect(reply.ok).toBe(true)
+      added = reply.value.bindingId
+      expect(recovered.require(added).status).toBe('ready')
+      expect(recovered.membershipCoverage).toBe('partial')
+    } finally { await recovered.dispose() }
+    expect(await readFile(f.path, 'utf8')).toBe('{incomplete')
+    expect(recovered.warning).toBeTruthy()
+    await writeFile(f.path, original)
+    const reopened = new ExternalBrowserBridge(f.path)
+    try {
+      await reopened.ready()
+      expect(reopened.membershipCoverage).toBe('complete')
+      expect(reopened.require(first.id).status).toBe('disconnected')
+      expect(reopened.require(added).status).toBe('disconnected')
+    } finally { await reopened.dispose() }
   })
 })
