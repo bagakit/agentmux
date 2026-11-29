@@ -91,7 +91,7 @@ vi.mock('node:sqlite', async original => {
   } }
 })
 
-import { AgentMuxStorageRecovery, snapshotRecoveryFile, snapshotRecoverySqlite, restoreMissingRecoveryFile, type RecoverySource } from '../src/storage-recovery.js'
+import { AgentMuxStorageRecovery, backupRecoverySqlite, snapshotRecoveryFile, snapshotRecoverySqlite, restoreMissingRecoveryFile, type RecoverySource } from '../src/storage-recovery.js'
 import { recoveryFileSource, sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
 import { claudeRecoveryFiles } from '../src/providers/claude-native-sources.js'
@@ -129,6 +129,15 @@ function walOriginal(path: string) {
   for (let id = 0; id < 64; id++) writer.prepare('INSERT INTO original VALUES (?,0,zeroblob(8000))').run(id)
   return writer
 }
+
+it('rejects a lookalike connection before reading or creating a recovery destination', async () => {
+  const candidate = join(await root(), 'candidate.sqlite')
+  const prepare = vi.fn(() => ({ get: () => ({ page_size: 4096, page_count: 1 }) }))
+  await expect(backupRecoverySqlite({ isOpen: true, prepare }, candidate))
+    .rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
+  expect(prepare).not.toHaveBeenCalled()
+  expect(existsSync(candidate)).toBe(false)
+})
 
 it('rechecks actual backup progress against the target volume as the WAL original grows', async () => {
   const path = await root(), original = join(path, 'original.sqlite'), candidate = join(path, 'candidate.sqlite')

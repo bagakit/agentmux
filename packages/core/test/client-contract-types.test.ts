@@ -8,7 +8,22 @@ it('preserves all public Client operation contracts in the Node SDK declaration 
   const directory = await mkdtemp(join(tmpdir(), 'amx-client-contract-types-'))
   try {
     const consumer = join(directory, 'consumer.mts')
-    await writeFile(consumer, `import type * as core from '@agentmux/core'
+    await writeFile(consumer, `import * as core from '@agentmux/core'
+import type { Profiler } from 'node:inspector'
+import type { DatabaseSync } from 'node:sqlite'
+import type { ChildProcess } from 'node:child_process'
+declare const original: DatabaseSync
+void core.backupRecoverySqlite(original, 'copy.sqlite')
+// @ts-expect-error the caller must pass the live connection
+void core.backupRecoverySqlite('original.sqlite', 'copy.sqlite')
+declare const profile: Profiler.Profile
+const portable: core.V8Profile = profile
+const native: Profiler.Profile = portable
+void native
+declare const launch: NonNullable<core.AgentMuxClientOptions['spawnFiniteFileProducer']>
+declare const spawn: (ownerLeaseFd: number) => ChildProcess
+const child: ChildProcess = launch(spawn)
+void child
 declare const operationClient: core.AgentMuxClient
 declare const createInput: core.AgentMuxAgentCreateInput
 declare const hostCreateInput: core.AgentMuxHostAgentCreateInput

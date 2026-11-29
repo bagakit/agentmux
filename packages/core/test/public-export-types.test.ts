@@ -10,6 +10,16 @@ it('compiles the complete public Core export graph without Node ambient types or
     const consumer = join(directory, 'consumer.mts')
     await writeFile(consumer, `import * as core from '@agentmux/core'
 import { openAgentMuxRpcHttpRequest, parseRpcResponse, rpcResponseError, encodeHostedValue, decodeHostedValue, type AgentMuxRpcMobileAccessState } from '@agentmux/core/public-rpc-http'
+// @ts-expect-error importing Core must not install ambient Node globals
+void Buffer
+declare const observed: NonNullable<Awaited<ReturnType<typeof core.inspectCompatibleAgentMuxRuntime>>>
+core.assertAgentMuxRuntimeCompatibility(observed)
+const persistence: 'daemon' | 'state_dir' = observed.runtimeIdPersistence
+const lineage: string[] = [observed.runtimeId, observed.daemonInstanceId]
+void persistence
+void lineage
+// @ts-expect-error an arbitrary environment string is not a persistence mode
+const invalidPersistence: typeof observed.runtimeIdPersistence = 'unknown'
 const portableState: AgentMuxRpcMobileAccessState = { state: 'unavailable', message: 'Unconfirmed' }
 const rootState: core.AgentMuxRpcMobileAccessState = portableState
 void rootState
