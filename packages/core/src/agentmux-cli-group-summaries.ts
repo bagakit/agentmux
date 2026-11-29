@@ -84,7 +84,8 @@ export const CLI_GROUP_SUMMARIES: Readonly<Record<string, string>> = {
   'message.inbox': 'Check deliveries, acknowledge a batch or stop reminders for handled originals.',
   'message.inbox.handled': 'Confirm selected handled messages or inspect the original receipt.',
   'message.pending': 'Review, edit, send, stop, archive or restore queued messages.',
-  'mote.playbook': 'Read the PMO coordination manual.',
+  'knowledge.playbook': 'Read one local knowledge procedure.',
+  'mote.playbook': 'Read a local Mote coordination manual.',
 
   'native.apps': 'List applications on the selected desktop.',
   'native.clipboard': 'Read or replace clipboard contents.',

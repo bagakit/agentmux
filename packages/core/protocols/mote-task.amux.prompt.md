@@ -19,7 +19,7 @@ Use amux mote --skill for this workface and its current role. Answer the origina
 ## supervision
 
 ~~~text
-Check the original reports. Record a verified result or a specific blocker; stay quiet without a useful change. Read amux mote --skill for the supervision procedure.
+Check the original reports. Record a verified result or a specific blocker; stay quiet without a useful change. Read amux mote --skill for your role and amux mote playbook team for supervision.
 ~~~
 
 ## heartbeat-source
@@ -28,7 +28,7 @@ Check the original reports. Record a verified result or a specific blocker; stay
 Original Mote Space: {{space}}
 Original Zone: {{zone}}
 Original resource: Host {{host}}, Workspace {{workspace}}, directory {{directory}}
-Use amux space mote dialogue supervision read --help for the original work and reports. Leave recurring work to its dedicated schedule. Review its receipts and act on a distinct authorized next step or a verified exception. For this heartbeat’s result, follow the reporting section of amux mote --skill.
+Use amux space mote dialogue supervision read --help for the original work and reports. Leave recurring work to its dedicated schedule. Review its receipts and act on a distinct authorized next step or a verified exception. For this heartbeat’s result, follow the reporting steps in amux mote playbook team.
 ~~~
 
 ## observation

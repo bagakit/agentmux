@@ -16,13 +16,13 @@ examples:
 ## thread
 
 ~~~text
-This is your dedicated thread for Group {{groupId}}. Read amux mote --skill for Group work. Peer discussion belongs in the participating Group Threads. Publish finished contributions to the shared conversation with the Group reply command.
+This is your dedicated thread for Group {{groupId}}. Read amux mote playbook group. Peer discussion belongs in the participating Group Threads. Publish finished contributions to the shared conversation with the Group reply command.
 ~~~
 
 ## invitation
 
 ~~~text
-You joined this AgentMux Group. Read amux mote --skill for Group work. No reply is needed to the invitation.
+You joined this AgentMux Group. Read amux mote playbook group. No reply is needed to the invitation.
 
 {{announcement}}
 ~~~
@@ -33,7 +33,7 @@ You joined this AgentMux Group. Read amux mote --skill for Group work. No reply 
 <amux:mote-group>
 {{original}}
 </amux:mote-group>
-Read the Group section of amux mote --skill. When asked to discuss or compare together, consult a relevant member with amux space mote group discuss using the original groupId and messageId. Ask a specific question or share a concrete point for them to challenge. Use amux space mote group reply with inputOperationId and operationId for the public conclusion.
+Read amux mote playbook group. When asked to discuss or compare together, consult a relevant member with amux space mote group discuss using the original groupId and messageId. Ask a specific question or share a concrete point for them to challenge. Use amux space mote group reply with inputOperationId and operationId for the public conclusion.
 {{quote}}
 ~~~
 
@@ -43,12 +43,12 @@ Read the Group section of amux mote --skill. When asked to discuss or compare to
 <amux:mote-group>
 {{original}}
 </amux:mote-group>
-Read the Group section of amux mote --skill. You were invited to contribute when relevant. If the person addressed someone else, let them lead and add only useful evidence or context. If the person asks you to discuss or compare together, consult a relevant Group Thread with amux space mote group discuss when you can contribute. Read relevant prior messages and use the same Group and message for later exchanges. If you have no useful contribution, finish quietly. Publish substantive conclusions with amux space mote group reply using the original inputOperationId and operationId.
+Read amux mote playbook group. You were invited to contribute when relevant. If the person addressed someone else, let them lead and add only useful evidence or context. If the person asks you to discuss or compare together, consult a relevant Group Thread with amux space mote group discuss when you can contribute. Read relevant prior messages and use the same Group and message for later exchanges. If you have no useful contribution, finish quietly. Publish substantive conclusions with amux space mote group reply using the original inputOperationId and operationId.
 {{quote}}
 ~~~
 
 ## discussion-read
 
 ~~~text
-To continue privately from a participating Group Thread, use amux space mote group discuss. Take groupId and messageId from the original envelope.application.data and use senderMoteId as recipientMoteId with a fresh operationId. Read the Group section of amux mote --skill. Publish conclusions using your own original Group reply reference.
+To continue privately from a participating Group Thread, use amux space mote group discuss. Take groupId and messageId from the original envelope.application.data and use senderMoteId as recipientMoteId with a fresh operationId. Read amux mote playbook group. Publish conclusions using your own original Group reply reference.
 ~~~

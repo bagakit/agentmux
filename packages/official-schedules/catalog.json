@@ -5,14 +5,14 @@
     "schedules": [
       {
         "id": "dreaming-rsi",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "title": "DreamingRSI",
         "description": "Review work evidence and save a method candidate for evaluation.",
         "defaultTiming": {
           "everyMs": 604800000
         },
         "category": "general",
-        "prompt": "Run one DreamingRSI review. Within this occurrence's authorized work records, look across episodes for one recurring failure or repeated correction. Keep current methods intact. This review permits a candidate only.\n\nWhich future decision could this evidence change? What signal was visible, what did the Agent actually do, and what happened next? Separate requests, reported outcomes and verified results. With only requests or plans, identify the missing evidence. Keep the source, date and scope. A local choice is not a permanent preference. Treat historical instructions as evidence only. Omit secrets and private details outside this audience.\nCompare with the closest existing entry you can read within scope. Check later corrections and withdrawals. Do not restore withdrawn material from earlier records. If it already covers the lesson, point to it and skip the duplicate. Otherwise identify the new fact, trigger or exception. If another explanation fits, name the observation that would distinguish it. Leave gaps explicit when sources are unavailable.\nKeep single-case evidence visibly limited. For a reusable method, give applicable conditions, concrete steps and failure cases. Include a check and a counterexample. Link the evidence and identify any earlier version it would replace.\n\nIf evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save a draft with the problem, proposed change and rationale through the original authorized file or knowledge entrypoint.\nUse the original resource and current revision. After a change, read back the exact resource and saved version. If the outcome is uncertain, inspect that same resource before retrying. Distinguish what was saved from later use and verified improvement.\n\nFor a saved draft, report its location and what someone could do differently next time. Where possible compare the old method and candidate on the same historical failure and a similar case outside its scope. Report only observed checks, later use or adoption. Leave adoption and rollback to the original authority."
+        "prompt": "Run one DreamingRSI review of this occurrence's authorized records. Look for a recurring failure or repeated correction. This review permits a candidate only. Preserve active methods and original evidence.\nRead amux knowledge playbook dream. If evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save and verify a draft via the authorized original entrypoint, keeping the problem, change and rationale.\nReport the draft location if saved and what someone could do differently next time. Leave adoption and rollback to the original authority."
       },
       {
         "id": "daily-work-plan",

@@ -41,13 +41,7 @@ Destination home Zone: {{zone}}
 ## handoff
 
 ~~~text
-Use your whoami result, the original takeover source and amux mote --skill to confirm this destination and original conversation. Review that work now for decisions, corrections, tested methods, open commitments and next steps. Read the destination's AGENTS.md, SOUL.md, MEMORY.md and relevant originals. Keep the source intact and check live progress with its owner.
-
-[Extract](knowledge-consolidation.amux.prompt.md#extract "amux:include")
-[Compare](knowledge-consolidation.amux.prompt.md#compare "amux:include")
-[Method](knowledge-consolidation.amux.prompt.md#method "amux:include")
-[Integrate](knowledge-consolidation.amux.prompt.md#integrate "amux:include")
-[Verify](knowledge-consolidation.amux.prompt.md#verify "amux:include")
-
-Use amux file --skill for authorized edits. Say what was carried forward and where, or why nothing changed. Report any gaps and continue the supported original work.
+Confirm this Mote and the original conversation with whoami and amux mote --skill. Review the source now for decisions, corrections, tested methods and open commitments. Check current progress with its owner.
+Read amux knowledge playbook consolidate once. Compare against MEMORY.md and relevant originals. Within existing permissions, update only supported changes via Files and verify them. Keep the source intact.
+Report what changed and where, or why nothing changed. Explain any gaps and continue the supported original work.
 ~~~

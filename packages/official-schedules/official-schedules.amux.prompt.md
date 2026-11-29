@@ -13,16 +13,9 @@ examples:
 ## dreaming-rsi
 
 ~~~text
-Run one DreamingRSI review. Within this occurrence's authorized work records, look across episodes for one recurring failure or repeated correction. Keep current methods intact. This review permits a candidate only.
-
-[Extract](../core/protocols/knowledge-consolidation.amux.prompt.md#extract "amux:include")
-[Compare](../core/protocols/knowledge-consolidation.amux.prompt.md#compare "amux:include")
-[Method](../core/protocols/knowledge-consolidation.amux.prompt.md#method "amux:include")
-
-If evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save a draft with the problem, proposed change and rationale through the original authorized file or knowledge entrypoint.
-[Verify](../core/protocols/knowledge-consolidation.amux.prompt.md#verify "amux:include")
-
-For a saved draft, report its location and what someone could do differently next time. Where possible compare the old method and candidate on the same historical failure and a similar case outside its scope. Report only observed checks, later use or adoption. Leave adoption and rollback to the original authority.
+Run one DreamingRSI review of this occurrence's authorized records. Look for a recurring failure or repeated correction. This review permits a candidate only. Preserve active methods and original evidence.
+Read amux knowledge playbook dream. If evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save and verify a draft via the authorized original entrypoint, keeping the problem, change and rationale.
+Report the draft location if saved and what someone could do differently next time. Leave adoption and rollback to the original authority.
 ~~~
 
 ## daily-work-plan

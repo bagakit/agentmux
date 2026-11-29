@@ -37,7 +37,7 @@ import {
 } from './agentmux-cli-commands.js'
 import { AGENTMUX_CLI_HELP, AGENTMUX_CLI_SKILL, agentMuxCliGroupHelp, agentMuxCommandHelp } from './agentmux-cli-help.js'
 import { agentMuxPmoPlaybook } from './agentmux-pmo-playbook.js'
-import { agentMuxModuleSkill } from './agentmux-cli-module-skills.js'
+import { agentMuxModuleSkill, agentMuxPlaybook } from './agentmux-cli-module-skills.js'
 import { isConnectionCredentialMethod } from './connection-credential-codec.js'
 import { prepareConnectionCredentialCli } from './connection-credential-cli.js'
 import { isConnectionReceiverMethod } from './connection-receiver-codec.js'
@@ -284,15 +284,15 @@ async function main(): Promise<number> {
   }
   const invocation = await parseAgentMuxCliInvocation(process.argv.slice(2))
   operationId = typeof invocation.params.operationId === 'string' ? invocation.params.operationId : undefined
-  const { method } = invocation.command
-  if (invocation.sourceHost !== undefined && (method === 'mesh.code.read' || method === 'mote.playbook.pmo' || method === 'goal.plan.verify' || method === 'system.metrics.profile.analyze' || method === 'system.endpoint' && !invocation.params.inspect)) {
+  const { method, playbook } = invocation.command
+  if (invocation.sourceHost !== undefined && (playbook || method === 'mesh.code.read' || method === 'mote.playbook.pmo' || method === 'goal.plan.verify' || method === 'system.metrics.profile.analyze' || method === 'system.endpoint' && !invocation.params.inspect)) {
     throw new AgentMuxError('--source-host selects a Source business service. This local/static command uses its original default or explicit endpoint.', 'INVALID_CLI_ARGUMENT')
   }
   if (method === 'mesh.code.read') {
     write({ ok: true, operation: method, result: decodeMeshPeerCode(String(invocation.params.code)) }); return 0
   }
-  if (method === 'mote.playbook.pmo') {
-    write({ ok: true, operation: method, result: agentMuxPmoPlaybook() }); return 0
+  if (playbook || method === 'mote.playbook.pmo') {
+    write({ ok: true, operation: method, result: playbook ? agentMuxPlaybook(playbook) : agentMuxPmoPlaybook() }); return 0
   }
   if (method === 'goal.plan.verify') {
     const { proof, goalId, hash, fingerprint } = invocation.params

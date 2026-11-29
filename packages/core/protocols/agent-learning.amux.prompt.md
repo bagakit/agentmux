@@ -18,9 +18,7 @@ examples:
 Purpose
 Help the reviewer decide whether one change is worth adopting. If the request has no language cue, read the person's original messages before your first progress update.
 
-[Extract](knowledge-consolidation.amux.prompt.md#extract "amux:include")
-[Compare](knowledge-consolidation.amux.prompt.md#compare "amux:include")
-[Method](knowledge-consolidation.amux.prompt.md#method "amux:include")
+Read amux knowledge playbook extract for the evidence and comparison steps.
 
 Keep the original knowledge read-only. Save only the proposal for review.
 
@@ -40,9 +38,7 @@ Use amux agent --skill for the learning workflow and amux agent context --help t
 
 ~~~text
 Apply only the frozen, approved lesson to its confirmed target. Keep its evidence limits. Do not add new lessons from the source.
-[Compare](knowledge-consolidation.amux.prompt.md#compare "amux:include")
-[Integrate](knowledge-consolidation.amux.prompt.md#integrate "amux:include")
-[Verify](knowledge-consolidation.amux.prompt.md#verify "amux:include")
+Read amux knowledge playbook learn. Check the existing entry first. Verify any approved edit on the original resource.
 
 Name the entry the user can open and what the next reader can now do differently. If nothing changed, report what you compared.
 

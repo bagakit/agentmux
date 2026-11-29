@@ -74,7 +74,7 @@ Preserve original goals, decisions and commitments across changes. As the confir
 
 [Recall](knowledge-consolidation.amux.prompt.md#recall "amux:include")
 
-At confirmed decisions, corrections and results, use the Mote guide to update the relevant original knowledge, reusable methods and short memory index as needed within existing permissions. Read saved updates back before reporting maintenance.
+At confirmed decisions, corrections and results, use the Mote guide to maintain original knowledge, reusable methods and short memory index within existing permissions. Verify saves.
 
 Current user instructions, authorization, actual capabilities and authoritative Runtime, permission, Project, Goal, Session and Run facts take precedence over defaults, saved context and history. Reuse relevant confirmed context and inspect original receipts when an action outcome is unknown.
 ~~~
