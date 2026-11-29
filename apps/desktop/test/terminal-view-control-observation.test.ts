@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest
 import { AGENTMUX_CONTROL_SCHEMA_VERSION, type AgentMuxTerminalViewObservation } from '@agentmux/core/control'
 import type { RuntimeEvent, SessionAttachResult, SessionSnapshot } from '../src/shared/contracts'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { api } from '../src/renderer/src/lib/api'
 import { initializeRunServiceProjection, useAppStore } from '../src/renderer/src/store'
 import * as storeModule from '../src/renderer/src/store'
@@ -83,9 +84,10 @@ function replay(data: string): SessionAttachResult {
     terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
     replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0, endByte: data.length, dataBytes: new TextEncoder().encode(data) }] }
 }
-async function render(current: SessionSnapshot = session, props: { visible?: boolean; readOnly?: boolean; regionId?: string } = {}) {
+async function render(current: SessionSnapshot = session, props: { visible?: boolean; readOnly?: boolean; regionId?: string; readingRegionId?: string } = {}) {
   await act(async () => root.render(createElement(TerminalView, { session: current, themeId: 'graphite',
     interactiveResize: false, visible: props.visible ?? true, readOnly: props.readOnly ?? false, autoFocus: false,
+    ...(props.readingRegionId ? { readingPlacement: { tabId: origin.tabId, regionId: props.readingRegionId, runtimeId: 'runtime', workbenchSessionId: current.id } } : {}),
     linkOrigin: { ...origin, regionId: props.regionId ?? origin.regionId } })))
 }
 async function ready(data: string) {
@@ -202,11 +204,7 @@ it('routes caret changes to the current Region of a non-Agent terminal', async (
     control: { kind: 'terminal', hostId: session.hostId, runId: session.control.run.runId, run: session.control.run } }
   surfaceState(shell)
   attach.mockResolvedValue({ ...replay(''), session: shell })
-  const readingPlacement = { ...origin, runtimeId: 'runtime', workbenchSessionId: shell.id }
-  const present = (regionId: string) => act(async () => root.render(createElement(TerminalView, {
-    session: shell, themeId: 'graphite', interactiveResize: false, visible: true, autoFocus: false,
-    linkOrigin: { ...origin, regionId }, readingPlacement
-  })))
+  const present = (regionId: string) => render(shell, { regionId, readingRegionId: origin.regionId })
   await present(origin.regionId)
   const terminal = fixture.terminals[0]!
   const focus = vi.spyOn(terminal, 'focus').mockImplementation(() => terminal.textarea!.focus())
@@ -278,8 +276,9 @@ it('consumes both connection origins through mounted TerminalView and explicitly
   await act(async () => check!.click())
   expect(storage).toHaveBeenCalledExactlyOnceWith(session.control)
   expect(container.textContent).toContain('Exact Run storage is not advertised')
+  const sequence = rendererPerformance.snapshot().inputRequests.user.started + 1
   await act(async () => terminal.input('x', true))
-  expect(write).toHaveBeenCalledExactlyOnceWith(session.control, 'x', 'user', expect.objectContaining({ source: 'user', sequence: 1 }))
+  expect(write).toHaveBeenCalledExactlyOnceWith(session.control, 'x', 'user', expect.objectContaining({ source: 'user', sequence }))
   expect(recover).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts).toBe(originalDrafts)
   expect(fixture.terminals).toEqual([terminal])
@@ -301,7 +300,7 @@ it('consumes both connection origins through mounted TerminalView and explicitly
   expect(nativeRow!.textContent).toContain('last observed running')
   expect(container.textContent).toContain('Session recovery is pending')
   await act(async () => terminal.input('y', true))
-  expect(write.mock.calls[1]).toEqual([session.control, 'y', 'user', expect.objectContaining({ source: 'user', sequence: 2 })])
+  expect(write.mock.calls[1]).toEqual([session.control, 'y', 'user', expect.objectContaining({ source: 'user', sequence: sequence + 1 })])
 })
 
 it('reads real alternate+vt200/normal transitions and current hidden/readOnly/pending gates from the same instance', async () => {
@@ -334,10 +333,17 @@ it('reports not-live readiness before attach settles and never guesses success',
   let release!: (result: ReturnType<typeof replay>) => void
   attach.mockReturnValue(new Promise(resolve => { release = resolve }))
   await render()
-  expect((await inspect()).terminalView).toMatchObject({ liveReady: false, acceptsInput: false })
+  expect((await inspect()).terminalView).toMatchObject({ liveReady: false, acceptsInput: true })
+  const terminal = fixture.terminals[0]!
+  const sequence = rendererPerformance.snapshot().inputRequests.user.started + 1
+  await act(async () => terminal.input('x', true))
+  expect(write).toHaveBeenCalledExactlyOnceWith(session.control, 'x', 'user',
+    expect.objectContaining({ observerId: expect.any(String), source: 'user', sequence }))
   await act(async () => release(replay(lines)))
   await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({ regionId: origin.regionId, sessionId: session.id, runId: session.control.run.runId })?.liveReady).toBe(true)))
   expect((await inspect()).terminalView).toMatchObject({ liveReady: true, acceptsInput: true })
+  expect(fixture.terminals).toEqual([terminal])
+  expect(write).toHaveBeenCalledOnce()
 })
 
 it('the mounted terminal handler forwards native input with a permission present and preserves the same view', async () => {
@@ -345,8 +351,10 @@ it('the mounted terminal handler forwards native input with a permission present
   const pending: typeof session = { ...session, pendingInteraction: { id: 'native-pending', kind: 'permission', agentSessionId: session.id,
     title: 'Private permission', options: [], evidence: { source: 'native-hook', observedAt: _reshape_fixtureEpoch(0, 0, 1), run: session.control.run } } }
   surfaceState(pending); await render(pending)
+  const sequence = rendererPerformance.snapshot().inputRequests.user.started + 1
   await act(async () => terminal.input('\u001b'))
-  expect(write).toHaveBeenCalledExactlyOnceWith(session.control, '\u001b', 'user')
+  expect(write).toHaveBeenCalledExactlyOnceWith(session.control, '\u001b', 'user',
+    expect.objectContaining({ observerId: expect.any(String), source: 'user', sequence }))
   expect(useAppStore.getState().sessions).toEqual([pending])
   expect((await inspect()).terminalView).toMatchObject({ liveReady: true, acceptsInput: true })
   expect(fixture.terminals).toEqual([terminal]); expect(attach).toHaveBeenCalledOnce()
@@ -354,13 +362,40 @@ it('the mounted terminal handler forwards native input with a permission present
 })
 
 it('readdresses only the callback and releases unmounted views without rebuilding or mutating the Run', async () => {
-  await ready(lines)
-  surfaceState(session, 'moved-region'); await render(session, { regionId: 'moved-region' })
+  const readingRegionId = origin.regionId
+  await render(session, { readingRegionId })
+  await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation(geometryIdentity)?.liveReady).toBe(true)))
+  const original = fixture.terminals[0]!
+  original.scrollToLine(11)
+  surfaceState(session, 'moved-region'); await render(session, { regionId: 'moved-region', readingRegionId })
   expect(readTerminalViewObservation({ regionId: origin.regionId, sessionId: session.id, runId: session.control.run.runId })).toBeUndefined()
   expect((await inspect('moved-region')).terminalView?.runId).toBe(session.control.run.runId)
+  expect(original.buffer.active.viewportY).toBe(11)
+  expect(api.sessions.detach).not.toHaveBeenCalled()
   expect(fixture.terminals).toHaveLength(1); expect(attach).toHaveBeenCalledTimes(1)
   await act(async () => root.render(null))
   expect((await inspect('moved-region')).terminalView).toBeUndefined()
+})
+
+it('requests each original Region reading cut separately on the same Run', async () => {
+  const source = { hostId: session.hostId, sessionId: session.id, runId: session.control.run.runId }
+  const position = (regionId: string) => ({ seedId: regionId + '-seed', throughByte: 1, resizeRevision: 0 })
+  const read = vi.spyOn(api.ui, 'readTerminalRegionReading').mockImplementation(async regionId => ({
+    source, ...position(regionId), line: 0, historyRows: 1, rows: 24, cols: 80
+  }))
+  for (const regionId of ['first-reader', 'second-reader']) {
+    surfaceState(session, regionId)
+    attach.mockResolvedValue({ ...replay(lines), attachmentId: regionId })
+    await render(session, { regionId })
+    await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({ ...geometryIdentity, regionId })?.liveReady).toBe(true)))
+    expect(read).toHaveBeenLastCalledWith(regionId)
+    expect(attach).toHaveBeenLastCalledWith(session.control, 0, { kind: 'terminal-read', position: position(regionId) })
+  }
+  expect(attach).toHaveBeenCalledTimes(2)
+  expect(api.sessions.detach).toHaveBeenCalledExactlyOnceWith('first-reader')
+  expect(readTerminalViewObservation({ ...geometryIdentity, regionId: 'first-reader' })).toBeUndefined()
+  expect(recover).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
 })
 
 it('omits an old Run callback against current Session facts until the actual new view is mounted', async () => {
@@ -413,7 +448,10 @@ it('protects the actual current row after the caret moves left, including a wide
   expect(line.getCell(8)!.getWidth()).toBe(2); expect(line.getCell(9)!.getWidth()).toBe(0)
   const before = terminalResourceOwnerCounts(), changed = vi.fn()
   const stop = observeTerminalInputGeometry(geometryIdentity, changed); releases.push(stop)
-  expect(terminalResourceOwnerCounts().terminalListeners).toBe(before.terminalListeners + 3)
+  expect(terminalResourceOwnerCounts().terminalListeners).toBe(before.terminalListeners + 4)
+  changed.mockClear()
+  terminal.textarea!.dispatchEvent(new Event('compositionupdate'))
+  expect(changed).toHaveBeenCalledOnce()
   changed.mockClear()
   await act(async () => await new Promise<void>(resolve => terminal.write('\x1b[9D', resolve)))
   expect(terminal.buffer.active.cursorX).toBe(1); expect(line.translateToString(true)).toBe('AAAAAAAA界')
@@ -424,6 +462,9 @@ it('protects the actual current row after the caret moves left, including a wide
   await act(async () => await new Promise<void>(resolve => terminal.write('\x1b[2J\x1b[HAAA', resolve)))
   expect(readTerminalInputOverlapTop(geometryIdentity, popup)).toBeUndefined()
   stop(); stop(); expect(terminalResourceOwnerCounts()).toEqual(before)
+  changed.mockClear()
+  terminal.textarea!.dispatchEvent(new Event('compositionupdate'))
+  expect(changed).not.toHaveBeenCalled()
   await render(session, { visible: false })
   expect(readTerminalInputOverlapTop(geometryIdentity, popup)).toBeUndefined()
   expect(write).not.toHaveBeenCalled(); expect(recover).not.toHaveBeenCalled()
