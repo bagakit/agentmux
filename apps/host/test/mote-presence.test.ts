@@ -313,6 +313,47 @@ it('an unconfirmed source is read again after growing waits, not on every tick',
   expect(reads.mock.calls.length).toBeLessThanOrEqual(12)
   expect(f.loop().status).toBe('active');expect(f.sent).toHaveLength(0)
 })
+it.each(['timer', 'change'])('an idle main retries unavailable Runtime observations on %s without losing the original Run', async wake => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  cleanup.push(async () => { vi.useRealTimers() })
+  const f = await managedFixture(), loop = f.loop(), run = f.f.client.agentSession('main').run
+  const recover = vi.spyOn(f.f.client, 'ensureAgentContinuity')
+  const reads = vi.spyOn(f.files, 'read')
+  const attempts: number[] = []
+  let second = 0
+  const unavailable = vi.fn(async (_id: string) => {
+    attempts.push(second)
+    throw new Error('Runtime observation unavailable')
+  })
+  f.f.inner.kernel.status = unavailable
+  const tick = () => f.manager.check(f.at(100000 + second * 1000))
+  for (; second < 30; second++) await tick()
+  // The first failed idle probe triggers a full reconciliation. Later reads follow the original retry schedule.
+  expect.soft(attempts).toEqual([0, 0, 1, 3, 7, 15])
+  expect(unavailable.mock.calls.every(([id]) => id === run.runId)).toBe(true)
+  expect.soft(reads).toHaveBeenCalledTimes(5)
+  expect(f.presence.read(f.target)).toMatchObject({ status: 'unconfirmed', issue: expect.stringContaining('Runtime observation unavailable'),
+    schedule: { loopId: loop.loopId, status: 'active', nextCheckAt: loop.nextCheckAt } })
+  f.f.inner.kernel.status = vi.fn(async (id: string) => f.f.run(id))
+  await f.f.client.writeAgent({ agentSessionId: 'main', expectedRun: run, data: 'healthy manual input', source: 'user' })
+  expect(f.f.rawInput).toHaveBeenCalledOnce()
+  if (wake === 'change') f.presence.invalidate(f.target)
+  await tick()
+  if (wake === 'timer') {
+    expect(f.presence.read(f.target).status).toBe('unconfirmed')
+    second++
+    await tick()
+  }
+  expect(f.presence.read(f.target)).toMatchObject({ status: 'active', issue: null, schedule: { loopId: loop.loopId } })
+  // No Attachment or event wakes the main when it exits normally after recovery.
+  f.f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.f.run(id), state: { type: 'exited', code: 0, signal: null } }))
+  second++
+  await tick()
+  expect(f.loop()).toMatchObject({ loopId: loop.loopId, status: 'paused', pause: { reason: 'execution-ended' } })
+  expect(recover).not.toHaveBeenCalled()
+  expect(f.f.inner.kernel.stop).not.toHaveBeenCalled()
+  expect(f.sent).toHaveLength(0)
+})
 it('a held maintenance read does not prevent the next scheduler tick',async()=>{
   const f=await managedFixture(), due=f.loop().nextCheckAt
   const original=await f.f.client.statusAgent('main'), held:Array<()=>void>=[]
