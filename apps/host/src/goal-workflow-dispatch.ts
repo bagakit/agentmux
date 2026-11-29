@@ -63,6 +63,7 @@ export async function workflowDispatch(goal: Demand | null, input: Request, auth
     workerHostId: worker.hostId, alignmentRevision: alignment.revision, criterionIds: node.criterionIds,
     threadId: delegation?.threadId ?? deriveObjectId('goal-ticket-thread', sourceMessageId),
     text: renderAmuxProtocol('goal-task', 'ticket-dispatch', { ticket: JSON.stringify({ title: node.title, ...task,
+      ...(row.recheck ? { recheck: { ...row.recheck, explanation: plan.history.find(entry => entry.operationId === row.recheck!.operationId)?.explanation } } : {}),
       ...(review ? { requestedChanges: { note: review.note, check: review.check } } : {}) }) }) }
   return { intent, workerRuntimeId: worker.runtimeId }
 }

@@ -107,7 +107,7 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   /** Original action processing is separate from any Native input receipt. */
   lastMutation?: { operationId: string; action: 'pause' | 'resume' | 'cancel' | 'stop' | 'check'; expectedRevision: number; requestDigest?: string; phase?: 'prepared' | 'settled' } | { operationId: string; action: 'update'; expectedRevision: number; requestDigest: string }
   /** Initial input is saved in this same loop before the original input queue may send. */
-  initialDelivery?: { operationId: string; prompt: string; goalResultCheck?: string; condition: AgentPromptCondition; state: 'prepared' | 'unknown' | 'confirmed'; startedAt: number }
+  initialDelivery?: { operationId: string; prompt: string; goalResultCheck?: string; goalRecoveryCheck?: string; condition: AgentPromptCondition; state: 'prepared' | 'unknown' | 'confirmed'; startedAt: number }
   futureIntentId?: string
   currentDefinition?: ContinuousProgressDefinition
   guidanceAdoptions?: ContinuousProgressGuidanceAdoption[]
@@ -126,6 +126,7 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
     condition?: AgentPromptCondition
     inputByte?: number
     goalResultCheck?: string
+    goalRecoveryCheck?: string
     /** First-claim content, kept with the operation through unknown delivery and cold resume. */
     prompt?: string
     agentMuxNote?: string
@@ -134,6 +135,7 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   }
   /** Opaque delivery basis of the last confirmed Goal evidence request in this authorization. */
   lastGoalResultCheck?: string
+  lastGoalRecoveryCheck?: string
   lastCompletionId?: string
   /** Last claimed tick; durability may be unconfirmed. Read-only checks create no claim. */
   lastTickId?: string
@@ -495,7 +497,8 @@ export function parseGoalContinuationLoop(value: unknown): ContinuousProgressLoo
       loop.pendingCompletion.restoredFrom !== undefined && (!validId(loop.pendingCompletion.restoredFrom) ||
         loop.pendingCompletion.restoredFrom !== loop.initialDelivery.condition.expectedRun.runId ||
         loop.pendingCompletion.restoredFrom === loop.pendingCompletion.condition.expectedRun.runId))) throw new Error('Original continuation transaction is unconfirmed.')
-  for (const digest of [loop.initialDelivery.goalResultCheck, loop.pendingCompletion?.goalResultCheck, loop.lastGoalResultCheck]) {
+  for (const digest of [loop.initialDelivery.goalResultCheck, loop.pendingCompletion?.goalResultCheck, loop.lastGoalResultCheck,
+    loop.initialDelivery.goalRecoveryCheck, loop.pendingCompletion?.goalRecoveryCheck, loop.lastGoalRecoveryCheck]) {
     if (digest !== undefined && (typeof digest !== 'string' || !/^[0-9a-f]{64}$/u.test(digest))) throw new Error('Original Goal result check reference is invalid.')
   }
   if (loop.goalInstruction !== undefined && typeof loop.goalInstruction !== 'string') throw new Error('Original Goal Loop instruction is invalid.')

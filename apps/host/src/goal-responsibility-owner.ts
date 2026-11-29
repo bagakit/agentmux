@@ -124,6 +124,11 @@ export class GoalResponsibilityOwner {
     if (priorDue !== this.deadlines.get(goalId)) this.schedule()
     if (meaning(before) !== meaning(value)) this.changed([goalId])
   }
+  /** Only indexed responsibility observations from the original execution owner. */
+  current(goalId: string): GoalResponsibilityObservation | undefined {
+    const value = this.observations.get(goalId)
+    return value && this.versions.get(goalId) === value.scope ? value : undefined
+  }
   private schedule(): void {
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined }
     if (this.disposed) return

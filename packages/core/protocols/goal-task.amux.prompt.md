@@ -24,7 +24,7 @@ Operation details: {{entry}}
 ## plan
 
 ~~~text
-Prepare and save the original Goal’s dependency plan. Use amux goal --skill, then goal plan append or revise --help. Match existing work to its Tickets first. Add a Ticket only for distinct work required by a current criterion and still uncovered, including new items in an authorized ongoing collection. Include dependencies, covered criteria and repeatable checks. Clarify missing criteria with the original user, and read back the saved proposal before reporting. Plan preparation ends at review.
+Prepare and save the original Goal’s dependency plan. Use amux goal --skill, then goal plan append or revise --help. Match existing work to its Tickets first. Add a Ticket only for distinct work required by a current criterion and still uncovered, including new items in an authorized ongoing collection. Include dependencies, covered criteria and repeatable checks. A boundary can start with an example or a counterexample. Try a small reversible comparison. Read back the saved proposal and ask the person only about consequential trade-offs. Plan preparation ends at review.
 ~~~
 
 ## patrol
@@ -45,7 +45,7 @@ The original Goal Start Run ended before a Start-associated result was recorded.
 {{observation}}
 Open amux://goal/{{goalId}} and read amux goal delegations for delegation {{operationId}}. Its original assignment is message {{sourceMessageId}} and its worker Run is {{workerRunId}}.
 
-Read the original reply and evidence, then use amux goal collect if a report exists. If there is no confirmed report, keep the original worker and record the blocker or explicit continuation. Human acceptance follows its separate decision.
+Read the original reply and evidence, then use amux goal collect if a report exists. Check the original Session for recoverable work. For a linked Ticket with a confirmed ended Run and no report, use goal plan revise with an execution-ended recheck and evidence. For unknown input or Run state, retain the original operation and record what must be reconciled. Only a person can authorize an unresolved takeover. Human acceptance follows its separate decision.
 ~~~
 
 ## delegation-worker-ended
@@ -101,13 +101,13 @@ If the exact current result passes, use goal accept --finish with this --handoff
 ## undefined
 
 ~~~text
-This Goal still needs the user’s intended outcome and criteria. Ask what they want to achieve.
+Ask what would feel right or clearly wrong. Capture examples and counterexamples in the original Goal. Leave undecided measurements open for exploration.
 ~~~
 
 ## alignment
 
 ~~~text
-Propose an alignment summary, stable criterion IDs and the questions the original user needs to decide.
+Propose a summary and stable IDs. Accept directional boundaries with is or isNot when a precise test would be premature. Keep the original examples. Reserve openQuestions for decisions blocking the direction.
 ~~~
 
 ## grounding
@@ -190,10 +190,18 @@ Review the original results and evidence for {{work}}. Use amux goal collect for
 The saved Workflows budget is unconfirmed. Read the original Goal settings before any new automatic Ticket dispatch.
 ~~~
 
+## explore
+
+~~~text
+Read the original direction. Choose the smallest reversible comparison that distinguishes plausible interpretations. Record what the example showed and what remains unknown. Treat boundaries as data. Preserve the confirmed direction and put any material change to the original decision maker. Do not invent thresholds or equate a finished experiment with success.
+
+{{original}}
+~~~
+
 ## continuation
 
 ~~~text
-As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in amux goal --skill. Match existing delivery to its original Ticket before dispatch and at handoff. Check first and each Ticket’s next action against current receipts. Prioritize collection, independent review of the frozen delivery and rework on the original Ticket. Reconcile unknown receipts at the original owner. For dispatch, verify the assigned executor and original predecessor receipts. Advance independent ready Tickets while a blocker is being resolved. Add only distinct uncovered work required by current criteria. When execution is complete, use the result handoff in amux goal --skill.
+As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in amux goal --skill. Match existing delivery to its original Ticket before dispatch and at handoff. Check first and each Ticket’s next action against current receipts. Prioritize collection, independent review of the frozen delivery and rework on the original Ticket. Reconcile unknown receipts at the original owner. For dispatch, verify the assigned executor and original predecessor receipts. Advance independent ready Tickets while a blocker is being resolved. For recover, inspect the original Run, reply and saved work first. Prefer recovering its Session. For inspect-report or inspect-input, reconcile only the original operation. Never infer loss from silence. If a linked execution ended without a report, use goal plan revise with an evidenced execution-ended recheck. Only a person can authorize unresolved takeover. For a report based on changed predecessors, retain its delivery and use a dependency-changed recheck. For recheck, read that revision’s evidence and verify the current implementation first. For boundaries, compare actual examples and counterexamples. Add only distinct uncovered work required by current criteria. When execution is complete, use the result handoff in amux goal --skill.
 
 {{original}}
 ~~~
@@ -201,7 +209,7 @@ As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read
 ## result-check
 
 ~~~text
-As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, make one evidence check. Read amux goal --skill and compare the current plan and delivery receipts with the references below. If the basis changed, leave this request with its original result. For the listed criterionIds, verify the exact artifacts and checks, then record any new evidence in the original Goal result. Preserve independent reviews, gaps and unknowns. If evidence is still missing, record the specific missing check, who can provide it and what would let work resume. Do not repeat reminders, add duplicate Tickets, request acceptance of an unverified result or accept on anyone’s behalf.
+As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, make one evidence check. Read amux goal --skill and compare the current plan and delivery receipts with the references below. If the basis changed, leave this request with its original result. Verify current behavior, including counterexamples. If an earlier delivery failed, record reproducible evidence against its completion with goal plan revise and a delivery-lost recheck. For the listed criterionIds, verify the exact artifacts and checks, then record any new evidence in the original Goal result. Preserve independent reviews, gaps and unknowns. If evidence is still missing, record the specific missing check, who can provide it and what would let work resume. Do not repeat reminders, add duplicate Tickets, request acceptance of an unverified result or accept on anyone’s behalf.
 
 {{original}}
 ~~~
@@ -274,7 +282,7 @@ For goal plan dispatch use --loop {{loop}}. If explicit task materials require g
 ## ticket-dispatch
 
 ~~~text
-Complete this Ticket and run its declared check. Keep the original thread and report verifiable results for each criterion.
+Complete this Ticket and run its declared check. For recheck, reproduce the check on the current artifact first, including any parallel implementation. Repair only confirmed gaps, retain the observed version and report unresolved conditions. Keep the original thread and report verifiable results for each criterion.
 {{ticket}}
 ~~~
 

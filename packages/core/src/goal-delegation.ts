@@ -299,6 +299,14 @@ export function parseGoalDelegationRpcResult<M extends GoalDelegationMethod>(met
     throw new AgentMuxError('The saved plan belongs to another Goal owner. Read it at the original Runtime and store.', 'CONTROL_PROTOCOL_ERROR')
   if (method === 'goal.plan.revise') {
     const { revision } = input as GoalDelegationParamsMap['goal.plan.revise']
+    if (revision.recheck) {
+      const expected = parseGoalPlanRevisionInput(revision)
+      const saved = result.plan?.history[revision.expectedRevision]
+      if (saved?.operationId !== revision.operationId || !saved.recheck ||
+          JSON.stringify(saved.recheck.target) !== JSON.stringify(expected.recheck) ||
+          JSON.stringify(saved.explanation) !== JSON.stringify(expected.explanation))
+        throw new AgentMuxError('Read the original Ticket recheck receipt at this Goal owner before continuing.', 'CONTROL_PROTOCOL_ERROR')
+    }
     if (revision.appendNodes) {
       const saved = result.plan?.history.find(entry => entry.operationId === revision.operationId)
       const issuedDrafts = new Set(saved?.createdTickets?.flatMap(proof => proof.record.kind === 'issued' ? [proof.record.draftId] : []))
@@ -389,7 +397,7 @@ export function parseGoalDelegationResult(value: unknown, input: { goalId: strin
   const patrols = p.patrols === undefined ? undefined : parseDemandPatrols(p.patrols)
   const patrolObservations = p.patrolObservations === undefined ? undefined : parseGoalPatrolObservations(p.patrolObservations, (patrols ?? []).map(p => p.operationId))
   const delegations = parseDemandDelegations(p.delegations)
-  const plan = p.plan === undefined ? undefined : (() => { try { return parseGoalPlan(p.plan) } catch (error) { throw new AgentMuxError(error instanceof Error ? error.message : String(error), 'CONTROL_PROTOCOL_ERROR') } })()
+  const plan = p.plan === undefined ? undefined : (() => { try { return parseGoalPlan(p.plan, { goalId: input.goalId, delegations }) } catch (error) { throw new AgentMuxError(error instanceof Error ? error.message : String(error), 'CONTROL_PROTOCOL_ERROR') } })()
   let address: AmuxGoalAddress | undefined, ticketLinks: string[] | undefined
   if (p.address !== undefined || p.ticketLinks !== undefined) {
     try {

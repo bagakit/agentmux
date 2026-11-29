@@ -93,7 +93,7 @@ export function createHostGoals(options: HostAutomationOptions & {
 
   const { clients, exact, runtime, progress, automaticInput } = automation ?? createHostAutomation(options)
   const releaseAutomationGoal = progress.setGoalOwner(
-    { read: id => demands.get(id), subscribe: listener => demands.subscribe((snapshot, _ids, changes) => listener(changes, snapshot.revision, snapshot.demands)),
+    { read: id => demands.get(id), responsibility: id => responsibility?.current(id), subscribe: listener => demands.subscribe((snapshot, _ids, changes) => listener(changes, snapshot.revision, snapshot.demands)),
       workflowGuidance: async loopId => {
         const { maxConcurrent, maxAttempts } = await readGoalWorkflowBudget(options.configurationPath)
         return renderAmuxProtocol('goal-task', 'workflow-budget', {
@@ -179,7 +179,10 @@ export function createHostGoals(options: HostAutomationOptions & {
   const reportInbox = createGoalReportInbox(runtime)
   attention = new GoalDelegationAttentionOwner(demands, runtime, delegations, changed, reportInbox)
   starts = new GoalStartResponsibilityOwner(demands, runtime, changed)
-  responsibility = new GoalResponsibilityOwner(demands, runtime, readDelegations, changed)
+  responsibility = new GoalResponsibilityOwner(demands, runtime, readDelegations, ids => {
+    changed(ids)
+    for (const id of ids) progress.reconsiderGoalWait(id)
+  })
   patrol = new GoalPatrolOwner(demands, runtime, readDelegations, changed, () => readGoalWorkflowPlan(options.configurationPath), {
     reportInbox,
     runtimeId: hostId => runtime.goalHostRuntimeId(hostId),

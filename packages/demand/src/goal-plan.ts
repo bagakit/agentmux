@@ -1,5 +1,5 @@
 import { deriveObjectId, isObjectId } from '@agentmux/identity'
-import type { DemandCriterion } from './goals.js'
+import { isDemandEvidenceReference, type DemandCriterion } from './goals.js'
 import { isGoalTicketHash, parseGoalTicketProof, type GoalTicketProof, type GoalTicketTask } from './goal-ticket-proof.js'
 import { delegationWorkerHostId, isGoalDeliveryHash, parseGoalPlanPredecessors, sameGoalPlanPredecessors, type DemandDelegation, type GoalPlanPredecessor } from './delegations.js'
 
@@ -53,7 +53,13 @@ export type GoalPlanProposal = { nodeId: string; delegationOperationId: string; 
 export type GoalPlanProposalReceipt = GoalPlanProposal & { sourceMessageId: string; proposalOperationId: string; author: { agentSessionId: string; runtimeId: string } }
 /** The revision author's explanation. Existing Ticket proofs own check and authorization facts. */
 export type GoalPlanRevisionExplanation = { reason: string; evidence?: string[]; decisionNeeded?: string }
-export type GoalPlanRevisionRecord = { explanation?: GoalPlanRevisionExplanation; operationId: string; revision: number; author: GoalPlanReviewer; revisedAt: number; change?: GoalPlanAssignmentChange; claim?: GoalPlanClaim; changedNodes?: string[]; requestHash?: string; createdTickets?: GoalTicketProof[]; proposals?: GoalPlanProposalReceipt[] }
+export type GoalTicketRecheck = { nodeId: string } & (
+  | { kind: 'existing-work' }
+  | { kind: 'dependency-changed'; delegationOperationId: string; deliveryHash: string }
+  | { kind: 'delivery-lost'; delegationOperationId: string; completionHash: string }
+  | { kind: 'execution-ended' | 'takeover'; delegationOperationId: string; workerRunId: string })
+export type GoalRecheckReceipt = { target: GoalTicketRecheck; ended?: 'exited' | 'interrupted'; affected: { nodeId: string; delegationOperationId: string }[] }
+export type GoalPlanRevisionRecord = { recheck?: GoalRecheckReceipt; explanation?: GoalPlanRevisionExplanation; operationId: string; revision: number; author: GoalPlanReviewer; revisedAt: number; change?: GoalPlanAssignmentChange; claim?: GoalPlanClaim; changedNodes?: string[]; requestHash?: string; createdTickets?: GoalTicketProof[]; proposals?: GoalPlanProposalReceipt[] }
 export type GoalPlan = {
   revision: number
   /** The Goal proposal version the node criteria were written against. */
@@ -64,8 +70,9 @@ export type GoalPlan = {
   history: GoalPlanRevisionRecord[]
 }
 export type GoalPlanRevisionInput = { operationId: string; alignmentRevision: number; proposals?: GoalPlanProposal[]; explanation?: GoalPlanRevisionExplanation } & (
-  { expectedRevision: number; nodes: GoalPlanNodeInput[]; appendNodes?: never } |
-  { appendNodes: GoalPlanNodeInput[]; expectedRevision?: never; nodes?: never })
+  { expectedRevision: number; nodes: GoalPlanNodeInput[]; appendNodes?: never; recheck?: never } |
+  { appendNodes: GoalPlanNodeInput[]; expectedRevision?: never; nodes?: never; recheck?: never } |
+  { expectedRevision: number; recheck: GoalTicketRecheck; explanation: GoalPlanRevisionExplanation; nodes?: never; appendNodes?: never; proposals?: never })
 
 function object(value: unknown, label: string, keys: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} must be an object`)
@@ -132,6 +139,44 @@ function revisionExplanation(value: unknown): GoalPlanRevisionExplanation {
     throw new Error('Supply at most eight evidence references for a revision')
   const references = evidence?.map(ref => bounded(ref, 'revision evidence reference', 512))
   return { reason, ...(references?.length ? { evidence: references } : {}), ...(decisionNeeded ? { decisionNeeded } : {}) }
+}
+
+function recheckTarget(value: unknown): GoalTicketRecheck {
+  const target = object(value, 'Ticket recheck', ['nodeId', 'kind', 'delegationOperationId', 'completionHash', 'workerRunId', 'deliveryHash'],
+    ['delegationOperationId', 'completionHash', 'workerRunId', 'deliveryHash'])
+  const nodeId = identity(target.nodeId, 'Ticket'), kind = target.kind
+  if (kind === 'existing-work' && Object.keys(target).length === 2) return { nodeId, kind }
+  const delegationOperationId = identity(target.delegationOperationId, 'original attempt')
+  if (Object.keys(target).length !== 4) throw new Error('A Ticket recheck needs exactly one original receipt.')
+  if (kind === 'dependency-changed' && isGoalDeliveryHash(target.deliveryHash))
+    return { nodeId, kind, delegationOperationId, deliveryHash: target.deliveryHash }
+  if (kind === 'delivery-lost' && isGoalTicketHash(target.completionHash))
+    return { nodeId, kind, delegationOperationId, completionHash: target.completionHash }
+  if (kind === 'execution-ended' || kind === 'takeover')
+    return { nodeId, kind, delegationOperationId, workerRunId: identity(target.workerRunId, 'original worker Run') }
+  throw new Error('Choose an existing delivery, exact completion or original execution to recheck.')
+}
+
+function recheckReceipt(value: unknown, ids: Set<string>): GoalRecheckReceipt {
+  const data = object(value, 'Ticket recheck receipt', ['target', 'affected', 'ended'], ['ended'])
+  const target = recheckTarget(data.target)
+  if (!ids.has(target.nodeId) || !Array.isArray(data.affected)) throw new Error('Missing original Ticket for recheck.')
+  const seen = new Set<string>()
+  const affected = data.affected.map(value => {
+    const item = object(value, 'Recheck attempt', ['nodeId', 'delegationOperationId'])
+    const nodeId = identity(item.nodeId, 'Ticket')
+    if (!ids.has(nodeId) || seen.has(nodeId)) throw new Error('Recheck attempts require distinct original Tickets.')
+    seen.add(nodeId)
+    return { nodeId, delegationOperationId: identity(item.delegationOperationId, 'original delegation') }
+  })
+  if (target.kind === 'existing-work' ? affected.length !== 0 :
+      affected[0]?.nodeId !== target.nodeId || affected[0].delegationOperationId !== target.delegationOperationId ||
+      target.kind !== 'delivery-lost' && affected.length !== 1)
+    throw new Error('Recheck receipt does not match the original attempt.')
+  if (target.kind === 'execution-ended' && (data.ended === 'exited' || data.ended === 'interrupted'))
+    return { target, affected, ended: data.ended }
+  if (target.kind === 'execution-ended' || data.ended !== undefined) throw new Error('Missing or mismatched original Run state.')
+  return { target, affected }
 }
 
 function proposal(value: unknown): GoalPlanProposal {
@@ -228,7 +273,36 @@ export function parseGoalPlanReview(value: unknown): GoalPlanReview {
   return { ...review, reviewer: author, reviewedAt: positive(reviewedAt, 'plan review reviewedAt'), ...(completion ? { completion } : {}) }
 }
 
-export function parseGoalPlan(value: unknown): GoalPlan {
+/** Replay a receipt against the original attempts, without consulting today's editable graph. */
+function assertRecheckReferences(plan: GoalPlan, goalId: string, delegations: readonly DemandDelegation[]) {
+  const attempts = new Map(delegations.map(entry => [entry.operationId, entry]))
+  const reviews = new Map(plan.reviews.map(entry => [entry.delegationOperationId, entry]))
+  for (const { recheck, author } of plan.history) {
+    if (!recheck) continue
+    const { target, affected } = recheck
+    const previous = new Set<string>()
+    for (const { nodeId, delegationOperationId } of affected) {
+      const attempt = attempts.get(delegationOperationId)
+      if (!attempt || attempt.planNodeId !== nodeId || attempt.linkedAt === undefined)
+        throw new Error('A Ticket recheck must refer to its own linked attempt.')
+      if (target.kind === 'delivery-lost') {
+        const proof = reviews.get(delegationOperationId)?.completion
+        if (!proof || proof.record.kind !== 'completed' || proof.record.scope.goalId !== goalId ||
+            proof.record.attemptId !== delegationOperationId || proof.record.ticketId !== nodeId ||
+            proof.record.deliveryHash !== attempt.report?.delivery?.hash ||
+            (nodeId === target.nodeId ? proof.hash !== target.completionHash :
+              !attempt.predecessors?.some(ref => ref.completionHash && previous.has(ref.completionHash))))
+          throw new Error('A Ticket recheck must follow its original completion chain.')
+        previous.add(proof.hash)
+      } else if (target.kind === 'dependency-changed' && target.deliveryHash !== attempt.report?.delivery?.hash ||
+          target.kind === 'takeover' && author.kind === 'agent' ||
+          'workerRunId' in target && attempt.workerRunId !== target.workerRunId)
+        throw new Error('The recheck does not match the original report, authority or Run.')
+    }
+  }
+}
+
+export function parseGoalPlan(value: unknown, source?: { goalId: string; delegations: readonly DemandDelegation[] }): GoalPlan {
   const data = object(value, 'plan', ['revision', 'alignmentRevision', 'nodes', 'reviews', 'history'])
   if (!Array.isArray(data.nodes) || !Array.isArray(data.reviews) || !Array.isArray(data.history)) throw new Error('plan nodes, reviews and history must be arrays')
   const nodes = data.nodes.map(parseGoalPlanNode)
@@ -238,7 +312,7 @@ export function parseGoalPlan(value: unknown): GoalPlan {
   if (new Set(reviews.map(review => review.operationId)).size !== reviews.length) throw new Error('plan reviews repeat an operation')
   if (reviews.some(review => !ids.has(review.nodeId))) throw new Error('plan review names an absent node')
   const history = data.history.map(value => {
-    const item = object(value, 'plan revision record', ['operationId', 'revision', 'author', 'revisedAt', 'change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation'], ['change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation'])
+    const item = object(value, 'plan revision record', ['operationId', 'revision', 'author', 'revisedAt', 'change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation', 'recheck'], ['change', 'claim', 'changedNodes', 'requestHash', 'createdTickets', 'proposals', 'explanation', 'recheck'])
     const change = item.change === undefined ? undefined : parseAssignmentChange(item.change)
     const claim = item.claim === undefined ? undefined : object(item.claim, 'plan claim', ['token', 'basis', 'predecessors', 'proof'])
     const changedNodes = item.changedNodes === undefined ? undefined : identities(item.changedNodes, 'plan changed nodes')
@@ -253,6 +327,11 @@ export function parseGoalPlan(value: unknown): GoalPlan {
     if (item.proposals !== undefined && !Array.isArray(item.proposals)) throw new Error('Ticket proposal receipts must be an array')
     const proposals = (item.proposals as unknown[] | undefined)?.map(proposalReceipt)
     const explanation = item.explanation === undefined ? undefined : revisionExplanation(item.explanation)
+    const recheck = item.recheck === undefined ? undefined : recheckReceipt(item.recheck, ids)
+    if (recheck && (!explanation?.evidence?.length || createdTickets || proposals || !item.requestHash || change ||
+        !changedNodes || changedNodes.length !== (recheck.affected.length || 1) ||
+        changedNodes.some((id, i) => id !== (recheck.affected[i]?.nodeId ?? recheck.target.nodeId))))
+      throw new Error('A Ticket recheck needs its own revision, original request and evidence.')
     if ((changedNodes || createdTickets || proposals || item.requestHash || explanation) && change) throw new Error('An assignment cannot revise node definitions')
     if (proposals && (new Set(proposals.map(p => p.nodeId)).size !== proposals.length || proposals.some(p => !createdTickets?.some(proof => proof.hash === p.nodeId))))
       throw new Error('Ticket proposals must refer to nodes created by the same operation')
@@ -261,7 +340,7 @@ export function parseGoalPlan(value: unknown): GoalPlan {
     if (proof && (proof.record.kind !== 'claim' || proof.record.ticketId !== change?.nodeId || proof.record.operationId !== item.operationId))
       throw new Error('Goal Ticket claim proof belongs to another operation or Ticket')
     return { operationId: identity(item.operationId, 'plan revision operationId'), revision: positive(item.revision, 'plan revision'),
-      ...(change ? { change } : {}), ...(changedNodes ? { changedNodes } : {}), ...(explanation ? { explanation } : {}),
+      ...(recheck ? { recheck } : {}), ...(change ? { change } : {}), ...(changedNodes ? { changedNodes } : {}), ...(explanation ? { explanation } : {}),
       ...(createdTickets ? { createdTickets } : {}), ...(proposals ? { proposals } : {}),
       ...(typeof item.requestHash === 'string' ? { requestHash: item.requestHash } : {}),
       ...(claim && proof ? { claim: { token: claim.token as string, basis: claim.basis as string, predecessors: parseGoalPlanPredecessors(claim.predecessors), proof } } : {}),
@@ -270,10 +349,19 @@ export function parseGoalPlan(value: unknown): GoalPlan {
   const revision = positive(data.revision, 'plan revision')
   if (new Set(history.map(record => record.operationId)).size !== history.length) throw new Error('plan history repeats an operation')
   if (history.length !== revision || history.some((record, index) => record.revision !== index + 1)) throw new Error('plan history must record every revision in order')
-  return { revision, alignmentRevision: positive(data.alignmentRevision, 'plan alignmentRevision'), nodes, reviews, history }
+  const plan = { revision, alignmentRevision: positive(data.alignmentRevision, 'plan alignmentRevision'), nodes, reviews, history }
+  if (source && history.some(entry => entry.recheck)) assertRecheckReferences(plan, source.goalId, source.delegations)
+  return plan
 }
 
 export function parseGoalPlanRevisionInput(value: unknown): GoalPlanRevisionInput {
+  if (value && typeof value === 'object' && Object.hasOwn(value, 'recheck')) {
+    const data = object(value, 'plan recheck', ['operationId', 'expectedRevision', 'alignmentRevision', 'recheck', 'explanation'])
+    const explanation = revisionExplanation(data.explanation)
+    if (!explanation.evidence?.length || !explanation.evidence.every(isDemandEvidenceReference)) throw new Error('Identify the observed work or failure in explanation.evidence.')
+    return { operationId: identity(data.operationId, 'recheck operation'), expectedRevision: positive(data.expectedRevision, 'expectedRevision'),
+      alignmentRevision: positive(data.alignmentRevision, 'alignmentRevision'), recheck: recheckTarget(data.recheck), explanation }
+  }
   const data = object(value, 'plan revision', ['operationId', 'expectedRevision', 'alignmentRevision', 'nodes', 'appendNodes', 'proposals', 'explanation'],
     ['expectedRevision', 'nodes', 'appendNodes', 'proposals', 'explanation'])
   const appending = Object.hasOwn(data, 'appendNodes')
@@ -350,6 +438,8 @@ export type GoalPlanNodeProjection = {
   state: GoalPlanNodeState
   /** 0-based dependency column: one past the deepest dependency. */
   column: number
+  /** Pointer into the original revision, never a copy of prior reports. */
+  recheck?: { operationId: string; kind: GoalTicketRecheck['kind'] | 'dependency'; targetId: string }
   /** The newest delegation, unless an explicit executor revision superseded its unreviewed work. */
   delegation: DemandDelegation | null
   attempts: number
@@ -394,9 +484,19 @@ export function projectGoalPlan(plan: GoalPlan, delegations: readonly DemandDele
   }
   const assignment = new Map<string, GoalPlanRevisionRecord>()
   const changedAt = new Map<string, number>()
+  const rechecks = new Map<string, { delegationOperationId: string | undefined; source: NonNullable<GoalPlanNodeProjection['recheck']> }>()
   for (const entry of plan.history) {
+    if (entry.recheck) {
+      const { target, affected } = entry.recheck
+      for (const item of affected.length ? affected : [{ nodeId: target.nodeId, delegationOperationId: undefined }]) {
+        if (affected.length) assignment.delete(item.nodeId)
+        rechecks.set(item.nodeId, { delegationOperationId: item.delegationOperationId,
+          source: { operationId: entry.operationId, kind: item.nodeId === target.nodeId ? target.kind : 'dependency', targetId: target.nodeId } })
+      }
+    }
     if (entry.change) assignment.set(entry.change.nodeId, entry)
-    for (const nodeId of entry.changedNodes ?? []) changedAt.set(nodeId, entry.revision)
+    if (entry.recheck?.target.kind !== 'existing-work')
+      for (const nodeId of entry.changedNodes ?? []) changedAt.set(nodeId, entry.revision)
   }
   const latestByNode = new Map<string, { count: number; attempt: DemandDelegation }>()
   for (const attempt of delegations) if (attempt.planNodeId) {
@@ -413,7 +513,10 @@ export function projectGoalPlan(plan: GoalPlan, delegations: readonly DemandDele
     const latestReview = recordedReview?.nodeId === node.id ? recordedReview : null
     const reassigned = Boolean(latest && !latestReview && node.executor &&
       (node.executor.hostId !== delegationWorkerHostId(latest) || node.executor.agentSessionId !== latest.workerAgentSessionId))
-    const current = reassigned ? null : latest
+    const request = rechecks.get(node.id)
+    const recheck = request && (request.delegationOperationId === latest?.operationId || !request.delegationOperationId && reassigned)
+      ? request.source : undefined
+    const current = reassigned || recheck ? null : latest
     const review = current ? latestReview : null
     const staleCriteria = staleGoalPlanCriteria(node, criteria, current)
     const refs: GoalPlanPredecessor[] = []
@@ -446,7 +549,7 @@ export function projectGoalPlan(plan: GoalPlan, delegations: readonly DemandDele
       ? lastAssignment.operationId : undefined
     const claimToken = claimScope && claimBasis && claimOpeningOperationId
       ? goalPlanClaimToken(claimScope, claimOpeningOperationId, claimBasis) : undefined
-    const value = { node, state, delegation: current, attempts: attempts?.count ?? 0, review, staleCriteria, unknown, predecessors,
+    const value = { node, state, ...(recheck ? { recheck } : {}), delegation: current, attempts: attempts?.count ?? 0, review, staleCriteria, unknown, predecessors,
       ...(claimBasis ? { claimBasis } : {}), ...(claimOpeningOperationId ? { claimOpeningOperationId } : {}), ...(claimToken ? { claimToken } : {}) }
     derived.set(node.id, value)
     return value

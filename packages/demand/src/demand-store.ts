@@ -42,13 +42,14 @@ import {
   isDemandStatus,
 } from './demand-types.js'
 import { DemandStoreError } from './errors.js'
+import { prepareGoalRecheck, type GoalEndedExecution } from './goal-recheck.js'
 import { GoalActiveIndex, type GoalActivePlan } from './goal-active-index.js'
 import { assertGoalPlanKeepsRecordedNodes, currentGoalWorkflowDelivery, goalPlanChangedNodes, goalPlanDelegationIssue, goalWorkflowBusySessions, goalTicketTask, matchesGoalPlanReviewInput, parseGoalPlan, parseGoalPlanReviewInput, parseGoalPlanRevisionInput, projectGoalPlan, validateGoalPlanNodes,
   type GoalPlanAssignmentChange, type GoalPlanRevisionRecord, type GoalPlanOwner, type GoalPlanReviewer, type GoalPlanReviewInput, type GoalPlanRevisionInput, type GoalPlanProposalReceipt } from './goal-plan.js'
 import { assertIssuedGoalTicket, freezeGoalTicketDependencies, issueGoalTickets } from './goal-ticket-issuance.js'
 import type { GoalTicketProof, GoalTicketSigner } from './goal-ticket-proof.js'
 import { demandNameContext, parseDemandNameChange } from './demand-name-change.js'
-import { alignmentConfirmationIssue, currentGoalClosure, deriveBoundGoalId, goalConclusion, goalWorkEnded, groundingAcceptanceIssue, parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGoalWorkRound, parseGrounding, parseGroundingProposal, parseUnknownGoalResultDecision, type DemandAlignmentConfirmer, type DemandAlignmentProposal, type DemandGroundingProposal, type GoalClosure, type GoalClosureRequest, type GoalFinishRequest, type UnknownGoalResultDecision } from './goals.js'
+import { alignmentConfirmationIssue, currentGoalClosure, deriveBoundGoalId, goalConclusion, goalWorkEnded, groundingAcceptanceIssue, parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGoalWorkRound, parseGrounding, parseGroundingProposal, parseUnknownGoalResultDecision, type DemandAlignmentConfirmer, type DemandAlignmentInput, type DemandGroundingProposal, type GoalClosure, type GoalClosureRequest, type GoalFinishRequest, type UnknownGoalResultDecision } from './goals.js'
 import { goalClosureBasis, currentGoalGrounding, independentGoalGrounding } from './goal-grounding.js'
 
 const requireNative = createRequire(import.meta.url)
@@ -254,8 +255,10 @@ function parseDemand(value: unknown, label: string): Demand {
   const creationOrigin = record.creationOrigin === undefined ? undefined : parseDemandCreationOrigin(record.creationOrigin)
   if (record.discussionIntent !== undefined && record.discussionOperationId === undefined) throw new Error(`${label} has no original discussion operation`)
   if (creationOrigin?.requesterParticipationId && !participations.some(item => item.id === creationOrigin.requesterParticipationId)) throw new Error(`${label} references an absent original requester`)
+  const id = nonEmptyString(record.id, `${label}.id`)
+  const delegations = record.delegations === undefined ? undefined : parseDemandDelegations(record.delegations)
   return {
-    id: nonEmptyString(record.id, `${label}.id`),
+    id,
     title: nonEmptyString(record.title, `${label}.title`),
     description: typeof record.description === 'string' ? record.description : (() => { throw new Error(`${label}.description must be a string`) })(),
     status: record.status,
@@ -274,10 +277,10 @@ function parseDemand(value: unknown, label: string): Demand {
     ...(record.discussionIntent === undefined ? {} : { discussionIntent: parseDemandDiscussionIntent(record.discussionIntent) }),
     ...(record.contentRefs === undefined ? {} : { contentRefs: parseDemandContentReferences(record.contentRefs) }),
     dispatches: parseDemandDispatches(record.dispatches ?? [], nonEmptyString(record.id, `${label}.id`)),
-    ...(record.delegations === undefined ? {} : { delegations: parseDemandDelegations(record.delegations) }),
+    ...(delegations ? { delegations } : {}),
     ...(record.progressUpdates === undefined ? {} : { progressUpdates: parseDemandProgressUpdates(record.progressUpdates) }),
     ...(record.patrols === undefined ? {} : { patrols: parseDemandPatrols(record.patrols) }),
-    ...(record.plan === undefined ? {} : { plan: parseGoalPlan(record.plan) }),
+    ...(record.plan === undefined ? {} : { plan: parseGoalPlan(record.plan, { goalId: id, delegations: delegations ?? [] }) }),
     activities,
     decisions: record.decisions.map((entry, index) => parseDecision(entry, `${label}.decisions[${index}]`)),
     ...(record.alignment === undefined ? {} : { alignment: parseAlignment(record.alignment) }),
@@ -1039,6 +1042,7 @@ export class DemandStore {
         if (target!.state === 'ready') {
           for (let index = demand.plan.history.length - 1; index >= 0; index--) {
             const entry = demand.plan.history[index]!
+            if (entry.recheck?.affected.some(item => item.nodeId === node.id)) break
             if (entry.change?.nodeId !== node.id) continue
             if (entry.claim && entry.author.id === intent.workerAgentSessionId && entry.author.hostId === delegationWorkerHostId(intent))
               claimRecord = entry
@@ -1081,7 +1085,7 @@ export class DemandStore {
 
   /** Append at the current plan under the writer lock. Revisions to existing nodes compare the observed version. */
   async revisePlan(id: string, input: GoalPlanRevisionInput, author: GoalPlanReviewer, proposals: GoalPlanProposalReceipt[] = [],
-    assertAuthorized?: (current: Demand) => void): Promise<DemandReceipt> {
+    assertAuthorized?: (current: Demand) => void, ended?: GoalEndedExecution): Promise<DemandReceipt> {
     let revision: GoalPlanRevisionInput
     try { revision = parseGoalPlanRevisionInput(input) } catch (error) { this.rejectDelegation(error instanceof Error ? error.message : String(error)) }
     const signing = await this.readTicketSigner()
@@ -1107,6 +1111,22 @@ export class DemandStore {
         this.rejectDelegation('A plan must be written against the current Goal proposal version.')
       if (!isDeepStrictEqual(revision.proposals ?? [], proposalRefs(proposals)))
         this.rejectDelegation('A Ticket proposal requires its verified original Core reply.')
+      if (revision.recheck) {
+        if (!current) this.rejectDelegation('Read the original plan before requesting a recheck.')
+        let recheck
+        try { recheck = prepareGoalRecheck(demand, current, revision.recheck, author, this.requireTicketSigner(signing), ended) }
+        catch (error) { this.rejectDelegation(error instanceof Error ? error.message : String(error)) }
+        const now = Date.now(), changedNodes = recheck.affected.length ? recheck.affected.map(item => item.nodeId) : [recheck.target.nodeId]
+        if (recheck.target.kind === 'takeover' || recheck.target.kind === 'execution-ended')
+          current.nodes.find(node => node.id === recheck.target.nodeId)!.executor = null
+        current.alignmentRevision = revision.alignmentRevision
+        current.revision++
+        current.history.push({ operationId: revision.operationId, revision: current.revision, author, revisedAt: now,
+          requestHash, changedNodes, explanation: revision.explanation, recheck })
+        demand.updatedAt = Math.max(now, demand.updatedAt + 1)
+        validateNewDemand(demand, this.storePath)
+        return demand
+      }
       const previousNodes = new Map(current?.nodes.map(node => [node.id, node]))
       const nodes = revision.appendNodes ?? revision.nodes
       if ((demand.status === 'done' || demand.status === 'cancelled') && nodes.some(node => !previousNodes.has(node.id)))
@@ -1605,7 +1625,7 @@ export class DemandStore {
         if (patch.alignment !== undefined) {
           const proposal = parseAlignmentProposal(patch.alignment)
           const current = demand.alignment
-          const content = current && { summary: current.summary, criteria: current.criteria, openQuestions: current.openQuestions }
+          const content = current && { summary: current.summary, criteria: current.criteria, openQuestions: current.openQuestions, boundaries: current.boundaries }
           if (JSON.stringify(proposal) !== JSON.stringify(content)) {
             demand.alignment = { ...proposal, revision: (current?.revision ?? 0) + 1, confirmedAt: null }
           }
@@ -1721,7 +1741,7 @@ export class DemandStore {
     }, undefined, input.sourceOperationId)
   }
 
-  async proposeAlignment(id: string, proposal: DemandAlignmentProposal): Promise<DemandReceipt> {
+  async proposeAlignment(id: string, proposal: DemandAlignmentInput): Promise<DemandReceipt> {
     return this.update(id, { alignment: proposal })
   }
 

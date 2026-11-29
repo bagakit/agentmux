@@ -4,7 +4,8 @@ import { currentGoalGrounding } from '@agentmux/demand/goal-grounding'
 import { goalPlanReviewState, goalWorkEnded, isDemandEvidenceReference } from '@agentmux/demand/goals'
 import { createHash } from 'node:crypto'
 import { goalTicketStep, type GoalTicketStep } from '@agentmux/demand/goal-patrol'
-import { currentGoalWorkStatus, hasUnresolvedIndependentGoalWork, latestDemandProgress } from '@agentmux/demand/responsibility'
+import type { GoalResponsibilityObservation } from '@agentmux/core/goal-responsibility'
+import { currentGoalWorkStatus, demandResponsibilityScope, hasUnresolvedIndependentGoalWork, latestDemandProgress } from '@agentmux/demand/responsibility'
 import { execFile } from 'node:child_process'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
@@ -59,7 +60,7 @@ export async function readContinuousProgressTaskSource(source: ContinuousProgres
 export type GoalProgressRecord = Pick<Demand, 'id' | 'title' | 'description' | 'status' | 'sessionIds' | 'assigneeSessionIds' | 'supervisorSessionId' |
   'alignment' | 'workRound' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'grounding' | 'acceptedGroundingSource'>
 export type GoalProgressReader = (goalId: string) => Promise<GoalProgressRecord | null>
-export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string; goalResultCheck?: string; pauseReason?: 'goal-wait' }
+export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string; goalResultCheck?: string; goalRecoveryCheck?: string; pauseReason?: 'goal-wait' }
 
 export function goalLoopPrompt(source: Extract<ContinuousProgressTaskSource, { kind: 'goal' }>, work: string, instruction?: string): string {
   return [renderAmuxProtocol('goal-task', 'loop', { goal: source.goalId, revision: String(source.alignmentRevision) }), work,
@@ -67,7 +68,8 @@ export function goalLoopPrompt(source: Extract<ContinuousProgressTaskSource, { k
 }
 
 /** Main interprets the original Goal snapshot; this does not live in Core's scheduler. */
-export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskSource, { kind: 'goal' }>, goal: GoalProgressRecord | null | undefined, lastGoalResultCheck?: string, supervisorHostId?: string): GoalProgressDecision {
+export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskSource, { kind: 'goal' }>, goal: GoalProgressRecord | null | undefined, lastGoalResultCheck?: string, supervisorHostId?: string,
+  observation?: GoalResponsibilityObservation, lastRecovery?: string): GoalProgressDecision {
   if (!goal || goal.id !== source.goalId) return { action: 'pause', reason: 'The original Goal is unavailable; its loop and Agent are retained.' }
   const prefix = `Goal ${source.goalId}: `
   if (goalWorkEnded(goal.status) || (goal.workRound ?? 0) !== (source.workRound ?? 0)) return { action: 'stop', reason: prefix + 'the original work round ended; the Agent Run is kept.' }
@@ -77,7 +79,7 @@ export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskS
     const projection = projectGoalPlan(goal.plan, goal.delegations ?? [], goal.alignment.criteria, undefined, goal.alignment.revision)
     const progress = prefix + `plan r${projection.revision} ${projection.done}/${projection.total} done; `
     if (!projection.total || projection.done !== projection.total)
-      return decideGoalPlanProgress(progress, goal, projection, source, supervisorHostId)
+      return decideGoalPlanProgress(progress, goal, projection, source, supervisorHostId, observation, lastRecovery)
     if (currentGoalWorkStatus(goal, projection) === 'in_progress')
       return { action: 'continue', reason: progress + 'independent execution still needs attention. Inspect its original responsibility.' }
     return goalResultProgress(progress, goal, source, lastGoalResultCheck, projection)
@@ -85,6 +87,10 @@ export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskS
   if (goal.status === 'in_review' && !hasUnresolvedIndependentGoalWork(goal)) {
     return goalResultProgress(prefix, goal, source, lastGoalResultCheck)
   }
+  if (goal.alignment.boundaries?.length) return { action: 'continue', reason: prefix + 'Explore the confirmed direction.',
+    continuation: renderAmuxProtocol('goal-task', 'explore', { original: JSON.stringify({
+      schema: 'agentmux.goal-exploration.v1', goalId: goal.id, alignmentRevision: source.alignmentRevision, boundaries: goal.alignment.boundaries
+    }) }) }
   return { action: 'continue', reason: prefix + `confirmed scope r${source.alignmentRevision}; source checked.` }
 }
 
@@ -121,28 +127,54 @@ function goalResultProgress(prefix: string, goal: GoalProgressRecord, source: Go
       goal: source.goalId, revision: String(source.alignmentRevision),
       original: JSON.stringify({ schema: 'agentmux.goal-result-check.v1', goalId: source.goalId,
         workRound: source.workRound ?? 0, alignmentRevision: source.alignmentRevision, planRevision: projection?.revision,
-        basis: goalResultCheck, submissionId: result?.submissionId, criterionIds })
+        basis: goalResultCheck, submissionId: result?.submissionId, criterionIds, boundaries: goal.alignment?.boundaries })
     }) }
 }
 
-const priority: Record<GoalTicketStep['kind'], number> = {
+type Intervention = { kind: 'recover' | 'inspect-input' | 'inspect-report'; phase: string; workerRunId: string; delegationOperationId: string; basis?: GoalResponsibilityObservation['executions'][number]['basis'] }
+
+function executionFeedback(observation: GoalResponsibilityObservation | undefined, goal: GoalProgressRecord) {
+  const actions = new Map<string, Intervention>()
+  if (!observation || observation.scope !== demandResponsibilityScope(goal)) return actions
+  for (const row of observation.executions) {
+    const ref = row.execution
+    if (ref.kind !== 'delegation' || 'target' in ref) continue
+    const kind = row.phase === 'report-review' ? 'inspect-report'
+      : row.binding !== 'confirmed' ? 'inspect-input'
+      : row.phase === 'ended' || row.alert === 'error' || row.phase === 'stalled' || row.phase === 'needs-input' ? 'recover'
+      : row.phase === 'unknown' ? 'inspect-input' : undefined
+    if (kind) actions.set(JSON.stringify([ref.operationId, ref.hostId, ref.agentSessionId, ref.runId]), {
+      kind, phase: row.phase, workerRunId: ref.runId, delegationOperationId: ref.operationId,
+      ...(kind === 'recover' && row.phase !== 'ended' ? { basis: row.basis } : {}) })
+  }
+  return actions
+}
+
+const priority: Record<GoalTicketStep['kind'] | Intervention['kind'], number> = {
+  'inspect-report': 0, recover: 3, 'inspect-input': 7,
   collect: 0, 'inspect-review': 1, review: 2, rework: 3, reconcile: 4, dispatch: 5, assign: 6, claim: 7, observe: 8, wait: 9,
 }
 
 /** Freeze only references from the qualifying snapshot. Keep plan order and identify one first action. */
-function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projection: GoalPlanProjection, source: GoalSource, supervisorHostId?: string): GoalProgressDecision {
+function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projection: GoalPlanProjection, source: GoalSource, supervisorHostId?: string,
+  observation?: GoalResponsibilityObservation, lastRecovery?: string): GoalProgressDecision {
+  const feedback = executionFeedback(observation, goal)
   const latest = latestDemandProgress(goal)
   const nodes = projection.nodes.flatMap(item => {
-    let next = goalTicketStep(goal, item, latest)
+    let next: GoalTicketStep | Intervention | undefined = goalTicketStep(goal, item, latest)
     if (!next) return []
     const attempt = item.delegation
+    if (attempt && (next.kind === 'observe' || next.kind === 'wait' && next.phase !== 'handed-off')) {
+      const observed = feedback.get(JSON.stringify([attempt.operationId, delegationWorkerHostId(attempt), attempt.workerAgentSessionId, attempt.workerRunId]))
+      if (observed && (next.kind === 'observe' || observed.phase === 'ended' || observed.kind === 'inspect-report')) next = observed
+    }
     if (next.kind === 'dispatch' || next.kind === 'rework') {
       const worker = item.node.executor ?? (attempt && { hostId: delegationWorkerHostId(attempt), agentSessionId: attempt.workerAgentSessionId })
       if (!worker || typeof goal.supervisorSessionId !== 'string' || !supervisorHostId ||
           !goalAllowsDelegation(goal, { hostId: supervisorHostId, agentSessionId: goal.supervisorSessionId }, worker))
         next = { kind: 'assign' }
     }
-    return [{ id: item.node.id, state: item.state, executor: item.node.executor, unknown: item.unknown, next,
+    return [{ id: item.node.id, state: item.state, executor: item.node.executor, unknown: item.unknown, next, ...(item.recheck ? { recheck: item.recheck } : {}),
       attempt: attempt ? { delegationOperationId: attempt.operationId, sourceMessageId: attempt.sourceMessageId,
         threadId: attempt.threadId, workerHostId: delegationWorkerHostId(attempt), workerAgentSessionId: attempt.workerAgentSessionId } : null }]
   })
@@ -152,7 +184,17 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
       ? `remaining nodes wait on cancelled dependencies (${waiting.join(', ')}). Revise the plan to move them.`
       : 'No active Tickets. Review the original plan.') }
   }
-  const first = nodes.reduce((a, b) => priority[a.next.kind] <= priority[b.next.kind] ? a : b)
+  // A confirmed recovery request must not keep winning over independent ready work.
+  const recoveries = nodes.filter(item => item.next.kind === 'recover')
+  const goalRecoveryCheck = recoveries.length ? createHash('sha256').update(JSON.stringify([source.goalId, source.workRound ?? 0,
+    source.alignmentRevision, recoveries.map(item => JSON.stringify([item.id, item.next])).sort()
+  ])).digest('hex') : undefined
+  const available = goalRecoveryCheck && goalRecoveryCheck === lastRecovery
+    ? nodes.filter(item => item.next.kind !== 'recover' && item.next.kind !== 'wait') : nodes
+  if (!available.length)
+    return { action: 'pause', pauseReason: 'goal-wait', reason: prefix + 'Recovery requested for Ticket ' + recoveries[0]!.id +
+      '. Inspect the original attempt, recover its Session or explicitly transfer responsibility. Independent work resumes on change.' }
+  const first = available.reduce((a, b) => priority[a.next.kind] <= priority[b.next.kind] ? a : b)
   if (first.next.kind === 'wait') return { action: 'pause', pauseReason: 'goal-wait',
     reason: prefix + `Supervisor confirmed ${first.next.phase} for Ticket ${first.id}. Inspect progress ${first.next.operationId}.` }
   const parts = ['ready', 'changes', 'working', 'review', 'unknown'].flatMap(state => {
@@ -160,11 +202,11 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
     return ids.length ? [state + ': ' + ids.join(', ')] : []
   })
   const unknown = nodes.some(item => item.state === 'unknown')
-  return { action: 'continue', reason: prefix + parts.join('; ') + '.' +
+  return { action: 'continue', ...(goalRecoveryCheck ? { goalRecoveryCheck } : {}), reason: prefix + parts.join('; ') + '.' +
     (unknown ? ' Reconcile unknown nodes from their original delegation receipts before acting on them.' : ''),
     continuation: renderAmuxProtocol('goal-task', 'continuation', {
       goal: source.goalId, revision: String(source.alignmentRevision),
       original: JSON.stringify({ schema: 'agentmux.goal-plan-continuation.v1', goalId: source.goalId,
-        alignmentRevision: source.alignmentRevision, planRevision: projection.revision, first: { id: first.id, kind: first.next.kind }, nodes })
+        alignmentRevision: source.alignmentRevision, planRevision: projection.revision, boundaries: goal.alignment?.boundaries, first: { id: first.id, kind: first.next.kind }, nodes })
     }) }
 }

@@ -7,7 +7,10 @@ export type DemandCriterion = { id: string; text: string }
 export function deriveBoundGoalId(runtimeId: string, namespace: string, creationOperationId: string): string {
   return deriveObjectId('agentmux.goal-root.v1', JSON.stringify([runtimeId, namespace, creationOperationId]))
 }
+/** Directional examples are preserved alongside their ordinary signable criteria. */
+export type GoalBoundary = { id: string; is?: string; isNot?: string }
 export type DemandAlignmentProposal = {
+  boundaries?: GoalBoundary[]
   summary: string
   criteria: DemandCriterion[]
   openQuestions: string[]
@@ -15,6 +18,13 @@ export type DemandAlignmentProposal = {
 export type DemandAlignmentConfirmer =
   | { kind: 'agent'; id: string; hostId: string; runtimeId: string }
   | { kind: 'user' | 'device'; id: string }
+export type DemandAlignmentInput = DemandAlignmentProposal | {
+  summary: string
+  boundaries: GoalBoundary[]
+  criteria?: DemandAlignmentProposal['criteria']
+  openQuestions?: string[]
+}
+
 export type DemandAlignment = DemandAlignmentProposal & {
   revision: number
   confirmedAt: number | null
@@ -258,19 +268,40 @@ function texts(value: unknown, label: string): string[] {
 }
 
 export function parseAlignmentProposal(value: unknown): DemandAlignmentProposal {
-  const source = record(value, 'alignment', ['summary', 'criteria', 'openQuestions'])
-  if (!Array.isArray(source.criteria)) throw new Error('alignment.criteria must be an array')
-  const criteria = source.criteria.map((value, index) => {
+  const source = record(value, 'alignment', ['summary'], ['criteria', 'openQuestions', 'boundaries'])
+  const directional = source.boundaries !== undefined
+  const raw = directional && source.criteria === undefined ? [] : source.criteria
+  if (!Array.isArray(raw)) throw new Error('alignment.criteria must be an array')
+  const criteria = raw.map((value, index) => {
     const entry = record(value, `alignment.criteria[${index}]`, ['id', 'text'])
     return { id: text(entry.id, 'criterion.id'), text: text(entry.text, 'criterion.text') }
   })
   if (new Set(criteria.map(entry => entry.id)).size !== criteria.length) throw new Error('alignment criteria IDs must be unique')
-  return { summary: text(source.summary, 'alignment.summary'), criteria, openQuestions: texts(source.openQuestions, 'alignment.openQuestions') }
+  const openQuestions = directional && source.openQuestions === undefined ? [] : texts(source.openQuestions, 'alignment.openQuestions')
+  const summary = text(source.summary, 'alignment.summary')
+  if (!directional) return { summary, criteria, openQuestions }
+  if (!Array.isArray(source.boundaries) || !source.boundaries.length) throw new Error('Give at least one Goal boundary.')
+  const byId = new Map(criteria.map(c => [c.id, c.text]))
+  const seen = new Set<string>()
+  const boundaries = source.boundaries.map(value => {
+    const entry = record(value, 'Goal boundary', ['id'], ['is', 'isNot'])
+    const id = text(entry.id, 'boundary.id')
+    const yes = entry.is === undefined ? undefined : text(entry.is, 'boundary.is')
+    const no = entry.isNot === undefined ? undefined : text(entry.isNot, 'boundary.isNot')
+    if (seen.has(id) || (!yes && !no)) throw new Error('Each distinct Goal boundary needs an example or counterexample.')
+    seen.add(id)
+    // The existing Ticket, message and review protocols sign the entire statement. Never parse it back.
+    const statement = [yes && 'Seek ' + JSON.stringify(yes), no && 'Avoid ' + JSON.stringify(no)].filter(Boolean).join(' · ')
+    if (byId.has(id) && byId.get(id) !== statement) throw new Error('A Goal boundary conflicts with a different criterion. Keep distinct IDs.')
+    if (!byId.has(id)) criteria.push({ id, text: statement })
+    return { id, ...(yes ? { is: yes } : {}), ...(no ? { isNot: no } : {}) }
+  })
+  return { summary, criteria, openQuestions, boundaries }
 }
 
 export function parseAlignment(value: unknown): DemandAlignment {
-  const source = record(value, 'alignment', ['summary', 'criteria', 'openQuestions', 'revision', 'confirmedAt'], ['confirmedBy'])
-  const proposal = parseAlignmentProposal({ summary: source.summary, criteria: source.criteria, openQuestions: source.openQuestions })
+  const source = record(value, 'alignment', ['summary', 'criteria', 'openQuestions', 'revision', 'confirmedAt'], ['confirmedBy', 'boundaries'])
+  const proposal = parseAlignmentProposal({ summary: source.summary, criteria: source.criteria, openQuestions: source.openQuestions, ...(source.boundaries === undefined ? {} : { boundaries: source.boundaries }) })
   const result: DemandAlignment = { ...proposal, revision: revision(source.revision, 'alignment.revision'), confirmedAt: acknowledgement(source.confirmedAt, 'alignment.confirmedAt') }
   if (source.confirmedBy !== undefined) {
     const actor = record(source.confirmedBy, 'alignment confirmer', ['kind', 'id'], ['hostId', 'runtimeId'])

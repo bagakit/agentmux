@@ -115,6 +115,22 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       assertAuthorized(goal)
       const revision = (input as GoalDelegationParamsMap['goal.plan.revise']).revision
       const saved = goal.plan?.history.find(entry => entry.operationId === revision.operationId)
+      const target = revision.recheck
+      let ended
+      if (!saved && (target?.kind === 'execution-ended' || target?.kind === 'takeover')) {
+        const attempt = goal.delegations?.find(item => item.planNodeId === target.nodeId && item.operationId === target.delegationOperationId)
+        if (target.kind === 'takeover' && authority.actor.kind === 'agent')
+          throw new AgentMuxError('Only a person can explicitly transfer an unresolved execution.', 'CONTROL_PERMISSION_DENIED')
+        if (attempt?.linkedAt && attempt.workerRunId === target.workerRunId) {
+          const original = await this.observeDelegation(goal.id, attempt, context, authority, goal)
+          if (original.recoverableReport)
+            throw new AgentMuxError('The original executor already replied. Recover that report before arranging another attempt.', 'CONTROL_REQUEST_CONFLICT')
+          const run = original.workerRun
+          if (target.kind === 'execution-ended' && !original.unknown && original.communication?.source.delivery.state === 'delivered' &&
+              run?.runId === attempt.workerRunId && (run.state === 'interrupted' || run.state === 'exited'))
+            ended = { delegationOperationId: attempt.operationId, workerRunId: run.runId, state: run.state }
+        }
+      }
       const proposals = saved?.proposals ?? await Promise.all((revision.proposals ?? []).map(async proposal => {
         const attempt = goal.delegations?.find(entry => entry.operationId === proposal.delegationOperationId)
         if (!attempt?.linkedAt) throw new AgentMuxError('The original Ticket proposal attempt is unconfirmed.', 'CONTROL_UNAVAILABLE')
@@ -133,7 +149,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       }))
       await context.assertCurrent?.()
       await this.demands.revisePlan(input.goalId, revision,
-        { ...authority.actor, ...(authority.hostId ? { hostId: authority.hostId } : {}), ...(authority.runtimeId ? { runtimeId: authority.runtimeId } : {}) }, proposals, assertAuthorized)
+        { ...authority.actor, ...(authority.hostId ? { hostId: authority.hostId } : {}), ...(authority.runtimeId ? { runtimeId: authority.runtimeId } : {}) }, proposals, assertAuthorized, ended)
     }
     if (method === 'goal.plan.review') {
       // The store refuses the node's own executor; any other admitted Agent or person may review.

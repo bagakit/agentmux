@@ -7,7 +7,7 @@ import type { DemandProgress } from './responsibility.js'
 import type { DemandDelegation } from './delegations.js'
 import type { DemandCreationOrigin, DemandParticipation, DemandParticipationSource } from './collaboration.js'
 import type { DemandContentReference } from './content-references.js'
-import type { DemandAlignment, DemandAlignmentProposal, DemandGrounding, DemandGroundingProposal } from './goals.js'
+import type { DemandAlignment, DemandAlignmentInput, DemandGrounding, DemandGroundingProposal } from './goals.js'
 import type { GoalPlan } from './goal-plan.js'
 
 export const DEMAND_STORE_SCHEMA = 'agentmux.demand-store.v1' as const
@@ -167,7 +167,7 @@ export type CreateDemandInput = {
 export type UpdateDemandInput = Partial<Pick<
   Demand,
   'title' | 'description' | 'status' | 'priority' | 'projectId' | 'projectName' | 'assigneeSessionIds' | 'supervisorSessionId' | 'sessionIds' | 'tags' | 'plannedStartAt' | 'targetAt' | 'parentDemandId' | 'phaseIndex' | 'contentRefs'
->> & { alignment?: DemandAlignmentProposal; grounding?: DemandGroundingProposal }
+>> & { alignment?: DemandAlignmentInput; grounding?: DemandGroundingProposal }
 
 export type DemandCreateOptions = {
   goalOwner?: { runtimeId: string; namespace: string }
