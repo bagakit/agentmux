@@ -21,7 +21,9 @@ const managedReleases = new Map<string, 'direct' | 'resume-only' | 'materialized
   ['0.165.0', 'resume-only'],
   ['0.171.0', 'materialized-history'],
   ['0.172.0', 'materialized-history'],
-  ['0.174.0', 'materialized-history']
+  ['0.174.0', 'materialized-history'],
+  ['0.177.1', 'materialized-history'],
+  ['0.177.4', 'materialized-history']
 ])
 export const readCodexManagedLaunchRelease: NonNullable<AgentProvider['readManagedLaunchRelease']> = async (command, env, workspacePath) => {
   const version = await runProcess(command, ['--version'], { env, cwd: workspacePath, timeoutMs: 2_000, maxOutputBytes: 4096 }).catch(() => null)
