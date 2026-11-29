@@ -7,7 +7,7 @@ import type { Terminal as BrowserTerminal } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RuntimeEvent, SessionAttachResult, SessionSnapshot } from '../src/shared/contracts'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
-import { AgentMuxClient, AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxMemoryAgentSessionStore, type AgentMuxRunAttachment } from '@agentmux/core'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { recoverTerminalRetainedOutput, terminalHistoryBoundary, TERMINAL_REPLAY_BATCH_BYTES } from '@agentmux/client-ui/terminal/replay'
 import type { SessionReplayResult } from '../src/shared/contracts'
@@ -217,7 +217,7 @@ function controllerFixture(readRunReplay: ReturnType<typeof vi.fn>) {
   })
   return { controller,client,key }
 }
-function replay(data: string | Uint8Array, afterByte: number, firstByte = 0): SessionReplayResult & {run: {runId:string}} {
+function replay(data: string | Uint8Array, afterByte: number, firstByte = 0): Pick<AgentMuxRunAttachment, 'replay' | 'gap'> & {run: {runId:string}} {
   const startByte = Math.max(afterByte, firstByte)
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
   return { run: control.run, gap: afterByte < firstByte ? { requestedAfterByte: afterByte, firstAvailableByte: firstByte } : null,

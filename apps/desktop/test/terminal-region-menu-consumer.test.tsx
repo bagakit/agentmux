@@ -51,7 +51,7 @@ let copy: MockInstance<typeof api.ui.writeClipboardText>
 function attachment(session: SessionSnapshot): SessionAttachResult {
   return { attachmentId: `attachment-${session.control.run.runId}`, session: { ...session, latestOutputBytes: output.length },
     currentSize: { cols: 80, rows: 24 }, resizeRevision: 0, terminal: { type: 'unknown', reason: 'origin_unknown' }, gap: null,
-    replay: [{ type: 'data', runId: session.control.run.runId, data: output, dataBytes: new TextEncoder().encode(output), startByte: 0, endByte: output.length }] }
+    replay: [{ type: 'data', runId: session.control.run.runId, dataBytes: new TextEncoder().encode(output), startByte: 0, endByte: output.length }] }
 }
 function scene(session: SessionSnapshot, readOnly = false, standalone = false, visible = true): ReactNode {
   const terminal = <TerminalView session={session} themeId="graphite" interactiveResize={false} visible={visible} autoFocus={false}

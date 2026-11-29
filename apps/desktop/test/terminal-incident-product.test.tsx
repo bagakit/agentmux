@@ -112,7 +112,7 @@ async function inspect(regionId = origin.regionId) {
 function replay(data: string): SessionAttachResult {
   return { attachmentId: 'observed-attachment', session: { ...session, latestOutputBytes: data.length }, currentSize: { cols: 80, rows: 24 }, gap: null,
     terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
-    replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0, endByte: data.length, data, dataBytes: new TextEncoder().encode(data) }] }
+    replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0, endByte: data.length, dataBytes: new TextEncoder().encode(data) }] }
 }
 async function render(current: SessionSnapshot = session, props: { autoFocus?: boolean; visible?: boolean; readOnly?: boolean; regionId?: string } = {}) {
   await act(async () => root.render(createElement(TerminalView, { session: current, themeId: 'graphite',

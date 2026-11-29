@@ -63,7 +63,7 @@ function replay(data: string): SessionAttachResult {
   return {
     attachmentId: 'observed-attachment', session: { ...session, latestOutputBytes: dataBytes.length },
     currentSize: { cols: 80, rows: 24 }, gap: null, terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
-    replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0, endByte: dataBytes.length, data, dataBytes }]
+    replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0, endByte: dataBytes.length, dataBytes }]
   }
 }
 async function render(current: SessionSnapshot = session, props: { visible?: boolean; readOnly?: boolean; regionId?: string } = {}) {

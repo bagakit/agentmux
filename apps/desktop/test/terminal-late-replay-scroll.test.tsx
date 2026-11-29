@@ -134,7 +134,7 @@ function replayAttachment(data: string): SessionAttachResult {
     terminal: { type: 'unknown', reason: 'origin_unknown' },
     resizeRevision: 0, gap: null,
     replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0,
-      endByte: dataBytes.byteLength, dataBytes, data }]
+      endByte: dataBytes.byteLength, dataBytes }]
   }
 }
 const linkOrigin = { workspaceId: 'workspace', tabGroupId: 'group', tabId: 'tab', regionId: 'region' }

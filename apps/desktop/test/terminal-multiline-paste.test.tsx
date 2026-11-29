@@ -72,7 +72,7 @@ function snapshot(current: SessionSnapshot): SessionAttachResult {
     currentSize: { cols: 80, rows: 24 }, gap: { requestedAfterByte: 0, firstAvailableByte },
     terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
     replay: [{ type: 'data', runId: current.control.run.runId, startByte: firstAvailableByte, endByte: firstAvailableByte + data.length,
-      data, dataBytes: new TextEncoder().encode(data) }] }
+      dataBytes: new TextEncoder().encode(data) }] }
 }
 async function render(current: SessionSnapshot, readOnly = false) {
   await act(async () => root.render(createElement(TerminalView, { session: current, readOnly,

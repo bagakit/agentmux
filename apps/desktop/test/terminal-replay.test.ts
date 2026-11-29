@@ -65,8 +65,7 @@ describe('hydrateTerminalReplay', () => {
     const write = vi.fn(async () => reader.abort())
     await expect(recoverTerminalRetainedOutput({
       cursor: 0, throughByte: bytes.length, signal: reader.signal, write,
-      read: async () => ({ gap: null, replay: [{ type: 'data', runId: 'original', startByte: 0,
-        endByte: bytes.length, data: '', dataBytes: bytes }] })
+      read: async () => ({ gap: null, replay: [{ startByte: 0, endByte: bytes.length, dataBytes: bytes }] })
     })).rejects.toMatchObject({ name: 'AbortError' })
     expect(write).toHaveBeenCalledOnce()
   })

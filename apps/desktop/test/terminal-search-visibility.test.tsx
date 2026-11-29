@@ -38,7 +38,7 @@ const replay = {
   attachmentId: 'search-attachment', session, currentSize: grid, gap: null, resizeRevision: 0,
   terminal: { type: 'unknown', reason: 'origin_unknown' },
   replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0,
-    endByte: historyBytes.length, data: history, dataBytes: historyBytes }]
+    endByte: historyBytes.length, dataBytes: historyBytes }]
 } satisfies SessionAttachResult
 
 let root: Root

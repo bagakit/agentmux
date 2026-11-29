@@ -79,7 +79,7 @@ function state(current: SessionSnapshot = session) {
 }
 function replay(data: string, current: SessionSnapshot = session): SessionAttachResult {
   return { attachmentId: 'wheel-attachment', session: current, currentSize: { cols: 80, rows: 24 }, gap: null, terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
-    replay: [{ type: 'data', runId: current.control.run.runId, startByte: 0, endByte: data.length, data, dataBytes: new TextEncoder().encode(data) }] }
+    replay: [{ type: 'data', runId: current.control.run.runId, startByte: 0, endByte: data.length, dataBytes: new TextEncoder().encode(data) }] }
 }
 async function render(current: SessionSnapshot = session) {
   await act(async () => root.render(createElement(TerminalView, { session: current,

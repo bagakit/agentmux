@@ -49,7 +49,7 @@ function attachment(seed: string, tail = '', throughByte = fence, resizes: Agent
       size: { cols: 80, rows: 24 }, restoreSize: { cols: 80, rows: 24 }, historyPolicy: { status: 'observed' as const, scrollbackRows: 10_000 }, restoreScrollbackRows: null, resizeAfterRestoreBytes: 0 },
       restoreBytes: encoder.encode(seed), resizes },
     replay: bytes.length ? [{ type: 'data', runId: session.control.run.runId, startByte: throughByte,
-      endByte: latestOutputBytes, dataBytes: bytes, data: tail }] : [] }
+      endByte: latestOutputBytes, dataBytes: bytes }] : [] }
 }
 function snapshot(value: SessionAttachResult): RuntimeEvent {
   return { type: 'core', hostId: 'local', event: { type: 'terminal-snapshot', afterByte: fence,
@@ -526,7 +526,7 @@ it.each(['ahead', 'unknown', 'late-resize'] as const)('live reconnect retains it
   if (cause === 'unknown') {
     const raw = encoder.encode(history + 'old-tail')
     first.terminal = { type: 'unknown', reason: 'origin_unknown' }
-    first.replay = [{ type: 'data', runId: session.id, startByte: 0, endByte: raw.length, dataBytes: raw, data: history + 'old-tail' }]
+    first.replay = [{ type: 'data', runId: session.id, startByte: 0, endByte: raw.length, dataBytes: raw }]
     first.session = { ...first.session, latestOutputBytes: raw.length }
   }
   const terminal = await ready(first)

@@ -159,7 +159,7 @@ beforeEach(() => {
   })
   fixture.attach.mockResolvedValue({session: { ...session, latestOutputBytes: 1 }, attachmentId:'retained-attachment',currentSize:{cols:80,rows:24},gap:null,
     terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
-    replay:[{type: 'data', runId: session.control.run.runId, startByte:0,endByte:1,data:'',dataBytes:new Uint8Array([0xe4])}]} satisfies SessionAttachResult)
+    replay:[{type: 'data', runId: session.control.run.runId, startByte:0,endByte:1,dataBytes:new Uint8Array([0xe4])}]} satisfies SessionAttachResult)
   fixture.historyPage.mockResolvedValue({agentSessionId:session.id,source:{providerId:'codex',nativeSessionId:'native-main'},
     items:[{id:'history-entry',kind:'assistant-message',contentParts:[{kind:'text',text:'Persisted conversation entry'}]}],nextCursor:null})
   fixture.detach.mockResolvedValue(undefined);fixture.write.mockResolvedValue(undefined)
@@ -186,7 +186,7 @@ it.each(['normal', 'alternate', 'Runtime gap', 'retained read failure', 'line bo
     fixture.attach.mockResolvedValue({ session: { ...session, latestOutputBytes: startByte + dataBytes.length }, attachmentId: 'retained-attachment', currentSize: { cols: 80, rows: 24 },
       terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
       gap: state === 'Runtime gap' ? { requestedAfterByte: 0, firstAvailableByte: startByte } : null,
-      replay: [{ type: 'data', runId: session.control.run.runId, startByte, endByte: startByte + dataBytes.length, data: output, dataBytes }] } satisfies SessionAttachResult)
+      replay: [{ type: 'data', runId: session.control.run.runId, startByte, endByte: startByte + dataBytes.length, dataBytes }] } satisfies SessionAttachResult)
     await act(async () => root.render(<SessionPane sessionId={session.id} surfaceKind="agent" interactiveResize={false} visible
       linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'group', tabId: 'tab', regionId: 'region' }} />))
     await terminalReady()

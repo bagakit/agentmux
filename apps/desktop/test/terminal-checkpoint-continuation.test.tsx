@@ -104,7 +104,7 @@ function state(current: SessionSnapshot = session) {
 }
 function replay(data: string, current: SessionSnapshot = session): SessionAttachResult {
   return { attachmentId: 'wheel-attachment', session: current, currentSize: { cols: 80, rows: 24 }, gap: null, terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
-    replay: [{ type: 'data', runId: current.control.run.runId, startByte: 0, endByte: data.length, data, dataBytes: new TextEncoder().encode(data) }] }
+    replay: [{ type: 'data', runId: current.control.run.runId, startByte: 0, endByte: data.length, dataBytes: new TextEncoder().encode(data) }] }
 }
 async function render(current: SessionSnapshot = session, visible = true, linkOrigin = origin, sessionSource?: TerminalSessionSource) {
   await act(async () => root.render(createElement(TerminalView, { session: current,
@@ -150,7 +150,7 @@ function continuation(seed: string, tail = '', resizes: Extract<AgentMuxTerminal
     terminal:{type:'basic-vt',checkpoint:{runId:session.control.run.runId,throughByte:fence,resizeRevision:3,size:{cols:80,rows:24},
       restoreSize:{cols:80,rows:24},restoreScrollbackRows:null,resizeAfterRestoreBytes:0,historyPolicy:{status:'observed',scrollbackRows:10_000}},
       restoreBytes:encoder.encode(seed),resizes},
-    replay:dataBytes.length ? [{type:'data',runId:session.control.run.runId,startByte:fence,endByte,dataBytes,data:tail}] : []
+    replay:dataBytes.length ? [{type:'data',runId:session.control.run.runId,startByte:fence,endByte,dataBytes}] : []
   }
 }
 function output(startByte: number, data: string): RuntimeEvent {
@@ -811,7 +811,7 @@ it('actual retained backfill writer reports history and preserves the original c
   const terminal = await ready(continuation('seed'))
   const instance = observed.mock.calls[0]![3].instanceId
   const history = encoder.encode('GAP')
-  const read = vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: [{ type: 'data', runId: 'wheel-run', startByte: fence, endByte: fence + 3, data: 'GAP', dataBytes: history }], gap: null })
+  const read = vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: [{ type: 'data', runId: 'wheel-run', startByte: fence, endByte: fence + 3, dataBytes: history }], gap: null })
   await delivered(output(fence + 3, 'LIVE'))
   expect(read).toHaveBeenCalledExactlyOnceWith('wheel-attachment', fence)
   expect(contents(terminal)).toContain('seedGAPLIVE')

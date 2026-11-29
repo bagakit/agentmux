@@ -149,7 +149,7 @@ beforeEach(() => {
   })
   fixture.attach.mockResolvedValue({session: { ...session, latestOutputBytes: 1 }, attachmentId:'retained-attachment',currentSize:{cols:80,rows:24},gap:null,
     terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
-    replay:[{type: 'data', runId: session.control.run.runId, startByte:0,endByte:1,data:'',dataBytes:new Uint8Array([0xe4])}]} satisfies SessionAttachResult)
+    replay:[{type: 'data', runId: session.control.run.runId, startByte:0,endByte:1,dataBytes:new Uint8Array([0xe4])}]} satisfies SessionAttachResult)
   fixture.historyPage.mockResolvedValue({agentSessionId:session.id,source:{providerId:'codex',nativeSessionId:'native-main'},
     items:[{id:'history-entry',kind:'assistant-message',contentParts:[{kind:'text',text:'Persisted conversation entry'}]}],nextCursor:null})
   fixture.detach.mockResolvedValue(undefined);fixture.write.mockResolvedValue(undefined)

@@ -84,7 +84,7 @@ function surfaceState(current: SessionSnapshot = session, regionId = origin.regi
 function replay(data: string): SessionAttachResult {
   return { attachmentId: 'observed-attachment', session, currentSize: { cols: 80, rows: 24 }, gap: null,
     terminal: { type: 'unknown', reason: 'origin_unknown' }, resizeRevision: 0,
-    replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0, endByte: data.length, data, dataBytes: new TextEncoder().encode(data) }] }
+    replay: [{ type: 'data', runId: session.control.run.runId, startByte: 0, endByte: data.length, dataBytes: new TextEncoder().encode(data) }] }
 }
 const lines = Array.from({ length: 600 }, (_, i) => `private-${i}\r\n`).join('')
 
