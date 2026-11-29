@@ -36,6 +36,7 @@
     "cli-imports": "packages/core/test/cli-module-graph.test.ts",
     "cold-cli-history": "packages/core/test/cli-native-history-import-boundary.test.ts",
     "conversation-background-admission": "packages/core/test/conversation-background-reading.test.ts",
+    "a2a-inbox-handled": "packages/core/test/a2a-inbox-handled.test.ts",
     "a2a-idle-retry": "packages/core/test/a2a-initial-idle.test.ts",
     "a2a-pending-receipt": "packages/core/test/a2a-resumed-inbox.test.ts",
     "a2a-managed-identity": "packages/core/test/a2a-route-identity.test.ts",
@@ -109,6 +110,7 @@
       "conversation-background-admission",
       "a2a-idle-retry",
       "a2a-pending-receipt",
+      "a2a-inbox-handled",
       "browser-export-identity",
       "ticket-source-reads",
       "executor-inventory-cost",
@@ -170,6 +172,7 @@
       "cold-cli-history",
       "a2a-idle-retry",
       "a2a-pending-receipt",
+      "a2a-inbox-handled",
       "browser-export-identity",
       "exact-name-history",
       "ticket-workflow-review",
@@ -180,6 +183,7 @@
       "session-metadata-cas",
       "foreground-human-input-receipts",
       "reader-release",
+      "a2a-inbox-handled",
       "independent-live-conversation",
       "native-receipt-lifetime",
       "local-input-reader-isolation",
@@ -189,5 +193,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "185aafafb1851ea49cab1eaf4e8d77853d415c024529e9c810f07a73166530dc"
+  "revision": "7805f4d978bd95088ce9ecb1768ac801c4b31621640302a16901c556bd575f80"
 }

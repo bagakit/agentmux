@@ -115,6 +115,20 @@ async function fixture(selected = false) {
     idle: () => { availableIdle = true }, loseNative: () => { unknownNative = true }, refuseNative: () => { refuseNative = true } }
 }
 
+it('allows a handled selection only after confirmed semantic resume and retains both Run identities', async () => {
+  const f = await fixture()
+  await f.append('historical')
+  const resumed = await f.resume()
+  const current = (await f.store.readMetadata('recipient'))!
+  const authorized = sessionSemanticResumeSourceRuns(current)
+  expect(authorized).toContain(f.old.run.runId)
+  const receipt = await f.queue.markInboxHandled({ consumerId: 'recipient', readerRun: resumed.run,
+    messageIds: ['historical'], operationId: 'resolved' }, async () => ({ sourceRuns: authorized }), async () => false)
+  expect(receipt.readerRun).toEqual(resumed.run)
+  expect((await f.queue.readByMessageId('historical'))?.envelope.recipientRunId).toBe(f.old.run.runId)
+  expect(await f.queue.hasPendingNotification('recipient')).toBe(false)
+})
+
 it('source CLI freezes a new explicit notification on the resumed persistent recipient and reads it without changing the historical message', async () => {
   const f = await fixture(), original = await f.append('historical-a'), resumed = await f.resume()
   const result = await f.cli(['message', 'notify', '--host', 'local', '--message-id', 'historical-a', '--operation-id', 'explicit-on-b'])

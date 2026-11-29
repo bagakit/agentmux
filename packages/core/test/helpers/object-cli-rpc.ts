@@ -184,6 +184,7 @@ export function objectCliSeedFixtures(input: string): Record<string, string[]> {
     'git.review': ['--workspace','W','--host','local','--workspace-path','/fixture','--url','https://review.example/team/project/request/9'],
     'git.compare': ['--workspace','W','--host','local','--workspace-path','/fixture','--base','main','--target','feature','--mode','merge-base'],
     'goal.activity.inspect': ['--goal', ids.goal, '--operation-id', 'ACTIVITY'],
+    'message.inbox.handled': ['--message-id', 'MID', '--operation-id', 'OP'], 'message.inbox.handled.inspect': ['--operation-id', 'OP'],
     'message.inbox.check': ['--limit', '5'], 'message.inbox.ack': ['--generation', '3', '--reader-run', 'RUN'],
     'message.read': ['--operation-id', 'ORIGINAL', '--host', 'local'],
     'message.ls': ['--direction', 'incoming', '--host', 'local', '--participant', 'SESSION'],

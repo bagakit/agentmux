@@ -135,7 +135,8 @@ async function fixture(lostAcknowledgement = false) {
   const control = await connection(recipient.endpoint, recipientStored.nativeActor!.token); cleanups.push(async () => control.dispose())
   const userEnvironment = { ...env, AGENTMUX_RPC_ENDPOINT: 'unix://' + server.path }
   const cliEnvironment = { ...userEnvironment, AGENTMUX_AGENT_SESSION_ID: 'sender', AGENTMUX_AGENT_CAPABILITY: sender.capability }
-  const cli = async (args: string[]) => { const result = await runCompiledObjectCli(args, cliEnvironment); expect(result.code, result.stdout + result.stderr).toBe(0); return JSON.parse(result.stdout).result }
+  const recipientEnvironment = { ...userEnvironment, AGENTMUX_AGENT_SESSION_ID: 'recipient', AGENTMUX_AGENT_CAPABILITY: recipient.capability }
+  const cli = async (args: string[], asRecipient = false) => { const result = await runCompiledObjectCli(args, asRecipient ? recipientEnvironment : cliEnvironment); expect(result.code, result.stdout + result.stderr).toBe(0); return JSON.parse(result.stdout).result }
   const requests = async () => (await readFile(join(root, 'recipient-requests.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))
   return { root, store, cli, managedCli: (args: string[]) => runCompiledObjectCli(args, cliEnvironment), humanCli: (args: string[]) => runCompiledObjectCli(args, userEnvironment), requests, control, events, session: sessions[1]!, identity,
     get client() { return client }, queue: new core.DurableAgentMuxMessageQueue(join(root, 'messages.ndjson')),
@@ -190,6 +191,44 @@ describe('A2A references through actual private Runtime and public CLI', () => {
     const after = await h.client.statusAgent('recipient')
     expect(after.run.runId).toBe(before.run.runId); expect(after.run.pid).toBe(before.run.pid); expect(after.run.acceptedInputBytes).toBe(before.run.acceptedInputBytes)
     await proof({ scenario: 'idle-coalescing-and-reopen', originalIds: sent.map(receipt => receipt.messageId), original: original?.notification, before: before.run, after: after.run, wire, requests: requests.length, restoredNotification: (await h.client.readMessage({ messageId: 'original-0' }))?.notification, bodyAfterReopen: (await h.client.readMessage({ messageId: 'original-0' }))?.envelope.body, originalBody: bodies[0] })
+  }, 45_000)
+
+  it.each([true, false])('keeps handled MIDs out of actual native input across reopen (all handled %s)', async all => {
+    const h = await fixture()
+    const send = (id: string) => h.cli(['agent', 'send', '--to-session', 'recipient', '--message-id', id, '--text', 'Original ' + id])
+    const recipient = (args: string[]) => h.cli(['message', ...args], true)
+    const before = await h.client.statusAgent('recipient')
+    for (const id of ['first', 'middle', 'last']) {
+      await send(id)
+      expect((await recipient(['read', '--message-id', id])).message.envelope.body).toBe('Original ' + id)
+    }
+    expect((await h.managedCli(['message', 'inbox', 'handled', '--message-id', 'first'])).code).toBe(1)
+    expect((await h.humanCli(['message', 'inbox', 'handled', '--message-id', 'first'])).code).toBe(1)
+    const chosen = all ? ['first', 'middle', 'last'] : ['first', 'last']
+    const receipt = await recipient(['inbox', 'handled', ...chosen.slice().reverse().flatMap(id => ['--message-id', id])])
+    expect(receipt).toMatchObject({ consumerId: 'recipient', readerRun: h.session.run, operationId: expect.any(String),
+      items: chosen.map(messageId => ({ messageId, reminder: 'stopped' })) })
+    expect(await recipient(['inbox', 'handled', 'inspect', '--operation-id', receipt.operationId])).toEqual({ receipt })
+    expect((await recipient(['read', '--message-id', 'first'])).message.notification).toMatchObject({ state: 'automatic-settled', handledAt: receipt.at })
+    expect((await h.cli(['message', 'read', '--message-id', 'first'])).message.notification).not.toHaveProperty('handledAt')
+    expect((await recipient(['ls', '--direction', 'incoming'])).messages.find((m: any) => m.envelope.messageId === 'first').notification.handledAt).toBe(receipt.at)
+    expect(await h.requests()).toEqual([])
+    await h.reopen()
+    await h.control.call('proof/complete')
+    if (all) {
+      expect(await h.queue.hasPendingNotification('recipient')).toBe(false)
+      expect(await h.requests()).toEqual([])
+      await send('later')
+    }
+    const requests = await eventually(h.requests, rows => rows.length > 0)
+    expect(requests).toHaveLength(1)
+    const wire = requests[0].params.input[0].text
+    expect(wire).toContain(all ? 'id="later"' : 'id="middle"')
+    for (const id of chosen) expect(wire).not.toContain('id="' + id + '"')
+    const after = await h.client.statusAgent('recipient')
+    expect([after.run.runId, after.run.pid]).toEqual([before.run.runId, before.run.pid])
+    expect((await h.queue.readByMessageId('first'))?.envelope.body).toBe('Original first')
+    expect(await h.requests()).toHaveLength(1)
   }, 45_000)
 
   it('isolates unknown native input from later messages and actual human terminal input', async () => {
