@@ -33,19 +33,26 @@ export type TelegramMessage = {
 }
 export type TelegramUpdate = { update_id: number; message?: TelegramMessage }
 export const telegramMessageId = (chatId: string, messageId: unknown): string => chatId + ':' + telegramId(messageId)
+/** Ordinary replies may carry a thread number. null means the declared topic cannot be identified. */
+export function telegramTopicId(message: TelegramMessage): number | undefined | null {
+  if (message.is_topic_message === undefined || message.is_topic_message === false) return undefined
+  const id = message.message_thread_id
+  return message.is_topic_message === true && typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : null
+}
 export function telegramMessage(update: TelegramUpdate, config: ConnectionConfig, bot: TelegramUser): VerifiedIngressMessage {
   const message = update.message
   if (!message || !Number.isSafeInteger(update.update_id) || update.update_id < 0) return telegramFailure('TELEGRAM_EVENT_UNSUPPORTED')
   if (!['private', 'group', 'supergroup'].includes(message.chat?.type)) return telegramFailure('TELEGRAM_EVENT_UNSUPPORTED')
   const userId = message.sender_chat ? telegramId(message.sender_chat.id) : telegramId(message.from?.id)
   if (!message.sender_chat && userId === telegramId(bot.id)) return telegramFailure('TELEGRAM_EVENT_OUTSIDE_SCOPE')
-  const chatId = telegramId(message.chat.id), body = message.text ?? message.caption ?? ''
+  const chatId = telegramId(message.chat.id), topicId = telegramTopicId(message), body = message.text ?? message.caption ?? ''
+  if (topicId === null) return telegramFailure('TELEGRAM_IDENTITY_INVALID')
   const mentioned = message.entities?.some(entity => entity.type === 'text_mention' && entity.user?.id === bot.id ||
     entity.type === 'mention' && bot.username && entity.offset >= 0 && entity.length > 0 &&
     body.slice(entity.offset, entity.offset + entity.length).toLowerCase() === '@' + bot.username.toLowerCase())
   const unsupported = typeof message.text !== 'string' || ['photo', 'document', 'audio', 'video', 'voice', 'sticker'].some(field => Object.hasOwn(message, field))
   return { eventId: 'update:' + update.update_id, messageId: telegramMessageId(chatId, message.message_id),
-    externalConversationId: chatId + (message.is_topic_message && message.message_thread_id ? ':' + telegramId(message.message_thread_id) : ''),
+    externalConversationId: topicId === undefined ? chatId : chatId + ':' + topicId,
     actor: { application: { ...config.application }, idType: message.sender_chat ? 'chat_id' : 'user_id', userId },
     conversationKind: message.chat.type === 'private' ? 'direct' : 'group', body, selection: mentioned ? 'mention' : 'message',
     ...(message.reply_to_message ? { replyToMessageId: telegramMessageId(chatId, message.reply_to_message.message_id) } : {}),

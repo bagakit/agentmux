@@ -7,7 +7,7 @@ import type { ChannelStoragePort } from '../../channel-storage.js'
 import { TelegramClient } from './client.js'
 import { TelegramPublicationAdapter } from './publication.js'
 import { createTelegramApi } from './api.js'
-import { telegramConfig, telegramFailure, telegramId, telegramMessage, telegramTarget, type TelegramMessage, type TelegramUpdate, type TelegramUser } from './protocol.js'
+import { telegramConfig, telegramFailure, telegramId, telegramMessage, telegramTarget, telegramTopicId, type TelegramMessage, type TelegramUpdate, type TelegramUser } from './protocol.js'
 
 type Witness = { raw: string; application: ConnectionConfig['application']; signal: AbortSignal; bot: TelegramUser; sourceBoundaryUnconfirmed: boolean }
 const owners = new Set<string>()
@@ -111,7 +111,7 @@ export class TelegramAdapter implements ConnectionAdapter, IngressAuthenticator 
             if (!Number.isSafeInteger(update.update_id) || update.update_id <= previous) return telegramFailure('TELEGRAM_CURSOR_UNCONFIRMED')
             previous = update.update_id
             const raw = JSON.stringify(update), acknowledge = () => save(input.storage(), 'telegram-update-offset', update.update_id + 1)
-            if (!update.message || !update.message.from && !update.message.sender_chat || update.message.from?.id === bot.id) {
+            if (!update.message || !update.message.from && !update.message.sender_chat || update.message.from?.id === bot.id || telegramTopicId(update.message) === null) {
               // Keep exact original protocol disposition before advancing a non-conversation update.
               save(input.storage(), 'telegram-unmapped-update:' + update.update_id, { raw, disposition: update.message ? 'unmapped-message' : 'non-message-update' })
               gaps ||= !!update.message && update.message.from?.id !== bot.id

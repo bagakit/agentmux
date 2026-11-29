@@ -3,7 +3,7 @@ import type { PublicationMapping, PublicationOperation, PublicationReceipt } fro
 import { parsePreparedPublication, type PreparedPublication, type PublicationEffectContext } from '../../publication-wire.js'
 import { publicationPlainText } from '../../publication-plain-text.js'
 import { TelegramClient, type TelegramResponse } from './client.js'
-import { telegramFailure, telegramId, telegramMessageId, telegramTarget, type TelegramMessage } from './protocol.js'
+import { telegramFailure, telegramId, telegramMessageId, telegramTarget, telegramTopicId, type TelegramMessage } from './protocol.js'
 import { createHash } from 'node:crypto'
 
 const acceptsMention = (id: string) => /^[1-9][0-9]{0,15}$/u.test(id) && Number.isSafeInteger(Number(id))
@@ -37,7 +37,7 @@ export function prepareTelegramPublication(operation: Readonly<PublicationOperat
 }
 function failure(response: TelegramResponse): PublicationReceipt {
   const code = response.data.error_code
-  return response.data.ok === false && code === response.status && [400, 401, 403, 404, 429].includes(code)
+  return response.data.ok === false && response.data.result === undefined && code === response.status && [400, 401, 403, 404, 429].includes(code)
     ? { state: 'not-applied', reason: code === 429 ? 'rate-limited' : code === 400 ? 'unsupported-format' : 'platform-rejected' }
     : { state: 'unknown', reason: 'effect-unconfirmed' }
 }
@@ -57,7 +57,7 @@ export class TelegramPublicationAdapter implements PublicationAdapter {
     try { bot = await this.client.identity(config, credential, signal) } catch { return { state: 'not-applied', reason: 'adapter-unavailable' } }
     try {
       const response = await this.client.call(credential, prepared.request.path.slice(1), JSON.parse(prepared.request.body!), signal)
-      if (response.status !== 200 || response.data.ok !== true) {
+      if (response.status !== 200 || response.data.ok !== true || response.data.error_code !== undefined) {
         const receipt = failure(response)
         if (receipt.state === 'not-applied' && receipt.reason === 'rate-limited') context?.reportRateLimit?.({ scopeKey: this.rateLimitScopes(prepared, target).request, observedAt: Date.now(),
           ...(typeof response.data.parameters?.retry_after === 'number' ? { resetSeconds: response.data.parameters.retry_after } : {}) })
@@ -65,7 +65,7 @@ export class TelegramPublicationAdapter implements PublicationAdapter {
       }
       if (prepared.request.path === '/deleteMessage') return mapping && response.data.result === true ? { state: 'confirmed', mapping: { ...mapping } } : { state: 'unknown', reason: 'effect-unconfirmed' }
       const message = response.data.result as TelegramMessage | undefined, address = telegramTarget(target.externalConversationId)
-      if (!message || telegramId(message.chat?.id) !== address.chatId || message.from?.id !== bot.id || address.threadId !== undefined && message.message_thread_id !== address.threadId) return { state: 'unknown', reason: 'effect-unconfirmed' }
+      if (!message || telegramId(message.chat?.id) !== address.chatId || message.from?.id !== bot.id || telegramTopicId(message) !== address.threadId) return { state: 'unknown', reason: 'effect-unconfirmed' }
       const messageId = telegramMessageId(address.chatId, message.message_id)
       if (mapping && mapping.messageId !== messageId) return { state: 'unknown', reason: 'effect-unconfirmed' }
       const expected = prepared.address, parent = message.reply_to_message
