@@ -23,7 +23,7 @@ import { WorkspaceFiles } from '../../desktop/src/main/workspace-files'
 import { SCRATCH_WORKSPACE_ID } from '../../host/src/mote-model'
 import { MobileTopicKnowledge, MobileTopicKnowledgeEditor } from '../src/topics/MobileTopicKnowledge'
 import { getDeviceWorkface, emptyDeviceWorkface, DEVICE_WORKFACE_KEY, DeviceWorkfaceStore } from '../src/recovery/device-workface'
-import { freezeMobileKnowledgeInput, mobileKnowledgeDraftKey } from '../src/recovery/knowledge-drafts'
+import { freezeMobileKnowledgeInput, mobileKnowledgeDraftKey, type MobileKnowledgeDraft } from '../src/recovery/knowledge-drafts'
 import type { MobileKnowledgeReference } from '../src/recovery/presentation-route'
 
 vi.mock('electron', () => ({ nativeImage: { createFromBuffer: () => { throw new Error('Avatar decoding is not consumed by this content-only owner proof.') } } }))
@@ -222,35 +222,50 @@ it('same-key conflict has explicit device recovery preserving both original unkn
   expect(writes(view)).toHaveLength(1)
 })
 
+// Fail the target draft's base page before the IndexedDB commit. The top-level key only publishes its index.
+function failKnowledgeCommit(matches: (draft: MobileKnowledgeDraft) => boolean) {
+  const write = localStorage.setItem.bind(localStorage)
+  const reject = vi.fn(() => { throw new DOMException('Knowledge page quota', 'QuotaExceededError') })
+  const fault = vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
+    if (key.startsWith(DEVICE_WORKFACE_KEY + '/')) {
+      const draft = JSON.parse(bytes)?.knowledgeDrafts?.find((value: MobileKnowledgeDraft) =>
+        value.topicId === topicId && value.entryId === entryId && value.expectedResource?.zonePath === expectedResource.zonePath)
+      if (draft && matches(draft)) {
+        fault.mockRestore()
+        reject()
+      }
+    }
+    write(key, bytes)
+  })
+  return reject
+}
+
 it('a failed frozen-request commit keeps the editor usable and zero Host writes until a new explicit save', async () => {
   const view = await mount(); await view.edit('仍可编辑的原正文')
   await waitFor(() => expect(stored().content).toBe('仍可编辑的原正文'))
-  const write = localStorage.setItem.bind(localStorage)
-  const fault = vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
-    if (key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).knowledgeDrafts?.some((value: any) => value.blockedAttemptId)) throw new Error('request quota')
-    write(key, bytes)
-  })
+  const reject = failKnowledgeCommit(draft => draft.blockedAttemptId !== null)
   await view.save()
   await waitFor(() => expect(view.element.textContent).toContain('保存未发送'))
+  expect(reject).toHaveBeenCalledOnce()
   expect(writes(view)).toEqual([])
   expect(text(view)).toBe('仍可编辑的原正文')
   expect(new DeviceWorkfaceStore(() => localStorage).snapshot().record.knowledgeDrafts?.[0]?.blockedAttemptId).toBeNull()
-  fault.mockRestore()
+  expect((await owner.call('topic.knowledge.read', { topicId, entryId, expectedResource })).entry).toEqual(entry)
   await view.save()
   await waitFor(() => expect(view.onSaved).toHaveBeenCalledOnce())
   expect(writes(view)).toHaveLength(1)
+  expect((await owner.call('topic.knowledge.read', { topicId, entryId, expectedResource })).entry?.content).toBe('仍可编辑的原正文')
 })
 
 it('settlement quota failure preserves original unknown input in actual device export and leaves the later body usable', async () => {
   const view = await mount(); await view.edit('Host明确提交正文'); const release = await gate(view)
   await view.edit('后来正文仍可编辑')
-  const write = localStorage.setItem.bind(localStorage)
-  vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
-    if (key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).knowledgeDrafts?.some((value: any) => value.attempts.length === 0)) throw new Error('settlement quota')
-    write(key, bytes)
-  })
+  const reject = failKnowledgeCommit(draft => draft.attempts.length === 0)
   await release(); await waitFor(() => expect(view.element.textContent).toContain('这台手机还没记下确认'))
+  expect(reject).toHaveBeenCalledOnce()
   const exported = getDeviceWorkface().parseBackup(getDeviceWorkface().exportBackup())
+  expect((await owner.call('topic.knowledge.read', { topicId, entryId, expectedResource })).entry?.content).toBe('Host明确提交正文')
+  expect(exported.knowledgeDrafts?.[0]?.content).toBe('后来正文仍可编辑')
   expect(exported.knowledgeDrafts?.[0]?.attempts[0]?.input).toEqual(writes(view)[0]![1])
   expect(exported.knowledgeDrafts?.[0]?.attempts[0]?.phase).toBe('unknown'); expect(text(view)).toBe('后来正文仍可编辑')
   expect(view.onSaved).not.toHaveBeenCalled(); expect(writes(view)).toHaveLength(1)
@@ -260,14 +275,7 @@ it('adoption waits for actual commit and an I/O failure keeps original blocked u
   const view = await mount(), originalRevision = entry.revision
   await view.edit('原未知保存正文'); fault = true; await view.save(); await waitFor(() => expect(view.element.textContent).toContain('保存未确认'))
   await view.edit('待采用时后来正文'); await view.click('检查保存结果'); await waitFor(() => expect(view.element.textContent).toContain('已读到 Mac 上的当前版本'))
-  const write = localStorage.setItem.bind(localStorage)
-  let failAdoption = true
-  vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
-    if (failAdoption && key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).knowledgeDrafts?.some((value: any) => value.attempts.length && value.blockedAttemptId === null)) {
-      failAdoption = false; throw new Error('adoption quota')
-    }
-    write(key, bytes)
-  })
+  const reject = failKnowledgeCommit(draft => draft.attempts.length > 0 && draft.blockedAttemptId === null)
   const device = getDeviceWorkface(), realCommit = device.editKnowledgeDraft.bind(device)
   let release!: () => void
   vi.spyOn(device, 'editKnowledgeDraft').mockImplementationOnce(async (...args) => {
@@ -285,8 +293,11 @@ it('adoption waits for actual commit and an I/O failure keeps original blocked u
   await view.save()
   await act(async () => release())
   await waitFor(() => expect(view.element.textContent).toContain('这个版本还没存到这台手机'))
+  expect(reject).toHaveBeenCalledOnce()
   await waitFor(() => expect(stored().content).toBe('采用等待时继续写的正文'))
   expect(stored().expectedRevision).toBe(originalRevision); expect(stored().blockedAttemptId).toBe(blockedAttemptId)
+  expect(stored().attempts[0]?.input).toEqual(writes(view)[0]![1])
+  expect((await owner.call('topic.knowledge.read', { topicId, entryId, expectedResource })).entry?.content).toBe('原未知保存正文')
   expect(text(view)).toBe('采用等待时继续写的正文'); expect(view.element.textContent).not.toContain('已采用刚读到的版本')
   expect(writes(view)).toHaveLength(1)
 })
@@ -513,8 +524,12 @@ it('the actual hosted client cannot send knowledge to a replacement owner during
     if (method === 'runtime.release-consumer') return { released: true }
     return publicService.call(method as 'runtime.owner.identity', params as {}, { ...context, principal })
   } } as AgentMuxHostedRpcPort
-  const forwardRpc = vi.fn(async (method: 'topic.knowledge.read' | 'topic.knowledge.write', input: any, context: any) =>
-    publicService.call(method, input, { ...context, principal }))
+  // Hold transport delivery while the client can still issue requests on the original control path.
+  const delivery = deferred<void>()
+  const forwardRpc = vi.fn(async (method: 'topic.knowledge.read' | 'topic.knowledge.write', input: any, context: any) => {
+    await delivery.promise
+    return publicService.call(method, input, { ...context, principal })
+  })
   const client = await connectHostedAgentMux({ rpc: port, connectOnDemand: true, forwardRpc: forwardRpc as any })
   try {
     await client.readRuntimeOwnerIdentity()
@@ -529,22 +544,38 @@ it('the actual hosted client cannot send knowledge to a replacement owner during
     await view.click('检查保存结果')
     await view.save()
     await waitFor(() => expect(stored().attempts[0]?.phase).toBe('sending'))
-    expect(forwardRpc).not.toHaveBeenCalled()
+    await waitFor(() => expect(forwardRpc).toHaveBeenCalledTimes(2))
+    const pending = stored()
+    expect(client.runtimeOwnerIdentity()?.ownerInstanceId).toBe('original-process')
+    expect(ownerCalls).not.toHaveBeenCalled()
     serverOwner = { ...originalOwner, ownerInstanceId: 'replacement-process', processId: 456 }
     await act(async () => { releaseIdentity!(); await refreshed })
-    await waitFor(() => expect(forwardRpc).toHaveBeenCalledTimes(2))
     expect(client.runtimeOwnerIdentity()?.ownerInstanceId).toBe('replacement-process')
     expect(forwardRpc.mock.calls.map(([method, input, context]) => [method, input.expectedResource, context.runtimeFence])).toEqual(
       ['topic.knowledge.read', 'topic.knowledge.write'].map(method => [method, expectedResource,
         { runtimeId: scope.runtimeId, ownerInstanceId: 'original-process' }]))
-    const results = await Promise.allSettled(forwardRpc.mock.results.map(result => result.value))
-    expect(results).toEqual(Array.from({ length: 2 }, () => expect.objectContaining({ status: 'rejected',
+    const results = Promise.allSettled(forwardRpc.mock.results.map(result => result.value))
+    await act(async () => { delivery.resolve(); await results })
+    expect(await results).toEqual(Array.from({ length: 2 }, () => expect.objectContaining({ status: 'rejected',
       reason: expect.objectContaining({ code: 'RUNTIME_OWNER_CHANGED' }) })))
+    expect(view.onSaved).not.toHaveBeenCalled()
+    expect(view.element.textContent).toContain('保存未确认')
+    expect(stored()).toEqual(pending)
+    expect(pending.attempts[0]?.input).toEqual(forwardRpc.mock.calls[1]![1])
     expect(ownerCalls).not.toHaveBeenCalled()
     expect(await readFile(path)).toEqual(initial)
     expect(text(view)).toBe('仍属于原 Runtime owner 的稿件')
+    await unmount(view)
+    const restored = await mount({ restored: true, offline: true, draftKey: mobileKnowledgeDraftKey(topicId, entryId, scope, expectedResource) })
+    await restored.click('复制知识草稿和原请求')
+    expect(JSON.parse(restored.writeText.mock.calls[0]![0])).toMatchObject({
+      content: pending.content, blockedAttemptId: pending.blockedAttemptId,
+      attempts: [{ ...pending.attempts[0], phase: 'unknown', issue: expect.any(String) }]
+    })
+    expect(writes(restored)).toHaveLength(0)
   } finally {
     releaseIdentity?.()
+    if (forwardRpc.mock.calls.length) delivery.reject(new Error('Transport closed'))
     await client.dispose()
     await runtime.dispose()
   }
