@@ -13,8 +13,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, AgentProviderRegistry, defineAgentProvider, hashAgentCapability, issueAgentCapability, loadAgentSessions } from '@agentmux/core'
-import * as UserMessages from '@agentmux/core/session-user-messages'
-import type { AgentMuxStoredAgentSession, AgentSessionHistoryPage } from '@agentmux/core'
+import * as ConversationRecords from '@agentmux/client-ui/conversation-records'
+import { requestRelativeConversationView, type AgentConversationReadPage } from '@agentmux/core/conversation'
+import type { AgentMuxStoredAgentSession } from '@agentmux/core'
 import type { CtxmuxAdapterRun } from '../../../packages/core/src/ctxmux-run-adapter.js'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 import { useAppStore } from '../src/renderer/src/store'
@@ -76,7 +77,7 @@ async function fixture(records: NativeRecord[], captured = false) {
     readSessionHistoryPage: nativeRead, readConversationChanges: base.readConversationChanges!,
     readSessionHistoryRecord: base.readSessionHistoryRecord!, observeSessionHistory: base.observeSessionHistory!
   })
-  const client = new AgentMuxClient({ store, ...(captureProvider ? { providers: [captureProvider] } : {}) }); clients.push(client)
+  const client = new AgentMuxClient({ store, providers: [captureProvider || { ...base, readSessionHistoryPage: nativeRead }] }); clients.push(client)
   const inner = client as unknown as { connected: boolean; registry: { load(host: string): Promise<void> }; kernel: {
     isConnected(): boolean; identity(): object; status(runId: string): Promise<CtxmuxAdapterRun>; input(runId: string, operation: { expectedByte: number; data: string }): Promise<{ run: CtxmuxAdapterRun; appliedByteRange: { startByte: number; endByte: number } }>
   } & Record<string, unknown> }
@@ -102,24 +103,36 @@ async function fixture(records: NativeRecord[], captured = false) {
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
   vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: directory })
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
-  const reads: Array<{ id: string; cursor: string | undefined; page: AgentSessionHistoryPage }> = []
-  const history = vi.spyOn(api.sessions, 'historyPage').mockImplementation(async (control, options) => { const page = await client.sessionHistoryPage(control.agentSessionId, options); reads.push({ id: control.agentSessionId, cursor: options?.cursor, page }); return page })
+  const history = vi.spyOn(api.sessions, 'historyPage')
+  const resource = vi.spyOn(api.sessions, 'historyResource').mockImplementation((ref, input) => client.sessionHistoryResource(ref.agentSessionId, input))
+  const bridge = await desktopConversationReadBridge({ root: directory, client }, conversationCleanups)
+  const read = vi.mocked(api.conversation.readAgentConversation)
+  vi.spyOn(api.sessions, 'timeline').mockImplementation(ref => client.sessionTimeline(ref.agentSessionId))
   useAppStore.setState({ config, sessions, timelines: {}, tabs: {}, layouts: {}, recoveryCandidates: [], agentNames: {}, workspaceFileRevisions: {}, mainSurface: 'agents', activeWorkspaceId: 'native-project', error: null,
     agentFocus: { execution: { sessionId: A, history: [] }, pmo: { sessionId: null } } })
   client.onEvent(event => { if (event.type === 'agent-timeline') useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event }) })
   if (captured) {
     expect(useAppStore.getState().focusExecutionSession(A, undefined, { placeRunning: true })).toBe(true)
-    await desktopConversationReadBridge({ root: directory, client }, conversationCleanups)
-    vi.spyOn(api.sessions, 'timeline').mockImplementation(ref => client.sessionTimeline(ref.agentSessionId))
   }
   const element = document.createElement('div'); document.body.append(element); nodes.push(element)
   const root = createRoot(element); roots.push(root)
   const render = () => act(async () => root.render(createElement(GlobalFocusSurface)))
   const click = async (selector: string) => { const target = element.querySelector<HTMLButtonElement>(selector) ?? floating().querySelector<HTMLButtonElement>(selector); expect(target, selector).not.toBeNull(); await act(async () => target!.click()) }
-  const wait = async (check: () => void) => act(async () => { await vi.waitFor(check, { timeout: 3000, interval: 10 }) })
+  // This fixture records no project at message time. Inspect all projects.
+  const show = async () => { await render(); await click('[aria-label="Show all timeline projects"]') }
+  const wait = waitForConversation
+  const windowSize = (count: number) => wait(() => expect(element.querySelector('.recent-focus')?.getAttribute('data-native-record-count')).toBe(String(count)))
+  const action = async (label: string) => {
+    const button = () => [...floating().querySelectorAll<HTMLButtonElement>('.recent-focus__input-actions button')].find(node => node.textContent === label)
+    await wait(() => expect(button()?.disabled).toBe(false))
+    await act(async () => button()!.click())
+  }
   const readInputs = async () => { await click('[aria-label="View conversation records"]'); await wait(() => expect(floating().querySelector('[aria-label="Available conversation records"]')).not.toBeNull()) }
-  const verifyNoRuntime = () => expect(forbidden.map(spy => spy.mock.calls.length)).toEqual(forbidden.map(() => 0))
-  return { nativeRead, directory, store, client, sessions, stored, root, element, history, reads, writes, capability, render, click, wait, readInputs, writeRecords, verifyNoRuntime }
+  const verifyNoRuntime = () => {
+    expect(history).not.toHaveBeenCalled()
+    expect(forbidden.map(spy => spy.mock.calls.length)).toEqual(forbidden.map(() => 0))
+  }
+  return { nativeRead, directory, store, client, sessions, element, history, read, bridge, resource, show, action, windowSize, writes, capability, click, wait, readInputs, writeRecords, verifyNoRuntime }
 }
 
 async function changeDate(h: Awaited<ReturnType<typeof fixture>>, timestamp: number) {
@@ -130,15 +143,14 @@ it('built-in Provider → public Core → Store → mounted Focus keeps exact na
   const h = await fixture([record('one', 'Same body', NOW - 2 * HOUR), record('two', 'Same body')], true)
   const { wire } = await submitRecordedAgentMessage(h.client, B, A, 'focus-native-captured', 'Same body', h.capability)
   expect(h.writes).toEqual([wire + '\r'])
-  await h.render()
-  await h.click('[aria-label="Show all timeline projects"]')
+  await h.show()
   await waitForConversation(() => expect(h.element.querySelectorAll('.recent-focus__message')).toHaveLength(3), 2000)
   expect(useAppStore.getState().timelines[A]!.items.map(item => [item.id, item.authorAgentSessionId])).toEqual([['prompt:focus-native-captured', B]])
   const markers = [...h.element.querySelectorAll<HTMLButtonElement>('.recent-focus__message')]
   expect(markers.map(item => [item.dataset.inputMessageId, item.dataset.messageAuthor, item.closest<HTMLElement>('[data-focus-timeline-id]')!.dataset.focusTimelineId])).toEqual([
     [nativeId('one'), 'unknown', A], [nativeId('two'), 'unknown', A], ['captured:prompt:focus-native-captured', 'agent', A]
   ])
-  expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.map(([ref]) => [ref.hostId, ref.agentSessionId])).toEqual([['local', A]])
+  await expectOpening(h, A)
   expect(h.nativeRead).toHaveBeenCalledOnce()
   expect(h.history).not.toHaveBeenCalled(); h.verifyNoRuntime()
   const before = useAppStore.getState().agentFocus
@@ -159,7 +171,7 @@ it('built-in Provider → public Core → Store → mounted Focus keeps exact na
 
 it('unknown-time native inputs stay accessible in Focus and ordered parts use the real shared message component', async () => {
   const h = await fixture([record('timed', 'Timed input'), record('untimed', [{ type: 'text', text: 'Before resource' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'aW1hZ2U=' } }, { type: 'text', text: 'After resource' }], null)])
-  await h.render(); await h.wait(() => expect(h.history).toHaveBeenCalledOnce())
+  await h.show(); await h.windowSize(2)
   await h.wait(() => expect(h.element.querySelectorAll('.recent-focus__message')).toHaveLength(1))
   expect([...h.element.querySelectorAll<HTMLElement>('.recent-focus__message')].map(item => item.dataset.inputMessageId)).toEqual([nativeId('timed')])
   const focus = useAppStore.getState().agentFocus
@@ -168,24 +180,29 @@ it('unknown-time native inputs stay accessible in Focus and ordered parts use th
   expect(preview).not.toBeNull(); expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('Record time unknown')
   const parts = [...preview.querySelector('.log-turn__body')!.children]
   expect(parts).toHaveLength(3); expect(parts[0]!.textContent).toBe('Before resource'); expect(parts[2]!.textContent).toBe('After resource')
-  expect(parts[1]!.querySelector('code')!.textContent).toBe('data:image/png;base64,aW1hZ2U=')
-  expect(parts[1]!.textContent).toContain('Resource reference; preview is not available here.')
+  // The fixture embeds the word "image" as invalid PNG bytes. The public
+  // resource read must keep its exact reference and show a retry in place.
+  await h.wait(() => expect(parts[1]!.querySelector('.md-conversation-image__retry')).not.toBeNull())
+  expect(h.resource.mock.calls).toEqual([[{ hostId: 'local', agentSessionId: A }, {
+    source: { providerId: 'claude', nativeSessionId: `native-${A}` }, recordId: 'untimed', partIndex: 1,
+    expectedReference: 'data:image/png;base64,aW1hZ2U=', representation: 'image'
+  }]])
+  expect(parts[1]!.textContent).toContain('Its reference is kept.')
+  expect(h.nativeRead).toHaveBeenCalledOnce()
   expect(useAppStore.getState().agentFocus).toBe(focus); h.verifyNoRuntime()
 })
 
 it('out-of-window, future and missing-time records never get guessed time positions; only the explicit Context is read', async () => {
   const h = await fixture([record('old', 'Old input', NOW - 8 * HOUR), record('future', 'Future input', NOW + HOUR / 2), record('missing', 'Untimed input', null), record('current', 'Current input')])
-  await desktopConversationReadBridge({ root: h.directory, client: h.client }, conversationCleanups)
-  const reads = () => vi.mocked(api.conversation.readAgentConversation).mock.calls.map(([ref]) => [ref.hostId, ref.agentSessionId])
-  await h.render()
-  // This source has no recorded project at message time. Inspect all projects.
-  await h.click('[aria-label="Show all timeline projects"]')
+  await h.show()
   await waitForConversation(() => {
     expect(h.element.querySelector('.recent-focus')?.getAttribute('data-native-record-count')).toBe('4')
     expect(h.element.querySelectorAll('.recent-focus__message')).toHaveLength(1)
   }, 2000)
   expect([...h.element.querySelectorAll<HTMLElement>('.recent-focus__message')].map(item => item.dataset.inputMessageId)).toEqual([nativeId('current')])
-  expect(reads()).toEqual([['local', A]])
+  await expectOpening(h, A)
+  expect(h.nativeRead).toHaveBeenCalledOnce()
+  const start = h.read.mock.calls.length
   const focus = useAppStore.getState().agentFocus
   await h.readInputs()
   const select = floating().querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
@@ -193,149 +210,270 @@ it('out-of-window, future and missing-time records never get guessed time positi
   expect([...select.options].map(option => option.value)).toContain(key)
   await act(async () => { select.value = key; select.dispatchEvent(new Event('change', { bubbles: true })) })
   await waitForConversation(() => expect(floating().querySelector(`[data-input-message-id="native:claude:native-${B}:other"]`)).not.toBeNull(), 2000)
-  expect(reads()).toEqual([['local', A], ['local', B]])
+  await expectOpening(h, B, start)
+  expect(h.nativeRead).toHaveBeenCalledTimes(2)
   expect(h.history).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentFocus).toBe(focus); h.verifyNoRuntime()
 })
 
-it('an old window beyond the first page uses opaque cursors and three raw pages even when most records are assistant/tool', async () => {
-  const h = await fixture(Array.from({ length: 110 }, (_, index) => record(`raw-${index}`, index === 5 ? 'Far old input' : `Answer ${index}`, NOW - (index === 5 ? 24 : 1) * HOUR, index === 5 ? 'user' : 'assistant')))
-  await h.render(); await h.wait(() => expect(h.reads).toHaveLength(1))
-  await act(async () => { const input = h.element.querySelector<HTMLInputElement>('[aria-label="Focus history date and time"]')!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, localDateTime(NOW - 24 * HOUR)); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })) })
-  await h.wait(() => expect(h.reads).toHaveLength(4))
-  expect(h.reads.slice(1).map(read => read.page.items.length)).toEqual([30, 30, 30])
-  expect(h.reads.slice(2).map(read => read.cursor)).toEqual(h.reads.slice(1, 3).map(read => read.page.nextCursor))
+type Fixture = Awaited<ReturnType<typeof fixture>>
+const listed = () => [...floating().querySelectorAll<HTMLElement>('[data-input-source="native"][data-input-message-id]')].map(item => item.dataset.inputMessageId)
+const dialog = () => floating().querySelector('[role="dialog"]')!.textContent
+const selectRecord = (h: Fixture, id: string) => h.click(`[data-conversation-record-id][data-input-message-id="${nativeId(id)}"]`)
+
+// An empty captured opening may arrive before the native source. The only
+// additional request allowed here must carry its exact public continuation.
+async function expectOpening(h: Fixture, id: string, start = 0) {
+  const first: AgentConversationReadPage = await h.read.mock.results[start]!.value
+  const opening = first.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+  const requests = h.read.mock.calls.slice(start).map(([ref]) => [ref.hostId, ref.agentSessionId, ref.cursor])
+  const expected = [['local', id, undefined]]
+  if (!first.window.itemCount) {
+    expect(opening?.continuation).toBeTruthy()
+    expected.push(['local', id, opening!.continuation])
+  }
+  expect(requests).toEqual(expected)
+}
+
+// Check both cursor layers. A complete replacement can span multiple transport
+// pages, but a single earlier action must advance the native source only once.
+async function earlier(h: Fixture, count: number) {
+  const start = h.read.mock.calls.length
+  const prior: AgentConversationReadPage = await h.read.mock.results[start - 1]!.value
+  const native = h.nativeRead.mock.calls.length
+  await h.action('Read earlier records')
+  await h.windowSize(count)
+  expect(h.nativeRead).toHaveBeenCalledTimes(native + 1)
+  const pages: AgentConversationReadPage[] = await Promise.all(h.read.mock.results.slice(start).map(result => result.value))
+  expect(pages.map(page => page.window.complete)).toEqual(count - prior.window.itemCount === 100 ? [false, true] : [true])
+  const navigation = prior.window.navigation
+  const cursor = (navigation.available ?? navigation).older
+  expect(cursor).toBeTruthy()
+  expect(h.read.mock.calls.slice(start).map(([ref]) => [ref.hostId, ref.agentSessionId, ref.cursor]))
+    .toEqual(pages.map((_, i) => ['local', A, i ? pages[i - 1]!.nextCursor : requestRelativeConversationView(cursor!)]))
+}
+
+it('an old window advances by explicit opaque cursors even when nearly all native records are assistant replies', async () => {
+  const h = await fixture(Array.from({ length: 310 }, (_, index) => record(`raw-${index}`, index === 5 ? 'Far old input' : `Answer ${index}`, NOW - (index === 5 ? 24 : 1) * HOUR, index === 5 ? 'user' : 'assistant')))
+  await h.show(); await h.windowSize(100)
+  const initial = h.read.mock.calls.length
+  await changeDate(h, NOW - 24 * HOUR)
+  await h.readInputs()
+  expect(h.read).toHaveBeenCalledTimes(initial)
+  expect(h.nativeRead).toHaveBeenCalledOnce()
   expect(h.element.querySelector('.recent-focus__message')).toBeNull()
-  await h.readInputs(); expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('90 native records retained')
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('Coverage incomplete')
-  await h.click('.recent-focus__input-actions button')
-  await h.wait(() => expect(h.reads).toHaveLength(5))
-  expect(h.reads.at(-1)!.cursor).toBe(h.reads[3]!.page.nextCursor)
-  expect(h.element.querySelector(`[data-message-id="${nativeId('raw-5')}"]`)).not.toBeNull()
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('Beginning of this available snapshot reached')
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('90 native records retained'); h.verifyNoRuntime()
+  for (const size of [200, 300]) {
+    await earlier(h, size)
+    expect(h.element.querySelector('.recent-focus__message')).toBeNull()
+    expect(dialog()).toContain(`${size} native records retained`)
+    expect(dialog()).toContain('Coverage incomplete')
+  }
+  await earlier(h, 310)
+  const pages = await Promise.all(h.nativeRead.mock.results.map(result => result.value))
+  expect(pages.map(page => page.items.length)).toEqual([100, 100, 100, 10])
+  expect(h.nativeRead.mock.calls.map(([input]) => input.cursor)).toEqual([undefined, ...pages.slice(0, -1).map(page => page.nextCursor)])
+  expect(h.element.querySelector(`[data-input-message-id="${nativeId('raw-5')}"]`)).not.toBeNull()
+  expect(dialog()).toContain('Beginning of these available sources reached')
+  expect(dialog()).toContain('310 native records retained'); h.verifyNoRuntime()
 })
 
 it('unrelated Session output causes zero new native reads or marker DOM replacement', async () => {
   const h = await fixture([record('one', 'Relevant input')])
-  await h.render(); await h.wait(() => expect(h.element.querySelector(`[data-input-message-id="${nativeId('one')}"]`)).not.toBeNull())
+  await h.show(); await h.windowSize(1)
   const marker = h.element.querySelector(`[data-input-message-id="${nativeId('one')}"]`)
-  const projection = vi.spyOn(UserMessages, 'projectSessionUserMessages')
+  expect(marker).not.toBeNull()
+  const projection = vi.spyOn(ConversationRecords, 'describeConversationWindow')
+  const initial = h.read.mock.calls.length
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines, [C]: { agentSessionId: C, revision: 1, items: [{ id: 'decoy-output', agentSessionId: C, kind: 'assistant_message', source: 'native-hook', status: 'complete', createdAt: NOW, updatedAt: NOW, title: 'Unrelated output', content: 'Only Context C changed' }] } } })))
-  expect(h.reads.map(read => read.id)).toEqual([A]); expect(h.element.querySelector(`[data-input-message-id="${nativeId('one')}"]`)).toBe(marker)
-  expect(projection.mock.calls.filter(([input]) => input.agentSessionId === A)).toEqual([])
-  // Positive control: the actually consumed public module must observe related
-  // source growth, so spying on an unused re-export cannot silently pass zero.
-  await h.writeRecords([record('one', 'Relevant input'), record('related-new', 'New input in Context A')])
-  await h.readInputs(); await h.click('.recent-focus__input-actions button:last-child')
-  await h.wait(() => expect(floating().querySelector(`[data-input-message-id="${nativeId('related-new')}"]`)).not.toBeNull())
-  expect(h.reads.map(read => read.id)).toEqual([A, A])
-  expect(projection.mock.calls.filter(([input]) => input.agentSessionId === A).length).toBeGreaterThan(0); h.verifyNoRuntime()
-})
-
-it('explicit continuation rotates at ninety raw records while retaining the exact pinned body DOM and browser selection', async () => {
-  const h = await fixture(Array.from({ length: 160 }, (_, index) => record(`row-${index}`, `Input body ${index}`)))
-  await h.render(); await h.wait(() => expect(h.reads).toHaveLength(1))
-  await h.readInputs(); await h.click(`[data-input-message-id="${nativeId('row-159')}"]`)
-  const body = floating().querySelector<HTMLElement>(`[data-input-preview-id="${nativeId('row-159')}"]`)!
-  const text = body.querySelector('.log-turn__body p')!.firstChild!
-  const selected = document.createRange(); selected.setStart(text, 0); selected.setEnd(text, 5)
-  document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(selected)
-  await h.click('.recent-focus__input-actions button'); await h.wait(() => expect(h.reads).toHaveLength(4))
-  expect(floating().querySelector(`[data-input-preview-id="${nativeId('row-159')}"]`)).toBe(body)
-  await h.click('.recent-focus__input-actions button'); await h.wait(() => expect(h.reads).toHaveLength(7))
-  expect(floating().querySelector(`[data-input-preview-id="${nativeId('row-159')}"]`)).toBe(body)
-  expect(document.getSelection()!.toString()).toBe('Input')
-  expect([...floating().querySelectorAll<HTMLElement>('[data-input-source="native"][data-input-message-id]')].map(item => item.dataset.inputMessageId)).toHaveLength(90)
-  expect(floating().querySelector(`[data-input-message-id="${nativeId('row-159')}"]`)).not.toBeNull()
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('Some records are outside this bounded reading window')
-  expect(h.reads.slice(1).map(read => read.page.items.length)).toEqual([30, 30, 30, 30, 30, 10]); h.verifyNoRuntime()
-})
-
-it('Focus shares the same ninety-record native window and another mounted consumer does not reread it', async () => {
-  const h = await fixture(Array.from({ length: 130 }, (_, index) => record(`shared-${index}`, `Shared input ${index}`)))
-  const control = h.sessions[0]!.control
-  expect(control.kind).toBe('agent')
-  let shared: ReturnType<typeof useSessionUserMessages> | undefined
-  function OtherConsumer() { const value = useSessionUserMessages(control.kind === 'agent' ? control : undefined); useEffect(() => { shared = value }, [value]); return createElement('output', { 'data-other-consumer-count': value.messages.length }) }
-  const node = document.createElement('div'); document.body.append(node); nodes.push(node); const root = createRoot(node); roots.push(root)
-  await act(async () => root.render(createElement(OtherConsumer))); await h.wait(() => expect(shared?.messages).toHaveLength(30))
-  for (const expected of [60, 90]) { await act(async () => { await shared!.loadEarlier() }); await h.wait(() => expect(shared?.messages).toHaveLength(expected)) }
-  expect(h.reads).toHaveLength(3)
-  await act(async () => shared!.loadEarlier())
-  expect(h.reads).toHaveLength(3)
-  await h.render(); await h.readInputs()
-  expect(shared!.messages).toHaveLength(90)
-  const listed = [...floating().querySelectorAll<HTMLElement>('[data-input-source="native"][data-input-message-id]')].map(item => item.dataset.inputMessageId)
-  expect(listed).toEqual(Array.from({ length: 90 }, (_, index) => nativeId(`shared-${index + 40}`)))
-  expect(h.reads).toHaveLength(3)
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('Earlier coverage is unknown')
-  expect(floating().querySelector('[role="dialog"]')!.textContent).not.toContain('Beginning of this available snapshot reached'); h.verifyNoRuntime()
-})
-
-it('a real Source replacement keeps the old pinned input and only explicit Refresh reads a new Source', async () => {
-  const h = await fixture(Array.from({ length: 110 }, (_, index) => record(`source-${index}`, `Old Source ${index}`)))
-  await h.render(); await h.wait(() => expect(h.reads).toHaveLength(1)); await h.readInputs(); await h.click('.recent-focus__input-actions button'); await h.wait(() => expect(h.reads).toHaveLength(4))
-  await h.click(`[data-input-message-id="${nativeId('source-109')}"]`)
-  const body = floating().querySelector(`[data-input-preview-id="${nativeId('source-109')}"]`)
-  const replacement = join(h.directory, 'replacement.jsonl')
-  await writeFile(replacement, JSON.stringify({ sessionId: 'native-replacement', ...record('new-source', 'New Source body') }) + '\n')
-  const original = (await loadAgentSessions(h.store)).find(session => session.agentSessionId === A)!
-  expect(original.nativeHandle?.kind).toBe('provider')
-  await h.store.compareAndSwap(original, { ...original, updatedAt: NOW, nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'native-replacement', transcriptPath: replacement } })
-  await h.click('.recent-focus__input-actions button')
-  await h.wait(() => expect(h.history).toHaveBeenCalledTimes(5))
-  let sourceError: (Error & { code?: string }) | undefined
-  await act(async () => { try { await h.history.mock.results[4]!.value } catch (error) { sourceError = error as Error & { code?: string } } })
-  expect(sourceError?.code).toBe('AGENT_SESSION_HISTORY_SOURCE_CHANGED')
-  await h.wait(() => expect(floating().querySelector('.recent-focus__input-error')!.textContent).toContain('Native history cursor belongs to another source.'))
-  expect(floating().querySelector(`[data-input-preview-id="${nativeId('source-109')}"]`)).toBe(body)
-  expect(floating().querySelector('[data-input-message-id="native:claude:native-replacement:new-source"]')).toBeNull()
-  await h.click('.recent-focus__input-actions button:last-child')
-  await h.wait(() => expect(h.history).toHaveBeenCalledTimes(6))
-  await h.wait(() => expect(h.reads.at(-1)!.page.source).toEqual({ providerId: 'claude', nativeSessionId: 'native-replacement' }))
-  expect(h.reads.at(-1)!.page.items.map(item => [item.id, item.kind])).toEqual([['new-source', 'user-message']])
-  await h.wait(() => expect(floating().querySelector('[data-input-message-id="native:claude:native-replacement:new-source"]')).not.toBeNull())
-  expect(floating().querySelector(`[data-input-message-id="${nativeId('source-109')}"]`)).toBeNull()
+  expect(h.nativeRead).toHaveBeenCalledOnce()
+  expect(h.read).toHaveBeenCalledTimes(initial)
+  expect(h.element.querySelector(`[data-input-message-id="${nativeId('one')}"]`)).toBe(marker)
+  expect(projection).not.toHaveBeenCalled()
+  await h.readInputs()
+  expect(projection).not.toHaveBeenCalled()
+  await act(async () => h.writeRecords([record('one', 'Relevant input'), record('related-new', 'New input in Context A')]))
+  await h.action('Refresh source')
+  await h.wait(() => expect(listed()).toEqual([nativeId('one'), nativeId('related-new')]))
+  expect(h.read.mock.calls.filter(([input]) => !input.cursor).map(([input]) => input.agentSessionId)).toEqual([A, A])
+  expect(h.nativeRead).toHaveBeenCalledTimes(2)
+  expect(projection.mock.calls.some(([reading]) => reading.records.some(item => item.input?.id === nativeId('related-new')))).toBe(true)
   h.verifyNoRuntime()
 })
 
-it('hidden scope stops new old-window pages and discards a physically completed late page without disposing the shared Client', async () => {
-  const h = await fixture(Array.from({ length: 110 }, (_, index) => record(`late-${index}`, `Input ${index}`)))
-  await h.render(); await h.wait(() => expect(h.reads).toHaveLength(1))
-  const read = h.history.getMockImplementation()!
+it('explicit continuation rotates the full public window only after releasing the pinned body and selection', async () => {
+  const h = await fixture(Array.from({ length: 1201 }, (_, index) => record(`row-${index}`, `Input body ${index}`)))
+  await h.show(); await h.windowSize(100); await h.readInputs(); await selectRecord(h, 'row-1200')
+  const preview = () => floating().querySelector<HTMLElement>(`[data-input-preview-id="${nativeId('row-1200')}"]`)
+  const body = preview()!
+  const text = body.querySelector('.log-turn__body p')!.firstChild!
+  const selected = document.createRange(); selected.setStart(text, 0); selected.setEnd(text, 5)
+  document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(selected)
+  for (let size = 200; size <= 1200; size += 100) {
+    await earlier(h, size)
+    expect(preview()).toBe(body)
+    expect(document.getSelection()!.toString()).toBe('Input')
+  }
+  await h.action('Read earlier records')
+  await h.wait(() => expect(floating().querySelector('.recent-focus__input-error')?.textContent).toContain('The pinned original frame is retained'))
+  const candidate: AgentConversationReadPage = await h.read.mock.results.at(-1)!.value
+  expect(candidate.window).toMatchObject({ itemCount: 1200, complete: true, outside: {
+    older: null, newer: { record: { agentSessionId: A, source: { kind: 'native', nativeSessionId: `native-${A}`, recordId: 'row-1200' } } }
+  } })
+  expect(preview()).toBe(body)
+  expect(document.getSelection()!.toString()).toBe('Input')
+  const ids = Array.from({ length: 1201 }, (_, index) => nativeId(`row-${index}`))
+  expect(listed()).toEqual(ids.slice(1))
+  const reads = h.read.mock.calls.length
+  await h.click('[aria-label="Close message"]'); await h.readInputs()
+  expect(listed()).toEqual(ids.slice(0, 1200))
+  expect(dialog()).toContain('Some records are outside this bounded reading window')
+  expect(h.read).toHaveBeenCalledTimes(reads)
+  const pages = await Promise.all(h.nativeRead.mock.results.map(result => result.value))
+  expect(pages.map(page => page.items.length)).toEqual([...Array(12).fill(100), 1])
+  h.verifyNoRuntime()
+}, 20_000)
+
+it('Focus shares one window across markers, list and preview while an independent input summary releases its own view', async () => {
+  const h = await fixture(Array.from({ length: 130 }, (_, index) => record(`shared-${index}`, `Shared input ${index}`)))
+  const control = h.sessions[0]!.control
+  expect(control.kind).toBe('agent')
+  let summary: ReturnType<typeof useSessionUserMessages> | undefined
+  function OtherConsumer() {
+    const value = useSessionUserMessages(control.kind === 'agent' ? control : undefined)
+    useEffect(() => { summary = value }, [value])
+    return createElement('output', { 'data-other-consumer-count': value.messages.length })
+  }
+  const node = document.createElement('div'); document.body.append(node); nodes.push(node); const root = createRoot(node); roots.push(root)
+  await act(async () => root.render(createElement(OtherConsumer)))
+  await h.wait(() => expect(summary?.messages).toHaveLength(100))
+  await act(async () => { await summary!.loadEarlier() })
+  await h.wait(() => expect(summary?.messages).toHaveLength(130))
+  expect(summary!.hasMore).toBe(false)
+  await act(async () => { await summary!.loadEarlier() })
+  expect(h.nativeRead).toHaveBeenCalledTimes(2)
+  const summaryView = summary!.conversation.snapshot!.window
+  await h.show(); await h.windowSize(100)
+  expect(h.nativeRead).toHaveBeenCalledTimes(3)
+  const initial = h.read.mock.calls.length
+  const focus: AgentConversationReadPage = await h.read.mock.results.at(-1)!.value
+  expect(focus.window.id).not.toBe(summaryView.id)
+  const ids = Array.from({ length: 130 }, (_, index) => nativeId(`shared-${index}`))
+  await h.readInputs()
+  expect(listed()).toEqual(ids.slice(30))
+  expect(dialog()).toContain('Earlier coverage is unknown')
+  expect(dialog()).not.toContain('Beginning of these available sources reached')
+  await selectRecord(h, 'shared-129')
+  expect(dialog()).toContain('Shared input 129')
+  expect(summary!.messages).toHaveLength(130)
+  expect(h.read).toHaveBeenCalledTimes(initial)
+  await act(async () => root.render(null))
+  const release = vi.mocked(api.conversation.releaseConversationView)
+  await h.wait(() => expect(release).toHaveBeenCalledOnce())
+  await expect(release.mock.results[0]!.value).resolves.toMatchObject({ viewId: summaryView.id, released: true })
+  await earlier(h, 130)
+  expect(listed()).toEqual(ids)
+  expect(h.nativeRead).toHaveBeenCalledTimes(4)
+  expect(dialog()).toContain('Beginning of these available sources reached')
+  h.verifyNoRuntime()
+})
+
+it('a real Source replacement keeps the old pinned input and only explicit Refresh reads a new Source', async () => {
+  const h = await fixture(Array.from({ length: 210 }, (_, index) => record(`source-${index}`, `Old Source ${index}`)))
+  await h.show(); await h.windowSize(100); await h.readInputs(); await earlier(h, 200)
+  await selectRecord(h, 'source-209')
+  const preview = () => floating().querySelector(`[data-input-preview-id="${nativeId('source-209')}"]`)
+  const body = preview()
+  expect(body?.textContent).toContain('Old Source 209')
+  await act(async () => {
+    const replacement = join(h.directory, 'replacement.jsonl')
+    await writeFile(replacement, JSON.stringify({ sessionId: 'native-replacement', ...record('new-source', 'New Source body') }) + '\n')
+    const original = (await loadAgentSessions(h.store)).find(session => session.agentSessionId === A)!
+    expect(original.nativeHandle?.kind).toBe('provider')
+    await h.store.compareAndSwap(original, { ...original, updatedAt: NOW, nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'native-replacement', transcriptPath: replacement } })
+  })
+  const initial = h.read.mock.calls.length
+  await h.action('Read earlier records')
+  await h.wait(() => expect(h.read).toHaveBeenCalledTimes(initial + 1))
+  await act(async () => { await expect(h.read.mock.results[initial]!.value).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' }) })
+  await h.wait(() => expect(floating().querySelector('.recent-focus__input-error')?.textContent).toContain('The exact original native source is not retained'))
+  expect(preview()).toBe(body)
+  expect(listed()).not.toContain('native:claude:native-replacement:new-source')
+  expect(h.nativeRead).toHaveBeenCalledTimes(2)
+  await h.action('Refresh source')
+  await h.wait(() => expect(floating().querySelector('.recent-focus__input-error')?.textContent).toContain('The pinned original frame is retained'))
+  expect(h.nativeRead).toHaveBeenCalledTimes(3)
+  await expect(h.nativeRead.mock.results[2]!.value).resolves.toMatchObject({
+    source: { providerId: 'claude', nativeSessionId: 'native-replacement' }, items: [{ id: 'new-source', kind: 'user-message' }]
+  })
+  expect(preview()).toBe(body)
+  await h.click('[aria-label="Close message"]'); await h.readInputs()
+  await h.wait(() => expect(listed()).toEqual(['native:claude:native-replacement:new-source']))
+  expect(h.nativeRead).toHaveBeenCalledTimes(3)
+  h.verifyNoRuntime()
+})
+
+// Hold a real, physically completed IPC response before delivery. This frame
+// still needs a transport continuation, so an accidental resume is observable.
+async function pendingEarlier(h: Fixture) {
+  await h.show(); await h.windowSize(100); await h.readInputs()
+  const start = h.read.mock.calls.length
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
-  h.history.mockImplementationOnce(async (control, options) => { const page = await read(control, options); await gate; return page })
-  await changeDate(h, NOW - HOUR)
-  await h.wait(() => expect(h.reads).toHaveLength(2))
+  let pending: AgentConversationReadPage | undefined
+  h.read.mockImplementationOnce(async (input, options) => {
+    const page = await h.bridge.readAgentConversation(input, options)
+    pending = page
+    await gate
+    return page
+  })
+  await h.action('Read earlier records')
+  await h.wait(() => expect(pending?.window.complete).toBe(false))
+  expect(pending!.nextCursor).toBeTruthy()
+  return async () => {
+    await act(async () => { release(); await h.read.mock.results[start]!.value })
+    expect(h.read).toHaveBeenCalledTimes(start + 1)
+    expect(h.nativeRead).toHaveBeenCalledTimes(2)
+    await h.windowSize(100)
+  }
+}
+
+it('hidden scope stops new old-window pages and discards a physically completed late page without disposing the shared Client', async () => {
+  const h = await fixture(Array.from({ length: 210 }, (_, index) => record(`late-${index}`, `Input ${index}`)))
+  const deliver = await pendingEarlier(h)
   await h.click('[aria-label="Collapse focus history"]')
-  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 20)) })
-  expect(h.reads).toHaveLength(2)
+  await deliver()
   expect(h.element.querySelector('.recent-focus__viewport')).toBeNull()
-  expect((await h.client.sessionHistoryPage(A)).items).toHaveLength(30)
-  await h.click('[aria-label="Show focus history"]')
-  await h.wait(() => expect(h.reads).toHaveLength(5))
-  expect(h.reads.slice(2).map(read => read.cursor)).toEqual([undefined, h.reads[2]!.page.nextCursor, h.reads[3]!.page.nextCursor]); h.verifyNoRuntime()
+  await h.click('[aria-label="Show focus history"]'); await h.readInputs()
+  expect(listed()).toEqual(Array.from({ length: 100 }, (_, i) => nativeId(`late-${110 + i}`)))
+  expect(h.nativeRead).toHaveBeenCalledTimes(2)
+  await h.action('Read earlier records'); await h.windowSize(200)
+  expect(h.nativeRead).toHaveBeenCalledTimes(3)
+  expect(listed()).toEqual(Array.from({ length: 200 }, (_, i) => nativeId(`late-${10 + i}`)))
+  h.verifyNoRuntime()
 })
 
 it('empty native pages and latest loading facts never claim a complete old window or a missing Source', async () => {
   const h = await fixture([])
-  await h.render(); await h.wait(() => expect(h.reads).toHaveLength(1)); await h.readInputs()
-  expect(h.reads[0]!.page.source).toEqual({ providerId: 'claude', nativeSessionId: `native-${A}` })
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('Earlier coverage is unknown')
-  expect(floating().querySelector('[role="dialog"]')!.textContent).not.toContain('Beginning of this available snapshot reached')
-  await h.click('.recent-focus__input-actions button'); await h.wait(() => expect(h.reads).toHaveLength(2))
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('Beginning of this available snapshot reached')
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('0 native records retained'); h.verifyNoRuntime()
+  await h.show(); await h.readInputs()
+  await h.wait(() => expect(h.element.querySelector('.recent-focus')?.getAttribute('data-read-source-count')).toBe('1'))
+  await h.wait(() => expect(h.nativeRead.mock.settledResults[0]?.type).toBe('fulfilled'))
+  await expect(h.nativeRead.mock.results[0]!.value).resolves.toMatchObject({
+    source: { providerId: 'claude', nativeSessionId: `native-${A}` }, items: [], nextCursor: null
+  })
+  expect(dialog()).toContain('Earlier coverage is unknown')
+  expect(dialog()).not.toContain('Beginning of these available sources reached')
+  await h.action('Read earlier records')
+  await h.wait(() => expect(dialog()).toContain('Beginning of these available sources reached'))
+  expect(dialog()).toContain('0 native records retained')
+  expect(h.nativeRead).toHaveBeenCalledOnce()
+  h.verifyNoRuntime()
 })
 
 it.each(['Escape', 'button'] as const)('known captured Agent inspection stays read-only and navigation resolves the exact sender ID before the same-name decoy (%s)', async closeBy => {
   const h = await fixture([record('one', 'Native input')], true)
   const { wire } = await submitRecordedAgentMessage(h.client, B, A, 'sender-core', 'Known Agent input', h.capability)
   expect(h.writes).toEqual([wire + '\r'])
-  await h.render()
-  await h.click('[aria-label="Show all timeline projects"]')
+  await h.show()
   const senderMarker = () => h.element.querySelector<HTMLButtonElement>('[data-input-message-id="captured:prompt:sender-core"]')
   await waitForConversation(() => {
     expect(senderMarker()).not.toBeNull()
@@ -430,53 +568,71 @@ it.each(['Escape', 'button'] as const)('known captured Agent inspection stays re
 })
 
 it('same Source repeated records across accepted pages are deduplicated without deduplicating equal bodies', async () => {
-  const h = await fixture(Array.from({ length: 100 }, (_, index) => record(`duplicate-${index}`, 'Equal body')))
-  await h.render(); await h.wait(() => expect(h.reads).toHaveLength(1))
-  const repeated = h.reads[0]!.page.items[0]!
-  const read = h.history.getMockImplementation()!
-  // Explicit transport repetition of an already accepted public record. The
-  // Core normalization forbids duplicate IDs inside a single native page.
-  h.history.mockImplementation(async (control, options) => { const page = await read(control, options); return options?.cursor ? { ...page, items: [...page.items, repeated] } : page })
-  await h.readInputs(); await h.click('.recent-focus__input-actions button'); await h.wait(() => expect(h.reads).toHaveLength(4))
-  const ids = [...floating().querySelectorAll<HTMLElement>('[data-input-source="native"][data-input-message-id]')].map(item => item.dataset.inputMessageId)
-  expect(ids).toEqual(Array.from({ length: 90 }, (_, index) => nativeId(`duplicate-${index + 10}`)))
-  expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('90 native records retained'); h.verifyNoRuntime()
+  const h = await fixture(Array.from({ length: 130 }, (_, index) => record(`duplicate-${index}`, 'Equal body')))
+  await h.show(); await h.windowSize(100); await h.readInputs()
+  const ids = Array.from({ length: 130 }, (_, index) => nativeId(`duplicate-${index}`))
+  expect(listed()).toEqual(ids.slice(30))
+  const start = h.read.mock.calls.length
+  const first: AgentConversationReadPage = await h.read.mock.results[start - 1]!.value
+  // Request a full Core replacement instead of the compact base-range update:
+  // these are the same 100 original records crossing the real transport again.
+  const cursor = first.window.navigation.older!
+  expect(cursor).toBeTruthy()
+  h.read.mockImplementationOnce((input, options) => h.bridge.readAgentConversation({ ...input, cursor }, options))
+  await h.action('Read earlier records'); await h.windowSize(130)
+  expect(h.read.mock.calls[start]![0].cursor).toBe(requestRelativeConversationView(cursor))
+  const pages: AgentConversationReadPage[] = await Promise.all(h.read.mock.results.slice(start).map(result => result.value))
+  const originals = (page: AgentConversationReadPage) => page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.id) : [])
+  expect(originals(first)).toHaveLength(100)
+  expect(pages.flatMap(originals)).toHaveLength(130)
+  expect(pages.flatMap(originals)).toEqual(expect.arrayContaining(originals(first)))
+  expect(listed()).toEqual(ids)
+  expect(dialog()).toContain('130 native records retained')
+  expect(h.nativeRead).toHaveBeenCalledTimes(2)
+  h.verifyNoRuntime()
 })
 
 it('document hiding and a late old-Context result never read subsequent pages or contaminate the newly selected Context', async () => {
-  const h = await fixture(Array.from({ length: 100 }, (_, index) => record(`hidden-${index}`, `Old Context ${index}`)))
-  await h.render(); await h.wait(() => expect(h.reads).toHaveLength(1))
-  const read = h.history.getMockImplementation()!
-  let release!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
-  h.history.mockImplementationOnce(async (control, options) => { const page = await read(control, options); await gate; return page })
-  await changeDate(h, NOW - HOUR); await h.wait(() => expect(h.reads).toHaveLength(2))
+  const h = await fixture(Array.from({ length: 210 }, (_, index) => record(`hidden-${index}`, `Old Context ${index}`)))
+  const deliver = await pendingEarlier(h)
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
-  await act(async () => { release(); await new Promise(resolve => setTimeout(resolve, 20)) })
-  expect(h.reads).toHaveLength(2); expect(floating().querySelector('[role="dialog"]')).toBeNull()
-  expect([...h.element.querySelectorAll<HTMLElement>('.recent-focus__message[data-message-source="native"]')].map(item => item.dataset.messageId)).toEqual([])
+  await deliver()
+  // Hidden readers park the already accepted view. Only the late range is absent.
+  expect(listed()).toEqual(Array.from({ length: 100 }, (_, i) => nativeId(`hidden-${110 + i}`)))
+  expect(h.element.querySelector(`[data-input-message-id="${nativeId('hidden-109')}"]`)).toBeNull()
+  const start = h.read.mock.calls.length
   await act(async () => useAppStore.getState().focusExecutionSession(B))
+  expect(h.read).toHaveBeenCalledTimes(start)
   visibility.mockReturnValue('visible'); await act(async () => document.dispatchEvent(new Event('visibilitychange')))
-  await h.wait(() => expect(h.reads).toHaveLength(3))
-  expect(h.reads.map(read => read.id)).toEqual([A, A, B]); await h.readInputs()
-  expect([...floating().querySelectorAll<HTMLElement>('[data-input-message-id]')].map(item => item.dataset.inputMessageId)).toEqual([`native:claude:native-${B}:other`])
+  await h.windowSize(101)
+  await expectOpening(h, B, start)
+  expect(h.nativeRead).toHaveBeenCalledTimes(3)
+  await h.readInputs()
+  expect(listed()).toEqual([`native:claude:native-${B}:other`])
   h.verifyNoRuntime()
 })
 
 it('record time zero remains real, while a public page from another Context is rejected without inventing Source or coverage', async () => {
   const h = await fixture([record('epoch', 'Epoch input', 0), record('one', 'Current input')])
-  await h.render(); await h.wait(() => expect(h.reads).toHaveLength(1))
-  await changeDate(h, 0); await h.wait(() => expect(h.reads).toHaveLength(2))
-  const marker = h.element.querySelector<HTMLElement>(`[data-message-id="${nativeId('epoch')}"]`)!
+  await h.show(); await h.windowSize(2)
+  const start = h.read.mock.calls.length
+  await changeDate(h, 0)
+  const selector = `[data-input-message-id="${nativeId('epoch')}"]`
+  const marker = h.element.querySelector<HTMLElement>(selector)!
   expect(marker).not.toBeNull(); expect(marker.dataset.messageAt).toBe('0'); expect(marker.style.left).toBe('75%')
   const focus = useAppStore.getState().agentFocus
-  h.history.mockImplementation(async () => h.client.sessionHistoryPage(B))
-  await h.readInputs(); await h.wait(() => expect(floating().querySelector<HTMLButtonElement>('.recent-focus__input-actions button:last-child')!.disabled).toBe(false)); await h.click('.recent-focus__input-actions button:last-child')
-  await h.wait(() => expect(h.history).toHaveBeenCalledTimes(3))
-  await act(async () => { await h.history.mock.results[2]!.value })
-  await h.wait(() => { const notice = floating().querySelector('.recent-focus__input-error'); expect(notice).not.toBeNull(); expect(notice!.textContent).toContain('Input records belong to another Context.') })
-  expect(h.element.querySelector(`[data-message-id="${nativeId('epoch')}"]`)).toBe(marker)
-  expect(floating().querySelector(`[data-input-message-id="native:claude:native-${B}:other"]`)).toBeNull()
+  await h.readInputs()
+  expect(h.read).toHaveBeenCalledTimes(start)
+  const read = h.client.readAgentConversation.bind(h.client)
+  const wrong = vi.spyOn(h.client, 'readAgentConversation').mockImplementationOnce(() => read({ hostId: 'local', agentSessionId: B }))
+  await h.action('Refresh source')
+  await h.wait(() => expect(floating().querySelector('.recent-focus__input-error')?.textContent).toContain('another conversation source'))
+  expect(wrong.mock.calls[0]![0]).toMatchObject({ hostId: 'local', agentSessionId: A })
+  await expect(wrong.mock.results[0]!.value).resolves.toMatchObject({ hostId: 'local', agentSessionId: B })
+  await expect(h.read.mock.results[start]!.value).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+  expect(h.element.querySelector(selector)).toBe(marker)
+  expect(listed()).toEqual([nativeId('epoch'), nativeId('one')])
+  expect(dialog()).toContain('Earlier coverage is unknown')
   expect(useAppStore.getState().agentFocus).toBe(focus); h.verifyNoRuntime()
 })
