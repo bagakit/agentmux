@@ -268,7 +268,7 @@ not prove complete synchronization.
 ## Set up and manage an identity
 
 To connect an existing bot with the user's explicit delegation, run
-`connection credential discover` on its original hosting endpoint. For a listed adapter use
+`connection credential discover` on its original hosting endpoint. For a token adapter listed in `adapters` use
 `connection credential enroll --adapter ID --operation-id OP --secret-stdin` with the token
 verbatim on protected stdin. Do not copy it to the clipboard or put it in tool commands,
 history or environment variables. The Host verifies the native identity and atomically
@@ -279,6 +279,15 @@ Use the returned connection ID and revision with connection test and room discov
 For an explicitly chosen group and sharing scope, use agent conversation checkpoint,
 then connection bind for your own original Session. Keep member grants with the user/device.
 Check connection diagnose separately for receiver and delivery state.
+
+A trusted person/device can also use a format listed in `hostIdentities`. Discovery
+reports format support only. Supply the adapter's exact identity descriptor on protected
+stdin to `connection credential identify --adapter ID --secret-stdin` for a read-only
+check or `connection credential enroll --adapter ID --operation-id OP --secret-stdin`
+to verify and connect. Never supply an assertion or an access token. The original Host
+must already have the matching provider and identity. A managed Agent cannot select
+a Host identity by naming an application or service. Use the original operator for
+existing connection changes. Keep the same connection ID and expected revision.
 
 To create a platform bot, start with connection enrollment ls to discover adapterId/domain and your own original operations.
 Use connection enrollment begin --input FILE|- with exact operationId, connectionId, adapterId,

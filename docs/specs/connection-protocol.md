@@ -18,8 +18,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 | 方法 | 人或设备 | 托管 Agent |
 | --- | --- | --- |
-| `connection.credential.discover` | 允许 | 允许，读取本端接入能力与 Runtime 身份 |
-| `connection.credential.enroll` | 允许，要求 Runtime fence 和受保护传输 | 同左，只能接入尚未配置的应用，归属当前执行 Host 和 Session |
+| `connection.credential.discover` | 允许 | 允许，读取本端令牌接入能力与 Runtime 身份，Host 身份格式只对原用户或设备可见 |
+| `connection.credential.enroll` | 允许，要求 Runtime fence 和受保护传输 | 仅允许持有机器人令牌的方式，只能接入尚未配置的应用，归属当前执行 Host 和 Session |
 | `connection.credential.store/identify/inspect` | 允许；需要 Runtime fence，`store` 与 `identify` 只接受 Unix（含 SSH 转发到 Unix）或端到端加密 Relay 传输 | 拒绝 |
 | `connection.receiver.*` | 允许；需要 Runtime fence | 拒绝 |
 | `connection.configure`、`connection.delete*`、`connection.service.*`、`connection.application.access.*`、`connection.grant`、`connection.binding.member.inherit`、`connection.ingress.ls/authority/record-authority`、`connection.metadata.watch` | 允许 | 拒绝 |
@@ -59,6 +59,8 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 方法包括 `connection.credential.discover`、`connection.credential.enroll`、`connection.credential.identify`、`connection.credential.store` 和 `connection.credential.inspect`。合同：[connection-credential-contract](../../packages/core/src/connection-credential-contract.ts)。
 
 接入已有机器人时，在准确托管端运行 `amux connection credential discover`，读取可用的 `adapters` 和 `runtimeFence`。此查询不访问凭据或平台。`amux connection credential enroll --adapter ID --operation-id OP --secret-stdin` 自动取得本次 Runtime 身份，沿 Unix、SSH 转 Unix 或端到端加密 Relay 提交。RPC 调用以 `{ adapterId, operationId, secret }` 和相同的 Runtime fence 发起。令牌从标准输入原样传入，不加换行。
+
+原用户或设备还可在发现结果的 `hostIdentities` 读取 `{adapterId, format}`。该列表只包含原 Host 实际注册的连接器所声明的身份格式，身份有效性与应用授权须另行验证。按连接器说明将身份描述原样写入同一受保护标准输入，沿用 `identify` 和 `enroll`。托管 Agent 的令牌接入权限不包含 Host 身份。详见[飞书和 Lark 第三方连接器](../guides/feishu-connectors.md)。
 
 Host 通过适配器核验原生应用，只能新建连接。原生身份已配置时拒绝接管。凭据、配置和操作者归属在同一事务中保存，返回 `connection.configure` 形状的首版回执。结果未知时用 `amux connection inspect --operation-id OP` 核对。原操作者以相同输入重入不重建连接，换人、换渠道或换令牌均冲突。之后用 `connection test` 确认认证，用原生来源切点和准确外部会话执行 `connection bind`。接入本身不授予成员输入、全局配置或管理其他连接的权限。
 
