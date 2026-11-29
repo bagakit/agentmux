@@ -122,7 +122,7 @@ const readHistory = async () => { throw Error('This visual scene retains only it
 function OriginalMailbox() {
   const original = mailboxData!
   const history = useAgentInputHistory({ scope: JSON.stringify([original.control.hostId, original.control.agentSessionId]),
-    enabled: false, read: readHistory, initialMessages: original.messages })
+    enabled: false, read: readHistory, readings: useMemo(() => [{ messages: original.messages }], [original.messages]) })
   const system = useServiceNotices('channel-profile-visual', [], true, false)
   return <SessionMailbox control={original.control} timeline={original.timeline} system={system} queued={[]} visible
     inputHistory={{ history, messages: original.messages, sourceMessages: original.messages, inputs: [], sourceHostId: original.sourceHostId,
