@@ -33,7 +33,10 @@ const renderer = vi.hoisted(() => {
     constructor(options: Terminal['options']) { this.options = options; Terminal.instances.push(this) }
     loadAddon() {}
     open(root: HTMLElement) { this.element = root; root.innerHTML = '<div class="xterm-screen"></div>' }
-    registerLinkProvider(provider: ILinkProvider) { this.provider = provider; return disposable() }
+    registerLinkProvider(provider: ILinkProvider) {
+      this.provider = provider
+      return { dispose: () => { if (this.provider === provider) this.provider = undefined } }
+    }
     onSelectionChange = vi.fn((callback: () => void) => {
       this.selectionListeners.add(callback)
       return { dispose: () => this.selectionListeners.delete(callback) }
@@ -84,7 +87,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
 import { moveSessionViewToWorkspace } from '../src/renderer/src/lib/move-session-view.js'
 import * as sessionLinkOpening from '../src/renderer/src/lib/session-link-opening.js'
 import * as navigation from '../src/renderer/src/lib/workbench-navigation-catalog.js'
-import type { RuntimeEvent, SessionSnapshot } from '../src/shared/contracts.js'
+import { CONFIG_VERSION, type RuntimeEvent, type SessionSnapshot } from '../src/shared/contracts.js'
 import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots.js'
 
@@ -137,11 +140,12 @@ beforeEach(async () => {
   vi.useFakeTimers()
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh')
   renderer.Terminal.instances = []
-  vi.spyOn(api.sessions, 'attach').mockResolvedValue({
-    attachmentId: 'private-attachment', session,
+  let attachments = 0
+  vi.spyOn(api.sessions, 'attach').mockImplementation(async () => ({
+    attachmentId: `private-attachment-${++attachments}`, session,
     terminal: { type: 'unavailable', reason: 'source_gap' }, replay: [], resizeRevision: 0,
     currentSize: { cols: 80, rows: 24 }, gap: null
-  })
+  }))
   vi.spyOn(api.sessions, 'detach').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => { receive = listener; return () => {} })
   vi.spyOn(api.sessions, 'write').mockResolvedValue(undefined)
@@ -169,9 +173,11 @@ beforeEach(async () => {
   const tab = createWorkbenchTab(origin.tabId, { regionId: origin.regionId, workspaceId: origin.workspaceId,
     kind: 'terminal', phase: 'attached', sessionId: session.id })
   useAppStore.setState({ openHttpLink: openHttp, openFile, reportError, config: {
-    ...initial.config, hosts: [{ id: 'local', kind: 'local', label: 'Local' }],
+    version: CONFIG_VERSION, hosts: [{ id: 'local', kind: 'local', label: 'Local' }], executors: {},
+    appearance: { terminalTheme: 'graphite' },
+    browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } },
     workspaces: [{ id: origin.workspaceId, hostId: 'local', name: 'Source project', kind: 'folder', path: session.workspacePath }]
-  } as NonNullable<typeof initial.config>, sessions: [session], tabs: { [tab.id]: tab },
+  }, sessions: [session], tabs: { [tab.id]: tab },
     layouts: { [origin.workspaceId]: createWorkspaceLayout(origin.tabGroupId, [tab.id]) } })
   element = document.createElement('div'); host = document.createElement('div')
   host.id = 'agentmux-window-overlay-host'; host.className = 'window-overlay-host'; host.dataset.overlayHost = ''
@@ -450,11 +456,12 @@ describe('mounted Focus Terminal destinations', () => {
     await act(async () => terminal.options.linkHandler!.activate(alt(), 'https://example.test/stale', range))
     const oldChoice = host.querySelector<HTMLButtonElement>('button[data-destination="tab"]')!
     expect(oldChoice).not.toBeNull(); terminal.selection = 'Original terminal selection'
+    // Focus selects the other occurrence while the original Region keeps its own terminal.
     await act(async () => {
-      useAppStore.setState(state => ({ agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution,
-        reference: focusReference(otherFocusOrigin) } } }))
-      root.render(<TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={otherFocusOrigin} autoFocus={false} />)
+      expect(useAppStore.getState().focusExecutionSession(session.id, focusReference(otherFocusOrigin), { navigate: false })).toBe(true)
+      root.render(<TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={focusOrigin} visible={false} autoFocus={false} />)
     })
+    expect(useAppStore.getState().agentFocus.execution.reference).toEqual(focusReference(otherFocusOrigin))
     expect(host.querySelector('[role="dialog"]')).not.toBeNull()
     await act(async () => oldChoice.click())
     expect(openHttp).toHaveBeenCalledTimes(2)
@@ -465,6 +472,10 @@ describe('mounted Focus Terminal destinations', () => {
     expect(terminal.getSelection()).toBe('Original terminal selection')
     expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
     expect(terminal.data).toBe(callback); expect(terminal.provider).toBe(provider)
+    await act(async () => {
+      expect(useAppStore.getState().focusExecutionSession(session.id, focusReference(focusOrigin), { navigate: false })).toBe(true)
+      root.render(<TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={focusOrigin} autoFocus={false} />)
+    })
     await act(async () => { terminal.userInput(); terminal.data('Input remains usable') })
     expect(vi.mocked(api.sessions.write).mock.calls.map(call => call.slice(0, 3))).toEqual([[session.control, 'Input remains usable', 'user']])
     expect(renderer.Terminal.instances).toEqual([terminal]); expect(terminalResourceOwnerCounts()).toEqual(owners)
@@ -850,18 +861,26 @@ describe('mounted Terminal link exits', () => {
       regionId: origin.regionId, targetWorkspaceId: remote.id, workspaceIds: [origin.workspaceId, remote.id],
       mint: { tabId: 'moved-tab', regionId: 'moved-region', tabGroupId: 'remote-group' } })
     if (moved.kind !== 'moved') throw new Error('The original Terminal display must move')
-    const movedOrigin = { ...moved.target, tabGroupId: 'remote-group' }
+    const retired = terminal, previousProvider = retired.provider
+    const movedOrigin = { ...moved.target, tabGroupId: 'remote-group', sessionId: session.id }
+    expect(movedOrigin.regionId).not.toBe(origin.regionId)
     await act(async () => {
       useAppStore.setState({ tabs: moved.tabs, layouts: moved.layouts, config: { ...config,
         hosts: [...config.hosts, { id: 'remote', kind: 'ssh', label: 'Remote host', hostname: 'fixture' }],
         workspaces: [...config.workspaces, remote] } })
-      root.render(<TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={movedOrigin} autoFocus={false} />)
+      root.render(<TerminalView key={movedOrigin.regionId} session={session} themeId="graphite" interactiveResize={false} linkOrigin={movedOrigin} autoFocus={false} />)
     })
+    terminal = renderer.Terminal.instances.at(-1)!
+    expect(retired.dispose).toHaveBeenCalledOnce()
+    expect(retired.provider).toBeUndefined()
+    expect(terminal.provider).not.toBe(previousProvider)
+    expect(api.sessions.detach).toHaveBeenCalledExactlyOnceWith('private-attachment-1')
+    expect(vi.mocked(api.sessions.attach).mock.calls.map(([control]) => control)).toEqual([session.control, session.control])
     const artifact = await fileLink('release/Example.dmg')
     await act(async () => artifact.activate(pointer(), artifact.text))
     expect(api.files.openSystem).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', workspaceId: origin.workspaceId, path: 'release/Example.dmg' })
     expect(useAppStore.getState().sessions[0]).toBe(session)
-    expect(renderer.Terminal.instances).toEqual([terminal])
+    expect(renderer.Terminal.instances).toEqual([retired, terminal])
 
     await act(async () => useAppStore.setState(current => ({ config: { ...current.config!, workspaces: [remote] } })))
     await act(async () => artifact.activate(pointer(), artifact.text))
