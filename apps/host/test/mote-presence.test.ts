@@ -312,6 +312,30 @@ it('a fault pause observes a later silent Main interruption without releasing or
   expect(f.sent).toHaveLength(1)
   expect(f.f.rawInput).not.toHaveBeenCalled()
 })
+it('a fault pause reports a silent user stop on the original Main without touching its held input or configuration', async () => {
+  const { f, held, tick, recover, reads } = await faultPausedMain()
+  const observation = await f.f.client.statusAgent('main')
+  const paused = f.presence.read(f.target)
+  const roleReads = vi.spyOn(f.main, 'readCurrentMoteMain')
+  const status = vi.spyOn(f.f.client, 'statusAgent').mockResolvedValue({
+    ...observation, run: { ...observation.run, state: 'exited', exitReason: 'user-stopped' }
+  })
+  await tick(2)
+  expect(f.presence.read(f.target)).toMatchObject({ status: 'paused', schedule: held,
+    issue: 'The original Agent exited normally or was cancelled. Resume the original arrangement explicitly.' })
+  await tick(3)
+  status.mockResolvedValue(observation)
+  await tick(4)
+  expect(f.presence.read(f.target)).toEqual(paused)
+  expect(status.mock.calls).toEqual([['main'], ['main'], ['main']])
+  expect(roleReads).not.toHaveBeenCalled()
+  expect(reads).not.toHaveBeenCalled()
+  expect(recover).not.toHaveBeenCalled()
+  expect(f.loop()).toEqual(held)
+  expect(await f.store.load([held.loopId])).toEqual([held])
+  expect(f.sent).toHaveLength(1)
+  expect(f.f.rawInput).not.toHaveBeenCalled()
+})
 it('a fault pause backs off unknown Run observations and respects later explicit stops without rereading files', async () => {
   const { f, held, tick, recover, reads } = await faultPausedMain()
   const observation = await f.f.client.statusAgent('main')
