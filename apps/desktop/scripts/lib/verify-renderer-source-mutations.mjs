@@ -6,13 +6,19 @@ import { constants as fsConstants } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 
+/** The private run and any consumer of its receipt must bind the same build inputs. */
+export function rendererMutationInputs({ tests, sources, owningConfig }) {
+  const identity = sources.includes('vitest.config.ts')
+    ? ['vitest.dist-freshness.ts', 'scripts/package-build-identity.mjs', 'pnpm-lock.yaml'] : []
+  return [...new Set([...tests, ...sources, ...identity, ...(owningConfig ? [owningConfig] : [])])]
+}
+
 /** Run exact Renderer tests against private copied sources; never mutate the shared worktree. */
 export async function verifyRendererSourceMutations({ name, tests, sources, mutations, evidenceRoot, owningConfig, workspacePackages, desktopSources = true }) {
   const root = resolve(import.meta.dirname, '../../../..')
   const evidence = evidenceRoot ? join(evidenceRoot, name) : join(root, '.tmp', name)
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-  const configSources = sources.includes('vitest.config.ts') ? ['vitest.dist-freshness.ts', 'scripts/package-build-identity.mjs'] : []
-  const inputs = [...new Set([...tests, ...sources, ...configSources, ...(owningConfig ? [owningConfig] : [])])]
+  const inputs = rendererMutationInputs({ tests, sources, owningConfig })
   const original = new Map(await Promise.all(inputs.map(async file => [file, await readFile(join(root, file))])))
   const hashes = values => Object.fromEntries([...values].map(([file, bytes]) => [file, digest(bytes)]))
   const receipt = { schema: 'agentmux.renderer-source-mutation.v1', passed: false, name,
