@@ -1,5 +1,5 @@
-import { parseRelayMeshAdmissionReceipt, parseRelayMeshDirectory, parseRelayMeshEndpoint, relayMeshPeerId,
-  type RelayMeshAdmissionReceipt, type RelayMeshDirectory, type RelayMeshEndpoint } from '@agentmux/relay/gateway'
+import { parseRelayMeshAdmissionReceipt, parseRelayMeshDirectory, parseRelayMeshEndpoint, relayMeshPeerId } from '@agentmux/relay/gateway'
+import type { RelayMeshAdmissionReceipt, RelayMeshDirectory, RelayMeshEndpoint } from '@agentmux/relay'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { meshResultDomain, parseMeshNetworkConfiguration, type MeshNetworkConfiguration, type MeshNetworkLink, type MeshOwner, type MeshSelected, type MeshPublicIdentity } from './mesh-network.js'

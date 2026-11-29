@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createRelayMeshIdentity, parseRelayMeshConfiguration, type RelayMeshIdentity } from '@agentmux/relay/gateway'
+import { createRelayMeshIdentity, parseRelayMeshConfiguration } from '@agentmux/relay/gateway'
+import type { RelayMeshIdentity } from '@agentmux/relay'
 import { durableWriteFile } from './durable-write.js'
 import { AgentMuxError } from './errors.js'
 import { mintObjectId } from './object-id.js'

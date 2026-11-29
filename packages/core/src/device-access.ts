@@ -5,7 +5,7 @@ import { AgentMuxFileAgentSessionStore, type AgentMuxAgentSessionStore } from '.
 import { DeviceAuthority } from './device-authority.js'
 import { loadOrCreateRelayKeyPair } from './rpc-relay-keypair.js'
 import { AgentMuxError } from './errors.js'
-import type { AgentMuxMeshEndpointSource } from './public-rpc-relay-gateway.js'
+import type { AgentMuxMeshEndpointSource } from './public-rpc-relay-contract.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import type { AgentOperationDevice } from './types.js'
 

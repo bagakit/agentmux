@@ -1,7 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { RelayRouterOptions } from './routing-server.js'
-
-export interface RelayPublisherGrant { readonly serverId: string; readonly tokenHash: string }
+import type { RelayPublisherGrant } from './gateway-types.js'
 
 export function hashPublisherToken(token: string): string {
   if (typeof token !== 'string' || !token || /[\r\n\0]/u.test(token)) throw new Error('Invalid Relay publisher credential.')

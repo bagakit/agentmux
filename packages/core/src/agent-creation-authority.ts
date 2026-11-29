@@ -1,4 +1,5 @@
-import { goalTicketSigner, type GoalTicketSigner } from '@agentmux/demand/goal-ticket-crypto'
+import { goalTicketSigner } from '@agentmux/demand/goal-ticket-crypto'
+import type { GoalTicketSigner } from '@agentmux/demand/types'
 import { mintObjectId } from './object-id.js'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto'
 import { link, lstat, mkdir, open, readFile, readdir, unlink } from 'node:fs/promises'

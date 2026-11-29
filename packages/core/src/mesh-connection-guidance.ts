@@ -1,4 +1,4 @@
-import type { RelayMeshDialFailure } from '@agentmux/relay/gateway'
+import type { RelayMeshDialFailure } from '@agentmux/relay'
 
 export type MeshConnectionGuidance = { code: string; summary: string; recommendation: string }
 

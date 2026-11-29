@@ -9,7 +9,7 @@ import { parseAlignmentProposal, parseGroundingProposal } from './goals.js'
 export type DemandCliIO = {
   stdout?: (text: string) => void
   stderr?: (text: string) => void
-  env?: NodeJS.ProcessEnv
+  env?: Record<string, string | undefined>
 }
 
 type ParsedArgs = {

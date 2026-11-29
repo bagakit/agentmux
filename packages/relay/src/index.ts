@@ -1,6 +1,7 @@
 // Copyright (c) 2025-present Mohamed Boudra. Apache-2.0.
 // Vendored from Paseo 3c6e4e39ec57fc1ecec35cd848ba259893d5e298; see LICENSE and NOTICE.
 export type { ConnectionRole, RelaySessionAttachment } from "./types.js";
+export type * from "./gateway-types.js";
 
 export {
   generateKeyPair,

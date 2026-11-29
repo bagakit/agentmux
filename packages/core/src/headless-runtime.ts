@@ -35,8 +35,8 @@ export type AgentMuxHeadlessRuntimeOptions = AgentMuxClientOptions & {
   /** Borrow the same original Host configuration used by its saved Executor settings. */
   executorConfigurations?: (executorId?: string) => Promise<Readonly<Record<string, import('./types.js').AgentExecutorConfig>>>
   http?: AgentMuxRpcHttpOptions
-  meshEndpoint?: import('./public-rpc-relay-gateway.js').AgentMuxMeshEndpointSource
-  relayGateway?: import('./public-rpc-relay-gateway.js').AgentMuxRelayGatewaySource
+  meshEndpoint?: import('./public-rpc-relay-contract.js').AgentMuxMeshEndpointSource
+  relayGateway?: import('./public-rpc-relay-contract.js').AgentMuxRelayGatewaySource
   forwardingPeer?: AgentMuxControlServerOptions['forwardingPeer']
   /** Existing client-owned business ports mounted on this one public endpoint. */
   service?: Omit<AgentMuxRpcServiceOptions, 'coreClients' | 'hostedRuntime' | 'endpoint'>

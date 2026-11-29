@@ -15,7 +15,7 @@ import { AgentMuxRpcDispatcher, AgentMuxRpcLines, rpcEncode, AGENTMUX_RPC_MAX_ME
   parseRpcRequest, parseRpcOpeningCancel, rpcRecord, rpcFailure, type AgentMuxRpcFrame, type AgentMuxRpcConnection } from './public-rpc-wire.js'
 import { isAgentMuxRpcMethod, isAgentMuxRpcStream, type AgentMuxRpcStreamMethod, type AgentMuxRpcPrincipal } from './public-rpc.js'
 import { RPC_FORWARD, RpcForwardingAuthority, receiveForwardedCall, type RpcForwardingPeer } from './rpc-forwarding.js'
-import type { AgentMuxRelayGatewaySource } from './public-rpc-relay-gateway.js'
+import type { AgentMuxRelayGatewaySource } from './public-rpc-relay-contract.js'
 import { CoreMeshNetworks } from './core-mesh-networks.js'
 
 /** One physical writer. Pending producers retain their original frames, not encoded copies. */
@@ -91,7 +91,7 @@ export type AgentMuxControlServerOptions = AgentMuxRpcServiceOptions & {
   onControlEndpointState?(state: AgentMuxControlEndpointState): void
   /** HTTP is absent by default. Binding and authorization must both be explicit. */
   http?: AgentMuxRpcHttpOptions
-  meshEndpoint?: import('./public-rpc-relay-gateway.js').AgentMuxMeshEndpointSource
+  meshEndpoint?: import('./public-rpc-relay-contract.js').AgentMuxMeshEndpointSource
   relayGateway?: AgentMuxRelayGatewaySource
   meshState?: { directory: string; owner: import('./mesh-network.js').MeshOwner; write?: typeof import('./durable-write.js').durableWriteFile }
   /** One explicit original local peer. Request bodies cannot select an authority endpoint. */
@@ -186,7 +186,7 @@ export class AgentMuxControlServer {
     }
     this.relayGateway.start(this.httpServer ? { server: this.httpServer, tls: this.options.http?.tls !== undefined } : undefined)
   }
-  relayInspection(): import('./public-rpc-relay-gateway.js').AgentMuxRelayInspection { return this.relayGateway.inspect() }
+  relayInspection(): import('./public-rpc-relay-contract.js').AgentMuxRelayInspection { return this.relayGateway.inspect() }
   async stop(): Promise<void> {
     this.stopped = true
     await this.relayGateway.stop()

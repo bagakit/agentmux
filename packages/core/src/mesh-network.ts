@@ -1,11 +1,12 @@
 import { isAbsolute } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { parseConnectionOffer, parseConnectionOfferUrl, type ConnectionOffer } from '@agentmux/relay/offer'
-import { parseRelayGatewayConfiguration, parseRelayMeshEndpoint, parseRelayMeshRoute, parseRelayMeshObservation, parseRelayMeshDialFailure, relayMeshPeerId,
-  type RelayPublisherGrant, type RelayMeshConfiguration, type RelayMeshDialFailure, type RelayMeshObservation, type RelayMeshRoute } from '@agentmux/relay/gateway'
+import { parseRelayGatewayConfiguration, parseRelayMeshEndpoint, parseRelayMeshRoute, parseRelayMeshObservation, parseRelayMeshDialFailure, relayMeshPeerId } from '@agentmux/relay/gateway'
+import type { RelayPublisherGrant, RelayMeshConfiguration, RelayMeshDialFailure, RelayMeshObservation, RelayMeshRoute } from '@agentmux/relay'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
-import { parseAgentMuxRelayInspection, type AgentMuxRelayGatewayObservation } from './public-rpc-relay-gateway.js'
+import { parseAgentMuxRelayInspection } from './public-rpc-relay-gateway.js'
+import type { AgentMuxRelayGatewayObservation } from './public-rpc-relay-contract.js'
 import { MESH_GROUP_METHODS, isMeshGroupMethod, parseMeshGroupParams, parseMeshGroupResult, parseMeshGroupTrust,
   type MeshGroupParams, type MeshGroupResults, type MeshGroupTrust } from './mesh-group-rpc.js'
 import type { MeshConnectionGuidance } from './mesh-connection-guidance.js'

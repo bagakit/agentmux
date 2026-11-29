@@ -1,5 +1,6 @@
 import type { DemandAgentReference } from './agent-reference.js'
 export type { DemandAgentReference, DemandSpaceMemberReference } from './agent-reference.js'
+export type { GoalTicketSigner } from './goal-ticket-proof.js'
 import type { DemandPatrol } from './goal-patrol.js'
 import type { DemandDispatch } from './dispatch.js'
 import type { DemandProgress } from './responsibility.js'

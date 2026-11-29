@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto'
-import { startAgentMuxRpcRelayPublisher, type AgentMuxRelayDeviceAuthorization } from './rpc-relay-publisher.js'
-import { exportPublicKey, type KeyPair } from '@agentmux/relay/e2ee'
+import { startAgentMuxRpcRelayPublisher } from './rpc-relay-publisher.js'
+import { exportPublicKey } from '@agentmux/relay/e2ee'
 import type { AgentMuxControlServer } from './public-rpc-server.js'
 import { readFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import { isAbsolute } from 'node:path'
 import type { Socket } from 'node:net'
-import { createRelayGateway, parseRelayGatewayConfiguration, parseRelayMeshConfiguration, type RelayPublisherGrant, type RelayMeshDirectory, type RelayMeshIdentity, type MeshAdmissionDestination, hashPublisherToken, requestMeshAdmission } from '@agentmux/relay/gateway'
+import { createRelayGateway, parseRelayGatewayConfiguration, parseRelayMeshConfiguration, type RelayMeshDirectory, type RelayMeshIdentity, type MeshAdmissionDestination, hashPublisherToken, requestMeshAdmission } from '@agentmux/relay/gateway'
 import { AgentMuxError } from './errors.js'
 import { connectionOfferUrl, parseConnectionOffer } from '@agentmux/relay/offer'
 import { isDeepStrictEqual } from 'node:util'
@@ -19,21 +19,12 @@ import type { MeshNetworkIdentity } from './mesh-network-identity.js'
 import { parseMeshNetworkResult, type MeshDeviceApproval, type MeshNetworkConfiguration, type MeshNetworkInspection, type MeshNetworkMethod, type MeshNetworkParams, type MeshNetworkPort, type MeshNetworkResults, type MeshOwner, type MeshApplyObservation, type MeshEndpointObservation, type MeshNetworkSummary, defaultMeshNetworkConfiguration } from './mesh-network.js'
 import { explainMeshApplyIssue, explainMeshDialFailure, unobservedMeshDial } from './mesh-connection-guidance.js'
 import type { NodePublishingPort } from './node-publishing.js'
+import type {
+  AgentMuxMeshEndpointSource, AgentMuxRelayGatewayConfiguration, AgentMuxRelayGatewayObservation,
+  AgentMuxRelayGatewaySource, AgentMuxRelayInspection,
+} from './public-rpc-relay-contract.js'
 
-export type AgentMuxMeshEndpointSource = (signal?: AbortSignal) => Promise<{ serverId: string; keyPair: KeyPair; authorize: AgentMuxRelayDeviceAuthorization }>
-
-export type AgentMuxRelayGatewayConfiguration = {
-  publishers: readonly RelayPublisherGrant[]
-  /** Omit only to borrow this Core's explicitly configured HTTP listener. */
-  listen?: { host: string; port: number; tls?: { key: string; cert: string } }
-}
-export type AgentMuxRelayGatewaySource = AgentMuxRelayGatewayConfiguration | { configurationPath: string }
-export type AgentMuxRelayGatewayObservation = {
-  state: 'disabled' | 'starting' | 'listening' | 'unavailable'
-  listener?: { host: string; port: number; tls: boolean }
-  issue?: { code: string; message: string }
-}
-export type AgentMuxRelayInspection = { gateway: AgentMuxRelayGatewayObservation }
+export type * from './public-rpc-relay-contract.js'
 
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key)))

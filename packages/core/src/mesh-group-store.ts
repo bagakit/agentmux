@@ -2,10 +2,8 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import {
-  compareRelayMeshDirectories, parseRelayMeshDirectory, signRelayMeshAdmissionReceipt, signRelayMeshDirectory,
-  type RelayMeshAdmissionRequest, type RelayMeshAdmissionReceipt, type RelayMeshDirectory, type RelayMeshIdentity,
-} from '@agentmux/relay/gateway'
+import { compareRelayMeshDirectories, parseRelayMeshDirectory, signRelayMeshAdmissionReceipt, signRelayMeshDirectory } from '@agentmux/relay/gateway'
+import type { RelayMeshAdmissionRequest, RelayMeshAdmissionReceipt, RelayMeshDirectory, RelayMeshIdentity } from '@agentmux/relay'
 import { parseMeshNetworkParams, type MeshNetworkParams } from './mesh-network.js'
 import { AgentMuxError } from './errors.js'
 
