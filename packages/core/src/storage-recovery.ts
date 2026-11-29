@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { constants, statSync, statfsSync, watch, type BigIntStats, type FSWatcher } from 'node:fs'
-import { chmod, copyFile, link, lstat, mkdir, open, readFile, readdir, realpath, rm, statfs, unlink } from 'node:fs/promises'
+import { type FileHandle, chmod, copyFile, link, lstat, mkdir, open, readFile, readdir, realpath, rm, statfs, unlink } from 'node:fs/promises'
 import { once } from 'node:events'
+import { isDeepStrictEqual } from 'node:util'
 import { Worker } from 'node:worker_threads'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { AgentMuxError } from './errors.js'
@@ -17,7 +18,7 @@ export type RecoveryGap = { sourceId: string; memberId?: string; code: string }
 export type RecoverySourceMember = { id: string; file: string; target: string; kind: 'file' | 'session-database'; capturedAt: number; revision?: string }
 export type RecoveryRestoreMember = RecoverySourceMember & { sha256: string; operationId: string; originalSHA256?: string }
 type RecoveryCaptureIdentity = Pick<RecoverySourceMember, 'id' | 'target' | 'kind'>
-type RecoveryFileReuse = (member: RecoveryCaptureIdentity, revision: string) => Promise<Pick<RecoveryMember, 'sha256' | 'bytes'> | undefined>
+type RecoveryFileReuse = (member: RecoveryCaptureIdentity, revision: string) => Promise<Pick<RecoveryMember, 'sha256' | 'bytes' | 'capturedAt'> | undefined>
 export type RecoveryCaptureMember = RecoverySourceMember | RecoveryMember
 type RecoverySourceCapture<Member = RecoverySourceMember> = { revision: string; members: Member[]; gaps: RecoveryGap[] }
 /** Private composition port. Neither source paths nor bytes are accepted as an RPC snapshot. */
@@ -25,8 +26,8 @@ export type RecoverySource = {
   id: string
   /** Exact owner roots for composition; never a public registration or restore grant. */
   readonly ownedPaths?: readonly string[]
-  capture(directory: string): Promise<RecoverySourceCapture>
-  captureIncremental?(directory: string, reuseFile: RecoveryFileReuse): Promise<RecoverySourceCapture<RecoveryCaptureMember>>
+  capture(directory: string, automatic?: boolean): Promise<RecoverySourceCapture>
+  captureIncremental?(directory: string, reuseFile: RecoveryFileReuse, automatic?: boolean): Promise<RecoverySourceCapture<RecoveryCaptureMember>>
   prepareRestore?(members: RecoveryRestoreMember[], directory: string, context?: RecoveryRestoreContext): Promise<RecoveryPreparation>
   /** Restoring this owner's controls invalidates pre-cut business eligibility, never healthy Runs. */
   readonly requiresInputCut?: boolean
@@ -109,12 +110,39 @@ const issueCode = (error: unknown) => {
   return typeof code === 'string' && /^[A-Z_0-9-]{1,100}$/u.test(code) ? code : 'RECOVERY_SOURCE_UNAVAILABLE'
 }
 function invalid(message: string): never { throw new AgentMuxError(message, 'STORAGE_RECOVERY_INVALID') }
-export async function hashRecoveryFile(path: string): Promise<{ sha256: string; bytes: number }> {
+type RecoveryDigest = { sha256: string; bytes: number }
+async function recoveryCheck(input: string | number): Promise<true | RecoveryDigest> {
+  const entry = new URL('./storage-recovery-check-worker' + extname(import.meta.filename), import.meta.url)
+  const worker = new Worker(entry, { workerData: input, execArgv: [] })
+  let result: true | RecoveryDigest | undefined
+  worker.once('message', value => { result = value })
+  const [code] = await once(worker, 'exit')
+  if (code !== 0 || !result) invalid('The recovery check ended without confirmation.')
+  return result
+}
+
+async function hashOpenFile(file: FileHandle): Promise<RecoveryDigest> {
+  // Amortize worker startup on large files. Only the held descriptor crosses
+  // the boundary, never a reopenable name or a stream of buffers on the Host.
+  if ((await file.stat()).size >= 8 * 1024 * 1024) {
+    const result = await recoveryCheck(file.fd)
+    if (result === true) invalid('The recovery file digest was not confirmed.')
+    return result
+  }
   const hash = createHash('sha256'); let bytes = 0
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
-  try { for await (const chunk of file.createReadStream({ autoClose: false })) { bytes += chunk.length; hash.update(chunk) } }
-  finally { await file.close() }
+  for await (const chunk of file.createReadStream({ autoClose: false })) { bytes += chunk.length; hash.update(chunk) }
   return { sha256: hash.digest('hex'), bytes }
+}
+export async function hashRecoveryFile(path: string): Promise<RecoveryDigest> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try { return await hashOpenFile(file) } finally { await file.close() }
+}
+
+function dataGeneration(file: FileHandle): number | undefined {
+  try { return nativeDataGeneration(file) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE') throw error
+  }
 }
 const stamp = (value: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
   [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':')
@@ -160,6 +188,7 @@ export async function snapshotRecoveryFile(source: string, destination: string):
   if (!before.isFile()) invalid('The original recovery member is not a regular file.')
   await mkdir(dirname(destination), { recursive: true, mode: 0o700 })
   const cloned = await cloneRecoveryFile(source, destination)
+  const copying = cloned ? undefined : await recoveryFileRevision(source)
   if (!cloned) {
     await requireRecoverySpace(dirname(destination), before.size)
     await copyFile(source, destination, constants.COPYFILE_EXCL)
@@ -170,6 +199,11 @@ export async function snapshotRecoveryFile(source: string, destination: string):
     if ((cloned?.origin && stamp(cloned.origin) !== stamp(before)) || stamp(before) !== stamp(after))
       throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED')
     await syncFile(destination)
+    if (copying !== undefined) {
+      if (await recoveryFileRevision(source) !== copying)
+        throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED')
+      return copying
+    }
     const original = stamp(before)
     return cloned?.dataGeneration === undefined ? original : `${original}:${cloned.dataGeneration}`
   } catch (error) {
@@ -208,12 +242,7 @@ function sqliteCaptureFailure(error: unknown): unknown {
 export async function verifyRecoverySqlite(file: string, verifyOwner: () => Promise<void>): Promise<void> {
   const before = await lstat(file, { bigint: true })
   if (!before.isFile()) invalid('The SQLite recovery copy is not a regular file.')
-  const entry = new URL('./storage-recovery-check-worker' + extname(import.meta.filename), import.meta.url)
-  const worker = new Worker(entry, { workerData: file, execArgv: [] })
-  let verified = false
-  worker.once('message', result => { verified = result === true })
-  const [code] = await once(worker, 'exit')
-  if (code !== 0 || !verified) invalid('The SQLite recovery check ended without confirmation.')
+  if (await recoveryCheck(file) !== true) invalid('The SQLite recovery check ended without confirmation.')
   await verifyOwner()
   if (stamp(before) !== stamp(await lstat(file, { bigint: true })))
     throw new AgentMuxError('The SQLite recovery copy changed during verification.', 'RECOVERY_SOURCE_CHANGED')
@@ -234,7 +263,18 @@ export async function backupRecoverySqlite(db: RecoverySqliteSource, destination
   try {
     const pageSize = BigInt(Number(db.prepare('PRAGMA page_size').get()!.page_size))
     const bytes = pageSize * BigInt(Number(db.prepare('PRAGMA page_count').get()!.page_count))
-    await requireRecoverySpace(directory, bytes)
+    const initial = await statfs(directory, { bigint: true })
+    requireRecoveryHeadroom(initial, bytes)
+    // Reserve room for another interval of concurrent writes on this
+    // volume. Subtract our allocated blocks, not the logical SQLite length.
+    const initialFree = initial.bavail * initial.bsize
+    const checkVolume = (total: bigint) => {
+      const allocated = statSync(destination, { bigint: true }).blocks * 512n
+      const volume = statfsSync(directory, { bigint: true })
+      const consumed = initialFree - volume.bavail * volume.bsize - allocated
+      const remaining = total > allocated ? total - allocated : 0n
+      requireRecoveryHeadroom(volume, remaining + (consumed > 0n ? consumed : 0n))
+    }
     const target = await open(destination, 'wx', 0o600)
     created = true
     await target.close()
@@ -250,9 +290,7 @@ export async function backupRecoverySqlite(db: RecoverySqliteSource, destination
       // Throwing here finalizes the native backup before its promise rejects.
       // Node does not report progress during an individual native step.
       checkDeadline()
-      const allocated = statSync(destination, { bigint: true }).blocks * 512n
-      const total = pageSize * BigInt(totalPages)
-      requireRecoveryHeadroom(statfsSync(directory, { bigint: true }), total > allocated ? total - allocated : 0n)
+      checkVolume(pageSize * BigInt(totalPages))
       const copiedPages = totalPages - remainingPages
       if (copiedPages > highWater) {
         highWater = copiedPages
@@ -264,7 +302,7 @@ export async function backupRecoverySqlite(db: RecoverySqliteSource, destination
     // SQLite has allocated the finished database already. Node skips the last
     // progress callback, so check the remaining volume reserve once more.
     checkDeadline()
-    await requireRecoverySpace(directory, 0n)
+    checkVolume(0n)
     await syncFile(destination)
   } catch (error) {
     if (created) await rm(destination, { force: true })
@@ -285,18 +323,16 @@ async function isSqliteFile(path: string): Promise<boolean> {
   finally { await file.close() }
 }
 
-async function recoveryFileRevision(path: string): Promise<string | undefined> {
+export async function recoveryFileRevision(path: string): Promise<string | undefined> {
   const attributes = await lstat(path, { bigint: true })
   if (!attributes.isFile()) invalid('The original recovery member is not a regular file.')
   const original = stamp(attributes)
   if (process.platform !== 'darwin') return original
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    const generation = nativeDataGeneration(file)
-    if (stamp(await file.stat({ bigint: true })) !== original) return undefined
+    const generation = dataGeneration(file)
+    if (stamp(await file.stat({ bigint: true })) !== original || stamp(await lstat(path, { bigint: true })) !== original) return undefined
     return generation === undefined ? undefined : `${original}:${generation}`
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE') throw error
   } finally { await file.close() }
 }
 
@@ -309,7 +345,7 @@ export async function captureRecoveryFile(member: RecoveryCaptureIdentity, file:
     if (retained && revision !== undefined) {
       if (await recoveryFileRevision(member.target) !== revision)
         throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED')
-      return { ...member, ...retained, revision, capturedAt: Date.now() }
+      return { ...member, ...retained, revision }
     }
   }
   if (format === 'sqlite' || format === 'detect' && await isSqliteFile(member.target)) {
@@ -358,7 +394,7 @@ export function recoveryDirectorySource(id: string, directory: string, options: 
         } else gaps.push({ sourceId: id, memberId: relative(directory, path), code: 'RECOVERY_NON_FILE_UNSUPPORTED' })
       }
       try { await visit(directory) } catch (error) { gaps.push({ sourceId: id, code: issueCode(error) }) }
-      return { revision: recoveryDigest(JSON.stringify(members.map(value => [value.id, value.capturedAt]))), members, gaps }
+      return { revision: recoveryDigest(JSON.stringify(members.map(value => [value.id, value.revision ?? value.capturedAt]))), members, gaps }
     }),
     ...(options.restoreInertFiles ? { async restoreMissing(member: RecoveryRestoreMember) {
       if (!isAbsolute(member.target) || relative(directory, member.target).startsWith('..') || options.exclude?.(member.target)) invalid('The recovery target is outside its original owner.')
@@ -410,12 +446,22 @@ const captureDelay = 30_000
 const maximumRetryDelay = 300_000
 const retryableCaptureIssues = new Set([
   'RECOVERY_SPACE_UNAVAILABLE', 'ENOSPC', 'EDQUOT',
-  'RECOVERY_SQLITE_UNCONFIRMED', 'RECOVERY_SQLITE_TIMEOUT', 'RECOVERY_SQLITE_STALLED'
+  'RECOVERY_SQLITE_UNCONFIRMED', 'RECOVERY_SQLITE_TIMEOUT', 'RECOVERY_SQLITE_STALLED', 'RECOVERY_SOURCE_CHANGED'
 ])
 type CaptureRetry = { delay: number; due: number }
 function deferCaptureRetry(previous?: CaptureRetry): CaptureRetry {
-  const delay = previous ? Math.min(previous.delay * 2, maximumRetryDelay) : captureDelay
+  const delay = previous?.delay ? Math.min(previous.delay * 2, maximumRetryDelay) : captureDelay
   return { delay, due: performance.now() + delay }
+}
+
+// Observation time alone never advances coverage. Source revisions include
+// owner-specific dependencies that content hashes by themselves cannot prove.
+function sameSource(previous: RecoveryManifest['sources'][number], revision: string, members: RecoveryMember[]): boolean {
+  return previous.revision === revision && previous.members.length === members.length && members.every((member, index) => {
+    const before = previous.members[index]!
+    return before.id === member.id && before.target === member.target && before.kind === member.kind &&
+      before.revision === member.revision && before.sha256 === member.sha256 && before.bytes === member.bytes
+  })
 }
 
 export class AgentMuxStorageRecovery {
@@ -427,7 +473,7 @@ export class AgentMuxStorageRecovery {
   private timer: ReturnType<typeof setTimeout> | undefined
   private timerDue = 0
   private ownerRetry: CaptureRetry | undefined
-  private readonly sourceRetries = new Map<string, CaptureRetry>()
+  private readonly sourceSchedule = new Map<string, CaptureRetry>()
   private capturing: Promise<RecoveryGeneration> | undefined
   private latest: RecoveryGeneration | null = null
   private failure: string | null = null
@@ -468,7 +514,7 @@ export class AgentMuxStorageRecovery {
     if (this.disposed || this.capturing || !this.pending) return
     const now = performance.now()
     let firstSourceDue = Infinity
-    for (const id of this.dirtySources) firstSourceDue = Math.min(firstSourceDue, this.sourceRetries.get(id)?.due ?? now)
+    for (const id of this.dirtySources) firstSourceDue = Math.min(firstSourceDue, this.sourceSchedule.get(id)?.due ?? now)
     const due = Math.max(now + captureDelay, this.ownerRetry?.due ?? now, firstSourceDue === Infinity ? now : firstSourceDue)
     if (this.timer && this.timerDue <= due) return
     if (this.timer) clearTimeout(this.timer)
@@ -493,13 +539,14 @@ export class AgentMuxStorageRecovery {
     for (const id of [...this.failedSubscriptions.keys()]) this.attachSource(this.sources.get(id)!)
     const now = performance.now()
     const selected = changedOnly && this.latest
-      ? new Set([...this.dirtySources].filter(id => !automatic || (this.sourceRetries.get(id)?.due ?? now) <= now))
+      ? new Set([...this.dirtySources].filter(id => !automatic || (this.sourceSchedule.get(id)?.due ?? now) <= now))
       : undefined
     if (selected) for (const id of selected) this.dirtySources.delete(id)
     else this.dirtySources.clear()
     this.pending = this.dirtySources.size > 0
     this.activeAllSources = selected === undefined
-    const operation = this.withOwnerLock('write', () => this.captureGeneration(selected))
+    const costs = new Map<string, number>()
+    const operation = this.withOwnerLock('write', () => this.captureGeneration(selected, automatic, costs))
     this.capturing = operation
     try {
       const result = await operation
@@ -509,9 +556,15 @@ export class AgentMuxStorageRecovery {
       const resourceGaps = new Set(result.gaps.filter(gap => retryableCaptureIssues.has(gap.code)).map(gap => gap.sourceId))
       for (const id of selected ?? this.sources.keys()) {
         if (resourceGaps.has(id)) {
-          this.sourceRetries.set(id, deferCaptureRetry(this.sourceRetries.get(id)))
+          this.sourceSchedule.set(id, deferCaptureRetry(this.sourceSchedule.get(id)))
           this.changed(id)
-        } else this.sourceRetries.delete(id)
+        } else {
+          // Allow an expensive owner to rest for up to one retry window.
+          // Never schedule work solely because a cooldown has elapsed.
+          const cost = costs.get(id) ?? 0
+          if (cost > captureDelay) this.sourceSchedule.set(id, { delay: 0, due: performance.now() + Math.min(cost, maximumRetryDelay) })
+          else this.sourceSchedule.delete(id)
+        }
       }
       return result
     }
@@ -676,6 +729,30 @@ export class AgentMuxStorageRecovery {
   }
   private manifestPath(id: string): string { if (!/^[A-Za-z0-9_-]{1,100}$/u.test(id)) invalid('An exact recovery generation is required.'); return join(this.directory, 'generations', id + '.json') }
   blobPath(hash: string): string { if (!/^[a-f0-9]{64}$/u.test(hash)) invalid('Invalid recovery digest.'); return join(this.directory, 'objects', hash) }
+  private async publishObject(path: string): Promise<RecoveryDigest> {
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    try {
+      const generation = dataGeneration(file)
+      const hashed = await hashOpenFile(file)
+      const blob = this.blobPath(hashed.sha256)
+      // A collision must be verified independently, even on a clone-capable volume.
+      try { await link(path, blob) }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        return hashed
+      }
+      if (generation !== undefined) {
+        // The link and unlink change ctime. Only the same held inode with
+        // unchanged native data generation can carry its digest across them.
+        await unlink(path)
+        const linked = await lstat(blob, { bigint: true })
+        if (linked.isFile() && linked.size === BigInt(hashed.bytes) &&
+            stamp(linked) === stamp(await file.stat({ bigint: true })) && dataGeneration(file) === generation)
+          this.objectChecks.set(hashed.sha256, { bytes: hashed.bytes, stamp: stamp(linked) })
+      }
+      return hashed
+    } finally { await file.close() }
+  }
   private async verifyObject(member: Pick<RecoveryMember, 'sha256' | 'bytes'>, force = false): Promise<RecoveryObjectCheck> {
     const path = this.blobPath(member.sha256), before = await lstat(path, { bigint: true }), checked = this.objectChecks.get(member.sha256)
     if (!before.isFile() || (before.mode & 0o077n) !== 0n) invalid('A recovery object is not a protected regular file.')
@@ -688,7 +765,7 @@ export class AgentMuxStorageRecovery {
     this.objectChecks.set(member.sha256, verified)
     return verified
   }
-  private async captureGeneration(selected?: ReadonlySet<string>): Promise<RecoveryGeneration> {
+  private async captureGeneration(selected: ReadonlySet<string> | undefined, automatic: boolean, costs: Map<string, number>): Promise<RecoveryGeneration> {
     await this.requireCaptureSpace()
     const generationId = mintObjectId(), output = join(await this.captureStagingDirectory(), generationId)
     await mkdir(output, { recursive: true, mode: 0o700 })
@@ -707,9 +784,10 @@ export class AgentMuxStorageRecovery {
         }
         catch (error) { this.maintenanceIssue = issueCode(error) /* The current live owners can still produce a new cut. */ }
       }
+      await mkdir(objectDirectory, { recursive: true, mode: 0o700 })
       for (const source of this.sources.values()) {
         const retainedSource = previous?.sources.find(value => value.id === source.id)
-        if (selected && !selected.has(source.id) && previous && (retainedSource || this.sourceRetries.has(source.id))) {
+        if (selected && !selected.has(source.id) && previous && (retainedSource || this.sourceSchedule.has(source.id))) {
           try {
             if (retainedSource) {
               for (const member of retainedSource.members) await this.verifyObject(member)
@@ -720,6 +798,7 @@ export class AgentMuxStorageRecovery {
             continue
           } catch (error) { this.maintenanceIssue = issueCode(error) }
         }
+        const started = performance.now()
         const sourceOutput = join(output, recoveryDigest(source.id))
         try {
           await requireRecoverySpace(output, 0n)
@@ -737,11 +816,14 @@ export class AgentMuxStorageRecovery {
               if (!prior) return
               try {
                 await this.verifyObject(prior)
-                return { sha256: prior.sha256, bytes: prior.bytes }
+                return { sha256: prior.sha256, bytes: prior.bytes, capturedAt: prior.capturedAt }
               } catch (error) { if (!absent(error)) throw error }
-            }) : await source.capture(sourceOutput)
+            }, automatic) : await source.capture(sourceOutput, automatic)
             revision = capture.revision
             manifest.gaps.push(...capture.gaps)
+            // A single staged image can cover several recovery targets, e.g.
+            // the last readable topology when the primary file is absent.
+            const staged = new Map<string, RecoveryDigest>()
             for (const member of capture.members) {
               if (!isAbsolute(member.target)) invalid('A recovery source target is not absolute.')
               if (targets.has(member.target)) { manifest.gaps.push({ sourceId: source.id, memberId: member.id, code: 'RECOVERY_OWNER_OVERLAP' }); continue }
@@ -753,13 +835,10 @@ export class AgentMuxStorageRecovery {
                 continue
               }
               if (relative(sourceOutput, member.file).startsWith('..') || !isAbsolute(member.file)) invalid('A source export escaped its private snapshot.')
-              const hashed = await hashRecoveryFile(member.file)
-              const blob = this.blobPath(hashed.sha256)
-              try { await lstat(blob) }
-              catch (error) {
-                if (!absent(error)) throw error
-                await mkdir(objectDirectory, { recursive: true, mode: 0o700 })
-                try { await link(member.file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+              let hashed = staged.get(member.file)
+              if (!hashed) {
+                hashed = await this.publishObject(member.file)
+                staged.set(member.file, hashed)
               }
               const { file: _file, ...retained } = member
               members.push({ ...retained, ...hashed })
@@ -782,15 +861,35 @@ export class AgentMuxStorageRecovery {
             await syncPath(objectDirectory)
             for (const [digest, checked] of sourceObjects) acknowledged.set(digest, checked)
           }
-          manifest.sources.push({ id: source.id, revision, capturedAt: Date.now(), members })
+          manifest.sources.push(automatic && retainedSource && sameSource(retainedSource, revision, members)
+            ? retainedSource : { id: source.id, revision, capturedAt: Date.now(), members })
+          costs.set(source.id, performance.now() - started)
         } catch (error) { manifest.gaps.push({ sourceId: source.id, code: issueCode(error) }) }
       }
-      // Every member is durable before this immutable generation becomes discoverable.
-      await mkdir(dirname(this.manifestPath(generationId)), { recursive: true, mode: 0o700 })
-      await confirmDirectoryAncestry(this.directory)
-      await durableWriteFile(this.manifestPath(generationId), JSON.stringify(manifest) + '\n', { mode: 0o600, requireDirectorySync: true })
-      const verified = await this.describe(generationId)
+      // Do not advance time or prune history on a notification alone.
+      // A cold inventory entry still needs its original durability receipt.
+      const same = automatic && previous && this.latest && !this.maintenanceIssue &&
+        previous.sources.length === manifest.sources.length && previous.sources.every((source, i) => source === manifest.sources[i]) &&
+        isDeepStrictEqual(previous.gaps, manifest.gaps)
+      let verified: RecoveryGeneration
+      if (same && this.latest) {
+        verified = this.latest
+        if (verified.verification !== 'members') {
+          const path = this.manifestPath(verified.generationId)
+          await syncPath(path)
+          await confirmDirectoryAncestry(dirname(path))
+          verified = await this.describe(verified.generationId)
+          if (verified.manifestHash !== this.latest.manifestHash) invalid('The original recovery manifest changed during confirmation.')
+        }
+      } else {
+        // Every member is durable before this immutable generation becomes discoverable.
+        await mkdir(dirname(this.manifestPath(generationId)), { recursive: true, mode: 0o700 })
+        await confirmDirectoryAncestry(this.directory)
+        await durableWriteFile(this.manifestPath(generationId), JSON.stringify(manifest) + '\n', { mode: 0o600, requireDirectorySync: true })
+        verified = await this.describe(generationId)
+      }
       for (const [digest, checked] of acknowledged) if (this.objectChecks.get(digest) === checked) checked.published = true
+      if (same) return verified
       this.maintenanceIssue = null
       await this.prune(generationId).catch(error => { this.maintenanceIssue = issueCode(error) })
       return verified
@@ -948,8 +1047,15 @@ export class AgentMuxStorageRecovery {
   }
   private async planRetention(generations: readonly RecoveryGeneration[], ordinaryGenerations: number, compactProviderCoverage: boolean): Promise<RetentionSelection> {
     const entries: Array<{ generation: RecoveryGeneration; manifest: RecoveryManifest; hash: string }> = []
+    // Repeated references share content, not authority. Validate each
+    // manifest and each declared size, but probe a digest only once per plan.
+    const checked = new Map<string, number>()
     for (const generation of generations) {
-      const entry = await this.readManifest(generation.generationId)
+      const entry = await this.readManifest(generation.generationId, false, new Set())
+      for (const source of entry.manifest.sources) for (const member of source.members) {
+        if (!checked.has(member.sha256)) checked.set(member.sha256, (await this.verifyObject(member)).bytes)
+        if (checked.get(member.sha256) !== member.bytes) invalid('Retained references disagree on the original object size.')
+      }
       if (entry.hash !== generation.manifestHash) invalid('The original recovery manifest changed during retention planning.')
       entries.push({ generation, ...entry })
     }
