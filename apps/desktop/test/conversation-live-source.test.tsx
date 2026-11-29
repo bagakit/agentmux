@@ -65,11 +65,12 @@ async function openReader() {
   const capturedSource = opening.scope.sources.find(source => source.kind === 'captured')!
   const wakeNative = () => notify!({ ...ref, sourceHostId: 'local', source: nativeSource, kind: 'invalidated' })
   const wakeCaptured = () => notify!({ ...ref, sourceHostId: 'local', source: capturedSource, kind: 'invalidated' })
-  const appendNative = () => appendFile(f.path, jsonl([row('new-native')]))
+  const wakeBoth = () => { wakeNative(); wakeCaptured() }
+  const appendNative = (id = 'new-native') => appendFile(f.path, jsonl([row(id)]))
   const appendSaved = (id = 'new-captured') => captured(id)
   const inspect = vi.spyOn(adapter, 'readAgentConversation')
   const read = adapter.readConversationChanges, changes = vi.spyOn(adapter, 'readConversationChanges')
-  const holdWindow = async (at: 'request' | 'receipt') => {
+  const holdWindow = async (at: 'request' | 'receipt', start = () => { void view!.changes() }) => {
     const entered = Promise.withResolvers<void>()
     changes.mockImplementationOnce(async (...args) => {
       const page = at === 'receipt' ? await read(...args) : undefined
@@ -77,7 +78,7 @@ async function openReader() {
       await resume.promise
       return page ?? read(...args)
     })
-    await act(async () => { void view!.changes(); await entered.promise })
+    await act(async () => { start(); await entered.promise })
     expect(changes.mock.calls[0]![0].source).toBeUndefined()
     expect(changes.mock.calls[0]![0].checkpoint).toEqual(first.checkpoint)
   }
@@ -108,7 +109,7 @@ async function openReader() {
     expect(inspect.mock.calls.map(([input]) => input.view ? 'replay' : 'fresh')).toEqual([])
   }
   return { f, target, first, get view() { return view! }, resume, changes, nativeSource, capturedSource,
-    wakeNative, wakeCaptured, appendNative, appendSaved, holdWindow, holdNative, savedVisible, settled }
+    wakeNative, wakeCaptured, wakeBoth, appendNative, appendSaved, holdWindow, holdNative, savedVisible, settled }
 }
 
 // The saved write has no notification of its own. Only the whole-window read can deliver it.
@@ -163,23 +164,52 @@ it.each([
   expect(changes.mock.calls[catchUp]![0].checkpoint).toEqual((await changes.mock.results[catchUp - 1]!.value).checkpoint)
 })
 
+it('keeps a completed two-source refresh while a second pair of notices is coalescing', async () => {
+  const x = await openReader()
+  await x.appendNative()
+  await x.appendSaved()
+  await x.holdWindow('receipt', x.wakeBoth)
+  expect(x.changes.mock.calls[0]![0].refreshSources).toBe(true)
+  await x.appendNative('second-native')
+  await x.appendSaved('second-captured')
+  // Keep the completed receipt in transit across the 50 ms coalescing deadline.
+  await act(async () => { x.wakeBoth(); await new Promise(resolve => setTimeout(resolve, 100)) })
+  expect(x.changes).toHaveBeenCalledTimes(1)
+  expect(x.changes.mock.calls[0]![1]?.signal?.aborted).toBe(false)
+  await act(async () => x.resume.resolve())
+  await x.settled()
+  expect(x.target.textContent).toContain('second-native')
+  expect(x.target.textContent).toContain('second-captured')
+})
+
 it.each([
   ['the shared live reader delivers a captured update while the observed native read is still pending', 'native'],
   ['a live notification from captured can pass a pending window and native notice in the same interval', 'both'],
   ['a live notification from captured still progresses when native wakes last in the same interval', 'both-reversed'],
   ['a live notification refreshes an empty saved result already read by the pending Core window', 'old-work'],
+  ['a two-source refresh with an empty saved result lets a later saved write advance before native', 'empty-refresh'],
 ] as const)('%s', async (_title, blocked) => {
   const x = await openReader(), { first, changes, target, resume } = x
   const nativeCut = first.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')!
   const savedCut = first.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')!
   const { entered } = x.holdNative()
-  if (blocked === 'old-work') {
+  if (blocked === 'old-work' || blocked === 'empty-refresh') {
     // Core already sampled the saved source and is awaiting its native peer.
     const saved = vi.spyOn(x.f.store, readCapturedProcessHistory)
-    await act(async () => { void x.view.changes(); await entered })
+    await act(async () => {
+      if (blocked === 'empty-refresh') x.wakeBoth()
+      else void x.view.changes()
+      await entered
+    })
     await waitForConversation(() => expect(saved).toHaveBeenCalled(), 1000)
     expect(saved.mock.calls[0]![1]).toMatchObject({ epoch: savedCut.epoch, afterSequence: savedCut.sequence })
     expect(await saved.mock.results[0]!.value).toMatchObject({ records: [], stream: { sequence: savedCut.sequence } })
+    if (blocked === 'empty-refresh') {
+      expect(changes.mock.calls[0]![0].refreshSources).toBe(true)
+      await waitForConversation(() => expect(changes.mock.settledResults[0]).toMatchObject({
+        type: 'fulfilled', value: { update: 'unchanged', more: true, checkpoint: first.checkpoint }
+      }), 1000)
+    }
   }
   await x.appendNative()
   await x.appendSaved()
@@ -188,10 +218,10 @@ it.each([
     await act(async () => entered)
     act(x.wakeCaptured)
   } else {
-    if (blocked !== 'old-work') await x.holdWindow('request')
+    if (blocked === 'both' || blocked === 'both-reversed') await x.holdWindow('request')
     act(() => {
       if (blocked === 'both-reversed') { x.wakeCaptured(); x.wakeNative() }
-      else { x.wakeNative(); x.wakeCaptured() }
+      else x.wakeBoth()
     })
     expect(changes.mock.calls[0]![0].source).toBeUndefined()
   }
