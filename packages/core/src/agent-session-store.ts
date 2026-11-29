@@ -623,12 +623,17 @@ function terminalMetadataUpdate(scope: TerminalMetadataWrite, current: AgentMuxS
   if (scope === 'terminal-readiness') {
     const boundary = expected.terminalPromptReadiness
     const observed = next.terminalPromptReadiness
+    const repeated = isDeepStrictEqual(current.terminalPromptReadiness, observed)
     if (!sameTerminalOwner(expected, current) || !boundary || boundary.outputCursorBytes === undefined ||
         boundary.consumedBySubmissionId !== undefined || boundary.readyThroughByte !== undefined ||
-        !isDeepStrictEqual(current.terminalPromptReadiness, boundary) || observed?.readyThroughByte === undefined ||
+        (!repeated && !isDeepStrictEqual(current.terminalPromptReadiness, boundary)) ||
+        observed?.readyThroughByte === undefined ||
         !isDeepStrictEqual(observed, { ...boundary, readyThroughByte: observed.readyThroughByte })) {
       throw new AgentMuxError('The original terminal readiness boundary changed.', 'AGENT_PROMPT_READINESS_CONFLICT')
     }
+    // A second reader of the same frame adopts the committed row, including
+    // any newer input receipt. Its own observation time is not a new fact.
+    if (repeated) return current
     return { ...current, terminalPromptReadiness: observed, updatedAt: Math.max(current.updatedAt, next.updatedAt) }
   }
   assertTerminalReceiptOwner(expected, current)
@@ -4167,6 +4172,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     if (reservation && (!next || !expected || next.run.runId !== expected.run.runId)) throw new AgentMuxError('Agent Session has a lifecycle operation in progress.', 'AGENT_SESSION_BUSY')
     assertLifecycleReceiptFence(reservation, current, next)
     if (future && !isDeepStrictEqual(this.futureIntent(this.db, id, future.intentId), future.expected)) throw new AgentMuxError('The exact future intent changed before admission.', 'AGENT_FUTURE_INTENT_CHANGED')
+    if (scope === 'terminal-readiness' && next === current && !future) return current
     let stored: AgentMuxStoredAgentSession | null = null
     if (next) {
       const normalized = normalizeStoredAgentSession(ordinaryInputEpoch(current, ordinaryNativeCreationKeys(current,complete ? next : agentSessionMetadata(next))))
