@@ -4,7 +4,7 @@ import { sameAutomaticInputSource } from '../automatic-input-source.js'
 import type { AgentSessionRunLifecycle } from './lifecycle.js'
 import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
-import { isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
+import { completedRecoveryOnRun, isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
 import { prepareContinuityLaunchInput } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -258,7 +258,7 @@ export async function performAgentContinuity(
   let retained = current && supervisor.retainedAutomaticIntent(current, input, undefined, lifecycleConfirmedClear)
   let completedRunIntent: { rootId: string; activeId: string } | undefined
   let retainedRun: Awaited<ReturnType<typeof ports.runtime.kernel.status>> | undefined
-  if (current && retained?.kind === 'resumed' && retained.newRun && sameRun(retained.newRun, current.run) &&
+  if (current && retained && completedRecoveryOnRun(retained, current.run) &&
     (input.trigger === 'startup' || input.trigger === 'manual') && !current.continuityOperations?.[input.operationId] && lifecycleConfirmedClear) {
     try {
       retainedRun = await status(current.run.runId)

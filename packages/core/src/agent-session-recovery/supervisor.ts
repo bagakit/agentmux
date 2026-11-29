@@ -73,6 +73,13 @@ export function isAutomaticStartupBackend(operation: AgentMuxContinuityOperation
   return operation.trigger === 'startup' && !operation.standingIntent && !operation.launchInput && !operation.messageInput
 }
 
+/** A successful frontend reconnect keeps the backend it was admitted against. */
+export function completedRecoveryOnRun(operation: AgentMuxContinuityOperation, run: AgentMuxRunRef): boolean {
+  if (operation.kind === 'resumed') return !!operation.newRun && sameRun(operation.newRun, run)
+  return operation.kind === 'reattachable' && !operation.newRun && !!operation.frontendReconnect?.frontendId &&
+    sameRun(operation.previousRun, run)
+}
+
 export function recoveryAttemptId(sessionId: string, rootId: string, attemptCount: number): string {
   return 'recovery-' + createHash('sha256').update(JSON.stringify([sessionId, rootId, attemptCount])).digest('base64url')
 }
@@ -327,7 +334,7 @@ export class AgentSessionContinuitySupervisor {
       !root.intentOperationId && (active.operationId === root.operationId || active.intentOperationId === root.operationId) &&
       supervision && supervision.activeAttemptOperationId === active.operationId &&
       !['cancelled', 'settled'].includes(supervision.phase) && !supervision.cancellation &&
-      !root.action && !active.action && active.kind === 'resumed' && active.newRun && sameRun(active.newRun, session.run) &&
+      !root.action && !active.action && completedRecoveryOnRun(active, session.run) &&
       !root.launchInput && !active.launchInput && !root.messageInput && !active.messageInput && root.nativeTarget &&
       matchesProviderNativeSessionTarget(root.nativeTarget, session.nativeHandle) &&
       matchesProviderNativeSessionTarget(root.nativeTarget, active.nativeTarget) &&
