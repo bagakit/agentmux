@@ -1647,6 +1647,10 @@ function TerminalViewOwner({
       }
     }
 
+    let hiddenCheckpoint: AbortController | undefined
+    const yieldCheckpoint = () => visibleRef.current || disposed ? yieldTerminalWork()
+      : yieldTerminalWork((hiddenCheckpoint ??= new AbortController()).signal)
+
     // Initial attach and reconnect consume the same authoritative ordering. Synthetic bytes
     // bypass original-output inspectors, while input readiness keeps its existing live owner.
     const applyContinuation = async (snapshot: Pick<AgentMuxRunAttachment, 'terminal' | 'replay' | 'resizeRevision'> & { run: Pick<AgentMuxRunAttachment['run'], 'runId' | 'latestOutputBytes'> }, preserve = false,
@@ -1723,13 +1727,17 @@ function TerminalViewOwner({
             if (preserve) continue
             const checkpoint = step.checkpoint
             if (historyPolicy?.status !== 'observed') return false
+            // Per-parser byte bounds alone still let every hidden view post its first
+            // xterm write at once. Admit that first batch through the same task owner.
+            if (!visibleRef.current) await yieldCheckpoint()
+            if (disposed) return false
             parserAppliedBytes = undefined
             gridMatches = await applyTerminalCheckpoint(terminal, checkpoint, step.restoreBytes, {
               scrollbackRows: historyPolicy.scrollbackRows,
               resize: size => viewport.acceptOwnerSize(size),
               write: bytes => restoreTerminalCheckpoint(bytes, async data => {
                 if (!disposed) await writeTerminal(data, 'checkpoint')
-              }),
+              }, yieldCheckpoint),
               isCancelled: () => disposed
             })
             if (disposed) return false
@@ -1821,6 +1829,7 @@ function TerminalViewOwner({
           setContinuationAbsence(null)
         }
       } finally {
+        hiddenCheckpoint = undefined
         if (repair && !continuationKnown) {
           // A second partial write has no settled effects. Keep the original
           // attachment cut and require a fresh seed before draining anything.
@@ -2547,7 +2556,13 @@ function TerminalViewOwner({
     initialRecovery = new TerminalInitialObservationRecovery(visibleRef.current,
       () => !disposed && attachmentId === null && operation === null,
       () => refreshObservation(true))
-    const observeInitialVisibility = (shown: boolean) => initialRecovery?.setVisible(shown)
+    const observeInitialVisibility = (shown: boolean) => {
+      if (shown) {
+        hiddenCheckpoint?.abort()
+        hiddenCheckpoint = undefined
+      }
+      initialRecovery?.setVisible(shown)
+    }
     initialObservationVisibilityRef.current = observeInitialVisibility
     const initial = attach().finally(() => {
       if (operation === initial) operation = null
@@ -2582,6 +2597,7 @@ function TerminalViewOwner({
       // Pending requests retain this marker; an Error created here would also retain its old effect stack.
       historyAction.current = null
       observationLifetime.abort(Symbol('retired-terminal-observation'))
+      hiddenCheckpoint?.abort()
       let disposalFailure: { error: unknown } | undefined
       const cleanup = (release: () => void): void => {
         try { release() } catch (error) { disposalFailure ??= { error } }

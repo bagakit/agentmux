@@ -47,22 +47,36 @@ export function* batchTerminalReplay(steps: Iterable<AgentMuxTerminalContinuatio
 let workChannel: MessageChannel | undefined
 let workPosted = false
 const pendingWork: Array<() => void> = []
+const hiddenCheckpoints = new Set<() => void>()
+let checkpointTurn = false
 
-/** Let the host process input, navigation, and close actions between parser batches. */
-export function yieldTerminalWork(): Promise<void> {
+/** A hidden seed can leave the wait early on reveal or disposal. The caller still owns its parser. */
+export function yieldTerminalWork(hiddenUntil?: AbortSignal): Promise<void> {
+  if (hiddenUntil?.aborted) return Promise.resolve()
   return new Promise((resolve) => {
     if (!workChannel) {
       const channel = new MessageChannel()
       workChannel = channel
       channel.port1.onmessage = () => {
-        const continuation = pendingWork.shift()
-        // One continuation per task preserves input opportunities and FIFO fairness.
-        if (pendingWork.length) channel.port2.postMessage(null)
+        // Alternate FIFO turns when both are busy. N background parsers can put
+        // at most one seed ahead of ordinary work, without waiting for a parser callback.
+        const checkpoint = hiddenCheckpoints.size > 0 && (checkpointTurn || !pendingWork.length)
+        checkpointTurn = !checkpoint
+        if (checkpoint) hiddenCheckpoints.values().next().value?.()
+        else pendingWork.shift()?.()
+        if (pendingWork.length || hiddenCheckpoints.size) channel.port2.postMessage(null)
         else workPosted = false
-        continuation?.()
       }
     }
-    pendingWork.push(resolve)
+    if (hiddenUntil) {
+      const resume = () => {
+        hiddenCheckpoints.delete(resume)
+        hiddenUntil.removeEventListener('abort', resume)
+        resolve()
+      }
+      hiddenCheckpoints.add(resume)
+      hiddenUntil.addEventListener('abort', resume)
+    } else pendingWork.push(resolve)
     // A message task avoids background timer throttling; reusing its ports avoids
     // repeated native port allocation/closure for every small live-output write.
     if (!workPosted) {
