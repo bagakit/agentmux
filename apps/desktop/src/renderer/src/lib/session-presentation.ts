@@ -1,5 +1,6 @@
 import { agentPresentationState, agentStatusLabel } from '@agentmux/client-ui/agent-presentation'
-import { observeAgentSession } from './agent-observation'
+import { observeAgent } from '@agentmux/core/agent-status'
+import { agentObservationInput, observeAgentSession } from './agent-observation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { AppConfig, SessionSnapshot } from '../../../shared/contracts'
 import type { AgentCatalogEntry, AgentStatus } from '@agentmux/core'
@@ -102,39 +103,63 @@ export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], 
   return index.positions.duplicates.has(id) ? null : index.get(id)
 }
 
-// A full Session copies the Core status into the display row. Its matching
-// agent-status event has no ordering counters or state entry time. The durable
-// semanticStatus below still owns the epoch, and the Store keeps every revision.
-function workingDisplayFacts({ observedAt, evidenceRevision, currentActivityRevision, stateEnteredAt, ...facts }: AgentStatus) {
-  return facts
+// The short status event omits turn identity and ordering counters. Only the
+// full Session can establish the retained turn, never its diagnostic detail.
+function workingDisplayFacts({ observedAt, evidenceRevision, currentActivityRevision, stateEnteredAt, detail, nativeTurnId, ...facts }: AgentStatus,
+  retainedTurn: string | undefined) {
+  return { ...facts, nativeTurnId: nativeTurnId ?? retainedTurn, detail: retainedTurn ? undefined : detail }
 }
 
-function sameWorkingDisplay(before: AgentStatus, after: AgentStatus): boolean {
+function sameWorkingDisplay(before: AgentStatus, after: AgentStatus, retainedTurn: string | undefined): boolean {
   return before.state === 'working' && after.state === 'working' && !before.failure && !after.failure &&
-    shallow(workingDisplayFacts(before), workingDisplayFacts(after))
+    shallow(workingDisplayFacts(before, retainedTurn), workingDisplayFacts(after, retainedTurn))
 }
 
 function usageFieldCount(session: AgentSessionSnapshot): number {
   return Number(Object.hasOwn(session, 'turnUsage')) + Number(Object.hasOwn(session, 'contextWindowUsage'))
 }
 
-/** Hidden workfaces can defer activity clocks and usage until reveal. */
-export function onlyAgentTimeOrUsageChanged(previous: SessionSnapshot | undefined, next: SessionSnapshot | undefined): boolean {
+// The caller already compared child rosters by identity. Let Core decide whether
+// a revision supersedes current activity without scanning or copying the children.
+function mainObservation(session: AgentSessionSnapshot, now: number) {
+  const { subagentSessions: _children, ...main } = agentObservationInput(session)
+  return observeAgent(main, now)
+}
+
+/** Hidden workfaces defer clocks, usage and same-turn diagnostics until reveal. */
+export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, next: SessionSnapshot | undefined): boolean {
   if (previous?.kind !== 'agent' || next?.kind !== 'agent' || previous.control !== next.control) return false
+  const before = previous.semanticStatus, after = next.semanticStatus
+  const retainedTurn = before?.state === 'working' && !before.failure && before.nativeTurnId === after?.nativeTurnId &&
+    next.processState === 'running' && next.status.state === 'working' && !next.status.failure && next.status.source === before.source
+    ? before.nativeTurnId : undefined
   if (previous.status !== next.status) {
-    if (!sameWorkingDisplay(previous.status, next.status)) return false
+    if (!sameWorkingDisplay(previous.status, next.status, retainedTurn)) return false
   }
-  if (previous.semanticStatus !== next.semanticStatus) {
-    const before = previous.semanticStatus, after = next.semanticStatus
+  if (before !== after) {
     if (next.status.state !== 'working' || !before || !after || before.stateEnteredAt !== after.stateEnteredAt ||
-      !sameWorkingDisplay(before, after)) return false
+      !sameWorkingDisplay(before, after, retainedTurn)) return false
   }
+  // Reconfirming the same binding advances its observation time. Handle,
+  // confirmation, source observations and every other field still compare below.
+  if (previous.nativeBinding !== next.nativeBinding && (!retainedTurn || !previous.nativeBinding || !next.nativeBinding ||
+    previous.nativeBinding.source !== next.nativeBinding.source ||
+    previous.nativeBinding.run.runId !== next.control.run.runId || next.nativeBinding.run.runId !== next.control.run.runId)) return false
   const keys = Object.keys(previous) as (keyof AgentSessionSnapshot)[]
   // Removing usage must not mask a newly added control or other live field.
-  return keys.length - usageFieldCount(previous) === Object.keys(next).length - usageFieldCount(next) && keys.every(key =>
+  if (keys.length - usageFieldCount(previous) !== Object.keys(next).length - usageFieldCount(next) || !keys.every(key =>
     key === 'updatedAt' || key === 'agentSessionUpdatedAt' || key === 'status' || key === 'semanticStatus' ||
-    key === 'turnUsage' || key === 'contextWindowUsage' ||
-    Object.hasOwn(next, key) && Object.is(previous[key], next[key]))
+    key === 'turnUsage' || key === 'contextWindowUsage' || key === 'nativeBinding' ||
+    Object.hasOwn(next, key) && Object.is(previous[key], next[key]))) return false
+  if (previous.status === next.status && before === after) return true
+  // Activity notices also include the time of the last known observation.
+  const now = Date.now()
+  const from = mainObservation(previous, now), to = mainObservation(next, now)
+  // Unconfirmed children can make an idle main's aggregate activity unknown.
+  if (next.nativeSubagents && to.semantic === 'idle') return false
+  return !from.reason && !to.reason && from.semantic === to.semantic && from.mainSession?.semantic === to.mainSession?.semantic &&
+    from.mainSession?.source === to.mainSession?.source &&
+    (from.mainSession?.nativeTurnId ?? retainedTurn) === (to.mainSession?.nativeTurnId ?? retainedTurn)
 }
 
 /** Reveal reads the current row even if the hidden selector skipped intermediate updates. */
@@ -145,7 +170,7 @@ export function createSessionWorkfaceSelector(sessionId: string, visible: boolea
     const next = sessionPresentationById(state.sessions).get(sessionId)
     if (next !== observed) {
       observed = next
-      if (visible || !onlyAgentTimeOrUsageChanged(presented, next)) presented = next
+      if (visible || !onlyAgentDisplayChanged(presented, next)) presented = next
     }
     return presented
   }

@@ -12,7 +12,7 @@ import { reportMessageDeliveryDiagnostics } from '../lib/message-delivery-diagno
 import { publishedScratchTopicPaths, publishedTopicDirectory, scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { NativeConfigurationPicker, PosturePicker } from './PosturePicker'
 import { useAgentNativeConfiguration } from '../lib/use-agent-native-configuration'
-import { createFirstPromptSelector, createSessionViewModeSelector, sessionPresentationById, sessionPresentationSettings, sessionProviderCatalogEntry } from '../lib/session-presentation'
+import { createFirstPromptSelector, createSessionViewModeSelector, createSessionWorkfaceSelector, sessionPresentationSettings, sessionProviderCatalogEntry } from '../lib/session-presentation'
 import type { SessionViewMode } from '../lib/session-state'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -81,10 +81,11 @@ const lastSubmitBySession = new ComposerResubmitGuard()
 type AgentSession = Extract<SessionSnapshot, { kind: 'agent' }>
 type ComposerSessionOwner = Pick<AgentSession['control'], 'hostId' | 'agentSessionId'>
 
-function createComposerSessionReader(sessionId: string, owner: ComposerSessionOwner | null | undefined) {
+function createComposerSessionReader(sessionId: string, owner: ComposerSessionOwner | null | undefined, visible: boolean) {
+  const select = createSessionWorkfaceSelector(sessionId, visible)
   return (state: { sessions: readonly SessionSnapshot[] }) => {
     if (owner === null) return undefined
-    const session = sessionPresentationById(state.sessions).get(sessionId)
+    const session = select(state)
     return !owner || session?.kind === 'agent' && session.control.hostId === owner.hostId &&
       session.control.agentSessionId === owner.agentSessionId ? session : undefined
   }
@@ -296,7 +297,7 @@ export function AgentSessionComposer({
   // Without an explicit Agent from the Pane, keep observing the original source or Session discovery.
   const observeTimeline = visible || Boolean(source) || !paneSession
   const consumerScope = useMemo(() => ({ sessionIds: [...new Set([sessionId, ownerKey])], navigation: false,
-    timeline: observeTimeline, sessionTimeAndUsage: visible, displayNames: visible }), [sessionId, ownerKey, observeTimeline, visible])
+    timeline: observeTimeline, liveSessionDisplay: visible, displayNames: visible }), [sessionId, ownerKey, observeTimeline, visible])
   const insertionRef = useRef<ComposerInsertionHandle>(null)
   useEffect(() => { void reportMessageDeliveryDiagnostics() }, [])
   const feedback = useComposerFeedback(ownerKey)
@@ -344,10 +345,14 @@ export function AgentSessionComposer({
     else feedback.report('这条输入属于原 Mote，当前页面未接纳。原问题和操作已保留；返回所属 Mote 后继续。')
   }
   const executors = useObservedAppStore('composer', visible, consumerScope, state => sessionPresentationSettings(state)?.executors)
-  const readSession = useMemo(() => createComposerSessionReader(sessionId, paneSession), [sessionId, paneSession])
+  // Actions and service notices always read the latest Session. Only rendering
+  // shares the Pane's deferred projection across unrelated Store notifications.
+  const readSession = useMemo(() => createComposerSessionReader(sessionId, paneSession, true), [sessionId, paneSession])
+  const readDisplay = useMemo(() => visible ? readSession : createComposerSessionReader(sessionId, paneSession, false),
+    [visible, readSession, sessionId, paneSession])
   const includeRecoveryFacts = queuedEntries.some(entry => entry.resumeInputIntent && entry.errorCode === 'AGENT_NATIVE_IDENTITY_UNCONFIRMED')
   const fields = useObservedAppStore('composer', visible, consumerScope, useShallow(state =>
-    source ? undefined : composerSessionFields(readSession(state), includeRecoveryFacts, visible)))
+    source ? undefined : composerSessionFields(readDisplay(state), includeRecoveryFacts, visible)))
   const observedSession = useMemo(() => fields && (fields.kind === 'terminal' ? { ...fields, status: { state: fields.state } }
     : { ...fields, status: { state: fields.state, source: fields.statusSource, observedAt: fields.settledAt,
       ...(fields.detail === undefined ? {} : { detail: fields.detail }),

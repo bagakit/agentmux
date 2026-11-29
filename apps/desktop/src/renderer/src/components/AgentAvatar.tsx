@@ -122,12 +122,13 @@ export function AgentAvatar({ label, onOpen, providerId, state, appearance, coun
   const window = document.defaultView!
   const overlayHost = useWindowOverlayHost()
   const identity = useContext(ExecutorIdentityContext)
-  const consumerScope = useMemo(() => ({ sessionIds: sessionId ? [sessionId] : [], navigation: false }), [sessionId])
+  const consumerScope = useMemo(() => ({ sessionIds: sessionId ? [sessionId] : [], navigation: false, liveSessionDisplay: visible }), [sessionId, visible])
   const session = useObservedAppStore('avatar', visible, consumerScope, useShallow((store) => {
     const entry = sessionId ? sessionPresentationById(store.sessions).get(sessionId) : undefined
     return entry?.kind === 'agent' ? {
       executorId: entry.executorId, providerId: entry.providerId, label: entry.label,
-      state: entry.status.state, detail: entry.status.detail, active: observeAgentSession(entry, Date.now()).semantic === 'active'
+      state: entry.status.state, detail: visible ? entry.status.detail : undefined,
+      active: visible && observeAgentSession(entry, Date.now()).semantic === 'active'
     } : null
   }))
   const resolvedExecutorId = executorId ?? session?.executorId

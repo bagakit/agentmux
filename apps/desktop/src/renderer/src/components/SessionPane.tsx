@@ -343,7 +343,7 @@ export function SessionPane({
     primaryReference?.displayWorkspaceId, primaryReference?.groupId, primaryReference?.tabId])
   const consumerScope = useMemo(() => ({ sessionIds: [sessionId], navigation: visible && !readOnly,
     pane: { tabId: mailboxOrigin.tabId, regionId: linkOrigin.regionId },
-    timeline: observationVisible, sessionTimeAndUsage: observationVisible, displayNames: observationVisible }),
+    timeline: observationVisible, liveSessionDisplay: observationVisible, displayNames: observationVisible }),
   [sessionId, visible, readOnly, observationVisible, mailboxOrigin.tabId, linkOrigin.regionId])
   const selectOwnRegion = useMemo(() => createPaneSelection(linkOrigin.regionId, primaryPresentation.onSelectRegion,
     primaryPresentation.survey, primaryPresentation.surface, mailboxOrigin.workspaceId, mailboxOrigin.tabId, mailboxOrigin.tabGroupId),
@@ -652,7 +652,7 @@ export function SessionPane({
   // Output/status from unrelated Sessions cannot refresh these descriptors or read sender goals.
   const speakerIds = useMemo(() => [...new Set([sessionId, ...(readingSpeakers.source === activitySourceKey ? [...readingSpeakers.readers.values()].flat() : [])])], [sessionId, activitySourceKey, readingSpeakers])
   const speakerScope = useMemo(() => ({ sessionIds: speakerIds, navigation: false,
-    timeline: observationVisible, sessionTimeAndUsage: observationVisible, displayNames: observationVisible }), [speakerIds, observationVisible])
+    timeline: observationVisible, liveSessionDisplay: observationVisible, displayNames: observationVisible }), [speakerIds, observationVisible])
   const speakerFactsSelector = useMemo(() => createConversationSpeakerFactsSelector(speakerIds), [speakerIds])
   const selectSpeakerFacts = useShallow(speakerFactsSelector)
   const speakerFacts = useObservedAppStore('sessionPane', observationVisible, speakerScope, state => observationVisible ? selectSpeakerFacts(state) : null)
