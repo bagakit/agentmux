@@ -88,7 +88,7 @@ type LoadedBatch = { rows: ConversationReadRecord[]; batch: Batch; nativePage?: 
 /** Live originals one span holds per source; bounds the forward re-read that recovers them. */
 const LIVE_SPAN_RECORDS = 100
 type OpeningPage = { source: ConversationSourceRef; position: Position; loaded: LoadedBatch }
-type PendingOpening = { original: Promise<OpeningPage>; source: ConversationSourceRef; controller: AbortController; listeners: Set<() => void>; result?: OpeningPage }
+type PendingOpening = { original: Promise<OpeningPage>; source: ConversationSourceRef; controller: AbortController; listeners: Set<(page: OpeningPage) => void>; result?: OpeningPage }
 type SourceCut = ConversationFrontier['cuts'][number]
 type SourceDelta = { refresh?: true; source: ConversationSourceRef; lower: SourceCut; controller: AbortController; capturedBudget?: number;
   read: Promise<LoadedBatch>; ready(): LoadedBatch | undefined }
@@ -668,12 +668,32 @@ async function independentOpening(ref: ConversationRef, port: ConversationReader
     void reads[key].then(result => {
       if (signal.aborted) return
       pending.result = result
-      for (const notify of pending.listeners) notify()
+      for (const notify of pending.listeners) notify(result)
     }).catch(() => { /* Cancellation releases the original read. */ })
     return { ...joinOpening(ref, [first], source, committed), pending }
   } catch (error) { controller.abort(); throw error }
   finally { port.signal?.removeEventListener('abort', cancel) }
 }
+// The view owns its original page. Only this catch-up owns the competing
+// probe. If the page wins, its first receipt requests catch-up from the old cut.
+async function firstOpeningUpdate(pending: PendingOpening, port: ConversationReaderPort,
+  probe: (reader: ConversationReaderPort) => Promise<LoadedBatch>): Promise<OpeningPage | LoadedBatch> {
+  const controller = new AbortController()
+  const signals = [pending.controller.signal, controller.signal]
+  if (port.signal) signals.push(port.signal)
+  const signal = AbortSignal.any(signals)
+  // Waiting on pending.original directly would retain every empty probe until
+  // that source opens. Detach this reader as soon as either source answers.
+  let notify!: (page: OpeningPage) => void
+  const ready = new Promise<OpeningPage>(resolve => { notify = resolve })
+  pending.listeners.add(notify)
+  try {
+    const first = await observeRead(Promise.race([ready, probe({ ...port, signal })]), signal)
+    if (first === pending.result) controller.abort()
+    return first
+  } finally { pending.listeners.delete(notify) }
+}
+
 function acceptOpeningPage(view: ReadingView, history: HistoryPosition[], page: OpeningPage, catchUp: boolean): LoadedBatch {
   const kind = page.source.kind
   const checkpoint = view.checkpoint, scope = { sources: checkpoint.scope.sources.map(source => source.kind === kind ? page.source : source) }
@@ -1774,25 +1794,23 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         liveWork.readers++
       }
       const live = liveWork ? await readLiveChanges(port, state, view, liveWork, refreshSources) : undefined
-      const loaded: LoadedBatch = late ? acceptOpeningPage(view, history, late, mode === 'changes') : mode === 'changes' ? live?.loaded ?? await changesBatch(ref, port, state, limit, id => indexAccepted().get(id)?.order,
-        supplemental, view.accepted?.frame.batch.coverage)
-        : state.anchor ? await anchorBatch(ref, port, state, state.anchor)
-        : await inspect()
+      const probe = (reader: ConversationReaderPort) => changesBatch(ref, reader, state, limit,
+        id => indexAccepted().get(id)?.order, supplemental, view.accepted?.frame.batch.coverage)
+      const update = late ?? live?.loaded ?? (mode === 'changes'
+        ? pending && relativeView ? await firstOpeningUpdate(pending, port, probe) : await probe(port)
+        : state.anchor ? await anchorBatch(ref, port, state, state.anchor) : await inspect())
+      if (baseRevision !== view.revision)
+        return fail('Another read advanced the accepted window. Read its complete original window to recover.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
+      let loaded: LoadedBatch
+      if ('loaded' in update) {
+        late = update
+        loaded = acceptOpeningPage(view, history, late, mode === 'changes')
+      } else loaded = update
       if (!late && mode === 'changes' && view.pendingOpening && view.accepted) {
         const pendingKind = view.pendingOpening.source.kind
         loaded.batch.coverage = loaded.batch.coverage.map(source => source.source.kind === pendingKind
           ? view.accepted!.frame.batch.coverage.find(entry => entry.source.kind === pendingKind)! : source)
       }
-      if (!late && view.pendingOpening && !state.anchor) {
-        const pendingSource = view.pendingOpening.source
-        const continuation = encode({ ...ref, version: 1, mode: 'inspect', opening: true, position: {},
-          ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), ...(state.processDetails ? { processDetails: state.processDetails } : {}),
-          scope: state.scope, checkpoint: loaded.batch.end ?? state.checkpoint!, viewId: view.id, viewRevision: baseRevision + 1 })
-        loaded.batch.coverage = loaded.batch.coverage.map(entry => entry.source.kind === pendingSource.kind
-          ? { ...initialCoverage(pendingSource), gaps: [{ code: 'AGENT_CONVERSATION_SOURCE_OPENING', message: 'The original source is opening. Continue its original read in this window.', continuation }] } : entry)
-      }
-      if (baseRevision !== view.revision)
-        return fail('Another read advanced the accepted window. Read its complete original window to recover.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
       // A healthy later read still has the earlier gap in this view's body extent.
       const capturedBodyGap = loaded.batch.capturedBodyGap ?? view.capturedBodyGap
       if (capturedBodyGap && !loaded.batch.capturedBodyGap) loaded.batch.coverage = loaded.batch.coverage.map(source => source.source.kind === 'captured' && !source.gaps.some(gap => same(gap, capturedBodyGap))
@@ -1811,6 +1829,16 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
           delivered = true
           return unchanged(prior.frame, prior.id, live?.pendingOnly)
         }
+      }
+      // Only a new revision needs a new opening continuation. Signing it before
+      // the equality check makes an unchanged pending source appear different.
+      if (!late && view.pendingOpening && !state.anchor) {
+        const pendingSource = view.pendingOpening.source
+        const continuation = encode({ ...ref, version: 1, mode: 'inspect', opening: true, position: {},
+          ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), ...(state.processDetails ? { processDetails: state.processDetails } : {}),
+          scope: state.scope, checkpoint: loaded.batch.end ?? state.checkpoint!, viewId: view.id, viewRevision: baseRevision + 1 })
+        loaded.batch.coverage = loaded.batch.coverage.map(entry => entry.source.kind === pendingSource.kind
+          ? { ...initialCoverage(pendingSource), gaps: [{ code: 'AGENT_CONVERSATION_SOURCE_OPENING', message: 'The original source is opening. Continue its original read in this window.', continuation }] } : entry)
       }
       const records = indexAccepted()
       // History navigation adds older or evicted originals; the view keeps the frontier live reading reached.
