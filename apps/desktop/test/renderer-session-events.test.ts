@@ -1,10 +1,13 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { webcrypto } from 'node:crypto'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
+import { historySourcesReader, providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import type { AgentMuxDesktopApi, AgentMuxPreloadApi, AppConfig, RuntimeEvent, SessionControl, SessionSnapshot } from '../src/shared/contracts'
 import { restoredTerminalConnection } from './fixtures/terminal-connection-event'
 
-vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false))
 type Listener = (event: RuntimeEvent) => void
 let api: AgentMuxDesktopApi
 let listeners: Set<Listener>
@@ -37,6 +40,7 @@ function onEvent(listener: Listener, scope?: SessionControl): () => void {
 
 beforeEach(async () => {
   vi.resetModules()
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
   listeners = new Set(); releases = []; disposers = []
   subscribe = vi.fn((listener: Listener) => {
     listeners.add(listener)
@@ -55,6 +59,7 @@ afterEach(() => {
   disposers.forEach(dispose => dispose())
   delete window.agentmux
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 it('actual Desktop API has one raw subscription and delivers original bytes only to its exact host and Run', () => {
@@ -219,45 +224,64 @@ it('delivers remaining relevant consumers before exposing a callback failure on 
 
 it('the actual Store semantic subscription consumes status but receives no terminal bytes', async () => {
   const session: SessionSnapshot = { id: 'target-agent', kind: 'agent', providerId: 'codex', executorId: 'codex',
-    hostId: 'target-host', workspacePath: _hygiene_fixturePath("private-fixture"), label: 'Private fixture', createdAt: 1, updatedAt: 1,
+    hostId: 'target-host', workspacePath: _hygiene_fixturePath("private-fixture"), label: 'Private fixture', createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1,
     processState: 'running', status: { state: 'working', source: 'native-hook', observedAt: 1 }, latestOutputBytes: 0,
     capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
     control: { kind: 'agent', hostId: 'target-host', agentSessionId: 'target-agent', run: { runId: 'target-run' } } }
-  const config: AppConfig = { version: 9, hosts: [], executors: {}, workspaces: [], appearance: { terminalTheme: 'graphite' },
+  const config: AppConfig = { version: 9, hosts: [{ id: session.hostId, label: 'Private host', kind: 'ssh', hostname: 'private.invalid' }], executors: {},
+    workspaces: [{ id: 'private', name: 'Private', hostId: session.hostId, path: session.workspacePath, kind: 'folder' }], appearance: { terminalTheme: 'graphite' },
     browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
   // These native methods isolate unrelated startup services; real API routing, Store.initialize and
   // Store.applyEvent execute. The raw source callback is still the exact actual API owner above.
+  vi.stubGlobal('crypto', webcrypto)
+  const user = testWorkbenchUserState()
+  const spatial = new AgentMuxSpatialStateStore(user.path + '.spatial')
   const observeNothing = () => () => {}
-  Object.assign(api, { config: { get: async () => config }, providers: { list: async () => ({ catalog: [], warnings: [] }) },
+  Object.assign(api, { config: { get: async () => config }, providers: { list: providerCatalogReader() },
     demands: { list: async () => [], onChanged: observeNothing, onObservationIssue: observeNothing },
     browser: { onEvent: observeNothing }, files: { onInvalidated: observeNothing },
-    notesStorage: { onChange: observeNothing, inspect: async () => { throw new Error('No notes directory in this fixture') } },
+    notesStorage: { onChange: observeNothing, inspect: async () => ({ directory: _hygiene_fixturePath('notes'),
+      catalogPath: _hygiene_fixturePath('notes/notebooks.json'), resourceChanges: [], directoryChanges: [], operation: null }) },
     ui: { requestStorageFlush: async () => {}, spatialLinksReady: async () => {}, onEnvironmentWarning: observeNothing,
+      readWorkbenchState: () => user.read(), importWorkbenchState: (value: string) => user.importIfAbsent(value),
+      writeWorkbenchState: (value: string) => user.write(value),
       onAppIconIssue: observeNothing, onSpatialLinkIssue: observeNothing } })
+  api.spatial.read = () => spatial.read()
+  api.spatial.commit = input => spatial.commit(input)
+  api.spatial.retainLabels = values => spatial.retainDisplayLabels(values)
+  api.spatial.onChange = listener => spatial.subscribe(listener)
   api.sessions.endpointWarnings = async () => []
+  api.sessions.timelineBodyDemand = async input => input?.generation ?? null
+  api.sessions.nameMetadata = async () => ({ sessionNameMetadata: [] })
+  api.sessions.syncRuntimeBindings = async () => []
+  api.sessions.snapshot = async () => ({ sessions: [structuredClone(session)], recoveryCandidates: [] })
+  api.sessions.historySources = historySourcesReader([{ hostId: session.hostId, agentSessionId: session.id, state: 'active' }])
   window.agentmux!.control.onRequest = () => () => {}
   window.agentmux!.control.onCancellation = () => () => {}
-  const { useAppStore } = await import('../src/renderer/src/store')
-  const initial = useAppStore.getState()
-  useAppStore.setState({ sessions: [session] })
-  const dispose = await initial.initialize()
+  const { useAppStore, prepareRendererUpdate } = await import('../src/renderer/src/store')
+  const dispose = await useAppStore.getState().initialize()
   disposers.push(dispose)
   try {
     expect(useAppStore.getState().loading).toBe(false)
-    expect(useAppStore.getState().sessions.map(item => item.id)).toEqual(['target-agent'])
+    await vi.waitFor(() => expect(useAppStore.getState().sessions.map(item => item.id)).toEqual(['target-agent']))
+    expect(useAppStore.getState().error).toBeNull()
+    expect(useAppStore.getState().workbenchSaveWarning).toBeNull()
+    const apply = vi.spyOn(useAppStore.getState(), 'applyEvent')
     const receive = vi.fn()
     onEvent(receive, session.control)
     const bytes = output()
     emit(bytes)
     expect(receive).toHaveBeenCalledExactlyOnceWith(bytes)
+    expect(apply).not.toHaveBeenCalled()
     expect(useAppStore.getState().sessions[0]?.latestOutputBytes).toBe(0)
     const status: RuntimeEvent = { type: 'core', hostId: session.hostId, event: { type: 'agent-status', agentSessionId: session.id,
       state: 'working', evidence: { source: 'native-hook', observedAt: 123, run: { runId: 'target-run' } } } }
     emit(status)
+    expect(apply).toHaveBeenCalledExactlyOnceWith(status)
     expect(useAppStore.getState().sessions[0]?.status.observedAt).toBe(123)
     expect(receive).toHaveBeenCalledTimes(1)
     expect(subscribe).toHaveBeenCalledTimes(1)
-  } finally { dispose(); useAppStore.setState(initial, true) }
+  } finally { await prepareRendererUpdate('quit') }
 })
 
 it('routes nonempty checkpoint snapshots only to matching Run views, preserving original seed and replay identity', () => {
