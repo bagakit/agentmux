@@ -95,35 +95,46 @@ export function sameNavigationLayouts(left: Facts['layouts'], right: Facts['layo
 const NO_TOPICS: readonly ScratchTopicSnapshot[] = []
 const NO_CATEGORIES: NonNullable<Facts['topicCategories']> = []
 type SourceFacts = Parameters<typeof readSpatialSources>[0]
-type CatalogEntry = { inputs: readonly unknown[]; value: AgentMuxSpaceCatalog }
-type SourceEntry = {
-  inputs: readonly unknown[]
-  retained: ReturnType<typeof navigationSourceTabs>
-  sources: ReturnType<typeof readSpatialSources>
-  catalog?: CatalogEntry
-  sessionCatalog?: CatalogEntry
-}
-const catalogs = new WeakMap<readonly ScratchTopicSnapshot[], SourceEntry>()
-let categorySeeds: { bindings: Facts['spaceZoneBindings']; categories: NonNullable<Facts['topicCategories']>; value: ReadonlyMap<string, string | null> } | null = null
+// Live navigation and a parked view can read different immutable publications
+// in the same render. Neither read may replace the other's external-store snapshot.
+// Weak keys release a result as soon as any of its owning facts is unreachable.
+const absent = {}, unspecified = {}
+type NavigationBranch<T> = { next?: WeakMap<object, NavigationBranch<T>>; value?: T }
 
-function navigationSourceEntry(state: SourceFacts, topics: readonly ScratchTopicSnapshot[]): SourceEntry {
-  const categories = state.topicCategories?.length ? state.topicCategories : NO_CATEGORIES
-  const inputs = [state.config, state.spaceZoneBindings, categories]
-  const known = catalogs.get(topics)
-  const retained = navigationSourceTabs(state.tabs, known?.retained)
-  if (known && inputs.every((input, index) => input === known.inputs[index]) && known.retained === retained) return known
-  if (!categorySeeds || categorySeeds.bindings !== state.spaceZoneBindings || categorySeeds.categories !== categories) {
-    categorySeeds = { bindings: state.spaceZoneBindings, categories, value: spatialCategorySeeds(state.spaceZoneBindings, categories) }
+function navigationMemo<T extends object>() {
+  const root: NavigationBranch<T> = {}
+  return (facts: readonly (object | null | undefined)[], build: () => T): T => {
+    let branch = root
+    for (const value of facts) {
+      // The Core graph distinguishes an observed absence from a client-only read.
+      const fact = value === undefined ? unspecified : value ?? absent
+      const children = branch.next ??= new WeakMap<object, NavigationBranch<T>>()
+      let child = children.get(fact)
+      if (!child) children.set(fact, child = {})
+      branch = child
+    }
+    return branch.value ??= build()
   }
-  const sources = readSpatialSources(state, topics, categorySeeds.value, retained)
-  const entry = { inputs, retained, sources }
-  catalogs.set(topics, entry)
-  return entry
+}
+
+const categorySeeds = navigationMemo<ReturnType<typeof spatialCategorySeeds>>()
+const sources = navigationMemo<ReturnType<typeof readSpatialSources>>()
+const catalogs = navigationMemo<AgentMuxSpaceCatalog>()
+const sessionCatalogs = navigationMemo<AgentMuxSpaceCatalog>()
+
+function navigationSources(state: SourceFacts, topics: readonly ScratchTopicSnapshot[], tabs: WorkbenchNavigationTabs) {
+  const categories = state.topicCategories?.length ? state.topicCategories : NO_CATEGORIES
+  const bindings = state.spaceZoneBindings
+  const retained = navigationSourceTabs(tabs)
+  return sources([bindings, categories, state.config, topics, retained], () => {
+    const seeds = categorySeeds([bindings, categories], () => spatialCategorySeeds(bindings, categories))
+    return readSpatialSources(state, topics, seeds, retained)
+  })
 }
 
 /** Zone consumers use the same original directories and bindings as the full navigation catalog. */
 export function workbenchNavigationSources(state: SourceFacts, topics?: readonly ScratchTopicSnapshot[] | null) {
-  return navigationSourceEntry(state, topics ?? NO_TOPICS).sources
+  return navigationSources(state, topics ?? NO_TOPICS, workbenchNavigationTabs(state.tabs))
 }
 
 const sessionSelectors = new WeakMap<WorkbenchNavigationTabs, ReturnType<typeof createSpatialSessionSelector>>()
@@ -148,20 +159,26 @@ export function workbenchSessionCatalog(state: SessionFacts, topics: readonly Sc
   return readCatalog(state, topics, state.sessions)
 }
 
+const layoutKeys = new WeakMap<Facts['layouts'], object>()
+let lastLayouts: WeakRef<Facts['layouts']> | undefined
+
+function navigationLayoutKey(layouts: Facts['layouts']) {
+  const known = layoutKeys.get(layouts)
+  if (known) return known
+  const prior = lastLayouts?.deref()
+  const key = prior && sameNavigationLayouts(layouts, prior) ? layoutKeys.get(prior)! : {}
+  layoutKeys.set(layouts, key)
+  lastLayouts = new WeakRef(layouts)
+  return key
+}
+
 function readCatalog(state: Facts, topics: readonly ScratchTopicSnapshot[] | null | undefined, sessions?: SessionFacts['sessions']): AgentMuxSpaceCatalog {
   const topicFacts = topics ?? NO_TOPICS
-  const entry = navigationSourceEntry(state, topicFacts)
   const tabs = workbenchNavigationTabs(state.tabs)
-  const key = sessions ? 'sessionCatalog' : 'catalog'
-  const inputs = [tabs, state.originalSpatialGraph, state.layouts, state.projectGroups, sessions && workbenchSessionSelector(tabs)({ sessions })]
-  const known = entry[key]
-  if (known && inputs.every((input, index) => input === known.inputs[index] ||
-    index === 2 && sameNavigationLayouts(state.layouts, known.inputs[index] as Facts['layouts']))) {
-    known.inputs = inputs
-    return known.value
-  }
-  const value = spatialCatalog({ ...state, tabs, sessions: sessions ?? [] }, topicFacts,
-    { sources: entry.sources, index: sessions ? 'agents' : 'tabs' })
-  entry[key] = { inputs, value }
-  return value
+  const sources = navigationSources(state, topicFacts, tabs)
+  const inputs: (object | null | undefined)[] = [sources, tabs, state.originalSpatialGraph, state.projectGroups, navigationLayoutKey(state.layouts)]
+  if (sessions) inputs.push(workbenchSessionSelector(tabs)({ sessions }))
+  const read = sessions ? sessionCatalogs : catalogs
+  return read(inputs, () => spatialCatalog({ ...state, tabs, sessions: sessions ?? [] }, topicFacts,
+    { sources, index: sessions ? 'agents' : 'tabs' }))
 }

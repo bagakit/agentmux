@@ -212,15 +212,18 @@ export function shareNavigationTabAddresses(tabs: WorkbenchNavigationTabs, proje
   navigationSources.set(projection, entry)
 }
 
-export function navigationSourceTabs(tabs: WorkbenchNavigationTabs, previous?: SourceTabs): SourceTabs {
+let lastAddresses: WeakRef<SourceTabs> | undefined
+
+export function navigationSourceTabs(tabs: WorkbenchNavigationTabs): SourceTabs {
   const entry = navigationSources.get(tabs) ?? {}
   const cached = entry.retained
-  if (cached && (!previous || cached === previous)) return cached
-  const current = cached ?? spatialSourceTabs(tabs)
+  if (cached) return cached
+  const current = spatialSourceTabs(tabs), previous = lastAddresses?.deref()
   const retained = previous && current.length === previous.length && current.every((source, index) => {
     const prior = previous[index]!
     return source.workspaceId === prior.workspaceId && source.space.spaceId === prior.space.spaceId && source.space.zoneId === prior.space.zoneId
   }) ? previous : current
+  if (retained !== previous) lastAddresses = new WeakRef(retained)
   entry.retained = retained
   navigationSources.set(tabs, entry)
   return retained
