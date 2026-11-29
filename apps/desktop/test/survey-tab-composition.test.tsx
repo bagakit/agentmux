@@ -2705,3 +2705,33 @@ it('[survey-observation] strict Main observation shares Core selection rules and
   expect(() => desktopWorkbenchObservationSchema.parse({ ...observed,
     desktop: { ...observed.desktop, selection: { ...observed.desktop.selection, foreignField: true } } })).toThrow()
 })
+
+const pageRenders = vi.hoisted(() => new Set<string>())
+vi.mock('@dnd-kit/sortable', async importOriginal => {
+  const kit = await importOriginal<typeof import('@dnd-kit/sortable')>()
+  return { ...kit, useSortable(options: Parameters<typeof kit.useSortable>[0]) {
+    if (options.data?.kind === 'page-order') pageRenders.add(options.data.reference.regionId)
+    return kit.useSortable(options)
+  } }
+})
+
+it.each([1, 32])('[page-render] updating one title leaves %i other grips idle and resolves actions on the current reference', async count => {
+  pageRenders.clear()
+  const retained = Array.from({ length: count }, (_, i) => ({ regionId: 'saved-' + i, browserId: 'original-' + i }))
+  const page = await horizontalPages(retained)
+  const grips = () => [...document.querySelectorAll<HTMLElement>('[data-survey-page-order]')]
+  const original = grips()
+  expect(original.map(row => row.dataset.surveyPageOrder)).toEqual([page, ...retained].map(row => row.regionId))
+  expect(pageRenders.size).toBe(count + 1)
+  pageRenders.clear()
+  const tab = source(), surface = tab.regions[page.regionId]
+  if (surface?.kind !== 'browser') throw new Error('Expected the original page')
+  await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs, [tab.id]: { ...tab,
+    regions: { ...tab.regions, [page.regionId]: { ...surface, title: 'Current document' } } } } })))
+  expect([...pageRenders]).toEqual([page.regionId])
+  grips().forEach((grip, index) => expect(grip).toBe(original[index]))
+  await menu('Options for Current document')
+  await click(named('Remove page from Survey'))
+  await vi.waitFor(() => expect(useAppStore.getState().surveyPageReferences).toEqual(retained))
+  expect(source().regions[page.regionId]).toMatchObject({ title: 'Current document' })
+})
