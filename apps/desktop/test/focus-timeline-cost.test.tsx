@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
 import { act, Profiler } from 'react'
+import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { FocusTimelineTrack } from '../src/renderer/src/lib/focus-history-timeline'
 import { groupFocusTimeline, type FocusInputTrack } from '../src/renderer/src/lib/focus-history-timeline'
+import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
+import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -95,10 +98,94 @@ it.each([4,40])('isolates actual Focus timeline consumers with %i confirmed curr
   expect(useAppStore.getState().agentComposerDrafts).toBe(draft)
 })
 
+it.each([4, 40])('isolates track subscriptions across %i original Sessions and their accepted timelines', async size => {
+  const now = Date.now(), id = 'track-0'
+  const started = now - msUntilSemanticStatusStale({ state: 'working', observedAt: now }, now)
+  let peerReads = 0
+  const sessions = Array.from({ length: size }, (_, index) => {
+    const row = composerSession('track-' + index)
+    // The original fact expires between playhead ticks, before the next heartbeat.
+    const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: started + 1000, stateEnteredAt: started }
+    return { ...row, status, semanticStatus: status, get capabilities() {
+      if (index) peerReads++
+      return row.capabilities
+    } }
+  })
+  const timelines = Object.fromEntries(sessions.map(row => [row.id, { agentSessionId: row.id, revision: 1, items: [] }]))
+  useAppStore.setState({ ...initial, loading: false, config: composerConfig, sessions, timelines, agentNames: {} }, true)
+  const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
+  peerReads = 0
+  // Hold parent props fixed to measure the Track's own Store subscriptions.
+  await act(async () => root.render(<RecentFocusTimeline entries={[]} contexts={contexts} currentSessionId={null} onSelect={selected} />))
+  expect(host.querySelectorAll('[data-focus-timeline-id]')).toHaveLength(size)
+  expect(peerReads).toBeGreaterThanOrEqual(size - 1)
+  const track = host.querySelector<HTMLElement>('[data-focus-timeline-id="track-0"]')!
+  const original = sessions[0]!, run = original.control.run
+  const live = () => track.querySelector('.recent-focus__live')
+  expect(live()?.classList.contains('is-working')).toBe(true)
+  peerReads = 0
+  await act(async () => { vi.advanceTimersByTime(2000) })
+  expect(track.querySelector('.recent-focus__playhead')?.getAttribute('data-now')).toBe(String(now))
+  const refreshed = Date.now()
+  await updates(index => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
+    type: 'agent-status', agentSessionId: id, state: 'working', evidence: { run, source: 'native-hook', observedAt: refreshed + index + 1 }
+  } }), 3)
+  expect(useAppStore.getState().sessions[0]!.status.observedAt).toBe(refreshed + 3)
+  expect.soft(renderedTracks, 'working clock').toEqual([])
+  await updates(index => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
+    type: 'agent-session', session: { kind: 'agent', agentSessionId: id, hostId: 'local', providerId: original.providerId,
+      executorId: original.executorId, workspacePath: original.workspacePath, run, retiredRuns: [], createdAt: original.createdAt,
+      updatedAt: refreshed + 4 + index, semanticStatus: { ...original.semanticStatus, observedAt: refreshed + 4 + index } }
+  } }), 3)
+  expect(useAppStore.getState().sessions[0]).toMatchObject({ semanticStatus: { observedAt: refreshed + 6 } })
+  expect.soft(renderedTracks, 'same semantic interval').toEqual([])
+  const current = useAppStore.getState().sessions
+  const item = { id: 'record', agentSessionId: id, source: 'native-hook' as const, status: 'complete' as const,
+    title: 'Observation', createdAt: started, updatedAt: now, kind: 'assistant_message' as const }
+  await updates(index => useAppStore.setState(state => ({ timelines: { ...state.timelines,
+    [id]: { agentSessionId: id, revision: index + 2, items: [{ ...item, content: 'Reply ' + index }] } } })), 3)
+  expect(useAppStore.getState().timelines[id]?.revision).toBe(4)
+  expect.soft(renderedTracks, 'ordinary replies').toEqual([])
+  expect(peerReads).toBe(0)
+
+  const prompt = { ...item, id: 'prompt', kind: 'user_message' as const, content: 'Original track name' }
+  const observation = { ...item, kind: 'lifecycle' as const, activityState: { run, state: 'working' as const, stateEnteredAt: started } }
+  await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines,
+    [id]: { agentSessionId: id, revision: 4, items: [prompt] } } })))
+  expect(live()?.getAttribute('aria-label')).toContain(prompt.content)
+  expect(track.querySelector('[data-work-end]')).toBeNull()
+  await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines,
+    [id]: { agentSessionId: id, revision: 4, items: [prompt, observation] } } })))
+  expect(track.querySelector('[data-work-end="current"]'), 'fresh heartbeat before the next playhead tick').not.toBeNull()
+  await act(async () => { vi.advanceTimersByTime(30_000) })
+  expect(track.querySelector('[data-work-end="current"]')).not.toBeNull()
+  await act(async () => useAppStore.setState({ sessions: [{ ...original, status: { ...original.status, observedAt: refreshed },
+    semanticStatus: { ...original.semanticStatus, observedAt: started } }, ...sessions.slice(1)] }))
+  expect(track.querySelector('[data-work-end="current"]')).toBeNull()
+  await act(async () => useAppStore.setState({ sessions: current }))
+  expect(track.querySelector('[data-work-end="current"]')).not.toBeNull()
+  await act(async () => useAppStore.setState({ agentNames: { [id]: 'Renamed track' } }))
+  expect(live()?.getAttribute('aria-label')).toContain('Renamed track')
+  await act(async () => useAppStore.setState({ sessions: [{ ...original,
+    status: { ...original.status, state: 'disconnected' } }, ...sessions.slice(1)] }))
+  expect(track.querySelector('[data-work-end="current"]')).toBeNull()
+  await act(async () => useAppStore.setState({ sessions: current, agentNames: {} }))
+  expect(track.querySelector('[data-work-end="current"]')).not.toBeNull()
+  expect(live()?.getAttribute('aria-label')).toContain(prompt.content)
+  await act(async () => useAppStore.setState({ sessions: [{ ...original, hostId: 'remote',
+    control: { ...original.control, hostId: 'remote' } }, ...sessions.slice(1)], agentNames: { [id]: 'Foreign owner' } }))
+  expect(live()?.getAttribute('aria-label')).not.toContain('Foreign owner')
+  expect(live()?.getAttribute('aria-label')).not.toContain(prompt.content)
+  await act(async () => useAppStore.setState({ sessions, agentNames: {}, timelines: { ...timelines,
+    [id]: { agentSessionId: 'other-agent', revision: 4, items: [{ ...prompt, agentSessionId: 'other-agent' }] } } }))
+  expect(live()?.getAttribute('aria-label')).not.toContain(prompt.content)
+  expect(host.querySelector('[data-focus-timeline-id="track-0"]')).toBe(track)
+})
+
 it.each([4, 40])('keeps unrelated timeline and name publications out of %i mounted Focus projections', async size => {
   await scene(size)
   expect(renders.FocusProjectionSubject).toBeGreaterThan(0)
-  expect(renders.FocusCardRankComparison).toBeGreaterThan(0)
+  expect(renders.FocusCardRankAssignment).toBeGreaterThan(0)
   expect(renders.deriveFocusProjectLanes).toBeGreaterThan(0)
   expect(renders.groupFocusTimeline).toBeGreaterThan(0)
   expect(renders.focusTimelineOrderCandidates).toBeGreaterThan(0)
@@ -118,7 +205,7 @@ it.each([4, 40])('keeps unrelated timeline and name publications out of %i mount
       return { timelines, agentNames }
     }))
     expect(renders.FocusProjectionSubject ?? 0, `${count} unrelated subjects`).toBe(0)
-    expect(renders.FocusCardRankComparison ?? 0).toBe(0)
+    expect(renders.FocusCardRankAssignment ?? 0).toBe(0)
     expect(renders.deriveFocusProjectLanes ?? 0).toBe(0)
     expect(renders.groupFocusTimeline ?? 0).toBe(0)
     expect(renders.focusTimelineOrderCandidates ?? 0).toBe(0)
@@ -132,7 +219,7 @@ it.each([4, 40])('keeps unrelated timeline and name publications out of %i mount
   expect(card).not.toBeNull()
   await updates(() => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, [id]: 'Renamed original task' } })), 1)
   expect(renders.FocusProjectionSubject).toBeGreaterThan(0)
-  expect(renders.FocusCardRankComparison ?? 0).toBe(0)
+  expect(renders.FocusCardRankAssignment ?? 0).toBe(0)
   expect(cardOrder()).toEqual(originalOrder)
   expect(card.textContent).toContain('Renamed original task')
   expect(renderedTracks).toEqual([id])
@@ -147,7 +234,7 @@ it.each([4, 40])('keeps unrelated timeline and name publications out of %i mount
     return { sessions: state.sessions.map(session => session.id === id
       ? { ...session, status, semanticStatus: { ...status, stateEnteredAt: observedAt } } : session) }
   }), 2)
-  expect(renders.FocusCardRankComparison).toBeGreaterThan(0)
+  expect(renders.FocusCardRankAssignment).toBeGreaterThan(0)
   expect(cardOrder()).toEqual([id, ...originalOrder.slice(0, -1)])
   expect(useAppStore.getState().sessions.find(session => session.id === id)?.control).toBe(original.sessions.find(session => session.id === id)?.control)
   expect(useAppStore.getState().agentFocus).toBe(original.agentFocus)

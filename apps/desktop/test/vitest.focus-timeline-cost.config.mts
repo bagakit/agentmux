@@ -7,13 +7,21 @@ const observed = new Map([
   ['GlobalFocusSurface.tsx', ['GlobalFocusSurface']],
   ['RecentFocusTimeline.tsx', ['RecentFocusTimeline', 'FocusTimeTrack']],
   ['FocusContextCardBody.tsx', ['FocusContextCardBody']],
-  ['focus-context.ts', ['FocusProjectionSubject', 'FocusCardRankComparison']],
+  ['focus-context.ts', ['FocusProjectionSubject']],
+  ['use-focus-card-order.ts', ['FocusCardRankAssignment']],
   ['focus-project-lanes.ts', ['deriveFocusProjectLanes']],
   ['focus-history-timeline.ts', ['groupFocusTimeline', 'focusTimelineOrderCandidates']]
 ])
 const mutants = {
-  'whole-record-projection': ['if (!subjectsChanged) {', 'if (!subjectsChanged && sameNames && sameTimelines) {'],
-  'unchanged-card-reranking': ['if (orderChanged || rows.length !== contexts.length) {', 'if (modelsChanged || orderChanged || rows.length !== contexts.length) {']
+  'retain-prior-heartbeat': ['RecentFocusTimeline.tsx', 'localIdentity ? createTrackAgentSelector(sessionId, observedAt) : () => undefined',
+    'useMemo(() => localIdentity ? createTrackAgentSelector(sessionId, now) : () => undefined, [localIdentity, sessionId, now])'],
+  'whole-track-session': ['RecentFocusTimeline.tsx', 'const next = trackAgentFacts(agent, now)',
+    'const next = { ...trackAgentFacts(agent, now), session: { ...agent, latestOutputBytes: 0 } }'],
+  'whole-track-timeline': ['RecentFocusTimeline.tsx', 'const timeline = context?.access?.timeline',
+    'const localTimeline = useAppStore(state => localIdentity ? focusTimelineForSession(state.timelines[sessionId], canonicalSessionId) : undefined); const timeline = context?.access?.timeline ?? localTimeline'],
+  'repeat-track-observation': ['RecentFocusTimeline.tsx', 'if (agent === previous) return facts', ''],
+  'whole-record-projection': ['focus-context.ts', 'if (!subjectsChanged) {', 'if (!subjectsChanged && sameNames && sameTimelines) {'],
+  'unchanged-card-reranking': ['use-focus-card-order.ts', 'if (!reset && old?.bucket === row.bucket) continue', '']
 } as const
 const mutant = process.env.AGENTMUX_FOCUS_TIMELINE_COST_MUTANT as keyof typeof mutants | undefined
 if (mutant) assert(Object.hasOwn(mutants, mutant), 'Known Focus cost mutation')
@@ -24,8 +32,8 @@ export default defineConfig({ ...base, cacheDir: '.tmp/focus-timeline-cost-vites
     if (!id.includes('/apps/desktop/src/renderer/src/')) return
     const file = id.split('/').at(-1)!, names = observed.get(file)
     if (!names) return
-    if (mutant && file === 'focus-context.ts') {
-      const [from, to] = mutants[mutant]
+    if (mutant && file === mutants[mutant][0]) {
+      const [, from, to] = mutants[mutant]
       assert.equal(source.split(from).length, 2, 'Unique actual Focus mutation anchor')
       source = source.replace(from, to)
       process.stderr.write(`MUTATION_APPLIED=${mutant}\n`)
@@ -41,9 +49,9 @@ export default defineConfig({ ...base, cacheDir: '.tmp/focus-timeline-cost-vites
       if (inProjection && ts.isForOfStatement(node) && node.expression.getText(ast) === 'input.sessions' && ts.isBlock(node.statement)) {
         atBlock(node.statement, 'FocusProjectionSubject')
       }
-      if (inProjection && ts.isCallExpression(node) && node.expression.getText(ast) === 'rows.sort') {
-        const compare = node.arguments[0]
-        if (compare && ts.isArrowFunction(compare) && ts.isBlock(compare.body)) atBlock(compare.body, 'FocusCardRankComparison')
+      if (file === 'use-focus-card-order.ts' && ts.isVariableStatement(node) &&
+        node.declarationList.declarations.some(declaration => declaration.name.getText(ast) === 'rank')) {
+        entries.push({ at: node.getStart(ast), name: 'FocusCardRankAssignment' })
       }
       ts.forEachChild(node, child => visit(child, inProjection))
     }; visit(ast)

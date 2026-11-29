@@ -17,7 +17,7 @@ const name = ("" + (slice) + "-mutants-" + (globalThis.crypto.randomUUID()) + ""
 process.env.AGENTMUX_FOCUS_IDENTITY_SLICE = slice
 const avatar = 'apps/desktop/src/renderer/src/components/SpaceObjectIcon.tsx'
 const metadata = 'apps/desktop/src/renderer/src/lib/conversation-sender-details.ts'
-const sources = [component, 'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'apps/desktop/test/helpers/client-ui-render.tsx', 'apps/desktop/test/fixtures/mote-workface.ts',
+const sources = [component, 'apps/desktop/src/renderer/src/lib/session-presentation.ts', 'apps/desktop/src/renderer/src/lib/session-timeline-patch.ts', 'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'apps/desktop/test/helpers/client-ui-render.tsx', 'apps/desktop/test/fixtures/mote-workface.ts',
   ...(slice === 'mote-avatar' ? [avatar, metadata,
     'apps/desktop/src/renderer/src/components/ConversationSpeakerAvatar.tsx',
     'apps/desktop/src/renderer/src/components/ConversationMessageAvatar.tsx',
@@ -28,9 +28,9 @@ const sources = [component, 'apps/desktop/test/helpers/composer-dom-fixture.tsx'
     'apps/desktop/src/renderer/src/styles/mote-workface.css'] : [])]
 const mutations = slice === 'current-name' ? [
   { label: 'current-alias-disconnected', file: component,
-    before: 'const userName = useAppStore(state => state.agentNames[sessionId])', after: 'const userName = undefined' },
+    before: 'const userName = useAppStore(state => localIdentity ? state.agentNames[sessionId] : undefined)', after: 'const userName = undefined' },
   { label: 'current-derived-name-disconnected', file: component,
-    before: "firstPrompt: session?.kind === 'agent' ? firstPromptFromTimeline(timeline) : undefined,", after: 'firstPrompt: undefined,' }
+    before: 'selectPrompt(state)', after: 'null' }
 ] : [
   { label: 'confirmed-mote-appearance-disconnected', file: metadata,
     before: `const mote = target && sourceWorkspace && topic ? { workspaceId: sourceWorkspace.id, topicId: topic.id,
