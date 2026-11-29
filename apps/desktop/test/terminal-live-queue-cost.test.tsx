@@ -220,6 +220,51 @@ function liveWriter(startByte = 0) {
   }
 }
 
+it.each(['\x1b', '\x1b[', '\x1b[?6'])('does not answer a historical cursor query ending after %j', async prefix => {
+  const history = '\x1b[3;7H' + prefix
+  const terminal = await ready(replay(history, ordinaryTerminal))
+  const send = liveWriter(history.length)
+  const query = '\x1b[?6n'
+  const reply = '\x1b[?3;7R'
+  for (const part of query.slice(prefix.length, -1)) await send(part)
+  await act(async () => terminal.input(reply, true))
+  await send('n' + query + 'Visible')
+  expect(contents(terminal)).toContain('Visible')
+  expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([
+    [reply, 'user'], [reply, 'terminal-protocol']
+  ])
+})
+
+it('keeps live UTF-8 CSI across writes without replying to a historical device query', async () => {
+  const history = '\x1b[>'
+  await ready(replay(history, ordinaryTerminal))
+  const send = liveWriter(history.length)
+  const bytes = new TextEncoder().encode('c\u009b5n')
+  await send(bytes.subarray(0, 2))
+  expect(write).not.toHaveBeenCalled()
+  await send(bytes.subarray(2))
+  expect(write.mock.calls.map(([, data]) => data)).toEqual(['\x1b[0n'])
+})
+
+it('preserves visual CSI state across a history boundary', async () => {
+  const history = '\x1b[3'
+  const terminal = await ready(replay(history, ordinaryTerminal))
+  await liveWriter(history.length)('1mA\x1b[0mB')
+  expect(contents(terminal)).toContain('AB')
+  expect(terminal.buffer.active.getLine(0)?.getCell(0)?.getFgColor()).toBe(1)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('drops a cursor query spanning a gap and preserves a fresh query in the same write', async () => {
+  const history = vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: [], gap: null })
+  await ready(replay('', ordinaryTerminal))
+  const partial = '\x1b[5'
+  await liveWriter()(partial)
+  await liveWriter(partial.length + 1)('n\x1b[5n')
+  expect(history).toHaveBeenCalledWith('wheel-attachment', partial.length)
+  expect(write.mock.calls.map(([, data]) => data)).toEqual(['\x1b[0n'])
+})
+
 const status = '\x1bP$q'
 const endStatus = '\x1b\\'
 const styleReply = '\x1bP1$r0m' + endStatus
