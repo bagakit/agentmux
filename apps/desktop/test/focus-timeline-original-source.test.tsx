@@ -19,19 +19,19 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
 afterEach(async () => { await dom.render(null); for (const close of cleanup.splice(0).reverse()) await close() })
-async function fixture(count: number, records = 1) {
+async function fixture(count: number, records = 1, nativePrefix = 'native-') {
   const directory = await mkdtemp(join(tmpdir(), 'focus-original-port-'))
   cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
   for (let index = 0; index < count; index++) {
     const id = `archived-${index}`, path = join(directory, `${id}.jsonl`), at = Date.now() - 3_600_000
     await writeFile(path, Array.from({ length: records }, (_, row) => JSON.stringify({
-      sessionId: `native-${id}`, uuid: row ? `other-${index}-${row}` : `other-${index}`, type: 'user',
+      sessionId: nativePrefix + id, uuid: row ? `other-${index}-${row}` : `other-${index}`, type: 'user',
       message: { role: 'user', content: `Original source body ${index}` }, timestamp: new Date(at + row).toISOString()
     })).join('\n') + '\n')
     await store.compareAndSwap(null, { kind: 'agent', agentSessionId: id, providerId: 'claude', executorId: 'claude', hostId: 'private-host', workspacePath: directory,
       run: { runId: `not-controlled-${id}` }, retiredRuns: [], createdAt: at, updatedAt: at, hookBindingId: `binding-${id}`, hookToken: 'private-secret',
-      nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: `native-${id}`, transcriptPath: path } })
+      nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: nativePrefix + id, transcriptPath: path } })
   }
   const client = new AgentMuxClient({ store })
   cleanup.push(() => client.dispose())
@@ -131,6 +131,18 @@ it('does not let Context order pick a Host on an ambiguous automatic read', asyn
   expect(observe).not.toHaveBeenCalled()
 })
 
+function selectOriginalText(original: HTMLElement) {
+  const walker = document.createTreeWalker(original, NodeFilter.SHOW_TEXT)
+  let text: Node | null
+  do { text = walker.nextNode() } while (text && !text.textContent?.includes('Original source body 0'))
+  const range = document.createRange()
+  range.setStart(text!, 0); range.setEnd(text!, 8)
+  const selection = window.getSelection()!
+  selection.removeAllRanges(); selection.addRange(range)
+  expect(selection.toString()).toBe('Original')
+  return { selection, range }
+}
+
 it('renews the same mounted reader after a source gap without losing the pinned original or its Range', async () => {
   const h = await fixture(1)
   const local = vi.spyOn(api.conversation, 'observeConversation').mockRejectedValue(Error('Wrong local observer'))
@@ -152,14 +164,7 @@ it('renews the same mounted reader after a source gap without losing the pinned 
   const body = () => document.querySelector<HTMLElement>('[data-input-preview-id]')
   await h.wait(() => expect(body()?.textContent).toContain('Original source body 0'))
   const original = body()!
-  const walker = document.createTreeWalker(original, NodeFilter.SHOW_TEXT)
-  let text: Node | null
-  do { text = walker.nextNode() } while (text && !text.textContent?.includes('Original source body 0'))
-  const range = document.createRange()
-  range.setStart(text!, 0); range.setEnd(text!, 8)
-  const selection = window.getSelection()!
-  selection.removeAllRanges(); selection.addRange(range)
-  expect(selection.toString()).toBe('Original')
+  const { selection, range } = selectOriginalText(original)
   const reads = first.readAgentConversation.mock.calls.length
   await render()
   expect(document.querySelector('.recent-focus__input-reader')?.textContent).toContain('Private reader unavailable')
@@ -267,6 +272,72 @@ it('accepted partitions retain their own original port when two Runtime scopes s
     expect(port.readAgentConversation).toHaveBeenCalled()
     for (const [reference] of port.readAgentConversation.mock.calls) expect(reference).toMatchObject({ hostId: 'private-host', agentSessionId: 'archived-0' })
   }
+})
+
+it('pins only the original Runtime when 17 readers share the same Host, Session and message ID', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly deliver: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (!target.matches('.recent-focus__time-scale, .recent-focus__tick > time')) return
+      const inlineSize = target.matches('time') ? 40 : 800
+      this.deliver([{ target, borderBoxSize: [{ inlineSize, blockSize: 18 }] } as ResizeObserverEntry], this)
+    }
+    unobserve() {}
+    disconnect() {}
+  })
+  const h = await fixture(1)
+  const fresh = recordedPort((await fixture(1, 130, 'replacement-')).client)
+  const ports = Array.from({ length: 17 }, () => recordedPort(h.client))
+  const render = (last = ports[16]!) => {
+    const contexts = ports.map((port, index): FocusContext => ({ ...retainedFocusContext(retained, 'Runtime ' + index),
+      id: 'mounted-' + index, hostId: 'source-carrier',
+      access: { identity: { runtimeId: 'runtime-' + index, agentSessionId: retained.agentSessionId },
+        locations: [], select() {}, open() {}, refresh() {}, conversationPort: index === 16 ? last : port,
+        conversationReference: { hostId: retained.hostId, agentSessionId: retained.agentSessionId } } }))
+    return dom.render(createElement(RecentFocusTimeline, { contexts, entries: [], currentSessionId: contexts[0]!.id,
+      currentContext: contexts[0], onSelect: vi.fn(), catalogue: catalogue([]) }))
+  }
+  await render()
+  await showSources()
+  const row = () => document.querySelector<HTMLButtonElement>('.recent-focus__input-reader [data-conversation-record-id]')
+  await h.wait(() => expect(row()?.textContent).toContain('Original source body 0'))
+  const id = row()!.dataset.conversationRecordId
+  expect(id).toBeTruthy()
+  await act(async () => row()!.click())
+  const body = () => document.querySelector<HTMLElement>('[data-input-preview-id]')
+  const original = body()!
+  const { selection, range } = selectOriginalText(original)
+  for (let index = 1; index < ports.length; index++) {
+    await act(async () => {
+      selector().selectedIndex = index + 1
+      selector().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await h.wait(() => expect(row()?.dataset.conversationRecordId).toBe(id))
+    expect(ports[index]!.readAgentConversation).toHaveBeenCalled()
+  }
+  const timeline = h.element.querySelector('.recent-focus')!
+  expect(timeline.getAttribute('data-mounted-reader-count')).toBe('16')
+  expect(timeline.getAttribute('data-read-source-count')).toBe('16')
+  await h.wait(() => expect(ports[1]!.releaseConversationView).toHaveBeenCalled())
+  expect(ports[0]!.releaseConversationView).not.toHaveBeenCalled()
+  // A new latest frame outside this record must not be held by the other Runtime's pin.
+  await render(fresh)
+  await h.wait(() => expect(document.querySelectorAll('.recent-focus__input-reader [data-conversation-record-id]')).toHaveLength(130))
+  expect(fresh.readAgentConversation).toHaveBeenCalled()
+  expect(body()).toBe(original)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(selection.toString()).toBe('Original')
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close message"]')!.click())
+  const marker = (index: number) => timeline.querySelector<HTMLButtonElement>(`[data-focus-timeline-id="mounted-${index}"] [data-message-id]`)!
+  await act(async () => marker(0).focus())
+  const recipient = () => document.querySelector('.recent-focus__message-caption')?.textContent
+  expect(recipient()).toContain('Runtime 0')
+  await act(async () => timeline.querySelector<HTMLButtonElement>('[data-focus-timeline-id="mounted-16"] .recent-focus__message--group')!.click())
+  const group = document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-reader [data-conversation-record-id]')
+  expect(group.length).toBeGreaterThan(1)
+  await act(async () => group[1]!.click())
+  expect(body()?.dataset.recordPreviewId).toBe(group[1]!.dataset.conversationRecordId)
+  expect(recipient()).toContain('Runtime 16')
 })
 
 it('keeps an explicit archive choice on its own Host when a current namesake appears', async () => {
