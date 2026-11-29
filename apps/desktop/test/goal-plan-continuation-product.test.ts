@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { parseGoalContinuationLoop, type ContinuousProgressLoop } from '@agentmux/core'
+import { observeGoalExecution, type GoalResponsibilityObservation } from '@agentmux/core/goal-responsibility'
+import { demandExecutionReferences, demandResponsibilityScope } from '@agentmux/demand/responsibility'
 import type { DemandDelegationIntent } from '@agentmux/demand/delegations'
 import type { GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
 import { goalTickets } from '../../../packages/demand/test/helpers/goal-tickets.js'
@@ -28,6 +30,7 @@ async function fixture() {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const root = await mkdtemp(join(tmpdir(), 'amux-plan-continuation-'))
   cleanup.push(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
+  let observation: GoalResponsibilityObservation | undefined
   let now = Date.now(), beforeObserve: (() => Promise<void>) | undefined
   const native = await injectedContextCore(root, { kind: 'agent', agentSessionId: 'supervisor', providerId: 'codex', executorId: 'fixture', hostId: 'local', workspacePath: root,
     run: { runId: 'original-run' }, retiredRuns: [], hookBindingId: 'binding', hookToken: 'token', createdAt: now - 1000, updatedAt: now - 1000,
@@ -48,7 +51,7 @@ async function fixture() {
   const read = vi.fn((id: string) => goals.get(id)), originalSubmit = runtime.submitPrompt, submitted = vi.spyOn(runtime, 'submitPrompt')
   const manager = new ContinuousProgressLoopManager(loops, (...args) => deliverContinuousProgress(runtime, ...args), () => now,
     async (saved, tickId, at, signal) => { const action = beforeObserve; beforeObserve = undefined; await action?.(); return runtime.observeContinuousProgress(saved, tickId, at, signal) },
-    undefined, { read, inspectInitial: async () => 'confirmed',
+    undefined, { read, responsibility: () => observation, inspectInitial: async () => 'confirmed',
       subscribe: listener => goals.subscribe((snapshot, _ids, changes) => listener(changes, snapshot.revision, snapshot.demands)) })
   cleanup.push(() => manager.stop()); await manager.start()
   const revise = async (nodes: GoalPlanNodeInput[]) => { const original = await goals.get('goal'); return tickets.revise('goal', { operationId: `plan-${(original!.plan?.revision ?? 0) + 1}`, expectedRevision: original!.plan?.revision ?? 0, alignmentRevision: 1, nodes }, supervisor) }
@@ -62,7 +65,8 @@ async function fixture() {
     return deliveryHash
   }
   const delegate = async (id: string, linked = true) => { const original = { ...task(id), planNodeId: tickets.id(id) }; await goals.prepareDelegation('goal', original, 'supervisor'); if (linked) await goals.linkDelegation('goal', original.operationId, original.sourceMessageId, 'supervisor') }
-  return { native, runtime, goals, loops, manager, read, submitted, originalSubmit, loop, revise, delegate, report, ticketId: tickets.id, observeAfter: (action: () => Promise<void>) => { beforeObserve = action }, advance: () => { now += 60_000 } }
+  return { native, runtime, goals, loops, manager, read, submitted,
+    observeExecution: (value: GoalResponsibilityObservation) => { observation = value; manager.reconsiderGoalWait('goal') }, originalSubmit, loop, revise, delegate, report, ticketId: tickets.id, observeAfter: (action: () => Promise<void>) => { beforeObserve = action }, advance: () => { now += 60_000 } }
 }
 function handoff(prompt: string) {
   const payload = prompt.split('\n').find(line => line.startsWith('{"schema":"agentmux.goal-'))
@@ -308,4 +312,28 @@ it('a changed Supervisor cannot replay a frozen unknown tick when Core has no cl
   expect(inspect).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', supervisorAgentSessionId: 'supervisor', supervisorRunId: 'original-run', operationId: pending.operationId })
   expect(f.submitted).toHaveBeenCalledOnce(); expect(f.native.writes).toEqual([])
   expect(f.manager.list()[0]).toMatchObject({ loopId: before.loopId, status: 'paused', lastOutcome: 'unknown', pendingCompletion: pending })
+})
+
+it('one confirmed worker failure reaches the original Supervisor once and leaves independent work available', async () => {
+  const f = await fixture()
+  await f.revise([node('lost')]); await f.delegate('lost')
+  const goal = (await f.goals.get('goal'))!, execution = demandExecutionReferences(goal)[0]!
+  const ended = observeGoalExecution(goal, { execution, inputConfirmed: true, originalRun: { runId: 'worker-run', state: 'interrupted' } }, Date.now())
+  const observation: GoalResponsibilityObservation = { scope: demandResponsibilityScope(goal), observedAt: Date.now(),
+    supervisor: { agentSessionId: 'supervisor', state: 'available', reason: 'Original manager' }, executions: [ended] }
+  f.observeExecution(observation)
+  await f.manager.check()
+  expect(f.submitted).toHaveBeenCalledOnce()
+  const frozen = handoff(f.submitted.mock.calls[0]![1])
+  expect(frozen.first, 'confirmed failure reaches the original manager for recovery').toEqual({ id: f.ticketId('lost'), kind: 'recover' })
+  expect(frozen.nodes[0].next).toMatchObject({ delegationOperationId: 'delegate-lost', workerRunId: 'worker-run', phase: 'ended' })
+  f.advance(); await f.manager.check()
+  expect(f.manager.list()[0]).toMatchObject({ status: 'paused', pause: { reason: 'goal-wait' }, lastGoalRecoveryCheck: expect.stringMatching(/^[a-f0-9]{64}$/u) })
+  f.observeExecution({ ...observation, observedAt: Date.now() + 5000 })
+  f.advance(); await f.manager.check()
+  expect(f.submitted).toHaveBeenCalledOnce()
+  await f.revise([node('lost'), node('independent')])
+  await vi.waitFor(() => expect(f.manager.list()[0]?.status).toBe('active'))
+  expect(f.native.start).not.toHaveBeenCalled()
+  expect(f.native.stop).not.toHaveBeenCalled()
 })

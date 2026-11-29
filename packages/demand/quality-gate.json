@@ -5,7 +5,8 @@
     "revision-explanation-cost": "packages/demand/test/goal-plan-revision.test.ts",
     "workflow-collection-cost": "packages/demand/test/goal-plan.test.ts",
     "goal-ticket-step": "packages/demand/test/goal-ticket-step.test.ts",
-    "active-index-read": "apps/host/test/goal-active-cost.test.ts"
+    "active-index-read": "apps/host/test/goal-active-cost.test.ts",
+    "goal-feedback": "packages/demand/test/goal-feedback.test.ts"
   },
   "coverage": {
     "performance": [
@@ -16,11 +17,12 @@
     },
     "disk": [
       "revision-explanation-cost",
-      "workflow-collection-cost"
+      "workflow-collection-cost",
+      "goal-feedback"
     ],
     "memory": {
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "920640b2266debc0a2d4820d3bc3d0207b3ef560691d5a96d7ad7a81a58542f2"
+  "revision": "8419caed9cb2ef73210098b41677ff8b592fc2788a9782215abbd832ff65a222"
 }

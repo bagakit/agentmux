@@ -20,15 +20,24 @@ const runs = [
     path: 'apps/host/src/continuous-progress-loop-manager.ts',
     anchor: '(!goal || goal.supervisorSessionId !== loop.agentSessionId || !goal.assigneeSessionIds.includes(loop.agentSessionId))',
     replacement: 'false' },
+  { id: 'forget-consumer', file: 'packages/demand/test/goal-feedback.test.ts', title: 'reopens only consumers',
+    expected: 'only the proven dependency cone needs fresh evidence', path: 'packages/demand/src/goal-recheck.ts',
+    anchor: 'frontier.push(item.review!.completion!.hash)', replacement: 'void item' },
+  { id: 'lose-counterexample', file: 'packages/demand/test/goal-feedback.test.ts', title: 'retains one-sided counterexamples',
+    expected: 'the negative example is frozen into the signed task', path: 'packages/demand/src/goals.ts',
+    anchor: "no && 'Avoid ' + JSON.stringify(no)", replacement: "no && 'Avoid an unspecified result'" },
+  { id: 'forget-interruption', title: 'one confirmed worker failure', expected: 'confirmed failure reaches the original manager for recovery',
+    path: 'apps/host/src/continuous-progress-task-source.ts',
+    anchor: 'const feedback = executionFeedback(observation, goal)', replacement: 'const feedback = executionFeedback(undefined, goal)' },
   { id: 'restored' },
 ]
 try {
-  for (const { expected, title, ...change } of runs) {
+  for (const { expected, title, file, ...change } of runs) {
     const loaded = join(proof, change.id)
     const result = await new Promise((resolve, reject) => {
       const child = spawn(join(root, 'node_modules/.bin/vitest'), ['run', '--configLoader', 'runner', '--no-cache', '--reporter=json',
         '--config', 'apps/desktop/test/vitest.goal-plan-continuation.config.mts',
-        ...(title ? ['apps/desktop/test/goal-plan-continuation-product.test.ts', '-t', title] : [])], {
+        ...(title ? [file ?? 'apps/desktop/test/goal-plan-continuation-product.test.ts', '-t', title] : [])], {
         cwd: root, env: { ...process.env, GOAL_MANAGER_ROLE_MUTATION: expected ? JSON.stringify(change) : '', GOAL_MANAGER_ROLE_LOADED: loaded },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -39,7 +48,7 @@ try {
     assert.equal(result.signal, null, result.stderr)
     let report
     try { report = JSON.parse(result.stdout) } catch (cause) { throw new Error(result.stderr + result.stdout, { cause }) }
-    assert.ok(report.numTotalTests >= 10, result.stderr + result.stdout)
+    assert.ok(report.numTotalTests >= (expected ? 1 : 10), result.stderr + result.stdout)
     const failures = report.testResults.flatMap(suite => suite.assertionResults).flatMap(test => test.failureMessages).join('\n')
     if (expected) {
       const source = (await readFile(loaded, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
@@ -50,7 +59,7 @@ try {
       assert.ok(failures.includes(expected), failures)
     } else {
       assert.equal(result.code, 0, result.stderr + failures)
-      for (const name of ['goal-plan-continuation-product', 'goal-plan-progress', 'goal-ticket-step', 'goal-plan-guidance', 'amux-protocol-catalog']) {
+      for (const name of ['goal-plan-continuation-product', 'goal-plan-progress', 'goal-ticket-step', 'goal-feedback', 'goal-plan-guidance', 'amux-protocol-catalog']) {
         const suite = report.testResults.find(item => item.name.endsWith('/' + name + '.test.ts'))
         assert.ok(suite?.assertionResults.length > 0, 'Missing original suite: ' + name)
       }

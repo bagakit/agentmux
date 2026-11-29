@@ -1,0 +1,165 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it } from 'vitest'
+import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
+import { openDemandStore } from '../src/demand-store.js'
+import { currentGoalGrounding } from '../src/goal-grounding.js'
+import { parseGoalPlan, projectGoalPlan, type GoalPlanNodeInput, type GoalTicketRecheck } from '../src/goal-plan.js'
+import { alignmentConfirmationIssue, groundingAcceptanceIssue, parseAlignmentProposal } from '../src/goals.js'
+import { goalTickets } from './helpers/goal-tickets.js'
+
+const cleanup: string[] = []
+afterEach(async () => { for (const path of cleanup.splice(0)) await rm(path, { recursive: true, force: true, maxRetries: 3 }) })
+const manager = { kind: 'agent' as const, id: 'manager' }
+const direction = { summary: 'Keep reading', boundaries: [{ id: 'place', is: 'stable paragraph', isNot: 'jump to end' }] }
+const explanation = { reason: 'The previous check fails in the current build', evidence: ['checks/current.txt'] }
+const node = (id: string, dependsOn: string[] = []): GoalPlanNodeInput => ({
+  id, title: id, outcome: 'Observed ' + id, check: 'Verify ' + id, criterionIds: ['place'], dependsOn,
+  executor: { agentSessionId: 'worker', hostId: 'local' } })
+
+async function fixture(nodes: GoalPlanNodeInput[]) {
+  const root = await mkdtemp(join(tmpdir(), 'goal-feedback-')); cleanup.push(root)
+  const tickets = goalTickets(root), { store, id } = tickets
+  await seedStoredDemand(store, { id: 'goal', title: 'Keep reading', status: 'in_progress', sessionIds: ['manager', 'worker'],
+    supervisorSessionId: 'manager', assigneeSessionIds: ['manager', 'worker'] })
+  await store.update('goal', { alignment: direction })
+  await store.confirmAlignment('goal', 1)
+  await tickets.revise('goal', { operationId: 'publish', expectedRevision: 0, alignmentRevision: 1, nodes }, manager)
+  const read = async () => (await store.get('goal'))!
+  const project = async () => {
+    const goal = await read()
+    return projectGoalPlan(goal.plan!, goal.delegations ?? [], goal.alignment!.criteria)
+  }
+  const dispatch = async (ticket: string, op = ticket, link = true) => {
+    await store.prepareDelegation('goal', { operationId: op, sourceMessageId: 'source-' + op, hostId: 'local',
+      ownerAgentSessionId: 'manager', ownerRunId: 'manager-run', workerAgentSessionId: 'worker', workerRunId: 'run-' + op,
+      threadId: 'thread-' + op, text: 'Inspect current work', alignmentRevision: 1, criterionIds: ['place'], planNodeId: id(ticket) }, manager.id)
+    if (link) await store.linkDelegation('goal', op, 'source-' + op, manager.id)
+  }
+  const report = async (op: string) => tickets.submit('goal', op, { operationId: 'report-' + op, replyMessageId: 'reply-' + op, authorAgentSessionId: 'worker',
+    grounding: { alignmentRevision: 1, summary: 'Observed ' + op, checks: [{ criterionId: 'place', outcome: 'met',
+      evidence: ['checks/' + op + '.txt'], note: 'The paragraph remained visible.' }] } }, 'worker')
+  const pass = async (ticket: string, op = ticket) => {
+    await dispatch(ticket, op); await report(op)
+    return tickets.review('goal', { operationId: 'review-' + op, nodeId: ticket, delegationOperationId: op, verdict: 'pass',
+      check: { command: 'verify ' + ticket, result: 'observed', evidence: ['checks/' + op + '.txt'] }, note: '' }, { kind: 'agent', id: 'reviewer' })
+  }
+  const revision = (recheck: GoalTicketRecheck, operationId = 'verify', expectedRevision = 1) => ({ operationId, expectedRevision, alignmentRevision: 1, recheck, explanation })
+  return { root, store, id, project, dispatch, read, report, pass, revision }
+}
+
+it('reopens only consumers of a lost signed delivery and converges on new evidence under the original identities', async () => {
+  const f = await fixture([node('base'), node('child', ['base']), node('leaf', ['child']), node('independent')])
+  for (const id of ['base', 'child', 'leaf', 'independent']) await f.pass(id)
+  const before = await f.read(), original = currentGoalGrounding(before)!
+  expect(groundingAcceptanceIssue(before.alignment, original)).toBeNull()
+  const hash = before.plan!.reviews[0]!.completion!.hash
+  const request = f.revision({ nodeId: f.id('base'), kind: 'delivery-lost', delegationOperationId: 'base', completionHash: hash })
+  await expect(f.store.revisePlan('goal', { ...request, recheck: { nodeId: f.id('child'), kind: 'delivery-lost' as const,
+    delegationOperationId: 'child', completionHash: hash } }, manager)).rejects.toThrow(/signed completion/)
+  await f.store.revisePlan('goal', request, manager)
+  await f.store.revisePlan('goal', request, manager)
+  expect((await f.project()).nodes.map(i => i.state), 'only the proven dependency cone needs fresh evidence').toEqual(['ready', 'waiting', 'waiting', 'done'])
+  const reopened = (await openDemandStore({ root: f.root }).get('goal'))!
+  expect(reopened.plan!.history).toHaveLength(2)
+  expect(reopened.plan!.reviews).toEqual(before.plan!.reviews)
+  expect(reopened.delegations).toEqual(before.delegations)
+  const redirected = structuredClone(reopened.plan!), entry = redirected.history.at(-1)!
+  entry.recheck!.affected[2] = { nodeId: f.id('independent'), delegationOperationId: 'independent' }
+  entry.changedNodes![2] = f.id('independent')
+  expect(() => parseGoalPlan(redirected, { goalId: 'goal', delegations: reopened.delegations! })).toThrow(/completion chain/)
+  expect(currentGoalGrounding(reopened)?.checks[0]?.outcome).toBe('unknown')
+  await expect(f.store.acceptGrounding('goal', 1, original.submissionId)).rejects.toThrow()
+  await expect(f.dispatch('child', 'too-early')).rejects.toThrow(/waiting/)
+  await f.pass('base', 'base2')
+  expect((await f.project()).nodes.map(i => i.state)).toEqual(['done', 'ready', 'waiting', 'done'])
+  await expect(f.store.revisePlan('goal', { ...request, operationId: 'late', expectedRevision: 2 }, manager)).rejects.toThrow(/original dispatch/)
+  await f.pass('child', 'child2'); await f.pass('leaf', 'leaf2')
+  expect((await f.project()).done).toBe(4)
+  const repaired = await f.read()
+  expect(repaired.plan!.nodes).toEqual(before.plan!.nodes)
+  expect(repaired.delegations!.at(-1)?.predecessors?.[0]?.completionHash).toBe(repaired.plan!.reviews.at(-2)?.completion?.hash)
+  const fresh = currentGoalGrounding(repaired)!
+  expect(fresh.submissionId).not.toBe(original.submissionId)
+  expect(fresh.checks[0]?.outcome).toBe('met')
+  expect(fresh.acceptedAt).toBeNull()
+  expect(fresh.checks[0]?.evidence).not.toContain('checks/base.txt')
+})
+
+it('requires the original Run or explicit human takeover and a late reply never settles replacement work', async () => {
+  const f = await fixture([node('a'), node('b'), node('c')])
+  await f.dispatch('a'); await f.dispatch('b'); await f.dispatch('c', 'c', false)
+  const request = (id: string, kind: 'execution-ended' | 'takeover', revision: number) =>
+    f.revision({ nodeId: f.id(id), kind, delegationOperationId: id, workerRunId: 'run-' + id }, 'repair-' + id, revision)
+  const receipt = { delegationOperationId: 'a', workerRunId: 'run-a', state: 'interrupted' as const }
+  await expect(f.store.revisePlan('goal', request('a', 'execution-ended', 1), manager, [], undefined,
+    { ...receipt, workerRunId: 'other' })).rejects.toThrow(/Run receipt/)
+  await f.store.revisePlan('goal', request('a', 'execution-ended', 1), manager, [], undefined, receipt)
+  const person = { kind: 'user' as const, id: 'person' }
+  await expect(f.store.revisePlan('goal', request('b', 'takeover', 2), manager)).rejects.toThrow(/person/)
+  await expect(f.store.revisePlan('goal', request('c', 'takeover', 2), person)).rejects.toThrow(/dispatch/)
+  await f.store.revisePlan('goal', request('b', 'takeover', 2), person)
+  await f.report('a')
+  const plan = await f.project()
+  expect(plan.nodes[0]).toMatchObject({ state: 'ready', node: { executor: null }, delegation: null, attempts: 1 })
+  expect(plan.nodes[1]).toMatchObject({ state: 'ready', node: { executor: null } })
+  expect(plan.nodes[2]).toMatchObject({ state: 'unknown', unknown: ['dispatch-link'] })
+  await f.pass('a', 'replacement')
+  expect((await f.project()).nodes[0]).toMatchObject({ state: 'done', attempts: 2 })
+})
+
+it('retains one-sided counterexamples, rejects contradictions and rechecks assumptions on a new direction', async () => {
+  const f = await fixture([node('a')]); await f.pass('a')
+  const first = await f.read()
+  expect(first.alignment?.boundaries).toEqual(direction.boundaries)
+  expect(first.delegations?.[0]?.capturedCriteria[0]?.text, 'the negative example is frozen into the signed task').toContain('jump to end')
+  await f.store.update('goal', { alignment: direction })
+  expect((await f.read()).alignment?.revision).toBe(1)
+  const changed = { summary: 'Keep reading', boundaries: [{ id: 'place', isNot: 'lose my place' }] }
+  await f.store.update('goal', { alignment: changed })
+  const next = await f.read()
+  expect(next.alignment).toMatchObject({ ...changed, revision: 2, confirmedAt: null })
+  expect((await f.project()).nodes[0]?.unknown).toContain('criteria')
+  expect(alignmentConfirmationIssue({ ...next.alignment!, openQuestions: ['Which audience?'] })).toMatch(/open questions/)
+  expect(() => parseAlignmentProposal({ ...changed, criteria: [{ id: 'place', text: 'Other scope' }] })).toThrow(/conflicts/)
+  expect(() => parseAlignmentProposal({ ...changed, boundaries: [{ id: 'place' }] })).toThrow(/counterexample/)
+})
+
+it('adds one bounded receipt as unrelated Tickets grow and retains every original proof on reopen', async () => {
+  const bytes = []
+  for (const size of [0, 64]) {
+    const f = await fixture([node('root'), ...Array.from({ length: size }, (_, i) => node('unrelated-' + i))])
+    await f.pass('root')
+    const before = (await f.read()).plan!
+    await f.store.revisePlan('goal', f.revision({ nodeId: f.id('root'), kind: 'delivery-lost',
+      delegationOperationId: 'root', completionHash: before.reviews[0]!.completion!.hash }), manager)
+    const after = (await openDemandStore({ root: f.root }).get('goal'))!.plan!
+    expect(after.history.slice(0, -1)).toEqual(before.history)
+    expect(after.reviews).toEqual(before.reviews)
+    expect(after.history.at(-1)?.recheck?.affected).toEqual([{ nodeId: f.id('root'), delegationOperationId: 'root' }])
+    bytes.push(Buffer.byteLength(JSON.stringify(after.history.at(-1))))
+  }
+  expect(bytes[1]).toBe(bytes[0])
+  expect(bytes[0]).toBeLessThan(1024)
+})
+
+it('retains an in-flight consumer and uses the exact late delivery to revisit outdated prerequisites', async () => {
+  const f = await fixture([node('base'), node('running', ['base'])])
+  await f.pass('base'); await f.dispatch('running')
+  const before = await f.read()
+  await f.store.revisePlan('goal', f.revision({ nodeId: f.id('base'), kind: 'delivery-lost', delegationOperationId: 'base',
+    completionHash: before.plan!.reviews[0]!.completion!.hash }), manager)
+  expect((await f.project()).nodes[1]).toMatchObject({ state: 'unknown', unknown: ['predecessors'], delegation: { operationId: 'running' } })
+  const request = (deliveryHash: string) => f.revision({ kind: 'dependency-changed', nodeId: f.id('running'),
+    delegationOperationId: 'running', deliveryHash }, 'stale', 2)
+  await expect(f.store.revisePlan('goal', request('a'.repeat(64)), manager)).rejects.toThrow(/original report/)
+  await f.report('running')
+  const hash = (await f.read()).delegations!.at(-1)!.report!.delivery!.hash
+  await f.store.revisePlan('goal', request(hash), manager)
+  expect((await f.project()).nodes[1]?.state).toBe('waiting')
+  await f.pass('base', 'fixed')
+  await f.pass('running', 'current')
+  expect((await f.project()).done).toBe(2)
+  expect((await f.read()).delegations![1]!.report!.delivery!.hash).toBe(hash)
+})

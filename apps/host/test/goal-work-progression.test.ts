@@ -12,7 +12,7 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-async function work(remote?: Awaited<ReturnType<typeof crossHostOwner>>, slow: string[] = []) {
+async function work(remote?: Awaited<ReturnType<typeof crossHostOwner>>, slow: string[] = [], explore = false) {
   const people = ['supervisor', ...slow, 'draft', 'free']
   const host = await crossHostOwner(cleanup, 'progress', remote ? ['supervisor', 'free'] : [...people, 'unrelated'])
   if (remote) {
@@ -26,7 +26,9 @@ async function work(remote?: Awaited<ReturnType<typeof crossHostOwner>>, slow: s
   const { goal } = await host.rpc.call('goal.create', { title: 'Deliver checked artifacts', status: 'in_progress',
     assigneeSessionIds: people, supervisorSessionId: 'supervisor', risk: 'low', confirmation: 'user', operationId: 'progress-goal' })
   const goalId = goal.id
-  await host.rpc.call('goal.update', { goalId, patch: { alignment: { summary: 'Original artifacts',
+  if (explore) await host.call(null, ['goal', 'update', '--goal', goalId, '--alignment', JSON.stringify({
+    summary: 'Readable work', boundaries: [{ id: 'proof', is: 'keep the original place', isNot: 'jump to the newest entry' }] })])
+  else await host.rpc.call('goal.update', { goalId, patch: { alignment: { summary: 'Original artifacts',
     criteria: [{ id: 'proof', text: 'Artifact is independently readable' }], openQuestions: [] } } })
   await host.call(null, ['goal', 'confirm', '--goal', goalId, '--revision', '1'])
   const published = await host.rpc.call('goal.plan.revise', { goalId, revision: {
@@ -188,4 +190,49 @@ it('continues to an available worker when the first group of status reads never 
     spy.mockRestore()
     release()
   }
+})
+
+it('a direction and parallel delivery survive the real CLI, dispatch, lost artifact and original plan readback', async () => {
+  const { host, supervisor, credentials, input, send, continuation } = await work(undefined, [], true)
+  const next = input(1), { goalId, nodeId, operationId } = next
+  expect(continuation.initialDelivery.prompt).toContain('jump to the newest entry')
+  const revision = { operationId: 'parallel', expectedRevision: next.expectedRevision, alignmentRevision: 1,
+    explanation: { reason: 'Another worker already implemented this', evidence: ['project/parallel.txt'] },
+    recheck: { kind: 'existing-work' as const, nodeId } }
+  const command = ['goal', 'plan', 'revise', '--input', '-']
+  const saved = await host.call('supervisor', command, { goalId, revision })
+  expect(saved.plan.history.at(-1)).toMatchObject({ recheck: { target: revision.recheck, affected: [] } })
+  expect(saved.delegations).toHaveLength(0)
+  expect((await host.call('supervisor', command, { goalId, revision })).plan.revision).toBe(2)
+  const delivery = (await send({ ...next, expectedRevision: 2 })).delegations[0]!
+  expect(delivery.text).toContain('project/parallel.txt')
+  expect(delivery.capturedCriteria[0]?.text).toContain('jump to the newest entry')
+  const request = { goalId, revision: { operationId: 'transfer', expectedRevision: 2, alignmentRevision: 1, explanation: revision.explanation,
+    recheck: { kind: 'takeover' as const, nodeId, delegationOperationId: operationId, workerRunId: 'run-free' } } }
+  await expect(host.rpc.call('goal.plan.revise', request, supervisor)).rejects.toThrow(/person/)
+  await expect(host.rpc.call('goal.plan.revise', { ...request, revision: { ...request.revision,
+    recheck: { ...request.revision.recheck, kind: 'execution-ended' as const } } }, supervisor)).rejects.toThrow(/Run receipt/)
+  await host.rpc.call('goal.report', { goalId, operationId, report: {
+    operationId: 'parallel-report', replyMessageId: 'reply', authorAgentSessionId: 'free',
+    grounding: { alignmentRevision: 1, summary: 'Verified existing artifact', checks: [
+      { criterionId: 'proof', outcome: 'met', note: 'Stayed on the same paragraph', evidence: ['project/parallel.txt'] }] }
+  } }, credentials('free'))
+  const result = await host.rpc.call('goal.collect', { goalId, operationId, collection: { operationId: 'receive', replyMessageId: 'reply' } }, supervisor)
+  const deliveryHash = result.delegations[0]!.report!.delivery!.hash
+  const reviewed = await host.rpc.call('goal.plan.review', { goalId, review: { operationId: 'pass', nodeId,
+    delegationOperationId: operationId, deliveryHash, verdict: 'pass', note: 'Checked the counterexample',
+    check: { command: 'cat artifact.txt', result: 'Present', evidence: ['project/parallel.txt'] } } })
+  expect(reviewed.planState?.done).toBe(1)
+  const completionHash = reviewed.plan!.reviews[0]!.completion!.hash
+  const lost = await host.call('supervisor', command, { goalId, revision: {
+    operationId: 'lost', expectedRevision: 2, alignmentRevision: 1, explanation: { reason: 'Reproduction failed', evidence: ['logs/recheck.log'] },
+    recheck: { kind: 'delivery-lost', nodeId, delegationOperationId: operationId, completionHash } } })
+  expect(lost.planState.done).toBe(0)
+  expect(lost.planState.nodes[1]).toMatchObject({ state: 'ready', attempt: null, attempts: 1 })
+  expect(lost.plan.reviews[0].completion.hash).toBe(completionHash)
+  await host.stop(); await host.start()
+  const restored = await host.call(null, ['goal', 'plan', '--goal', goalId])
+  expect(restored.plan.history.at(-1).recheck.affected).toEqual([{ nodeId, delegationOperationId: operationId }])
+  expect(restored.goalState.alignment.boundaries).toEqual([{ id: 'proof', is: 'keep the original place', isNot: 'jump to the newest entry' }])
+  expect(restored.planState.done).toBe(0)
 })

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import type { GoalResponsibilityObservation } from '@agentmux/core/goal-responsibility'
 import type { DemandDelegation } from '@agentmux/demand/delegations'
 import type { GoalPlan, GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
 import { demandExecutionReferences, demandResponsibilityScope } from '@agentmux/demand/responsibility'
@@ -28,6 +29,16 @@ describe('Goal plan monitoring', () => {
     expect(decideGoalProgressSource(source, goal())).toEqual({ action: 'continue', reason: 'Goal goal: confirmed scope r1; source checked.' })
   })
 
+  it('offers a first exploration before any plan or concrete threshold exists', () => {
+    const g = goal()
+    g.alignment!.boundaries = [{ id: 'api', isNot: 'losing the current place' }]
+    const first = decideGoalProgressSource(source, g)
+    expect(first.action).toBe('continue')
+    expect(first.continuation).toContain('agentmux.goal-exploration.v1')
+    expect(first.continuation).toContain('losing the current place')
+    expect(first.goalResultCheck).toBeUndefined()
+  })
+
   it('continues while nodes are open and names each by state', () => {
     const decision = decideGoalProgressSource(source, goal({ plan: plan([node('a'), node('b'), node('c', ['a'])]), delegations: [attempt('b')] }))
     expect(decision.action).toBe('continue')
@@ -40,6 +51,27 @@ describe('Goal plan monitoring', () => {
     const decision = decideGoalProgressSource(source, g, undefined, 'local')
     expect(JSON.parse(decision.continuation!.split('\n\n')[1]!)).toMatchObject({
       first: { id: 'worker', kind: 'dispatch' }, nodes: [{ next: { kind: 'assign' } }, { next: { kind: 'assign' } }, { next: { kind: 'dispatch' } }] })
+  })
+
+  it('distinguishes an interrupted Run from a stale scope, another Run and unconfirmed input', () => {
+    const g = goal({ plan: plan([node('a')]), delegations: [attempt('a')] })
+    const execution = demandExecutionReferences(g)[0]!
+    const observation: GoalResponsibilityObservation = {
+      scope: demandResponsibilityScope(g), observedAt: 3, supervisor: { agentSessionId: 'mote', state: 'available', reason: '' },
+      executions: [{ execution, binding: 'confirmed', phase: 'ended', alert: 'ended', reason: 'Original Run ended',
+        nextOwner: { kind: 'manager', agentSessionId: 'mote', action: 'Recover' },
+        basis: { stateEnteredAt: null, activityRevision: null, inputSubmissionId: null } }] }
+    const first = (facts: GoalResponsibilityObservation) =>
+      JSON.parse(decideGoalProgressSource(source, g, undefined, 'local', facts).continuation!.split('\n\n')[1]!).first.kind
+    expect(first(observation)).toBe('recover')
+    expect(first({ ...observation, scope: 'old' })).toBe('observe')
+    expect(first({ ...observation, executions: [{ ...observation.executions[0]!, execution: { ...execution, runId: 'other' } }] })).toBe('observe')
+    expect(first({ ...observation, executions: [{ ...observation.executions[0]!, binding: 'unconfirmed' }] })).toBe('inspect-input')
+    const more = { ...g, plan: plan([node('a'), node('b')]) }
+    const check = decideGoalProgressSource(source, g, undefined, 'local', observation).goalRecoveryCheck
+    const next = decideGoalProgressSource(source, more, undefined, 'local', { ...observation, scope: demandResponsibilityScope(more) }, check)
+    expect(next.action).toBe('continue')
+    expect(JSON.parse(next.continuation!.split('\n\n')[1]!).first).toEqual({ id: 'b', kind: 'assign' })
   })
 
   it('parks a verified wait without suppressing another ready Ticket or repeating work', () => {
