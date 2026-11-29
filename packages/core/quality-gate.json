@@ -94,10 +94,12 @@
     "signalled-run-recovery": "packages/core/test/startup-recovery-lifecycle.test.ts",
     "input-claim-read-cost": "packages/core/test/session-input-recovery.test.ts",
     "native-sdk-archive": "packages/core/test/ctxmux-sdk-archive.test.ts",
-    "terminal-input-receipt": "packages/core/test/current-terminal-prompt.test.ts"
+    "terminal-input-receipt": "packages/core/test/current-terminal-prompt.test.ts",
+    "terminal-readiness": "packages/core/test/prompt-receipt-preservation.test.ts"
   },
   "coverage": {
     "performance": [
+      "terminal-readiness",
       "terminal-input-receipt",
       "session-metadata-cas",
       "exact-takeover-recipient-observation",
@@ -180,6 +182,7 @@
       "input-claim-read-cost"
     ],
     "disk": [
+      "terminal-readiness",
       "terminal-input-receipt",
       "session-metadata-cas",
       "foreground-human-input-receipts",
@@ -220,5 +223,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "0a7df9aad9e231e5f98598c8b7973d9b0ea5fb91e943dcd17629e4d89149a6e4"
+  "revision": "8cb223bfacbe1c313ca681b19ee8317a1cf0f02028fa8799880cc1f47f6764aa"
 }

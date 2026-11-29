@@ -50,6 +50,51 @@ async function fixture(kind: 'file' | 'memory') {
 }
 
 for (const kind of ['memory', 'file'] as const) describe(kind + ' original PTY receipts', () => {
+  it('commits the observed position once across a newer input receipt without replacing that receipt', async () => {
+    const f = await fixture(kind), one = session()
+    try {
+      const pending = { id: 'next-stop', source: 'native-stop' as const, run: one.run, observedAt: 4, outputCursorBytes: 71 }
+      await f.store.compareAndSwap(null, { ...project(one, record(one, 'original-input', false)), updatedAt: 4, terminalPromptReadiness: pending })
+      const before = (await f.store.readMetadata(one.agentSessionId))!
+      const next = { ...before, updatedAt: 5, terminalPromptReadiness: { ...pending, readyThroughByte: 73 } }
+      const confirmed = { ...project(before, record(one)), updatedAt: 9 }
+      await f.store.compareAndSwapMetadata(before, confirmed)
+      const publish = vi.fn()
+      await f.store.compareAndSwapMetadata(before, next, undefined, undefined, undefined, publish, 'terminal-readiness')
+      const persisted = await f.store.readMetadata(one.agentSessionId)
+      expect(persisted).toEqual({ ...confirmed, terminalPromptReadiness: next.terminalPromptReadiness })
+      expect(publish).toHaveBeenCalledWith(persisted)
+      expect((await f.read())?.admission?.acknowledged).toBe(true)
+    } finally { await f.close() }
+  })
+
+  it('rejects stale, consumed or moved readiness without transferring the observation', async () => {
+    const f = await fixture(kind), one = session()
+    try {
+      const pending = { id: 'current', source: 'native-stop' as const, run: one.run, observedAt: 4, outputCursorBytes: 71 }
+      await f.store.compareAndSwap(null, { ...one, updatedAt: 4, terminalPromptReadiness: pending })
+      const live = (await f.store.readMetadata(one.agentSessionId))!
+      for (const before of [
+        { ...live, inputEpoch: 'previous' }, { ...live, run: { runId: 'previous' } }, { ...live, hookBindingId: 'previous' },
+        ...[{ id: 'previous' }, { outputCursorBytes: 69 }, { observedAt: 3 }, { consumedBySubmissionId: 'used' }].map(change =>
+          ({ ...live, terminalPromptReadiness: { ...pending, ...change } }))
+      ]) {
+        const next = { ...before, terminalPromptReadiness: { ...before.terminalPromptReadiness!, readyThroughByte: 73 } }
+        await expect(f.store.compareAndSwapMetadata(before, next, undefined, undefined, undefined, undefined, 'terminal-readiness'))
+          .rejects.toMatchObject({ code: 'AGENT_PROMPT_READINESS_CONFLICT' })
+      }
+      const moved = { ...live, terminalPromptReadiness: { ...pending, outputCursorBytes: 70, readyThroughByte: 73 } }
+      await expect(f.store.compareAndSwapMetadata(live, moved, undefined, undefined, undefined, undefined, 'terminal-readiness'))
+        .rejects.toMatchObject({ code: 'AGENT_PROMPT_READINESS_CONFLICT' })
+      const consumed = { ...live, terminalPromptReadiness: { ...pending, consumedBySubmissionId: 'used' } }
+      await f.store.compareAndSwapMetadata(live, consumed)
+      const next = { ...live, terminalPromptReadiness: { ...pending, readyThroughByte: 73 } }
+      await expect(f.store.compareAndSwapMetadata(live, next, undefined, undefined, undefined, undefined, 'terminal-readiness'))
+        .rejects.toMatchObject({ code: 'AGENT_PROMPT_READINESS_CONFLICT' })
+      expect(await f.store.readMetadata(one.agentSessionId)).toEqual(consumed)
+    } finally { await f.close() }
+  })
+
   it('only a scoped receipt can settle across an observation and it preserves the newer row', async () => {
     const f = await fixture(kind), one = session()
     try {
