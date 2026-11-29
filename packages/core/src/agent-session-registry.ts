@@ -23,6 +23,11 @@ function sameRun(left: AgentMuxRunRef, right: AgentMuxRunRef): boolean {
   return left.runId === right.runId
 }
 
+function assertMetadataIdentity(agentSessionId: string, session: AgentMuxStoredAgentSession): void {
+  if (session.agentSessionId !== agentSessionId) throw new AgentMuxError(
+    'The original Session metadata belongs to another identity. Existing Runs are retained.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
+}
+
 function nativeKey(session: AgentMuxAgentSession): string | null {
   const handle = session.nativeHandle
   if (!handle) return null
@@ -232,6 +237,7 @@ export class AgentMuxAgentSessionRegistry {
       // A concurrent global read may already have admitted this exact subject.
       // This late read cannot replace that owner's published binding.
       if (this.sessions.has(agentSessionId)) return requireHost(this.sessions.get(agentSessionId))
+      assertMetadataIdentity(agentSessionId, session)
       this.remember(session)
       return this.get(agentSessionId)
     })
@@ -696,6 +702,7 @@ export class AgentMuxAgentSessionRegistry {
       if (current.hostId !== previous.hostId) {
         throw new AgentMuxError('Agent Session Host changed before prompt Input.', 'STALE_AGENT_SESSION')
       }
+      assertMetadataIdentity(agentSessionId, current)
       // A prepared resume can supplement the registry before its new Run reaches the Store.
       const requiredRun = expectedRun === 'stored-local' ? current.run : expectedRun
       current = await observeRead(this.readStartedResume(current), signal ? readSignal : undefined)
