@@ -1,5 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { presentError } from '@agentmux/client-ui/error-presentation'
+import { needsYou } from '@agentmux/client-ui/agent-presentation'
 import { useEffect } from 'react'
 import {
   resolveNotificationModeId,
@@ -10,7 +11,7 @@ import { createAttentionNotifier } from '../lib/attention-notifier'
 import { notificationDeliveryNotice } from '../lib/notification-delivery-notice'
 import { summarizeAgentAttention } from '../lib/agent-attention'
 import { createVisibleSessionIdsSelector } from '../lib/session-visibility'
-import { sessionPresentationById } from '../lib/session-presentation'
+import { sessionPresentationById, sessionPresentationReplacementPosition } from '../lib/session-presentation'
 import { useAppStore } from '../store'
 
 // Wires the attention decision to the OS.
@@ -90,6 +91,20 @@ export function useAgentAttentionNotifications(): void {
     // to that slice rather than firing on every store write.
     const unsubscribe = useAppStore.subscribe((state, previous) => {
       if (state.sessions === previous.sessions) return
+      // A fresh timestamp or captured reply is not a transition. Keep the original
+      // notifier baseline and retry any unconfirmed Dock write on this publication.
+      const slot = sessionPresentationReplacementPosition(previous.sessions, state.sessions)
+      if (slot !== undefined) {
+        const before = previous.sessions[slot]!, after = state.sessions[slot]!
+        if (before.kind === 'agent' && after.kind === 'agent' && before.hostId === after.hostId &&
+          before.control.hostId === after.control.hostId && before.control.agentSessionId === after.control.agentSessionId &&
+          before.control.run.runId === after.control.run.runId && before.processState === after.processState &&
+          before.status.exitReason === after.status.exitReason && before.status.state === after.status.state &&
+          needsYou(before) === needsYou(after)) {
+          if (badgeFailureKey) void publishBadge()
+          return
+        }
+      }
       // Initial history is a baseline, not news. Thereafter the accepted Session projection is the
       // single fact owner, including membership replay and new members that crashed during launch.
       if (!state.loading && !previous.loading) {
