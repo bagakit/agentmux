@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { snapshotRecoveryFile, type RecoveryGap, type RecoverySourceMember } from '@agentmux/core'
+import { snapshotRecoveryFile, type RecoveryGap, type RecoverySourceMember } from '@agentmux/core/storage-recovery'
 
 export type WorkbenchRecoveryFile = { id: string; target: string }
 export type WorkbenchRecoveryNamespace = { id: string; directory: string; accepts(name: string): boolean }

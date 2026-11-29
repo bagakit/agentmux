@@ -1,7 +1,9 @@
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { AgentMuxError, durableWriteFile, recoveryDigest, type RecoveryPreparation, type RecoveryRestoreMember } from '@agentmux/core'
+import { AgentMuxError } from '@agentmux/core/errors'
+import { durableWriteFile } from '@agentmux/core/durable-write'
+import { recoveryDigest, type RecoveryPreparation, type RecoveryRestoreMember } from '@agentmux/core/storage-recovery'
 
 export const recoveryUnavailable = (reason: string) => new AgentMuxError('The original Desktop member cannot be restored while its current owner is unconfirmed. Keep the source and current work.', reason)
 export function workbenchRecoveryIssue(code: unknown, fallback: string): string {
