@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentSessionHistoryDescriptor } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentConversationReadPage, type AgentSessionHistoryDescriptor } from '@agentmux/core'
+import { agent } from './helpers/workface-control-fixture'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { retainedFocusContext } from '../src/renderer/src/lib/focus-context'
@@ -18,13 +19,16 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
 afterEach(async () => { await dom.render(null); for (const close of cleanup.splice(0).reverse()) await close() })
-async function fixture(_unused?: unknown, count = 2) {
+async function fixture(count: number, records = 1) {
   const directory = await mkdtemp(join(tmpdir(), 'focus-original-port-'))
   cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
   for (let index = 0; index < count; index++) {
     const id = `archived-${index}`, path = join(directory, `${id}.jsonl`), at = Date.now() - 3_600_000
-    await writeFile(path, JSON.stringify({ sessionId: `native-${id}`, uuid: `other-${index}`, type: 'user', message: { role: 'user', content: `Original source body ${index}` }, timestamp: new Date(at).toISOString() }) + '\n')
+    await writeFile(path, Array.from({ length: records }, (_, row) => JSON.stringify({
+      sessionId: `native-${id}`, uuid: row ? `other-${index}-${row}` : `other-${index}`, type: 'user',
+      message: { role: 'user', content: `Original source body ${index}` }, timestamp: new Date(at + row).toISOString()
+    })).join('\n') + '\n')
     await store.compareAndSwap(null, { kind: 'agent', agentSessionId: id, providerId: 'claude', executorId: 'claude', hostId: 'private-host', workspacePath: directory,
       run: { runId: `not-controlled-${id}` }, retiredRuns: [], createdAt: at, updatedAt: at, hookBindingId: `binding-${id}`, hookToken: 'private-secret',
       nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: `native-${id}`, transcriptPath: path } })
@@ -36,17 +40,21 @@ async function fixture(_unused?: unknown, count = 2) {
     markers: () => Array.from(dom.container.querySelectorAll<HTMLElement>('[data-message-id]')) }
 }
 
+function recordedPort(client: AgentMuxClient) {
+  return {
+    readAgentConversation: vi.fn(client.readAgentConversation.bind(client)),
+    readConversationChanges: vi.fn(client.readConversationChanges.bind(client)),
+    observeConversation: vi.fn(client.observeConversation.bind(client)),
+    releaseConversationView: vi.fn(client.releaseConversationView.bind(client))
+  }
+}
+
 it('the production Timeline uses and retains each original source port and Runtime, never its presentation id or local same-SID metadata', async () => {
-  const h = await fixture(undefined, 2)
+  const h = await fixture(2)
   const local = vi.spyOn(api.conversation, 'readAgentConversation').mockRejectedValue(Error('Local reader must not be used'))
   const localObserve = vi.spyOn(api.conversation, 'observeConversation').mockRejectedValue(Error('Local observation must not be used'))
   const resync = vi.fn(async () => {})
-  const ports = [0, 1].map(() => ({
-    readAgentConversation: vi.fn(h.client.readAgentConversation.bind(h.client)),
-    readConversationChanges: vi.fn(h.client.readConversationChanges.bind(h.client)),
-    observeConversation: vi.fn(h.client.observeConversation.bind(h.client)),
-    releaseConversationView: vi.fn(h.client.releaseConversationView.bind(h.client))
-  }))
+  const ports = [0, 1].map(() => recordedPort(h.client))
   const contexts = ports.map((port, i): FocusContext => ({ ...retainedFocusContext({ hostId: 'private-host', agentSessionId: `archived-${i}`, state: 'retained', history: null } as never, `Original task ${i}`),
     id: `presentation-runtime-${i}`, hostId: 'source-carrier', access: { identity: { runtimeId: `original-runtime-${i}`, agentSessionId: `archived-${i}` },
       locations: [], select() {}, open() {}, refresh() {}, conversationReference: { hostId: 'private-host', agentSessionId: `archived-${i}` }, conversationPort: port } }))
@@ -123,14 +131,121 @@ it('does not let Context order pick a Host on an ambiguous automatic read', asyn
   expect(observe).not.toHaveBeenCalled()
 })
 
+it('renews the same mounted reader after a source gap without losing the pinned original or its Range', async () => {
+  const h = await fixture(1)
+  const local = vi.spyOn(api.conversation, 'observeConversation').mockRejectedValue(Error('Wrong local observer'))
+  const first = recordedPort(h.client), next = recordedPort(h.client)
+  const render = (port?: typeof first) => {
+    const context: FocusContext = { ...retainedFocusContext(retained), id: 'mounted-agent', hostId: 'source-carrier',
+      access: { identity: { runtimeId: 'original-runtime', agentSessionId: retained.agentSessionId },
+        locations: [], select() {}, open() {}, refresh() {},
+        ...(port ? { conversationPort: port, conversationReference: { hostId: retained.hostId, agentSessionId: retained.agentSessionId } }
+          : { issue: 'Private reader unavailable' }) } }
+    return dom.render(createElement(RecentFocusTimeline, { contexts: [context], entries: [], currentSessionId: context.id,
+      currentContext: context, onSelect: vi.fn(), catalogue: catalogue([]) }))
+  }
+  await render(first)
+  await showSources()
+  const row = () => document.querySelector<HTMLButtonElement>('.recent-focus__input-reader [data-conversation-record-id]')
+  await h.wait(() => expect(row()?.textContent).toContain('Original source body 0'))
+  await act(async () => row()!.click())
+  const body = () => document.querySelector<HTMLElement>('[data-input-preview-id]')
+  await h.wait(() => expect(body()?.textContent).toContain('Original source body 0'))
+  const original = body()!
+  const walker = document.createTreeWalker(original, NodeFilter.SHOW_TEXT)
+  let text: Node | null
+  do { text = walker.nextNode() } while (text && !text.textContent?.includes('Original source body 0'))
+  const range = document.createRange()
+  range.setStart(text!, 0); range.setEnd(text!, 8)
+  const selection = window.getSelection()!
+  selection.removeAllRanges(); selection.addRange(range)
+  expect(selection.toString()).toBe('Original')
+  const reads = first.readAgentConversation.mock.calls.length
+  await render()
+  expect(document.querySelector('.recent-focus__input-reader')?.textContent).toContain('Private reader unavailable')
+  expect(body()).toBe(original)
+  await render(next)
+  await h.wait(() => expect(next.observeConversation).toHaveBeenCalled())
+  await h.wait(() => expect(next.readAgentConversation).toHaveBeenCalled())
+  await act(async () => { await next.readAgentConversation.mock.results[0]!.value })
+  await h.wait(() => expect(first.releaseConversationView).toHaveBeenCalled())
+  expect(first.readAgentConversation).toHaveBeenCalledTimes(reads)
+  expect(h.element.querySelector('.recent-focus')?.getAttribute('data-read-source-count')).toBe('1')
+  expect(body()).toBe(original)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(selection.toString()).toBe('Original')
+  expect(local).not.toHaveBeenCalled()
+  for (const [reference] of next.readAgentConversation.mock.calls) expect(reference).toMatchObject({
+    hostId: retained.hostId, agentSessionId: retained.agentSessionId
+  })
+})
+
+it('continues the original historical read on the fresh view after replacing the port', async () => {
+  const h = await fixture(1, 130)
+  const first = recordedPort(h.client), next = recordedPort(h.client)
+  const render = (conversationPort: typeof first) => {
+    const context: FocusContext = { ...retainedFocusContext(retained), id: 'mounted-archive', hostId: 'source-carrier',
+      access: { identity: { runtimeId: 'original-runtime', agentSessionId: retained.agentSessionId },
+        locations: [], select() {}, open() {}, refresh() {}, conversationPort,
+        conversationReference: { hostId: retained.hostId, agentSessionId: retained.agentSessionId } } }
+    return dom.render(createElement(RecentFocusTimeline, { contexts: [context], entries: [], currentSessionId: context.id,
+      currentContext: context, onSelect: vi.fn(), catalogue: catalogue([]) }))
+  }
+  const visible = () => document.querySelectorAll('.recent-focus__input-reader [data-conversation-record-id]').length
+  await render(first)
+  await showSources()
+  async function readWindow(port: typeof first) {
+    const reads = port.readAgentConversation.mock
+    await h.wait(() => {
+      expect(visible()).toBe(130)
+      expect(reads.settledResults.at(-1)).toMatchObject({ type: 'fulfilled', value: { window: { itemCount: 130 } } })
+    })
+    const pages: AgentConversationReadPage[] = await Promise.all(reads.results.map(result => result.value))
+    expect(reads.calls[0]![0].cursor).toBeUndefined()
+    // An empty source can win the opening race. Its continuation still
+    // belongs to the same view and does not count as a turn to older records.
+    if (!pages[0]!.window.itemCount) {
+      const opening = pages[0]!.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      expect(opening?.continuation).toBeTruthy()
+      expect(reads.calls[1]![0].cursor).toBe(opening!.continuation)
+      pages.shift()
+    }
+    expect(pages.map(page => page.window.itemCount)).toEqual([100, 130])
+    expect(pages[1]!.update).toMatchObject({ kind: 'relative', base: { id: pages[0]!.window.id } })
+    return pages[0]!.window.id
+  }
+  const original = await readWindow(first)
+  await render(next)
+  expect(await readWindow(next)).not.toBe(original)
+})
+
+it('retires only the old partition when the original Run and reading port change together', async () => {
+  const h = await fixture(1)
+  const first = recordedPort(h.client), next = recordedPort(h.client)
+  const render = (conversationPort: typeof first, runId: string) => {
+    const { agentSessionId, hostId } = retained
+    const original = agent(agentSessionId)
+    const session = { ...original, hostId, control: { ...original.control, hostId, run: { runId } } }
+    const context: FocusContext = { ...retainedFocusContext(retained), id: 'mounted-session', hostId: 'source-carrier',
+      access: { identity: { runtimeId: 'original-runtime', agentSessionId }, locations: [], select() {}, open() {}, refresh() {},
+        session, conversationPort, conversationReference: { hostId, agentSessionId } } }
+    return dom.render(createElement(RecentFocusTimeline, { contexts: [context], entries: [], currentSessionId: context.id,
+      currentContext: context, onSelect: vi.fn(), catalogue: catalogue([]) }))
+  }
+  const count = () => h.element.querySelector('.recent-focus')?.getAttribute('data-read-source-count')
+  await render(first, 'original')
+  await h.wait(() => expect(count()).toBe('1'))
+  await render(next, 'replacement')
+  await h.wait(() => expect(next.readAgentConversation).toHaveBeenCalled())
+  await act(async () => { await next.readAgentConversation.mock.results[0]!.value })
+  expect(count()).toBe('1')
+  await h.wait(() => expect(first.releaseConversationView).toHaveBeenCalled())
+  expect(h.markers().length).toBeGreaterThan(0)
+})
+
 it('accepted partitions retain their own original port when two Runtime scopes share the exact Host and SID', async () => {
-  const h = await fixture(undefined, 1)
-  const ports = ['runtime-a', 'runtime-b'].map(() => ({
-    readAgentConversation: vi.fn(h.client.readAgentConversation.bind(h.client)),
-    readConversationChanges: vi.fn(h.client.readConversationChanges.bind(h.client)),
-    observeConversation: vi.fn(h.client.observeConversation.bind(h.client)),
-    releaseConversationView: vi.fn(h.client.releaseConversationView.bind(h.client))
-  }))
+  const h = await fixture(1)
+  const ports = ['runtime-a', 'runtime-b'].map(() => recordedPort(h.client))
   const contexts = ports.map((port, i): FocusContext => ({ ...retainedFocusContext({ hostId: 'private-host', agentSessionId: 'archived-0', state: 'retained', history: null } as never, `Runtime task ${i}`),
     id: `qualified-runtime-${i}`, hostId: 'source-carrier', access: { identity: { runtimeId: `runtime-${i}`, agentSessionId: 'archived-0' }, locations: [], select() {}, open() {}, refresh() {},
       conversationReference: { hostId: 'private-host', agentSessionId: 'archived-0' }, conversationPort: port } }))
@@ -155,7 +270,7 @@ it('accepted partitions retain their own original port when two Runtime scopes s
 })
 
 it('keeps an explicit archive choice on its own Host when a current namesake appears', async () => {
-  const h = await fixture(undefined, 1)
+  const h = await fixture(1)
   const archive = retained
   const other = { ...archive, hostId: 'other-host' }
   const local = retainedFocusContext(other, 'Other current task')
@@ -203,13 +318,13 @@ it('keeps an explicit archive choice on its own Host when a current namesake app
 })
 
 it.each([64, 1024])('formats only requested record choices across %i retained sources', async count => {
-  const touched = new Set<number>()
+  const touched: number[] = []
   let keys = 0
   const sources = Array.from({ length: count }, (_, index) => new Proxy({
     hostId: 'source', agentSessionId: `candidate-${index}`, state: 'retired' as const
   }, {
     get(row, key, receiver) {
-      if (key === 'history') touched.add(index)
+      if (key === 'history') touched.push(index)
       if (key === 'agentSessionId') keys++
       return Reflect.get(row, key, receiver)
     }
@@ -219,16 +334,17 @@ it.each([64, 1024])('formats only requested record choices across %i retained so
   }))
   await render()
   const initialKeys = keys
-  expect(initialKeys).toBeGreaterThanOrEqual(count)
+  expect(initialKeys).toBeLessThanOrEqual(count)
   await render()
   expect(keys).toBe(initialKeys)
-  expect(touched.size).toBe(0)
+  expect(touched).toHaveLength(0)
   await showSources()
   const options = () => document.querySelectorAll('[aria-label="Conversation records Context"] option:not([disabled])')
   expect(options().length).toBe(30)
-  expect([...touched]).toEqual(Array.from({ length: 30 }, (_, i) => i))
+  expect(touched).toEqual(Array.from({ length: 30 }, (_, i) => i))
+  touched.length = 0
   await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-reader button'))
     .find(button => button.textContent === 'Show more record sources')!.click())
   expect(options().length).toBe(60)
-  expect([...touched]).toEqual(Array.from({ length: 60 }, (_, i) => i))
+  expect(touched).toEqual(Array.from({ length: 60 }, (_, i) => i))
 })
