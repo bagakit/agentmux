@@ -2066,12 +2066,46 @@ it('merges stacked inbound arrowheads into one counted head at icon scale and re
   expect(edges().every(edge => edge.head)).toBe(true); expect(counts()).toEqual([])
 })
 
+const messages = (id: string, source: CollaborationAgent, target: CollaborationAgent, count: number): CollaborationRelation => ({ id, kind: 'communication', source: source.id, target: target.id,
+  evidence: Array.from({ length: count }, (_, index) => ({ kind: 'communication', id: JSON.stringify(['local', id, index]), subject: source.subject!, incarnation: null,
+    message: { messageId: id + index, senderSessionId: source.sessionId, recipientSessionId: target.sessionId, threadId: id, replyTo: null }, events: [] })) })
+
+it.each([8, 8192])('reuses unchanged message strength across selection, activity and new evidence with %i unrelated records', async count => {
+  const scene = scenario(4), [a, b, c, d] = [...scene.agents.values()] as [CollaborationAgent, CollaborationAgent, CollaborationAgent, CollaborationAgent]
+  const retained = messages('retained', a, b, count)
+  let reads = 0
+  for (const evidence of retained.evidence) {
+    const id = evidence.id
+    Object.defineProperty(evidence, 'id', { get() { reads++; return id } })
+  }
+  scene.relations = [retained, messages('changing', c, d, 1)]
+  await loaded(scene); await revealWorld()
+  const connections = requests.flatMap(request => request.type === 'route' ? request.connections : request.input.connections)
+  const original = connections.find(connection => connection.source === collaborationAgentNode('area-0', a.id))!
+  const changed = connections.find(connection => connection.source === collaborationAgentNode('area-2', c.id))!
+  expect(original.strength).toBe(count)
+  expect(edgeElement(original.id)!.style.getPropertyValue('--edge-weight')).toBe(String(Math.min(1, Math.log2(count) / 4)))
+  const initialReads = reads
+  reads = 0
+  await dom.render(graph(scene, { kind: 'agent', id: c.id }))
+  expect(edgeElement(original.id)!.dataset.emphasis).toBe('muted')
+  expect(edgeElement(changed.id)!.dataset.emphasis).toBe('related')
+  await dom.render(graph(scene, null, scene.relations, [], scene.agents, { peeked: a.id }))
+  expect(edgeElement(original.id)!.dataset.emphasis).toBe('related')
+  await dom.render(graph(scene, null, scene.relations, [{ id: 1, hostId: 'local', sender: c.sessionId, recipient: d.sessionId, startedAt: Date.now(), kind: 'communication' }]))
+  expect(edgeElement(changed.id)!.dataset.recent).toBe('true')
+  expect(edgeElement(changed.id)!.style.getPropertyValue('--edge-weight')).toBe('0')
+  await dom.render(graph(scene, null, [retained, messages('changing', c, d, 4)]))
+  expect(edgeElement(changed.id)!.style.getPropertyValue('--edge-weight')).toBe('0.5')
+  expect(edgeElement(original.id)).toBeDefined()
+  expect(reads).toBe(0)
+  expect(initialReads).toBe(count)
+  expect(requests).toHaveLength(1)
+})
+
 it('weights routes by saturated message strength and lets regions outside a selection recede', async () => {
   const scene = scenario(3), [a, b, c] = [...scene.agents.values()] as [CollaborationAgent, CollaborationAgent, CollaborationAgent]
   scene.areas = [{ id: 'near', name: 'Near', kind: 'project', members: [a.id, b.id] }, { id: 'far', name: 'Far', kind: 'project', members: [c.id] }]
-  const messages = (id: string, source: CollaborationAgent, target: CollaborationAgent, count: number): CollaborationRelation => ({ id, kind: 'communication', source: source.id, target: target.id,
-    evidence: Array.from({ length: count }, (_, index) => ({ kind: 'communication', id: JSON.stringify(['local', id, index]), subject: source.subject!, incarnation: null,
-      message: { messageId: id + index, senderSessionId: source.sessionId, recipientSessionId: target.sessionId, threadId: id, replyTo: null }, events: [] })) })
   // One message, four, and twenty (past saturation); the same deduplicated count the layout uses.
   scene.relations = [messages('one', a, b, 1), messages('four', b, a, 4), messages('many', a, c, 20)]
   await loaded(scene); await revealWorld()
