@@ -13,6 +13,8 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-reading-tr
     const edits: Record<string, [string, string, string]> = {
       'hide-held-failure': [owners[0]!, 'if (current.held && sourceError) {', 'if (false) {'],
       'drop-record-drain': [owners[3]!, 'trackIo(readRecord(agentSessionId, read))', 'readRecord(agentSessionId, read)'],
+      'drop-opening-drain': [owners[3]!, 'trackIo(open(...input))', 'open(...input)'],
+      'drop-descriptor-drain': [owners[3]!, 'trackIo(descriptor(...args))', 'descriptor(...args)'],
       'mixed-metadata': [owners[0]!, '            newerAvailable: kind ===', '            historical: current.historical, newerAvailable: kind ==='],
       'lose-held-intent': [owners[0]!, 'beforeCommit.current?.(frame.snapshot, frame.operation,', "beforeCommit.current?.(frame.snapshot, 'changes',"],
       'resume-overwrites-intent': [owners[0]!, "(kind === 'resume' || kind === 'changes') && current.pending?.snapshot.window.id", "kind === 'changes' && current.pending?.snapshot.window.id"],

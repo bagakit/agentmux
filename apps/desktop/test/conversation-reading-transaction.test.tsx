@@ -10,6 +10,7 @@ import { desktopConversationReadBridge } from './helpers/conversation-read-bridg
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { AgentMuxError } from '../../../packages/core/src/errors'
 import { AgentMuxClient } from '../../../packages/core/src/client'
+import { readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
 import { api } from '../src/renderer/src/lib/api'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
@@ -67,6 +68,65 @@ function anchorOf(view: ReturnType<typeof useConversationView>) {
   const record = view.snapshot!.units.flatMap(unit => unit.records)[0]!
   return { record: record.reference!, revision: record.revision, frontier: view.snapshot!.window.checkpoint }
 }
+it.each(['captured opening', 'view release'] as const)('keeps the private Store until the independent %s finishes', async held => {
+  const f = await nativeHistoryFixture('claude', transcript('Original retained body'), { nativeSessionId: source.nativeSessionId })
+  const ref = { hostId: f.session.hostId, agentSessionId: f.session.agentSessionId }
+  const resumeOpening = Promise.withResolvers<void>(), resumeLookup = Promise.withResolvers<void>(), disposed = Promise.withResolvers<void>()
+  const open = f.store[readCapturedHistoryOpening].bind(f.store)
+  const captured = vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+    await resumeOpening.promise
+    return open(...args)
+  })
+  const dispose = f.client.dispose.bind(f.client)
+  vi.spyOn(f.client, 'dispose').mockImplementation(async () => { await dispose(); disposed.resolve() })
+  const removal = vi.fn(rm)
+  let closing: Promise<void> | undefined, receipt: ReturnType<typeof f.client.releaseConversationView> | undefined
+  try {
+    const first = await f.client.readAgentConversation({ ...ref, inputProjection: 'committed', processDetails: 'outline' })
+    expect(first.window.itemCount).toBe(1)
+    expect(first.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['native'])
+    const gap = first.coverage.find(row => row.source.kind === 'captured')?.gaps[0]
+    expect(gap).toMatchObject({ code: 'AGENT_CONVERSATION_SOURCE_OPENING', continuation: expect.any(String) })
+    expect(captured).toHaveBeenCalledOnce()
+    const opening = captured.mock.results[0]!.value
+    if (held === 'view release') {
+      // Finish both source reads before isolating the release's own Store lookup.
+      resumeOpening.resolve()
+      await expect(opening).resolves.toBeDefined()
+      const lookup = f.store.readHistorySource.bind(f.store)
+      vi.spyOn(f.store, 'readHistorySource').mockImplementationOnce(async (...args) => {
+        await resumeLookup.promise
+        return lookup(...args)
+      })
+      receipt = f.client.releaseConversationView({ ...ref, view: first.window.view! })
+      expect(f.store.readHistorySource).toHaveBeenCalledOnce()
+    } else {
+      const next = { ...ref, cursor: gap!.continuation!, processDetails: 'outline' as const }
+      const cancellation = new AbortController()
+      const waiting = f.client.readAgentConversation(next, { signal: cancellation.signal })
+      cancellation.abort()
+      await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
+      await expect(f.client.releaseConversationView({ ...ref, view: first.window.view! }))
+        .resolves.toMatchObject({ viewId: first.window.id, released: true })
+      await expect(f.client.readAgentConversation(next)).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+    }
+    closing = f.close(removal)
+    await disposed.promise
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(removal).not.toHaveBeenCalled()
+    resumeOpening.resolve(); resumeLookup.resolve()
+    if (receipt) await expect(receipt).resolves.toMatchObject({ viewId: first.window.id, released: false })
+    else await expect(opening).resolves.toBeDefined()
+    await closing
+    expect(removal).toHaveBeenCalledExactlyOnceWith(f.root, { recursive: true, force: true })
+    await expect(access(f.root)).rejects.toHaveProperty('code', 'ENOENT')
+  } finally {
+    resumeOpening.resolve(); resumeLookup.resolve()
+    await Promise.allSettled([captured.mock.results[0]?.value, receipt, closing ?? f.close()])
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
 it('finishes the original Session check after a timeline read before removing its Store', async () => {
   const f = await nativeHistoryFixture('claude', transcript('Original retained body'))
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), disposed = Promise.withResolvers<void>()
