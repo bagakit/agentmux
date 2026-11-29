@@ -656,6 +656,8 @@ it('keeps the current deferred frontier while reusing captured user rows and rea
   await write('new-tail', 3)
   const cost = probe(); Reflect.set(globalThis, '__amuxConversationCost', cost)
   const after = await advance()
+  expect(after.inputs).toBe(before.inputs)
+  expect(Reflect.set(before.inputs, 'length', 0)).toBe(false)
   expect(after.inputs[0]).toBe(before.inputs[0])
   expect(after.inputs[0]!.content).toBe('initial')
   expect(cost.inputBodies).toBe(0)
@@ -664,8 +666,58 @@ it('keeps the current deferred frontier while reusing captured user rows and rea
   expect(after.originalRecords.map(record => record.rawId)).toEqual(['captured-input', 'new-tail'])
   await store.applyTimelineMutation({ type: 'update', agentSessionId: ref.agentSessionId, itemId: 'captured-input', updatedAt: 4, content: 'revised' })
   const changed = await advance()
+  expect(changed.inputs).not.toBe(after.inputs)
   expect(changed.inputs[0]!.content).toBe('revised')
   expect(changed.originalRecords[0]!.input?.content).toBe('revised')
   expect(cost.inputBodies).toBe(1)
   expect(before.inputs[0]!.content).toBe('initial')
+})
+
+it('changes input collections across reclassification, changed-then-back and skipped projections without retaining old windows', async () => {
+  const { store, ref, inspect, rpc } = await outlineFixture()
+  const user = { id: 'original', agentSessionId: ref.agentSessionId, source: 'user' as const, title: 'Original input',
+    kind: 'user_message' as const, status: 'complete' as const, content: 'Same original input', createdAt: 1, updatedAt: 1 }
+  let revision = 0
+  const write = (item: import('../src/types.js').AgentTimelineItem) => store.applyTimelineMutation({ type: 'upsert', agentSessionId: ref.agentSessionId, item: { ...item, updatedAt: ++revision } })
+  await write({ ...user, id: 'neighbor', source: 'native-hook', kind: 'assistant_message', content: 'Neighbor' })
+  await write(user)
+  let base = completeOutlinePage(await inspect(ref))
+  const advance = async () => {
+    base = completeOutlinePage(await rpc.call('agent.conversation.changes', { ...ref, checkpoint: base.window.checkpoint,
+      view: requestRelativeConversationView(base.window.view!) }), base)
+  }
+  const output = { ...user, source: 'native-hook' as const, kind: 'assistant_message' as const, content: 'Working', updatedAt: 2 }
+  const observe = async () => {
+    const first = projectConversationWindow(base)
+    expect(first.inputs).toHaveLength(1)
+    const retained = [new WeakRef(base), new WeakRef(first.inputs), new WeakRef(first.inputs[0]!)]
+    await write(output); await advance()
+    const changed = projectConversationWindow(base)
+    expect(changed.inputs).toHaveLength(0)
+    expect(changed.inputs).not.toBe(first.inputs)
+    await write({ ...output, content: 'Working again', updatedAt: 3 }); await advance()
+    expect(projectConversationWindow(base).inputs).toBe(changed.inputs)
+    await write(user); await advance()
+    const restored = projectConversationWindow(base)
+    expect(restored.inputs).not.toBe(first.inputs)
+    expect(restored.inputs[0]!.content).toBe(user.content)
+    await write(output); await advance()
+    await write(user); await advance()
+    const skipped = projectConversationWindow(base)
+    expect(skipped.inputs).not.toBe(restored.inputs)
+    expect(skipped.inputs[0]!.content).toBe(user.content)
+    return retained
+  }
+  const retired = await observe()
+  for (let i = 4; i < 10; i++) {
+    await write({ ...output, content: 'Current ' + i, updatedAt: i }); await advance()
+  }
+  const { setFlagsFromString } = await import('node:v8')
+  const { runInNewContext } = await import('node:vm')
+  const { setImmediate: nextJob } = await import('node:timers/promises')
+  setFlagsFromString('--expose_gc')
+  const collect: () => void = runInNewContext('gc')
+  for (let i = 0; i < 4; i++) { await nextJob(); collect(); await nextJob() }
+  expect(retired.map(item => Boolean(item.deref()))).toEqual([false, false, false])
+  expect(projectConversationWindow(base).inputs).toHaveLength(0)
 })
