@@ -165,6 +165,7 @@ const FileSurfaceView = lazy(async () => {
 type DragTabData = { kind: 'tab'; tabId: string; groupId: string }
 type DropData = DragTabData | { kind: 'pane'; groupId: string }
 type SplitTarget = { groupId: string; direction: SplitDirection }
+const tabPointerOptions = { activationConstraint: { distance: 5 } }
 const EMPTY_VIEW_TARGETS: readonly WorkbenchViewTarget[] = []
 type WorkbenchWindowTarget = Pick<AppWindowDescriptor, 'windowId' | 'target'>
 const EMPTY_WINDOW_TARGETS: readonly WorkbenchWindowTarget[] = []
@@ -190,6 +191,27 @@ function DragPreview({ tab }: { tab: WorkbenchTab }) {
     </div>
   )
 }
+
+// Keep the scroll container and its original tab buttons mounted. While the
+// workface is hidden, its content owners still update independently of its strip.
+const WorkbenchTabNavigation = memo(function WorkbenchTabNavigation({
+  visible, workspaceId, tabs, group, tabIds, trailingAction, conversationChrome
+}: {
+  visible: boolean
+  workspaceId: string
+  tabs: readonly WorkbenchTab[]
+  group: TabGroup
+  tabIds: string[]
+  trailingAction: ReactNode
+  conversationChrome: boolean
+}) {
+  return <SortableContext items={tabIds} strategy={horizontalListSortingStrategy}>
+    <WorkbenchTabStrip visible={visible && !conversationChrome} activeTabId={group.activeTabId} tabIds={tabIds} trailingAction={trailingAction}>
+      {tabs.map(tab => <SortableWorkbenchTab key={tab.id} tab={tab} group={group} workspaceId={workspaceId} visible={visible} />)}
+    </WorkbenchTabStrip>
+  </SortableContext>
+}, (before, after) => !before.visible && !after.visible &&
+  before.workspaceId === after.workspaceId && before.group.id === after.group.id)
 
 function SortableWorkbenchTab({
   tab,
@@ -1224,10 +1246,9 @@ function PaneGroup({
     title={mote ? 'New discussion' : 'New tab'} aria-label={mote ? 'New discussion' : 'New Tab'}>
     <ThemeActionCreateTabIcon size={13} />
   </button>
-  const tabNavigation = <SortableContext items={orderedTabIds} strategy={horizontalListSortingStrategy}>
-    <WorkbenchTabStrip visible={surfaceVisible && !conversationChrome} activeTabId={group.activeTabId} tabIds={orderedTabIds}
-      trailingAction={mote && !showEmptySpace ? createTabAction : undefined}>{tabs.map(tab => <SortableWorkbenchTab key={tab.id} tab={tab} group={group} workspaceId={workspaceId} visible={surfaceVisible} />)}</WorkbenchTabStrip>
-  </SortableContext>
+  const tabNavigation = <WorkbenchTabNavigation visible={surfaceVisible} conversationChrome={Boolean(conversationChrome)}
+    workspaceId={workspaceId} tabs={tabs} group={group} tabIds={orderedTabIds}
+    trailingAction={mote && !showEmptySpace ? createTabAction : undefined} />
 
   return (
     <section
@@ -1923,7 +1944,7 @@ export function WorkspaceWorkbench({
   const moveTab = useAppStore.getState().moveTab
   const openLauncher = useAppStore.getState().openLauncher
   const moveTabToNewGroup = useAppStore.getState().moveTabToNewGroup
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  const sensors = useSensors(useSensor(PointerSensor, tabPointerOptions))
   const [activeDrag, setActiveDrag] = useState<DragTabData | null>(null)
   const [splitTarget, setSplitTarget] = useState<SplitTarget | null>(null)
   const activeTab = activeDrag ? tabs[activeDrag.tabId] : null
