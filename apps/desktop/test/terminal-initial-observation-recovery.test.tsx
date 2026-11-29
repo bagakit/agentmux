@@ -696,7 +696,9 @@ it.each(['automatic', 'interrupted again', 'split query'])(
     const terminal = await mount(session)
     const client = owner.client as Awaited<ReturnType<typeof scope.client>>
     await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'original PTY attached'))
-    const before = (await client.readRunReplay(session.control.run)).run.latestOutputBytes
+    const { run: original } = await client.readRunReplay(session.control.run)
+    expect(original.terminalReplyProfile).toBeUndefined()
+    const before = original.latestOutputBytes
     const write = terminal.write.bind(terminal)
     const queued = 'QUEUED-TEST'
     let failures = 0
@@ -732,6 +734,18 @@ it.each(['automatic', 'interrupted again', 'split query'])(
       await act(async () => { await refreshObservation!() })
       expect(text(terminal)).toContain('LATE-LIVE')
     }
+    const userKey = async () => {
+      await act(async () => terminal.input('k', true))
+      await act(async () => await until(() => text(terminal), value => value.includes('echo:6b'), 'original user key'))
+    }
+    if (split) {
+      // The failed write's CSI prefix is history. Fence its live tail with a real PTY round trip
+      // before issuing a complete live query with the same expected response.
+      await act(async () => await until(() => text(terminal), value => value.includes(queued), 'repaired query tail'))
+      await userKey()
+      await bytes(Buffer.from('k'))
+      await writeFile(output, '\x1b[5n')
+    }
     await act(async () => await until(() => text(terminal), value => value.includes('echo:1b5b306e'), 'one original DSR echo'))
     await act(async () => { await refreshObservation!() })
     const screen = text(terminal)
@@ -740,9 +754,8 @@ it.each(['automatic', 'interrupted again', 'split query'])(
     expect(screen.split('QUE')).toHaveLength(2)
     expect(failures).toBe(scenario === 'interrupted again' ? 2 : 1)
     expect(scope.nativeProcessId).toBe(nativePid)
-    await act(async () => terminal.input('k', true))
-    await act(async () => await until(() => text(terminal), value => value.includes('echo:6b'), 'original user key'))
-    await bytes(Buffer.from('\x1b[0nk'))
+    if (!split) await userKey()
+    await bytes(Buffer.from(split ? 'k\x1b[0n' : '\x1b[0nk'))
     const accepted = await client.readRunReplay(session.control.run)
     expect(accepted.run).toMatchObject({ runId: run.runId, pid: run.pid, state: 'running', acceptedInputBytes: 5 })
     resource({ event: 'repair-reconnected', scenario, failures, nativePid, runId: run.runId, pid: run.pid,
