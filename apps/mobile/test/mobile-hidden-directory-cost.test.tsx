@@ -27,7 +27,10 @@ afterEach(async () => {
 })
 
 it.each([20, 480])('keeps %i hidden Focus rows stable across conversation actions and restores their original search and DOM', async size => {
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
   const f = fixture(), owner = getDeviceWorkface(), record = owner.recordIdentity()
+  f.client.runtimeIdentity = () => ({ hostId: 'host-original', instanceId: 'original-runtime',
+    buildIdentity: 'fixture', protocolVersion: 1, processId: null })
   const catalog = { spaces: [], zones: [], tabs: [], regions: [], locations: [], bindings: [],
     agentPresentation: Array.from({ length: size }, (_, index) => ({ agentSessionId: index === 0 ? 'session-original' : `peer-${index}`,
       providerId: 'codex', name: `Agent ${index}`, project: 'Original Project', state: 'working', group: 'working' })) }
@@ -48,7 +51,12 @@ it.each([20, 480])('keeps %i hidden Focus rows stable across conversation action
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Agent'); search.dispatchEvent(new Event('input', { bubbles: true })) })
   expect(search.value).toBe('Agent')
   const row = button(view.element, 'Agent 0 · 更多操作').closest('li')!, open = row.querySelector<HTMLButtonElement>('.mobile-agent-row__open')!
+  open.focus()
+  const focus = vi.spyOn(HTMLButtonElement.prototype, 'focus')
   await click(open)
+  expect(focus).toHaveBeenCalledOnce()
+  expect(document.activeElement === view.element.querySelector('.mobile-header--session [data-mobile-back]')).toBe(true)
+  focus.mockRestore()
   expect(view.element.querySelector('.mobile-spatial-panel')?.closest('[hidden]')).not.toBeNull()
   const originalEditor = editor(view.element)
   await paste(view.element, '保留原草稿')

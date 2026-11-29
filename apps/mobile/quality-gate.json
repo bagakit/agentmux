@@ -1,6 +1,7 @@
 {
   "checks": {
     "hidden-directory-cost": "apps/mobile/test/mobile-hidden-directory-cost.test.tsx",
+    "focus-session-keyboard": "apps/mobile/test/shell-navigation.test.tsx",
     "navigation-motion": "apps/mobile/test/mobile-navigation-motion.test.tsx",
     "route-reopen": "apps/mobile/test/mobile-reopen-route.test.tsx",
     "original-recovery-presentation": "apps/host/test/spatial-status-presentation.test.tsx",
@@ -36,5 +37,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "6904610c8a8247b7fd649378e5227faddf1ae464e6bbca7aa62aefd203d25199"
+  "revision": "de966ae0f018430b4aeff5a94c1332e6336e1aa3b40a8cb25d831868e1566cb2"
 }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MobileApp } from '../src/MobileApp'
 import { parseConnectionOffer } from '@agentmux/relay/offer'
 import { createBrowserPlatform } from '../src/platform/browser'
-import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
+import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { button, click, editor, fixture, mount, mounted, paste, waitForElement } from './conversation-fixture'
 
 const STORAGE = 'agentmux-mobile-workface-v1'
@@ -13,6 +13,8 @@ const unavailable = { state: 'unavailable' as const, message: '设备未授权�
 const connected = { state: 'connected' as const, message: '已连接原 Host' }
 function clientFixture() {
   const f = fixture()
+  f.client.runtimeIdentity = () => ({ hostId: 'host-original', instanceId: 'original-runtime',
+    buildIdentity: 'fixture', protocolVersion: 1, processId: null })
   f.client.subscribeRpc = vi.fn().mockResolvedValue({ subscriptionId: 'fixture-appearance', dispose: async () => {} })
   f.client.forwardRpc = vi.fn().mockImplementation(async method => {
     if (method === 'space.ls') return { catalog: { spaces: [], zones: [], tabs: [], regions: [], bindings: [], locations: [],
@@ -103,12 +105,57 @@ describe('actual Relay mobile shell and shared conversation caller', () => {
     expect(originalEditor.textContent).toBe('切换页面仍保留的草稿')
     expect(view.element.querySelector('[data-agent-session-id]')?.getAttribute('data-agent-session-id')).toBe('session-original')
     expect(f.submit).not.toHaveBeenCalled()
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).selectedSessionId).toBe('session-original')
+    expect(new DeviceWorkfaceStore(() => localStorage).snapshot().record.selectedSessionId).toBe('session-original')
     const second = await mount(<MobileApp client={null} connection={unavailable} platform={platform} />)
     expect(second.element.querySelector('.mobile-conversation-panel')?.hasAttribute('hidden')).toBe(false)
     expect(second.element.querySelector('[data-agent-session-id]')?.getAttribute('data-agent-session-id')).toBe('session-original')
     expect(editor(second.element).textContent).toBe('切换页面仍保留的草稿')
     expect(second.element.querySelector('.mobile-connect-page')).toBeNull()
+  })
+
+  it.each(['keyboard', 'pointer', 'split', 'moved'] as const)('hands off Focus row activation only when the keyboard opener disappears (%s)', async mode => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(mode === 'split' ? 1050 : 390)
+    const f = clientFixture()
+    const { element } = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
+    await openPrimary(element, 'Focus')
+    const opener = await waitForElement<HTMLButtonElement>(element, '.mobile-session-list .mobile-agent-row__open')
+    const next = document.createElement('button')
+    document.body.append(next)
+    await act(async () => {
+      opener.focus()
+      opener.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: mode === 'pointer' ? 1 : 0 }))
+      if (mode === 'moved') next.focus()
+    })
+    const back = await waitForElement<HTMLButtonElement>(element, '.mobile-header--session [data-mobile-back]')
+    expect(element.querySelector('.mobile-conversation')?.getAttribute('data-agent-session-id')).toBe('session-original')
+    expect(back.closest('[hidden], [inert]')).toBeNull()
+    if (mode === 'keyboard') expect(document.activeElement === back).toBe(true)
+    if (mode === 'split') {
+      expect(opener.closest('[hidden], [inert]')).toBeNull()
+      expect(document.activeElement === opener).toBe(true)
+    }
+    if (mode === 'moved') expect(document.activeElement === next).toBe(true)
+    if (mode === 'pointer') expect(document.activeElement === back).toBe(false)
+    expect(document.activeElement === editor(element)).toBe(false)
+    expect(f.submit).not.toHaveBeenCalled()
+  })
+
+  it.each(['unknown', 'foreign'] as const)('keeps the original draft separate from a same-ID Focus row with %s Host', async host => {
+    await getDeviceWorkface().updateNavigation({ selectedSessionId: 'session-original', hostUrl: '', panel: 'conversation' })
+    const f = clientFixture()
+    const { element } = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
+    await paste(element, '原 Host 的草稿')
+    const before = getDeviceWorkface().snapshot().record.conversation.drafts
+    const original = f.client.runtimeIdentity()
+    f.client.runtimeIdentity = () => {
+      if (host === 'unknown') throw new Error('Host unavailable')
+      return { ...original, hostId: 'different-host' }
+    }
+    await openPrimary(element, 'Focus')
+    await click(await waitForElement(element, '.mobile-session-list .mobile-agent-row__open'))
+    expect(editor(element).textContent).not.toContain('原 Host 的草稿')
+    expect(getDeviceWorkface().snapshot().record.conversation.drafts).toEqual(before)
+    expect(f.submit).not.toHaveBeenCalled()
   })
 
   it('retains unreadable original bytes through healthy navigation and replaces them only by the explicit restore action', async () => {
@@ -118,7 +165,9 @@ describe('actual Relay mobile shell and shared conversation caller', () => {
     await openPrimary(view.element, 'Space')
     expect(localStorage.getItem(STORAGE)).toBe('{cannot-read-original-reference')
     await click(button(view.element, '用当前工作面替换记录'))
-    expect(JSON.parse(localStorage.getItem(STORAGE)!)).toMatchObject({ ...emptyDeviceWorkface(), selectedSessionId: null, hostUrl: '', panel: 'conversation' })
+    const restored = new DeviceWorkfaceStore(() => localStorage).snapshot()
+    expect(restored.issue).toBeNull()
+    expect(restored.record).toMatchObject(emptyDeviceWorkface())
     expect(view.element.textContent).toContain('已用当前工作面替换')
     expect(view.element.textContent).toContain('Mac 上的对话不受影响')
   })
@@ -186,7 +235,7 @@ describe('actual Relay mobile shell and shared conversation caller', () => {
     const write = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('device storage unavailable') })
     await openPrimary(view.element, 'Focus')
     await click(await waitForElement(view.element, '.mobile-session-list button'))
-    expect(write).toHaveBeenCalledWith(STORAGE, expect.stringContaining('session-original'))
+    expect(write).toHaveBeenCalledWith(expect.stringContaining(STORAGE + '/'), expect.stringContaining('"selectedSessionId":"session-original"'))
     expect(view.element.textContent).toContain('暂时无法保存导航位置')
     expect(localStorage.getItem(STORAGE)).toBe(original)
     expect(view.element.querySelector('.mobile-conversation-panel')?.hasAttribute('hidden')).toBe(false)
