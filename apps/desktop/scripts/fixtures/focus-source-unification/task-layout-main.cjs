@@ -64,20 +64,21 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
       await until('selected Agent and original draft', async () => Boolean(await draft()) && !await collapsed())
       const original = { selection: await focused(), draft: await draft() }
       assert.ok(original.selection.regionId)
-      const level = id => read(`document.querySelector(${JSON.stringify(task(id) + ' .focus-task-list__level')})?.textContent`)
-      await until('three visible List levels', async () => await level('audit') === 'L2')
-      assert.equal(await level('working'), 'L0')
-      assert.equal(await level('coverage'), 'L1')
-      assert.equal(await level('reviews'), 'L1')
-      assert.equal(await level('reading'), undefined)
-      const rows = () => read(`['working','coverage','audit','reviews','rollout','failed-report'].map(id => {
+      const visibleTask = id => read(`Boolean(document.querySelector(${JSON.stringify(task(id))})?.getClientRects().length)`)
+      await until('the expanded creation tree reaches its grandchild', () => visibleTask('audit'))
+      const rows = () => read(`['working','coverage','audit','reviews','rollout','failed-report','reading'].map(id => {
         const slot = document.querySelector('[data-focus-presentation-session="' + id + '"]')
-        const title = slot.querySelector('.focus-task-list__title').getBoundingClientRect()
+        const line = slot.querySelector('.focus-task-list__line')
+        const name = line.querySelector('.focus-task-list__title')
+        const title = name.getBoundingClientRect()
+        const identity = line.firstElementChild.getBoundingClientRect()
         const action = slot.querySelector('[data-operation-action="details"]')
         const rect = action?.getBoundingClientRect()
         const guide = slot.querySelector('.focus-creation-guide')?.getBoundingClientRect()
         const box = slot.getBoundingClientRect()
-        return { id, height:box.height, top:box.top, bottom:box.bottom, titleWidth: title.width,
+        return { id, height:box.height, top:box.top, bottom:box.bottom, titleWidth: title.width, name:name.textContent,
+          copy:line.textContent, titleLeft:title.left, identityGap:title.left - identity.right, columnGap:parseFloat(getComputedStyle(line).columnGap),
+          status:line.querySelector('.focus-task-list__mark [data-focus-state-icon]')?.dataset.focusStateIcon,
           taskState:slot.querySelector('.focus-task-list__state')?.textContent,
           guide: guide && [guide.x, guide.top, guide.bottom], label: action?.textContent,
           inline: rect && rect.left >= title.right - 1 && rect.right <= box.right && Math.abs(rect.y + rect.height / 2 - title.y - title.height / 2) < 3 &&
@@ -96,6 +97,13 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
         assert.ok(first.guide && nested.guide && !last.guide, 'Only unfinished branches have a continuing guide')
         assert.deepEqual(first.guide, [nested.guide[0],root.bottom,nested.top])
         assert.equal(nested.guide[2],last.top)
+        assert.deepEqual([root.name, first.name, nested.name, last.name], ['核对发布版本与业务数据','补齐周报的渠道覆盖率','整理退款原因和核验材料','追踪待核对的退款记录'])
+        assert.deepEqual([root.status, first.status, nested.status, last.status], ['working','working','results','results'])
+        assert.ok(root.titleLeft < first.titleLeft && first.titleLeft < nested.titleLeft && first.titleLeft === last.titleLeft, 'The original child and grandchild titles follow their branch indents')
+        for (const row of after) {
+          assert.doesNotMatch(row.copy, /L\d+/, 'List text opens with the original task name')
+          assert.ok(Math.abs(row.identityGap - row.columnGap) < 1, 'The title follows the identity with one column gap: ' + row.id)
+        }
       }
       const wide = await rows()
       await read('window.taskLayoutProof.listOperations(true)')
@@ -121,12 +129,13 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
       const toggle = '[data-focus-presentation-session="working"] .focus-creation-disclosure'
       await read(`document.querySelector('${toggle}').focus()`)
       await key('Enter', 'Enter', 13)
-      await until('folded tree keeps the original parent', async () => await level('working') === 'L0' && !await level('coverage') && !await level('audit'))
+      await until('folded tree keeps the original parent and independent task', async () =>
+        await visibleTask('working') && await visibleTask('reading') && !await visibleTask('coverage') && !await visibleTask('audit') && !await visibleTask('reviews'))
       assert.equal(await read(`document.querySelectorAll('.focus-creation-guide, [data-local-children]').length`), 0)
       await frame('addressing-list-folded', 'Keyboard folding preserves independent rows')
       await read('window.taskLayoutProof.listOperations(false)')
       await key('Enter', 'Enter', 13)
-      await until('keyboard reopens the same children', async () => await level('audit') === 'L2')
+      await until('keyboard reopens the same children', async () => await visibleTask('coverage') && await visibleTask('audit') && await visibleTask('reviews'))
       win.setContentSize(1440, 900)
       await read('window.unifiedFocusProof.theme("dark")')
       await settle()

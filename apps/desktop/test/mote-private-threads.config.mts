@@ -10,7 +10,7 @@ const variants = {
   'wrong-hosting-owner': ['apps/desktop/src/renderer/src/components/MotePrivateConversations.tsx', "{ target }, owner)", "{ target }, undefined)"],
   'wrong-conversation': ['apps/desktop/src/renderer/src/components/MoteSessionConversation.tsx', '({ hostId, agentSessionId }),', "({ hostId, agentSessionId: 'default-agent' }),"],
   'disable-shared-agent-reader': ['apps/desktop/src/renderer/src/components/MoteSessionConversation.tsx', 'identity: readingIdentity, enabled: active', 'identity: readingIdentity, enabled: false'],
-  'drop-compact-member-content': ['apps/desktop/src/renderer/src/components/MoteInternalThreads.tsx', '<FocusTaskListContent context={context} title={name} listDepth={listDepth} visible={active} />', '<FocusListLine title={name} />'],
+  'drop-compact-member-content': ['apps/desktop/src/renderer/src/components/MoteInternalThreads.tsx', '<FocusTaskListContent context={context} title={name} visible={active} />', '<FocusListLine title={name} />'],
   'drop-retained-auto': ['apps/desktop/src/renderer/src/components/MoteConversationBrowser.tsx', 'selected.explicit || !fallback ||', 'selected.explicit ||'],
   'hidden-readers-active': ['apps/desktop/src/renderer/src/components/MoteConversationBrowser.tsx', 'active && showDetail && choice.id === current', 'active'],
   'wrong-member-target': ['apps/desktop/src/renderer/src/components/MoteInternalThreads.tsx', 'agentSessionId={observed?.control.agentSessionId ?? member.agentSessionId}', "agentSessionId={'default-agent'}"],

@@ -88,11 +88,24 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
   const view = async name => {
     const geometry = await read(`(()=>{
       const list=${list}, box=list.getBoundingClientRect()
-      return { width:list.clientWidth, scrollWidth:list.scrollWidth, scrollTop:list.scrollTop, viewport:innerWidth,
+      const rows = [...list.querySelectorAll(${quote(choiceSelector)})].map(row => {
+        const avatar = row.querySelector('.focus-context__avatar').getBoundingClientRect()
+        const title = row.querySelector('.focus-task-list__title').getBoundingClientRect()
+        const project = row.querySelector('.mote-internal-threads__provenance')
+        const range = document.createRange()
+        if (project) range.selectNodeContents(project)
+        return { gap:title.left - avatar.right, width:title.width,
+          projectOffset:project ? range.getBoundingClientRect().left - title.left : null }
+      })
+      return { rows, width:list.clientWidth, scrollWidth:list.scrollWidth, scrollTop:list.scrollTop, viewport:innerWidth,
         left:box.left, right:box.right, groups:[...list.querySelectorAll('h3')].map(e=>e.innerText.trim()) }
     })()`)
     assert.ok(geometry.scrollWidth <= geometry.width + 1 && geometry.left >= 0 && geometry.right <= geometry.viewport + 1,
       'The directory stays within the actual window: ' + quote(geometry))
+    assert.ok(geometry.rows.length > 0 && geometry.rows.every(row => row.width > 0 && row.gap >= 0 && row.gap <= 12),
+      'Every visible title follows its avatar without a level or reserved gap: ' + quote(geometry))
+    assert.ok(geometry.rows.every(row => row.projectOffset === null || Math.abs(row.projectOffset) <= 2),
+      'Promotion provenance is aligned with the title: ' + quote(geometry))
     result.threadViews ??= {}
     result.threadViews[name] = { ...geometry, rowIds: await rowIds() }
     await capture(name)
@@ -267,6 +280,8 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
   await writeSearch('Index original citations')
   await until(row(sources))
   await exactRows(sources)
+  assert.equal(await read(`(${rowCard(sources)}).getAttribute('data-focus-creation-depth')`), null)
+  await view('threads-filtered-child-dark-narrow')
   await selectReader(sources, sourcesReply)
   await capture('threads-search-child-reader-dark-narrow')
   await returnToRow(sources)

@@ -124,21 +124,70 @@ it('switches Cards, List and Map in one addressing control and restores the same
   expect(open).not.toHaveBeenCalled()
 })
 
+function forkSource(child: typeof session, parent: typeof session) {
+  return {
+    hostId: child.control.hostId, agentSessionId: child.control.agentSessionId, state: 'active',
+    history: { providerId: child.providerId, executorId: child.executorId, workspacePath: child.workspacePath, createdAt: child.createdAt,
+      creation: { createOperationId: `${child.id}-fork`, initialPrompt: 'not-requested' },
+      forkedFrom: { agentSessionId: parent.control.agentSessionId, expectedRun: parent.control.run,
+        expectedNativeHandle: { kind: 'provider', providerId: parent.providerId, sessionId: `${parent.id}-native` } } }
+  } as const
+}
+
+it('keeps Focus List names and status in a foldable creation tree without level labels', async () => {
+  const independent = activeSession('graph-independent')
+  useAppStore.setState(state => ({ sessions: [...state.sessions, independent], agentNames: {
+    ...state.agentNames, [independent.id]: 'Independent task'
+  } }))
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [forkSource(peer, session), forkSource(isolated, peer)] })
+  await dom.render(createElement(Fixture))
+  await click('List')
+
+  const row = (id: string) => document.querySelector<HTMLButtonElement>(`.focus-context--list[data-session-id="${id}"]`)
+  const slot = (id: string) => row(id)?.closest('[data-focus-presentation-session]')
+  function expectTask(id: string, name: string, depth?: string) {
+    const task = row(id)
+    expect(task).toBeTruthy()
+    expect(task?.querySelector('.focus-task-list__title')?.textContent).toBe(name)
+    expect(task?.querySelector('.focus-task-list__line')?.textContent).not.toMatch(/L\d+/)
+    expect(task?.querySelector('.focus-task-list__mark [data-focus-state-icon="working"]')).not.toBeNull()
+    expect(slot(id)?.getAttribute('data-focus-creation-depth')).toBe(depth ?? null)
+  }
+
+  await settleCollaborationCanvas(() => expect(row(isolated.id)?.getAttribute('aria-description') ?? '').toContain('Derived from Peer task'))
+  expectTask(session.id, 'Graph task')
+  expectTask(peer.id, 'Peer task', '1')
+  expectTask(isolated.id, 'Isolated task', '2')
+  expectTask(independent.id, 'Independent task')
+  expect(slot(session.id)?.nextElementSibling).toBe(slot(peer.id))
+  expect(slot(peer.id)?.nextElementSibling).toBe(slot(isolated.id))
+
+  await click('Collapse agents created by Graph task')
+  expectTask(session.id, 'Graph task')
+  expectTask(independent.id, 'Independent task')
+  expect(row(peer.id)).toBeNull()
+  expect(row(isolated.id)).toBeNull()
+  await click('Expand agents created by Graph task')
+  expectTask(peer.id, 'Peer task', '1')
+  expectTask(isolated.id, 'Isolated task', '2')
+
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.filter(item => item.id !== session.id) })))
+  expect(row(session.id)).toBeNull()
+  expectTask(peer.id, 'Peer task')
+  expectTask(isolated.id, 'Isolated task', '1')
+  expectTask(independent.id, 'Independent task')
+  await click('Collapse agents created by Peer task')
+  expect(row(isolated.id)).toBeNull()
+  expectTask(peer.id, 'Peer task')
+  await click('Expand agents created by Peer task')
+  expectTask(isolated.id, 'Isolated task', '1')
+})
+
 it('shows the shared Fork parent as a Map derivation edge', async () => {
-  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [{
-    hostId: peer.control.hostId, agentSessionId: peer.control.agentSessionId, state: 'active',
-    history: { providerId: peer.providerId, executorId: peer.executorId, workspacePath: peer.workspacePath, createdAt: peer.createdAt,
-      creation: { createOperationId: 'graph-peer-fork', initialPrompt: 'not-requested' },
-      forkedFrom: { agentSessionId: session.control.agentSessionId, expectedRun: session.control.run,
-        expectedNativeHandle: { kind: 'provider', providerId: session.providerId, sessionId: 'graph-parent-native' } } }
-  }] })
+  vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [forkSource(peer, session)] })
   await dom.render(createElement(Fixture))
   await settleCollaborationCanvas(() => expect(document.querySelector('[data-session-id="graph-peer"]')?.getAttribute('aria-description')).toContain('Derived from Graph task'))
   await click('List')
-  const level = (id: string) => document.querySelector(`[data-session-id="${id}"] .focus-task-list__level`)?.textContent
-  expect(level(session.id)).toBe('L0')
-  expect(level(peer.id)).toBe('L1')
-  expect(level(isolated.id)).toBeUndefined()
   await click('Map')
   await settleCollaborationCanvas(() => {
     expect(document.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('Connections: 2 loaded')

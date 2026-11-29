@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { addTab } from '@agentmux/layout'
+import { addTab, removeTab } from '@agentmux/layout'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMoteApp, moteClick, selectMoteThreadCategory, settleMoteApp } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, moteAgent, moteTopics, neighborAgent, scratchWorkspace } from './fixtures/mote-workface'
@@ -227,6 +227,9 @@ it('folds only same-group children, finds collapsed originals by name and projec
   expect(parentRow.contains(toggle)).toBe(false)
   expect(readRow(child.agent.id)?.closest('li')?.getAttribute('data-focus-creation-depth')).toBe('1')
   expect(readRow(crossGroup.agent.id)?.closest('li')?.getAttribute('data-focus-creation-depth')).not.toBe('1')
+  const levelLabels = [...list().querySelectorAll('span')].map(label => label.textContent?.trim())
+    .filter(label => /^L\d+$/.test(label ?? ''))
+  expect(levelLabels).toEqual([])
   const related = () => group(promotedLabel)?.querySelector<HTMLButtonElement>(`.focus-creation-references button[title^="打开 ${crossGroup.name}"]`)
   expect(related()).toBeTruthy()
 
@@ -282,6 +285,53 @@ it('folds only same-group children, finds collapsed originals by name and projec
     .toBe(JSON.stringify({ hostId: 'local', agentSessionId: crossGroup.agent.id }))
   await moteClick(button(backName))
   await vi.waitFor(() => expect(document.activeElement).toBe(reference))
+})
+
+it.each([
+  { change: 'leaves the directory', deleted: false },
+  { change: 'is deleted', deleted: true },
+])('opens the original child as a root after its folded parent $change', async ({ deleted }) => {
+  const grandparent = thread('grandparent', '最初接手', create('grandparent', promotion('grandparent')))
+  const parent = thread('parent', '中间接手', create('parent', promotion('parent', grandparent.agent)))
+  const child = thread('child', '保留对话', create('child', promotion('child', parent.agent)))
+  const sibling = thread('sibling', '祖父的另一子会话', create('sibling', promotion('sibling', grandparent.agent)))
+  seedThreads([grandparent, parent, child, sibling])
+  await openThreads()
+
+  expect(readRow(child.agent.id)?.closest('li')?.getAttribute('data-focus-creation-depth')).toBe('2')
+  expect(readRow(sibling.agent.id)?.closest('li')?.getAttribute('data-focus-creation-depth')).toBe('1')
+  await moteClick(button(`折叠 ${parent.name} 创建的会话`))
+  expect(button(`展开 ${parent.name} 创建的会话`).getAttribute('aria-expanded')).toBe('false')
+  expect(readRow(child.agent.id)).toBeNull()
+
+  await act(async () => useAppStore.setState(state => {
+    const { [parent.tab.id]: _parentTab, ...tabs } = state.tabs
+    return {
+      tabs,
+      layouts: { ...state.layouts, [scratchWorkspace.id]: removeTab(state.layouts[scratchWorkspace.id]!, groupId, parent.tab.id) },
+      sessions: deleted ? state.sessions.filter(session => session.id !== parent.agent.id) : state.sessions,
+    }
+  }))
+  expect(readRow(parent.agent.id)).toBeNull()
+  expect(useAppStore.getState().sessions.some(session => session.id === parent.agent.id)).toBe(!deleted)
+  const restoredChild = readRow(child.agent.id)
+  expect(restoredChild).toBeTruthy()
+  expect(restoredChild!.closest('li')?.getAttribute('data-focus-creation-depth')).toBeNull()
+  expect(memberIds(group(promotedLabel)!).filter(id => id === child.agent.id)).toEqual([child.agent.id])
+
+  await moteClick(button(`折叠 ${grandparent.name} 创建的会话`))
+  expect(readRow(sibling.agent.id)).toBeNull()
+  expect(readRow(child.agent.id)).toBe(restoredChild)
+  await moteClick(restoredChild!)
+  expect(activeReader()?.querySelector('header strong')?.textContent).toBe(child.name)
+  expect(activeReader()?.querySelector('[data-mote-session-conversation]')?.getAttribute('data-mote-session-conversation'))
+    .toBe(JSON.stringify({ hostId: 'local', agentSessionId: child.agent.id }))
+  await moteClick(button(backName))
+  expect(document.activeElement).toBe(restoredChild)
+  expect(restoredChild!.getAttribute('aria-current')).toBe('page')
+  expect(app.launch).not.toHaveBeenCalled()
+  expect(app.stop).not.toHaveBeenCalled()
+  expect(app.send).not.toHaveBeenCalled()
 })
 
 it('uses an ungrouped list when no member has a confirmed promotion', async () => {
