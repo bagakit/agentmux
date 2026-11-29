@@ -82,6 +82,36 @@ export function profileSources({ api, scratch, absolute, topicId, spaceId, zoneI
     const owner = { runtimeId, ownerInstanceId: 'private-profile-owner', protocolVersion: 2, processId: null, availability: 'connected', ctxmux: null }
     api.spatial.owner = async () => { spatialOwnerReads += 1; return { owner } }
     api.sessions.owner = async () => ({ owner })
+    api.moteDialogue.handson.list = async () => ({ threads: [], next: null })
+    api.connections.hostingTarget = async () => ({ hostId: scratch.hostId, runtimeId })
+    api.moteChat.call = async (method, input) => {
+      if (method === 'space.mote.chat.inspect') return { configuration: null, operation: null }
+      if (method !== 'space.mote.chat.history') throw Error('Unexpected chat operation ' + method)
+      const application = { domain: 'chat.example.org', appId: 'private-review' }
+      const group = input.conversationKind === 'group'
+      return { generations: [{ target: input.target, application, generationId: group ? 'review-room' : 'review-direct',
+        actor: { application, idType: 'open_id', userId: 'review-participant' }, externalConversationId: group ? 'review-room' : 'review-notes',
+        ...(group ? { conversationKind: 'group', conversationName: 'Launch review' } : {}),
+        phase: 'ready', executionHostId: scratch.hostId, agentSessionId: group ? writing.sessionId : sources.sessionId,
+        createOperationId: group ? 'create-room' : 'create-notes', createdAt: now - 60000, lastActivityAt: now }], next: null }
+    }
+    const readDialogue = api.moteDialogue.read
+    api.moteDialogue.read = async input => {
+      const page = await readDialogue(input)
+      if (!active() || input.kind !== 'main' || !page.main.current) return page
+      const previous = { ...page.main.current, sessionId: archive.sessionId, tabId: archive.tabId, regionId: archive.regionId }
+      const transition = { kind: 'manual-takeover', operationId: 'handoff-original' }
+      const link = (id, sequence, reference, roleRevision, start, end, startedAt, endedAt) => ({
+        kind: 'main', identity: page.main.identity, sequence, operationId: start?.operationId ?? id, associatedAt: startedAt,
+        roleRevision, reference, range: 'whole-session', file: { resource: page.main.resource, revision: page.main.documentRevision },
+        period: { id, roleRevision, reference, startedAt, endedAt, start, end, range: { kind: 'whole-session' } }
+      })
+      const handoff = now - 3600000
+      return { ...page, throughSequence: 2, links: [
+        link('current-period', 2, page.main.current, page.main.roleRevision, transition, null, handoff, null),
+        link('archive-period', 1, previous, 'archive-role', null, transition, handoff - 86400000, handoff)
+      ] }
+    }
   }
   const snapshot = api.sessions.snapshot, refresh = api.sessions.refresh, attach = api.sessions.attach, recover = api.sessions.recover
   const replies = [profileEvidence.mainReply, profileEvidence.reply, profileEvidence.writingReply,
@@ -143,7 +173,15 @@ export function profileSources({ api, scratch, absolute, topicId, spaceId, zoneI
   const group = api.moteGroup.call
   api.moteGroup.call = async (method, input) => {
     if (method === 'space.mote.direct.list' && input.mote?.spaceId === spaceId) return { threads: [], nextBeforeSequence: null }
-    if (method === 'space.mote.group.list' && input.moteId === spaceId) return { groups: [], nextBeforeSequence: null }
+    if (method === 'space.mote.group.list' && input.moteId === spaceId) {
+      if (!internalThreads) return { groups: [], nextBeforeSequence: null }
+      const target = { spaceId, zoneId, expectedResource: { hostId: scratch.hostId, workspaceId: scratch.id, workspacePath: absolute } }
+      const member = { moteId: spaceId, name: 'Mote', target, role: 'member', state: 'active',
+        thread: { hostId: scratch.hostId, agentSessionId: archive.sessionId } }
+      const group = { id: 'original-club', name: 'Launch Club', revision: 1, avatarMoteIds: [], announcement: null,
+        topic: null, lastMessage: null, members: [member] }
+      return { groups: [group], nextBeforeSequence: null }
+    }
     return group(method, input)
   }
   const inspect = api.schedule.inspect

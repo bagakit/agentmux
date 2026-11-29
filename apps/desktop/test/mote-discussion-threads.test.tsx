@@ -228,10 +228,15 @@ it('Thread directory counts original deduplicated metadata on demand without rea
  await selectMoteThreadCategory(app.panel(), 'external-group')
  const directory = app.panel().querySelector('.mote-thread-directory')!
  const category = (id: string) => directory.querySelector<HTMLButtonElement>(`[data-thread-category="${id}"]`)!
- await vi.waitFor(() => expect(directory.querySelector('[data-thread-directory-group="external"] .mote-thread-directory__label')?.textContent).toBe('外部交互3+'))
+ const externalCount = () => directory.querySelector('[data-thread-directory-group="external"] .mote-thread-directory__label')?.textContent
+ const histories = () => chat.mock.calls.filter(([method]) => method === 'space.mote.chat.history')
+ await vi.waitFor(() => expect(externalCount()).toBe('外部交互1+'))
+ expect(histories().map(([, input]) => 'conversationKind' in input ? input.conversationKind : 'direct')).toEqual(['group'])
+ await selectMoteThreadCategory(app.panel(), 'external-direct')
+ await vi.waitFor(() => expect(externalCount()).toBe('外部交互3+'))
  expect(category('work').textContent).toBe('委派记录2+')
- expect(category('members').textContent).toBe('内部1')
- const historyCalls = chat.mock.calls.filter(([method]) => method === 'space.mote.chat.history')
+ expect(category('members').textContent).toBe('全部成员1')
+ const historyCalls = histories()
  const metadataReads = historyCalls.length
  for (const kind of ['direct', 'group']) {
   const calls = historyCalls.filter(([, input]) => ('conversationKind' in input ? input.conversationKind : 'direct') === kind)
@@ -278,7 +283,7 @@ it('the group tab opens only this Mote’s exact member Thread without replacing
  const original = visibleBody()
  const nav = app.panel().querySelector('[role="tablist"][aria-label="Mote 内容"]')!
  await selectMoteThreadCategory(app.panel(), 'group')
- await vi.waitFor(() => expect(app.panel().querySelector('[data-thread-category="group"]')?.textContent).toBe('Club1'))
+ await vi.waitFor(() => expect(app.panel().querySelector('[data-thread-category="group"]')?.textContent).toBe('参与 Club1'))
  expect(reader.mock.calls.some(([input]) => input.agentSessionId === currentThread.agentSessionId)).toBe(false)
  const panel = app.panel().querySelector('[role="tabpanel"][aria-label="Club"]:not([hidden])')!
  const row = panel.querySelector<HTMLButtonElement>('[data-mote-conversation-choice="source-group"]')!

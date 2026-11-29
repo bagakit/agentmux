@@ -213,7 +213,7 @@ it('real Desktop App Threads searches the same original dispatch records and ret
   await app!.mount(); await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id })); await settleMoteApp()
   const body = app!.panel().querySelector('[data-activity-session="' + current.sessionId + '"]')
   await selectMoteThreadCategory(app!.panel(), 'work')
-  expect(app!.panel().querySelector('.mote-threads-panel[data-thread-view="work"]:not([hidden]) .mote-threads-panel__body > .mote-thread-heading h2')?.textContent).toBe('委派记录')
+  expect(app!.panel().querySelector('[data-thread-category="work"][aria-current="page"]')?.textContent).toContain('委派记录')
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
   await search(app!.panel(), '缓存'); expect(shown(app!.panel())).toEqual(['cache'])
   await moteClick(button(app!.panel(), '主对话')); await settleMoteApp()

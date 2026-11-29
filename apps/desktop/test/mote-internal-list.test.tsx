@@ -59,20 +59,22 @@ function threadsWithPromotion() {
 }
 
 const pane = () => app.container.querySelector<HTMLElement>('.mote-cooperation--threads:not([hidden])')!
-const list = () => pane().querySelector<HTMLElement>(`[role="region"][aria-label="${listName}"]`)!
+const memberPage = () => pane().querySelector('[data-member-thread-page]:not([hidden])') ?? pane()
+const list = () => memberPage().querySelector<HTMLElement>(`[role="region"][aria-label="${listName}"]`)!
 const labels = () => [...list().querySelectorAll('h3')].map(node => node.textContent!.trim())
 const group = (label: string) => [...list().querySelectorAll('h3')].find(node => node.textContent!.startsWith(label))?.closest('section') ?? null
 const memberIds = (root: ParentNode = list()) => [...root.querySelectorAll<HTMLElement>('[data-mote-member]')].map(row => row.dataset.moteMember)
 const readRow = (id: string) => list().querySelector<HTMLElement>(`[data-mote-member="${id}"]`)?.closest<HTMLButtonElement>('button[aria-label^="阅读 "]') ?? null
-const button = (label: string) => pane().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
-const activeReader = () => pane().querySelector<HTMLElement>('.mote-conversation-browser__detail:not([hidden]) .mote-conversation-browser__pane:not([hidden])')
+const button = (label: string) => memberPage().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
+const activeReader = () => memberPage().querySelector<HTMLElement>('.mote-conversation-browser__detail:not([hidden]) .mote-conversation-browser__pane:not([hidden])')
 
 async function openThreads() {
   await app.mount()
   await act(async () => { void useAppStore.getState().executeControl({ schemaVersion: 5, operation: 'focus', requestId: 'show-mote-internal',
     inputPolicy: 'preserve', target: { kind: 'mote', spaceId: target.spaceId } }) })
   await vi.waitFor(() => expect(app.container.querySelector('[data-mote-space-id]')).toBeTruthy())
-  await selectMoteThreadCategory(app.container, 'members')
+  const tab = app.container.querySelector<HTMLButtonElement>('[role="tab"][data-surface-mode="threads"]')!
+  await moteClick(tab)
   await vi.waitFor(() => expect(list()).toBeTruthy())
 }
 
@@ -88,7 +90,7 @@ async function search(value: string) {
 beforeEach(() => {
   app = createMoteApp()
   target = installMotePlacement()
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 700))
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 700))
   vi.spyOn(api.files, 'readDirectory').mockResolvedValue([])
   const current = { hostId: 'local', sessionId: defaultAgent.id, displayWorkspaceId: scratchWorkspace.id, groupId,
     tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId }
@@ -149,6 +151,68 @@ it('groups only confirmed receipts for the current Mote and keeps every original
   await search(crossGroup.name)
   expect(labels()).toEqual([expect.stringMatching(/^其他会话\s*1$/)])
   expect(memberIds()).toEqual([crossGroup.agent.id])
+})
+
+it('opens each Self source directly and gives the narrow picker the same destinations', async () => {
+  const { parent, child, crossGroup } = threadsWithPromotion()
+  const originalCreator = { agentSessionId: defaultAgent.id, owner: { kind: 'local' as const }, run: defaultAgent.control.run }
+  const fromMain = thread('from-main', '原主对话创建', { ...create('from-main'), createdBy: originalCreator })
+  const unconfirmed = thread('pending', '创建者待确认', {
+    ...create('pending'), createdBy: originalCreator, persistence: 'unconfirmed'
+  })
+  const elsewhere = thread('wrong-creator', '外部创建者', {
+    ...create('wrong-creator'), createdBy: { ...originalCreator, owner: { kind: 'runtime', runtimeId: 'another-runtime' } }
+  })
+  const unnamed = thread('unknown-creator', '未知来源', create('unknown-creator'))
+  const wrongPromotion = promotion('wrong-promotion')
+  wrongPromotion.destination.organization!.reference.spaceId = 'another-mote-space'
+  wrongPromotion.destination.address.spaceId = 'another-mote-space'
+  const foreign = thread('wrong-promotion', '其他搭档接手', create('wrong-promotion', wrongPromotion))
+  seedThreads([parent, child, crossGroup, fromMain, unconfirmed, elsewhere, unnamed, foreign])
+  await openThreads()
+
+  const directories = [
+    ['自我', [['members', '全部成员'], ['promotion', '晋升'], ['rotation', '轮转'], ['initiated', '自行发起'],
+      ['group', '参与 Club'], ['handson', 'Hands-on']]],
+    ['外部交互', [['external-group', '外部群聊'], ['external-direct', '连接器私聊']]],
+    ['记录', [['work', '委派记录']]]
+  ] as const
+  const nav = app.container.querySelector('[aria-label="Thread 分类"]')!
+  const rows = [...nav.querySelectorAll<HTMLButtonElement>('button[data-thread-category]')]
+  expect(rows.map(row => [row.dataset.threadCategory, row.querySelector('span')?.textContent]))
+    .toEqual(directories.flatMap(([, entries]) => [...entries]))
+  expect([...nav.querySelectorAll('.mote-thread-directory__label span')].map(label => label.textContent))
+    .toEqual(directories.map(([label]) => label))
+  expect(rows.find(button => button.getAttribute('aria-current') === 'page')?.dataset.threadCategory).toBe('members')
+  expect(memberIds()).toEqual(expect.arrayContaining([fromMain.agent.id, unconfirmed.agent.id, elsewhere.agent.id, unnamed.agent.id, foreign.agent.id]))
+
+  const trigger = memberPage().querySelector<HTMLButtonElement>('button[aria-label="选择 Thread 分类"]')!
+  await moteClick(trigger)
+  const picker = await vi.waitFor(() => {
+    const field = document.querySelector('[role="listbox"][aria-label="选择 Thread 分类"]')
+    expect(field).toBeTruthy()
+    return field!
+  })
+  const options = [...picker.querySelectorAll<HTMLButtonElement>('button[role="option"]')]
+  expect(options.map(option => [option.dataset.value, option.getAttribute('aria-label')])).toEqual(
+    directories.flatMap(([label, entries]) => entries.map(([id, title]) => [id, label + ' · ' + title]))
+  )
+  await moteClick(options.find(option => option.dataset.value === 'initiated')!)
+  await vi.waitFor(() => expect(memberIds().sort()).toEqual([crossGroup.agent.id, fromMain.agent.id].sort()))
+  expect(rows.find(row => row.dataset.threadCategory === 'initiated')?.getAttribute('aria-current')).toBe('page')
+  expect(labels()).toEqual([])
+
+  await selectMoteThreadCategory(app.container, 'promotion')
+  await vi.waitFor(() => expect(memberIds().sort()).toEqual([parent.agent.id, child.agent.id].sort()))
+  expect(labels()).toEqual([])
+  expect(readRow(parent.agent.id)?.textContent).toContain(projectName)
+  expect(readRow(foreign.agent.id)).toBeNull()
+  await selectMoteThreadCategory(app.container, 'members')
+  await vi.waitFor(() => expect(readRow(foreign.agent.id)).toBeTruthy())
+  expect(readRow(unnamed.agent.id)).toBeTruthy()
+  expect(activeReader()).toBeNull()
+  expect(app.send).not.toHaveBeenCalled()
+  expect(app.launch).not.toHaveBeenCalled()
 })
 
 it('folds only same-group children, finds collapsed originals by name and project, and returns to the selected row', async () => {
@@ -334,6 +398,8 @@ it.each([12, 1200])('bounds the actual Threads metadata reads when searching bes
   const project = vi.spyOn(focusContext, 'agentContextForSession')
   const histories = vi.spyOn(api.sessions, 'historySources')
   const conversations = vi.spyOn(api.conversation, 'readAgentConversation')
+  const changes = vi.spyOn(api.conversation, 'readConversationChanges')
+  const observe = vi.spyOn(api.conversation, 'observeConversation')
   unrelatedMetadata.mockClear()
   enumerateMetadata.mockClear()
 
@@ -348,12 +414,21 @@ it.each([12, 1200])('bounds the actual Threads metadata reads when searching bes
   const updatedName = '收到已确认更新的成员名'
   await act(async () => useAppStore.setState({ agentNames: scopedReads({ ...changedNames, [child.agent.id]: updatedName }) }))
   expect(readRow(child.agent.id)?.getAttribute('aria-label')).toBe('阅读 ' + updatedName)
-  expect(unrelatedMetadata).not.toHaveBeenCalled()
-  expect(enumerateMetadata).not.toHaveBeenCalled()
+  const related = new Set([defaultAgent.id, neighborAgent.id, parent.agent.id, child.agent.id, crossGroup.agent.id])
+  const searchProjections = project.mock.calls.length
+  expect(searchProjections).toBeLessThanOrEqual(3 * related.size)
+  await selectMoteThreadCategory(app.container, 'promotion')
+  expect(memberIds()).toEqual([parent.agent.id, child.agent.id])
+  expect(readRow(child.agent.id)?.getAttribute('aria-label')).toBe('阅读 ' + updatedName)
+  await selectMoteThreadCategory(app.container, 'members')
+  expect(memberIds()).toEqual([parent.agent.id, child.agent.id])
+  expect(unrelatedMetadata.mock.calls.length).toBe(0)
+  expect(enumerateMetadata.mock.calls.length).toBe(0)
   expect(histories).not.toHaveBeenCalled()
   expect(conversations).not.toHaveBeenCalled()
-  const related = new Set([defaultAgent.id, neighborAgent.id, parent.agent.id, child.agent.id, crossGroup.agent.id])
+  expect(changes).not.toHaveBeenCalled()
+  expect(observe).not.toHaveBeenCalled()
   expect(project.mock.calls.some(([agent]) => agent.id === child.agent.id)).toBe(true)
   expect(project.mock.calls.every(([agent]) => related.has(agent.id))).toBe(true)
-  expect(project.mock.calls.length).toBeLessThanOrEqual(3 * related.size)
+  expect(project.mock.calls.length - searchProjections).toBeLessThanOrEqual(4 * related.size)
 })

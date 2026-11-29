@@ -33,6 +33,7 @@
     "mote-space-home": "apps/desktop/test/mote-space-home.test.tsx",
     "mote-conversation-switcher": "apps/desktop/test/mote-conversation-switcher.test.tsx",
     "mote-internal-list": "apps/desktop/test/mote-internal-list.test.tsx",
+    "mote-thread-split": "apps/desktop/test/mote-private-threads.test.tsx",
     "mote-profile-cost": "apps/desktop/test/mote-details-cost.test.tsx",
     "mote-settings-feedback": "apps/desktop/test/mote-initialization.test.tsx",
     "mote-settings-renderer": "apps/desktop/scripts/verify-mote-initialization-renderer.mjs",
@@ -246,6 +247,7 @@
       "mote-profile-cost",
       "mote-page-ownership",
       "mote-internal-list",
+      "mote-thread-split",
       "mote-check-receipt",
       "mote-profile-entry",
       "focus-consumer-cost",
@@ -384,6 +386,7 @@
       "mote-profile-home",
       "mote-page-ownership",
       "mote-internal-list",
+      "mote-thread-split",
       "mote-check-receipt",
       "mote-space-home",
       "mote-conversation-switcher",
@@ -564,5 +567,5 @@
       "mounted-input-release"
     ]
   },
-  "revision": "c48f0bbe00fbbf1d5322f2cdce24ada145052dda680e9ea4c9eb7843fb69a9fc"
+  "revision": "f8912c5369659544d8917c40fc0a52412aeeb7ace5018644411d91843831ab1b"
 }

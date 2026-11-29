@@ -116,7 +116,7 @@ describe('Mote page ownership', () => {
     expectNoWorkTools()
     const directory = visibleNode('[aria-label="Thread 分类"]')
     expect(visibleNodes('[data-thread-category]', directory).map(button => button.dataset.threadCategory))
-      .toEqual(['members', 'group', 'handson', 'external-group', 'external-direct', 'work'])
+      .toEqual(['members', 'promotion', 'rotation', 'initiated', 'group', 'handson', 'external-group', 'external-direct', 'work'])
     await moteClick(visibleNode('[data-thread-category="work"]'))
     expect(visibleNode('[data-thread-category="work"]').getAttribute('aria-current')).toBe('page')
     expectNoWorkTools()

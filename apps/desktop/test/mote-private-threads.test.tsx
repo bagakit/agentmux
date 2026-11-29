@@ -4,14 +4,14 @@ import { addTab } from '@agentmux/layout'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import { join } from 'node:path'
-import { rm, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, rm, writeFile } from 'node:fs/promises'
 import { MOTE_CHAT_DEFAULT_VALUES, parseMoteChatResult, type MoteChatGeneration } from '@agentmux/core/mote-chat'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
 import { createConnectionServices } from '../../../packages/connectors/src/connection-services'
 import { MoteChatStore } from '../../../packages/connectors/src/mote-chat-store'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
-import { createMoteApp, selectMoteThreadCategory, settleMoteApp } from './fixtures/mote-app'
+import { createMoteApp, moteClick, selectMoteThreadCategory, settleMoteApp } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, neighborAgent, moteAgent, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { installMotePlacement, moteRuntimeId } from './fixtures/mote-internal-list'
 import { moteChatHostingKey } from '../src/renderer/src/lib/mote-chat-intent'
@@ -43,7 +43,7 @@ beforeEach(async () => {
   app = createMoteApp({ readAgentConversations: true }); failRead = false
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { constructor(readonly cb: IntersectionObserverCallback) {} observe(target: Element) { this.cb([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver) } disconnect() {} unobserve() {} })
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 700))
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 700))
   Element.prototype.scrollIntoView = vi.fn()
   core = await nativeHistoryFixture('claude', jsonl([
     { type: 'user', uuid: 'original-person-input', sessionId: 'native-main', message: { role: 'user', content: '我在飞书里的原问题' } },
@@ -251,6 +251,8 @@ it('members directly read their exact original Sessions without navigating and o
   await act(async () => app.container.querySelector<HTMLElement>(`.mote-cooperation--threads [data-mote-member="${neighborAgent.id}"]`)?.closest('button')?.click())
   await wait(() => expect(app.container.querySelector('.mote-cooperation--threads .mote-session-conversation')?.textContent).toContain('小脏手的原完整回复'))
   expect(useAppStore.getState().tabs).toBe(tabs)
+  const observe = vi.mocked(api.conversation.observeConversation)
+  await wait(() => expect(observe.mock.calls.some(([input]) => input.agentSessionId === neighborAgent.id)).toBe(true))
   const originalReader = app.container.querySelector('.mote-cooperation--threads .mote-session-conversation')
   await act(async () => useAppStore.setState({ tabs: Object.fromEntries(Object.entries(tabs).filter(([id]) => id !== 'second-member-tab' && id !== 'neighbor-tab')) }))
   await wait(() => expect(app.container.querySelectorAll('.mote-cooperation--threads [data-mote-member]')).toHaveLength(0))
@@ -265,13 +267,256 @@ it('members directly read their exact original Sessions without navigating and o
   await act(async () => next.closest<HTMLButtonElement>('button')!.click())
   await wait(() => expect(app.container.querySelector('.mote-cooperation--threads .mote-conversation-browser__pane:not([hidden]) [data-mote-session-conversation]')?.getAttribute('data-mote-session-conversation')).toBe(JSON.stringify({ hostId: 'local', agentSessionId: otherId })))
   await wait(() => expect(app.container.querySelector('.mote-cooperation--threads .mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
-  const observe = vi.mocked(api.conversation.observeConversation), observations = await Promise.all(observe.mock.results.filter(result => result.type === 'return').map(result => result.value).map(promise => Promise.resolve(promise).catch(() => null)))
+  await wait(() => expect(observe.mock.calls.some(([input]) => input.agentSessionId === otherId)).toBe(true))
+  const observations = await Promise.all(observe.mock.results.filter(result => result.type === 'return')
+    .map(result => Promise.resolve(result.value).catch(() => null)))
   expect(observations.filter(handle => handle?.agentSessionId === neighborAgent.id).length).toBeGreaterThan(0)
   expect(observations.filter(handle => handle?.agentSessionId === neighborAgent.id).every(handle => handle!.closed.aborted)).toBe(true)
   expect(observations.some(handle => handle?.agentSessionId === otherId && !handle.closed.aborted)).toBe(true)
   await selectMoteThreadCategory(app.container, 'work')
   expect(observations.filter(handle => handle?.agentSessionId === otherId).every(handle => handle!.closed.aborted)).toBe(true)
   expect(useAppStore.getState().tabs).toBe(tabs); expect(useAppStore.getState().agentComposerDrafts).toBe(drafts); unchanged()
+})
+
+it('wide member reading keeps the directory and exact focus while observing only the chosen original', async () => {
+  installMotePlacement()
+  const secondId = 'other-visible-member'
+  const second = moteAgent(secondId, moteTopics[0]!.id)
+  const secondTab = {
+    ...createWorkbenchTab('other-visible-tab', { kind: 'agent', phase: 'attached', workspaceId: scratchWorkspace.id,
+      regionId: 'other-visible-region', sessionId: secondId }, '复核原计划'),
+    topicId: moteTopics[0]!.id
+  }
+  const originalBodies = new Map([[neighborAgent.id, '第一位成员的原答复'], [secondId, '第二位成员的原答复']])
+  for (const [id, body] of originalBodies) {
+    const transcriptPath = join(core.root, id + '.jsonl'), nativeId = 'native-' + id
+    await writeFile(transcriptPath, jsonl([{ type: 'assistant', uuid: id + '-reply', sessionId: nativeId,
+      message: { role: 'assistant', content: body } }]))
+    await core.store.compareAndSwap(null, { ...core.session, agentSessionId: id, run: { runId: 'original-run-' + id },
+      nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: nativeId, transcriptPath } })
+  }
+  await act(async () => useAppStore.setState(state => ({
+    sessions: [...state.sessions, second],
+    tabs: { ...state.tabs, [secondTab.id]: secondTab },
+    layouts: { ...state.layouts, [scratchWorkspace.id]: addTab(state.layouts[scratchWorkspace.id]!, 'mote-group', secondTab.id) },
+    agentComposerDrafts: { ...state.agentComposerDrafts, [neighborAgent.id]: '原成员未发送草稿' }
+  })))
+  const { tabs, sessions, layouts, agentComposerDrafts } = useAppStore.getState()
+  expect(agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
+  expect(agentComposerDrafts[neighborAgent.id]).toBe('原成员未发送草稿')
+  const metadata = await core.store.readMetadata(neighborAgent.id)
+  const transcriptPath = join(core.root, neighborAgent.id + '.jsonl')
+  const originalTranscript = await readFile(transcriptPath, 'utf8')
+
+  let width = 1060
+  const observers = new Map<Element, ResizeObserverCallback>()
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(node: Element) { if (node.classList.contains('mote-conversation-browser')) observers.set(node, this.callback) }
+    unobserve(node: Element) { observers.delete(node) }
+    disconnect() {
+      for (const [node, callback] of observers) if (callback === this.callback) observers.delete(node)
+    }
+  })
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect)
+    .mockImplementation(function (this: HTMLElement) { return new DOMRect(0, 0, this.classList.contains('mote-conversation-browser') ? width : 1060, 700) })
+  const reads = vi.mocked(api.conversation.readAgentConversation)
+  const watch = vi.mocked(api.conversation.observeConversation)
+  const recordedReads = () => reads.mock.calls.filter(([input]) => originalBodies.has(input.agentSessionId))
+  const watches = async () => (await Promise.all(watch.mock.results.filter(result => result.type === 'return')
+    .map(result => Promise.resolve(result.value).catch(() => null)))).flatMap(handle => handle && originalBodies.has(handle.agentSessionId) ? [handle] : [])
+  const visiblePane = () => app.container.querySelector<HTMLElement>('.mote-cooperation--threads:not([hidden]) .mote-conversation-browser__pane:not([hidden])')
+  await selectMoteThreadCategory(app.container, 'members')
+  const browser = app.container.querySelector<HTMLElement>('.mote-cooperation--threads:not([hidden]) .mote-conversation-browser')!
+  const list = browser.querySelector<HTMLElement>('[aria-label="对话列表"]')!
+  const row = (id: string) => list.querySelector<HTMLElement>(`[data-mote-member="${id}"]`)!.closest<HTMLButtonElement>('button')!
+  const back = () => browser.querySelector<HTMLButtonElement>('[data-mote-reader-back]:not([hidden])')
+  expect(browser.dataset.layout).toBe('split')
+  expect(list.hidden).toBe(false)
+  expect(browser.textContent).toContain('选择一条对话以阅读')
+  expect(visiblePane()).toBeNull()
+  expect(recordedReads()).toHaveLength(0)
+  expect(await watches()).toHaveLength(0)
+
+  list.scrollTop = 68
+  const firstRow = row(neighborAgent.id), secondRow = row(secondId)
+  firstRow.focus()
+  await moteClick(firstRow)
+  await wait(() => expect(visiblePane()?.textContent).toContain(originalBodies.get(neighborAgent.id)))
+  const firstReader = visiblePane()!
+  expect(firstReader.querySelector('[data-mote-session-conversation]')?.getAttribute('data-mote-session-conversation'))
+    .toBe(JSON.stringify({ hostId: 'local', agentSessionId: neighborAgent.id }))
+  expect(firstRow.getAttribute('aria-current')).toBe('page')
+  expect(list.hidden).toBe(false)
+  expect(list.scrollTop).toBe(68)
+  expect(document.activeElement).toBe(firstRow)
+  expect(back()).toBeNull()
+  expect(recordedReads().length).toBeGreaterThan(0)
+  expect(recordedReads().every(([input]) => input.hostId === 'local' && input.agentSessionId === neighborAgent.id)).toBe(true)
+  await wait(() => expect(watch.mock.calls.some(([input]) => input.agentSessionId === neighborAgent.id)).toBe(true))
+  const firstWatches = (await watches()).filter(handle => handle.agentSessionId === neighborAgent.id)
+  expect(firstWatches.some(handle => !handle.closed.aborted)).toBe(true)
+
+  secondRow.focus()
+  await moteClick(secondRow)
+  await wait(() => expect(visiblePane()?.textContent).toContain(originalBodies.get(secondId)))
+  expect(secondRow.getAttribute('aria-current')).toBe('page')
+  expect(document.activeElement).toBe(secondRow)
+  expect(list.scrollTop).toBe(68)
+  expect(firstWatches.every(handle => handle.closed.aborted)).toBe(true)
+  await wait(() => expect(watch.mock.calls.some(([input]) => input.agentSessionId === secondId)).toBe(true))
+  const secondWatches = (await watches()).filter(handle => handle.agentSessionId === secondId)
+  expect(secondWatches.some(handle => !handle.closed.aborted)).toBe(true)
+  expect(visiblePane()?.textContent).not.toContain(originalBodies.get(neighborAgent.id))
+
+  const resize = observers.get(browser)!
+  expect(resize).toBeTypeOf('function')
+  await act(async () => {
+    width = 410
+    resize([], {} as ResizeObserver)
+  })
+  expect(browser.dataset.layout).toBe('stack')
+  expect(list.hidden).toBe(true)
+  expect(visiblePane()?.textContent).toContain(originalBodies.get(secondId))
+  const activeBack = visiblePane()!.querySelector<HTMLButtonElement>('[data-mote-reader-back]')!
+  await moteClick(activeBack)
+  await wait(() => expect(document.activeElement).toBe(secondRow))
+  expect(list.hidden).toBe(false)
+  expect(list.scrollTop).toBe(68)
+  expect(secondRow.getAttribute('aria-current')).toBe('page')
+  expect(secondWatches.every(handle => handle.closed.aborted)).toBe(true)
+  await moteClick(firstRow)
+  expect(visiblePane()).toBe(firstReader)
+  await wait(() => expect(visiblePane()?.textContent).toContain(originalBodies.get(neighborAgent.id)))
+  await selectMoteThreadCategory(app.container, 'work')
+  const hiddenWatches = await watches()
+  expect(hiddenWatches.length).toBeGreaterThan(0)
+  expect(hiddenWatches.every(handle => handle.closed.aborted)).toBe(true)
+  await selectMoteThreadCategory(app.container, 'members')
+  expect(visiblePane()).toBe(firstReader)
+  expect(firstRow.getAttribute('aria-current')).toBe('page')
+  expect(list.scrollTop).toBe(68)
+  expect(visiblePane()?.textContent).toContain(originalBodies.get(neighborAgent.id))
+  expect(useAppStore.getState().tabs).toBe(tabs)
+  expect(useAppStore.getState().layouts).toBe(layouts)
+  expect(useAppStore.getState().sessions).toBe(sessions)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(agentComposerDrafts)
+  expect(await core.store.readMetadata(neighborAgent.id)).toEqual(metadata)
+  await expect(readFile(transcriptPath, 'utf8')).resolves.toBe(originalTranscript)
+  unchanged()
+})
+
+it('rotation reads only the exact saved range of each former Main tenure, even for the same Session', async () => {
+  const identity = { hostId: 'local', moteId: moteTopics[0]!.id }
+  const session = { hostId: 'local', agentSessionId: core.session.agentSessionId }
+  const reference = { hostId: 'local', sessionId: core.session.agentSessionId, displayWorkspaceId: scratchWorkspace.id,
+    groupId: 'retained-history-group', tabId: 'retained-history-tab', regionId: 'retained-history-region' }
+  const native = (id: string, content: string) => ({
+    type: 'user', uuid: id, sessionId: 'native-main', message: { role: 'user', content }
+  })
+  const firstBody = '只属于第一段主对话的请求', secondBody = '只属于第二段主对话的请求', afterBoth = '轮转以后同一会话中的工作'
+  const before = (await core.client.conversationCheckpoint(session)).checkpoint
+  await appendFile(core.path, jsonl([native('first-tenure-input', firstBody)]))
+  const between = (await core.client.conversationCheckpoint(session)).checkpoint
+  await appendFile(core.path, jsonl([native('second-tenure-input', secondBody)]))
+  const through = (await core.client.conversationCheckpoint(session)).checkpoint
+  await appendFile(core.path, jsonl([native('after-both-input', afterBoth)]))
+  type MainSource = Extract<MoteDialoguePage['links'][number], { kind: 'main' }>
+  const period = (id: string, sequence: number, range: NonNullable<MainSource['period']>['range']): MainSource => ({
+    kind: 'main', identity, operationId: 'handoff-' + id, associatedAt: sequence, sequence, roleRevision: id, reference,
+    range: 'whole-session',
+    file: { resource: { ...target.expectedResource, zoneId: target.zoneId, zonePath: moteTopics[0]!.directoryPath, path: 'MOTE.md' }, revision: 'original-role-file' },
+    period: { id, roleRevision: id, reference, startedAt: sequence * 1000, endedAt: sequence * 2000,
+      start: { kind: 'selection', operationId: 'selected-' + id },
+      end: { kind: 'manual-takeover', operationId: 'handoff-' + id }, range }
+  })
+  const first = period('first-tenure', 1, { kind: 'bounded', after: before, through: between })
+  const second = period('second-tenure', 2, { kind: 'bounded', after: between, through })
+  const live = period('original-role', 3, { kind: 'bounded', after: through, through: null })
+  live.period = { ...live.period!, endedAt: null, end: null }
+  const unfinished = period('unfinished-tenure', 4, { kind: 'unconfirmed', issue: '原退任回执未确认' })
+  unfinished.period = { ...unfinished.period!, endedAt: null, end: null }
+  const source = vi.mocked(api.moteDialogue.read), readOriginal = source.getMockImplementation()!
+  const older = { identity, incarnation: 'original-work-links', selection: '["main",null,null]', throughSequence: 4, beforeSequence: 2 }
+  source.mockImplementation(async input => {
+    const reading = await readOriginal(input)
+    return input.kind === 'main' ? { ...reading, links: input.cursor ? [first] : [unfinished, live, second], throughSequence: 4,
+      next: input.cursor ? null : older } : reading
+  })
+  const reads = vi.mocked(api.conversation.readAgentConversation)
+  const changes = vi.mocked(api.conversation.readConversationChanges)
+  const observe = vi.mocked(api.conversation.observeConversation)
+  const forOriginal = () => changes.mock.calls.filter(([input]) => input.agentSessionId === session.agentSessionId)
+  const noLiveReads = () => {
+    expect(reads.mock.calls.filter(([input]) => input.agentSessionId === session.agentSessionId)).toHaveLength(0)
+    expect(observe.mock.calls.filter(([input]) => input.agentSessionId === session.agentSessionId)).toHaveLength(0)
+  }
+  const visibleRotationRow = (id: string) => [...app.container.querySelectorAll<HTMLElement>('[data-mote-period]')]
+    .find(row => row.dataset.motePeriod === id && !row.closest('[hidden]') && Boolean(row.closest('button') || row.querySelector('button')))
+  const rowButton = (id: string) => {
+    const row = visibleRotationRow(id)
+    return row?.closest<HTMLButtonElement>('button') ?? row?.querySelector<HTMLButtonElement>('button') ?? null
+  }
+  const visibleReader = () => [...app.container.querySelectorAll<HTMLElement>('.mote-conversation__earlier')]
+    .find(node => !node.closest('[hidden]'))
+  await selectMoteThreadCategory(app.container, 'rotation')
+  await wait(() => expect(rowButton('second-tenure')).toBeTruthy())
+  expect(visibleRotationRow('original-role')).toBeUndefined()
+  expect(visibleRotationRow('unfinished-tenure')).toBeUndefined()
+  expect(visibleRotationRow('first-tenure')).toBeUndefined()
+  expect(source.mock.calls.some(([input]) => input.kind === 'main' && JSON.stringify(input.target) === JSON.stringify(target))).toBe(true)
+  expect(forOriginal()).toHaveLength(0)
+  noLiveReads()
+
+  const more = [...app.container.querySelectorAll<HTMLButtonElement>('button')].find(button => !button.closest('[hidden]') && /更早/.test(button.textContent ?? ''))!
+  await moteClick(more)
+  await wait(() => expect(rowButton('first-tenure')).toBeTruthy())
+  expect(source.mock.calls.some(([input]) => input.kind === 'main' && input.cursor?.beforeSequence === older.beforeSequence)).toBe(true)
+  expect(forOriginal()).toHaveLength(0)
+
+  await moteClick(rowButton('first-tenure')!)
+  await wait(() => expect(forOriginal().length + reads.mock.calls.filter(([input]) => input.agentSessionId === session.agentSessionId).length).toBeGreaterThan(0))
+  noLiveReads()
+  await wait(() => expect(visibleReader()?.textContent).toContain(firstBody))
+  const firstReader = visibleReader()!
+  expect(firstReader.textContent).not.toContain(secondBody)
+  expect(firstReader.textContent).not.toContain(afterBoth)
+  expect(firstReader.textContent).not.toContain('我在飞书里的原问题')
+  const firstReads = forOriginal()
+  expect(firstReads.length).toBeGreaterThan(0)
+  expect(firstReads.every(([input]) => input.hostId === 'local' && JSON.stringify(input.checkpoint) === JSON.stringify(before) &&
+    JSON.stringify(input.through) === JSON.stringify(between))).toBe(true)
+  const back = () => visibleReader()!.closest('[data-mote-conversation-pane]')!.querySelector<HTMLButtonElement>('[data-mote-reader-back]')!
+  await moteClick(back())
+  const realChanges = changes.getMockImplementation()!
+  let pendingRead: AbortSignal | undefined
+  changes.mockImplementationOnce((input, options) => {
+    expect(input).toMatchObject({ ...session, checkpoint: between, through })
+    const signal = options?.signal
+    if (!signal) throw Error('The original tenure read requires a cancellable request')
+    pendingRead = signal
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+  })
+  await moteClick(rowButton('second-tenure')!)
+  await wait(() => expect(pendingRead).toBeDefined())
+  await moteClick(back())
+  expect(pendingRead?.aborted).toBe(true)
+  changes.mockImplementation(realChanges)
+  await moteClick(rowButton('second-tenure')!)
+  await wait(() => expect(visibleReader()?.textContent).toContain(secondBody))
+  expect(visibleReader()?.textContent).not.toContain(firstBody)
+  expect(visibleReader()?.textContent).not.toContain(afterBoth)
+  const secondReads = forOriginal().slice(firstReads.length)
+  expect(secondReads.length).toBeGreaterThan(0)
+  expect(secondReads.every(([input]) => input.hostId === 'local' && JSON.stringify(input.checkpoint) === JSON.stringify(between) &&
+    JSON.stringify(input.through) === JSON.stringify(through))).toBe(true)
+  noLiveReads()
+  await moteClick(back())
+  await moteClick(rowButton('first-tenure')!)
+  expect(visibleReader()).toBe(firstReader)
+  expect(firstReader.textContent).toContain(firstBody)
+  expect(forOriginal()).toHaveLength(firstReads.length + secondReads.length)
+  unchanged()
 })
 
 it('narrow private reading takes one row click and returns directly to its original selected list', async () => {

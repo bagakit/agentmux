@@ -49,6 +49,32 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
   })
   const facts = () => read(bridge + '.facts()')
   const drafts = state => ({ agentDrafts: state.agentDrafts, drafts: state.drafts })
+  const checkSplit = async (item, reply) => {
+    await until(`(${pane})?.innerText.includes(${quote(reply)}) && ${list}`)
+    assert.equal(await read(`(${row(item)}).getAttribute('aria-current')`), 'page')
+    assert.equal(await read(`(${pane}).querySelector('header strong').textContent`), item.title)
+    assert.equal(await read(`Boolean(${back})`), false)
+    const area = await read(`(()=>{
+      const a=(${list}).getBoundingClientRect(), b=(${pane}).getBoundingClientRect()
+      const panel = (${list}).closest('.mote-threads-panel'), selected = ${row(item)}
+      const category = panel.querySelector('.mote-thread-directory [aria-current="page"]')
+      const filled = node => !['transparent','rgba(0, 0, 0, 0)'].includes(getComputedStyle(node).backgroundColor)
+      return { listRight:a.right, left:b.left, right:b.right, viewport:innerWidth, width:b.width,
+        heights:[a.height,b.height], panelHeight:panel.clientHeight, selected:filled(selected)||filled(selected.parentElement),
+        category:!category.getClientRects().length || filled(category),
+        panes:[...document.querySelectorAll('${threads} [data-mote-conversation-pane]')].filter(${visible}).length }
+    })()`)
+    assert.ok(area.listRight <= area.left + 1 && area.width >= 320 && area.right <= area.viewport + 1 && area.panes === 1,
+      'The selected reader occupies the right column: ' + quote(area))
+    assert.ok(area.heights.every(height => height >= area.panelHeight - 4), 'Both columns fill the usable height: ' + quote(area))
+    assert.ok(area.selected && area.category, 'Selected category and conversation have visible fills: ' + quote(area))
+  }
+  const selectSplit = async (item, reply, opener = row(item)) => {
+    const before = await facts()
+    await click(opener)
+    await checkSplit(item, reply)
+    assert.deepEqual((await facts()).selection, before.selection)
+  }
   const selectReader = async (item, reply, opener = row(item)) => {
     await click(opener)
     await until(`(${pane})?.innerText.includes(${quote(reply)}) && document.activeElement===${back}`)
@@ -88,9 +114,9 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
     await until(row(sources))
     await exactRows(research, writing, sources, archive)
     await until(`(${row(research)}).innerText.includes(${quote(originalProject)})`)
-    await selectReader(research, sample.reply)
+    await size('dark', 1180, 820)
+    await selectSplit(research, sample.reply)
     await capture('threads-original-reader-after-restart-dark-wide')
-    await returnToRow(research)
     result.restored = { inputAtEntry: atEntry, ...await facts(), persistedInputs: await read(bridge + '.persistedDrafts()'), priorPid: seed.pid }
     return
   }
@@ -114,9 +140,24 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
   await view('threads-without-promotion-light-wide')
   const category = name => element('[data-thread-category="' + name + '"]')
   assert.deepEqual(await read(`[...document.querySelectorAll('.mote-thread-directory [data-thread-category]')].filter(${visible}).map(e=>e.dataset.threadCategory)`),
-    ['members', 'group', 'handson', 'external-group', 'external-direct', 'work'])
+    ['members', 'promotion', 'rotation', 'initiated', 'group', 'handson', 'external-group', 'external-direct', 'work'])
+  assert.deepEqual(await read(`[...document.querySelectorAll('.mote-thread-directory__label > span')].filter(${visible}).map(e=>e.textContent)`),
+    ['自我', '外部交互', '记录'])
+  assert.deepEqual(await read(`[...document.querySelectorAll('[data-thread-directory-group="self"] button > span')].filter(${visible}).map(e=>e.textContent)`),
+    ['全部成员', '晋升', '轮转', '自行发起', '参与 Club', 'Hands-on'])
+  assert.equal(await read(`Boolean(${pane})`), false)
   await click(category('group'))
   await until(element('.mote-threads-panel[data-thread-view="group"]'))
+  const club = element('[data-mote-conversation-choice="original-club"]')
+  const clubReader = element('[data-mote-conversation-pane="original-club"]')
+  await until(club)
+  await click(club)
+  await until(`(${clubReader})?.innerText.includes(${quote(archiveReply)}) && ${club}`)
+  assert.ok(await read(`(${clubReader}).getBoundingClientRect().left >= (${club}).getBoundingClientRect().right`))
+  await capture('threads-club-light-wide')
+  await click(category('handson'))
+  await until(`(${element('.mote-handson-threads__empty')})?.innerText.includes('还没有项目会话')`)
+  await capture('threads-hands-on-light-wide')
   await click(category('members'))
   await until(row(research))
 
@@ -137,10 +178,77 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
   assert.match(await read(`(${crossGroup})?.title`), /打开 Writing/)
   assert.doesNotMatch(await read(`(${row(research)}).innerText`), /晋升接手/)
   await view('threads-grouped-light-wide')
+  result.step = 'Open each original source directly from the Self group'
+  await click(category('promotion'))
+  await until(row(research))
+  await exactRows(research)
+  await selectSplit(research, sample.reply)
+  await view('threads-promotion-light-wide')
+  await click(category('initiated'))
+  await until(row(sources))
+  await exactRows(writing, sources)
+  await selectSplit(writing, sample.writingReply)
+  await view('threads-initiated-light-wide')
+  await click(category('rotation'))
+  const period = element(choiceSelector + ':has([data-mote-period-reason="manual-takeover"])')
+  const historical = element('[data-mote-history-reader]')
+  await until(period)
+  await click(period)
+  await until(`(${historical})?.innerText.includes('消息边界')`)
+  await capture('threads-rotation-light-wide')
+  await click(button('打开原 Agent 对话', `(${historical})`))
+  await until(`(${historical})?.innerText.includes(${quote(archiveReply)})`)
+  await click(button('返回这段历史', `(${historical})`))
+  await until(`(${historical})?.innerText.includes('消息边界')`)
+  result.step = 'Read both external categories in place'
+  for (const [id, generation, reply] of [['external-group', 'review-room', sample.writingReply], ['external-direct', 'review-direct', sourcesReply]]) {
+    await click(category(id))
+    const source = element(choiceSelector + ':has([data-mote-chat-generation="' + generation + '"])')
+    await until(source)
+    const selection = (await facts()).selection
+    await click(source)
+    const reader = element('.mote-private-source__pane [data-mote-conversation-pane]')
+    await until(`(${reader})?.innerText.includes(${quote(reply)}) && ${source}`)
+    assert.ok(await read(`(${reader}).getBoundingClientRect().left >= (${source}).getBoundingClientRect().right`))
+    assert.deepEqual((await facts()).selection, selection)
+    await capture('threads-' + id + '-light-wide')
+  }
+  await click(category('members'))
+  await until(row(sources))
+  await exactRows(research, writing, sources, archive)
+
+  result.step = 'Keep the directory and original reader in the same workface across selection, search and resize'
+  await selectSplit(research, sample.reply)
+  await view('threads-reading-light-wide')
+  await selectSplit(writing, sample.writingReply, crossGroup)
+  await selectSplit(sources, sourcesReply)
+  await read(`window.originalThreadPane=${pane};true`)
+  await writeSearch(originalProject)
+  await until(`(${row(research)}) && ! (${row(sources)})`)
+  await exactRows(research)
+  assert.equal(await read(`window.originalThreadPane===${pane}`), true)
+  await writeSearch('')
+  await until(row(sources))
   await size('dark', 1180, 820)
+  await checkSplit(sources, sourcesReply)
   await view('threads-grouped-dark-wide')
+  await size('dark', 720, 740)
+  await checkSplit(sources, sourcesReply)
+  await until(element('.mote-thread-directory__picker'))
+  await view('threads-reading-dark-medium')
   await size('light', 420, 740)
+  await until(back)
+  assert.equal(await read(`window.originalThreadPane===${pane}`), true)
+  await click(back)
+  await until(`! (${pane}) && document.activeElement===${row(sources)}`)
   await view('threads-grouped-light-narrow')
+  await click(element('.mote-thread-directory__picker'))
+  await until(element('[role="option"][data-value="rotation"]'))
+  assert.deepEqual(await read(`[...document.querySelectorAll('.mote-thread-directory__menu [role=option]')].filter(${visible}).map(e=>e.dataset.value)`),
+    ['members', 'promotion', 'rotation', 'initiated', 'group', 'handson', 'external-group', 'external-direct', 'work'])
+  await capture('threads-categories-light-narrow')
+  await key('Escape')
+  await until(`! (${element('[role="option"][data-value="rotation"]')})`)
   await size('dark', 420, 740)
   await view('threads-grouped-dark-narrow')
   await selectReader(writing, sample.writingReply, crossGroup)
@@ -179,7 +287,7 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
   await until(disclosure(writing))
   await click(disclosure(writing))
   await until(`(${disclosure(writing)})?.getAttribute('aria-expanded')==='true' && ${row(sources)}`)
-  await size('dark', 332, 380)
+  await size('dark', 332, 320)
   await read(`(${row(archive)}).scrollIntoView({ block: 'end' })`)
   const originalScroll = await read(`(${list}).scrollTop`)
   assert.ok(originalScroll > 0, 'The short directory actually scrolled to an original member')
@@ -198,6 +306,16 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
   await view('threads-returned-to-original-row-dark-narrow-short')
   assert.equal(readingFit.mainActionLines, 1, 'The main conversation action stays on a single line')
   assert.ok(readingFit.focusClearance > 0, 'The last row clears the compact launcher when restoring keyboard focus')
+  await click(element('.mote-thread-directory__picker'))
+  const lastOption = element('[role="option"][data-value="work"]')
+  await until(lastOption)
+  await read(`(${lastOption}).scrollIntoView({block:'end'})`)
+  await pause(160)
+  assert.ok(await read(`(()=>{const el=${lastOption}, rect=el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2))})()`))
+  await capture('threads-categories-end-dark-narrow-short')
+  await key('Escape')
+  await until(`! (${lastOption})`)
   await size('dark', 420, 740)
 
   result.step = 'Open the original workface without resetting the Session or durable input'
