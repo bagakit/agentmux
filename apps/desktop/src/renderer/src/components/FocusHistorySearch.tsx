@@ -7,7 +7,7 @@ import { ConversationMessage } from '@agentmux/client-ui/components/Conversation
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { focusHistoryHitKey, type FocusHistoryHit, type useFocusHistorySearch } from '../lib/use-focus-history-search'
-import { highlightSearchText } from '../lib/focus-search-highlight'
+import { highlightSearchRanges } from '../lib/focus-search-highlight'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
@@ -60,7 +60,7 @@ const Hit = memo(function Hit({ hit, query, caseSensitive, scoped, open, onExpan
  const record = useMemo(() => projectConversationRecords({ agentSessionId: hit.reference.agentSessionId, executionHostId: hit.reference.hostId,
   ...(hit.nativeSource ? { historyPage: { agentSessionId: hit.reference.agentSessionId, source: hit.nativeSource, items: [item as AgentSessionHistoryItem], nextCursor: null } }
    : { timeline: { agentSessionId: hit.reference.agentSessionId, revision: 0, items: [item as AgentTimelineItem] } }) })[0], [hit])
- const { parts, answer, text, at, excerpt, start } = useMemo(() => historyHitExcerpt(hit, query, caseSensitive, record), [hit, query, caseSensitive, record])
+ const { parts, answer, text, at, excerpt, start, ranges } = useMemo(() => historyHitExcerpt(hit, query, caseSensitive, record), [hit, query, caseSensitive, record])
  const showExcerpt = query || !['tool-call', 'tool-result', 'lifecycle', 'reasoning'].includes(kind)
  const title = ('toolName' in item && item.toolName) || ('title' in item && item.title.trim())
  const source = hit.reference.source === 'native' ? 'Native history' : 'Captured'
@@ -75,7 +75,7 @@ const Hit = memo(function Hit({ hit, query, caseSensitive, scoped, open, onExpan
      <strong>{scoped ? kindName : currentName || hit.reference.agentSessionId}</strong>
      <small>{scoped ? (!showExcerpt && title) || source : `${currentName ? 'Current name · ' : ''}${hostName} · ${kindName}`}</small>
     </span>
-    {showExcerpt && (excerpt || at < 0) ? <span className="focus-history-hit__excerpt">{at < 0 ? 'Matches original stored text' : <>{start ? '…' : ''}{highlightSearchText(excerpt, query, caseSensitive)}{text.length > start + 320 ? '…' : ''}</>}</span>
+    {showExcerpt && (excerpt || at < 0) ? <span className="focus-history-hit__excerpt">{at < 0 ? 'Matches original stored text' : <>{start ? '…' : ''}{highlightSearchRanges(excerpt, ranges)}{text.length > start + excerpt.length ? '…' : ''}</>}</span>
      : showExcerpt && title && <span className="focus-history-hit__excerpt">{title}</span>}
    </span>
   </summary>

@@ -6,17 +6,22 @@ export function highlightSearchText(text: string, needle: string | undefined, ca
   const haystack = caseSensitive ? text : text.toLocaleLowerCase()
   const target = caseSensitive ? needle : needle.toLocaleLowerCase()
   if (!target || haystack.length !== text.length) return text
+  const ranges: [number, number][] = []
+  for (let at = haystack.indexOf(target); at >= 0; at = haystack.indexOf(target, at + target.length)) {
+    ranges.push([at, at + target.length])
+  }
+  return highlightSearchRanges(text, ranges)
+}
+
+export function highlightSearchRanges(text: string, ranges: readonly [number, number][]): ReactNode {
+  if (!ranges.length) return text
   const parts: ReactNode[] = []
   let offset = 0
-  while (offset < text.length) {
-    const found = haystack.indexOf(target, offset)
-    if (found < 0) {
-      parts.push(text.slice(offset))
-      break
-    }
-    if (found > offset) parts.push(text.slice(offset, found))
-    parts.push(<mark key={found} className="focus-search-highlight">{text.slice(found, found + target.length)}</mark>)
-    offset = found + target.length
+  for (const [start, end] of ranges) {
+    if (start > offset) parts.push(text.slice(offset, start))
+    parts.push(<mark key={start} className="focus-search-highlight">{text.slice(start, end)}</mark>)
+    offset = end
   }
-  return parts.length > 1 || (parts.length === 1 && typeof parts[0] !== 'string') ? parts : text
+  if (offset < text.length) parts.push(text.slice(offset))
+  return parts
 }

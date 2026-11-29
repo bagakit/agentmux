@@ -4,7 +4,7 @@ import type { ConversationItemRef } from '@agentmux/core/conversation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { focusHistoryHitKey, useFocusHistorySearch, type FocusHistoryHit } from '../lib/use-focus-history-search'
 import { historyHitExcerpt } from '../lib/history-hit-excerpt'
-import { highlightSearchText } from '../lib/focus-search-highlight'
+import { highlightSearchRanges } from '../lib/focus-search-highlight'
 import { OriginalConversationRecord } from './RecallOriginalRecord'
 import '../styles/conversation-history-find.css'
 
@@ -20,7 +20,7 @@ const timeGroup = (hit: FocusHistoryHit) => JSON.stringify([hit.reference.source
 const Result = memo(function Result({ hit, query, select, showId }: {
   hit: FocusHistoryHit; query: string; showId: boolean; select(value: Selected): void
 }) {
-  const { excerpt, at, start, text } = historyHitExcerpt(hit, query, false)
+  const { excerpt, at, start, text, ranges } = historyHitExcerpt(hit, query, false)
   const item = hit.entry.item
   const stamp = timeOf(hit)
   const source = hit.reference.source === 'native' ? '原生历史' : '会话记录'
@@ -32,7 +32,7 @@ const Result = memo(function Result({ hit, query, select, showId }: {
     select({ reference: ref, routeHostId: hit.reference.hostId, returnFocus: event.currentTarget })
   }} title={item.id}>
     <span className="conversation-history-find__meta"><strong>{label}{showId && <code>{item.id}</code>}</strong><span>{source}{stamp === undefined ? '' : ' · ' + new Date(stamp).toLocaleString()}</span></span>
-    <span className="conversation-history-find__excerpt">{at < 0 ? '原记录中的文字匹配' : <>{start > 0 && '…'}{highlightSearchText(excerpt, query, false)}{start + excerpt.length < text.length && '…'}</>}</span>
+    <span className="conversation-history-find__excerpt">{at < 0 ? '原记录中的文字匹配' : <>{start > 0 && '…'}{highlightSearchRanges(excerpt, ranges)}{start + excerpt.length < text.length && '…'}</>}</span>
   </button></li>
 })
 
