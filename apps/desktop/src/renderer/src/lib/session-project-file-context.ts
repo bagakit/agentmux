@@ -86,7 +86,7 @@ export function createSessionProjectFileContextSelector(sessionId: string, origi
     const navigationTabs = workbenchNavigationTabs(state.tabs)
     // Runtime clocks, status and unrelated timelines do not alter a file resource.
     // Return before walking layout/Workspace metadata or serializing the result.
-    const inputs = [state.config, state.localHome, ids, goal, graph, navigationTabs, state.layouts,
+    const inputs = [state.config, state.localHome, ids, goal?.projectId, graph, navigationTabs, state.layouts,
       state.spaceZoneBindings, state.spatialRequests, state.scratchTopicSnapshots,
       state.topicCategories, state.projectGroups, session?.id, session?.kind,
       session?.hostId, session?.control.hostId, session?.workspacePath, session?.control.run.runId,

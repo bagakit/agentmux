@@ -16,7 +16,9 @@ export type CurrentGoalFact = {
   nextAction?: string
 }
 export type CurrentDemandFact = { state: 'current' | 'ambiguous' | 'unconfirmed'; goals: readonly CurrentGoalFact[] }
-let previousGoals: Readonly<Record<string, Goal>> | undefined
+type Goals = Readonly<Record<string, Goal>>
+let previousGoals: Goals | undefined
+const edits = new WeakMap<Goals, { before: WeakRef<Goals>; ids: readonly string[] }>()
 const index = new Map<string, CurrentDemandFact>()
 const contributions = new Map<string, { goal: Goal; targets: Map<string, CurrentGoalFact> }>()
 const byTarget = new Map<string, Map<string, CurrentGoalFact>>()
@@ -75,7 +77,7 @@ function replace(goalId: string, goal: Goal | undefined): void {
 }
 
 /** Initial/business snapshots can change several Goals; unchanged original objects need no projection. */
-export function currentDemandIndex(goals: Readonly<Record<string, Goal>>): ReadonlyMap<string, CurrentDemandFact> {
+export function currentDemandIndex(goals: Goals): ReadonlyMap<string, CurrentDemandFact> {
   if (goals !== previousGoals) {
     for (const id of contributions.keys()) if (!goals[id]) replace(id, undefined)
     for (const [id, goal] of Object.entries(goals)) replace(id, goal)
@@ -85,8 +87,15 @@ export function currentDemandIndex(goals: Readonly<Record<string, Goal>>): Reado
 }
 
 /** The original producer names its affected Goals; transient observations never scan unrelated work. */
-export function updateCurrentDemandIndex(before: Readonly<Record<string, Goal>>, after: Readonly<Record<string, Goal>>, goalIds: readonly string[]): void {
+export function updateCurrentDemandIndex(before: Goals, after: Goals, goalIds: readonly string[]): void {
   currentDemandIndex(before)
   for (const id of goalIds) replace(id, after[id])
   previousGoals = after
+  edits.set(after, { before: new WeakRef(before), ids: goalIds })
+}
+
+/** Only the producer's exact immutable edit can narrow a Store notification. */
+export function changedDemandIds(before: Goals, after: Goals): readonly string[] | undefined {
+  const edit = edits.get(after)
+  return edit?.before.deref() === before ? edit.ids : undefined
 }

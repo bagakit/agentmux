@@ -1,8 +1,9 @@
-import { goalDiscussionSessionBindings } from '@agentmux/host/goal-discussion-bindings'
+import { goalDiscussionSessionBindings, readGoalDiscussionBinding } from '@agentmux/host/goal-discussion-bindings'
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { configValuesEqual } from '../../../shared/config-edit'
 import { composerDraftEditOwner } from './composer-draft-edits'
+import { changedDemandIds } from './goal-current-work'
 import { directReceiptEdit } from './notification-read-identity'
 import { rendererPerformance } from './renderer-performance'
 import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationSettings } from './session-presentation'
@@ -19,7 +20,7 @@ type State = ReturnType<typeof useAppStore.getState>
 const sharedFacts = {
   composer: ['config', 'scratchTopicSnapshots', 'providerCatalogsByHost', 'lastActiveFileByWorkspace'],
   sessionPane: ['config', 'workbenchSaveWarning', 'scratchTopicSnapshots', 'providerCatalogsByHost',
-    'localHome', 'demands', 'layouts', 'spaceZoneBindings', 'spatialRequests', 'topicCategories', 'projectGroups'],
+    'localHome', 'layouts', 'spaceZoneBindings', 'spatialRequests', 'topicCategories', 'projectGroups'],
   reactions: ['config'],
   avatar: [],
   workbenchTab: ['layouts', 'config', 'scratchTopicSnapshots'],
@@ -43,7 +44,7 @@ const sessionFactsByKind = {
 } as const satisfies Record<ConsumerKind, readonly (typeof sessionFacts[number])[]>
 type ConsumerFacts<K extends ConsumerKind> = Pick<State,
   typeof sharedFacts[K][number] | typeof sessionFactsByKind[K][number] | 'sessions' | 'recoveryCandidates' |
-  (K extends 'sessionPane' ? 'tabs' | 'sessionNameMetadata' | 'conversationRevealIntent' | 'regionDerivedActionRequest' |
+  (K extends 'sessionPane' ? 'tabs' | 'demands' | 'sessionNameMetadata' | 'conversationRevealIntent' | 'regionDerivedActionRequest' |
     'runtimeEndpointWarnings' | typeof navigationFacts[number] :
     K extends 'workbenchTab' ? 'tabs' | 'sessionNameMetadata' :
     K extends 'noticeReceipts' ? 'noticeReadReceipts' : never)>
@@ -179,6 +180,25 @@ function notify(current: State, previous: State): void {
   }
   const graph = currentCoreSpatialGraph(), beforeGraph = observedGoalGraph
   observedGoalGraph = graph
+  if (graph && panesByRegion.size && previous.demands !== current.demands) {
+    const addDiscussion = (id: string) => {
+      // Missing and explicitly unassigned (null) produce different file contexts.
+      if (previous.demands[id]?.projectId === current.demands[id]?.projectId) return
+      let binding
+      try { binding = readGoalDiscussionBinding(graph, id) } catch { return } // The recipient index also excludes malformed bindings.
+      if (binding?.recipient.kind !== 'agent') return
+      const { tabId, regionId, recipient } = binding
+      for (const scope of panesByRegion.get(regionId) ?? []) {
+        if (scope.pane?.tabId !== tabId) continue
+        const session = sessionPresentationById(current.sessions).get(scope.sessionIds[0]!)
+        if (session?.kind === 'agent' && session.control.hostId === recipient.hostId &&
+          session.control.agentSessionId === recipient.agentSessionId) changed.add(scope)
+      }
+    }
+    const ids = changedDemandIds(previous.demands, current.demands)
+    if (ids) ids.forEach(addDiscussion)
+    else changedKeys(previous.demands, current.demands, addDiscussion)
+  }
   if (graph?.resources !== beforeGraph?.resources) {
     const before = sessionPresentationById(previous.sessions), after = sessionPresentationById(current.sessions)
     for (const id of scopesBySession.keys()) {
