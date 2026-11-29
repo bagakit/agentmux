@@ -470,6 +470,22 @@
       "types": "./dist/public-rpc-schedules.d.ts",
       "import": "./dist/public-rpc-schedules.js"
     },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "import": "./dist/errors.js"
+    },
+    "./agent-fork": {
+      "types": "./dist/public-agent-fork.d.ts",
+      "import": "./dist/public-agent-fork.js"
+    },
+    "./durable-write": {
+      "types": "./dist/durable-write.d.ts",
+      "import": "./dist/durable-write.js"
+    },
+    "./storage-recovery": {
+      "types": "./dist/storage-recovery.d.ts",
+      "import": "./dist/storage-recovery.js"
+    },
     "./agent-session-recovery": {
       "types": "./dist/agent-session-recovery.d.ts",
       "import": "./dist/agent-session-recovery.js"
