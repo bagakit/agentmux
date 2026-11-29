@@ -10,6 +10,8 @@ examples:
 
 # Goal roles and requests
 
+The `entry` parameter points to the [Goal module](../guides/modules/goal.md).
+
 ## role
 
 ~~~text

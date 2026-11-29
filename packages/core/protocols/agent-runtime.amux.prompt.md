@@ -10,6 +10,8 @@ examples:
 
 # Agent startup and resume
 
+The `goal` parameter points to the [Goal module](../guides/modules/goal.md).
+
 ## request
 
 ~~~text

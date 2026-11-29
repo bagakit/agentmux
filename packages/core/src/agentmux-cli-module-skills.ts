@@ -1,36 +1,22 @@
 import { guideIndex, guideSharedModuleCommandContract } from './generated/agentmux-guides.js'
 import { AGENTMUX_CLI_COMMANDS, type AgentMuxCliCommand } from './agentmux-cli-commands.js'
 import { moduleSkillCommand } from './agentmux-cli-guide-commands.js'
-import { agentMuxPmoPlaybook } from './agentmux-pmo-playbook.js'
-import { AGENTMUX_GOAL_SKILL_ENTRY } from './goal-role-guidance.js'
+import { goalRoleGuidance } from './goal-role-guidance.js'
 import { AGENTMUX_PROTOCOL_CATALOG } from './amux-protocol.js'
 import { guideText } from './guide-text.js'
 import { GUIDE_DOCUMENTS, MODULE_GUIDES } from './generated/agentmux-guides-index.js'
 
-interface ModuleDefinition {
-  summary: string
-  roles: string
-  when: string
-  guide: string
+const definitions: Readonly<Record<string, typeof MODULE_GUIDES[keyof typeof MODULE_GUIDES]>> = MODULE_GUIDES
+const commands = new Map(AGENTMUX_CLI_COMMANDS.map(command => ['command:' + command.method, command]))
+
+// Listing modules only needs metadata. Resolve facts when the selected document requests them.
+function guideFact(key: string): string | undefined {
+  if (key === 'goal-manager-context') return goalRoleGuidance({ role: 'manager' })
+  if (key === 'protocol-catalog') return AGENTMUX_PROTOCOL_CATALOG.map(entry =>
+    `- ${entry.title} (${entry.id}, ${entry.form})\n  ${entry.description}`).join('\n')
+  const command = commands.get(key)
+  return command && `amux ${command.method.replaceAll('.', ' ')}${command.usage ? ' ' + command.usage : ''}`
 }
-
-const commandFacts = Object.fromEntries(AGENTMUX_CLI_COMMANDS.map(command => [
-  'command:' + command.method,
-  `amux ${command.method.replaceAll('.', ' ')}${command.usage ? ' ' + command.usage : ''}`
-]))
-
-const moduleGuideFacts: Readonly<Record<string, string>> = {
-  ...commandFacts,
-  'goal-skill-entry': AGENTMUX_GOAL_SKILL_ENTRY,
-  'protocol-catalog': AGENTMUX_PROTOCOL_CATALOG.map(entry => `- ${entry.title} (${entry.id}, ${entry.form})\n  ${entry.description}`).join('\n')
-}
-
-/** Markdown owns guidance; module names and availability follow the executable registry. */
-const definitions: Readonly<Record<string, ModuleDefinition>> = Object.fromEntries(Object.entries(MODULE_GUIDES).map(([root, definition]) => [root, {
-  ...definition,
-  // guideText owns diagnostics when a required original fact is absent.
-  guide: guideText(definition.guide, key => moduleGuideFacts[key]!)
-}]))
 
 export interface AgentMuxCliModule {
   root: string
@@ -60,12 +46,11 @@ export function agentMuxCliModuleCatalog(): readonly AgentMuxCliModule[] {
 export function agentMuxModuleSkill(root: string): string | null {
   if (!agentMuxModuleSkillEntry(root)) return null
   const definition = definitions[root]!
-  return `---\nname: amux-${root}\ndescription: ${definition.summary}.\n---\n\n# ${root} module\n\nRoles: ${definition.roles}.\nRead when: ${definition.when}.\n\n${definition.guide}\n\n${guideText(guideSharedModuleCommandContract, { 'module-root': root })}`
+  return `---\nname: amux-${root}\ndescription: ${definition.summary}.\n---\n\n# ${root} module\n\nRoles: ${definition.roles}.\nRead when: ${definition.when}.\n\n${guideText(definition.guide, guideFact)}\n\n${guideText(guideSharedModuleCommandContract, { 'module-root': root })}`
 }
 
 export function agentMuxPlaybook(id: NonNullable<AgentMuxCliCommand['playbook']>) {
-  if (id === 'actions/mote-pmo') return agentMuxPmoPlaybook()
-  const document = guideText({ id, text: GUIDE_DOCUMENTS[id] }, key => moduleGuideFacts[key]!)
+  const document = guideText({ id, text: GUIDE_DOCUMENTS[id] }, guideFact)
   return { readOnly: true, format: 'markdown', document } as const
 }
 

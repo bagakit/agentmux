@@ -12,7 +12,7 @@ if (process.argv.slice(2).some(arg => arg !== '--check')) throw new Error('Usage
 // References to commands are already resolved in the original source file.
 // Readers can follow the same source/owner link without running the CLI.
 const directive = /\[([^\]\n]+)\]\(([^\s)]+) "amux:(include|generated)(?: ([a-z][a-z0-9:.-]*))?"\)/gu
-const generatedSlots = new Set(['module-directory', 'module-root', 'goal-skill-entry', 'self-context-verb', 'protocol-catalog',
+const generatedSlots = new Set(['module-directory', 'module-root', 'self-context-verb', 'protocol-catalog',
   'browser-capability-examples', 'browser-capability-directory', 'goal-manager-context'])
 function expand(id, stack = []) {
   const document = documents.get(id)

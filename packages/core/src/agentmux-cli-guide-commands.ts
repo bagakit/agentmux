@@ -19,6 +19,6 @@ export const AGENTMUX_CLI_PLAYBOOKS = [
   summary: string
 }[]
 
-export function moduleSkillCommand(root: string): string {
+export function moduleSkillCommand<Root extends string>(root: Root): `amux ${Root} --skill` {
   return `amux ${root} --skill`
 }

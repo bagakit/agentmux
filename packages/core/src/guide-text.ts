@@ -1,6 +1,6 @@
 import type { GuideDocument, GuideId, GuideSlots } from './generated/agentmux-guides.js'
 
-type Facts<Id extends GuideId> = Readonly<Record<GuideSlots[Id], string>> | ((key: GuideSlots[Id]) => string)
+type Facts<Id extends GuideId> = Readonly<Record<GuideSlots[Id], string>> | ((key: GuideSlots[Id]) => string | undefined)
 
 /** Build-owned Markdown projection; no filesystem, network or execution dependency. */
 export function guideText<Id extends GuideId>(document: GuideDocument<Id>,

@@ -1,8 +1,10 @@
+import { moduleSkillCommand } from './agentmux-cli-guide-commands.js'
 import { renderAmuxProtocol } from './amux-protocol.js'
 import { guideSharedGoalCommon, guideSharedGoalContract, guideSharedGoalExecutor, guideSharedGoalManager } from './generated/agentmux-guides.js'
 import { guideText } from './guide-text.js'
-/** Canonical Goal responsibility contract shared by module, handbook and input producers. */
-export const AGENTMUX_GOAL_SKILL_ENTRY = 'amux goal --skill'
+
+/** The public role and bootstrap templates accept the same local module entry. */
+export const AGENTMUX_GOAL_SKILL_ENTRY = /* @__PURE__ */ moduleSkillCommand('goal')
 
 export type GoalAgentRole = 'manager' | 'executor'
 
