@@ -79,7 +79,7 @@ export type AgentConversationReadPage = ConversationRef & { sourceHostId: string
 export type ConversationCheckpointPage = ConversationRef & { sourceHostId: string; scope: ConversationScope; checkpoint: ConversationCheckpoint; coverage: readonly ConversationSourceCoverage[] }
 /** Native position only; captured sources retain their current independent cut. Reading grants no sharing authority. */
 export type ConversationCheckpointInput = ConversationRef & { nativePosition?: 'beginning'; nativeSnapshot?: 'scope' | 'range'; nativeSource?: { providerId: string; nativeSessionId: string } }
-export type ConversationChangesInput = ConversationRef & { checkpoint: ConversationCheckpoint; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; source?: ConversationSourceRef; limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed' }
+export type ConversationChangesInput = ConversationRef & { checkpoint: ConversationCheckpoint; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; source?: ConversationSourceRef; refreshSources?: true; limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed' }
 export type ConversationChangesPage = AgentConversationReadPage & { checkpoint: ConversationCheckpoint; more: boolean; nativeRecoveryRange?: { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint } }
 export type ConversationWatchInput = ConversationRef & { view?: string; inputProjection?: 'committed' }
 export type ConversationViewReleaseInput = ConversationRef & { view: string }
@@ -387,7 +387,7 @@ export function parseConversationTimelineReadInput(value: unknown): Conversation
     ...(p.anchor === undefined ? {} : { anchor: parseConversationVersionedAnchor(p.anchor, ref) }), ...(p.inputProjection === 'committed' ? { inputProjection: p.inputProjection } : {}) }
 }
 export function parseConversationChangesInput(value: unknown): ConversationChangesInput {
-  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'checkpoint', 'through', 'recover', 'source', 'limit', 'cursor', 'maxBytes', 'view', 'processDetails', 'inputProjection'])
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'checkpoint', 'through', 'recover', 'source', 'refreshSources', 'limit', 'cursor', 'maxBytes', 'view', 'processDetails', 'inputProjection'])
   const ref = parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId })
   const checkpoint = parseConversationCheckpoint(p.checkpoint, ref)
   const originalView = typeof p.view === 'string' ? originalRelativeConversationView(p.view) : undefined
@@ -395,6 +395,8 @@ export function parseConversationChangesInput(value: unknown): ConversationChang
     return bad('Relative updates require the advertised accepted view and an ordinary changes read.', 'INVALID_CONTROL_REQUEST')
   if (p.inputProjection !== undefined && (p.inputProjection !== 'committed' || p.through !== undefined || p.recover !== undefined || p.view === undefined))
     return bad('Committed input projection requires an existing ordinary reading view.', 'INVALID_CONTROL_REQUEST')
+  if (p.refreshSources !== undefined && (p.refreshSources !== true || !originalView || p.source !== undefined || p.cursor !== undefined || checkpoint.frontier.cuts.length !== 2))
+    return bad('Refresh both original sources only on the first request of a relative live window.', 'INVALID_CONTROL_REQUEST')
   const recover = p.recover === undefined ? undefined : parseConversationCheckpoint(p.recover, ref)
   const through = p.through === undefined ? undefined : parseConversationCheckpoint(p.through, ref)
   const source = p.source === undefined ? undefined : parseConversationSource(p.source)
@@ -402,7 +404,7 @@ export function parseConversationChangesInput(value: unknown): ConversationChang
     return bad('A source-specific read must advance one original cut in its accepted live view.', 'INVALID_CONTROL_REQUEST')
   if (recover?.frontier.inputProjection || through?.frontier.inputProjection || checkpoint.frontier.inputProjection && (!p.view || recover || through))
     return bad('A committed reading cut requires its original view and cannot bound a frozen input range.', 'INVALID_CONTROL_REQUEST')
-  return { ...ref, checkpoint, ...(recover ? { recover } : {}), ...(through ? { through } : {}), ...(source ? { source } : {}),
+  return { ...ref, checkpoint, ...(p.refreshSources ? { refreshSources: true } : {}), ...(recover ? { recover } : {}), ...(through ? { through } : {}), ...(source ? { source } : {}),
     ...(p.inputProjection === 'committed' ? { inputProjection: p.inputProjection } : {}), ...options(p) }
 }
 export function parseConversationWatchInput(value: unknown): ConversationWatchInput {

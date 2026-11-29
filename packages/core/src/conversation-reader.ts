@@ -89,7 +89,7 @@ const LIVE_SPAN_RECORDS = 100
 type OpeningPage = { source: ConversationSourceRef; position: Position; loaded: LoadedBatch }
 type PendingOpening = { original: Promise<OpeningPage>; source: ConversationSourceRef; controller: AbortController; listeners: Set<() => void>; result?: OpeningPage }
 type SourceCut = ConversationFrontier['cuts'][number]
-type SourceDelta = { source: ConversationSourceRef; lower: SourceCut; controller: AbortController; capturedBudget?: number;
+type SourceDelta = { refresh?: true; source: ConversationSourceRef; lower: SourceCut; controller: AbortController; capturedBudget?: number;
   read: Promise<LoadedBatch>; ready(): LoadedBatch | undefined }
 type LiveChanges = { limit: number; remaining: SourceDelta[]; next: Map<ConversationSourceRef, SourceCut>; readers: number }
 type RelativeFrame = { update: ConversationRelativeUpdate; items: (ConversationUnit | ConversationBaseRange | ConversationGroupEntry)[] }
@@ -814,8 +814,8 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
 }
 
 function releaseLiveChanges(view: ReadingView, work = view.liveChanges) {
-  if (!work || view.liveChanges !== work) return
-  delete view.liveChanges
+  if (!work) return
+  if (view.liveChanges === work) delete view.liveChanges
   for (const source of work.remaining) source.controller.abort(new AgentMuxError('The original conversation catch-up ended.', 'AGENT_SESSION_HISTORY_CANCELLED'))
   for (const frame of view.snapshots.values()) if (frame.liveChanges?.work === work) delete frame.liveChanges
 }
@@ -828,7 +828,7 @@ function retainLiveChanges(view: ReadingView, consumed?: Snapshot['liveChanges']
   for (const [source, cut] of work.next) if (!cuts.some(value => same(value, cut))) work.next.delete(source)
   work.remaining = work.remaining.filter(source => {
     if (accepted?.sources.includes(source)) {
-      if (source.ready()?.batch.more) work.next.set(source.source, cuts.find(cut => cut.kind === source.source.kind)!)
+      if (source.refresh || source.ready()?.batch.more) work.next.set(source.source, cuts.find(cut => cut.kind === source.source.kind)!)
     } else if (cuts.some(cut => same(cut, source.lower))) return true
     source.controller.abort()
     return false
@@ -856,11 +856,24 @@ function liveBatchCanJoin(work: LiveChanges | undefined, limit: number, captured
 
 /** One live view owns these bounded reads. Response paging and an unrelated source's commit do not restart them. */
 function startLiveChanges(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, view: ReadingView,
-  limit: number, capturedBudget: number | undefined, supplemental: Readonly<Record<string, string>> | undefined): LiveChanges {
+  limit: number, capturedBudget: number | undefined, supplemental: Readonly<Record<string, string>> | undefined, refresh: boolean): LiveChanges {
   const lower = state.checkpoint!, coverage = view.accepted!.frame.batch.coverage
+  // A concurrent reader owns its original sample until its last response.
+  if (refresh && view.liveChanges?.readers) delete view.liveChanges
   if (view.liveChanges?.limit !== limit) releaseLiveChanges(view)
   const work = view.liveChanges ??= { remaining: [], limit, next: new Map(lower.scope.sources.map(source =>
     [source, lower.cuts.find(cut => cut.kind === source.kind)!])), readers: 0 }
+  if (refresh) {
+    // A previous partial delivery may have exhausted one source. Re-sample
+    // finished cuts, but let a slow read finish even under repeated wakes.
+    work.next.clear()
+    for (const source of lower.scope.sources) {
+      const pending = work.remaining.find(delta => delta.source.kind === source.kind && !delta.ready())
+      if (pending) pending.refresh = true
+      else work.next.set(source, lower.cuts.find(cut => cut.kind === source.kind)!)
+    }
+    work.remaining = work.remaining.filter(delta => !delta.ready())
+  }
   // Only the captured process projection uses this budget at its source.
   const captured = !work.readers && work.remaining.find(source => source.source.kind === 'captured')
   if (captured && captured.capturedBudget !== capturedBudget) {
@@ -874,11 +887,21 @@ function startLiveChanges(ref: ConversationRef, port: ConversationReaderPort, st
     for (const [source, cut] of work.next) {
       const controller = new AbortController()
       let ready: LoadedBatch | undefined
-      const read = changesBatch(ref, { ...port, signal: controller.signal }, { ...state, changeSource: source }, work.limit,
-        id => (orders ??= new Map(acceptedRows.map(record => [record.id, record.order]))).get(id), supplemental, coverage).then(result => { ready = result; return result })
-      void read.catch(() => {}) // Release may cancel this source before a caller attaches.
-      work.remaining.push({ source, lower: cut, controller, read, ready: () => ready,
-        ...(source.kind === 'captured' && capturedBudget !== undefined ? { capturedBudget } : {}) })
+      const sample = async (): Promise<LoadedBatch> => {
+        const result = await changesBatch(ref, { ...port, signal: controller.signal }, { ...state, changeSource: source }, work.limit,
+          id => (orders ??= new Map(acceptedRows.map(record => [record.id, record.order]))).get(id), supplemental, coverage)
+        // A sample started before the wake can be empty. Refresh it here
+        // instead of publishing an empty revision or waiting for its peer.
+        if (delta.refresh && sameLiveBatch(result, lower, coverage)) {
+          delete delta.refresh
+          return sample()
+        }
+        return ready = result
+      }
+      const delta: SourceDelta = { source, lower: cut, controller, read: sample(), ready: () => ready,
+        ...(source.kind === 'captured' && capturedBudget !== undefined ? { capturedBudget } : {}) }
+      void delta.read.catch(() => {}) // Release may cancel this source before a caller attaches.
+      work.remaining.push(delta)
     }
     work.next.clear()
   }
@@ -911,7 +934,7 @@ async function readLiveChanges(port: ConversationReaderPort, state: Cursor, view
     port.signal?.throwIfAborted()
     const native = ready.find(source => source.source.kind === 'native')?.ready()
     const captured = ready.find(source => source.source.kind === 'captured')?.ready()
-    const more = Boolean(native?.batch.more || captured?.batch.more) || ready.length < sources.length
+    const more = ready.length < sources.length || ready.some(source => source.refresh || source.ready()!.batch.more)
     const byKind = (kind: ConversationSourceRef['kind']) => kind === 'native' ? native : kind === 'captured' ? captured : undefined
     const loaded: LoadedBatch = { ...native, ...captured, rows: [...native?.rows ?? [], ...captured?.rows ?? []],
       batch: { ...native?.batch, ...captured?.batch, index: 0, offset: 0, after: state.position, more,
@@ -1490,6 +1513,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
   port.signal?.throwIfAborted()
   const ref = { hostId: input.hostId, agentSessionId: input.agentSessionId }
   const target = { ...ref, hostId: port.readHostId ?? ref.hostId }
+  const refreshSources = 'refreshSources' in input && input.refreshSources === true
   const relativeView = mode === 'changes' ? originalRelativeConversationView(input.view) : undefined
   const relativeCursor = originalRelativeConversationView(input.cursor)
   const ranges = conversationViewUpdatePrefix(mode === 'changes' ? relativeView : relativeCursor) === CONVERSATION_VIEW_RANGE_PREFIX
@@ -1611,7 +1635,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     }
     const requestKey = hash(JSON.stringify([mode, state.latest ? view.revision : state.viewRevision ?? view.revision, state.checkpoint, state.through, state.recover, state.changeSource,
       state.position, state.groupOffset, state.opening, state.anchor, state.pageIndex, state.sourcePages, state.availableSource, state.direction, state.latest, preserveCurrent, state.processDetails, state.ranges]))
-    if (!state.snapshotId) {
+    if (!state.snapshotId && !refreshSources) {
       const repeated = [...view.snapshots].find(([, snapshot]) => snapshot.requestKey === requestKey)
       if (repeated) { state.snapshotId = repeated[0]; state.batch = { index: 0, offset: 0 } }
     }
@@ -1727,8 +1751,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const limit = input.limit ?? 30
       const capturedBudget = state.processDetails ? input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES : undefined
       if (relativeView && !state.changeSource && !state.through && !state.recover && !pending && view.accepted &&
-          state.checkpoint?.cuts.length === 2 && state.scope.sources.length === 2 && liveBatchCanJoin(view.liveChanges, limit, capturedBudget)) {
-        liveWork = startLiveChanges(ref, port, state, view, limit, capturedBudget, supplemental)
+          state.checkpoint?.cuts.length === 2 && state.scope.sources.length === 2 && (refreshSources || liveBatchCanJoin(view.liveChanges, limit, capturedBudget))) {
+        liveWork = startLiveChanges(ref, port, state, view, limit, capturedBudget, supplemental, refreshSources)
         liveWork.readers++
       }
       const live = liveWork ? await readLiveChanges(port, state, view, liveWork) : undefined
@@ -2098,7 +2122,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
   } finally {
     if (liveWork) {
       liveWork.readers--
-      if (!liveWork.readers && (!delivered || !view.observers)) releaseLiveChanges(view, liveWork)
+      if (!liveWork.readers && (!delivered || !view.observers || view.liveChanges !== liveWork)) releaseLiveChanges(view, liveWork)
     }
     // Before the first response the caller has no release token. A failed new
     // read owns its own cleanup; failures on an existing view preserve that view.
@@ -2231,6 +2255,7 @@ export async function readRoutedConversation<I extends ConversationTimelineReadI
       signal?.throwIfAborted()
       if (sourceBudget < 4096) break
       const request = { ...forwarded.input, maxBytes: sourceBudget, ...(replay ? { cursor: replay } : {}) }
+      if (replay && 'refreshSources' in request) delete request.refreshSources
       if (replay && locatesGroup && 'record' in request) {
         // The replay already owns the located child and its exact offset.
         delete request.view
