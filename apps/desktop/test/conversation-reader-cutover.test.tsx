@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
-import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
+import { nativeHistoryFixture, seedUnrelatedHistory, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { useSessionUserMessages } from '../src/renderer/src/lib/session-user-messages'
@@ -560,43 +560,89 @@ it('actual Focus retains read Context frames and exact pinned versions while unr
   const baseline = useAppStore.getState(); closes.push(() => useAppStore.setState(baseline, true))
   const session = { ...composerSession(f.session.agentSessionId, 'claude'), control: { kind: 'agent' as const, hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run } }
   const another = { ...composerSession(secondSession.agentSessionId, 'claude'), control: { kind: 'agent' as const, hostId: 'local', agentSessionId: secondSession.agentSessionId, run: secondSession.run } }
-  const unread = composerSession('unread-context', 'claude')
+  const unread = composerSession(await seedUnrelatedHistory(f), 'claude')
   const nativeRaw = vi.spyOn(api.sessions, 'historyPage'), capturedRaw = vi.spyOn(api.sessions, 'timeline')
   vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
-  useAppStore.setState({ sessions: [session, another, unread], config: composerConfig, timelines: {}, tabs: {}, layouts: {}, agentNames: {}, agentComposerDrafts: { [session.id]: 'Original Focus draft' } })
-  const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
-  const { host, root } = mount(), inspect = vi.spyOn(f.client, 'readAgentConversation'), changes = vi.spyOn(f.client, 'readConversationChanges')
-  const render = (id: string, visible = true) => root.render(<RecentFocusTimeline contexts={contexts} entries={[]} currentSessionId={id} visible={visible} onSelect={() => { throw Error('Reading cannot navigate execution') }} />)
+  useAppStore.setState({ agentComposerDrafts: { [session.id]: 'Original Focus draft' } })
+  const contexts = await focusWorkTracks(f.client, [session, another, unread])
+  const { host, root } = mount(), inspect = vi.mocked(api.conversation.readAgentConversation), changes = vi.mocked(api.conversation.readConversationChanges)
+  const watches = vi.mocked(api.conversation.observeConversation)
+  expect(contexts.some(context => context.id === unread.id)).toBe(true)
+  const select = vi.fn(), selectContext = vi.fn()
+  const render = (id: string, visible = true) => root.render(<RecentFocusTimeline contexts={contexts} entries={[]} currentSessionId={id} visible={visible} onSelect={select} onSelectContext={selectContext} />)
   const count = () => Number(host.querySelector('[data-read-source-count]')?.getAttribute('data-read-source-count'))
+  const reading = (id: string) => projectionWork.accepted.filter(row => row.active && row.snapshot.agentSessionId === id).at(-1)?.inspect()
+  const settled = (id: string) => flush(() => {
+    const frame = reading(id)
+    expect(frame).toMatchObject({ loading: false, inFlight: false, dirty: false, error: null,
+      watch: { binding: false, bound: true, closed: false, windowId: frame?.snapshot?.window.id } })
+  })
   await act(async () => render(session.id))
-  await flush(() => expect(count()).toBe(1))
-  await flush(() => expect(changes).toHaveBeenCalled())
+  await settled(session.id)
+  expect(count()).toBe(1)
+  const resume = async () => {
+    const prior = reading(session.id)!.snapshot!
+    const heads = inspect.mock.calls.length, issued = changes.mock.calls.length, bound = watches.mock.calls.length
+    await act(async () => render(session.id))
+    await settled(session.id)
+    const request = changes.mock.calls[issued]![0]
+    expect(request).toMatchObject({ hostId: 'local', agentSessionId: session.id })
+    expect(originalRelativeConversationView(request.view) ?? request.view).toBe(prior.window.view)
+    expect(watches.mock.calls.slice(bound).map(([input]) => input)).toEqual([
+      { hostId: 'local', agentSessionId: session.id, view: prior.window.view }
+    ])
+    expect(reading(session.id)!.snapshot!.window.id).toBe(prior.window.id)
+    expect(inspect.mock.calls).toHaveLength(heads)
+  }
   await act(async () => render(another.id))
-  await flush(() => expect(count()).toBe(2))
-  await act(async () => render(session.id))
-  await flush(() => expect(inspect.mock.calls.at(-1)![0]).toMatchObject({ agentSessionId: session.id, view: expect.any(String) }))
+  await settled(another.id)
+  expect(count()).toBe(2)
+  await resume()
   const before = inspect.mock.calls.length + changes.mock.calls.length
   await act(async () => render(session.id, false))
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 120)) })
+  expect(reading(session.id)?.watch.bound).toBe(false)
   expect(inspect.mock.calls.length + changes.mock.calls.length).toBe(before)
-  await act(async () => render(session.id))
-  await flush(() => expect(inspect.mock.calls.length).toBeGreaterThan(before - changes.mock.calls.length))
-  await act(async () => { await Promise.allSettled([changes.mock.results.at(-1)?.value]); await new Promise(resolve => setTimeout(resolve, 80)) })
+  await resume()
+  expect(selectContext).not.toHaveBeenCalled()
   const marker = host.querySelector<HTMLButtonElement>('[data-message-raw-id="focus-original"]')!
   await act(async () => marker.click())
   await flush(() => expect(document.querySelector('[role="dialog"].recent-focus__message-preview')?.textContent).toContain('Focus original input'))
+  expect(selectContext).toHaveBeenCalledExactlyOnceWith(contexts.find(context => context.id === session.id && context.hostId === 'local'))
+  const body = document.querySelector('.recent-focus__message-preview .log-turn__body')!
+  const selection = window.getSelection()!, range = document.createRange()
+  range.selectNodeContents(body)
+  selection.removeAllRanges(); selection.addRange(range)
+  const selected = selection.toString()
+  expect(selected).toContain('Focus original input')
+  const later = 'Exact later version of the same original focus input'
   const bytes = host.querySelector('[data-read-bytes]')!.getAttribute('data-read-bytes'), changed = changes.mock.calls.length
-  await act(async () => { await appendFile(f.path, jsonl([row('focus-original', 'Exact later version of the same original focus input')])) })
-  await flush(() => expect(changes.mock.calls.length).toBeGreaterThan(changed))
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 120)) })
+  await act(async () => { await appendFile(f.path, jsonl([row('focus-original', later)])) })
+  await flush(() => {
+    expect(changes.mock.calls.length).toBeGreaterThan(changed)
+    expect(reading(session.id)?.pending).toBeTruthy()
+  })
+  expect(body.isConnected).toBe(true)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(selection.toString()).toBe(selected)
   expect(host.querySelector('[data-read-bytes]')!.getAttribute('data-read-bytes')).toBe(bytes)
   expect(document.querySelector('[role="dialog"].recent-focus__message-preview')?.textContent).toContain('Focus original input')
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close message"]')!.click())
-  await flush(() => expect(host.querySelector('[data-read-bytes]')!.getAttribute('data-read-bytes')).not.toBe(bytes))
-  expect(inspect.mock.calls.every(([input]) => input.agentSessionId !== unread.id)).toBe(true)
+  await flush(() => {
+    expect(host.querySelector('[data-read-bytes]')!.getAttribute('data-read-bytes')).not.toBe(bytes)
+    expect(reading(session.id)?.pending).toBeNull()
+    const frame = projectionWork.accepted.filter(row => row.active && row.snapshot.agentSessionId === session.id).at(-1)!
+    expect(frame.reading.historyPage?.items.find(item => item.id === 'focus-original')?.contentParts)
+      .toContainEqual(expect.objectContaining({ kind: 'text', text: later }))
+  })
+  for (const request of [inspect, changes, watches]) {
+    expect(request.mock.calls.map(([input]) => input.agentSessionId)).not.toContain(unread.id)
+  }
   expect(count()).toBe(2)
   expect(host.querySelector('[data-mounted-reader-count]')!.getAttribute('data-mounted-reader-count')).toBe('2')
   expect(nativeRaw).not.toHaveBeenCalled(); expect(capturedRaw).not.toHaveBeenCalled()
+  expect(select).not.toHaveBeenCalled()
+  expect(selectContext).toHaveBeenCalledOnce()
+  expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original Focus draft')
 })
 it('a replaced same-SID source epoch cannot revive a parked view by equal revision, and explicit refresh opens the new exact scope', async () => {
@@ -679,9 +725,9 @@ it('actual Focus consumes the same five-original unified inventory as Desktop an
   const session = { ...composerSession(f.session.agentSessionId, 'claude'), control: { kind: 'agent' as const, hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run } }
   vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
   const raw = [vi.spyOn(api.sessions, 'historyPage'), vi.spyOn(api.sessions, 'timeline')]
-  useAppStore.setState({ sessions: [session], config: composerConfig, timelines: {}, tabs: {}, layouts: {}, agentNames: {} })
-  const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts, { host, root } = mount()
-  await act(async () => root.render(<RecentFocusTimeline contexts={contexts} entries={[]} currentSessionId={session.id} onSelect={() => { throw Error('Reading cannot navigate execution') }} />))
+  const contexts = await focusWorkTracks(f.client, [session]), { host, root } = mount()
+  const select = vi.fn(), selectContext = vi.fn()
+  await act(async () => root.render(<RecentFocusTimeline contexts={contexts} entries={[]} currentSessionId={session.id} onSelect={select} onSelectContext={selectContext} />))
   await flush(() => {
     expect(host.querySelector('[data-native-record-count]')?.getAttribute('data-native-record-count')).toBe('2')
     expect(host.querySelector('[data-captured-record-count]')?.getAttribute('data-captured-record-count')).toBe('3')
@@ -689,6 +735,8 @@ it('actual Focus consumes the same five-original unified inventory as Desktop an
   const marker = host.querySelector<HTMLButtonElement>('[data-message-raw-id="' + original.native.id + '"]')!
   expect(marker).not.toBeNull(); await act(async () => marker.click())
   await flush(() => expect(document.querySelector('[role="dialog"].recent-focus__message-preview')?.textContent).toContain('ac700ed633'))
+  expect(select).not.toHaveBeenCalled()
+  expect(selectContext).toHaveBeenCalledExactlyOnceWith(contexts.find(context => context.id === session.id && context.hostId === 'local'))
   expect(raw.map(spy => spy.mock.calls.length)).toEqual([0, 0])
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
   expectAcceptedProjectionWork(f.session.agentSessionId, original)
