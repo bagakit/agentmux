@@ -1,0 +1,68 @@
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, expect, it } from 'vitest'
+import { getAmuxProtocolTemplate } from '../src/amux-protocol.js'
+import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
+import { runSourceObjectCli } from './helpers/source-object-cli.js'
+
+let root: string
+beforeAll(async () => { root = await mkdtemp(join(tmpdir(), 'amux-playbook-')) })
+afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }) })
+const run = (...args: string[]) => runSourceObjectCli(['--endpoint', 'unix:' + join(root, 'absent.sock'), ...args], objectCliEnvironment(root))
+const steps = {
+  extract: ['what did the Agent actually do', 'With only requests or plans'],
+  compare: ['If it already covers the lesson', 'the observation that would distinguish it'],
+  method: ['single-case evidence visibly limited', 'applicable conditions, concrete steps and failure'],
+  integrate: ['With no new value or no permission, leave the files unchanged'],
+  verify: ['read back the exact resource and saved version']
+}
+const stages: Record<string, string[]> = {
+  consolidate: Object.keys(steps), extract: ['extract', 'compare', 'method'],
+  learn: ['compare', 'integrate', 'verify'], dream: ['extract', 'compare', 'method', 'verify']
+}
+
+it('discovers only the requested knowledge procedure and returns its exact ordered stages offline', async () => {
+  const guide = await run('knowledge', '--skill')
+  const help = await run('knowledge', 'playbook', '--help')
+  expect(guide.code, guide.stderr).toBe(0)
+  expect(help.code, help.stderr).toBe(0)
+  expect(guide.stdout).toContain('link directly to its current owner')
+  expect(guide.stdout).toContain('A superseded draft cannot fill the gap')
+  for (const [name, expected] of Object.entries(stages)) {
+    for (const text of [guide.stdout, help.stdout]) expect(text).toContain('amux knowledge playbook ' + name)
+    const response = await run('knowledge', 'playbook', name)
+    expect(response.code, response.stderr).toBe(0)
+    const receipt = JSON.parse(response.stdout)
+    expect(receipt).toMatchObject({ ok: true, operation: 'knowledge.playbook.' + name, result: { readOnly: true, format: 'markdown' } })
+    const document = receipt.result.document as string
+    let previous = -1
+    for (const step of Object.keys(steps) as (keyof typeof steps)[]) {
+      const fragment = getAmuxProtocolTemplate('knowledge-consolidation', step)
+      expect(guide.stdout).not.toContain(fragment)
+      const active = expected.includes(step)
+      expect(document.split(fragment).length - 1, name + '/' + step).toBe(active ? 1 : 0)
+      for (const requirement of steps[step]) expect(document.includes(requirement)).toBe(active)
+      if (active) {
+        expect(document.indexOf(fragment)).toBeGreaterThan(previous)
+        previous = document.indexOf(fragment)
+      }
+    }
+    if (name === 'consolidate') {
+      expect(document).toContain('Update the relevant existing note when a conclusion changes')
+      expect(document).toContain('refresh its short index links')
+      expect(document).toContain('Do not mirror project files')
+    }
+  }
+  expect(await readdir(root)).toEqual([])
+}, 45000)
+
+it('rejects an unknown stage, extra input or a remote target for a local playbook', async () => {
+  for (const args of [['knowledge', 'playbook', 'unknown'], ['knowledge', 'playbook', 'learn', 'extra'],
+    ['--source-host', 'remote', 'knowledge', 'playbook', 'consolidate']]) {
+    const response = await run(...args)
+    expect(response.code).not.toBe(0)
+    expect(response.stdout + response.stderr).not.toContain('absent.sock')
+    if (args[0] === '--source-host') expect(response.stdout + response.stderr).toContain('INVALID_CLI_ARGUMENT')
+  }
+}, 30000)

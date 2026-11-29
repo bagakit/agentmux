@@ -1,6 +1,8 @@
 import { composeAgentPrompt } from '../../../packages/core/src/agent-outbound-message.js'
 import { parseAgentMuxMessagePrefix } from '../../../packages/core/src/agent-message-render.js'
 import { MOTE_SUPERVISION_GUIDANCE } from '../../../packages/core/src/mote/guidance.js'
+import { agentMuxPlaybook } from '../../../packages/core/src/agentmux-cli-module-skills.js'
+import { MOTE_INPUT_GUIDANCE } from '../../../packages/core/src/mote/input-source.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readFile, writeFile, stat, appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -45,6 +47,7 @@ function concreteWorkGuidance(value: string) {
     'In the existing `summary`, name the item',
     'On the next cycle, return to those original references',
     'Zero\nideas is a valid result',
+    'original Files revision/CAS or baseline-aware Note operation, then read back the same',
     'later Agent statement, not proof'
   ]) expect(value).toContain(text)
 }
@@ -87,11 +90,13 @@ it('the original managed FutureIntent freezes one actionable sentence and the ex
   expect(userContent).toContain('one useful authorized action')
   expect(userContent).not.toContain('\n')
   expect(systemContext).toContain(MOTE_SUPERVISION_GUIDANCE)
-  expect(systemContext).toContain('space mote dialogue supervision read --input -')
-  expect(systemContext).toContain('If no work can move forward, consider a useful new idea grounded in the original work.')
-  expect(systemContext).toContain('read it back only if it is worth keeping')
+  expect(systemContext).toContain('space mote dialogue supervision read --help')
+  expect(systemContext).toContain('amux mote playbook team')
+  const { hostId, workspaceId, workspacePath } = f.target.expectedResource
+  expect(systemContext).toContain('Original Mote Space: ' + f.target.spaceId)
+  expect(systemContext).toContain('Original Zone: ' + f.target.zoneId)
+  expect(systemContext).toContain(`Original resource: Host ${hostId}, Workspace ${workspaceId}, directory ${workspacePath}`)
   expect(systemContext!.length + userContent.length).toBeLessThan(1000)
-  expect(JSON.parse(systemContext!.split('\n').at(-1)!)).toEqual({ target: f.target })
   expect(parseAgentMuxMessagePrefix(composeAgentPrompt(userContent, systemContext).text)).toMatchObject({ declaredTrigger: 'heartbeat', body: '\n\n' + userContent })
   const customBody = 'Mote main heartbeat. Keep my original reminder.\n<amux:continue />'
   const { schedule: custom } = await manager.call('schedule.create', { target: { hostId: loop.hostId, agentSessionId: loop.agentSessionId, providerId: loop.providerId, workspacePath: loop.workspacePath },
@@ -109,14 +114,19 @@ it('the public Mote guide carries the follow-through into user-requested task re
   const f = await fixture()
   const guide = await runSourceObjectCli(['mote', '--skill'], objectCliEnvironment(f.root))
   expect(guide.code, guide.stderr).toBe(0)
-  concreteWorkGuidance(guide.stdout)
+  expect(guide.stdout).toContain('amux mote playbook team')
+  const team = await runSourceObjectCli(['mote', 'playbook', 'team'], objectCliEnvironment(f.root))
+  expect(team.code, team.stderr).toBe(0)
+  const procedure = agentMuxPlaybook('actions/mote-team').document
+  concreteWorkGuidance(procedure)
+  expect(JSON.parse(team.stdout).result.document).toBe(procedure)
   expect(guide.stdout).toContain('Record only what future work can use')
   expect(guide.stdout).toContain('For work the user asks you to do later, include the outcome they need')
   expect(guide.stdout).toContain('improve the method and save useful memory once the task is done')
   expect(f.writes).toEqual([])
 })
 
-it('public logical Main input archives the same guidance without changing the original human request', async () => {
+it('public logical Main input archives ordinary role guidance without changing the original human request', async () => {
   const f = await fixture()
   const dialogue = createHostMoteDialogue({ main: f.main, spatial: f.spatial, store: new MoteDialogueStore(join(f.root, 'guide-dialogue.sqlite')),
     clientForHost: host => { if (host !== 'local') throw Error('No remote owner in this private fixture'); return f.client } })
@@ -131,13 +141,20 @@ it('public logical Main input archives the same guidance without changing the or
     prompt: 'Continue the original bounded work.', expectedRun: { runId: 'run-primary' },
     admissionIntent: { kind: 'native-conversation' as const, source: { providerId: 'codex', nativeSessionId: 'primary-native' } }, execution: 'immediate' as const } }
   const submitted = await rpc.call('space.mote.dialogue.input.submit', request)
-  const inspected = await rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: request.input.operationId })
+  const inspect = () => rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: request.input.operationId })
+  await vi.waitFor(async () => {
+    expect((await inspect()).record?.admission?.intent).toBeTruthy()
+    expect(f.writes).toHaveLength(1)
+  }, { timeout: 10000 })
+  const inspected = await inspect()
   expect(inspected.route).toEqual(submitted.route)
   expect(inspected.route?.key).toEqual({ kind: 'prompt', agentSessionId: 'primary', expectedRun: { runId: 'run-primary' }, submissionId: request.input.operationId })
   expect(inspected.record).toMatchObject({ agentSessionId: 'primary', run: { runId: 'run-primary' } })
   expect(inspected.record?.admission?.intent?.message.userContent).toBe(request.input.prompt)
   const system = inspected.record!.admission!.intent!.message.systemContext!
-  expect(system).toContain(MOTE_SUPERVISION_GUIDANCE)
+  expect(system).toBe(MOTE_INPUT_GUIDANCE)
+  expect(system).toContain('amux mote --skill')
+  expect(system).not.toContain(MOTE_SUPERVISION_GUIDANCE)
   expect(system).not.toContain('## Continue the concrete work')
   expect(parseAgentMuxMessagePrefix(composeAgentPrompt(request.input.prompt, system).text)?.declaredTrigger).toBeUndefined()
   expect(f.writes).toHaveLength(1)

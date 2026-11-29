@@ -28,17 +28,16 @@ it.each(['extract', 'learn'] as const)('starts the actual %s producer task in th
     expect(JSON.parse(referenceLine.slice('Original operation and source: '.length))).toEqual({
       hostId: 'local', operationId: operation.operationId, ownerRuntimeId: operation.ownerRuntimeId, source: operation.source
     })
-    expect(task).toContain('what did the Agent actually do')
-    expect(task).toContain('With only requests or plans')
-    expect(task).toContain('the observation that would distinguish it')
+    expect(task).toContain('amux knowledge playbook extract')
+    expect(task).toContain('Keep the original knowledge read-only')
     expect(task).toContain('propose exact wording and its intended home')
     expect(task).toContain('what someone did and what they saw')
     expect(task).toContain('what the old practice missed')
     expect(task).toContain('where to find the draft')
     expect(task).toContain('amux agent --skill')
   } else {
-    expect(task).toContain('If it already covers the lesson')
-    expect(task).toContain('read back the exact resource and saved version')
+    expect(task).toContain('amux knowledge playbook learn')
+    expect(task).toContain('only the frozen, approved lesson')
   }
   expect(h.started[0].args).toContain(stored.initialInput!.prompt)
   expect((await h.store.loadTimeline(input.agentSessionId)).items.filter(item => item.kind === 'user_message')).toEqual([])

@@ -11,7 +11,7 @@ import { parseMoteDialogueResult } from '../../../packages/core/src/mote/dialogu
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands.js'
-import { agentMuxModuleSkill } from '../../../packages/core/src/agentmux-cli-module-skills.js'
+import { agentMuxModuleSkill, agentMuxPlaybook } from '../../../packages/core/src/agentmux-cli-module-skills.js'
 import { MOTE_INPUT_GUIDANCE } from '../../../packages/core/src/mote/input-source.js'
 import { MOTE_COORDINATION_ROLE } from '../src/mote-topic-model.js'
 import { createHostContent } from '../src/content-owner.js'
@@ -157,7 +157,9 @@ it('bounded schedule coverage is separate from the empty linked-page cursor', as
   expect(MOTE_INPUT_GUIDANCE).toContain('amux mote --skill')
   expect(MOTE_COORDINATION_ROLE).toContain('"$AGENTMUX_CLI" mote --skill')
   const guide = agentMuxModuleSkill('mote')!
-  expect(guide).toContain('arrangements.ownerHostId'); expect(guide).toContain('current-Main schedules only')
+  expect(guide).toContain('amux mote playbook team')
+  const team = agentMuxPlaybook('actions/mote-team').document
+  expect(team).toContain('arrangements.ownerHostId'); expect(team).toContain('current-Main schedules only')
 })
 
 it('confirmed unbound Main is not source failure and does not query another Session', async () => {

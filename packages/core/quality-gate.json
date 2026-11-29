@@ -80,6 +80,7 @@
     "native-read-policy": "packages/core/test/provider-hook-activation.test.ts",
     "passive-hook-load": "packages/core/test/launch-scoped-hook.test.ts",
     "input-correlation": "packages/core/test/performance-input-correlation.test.ts",
+    "knowledge-playbook": "packages/core/test/knowledge-playbook.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
     "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts",
     "native-input-listener-cost": "packages/core/test/native-listener-cost.test.ts",
@@ -131,6 +132,7 @@
       "native-read-policy",
       "passive-hook-load",
       "input-correlation",
+      "knowledge-playbook",
       "knowledge-consolidation",
       "native-input-listener-cost",
       "public-performance-observation",
@@ -214,5 +216,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "e31fb80b401d938e3ebf75e222bdd49213e555d7442b7a2543d82d632d25a4b8"
+  "revision": "f02edb99ffcc8e33f67dd8b65972ffbb9c4b1f8493e210eaed670f2188b4007f"
 }

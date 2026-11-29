@@ -21,13 +21,15 @@ it('delivers one short recall rule in daily Mote input and defers consolidation 
   expect(daily).toContain('Skip withdrawn methods')
   expect(daily).toContain('Respect read-only and proposal-only limits')
   expect(Buffer.byteLength(getAmuxProtocolTemplate('topic-context', 'mote-role'))).toBeLessThan(1800)
-  const guide = agentMuxModuleSkill('mote')
+  const guide = agentMuxModuleSkill('mote')!
+  expect(guide.length).toBeLessThan(16000)
+  expect(guide).toContain('amux knowledge playbook consolidate')
   for (const name of steps) {
     expect(daily).not.toContain(step(name))
-    expect(guide).toContain(step(name))
+    expect(guide).not.toContain(step(name))
   }
-  expect(guide).toContain('skip the duplicate')
-  expect(guide).toContain('With no new value or no permission, leave the files unchanged')
+  expect(guide).toContain('Do not scan the entire tree')
+  expect(guide).toContain('Follow that stage and its narrower authority')
   expect(await prepare(1)).not.toContain(step('recall'))
 })
 
@@ -35,9 +37,9 @@ it('separates the public proposal task from the exact approved Mote input withou
   const f = await learningPublicFixture()
   const prepared = await f.prepare()
   const extraction = (await f.store.readMetadata(prepared.proposer.agentSessionId))!.initialInput!.message.systemContext!
-  for (const name of ['extract', 'compare', 'method'] as const) expect(extraction).toContain(step(name))
+  expect(extraction).toContain('amux knowledge playbook extract')
+  for (const name of steps) expect(extraction).not.toContain(step(name))
   expect(extraction).toContain('Keep the original knowledge read-only')
-  expect(extraction).not.toContain(step('integrate'))
   const candidate = '限定原案例 {{binding}} [read](knowledge-consolidation.amux.prompt.md#recall "amux:include")'
   const proposed = await f.propose(prepared, candidate)
   const input = f.confirmation(proposed, f.targets[0]!)
@@ -49,23 +51,23 @@ it('separates the public proposal task from the exact approved Mote input withou
   expect(learning).toContain('Use the frozen Mote and original resource')
   expect(learning).toContain(candidate)
   expect(learning).toContain('only the frozen, approved lesson')
-  expect(learning).not.toContain(step('extract'))
-  for (const name of ['compare', 'integrate', 'verify'] as const) expect(learning).toContain(step(name))
+  expect(learning).toContain('amux knowledge playbook learn')
+  for (const name of steps) expect(learning).not.toContain(step(name))
 })
 
 it('resolves the official weekly Dreaming definition as candidate-only and leaves earlier references frozen', () => {
   const registry = new AgentMuxPluginRegistry([createBuiltInAgentMuxPlugin()])
   const catalog = registry.scheduleCatalog()
   const entry = catalog.find(item => item.reference.scheduleId === 'dreaming-rsi')!
-  expect(entry).toMatchObject({ source: 'official', reference: { version: '1.1.0' }, defaultTiming: { everyMs: 7 * 86400000 } })
-  expect(registry.scheduleDefinition({ ...entry.reference, version: '1.0.0' })).toBeUndefined()
+  expect(entry).toMatchObject({ source: 'official', reference: { version: '1.2.0' }, defaultTiming: { everyMs: 7 * 86400000 } })
+  for (const version of ['1.0.0', '1.1.0']) expect(registry.scheduleDefinition({ ...entry.reference, version })).toBeUndefined()
   expect(registry.scheduleDefinition({ ...entry.reference, digest: '0'.repeat(64) })).toBeUndefined()
   const prompt = registry.scheduleDefinition(entry.reference)!.prompt
   expect(prompt).toBe(getAmuxProtocolTemplate('official-schedules', 'dreaming-rsi'))
-  for (const name of ['extract', 'compare', 'method', 'verify'] as const) expect(prompt).toContain(step(name))
+  expect(prompt).toContain('amux knowledge playbook dream')
+  for (const name of steps) expect(prompt).not.toContain(step(name))
   expect(prompt).toContain('permits a candidate only')
   expect(prompt).toContain('why there is no candidate')
-  expect(prompt).not.toContain(step('integrate'))
   const weekly = catalog.find(item => item.reference.scheduleId === 'weekly-work-review')!
   expect(registry.scheduleDefinition(weekly.reference)!.prompt).not.toContain(step('extract'))
 })

@@ -13,6 +13,7 @@ export default defineConfig({
     'apps/host/test/agent-learning-platform-task.test.ts',
     'packages/core/test/amux-protocol-catalog.test.ts',
     'packages/core/test/amux-protocol-includes.test.ts',
+    'packages/core/test/knowledge-playbook.test.ts',
     'apps/desktop/test/mote-default-knowledge.test.ts'
   ] }
 })

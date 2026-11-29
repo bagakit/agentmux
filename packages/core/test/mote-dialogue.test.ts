@@ -29,7 +29,7 @@ import { parseAgentMuxMessagePrefix } from '../src/agent-message-render.js'
 import { defineRun } from '@ctxmux/sdk'
 import { serializeMoteQuickMode } from '../../../apps/host/src/mote-model.js'
 import { createMoteWorkThreadFixture, openMoteWorkThread } from './helpers/mote-work-thread.js'
-import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
+import { agentMuxModuleSkill, agentMuxPlaybook } from '../src/agentmux-cli-module-skills.js'
 import { agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { MOTE_COORDINATION_ROLE } from '../../../apps/host/src/mote-topic-model.js'
 import { createTakeoverOwnerFixture } from './helpers/takeover-owner.js'
@@ -267,9 +267,11 @@ it('work links require an open Dispatch owned by this Main; rejected association
 it('actual rendered Mote module and delivered startup/input guidance teach an optional original assignment-to-thread route', () => {
   const guide = agentMuxModuleSkill('mote')!
   expect(guide).toContain('Keep short questions')
-  expect(guide).toContain('message dispatch open --source-message MESSAGE_ID')
-  expect(guide).toContain('agent.initialMessageId')
-  expect(guide).toContain('space mote dialogue link --input -')
+  expect(guide).toContain('amux mote playbook team')
+  const team = agentMuxPlaybook('actions/mote-team').document
+  expect(team).toContain('message dispatch open --source-message MESSAGE_ID')
+  expect(team).toContain('agent.initialMessageId')
+  expect(team).toContain('space mote dialogue link --input -')
   expect(guide).toContain('Provider-native subagent')
   expect(agentMuxCommandHelp('space.mote.dialogue.link')).toContain('requires its original open Dispatch')
   expect(MOTE_COORDINATION_ROLE).toContain('proactively reuse a suitable member')
@@ -1057,7 +1059,7 @@ it('explicit main entry is discoverable through actual CLI and rejects managed-a
   const f=await fixture(),main=await f.main.readCurrentMoteMain(f.target),request=mainEntry(main,'entry-cli'),runtime=endedMainRuntime(f)
   const cli=async(args:string[],env:Record<string,string>,input?:unknown)=>await runSourceObjectCli(['--endpoint','unix://'+join(f.root,'dialogue.sock'),...args],objectCliEnvironment(f.root,env),input?JSON.stringify(input):'',30000,new URL('./fixtures/a2a-resumed-inbox/source-loader.mjs',import.meta.url))
   // Original Unix human transport: no Agent capability or environment impersonation.
-  const guide=await cli(['mote','--skill'],{})
+  const guide=await cli(['mote','playbook','main'],{})
   expect(guide.code,guide.stderr).toBe(0);expect(guide.stdout).toContain('space mote dialogue recovery ensure');expect(guide.stdout).toContain('space mote dialogue recovery inspect')
   const help=await cli(['space','mote','dialogue','recovery','ensure','--help'],{})
   expect(help.code,help.stderr).toBe(0);expect(help.stdout).toContain('expectedRoleRevision');expect(help.stdout).toContain('--input')

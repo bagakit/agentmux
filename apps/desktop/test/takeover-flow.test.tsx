@@ -117,11 +117,12 @@ async function expectTakeoverInput(operationId: string, task: 'initialize' | 'in
   expect(wire).toContain('Original Agent Session: ' + f.source.agentSessionId)
   if (task === 'ordinary') {
     expect(prompt).not.toContain('Destination Mote Space:')
-    expect(prompt).not.toContain('Compare with the closest existing entry')
+    expect(prompt).not.toContain('amux knowledge playbook')
   } else {
     expect(prompt).toContain('Destination Mote Space: ' + f.b.spaceId)
     expect(prompt).toContain((task === 'initialize' ? 'Destination home Zone: ' : 'Destination Zone: ') + f.b.zoneId)
-    expect(prompt).toContain('Compare with the closest existing entry')
+    expect(prompt).toContain('amux knowledge playbook consolidate')
+    expect(prompt).not.toContain('Compare with the closest existing entry')
     expect(prompt).toContain('MEMORY.md')
   }
   if (task === 'initialize') expect(prompt).toContain('Initialize this Mote')

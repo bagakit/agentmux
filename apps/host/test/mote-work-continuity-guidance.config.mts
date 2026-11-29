@@ -8,7 +8,7 @@ const root = resolve(import.meta.dirname, '../../..')
 export default defineConfig({ ...source, plugins: [...(source.plugins ?? []), {
   name: 'work-continuity-guidance-delivery', enforce: 'pre', transform(code, id) {
     const file = relative(root, id.split('?')[0]!)
-    if (!['apps/host/src/mote-presence.ts', 'packages/core/src/mote/input-source.ts', 'packages/core/src/mote/guidance.ts',
+    if (!['apps/host/src/mote-presence.ts', 'packages/core/src/agent-input-submit.ts', 'packages/core/src/mote/guidance.ts',
       'packages/core/src/generated/agentmux-guides.ts', 'apps/host/src/goal-runtime.ts'].includes(file)) return
     let loaded = code
     if (process.env.MOTE_GUIDANCE_MUTANT === 'heartbeat-disconnected' && file === 'apps/host/src/mote-presence.ts') {
@@ -16,15 +16,15 @@ export default defineConfig({ ...source, plugins: [...(source.plugins ?? []), {
       if (!code.includes(anchor)) throw Error('Missing heartbeat composition anchor')
       loaded = code.replace(anchor, "managedScheduleNote: 'untyped calendar context'")
     }
-    if (process.env.MOTE_GUIDANCE_MUTANT === 'skip-idea-review' && file === 'apps/host/src/mote-presence.ts') {
-      const anchor = /^  'If no work can move forward,.*',\n/m
-      if (!anchor.test(code)) throw Error('Missing original heartbeat idea guidance')
-      loaded = code.replace(anchor, '')
+    if (process.env.MOTE_GUIDANCE_MUTANT === 'skip-idea-review' && file === 'packages/core/src/generated/agentmux-guides.ts') {
+      const anchor = 'Zero\\nideas is a valid result'
+      if (!code.includes(anchor)) throw Error('Missing team idea guidance')
+      loaded = code.replaceAll(anchor, 'Create a new idea every time')
     }
-    if (process.env.MOTE_GUIDANCE_MUTANT === 'main-input-disconnected' && file === 'packages/core/src/mote/input-source.ts') {
-      const anchor = '+ "\\n\\n" + MOTE_SUPERVISION_GUIDANCE'
+    if (process.env.MOTE_GUIDANCE_MUTANT === 'main-input-disconnected' && file === 'packages/core/src/agent-input-submit.ts') {
+      const anchor = 'retained ?? MOTE_INPUT_GUIDANCE'
       if (!code.includes(anchor)) throw Error('Missing Main input composition anchor')
-      loaded = code.replace(anchor, '')
+      loaded = code.replace(anchor, "retained ?? ''")
     }
     if (process.env.MOTE_GUIDANCE_LOADED) appendFileSync(process.env.MOTE_GUIDANCE_LOADED, JSON.stringify({ file,
       original: createHash('sha256').update(code).digest('hex'), loaded: createHash('sha256').update(loaded).digest('hex'),

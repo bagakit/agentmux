@@ -194,6 +194,30 @@ describe('local progressive AgentMux module skills', () => {
     expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
   })
 
+  it('compiled playbooks keep procedures separate, resolve commands and stay local', async () => {
+    const mote = await run(['--endpoint', endpoint, 'mote', '--skill'])
+    expect(mote.code, mote.stderr).toBe(0)
+    for (const [rootName, name, duty] of [
+      ['mote', 'team', 'message dispatch open --source-message MESSAGE_ID'],
+      ['mote', 'group', '## Work in a built-in Group'],
+      ['mote', 'direct', '## Message another Mote privately'],
+      ['mote', 'main', 'amux space mote dialogue recovery ensure --input'],
+      ['mote', 'presence', 'amux space mote preferences read --input'],
+      ['knowledge', 'consolidate', 'Only within existing write permission']
+    ] as const) {
+      expect(mote.stdout).toContain('amux ' + rootName + ' playbook ' + name)
+      expect(mote.stdout).not.toContain(duty)
+      const read = await run(['--endpoint', endpoint, rootName, 'playbook', name])
+      expect(read.code, read.stderr).toBe(0)
+      const output = JSON.parse(read.stdout)
+      expect(output).toMatchObject({ ok: true, operation: rootName + '.playbook.' + name, result: { readOnly: true, format: 'markdown' } })
+      expect(output.result.document).toContain(duty)
+      expect(output.result.document).not.toContain('amux:generated')
+    }
+    expect(connections).toBe(0)
+    expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
+  }, 30000)
+
   it('actual compiled Mote skill and PMO manual retain cooperation, memory and delivery duties offline', async () => {
     const dead = `unix:${join(root, 'never-started.sock')}`
     // The live trap proves zero connections; the dead address also proves no reachable owner is needed.
@@ -206,10 +230,8 @@ describe('local progressive AgentMux module skills', () => {
         'existing discussions keep their earlier context', 'authorized secure storage path',
         'do not persist the secret', 'amux mote playbook pmo', 'amux goal --skill',
         'Keep MEMORY.md a short current index', 'reusable results in outcome/',
-        'refresh its short\nindex links', 'Update the relevant existing note when a conclusion changes',
-        'nothing useful changed, no extra note is needed',
-        'Fix the current task first', 'applicable conditions, concrete steps and failure',
-        'single-case evidence visibly limited', 'read the current linked original before applying it',
+        'Fix the current task first', 'amux knowledge playbook consolidate',
+        'read the current linked original before applying it',
         'narrow, correct or withdraw that same method', 'No useful method means no extra record',
         'global installed skills or permissions', 'amux notebook --skill',
         'create an ordinary Markdown note through Files', 'label a proposal',
