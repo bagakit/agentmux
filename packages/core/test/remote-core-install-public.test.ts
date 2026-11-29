@@ -38,7 +38,7 @@ it('compiled CLI discovers and calls the real saved Host install adapter, then r
   const help = await runCompiledObjectCli(['settings', 'hosts', '--help'], env)
   expect(help.code).toBe(0); expect(help.stdout).toContain('settings hosts install-check'); expect(help.stdout).toContain('settings hosts install-inspect'); expect(seen).toEqual([])
   for (const action of ['install-check', 'install', 'install-inspect']) {
-    const leaf = await runCompiledObjectCli(['settings', 'hosts', action, '--help'], env)
+    const leaf = await runCompiledObjectCli(['--help', 'settings', 'hosts', action], env)
     expect(leaf.code).toBe(0); expect(leaf.stdout).toContain('settings hosts ' + action)
   }
   const guide = await runCompiledObjectCli(['settings', '--skill'], env)

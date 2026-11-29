@@ -16,6 +16,7 @@ export function currentMote(now = Date.now()): Extract<SessionSnapshot, { kind: 
 }
 export function moteAppearanceSource(session = currentMote()) {
   const topic = moteTopics[1]!, workspace = moteConfig.workspaces[0]!, target = topicSpaceIconTarget(workspace, topic)
+  if (!target) throw new Error('Expected the fixture topic to have a space icon target')
   const state = { ...useAppStore.getState(), config: moteConfig, sessions: [session], tabs: {}, layouts: {},
     spaceZoneBindings: {}, spatialRequests: {}, timelines: {}, spaceObjectIcons: { [target.key]: DEFAULT_MOTE_FACE } }
   const catalog = spatialCatalog(state, [topic])

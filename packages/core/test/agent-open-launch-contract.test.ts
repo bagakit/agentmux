@@ -18,7 +18,7 @@ import type { AgentMuxHostAgentCreateInput } from '../src/client-contract.js'
 const cleanups: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanups.splice(0).reverse()) await close() })
 
-test('the actual target public Hosted creation codec carries both notes to the one Core launch outlet', async () => {
+test.each([true, false])('the public Hosted creation codec carries both notes and honors runtime guide=%s at the Provider outlet', async injectAgentMuxGuide => {
   const root = await mkdtemp(join(tmpdir(), 'amux-open-contract-')); cleanups.push(() => rm(root,{recursive:true,force:true}))
   const launches: Array<{ prompt: string | undefined; args: readonly string[] }> = []
   const provider = defineAgentProvider({ catalog: { id:'contract-provider', label:'Contract provider', executable:process.execPath,
@@ -32,7 +32,7 @@ test('the actual target public Hosted creation codec carries both notes to the o
   let core!: AgentMuxClient
   const executorPath = join(root,'executors.json')
   const args = ['--mode=wide', '--keep', 'literal value', '--', '--mode=literal data']
-  const executor = {label:'Original',providerId:provider.id,command:process.execPath,args,env:{},injectAgentMuxGuide:true}
+  const executor = {label:'Original',providerId:provider.id,command:process.execPath,args,env:{},injectAgentMuxGuide}
   await writeFile(executorPath, JSON.stringify({schema:'agentmux.host-executors.v1',runtimeId:'target-runtime',executors:{original:executor}}))
   const executors = new AgentMuxHostExecutorOwner({path:executorPath,runtimeId:'target-runtime',catalog:()=>core.catalog()})
   core = new AgentMuxClient({store:new AgentMuxMemoryAgentSessionStore(),providers:[provider],hostExecutorOwner:executors,
@@ -71,6 +71,9 @@ test('the actual target public Hosted creation codec carries both notes to the o
   expect(launches[1]!.args).toEqual(args)
   expect(launches[0]!.prompt).toContain('  Source context\n\n\n  Caller note\n')
   expect(launches[0]!.prompt).toContain(input.prompt)
+  expect(launches[0]!.prompt!.includes('"$AGENTMUX_CLI" whoami')).toBe(injectAgentMuxGuide)
+  expect(launches[0]!.prompt!.includes('--help MODULE ACTION')).toBe(injectAgentMuxGuide)
+  expect(launches[0]!.prompt).not.toContain('leaf --help')
   expect(hostAgentCreationIntent(input)).toBe(digest);expect(hostAgentCreationIntent({...input,sourceAgentMuxNote:'another source'})).not.toBe(digest)
   expect(start).not.toHaveBeenCalled()
 })

@@ -1,7 +1,6 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixturePath } from './helpers/fixture-values.js'
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
 import {
   composeAgentLaunchPrompt,
   composeAgentResumePrompt,
@@ -43,16 +42,6 @@ it('budgets whole optional sources against escaped final wire including all omis
 // 会诱发转义的用户原文：引号、尖括号、换行，甚至一个假的闭合信封标签。用户敲什么，Agent 就该
 // 收到什么——一个字节都不许被改写。放进 </amux> 正是为了证明我们不把用户文本当线协议去转义。
 const NASTY_USER = 'Fix <Parser> & say "done".\nLine two has </amux> and > < inside.'
-
-const clientCode = readFileSync(new URL('../src/client.ts', import.meta.url), 'utf8')
-
-function clientSlice(fromNeedle: string, toNeedle: string): string {
-  const start = clientCode.indexOf(fromNeedle)
-  const end = clientCode.indexOf(toNeedle, start + fromNeedle.length)
-  expect(start).toBeGreaterThanOrEqual(0)
-  expect(end).toBeGreaterThan(start)
-  return clientCode.slice(start, end)
-}
 
 describe('唯一出站出口 composeOutboundMessage', () => {
   it('AgentMux 自己的话进 <amux> 信封署名', () => {
@@ -273,20 +262,7 @@ describe('discuss 首条消息路径经同一出口', () => {
   })
 })
 
-describe('原启动、提交与无输入恢复的消费边界', () => {
-  // 保留启动的既有接线守护；恢复的真实消费由 Core recovery 测试覆盖，
-  // 这里直接检查无输入组合不额外生成启动引导。
-  it('createAgent 把 prompt / note 交给 composeAgentLaunchPrompt，note 走 amux 段', () => {
-    const create = clientSlice('async createAgent(', 'const launchOptionArgv =')
-    expect(create).toContain('composeAgentLaunchPrompt(')
-    expect(create).toContain('input.prompt')
-    expect(create).toContain('input.agentMuxNote')
-    // T-004 验收 #2：启动路径确实携带握手。握手随运行时引导进启动提示，而引导是否注入由这个 flag
-    // 决定——createAgent 必须把 input.injectAgentMuxGuide 透传给出口。把它写死成 false（即"把握手从
-    // 启动路径摘掉"）会让这条变红。
-    expect(create).toContain('input.injectAgentMuxGuide')
-  })
-
+describe('无输入恢复的消费边界', () => {
   it.each([undefined, '', ' \n'])('无输入恢复不为启动说明新增一轮（prompt=%j）', prompt => {
     expect(composeAgentResumePrompt(prompt)).toEqual({ text: '' })
   })
