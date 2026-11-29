@@ -26,7 +26,7 @@ export default defineConfig({ ...source, define: { ...source.define, __AGENTMUX_
       loaded = original.replace(saved, '[]')
     }
     if (handoffMutation === 'skip-transfer' && path === 'packages/core/src/public-rpc-service.ts') {
-      const stage = 'await this.transferTakeoverAutomation(report, request !== undefined, context)'
+      const stage = 'await this.transferTakeoverAutomation(report, advance !== undefined, context)'
       assert.equal(original.split(stage).length, 2)
       loaded = original.replace(stage, 'report')
     }

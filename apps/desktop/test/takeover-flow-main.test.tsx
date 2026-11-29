@@ -42,7 +42,7 @@ let automationPath: string
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
-  f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client }) {
+  f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: true, motePorts({ root, client }) {
     automationPath = join(root, 'automation.sqlite')
     automationStore = new ContinuousProgressLoopStore(automationPath)
     const execution = createGoalRuntime({ clients: () => [{ hostId: 'local', client }], checkIn: async () => {
@@ -122,6 +122,13 @@ function retained(): Extract<AgentOperationFeedback, { kind: 'takeover' }> {
   expect(operations).toHaveLength(1)
   return operations[0]!
 }
+// Wait for the first Main response, then check its actual phase and receipts without retrying a wrong result.
+async function firstTakeoverResult() {
+  await act(async () => {
+    await vi.waitFor(() => expect(retained().phase).not.toBe('pending'), { timeout: 10_000 })
+  })
+  return retained()
+}
 async function chooseTargetAndAgent(closeSource = false, transfer = false, sameWorkspace = transfer) {
   await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
   const checkbox = document.querySelector<HTMLInputElement>('[data-handoff-choice="close-original"] input')!
@@ -161,9 +168,10 @@ it('reads saved choices when opening Derive and freezes the choices confirmed th
   expect(transfer.checked).toBe(false)
   await vi.waitFor(() => expect(document.querySelector('button.agent-pick[data-executor-id="codex"]')).not.toBeNull())
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
-  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'))
-  expect(retained().takeoverSource.coreRequest?.content).toMatchObject({ kind: 'takeover-agent', source: { agentSessionId: source.agentSessionId } })
-  const request = retained().takeoverSource.coreRequest!.content
+  const operation = await firstTakeoverResult()
+  expect(operation.phase).toBe('succeeded')
+  expect(operation.takeoverSource.coreRequest?.content).toMatchObject({ kind: 'takeover-agent', source: { agentSessionId: source.agentSessionId } })
+  const request = operation.takeoverSource.coreRequest!.content
   expect(request.kind === 'takeover-agent' && request.source.closeOperationId).toBeUndefined()
   expect(request.kind === 'takeover-agent' && request.source.automationOperationId).toBeUndefined()
   await originalPreserved()
@@ -185,10 +193,12 @@ it('transfers the original automation through Derive and confirms the separate S
     }
   })
   await chooseTargetAndAgent(true, true)
-  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained().report?.issues)).toBe('succeeded'), { timeout: 10_000 })
-  const operation = retained(), report = operation.report!, recipientSessionId = report.agent!.agentSessionId
+  const operation = await firstTakeoverResult(), report = operation.report!
+  expect(report?.agent?.takeoverRecipient?.handoff).toBe('confirmed')
+  const recipientSessionId = report.agent!.agentSessionId
   expect(report.automationTransfer).toMatchObject({ sourceSessionId: target.agentSessionId, recipientSessionId,
     sourceAgentId: schedule.targetAgentId, arrangementIds: expect.arrayContaining([schedule.loopId, progress.loopId]) })
+  expect(operation.phase).toBe('succeeded')
   expect(report.automationTransfer!.arrangementIds).toHaveLength(2)
   expect(report.sourceStop?.agentSessionId).toBe(target.agentSessionId)
   const { schedule: moved } = await f.rpc.call('schedule.inspect', { scheduleId: schedule.loopId })
@@ -218,8 +228,8 @@ it.each([false, true])('releases Automation after a proven rollback and continue
     await save(records, edits)
   })
   await chooseTargetAndAgent(true, true)
-  await vi.waitFor(() => expect(retained().phase).toBe('partial'))
-  const original = retained()
+  const original = await firstTakeoverResult()
+  expect(original.phase).toBe('partial')
   expect(original.report?.issues).toEqual(expect.arrayContaining([expect.objectContaining({ step: 'automation-transfer' })]))
   expect(original.report?.sourceStop).toBeUndefined()
   const inspection = await f.rpc.call('space.inspect', { target: { operationId: original.operationId } })
@@ -257,8 +267,8 @@ it.each([0, 64])('settles the original Automation transfer on inspection with %i
     throw Error('Transfer acknowledgement was lost after the original commit')
   })
   await chooseTargetAndAgent(true, true)
-  await vi.waitFor(() => expect(retained().phase).toBe('partial'))
-  const operation = retained()
+  const operation = await firstTakeoverResult()
+  expect(operation.phase).toBe('partial')
   const recipient = { ...target, agentSessionId: operation.report!.agent!.agentSessionId }
   expect(operation.report?.automationTransfer).toBeUndefined()
   expect(operation.report?.sourceStop).toBeUndefined()
@@ -312,8 +322,9 @@ it('manages the original calendar arrangement from the successor Agent workface'
   const target = { hostId: 'local', agentSessionId: f.source.agentSessionId, providerId: f.source.providerId, workspacePath: f.source.workspacePath }
   const { schedule } = await f.rpc.call('schedule.create', { operationId: 'calendar-agent-scope', target, everyMs: 10_800_000, prompt: 'Original Agent schedule' })
   await chooseTargetAndAgent(false, false, true)
-  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'))
-  const created = retained().report!.agent!
+  const operation = await firstTakeoverResult()
+  expect(operation.phase).toBe('succeeded')
+  const created = operation.report!.agent!
   await f.client.adoptAgentIdentitySession({ agentId: schedule.targetAgentId!, previousSessionId: target.agentSessionId,
     successorSessionId: created.agentSessionId, creationOperationId: created.createOperationId! })
   await dom.render(<CalendarScheduleControl target={{ ...target, agentSessionId: created.agentSessionId }} unified />)
@@ -345,8 +356,9 @@ async function originalPreserved() {
 it('the actual shared Stage creates one new Agent through api, complete preload/Main registration and original Unix Core/Host owners', async () => {
   const starts = f.started.length
   await chooseTargetAndAgent()
-  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 10000 })
-  const report = retained().report!, child = report.agent!
+  const operation = await firstTakeoverResult()
+  expect(operation.phase, JSON.stringify(operation.report?.issues)).toBe('succeeded')
+  const report = operation.report!, child = report.agent!
   expect(child.agentSessionId).not.toBe(f.source.agentSessionId)
   expect(child.runId).not.toBe(f.source.run.runId)
   expect(child.cwd).toBe(f.directory)
@@ -382,11 +394,12 @@ it('reads the original Run for ordinary Takeover without scanning unrelated Sess
   }
 })
 
-it('checked ordinary Takeover closes the exact original through Main and Core only after delivery', async () => {
+it('checked ordinary Takeover closes the exact original through Main and Core only after confirmed handoff', async () => {
   await chooseTargetAndAgent(true)
-  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'), { timeout: 10000 })
-  const report = retained().report!
-  expect(report, JSON.stringify(report)).toMatchObject({ agent: { initialPrompt: 'confirmed' },
+  const result = await firstTakeoverResult()
+  expect(result.phase).toBe('succeeded')
+  const report = result.report!
+  expect(report, JSON.stringify(report)).toMatchObject({ agent: { initialPrompt: 'confirmed', takeoverRecipient: { handoff: 'confirmed' } },
     sourceStop: { agentSessionId: f.source.agentSessionId, expectedRun: f.source.run } })
   const original = report.agent!.takeover!.source
   expect(original.closeOperationId).toBe(report.sourceStop!.operationId)

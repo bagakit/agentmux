@@ -376,7 +376,7 @@ it('an exact source Runtime pin rejects a different real Core even when both con
   expect(await f.client.readAgentSession('source')).toEqual(f.source); expect(await other.client.readAgentSession('source')).toEqual(source)
 })
 it('a Hosted source closes only on its selected Runtime when another Host has the identical Session and Run', async () => {
-  const f = await fixture()
+  const f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: true })
   const { hostedTestClient, hostedTestFence } = await import('./helpers/hosted-runtime-port.js')
   const origin = await createTakeoverOwnerFixture(cleanup, { runtimeId: hostedTestFence.runtimeId })
   const remote = await hostedTestClient(origin.client)
@@ -596,7 +596,7 @@ it('disabled Promotion still permits an ordinary Project transfer, and original 
   expect(f.started).toHaveLength(1); expect(await f.client.readAgentSession('source')).toEqual(f.source)
 })
 it.each([false, true])('independent reader processes restore the original workface and evidence with source closing set to %s', async close => {
-  const f = await fixture(), operationId = 'durable-takeover'
+  const f = await createTakeoverOwnerFixture(cleanup, { recipientIdentity: close }), operationId = 'durable-takeover'
   const created = await f.rpc.call('agent.open', { operationId, content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, ...(close ? { expectedRun: f.source.run, closeOperationId: 'close-at-handoff' } : {}), organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true }, focus: false })
   const graph = await readFile(f.spatial.path, 'utf8'), starts = f.started.length, submissions = f.submit.mock.calls.length
   const read = async () => {
