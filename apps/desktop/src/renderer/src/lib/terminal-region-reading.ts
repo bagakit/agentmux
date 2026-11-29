@@ -55,7 +55,9 @@ export async function attachTerminalReading<T>(request: TerminalReadingRequest |
     const code = (error as { code?: string })?.code
     if (!request || interrupted?.() || code !== 'TERMINAL_READ_POSITION_UNAVAILABLE') throw error
     onUnavailable?.()
-    return await attach()
+    // Try the Run's current cut after an expired one. Only rejection of a
+    // position-free read establishes that a plain attachment is needed.
+    return request.position ? attachTerminalReading({ kind: 'terminal-read' }, attach, interrupted) : attach()
   }
 }
 /** Keep an in-place parser repair local to this reader, outside the retired Region map. */

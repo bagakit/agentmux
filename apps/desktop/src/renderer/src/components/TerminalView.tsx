@@ -86,6 +86,7 @@ import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalR
 import { acquireTerminalResourceOwners } from '../lib/terminal-resource-owners'
 import { TerminalViewportSynchronizer } from '../lib/terminal-viewport-sync'
 import {
+  observeTerminalReadingChoice,
   observeTerminalReadingIntent,
   rememberTerminalViewport,
   restoreTerminalViewport,
@@ -1247,21 +1248,28 @@ function TerminalViewOwner({
     // null is a confirmed empty preference. An unreadable preference must still
     // allow a later explicit return to the live tail to clear the old line.
     let savedReading: TerminalRegionReadingRecord | null | undefined = null
+    let readingSeedId: string | undefined
     let readingUnconfirmed = false
-    let newReadingIntent = false
+    let newReadingIntent: 'interacted' | 'moved' | undefined
     const caretAtMount = revealedCaretNonceRef.current
     const stopReadingIntent = readingRegionId
-      ? observeTerminalReadingIntent(root, () => {
-        newReadingIntent = true
-        if (readyForLiveOutput && readingUnconfirmed) {
+      ? observeTerminalReadingChoice(root, terminal, choice => {
+        newReadingIntent = 'interacted'
+        if (choice !== 'moved') return
+        const buffer = terminal.buffer.active
+        // Without a seed a historical line cannot replace an exact old cut.
+        // Keep observing so an explicit return to the tail can still clear it.
+        if (!readingSeedId && buffer.viewportY < buffer.baseY) return
+        newReadingIntent = 'moved'
+        stopReadingIntent?.()
+        if (readingUnconfirmed) {
+          readingUnconfirmed = false
           setReadingPositionUnavailable(false)
-          stopReadingIntent?.()
         }
       })
       : undefined
     const readingSource = { hostId: session.control.hostId, sessionId: session.id,
       runId: session.control.run.runId, runtimeId: readingRuntimeId }
-    let readingSeedId: string | undefined
     const readingRegion = (): string | undefined => {
       if (!readingRegionId) return
       const tabId = readingTabId.current
@@ -1327,6 +1335,7 @@ function TerminalViewOwner({
     let droppedPendingThrough = 0
     let droppedPendingResize: AgentMuxTerminalResize | null = null
     let renderReady: { dispose(): void } | null = null
+    let historicalSelection: ReturnType<typeof trackTerminalReadingSelection>
     const preserveResizeReading = (resize: () => void): void => {
       clearLinkPreview()
       const selected = terminal.getSelectionSnapshot()
@@ -1415,6 +1424,10 @@ function TerminalViewOwner({
         return { x: Math.min(offset, terminal.cols), y }
       }
       const readingAnchor = reading.kind === 'line' ? captureCell(0, reading.line) : undefined
+      const retained = viewportMemoryMarkerRef.current
+      const tracking = retained?.terminal === terminal && retained.buffer === buffer
+      const sameLine = tracking && retained.marker.line === buffer.viewportY && !retained.marker.isDisposed
+      const reflowHistory = historicalSelection?.isRetained()
       // Native column selection keeps physical columns, even outside a narrower
       // grid. Only row provenance moves; the original mode and direction survive.
       const selectionCell = (point: { x: number; y: number }) => captureCell(selected?.mode === 'column' ? 0 : point.x, point.y)
@@ -1430,6 +1443,7 @@ function TerminalViewOwner({
           const resolveSelection = (cell: ReturnType<typeof captureCell>, originalX = cell.x) => {
             const point = resolveCell(cell)
             if (point) return selected.mode === 'column' ? { ...point, x: originalX } : point
+            if (reflowHistory) return null
             return cell.marker?.isDisposed && (selected.mode !== 'column' || cell === selectionAnchor) ? { x: 0, y: 0 } : null
           }
           const anchor = resolveSelection(selectionAnchor, selected.anchor.x)
@@ -1448,12 +1462,17 @@ function TerminalViewOwner({
               anchor,
               ...(active ? { active } : {}),
               ...(minimumEnd ? { minimumEnd } : {}) })
+            if (reflowHistory) {
+              historicalSelection?.dispose()
+              historicalSelection = trackTerminalReadingSelection(terminal)
+            }
           }
         }
         if ((terminal.cols !== cols || terminal.rows !== rows) &&
           terminal.buffer.active === buffer && buffer.type === 'normal') {
+          const resolved = readingAnchor && resolveCell(readingAnchor)
           const anchored = reading.kind === 'line' && readingAnchor
-            ? { kind: 'line' as const, line: Math.max(0, resolveCell(readingAnchor)?.y ?? (readingAnchor.marker?.isDisposed ? 0 : reading.line)) }
+            ? { kind: 'line' as const, line: Math.max(0, resolved?.y ?? (readingAnchor.marker?.isDisposed ? 0 : reading.line)) }
             : reading
           const target = restoreTerminalViewport(anchored, buffer.baseY)
           // Confirm the absolute viewport even when resize already moved the buffer to its base.
@@ -1461,9 +1480,12 @@ function TerminalViewOwner({
           if (target.kind === 'latest') terminal.scrollToLine(buffer.baseY)
           else terminal.scrollToLine(target.line)
           viewportMemoryRef.current = anchored
-          // A physical row marker from before this fit no longer identifies the
-          // same reading cell after reflow, even when the marker is still alive.
-          releaseViewportMemoryMarker(terminal)
+          // Carry only the original cell through a replay resize. A retired
+          // marker remains evidence of loss even after another grid change.
+          if (tracking && !readyForLiveOutput) {
+            if (sameLine && resolved) rememberViewport(terminal)
+            else retained.marker.dispose()
+          } else releaseViewportMemoryMarker(terminal)
         }
       } finally {
         for (const marker of markers) marker.dispose()
@@ -1682,7 +1704,6 @@ function TerminalViewOwner({
       if (!preserve) readingCutKnown = false
       let gridMatches = true
       let stopRepairReading: (() => void) | undefined
-      let historicalSelection: ReturnType<typeof trackTerminalReadingSelection>
       const inspectHistoricalSelection = () => {
         if (!historicalSelection) return
         if (repair ? repair.reading === repair.pending.reading : !newReadingIntent && revealedCaretNonceRef.current === caretAtMount) {
@@ -1810,6 +1831,7 @@ function TerminalViewOwner({
         }
         stopRepairReading?.()
         historicalSelection?.dispose()
+        historicalSelection = undefined
         replayingContinuation = !readyForLiveOutput
       }
       if (repair && continuationKnown) {
@@ -2419,7 +2441,12 @@ function TerminalViewOwner({
         }
         refreshHistoryBoundary(terminal)
         if (continued && !readingRestored) restoreReading()
-        readingUnconfirmed = savedReading !== null && !newReadingIntent && (readingUnavailable || !readingRestored)
+        // A Region can outlive its persisted preference. Even a proven old cut
+        // may lose the exact row when later output trims the restored buffer.
+        const anchor = viewportMemoryMarkerRef.current
+        const trimmed = readingRestored && anchor?.terminal === terminal && anchor.marker.isDisposed
+        readingUnconfirmed = newReadingIntent !== 'moved' && (trimmed ||
+          ((savedReading !== null || requestedPosition !== undefined) && (readingUnavailable || !readingRestored)))
         if (readingUnconfirmed) setReadingPositionUnavailable(true)
         else stopReadingIntent?.()
         // Only the first hidden frame belongs to initial positioning. The reveal deadline may
@@ -2538,10 +2565,11 @@ function TerminalViewOwner({
     const checkpointReading = async (): Promise<void> => {
       const regionId = readingRegion()
       if (!regionId || !readingCutKnown || !readyForLiveOutput || linkPreviewWrites !== 0) return
+      // The first available row is not a new user preference.
+      if (readingUnconfirmed) return
       const record = rememberTerminalRegionReading(regionId, readingSource, {
         throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {})
       }, terminal)
-      if (readingUnconfirmed && !newReadingIntent && !record) return
       if (JSON.stringify(record) === JSON.stringify(savedReading)) return
       try {
         await api.ui.writeTerminalRegionReading(regionId, record)
