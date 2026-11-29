@@ -19,7 +19,7 @@ import { createBuiltinConnectionAdapters } from '../src/platform-adapters.js'
 import { TelegramAdapter } from '../src/adapters/telegram/index.js'
 import type { TelegramMessage } from '../src/adapters/telegram/protocol.js'
 import { ChannelStorage } from '../src/channel-storage.js'
-import { telegramConfig, telegramCredential, telegramTransport } from './fixtures/telegram.js'
+import { telegramConfig, telegramCredential, telegramTransport, type TelegramSendFault } from './fixtures/telegram.js'
 import { context } from './fixtures/room-binding.js'
 import { readyTerminalConversation } from './fixtures/ready-terminal-conversation.js'
 
@@ -55,18 +55,23 @@ async function fixture(backlog?: string | string[]) {
     bindings: [{ zoneId: 'zone', spaceId: 'space' }], layouts: { resource: createWorkspaceLayout('group', ['tab']) },
     tabLayouts: { tab: { root: { type: 'leaf', regionId: 'region' }, activeRegionId: 'region' } }, resources: {}
   } })
-  const options: Parameters<typeof createConnectionServices>[0] = { directory: join(f.root, 'connections'), bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input),
+  const directory = join(f.root, 'connections')
+  const options: Parameters<typeof createConnectionServices>[0] = { directory, bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input),
     session: async ref => ref.hostId === 'local' ? f.client.readAgentSession(ref.agentSessionId) : null },
     ingress: { core: host => host === 'local' ? f.client : undefined }, publication: createPublicationConversationPort(f.coreClients) }
   const cursorCustody: number[] = [], namespace = ChannelStorage.prototype.namespace
-  vi.spyOn(ChannelStorage.prototype, 'namespace').mockImplementation(function (scope) {
+  vi.spyOn(ChannelStorage.prototype, 'namespace').mockImplementation(function (this: ChannelStorage, scope) {
     const port = namespace.call(this, scope)
     if (scope.adapterId !== 'telegram') return port
     return { ...port, put(input) {
       if (input.key === 'telegram-update-offset' && input.value.kind === 'json') {
-        const updateId = Number(input.value.value) - 1, disk = new DatabaseSync(join(options.directory, 'connections.sqlite'))
+        const updateId = Number(input.value.value) - 1, disk = new DatabaseSync(join(directory, 'connections.sqlite'))
         try {
-          expect(disk.prepare("SELECT count(*) AS n FROM connection_ingress_event WHERE app_id=? AND json_extract(raw_payload,'$.update_id')=?").get(scope.application.appId, updateId)?.n).toBe(1)
+          const count = disk.prepare("SELECT count(*) AS n FROM connection_ingress_event WHERE app_id=? AND json_extract(raw_payload,'$.update_id')=?").get(scope.application.appId, updateId)?.n
+          if (count === 0) {
+            const raw = JSON.stringify(wire.updates.find(item => item.update_id === updateId))
+            expect(port.get('telegram-unmapped-update:' + updateId)?.value).toEqual({ kind: 'json', value: { raw, disposition: 'unmapped-message' } })
+          } else expect(count).toBe(1)
           cursorCustody.push(updateId)
         } finally { disk.close() }
       }
@@ -245,6 +250,68 @@ it('Telegram preserves unsupported native content and the durable cursor through
   expect((await f.services.ingress!.list({ connectionId: telegramConfig.connectionId })).ingresses).toHaveLength(2)
 })
 
+it('Telegram keeps actual topic messages out of the group while ordinary threaded replies still arrive', async () => {
+  const f = await fixture()
+  f.wire.pausePolls()
+  const incomplete = f.wire.message('Unverified topic')
+  incomplete.message!.is_topic_message = true
+  const topic = f.wire.message('Topic only')
+  Object.assign(topic.message!, { is_topic_message: true, message_thread_id: 7 })
+  const ordinary = f.wire.message('Ordinary reply')
+  ordinary.message!.message_thread_id = 7
+  f.wire.resumePolls()
+  await until(() => expect(f.cursorCustody).toContain(ordinary.update_id))
+  expect(f.cursorCustody).toContain(incomplete.update_id)
+  const { ingresses } = await f.services.ingress!.list({ connectionId: telegramConfig.connectionId })
+  expect(ingresses).toHaveLength(2)
+  expect(ingresses).toEqual(expect.arrayContaining([
+    expect.objectContaining({ externalMessageId: '-300:' + topic.message!.message_id, externalConversationId: '-300:7' }),
+    expect.objectContaining({ externalMessageId: '-300:' + ordinary.message!.message_id, externalConversationId: '-300' })
+  ]))
+  await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  expect((f.inner.kernel.input as ReturnType<typeof vi.fn>).mock.calls[0]![1].data).toContain('Ordinary reply')
+})
+
+it.each([
+  ['-300', { message_thread_id: 7 }, 'confirmed'],
+  ['-300', { is_topic_message: true }, 'unknown'],
+  ['-300', { is_topic_message: true, message_thread_id: 0 }, 'unknown'],
+  ['-300', { is_topic_message: true, message_thread_id: 7 }, 'unknown'],
+  ['-300:7', { is_topic_message: true, message_thread_id: 7 }, 'confirmed'],
+  ['-300:7', { is_topic_message: true, message_thread_id: 9 }, 'unknown'],
+  ['-300:7', { is_topic_message: true, message_thread_id: '7' }, 'unknown'],
+  ['-300:7', { message_thread_id: 7 }, 'unknown'],
+  ['-300:7', {}, 'unknown']
+] as const)('Telegram publication to %s checks topic evidence %j on send and edit', async (externalConversationId, fields, state) => {
+  const bot = { id: 100, is_bot: true }, calls: string[] = []
+  const adapter = new TelegramAdapter({ fetch: async input => {
+    const method = String(input).split('/').at(-1)!
+    calls.push(method)
+    const message = { message_id: 72, from: bot, chat: { id: -300, type: 'supergroup' }, ...fields }
+    return Response.json({ ok: true, result: method === 'getMe' ? bot : method === 'deleteMessage' ? true : message })
+  } })
+  cleanup.push(() => adapter.close())
+  const { publication } = adapter, signal = new AbortController().signal
+  const target = { connectionId: telegramConfig.connectionId, application: telegramConfig.application, externalConversationId }
+  const mapping = { messageId: '-300:72' }
+  const original = { projectionId: 'native-reply', sourceRevision: 'exact', bindingId: 'binding', bindingRevision: 1, target,
+    fragment: { ordinal: 0, count: 1 }, state: 'pending', effect: 'upsert',
+    reference: { hostId: 'local', agentSessionId: 'original-agent', source: { kind: 'ingress', ingressId: 'original' } },
+    payload: { kind: 'speech', phase: 'final', text: 'Native reply.' } } as const
+  const send = publication.prepare({ ...original, operationId: 'send' })
+  expect(JSON.parse(send.request.body!).message_thread_id).toBe(externalConversationId === '-300' ? undefined : 7)
+  const expected = state === 'confirmed' ? { state, mapping } : { state, reason: 'effect-unconfirmed' }
+  expect(await publication.dispatch(send, target, telegramCredential, signal)).toEqual(expected)
+  const edit = publication.prepare({ ...original, operationId: 'edit', mapping })
+  expect(await publication.dispatch(edit, target, telegramCredential, signal, mapping)).toEqual(expected)
+  expect(calls).toEqual(['getMe', 'sendMessage', 'editMessageText'])
+  if (state === 'confirmed') {
+    const withdraw = publication.prepare({ ...original, operationId: 'withdraw', effect: 'withdraw', mapping })
+    expect(await publication.dispatch(withdraw, target, telegramCredential, signal, mapping)).toEqual({ state, mapping })
+    expect(calls.at(-1)).toBe('deleteMessage')
+  }
+})
+
 it.each([
   [503, 429, 'effect-unconfirmed'], [200, 403, 'effect-unconfirmed'], [403, 400, 'effect-unconfirmed'],
   [429, 403, 'effect-unconfirmed'], [429, '429', 'effect-unconfirmed'], [500, 500, 'effect-unconfirmed'],
@@ -274,7 +341,7 @@ it.each([
   })
 })
 
-async function sendWithFault(fault: 'disconnect' | 'conflict' | 'reject' | 'limit') {
+async function sendWithFault(fault: TelegramSendFault) {
   const f = await fixture()
   await until(() => {
     const initial = f.services.publication!.store.list(f.binding)
@@ -287,7 +354,8 @@ async function sendWithFault(fault: 'disconnect' | 'conflict' | 'reject' | 'limi
   const speeches = () => f.services.publication!.store.list(f.binding).filter(item => item.payload.kind === 'speech')
   const sends = () => f.wire.calls.filter(call => call.method === 'sendMessage' && call.body.text.includes(text))
   const state = fault === 'limit' || fault === 'reject' ? 'not-applied' : 'unknown'
-  await until(() => expect(speeches().map(item => item.state)).toEqual([state]))
+  await until(() => expect(speeches()[0]?.receipt).toBeDefined())
+  expect(speeches().map(item => item.state)).toEqual([state])
   const frozen = structuredClone(speeches()[0]!), { operationId } = frozen
   expect([...f.wire.messages.values()].filter(message => message.text?.includes(text))).toHaveLength(state === 'unknown' ? 1 : 0)
   await f.restart(); f.services.publication!.refresh()
@@ -312,9 +380,10 @@ it.each(['reject', 'limit'] as const)('Telegram publication keeps the original r
   }
 })
 
-it.each(['disconnect', 'conflict'] as const)('Telegram retains a lost send as the same unknown operation across reopen after %s', async fault => {
+it.each(['disconnect', 'conflict', 'other-topic', 'success-with-error', 'limit-with-result'] as const)('Telegram retains a lost send as the same unknown operation across reopen after %s', async fault => {
   const { f, frozen, delivery, speeches, sends } = await sendWithFault(fault), { operationId } = frozen
   expect(delivery.reason).toBe('effect-unconfirmed')
+  expect(delivery.mapping).toBeUndefined()
   expect(delivery.retrySource).toBeUndefined()
   expect(delivery.wait).toBeUndefined()
   await expect(f.services.publication!.retry({ operationId, source: { kind: 'message', attempt: 1 } }, context)).rejects.toMatchObject({ code: 'PUBLICATION_RETRY_UNCONFIRMED' })

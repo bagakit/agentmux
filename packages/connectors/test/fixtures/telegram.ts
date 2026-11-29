@@ -3,6 +3,7 @@ import type { TelegramMessage, TelegramUpdate } from '../../src/adapters/telegra
 
 export const telegramConfig = { connectionId: 'telegram-connection', adapterId: 'telegram', application: { domain: 'telegram.org', appId: '100' }, label: 'Telegram bot', enabled: true, credentialRef: 'telegram-credential' }
 export const telegramCredential = '100:fixture-token'
+export type TelegramSendFault = 'disconnect' | 'conflict' | 'reject' | 'limit' | 'other-topic' | 'success-with-error' | 'limit-with-result'
 /** Actual HTTP Bot API wire shape; only the remote service is controlled. */
 export async function telegramTransport() {
   const updates: TelegramUpdate[] = [], calls: Array<{ method: string; body: Record<string, any> }> = [], messages = new Map<string, TelegramMessage>()
@@ -10,7 +11,7 @@ export async function telegramTransport() {
   const batchBytes: number[] = []
   const waiting = new Map<ServerResponse, () => void>()
   let updateId = 10, messageId = 700, changedBotId: number | undefined, webhook = false, identityStatus = 200, pollsPaused = false
-  let sendFault: 'disconnect' | 'conflict' | 'reject' | 'limit' | undefined
+  let sendFault: TelegramSendFault | undefined
   const bot = (nativeBotId = 100) => ({ id: changedBotId ?? nativeBotId, is_bot: true, first_name: 'Original Telegram bot', username: 'original_bot', can_read_all_group_messages: true })
   const reply = (response: ServerResponse, status: number, value: unknown) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)) }
   const server = createServer(async (request, response) => {
@@ -58,10 +59,13 @@ export async function telegramTransport() {
       const mention = /^tg:\/\/user\?id=([0-9]+)$/u.exec(body.entities?.[0]?.url)?.[1]
       const result: TelegramMessage = { ...(original ?? {}), message_id: original?.message_id ?? ++messageId, chat: { id: Number(chatId), type: 'supergroup' }, from: bot(nativeBotId), date: Math.floor(Date.now() / 1000), text: body.text,
         ...(parent ? { reply_to_message: parent } : {}), ...(mention ? { entities: [{ type: 'text_mention', offset: 0, length: 1, user: { id: Number(mention), is_bot: false } }] } : {}),
-        ...(body.message_thread_id === undefined ? {} : { message_thread_id: body.message_thread_id }) }
+        ...(body.message_thread_id === undefined ? {} : { is_topic_message: true, message_thread_id: body.message_thread_id }) }
+      if (fault === 'other-topic') Object.assign(result, { is_topic_message: true, message_thread_id: 7 })
       messages.set(chatId + ':' + result.message_id, result)
       if (fault === 'disconnect') { request.socket.destroy(); return }
       if (fault === 'conflict') return reply(response, 503, { ok: false, error_code: 429, parameters: { retry_after: 60 } })
+      if (fault === 'success-with-error') return reply(response, 200, { ok: true, result, error_code: 429 })
+      if (fault === 'limit-with-result') return reply(response, 429, { ok: false, result, error_code: 429, parameters: { retry_after: 60 } })
       return reply(response, 200, { ok: true, result })
     }
     return reply(response, 404, { ok: false, error_code: 404 })

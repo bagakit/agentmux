@@ -15,6 +15,10 @@ const mutations: Record<string, [string, string, string]> = {
   page: ['packages/connectors/src/adapters/telegram/client.ts', "method === 'getUpdates'", 'false'],
   credentials: ['packages/connectors/src/adapters/telegram/api.ts', '|getManagedBotToken|replaceManagedBotToken', ''],
   receipt: ['packages/connectors/src/adapters/telegram/publication.ts', 'code === response.status && ', ''],
+  successConflict: ['packages/connectors/src/adapters/telegram/publication.ts', ' || response.data.error_code !== undefined', ''],
+  rejectionConflict: ['packages/connectors/src/adapters/telegram/publication.ts', 'response.data.result === undefined && ', ''],
+  topic: ['packages/connectors/src/adapters/telegram/publication.ts', 'telegramTopicId(message) !== address.threadId', 'address.threadId !== undefined && message.message_thread_id !== address.threadId'],
+  incompleteTopic: ['packages/connectors/src/adapters/telegram/protocol.ts', 'id > 0 ? id : null', 'id > 0 ? id : undefined'],
   advice: ['packages/connectors/src/adapters/telegram/publication.ts', "receipt.state === 'not-applied' && receipt.reason === 'rate-limited'", 'response.data.ok === false && response.data.error_code === 429'],
   recipient: ['packages/connectors/src/adapters/telegram/publication.ts', 'chat_id: target.chatId', "chat_id: '-999'"]
 }
