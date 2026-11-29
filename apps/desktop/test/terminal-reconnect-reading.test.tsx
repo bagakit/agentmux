@@ -180,6 +180,21 @@ it.each(['unknown', 'cancelled', 'cancelled after expiry'] as const)('cold rebui
   expect(attach.mock.calls).toEqual(count === 1 ? [[request]] : [[request], [{ kind: 'terminal-read' }]])
 })
 
+it('keeps the original read error when the expiry code cannot be observed', async () => {
+  const request = { kind: 'terminal-read' as const }
+  const get = vi.fn(() => 'TERMINAL_READ_POSITION_UNAVAILABLE')
+  for (const failure of [
+    Object.defineProperty(new Error(), 'code', { get }),
+    Object.create({ code: 'TERMINAL_READ_POSITION_UNAVAILABLE' }),
+    new Proxy(new Error(), { getOwnPropertyDescriptor() { throw Error('Inspection failed') } })
+  ]) {
+    const attach = vi.fn().mockRejectedValue(failure)
+    await expect(attachTerminalReading(request, attach)).rejects.toBe(failure)
+    expect(attach).toHaveBeenCalledExactlyOnceWith(request)
+  }
+  expect(get).not.toHaveBeenCalled()
+})
+
 it.each(['expired', 'unsupported'] as const)('cold rebuild rejects an %s read position and reconnects the original input', async reason => {
   const seedId = '8ff30d99-6cad-4711-83b4-4df115e878e2'
   const original = attachment(history)

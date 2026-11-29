@@ -5,8 +5,8 @@ import { relative } from 'node:path'
 import base from '../terminal-frame-lifetime/vitest.config.mts'
 
 const terminal = 'apps/desktop/src/renderer/src/components/TerminalView.tsx'
-const classifier = 'apps/desktop/src/renderer/src/lib/terminal-initial-observation-recovery.ts'
-const tracked = new Set([terminal, classifier, 'apps/desktop/test/terminal-incident-product.test.tsx',
+const classifier = 'apps/desktop/src/renderer/src/lib/terminal-attach-recovery.ts'
+const tracked = new Set([terminal, classifier, 'apps/desktop/src/renderer/src/lib/terminal-initial-observation-recovery.ts', 'apps/desktop/test/terminal-incident-product.test.tsx',
   'apps/desktop/test/terminal-observation-error.test.ts', 'apps/desktop/src/renderer/src/lib/client-incident-recorder.ts'])
 const mutations = {
   accessor: [classifier,

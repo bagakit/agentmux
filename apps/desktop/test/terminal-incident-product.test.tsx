@@ -197,6 +197,40 @@ async function failBeforeReread(current: SessionSnapshot, failure: Error) {
   finally { vi.useRealTimers() }
 }
 
+it.each(['own', 'accessor', 'inherited'] as const)('requests original Agent recovery only for an authoritative missing Run code (%s)', async source => {
+  const request = vi.spyOn(useAppStore.getState(), 'recoverSession').mockResolvedValue(undefined)
+  const code = 'CTXMUX_run_not_found'
+  const failure = new Error('Original observation failed')
+  const get = vi.fn(() => code)
+  if (source === 'own') Object.assign(failure, { code })
+  else if (source === 'accessor') Object.defineProperty(failure, 'code', { get })
+  else Object.setPrototypeOf(failure, Object.assign(new Error(), { code }))
+  const before = frozenState()
+  await failBeforeReread(session, failure)
+  expect(get).not.toHaveBeenCalled()
+  if (source === 'own') expect(request).toHaveBeenCalledExactlyOnceWith(session.id)
+  else {
+    expect(request).not.toHaveBeenCalled()
+    expect(container.textContent).toContain(failure.message)
+    expect(refreshButton().disabled).toBe(false)
+  }
+  expect(frozenState()).toEqual(before)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('never treats a local presentation failure as a missing Run after attachment', async () => {
+  const request = vi.spyOn(useAppStore.getState(), 'recoverSession').mockResolvedValue(undefined)
+  const failure = Object.assign(new Error('Unreadable terminal payload'), { code: 'CTXMUX_run_not_found' })
+  const received = replay('Original output')
+  Object.defineProperty(received, 'terminal', { get() { throw failure } })
+  attach.mockResolvedValueOnce(received)
+  await render()
+  expect(attach).toHaveBeenCalledOnce()
+  expect(request).not.toHaveBeenCalled()
+  expect(container.textContent).toContain(failure.message)
+  expect(refreshButton().disabled).toBe(false)
+})
+
 it('archives the real Terminal failure and frozen refresh before default-Host CLI discovery and original read', async () => {
   vi.stubEnv('AGENTMUX_TEST_OBJECT_CLI', process.env.AGENTMUX_TEST_OBJECT_CLI ?? join(process.cwd(), 'packages/core/bin/amux'))
   const directory = await mkdtemp(join(tmpdir(), 'amx-terminal-incident-'))
