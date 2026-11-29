@@ -12,7 +12,28 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 [知识沉淀模块](../../packages/core/protocols/knowledge-consolidation.amux.prompt.md)分别维护召回、提炼、对照、方法、整合与核验。场景模板和 CLI guide 用带 `"amux:include"` 标题的 Markdown 链接引用无参数片段。编译器按源文件解析相对路径和片段名，展开嵌套引用，拒绝未知、循环或含参数的引用。运行时传入的正文和候选不参与展开。
 
-日常启动只引入召回，完整步骤放在 Mote guide。晋升的两个目标共用接手步骤。转正的提案和确认学习按各自授权组合片段。DreamingRSI 复用提炼、对照、方法与核验，只保存候选。新增入口在自己的场景模板中限定来源、授权和停止条件。
+日常启动只展开召回。长步骤在构建时组成独立手册，实际任务只带权限边界和读取命令。CLI 根据[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)中的静态文档标识，在本地返回一个手册的 Markdown。操作名、只读标志和正文可核对。没有远端资源、模型调用或业务写入。读取回执只能证明返回过说明，采用与复用由[后续任务评测](../testing/mote-knowledge-reuse.md)另行验证。
+
+| 修改目的 | 从这里读 | 需要时继续读 |
+| --- | --- | --- |
+| 改日常召回、判断何时沉淀 | [角色](../../packages/core/protocols/topic-context.amux.prompt.md)和 [Mote 路由](../../packages/core/guides/modules/mote.md) | 有变化时与晋升共用 [consolidate](../../packages/core/guides/actions/knowledge-consolidate.md) |
+| 改新建 Main 或加入既有 Mote 的接手范围 | [晋升](../../packages/core/protocols/mote-promotion.amux.prompt.md) | [consolidate](../../packages/core/guides/actions/knowledge-consolidate.md) 组合全部五步 |
+| 改转正提案或确认范围 | [经验转正](../../packages/core/protocols/agent-learning.amux.prompt.md) | [extract](../../packages/core/guides/actions/knowledge-extract.md) 生成提案，[learn](../../packages/core/guides/actions/knowledge-learn.md) 只对照、整合和核验已批准的内容 |
+| 改 Dreaming 时机或取材 | [日程定义](../../packages/official-schedules/definitions.json)和[任务](../../packages/official-schedules/official-schedules.amux.prompt.md) | [dream](../../packages/core/guides/actions/knowledge-dream.md) 核验候选，省略正式整合 |
+
+改共用判断时只改对应片段。改阶段组合时只改该手册。改交付范围或授权时回到原场景和业务 owner。验证从[实际任务输入](../../apps/host/test/knowledge-consolidation.test.ts)、[晋升接手](../../apps/desktop/test/takeover-flow.test.tsx)和[本地命令回执](../../packages/core/test/knowledge-playbook.test.ts)进入。生成物供构建和比对使用。
+
+### 项目资料如何按问题读取
+
+沿用项目的文件和权限。让下一位 Agent 从当前要做的决定找到适用原文，链接可跨层直达。每层只负责一种信息。
+
+| 读者要解决的问题 | 读取位置 | 何时继续 |
+| --- | --- | --- |
+| 这件事由谁定义 | 项目指令与已有短入口。Mote 的 `MEMORY.md` 按任务写链接，注明适用对象 | 已知原条目就直达。相近条目多时再加专题目录 |
+| 现在该怎么做 | 一个现行条目，包含范围、步骤或判断、例外、核对办法和失效条件 | 遇到冲突、例外或需要举证时追原始资料 |
+| 结论从何而来 | 原项目里带日期和修订的决定、验证或结果。记录替代关系 | 已足以决策就停止。缺失时在相关主题内查找，仍无法确认则保留未知 |
+
+例如核算标准件时，索引可写「核定东仓标准件数量 → 仓库项目的结算口径」。项目规则链接原始确认记录。改口径时在同一原文标明撤回与替代，只在路径或适用范围变化时改索引。资料迁移后先核实新位置，旧草稿不能补作当前依据。单条知识可以一页写完，按需分层，无需给现有项目批量建目录、复制正文或重排文件。
 
 ### 内置 Schedule 的发布入口
 
