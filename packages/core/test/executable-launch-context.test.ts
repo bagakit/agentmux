@@ -1,7 +1,9 @@
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { terminalEnvironment } from '../src/client.js'
+import { parseAgentMuxMessagePrefix } from '../src/agent-message-render.js'
 import { composeAgentResumePrompt } from '../src/agent-outbound-message.js'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
 import { classifyExecutable } from '../src/executable-probe.js'
@@ -69,7 +71,9 @@ describe('the executable owner uses the actual invocation context', () => {
       commandOverride: f.command, env: f.env, injectAgentMuxGuide: false, prompt: 'original task' })
     const first = await f.receipt(created)
     expect(first).toMatchObject({ cwd: f.root, marker: shape, sid: created.agentSessionId })
-    expect(first.args).toEqual(expect.arrayContaining([expect.stringMatching(/\n\noriginal task$/u)]))
+    expect(first.args.map(parseAgentMuxMessagePrefix)).toContainEqual(expect.objectContaining({
+      kind: 'content', body: 'original task', declaredHumanMessageId: expect.any(String)
+    }))
     await until(() => f.client.agentSession(created.agentSessionId), value => Boolean(value.nativeHandle))
     await f.exit(created)
     const pendingResume = caller.resumeAgent({ agentSessionId: created.agentSessionId, operationId: 'context-direct-resume',
@@ -127,8 +131,9 @@ describe('the executable owner uses the actual invocation context', () => {
   }, 30_000)
   it.each(['stat', 'access'] as const)('%s observation failure preserves real Native create and original resume', async operation => {
     const f = await executableNativeFixture('configured-path'), caller = await f.hosted()
-    const start = vi.spyOn(Reflect.get(f.client, 'kernel'), 'start')
-    const preparedStart = vi.spyOn(Reflect.get(f.client, 'kernel'), 'startPrepared')
+    const kernel = Reflect.get(f.client, 'kernel') as CtxmuxRunAdapter
+    const start = vi.spyOn(kernel, 'start')
+    const preparedStart = vi.spyOn(kernel, 'startPrepared')
     faults.set(f.executable, operation)
     expect(await caller.probeAgent('claude', f.command, { workspacePath: f.root, env: f.env })).toMatchObject({
       installed: false, executableObservation: { executable: f.command, availability: 'check-failed', cause: { code: 'EIO' } } })

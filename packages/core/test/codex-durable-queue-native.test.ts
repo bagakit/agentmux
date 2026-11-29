@@ -1,11 +1,12 @@
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { offlineEndpoint } from './helpers/codex-offline-endpoint.js'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { activateRuntime } from '../node_modules/@ctxmux/sdk/dist/index.js'
+import { resolveHostExecutable } from '../src/executable-probe.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
@@ -36,6 +37,8 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 it.runIf(process.platform === 'darwin').each([
   { carrier: 'wrapper', title: 'public A2A reference reaches the original wrapper native thread and MID remains queryable' },
   { carrier: 'direct', title: 'public A2A reference reaches the original direct native thread and MID remains queryable' },
+  { carrier: 'reinstall', title: 'a live thread retains its queue when the command path is reused' },
+  { carrier: 'upgrade', title: 'a live thread receives exactly once after its private executable is unlinked' },
   { carrier: 'browser', title: 'Browser task reaches the original native conversation and retains its input claim' }
 ] as const)('$carrier $title', async ({ carrier }) => {
   const command = process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
@@ -66,7 +69,14 @@ it.runIf(process.platform === 'darwin').each([
   await mkdir(home)
   const inputs: string[] = []
   const { endpoint, sockets } = await offlineEndpoint(home, inputs)
-  const nativeCommand = carrier === 'wrapper' ? 'codexL' : command
+  const installed = join(root, 'bin', 'codex')
+  const installation = carrier === 'upgrade' || carrier === 'reinstall' ? await resolveHostExecutable(command, { env: process.env }) : undefined
+  if (installation) {
+    await mkdir(join(root, 'bin'))
+    await copyFile(installation, installed)
+    vi.stubEnv('PATH', join(root, 'bin') + delimiter + process.env.PATH)
+  }
+  const nativeCommand = carrier === 'wrapper' ? 'codexL' : installation ? 'codex' : command
   const nativeArgs = carrier === 'wrapper' ? ['as-ops', '--mode=global', '--', 'app-server', '--stdio'] : ['app-server', '--stdio']
   const child = spawn(nativeCommand, nativeArgs, {
     cwd: root, env: { ...process.env, CODEX_HOME: home, HOME: root }, detached: true, stdio: ['pipe', 'pipe', 'pipe']
@@ -102,7 +112,18 @@ it.runIf(process.platform === 'darwin').each([
     h.client.onEvent(event => coreEvents.push(event))
     await vi.waitFor(async () => expect((await h.client.statusAgent('recipient')).session.semanticStatus?.state).toBe('done'), { timeout: 10_000, interval: 50 })
     server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: h.coreClients }); await server.start()
-    if (carrier === 'browser') {
+    if (installation) {
+      const before = await nativeProcess.nativeProcessExecutable(child.pid!, AbortSignal.timeout(5000))
+      expect(before.path).toBe(await realpath(installed))
+      await rm(installed)
+      const replacement = carrier === 'reinstall' ? installed : join(root, 'codex')
+      await symlink(installation, replacement)
+      vi.stubEnv('PATH', root + delimiter + process.env.PATH)
+      if (carrier === 'upgrade') await expect(nativeProcess.nativeProcessExecutable(child.pid!, AbortSignal.timeout(5000))).rejects.toMatchObject({
+        code: 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE'
+      })
+    }
+    if (carrier === 'browser' || installation) {
       recipient = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
       const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: saved.run, submissionId: 'original-browser-handoff' }
       const input = { agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: key.submissionId,

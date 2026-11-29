@@ -70,7 +70,8 @@
     "timeline-input-deltas": "packages/core/test/timeline-commit-metadata.test.ts",
     "retained-backup-references": "packages/core/test/storage-recovery-retention.test.ts",
     "launch-option-precedence": "packages/core/test/agent-open-launch-contract.test.ts",
-    "managed-account-preflight": "packages/core/test/codex-managed-initialization.test.ts"
+    "managed-account-preflight": "packages/core/test/codex-managed-initialization.test.ts",
+    "native-queue-source": "packages/core/test/codex-durable-queue.test.ts"
   },
   "coverage": {
     "performance": [
@@ -101,7 +102,8 @@
       "executor-inventory-cost",
       "exact-name-history",
       "ticket-placement",
-      "outline-window-reuse"
+      "outline-window-reuse",
+      "native-queue-source"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -158,5 +160,5 @@
       "cli-help-navigation"
     ]
   },
-  "revision": "0f9306d2f144a3bfab7e2510908aaf17222038a71793bea4e3531ba69c9a3636"
+  "revision": "f549cf87e86cd9b14ad58cb1ab14193c39c1da27142290f48b4ced23db82f248"
 }

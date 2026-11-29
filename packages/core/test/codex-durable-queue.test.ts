@@ -1,9 +1,10 @@
 import { copyFile, chmod, mkdir, mkdtemp, open, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
+import { nativeInputObservationUnavailable } from '../src/prompt-preparation.js'
 import { prepareCodexNativeInput } from '../src/providers/codex-native-input.js'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
 import type { NativeProcessFile } from '../src/agent-native-process.js'
@@ -25,7 +26,10 @@ vi.mock(import('../src/providers/app-server.js'), async importOriginal => ({
   return os.sourceChanged ? { ...os.original, id: 'foreign-thread' } : os.original
 } }))
 vi.mock('../src/agent-native-process.js', () => ({
-  nativeProcessExecutable: async () => os.binary,
+  nativeProcessExecutable: async () => {
+    if (os.binary instanceof Error) throw os.binary
+    return os.binary
+  },
   nativeProcessBirth: async (pid: number) => `kernel-generation-${pid}-${os.birthChanged ? 'changed' : 'original'}`,
   nativeProcessFiles: async (pid: number) => {
     const readCompleted = os.helperStateAfterReadMarker && await readFile(os.helperStateAfterReadMarker).then(() => true, () => false)
@@ -254,8 +258,45 @@ it.each(['lost-ack', 'partial-ack', 'wire', 'correlation', 'reject', 'unsupporte
     expect((await h.client.statusAgent('recipient')).run).toMatchObject({ state: 'running', pid: 700001 })
   })
 
-it.each(['admitted', 'unknown', 'retained'] as const)('keeps external conversation input %s on the original ordinary Codex queue', async scenario => {
-  const h = await rpcOwnerFixture(['recipient']); closes.push(h.close)
+async function moveInstallation(root: string) {
+  const path = join(root, 'codex')
+  await rename(os.binary.path, path)
+  vi.stubEnv('PATH', root + delimiter + process.env.PATH)
+  os.binary = nativeInputObservationUnavailable('Original mapped path missing', 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE', 'executable')
+  return path
+}
+
+it('does not substitute the Host queue client for a wrapper or a contradictory executable receipt', async () => {
+  const f = await fixture()
+  const path = await moveInstallation(f.root)
+  await symlink(path, join(f.root, 'private-wrapper'))
+  const prepare = async (command: string) => {
+    const prepared = await prepareCodexNativeInput({ ...f.context, command }, { ...source, idleOnly: true })
+    closes.push(async () => { await prepared.dispose() })
+  }
+  await expect(prepare('private-wrapper')).rejects.toBe(os.binary)
+  os.binary = new Error('identity changed')
+  await expect(prepare('codex')).rejects.toBe(os.binary)
+})
+
+it('revalidates the independently resolved queue client and helper files before adding input', async () => {
+  const f = await fixture()
+  const path = await moveInstallation(f.root)
+  const prepared = await prepareCodexNativeInput({ ...f.context, command: 'codex' }, { ...source, idleOnly: true })
+  closes.push(async () => { await prepared.dispose() })
+  const send = () => prepared.send('Original external question', { ...prepared.plan, clientCorrelation: correlation })
+  os.helperChanged = true
+  await expect(send()).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
+  os.helperChanged = false
+  await rename(path, path + '.old')
+  await copyFile(path + '.old', path)
+  await expect(send()).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
+  expect((await f.readTrace()).some(row => row.method === 'thread/queue/add')).toBe(false)
+})
+
+it.each(['admitted', 'unknown', 'retained', 'upgrade'] as const)('keeps external conversation input %s on the original ordinary Codex queue', async scenario => {
+  const unrelated = scenario === 'upgrade' ? Array.from({ length: 24 }, (_, i) => 'other-' + i) : []
+  const h = await rpcOwnerFixture(['recipient', ...unrelated]); closes.push(h.close)
   const f = await fixture(), outcome = scenario === 'unknown' ? 'unknown' : 'admitted'
   if (scenario === 'unknown') await f.update({ failure: 'lost-ack' })
   if (scenario === 'retained') await f.update({ queueReadResult: null })
@@ -263,6 +304,12 @@ it.each(['admitted', 'unknown', 'retained'] as const)('keeps external conversati
   await h.store.compareAndSwapMetadata(original, { ...original, workspacePath: f.root, nativeHandle: f.context.nativeHandle, updatedAt: Date.now() })
   await h.inner.registry.load('local')
   h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), pid: 700001, workspacePath: f.root }))
+  if (scenario === 'upgrade') {
+    await moveInstallation(f.root)
+    h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), program: '/usr/bin/env',
+      args: ['-u', 'NO_COLOR', '--', 'codex'], pid: 700001, workspacePath: f.root }))
+    await f.update({ queueReadResult: null })
+  }
   const sender = { kind: 'external' as const, connectionId: 'original-connector',
     actor: { application: { domain: 'channel.example', appId: 'original-app' }, idType: 'open_id', userId: 'original-person' },
     externalConversationId: 'original-direct-chat', externalMessageId: 'original-platform-message',
@@ -282,7 +329,7 @@ it.each(['admitted', 'unknown', 'retained'] as const)('keeps external conversati
   await h.client.submitAgentMessage(input, context)
   const rpc = new AgentMuxRpcService({ coreClients: h.coreClients })
   const inspect = () => rpc.call('agent.input.inspect', { key }, { principal: { kind: 'user', id: 'private-test-user' } })
-  if (scenario === 'retained') {
+  if (scenario === 'retained' || scenario === 'upgrade') {
     const ref = await vi.waitFor(async () => {
       const { input: receipt } = await inspect()
       expect(receipt).toMatchObject({ key, status: 'waiting',
@@ -299,8 +346,15 @@ it.each(['admitted', 'unknown', 'retained'] as const)('keeps external conversati
       plan: { operation: 'queue-idle', threadId: source.nativeSessionId } } } } })
     return receipt
   }, { timeout: 8000 })
+  const scans = [os.ownerScans, os.sessionScans]
   await h.client.submitAgentMessage(input, context)
   expect((await inspect()).input).toEqual(settled.input)
+  expect([os.ownerScans, os.sessionScans]).toEqual(scans)
+  if (scenario === 'upgrade') {
+    expect(os.ownerScans).toBeLessThanOrEqual(12)
+    expect(os.sessionScans).toBeLessThanOrEqual(8)
+    expect(vi.mocked(h.inner.kernel.status as (id: string) => unknown).mock.calls.every(([id]) => id === original.run.runId)).toBe(true)
+  }
   const calls = (await f.readTrace()).filter(row => row.method === 'thread/queue/add')
   expect(calls).toHaveLength(1)
   expect(calls[0].params.input[0].text).toContain(body)
