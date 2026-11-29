@@ -228,7 +228,14 @@
     "navigation-layout-reads": "apps/desktop/test/window-overlay-layer-contract.test.tsx",
     "focus-map-camera": "apps/desktop/test/collaboration-map-camera.test.ts",
     "focus-map-geometry": "apps/desktop/test/collaboration-map-geometry.test.ts",
-    "mote-memory-reuse": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs"
+    "mote-memory-reuse": "apps/desktop/scripts/fixtures/mote-knowledge-reuse/evaluate.mjs",
+    "focus-reminder-cost": "apps/desktop/test/focus-pmo-attention.test.tsx",
+    "terminal-osc-framing": "apps/desktop/test/terminal-osc-clipboard.test.ts",
+    "mailbox-incremental-return": "apps/desktop/test/mailbox-message-navigation.integration.test.tsx",
+    "activity-reading-demand": "apps/desktop/test/activity-reading-demand.test.tsx",
+    "retained-activity-cost": "apps/desktop/test/retained-activity-cost.test.tsx",
+    "retained-status-motion": "apps/desktop/test/semantic-icon-activity-observation.test.tsx",
+    "mounted-input-release": "apps/desktop/test/session-pane-retention.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -346,7 +353,11 @@
       "input-correlation",
       "composer-candidate-cost",
       "terminal-link-demand",
-      "navigation-layout-reads"
+      "navigation-layout-reads",
+      "focus-reminder-cost",
+      "terminal-osc-framing",
+      "activity-reading-demand",
+      "retained-activity-cost"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -515,7 +526,13 @@
       "input-correlation",
       "composer-candidate-cost",
       "terminal-observation-lifetime",
-      "navigation-layout-reads"
+      "navigation-layout-reads",
+      "focus-reminder-cost",
+      "terminal-osc-framing",
+      "mailbox-incremental-return",
+      "activity-reading-demand",
+      "retained-activity-cost",
+      "retained-status-motion"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -542,8 +559,10 @@
       "session-projection-cost",
       "session-recovery-projection",
       "terminal-link-demand",
-      "terminal-observation-lifetime"
+      "terminal-observation-lifetime",
+      "retained-activity-cost",
+      "mounted-input-release"
     ]
   },
-  "revision": "6f468a19b1d56ab0436a63c3529d594a08d9f981a0f4f2617ce52d97b94ad3f8"
+  "revision": "c48f0bbe00fbbf1d5322f2cdce24ada145052dda680e9ea4c9eb7843fb69a9fc"
 }
