@@ -94,23 +94,35 @@ it('Desktop performs no native admission bookkeeping when captured admission rej
   let view!: ReturnType<typeof useSessionConversationWindow>, rejectCaptured = false, rejected = 0
   const nativeAdmissions: ConversationReadingIntent[] = []
   const reading = { reference, identity: 'original-reading-owner', enabled: true }
+  const captured = { id: 'original-captured', content: 'Original captured body' }
   function Consumer() {
     view = useSessionConversationWindow(reading, (frame, intent) => {
-      expect(frame.captured.items.some(item => item.id === 'original-captured')).toBe(true)
-      if (rejectCaptured) { rejected++; return false }
+      if (rejectCaptured) {
+        expect(frame.captured.items).toMatchObject([captured])
+        rejected++
+        return false
+      }
       nativeAdmissions.push(intent)
       return true
     }, 0)
     return <p>{view.page?.items.map(item => item.id).join(',')}</p>
   }
   await act(async () => root.render(<Consumer />))
-  await wait(() => { expect(view.page?.items[0]?.id).toBe('original-native'); expect(view.loading).toBe(false); expect(view.inspect().dirty).toBe(false) })
-  const displayed = view.snapshot, before = [...nativeAdmissions]
+  // Either source can arrive first. Reject Current only after both originals are displayed.
+  await wait(() => {
+    expect(view.page?.items).toMatchObject([{ id: 'original-native', contentParts: [{ kind: 'text', text: 'Original displayed body' }] }])
+    expect(view.captured).toMatchObject([captured])
+    expect(view.loading).toBe(false)
+    expect(view.inspect().dirty).toBe(false)
+  })
+  const displayed = view.snapshot, before = [...nativeAdmissions], intent = view.presentationIntent
+  expect(intent).toBeGreaterThan(0)
   rejectCaptured = true
   await act(async () => view.showCurrent())
   await wait(() => { expect(view.loading).toBe(false); expect(view.held).toBe(true) })
   expect(rejected, 'The actual complete frame must reach its captured admission predicate').toBeGreaterThan(0)
   expect(view.snapshot).toBe(displayed); expect(view.inspect().pending).toBeTruthy()
+  expect(view.presentationIntent, 'A held Current cannot advance the displayed reading intent').toBe(intent)
   expect(nativeAdmissions, 'A captured refusal cannot trigger native Current bookkeeping ahead of body admission').toEqual(before)
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
