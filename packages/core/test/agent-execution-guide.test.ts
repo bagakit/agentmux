@@ -15,11 +15,10 @@ const root = resolve(import.meta.dirname, '../../..')
 const core = resolve(root, 'packages/core')
 const exec = promisify(execFile)
 
-it('projects the original Markdown body exactly and connects it to both registered help paths', async () => {
-  const markdown = await readFile(resolve(core, 'guides/actions/remote-execution.md'), 'utf8')
-  const marker = '<!-- amux:content -->\n'
-  expect(markdown.split(marker)).toHaveLength(2)
-  const body = markdown.split(marker)[1]!.replace(/\n$/u, '')
+it('projects the compiled Markdown and its Space reference into both registered help paths', () => {
+  const body = generatedGuides.guideActionsRemoteExecution.text
+  expect(body).toContain('exact parameters and `space --skill`')
+  expect(body).not.toContain('amux:ref')
   expect(body.length).toBeGreaterThan(1000)
   expect(AGENT_EXECUTION_GUIDE).toBe(body)
   for (const path of ['agent.open', 'agent.execution']) {

@@ -41,7 +41,7 @@ async function hashes(includeBuilt = true) {
     ...await files(join(core, 'guides')),
     ...await files(join(core, 'protocols')),
     ...await files(join(repository, 'packages/official-schedules')),
-    ...['generate-amux-protocols.mjs', 'generate-guides.mjs', 'check-guides.mjs', 'build.mjs', 'clean-build.mjs', 'verify-system-guides.mjs']
+    ...['generate-amux-protocols.mjs', 'generate-guides.mjs', 'guide-sources.mjs', 'check-guides.mjs', 'build.mjs', 'clean-build.mjs', 'verify-system-guides.mjs']
       .map(path => join(core, 'scripts', path)),
     ...(includeBuilt ? await files(join(core, 'bin')) : []),
     ...built,
@@ -359,7 +359,6 @@ function replaceOnce(text, before, after) {
 async function mutationProof(root, original) {
   const cases = []
   const mutations = join(root, 'mutations')
-  await cp(join(repository, 'packages/official-schedules'), join(mutations, 'official-schedules'), { recursive: true })
   let previousFixture
   async function sourceDigest(destination) {
     const paths = [...await files(join(destination, 'src')), ...await files(join(destination, 'guides')), ...await files(join(destination, 'protocols'))]
@@ -367,15 +366,17 @@ async function mutationProof(root, original) {
       [relative(destination, path), sha(await readFile(path))]))))
   }
   async function fixture(label) {
-    const destination = join(mutations, label)
+    const workspace = join(mutations, label)
+    const destination = join(workspace, 'core')
     if (previousFixture) await rm(previousFixture, { recursive: true, force: true })
-    previousFixture = destination
+    previousFixture = workspace
+    await cp(join(repository, 'packages/official-schedules'), join(workspace, 'official-schedules'), { recursive: true })
     await mkdir(destination, { recursive: true })
     for (const entry of ['guides', 'protocols', 'src', 'scripts', 'package.json'])
       await cp(join(core, entry), join(destination, entry), { recursive: true })
     for (const entry of (await readdir(core)).filter(name => /^tsconfig.*\.json$/u.test(name)))
       await cp(join(core, entry), join(destination, entry))
-    await cp(join(repository, 'tsconfig.base.json'), join(root, 'tsconfig.base.json'))
+    await cp(join(repository, 'tsconfig.base.json'), join(mutations, 'tsconfig.base.json'))
     await symlink(join(core, 'node_modules'), join(destination, 'node_modules'), 'dir')
     await symlink(join(core, 'vendor'), join(destination, 'vendor'), 'dir')
     return destination
@@ -519,7 +520,8 @@ async function mutationProof(root, original) {
       verify: text => assert(text.startsWith('No request yet. Complete any read-only initialization below, then wait for the user.'),
         'Business waiting must not postpone read-only initialization') },
     { label: 'startup-spatial-route-removed', file: 'protocols/agent-runtime.amux.prompt.md',
-      before: 'When attached, read space --skill', after: 'When attached, read file --skill',
+      before: 'When attached, read [space](../guides/modules/space.md "amux:ref args")',
+      after: 'When attached, read [space](../guides/modules/file.md "amux:ref args")',
       read: output => output.launch.withRequest.systemContext,
       verify: text => assert(text.includes('When attached, read space --skill and inspect your exact Region'),
         'Startup must route attached spatial discovery to its original module') },

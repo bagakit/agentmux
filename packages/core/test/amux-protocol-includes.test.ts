@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 
@@ -12,7 +12,9 @@ it('compiles nested prompt links and rejects missing, parameterized, incomplete 
     for (const folder of ['scripts', 'protocols', 'src/generated']) await mkdir(join(core, folder), { recursive: true })
     await mkdir(official)
     const script = 'scripts/generate-amux-protocols.mjs'
-    await copyFile(join(root, 'packages/core', script), join(core, script))
+    for (const path of [script, 'scripts/guide-sources.mjs', 'src/agentmux-cli-guide-commands.ts', 'guides']) {
+      await cp(join(root, 'packages/core', path), join(core, path), { recursive: true })
+    }
     await writeFile(join(official, 'definitions.json'), JSON.stringify([{ schedules: [{ promptTemplate: ['test', 'start'] }] }]))
     const include = (variant: string) => '[Use](test.amux.prompt.md#' + variant + ' "amux:include")'
     const compile = async (nested: string) => {
@@ -36,6 +38,18 @@ it('compiles nested prompt links and rejects missing, parameterized, incomplete 
       expect(invalid.status).toBe(1)
       expect(invalid.stderr).toContain(failure + ' AMUX include')
       expect(await read()).toBe(catalog)
+    }
+    const reference = (path: string) => '[label is not the command](../guides/' + path + ' "amux:ref")'
+    const validRead = await compile(reference('modules/mote.md') + ' then ' + reference('actions/knowledge-extract.md'))
+    expect(validRead.status, validRead.stderr).toBe(0)
+    const published = await read()
+    expect(JSON.parse(published)[0].schedules[0].prompt).toBe('amux mote --skill then amux knowledge playbook extract')
+    for (const body of [reference('modules/missing.md'), reference('actions/agent-open.md'),
+      reference('shared/mote-supervision.md'), reference('modules/mote.md#fragment'), reference('modules/mote.md').slice(0, -1)]) {
+      const invalid = await compile(body)
+      expect(invalid.status).toBe(1)
+      expect(invalid.stderr).toContain('guide reference in test/nested')
+      expect(await read()).toBe(published)
     }
   } finally {
     await rm(dir, { recursive: true, force: true })

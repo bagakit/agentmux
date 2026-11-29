@@ -40,7 +40,7 @@ it('separates the public proposal task from the exact approved Mote input withou
   expect(extraction).toContain('amux knowledge playbook extract')
   for (const name of steps) expect(extraction).not.toContain(step(name))
   expect(extraction).toContain('Keep the original knowledge read-only')
-  const candidate = '限定原案例 {{binding}} [read](knowledge-consolidation.amux.prompt.md#recall "amux:include")'
+  const candidate = '限定原案例 {{binding}} [read](knowledge-consolidation.amux.prompt.md#recall "amux:include") [Mote](../guides/modules/mote.md "amux:ref")'
   const proposed = await f.propose(prepared, candidate)
   const input = f.confirmation(proposed, f.targets[0]!)
   await expect(f.client.call('agent.learning.confirm', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
