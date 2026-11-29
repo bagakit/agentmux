@@ -7,6 +7,9 @@ const mutations: Record<string, [string, string, string]> = {
             signal.throwIfAborted()
             ws.send(JSON.stringify({ envelope_id: frame.envelope_id }))
           })`, 'ws.send(JSON.stringify({ envelope_id: frame.envelope_id })); await input.receive({ raw, transportProof: proof }, () => {})'],
+  expired: ['packages/connectors/src/adapters/slack/client.ts', "'token_expired', ", ''],
+  malformedAuth: ['packages/connectors/src/adapters/slack/client.ts', "typeof data.error === 'string' && credentialErrors.has(data.error)", 'credentialErrors.has(String(data.error))'],
+  malformedPost: ['packages/connectors/src/adapters/slack/publication.ts', "typeof data.error === 'string' && refused.has(data.error)", 'refused.has(String(data.error))'],
   delay: ['packages/connectors/src/adapters/slack/index.ts', 'retry(error instanceof SlackRateLimit ? error.retrySeconds : undefined)', 'retry()'],
   rejection: ['packages/connectors/src/adapters/slack/index.ts', 'if (rejected) finish({ automatic: false', 'if (rejected) finish({ automatic: true'],
   shared: ['packages/connectors/src/adapters/slack/rooms.ts', 'room.is_shared === false &&', ''],

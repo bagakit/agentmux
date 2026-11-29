@@ -3,7 +3,7 @@ import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { ConnectionRecord } from '@agentmux/core/connections'
+import type { ConnectionDelivery, ConnectionRecord } from '@agentmux/core/connections'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
 import * as core from '../../core/src/index.js'
 import { createWorkspaceLayout } from '../../core/src/spatial-layout.js'
@@ -147,6 +147,8 @@ it('keeps mismatched receipts unknown and refuses an unverified channel before p
   delete wire.overrides['conversations.info']
   wire.overrides['chat.postMessage'] = new Response(null, { status: 401 })
   expect(await send()).toMatchObject({ state: 'not-applied', reason: 'platform-rejected' })
+  wire.overrides['chat.postMessage'] = { ok: false, error: ['channel_not_found'] }
+  expect(await send()).toMatchObject({ state: 'unknown', reason: 'effect-unconfirmed' })
   wire.overrides['chat.postMessage'] = { channel: 'C666', ts: '157.432' }
   expect(await send()).toMatchObject({ state: 'unknown' })
   wire.overrides['chat.postMessage'] = new Response(null, { status: 429, headers: { 'Retry-After': '23' } })
@@ -156,18 +158,45 @@ it('keeps mismatched receipts unknown and refuses an unverified channel before p
   expect(await send()).toMatchObject({ state: 'confirmed', mapping: { messageId: 'C300:157.432' } })
 })
 
-it('exposes the original Slack connection through the compiled CLI and inspects an unauthorized mention through RPC', async () => {
-  const f = await fixture()
+async function connectionCli(f: Awaited<ReturnType<typeof fixture>>) {
   const server = new core.AgentMuxControlServer({ socketPath: join(f.root, 'cli.sock'), connections: f.services.connections, spatialState: f.spatial, coreClients: f.coreClients })
   await server.start(); cleanup.push(() => server.stop())
   vi.stubEnv('AGENTMUX_TEST_OBJECT_CLI', resolve('packages/core/bin/amux'))
   const run = (args: string[], input?: unknown) => runCompiledObjectCli(['--endpoint', 'unix:' + server.path, ...args], objectCliEnvironment(f.root), input === undefined ? undefined : JSON.stringify(input))
-  const cli = async <T>(args: string[], input?: unknown) => {
+  return async <T>(args: string[], input?: unknown) => {
     const result = await run(args, input)
     expect(result.code, result.stderr).toBe(0)
     return JSON.parse(result.stdout).result as T
   }
+}
 
+it.each([
+  { error: 'token_expired', state: 'not-applied', reason: 'platform-rejected' },
+  { error: ['invalid_auth'], state: 'unknown', reason: 'effect-unconfirmed' }
+])('reports $state and the original retry eligibility for Slack error $error', async ({ error, state, reason }) => {
+  const f = await fixture()
+  const cli = await connectionCli(f)
+  await until(() => expect(f.wire.calls.some(c => c.method === 'chat.postMessage')).toBe(true))
+  f.wire.overrides['chat.postMessage'] = { ok: false, error }
+  const text = 'Check this exact delivery'
+  await appendFile(f.transcript, speech('slack-receipt', text))
+  f.services.publication!.refresh()
+  const operationId = await until(async () => {
+    const { deliveries } = await f.services.publication!.list({ connectionId: slackConfig.connectionId,
+      bindingId: f.binding.bindingId, bindingRevision: f.binding.revision })
+    const original = deliveries.find(d => d.state === 'not-applied' || d.state === 'unknown')
+    expect(original).toBeDefined()
+    return original!.operationId
+  })
+  const { delivery } = await cli<{ delivery: ConnectionDelivery }>(['connection', 'delivery', 'inspect', '--operation-id', operationId])
+  expect(delivery).toMatchObject({ operationId, state, reason, target: { externalConversationId: 'C300' } })
+  expect(delivery.retrySource).toEqual(state === 'not-applied' ? { kind: 'message', attempt: 1 } : undefined)
+  expect(f.wire.calls.filter(c => c.method === 'chat.postMessage' && c.params.text?.includes(text))).toHaveLength(1)
+})
+
+it('exposes the original Slack connection through the compiled CLI and inspects an unauthorized mention through RPC', async () => {
+  const f = await fixture()
+  const cli = await connectionCli(f)
   const catalog = await cli<{ connections: ConnectionRecord[] }>(['connection', 'ls'])
   expect(catalog.connections[0]).toMatchObject({ config: { adapterId: 'slack' }, capabilities: { roomDiscovery: true, roomLink: false, roomCreation: false } })
   expect(JSON.stringify(catalog)).not.toContain('fixture')
@@ -211,6 +240,14 @@ it('uses Slack receiver recovery for the original authorization, platform delay 
   expect(rejected.closed.reason).toMatchObject({ automatic: false })
   expect(rejected.observation().authentication.state).toBe('unavailable')
   expect(wire.calls.map(c => c.method)).toEqual(['auth.test'])
+  wire.overrides['auth.test'] = { ok: false, error: ['invalid_auth'] }
+  const malformed = await start()
+  expect(malformed.closed.reason).toMatchObject({ automatic: true })
+  expect(malformed.observation().authentication.state).toBe('unknown')
+  wire.overrides['auth.test'] = Response.json({ ok: false, error: 'invalid_auth' }, { status: 503 })
+  const outage = await start()
+  expect(outage.closed.reason).toMatchObject({ automatic: true })
+  expect(outage.observation().authentication.state).toBe('unknown')
   delete wire.overrides['auth.test']
   wire.overrides['apps.connections.open'] = { ok: false, error: 'invalid_auth' }
   const denied = await start()
