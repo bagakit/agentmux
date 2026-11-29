@@ -6,7 +6,7 @@ import source from './vitest.mote-context.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.TERMINAL_MOUSE_MUTATION
 const changes: Record<string, [string, string, string]> = {
-  pause: ['apps/desktop/src/main/ipc.ts', ' && !isTerminalMouseReportPayload(data)', ''],
+  pause: ['apps/desktop/src/main/ipc.ts', ' && !mouseReport) signalTypingBurst(session)', ') signalTypingBurst(session)'],
   mixed: ['packages/core/src/terminal-input-protocol.ts', 'while (offset < data.length) {', 'while (offset < data.length) { if (offset > 0) return true;']
 }
 if (mutation && !changes[mutation]) throw Error('Unknown terminal mouse mutation')
