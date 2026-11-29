@@ -93,7 +93,7 @@ async function output(terminal: Terminal, text: string) {
   })
 }
 
-it('only scans for visible search, and catches up without replacing the original reading or draft', async () => {
+async function openSearch() {
   const opens = vi.spyOn(Terminal.prototype, 'open')
   const loadAddon = vi.spyOn(Terminal.prototype, 'loadAddon')
   const keyboard = vi.spyOn(Terminal.prototype, 'attachCustomKeyEventHandler')
@@ -113,6 +113,89 @@ it('only scans for visible search, and catches up without replacing the original
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  return { opens, loadAddon, terminal, input, type }
+}
+
+it.each([1, 256])('bounds hidden scrollback trim work after a search with %i results', async matches => {
+  const { terminal, type } = await openSearch()
+  // Fill the ring and keep all matches far enough from its head to survive the trims.
+  await output(terminal, '\r\nfiller'.repeat(300 - matches) + '\r\nmarked'.repeat(matches))
+  const buffer = terminal.buffer.active
+  expect(buffer.baseY).toBe(terminal.options.scrollback)
+  const decorations = vi.spyOn(terminal, 'registerDecoration')
+  await type('marked')
+  expect(count()).toBe(`1 of ${matches}`)
+  const highlights = decorations.mock.calls.map(([options]) => options)
+    .filter(options => options.layer === 'bottom').map(options => options.marker)
+  expect(highlights).toHaveLength(matches)
+  const selected = terminal.getSelectionPosition()!.start.y
+  terminal.scrollToLine(4200)
+  await render(false)
+  expect(highlights.every(marker => !marker.isDisposed)).toBe(true)
+  await output(terminal, ' ')
+  expect.soft(highlights.every(marker => marker.isDisposed)).toBe(true)
+
+  decorations.mockClear()
+  // Count actual index work. A paused search can still leave xterm copying one
+  // bucket per highlighted row on every trim, without any new registrations.
+  const { _core } = terminal as unknown as {
+    _core: { _decorationService: { _lineCache: { _mergeLineBucket(): void } } }
+  }
+  const copies = vi.spyOn(_core._decorationService._lineCache, '_mergeLineBucket')
+  const trims = 64
+  await output(terminal, '\r\nmore'.repeat(trims))
+  expect(copies.mock.calls.length).toBeLessThanOrEqual(trims)
+  copies.mockRestore()
+  expect(decorations).not.toHaveBeenCalled()
+  expect(terminal.getSelectionPosition()?.start.y).toBe(selected - trims)
+  expect(buffer.viewportY).toBe(4200 - trims)
+  await render(true)
+  await allowSearchRefresh()
+  expect(count()).toBe(`1 of ${matches}`)
+  expect(decorations.mock.calls.filter(([options]) => options.layer === 'bottom')).toHaveLength(matches)
+  expect(terminal.getSelection()).toBe('marked')
+  expect(terminal.getSelectionPosition()?.start.y).toBe(selected - trims)
+  expect(buffer.viewportY).toBe(4200 - trims)
+})
+
+it('restores highlights during uninterrupted output, then coalesces ordinary visible updates', async () => {
+  const { terminal, type } = await openSearch()
+  await type('needle')
+  expect(count()).toBe('1 of 1')
+  terminal.scrollToLine(21)
+  const selection = terminal.getSelectionSnapshot()
+  expect(selection).toBeDefined()
+  await render(false)
+  await output(terminal, '\r\nhidden needle')
+  const decorations = vi.spyOn(terminal, 'registerDecoration')
+  const highlights = () => decorations.mock.calls.filter(([options]) => options.layer === 'bottom')
+  // Advance the debounce clock only. Each real xterm write finishes before the next burst.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await render(true)
+    for (let i = 0; i < 12; i++) {
+      await output(terminal, i === 11 ? '\r\nvisible needle' : '.')
+      await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    }
+    expect(highlights()).toHaveLength(2)
+    expect(count()).toBe('1 of 2')
+    expect(terminal.getSelectionSnapshot()).toEqual(selection)
+    expect(terminal.buffer.active.viewportY).toBe(21)
+
+    decorations.mockClear()
+    await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+    expect(highlights()).toHaveLength(3)
+    expect(count()).toBe('1 of 3')
+    expect(terminal.getSelectionSnapshot()).toEqual(selection)
+    expect(terminal.buffer.active.viewportY).toBe(21)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('only scans for visible search, and catches up without replacing the original reading or draft', async () => {
+  const { terminal, type, input, opens, loadAddon } = await openSearch()
+  const decorations = vi.spyOn(terminal, 'registerDecoration')
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Use regular expression"]')!.click())
   await type('[n]eedle')
   expect(count()).toBe('1 of 1')
@@ -145,8 +228,11 @@ it('only scans for visible search, and catches up without replacing the original
   expect(selection).toBeDefined()
 
   // Cover an already scheduled refresh, then give each hidden output burst enough time to fire it.
+  const highlight = decorations.mock.calls.find(([options]) => options.layer === 'bottom')![0].marker
+  expect(highlight.isDisposed).toBe(false)
   await output(terminal, '\r\nqueued needle')
   await render(false)
+  expect(highlight.isDisposed).toBe(true)
   readLine.mockClear()
   await allowSearchRefresh()
   await output(terminal, '\r\nhidden needle')
