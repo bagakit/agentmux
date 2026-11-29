@@ -289,8 +289,8 @@ export function createHostMotePresence(options: {
       const checking = (async () => {
         const reading = readings.get(id)
         if ((reading?.status === 'unconfirmed' || !watchers.has(id)) && now >= (retries.get(id)?.at ?? now)) dirty.add(id)
-        const loop = reading?.schedule && options.schedules.inspectLoop(reading.schedule.loopId)
-        // A headless Run may not publish output events. Observe only this original active main.
+        // A headless Run may not publish output events. An unconfirmed observation already has a retry above.
+        const loop = reading?.status !== 'unconfirmed' && reading?.schedule ? options.schedules.inspectLoop(reading.schedule.loopId) : undefined
         if (loop?.status === 'active' && !dirty.has(id)) {
           try {
             const observed = await awaitUntilCancelled(() => exact(loop.hostId).statusAgent(loop.agentSessionId), signal)
