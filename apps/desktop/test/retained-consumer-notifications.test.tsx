@@ -44,7 +44,8 @@ vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../node_
 // Only PTY painting is outside this test; the production Pane, Composer, rich editor and Store remain mounted.
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ autoFocus, session }: {
   autoFocus?: boolean; session: import('../src/shared/contracts').SessionSnapshot
-}) => <div data-pty-paint data-pane-autofocus={String(autoFocus)} data-pane-observed-at={session.status.observedAt} /> }))
+}) => <div data-pty-paint data-pane-autofocus={String(autoFocus)} data-pane-observed-at={session.status.observedAt}
+  data-pane-detail={session.status.detail} data-pane-binding-at={session.kind === 'agent' ? session.nativeBinding?.observedAt : undefined} /> }))
 const dom = composerDOM()
 const speakerMetadataReads = { count: 0 }
 const sessionNotificationChecks: string[] = []
@@ -61,6 +62,7 @@ beforeEach(() => {
 afterEach(async () => {
   Reflect.deleteProperty(globalThis, '__agentmuxConversationSpeakerMetadataRead')
   Reflect.deleteProperty(globalThis, '__agentmuxSessionNotificationCheck')
+  Reflect.deleteProperty(globalThis, '__agentmuxRetainedListener')
   Reflect.deleteProperty(globalThis, '__agentmuxSessionIndexVisit')
   if (speakerFixtureCleanup.length) { await dom.render(null); for (const close of speakerFixtureCleanup.splice(0).reverse()) await close() }
 })
@@ -1598,6 +1600,131 @@ it('retained event scope keeps a visible reader current and admits control chang
   await scene(true)
   expect(dom.container.querySelector('.composer__context')?.textContent).toContain('—')
   expect(useAppStore.getState().sessions[0]?.control).toBe(control)
+})
+
+it.each([1, 29])('retained event scope defers same-turn Hook details across %i visited Pane/Composer pairs', async count => {
+  const session = composerSession(), { id, hostId, providerId, executorId, workspacePath, createdAt, control } = session
+  const sessions = [session, ...Array.from({ length: count - 1 }, (_, i) => composerSession(`neighbor-${i}`))]
+  useAppStore.setState({ sessions, timelines: {}, viewModes: Object.fromEntries(sessions.map(item => [item.id, 'terminal' as const])) })
+  const scene = (visible: boolean) => dom.render(<>{sessions.map(item => <SessionPane key={item.id} sessionId={item.id}
+    surfaceKind="agent" interactiveResize={false} visible={visible} linkOrigin={{ workspaceId: 'workspace' }} />)}</>)
+  const start = Date.now()
+  const publish = (event: AgentMuxClientEvent) => act(async () => useAppStore.getState().applyEvent({
+    type: 'core', hostId, event: structuredClone(projectDesktopRuntimeEvent(event))
+  }))
+  const nativeSubagents = { providerId, nativeSessionId: 'original', run: control.run, unconfirmed: false,
+    sessions: Array.from({ length: count === 1 ? 0 : 256 }, (_, index) => ({ nativeAgentId: `child-${index}`,
+      hookReceiptId: `receipt-${index}`, phase: 'ended' as const, state: 'done' as const, observedAt: start })) }
+  const full = (revision: number, detail: string, nativeTurnId = 'first', source: 'native-hook' | 'process-witness' = 'native-hook') =>
+    publish({ type: 'agent-session', session: { kind: 'agent', agentSessionId: id, hostId, providerId, executorId, workspacePath,
+      createdAt, updatedAt: start + revision, run: control.run, retiredRuns: [],
+      nativeHandle: { kind: 'provider', providerId, sessionId: 'original' },
+      nativeBinding: { source, run: control.run, observedAt: start + revision },
+      ...(nativeSubagents.sessions.length ? { nativeSubagents } : {}),
+      semanticStatus: { state: 'working', source: 'native-hook', observedAt: start + revision, stateEnteredAt: start,
+        currentActivityRevision: revision, evidenceRevision: revision, nativeTurnId, detail }
+    } })
+  await full(1, 'Initial observation')
+  const original = useAppStore.getState().sessions[0]
+  const roster = original?.kind === 'agent' ? original.nativeSubagents : undefined
+  let reads = 0, avatarNotifications = 0
+  if (roster) {
+    const children = roster.sessions
+    Object.defineProperty(roster, 'sessions', { get() { reads++; return children } })
+  }
+  await scene(true)
+  if (count > 1) expect(reads).toBeGreaterThan(0)
+  const terminal = dom.container.querySelector<HTMLElement>('[data-pty-paint]')!
+  const editor = dom.container.querySelector('.ProseMirror')
+  await scene(false)
+  expect(dom.container.querySelectorAll('.ProseMirror')).toHaveLength(count)
+  vi.stubGlobal('__agentmuxRetainedListener', (action: string, kind: string) => {
+    if (action === 'notify' && kind === 'avatar') avatarNotifications++
+  })
+  sessionNotificationChecks.length = 0
+  const before = checks()
+  for (let revision = 2; revision <= 5; revision++) {
+    // Core publishes the short observation before the full Session carries the turn and binding.
+    const detail = `Observation ${revision}`, observedAt = start + revision
+    reads = 0
+    await publish({ type: 'agent-status', agentSessionId: id, state: 'working', detail,
+      evidence: { source: 'native-hook', observedAt, run: control.run, hookReceiptId: `receipt-${revision}` } })
+    expect(useAppStore.getState().sessions[0]?.status).toMatchObject({ detail, observedAt })
+    expect(reads).toBe(0)
+    await full(revision, detail)
+    expect(reads, 'only the Store compares the incoming roster').toBeLessThanOrEqual(1)
+    expect(useAppStore.getState().sessions[0]).toMatchObject({ semanticStatus: { detail, nativeTurnId: 'first', evidenceRevision: revision },
+      nativeBinding: { observedAt }, control })
+  }
+  expect(sessionNotificationChecks).toEqual(Array(8).fill(id))
+  expect(avatarNotifications).toBe(0)
+  expect(checks()).toEqual(before)
+  // A different shared publication must not make hidden readers replay deferred changes.
+  await act(async () => useAppStore.setState(state => ({ providerCatalogsByHost: { ...state.providerCatalogsByHost } })))
+  expect(checks().composer).toBeGreaterThan(before.composer)
+  expect(checks().commits).toBe(before.commits)
+  expect(terminal.dataset.paneDetail).toBe('Initial observation')
+  await scene(true)
+  expect(dom.container.querySelector('[data-pty-paint]')).toBe(terminal)
+  expect(terminal.dataset.paneDetail).toBe('Observation 5')
+  expect(terminal.dataset.paneBindingAt).toBe(String(start + 5))
+  await dom.hover('.composer-agent-identity button')
+  expect(document.querySelector('.agent-state-face__facts')?.textContent).toContain('Observation 5')
+  await scene(false)
+  const hidden = checks()
+  await full(6, 'Observation 5', 'second')
+  expect(avatarNotifications).toBeGreaterThan(0)
+  expect(terminal.dataset.paneObservedAt).toBe(String(start + 6))
+  const turn = checks()
+  expect(turn.commits).toBeGreaterThan(hidden.commits)
+  await full(7, 'Observation 5', 'second', 'process-witness')
+  expect(terminal.dataset.paneBindingAt).toBe(String(start + 7))
+  expect(checks().commits).toBeGreaterThan(turn.commits)
+  await publish({ type: 'agent-status', agentSessionId: id, state: 'error',
+    failure: { code: 'UNAVAILABLE', message: 'Original request failed', recovery: 'Review request', nativeTurnId: 'second' },
+    evidence: { source: 'native-hook', observedAt: start + 8, run: control.run } })
+  expect(terminal.dataset.paneObservedAt).toBe(String(start + 8))
+  expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
+  expect(dom.draft(id)).toBe('Keep my draft')
+  expect(useAppStore.getState().sessions[0]?.control).toBe(control)
+})
+
+it.each(['unknown', 'idle'] as const)('retained event scope updates the hidden activity notice with %s main activity', async state => {
+  const { id, hostId, providerId, executorId, workspacePath, createdAt, control } = composerSession()
+  const start = Date.now()
+  const publish = (revision: number) => act(async () => useAppStore.getState().applyEvent({
+    type: 'core', hostId, event: structuredClone(projectDesktopRuntimeEvent({ type: 'agent-session', session: {
+      kind: 'agent', agentSessionId: id, hostId, providerId, executorId, workspacePath, createdAt, updatedAt: start + revision,
+      run: control.run, retiredRuns: [],
+      nativeHandle: { kind: 'provider', providerId, sessionId: 'original' },
+      ...(state === 'idle' ? { nativeSubagents: { providerId, run: control.run, nativeSessionId: 'original', unconfirmed: true, sessions: [] } } : {}),
+      currentActivity: { state, source: 'native-hook', observedAt: start, evidenceRevision: 1, run: control.run,
+        sourceId: 'original', sequence: 1, hookReceiptId: 'first', nativeSessionId: 'original', nativeTurnId: 'turn' },
+      semanticStatus: { state: 'working', source: 'native-hook', observedAt: start + revision, stateEnteredAt: start,
+        currentActivityRevision: revision, evidenceRevision: state === 'idle' ? 1 : revision, nativeTurnId: 'turn', detail: `Observation ${revision}` }
+    } }))
+  }))
+  await publish(1)
+  const scene = (visible: boolean) => dom.render(<SessionPane sessionId={id} surfaceKind="agent"
+    interactiveResize={false} visible={visible} linkOrigin={{ workspaceId: 'workspace' }} />)
+  await scene(true)
+  await scene(false)
+  const notices = () => dom.container.querySelector('button[aria-label^="Mailbox:"]')?.getAttribute('aria-label')
+  const terminal = dom.container.querySelector<HTMLElement>('[data-pty-paint]')!
+  expect(notices()).toContain('Notices 1 need attention')
+  if (state === 'idle') {
+    // Child activity advances the observation clock without superseding the idle main.
+    // Reading the original notice must not hide the next last-known activity.
+    const notice = sessionServiceNotices(useAppStore.getState().sessions[0]).find(item => item.id === 'activity-observation')!
+    await act(async () => useAppStore.setState({ noticeReadReceipts: {
+      'global:sessions': { [notice.readKey!]: serviceNoticeFingerprint(notice) }
+    } }))
+    expect(notices()).toContain('Notices 0 need attention')
+  }
+  await publish(2)
+  expect(useAppStore.getState().sessions[0]?.status).toMatchObject({ currentActivityRevision: 2, evidenceRevision: state === 'idle' ? 1 : 2 })
+  expect(notices()).toContain(state === 'idle' ? 'Notices 1 need attention' : 'Notices 0 need attention')
+  expect(terminal.dataset.paneObservedAt).toBe(String(start + 2))
 })
 
 it.each([1, 29])('retained event scope with %i visited Pane/Composer pairs keeps the original delivery owner live', async count => {
