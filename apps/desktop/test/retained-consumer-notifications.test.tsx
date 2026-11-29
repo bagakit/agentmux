@@ -17,6 +17,9 @@ import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystem
 import { currentNotificationRows, expandNotificationGroups, toggleNotificationCenter } from './helpers/notification-center'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { useAppStore } from '../src/renderer/src/store'
+import * as storeModule from '../src/renderer/src/store'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { goalDiscussionBindingKey } from '@agentmux/host/goal-discussion-bindings'
 import { CONNECTION_OBSERVATION_SOURCE_STEP, type RuntimeEndpointWarning, type RuntimeEvent } from '../src/shared/contracts'
 import { useWorkspaceZoneContext } from '../src/renderer/src/lib/workspace-zone-context'
 import { useLauncherMotePreferences } from '../src/renderer/src/lib/workbench-session-subscriptions'
@@ -644,11 +647,29 @@ it('the actual Pane keeps cross-session speaker identity and its reading Range t
     agentNames: { [speaker.id]: 'Original related speaker' }, viewModes: { [recipient.id]: 'activity' },
     timelines: { [recipient.id]: { agentSessionId: recipient.id, revision: 1, items: [captured] } },
     agentComposerDrafts: { [recipient.id]: 'Keep exact input' }, recoveryCandidates: [], pendingAgentLaunches: {} })
+  const graph = desktopSpatialGraph(useAppStore.getState(), [])
+  let current = graph
+  vi.spyOn(storeModule, 'currentCoreSpatialGraph').mockImplementation(() => current)
+  const deliveries: string[][] = []
+  const publishGoal = async (hostId: string, agentSessionId: string) => {
+    const scopes: string[] = []
+    vi.stubGlobal('__agentmuxRetainedListener', (action: string, kind: string, scope: { sessionIds: string[]; pane?: unknown }) => {
+      if (action === 'notify' && kind === 'sessionPane') scopes.push(scope.pane ? 'pane' : scope.sessionIds.join(','))
+    })
+    current = { ...graph, resources: { [goalDiscussionBindingKey('other-occurrence')]: {
+      schema: 'agentmux.goal-discussion-binding.v1', tabId: 'another-tab', regionId: 'another-region',
+      recipient: { kind: 'agent', hostId, agentSessionId }
+    } } }
+    try { await act(async () => useAppStore.setState({ demands: {} })) }
+    finally { Reflect.deleteProperty(globalThis, '__agentmuxRetainedListener') }
+    deliveries.push([...new Set(scopes)])
+  }
   await dom.render(<SessionPane sessionId={recipient.id} surfaceKind="agent" interactiveResize={false} visible linkOrigin={{ workspaceId: 'workspace' }} />)
   await vi.waitFor(() => expect(dom.container.textContent).toContain('Original related speaker passage'))
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelector('[data-project-workspace-id][title^="Original related speaker"]')).not.toBeNull() })
   expect([...reading.mock.calls, ...watching.mock.calls].some(([reference]) => reference.hostId === recipient.hostId && reference.agentSessionId === recipient.id)).toBe(true)
   expect(dom.container.textContent).toContain('Original related speaker')
+  await publishGoal(recipient.hostId, recipient.id)
   const editor = dom.container.querySelector('.ProseMirror')
   const body = dom.container.querySelector<HTMLElement>('[data-conversation-layout-key] .log-turn__text')
   expect(body).not.toBeNull()
@@ -676,6 +697,10 @@ it('the actual Pane keeps cross-session speaker identity and its reading Range t
   })))
   expect(authorAvatar()?.dataset.projectWorkspaceId).toBe('speaker-other-host')
   expect(authorAvatar()?.title).toContain('Exact other Host project')
+  await publishGoal('other-host', speaker.id)
+  await publishGoal('other-host', 'unrelated')
+  // The first two changes affect the original recipient. The third only removes the speaker's Goal.
+  expect(deliveries).toEqual([['pane'], ['pane'], []])
   const pane = (visible: boolean) => <SessionPane sessionId={recipient.id} surfaceKind="agent" interactiveResize={false} visible={visible} linkOrigin={{ workspaceId: 'workspace' }} />
   await dom.render(pane(false))
   await act(async () => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, [speaker.id]: 'Name changed while hidden' },
@@ -948,6 +973,36 @@ it.each([1, 8])('active file changes skip %i visited hidden and unrelated visibl
   expect(editors()[0]).toBe(original[0])
   expect(original[0]!.textContent).toBe('Original draft')
   expect(useAppStore.getState().sessions[0]).toBe(local[0])
+})
+
+it.each([1, 8])('shared Composer settings do not reread the active file of %i retained tool rows', async count => {
+  const sessions = Array.from({ length: count }, (_, i) => composerSession(`tools-${i}`))
+  let reads = 0
+  const config = { ...composerConfig, messageToolInitialLayout: 'two-line' as const,
+    workspaces: [composerConfig.workspaces[0]!, scratchWorkspace] }
+  useAppStore.setState({ config, sessions, scratchTopicSnapshots: {}, lastActiveFileByWorkspace: {
+    get workspace() { reads++; return 'original.ts' }
+  } })
+  const scene = (visible: boolean) => dom.render(<>{sessions.map(({ id }) =>
+    <AgentSessionComposer key={id} sessionId={id} visible={visible} />)}</>)
+  await scene(true)
+  expect(dom.container.querySelectorAll('button[aria-label="Reference original.ts"]')).toHaveLength(count)
+  expect(reads).toBeGreaterThan(0)
+  await scene(false)
+  const before = reads
+  await act(async () => useAppStore.setState({ providerCatalogsByHost: { remote: [] } }))
+  const provider = reads
+  await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratchWorkspace.id]: {
+    scope: topics.scratchTopicsScope(scratchWorkspace), revision: 1, reading: false, error: null,
+    topics: [moteTopic('launcher:other', 'Other', false)]
+  } } }))
+  const scratch = reads
+  await act(async () => useAppStore.setState({ config: { ...config, workspaces: [...config.workspaces,
+    { ...config.workspaces[0]!, id: 'unrelated', path: _hygiene_fixturePath('unrelated') }] } }))
+  expect({ provider: provider - before, scratch: scratch - provider, config: reads - scratch }).toEqual({ provider: 0, scratch: 0, config: 0 })
+  await act(async () => useAppStore.setState({ lastActiveFileByWorkspace: { workspace: 'latest.ts' } }))
+  await scene(true)
+  expect(dom.container.querySelectorAll('button[aria-label="Reference latest.ts"]')).toHaveLength(count)
 })
 
 it('the active-file shortcut reads its expanded row, keeps attachments and inserts the revealed resource', async () => {
