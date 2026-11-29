@@ -5,11 +5,13 @@ const CAN = 0x18
 const BEL = 0x07
 const C1 = 0xc2 // U+0080..U+009F arrive as two UTF-8 bytes.
 const BACKSLASH = 0x5c
+const OSC = 0x5d
+const DCS = 0x50
 
-type Ending = 'complete' | 'pending' | 'discard'
+type Ending = 'osc' | 'dcs' | 'pending' | 'discard'
 type ScopeChange = { offset: number; ending: Ending }
 
-/** xterm calls OSC handlers at ESC, including a lone ESC or the start of CSI.
+/** xterm calls OSC and DCS handlers at ESC, including a lone ESC or the start of CSI.
  * Check only the raw boundaries. xterm still selects and decodes the payload.
  * Matching callbacks to a queue of frames is unsafe: malformed or oversized
  * commands can be skipped entirely by xterm.
@@ -17,13 +19,15 @@ type ScopeChange = { offset: number; ending: Ending }
 export class TerminalOscFraming {
   private previous = -1
   private escaped = false
-  private frame: 'live' | 'malformed' | undefined
+  private frame: 'osc' | 'dcs' | 'malformed' | undefined
   private afterCut = false
   private ending: Ending = 'discard'
   private pending: (() => void) | undefined
+  private heldDcsEscape = false
   private retired = false
 
   breakContinuity(): void {
+    // Preserve any held ESC as parser input, but revoke its reply below.
     this.previous = -1
     this.escaped = false
     this.frame = undefined
@@ -37,13 +41,24 @@ export class TerminalOscFraming {
     this.breakContinuity()
   }
 
+  get completeDcs(): boolean { return this.ending === 'dcs' }
+
   effect(apply: () => void): void {
-    if (this.ending === 'complete') apply()
+    if (this.ending === 'osc') apply()
     else if (this.ending === 'pending') this.pending = apply
   }
 
   /** TerminalView serializes writes until xterm confirms parsing. */
   write(terminal: Pick<Terminal, 'write'>, data: string | Uint8Array, live: boolean): Promise<void> {
+    // The built-in DCS responder runs inside the parser. Hold only a lone
+    // terminator ESC, never the write promise or the request body. Even a
+    // rejected ESC must reach xterm: it can start the next control sequence.
+    if (this.heldDcsEscape && data.length) {
+      this.heldDcsEscape = false
+      this.ending = live && !this.afterCut && typeof data !== 'string' && data[0] === BACKSLASH ? 'dcs' : 'discard'
+      return new Promise<void>(resolve => terminal.write(Uint8Array.of(ESC), resolve))
+        .then(() => this.write(terminal, data, live))
+    }
     if (!live || typeof data === 'string') {
       this.breakContinuity()
       return new Promise(resolve => terminal.write(data, resolve))
@@ -55,6 +70,10 @@ export class TerminalOscFraming {
     }
 
     const changes = this.scan(data)
+    if (this.heldDcsEscape) {
+      if (data.length <= 1) return Promise.resolve()
+      data = data.subarray(0, -1)
+    }
     if (!changes && this.ending === 'discard') {
       return new Promise(resolve => {
         try { terminal.write(data, resolve) }
@@ -95,12 +114,13 @@ export class TerminalOscFraming {
     if (!data.length) return
     let previous = this.previous
     this.previous = data[data.length - 1]!
-    // 9D alone is common in UTF-8 text. Only C2 9D (possibly split) opens OSC.
-    if (!this.frame && ((previous !== C1 && data.indexOf(C1) < 0) || data.indexOf(0x9d) < 0)) {
-      if (!this.escaped && data.indexOf(ESC) < 0) return
-      // Without ']', a printable tail (including before CR/LF) clears any
-      // ESC carried by a CSI redraw. A bare ESC followed by controls must survive.
-      if (data.indexOf(0x5d) < 0) {
+    // Skip ordinary text and CSI redraws. A C1 opener can straddle writes.
+    if (!this.frame && previous !== C1 && data.indexOf(C1) < 0) {
+      // Ordinary text can contain ']' and 'P' without starting a command.
+      if (this.previous >= 0x80 || data.indexOf(OSC) >= 0 || data.indexOf(DCS) >= 0) {
+        if (!this.escaped && data.indexOf(ESC) < 0) return
+      } else {
+        // Printable text before CR/LF clears a carried ESC.
         let end = data.length - 1
         let tail = this.previous
         if (tail === 0x0a && end > 0) tail = data[--end]!
@@ -119,9 +139,10 @@ export class TerminalOscFraming {
     for (let i = 0; i < data.length; i++) {
       const byte = data[i]!
       const c1 = previous === C1 && byte >= 0x80 && byte <= 0x9f
-      if (this.frame && (byte === ESC || byte === BEL || (c1 && byte === 0x9c))) {
+      if (this.frame && (byte === ESC || (byte === BEL && this.frame !== 'dcs') || (c1 && byte === 0x9c))) {
+        if (this.frame === 'dcs' && byte === ESC && i + 1 === data.length) this.heldDcsEscape = true
         const next: Ending = this.frame === 'malformed' ? 'discard'
-          : byte !== ESC || data[i + 1] === BACKSLASH ? 'complete'
+          : byte !== ESC || data[i + 1] === BACKSLASH ? this.frame
           : i + 1 === data.length ? 'pending' : 'discard'
         if (!ending) this.ending = next
         else if (next !== ending) (changes ??= []).push({ offset: i, ending: next })
@@ -129,12 +150,12 @@ export class TerminalOscFraming {
         this.frame = undefined
       }
       if (byte === CAN || byte === 0x1a || c1) this.frame = undefined
-      if ((previous === ESC && byte === 0x5d) || (c1 && byte === 0x9d)) {
+      if ((previous === ESC && (byte === OSC || byte === DCS)) || (c1 && (byte === 0x9d || byte === 0x90))) {
         this.afterCut = false
-        this.frame = 'live'
-      } else if (this.escaped && byte === 0x5d && !this.afterCut) {
+        this.frame = byte === DCS || byte === 0x90 ? 'dcs' : 'osc'
+      } else if (this.escaped && (byte === OSC || byte === DCS) && !this.afterCut) {
         // xterm ignores some controls and strips invalid UTF-8 between ESC
-        // and ]. A later valid command cannot authorize such an opener.
+        // and the opener. A later valid command cannot authorize such an opener.
         this.frame = 'malformed'
       }
       if (byte === ESC) this.escaped = true

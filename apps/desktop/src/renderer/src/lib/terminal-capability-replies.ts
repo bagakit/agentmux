@@ -47,6 +47,11 @@ export function installTerminalOscHandlers(
       return true
     }
   ))
+  // DECRQSS: let xterm compute every supported status and unknown-status
+  // response, but only for a complete, uninterrupted live DCS.
+  disposables.push(terminal.parser.registerDcsHandler(
+    { intermediates: '$', final: 'q' }, () => !framing.completeDcs
+  ))
   const writeClipboard = options.writeClipboard
   if (writeClipboard) {
     disposables.push(terminal.parser.registerOscHandler(52, (data) => {
