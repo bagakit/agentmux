@@ -1,21 +1,4 @@
-// The test observes the terminal already mounted in the exact product Region.
-export function findVisibleTerminal(regionId) {
-  const region = document.querySelector('[data-workbench-region-id="' + regionId + '"]')
-  const element = region?.querySelector('.xterm')
-  if (!element?.getClientRects().length || element.closest('[hidden],[inert],.terminal-view__xterm--hydrating')) return null
-  const root = region[Object.keys(region).find(key => key.startsWith('__reactFiber$'))]
-  const stack = [root]
-  while (stack.length) {
-    const fiber = stack.pop()
-    if (!fiber) continue
-    for (let hook = fiber.memoizedState; hook && typeof hook === 'object'; hook = hook.next) {
-      const terminal = hook.memoizedState?.current
-      if (terminal && terminal.element === element && terminal.buffer?.active) return terminal
-    }
-    for (let child = fiber.child; child; child = child.sibling) stack.push(child)
-  }
-  return null
-}
+export { findVisibleTerminal } from '../../../src/main/terminal-probe-observer.ts'
 
 export function readTerminalView(terminal) {
   if (!terminal) return null
