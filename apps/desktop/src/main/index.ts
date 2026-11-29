@@ -39,7 +39,8 @@ import { appIconPath } from './app-brand-icon.js'
 import { RuntimeController } from './runtime-controller.js'
 import { configuredDesktopAgentMuxHost, waitForDesktopHostConnection } from './desktop-host.js'
 import { ScratchTopics } from './scratch-topics.js'
-import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { SCRATCH_WORKSPACE_ID, scratchTopicStorageRoots } from '@agentmux/host/mote-model'
+import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import type { ResourceProbeTerminalReader } from './resource-probe.js'
 import { reportStartupFailureAndExit, startupFailureExitIo } from './startup-failure-exit.js'
 import { WorkspaceFiles } from './workspace-files.js'
@@ -455,11 +456,26 @@ function startPrimaryInstance(): void {
       }
       const readyPath = process.env.AGENTMUX_DESKTOP_READY_FILE
       const temporaryReadyPath = `${readyPath}.tmp-${process.pid}`
+      let isolation
+      if (process.env.AGENTMUX_DESKTOP_RESOURCE_REPORT) {
+        // Observe the actual mounted workspaces and owners after renderer startup.
+        const localPath = (id: string) => initialConfig.workspaces.find(w => w.id === id && w.hostId === 'local')?.path
+        const scratch = localPath(SCRATCH_WORKSPACE_ID)
+        const roots = scratch ? scratchTopicStorageRoots(scratch) : undefined
+        isolation = {
+          pid: process.pid,
+          paths: { home: app.getPath('home'), appData: app.getPath('appData'),
+            userData: app.getPath('userData'), sessionData: app.getPath('sessionData') },
+          store: sessionStore.path, config: configStore.filePath, connectors: connectHost.connectorDirectory,
+          scratch, notes: localPath(NOTES_WORKSPACE_ID), motes: roots?.motes, topics: roots?.topics
+        }
+      }
       await writeFile(temporaryReadyPath, `${JSON.stringify({
         productName: app.name,
         version: app.getVersion(),
         packaged: app.isPackaged,
-        executable: process.execPath
+        executable: process.execPath,
+        isolation
       })}\n`, { mode: 0o600 })
       await rename(temporaryReadyPath, readyPath)
       if (process.env.AGENTMUX_DESKTOP_EXIT_AFTER_READY === '1') {

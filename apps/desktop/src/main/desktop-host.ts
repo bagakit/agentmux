@@ -12,6 +12,9 @@ import type { HostConfig } from '../shared/contracts.js'
 
 export type DesktopRuntimeClient = AgentMuxClient | AgentMuxHostedClient
 export type DesktopRuntimeConnector = (config: HostConfig, store: AgentMuxAgentSessionStore, options?: { connectOnDemand: true }) => Promise<DesktopRuntimeClient>
+// The resource harness owns the foreground --local-store Host for this entire
+// process. Reconnect only to its Unix endpoint, even after shell hydration.
+const externalResourceHost = Boolean(process.env.AGENTMUX_DESKTOP_RESOURCE_REPORT)
 const launches = new Map<string, Promise<MacosHostServiceOwner>>()
 type HostConfiguration = {
   path: string; connectorDirectory: string
@@ -78,7 +81,7 @@ function hostService(storePath: string, socketPath: string, executable: string, 
 
 export async function checkInstalledDesktopHost(storePath: string, socketPath: string, configuration?: HostConfiguration,
   expectedRuntimeId?: string): Promise<void> {
-  const installed = configuration?.installedHost
+  const installed = !externalResourceHost && configuration?.installedHost
   if (installed) {
     installed.check ??= (async () => {
       if (await probeSocketLiveness(socketPath) !== 'alive') {
@@ -99,6 +102,9 @@ export async function checkInstalledDesktopHost(storePath: string, socketPath: s
 
 export async function ensureDesktopHost(storePath: string, socketPath: string, configuration?: HostConfiguration,
   expectedRuntimeId?: string): Promise<void> {
+  // Leave connection and any unavailable receipt to the original Core RPC.
+  // A missing test socket never authorizes a replacement launchd service.
+  if (externalResourceHost) return
   await checkInstalledDesktopHost(storePath, socketPath, configuration, expectedRuntimeId)
   const liveness = await probeSocketLiveness(socketPath)
   if (liveness !== 'dead') return
@@ -197,6 +203,7 @@ export function configuredDesktopAgentMuxHost(configurationPath: string, connect
   const configuration = desktopHostConfiguration(configurationPath, connectorDirectory, installed)
   const connect: DesktopRuntimeConnector = (config, store, options) => connectOriginalDesktopHost(config, store, configuration, options?.connectOnDemand)
   return Object.assign(connect, {
+    connectorDirectory: configuration.connectorDirectory,
     async confirmInstalledForRecovery(storePath: string, socketPath: string): Promise<void> {
       await checkInstalledDesktopHost(storePath, socketPath, configuration)
       if (configuration.installedHost?.issue) throw new AgentMuxError(configuration.installedHost.issue, 'DESKTOP_RECOVERY_HOST_BUILD_UNCONFIRMED')

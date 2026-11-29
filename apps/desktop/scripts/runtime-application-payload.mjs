@@ -31,8 +31,10 @@ export async function inspectRuntimeApplicationPayload(repositoryRoot) {
   copy(extension.source, 'browser-extension', true)
   generated.push({ target: join('browser-extension', extension.runtime.path), contents: extension.runtime.contents })
   copy(join(repositoryRoot, 'THIRD_PARTY_NOTICES.md'), 'THIRD_PARTY_NOTICES.md')
+  // Keep the launch boundary outside Rollup's shared Main/Host module graph.
+  copy(join(desktop, 'src/main/launch.mjs'), 'out/main/launch.mjs')
   json('package.json', { name: 'agentmux-desktop', productName: PRODUCT_NAME, version: manifest.version,
-    private: true, type: 'module', main: 'out/main/index.js' })
+    private: true, type: 'module', main: 'out/main/launch.mjs' })
   const coreTarget = 'node_modules/@agentmux/core', demandTarget = 'node_modules/@agentmux/demand'
   for (const name of ['dist', 'vendor', 'bin']) clone(join(core, name), join(coreTarget, name))
   copy(join(core, 'src/ctxmux-artifact-contract.json'), join(coreTarget, 'src/ctxmux-artifact-contract.json'))
