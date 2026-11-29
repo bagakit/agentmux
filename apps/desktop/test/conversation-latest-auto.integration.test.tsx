@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgentSession } from '@agentmux/core'
-import { readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
+import { readCapturedHistoryOpening, readCapturedProcessHistory } from '../../../packages/core/src/captured-history'
 import type { AgentSessionControl } from '../src/shared/contracts'
 import type { AgentNativeSourceFacts } from '../src/shared/agent-native-source'
 import { waitForConversation as waitReading } from './helpers/wait-for-conversation'
@@ -807,26 +807,71 @@ it.each([true, false])('makes first visible content independent of the view watc
  } finally { heldPage.resolve(); heldWatch.resolve(); refined.resolve() }
 })
 
-it('catches up once from the original two-source cut after a late first view watch', async () => {
+it.each([false, true])('catches up once from the original two-source cut after a late first view watch (native wake: %s)', async wake => {
  const provider = client.providers.get('claude'), nativePage = provider.readSessionHistoryPage!.bind(provider)
  const capturedPage = store[readCapturedHistoryOpening].bind(store)
  const nativeChanges = vi.spyOn(provider, 'readConversationChanges')
  // Release both actual source results together so neither needs a second opening.
- const pages = Promise.withResolvers<void>(), watch = Promise.withResolvers<void>()
+ const pages = Promise.withResolvers<void>(), watch = Promise.withResolvers<void>(), install = Promise.withResolvers<void>()
  let ready = 0
  const together = async <T,>(result: T) => { if (++ready === 2) pages.resolve(); await pages.promise; return result }
  vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => together(await nativePage(input)))
  vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => together(await capturedPage(...args)))
  const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
  const changes = vi.mocked(api.conversation.readConversationChanges)
- observe.mockImplementation(async (...args) => { const handle = await original(...args); if (args[0].view) await watch.promise; return handle })
+ let invalidate: (() => void) | undefined
+ observe.mockImplementation(async (input, receive, options) => {
+  if (wake) await watch.promise
+  const handle = await original(input, receive, options)
+  if (input.view && wake) {
+   const source = handle.scope.sources.find(source => source.kind === 'native')!
+   invalidate = () => receive({ hostId: input.hostId, agentSessionId: sid, sourceHostId: handle.sourceHostId, kind: 'invalidated', source })
+   await install.promise
+  } else if (input.view) await watch.promise
+  return handle
+ })
  try {
   await mountReading()
   await waitReading(() => { expect(sample()?.watch.binding).toBe(true); expect(ids().at(-1)).toBe('original-59') })
   const first = sample()!.accepted!, cuts = first.checkpoint.frontier.cuts
   expect(cuts.map(cut => cut.kind)).toEqual(['captured', 'native'])
   expect(changes).not.toHaveBeenCalled()
+  if (wake) {
+   // Neither observer exists yet. Only the original captured cut witnesses this write.
+   await client['persistAndPublishTimeline']({ type: 'append', agentSessionId: sid, item: {
+    id: 'watch-gap', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+    title: 'Saved input', content: 'Saved between read and observation', createdAt: 3, updatedAt: 3
+   } }, { source: 'agentmux', observedAt: 3 }, 'local')
+   originalStore = await readFile(store.path)
+   await appendFile(transcript, JSON.stringify(record(60)) + '\n')
+   expectedTranscript = await readFile(transcript)
+  }
   await act(async () => watch.resolve())
+  if (wake) {
+   await waitReading(() => expect(invalidate).toBeDefined())
+   const saved = vi.spyOn(store, readCapturedProcessHistory)
+   await act(async () => {
+    install.resolve()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(sample()).toMatchObject({ dirty: true, watch: { bound: true, windowId: first.id, invalidations: 0 } })
+    expect(changes).not.toHaveBeenCalled()
+    invalidate!()
+   })
+   await waitReading(() => expect(sample()).toMatchObject({ dirty: false, inFlight: false, watch: { invalidations: 1 } }))
+   await flush()
+   expect(ids().at(-1)).toBe('original-60')
+   expect(container.textContent).toContain('Original input 60')
+   const cut = cuts.find(cut => cut.kind === 'captured')!
+   const starts = changes.mock.calls.map(([input]) => input).filter(input => !input.cursor)
+   expect(starts[0]?.checkpoint).toEqual(first.checkpoint)
+   expect(starts.slice(0, 2).map(input => input.source?.kind ?? 'all')).toEqual(['native', 'all'])
+   expect(saved.mock.calls.filter(([, query]) => query?.epoch === cut.epoch && query.afterSequence === cut.sequence)).toHaveLength(1)
+   expect(container.textContent).toContain('Saved between read and observation')
+   expect(sample()?.accepted).toMatchObject({ id: first.id, recordCount: 62 })
+   const nativeCut = cuts.find(cut => cut.kind === 'native')!
+   expect(nativeChanges.mock.calls.filter(([input]) => !input.tail && input.after === nativeCut.checkpoint.cursor)).toHaveLength(1)
+   return
+  }
   await waitReading(() => expect(sample()).toMatchObject({ dirty: false, inFlight: false,
    watch: { binding: false, bound: true, windowId: first.id }, accepted: { id: first.id, recordCount: 60 } }))
   await flush()
@@ -835,7 +880,46 @@ it('catches up once from the original two-source cut after a late first view wat
   expect(observe.mock.calls.filter(([input]) => input.view)).toHaveLength(1)
   expect(consumerRequests.filter(input => !input.cursor && !input.view)).toHaveLength(1)
   expect(nativeChanges.mock.calls.flatMap(([input]) => input.tail ? [] : [input.after])).toEqual([cuts.find(cut => cut.kind === 'native')!.checkpoint.cursor])
- } finally { pages.resolve(); watch.resolve() }
+ } finally { pages.resolve(); watch.resolve(); install.resolve() }
+})
+
+it('resumes just the queued captured source once after accepting a held update', async () => {
+ let hold = false, view!: ReturnType<typeof useConversationView>
+ function Reader() {
+  view = useConversationView(api.conversation, { hostId: 'local', agentSessionId: sid }, true, { beforeCommit: () => !hold })
+  const reading = view.reading
+  return <ConversationView sessionId={sid} page={reading?.historyPage ?? null} timeline={reading?.captured}
+   records={reading?.records ?? []} originalRecords={reading?.originalRecords ?? []} />
+ }
+ const append = async (id: string, content: string) => {
+  await act(async () => client['persistAndPublishTimeline']({ type: 'append', agentSessionId: sid, item: {
+   id, agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+   title: 'Saved input', content, createdAt: 3, updatedAt: 3
+  } }, { source: 'agentmux', observedAt: 3 }, 'local'))
+  originalStore = await readFile(store.path)
+ }
+ await act(async () => root.render(<Reader />))
+ await waitReading(() => {
+  expect(view.inspect()).toMatchObject({ inFlight: false, dirty: false, watch: { bound: true, binding: false } })
+  expect(view.snapshot?.window.checkpoint.frontier.cuts).toHaveLength(2)
+ })
+ hold = true
+ await append('held-input', 'Saved before admission')
+ await waitReading(() => expect(view.inspect()).toMatchObject({ held: true, dirty: false, inFlight: false }))
+ const pending = view.inspect().pending!, changes = vi.mocked(api.conversation.readConversationChanges)
+ const before = changes.mock.calls.length
+ await append('queued-input', 'Saved during admission')
+ await waitReading(() => expect(view.inspect()).toMatchObject({ held: true, dirty: true, inFlight: false }))
+ expect(changes).toHaveBeenCalledTimes(before)
+ hold = false
+ await act(async () => view.acceptHeld())
+ await waitReading(() => expect(view.inspect()).toMatchObject({ held: false, dirty: false, inFlight: false }))
+ await flush()
+ expect(container.textContent).toContain('Saved before admission')
+ expect(container.textContent).toContain('Saved during admission')
+ const starts = changes.mock.calls.slice(before).map(([input]) => input).filter(input => !input.cursor)
+ expect(starts.map(input => input.source?.kind ?? 'all')).toEqual(['captured'])
+ expect(starts[0]?.checkpoint).toEqual(pending.window.checkpoint)
 })
 
 function failNativePageWithCapturedCut() {
