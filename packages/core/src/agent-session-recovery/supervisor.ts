@@ -242,7 +242,7 @@ export class AgentSessionContinuitySupervisor {
       supervision.phase === 'settled' && !observer || root.intentOperationId || !active || active.agentSessionId !== session.agentSessionId ||
       active.operationId !== rootId && active.intentOperationId !== rootId ||
       (active.newRun ? !sameRun(active.newRun, session.run) : !sameRun(active.previousRun, session.run))) return
-    if (this.completedRuntimeRestartIntent(session, input, observedRun, root, active)) return
+    if (this.canReadmitAfterRunEnd(session, input, observedRun, root, active)) return
     // Explicit frontend checks join an unresolved owner; they cannot create a
     // parallel budget or replace an unknown child action. Closed intents stay history.
     if (manualFrontend && !observer && (supervision.phase === 'cancelled' || supervision.phase === 'paused' &&
@@ -312,11 +312,17 @@ export class AgentSessionContinuitySupervisor {
   }
 
   /** Positive authority check, reused at the admission CAS after asynchronous observations. */
-  completedRuntimeRestartIntent(session: AgentMuxStoredAgentSession, input: AgentMuxAgentContinuityInput,
+  canReadmitAfterRunEnd(session: AgentMuxStoredAgentSession, input: AgentMuxAgentContinuityInput,
     observedRun: CtxmuxAdapterRun | undefined, root: AgentMuxContinuityOperation, active: AgentMuxContinuityOperation): boolean {
     const supervision = root.supervision
-    return Boolean(input.trigger === 'startup' && !input.input && !input.messageInputRef && !session.continuityOperations?.[input.operationId] &&
-      session.hostId === 'local' && sameRun(session.run, input.expectedRun) &&
+    // A signal proves termination, not a crash. Only a new request can return to
+    // admission. The old supervisor must still pause rather than retry on this fact.
+    const state = observedRun?.state
+    const ended = state?.type === 'interrupted' && state.reason === 'daemon_restart' ||
+      state?.type === 'exited' && state.signal != null
+    return Boolean(ended && (input.trigger === 'startup' || input.trigger === 'manual') &&
+      !input.input && !input.messageInputRef && !session.continuityOperations?.[input.operationId] &&
+      session.hostId === 'local' && session.agentSessionId === input.agentSessionId && sameRun(session.run, input.expectedRun) &&
       root.agentSessionId === session.agentSessionId && active.agentSessionId === session.agentSessionId &&
       !root.intentOperationId && (active.operationId === root.operationId || active.intentOperationId === root.operationId) &&
       supervision && supervision.activeAttemptOperationId === active.operationId &&
@@ -327,8 +333,7 @@ export class AgentSessionContinuitySupervisor {
       matchesProviderNativeSessionTarget(root.nativeTarget, active.nativeTarget) &&
       active.nativeTarget?.kind === 'provider' && active.nativeTarget.providerId === session.providerId &&
       matchesProviderNativeSessionTarget(active.nativeTarget, session.nativeHandle) &&
-      observedRun?.runId === session.run.runId && observedRun.workspacePath === session.workspacePath &&
-      observedRun.state.type === 'interrupted' && observedRun.state.reason === 'daemon_restart')
+      observedRun?.runId === session.run.runId && observedRun.workspacePath === session.workspacePath)
   }
 
   restore(sessions: readonly AgentMuxStoredAgentSession[]): void {

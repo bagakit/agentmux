@@ -28,7 +28,7 @@ import type { AgentSessionRecoveryPorts } from './ports.js'
 
 type AgentContinuityAttemptContext = {
   ports: AgentSessionRecoveryPorts
-  supervisor: Pick<AgentSessionContinuitySupervisor, 'retainedAutomaticIntent' | 'admitManualFrontendReconnect' | 'completedRuntimeRestartIntent' | 'unadmittedPolicyDecision' | 'observe' | 'schedule' | 'startupStatusSignal' | 'tryStartupStart'>
+  supervisor: Pick<AgentSessionContinuitySupervisor, 'retainedAutomaticIntent' | 'admitManualFrontendReconnect' | 'canReadmitAfterRunEnd' | 'unadmittedPolicyDecision' | 'observe' | 'schedule' | 'startupStatusSignal' | 'tryStartupStart'>
   lifecycle: Pick<AgentSessionRunLifecycle, 'buildResumePlan' | 'resumeAgentRun' | 'completePreparedResume' | 'resolvePreparedResume' | 'settleContinuityMessageInput'>
   reconciler: AgentSessionRecoveryReconciler
   signal: AbortSignal
@@ -256,16 +256,16 @@ export async function performAgentContinuity(
       'AGENT_CONTINUITY_SUPERSEDED', undefined, { disposition: 'not_applied', confirmedInputBytes: null })
   }
   let retained = current && supervisor.retainedAutomaticIntent(current, input, undefined, lifecycleConfirmedClear)
-  let completedRuntimeIntent: { rootId: string; activeId: string } | undefined
+  let completedRunIntent: { rootId: string; activeId: string } | undefined
   let retainedRun: Awaited<ReturnType<typeof ports.runtime.kernel.status>> | undefined
   if (current && retained?.kind === 'resumed' && retained.newRun && sameRun(retained.newRun, current.run) &&
-    input.trigger === 'startup' && lifecycleConfirmedClear) {
+    (input.trigger === 'startup' || input.trigger === 'manual') && !current.continuityOperations?.[input.operationId] && lifecycleConfirmedClear) {
     try {
       retainedRun = await status(current.run.runId)
       ports.runtime.assertAgentRun(current, retainedRun)
       const original = retained
       retained = supervisor.retainedAutomaticIntent(current, input, retainedRun, lifecycleConfirmedClear)
-      if (!retained) completedRuntimeIntent = { rootId: original.intentOperationId ?? original.operationId, activeId: original.operationId }
+      if (!retained) completedRunIntent = { rootId: original.intentOperationId ?? original.operationId, activeId: original.operationId }
     } catch (error) {
       if (error instanceof AgentMuxError && error.code === 'AGENT_SESSION_RUN_MISMATCH') throw error
       // A failed observation retains the original operation; it cannot grant a Start.
@@ -710,7 +710,7 @@ export async function performAgentContinuity(
   }
   let run: AgentMuxRun | null = null
   if (current) {
-    try { const observed = await status(current.run.runId); ports.runtime.assertAgentRun(current, observed); run = ports.events.projectRun(observed, current) }
+    try { const observed = retainedRun ?? await status(current.run.runId); ports.runtime.assertAgentRun(current, observed); run = ports.events.projectRun(observed, current) }
     catch (error) {
       if (error instanceof AgentMuxError && error.code === 'AGENT_SESSION_RUN_MISMATCH') return record({
         kind: 'conflict', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun },
@@ -1037,15 +1037,15 @@ export async function performAgentContinuity(
       }
       if (standing) assertStanding(value.futurePromptIntents?.[standing.intentId], value)
       assertPolicyDecision(value)
-      if (completedRuntimeIntent) {
+      if (completedRunIntent) {
         const pointer = value.continuity?.intentOperationId ?? value.continuity?.operationId
-        const root = value.continuityOperations?.[completedRuntimeIntent.rootId]
-        const active = value.continuityOperations?.[completedRuntimeIntent.activeId]
-        if (pointer !== completedRuntimeIntent.rootId || !root?.supervision || !active ||
-          root.operationId !== completedRuntimeIntent.rootId || active.operationId !== completedRuntimeIntent.activeId ||
-          root.supervision.activeAttemptOperationId !== completedRuntimeIntent.activeId ||
-          !supervisor.completedRuntimeRestartIntent(value, input, retainedRun, root, active)) throw new AgentMuxError(
-          'The completed recovery changed before this startup was admitted. Inspect the original intent; its receipts and Session are retained.',
+        const root = value.continuityOperations?.[completedRunIntent.rootId]
+        const active = value.continuityOperations?.[completedRunIntent.activeId]
+        if (pointer !== completedRunIntent.rootId || !root?.supervision || !active ||
+          root.operationId !== completedRunIntent.rootId || active.operationId !== completedRunIntent.activeId ||
+          root.supervision.activeAttemptOperationId !== completedRunIntent.activeId ||
+          !supervisor.canReadmitAfterRunEnd(value, input, retainedRun, root, active)) throw new AgentMuxError(
+          'The completed recovery changed before the new request was admitted. Inspect the original intent; its receipts and Session are retained.',
           'AGENT_CONTINUITY_SUPERSEDED', undefined, { disposition: 'not_applied', confirmedInputBytes: null })
       }
       if (value.continuityOperations?.[receipt.operationId]?.action === 'restart' && receipt.action !== 'restart') throw new AgentMuxError(
