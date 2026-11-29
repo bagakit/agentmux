@@ -4,7 +4,6 @@ import { chmod, copyFile, link, lstat, mkdir, open, readFile, readdir, realpath,
 import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
-import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
 import { readProtectedIdentityFile } from './immutable-identity-file.js'
@@ -102,7 +101,7 @@ function isOrdinaryGenerationCount(value: unknown): value is number {
 function retentionUnconfirmed(cause: unknown): AgentMuxError {
   return Object.assign(new AgentMuxError('The recovery owner could not confirm the retention result. Inspect its current policy and retained generations, then preview again.', 'RECOVERY_RETENTION_UNCONFIRMED'), { cause })
 }
-export const recoveryDigest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
+export const recoveryDigest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const absent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const native = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
 const issueCode = (error: unknown) => {
@@ -220,9 +219,16 @@ export async function verifyRecoverySqlite(file: string, verifyOwner: () => Prom
     throw new AgentMuxError('The SQLite recovery copy changed during verification.', 'RECOVERY_SOURCE_CHANGED')
 }
 
+/** The original live SQLite connection, never a file name or a reopened snapshot. */
+type RecoverySqliteSource = {
+  readonly isOpen: boolean
+  prepare(sql: string): { get(): Record<string, unknown> | undefined }
+}
+
 /** Copy a live original into a private recovery candidate. The caller owns the source and verifies its identity. */
-export async function backupRecoverySqlite(db: DatabaseSync, destination: string): Promise<void> {
-  const { backup } = await import('node:sqlite')
+export async function backupRecoverySqlite(db: RecoverySqliteSource, destination: string): Promise<void> {
+  const { backup, DatabaseSync } = await import('node:sqlite')
+  if (!(db instanceof DatabaseSync)) invalid('SQLite backup requires the original DatabaseSync connection.')
   const directory = dirname(destination)
   let created = false
   try {
