@@ -1,5 +1,7 @@
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
+import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from '../src/runtime-owner-protocol.js'
 import { AgentMuxError } from '../src/errors.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -36,11 +38,11 @@ async function fixture(localIds = ['source-local'], desktopPorts: AgentMuxRpcSer
   })
   kernel.status = vi.fn(async id => ({ ...target.run(id), latestOutputBytes: 2 }))
   target.inner.kernel.identity = () => ({ buildIdentity: 'target-fixture', protocolVersion: 1, daemonInstanceId: 'target-native' })
-  const input = vi.fn(), stop = vi.spyOn(target.inner.kernel, 'stop'), localInput = vi.fn()
+  const input = vi.fn(), stop = vi.spyOn(kernel, 'stop'), localInput = vi.fn()
   target.inner.kernel.input = input
   local.inner.kernel.input = localInput
   const identity: AgentMuxRuntimeOwnerIdentity = { runtimeId: 'target-runtime', ownerInstanceId: 'target-owner-instance',
-    protocolVersion: 1, processId: process.pid, ctxmux: target.client.runtimeIdentity(), availability: 'connected' }
+    protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: process.pid, ctxmux: target.client.runtimeIdentity(), availability: 'connected' }
   const hosted = new AgentMuxHostedRuntimeService(target.client, join(target.root, 'sessions.json'), () => identity)
   cleanups.push(() => hosted.dispose())
   const targetServer = new AgentMuxControlServer({ socketPath: join(target.root, 'target.sock'),
@@ -59,22 +61,26 @@ async function fixture(localIds = ['source-local'], desktopPorts: AgentMuxRpcSer
   const desktop = new AgentMuxControlServer({ socketPath: join(local.root, 'desktop.sock'),
     coreClients: () => [...local.coreClients(), { hostId: 'remote-route', client: targetSdk }], ...desktopPorts })
   await desktop.start(); cleanups.push(() => desktop.stop())
-  const forwardedCalls = vi.fn<NonNullable<AgentMuxRpcServiceOptions['forwardControl']>>(async (method, params, context) => {
+  // Keep the generic method/result relation intact as the public RPC method set grows.
+  const forwardedCalls = vi.fn(), forwardedStreams = vi.fn()
+  const forwardControl: NonNullable<AgentMuxRpcServiceOptions['forwardControl']> = async (method, params, context) => {
+    forwardedCalls(method, params, context)
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: desktop.path },
       ...(context.caller ? { credentials: context.caller } : {}) })
     try { return await rpc.call(method, params, { ...(context.signal ? { signal: context.signal } : {}) }) }
     finally { await rpc.dispose() }
-  })
-  const forwardedStreams = vi.fn<NonNullable<AgentMuxRpcServiceOptions['forwardSubscription']>>(async (method, params, handlers, context) => {
+  }
+  const forwardSubscription: NonNullable<AgentMuxRpcServiceOptions['forwardSubscription']> = async (method, params, handlers, context) => {
+    forwardedStreams(method, params, handlers, context)
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: desktop.path },
       ...(context.caller ? { credentials: context.caller } : {}) })
     try {
       const sub = await rpc.subscribe(method, params, handlers)
       return { subscriptionId: sub.subscriptionId, dispose: async () => { await sub.dispose(); await rpc.dispose() } }
     } catch (error) { await rpc.dispose(); throw error }
-  })
+  }
   const host = new AgentMuxControlServer({ socketPath: join(local.root, 'control.sock'), coreClients: local.coreClients,
-    forwardControl: forwardedCalls, forwardSubscription: forwardedStreams })
+    forwardControl, forwardSubscription })
   await host.start(); cleanups.push(() => host.stop())
   const env = objectCliEnvironment(local.root, { AGENTMUX_AGENT_SESSION_ID: local.credentials.agentSessionId,
     AGENTMUX_AGENT_CAPABILITY: local.capability })
@@ -94,6 +100,28 @@ function isolatedService(f: Awaited<ReturnType<typeof fixture>>, ports: AgentMux
   cleanups.push(() => service.dispose())
   return service
 }
+
+it('keeps a handled receipt at the authenticated Inbox when a remote owner has the same SID, Run and MID', async () => {
+  const f = await fixture(['remote-target'])
+  const local = new DurableAgentMuxMessageQueue(f.local.client.agentMessageQueuePath())
+  const remote = new DurableAgentMuxMessageQueue(f.target.client.agentMessageQueuePath())
+  expect(local.path).not.toEqual(remote.path)
+  for (const queue of [local, remote]) await queue.append({
+    messageId: 'same-mid', operationId: 'same-send', createdAt: 1, body: 'Original',
+    sender: { kind: 'agent-session', agentSessionId: 'peer' }, senderSessionId: 'peer', senderRunId: 'peer-run',
+    recipient: { kind: 'agent-session', agentSessionId: 'remote-target' }, recipientSessionId: 'remote-target', recipientRunId: 'run-remote-target',
+    threadId: 'thread', correlationId: 'same-mid', replyTo: null, workspaceId: null
+  }, { deliveryMode: 'reference' })
+  const result = await f.cli(['message', 'inbox', 'handled', '--message-id', 'same-mid', '--operation-id', 'same-op'])
+  expect(result.code, result.stderr).toBe(0)
+  expect(await local.inspectInboxHandled('remote-target', 'same-op')).toEqual(JSON.parse(result.stdout).result)
+  expect(await remote.inspectInboxHandled('remote-target', 'same-op')).toBeNull()
+  expect(await remote.hasPendingNotification('remote-target')).toBe(true)
+  expect(await local.hasPendingNotification('remote-target')).toBe(false)
+  expect(f.forwardedCalls).not.toHaveBeenCalled()
+  expect(f.targetBusiness).not.toHaveBeenCalled()
+  noWrites(f)
+})
 
 it('compiled CLI inspects an exact remote SID through the default Host and Desktop borrowed target SDK', async () => {
   const f = await fixture()
@@ -208,9 +236,12 @@ it.each(['agent.inspect', 'agent.output'] as const)('%s never delegates an ambig
 })
 
 it.each(['agent.inspect', 'agent.output'] as const)('%s never turns an unconfirmed local Store read into remote fallback', async method => {
-  const f = await fixture(), read = f.local.client.readAgentSessions.bind(f.local.client)
-  vi.spyOn(f.local.client, 'readAgentSessions').mockImplementationOnce(read)
-    .mockRejectedValue(new AgentMuxError('Original Store unreadable', 'AGENT_SESSION_STORE_READ_UNCONFIRMED'))
+  const f = await fixture(), read = f.local.client.readAgentSession.bind(f.local.client)
+  // Fail the target lookup itself, independent of the number of successful caller reads.
+  vi.spyOn(f.local.client, 'readAgentSession').mockImplementation(async id => {
+    if (id === 'remote-target') throw new AgentMuxError('Original Store unreadable', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
+    return read(id)
+  })
   const result = method === 'agent.inspect'
     ? f.rpc.call(method, { target: { kind: 'agent-session', agentSessionId: 'remote-target' } })
     : f.rpc.subscribe(method, { agentSessionId: 'remote-target' }, { onInitial: vi.fn(), onEvent: vi.fn() })
