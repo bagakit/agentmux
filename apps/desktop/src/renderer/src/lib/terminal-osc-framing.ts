@@ -5,22 +5,38 @@ const CAN = 0x18
 const BEL = 0x07
 const C1 = 0xc2 // U+0080..U+009F arrive as two UTF-8 bytes.
 const BACKSLASH = 0x5c
+const CSI = 0x5b
 const OSC = 0x5d
 const DCS = 0x50
 
 // One write may finish a historical query and start a live one. A plain
 // '[' in text or an OSC payload does not start a new CSI batch.
 function liveCsiStart(data: Uint8Array, previous: number): number {
-  if ((previous === ESC && data[0] === 0x5b) || (previous === C1 && data[0] === 0x9b)) return 0
+  if ((previous === ESC && data[0] === CSI) || (previous === C1 && data[0] === 0x9b)) return 0
   const escape = data.indexOf(ESC)
   if (escape === 0) return 0
   for (let i = data.indexOf(C1); i >= 0; i = data.indexOf(C1, i + 1)) {
     if (data[i + 1] === 0x9b) return escape >= 0 && escape < i ? escape : i
   }
   for (let i = escape; i >= 0; i = data.indexOf(ESC, i + 1)) {
-    if (data[i + 1] === 0x5b) return escape
+    if (data[i + 1] === CSI) return escape
   }
   return -1
+}
+
+// The caller has excluded C1 and carried escapes. Only ESC [ can be
+// skipped without consulting the full OSC/DCS state machine.
+function onlyCsiEscapes(data: Uint8Array): boolean {
+  let escape = data.indexOf(ESC)
+  while (escape >= 0 && data[escape + 1] === CSI) {
+    // Nearby color changes are cheaper to check inline. Let the typed array
+    // skip longer runs of text without visiting each byte in JavaScript.
+    let next = escape + 2
+    const end = Math.min(next + 8, data.length)
+    while (next < end && data[next] !== ESC) next++
+    escape = next < end ? next : data.indexOf(ESC, end)
+  }
+  return escape < 0
 }
 
 type Ending = 'osc' | 'dcs' | 'pending' | 'discard'
@@ -145,7 +161,7 @@ export class TerminalOscFraming {
     if (!this.frame && previous !== C1 && data.indexOf(C1) < 0) {
       // Ordinary text can contain ']' and 'P' without starting a command.
       if (this.previous >= 0x80 || data.indexOf(OSC) >= 0 || data.indexOf(DCS) >= 0) {
-        if (!this.escaped && data.indexOf(ESC) < 0) return
+        if (!this.escaped && onlyCsiEscapes(data)) return
       } else {
         // Printable text before CR/LF clears a carried ESC.
         let end = data.length - 1
