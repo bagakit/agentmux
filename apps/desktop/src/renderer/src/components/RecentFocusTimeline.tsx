@@ -167,12 +167,20 @@ const FocusInputSource = memo(function FocusInputSource({ reference, port, runti
   const messages = useMemo(() => projection?.records.filter(record => record.role !== 'process') ?? EMPTY_LATEST_INPUTS.messages, [projection])
   previous.current = messages
   useEffect(() => { view.acceptHeld() }, [pinned, view.acceptHeld])
-  const requestedEarlier = useRef(false)
+  const requestedEarlier = useRef<ConversationReadApi | null>(null)
   useEffect(() => {
-    if (!historical) { requestedEarlier.current = false; return }
-    if (!active || requestedEarlier.current || !view.snapshot || view.loading) return
-    requestedEarlier.current = true; void view.earlier()
-  }, [active, historical, view.snapshot, view.loading, view.earlier])
+    if (!historical) { requestedEarlier.current = null; return }
+    if (!active || requestedEarlier.current === port || !view.snapshot || view.loading || view.held) return
+    // During reconnection the displayed frame may still belong to the old
+    // connection. Only the reader that accepted this view can turn its page.
+    let current = true
+    void view.settle().then(result => {
+      if (!current || result?.snapshot !== view.snapshot) return
+      requestedEarlier.current = port
+      if (view.hasMore) void view.earlier()
+    })
+    return () => { current = false }
+  }, [port, active, historical, view.snapshot, view.loading, view.held, view.hasMore, view.settle, view.earlier])
   useLayoutEffect(() => {
     onChange({ ...EMPTY_NATIVE_WINDOW, reference, port, runtimeId, presentationReference, scope, frame: view.snapshot ?? undefined,
       page: projection?.historyPage ?? null, timeline: projection?.captured, messages,
@@ -197,6 +205,14 @@ function useFocusInputWindow(control: SessionHistoryReference | undefined, port:
   const sizes = useRef(new WeakMap<object, number>())
   const admit = useCallback((next: NativeWindow) => {
     const partitions = new Map(windowRef.current.partitions)
+    // A reconnect can replace the port and Run together. Retire the prior
+    // reader by its original address, independently of transport lifetime.
+    if (next.port && next.reference && !partitions.has(next.scope)) {
+      for (const [key, part] of partitions) {
+        if (part.port && part.runtimeId === next.runtimeId && part.reference?.hostId === next.reference.hostId &&
+          part.reference.agentSessionId === next.reference.agentSessionId) partitions.delete(key)
+      }
+    }
     partitions.delete(next.scope); partitions.set(next.scope, next)
     const size = (object: object) => {
       let bytes = sizes.current.get(object)
@@ -229,11 +245,6 @@ function useFocusInputWindow(control: SessionHistoryReference | undefined, port:
   }, [])
   useEffect(() => {
     if (!enabled || !control || !port || windowRef.current.partitions.has(scope)) return
-    const old = [...windowRef.current.partitions].filter(([, part]) => part.port === port && part.runtimeId === runtimeId && part.reference?.hostId === control.hostId && part.reference.agentSessionId === control.agentSessionId && !part.work)
-    for (const [key] of old) {
-      const partitions = new Map(windowRef.current.partitions); partitions.delete(key)
-      windowRef.current = { ...windowRef.current, partitions }
-    }
     admit({ ...EMPTY_NATIVE_WINDOW, reference: control, port, runtimeId, presentationReference, scope })
   }, [control?.hostId, control?.agentSessionId, port, runtimeId, presentationReference, scope, enabled, admit])
   const observeWork = useCallback((reference: SessionHistoryReference, items: readonly AgentTimelineItem[], identity: AgentFocusHistoryIdentity | undefined) => {
@@ -247,8 +258,15 @@ function useFocusInputWindow(control: SessionHistoryReference | undefined, port:
     admit({ ...before, work: { items: merged, identities, trimmed: before.work?.trimmed ?? false, error: before.work?.error ?? null } })
   }, [admit])
   const current = window.partitions.get(scope) ?? EMPTY_NATIVE_WINDOW
-  const readers = [...window.partitions].flatMap(([key, part]) => part.reference && part.port && !part.work ? [<FocusInputSource key={key}
-    reference={part.reference} port={part.port} runtimeId={part.runtimeId} presentationReference={part.presentationReference} scope={key} active={enabled && key === scope} historical={key === scope && historical} pinned={pinned} onChange={admit} />] : [])
+  const readers = [...window.partitions].flatMap(([key, part]) => {
+    if (!part.reference || !part.port) return []
+    const active = enabled && key === scope
+    // Inactive views keep custody of their accepted frame. The selected
+    // reader resumes observation through the current connection.
+    return [<FocusInputSource key={key} scope={key} active={active} historical={key === scope && historical}
+      reference={part.reference} port={active && port ? port : part.port} runtimeId={part.runtimeId}
+      presentationReference={part.presentationReference} pinned={pinned} onChange={admit} />]
+  })
   return { ...current, window, readers, observeWork, continueReading: () => void current.earlier?.(), refresh: () => void current.refresh?.() }
 }
 
