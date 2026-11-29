@@ -232,15 +232,19 @@ export function agentSessionPresentationIndex(sessions: readonly SessionSnapshot
     return Array.isArray(matches) ? matches : matches?.all
   }
   const read = (position: number) => sessions[position] as AgentSessionSnapshot
+  function positionsForAgent(hostId: string, agentSessionId: string): readonly number[] {
+    const matches = index.get(agentSessionId)
+    const slots = Array.isArray(matches) ? matches : matches?.byHost.get(hostId)
+    return slots?.filter(position => {
+      const { control } = read(position)
+      return control.hostId === hostId && control.agentSessionId === agentSessionId
+    }) ?? []
+  }
   return {
     has: (id: string) => index.has(id),
-    positionsOf: (id: string): readonly number[] => positionsOf(id) ?? [],
+    positionsForAgent,
     get: (id: string): readonly AgentSessionSnapshot[] | undefined => positionsOf(id)?.map(read),
-    forAgent: (hostId: string, agentSessionId: string): readonly AgentSessionSnapshot[] => {
-      const matches = index.get(agentSessionId)
-      const slots = Array.isArray(matches) ? matches : matches?.byHost.get(hostId)
-      return slots?.map(read).filter(row => row.control.hostId === hostId && row.control.agentSessionId === agentSessionId) ?? []
-    }
+    forAgent: (hostId: string, agentSessionId: string) => positionsForAgent(hostId, agentSessionId).map(read)
   }
 }
 
@@ -257,7 +261,12 @@ export function retainAgentPresentationPositions(previous: readonly SessionSnaps
 
 export function replaceSessionPresentation(sessions: SessionSnapshot[], current: SessionSnapshot, next: SessionSnapshot): SessionSnapshot[] {
   const position = sessions.indexOf(current)
-  if (position < 0) return sessions
+  return position < 0 ? sessions : replaceSessionPresentationAt(sessions, position, next)
+}
+
+/** Use the position resolved against this exact immutable snapshot. */
+export function replaceSessionPresentationAt(sessions: SessionSnapshot[], position: number, next: SessionSnapshot): SessionSnapshot[] {
+  const current = sessions[position]!
   const updated = sessions.slice()
   updated[position] = next
   if (current.id !== next.id) return updated

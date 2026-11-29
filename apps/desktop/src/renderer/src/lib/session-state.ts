@@ -35,7 +35,7 @@ import {
   type WorkbenchTab
 } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
-import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentPresentationPositions, uniqueSessionPresentation } from './session-presentation'
+import { agentSessionPresentationIndex, replaceSessionPresentationAt, retainAgentPresentationPositions, uniqueSessionPresentation } from './session-presentation'
 import { shallow } from 'zustand/shallow'
 import { applyCapturedTimelineAppendPreview, applyCapturedTimelinePresentation, compactCapturedTimeline,
   type CapturedTimelinePresentation } from './captured-timeline-presentation'
@@ -489,15 +489,22 @@ function eventAgentSessionId(event: RuntimeEvent['event']): string | null {
 
 /** Keep local slots only when the native identity, Host and original Run select one presentation. */
 export function runtimeEventSession(sessions: SessionSnapshot[], event: RuntimeEvent): SessionSnapshot | undefined {
-  const id = eventAgentSessionId(event.event)
+  return runtimeEventTarget(sessions, event, eventAgentSessionId(event.event))?.session
+}
+
+function runtimeEventTarget(sessions: SessionSnapshot[], event: RuntimeEvent, id: string | null) {
   if (id === null) return undefined
   const core = event.event
   const run = core.type === 'agent-session' ? core.session.run
     : 'run' in core ? core.run : 'evidence' in core ? core.evidence.run : undefined
-  const matches = (agentSessionPresentationIndex(sessions).get(id) ?? []).filter(session =>
-    session.control.agentSessionId === id && session.hostId === event.hostId && session.control.hostId === event.hostId &&
-    (session.id === id || run !== undefined && sameRun(session.control.run, run)))
-  return matches.length === 1 ? matches[0] : undefined
+  let target: { position: number, session: SessionSnapshot } | undefined
+  for (const position of agentSessionPresentationIndex(sessions).positionsForAgent(event.hostId, id)) {
+    const session = sessions[position]!
+    if (session.hostId !== event.hostId || (session.id !== id && (!run || !sameRun(session.control.run, run)))) continue
+    if (target) return undefined
+    target = { position, session }
+  }
+  return target
 }
 
 export function pendingAgentLaunchEventId(
@@ -916,7 +923,8 @@ export function projectRuntimeEvent(
     } }
   }
   const pendingAgentSessionId = eventAgentSessionId(core)
-  const existingEventSession = runtimeEventSession(state.sessions, event)
+  const target = runtimeEventTarget(state.sessions, event, pendingAgentSessionId)
+  const existingEventSession = target?.session
   // A stale or ambiguous existing presentation is an observation gap, never new membership.
   if (pendingAgentSessionId && !existingEventSession && agentSessionPresentationIndex(state.sessions).has(pendingAgentSessionId)) return { state }
   if (
@@ -949,11 +957,10 @@ export function projectRuntimeEvent(
       ? clearLiveTool(state.timelines, existingEventSession.id) : state.timelines
     let sessions = state.sessions
     const candidates = core.agentSessionId === undefined ? state.sessions.entries()
-      : agentSessionPresentationIndex(state.sessions).positionsOf(core.agentSessionId)
-        .map(position => [position, state.sessions[position]!] as const)
+      : target ? [[target.position, target.session] as const] : []
     for (const [index, item] of candidates) {
-      if (item.hostId !== event.hostId || (core.agentSessionId !== undefined && item !== existingEventSession) ||
-        !ownsRunEvent(item, core.agentSessionId, core.run) || !(core.evidence.observedAt >= item.status.observedAt)) continue
+      if (item.hostId !== event.hostId || !ownsRunEvent(item, core.agentSessionId, core.run) ||
+        !(core.evidence.observedAt >= item.status.observedAt)) continue
       const incomingStatus = item.kind === 'agent' && core.state === 'running' && isAgentActivityStatusSource(item.status.source)
         ? item.status : retainContinuityFailure(item.status, processStatus, core.state === 'running')
       const { interruptionReason: _interruptionReason, runUnobserved: _runUnobserved, ...current } = item
@@ -967,16 +974,18 @@ export function projectRuntimeEvent(
       // Compare the complete projection, including optional removal and evidence clocks.
       // Unchanged nested facts already retain their references; never walk their large bodies.
       if (shallow(item, projected)) continue
+      if (target) return { state: { ...state, sessions: replaceSessionPresentationAt(state.sessions, index, projected), timelines } }
       if (sessions === state.sessions) sessions = state.sessions.slice()
       sessions[index] = projected
     }
     return { state: sessions === state.sessions && timelines === state.timelines ? state : { ...state, sessions: retainAgentPresentationPositions(state.sessions, sessions), timelines } }
   }
   if (core.type === 'agent-status') {
-    const item = existingEventSession
+    if (!target) return { state }
+    const item = target.session
     // Hook observations cannot restore a disconnected byte channel. Only the Run's
     // process-state publication after rebuilding that channel can clear disconnected.
-    if (!item || !acceptsAgentEvidence(item, core.evidence) ||
+    if (!acceptsAgentEvidence(item, core.evidence) ||
       core.evidence.observedAt < item.status.observedAt || item.status.state === 'disconnected') return { state }
     const updatedAt = Math.max(item.updatedAt, core.evidence.observedAt)
     const status: SessionSnapshot['status'] = retainContinuityFailure(item.status, {
@@ -991,12 +1000,12 @@ export function projectRuntimeEvent(
     const statusKeys = Object.keys(status) as (keyof typeof status)[]
     if (updatedAt === item.updatedAt && Object.keys(item.status).length === statusKeys.length &&
       statusKeys.every((key) => Object.is(item.status[key], status[key]))) return { state }
-    const sessions = replaceSessionPresentation(state.sessions, item, { ...item, updatedAt, status })
+    const sessions = replaceSessionPresentationAt(state.sessions, target.position, { ...item, updatedAt, status })
     return { state: { ...state, sessions, ...(status.state !== 'working' || item.status.state !== 'working' ? { timelines: clearLiveTool(state.timelines, item.id) } : {}) } }
   }
   if (core.type === 'agent-session') {
-    const item = existingEventSession
-    if (!item || item.kind !== 'agent' || !acceptsAgentSessionTransition(item, core.session)) return { state }
+    if (target?.session.kind !== 'agent' || !acceptsAgentSessionTransition(target.session, core.session)) return { state }
+    const item = target.session
     const {
       workPlacement: _workPlacement,
       toolExecution: _toolExecution,
@@ -1131,7 +1140,7 @@ export function projectRuntimeEvent(
     }
     if (!changed) return { state }
     if (incoming) Object.assign(next, structuredClone(incoming))
-    const sessions = replaceSessionPresentation(state.sessions, item, next)
+    const sessions = replaceSessionPresentationAt(state.sessions, target.position, next)
     return { state: { ...state, sessions, ...(next.status.state !== 'working' || next.pendingInteraction ||
       !sameRun(item.control.run, next.control.run) || next.semanticStatus?.stateEnteredAt !== item.semanticStatus?.stateEnteredAt
       ? { timelines: clearLiveTool(state.timelines, item.id) } : {}) } }
@@ -1139,8 +1148,8 @@ export function projectRuntimeEvent(
   // Interaction events announce observations, including additional native requests.
   // Only the authoritative agent-session record chooses the current answerable request.
   if (core.type === 'agent-timeline' || core.type === 'agent-timeline-append-preview') {
-    const session = existingEventSession
-    if (session?.kind !== 'agent') return { state }
+    if (target?.session.kind !== 'agent') return { state }
+    const session = target.session
     const previous = state.timelines[session.id]
     const retained = previous ?? { agentSessionId: core.agentSessionId, revision: 0, items: [] }
     const wantsBody = readTimelineBody(session)
@@ -1165,7 +1174,7 @@ export function projectRuntimeEvent(
     if (previous && !applied.inputsChanged) preserveTimelineInputs(previous, next)
     const updatedAt = Math.max(session.updatedAt, core.evidence.observedAt)
     const sessions = updatedAt === session.updatedAt ? state.sessions
-      : replaceSessionPresentation(state.sessions, session, { ...session, updatedAt })
+      : replaceSessionPresentationAt(state.sessions, target.position, { ...session, updatedAt })
     return { ...(wantsBody && retained.bodyAvailable === false ? { timelineGapSessionId: session.id } : {}), state: {
       ...state,
       sessions,
