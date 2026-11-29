@@ -1,3 +1,4 @@
+import { Button } from '@agentmux/client-ui/components/Button'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -47,7 +48,10 @@ export function DocumentationOverlay({ opener, onClose, target = 'protocols' }: 
           <Dialog.Close ref={close} className="icon-button" aria-label="Close documentation" title="Close documentation"><SemanticIcon name="action.close" size={16} /></Dialog.Close>
         </header>
         {entry?.status === 'loaded' ? <entry.Component target={target} commands={commands && !remote} />
-          : entry?.status === 'failed' ? <div className="documentation-guide" role="alert">Could not open documentation.</div>
+          : entry?.status === 'failed' ? <div className="documentation-guide" role="alert">Could not open documentation. <Button onClick={() => {
+            close.current?.focus()
+            entry.retry()
+          }}>Retry</Button></div>
             : <div className="documentation-guide" role="status">Opening documentation…</div>}
       </Dialog.Content>
     </DocumentOverlayPortal>

@@ -5,27 +5,27 @@ import { TextInput } from '@agentmux/client-ui/input'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../lib/api'
-import { isImeCompositionKeyDown } from '../../lib/ime-composition-keyboard-event'
+import { isImeCompositionKeyDown, useImeEnterGestureOwnership } from '../../lib/ime-composition-keyboard-event'
+import { commandWords, indexCliReference } from './cli-reference-search'
 import './cli-reference.css'
 
-const words = (path: string) => path.replaceAll('.', ' ')
 const batch = 40
 
-function search(entries: readonly Entry[], query: string) {
-  const phrase = words(query.trim().toLowerCase()).split(/\s+/u)
-    .filter(token => token && !['amux', '--help', '-h', '--full'].includes(token)).join(' ')
-  if (!phrase) return entries.filter(item => !item.path.includes('.')).sort((a, b) => a.path.localeCompare(b.path))
-  const tokens = phrase.split(' ')
-  const hits = []
-  for (const item of entries) {
-    const name = words(item.path)
-    const text = name + ' ' + item.summary.toLowerCase() + ' ' + (item.usage ?? '').toLowerCase() + ' ' + (item.options ?? []).join(' ')
-    if (tokens.every(token => text.includes(token))) {
-      const rank = name === phrase ? 0 : name.startsWith(phrase + ' ') ? 1 : name.startsWith(phrase) ? 2 : name.includes(phrase) ? 3 : 4
-      hits.push({ item, rank })
+function useNarrowReference() {
+  const container = useRef<HTMLElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useLayoutEffect(() => {
+    const host = container.current!
+    const measure = () => {
+      const width = host.getBoundingClientRect().width
+      setNarrow(width > 0 && width <= 620)
     }
-  }
-  return hits.sort((a, b) => a.rank - b.rank).map(result => result.item)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(host)
+    return () => observer.disconnect()
+  }, [])
+  return { container, narrow }
 }
 
 // Mount with a new key for each selected path and disclosure level. Late reads cannot replace a newer selection.
@@ -53,7 +53,7 @@ function Preview({ entry, byPath, select }: {
   select(path: string): void
 }) {
   const [full, setFull] = useState(false)
-  const name = words(entry.path)
+  const name = commandWords(entry.path)
   const invocation = 'amux ' + name
   const syntax = invocation + (entry.usage ? ' ' + entry.usage : '')
   const help = 'amux --help ' + (full ? '--full ' : '') + name
@@ -68,7 +68,7 @@ function Preview({ entry, byPath, select }: {
       <ContentCopyButton label="Copy help command" actionLabel="Copy help command" text={help} identity={entry.path} />
     </div>
     {!full && <p className="cli-ref__summary">{entry.summary}</p>}
-    {!full && entry.usage && <section className="cli-ref__syntax">
+    {!full && !group && <section className="cli-ref__syntax">
       <div><h4>Usage</h4><ContentCopyButton label="Copy syntax" actionLabel="Copy syntax" text={syntax} identity={entry.path} /></div>
       <pre>{syntax.split(/(\S*--[a-z][\w-]*\S*)/gu).map((part, i) => i % 2 ? <span key={i}>{part}</span> : part)}</pre>
     </section>}
@@ -94,7 +94,10 @@ export function CliReference() {
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const [limit, setLimit] = useState(batch)
-  const [reading, setReading] = useState(false)
+  // Drilling into a child changes only the preview. The list keeps its query, cursor, page and scroll.
+  const [readingPath, setReadingPath] = useState<string>()
+  const { container, narrow } = useNarrowReference()
+  const ime = useImeEnterGestureOwnership()
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const preview = useRef<HTMLElement>(null)
@@ -106,37 +109,46 @@ export function CliReference() {
     }, () => { if (current) setEntries(null) })
     return () => { current = false }
   }, [attempt])
-  const byPath = useMemo(() => new Map(entries?.map(entry => [entry.path, entry])), [entries])
-  const results = useMemo(() => search(entries ?? [], query), [entries, query])
+  const { byPath, search } = useMemo(() => indexCliReference(entries ?? []), [entries])
+  const results = useMemo(() => search(query), [search, query])
   const selected = results[index]
+  const showList = !narrow || !readingPath
+  const detail = readingPath ? byPath.get(readingPath) : narrow ? undefined : selected
   useLayoutEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
-    if (preview.current) preview.current.scrollTop = 0
   }, [selected])
   useLayoutEffect(() => {
-    if (reading) preview.current?.focus({ preventScroll: true })
-  }, [reading, selected])
+    if (preview.current) preview.current.scrollTop = 0
+  }, [detail])
+  useLayoutEffect(() => {
+    const node = preview.current
+    if (readingPath && node && !node.contains(node.ownerDocument.activeElement)) node.focus({ preventScroll: true })
+  }, [readingPath])
   const change = (value: string) => {
     setIndex(0)
     setLimit(batch)
     setQuery(value)
-    setReading(false)
+    setReadingPath(undefined)
     if (list.current) list.current.scrollTop = 0
   }
   const choose = (position: number) => {
     setIndex(position)
-    setReading(true)
+    setReadingPath(results[position]!.path)
   }
-  return <section className="cli-ref" aria-label="CLI command reference" data-reading={reading}>
+  return <section ref={container} className="cli-ref" aria-label="CLI command reference" data-narrow={narrow}>
     <div className="cli-ref__search">
       <SemanticIcon name="action.search" size={16} aria-hidden="true" />
       <TextInput ref={input} data-cli-search role="combobox" aria-autocomplete="list" aria-label="Search CLI commands"
         placeholder="Search commands, options or purpose" value={query}
-        aria-controls={id} aria-expanded={Boolean(results.length)} aria-activedescendant={selected ? id + '-' + index : undefined}
-        onFocus={() => setReading(false)}
+        aria-controls={selected ? id : undefined} aria-expanded={showList && Boolean(selected)}
+        aria-activedescendant={showList && selected ? id + '-' + index : undefined}
+        onFocus={() => setReadingPath(undefined)}
         onChange={event => change(event.currentTarget.value)}
+        onCompositionStart={() => ime.setComposing(true)} onCompositionEnd={() => ime.setComposing(false)}
+        onKeyUp={ime.onKeyUp} onBlur={ime.reset}
         onKeyDown={event => {
-          if (isImeCompositionKeyDown(event) || !results.length || event.altKey || event.ctrlKey || event.metaKey) return
+          if (ime.ownsKeyDown(event) || ime.isComposing() || isImeCompositionKeyDown(event)) return
+          if (!selected || event.altKey || event.ctrlKey || event.metaKey) return
           if (event.key === 'Enter') { event.preventDefault(); choose(index) }
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault()
@@ -155,24 +167,25 @@ export function CliReference() {
       : entries === undefined ? <div className="cli-ref__status" role="status">Reading the command catalog…</div>
       : !selected ? <p className="cli-ref__status">No matching commands. Try a shorter name or an option such as --host.</p>
       : <div className="cli-ref__body">
-        <div className="cli-ref__results">
+        <div className="cli-ref__results" hidden={!showList}>
           <div ref={list} className="cli-ref__list" role="listbox" id={id} aria-label="Matching commands">
             {results.slice(0, limit).map((entry, position) =>
               <button key={entry.path} id={id + '-' + position} type="button" role="option" tabIndex={-1}
                 aria-selected={position === index} aria-setsize={results.length} aria-posinset={position + 1} onClick={() => choose(position)}>
-                <span><code>{words(entry.path)}</code>{entry.kind === 'group' && <small>{entry.children.length}</small>}</span>
+                <span><code>{commandWords(entry.path)}</code>{entry.kind === 'group' && <small>{entry.children.length}</small>}</span>
                 <span>{entry.summary}</span>
               </button>)}
           </div>
           {results.length > limit && <Button onClick={() => setLimit(n => n + batch)}>Show more results</Button>}
           <div className="cli-ref__hint"><kbd>↑</kbd><kbd>↓</kbd> Select <kbd>↵</kbd> View</div>
         </div>
-        <article ref={preview} tabIndex={-1} className="cli-ref__preview" aria-label={words(selected.path)}>
-          <button type="button" className="cli-ref__back" onClick={() => {
-            setReading(false); input.current?.focus()
-          }}><SemanticIcon name="navigation.back" size={14} aria-hidden="true" />Results</button>
-          <Preview key={selected.path} entry={selected} byPath={byPath} select={path => { change(words(path)); setReading(true) }} />
-        </article>
+        {detail && <article ref={preview} tabIndex={-1} className="cli-ref__preview" aria-label={commandWords(detail.path)}
+          onFocus={() => setReadingPath(detail.path)}>
+          {narrow && <button type="button" className="cli-ref__back" onClick={() => {
+            setReadingPath(undefined); input.current?.focus()
+          }}><SemanticIcon name="navigation.back" size={14} aria-hidden="true" />Results</button>}
+          <Preview key={detail.path} entry={detail} byPath={byPath} select={setReadingPath} />
+        </article>}
       </div>}
   </section>
 }
