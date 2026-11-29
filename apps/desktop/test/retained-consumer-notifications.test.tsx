@@ -36,9 +36,10 @@ import * as spatialAddresses from '../src/shared/space-addresses'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
+import { topicSpaceIconTarget } from '../src/renderer/src/lib/space-object-appearance'
 import { replaceSessionPresentation, sessionPresentationById, sessionTakeoverPresentations, uniqueSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
-import { defaultAgent, defaultTab, executionAgent, moteTopic, moteTopics, ordinaryTopicId, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
+import { defaultAgent, defaultTab, executionAgent, moteTopic, moteTopics, neighborAgent, ordinaryTopicId, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import type { AgentMuxAgentSession, AgentMuxClientEvent } from '@agentmux/core'
 import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
@@ -894,6 +895,31 @@ it('retained configuration follows Launcher Topics outside Scratch, including ow
   expect(dom.container.textContent).toBe('')
 })
 
+it.each([1, 23])('unrelated typing avoids empty topic comparisons across %i visited Panes', async count => {
+  const { render, retained } = await retainedConfigurationScene(count)
+  const comparisons = { hidden: 0, withoutTopic: 0 }
+  for (const visible of [false, true]) {
+    if (visible) await render(true)
+    // Count actual shallow-comparison work, including selectors outside the Pane's commit counters.
+    const entries = vi.spyOn(Object, 'entries')
+    try {
+      for (const text of ['a', 'ab', 'abc']) {
+        await act(async () => useAppStore.setState(state => ({
+          agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, 'other', text)
+        })))
+      }
+      const empty = entries.mock.calls.filter(([value]) => {
+        const fields = Object.values(value)
+        return fields.length && fields.every(field => field === undefined)
+      })
+      comparisons[visible ? 'withoutTopic' : 'hidden'] = empty.length
+    } finally { entries.mockRestore() }
+    expect(dom.draft('other')).toBe('abc')
+    retained()
+  }
+  expect(comparisons).toEqual({ hidden: 0, withoutTopic: 0 })
+})
+
 it('retained configuration keeps the visible Mote stable during a directory read and follows its new identity', async () => {
   seedMoteWorkface()
   const workspaceId = scratchWorkspace.id
@@ -908,6 +934,52 @@ it('retained configuration keeps the visible Mote stable during a directory read
   await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [workspaceId]: { ...snapshot, topics: changed } } }))
   expect(commits()).toBeGreaterThan(before)
   expect(dom.draft(defaultAgent.id)).toBe('Default unsent')
+})
+
+it('the original Mote author and icon follow hidden topic edits without replacing the reading', async () => {
+  seedMoteWorkface()
+  const { id } = defaultAgent, workspaceId = scratchWorkspace.id
+  const native = await nativeHistoryFixture('codex', '', { agentSessionId: id })
+  speakerFixtureCleanup.push(async () => { await native.close() })
+  const reply = { id: 'original-message', agentSessionId: id, kind: 'user_message' as const,
+    source: 'user' as const, authorAgentSessionId: neighborAgent.id, status: 'complete' as const, title: 'Message', content: 'Keep this reading',
+    createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1) }
+  await native.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: reply })
+  await desktopConversationReadBridge(native, speakerFixtureCleanup)
+  const state = useAppStore.getState(), snapshot = state.scratchTopicSnapshots[workspaceId]!
+  const key = topicSpaceIconTarget(scratchWorkspace, moteTopics[0]!, state.spaceZoneBindings)!.key
+  const session = { ...defaultAgent, providerId: native.session.providerId, control: { ...defaultAgent.control, run: native.session.run } }
+  useAppStore.setState({ sessions: [session, neighborAgent], viewModes: { [id]: 'activity' }, spaceObjectIcons: { [key]: 'brain' },
+    timelines: { [id]: { agentSessionId: id, revision: 1, items: [reply] } } })
+  const show = (visible: boolean) => dom.render(<SessionPane sessionId={id} surfaceKind="agent" interactiveResize={false}
+    visible={visible} linkOrigin={{ workspaceId, tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId }} />)
+  await show(true)
+  const author = () => dom.container.querySelector('[data-mote-author]')
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(author()?.querySelector('[data-space-icon="brain"]')).toBeTruthy()
+  })
+  const editor = dom.container.querySelector('.ProseMirror')
+  const body = dom.container.querySelector('[data-conversation-layout-key] .log-turn__text')
+  expect(body?.textContent).toContain(reply.content)
+  const text = body!.querySelector('p')!.firstChild!, range = document.createRange()
+  range.setStart(text, 5); range.setEnd(text, 9)
+  window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range)
+  body!.scrollTop = 9
+  await show(false)
+  const changed = moteTopics.map(topic => topic.id === defaultTab.topicId ? { ...topic, title: 'New owner name' } : topic)
+  await act(async () => useAppStore.setState({ spaceObjectIcons: { [key]: 'rocket' },
+    scratchTopicSnapshots: { [workspaceId]: { ...snapshot, topics: changed } } }))
+  await show(true)
+  expect(author()?.querySelector('[data-space-icon="rocket"]')).toBeTruthy()
+  expect(author()?.getAttribute('title')).toBe('New owner name')
+  expect(dom.container.querySelector('[data-conversation-layout-key] .log-turn__text')).toBe(body)
+  expect(body!.scrollTop).toBe(9)
+  expect(window.getSelection()!.toString()).toBe('this')
+  window.getSelection()!.removeAllRanges()
+  expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
+  expect(dom.draft(id)).toBe('Default unsent')
+  expect(native.controls.every(control => control.mock.calls.length === 0)).toBe(true)
 })
 
 it.each([1, 8])('active file changes skip %i visited hidden and unrelated visible Composers until reveal', async count => {
