@@ -1,9 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, rm, mkdir, readdir } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, mkdir, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { TerminalRecoveryOwner } from '../src/terminal-recovery-owner.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { agentLifecycleOperationIdentity } from '../src/agent-session-identity.js'
+import * as durable from '../src/durable-write.js'
 import type { AgentMuxPreparedTerminal } from '../src/terminal-preparation.js'
 import type { AgentMuxRun } from '../src/types.js'
 import { fixture as preparedAgentFixture, core as preparedCore, cleanups as preparedCleanups } from './helpers/prepared-resume-fixture.js'
@@ -64,6 +66,85 @@ it('published and retired tombstones hand off cwd without replaying or losing a 
   expect(await owner.retireInitialPrepared(value, source)).toMatchObject({ outcome: 'retired' })
   expect(await owner.retainedExecutionDirectories()).toEqual([])
   await expect(f.owner().createInitial(value)).rejects.toMatchObject({ code: 'CTXMUX_creation_retired' })
+  expect(f.port.start).toHaveBeenCalledOnce()
+})
+it('returns fresh prepared observations without replacing the original durable receipt until the Run changes', async () => {
+  const f = await fixture(), value = prepared(f.root)
+  const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(join(f.root, 'sessions.json')), controlSocketPath: join(f.root, 'control.sock') })
+  cleanup.push(() => client.dispose())
+  const inner = client as any, kernel = inner.kernel
+  inner.connected = true
+  const original = { ...run(f.root), lifecycleOperationId: value.createOperationId, program: '/bin/cat', args: [], firstAvailableByte: 0 }
+  vi.spyOn(kernel, 'isConnected').mockReturnValue(true)
+  vi.spyOn(kernel, 'creationRuntimeIdentity').mockReturnValue(source)
+  const start = vi.spyOn(kernel, 'startPrepared').mockResolvedValue({ ...original, state: { type: 'running' } })
+  const status = vi.spyOn(kernel, 'inspectPreparedStart').mockResolvedValue({ ...original, state: { type: 'running' } })
+  let latest = await client.createPreparedTerminal(value)
+  const path = join(f.directory, (await readdir(f.directory)).find(file => file.endsWith('.initial.json'))!)
+  const published = await readFile(path, 'utf8'), initial = await stat(path, { bigint: true })
+  const write = vi.spyOn(durable, 'durableWriteFile')
+  for (let observation = 0; observation < 3; observation++) {
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(latest.observedAt))
+    const observed = await client.inspectPreparedTerminal(value, { runId: 'original-run' })
+    expect(observed?.runId).toBe('original-run')
+    expect(observed!.observedAt).toBeGreaterThan(latest.observedAt)
+    latest = observed!
+  }
+  expect(status.mock.calls.map(([, key, runId]) => [key, runId])).toEqual(Array.from({ length: 3 }, () => [value.createOperationId, 'original-run']))
+  expect(write).not.toHaveBeenCalled()
+  expect(await readFile(path, 'utf8')).toBe(published)
+  expect((await stat(path, { bigint: true })).ino).toBe(initial.ino)
+  status.mockResolvedValue({ ...original, state: { type: 'exited', code: 23, signal: null } })
+  const exited = await client.inspectPreparedTerminal(value, { runId: 'original-run' })
+  expect(exited).toMatchObject({ state: 'exited', exitCode: 23, runId: 'original-run' })
+  expect(write).toHaveBeenCalledOnce()
+  expect(await f.owner().inspectInitial(value.createOperationId)).toMatchObject({ admission: { run: exited } })
+  expect(start).toHaveBeenCalledOnce()
+})
+it('reconfirms an externally replaced receipt and an unacknowledged publication of the same Run', async () => {
+  const f = await fixture(), value = prepared(f.root), owner = f.owner()
+  await owner.createInitial(value)
+  const path = join(f.directory, (await readdir(f.directory)).find(file => file.endsWith('.initial.json'))!)
+  await writeFile(path + '.foreign', await readFile(path))
+  await rename(path + '.foreign', path)
+  const originalWrite = durable.durableWriteFile
+  const write = vi.spyOn(durable, 'durableWriteFile').mockImplementationOnce(async (path, data, options) => {
+    await originalWrite(path, data, options)
+    throw new durable.DurableWriteError(path, 'after-replace', new Error('Controlled loss of directory ACK'))
+  })
+  f.setRun({ ...run(f.root), observedAt: 2 }, value)
+  expect(await owner.inspectInitialPrepared(value)).toMatchObject({ runId: 'original-run', observedAt: 2 })
+  expect(f.port.notice).toHaveBeenCalledOnce()
+  expect(write).toHaveBeenCalledOnce()
+  expect(await owner.inspectInitialPrepared(value)).toMatchObject({ runId: 'original-run', observedAt: 2 })
+  expect(write).toHaveBeenCalledTimes(2)
+  expect(await owner.inspectInitial(value.createOperationId)).toMatchObject({ admission: { diskDurability: 'confirmed' } })
+  expect(await f.owner().inspectInitialPrepared(value)).toMatchObject({ runId: 'original-run' })
+  expect(write).toHaveBeenCalledTimes(3)
+  await writeFile(path, '{')
+  expect(await owner.inspectInitialPrepared(value)).toMatchObject({ runId: 'original-run' })
+  expect(f.port.notice).toHaveBeenCalledTimes(2)
+  expect(await readFile(path, 'utf8')).toBe('{')
+  expect(f.port.start).toHaveBeenCalledOnce()
+})
+it.each(['same', 'different'] as const)('does not associate its write acknowledgement with a foreign image with %s bytes replaced before the file witness', async (bytes) => {
+  const f = await fixture(), value = prepared(f.root), owner = f.owner(), originalWrite = durable.durableWriteFile
+  const write = vi.spyOn(durable, 'durableWriteFile').mockImplementation(async (path, data, options) => {
+    await originalWrite(path, data, options)
+    const record = JSON.parse(String(data))
+    if (record.phase === 'published') {
+      const content = bytes === 'same' ? data : JSON.stringify({ ...record, run: { ...record.run, state: 'exited', exitCode: 12 } }) + '\n'
+      await writeFile(path + '.foreign', content)
+      await rename(path + '.foreign', path)
+    }
+  })
+  expect(await owner.createInitial(value)).toMatchObject({ runId: 'original-run', state: 'running' })
+  const path = join(f.directory, (await readdir(f.directory)).find(file => file.endsWith('.initial.json'))!)
+  expect(JSON.parse(await readFile(path, 'utf8')).run.state).toBe(bytes === 'same' ? 'running' : 'exited')
+  write.mockImplementation(originalWrite).mockClear()
+  expect(await owner.inspectInitialPrepared(value)).toMatchObject({ runId: 'original-run', state: 'running' })
+  expect(write).toHaveBeenCalledOnce()
+  expect(JSON.parse(await readFile(path, 'utf8')).run).toMatchObject({ runId: 'original-run', state: 'running' })
   expect(f.port.start).toHaveBeenCalledOnce()
 })
 it('initial preparation keeps literal newline cwd and rejects a changed same-key preparation before another Start', async () => {
@@ -238,7 +319,7 @@ it.each(['create','resume','restart','reopen','handoff'] as const)('the real Cli
   const session:any={kind:'agent',agentSessionId:sid,providerId:'codex',executorId:'codex',hostId:'local',workspacePath:f.root,run:ref,retiredRuns:[],hookBindingId:'hook',hookToken:'token',createdAt:1,updatedAt:1}
   registry.sessions.set(sid,session)
   const reserve=vi.spyOn(store,'reserveLifecycle'),handoff=vi.spyOn(store,'handoffResumeResolution')
-  vi.spyOn(store,'loadRetiredAgentSessions').mockResolvedValue([{agentSessionId:sid,observedAt:12} as any])
+  if(kind==='reopen') vi.spyOn(store,'readRetiredAgentSession').mockResolvedValue({agentSessionId:sid,observedAt:12} as any)
   const call=kind==='create'?()=>registry.reserveNew(sid,key):kind==='resume'?()=>registry.reserveExisting('resume',sid,ref,key):kind==='restart'?()=>registry.reserveRestart(sid,ref,key,{}):kind==='reopen'?()=>registry.reserveReopen(sid,12,key,'original-reopen'):
     ()=>registry.handoffResumeResolution({kind:'resume',agentSessionId:sid,expectedRun:ref},session,{prepared:prepared(f.root,key)},source)
   await expect(call()).rejects.toMatchObject({code:'NATIVE_CREATION_KEY_RETIRED'})
@@ -277,7 +358,7 @@ it('the original Native wait holds neither the key admission lock nor the unrela
   } finally {release();await pending}
 })
 it.each(['memory','file'] as const)('the %s original metadata owner recognizes active and retired Agent creation keys without loading cumulative history',async kind=>{
-  const f=await fixture(),{AgentMuxMemoryAgentSessionStore,agentLifecycleOperationIdentity}=await import('../src/agent-session-store.js'),{AgentMuxAgentSessionRegistry}=await import('../src/agent-session-registry.js')
+  const f=await fixture(),{AgentMuxMemoryAgentSessionStore}=await import('../src/agent-session-store.js'),{AgentMuxAgentSessionRegistry}=await import('../src/agent-session-registry.js')
   const store=kind==='memory'?new AgentMuxMemoryAgentSessionStore():new AgentMuxFileAgentSessionStore(join(f.root,'sessions.json'))
   const session:any={kind:'agent',agentSessionId:'metadata-agent',providerId:'codex',executorId:'codex',hostId:'local',workspacePath:f.root,run:{runId:'original-agent-run'},retiredRuns:[],hookBindingId:'hook',hookToken:'token',createdAt:1,updatedAt:1,creation:{createOperationId:'original-caller-key',initialPrompt:'not-requested'}}
   const key=agentLifecycleOperationIdentity('create',session.agentSessionId,session.creation.createOperationId)
@@ -377,7 +458,7 @@ it('a post-Native retirement save that has not quiesced returns its exact retain
   expect(await owner.inspectInitial(value.createOperationId)).toMatchObject({admission:{retirement:{diskDurability:'confirmed'}}})
 },15000)
 it.each(['memory','file'] as const)('the %s original reservation, resume, Stop and generic reopen producers preserve every private key across cold reads',async kind=>{
-  const f=await fixture(),{AgentMuxMemoryAgentSessionStore,agentLifecycleOperationIdentity}=await import('../src/agent-session-store.js'),{AgentMuxAgentSessionRegistry}=await import('../src/agent-session-registry.js'),{cloneSession}=await import('../src/agent-session-identity.js')
+  const f=await fixture(),{AgentMuxMemoryAgentSessionStore}=await import('../src/agent-session-store.js'),{AgentMuxAgentSessionRegistry}=await import('../src/agent-session-registry.js'),{cloneSession}=await import('../src/agent-session-identity.js')
   const store=kind==='memory'?new AgentMuxMemoryAgentSessionStore():new AgentMuxFileAgentSessionStore(join(f.root,'sessions.json')),registry=new AgentMuxAgentSessionRegistry(store)
   const sid='full-lifecycle-agent',keys:string[]=[]
   const key=(type:'create'|'resume'|'reopen',id:string)=>{const value=agentLifecycleOperationIdentity(type,sid,id);keys.push(value);return value}
@@ -450,7 +531,7 @@ it('the actual private Native resume resolution hands the first and successor ke
   const original=(await f.correlation())!
   const result=await f.client.ensureAgentContinuity({agentSessionId:f.previous.agentSessionId,expectedRun:f.previous.run,operationId:'native-key-resolution',trigger:'manual',args:f.request.args,env:f.request.env,policy:{reminderMode:'default',continuationEnabled:true}})
   expect(result.kind).toBe('resumed')
-  const { agentLifecycleOperationIdentity } = await import('../src/agent-session-identity.js'),next=agentLifecycleOperationIdentity('resume',f.previous.agentSessionId,'native-key-resolution')
+  const next=agentLifecycleOperationIdentity('resume',f.previous.agentSessionId,'native-key-resolution')
   const current=await f.store.readMetadata(f.previous.agentSessionId)
   expect(current?.nativeCreationKeys).toEqual({keys:[original.operationId,next],coverage:'partial'})
   expect(await f.store.agentCreationKeyRole(original.operationId)).toBe('agent')
@@ -512,7 +593,7 @@ it('one malformed private fact preserves the actual Agent load, input and Stop, 
   expect(await cold.store.readRetiredAgentSession(f.previous.agentSessionId)).toMatchObject({run:resumed.run})
 },25000)
 it.each(['memory','file'] as const)('the %s complete create→unknown K1→resolution K2→Stop takeover keeps every adopted key after a cold retirement',async owner=>{
-  const f=await preparedAgentFixture('positional-argv',false,owner),{agentLifecycleOperationIdentity}=await import('../src/agent-session-store.js')
+  const f=await preparedAgentFixture('positional-argv',false,owner)
   const sid='complete-takeover-agent',first=agentLifecycleOperationIdentity('create',sid,'complete-create'),reservation=await f.inner.registry.reserveNew(sid,first)
   const native=await f.inner.kernel.start({operationKey:first,program:process.execPath,args:['-e','process.exit(0)'],cwd:f.root,env:{AGENTMUX_LIFECYCLE_OPERATION_ID:first}})
   await vi.waitFor(async()=>expect((await f.inner.kernel.status(native.runId)).state.type).toBe('exited'))
@@ -532,7 +613,7 @@ it.each(['memory','file'] as const)('the %s complete create→unknown K1→resol
   for(const key of [first,k1,k2])expect(await cold.agentCreationKeyRole(key)).toBe('agent')
 },25000)
 it.each(['array','scalar'] as const)('matching malformed %s private keys cannot authorize same-SID restart through a prior raw retirement claim',async shape=>{
-  const f=await preparedAgentFixture(),running=await f.resume(),{agentLifecycleOperationIdentity}=await import('../src/agent-session-store.js')
+  const f=await preparedAgentFixture(),running=await f.resume()
   await f.client.dispose()
   const op='malformed-matching-restart',key=agentLifecycleOperationIdentity('restart',running.agentSessionId,op),{DatabaseSync}=await import('node:sqlite'),db=new DatabaseSync(f.store.path)
   try {db.prepare("UPDATE sessions SET json=json_set(json,'$.nativeCreationKeys',json(?)) WHERE id=?").run(JSON.stringify({keys:shape==='array'?[key]:key,coverage:'unsupported'}),running.agentSessionId)}finally{db.close()}
@@ -565,7 +646,7 @@ it('a cold retained initial retirement ACK cannot be turned into a fresh retirem
 })
 it('a real reopen request with a new conflicting retirement key is refused before its original lifecycle writer and Start',async()=>{
   const {retiredReopenFixture}=await import('./fixtures/retired-reopen.js'),f=await retiredReopenFixture();cleanup.push(f.close)
-  const { agentLifecycleOperationIdentity } = await import('../src/agent-session-identity.js'),{NativeCreationAdmission}=await import('../src/native-creation-admission.js'),{dirname}=await import('node:path'),{writeFile}=await import('node:fs/promises')
+  const {NativeCreationAdmission}=await import('../src/native-creation-admission.js'),{dirname}=await import('node:path'),{writeFile}=await import('node:fs/promises')
   const key=agentLifecycleOperationIdentity('reopen',f.input.agentSessionId,f.input.operationId)
   await writeFile(new NativeCreationAdmission(dirname(f.storePath)).retirementPath(key),'original-existing-claim')
   await expect(f.client.reopenAgent(f.input)).rejects.toMatchObject({code:'NATIVE_CREATION_KEY_RETIRED'})
@@ -598,7 +679,7 @@ it.each(['memory','file'] as const)('the %s original release transfers adopted k
   expect(await reader.agentCreationKeyRole('known-not-applied-key')).toBe('agent')
 })
 it('ordinary metadata writing cannot launder strings from an invalid private packet into owned restart authority',async()=>{
-  const f=await preparedAgentFixture(),running=await f.resume(),{agentLifecycleOperationIdentity}=await import('../src/agent-session-store.js')
+  const f=await preparedAgentFixture(),running=await f.resume()
   await f.client.dispose()
   const op='not-owned-after-ordinary-write',key=agentLifecycleOperationIdentity('restart',running.agentSessionId,op),{DatabaseSync}=await import('node:sqlite'),db=new DatabaseSync(f.store.path)
   try {db.prepare("UPDATE sessions SET json=json_set(json,'$.nativeCreationKeys',json(?)) WHERE id=?").run(JSON.stringify({keys:[key],coverage:'unsupported'}),running.agentSessionId)}finally{db.close()}

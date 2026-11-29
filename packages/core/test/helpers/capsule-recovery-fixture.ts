@@ -20,6 +20,7 @@ export async function capsuleRecoveryFixture() {
   let stopError: unknown, gate: Promise<void> | undefined, release: (() => void) | undefined
   let serving = true, nextAck: Promise<void> | undefined, releaseAck: (() => void) | undefined
   const client = {
+    withExecutionDirectoryAdmission: async <T>(_cwd: string, work: () => Promise<T>): Promise<T> => work(),
     connectRuntime: async () => {},
     terminalCreationRuntimeIdentity: () => ({ runtimeId: 'fixture-lineage', instanceId: 'fixture-owner', buildIdentity: 'fixture-build', protocolVersion: 1 }),
     prepareTerminal: () => {

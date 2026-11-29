@@ -80,9 +80,9 @@ export default {...base,cacheDir:${JSON.stringify(join(output,'cache-'+name))},t
  }
  assert.doesNotMatch(Buffer.concat(log).toString(),/Unhandled Rejection|Unhandled Errors|Uncaught Exception/u,'Unhandled execution errors cannot qualify: '+name)
  if (!mutant) {
-   assert.equal(result.numTotalTests, 41, 'The complete approved collection must run')
-   assert.equal(result.numPassedTests, 41, 'Every approved baseline assertion must pass')
-   assert.equal(assertions.length, 41, 'No baseline assertion may be skipped or pending')
+   assert.equal(result.numTotalTests, 42, 'The complete approved collection must run')
+   assert.equal(result.numPassedTests, 42, 'Every approved baseline assertion must pass')
+   assert.equal(assertions.length, 42, 'No baseline assertion may be skipped or pending')
    assert.ok(assertions.every(x => x.status === 'passed'), 'The complete baseline must pass')
    assert.equal(result.testResults.length, 3)
    for (const suite of result.testResults) {

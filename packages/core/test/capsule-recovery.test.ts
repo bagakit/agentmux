@@ -84,10 +84,57 @@ it('keeps Native creation separate from service readiness and later converges th
   const first = await f.manager.runtime.call('capsule.runtime.start', { operationId: 'not-ready', expectedRevision: 0 })
   expect(first.operation?.phase, 'Native creation does not prove service readiness').not.toBe('confirmed')
   expect(first.run?.runId).toBe('run-1')
-  await f.openEndpoint(); f.manager.start()
-  await vi.waitFor(async () => expect((await inspect(f, 'not-ready')).operation?.phase).toBe('confirmed'))
+  await f.openEndpoint()
+  const manager = f.manager as unknown as { schedule(delay?: number): void; confirmDurable(path: string): Promise<void>; connect(...args: unknown[]): Promise<unknown> }
+  const schedule = vi.spyOn(manager, 'schedule')
+  const sync = vi.spyOn(manager, 'confirmDurable')
+  const handshake = vi.spyOn(manager, 'connect')
+  const status = vi.spyOn(f.client, 'inspectPreparedTerminal')
+  const write = vi.spyOn(durable, 'durableWriteFile')
+  const path = join(f.state, 'capsule-service-operations/not-ready.json')
+  f.manager.start()
+  await vi.waitFor(() => expect(schedule).toHaveBeenCalledTimes(2))
+  expect(JSON.parse(await readFile(path, 'utf8')).receipt.phase).toBe('confirmed')
+  expect(status.mock.calls.map(([, ref]) => ref)).toEqual([{ runId: 'run-1' }])
+  expect(write).toHaveBeenCalledOnce()
+  expect(sync).toHaveBeenCalledOnce()
+  write.mockClear()
+  sync.mockClear()
+  await vi.waitFor(() => expect(schedule).toHaveBeenCalledTimes(4), { timeout: 6500 })
+  expect(status.mock.calls.map(([, ref]) => ref)).toEqual(Array.from({ length: 3 }, () => ({ runId: 'run-1' })))
+  expect(handshake).toHaveBeenCalledOnce()
+  expect(sync).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
   expect(f.calls.creates).toHaveLength(1)
-})
+  expect(f.calls.stops).toHaveLength(0)
+}, 9000)
+
+it('requires the new binding to be durable before a poll confirms a command on an already running service', async () => {
+  const f = await fixture()
+  const first = await f.manager.runtime.call('capsule.runtime.start', { operationId: 'first-start', expectedRevision: 0 })
+  expect(first).toMatchObject({ phase: 'running', operation: { phase: 'confirmed' } })
+  const original = durable.durableWriteFile
+  const write = vi.spyOn(durable, 'durableWriteFile').mockImplementation(async (path, data, options) => {
+    await original(path, data, options)
+    if (path.endsWith('/capsule-service.json') && JSON.parse(String(data)).revision === 2) {
+      throw new durable.DurableWriteError(path, 'after-replace', new Error('Controlled binding directory ACK loss'))
+    }
+  })
+  const operationId = 'same-run-start'
+  await expect(f.manager.runtime.call('capsule.runtime.start', { operationId, expectedRevision: 1 })).rejects.toThrow('Controlled binding directory ACK loss')
+  write.mockRestore()
+  const manager = f.manager as unknown as { schedule(delay?: number): void; confirmDurable(path: string): Promise<void> }
+  const schedule = vi.spyOn(manager, 'schedule')
+  const sync = vi.spyOn(manager, 'confirmDurable').mockRejectedValueOnce(new Error('Original binding is still not durable'))
+  const path = join(f.state, `capsule-service-operations/${operationId}.json`)
+  f.manager.start()
+  await vi.waitFor(() => expect(schedule).toHaveBeenCalledTimes(2))
+  expect(sync).toHaveBeenCalledOnce()
+  expect(JSON.parse(await readFile(path, 'utf8')).receipt).toBeUndefined()
+  await vi.waitFor(() => expect(schedule).toHaveBeenCalledTimes(3), { timeout: 4000 })
+  expect(JSON.parse(await readFile(path, 'utf8')).receipt).toMatchObject({ operationId, phase: 'confirmed' })
+  expect(f.calls.creates).toHaveLength(1)
+}, 7000)
 
 it('retains a live uncalled fact when dispatched replacement is visible but durability fails', async () => {
   const f = await fixture(), original = durable.durableWriteFile

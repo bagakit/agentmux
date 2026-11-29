@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { URL as NodeURL } from 'node:url'
 import { AgentMuxError } from '../../../packages/core/src/errors'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -12,6 +13,7 @@ import { callCapsuleFromApp } from '../src/main/capsule-ipc'
 
 it('allows a new explicit Settings Start after exact original nonapplication through the real public owner', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('URL', NodeURL)
   const f = await capsuleRecoveryFixture(); f.failStart(f.notApplied)
   const server = new AgentMuxControlServer({ coreClients: () => [], capsuleRuntime: f.manager.runtime }, f.directory + '/ui.sock')
   await server.start()
