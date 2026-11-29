@@ -2,7 +2,7 @@ import { readDirectoryRows, projectDirectoryRows, directoryPromptTitle } from '.
 import type { AgentSessionDirectoryEntry } from './session-directory.js'
 import { parseRecoveryInformation } from './agent-information.js'
 import { parseAgentCreationCancellation, parseAgentCreationCancellationRecord, type AgentCreationCancellation } from './agent-creation-cancellation.js'
-import { parseManagedLaunchRelease, MAX_ID_BYTES, MAX_PATH_BYTES, record, string, timestamp, positiveInteger, runRef, normalizeSessionHistoryMetadata, launchOptionSelection, nativeHandle, nativeConfirmation, nativeConfirmationMatchesSession, parseAgentCreationFact, normalizeAgentSession, normalizeInteractionOperationReceipt } from './agent-session-codec.js'
+import { parseManagedLaunchRelease, MAX_ID_BYTES, MAX_PATH_BYTES, record, string, timestamp, positiveInteger, runRef, normalizeSessionHistoryMetadata, launchOptionSelection, nativeHandle, nativeConfirmation, nativeConfirmationMatchesSession, parseAgentCreationFact, decodeAgentSession, normalizeInteractionOperationReceipt } from './agent-session-codec.js'
 import { agentLifecycleOperationIdentity } from './agent-session-identity.js'
 import { parseCreationResolveInput, parseCreationResolution, type AgentMuxCreationResolveInput, type AgentMuxCreationResolution } from './agent-creation-resolution.js'
 import { activityEvidenceSupersedes } from './agent-semantic-state.js'
@@ -1464,8 +1464,12 @@ function normalizePrivateNativeActor(value: unknown): import('./types.js').Agent
 }
 
 export function normalizeStoredAgentSession(value: unknown): AgentMuxStoredAgentSession {
+  return decodeStoredAgentSession(value, structuredClone)
+}
+
+function decodeStoredAgentSession(value: unknown, own: <T>(value: T) => T): AgentMuxStoredAgentSession {
   const source = record(value, 'Agent Session')
-  const session = normalizeAgentSession(source)
+  const session = decodeAgentSession(source, 'stored', own)
   let latestNativeUserPrompt: AgentMuxStoredAgentSession['latestNativeUserPrompt']
   if (source.latestNativeUserPrompt !== undefined) {
     try {
@@ -1484,8 +1488,8 @@ export function normalizeStoredAgentSession(value: unknown): AgentMuxStoredAgent
     ...(source.recoveryActivity === undefined ? {} : { recoveryActivity: recoveryActivity(source.recoveryActivity, session) }),
     ...(source.recoveryInformation === undefined ? {} : { recoveryInformation: parseRecoveryInformation(source.recoveryInformation) }),
     ...(source.nativeActor === undefined ? {} : { nativeActor: normalizePrivateNativeActor(source.nativeActor) }),
-    ...(source.continuityExecutors === undefined ? {} : { continuityExecutors: structuredClone(source.continuityExecutors) }),
-    ...(source.executorInvocation === undefined ? {} : { executorInvocation: structuredClone(source.executorInvocation) }),
+    ...(source.continuityExecutors === undefined ? {} : { continuityExecutors: own(source.continuityExecutors) }),
+    ...(source.executorInvocation === undefined ? {} : { executorInvocation: own(source.executorInvocation) }),
     ...(source.nativeTurnEnds === undefined ? {} : { nativeTurnEnds: nativeTurnEnds(source.nativeTurnEnds) }),
     ...(source.nativeInteractionEnds === undefined ? {} : { nativeInteractionEnds: nativeInteractionEnds(source.nativeInteractionEnds) }),
     ...(source.interactionOperations === undefined ? {} : { interactionOperations: interactionOperations(source.interactionOperations, source.agentSessionId) }),
@@ -5102,7 +5106,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       ? `SELECT CASE WHEN json_valid(json) THEN json_remove(json,'$.continuityOperations','$.continuityExecutors')
            ELSE json END AS json FROM sessions WHERE id=?`
       : 'SELECT json FROM sessions WHERE id=?').get(id)
-    const session = row ? normalizeStoredAgentSession(JSON.parse(String(row.json))) : null
+    // Only this reader owns the parsed row. Writers keep both original and normalized snapshots.
+    const session = row ? decodeStoredAgentSession(JSON.parse(String(row.json)), value => value) : null
     return session && purpose === 'archive' ? this.withStartupObservationHistory(db, session) : session
   }
   private futureIntent(db: DatabaseSync, id: string, intentId: string): AgentFuturePromptIntent | null {

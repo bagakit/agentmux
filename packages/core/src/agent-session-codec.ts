@@ -11,7 +11,7 @@ import { normalizeAgentInteractionResponse, normalizePermissionToolDescription }
 import { agentPermissionDisplayCommand } from './agent-interaction-state.js'
 import { normalizeNativeSessionId, normalizeNativeTranscriptPath } from './agent-native-locator.js'
 import { validateAgentPromptInputKey, agentPromptInputId, optionalInputEpoch } from './agent-prompt-condition.js'
-import { normalizeAgentContinuityOperation } from './agent-session-recovery/continuity-contract.js'
+import { decodeContinuityOperation } from './agent-session-recovery/continuity-contract.js'
 import { parseAgentContinuityControlReceipts } from './agent-session-recovery/control-contract.js'
 import { parseAgentSpawnCreator } from './agent-spawn.js'
 import { parseNativeSubagents } from './agent-subagent-state.js'
@@ -865,6 +865,10 @@ export function parseManagedLaunchRelease(value: unknown): import('./types.js').
 }
 
 export function normalizeAgentSession(value: unknown, projection: 'stored' | 'public' = 'stored'): AgentMuxAgentSession {
+  return decodeAgentSession(value, projection, structuredClone)
+}
+
+export function decodeAgentSession(value: unknown, projection: 'stored' | 'public', own: <T>(value: T) => T): AgentMuxAgentSession {
   const source = record(value, 'Agent Session')
   if (source.kind !== 'agent') {
     throw new AgentMuxError('Only Agent Sessions may be persisted.', 'INVALID_AGENT_SESSION_STORE')
@@ -877,9 +881,9 @@ export function normalizeAgentSession(value: unknown, projection: 'stored' | 'pu
     ...(source.inputRestoration === undefined ? {} : { inputRestoration: parseInputRestoration(source.inputRestoration,source.inputEpoch) }),
     ...(source.toolExecution === undefined ? {} : { toolExecution: parseAgentToolExecutionBinding(source.toolExecution) }),
     ...(source.continuityControlReceipts === undefined ? {} : { continuityControlReceipts: parseAgentContinuityControlReceipts(source.continuityControlReceipts, String(source.agentSessionId)) }),
-    ...(source.continuity === undefined ? {} : { continuity: normalizeAgentContinuityOperation(source.continuity) }),
+    ...(source.continuity === undefined ? {} : { continuity: decodeContinuityOperation(source.continuity, own) }),
     ...(source.continuityOperations === undefined ? {} : { continuityOperations: Object.fromEntries(Object.entries(record(source.continuityOperations, 'continuity operations')).map(([id, value]) => {
-      const operation = normalizeAgentContinuityOperation(value)
+      const operation = decodeContinuityOperation(value, own)
       if (operation.operationId !== id || operation.agentSessionId !== source.agentSessionId) throw new AgentMuxError('Continuity operation target mismatch.', 'INVALID_AGENT_SESSION_STORE')
       return [id, operation]
     })) }),

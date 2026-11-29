@@ -329,6 +329,10 @@ export function continuityLaunchInputRun(operation: AgentMuxContinuityOperation)
 }
 
 export function normalizeAgentContinuityOperation(value: unknown): AgentMuxContinuityOperation {
+  return decodeContinuityOperation(value, structuredClone)
+}
+
+export function decodeContinuityOperation(value: unknown, own: <T>(value: T) => T): AgentMuxContinuityOperation {
   if (!value || typeof value !== 'object') throw new TypeError('Invalid continuity operation.')
   const op = value as AgentMuxContinuityOperation
   optionalInputEpoch(op.inputEpoch)
@@ -452,7 +456,7 @@ export function normalizeAgentContinuityOperation(value: unknown): AgentMuxConti
       throw new TypeError('Invalid original initialization recovery.')
     }
   }
-  return { ...structuredClone(op), trigger, policy: normalizeAgentContinuityPolicy(op.policy) }
+  return { ...own(op), trigger, policy: normalizeAgentContinuityPolicy(op.policy) }
 }
 
 export type AgentMuxAgentContinuityInput = {
