@@ -6,15 +6,93 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../store'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { MoteSettingsPortrait } from './MoteSettingsSections'
-import { moteHeartbeatPresentation } from '../lib/mote-heartbeat-presentation'
-import { originalMoteHeartbeatReport, type MoteHeartbeatReports } from '../lib/mote-heartbeat-report'
+import { moteHeartbeatInputMatchesCheck, moteHeartbeatPresentation } from '../lib/mote-heartbeat-presentation'
+import { originalMoteHeartbeatReport, sameMoteHeartbeatReference, type MoteHeartbeatReports } from '../lib/mote-heartbeat-report'
 import { moteConnectionTarget } from '../lib/mote-connection-default'
 
 const Refresh = semanticIconComponent('action.refresh')
 const Info = semanticIconComponent('status.info')
 
-function Stamp({ value }: { value: number }) {
-  return <time dateTime={new Date(value).toISOString()}>{new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
+function Stamp({ value, locale }: { value: number; locale?: string }) {
+  return <time dateTime={new Date(value).toISOString()}>{new Date(value).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
+}
+
+type HeartbeatDelivery = NonNullable<MotePresenceReading['input']>['delivery']
+
+/** The checker's first screen keeps the original receipt visible while a new read is pending. */
+export function MoteHeartbeatCheckStatus({ reading, checking, checked, issue, unavailable, legacyDelivery }: {
+  reading?: MotePresenceReading | undefined
+  checking: boolean
+  checked: boolean
+  issue?: string | null | undefined
+  unavailable: boolean
+  legacyDelivery?: HeartbeatDelivery | undefined
+}) {
+  const schedule = reading?.schedule
+  const ref = schedule?.lastInputRef, input = reading?.input
+  const recorded = input?.status === 'confirmed' && sameMoteHeartbeatReference(input.reference, ref) ? input : undefined
+  const sameCheck = Boolean(schedule && moteHeartbeatInputMatchesCheck(schedule))
+  const delivery = legacyDelivery ?? (sameCheck ? recorded?.delivery : undefined)
+  const reason = schedule?.pause?.reason
+  const pending = schedule?.lastOutcome === 'unknown' || reason === 'input-unconfirmed'
+  const observationIssue = issue || reading?.issue
+
+  let title = '巡查状态待核对', detail = '暂未确认原安排。你可以继续聊天，稍后再来核对。'
+  if (reason === 'persistence-unconfirmed') {
+    title = '巡查安排保存待核对'
+    detail = '原设备尚未确认保存结果。你可以核对原安排及这次的记录。'
+  } else if (reason === 'timing-unrepresentable') {
+    title = '下次巡查时间待调整'
+    detail = '原安排无法计算下一次巡查时间。可在巡查设置中查看间隔。'
+  } else if (delivery === 'native-admitted') {
+    title = 'Agent 已接收这次巡查'
+    detail = schedule?.status === 'paused' ? '可在巡查设置中查看后续安排。'
+      : '无需重发。收到指令并不代表巡查已完成。'
+  } else if (delivery === 'not-applied') {
+    title = '这次巡查指令未送出'
+    detail = '这次投递没有生效。可在巡查设置中查看后续安排。'
+  } else if (pending) {
+    title = '本次巡查投递待核对'
+    detail = delivery === 'terminal-confirmed' ? '输入已写入终端，还不能确认 Agent 是否接收。无需重发。'
+      : '还不能确认 Agent 是否收到巡查指令。无需重发，可以继续聊天。'
+  } else if (reason === 'preparation') {
+    title = '正在准备巡查'
+    detail = '这次安排仍在准备中。可以稍后核对，无需手动发送。'
+  } else if (schedule && !unavailable) {
+    title = schedule.status === 'paused' ? '巡查已暂停' : schedule.status === 'stopped' ? '巡查已结束' : '已读到原巡查安排'
+    detail = schedule.status === 'active' ? '后续巡查按原安排进行。' : '可在巡查设置中查看原安排。'
+  }
+
+  const deliveryText = {
+    'native-admitted': 'Agent 已接纳', 'terminal-confirmed': '已写入终端，接纳待核对',
+    'not-applied': '确认未送出', 'unconfirmed': '投递待核对',
+  }
+  const nativeText = { completed: '本次处理已结束', failed: '本次处理失败', interrupted: '本次处理已中断',
+    unsupported: '原执行器没有本次处理回执', unknown: '本次处理结果待核对' }
+  return <section className="mote-heartbeat-check" aria-label="巡查详情">
+    <h3 tabIndex={-1}>{title}</h3>
+    <p>{detail}</p>
+    {schedule ? <dl>
+      <dt>后续巡查</dt><dd>{schedule.status === 'paused' ? '已暂停' : schedule.status === 'stopped' ? '已结束' : '按原安排进行'}</dd>
+      {schedule.lastTickAt !== undefined ? <><dt>最近检查</dt><dd><Stamp value={schedule.lastTickAt} locale="zh-CN" /></dd></> : null}
+      {delivery ? <><dt>本次投递</dt><dd>{deliveryText[delivery]}</dd></> : pending ? <><dt>本次投递</dt><dd>尚未确认</dd></> : null}
+      {recorded && sameCheck ? <><dt>处理结果</dt><dd>{nativeText[recorded.nativeResult.state]}</dd></> : null}
+      {schedule.status === 'active' && !unavailable ? <><dt>下次检查</dt><dd><Stamp value={schedule.nextCheckAt} locale="zh-CN" /></dd></> : null}
+    </dl> : null}
+    <p role="status">{checking ? '正在核对…' : unavailable
+      ? schedule ? '暂时读不到最新记录，仍显示上次结果。' : '暂时读不到原巡查安排。'
+      : checked ? '已核对这次巡查的记录。' : '重新核对只会读取巡查记录。'}</p>
+    {observationIssue || schedule ? <details>
+      <summary>查看记录</summary>
+      {observationIssue ? <p>{observationIssue}</p> : null}
+      {schedule?.lastDecision && schedule.lastDecision !== observationIssue ? <p>{schedule.lastDecision}</p> : null}
+      {pending && !schedule?.pendingCompletion && !sameCheck && !legacyDelivery ? <p>暂缺本次投递的原输入引用。</p> : null}
+      {schedule ? <dl><dt>原安排</dt><dd><code>{schedule.loopId}</code></dd>
+        {schedule.pause?.pausedAt !== undefined ? <><dt>暂停时间</dt><dd><Stamp value={schedule.pause.pausedAt} locale="zh-CN" /></dd></> : null}
+        {recorded && !sameCheck ? <><dt>保留的输入记录</dt><dd>{deliveryText[recorded.delivery]} · <Stamp value={recorded.reference.preparedAt} locale="zh-CN" /></dd></> : null}
+        {schedule.pendingCompletion || ref ? <><dt>原输入引用</dt><dd><code>{schedule.pendingCompletion?.operationId ?? ref?.inputKey.submissionId}</code></dd></> : null}</dl> : null}
+    </details> : null}
+  </section>
 }
 
 /** A reading of the original Host schedule. Appearance never supplies execution facts. */

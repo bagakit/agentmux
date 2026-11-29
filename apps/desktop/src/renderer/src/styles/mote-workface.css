@@ -5,15 +5,14 @@
 .mote-conversation-identity__avatar .space-object-icon { width: 100%; height: 100%; margin: 0; }
 .mote-conversation-identity__avatar :is(svg, .space-object-icon__avatar), .mote-conversation-identity__avatar .mote-face { width: 100%; height: 100%; }
 .mote-conversation-identity__name { min-width: 0; max-width: none; font-size: var(--fs-meta); font-weight: 600; }
-.mote-heartbeat-lamp { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: 0 0 auto; min-height: 26px; padding: 3px 7px; border: 1px solid var(--line-soft); border-radius: 14px; background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-meta); cursor: pointer; -webkit-app-region: no-drag; }
+.mote-heartbeat-lamp { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; min-width: 26px; min-height: 26px; padding: 3px 5px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-meta); cursor: pointer; -webkit-app-region: no-drag; }
 .mote-heartbeat-lamp:hover { background: var(--surface-2); color: var(--text); }
 .mote-heartbeat-lamp:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .mote-heartbeat-lamp__signal { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 16px; height: 16px; flex: none; color: var(--text-2); }
-.mote-heartbeat-lamp[data-mote-care="attention"] { color: var(--amber-text); background: var(--amber-bg); border-color: var(--amber-line); }
-.mote-heartbeat-lamp[data-mote-care="attention"] .mote-heartbeat-lamp__signal { color: inherit; }
-.mote-heartbeat-lamp[data-mote-care="unbound"] .mote-heartbeat-lamp__signal { color: var(--text-3); }
-@container mote-space (max-width: 760px) { .mote-heartbeat-lamp { width: 26px; padding: 3px; } .mote-heartbeat-lamp__label { display: none; } }
-@container mote-workface (max-width: 560px) { .mote-heartbeat-lamp { width: 26px; padding: 3px; } .mote-heartbeat-lamp__label { display: none; } }
+.mote-heartbeat-lamp[data-mote-care="attention"] .mote-heartbeat-lamp__signal { color: var(--amber-text); }
+.mote-heartbeat-lamp:is([data-mote-care="unknown"], [data-mote-care="unbound"]) .mote-heartbeat-lamp__signal { color: var(--text-3); }
+@container mote-space (max-width: 368px) { .mote-heartbeat-lamp { width: 26px; padding: 3px; } .mote-heartbeat-lamp__label { display: none; } }
+@container mote-workface (max-width: 236px) { .mote-heartbeat-lamp { width: 26px; padding: 3px; } .mote-heartbeat-lamp__label { display: none; } }
 .mote-workface { container-name: mote-workface; }
 .mote-composer-stage[hidden], .mote-workface__original[hidden], .mote-threads-panel[hidden], .pane-tabbar[hidden] { display: none; }
 .pane-group.pane-group--mote-conversation { --pane-tabbar-height: 0px; }

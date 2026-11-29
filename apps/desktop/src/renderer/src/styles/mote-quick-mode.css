@@ -69,6 +69,16 @@ button.mote-quick-mode__row:focus-visible { outline: 2px solid var(--focus-line)
   font-size: var(--fs-body);
 }
 .mote-quick-mode__heartbeat { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.mote-heartbeat-check { min-width: 0; display: grid; gap: 10px; color: var(--text-2); line-height: 1.5; }
+.mote-heartbeat-check :is(h3, p, dl, dd) { margin: 0; }
+.mote-heartbeat-check h3 { color: var(--text); font-size: var(--fs-title); font-weight: 600; }
+.mote-heartbeat-check p, .mote-heartbeat-check dd { overflow-wrap: anywhere; }
+.mote-heartbeat-check dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: var(--fs-meta); }
+.mote-heartbeat-check dd { color: var(--text); font-variant-numeric: tabular-nums; }
+.mote-heartbeat-check [role="status"] { font-size: var(--fs-meta); }
+.mote-heartbeat-check details { padding-block-start: 8px; border-block-start: 1px solid var(--line-soft); font-size: var(--fs-meta); }
+.mote-heartbeat-check summary { cursor: pointer; }
+.mote-heartbeat-check details > :not(summary) { margin-block-start: 6px; }
 .mote-settings__heading {
   margin: 0;
   padding: 0 0 6px 2px;

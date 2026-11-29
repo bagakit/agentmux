@@ -69,6 +69,15 @@
   .mote-page-bar__identity { gap: 4px; }
   .mote-page-bar__actions .mote-main-actions__manage > span { display: none; }
 }
+/* In a narrow floating conversation the roster already consumes one column.
+   Share the second row with the short page selector instead of hiding the reason. */
+@container mote-workface (236px < width <= 398px) {
+  .mote-workface__navigation:has(.mote-heartbeat-lamp__label) {
+    .mote-page-bar__identity { display: contents; }
+    .mote-heartbeat-lamp { grid-area: 2 / 1 / 3 / -1; justify-self: end; max-width: 96px; padding-inline: 2px; }
+    .mote-page-bar__pages { max-width: calc(100% - 100px); }
+  }
+}
 .mote-workface__navigation { padding-block: var(--sp-1); }
 @media (pointer: coarse) {
   .mote-page-bar__pages .surface-mode-switch button { min-height: 44px; }
