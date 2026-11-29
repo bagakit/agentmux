@@ -18,6 +18,7 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { moteAgent, moteConfig, seedMoteWorkface } from './fixtures/mote-workface'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => createElement('output') }))
+import { ConversationHistoryFind } from '../src/renderer/src/components/ConversationHistoryFind'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 const initial = useAppStore.getState(), reference = { hostId: 'local', agentSessionId: 'OriginalSession' }
 const source: AgentSessionHistoryDescriptor = { ...reference, state: 'retired', history: { providerId: 'generic', executorId: 'generic', workspacePath: fixturePath('history-search'), createdAt: _newTailFixtureEpoch(0, 0, 1), nativeHandle: { kind: 'provider', providerId: 'generic', sessionId: 'OriginalNative' } } }
@@ -80,6 +81,32 @@ it('queries original captured and native assistant text only on deliberate Enter
  expect(api.sessions.readHistory).not.toHaveBeenCalled()
  for (const key of ['launchAgent', 'recover', 'resume', 'stop', 'write', 'interrupt'] as const) expect(api.sessions[key]).not.toHaveBeenCalled()
 })
+it.each([
+ ['expanded prefix', 'İ'.repeat(44), ' end'],
+ ['later expansion', 'İ ', ' end'],
+ ['split left emoji', '😀' + 'a'.repeat(39), ' end'],
+ ['split right emoji', '', 'a'.repeat(317) + '😀'],
+ ['combining marks', 'e\u0301' + 'a'.repeat(39), 'a'.repeat(276) + 'e\u0301']
+])('keeps the same original match and complete characters in both history readers with %s', async (_, prefix, suffix) => {
+ const needle = '查找'
+ const original = prefix + needle + suffix
+ items = [message('captured-unicode', original)]
+ const check = (selector: string) => {
+  const rows = container.querySelectorAll(selector)
+  expect(rows).toHaveLength(1)
+  expect(rows[0]!.querySelector('mark')?.textContent).toBe(needle)
+  const excerpt = rows[0]!.textContent!.replace(/^…|…$/gu, '')
+  expect(original).toContain(excerpt)
+  expect(excerpt).not.toMatch(/^[\uDC00-\uDFFF\p{M}]|[\uD800-\uDBFF]$|e$/u)
+ }
+ await query(needle); await enter(); await settle()
+ check('.focus-history-hit__excerpt')
+ await act(async () => root.render(<ConversationHistoryFind query={needle} reference={reference} routed />))
+ await act(async () => container.querySelector<HTMLButtonElement>('.conversation-history-find__start')!.click())
+ await vi.waitFor(() => check('.conversation-history-find__excerpt'))
+ expect(api.sessions.readHistory).not.toHaveBeenCalled()
+})
+
 it('keeps Focus search identities on the original title as the later or restricted reader window changes', async () => {
  const original = useAppStore.getState().sessions[0]!
  if (original.kind !== 'agent') throw Error('Expected an original Agent for the Focus search')
