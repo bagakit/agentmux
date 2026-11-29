@@ -1,6 +1,6 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
-import { act, createElement, Fragment } from 'react'
+import { act } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -21,7 +21,7 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ()
 // The production floating window, target selection and Store remain mounted.
 // This bounded flow does not qualify its workbench contents or a native Provider.
 vi.mock('../src/renderer/src/components/WorkspaceWorkbench', () => ({
-  WorkspaceWorkbench: ({ retainedTabId }: { retainedTabId?: string }) => createElement('output', { 'data-pmo-workbench-target': retainedTabId })
+  WorkspaceWorkbench: ({ retainedTabId }: { retainedTabId?: string }) => <output data-pmo-workbench-target={retainedTabId} />
 }))
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { PmoTeamsTopicFloatingPanel } from '../src/renderer/src/components/PmoTeamsTopicFloatingPanel'
@@ -57,7 +57,7 @@ function mote(id: string, pending = false): Agent {
 }
 function Floating() {
   const [floating, setFloating] = usePmoTeamsTopicFloatingState()
-  return createElement(PmoTeamsTopicFloatingPanel, { floating, setFloating })
+  return <PmoTeamsTopicFloatingPanel floating={floating} setFloating={setFloating} />
 }
 const baseline = useAppStore.getState()
 let root: Root, container: HTMLDivElement
@@ -79,7 +79,7 @@ afterEach(async () => {
 })
 
 it('publishes PMO request changes in the mounted Focus without any execution change', async () => {
-  await act(async () => root.render(createElement(GlobalFocusSurface)))
+  await act(async () => root.render(<GlobalFocusSurface />))
   const original = useAppStore.getState()
   const card = container.querySelector('.focus-context[data-session-id="execution"]')
   expect(card).not.toBeNull()
@@ -113,7 +113,7 @@ it.each([2, 128, 512])('keeps the mounted Focus reminder independent of %i other
   const background = mote('background'), recipient = mote('recipient')
   const sessions = [execution, background, ...others, recipient]
   useAppStore.setState({ sessions })
-  const show = (visible: boolean) => act(async () => root.render(createElement(GlobalFocusSurface, { visible })))
+  const show = (visible: boolean) => act(async () => root.render(<GlobalFocusSurface visible={visible} />))
   const attention = () => container.querySelector('.focus-pmo-attention')
   const publishDraft = async (text: string) => {
     reads = 0
@@ -155,7 +155,7 @@ it('shows the indexed Mote title for a repeated presentation ID', async () => {
   useAppStore.setState({ sessions: [execution, other, pending], scratchTopicSnapshots: {
     [SCRATCH_WORKSPACE_ID]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: [topic, ...moteTopics.slice(1)], error: null, reading: false }
   } })
-  await act(async () => root.render(createElement(GlobalFocusSurface)))
+  await act(async () => root.render(<GlobalFocusSurface />))
   expect(container.querySelector('.focus-pmo-attention strong')?.textContent).toBe(topic.title)
 })
 
@@ -182,7 +182,7 @@ it.each([false, true])('opens the original pending Mote tab and closes back to i
   const open = vi.spyOn(useAppStore.getState(), 'openScratchTopic').mockResolvedValue(true)
   const launch = vi.spyOn(useAppStore.getState(), 'launchAgent')
   const submit = vi.spyOn(api.sessions, 'submitPrompt')
-  const show = (visible: boolean) => act(async () => root.render(createElement(Fragment, null, createElement(GlobalFocusSurface, { visible }), createElement(Floating))))
+  const show = (visible: boolean) => act(async () => root.render(<><GlobalFocusSurface visible={visible} /><Floating /></>))
   await show(false)
   const iconKey = topicSpaceIconTarget(scratchWorkspace, topic)!.key
   await act(async () => useAppStore.setState({ sessions: [execution, selectedMote, otherMote], spaceObjectIcons: { [iconKey]: 'brain' } }))
