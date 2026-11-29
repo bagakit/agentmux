@@ -1,6 +1,7 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixtureIso as _hygiene_fixtureIso } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { recordTotal, scanRecords, scrollRecords } from './helpers/focus-conversation-list'
 import { act, type ComponentProps, type ReactNode } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
@@ -46,7 +47,7 @@ const markers = () => [...host.querySelectorAll<HTMLButtonElement>('.recent-focu
 const rawIds = () => markers().flatMap(node => JSON.parse(node.dataset.messageRawIds!) as string[])
 const recordIds = () => markers().flatMap(node => JSON.parse(node.dataset.messageIds!) as string[])
 const recordCount = () => markers().reduce((count, node) => count + Number(node.dataset.recordCount), 0)
-async function render(extra?: ReactNode, onSelectContext?: ComponentProps<typeof GlobalFocusSurface>['onSelectContext'], scope: 'all' | 'current' = 'all') {
+async function render(extra?: ReactNode, onSelectContext?: NonNullable<ComponentProps<typeof GlobalFocusSurface>>['onSelectContext'], scope: 'all' | 'current' = 'all') {
   await act(async () => root.render(<><GlobalFocusSurface onSelectContext={onSelectContext} />{extra}</>))
   // This fixture's original reader has no confirmed placement in the rail project.
   const showAll = host.querySelector<HTMLButtonElement>('[aria-label="Show all timeline projects"]')
@@ -105,7 +106,7 @@ function measuredTimeline(initialWidth: number) {
 function healthy() { expect(useAppStore.getState().agentComposerDrafts[ID]).toBe(DRAFT); expect(useAppStore.getState().sessions[0]!.control).toEqual({ kind: 'agent', hostId: 'local', agentSessionId: ID, run: { runId: 'unchanged-private-run' } }) }
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); localStorage.clear()
   fixture = await nativeHistoryFixture('claude', jsonl(original))
   pages = []
@@ -422,12 +423,12 @@ it('unknown, human and Agent-authored inputs remain distinct from the recipient 
     config: { ...state.config!, hosts: [...state.config!.hosts, { id: 'other', kind: 'ssh', label: 'Private logical Host', hostname: 'unused.invalid' }], workspaces: state.config!.workspaces.map(workspace => ({ ...workspace, hostId: 'other' })) },
     sessions: [{ ...session, hostId: 'other', control: { ...session.control, hostId: 'other' } }]
   }))
-  await wait(() => {
-    expect(overlay().querySelectorAll('[data-conversation-record-id][data-record-source="native"]')).toHaveLength(90)
-    expect([...overlay().querySelectorAll<HTMLElement>('[data-conversation-record-id]')]
-      .map(node => JSON.parse(node.dataset.conversationRecordId!)[0])).toEqual(Array.from({ length: 93 }, () => 'other'))
-  })
-  expect(overlay().querySelector('[data-record-raw-id="u"][data-record-source="native"]')).not.toBeNull()
+  await wait(() => expect(recordTotal()).toBe(93))
+  const remote = await scanRecords(node => ({ host: JSON.parse(node.dataset.conversationRecordId!)[0],
+    source: node.dataset.recordSource, raw: node.dataset.recordRawId }))
+  expect(remote.filter(node => node.source === 'native')).toHaveLength(90)
+  expect(remote.map(node => node.host)).toEqual(Array.from({ length: 93 }, () => 'other'))
+  expect(remote).toContainEqual({ host: 'other', source: 'native', raw: 'u' })
   expect(overlay().querySelector('.recent-focus__message-body')).toBe(pinnedBody)
   expect(new Set(recordIds().map(id=>JSON.parse(id)[0]))).toEqual(new Set(['local','other']))
   const returnButton = [...overlay().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to Context')!; expect(returnButton.disabled).toBe(false)
@@ -499,17 +500,18 @@ it('the original Focus bounded history holder reaches captured records older tha
   await act(async () => useAppStore.setState({ timelines: { [ID]: recent } }))
   await render()
   await records()
-  const rows = () => overlay().querySelectorAll('[data-conversation-record-id]').length
-  await wait(() => expect(rows()).toBeGreaterThan(0))
-  for (let turn = 0; turn < 10 && !overlay().querySelector('[data-record-raw-id="focus-retained:0"]'); turn++) {
+  await wait(() => expect(recordTotal()).toBeGreaterThan(0))
+  for (let turn = 0; turn < 10 && recordTotal() < all.length; turn++) {
     const earlier = await enabledButton('Read earlier records')
-    const before = rows()
+    const before = recordTotal()
     await act(async () => earlier.click())
-    await wait(() => expect(rows()).toBeGreaterThan(before))
+    await wait(() => expect(recordTotal()).toBeGreaterThan(before))
   }
-  const oldest=overlay().querySelector<HTMLElement>('[data-record-raw-id="focus-retained:0"]')!
-  expect([...overlay().querySelectorAll<HTMLElement>('[data-conversation-record-id]')]
-    .map(node => node.dataset.recordRawId)).toEqual(all.map(item => item.id))
+  const beforeScroll = reads.mock.calls.length
+  expect(await scanRecords(node => node.dataset.recordRawId)).toEqual(all.map(item => item.id))
+  const oldest = await scrollRecords(0)
+  expect(oldest.dataset.recordRawId).toBe('focus-retained:0')
+  expect(reads).toHaveBeenCalledTimes(beforeScroll)
   expect(oldest).not.toBeNull();await act(async()=>oldest.click())
   expect(overlay().querySelector('.recent-focus__message-body')?.textContent).toContain('Original Focus retained input 0')
   expect(reads.mock.calls.length).toBeGreaterThan(6)

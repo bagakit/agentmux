@@ -55,7 +55,7 @@ it('the actual Core-to-client-ui-to-Focus body consumes every ordered mixed part
     items: [{ id: 'native-mixed', kind: 'assistant-message', startedAt: _historyFixtureEpoch(0, 0, 1), contentParts: [{ kind: 'text', text: body }, { kind: 'reasoning', text: 'Original reasoning' }, { kind: 'text', text: 'Complete final ordered part' }] }] }, timeline: { agentSessionId: sid, revision: 1, items: [item({ content: body })] } })
   const native = records.find(record => record.source.kind === 'native')!
   await dom.render(<FocusMessagePreview message={native} describeSpeaker={speaker => ({ name: speaker.id })} sender={undefined} recipient={undefined} lane={undefined} hierarchy={undefined}
-    interactive anchor={anchor} onSelect={() => {}} onClose={() => {}} reader={{ selectionOnly: true, messages: records, loading: false, coverage: 'Exact loaded source window', error: null, onMessage() {} }} />)
+    interactive anchor={anchor} onSelect={() => {}} onClose={() => {}} reader={{ scope: undefined, selectionOnly: true, messages: records, loading: false, coverage: 'Exact loaded source window', error: null, onMessage() {} }} />)
   expect(document.querySelector('.recent-focus__message-body')?.textContent).toContain('Complete final ordered part')
   expect(document.querySelectorAll('[data-conversation-record-id]')).toHaveLength(2)
   expect(document.querySelector('[data-conversation-role="observation"][data-conversation-record-id]')?.getAttribute('aria-label')).toContain('回复快照')

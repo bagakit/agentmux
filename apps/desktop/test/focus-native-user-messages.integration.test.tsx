@@ -1,6 +1,7 @@
 import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { fixtureIso as _hygiene_fixtureIso } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { recordButtons, recordList, recordTotal, scanRecords, scrollRecords } from './helpers/focus-conversation-list'
 import { act, createElement, useEffect } from 'react'
 import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
 import { submitRecordedAgentMessage } from './helpers/recorded-agent-message'
@@ -42,7 +43,7 @@ afterEach(async () => {
   for (const node of nodes.splice(0)) node.remove()
   for (const close of conversationCleanups.splice(0).reverse()) await close()
   for (const client of clients.splice(0)) await client.dispose()
-  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
+  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
   useAppStore.setState(baseline, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.useRealTimers()
   document.getElementById('agentmux-window-overlay-host')?.remove()
 })
@@ -219,7 +220,12 @@ it('out-of-window, future and missing-time records never get guessed time positi
 type Fixture = Awaited<ReturnType<typeof fixture>>
 const listed = () => [...floating().querySelectorAll<HTMLElement>('[data-input-source="native"][data-input-message-id]')].map(item => item.dataset.inputMessageId)
 const dialog = () => floating().querySelector('[role="dialog"]')!.textContent
-const selectRecord = (h: Fixture, id: string) => h.click(`[data-conversation-record-id][data-input-message-id="${nativeId(id)}"]`)
+const allListed = () => scanRecords(button => button.dataset.inputMessageId)
+async function selectLastRecord(id: string) {
+  const button = await scrollRecords(recordTotal() - 1)
+  expect(button.dataset.inputMessageId).toBe(nativeId(id))
+  await act(async () => button.click())
+}
 
 // An empty captured opening may arrive before the native source. The only
 // additional request allowed here must carry its exact public continuation.
@@ -302,7 +308,7 @@ it('unrelated Session output causes zero new native reads or marker DOM replacem
 
 it('explicit continuation rotates the full public window only after releasing the pinned body and selection', async () => {
   const h = await fixture(Array.from({ length: 1201 }, (_, index) => record(`row-${index}`, `Input body ${index}`)))
-  await h.show(); await h.windowSize(100); await h.readInputs(); await selectRecord(h, 'row-1200')
+  await h.show(); await h.windowSize(100); await h.readInputs(); await selectLastRecord('row-1200')
   const preview = () => floating().querySelector<HTMLElement>(`[data-input-preview-id="${nativeId('row-1200')}"]`)
   const body = preview()!
   const text = body.querySelector('.log-turn__body p')!.firstChild!
@@ -322,16 +328,77 @@ it('explicit continuation rotates the full public window only after releasing th
   expect(preview()).toBe(body)
   expect(document.getSelection()!.toString()).toBe('Input')
   const ids = Array.from({ length: 1201 }, (_, index) => nativeId(`row-${index}`))
-  expect(listed()).toEqual(ids.slice(1))
+  expect(await allListed()).toEqual(ids.slice(1))
+  expect(preview()).toBe(body)
+  expect(document.getSelection()!.getRangeAt(0)).toBe(selected)
+  expect(document.getSelection()!.toString()).toBe('Input')
   const reads = h.read.mock.calls.length
   await h.click('[aria-label="Close message"]'); await h.readInputs()
-  expect(listed()).toEqual(ids.slice(0, 1200))
+  expect(await allListed()).toEqual(ids.slice(0, 1200))
   expect(dialog()).toContain('Some records are outside this bounded reading window')
   expect(h.read).toHaveBeenCalledTimes(reads)
   const pages = await Promise.all(h.nativeRead.mock.results.map(result => result.value))
   expect(pages.map(page => page.items.length)).toEqual([...Array(12).fill(100), 1])
   h.verifyNoRuntime()
 }, 20_000)
+
+it('a focused record remains reachable across scroll, keyboard traversal and prepend until its source changes', async () => {
+  const h = await fixture(Array.from({ length: 230 }, (_, i) => record(`key-${i}`, `Keyboard input ${i}`)))
+  await h.show(); await h.windowSize(100); await h.readInputs()
+  const list = recordList(), reads = h.read.mock.calls.length
+  expect(recordTotal()).toBe(100)
+  expect(recordButtons().length).toBeLessThanOrEqual(7)
+  const first = recordButtons()[0]!
+  expect(first.dataset.recordRawId).toBe('key-130')
+  const key = async (name: string, expected: number, shiftKey = false, handled = true) => {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, shiftKey })
+    await act(async () => { document.activeElement!.dispatchEvent(event) })
+    expect(event.defaultPrevented).toBe(handled)
+    expect((document.activeElement as HTMLElement).dataset.recordRawId).toBe(`key-${expected}`)
+    expect(recordButtons().length).toBeLessThanOrEqual(11)
+  }
+  await act(async () => first.focus())
+  await key('Tab', 130, true, false)
+  await key('End', 229)
+  await key('Tab', 229, false, false)
+  await key('ArrowUp', 228)
+  await key('Tab', 229)
+  await key('Tab', 228, true)
+  await key('Home', 130)
+  await key('ArrowDown', 131)
+  const focused = document.activeElement
+  const middle = await scrollRecords(46)
+  expect(document.activeElement).toBe(focused)
+  expect(floating().querySelector('.recent-focus__message-body')).toBeNull()
+  await act(async () => { middle.focus(); middle.click() })
+  expect(middle.getAttribute('aria-pressed')).toBe('true')
+  const body = floating().querySelector('.recent-focus__message-body')
+  expect(body?.textContent).toContain('Keyboard input 176')
+  await scrollRecords(0)
+  expect(document.activeElement).toBe(middle)
+  await key('ArrowUp', 175)
+  expect(middle.isConnected).toBe(false)
+  expect(floating().querySelector('.recent-focus__message-body')).toBe(body)
+  expect(h.read).toHaveBeenCalledTimes(reads)
+  const retained = await scrollRecords(45)
+  const offset = list.scrollTop
+  await earlier(h, 200)
+  expect(document.activeElement).toBe(retained)
+  expect(retained.parentElement!.getAttribute('aria-posinset')).toBe('146')
+  expect(list.scrollTop).toBeGreaterThan(offset)
+  expect(retained).toBe(await scrollRecords(145))
+  expect((await scrollRecords(146)).getAttribute('aria-pressed')).toBe('true')
+  expect(floating().querySelector('.recent-focus__message-body')).toBe(body)
+  const select = floating().querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+  await act(async () => { select.value = focusContextIdentityKey('local', B); select.dispatchEvent(new Event('change', { bubbles: true })) })
+  await h.wait(() => expect(listed()).toEqual([`native:claude:native-${B}:other`]))
+  expect(list.isConnected).toBe(false)
+  expect(retained.isConnected).toBe(false)
+  expect(recordButtons()[0]!.getAttribute('aria-pressed')).toBe('false')
+  expect(floating().querySelector('.recent-focus__message-body')).toBe(body)
+  expect(h.nativeRead).toHaveBeenCalledTimes(3)
+  h.verifyNoRuntime()
+})
 
 it('Focus shares one window across markers, list and preview while an independent input summary releases its own view', async () => {
   const h = await fixture(Array.from({ length: 130 }, (_, index) => record(`shared-${index}`, `Shared input ${index}`)))
@@ -359,10 +426,10 @@ it('Focus shares one window across markers, list and preview while an independen
   expect(focus.window.id).not.toBe(summaryView.id)
   const ids = Array.from({ length: 130 }, (_, index) => nativeId(`shared-${index}`))
   await h.readInputs()
-  expect(listed()).toEqual(ids.slice(30))
+  expect(await allListed()).toEqual(ids.slice(30))
   expect(dialog()).toContain('Earlier coverage is unknown')
   expect(dialog()).not.toContain('Beginning of these available sources reached')
-  await selectRecord(h, 'shared-129')
+  await selectLastRecord('shared-129')
   expect(dialog()).toContain('Shared input 129')
   expect(summary!.messages).toHaveLength(130)
   expect(h.read).toHaveBeenCalledTimes(initial)
@@ -371,7 +438,7 @@ it('Focus shares one window across markers, list and preview while an independen
   await h.wait(() => expect(release).toHaveBeenCalledOnce())
   await expect(release.mock.results[0]!.value).resolves.toMatchObject({ viewId: summaryView.id, released: true })
   await earlier(h, 130)
-  expect(listed()).toEqual(ids)
+  expect(await allListed()).toEqual(ids)
   expect(h.nativeRead).toHaveBeenCalledTimes(4)
   expect(dialog()).toContain('Beginning of these available sources reached')
   h.verifyNoRuntime()
@@ -380,7 +447,7 @@ it('Focus shares one window across markers, list and preview while an independen
 it('a real Source replacement keeps the old pinned input and only explicit Refresh reads a new Source', async () => {
   const h = await fixture(Array.from({ length: 210 }, (_, index) => record(`source-${index}`, `Old Source ${index}`)))
   await h.show(); await h.windowSize(100); await h.readInputs(); await earlier(h, 200)
-  await selectRecord(h, 'source-209')
+  await selectLastRecord('source-209')
   const preview = () => floating().querySelector(`[data-input-preview-id="${nativeId('source-209')}"]`)
   const body = preview()
   expect(body?.textContent).toContain('Old Source 209')
@@ -397,7 +464,7 @@ it('a real Source replacement keeps the old pinned input and only explicit Refre
   await act(async () => { await expect(h.read.mock.results[initial]!.value).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' }) })
   await h.wait(() => expect(floating().querySelector('.recent-focus__input-error')?.textContent).toContain('The exact original native source is not retained'))
   expect(preview()).toBe(body)
-  expect(listed()).not.toContain('native:claude:native-replacement:new-source')
+  expect(await allListed()).not.toContain('native:claude:native-replacement:new-source')
   expect(h.nativeRead).toHaveBeenCalledTimes(2)
   await h.action('Refresh source')
   await h.wait(() => expect(floating().querySelector('.recent-focus__input-error')?.textContent).toContain('The pinned original frame is retained'))
@@ -444,7 +511,7 @@ it('hidden scope stops new old-window pages and discards a physically completed 
   await deliver()
   expect(h.element.querySelector('.recent-focus__viewport')).toBeNull()
   await h.click('[aria-label="Show focus history"]'); await h.readInputs()
-  expect(listed()).toEqual(Array.from({ length: 100 }, (_, i) => nativeId(`late-${110 + i}`)))
+  expect(await allListed()).toEqual(Array.from({ length: 100 }, (_, i) => nativeId(`late-${110 + i}`)))
   expect(h.nativeRead).toHaveBeenCalledTimes(2)
   const retry = h.read.mock.calls.length
   const discarded = await h.read.mock.results[retry - 1]!.value
@@ -460,7 +527,7 @@ it('hidden scope stops new old-window pages and discards a physically completed 
   // Reopening may refresh the view before the retry. An exact frozen replay
   // needs no new Provider page. A different receipt must read exactly one.
   expect(h.nativeRead).toHaveBeenCalledTimes(first.window.replay === discarded.window.replay ? 2 : 3)
-  expect(listed()).toEqual(Array.from({ length: 200 }, (_, i) => nativeId(`late-${10 + i}`)))
+  expect(await allListed()).toEqual(Array.from({ length: 200 }, (_, i) => nativeId(`late-${10 + i}`)))
   h.verifyNoRuntime()
 })
 
@@ -583,7 +650,7 @@ it('same Source repeated records across accepted pages are deduplicated without 
   const h = await fixture(Array.from({ length: 130 }, (_, index) => record(`duplicate-${index}`, 'Equal body')))
   await h.show(); await h.windowSize(100); await h.readInputs()
   const ids = Array.from({ length: 130 }, (_, index) => nativeId(`duplicate-${index}`))
-  expect(listed()).toEqual(ids.slice(30))
+  expect(await allListed()).toEqual(ids.slice(30))
   const start = h.read.mock.calls.length
   const first: AgentConversationReadPage = await h.read.mock.results[start - 1]!.value
   // Request a full Core replacement instead of the compact base-range update:
@@ -598,7 +665,7 @@ it('same Source repeated records across accepted pages are deduplicated without 
   expect(originals(first)).toHaveLength(100)
   expect(pages.flatMap(originals)).toHaveLength(130)
   expect(pages.flatMap(originals)).toEqual(expect.arrayContaining(originals(first)))
-  expect(listed()).toEqual(ids)
+  expect(await allListed()).toEqual(ids)
   expect(dialog()).toContain('130 native records retained')
   expect(h.nativeRead).toHaveBeenCalledTimes(2)
   h.verifyNoRuntime()
@@ -611,7 +678,7 @@ it('document hiding and a late old-Context result never read subsequent pages or
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
   await deliver()
   // Hidden readers park the already accepted view. Only the late range is absent.
-  expect(listed()).toEqual(Array.from({ length: 100 }, (_, i) => nativeId(`hidden-${110 + i}`)))
+  expect(await allListed()).toEqual(Array.from({ length: 100 }, (_, i) => nativeId(`hidden-${110 + i}`)))
   expect(h.element.querySelector(`[data-input-message-id="${nativeId('hidden-109')}"]`)).toBeNull()
   const start = h.read.mock.calls.length
   await act(async () => useAppStore.getState().focusExecutionSession(B))

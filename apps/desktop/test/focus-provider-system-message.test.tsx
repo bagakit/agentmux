@@ -56,7 +56,7 @@ async function renderPreview(message: ConversationRecord, messages = [message], 
   await act(async () => root.render(<FocusMessagePreview message={message} sender={undefined} recipient={undefined}
     lane={undefined} hierarchy={undefined} interactive={interactive} anchor={anchor} recipientName={recipientName}
     describeSpeaker={describeSpeaker} onSelect={select} onClose={close}
-    {...(interactive ? { reader: { selectionOnly: true as const, messages, loading: false, coverage: 'Original source order', error: null, onMessage: vi.fn() } } : {})} />))
+    {...(interactive ? { reader: { scope: undefined, selectionOnly: true as const, messages, loading: false, coverage: 'Original source order', error: null, onMessage: vi.fn() } } : {})} />))
 }
 async function click(selector: string) {
   const button = overlay().querySelector<HTMLButtonElement>(selector)
@@ -169,7 +169,7 @@ it.each(['system-only', 'mixed'] as const)('the actual Recent Focus timeline mar
     { id: 'third-system', kind: 'system-message', startedAt: at, contentParts: [{ kind: 'text', text: 'Third original system message' }] }
   ] }
   const timeline = { agentSessionId: id, revision: 1, items: [] }
-  vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
   vi.spyOn(api.sessions, 'historyPage').mockResolvedValue(native)
   vi.spyOn(api.sessions, 'timeline').mockResolvedValue(timeline)
   vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source, dispose: () => {} })
