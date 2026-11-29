@@ -1602,7 +1602,8 @@ it('retained event scope keeps a visible reader current and admits control chang
   expect(useAppStore.getState().sessions[0]?.control).toBe(control)
 })
 
-it.each([1, 29])('retained event scope defers same-turn Hook details across %i visited Pane/Composer pairs', async count => {
+it.each([[1, false], [29, false], [1, true], [29, true]] as const)(
+  'retained event scope defers same-turn Hook details across %i visited Pane/Composer pairs (interleaved transcript %s)', async (count, interleaved) => {
   const session = composerSession(), { id, hostId, providerId, executorId, workspacePath, createdAt, control } = session
   const sessions = [session, ...Array.from({ length: count - 1 }, (_, i) => composerSession(`neighbor-${i}`))]
   useAppStore.setState({ sessions, timelines: {}, viewModes: Object.fromEntries(sessions.map(item => [item.id, 'terminal' as const])) })
@@ -1615,15 +1616,20 @@ it.each([1, 29])('retained event scope defers same-turn Hook details across %i v
   const nativeSubagents = { providerId, nativeSessionId: 'original', run: control.run, unconfirmed: false,
     sessions: Array.from({ length: count === 1 ? 0 : 256 }, (_, index) => ({ nativeAgentId: `child-${index}`,
       hookReceiptId: `receipt-${index}`, phase: 'ended' as const, state: 'done' as const, observedAt: start })) }
-  const full = (revision: number, detail: string, nativeTurnId = 'first', source: 'native-hook' | 'process-witness' = 'native-hook') =>
-    publish({ type: 'agent-session', session: { kind: 'agent', agentSessionId: id, hostId, providerId, executorId, workspacePath,
+  const full = (revision: number, detail: string | undefined, nativeTurnId = 'first', source: 'native-hook' | 'process-witness' = 'native-hook',
+    activitySource: 'native-hook' | 'native-transcript' = 'native-hook') => {
+    const bindingAt = start + (activitySource === 'native-transcript' ? revision - 1 : revision)
+    return publish({ type: 'agent-session', session: { kind: 'agent', agentSessionId: id, hostId, providerId, executorId, workspacePath,
       createdAt, updatedAt: start + revision, run: control.run, retiredRuns: [],
       nativeHandle: { kind: 'provider', providerId, sessionId: 'original' },
-      nativeBinding: { source, run: control.run, observedAt: start + revision },
+      nativeBinding: { source, run: control.run, observedAt: bindingAt },
+      hookReceipt: { id: `receipt-${bindingAt}`, providerId, agentSessionId: id, run: control.run, nativeTurnId,
+        eventName: 'Tool', observedAt: bindingAt },
       ...(nativeSubagents.sessions.length ? { nativeSubagents } : {}),
-      semanticStatus: { state: 'working', source: 'native-hook', observedAt: start + revision, stateEnteredAt: start,
-        currentActivityRevision: revision, evidenceRevision: revision, nativeTurnId, detail }
+      semanticStatus: { state: 'working', source: activitySource, observedAt: start + revision,
+        stateEnteredAt: start, currentActivityRevision: revision, evidenceRevision: revision, nativeTurnId, ...(detail && { detail }) }
     } })
+  }
   await full(1, 'Initial observation')
   const original = useAppStore.getState().sessions[0]
   const roster = original?.kind === 'agent' ? original.nativeSubagents : undefined
@@ -1644,16 +1650,28 @@ it.each([1, 29])('retained event scope defers same-turn Hook details across %i v
   sessionNotificationChecks.length = 0
   const before = checks()
   for (let revision = 2; revision <= 5; revision++) {
-    // Core publishes the short observation before the full Session carries the turn and binding.
     const detail = `Observation ${revision}`, observedAt = start + revision
     reads = 0
+    // The transcript observer publishes the full Session first. The Hook publishes its short status first.
+    if (interleaved && revision % 2 === 0) {
+      await full(revision, undefined, 'first', 'native-hook', 'native-transcript')
+      expect(reads).toBeLessThanOrEqual(1)
+      reads = 0
+      await publish({ type: 'agent-status', agentSessionId: id, state: 'working',
+        evidence: { source: 'native-transcript', observedAt, run: control.run } })
+      expect(reads).toBe(0)
+      expect(useAppStore.getState().sessions[0]).toMatchObject({ control,
+        status: { source: 'native-transcript', observedAt },
+        semanticStatus: { source: 'native-transcript', nativeTurnId: 'first', evidenceRevision: revision } })
+      continue
+    }
     await publish({ type: 'agent-status', agentSessionId: id, state: 'working', detail,
       evidence: { source: 'native-hook', observedAt, run: control.run, hookReceiptId: `receipt-${revision}` } })
     expect(useAppStore.getState().sessions[0]?.status).toMatchObject({ detail, observedAt })
     expect(reads).toBe(0)
     await full(revision, detail)
     expect(reads, 'only the Store compares the incoming roster').toBeLessThanOrEqual(1)
-    expect(useAppStore.getState().sessions[0]).toMatchObject({ semanticStatus: { detail, nativeTurnId: 'first', evidenceRevision: revision },
+    expect(useAppStore.getState().sessions[0]).toMatchObject({ semanticStatus: { source: 'native-hook', detail, nativeTurnId: 'first', evidenceRevision: revision },
       nativeBinding: { observedAt }, control })
   }
   expect(sessionNotificationChecks).toEqual(Array(8).fill(id))
@@ -1672,7 +1690,7 @@ it.each([1, 29])('retained event scope defers same-turn Hook details across %i v
   expect(document.querySelector('.agent-state-face__facts')?.textContent).toContain('Observation 5')
   await scene(false)
   const hidden = checks()
-  await full(6, 'Observation 5', 'second')
+  await full(6, 'Observation 5', 'second', 'native-hook', interleaved ? 'native-transcript' : 'native-hook')
   expect(avatarNotifications).toBeGreaterThan(0)
   expect(terminal.dataset.paneObservedAt).toBe(String(start + 6))
   const turn = checks()
@@ -1687,6 +1705,38 @@ it.each([1, 29])('retained event scope defers same-turn Hook details across %i v
   expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
   expect(dom.draft(id)).toBe('Keep my draft')
   expect(useAppStore.getState().sessions[0]?.control).toBe(control)
+})
+
+it('retained event scope refreshes unbound sources, input changes and waiting controls through source changes', async () => {
+  const { id, hostId, providerId, executorId, workspacePath, createdAt, control } = composerSession()
+  const start = Date.now()
+  const publish = (revision: number, source: 'native-hook' | 'native-transcript' | 'acp', nativeTurnId?: string,
+    inputEpoch?: string, state: 'working' | 'waiting' = 'working') =>
+    act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId, event: projectDesktopRuntimeEvent({
+      type: 'agent-session', session: { kind: 'agent', agentSessionId: id, hostId, providerId, executorId, workspacePath, createdAt,
+        updatedAt: start + revision, run: control.run, retiredRuns: [], ...(inputEpoch && { inputEpoch }), semanticStatus: { state, source,
+          observedAt: start + revision, stateEnteredAt: start, ...(nativeTurnId && { nativeTurnId }) } }
+    }) }))
+  await publish(1, 'native-hook')
+  await dom.render(<SessionPane sessionId={id} surfaceKind="agent" interactiveResize={false} visible linkOrigin={{ workspaceId: 'workspace' }} />)
+  await dom.render(<SessionPane sessionId={id} surfaceKind="agent" interactiveResize={false} visible={false} linkOrigin={{ workspaceId: 'workspace' }} />)
+  const terminal = dom.container.querySelector<HTMLElement>('[data-pty-paint]')!
+  await publish(2, 'native-transcript')
+  expect(terminal.dataset.paneObservedAt).toBe(String(start + 2))
+  await publish(3, 'native-hook', 'turn')
+  expect(terminal.dataset.paneObservedAt).toBe(String(start + 3))
+  const before = checks()
+  await publish(4, 'native-transcript', 'turn', 'new-input')
+  expect(checks().commits).toBeGreaterThan(before.commits)
+  expect(terminal.dataset.paneObservedAt).toBe(String(start + 4))
+  const interrupt = () => dom.container.querySelector('button[aria-label="Interrupt the current turn"]')
+  expect(interrupt()).not.toBeNull()
+  await publish(5, 'native-hook', 'turn', 'new-input', 'waiting')
+  expect(interrupt()).toBeNull()
+  await publish(6, 'native-transcript', 'turn', 'new-input')
+  expect(interrupt()).not.toBeNull()
+  await publish(7, 'acp', 'turn', 'new-input')
+  expect(terminal.dataset.paneObservedAt).toBe(String(start + 7))
 })
 
 it.each(['unknown', 'idle'] as const)('retained event scope updates the hidden activity notice with %s main activity', async state => {
