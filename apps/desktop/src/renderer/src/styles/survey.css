@@ -41,6 +41,10 @@
 .survey-item-row { position: relative; min-width: 0; flex: none; border-radius: var(--radius-sm); }
 .survey-item-row:hover { background: var(--wash-1); }
 .survey-item-row[data-selected="true"] { background: var(--surface-3); }
+.survey-item-row[data-survey-page-region-id][data-selected="true"]::before {
+  content: ""; position: absolute; inset-inline-start: 0; top: 22%; bottom: 22%;
+  width: 3px; border-radius: var(--radius-sm); background: var(--focus-line); pointer-events: none;
+}
 .survey-item-row[data-multi-tab="true"], .survey-item-row[data-multi-tab="true"]:hover { margin-block: 4px; padding: 3px 6px 6px; border-radius: var(--radius); background: var(--wash-1); box-shadow: inset 0 0 0 1px var(--survey-edge); }
 .survey-item { display: flex; align-items: center; width: 100%; min-width: 0; min-height: 32px; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--radius-sm); color: var(--text-2); background: transparent; text-align: left; cursor: pointer; font: inherit; }
 .survey-item-glyph { display: grid; place-items: center; flex: none; color: var(--text-2); }

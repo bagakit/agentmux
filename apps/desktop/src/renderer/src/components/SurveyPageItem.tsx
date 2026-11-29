@@ -3,7 +3,7 @@ import type { SurveyCompositionSelectionControl } from '../lib/survey-compositio
 import { useDroppable } from '@dnd-kit/core'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { ReactNode } from 'react'
+import { useLayoutEffect, type ReactNode } from 'react'
 import type { AgentMuxSurveyPageReference } from '@agentmux/core/control'
 import type { BrowserWorkbenchSurface } from '../lib/workbench-tabs'
 import { surveyContentKey, useSurveyContentDrag, type SurveyPageDrop } from '../lib/survey-composition-drag'
@@ -23,11 +23,26 @@ export function SurveyPageItem({ page, browser, selected, enabled, actions, onSe
   const drag = useSurveyContentDrag(reference, enabled && Boolean(browser), { title, icon: <span className="survey-page-favicon"><BrowserIcon size={14} />{browser?.faviconDataUrl ? <img src={browser.faviconDataUrl} alt="" /> : null}</span> })
   const drop = useDroppable({ id: 'survey-page-target:' + surveyContentKey(reference), disabled: !enabled || !browser,
     data: { kind: 'page-target', reference } satisfies SurveyPageDrop })
+  // Reveal once on selection or admission. Moving only the sidebar preserves
+  // the page's input focus and lets the person scroll away while it loads.
+  useLayoutEffect(() => {
+    if (!selected || !enabled) return
+    const node = drop.node.current
+    const list = node?.closest<HTMLElement>('.survey-page-list')
+    const view = node?.ownerDocument.defaultView
+    if (!node || !list || !view) return
+    const frame = view.requestAnimationFrame(() => {
+      const row = node.getBoundingClientRect(), bounds = list.getBoundingClientRect()
+      if (row.top < bounds.top) list.scrollTop += row.top - bounds.top
+      else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom
+    })
+    return () => view.cancelAnimationFrame(frame)
+  }, [drop.node, selected, enabled])
   const row = <div ref={drop.setNodeRef} className="survey-item-row" data-survey-page-region-id={page.regionId} data-survey-page-browser-id={page.browserId}
     data-selected={selected} data-selectable={Boolean(selection) || undefined} data-compose-over={drop.isOver || undefined} data-content-dragging={drag.isDragging || undefined}>
     {selection ? <SurveyCompositionCheckbox selection={selection} label={`Select page: ${title}`} /> : dragHandle}
     <button ref={drag.setNodeRef} type="button" className="survey-item" {...drag.attributes} {...drag.listeners}
-      data-survey-content-key={surveyContentKey(reference)} aria-label={`Show survey page: ${title}`} onClick={onSelect} onKeyDown={event => {
+      aria-current={selected ? 'page' : undefined} data-survey-content-key={surveyContentKey(reference)} aria-label={`Show survey page: ${title}`} onClick={onSelect} onKeyDown={event => {
         if (onContextMenu && (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) {
           event.preventDefault()
           const rect = event.currentTarget.getBoundingClientRect()
