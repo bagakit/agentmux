@@ -109,7 +109,7 @@ it('mounts the original Folder and live member through a signed Mesh device with
   expect(attached.attachmentId).toBeTruthy()
   await writeFile(join(remote.native.env.AGENTMUX_STATE_DIRECTORY!, 'remote-view-output-phase'), 'before')
   const replay = await until(() => member.call('replay', { attachmentId: attached.attachmentId, afterByte: 0 }),
-    result => result.replay.map(event => event.data).join('').includes('remote-view-output-before-'), 'original Run bytes through the mounted member')
+    result => Buffer.concat(result.replay.map(event => event.dataBytes)).toString('utf8').includes('remote-view-output-before-'), 'original Run bytes through the mounted member')
   expect(replay.replay.every(event => event.runId === run.runId)).toBe(true)
   expect(linkReads.mock.calls.filter(([method]) => method === 'mesh.group.link')).toHaveLength(2)
   expect((await readSpaceSnapshot(remoteRpc, saved.reference)).revision).toBe(current.revision)

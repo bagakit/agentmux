@@ -53,7 +53,7 @@ it('reads, types and resizes the original member PTY through Desktop and Mobile'
   await expect(mobile.resizeAgent!(sid, { runId: 'other-run' }, 104, 32)).rejects.toMatchObject({ code: 'SPACE_MEMBER_TARGET_MISMATCH' })
   await mobile.writeAgent!({ agentSessionId: sid, expectedRun: run, data: 'mobile-keyboard', source: 'user' })
   await expect(mobile.resizeAgent!(sid, run, 111, 35)).resolves.toMatchObject({ cols: 111, rows: 35 })
-  const output = async () => (await desktop.sessions.replay(lease.attachmentId, 0)).replay.map(event => event.data).join('')
+  const output = async () => Buffer.concat((await desktop.sessions.replay(lease.attachmentId, 0)).replay.map(event => event.dataBytes)).toString('utf8')
   const history = await until(output, text => text.includes('echo:desktop-keyboard') && text.includes('echo:mobile-keyboard'), 'original terminal echo')
   const final = (await owner.statusAgent(sid)).run
   expect(final).toMatchObject({ runId: run.runId, pid: originalPid, cols: 111, rows: 35 })

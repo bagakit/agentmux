@@ -257,7 +257,7 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
         expect(value.currentSize).toMatchObject({ cols: expect.any(Number), rows: expect.any(Number) })
         expect(value.gap).toBeNull()
         const original = value.terminal.type === 'basic-vt' ? new TextDecoder().decode(value.terminal.restoreBytes) : ''
-        expect(original + value.replay.map(chunk => chunk.data).join('')).toContain(target.initial)
+        expect(original + Buffer.concat(value.replay.map(chunk => chunk.dataBytes)).toString('utf8')).toContain(target.initial)
         const native = (await host.client.listRuns()).find(run => run.runId === target.run.runId)!
         expect(native).toMatchObject({ runId: target.run.runId, pid: target.pid, state: 'running' })
         const from = delivered.length, marker = `private-${phase}-${target.id}-live-output`
@@ -494,7 +494,7 @@ it('cold actual Host/Main creates Terminal and Agent Runs during unrelated pendi
       controller.setTerminalEventDemand(contents, session.control.hostId, target.run.runId, true)
       try {
         const initial = attached.terminal.type === 'basic-vt' ? new TextDecoder().decode(attached.terminal.restoreBytes) : ''
-        expect(initial + attached.replay.map(chunk => chunk.data).join('')).toContain(target.initial)
+        expect(initial + Buffer.concat(attached.replay.map(chunk => chunk.dataBytes)).toString('utf8')).toContain(target.initial)
         const from = delivered.length, marker = `private-${phase}-${target.id}-later`
         await writeFile(target.file, marker)
         const output = await until(() => delivered.slice(from).flatMap(event => event.type === 'core' && event.event.type === 'terminal-output' &&

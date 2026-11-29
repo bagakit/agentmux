@@ -477,9 +477,7 @@ describe('Desktop and Renderer Agent exact run continuity integration', () => {
       sessionAttachmentLeases: 1
     })
 
-    const reloadedReplayText = reloadedAttachment.replay
-      .map((frame) => ('data' in frame ? frame.data : ''))
-      .join('')
+    const reloadedReplayText = Buffer.concat(reloadedAttachment.replay.map(frame => frame.dataBytes)).toString('utf8')
     expect(reloadedReplayText).toContain('codex-ready:')
     expect(reloadedReplayText).toContain('codex-composer-ready-frame')
 
@@ -569,9 +567,7 @@ describe('Desktop and Renderer Agent exact run continuity integration', () => {
     expect(restartedAttachment.session.processState).toBe('running')
     expect(restartedAttachment.currentSize).toEqual({ cols: 132, rows: 45 })
 
-    const restartedReplayText = restartedAttachment.replay
-      .map((frame) => ('data' in frame ? frame.data : ''))
-      .join('')
+    const restartedReplayText = Buffer.concat(restartedAttachment.replay.map(frame => frame.dataBytes)).toString('utf8')
     expect(restartedReplayText).toContain('codex-ready:')
     expect(restartedReplayText).toContain('codex-composer-ready-frame')
 

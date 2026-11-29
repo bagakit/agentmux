@@ -38,7 +38,7 @@ it('actual Main restores the same original Agent workface and ordered attachment
   const attached = await controller.attachSession(contents.id, projected.control, 0, config)
   try {
     const restore = attached.terminal.type === 'basic-vt' ? new TextDecoder().decode(attached.terminal.restoreBytes) : ''
-    expect(restore + attached.replay.map(value => value.data).join('')).toContain('original-durable-output')
+    expect(restore + Buffer.concat(attached.replay.map(chunk => chunk.dataBytes)).toString('utf8')).toContain('original-durable-output')
     const cut = delivered.length
     await writeFile(f.output, 'main-ordered-after-fault')
     const events = await until(() => delivered.slice(cut).flatMap(event => event.type === 'core' && event.event.type === 'terminal-output' &&
