@@ -42,13 +42,13 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 [指南源目录](../../packages/core/scripts/guide-sources.mjs)在编译时发现系统 Markdown。模块从文件名得到模块名，操作手册只有在[本地命令定义](../../packages/core/src/agentmux-cli-guide-commands.ts)中绑定后才能按需读取。[协议编译器](../../packages/core/scripts/generate-amux-protocols.mjs)和[指南编译器](../../packages/core/scripts/generate-guides.mjs)在声明引用的文件内解析相对地址，随后才展开内联片段。按需引用不会沿目标继续展开，手册可以相互指路。写法见[指南引用](../../packages/core/guides/README.md#reference-a-local-guide)。
 
-[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)消费同一份读取定义。[CLI 分发](../../packages/core/src/agentmux.ts)调用 [agentMuxPlaybook 或 agentMuxModuleSkill](../../packages/core/src/agentmux-cli-module-skills.ts)，从已编译的文档返回说明。运行时不解析源文件路径。动态目标由业务调用者选择，引用不能代替权限检查。应用内的[协议参考](../../apps/desktop/src/renderer/src/components/documentation/AmuxProtocolReference.tsx)继续展示当前构建的渲染结果。
+[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)消费同一份读取定义。[CLI 分发](../../packages/core/src/agentmux.ts)调用 [agentMuxPlaybook 或 agentMuxModuleSkill](../../packages/core/src/agentmux-cli-module-skills.ts)，从已编译的文档返回说明。目录仅读取模块元数据。模块与手册在选中后用同一渲染器解析所需的命令用法、协议目录和 Goal 角色说明。PMO 也沿这条路径读取。运行时不解析源文件路径。动态目标由业务调用者选择，引用不能代替权限检查。启动和角色模板保留公开的 `goal` 与 `entry` 参数。两处默认值都由 [Goal 角色模块](../../packages/core/src/goal-role-guidance.ts)从 CLI 共用的模块读取函数取得。应用内的[协议参考](../../apps/desktop/src/renderer/src/components/documentation/AmuxProtocolReference.tsx)继续展示当前构建的渲染结果。
 
 ### 改完验证什么
 
 - 改正文或组合，运行 `node packages/core/scripts/generate-guides.mjs`，再用 `--check` 核对。[协议编译器](../../packages/core/scripts/generate-amux-protocols.mjs)和[指南编译器](../../packages/core/scripts/generate-guides.mjs)负责生成文件。
 - 改发送路径，核对[日常、转正和 Dreaming 的实际输入](../../apps/host/test/knowledge-consolidation.test.ts)、[普通输入和心跳](../../apps/host/test/mote-work-continuity-guidance.test.ts)或[晋升接手](../../apps/desktop/test/takeover-flow.test.tsx)。
-- 改手册路由，核对[阶段组合](../../packages/core/test/knowledge-playbook.test.ts)和[编译后的 CLI 回执](../../packages/core/test/agentmux-cli-module-skills.test.ts)。验证后续任务是否用对记忆，另见[复用评测](../../docs/testing/mote-knowledge-reuse.md)。
+- 改手册路由，核对[阶段组合](../../packages/core/test/knowledge-playbook.test.ts)和[编译后的 CLI 回执](../../packages/core/test/agentmux-cli-module-skills.test.ts)。[独立安装检查](../../packages/core/scripts/verify-system-guides.mjs)逐个调用注册手册，核对操作名、只读回执、正文、连接数和用户目录。验证后续任务是否用对记忆，另见[复用评测](../../docs/testing/mote-knowledge-reuse.md)。
 
 ### 项目资料如何按问题读取
 

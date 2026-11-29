@@ -43,8 +43,8 @@ that a model adopted an instruction. Choose the applicable change below, then us
 `README.md` files are navigation and maintenance documentation, excluded from generated
 guide bodies. Other `.md` files in this tree are discovered automatically. Use UTF-8
 and LF newlines, exactly one content marker on its own line, and a nonempty body after
-it. The title before the marker is for direct reading. Apart from explicit include and
-generated-fact composition, the generator preserves body bytes, removing one final LF;
+it. The title before the marker is for direct reading. Apart from explicit includes, references and
+generated facts, the generator preserves body bytes, removing one final LF;
 the CLI adds module metadata and discovery separately.
 
 ### Add a module
@@ -92,13 +92,16 @@ Keep a top-level, pure string composition marked pure so unrelated consumers can
 removed by bundlers. Facts, if required, come from the original owner as described
 [below](#compose-shared-text-and-code-owned-facts).
 
-For help, connect the adapter at the intended path in `agentMuxCommandHelp`; the path
-may be a group or a leaf. Some manuals have another real owner, such as
-`agentMuxPmoPlaybook`. Follow the existing consumer rather than forcing every action
-into help or appending it to every child. Update the nearby navigation and prove that
-the exact intended read returns the new guidance. `check:guides` can pass for an
-unreferenced action file: add a focused assertion at the actual consumer so removing
-the new connection makes verification fail.
+For command help, connect the adapter to the intended group or leaf in
+`agentMuxCommandHelp`. For a local playbook, register its method and action file
+once in `src/agentmux-cli-guide-commands.ts`. The CLI and the compiler use this
+binding. All playbooks, including PMO, use `agentMuxPlaybook`. The module directory
+reads metadata only. Rendering a selected guide supplies facts requested by that guide.
+
+Link the action from its entry point. Verify the content through the exact command
+a reader will use. An unreferenced action file can pass `check:guides`.
+The package proof runs every registered playbook through the installed CLI and
+compares its operation and complete read-only response to the source result.
 
 ### Reference a local guide
 
@@ -193,7 +196,7 @@ rules.
 | Build or package delivery of the changed guidance | Build the current dependency closure with `pnpm --filter @agentmux/core... build`, then run `node packages/core/scripts/verify-system-guides.mjs --package-proof` for source/build/package agreement, installed CLI reads, offline behavior and Browser isolation. |
 
 `check:guides` checks freshness, metadata, include resolution, required fact types and
-the real module/help/PMO/runtime/Goal read-only consumers. Its source check privately
+all registered modules and playbooks, help, runtime and Goal consumers. Its source check privately
 transpiles current code and removes its temporary output; it does not trust an old
 `dist`. It rejects empty or unresolved output, but cannot judge prose, ensure every new
 action is connected, or prove that an installed CLI or live Agent uses this source.
