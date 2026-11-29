@@ -1,8 +1,10 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
+import * as localRelay from '@agentmux/relay/local'
 import { startAgentMuxHost } from '../src/host.js'
 import { DeviceAuthority } from '@agentmux/core/device-access'
 import { AgentMuxClient } from '../../../packages/core/src/client.js'
@@ -129,5 +131,52 @@ it('a retained original daemon public binding prevents a missing private key fro
   expect((await second.deviceAuthority()).daemonPublicKeyB64).toBe(binding)
   await expect(readFile(join(root, 'agentmux-relay-keypair.json'))).rejects.toMatchObject({ code: 'ENOENT' })
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: second.server.path } }); cleanup.push(() => rpc.dispose())
+  expect((await rpc.call('system.endpoint', {})).publication?.state).toBe('available')
+})
+
+it.each([
+  { label: 'disabled', mobilePort: false as const, expectedPort: null },
+  { label: 'ephemeral', mobilePort: 0, expectedPort: 0 },
+  { label: 'default', mobilePort: undefined, expectedPort: 8443 }
+])('local-only startup preserves the original Unix service and the $label mobile policy', async ({ mobilePort, expectedPort }) => {
+  const root = await mkdtemp(join(tmpdir(), 'host-local-'))
+  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', join(root, 'runtime'))
+  vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state'))
+  vi.spyOn(AgentMuxClient.prototype, 'connect').mockResolvedValue()
+  // Observe the actual listener request, including retries, without binding a LAN port.
+  const opening = vi.spyOn(localRelay, 'startLocalRelay').mockRejectedValue(Error('private listener fault'))
+  const authority = vi.spyOn(DeviceAuthority, 'open')
+  const assets = join(root, 'mobile')
+  const html = '<!doctype html><title>Private test</title>'
+  const digest = (value: string) => 'sha256:' + createHash('sha256').update(value).digest('hex')
+  await mkdir(assets)
+  await writeFile(join(assets, 'index.html'), html)
+  const manifest = { schema: 'agentmux.mobile-web-release.v1', buildId: 'private',
+    files: [{ path: 'index.html', bytes: Buffer.byteLength(html), digest: digest(html) }] }
+  await writeFile(join(assets, 'mobile-release.json'), JSON.stringify({ ...manifest, digest: digest(JSON.stringify(manifest)) }))
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  cleanup.push(() => { vi.useRealTimers() })
+  const host = await startAgentMuxHost({ store: new AgentMuxFileAgentSessionStore(join(root, 'sessions.json')),
+    socketPath: join(root, 'control.sock'), mobileBuildDirectory: assets,
+    ...(mobilePort === undefined ? {} : { mobilePort }) })
+  cleanup.push(() => host.dispose())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: host.server.path } })
+  cleanup.push(() => rpc.dispose())
+  const before = (await rpc.call('runtime.owner.identity', {})).owner
+  expect(before.processId).toBe(process.pid)
+  expect(host.mobileAccessState().state).toBe('unavailable')
+  expect(host.mobilePort()).toBeNull()
+  expect(opening.mock.calls.map(([args]) => args.port), host.mobileAccessState().message).toEqual(expectedPort === null ? [] : [expectedPort])
+  await vi.advanceTimersByTimeAsync(5001)
+  if (expectedPort === null) {
+    expect(opening).not.toHaveBeenCalled()
+    expect(authority).not.toHaveBeenCalled()
+    await expect(readFile(join(root, 'agentmux-relay-keypair.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  } else {
+    await vi.waitFor(() => expect(opening.mock.calls.map(([args]) => args.port)).toEqual([expectedPort, expectedPort]))
+  }
+  const after = (await rpc.call('runtime.owner.identity', { expectedRuntimeId: before.runtimeId })).owner
+  expect(after.ownerInstanceId).toBe(before.ownerInstanceId)
   expect((await rpc.call('system.endpoint', {})).publication?.state).toBe('available')
 })
