@@ -374,7 +374,7 @@ export function NewTabSurface({
   }, [agentWorkspace, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceLauncher.readSkills])
   const completion = useComposerCandidates({ scope: toolsScope, active: motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: workspace, runtimeWorkspace: agentWorkspace,
     originalSkills: readLaunchSkills,
-    providerId: selectedProviderId, commands: sourceMode ? [] : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands ?? [], insertion: insertionRef })
+    providerId: selectedProviderId, commands: sourceMode ? undefined : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands, insertion: insertionRef })
   const onCompletionQuery = useCallback((query: Parameters<typeof completion.onCompletionQuery>[0]) =>
     completion.onCompletionQuery(sourceMode && query?.kind !== 'skill' ? null : query), [completion.onCompletionQuery, sourceMode])
   const launchOptions = useMemo(

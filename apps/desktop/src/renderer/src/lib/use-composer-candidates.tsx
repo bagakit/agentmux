@@ -33,13 +33,13 @@ export function skillComposerSuggestion(skill: AgentSkill): ComposerSuggestion {
 }
 
 /** Data from existing owners, read only for the actual open completion or explicit tool action. */
-export function useComposerCandidates({ scope: callerScope, active, config, resourceWorkspace, runtimeWorkspace, resourceIssue, providerId, sessionId, sessionHostId, originalSkills, commands, insertion }: {
+export function useComposerCandidates({ scope: callerScope, active, config, resourceWorkspace, runtimeWorkspace, resourceIssue, providerId, sessionId, sessionHostId, originalSkills, commands = EMPTY, insertion }: {
   scope: string; active: boolean; config: Pick<AppConfig, 'composerShortcuts' | 'messageToolCompletion'> | null
   resourceWorkspace: WorkspaceRecord | undefined; runtimeWorkspace: WorkspaceRecord | undefined
   resourceIssue?: string | undefined
   providerId?: string | undefined; sessionId?: string | undefined; sessionHostId?: string | undefined
   originalSkills?: (() => Promise<AgentSkill[]>) | undefined
-  commands: readonly { text: string; description: string }[]
+  commands: readonly { text: string; description: string }[] | undefined
   insertion: RefObject<ComposerInsertionHandle | null>
 }) {
   const workspace = resourceWorkspace
@@ -135,22 +135,26 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
       icon: <SemanticIcon name={entry.isDirectory ? 'object.folder' : 'object.file'} size={15} /> }))]
   }, [referenceOpen, agents, files, fileScope, workspace?.id, workspace?.path, inputConfig.reference])
 
-  const candidates = composerCommandCandidates(resolveComposerShortcuts(config), providerId, commands)
-  const withIcon = (item: ComposerSuggestion): ComposerSuggestion => ({ ...item, icon: <SemanticIcon name="object.subcommand" size={15} /> })
-  const shortcuts = candidates.shortcuts
-  const commandCandidates = candidates.commands.map(withIcon)
-  const keywordCandidates = candidates.promptKeywords.map(withIcon)
+  // The toolbar also consumes these choices when no completion query is open.
+  const prompts = resolveComposerShortcuts(config)
+  const candidates = useMemo(() => {
+    const { shortcuts, commands: items, promptKeywords } = composerCommandCandidates(prompts, providerId, commands)
+    const withIcon = (item: ComposerSuggestion): ComposerSuggestion => ({ ...item, icon: <SemanticIcon name="object.subcommand" size={15} /> })
+    return { prompts: shortcuts, commands: items.map(withIcon), promptKeywords: promptKeywords.map(withIcon) }
+  }, [prompts, providerId, commands])
   const insertCandidate = useCallback(async (item: ComposerSuggestion) => {
     if (current.current !== scope) return
     await insertion.current?.insert(() => current.current === scope ? item.insertText ?? item.text : null, { separate: true })
   }, [scope, insertion])
   const skillState = skills?.scope === scope ? skills : null
+  const skillValues = skillState?.value
+  const skillCandidates = useMemo(() => skillValues?.map(skillComposerSuggestion) ?? EMPTY, [skillValues])
   const fileState = files?.scope === fileScope ? files : null
   const source = kind === 'skill' ? skillState : kind === 'reference' && workspace ? fileState : null
   const completionFeedback = kind === 'reference' && !workspace && resourceIssue ? <span role="status">{resourceIssue}</span>
     : source?.loading ? <span role="status">{kind === 'skill' ? 'Reading skills…' : 'Reading this directory…'}</span>
     : source?.error ? <span role="status">{kind === 'skill' ? 'Skills' : 'Files'}: {source.error} <button type="button" onClick={() => retry(value => value + 1)}>Retry</button></span> : null
-  return { scope, completionConfig: inputConfig, commands: commandCandidates, promptKeywords: keywordCandidates, prompts: shortcuts,
-    skills: skillState?.value.map(skillComposerSuggestion) ?? [], references, onCompletionQuery, completionFeedback,
+  return { scope, completionConfig: inputConfig, ...candidates,
+    skills: skillCandidates, references, onCompletionQuery, completionFeedback,
     skillDirectory: skillState, loadSkills, insertCandidate }
 }

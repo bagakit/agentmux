@@ -427,7 +427,7 @@ export function AgentSessionComposer({
     active: visible && submitMode.canType, config, resourceWorkspace: workspace, runtimeWorkspace, resourceIssue: resource.issue,
     sessionId: !source && session?.kind === 'agent' ? session.control.agentSessionId : undefined,
     sessionHostId: !source && session?.kind === 'agent' ? session.control.hostId : undefined,
-    providerId: !source && session?.kind === 'agent' ? session.providerId : undefined, ...(source ? { originalSkills: source.inputReading?.skills ?? originalSkillsUnavailable } : {}), commands: composerOptions?.commands ?? [], insertion: insertionRef })
+    providerId: !source && session?.kind === 'agent' ? session.providerId : undefined, ...(source ? { originalSkills: source.inputReading?.skills ?? originalSkillsUnavailable } : {}), commands: composerOptions?.commands, insertion: insertionRef })
   const requestPending = session?.kind === 'agent' && Boolean(session.pendingInteraction)
   const nativeQueuePending = session?.kind === 'agent' && Boolean(interactionNativeComposerBinding(session))
   const liveTerminalSend = session?.kind === 'agent' && session.processState === 'running' &&
