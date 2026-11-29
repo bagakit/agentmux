@@ -8,6 +8,9 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/help
 import * as core from '../../core/src/index.js'
 import { agentPromptCondition } from '../../core/src/agent-prompt-condition.js'
 import { createWorkspaceLayout } from '../../core/src/spatial-layout.js'
+import { AgentMuxRpcService } from '../../core/src/public-rpc-service.js'
+import { hostedTestOwner, hostedTestFence } from '../../core/test/helpers/hosted-runtime-port.js'
+import { DefaultRestOptions, discordConfig, discordTransport } from './fixtures/discord.js'
 import { rpcOwnerFixture } from '../../core/test/helpers/public-rpc-owner.js'
 import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { createConnectionServices } from '../src/connection-services.js'
@@ -52,7 +55,8 @@ async function fixture(backlog?: string | string[]) {
     bindings: [{ zoneId: 'zone', spaceId: 'space' }], layouts: { resource: createWorkspaceLayout('group', ['tab']) },
     tabLayouts: { tab: { root: { type: 'leaf', regionId: 'region' }, activeRegionId: 'region' } }, resources: {}
   } })
-  const options: Parameters<typeof createConnectionServices>[0] = { directory: join(f.root, 'connections'), bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input) },
+  const options: Parameters<typeof createConnectionServices>[0] = { directory: join(f.root, 'connections'), bindings: { spatial, checkpoint: input => f.client.conversationCheckpoint(input),
+    session: async ref => ref.hostId === 'local' ? f.client.readAgentSession(ref.agentSessionId) : null },
     ingress: { core: host => host === 'local' ? f.client : undefined }, publication: createPublicationConversationPort(f.coreClients) }
   const cursorCustody: number[] = [], namespace = ChannelStorage.prototype.namespace
   vi.spyOn(ChannelStorage.prototype, 'namespace').mockImplementation(function (scope) {
@@ -361,4 +365,124 @@ it('Telegram never promotes a pending pre-connection update into the new sharing
   expect(JSON.stringify(await telegramHistory(f, fresh.message!))).not.toContain(body)
   expect((await original()).ingresses.find(record => record.ingressId === intake.ingressId)).toEqual(intake)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('token enrollment identifies the original Discord application through the built-in Host adapter', async () => {
+  const wire = await discordTransport(); cleanup.push(wire.close)
+  vi.spyOn(DefaultRestOptions, 'makeRequest').mockImplementation(wire.http.makeRequest)
+  const adapter = createBuiltinConnectionAdapters().find(a => a.adapterId === 'discord')!
+  cleanup.push(() => adapter.close?.())
+  expect(await adapter.identifyCredential!('fixture-bot-token', new AbortController().signal)).toMatchObject({ application: discordConfig.application })
+})
+
+it('token enrollment via managed CLI creates, recovers and binds only the original caller’s bot', async () => {
+  const f = await fixture()
+  const runtime = new core.AgentMuxHostedRuntimeService(f.client, f.store.path, () => hostedTestOwner(f.client))
+  cleanup.push(() => runtime.dispose())
+  const start = async () => {
+    const endpoint = new core.AgentMuxControlServer({ socketPath: join(f.root, 'enroll.sock'), coreClients: f.coreClients,
+      hostedRuntime: () => runtime, spatialState: f.spatial, connections: f.services.connections })
+    await endpoint.start()
+    return endpoint
+  }
+  let server = await start()
+  cleanup.push(() => server.stop())
+  const env = objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: f.credentials.agentSessionId,
+    AGENTMUX_AGENT_CAPABILITY: f.capability, AGENTMUX_TEST_OBJECT_CLI: resolve('packages/core/bin/amux') })
+  const secret = '102:fixture-token', operationId = 'telegram-token-setup'
+  const run = async (args: string[], stdin = '', success = true) => {
+    const result = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'connection', ...args], env, stdin)
+    expect(result.stdout + result.stderr).not.toContain('fixture-token')
+    expect(result.code === 0, result.stderr + result.stdout).toBe(success)
+    const body = JSON.parse(result.stdout || result.stderr)
+    return success ? body.result : body.error
+  }
+  const discover = await run(['credential', 'discover'])
+  expect(discover).toEqual({ runtimeFence: hostedTestFence, adapters: expect.arrayContaining(['telegram', 'discord']) })
+  const enroll = ['credential', 'enroll', '--adapter', 'telegram', '--secret-stdin', '--operation-id']
+  const rpc = new AgentMuxRpcService({ connections: f.services.connections, hostedRuntime: () => runtime, coreClients: f.coreClients })
+  cleanup.push(() => rpc.dispose())
+  const request = { operationId, adapterId: 'telegram', secret }
+  const caller = { caller: f.credentials, transport: 'unix' as const, runtimeFence: hostedTestFence }
+  await expect(rpc.call('connection.credential.enroll', request, { ...caller, transport: 'http' })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(rpc.call('connection.credential.enroll', request, { ...caller, runtimeFence: { ...hostedTestFence, ownerInstanceId: 'old' } })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
+  await expect(rpc.call('connection.credential.store', { operationId, secret }, caller)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  const receipt = await run([...enroll, operationId], secret)
+  expect(receipt).toMatchObject({ operationId, status: 'configured', connection: { revision: 1,
+    config: { adapterId: 'telegram', application: { domain: 'telegram.org', appId: '102' }, enabled: true } } })
+  const { connectionId } = receipt.connection.config
+  expect((await run(['test', '--connection', connectionId])).observation.authentication.state).toBe('ready')
+  const checkpoint = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'conversation', 'checkpoint',
+    '--host', 'local', '--session', f.credentials.agentSessionId], env)
+  expect(checkpoint.code, checkpoint.stdout + checkpoint.stderr).toBe(0)
+  const native = JSON.parse(checkpoint.stdout).result.checkpoint.frontier.cuts.filter((cut: { kind: string }) => cut.kind === 'native')
+  expect(native).toHaveLength(1)
+  const target = { bindingId: 'managed-bind', operationId: 'managed-bind-op', expectedConnectionRevision: receipt.connection.revision,
+    executionHostId: 'local', agentSessionId: f.credentials.agentSessionId, connectionId, externalConversationId: '-302',
+    expectedSource: native[0].checkpoint.source,
+    scope: { input: 'mentions-and-replies', publication: 'future-shared-conversation' } }
+  const bound = await run(['bind', '--input', '-'], JSON.stringify(target))
+  expect(bound, JSON.stringify(bound)).toMatchObject({ state: 'applied', binding: {
+    connectionId, agentSessionId: f.credentials.agentSessionId, authorizedBy: { kind: 'agent', id: f.credentials.agentSessionId } } })
+  for (const change of [{ agentSessionId: 'peer' }, { executionHostId: 'peer' }, { connectionId: telegramConfig.connectionId }]) {
+    expect(await run(['bind', '--input', '-'], JSON.stringify({ ...target, ...change }), false)).toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  }
+  expect(await run([...enroll, 'no-takeover'], telegramCredential, false)).toMatchObject({ code: 'CONNECTION_IDENTITY_CONFLICT' })
+  expect(await run([...enroll, operationId], '102:changed', false)).toMatchObject({ code: 'CONNECTION_OPERATION_CONFLICT' })
+  const db = new DatabaseSync(join(f.root, 'connections', 'connections.sqlite'))
+  try {
+    expect(db.prepare('SELECT count(*) AS n FROM connection_credential').get()?.n).toBe(2)
+    const row = db.prepare('SELECT input_json,result_json FROM connection_configuration_operation WHERE operation_id=?').get(operationId)
+    expect(row).toBeDefined()
+    expect(JSON.stringify(row)).not.toContain('fixture-token')
+  } finally { db.close() }
+  await server.stop()
+  await f.restart()
+  server = await start()
+  expect(await f.services.connections.ownsEnrollmentConnection!(connectionId, 'peer', 'local')).toBe(false)
+  expect(await f.services.connections.ownsEnrollmentConnection!(connectionId, f.credentials.agentSessionId, 'other')).toBe(false)
+  expect(await f.services.connections.ownsEnrollmentConnection!(connectionId, f.credentials.agentSessionId, 'local')).toBe(true)
+  expect((await run(['inspect', '--operation-id', operationId])).operation).toEqual(receipt)
+  expect(await run([...enroll, operationId], secret)).toEqual(receipt)
+}, 60000)
+
+it('token enrollment rolls back both writes and seeks the original receipt independently of unrelated history', async () => {
+  const f = await fixture(), db = await f.services.openDatabase()
+  const actor = { kind: 'agent' as const, hostId: 'local', id: f.credentials.agentSessionId }
+  const operationId = 'enroll-rollback', input = { operationId, adapterId: 'telegram', secret: '111:fixture-token' }
+  const enroll = () => f.services.connections.tokenEnrollment!.enroll(input, { actor })
+  const count = () => db.prepare('SELECT count(*) AS n FROM connection_credential').get()!.n
+  const before = count()
+  db.exec("CREATE TEMP TRIGGER fail_enrollment BEFORE INSERT ON connection_configuration_operation BEGIN SELECT raise(ABORT,'interrupted'); END")
+  await expect(enroll()).rejects.toMatchObject({ code: 'CONNECTION_STORAGE_UNCONFIRMED' })
+  db.exec('DROP TRIGGER fail_enrollment')
+  expect(count()).toBe(before)
+  expect((await f.services.connections.list()).connections.map(c => c.config.connectionId)).toEqual([telegramConfig.connectionId])
+  const first = await enroll(), connectionId = first.connection.config.connectionId
+  await expect(f.services.connections.tokenEnrollment!.enroll(input, { actor: { ...actor, id: 'peer' } })).rejects.toMatchObject({ code: 'CONNECTION_OPERATION_CONFLICT' })
+  const changes = () => Number(db.prepare('SELECT total_changes() AS n').get()!.n)
+  const measure = async () => {
+    const prepare = db.prepare.bind(db), start = changes(), reads = vi.spyOn(db, 'prepare')
+    let queries: string[] = []
+    try {
+      expect(await f.services.connections.ownsEnrollmentConnection!(connectionId, actor.id, actor.hostId)).toBe(true)
+      expect((await f.services.connections.inspect({ operationId })).operation).toEqual(first)
+      queries = reads.mock.calls.map(([sql]) => sql).filter(sql => /FROM connection_configuration_operation/i.test(sql))
+    } finally { reads.mockRestore() }
+    expect(changes()).toBe(start)
+    expect(queries.length).toBeGreaterThan(0)
+    for (const sql of queries) {
+      const plan = prepare('EXPLAIN QUERY PLAN ' + sql).all(...Array(sql.split('?').length - 1).fill(null))
+      expect(plan.map(row => row.detail)).toEqual([expect.stringMatching(/^SEARCH /)])
+    }
+    return queries.length
+  }
+  const baseline = await measure()
+  const insert = db.prepare("INSERT INTO connection_configuration_operation(operation_id,input_json,result_json) VALUES (?, '{}', '{}')")
+  db.exec('BEGIN')
+  for (let n = 0; n < 4000; n++) insert.run('unrelated-' + n)
+  db.exec('COMMIT')
+  expect(await measure()).toBe(baseline)
+  expect(await enroll()).toEqual(first)
+  expect(count()).toBe(Number(before) + 1)
 })

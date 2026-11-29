@@ -74,7 +74,11 @@ AgentMuxClient.prototype.connect = async function () {
   }
   this.kernel.observeOutput = async id => ({ run: run(id), gap: null, terminal: { type: 'not-requested' }, resizeRevision: 1, replay: [], close: async () => {} })
   for (const name of ['attach', 'detach', 'stop']) this.kernel[name] = async (...args) => { facts.lifecycle.push({ name, args }); save() }
-  this.providers.get('claude').planPromptInput = text => ({ kind: 'single-phase', data: text + '\r' })
+  // This controlled transport implements original PTY byte ranges only.
+  const provider = this.providers.get('claude')
+  const { nativeConversationInput, asyncQuestionReply, ...capabilities } = provider.catalog.capabilities
+  this.providers.replace({ ...provider, catalog: { ...provider.catalog, capabilities }, prepareNativeInput: undefined,
+    planPromptInput: text => ({ kind: 'single-phase', data: text + '\r' }) })
 }
 if (process.env.HOST_INDEX_PLATFORM_ORIGIN) {
   const require = createRequire(resolve(root, 'packages/connectors/package.json'))

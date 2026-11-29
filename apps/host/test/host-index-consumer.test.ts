@@ -23,6 +23,7 @@ async function fixture(platform = false) {
   const store = new AgentMuxFileAgentSessionStore(storePath)
   await store.compareAndSwap(null, { kind: 'agent', agentSessionId: 'original-agent', providerId: 'claude', executorId: 'claude', hostId: 'local',
     workspacePath: root, run: { runId: 'original-run' }, retiredRuns: [], nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'original-native', transcriptPath: transcript },
+    nativeBinding: { source: 'native-hook', run: { runId: 'original-run' }, observedAt: 1 },
     hookBindingId: 'original-hook', hookToken: 'synthetic-hook-token', createdAt: 1, updatedAt: 1 })
   await writeFile(transcript, nativeLine('before-sharing', 'Original prior private answer'))
   const wire = platform ? await discordTransport() : undefined; if (wire) cleanup.push(wire.close)
@@ -212,4 +213,26 @@ it('credential diagnosis keeps identical structured platform errors generic afte
   expect(f.wire!.calls).toEqual([])
   expect(host.logs()).not.toContain('Synthetic platform detail')
   facts.push({ case: 'credential-platform-code-negative', successfulLookup: true, originalPlatformCodeNotPromoted: true, zeroNativeEffects: true })
+})
+
+it('token enrollment discovers the compiled Host, connects via protected CLI and survives a real process restart', async () => {
+  const f = await fixture(true), host = await f.start(), ready = await host.wait()
+  const discover = await f.cli(['connection', 'credential', 'discover'])
+  expect(discover.code, discover.stdout + discover.stderr).toBe(0)
+  expect(JSON.parse(discover.stdout).result).toMatchObject({
+    runtimeFence: { runtimeId: ready.owner.runtimeId, ownerInstanceId: ready.owner.ownerInstanceId },
+    adapters: expect.arrayContaining(['discord', 'telegram'])
+  })
+  const operationId = 'original-token-enrollment', token = 'synthetic-discord-token'
+  const saved = await f.cli(['connection', 'credential', 'enroll', '--adapter', 'discord', '--operation-id', operationId, '--secret-stdin'], token)
+  expect(saved.code, saved.stdout + saved.stderr).toBe(0)
+  const receipt = JSON.parse(saved.stdout).result
+  expect(receipt).toMatchObject({ operationId, status: 'configured', connection: { config: { application: discordConfig.application } } })
+  await host.close()
+  const next = await f.start()
+  expect((await next.wait()).owner.ownerInstanceId).not.toBe(ready.owner.ownerInstanceId)
+  const inspected = await f.cli(['connection', 'inspect', '--operation-id', operationId])
+  expect(inspected.code, inspected.stdout + inspected.stderr).toBe(0)
+  expect(JSON.parse(inspected.stdout).result.operation).toEqual(receipt)
+  expect(host.logs() + next.logs() + saved.stdout + saved.stderr + inspected.stdout + inspected.stderr).not.toContain(token)
 })

@@ -17,7 +17,8 @@
     "ticket-placement": "apps/host/test/goal-work-progression.test.ts",
     "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts",
     "host-listener-lifetime": "apps/host/test/mesh-network-host-lifetime.test.ts",
-    "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts"
+    "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
+    "token-enrollment-restart": "apps/host/test/host-index-consumer.test.ts"
   },
   "coverage": {
     "performance": [
@@ -40,5 +41,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "ff64fa8abc0e0a53b9945c2d4068ef6622544e168928630072b4cf5cc52d3401"
+  "revision": "a983e90807911752c6911e888a919eee0d00e7fdedefee6b77aa9c37e3a03cc9"
 }

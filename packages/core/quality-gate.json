@@ -82,7 +82,8 @@
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
     "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts",
     "native-input-listener-cost": "packages/core/test/native-listener-cost.test.ts",
-    "public-performance-observation": "packages/core/test/performance-public-diagnostics.test.ts"
+    "public-performance-observation": "packages/core/test/performance-public-diagnostics.test.ts",
+    "token-enrollment-ownership": "packages/connectors/test/telegram-channel.test.ts"
   },
   "coverage": {
     "performance": [
@@ -123,7 +124,8 @@
       "input-correlation",
       "knowledge-consolidation",
       "native-input-listener-cost",
-      "public-performance-observation"
+      "public-performance-observation",
+      "token-enrollment-ownership"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -187,5 +189,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "900dd0fa3c74b31848ffc527c68d568b99aea1f0dc06b0fa3fd0489a5e04f6c6"
+  "revision": "185aafafb1851ea49cab1eaf4e8d77853d415c024529e9c810f07a73166530dc"
 }

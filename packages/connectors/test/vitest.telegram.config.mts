@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, [string, string, string]> = {
+  tokenAdapter: ['packages/connectors/src/platform-adapters.ts', 'identifyCredential: async (...input) => (await telegram()).identifyCredential(...input),', ''],
+  tokenActor: ['packages/connectors/src/connection-host.ts', ' || saved.actor.id !== agentSessionId', ''],
+  tokenExisting: ['packages/connectors/src/connection-host.ts', "if (existing) throw new AgentMuxError('This application is already connected.", "if (false) throw new AgentMuxError('This application is already connected."],
   identity: ['packages/connectors/src/adapters/telegram/client.ts', 'user.is_bot !== true || telegramId(user.id) !== config.application.appId', 'false'],
   proof: ['packages/connectors/src/adapters/telegram/index.ts', '!this.witnesses.has(witness) || ', ''],
   custody: ['packages/connectors/src/adapters/telegram/index.ts', 'await input.receive({ raw, transportProof: witness }, acknowledge)', 'acknowledge(); await input.receive({ raw, transportProof: witness }, async () => {})'],
