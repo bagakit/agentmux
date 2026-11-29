@@ -2,6 +2,9 @@
 
 <!-- amux:content -->
 [Browser target choice](../shared/browser-target-choice.md "amux:include")
+
+[Browser handoff](../shared/browser-handoff.md "amux:include")
+
 First inspect the exact Tab/Region and read its typed Browser id with
 `amux space inspect --tab TAB` or `amux space inspect --region REGION`.
 Use `amux browser targets` to discover original available Browser targets and their host-owned

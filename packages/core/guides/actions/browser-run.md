@@ -30,9 +30,9 @@ are injected into that subprocess. The current capability registry exposes:
 Elements are addressed by the refs a snapshot hands you — never coordinates.
 A page function that AgentMux itself refuses or cannot confirm throws an error with `error.kind`
 (what failed, such as `locator-changed` or `page-dialog`) and `error.effects`. `effects:
-"not-dispatched"` means nothing reached the page, so retrying is safe; `"unknown"` means the action
-may have happened, so read the page before trying again. Errors without these fields came from the
-page or your own code; decide from them only after looking.
+"not-dispatched"` applies only to that call. Earlier calls may have changed the page.
+Correct the cause before considering that one authorized call again. With `"unknown"`
+or no effect information, inspect the original operation and page before deciding.
 `click(ref, {count: 2})` double-clicks and `click(ref, {button: "right"})` right-clicks (or
 `"middle"`), as trusted input at the same checked point. Unknown options are refused before anything
 is pressed.
@@ -87,7 +87,7 @@ with the details, not `completed`.
 Requires Agent browser automation to be enabled in Settings › Browser. It is off by default,
 and the refusal says so rather than failing quietly.
 
-Every receipt also includes an `operation` object with one stable operation id, the operator identity,
+The program report includes `runOperation` with one stable operation id, the operator identity,
 ordered semantic steps, and a replay reference. Keep that id when refining a program: it is the join key
 for the Browser activity timeline, the desktop operation journal, and later replay. Raw passwords, cookies,
 page text, coordinates, and opaque JavaScript/CDP arguments are never stored in replay facts; sensitive
@@ -111,7 +111,7 @@ Program completion and Stop end execution while retaining Agent control and inpu
 Only explicit Take control hands the embedded page to the person and fences future actions
 on the original operation; Chromium actions already dispatched may still complete. Inspect the
 original receipt and page rather than replaying unknown effects. A subsequent `browser run`
-returns BROWSER_HUMAN_CONTROL_ACTIVE after human takeover until the person explicitly chooses Return to Agent.
+returns BROWSER_HUMAN_CONTROL_ACTIVE until the person hands control to an Agent in the Browser toolbar.
 Return restores Agent control and isolation only; it never resumes or replays the old program. There is no public
 CLI return/approval flag: an Agent cannot impersonate that human handoff.
 
@@ -149,12 +149,12 @@ way. A newer chooser replaces the handle, and navigation voids it.
 
 The receipt carries `result` (whatever the program returned), `logs` (everything it printed,
 including on failure), and `outcome`, which is one of four:
-  completed      the program finished
-  script-failed  the program threw — fix the program
-  stopped        AgentMux stopped it; the program itself is fine. Either its scale was the
-                 problem (too slow, too much output), or a person took the page back mid-run.
-                 Actions before that point did happen; nothing after did. The message names
-                 the call it was in and how many had completed. Run it again once the page is free.
+  completed      the program finished. Check the site's result separately.
+  script-failed  the program threw. Check earlier effects before fixing the failing call.
+  stopped        the program ended early, for example after Stop, a limit or human takeover.
+                 Dispatched actions may still complete. Inspect the original operation,
+                 control and page. Continue only the remaining authorized work after any
+                 required handoff. Do not rerun the whole program.
   indeterminate  what actually happened is unknown, for a reason the message names:
                  the process died partway (an action may already have been applied once), or a
                  ref from an earlier run was matched back by appearance and may have landed on a

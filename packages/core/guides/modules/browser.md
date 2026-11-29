@@ -17,6 +17,8 @@ from the native document and its original navigation error; see browser targets 
 
 [Browser target choice](../shared/browser-target-choice.md "amux:include")
 
+[Browser handoff](../shared/browser-handoff.md "amux:include")
+
 `browser open --survey` explicitly registers only the returned Browser/Region in Survey,
 including the persistent default environment; it keeps the original destination and does
 not select or create a whole research. Registration/save failure retains the healthy page.
