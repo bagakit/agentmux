@@ -133,7 +133,7 @@ it('a focused control inside a record that only gains a new version does not fre
  * and invalidation are controlled at the public SDK port. Both production
  * hosts, their original Reader hooks and the common presentation transaction run.
  * This does not claim a naturally occurring 1200-record eviction or native GUI proof. */
-it.each(['Desktop', 'Mobile'])('%s follows an original accepted replacement through its real Reader and common presentation', async kind => {
+async function followingHost(kind: string, limit: number) {
   const f = fixture(), agentSessionId = 'session-original'
   const cwd = await mkdtemp(join(tmpdir(), 'amux-follow-'))
   closes.push(() => rm(cwd, { recursive: true, force: true }))
@@ -144,7 +144,7 @@ it.each(['Desktop', 'Mobile'])('%s follows an original accepted replacement thro
     id: source.nativeSessionId, cwd, history_mode: 'paginated' } }) + '\n' + row('visible-head') + row('retained-tail'))
   const currentPage = async () => ({ agentSessionId, ...await provider.readSessionHistoryPage!({
     agentSessionId, source, transcriptPath, workspacePath: cwd, command: 'codex', args: [], env: {},
-    signal: new AbortController().signal, limit: 2 }) })
+    signal: new AbortController().signal, limit }) })
   const initial = await currentPage()
   expect(initial.changesCursor).toBeTruthy()
   f.sessions.set(agentSessionId, { ...session(), hostId: 'local', workspacePath: cwd })
@@ -171,19 +171,27 @@ it.each(['Desktop', 'Mobile'])('%s follows an original accepted replacement thro
   })
   const viewport = x.host.querySelector<HTMLElement>(kind === 'Desktop' ? '.activity-feed' : '.mobile-conversation__reading')!
   const visible = x.host.querySelector<HTMLElement>('[data-native-record-id="visible-head"]')!
-  readingGeometry(viewport, visible)
+  const { visibleRect } = readingGeometry(viewport, visible)
   const cut = (cursor?: string) => ({ kind: 'native', checkpoint: { agentSessionId, source, cursor } })
   expect(changes.mock.calls[0]![0].checkpoint.frontier.cuts).toContainEqual(cut(initial.changesCursor))
-  await appendFile(transcriptPath, row('new-original'))
-  const replacement = await currentPage()
-  expect(replacement.changesCursor).toBeTruthy()
-  expect(replacement.changesCursor).not.toBe(initial.changesCursor)
-  const beforeAppend = changes.mock.calls.length
-  f.setPage(replacement)
-  await act(async () => f.observe({ agentSessionId, kind: 'invalidated', source }))
+  return { ...x, f, changes, viewport, visible, visibleRect, settle, cut, initial, append: async () => {
+    await appendFile(transcriptPath, row('new-original'))
+    const replacement = await currentPage()
+    expect(replacement.changesCursor).toBeTruthy()
+    expect(replacement.changesCursor).not.toBe(initial.changesCursor)
+    const beforeAppend = changes.mock.calls.length
+    f.setPage(replacement)
+    await act(async () => f.observe({ agentSessionId, kind: 'invalidated', source }))
+    return { replacement, beforeAppend }
+  } }
+}
+
+it.each(['Desktop', 'Mobile'])('%s follows an original accepted replacement through its real Reader and common presentation', async kind => {
+  const { host, visible, changes, f, settle, cut, initial, append } = await followingHost(kind, 2)
+  const { replacement, beforeAppend } = await append()
   await settle(() => {
-    expect(x.host.querySelector('[data-native-record-id="new-original"]'), 'The original host must render the accepted current frame').not.toBeNull()
-    expect(x.host.querySelector('[data-native-record-id="retained-tail"]')).not.toBeNull()
+    expect(host.querySelector('[data-native-record-id="new-original"]'), 'The original host must render the accepted current frame').not.toBeNull()
+    expect(host.querySelector('[data-native-record-id="retained-tail"]')).not.toBeNull()
     expect(visible.isConnected).toBe(false)
   })
   expect(changes.mock.calls[beforeAppend]?.[0].checkpoint.frontier.cuts).toContainEqual(cut(initial.changesCursor))
@@ -192,4 +200,63 @@ it.each(['Desktop', 'Mobile'])('%s follows an original accepted replacement thro
   expect(changed.checkpoint.frontier.cuts).toContainEqual(cut(replacement.changesCursor))
   expect(changes.mock.calls.every(([input]) => input.hostId === 'local' && input.agentSessionId === 'session-original')).toBe(true)
   expect(f.submit).not.toHaveBeenCalled(); expect(f.respond).not.toHaveBeenCalled()
+})
+
+it.each(['Desktop', 'Mobile'])('%s keeps a selected original in place during a live append and later resize, then resumes following', async kind => {
+  let resize: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: () => void) {}
+    observe(node: Element) { if (node.matches('.conversation-native-thread')) resize = this.callback }
+    unobserve() {}
+    disconnect() {}
+  })
+  const { host, viewport, visible, visibleRect, append, settle } = await followingHost(kind, 3)
+  const added = () => host.querySelector('[data-native-record-id="new-original"]')
+  let extra = 0, top = viewport.scrollTop
+  const height = () => 900 + (added() ? 64 : 0) + extra
+  Object.defineProperties(viewport, {
+    scrollHeight: { configurable: true, get: height },
+    scrollTop: { configurable: true, get: () => top, set: (y: number) => { top = Math.min(height() - viewport.clientHeight, y) } }
+  })
+  if (kind === 'Desktop') {
+    const tail = viewport.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+    vi.spyOn(tail, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, height() - top, 600, 0))
+  }
+  visibleRect.mockImplementation(() => new DOMRect(0, 674 + extra - top, 600, 120))
+  const range = document.createRange(), selection = getSelection()!
+  range.selectNodeContents(visible.querySelector('p')!)
+  await act(async () => { selection.addRange(range); document.dispatchEvent(new Event('selectionchange')) })
+  expect(selection.toString()).toBe('visible-head')
+  const before = visible.getBoundingClientRect().top
+  await append()
+  await settle(() => expect(added()).not.toBeNull())
+  expect(visible.getBoundingClientRect().top).toBe(before)
+  extra = 40 // Earlier content grows above the selected row after the append.
+  await act(async () => resize!())
+  expect(visible.getBoundingClientRect().top).toBe(before)
+  expect(visible.isConnected).toBe(true)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(selection.toString()).toBe('visible-head')
+  await act(async () => { selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
+  expect(viewport.scrollTop).toBe(height() - viewport.clientHeight)
+  const outside = document.createTextNode('Other surface')
+  host.append(outside)
+  for (const node of [outside, visible]) {
+    const other = document.createRange()
+    other.selectNodeContents(node)
+    if (node === visible) other.collapse(true)
+    await act(async () => {
+      selection.removeAllRanges(); selection.addRange(other); document.dispatchEvent(new Event('selectionchange'))
+      extra += 40; resize!()
+    })
+    expect(viewport.scrollTop).toBe(height() - viewport.clientHeight)
+    expect(selection.getRangeAt(0)).toBe(other)
+  }
+  await act(async () => {
+    viewport.dispatchEvent(new Event('scroll'))
+    selection.removeAllRanges(); selection.addRange(range); document.dispatchEvent(new Event('selectionchange'))
+    viewport.scrollTop -= 100; viewport.dispatchEvent(new Event('scroll'))
+    selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange'))
+  })
+  expect(viewport.scrollTop, 'Upward reading before release cancels follow').toBe(height() - viewport.clientHeight - 100)
 })
