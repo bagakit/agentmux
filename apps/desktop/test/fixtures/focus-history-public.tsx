@@ -51,6 +51,7 @@ vi.mock('../../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({
 vi.mock('../../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} capsuleDocumentIds() { return [] } async release() {} dispose() {} async flushProfileActivity() {} } }))
 vi.mock('../../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import { RuntimeController } from '../../src/main/runtime-controller'
+import { createDesktopApplicationAccessOwner } from '../../src/main/application-access-owner'
 import { registerIpc } from '../../src/main/ipc'
 import { ScratchTopics } from '../../src/main/scratch-topics'
 import { DEFAULT_CONFIG } from '../../src/main/config-store'
@@ -102,9 +103,11 @@ export async function fixture(records: Input[] = [{ id: 'one', body: BODY, at: N
   const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), hosts: [], workspaces: [], executors: { 'private-claude': { providerId: 'claude', label: 'Private', command: 'claude', args: [], env: {}, injectAgentMuxGuide: false } } }
   vi.spyOn(controller, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   const sender = Object.assign(new EventEmitter(), { id: 91, isDestroyed: () => false, send: vi.fn() })
+  const applicationAccess = createDesktopApplicationAccessOwner(controller, join(directory, 'application-access.sqlite'))
   const dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow, runtime: controller,
     configStore: { get: async () => config, validate: (value: AppConfig) => value, save: async (value: AppConfig) => value } as never,
-    progressLoops: { subscribe: () => () => {} } as never, workbenchWindows: { setNativeOwner: () => () => {} } as never,
+    applicationAccess,
+    workbenchWindows: { setNativeOwner: () => () => {} } as never,
     scratchTopics: new ScratchTopics() })
   bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
     const handler = bridge.handlers.get(channel); expect(handler).toBeTypeOf('function')
@@ -114,7 +117,7 @@ export async function fixture(records: Input[] = [{ id: 'one', body: BODY, at: N
   const openConversationRead = () => desktopConversationReadBridge({ root: directory, client }, conversationCleanups, () => [{ hostId: 'private-host', client }])
   cleanups.push(async () => {
     for (const close of conversationCleanups.reverse()) await close()
-    await dispose(); await client.dispose(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
+    await dispose(); await applicationAccess.dispose(); await client.dispose(); await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
   })
   expect(bridge.api).not.toBeNull()
   const sources = await bridge.api!.sessions.historySources()
