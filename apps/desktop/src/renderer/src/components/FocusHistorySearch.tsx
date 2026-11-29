@@ -128,7 +128,10 @@ export function FocusHistorySearch({ search, active = true, embedded = false, hi
    {issues.length ? <><strong>Unavailable search coverage</strong>{issues.map((issue, index) => <p key={index}>{issue}</p>)}<p>Search again to retry unavailable sources.</p></> : null}
   </details>
   {!result.hits.length && !result.loading ? <p>{!result.confirmed || result.remaining || issues.length ? 'No matches in the checked records. Search coverage is incomplete.' : 'No matches in the retained text of the checked sources.'}</p> : null}
-  {result.hits.map(hit => <Hit active={active} key={focusHistoryHitKey(hit)} hit={hit} query={result.query} caseSensitive={caseSensitive} scoped={scoped} open={search.expandedKey === focusHistoryHitKey(hit)} onExpand={search.expand} />)}
+  {result.hits.map(hit => {
+   const key = focusHistoryHitKey(hit)
+   return <Hit active={active} key={key} hit={hit} query={result.query} caseSensitive={caseSensitive} scoped={scoped} open={search.expandedKey === key} onExpand={search.expand} />
+  })}
   </div>
  </section>
 }
