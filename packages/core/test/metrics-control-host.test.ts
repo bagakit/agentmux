@@ -211,17 +211,28 @@ describe('public metrics Control owner', () => {
     settle({ dispose }); await flush(); await flush()
     expect(dispose).toHaveBeenCalledOnce()
   })
-  it('rejects a real JSON-RPC opening whose response identity does not match', async () => {
+  it('releases an unrelated Unix opening and rejects the original request with the wrong reader method', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'agentmux-metrics-corrupt-')), path = join(directory, 'control.sock')
-    const owner = createServer(socket => socket.once('data', () => socket.end(JSON.stringify({
-      ...opening('other-request')
-    }) + '\n')))
+    const released = vi.fn(), onFrame = vi.fn()
+    const owner = createServer(socket => socket.once('data', chunk => {
+      const request = JSON.parse(chunk.toString())
+      const unrelated = opening('other-request')
+      unrelated.result.subscriptionId = 'unrelated-reader'
+      const wrong = opening(request.id)
+      wrong.result.method = 'settings.appearance.watch'
+      void firstFrame(socket).then(released)
+      socket.write(JSON.stringify(unrelated) + '\n' + JSON.stringify(wrong) + '\n')
+    }))
     await new Promise<void>(resolve => owner.listen(path, resolve))
     cleanups.push(async () => { await new Promise<void>(resolve => owner.close(() => resolve())); await rm(directory, { recursive: true, force: true }) })
-    const result = await metricsWatch(path, { onFrame: vi.fn(), onEnd: vi.fn() })
+    const result = await metricsWatch(path, { onFrame, onEnd: vi.fn() })
       .then(subscription => { subscription.dispose(); return { opened: true, error: null } },
         error => ({ opened: false, error: error.code }))
     expect(result).toEqual({ opened: false, error: 'CONTROL_PROTOCOL_ERROR' })
+    expect(onFrame).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(released).toHaveBeenCalledExactlyOnceWith({
+      jsonrpc: '2.0', method: 'system.subscription.cancel', params: { subscriptionId: 'unrelated-reader' }
+    }))
   })
   it('ended consumer receives no same-chunk snapshots after cancelling in the actual attached callback', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'agentmux-metrics-cancel-')), path = join(directory, 'control.sock')
@@ -281,7 +292,8 @@ describe('public metrics Control owner', () => {
     if (kind === 'abort') controller.abort(); else if (kind === 'dispose') await client.dispose(); else await owner.stop()
     const outcome = await opening
     expect(outcome.opened).toBe(false)
-    expect(outcome.code).toBe(kind === 'stop' ? 'CONTROL_PROTOCOL_ERROR' : 'CONTROL_CANCELLED')
+    // The shared Unix carrier closed before any opening response arrived.
+    expect(outcome.code).toBe(kind === 'stop' ? 'CONTROL_CONNECTION_FAILED' : 'CONTROL_CANCELLED')
     settle({ dispose }); await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce())
     expect(initial).not.toHaveBeenCalled(); expect(events).not.toHaveBeenCalled()
   })
