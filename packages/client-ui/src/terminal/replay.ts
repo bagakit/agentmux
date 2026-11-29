@@ -50,10 +50,10 @@ export function* batchTerminalReplay(steps: Iterable<AgentMuxTerminalContinuatio
 let workChannel: MessageChannel | undefined
 let workPosted = false
 const pendingWork: Array<() => void> = []
-const hiddenCheckpoints = new Set<() => void>()
-let checkpointTurn = false
+const hiddenReplay = new Set<() => void>()
+let hiddenTurn = false
 
-/** A hidden seed can leave the wait early on reveal or disposal. The caller still owns its parser. */
+/** A hidden reader can leave the wait early on reveal or disposal. The caller still owns its parser. */
 export function yieldTerminalWork(hiddenUntil?: AbortSignal): Promise<void> {
   if (hiddenUntil?.aborted) return Promise.resolve()
   return new Promise((resolve) => {
@@ -62,22 +62,22 @@ export function yieldTerminalWork(hiddenUntil?: AbortSignal): Promise<void> {
       workChannel = channel
       channel.port1.onmessage = () => {
         // Alternate FIFO turns when both are busy. N background parsers can put
-        // at most one seed ahead of ordinary work, without waiting for a parser callback.
-        const checkpoint = hiddenCheckpoints.size > 0 && (checkpointTurn || !pendingWork.length)
-        checkpointTurn = !checkpoint
-        if (checkpoint) hiddenCheckpoints.values().next().value?.()
+        // at most one replay batch ahead of ordinary work, without waiting for a parser callback.
+        const runHidden = hiddenReplay.size > 0 && (hiddenTurn || !pendingWork.length)
+        hiddenTurn = !runHidden
+        if (runHidden) hiddenReplay.values().next().value?.()
         else pendingWork.shift()?.()
-        if (pendingWork.length || hiddenCheckpoints.size) channel.port2.postMessage(null)
+        if (pendingWork.length || hiddenReplay.size) channel.port2.postMessage(null)
         else workPosted = false
       }
     }
     if (hiddenUntil) {
       const resume = () => {
-        hiddenCheckpoints.delete(resume)
+        hiddenReplay.delete(resume)
         hiddenUntil.removeEventListener('abort', resume)
         resolve()
       }
-      hiddenCheckpoints.add(resume)
+      hiddenReplay.add(resume)
       hiddenUntil.addEventListener('abort', resume)
     } else pendingWork.push(resolve)
     // A message task avoids background timer throttling; reusing its ports avoids
