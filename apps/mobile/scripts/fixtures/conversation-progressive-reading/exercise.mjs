@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { ipcMain } from 'electron'
 import { exerciseProcessGap, exerciseTieredReading, tierGapScene } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
 import { beginAnchorSample } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/anchor-sample.mjs'
-import { appendRow } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/scene.mjs'
+import { appendRow, sceneRows } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/scene.mjs'
 import { connectAgentMuxRpc, AgentMuxError } from '@agentmux/core'
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const draft='保留这份移动端尚未发送的阅读反馈。'
@@ -55,6 +55,56 @@ function mobileLine(feed, body, action, ending) {
   return null
 }
 
+// Run in Chromium so the original DOM identities survive layout and input dispatch.
+function prepareProcessTap(current, next) {
+  const feed = document.querySelector('.mobile-conversation__reading')
+  const original = originalMobileSelection.body.closest('[data-native-record-id]')
+  const records = [...feed.querySelectorAll('[data-native-record-id]')]
+  const record = id => records.find(node => node.dataset.nativeRecordId === id)
+  if (!records.includes(original) || !current.includes(original.dataset.nativeRecordId)) throw Error('The copied original left the reading frame')
+  // A bounded window can start with an answer whose question and process precede the cut.
+  const partialHead = original === records[0] && original === record(current[1]) && !record(current[0])
+  const pair = partialHead ? next : current
+  const [question,answer] = pair.map(record)
+  if (!question || !answer || records[records.indexOf(question)+1] !== answer ||
+    (partialHead && question !== records[1]) || [question,answer].some(node => node.dataset.nativeSource !== original.dataset.nativeSource))
+    throw Error('Missing adjacent original question and answer for the selected process')
+  const headings = [...feed.querySelectorAll('[data-conversation-process-group] button.wf-head[aria-expanded="false"]')]
+    .filter(node => (question.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      (node.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING) && node.checkVisibility() && !node.closest('[inert]'))
+  if (headings.length !== 1) throw Error('The original reading frame must offer one reachable folded process for this turn')
+  const [button] = headings, group = button.closest('[data-conversation-process-group]').dataset.conversationProcessGroup
+  button.dataset.mobileProofProcess = 'true'
+  button.scrollIntoView({block:'center'})
+  return new Promise(resolve => {
+    let previous, stable = 0, frames = 0
+    function measure() {
+      const r = button.getBoundingClientRect(), bounds = feed.getBoundingClientRect()
+      const x = r.left+r.width/2, y = r.top+r.height/2
+      const hit = button.contains(document.elementFromPoint(x,y))
+      const mounted = [question,answer].every(node => node.isConnected &&
+        node.querySelector('.log-turn__body:not(.conversation-progressive-body__placeholder)')?.checkVisibility())
+      const layout = [r.left,r.top,r.width,r.height,feed.scrollTop,feed.scrollHeight,
+        question.getBoundingClientRect().top,answer.getBoundingClientRect().top]
+      const ready = mounted && hit && button.isConnected && !button.disabled && r.top >= bounds.top && r.bottom <= bounds.bottom
+      stable = !ready ? 0 : previous?.every((value,i) => value === layout[i]) ? stable+1 : 1
+      previous = layout
+      if (++frames < 240 && stable < 3) return requestAnimationFrame(measure)
+      const events = [], controller = new AbortController()
+      const observe = event => {
+        const {clientX,clientY} = event.changedTouches?.[0] ?? event
+        events.push({type:event.type,trusted:event.isTrusted===true,target:button.contains(event.target),
+          hit:button.contains(document.elementFromPoint(clientX,clientY)),x:clientX,y:clientY,top:button.getBoundingClientRect().top})
+      }
+      for (const type of ['touchstart','touchend','touchcancel','click'])
+        document.addEventListener(type,observe,{capture:true,passive:true,signal:controller.signal})
+      window.mobileProcessTap = {events,finish(){controller.abort();return events}}
+      resolve({pair,partialHead,group,frames,stable,mounted,hit,layout,x,y})
+    }
+    requestAnimationFrame(measure)
+  })
+}
+
 export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preload,appendDuringSelection,readingPattern=false,tiered=false}) {
   const mobile=setup.mobile??setup
   const result={passed:false,scene,phase,images:[],samples:[],operations:[],errors:[],boundary:'Actual MobileConversationSurface → original Hosted SDK → private IPC transport bridge → original authenticated HTTP RPC → shared Core and Run in private Chromium. No physical phone or Relay claim.'}
@@ -93,12 +143,15 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
   const until=async(code,label=code)=>{for(let i=0;i<240;i++){const result=await read(code);if(result)return result;await pause(35)}throw Error('Original Mobile condition absent: '+label)}
   const sample=async name=>{await pause(80);const state=await read(`(()=>{const feed=document.querySelector('.mobile-conversation__reading'),bounds=feed.getBoundingClientRect();return {facts:mobileReading.facts(),nodes:feed.querySelectorAll('*').length,bodies:feed.querySelectorAll('.log-turn__body:not(.conversation-progressive-body__placeholder)').length,markdown:feed.querySelectorAll('[data-markdown-root],.md-paragraph').length,scroll:{top:feed.scrollTop,height:feed.scrollHeight,client:feed.clientHeight},visible:[...feed.querySelectorAll('[data-native-record-id]')].filter(n=>{const r=n.getBoundingClientRect();return r.bottom>bounds.top&&r.top<bounds.bottom}).map(n=>n.getAttribute('data-native-record-id')),editor:document.querySelector('[contenteditable=true]')?.textContent,overflow:document.querySelector('.mobile-app').scrollWidth>document.querySelector('.mobile-app').clientWidth}})()`);result.samples.push({name,...state});return state}
   const capture=async name=>{const file=`${scene}-${phase}-mobile-${name}.png`;await writeFile(join(evidence,file),(await win.webContents.capturePage()).toPNG());result.images.push(file)}
+  const touchAt=async point=>{
+    await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y,radiusX:1,radiusY:1,force:1,id:1}]})
+    await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  }
   const tap=async (selector,block='nearest')=>{
     await read(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({block:${JSON.stringify(block)}})`)
     const point=await until(`(()=>{const node=document.querySelector(${JSON.stringify(selector)});if(!node)return null;const r=node.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;const hit=document.elementFromPoint(x,y);return hit===node||node.contains(hit)?{x,y,disabled:!!node.disabled}:null})()`, 'The original control accepts a native hit: '+selector)
     assert.equal(point.disabled,false)
-    await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:point.x,y:point.y,radiusX:1,radiusY:1,force:1,id:1}]})
-    await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await pause(90)
+    await touchAt(point);await pause(90)
     result.operations.push({type:'tap',selector})
   }
   const button=async label=>{const id=await read(`(()=>{const n=[...document.querySelectorAll('.mobile-conversation button')].find(n=>n.getClientRects().length&&(n.textContent.trim()===${JSON.stringify(label)}||n.getAttribute('aria-label')===${JSON.stringify(label)}));if(!n)throw Error('Original named button absent: '+${JSON.stringify(label)});n.dataset.mobileProofControl='active';return '[data-mobile-proof-control=active]'})()`);try{await tap(id)}finally{await read(`document.querySelector('[data-mobile-proof-control=active]')?.removeAttribute('data-mobile-proof-control')`)}}
@@ -284,14 +337,25 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     await tap('[data-mobile-proof-copy=true]')
     await until(`mobileReading.facts().copies.length===${copiesBefore}+1&&document.querySelector('[data-mobile-proof-copy-menu=true]')?.getAttribute('aria-expanded')==='false'`,'The original menu closes and confirms one copy')
     const copied=await read('mobileReading.facts().copies.at(-1)');assert.ok(copied.includes(selected.text));result.operations.push({type:'copy',characters:copied.length,selectedOriginalIncluded:true,privateClipboardSink:true})
-    const group=await read(`(()=>{
-      const feed=document.querySelector('.mobile-conversation__reading');
-      const heading=[...feed.querySelectorAll('.wf-head[aria-expanded="false"]')].find(node=>node.checkVisibility()&&!node.closest('[inert]'));
-      if(!heading)return false;
-      heading.dataset.mobileProofProcess='true';return true;
-    })()`)
-    assert.equal(group,true,'The original reading frame offers a reachable folded process')
-    await tap('[data-mobile-proof-process=true]','center')
+    const turns=new Map()
+    for(const {payload} of sceneRows(scene)) if(payload.type==='message'){
+      const turn=payload.internal_chat_message_metadata_passthrough.turn_id
+      if(!turns.has(turn))turns.set(turn,[])
+      turns.get(turn).push(payload.id)
+    }
+    const pairs=[...turns.values()],index=pairs.findIndex(pair=>pair.includes(selected.recordId))
+    assert.ok(index>=0,'The copied original belongs to the controlled native conversation')
+    const processTap={type:'tap',selector:'[data-mobile-proof-process=true]',original:pairs[index]}
+    result.operations.push(processTap)
+    const point=await read(`(${prepareProcessTap})(${JSON.stringify(pairs[index])},${JSON.stringify(pairs[index+1])})`)
+    processTap.point=point
+    try {
+      assert.ok(point.group&&point.stable>=3,'The original folded process and its bodies settle with the exact hit')
+      await touchAt(point)
+      await until(`mobileProcessTap.events.some(event=>event.type==='click'||event.type==='touchcancel')`,'The original touch delivers its click')
+    } finally { processTap.events=await read('mobileProcessTap.finish()') }
+    assert.deepEqual(processTap.events.map(event=>event.type),['touchstart','touchend','click'])
+    assert.ok(processTap.events.every(event=>event.trusted&&event.target&&event.hit),'Every native event hits the original process button')
     await until(`document.querySelector('[data-mobile-proof-process=true]')?.getAttribute('aria-expanded')==='true'`,'A native touch opens the original process')
     await sample('expanded-process');await capture('expanded-process')
     await tap('.mobile-reading-latest')
