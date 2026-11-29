@@ -198,9 +198,9 @@ it('imports exact offline SQLite evidence and restores only the original retired
   const text = 'original synthetic body', id = 'original-input', plan = { kind: 'render-then-submit' as const, payload: text, renderedText: text, submit: '\r' }, start = 10
   const phase = (name: 'payload' | 'submit', data: string, offset: number) => ({ operationId: terminalPromptPhaseOperationIdentity(one, id, name, data), inputByteRange: { startByte: offset, endByte: offset + Buffer.byteLength(data) }, acknowledged: true })
   const payload = phase('payload', text, start), submit = phase('submit', '\r', payload.inputByteRange.endByte)
-  const record: AgentPromptSubmissionRecord = { agentSessionId: one.agentSessionId, run: one.run, admission: { operationId: payload.operationId, submissionId: id, startByte: start, endByte: submit.inputByteRange.endByte, acknowledged: true,
+  const record = { agentSessionId: one.agentSessionId, run: one.run, admission: { operationId: payload.operationId, submissionId: id, startByte: start, endByte: submit.inputByteRange.endByte, acknowledged: true,
     inputKey: { kind: 'prompt', agentSessionId: one.agentSessionId, expectedRun: one.run, submissionId: id }, intent: { run: one.run, ownerInstanceId: 'synthetic-runtime', prompt: text, plan, message: { userContent: text }, execution: 'immediate' } },
-    terminalPromptSubmission: { run: one.run, submissionId: id, promptDigest: createHash('sha256').update(text).digest('base64url'), outputCursorBytes: 1, payload, submit } }
+    terminalPromptSubmission: { run: one.run, submissionId: id, promptDigest: createHash('sha256').update(text).digest('base64url'), outputCursorBytes: 1, payload, submit } } satisfies AgentPromptSubmissionRecord
   await source.compareAndSwap(null, { ...one, promptCompletionAdmission: record.admission, terminalPromptSubmission: record.terminalPromptSubmission })
   await target.compareAndSwap(null, { ...one, promptCompletionAdmission: record.admission })
   const reservation = { kind: 'stop' as const, agentSessionId: one.agentSessionId, expectedRun: one.run, reservationId: 'original-stop', ownerId: 'test-owner', ownerPid: process.pid, expiresAt: Date.now() + 30000, operationId: 'original-stop', stopOperation: { daemonInstance: 'no-runtime', operationKey: 'original-stop', runId: one.run.runId } }

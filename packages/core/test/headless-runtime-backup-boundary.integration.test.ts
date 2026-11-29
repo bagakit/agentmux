@@ -94,8 +94,7 @@ describe('Headless backup boundary', () => {
     expect(snapshots[0]!.run.runId).toBe(session.run.runId)
     await client.submitAgentPrompt({ ...agentPromptCondition(client.agentSession(session.agentSessionId)), agentSessionId: session.agentSessionId,
       operationId: 'same-agent-after-owner-restart', prompt: 'same-agent-after-restart' })
-    await until(() => events.filter(value => value.type === 'terminal-output' && value.run.runId === session.run.runId)
-      .map(value => value.data).join(''), value => value.includes('same-agent-after-restart'), 'restored same Run input/output')
+    await until(() => events.flatMap(value => value.type === 'terminal-output' && value.run.runId === session.run.runId ? [value.data] : []).join(''), value => value.includes('same-agent-after-restart'), 'restored same Run input/output')
     await client.stopAgent(session.agentSessionId, session.run)
     if (!breakDestination) await expect(lstat(recovery)).rejects.toMatchObject({ code: 'ENOENT' })
   }, 120_000)

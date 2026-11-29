@@ -1296,22 +1296,24 @@ it('captures a first dirty notification even when its deadline falls inside a ma
   const path = await root(), file = join(path, 'draft')
   await writeFile(file, 'manual cut')
   const source = fileSource('draft', file), recovery = owner(path, [source])
-  const copied = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
+  let copied!: () => void, resume!: () => void
+  const ready = new Promise<void>(resolve => { copied = resolve })
+  const held = new Promise<void>(resolve => { resume = resolve })
   const capture = source.capture.getMockImplementation()!
   source.capture.mockImplementationOnce(async output => {
     const original = await capture(output)
-    copied.resolve()
-    await resume.promise
+    copied()
+    await held
     return original
   })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
   try {
     const manual = recovery.capture()
-    await copied.promise
+    await ready
     await writeFile(file, 'draft during backup')
     recovery.changed('draft')
     vi.advanceTimersByTime(30_000)
-    resume.resolve()
+    resume()
     const first = await manual
     expect(recovery.status().pending).toBe(true)
     vi.advanceTimersByTime(30_000)
@@ -1324,5 +1326,5 @@ it('captures a first dirty notification even when its deadline falls inside a ma
     expect(await bytes(first.generationId)).toBe('manual cut')
     expect(await bytes(last.generationId)).toBe('draft during backup')
     expect(recovery.status().pending).toBe(false)
-  } finally { resume.resolve(); vi.useRealTimers() }
+  } finally { resume(); vi.useRealTimers() }
 })
