@@ -22,8 +22,10 @@ const renderer = vi.hoisted(() => {
     nullCell!: IBufferCell
     _core?: { _oscLinkService: { getLinkData(id: number): { uri: string } | undefined } }
     provider?: ILinkProvider
-    selectionChanged = () => {}
-    scrolled = () => {}
+    readonly selectionListeners = new Set<() => void>()
+    readonly scrollListeners = new Set<() => void>()
+    selectionChanged() { this.selectionListeners.forEach(listener => listener()) }
+    scrolled() { this.scrollListeners.forEach(listener => listener()) }
     data = (_data: string) => {}
     userInput = () => {}
     modes = { mouseTrackingMode: 'none' }
@@ -32,8 +34,14 @@ const renderer = vi.hoisted(() => {
     loadAddon() {}
     open(root: HTMLElement) { this.element = root; root.innerHTML = '<div class="xterm-screen"></div>' }
     registerLinkProvider(provider: ILinkProvider) { this.provider = provider; return disposable() }
-    onSelectionChange(callback: () => void) { this.selectionChanged = callback; return disposable() }
-    onScroll(callback: () => void) { this.scrolled = callback; return disposable() }
+    onSelectionChange = vi.fn((callback: () => void) => {
+      this.selectionListeners.add(callback)
+      return { dispose: () => this.selectionListeners.delete(callback) }
+    })
+    onScroll = vi.fn((callback: () => void) => {
+      this.scrollListeners.add(callback)
+      return { dispose: () => this.scrollListeners.delete(callback) }
+    })
     onRender() { return disposable() }
     onData(callback: (data: string) => void) { this.data = callback; return disposable() }
     onUserInput(callback: () => void) { this.userInput = callback; return disposable() }
@@ -883,6 +891,57 @@ describe('mounted Terminal link exits', () => {
 })
 
 describe('mounted passive link readout', () => {
+  function expectPreviewListeners(active: boolean) {
+    expect([terminal.selectionListeners.size, terminal.scrollListeners.size]).toEqual(active ? [1, 1] : [0, 0])
+    expect(terminalResourceOwnerCounts().terminalListeners).toBe(active ? 10 : 8)
+  }
+
+  it('keeps idle selection and scroll subscriptions at zero across live writes and retained views', async () => {
+    const dataBytes = Uint8Array.of(65)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+      for (let startByte = 0; startByte < 32; startByte++) {
+        receive({ type: 'core', hostId: session.hostId, event: { type: 'terminal-output', run: session.control.run,
+          dataBytes, evidence: { source: 'terminal-output', observedAt: _tailFixtureEpoch(0, 0, 2), run: session.control.run,
+            outputByteRange: { startByte, endByte: startByte + 1 } } } })
+        await vi.advanceTimersByTimeAsync(50)
+      }
+    })
+    expect(terminal.write).toHaveBeenCalledTimes(32)
+    expectPreviewListeners(false)
+    await act(async () => root.render(<>
+      <TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={origin} autoFocus={false} />
+      {Array.from({ length: 7 }, (_, index) =>
+        <TerminalView key={index} session={session} themeId="graphite" visible={false}
+          interactiveResize={false} linkOrigin={{ ...origin, regionId: `retained-region-${index}` }} autoFocus={false} />
+      )}
+    </>))
+    expect(renderer.Terminal.instances).toHaveLength(8)
+    for (const view of renderer.Terminal.instances) {
+      expect(view.onSelectionChange).not.toHaveBeenCalled()
+      expect(view.onScroll).not.toHaveBeenCalled()
+    }
+    expect(terminalResourceOwnerCounts().terminalListeners).toBe(8 * 8)
+  })
+
+  it('releases rejected and superseded hover listeners without letting late callbacks cancel the next preview', async () => {
+    const hover = (name: string) => web.callbacks.hover(new MouseEvent('mousemove', { clientY: 80 }), 'https://example.test/' + name)
+    await act(async () => { hover('rejected') })
+    expectPreviewListeners(true)
+    terminal.selection = 'selected before the delay'
+    await act(async () => { vi.advanceTimersByTime(350) })
+    expectPreviewListeners(false)
+    expect(element.querySelector('[role="tooltip"]')).toBeNull()
+    terminal.selection = ''
+    await act(async () => { hover('old') })
+    const [oldScroll] = terminal.scrollListeners, [oldSelection] = terminal.selectionListeners
+    await act(async () => { hover('next'); oldScroll!(); vi.advanceTimersByTime(350); oldSelection!() })
+    expectPreviewListeners(true)
+    expect(element.querySelector('[role="tooltip"]')?.textContent).toContain('https://example.test/next')
+    await act(async () => { terminal.scrolled() })
+    expectPreviewListeners(false)
+    expect(element.querySelector('[role="tooltip"]')).toBeNull()
+  })
   it('delays a stable edge readout away from the link, without changing grid or input', async () => {
     await act(async () => { web.callbacks.hover(new MouseEvent('mousemove', { clientX: 50, clientY: 80 }), 'https://example.test/path') })
     await act(async () => { vi.advanceTimersByTime(100) })
@@ -932,12 +991,14 @@ describe('mounted passive link readout', () => {
     expect(vi.getTimerCount()).toBeGreaterThan(0)
     await act(async () => { root.unmount() })
     expect(vi.getTimerCount()).toBe(0)
+    expect([terminal.selectionListeners.size, terminal.scrollListeners.size]).toEqual([0, 0])
     expect(terminal.dispose).toHaveBeenCalledOnce()
   })
   it('suppresses a readout over real dense corner cells without changing the link exit or grid', async () => {
     await installCells(Array.from({ length: 24 }, (_, y) => `history ${y} src/example.ts`).join('\r\n'))
     await act(async () => { web.callbacks.hover(new MouseEvent('mousemove', { clientX: 50, clientY: 80 }), 'https://example.test/path'); vi.advanceTimersByTime(500) })
     expect(element.querySelector('[role="tooltip"]')).toBeNull()
+    expectPreviewListeners(false)
     expect(terminal.cellLines).toHaveLength(24)
     expect(terminal.cellLines[23]!.getCell(0)!.getChars()).toBe('h')
     await act(async () => web.activate(new MouseEvent('mouseup', { metaKey: true }), 'https://example.test/path'))
@@ -959,6 +1020,7 @@ describe('mounted passive link readout', () => {
       await vi.advanceTimersByTimeAsync(50)
     })
     expect(terminal.write).toHaveBeenCalledOnce(); expect(complete).toBeTypeOf('function')
+    expectPreviewListeners(false)
     expect(element.querySelector('[role="tooltip"]')).toBeNull()
     await act(async () => { web.callbacks.hover(new MouseEvent('mousemove', { clientX: 50, clientY: 80 }), 'https://example.test/path'); vi.advanceTimersByTime(500) })
     expect(element.querySelector('[role="tooltip"]')).toBeNull()
@@ -967,9 +1029,10 @@ describe('mounted passive link readout', () => {
     expect(element.querySelector<HTMLElement>('[role="tooltip"]')?.style.visibility).toBe('visible')
     expect(renderer.Terminal.instances).toEqual([terminal])
   })
-  it('a disposed owner with an unresolved write cannot suppress or clear the new Terminal owner readout', async () => {
+  it.each(['remount', 'Run change'] as const)('late writes and link callbacks cannot clear a new preview after a %s', async mode => {
     let completeOldWrite!: () => void
     const oldTerminal = terminal
+    const retired = oldTerminal.options.linkHandler!
     oldTerminal.write.mockImplementation((_data, callback) => { completeOldWrite = callback })
     const dataBytes = new TextEncoder().encode('pending old bytes')
     await act(async () => {
@@ -979,7 +1042,16 @@ describe('mounted passive link readout', () => {
       await vi.advanceTimersByTimeAsync(50)
     })
     expect(oldTerminal.write).toHaveBeenCalledOnce(); expect(completeOldWrite).toBeTypeOf('function')
-    await act(async () => { root.render(<TerminalView key="replacement-owner" session={session} themeId="graphite" interactiveResize={false} linkOrigin={origin} autoFocus={false} />) })
+    const replacement = mode === 'remount' ? session : { ...session, control: {
+      ...session.control, runId: 'replacement-run', run: { runId: 'replacement-run' }
+    } }
+    vi.mocked(api.sessions.attach).mockResolvedValueOnce({
+      attachmentId: 'replacement-attachment', session: replacement,
+      terminal: { type: 'unavailable', reason: 'source_gap' }, replay: [], resizeRevision: 0,
+      currentSize: { cols: 80, rows: 24 }, gap: null
+    })
+    await act(async () => { root.render(<TerminalView key={mode === 'remount' ? 'replacement-owner' : undefined}
+      session={replacement} themeId="graphite" interactiveResize={false} linkOrigin={origin} autoFocus={false} />) })
     expect(oldTerminal.dispose).toHaveBeenCalledOnce(); expect(renderer.Terminal.instances).toHaveLength(2)
     terminal = renderer.Terminal.instances[1]!
     await installCells('new owner')
@@ -987,7 +1059,15 @@ describe('mounted passive link readout', () => {
     const readout = element.querySelector<HTMLElement>('[role="tooltip"]')!
     expect(readout?.style.visibility).toBe('visible'); expect(readout.textContent).toContain('https://example.test/new')
     // Real xterm disposal may drop this callback forever. If it arrives, it still belongs to the old owner.
-    await act(async () => { completeOldWrite(); await vi.advanceTimersByTimeAsync(1) })
+    await act(async () => {
+      completeOldWrite()
+      await vi.advanceTimersByTimeAsync(1)
+      retired.leave!(new MouseEvent('mouseleave'), '', range)
+      retired.hover!(new MouseEvent('mousemove', { clientY: 80 }), 'https://example.test/old', range)
+      vi.advanceTimersByTime(500)
+    })
+    expect(oldTerminal.onScroll).not.toHaveBeenCalled()
+    expectPreviewListeners(true)
     expect(element.querySelector('[role="tooltip"]')).toBe(readout)
     expect(readout.style.visibility).toBe('visible')
   })
@@ -995,6 +1075,7 @@ describe('mounted passive link readout', () => {
     it(`${action} clears both shown readout and pending hover`, async () => {
       for (const shown of [false, true]) {
         await act(async () => { web.callbacks.hover(new MouseEvent('mousemove', { clientX: 50, clientY: 80 }), 'https://example.test/path'); if (shown) vi.advanceTimersByTime(500) })
+        expectPreviewListeners(true)
         if (shown) expect(element.querySelector('[role="tooltip"]')).not.toBeNull()
         await act(async () => {
           if (action === 'leave') web.callbacks.leave()
@@ -1008,6 +1089,7 @@ describe('mounted passive link readout', () => {
           vi.advanceTimersByTime(500)
         })
         expect(element.querySelector('[role="tooltip"]')).toBeNull()
+        expectPreviewListeners(false)
         terminal.selection = ''
         if (action === 'hide') await act(async () => { root.render(<TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={origin} visible autoFocus={false} />) })
         if (action === 'font') await act(async () => { root.render(<TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={origin} autoFocus={false} />) })

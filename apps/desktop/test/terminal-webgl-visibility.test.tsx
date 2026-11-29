@@ -433,13 +433,13 @@ it('releases only the GPU when hidden, parses ordered hidden bytes, and refreshe
   expect(fixture.webgl).toHaveLength(1)
   const terminal = fixture.terminals[0]!
   const first = fixture.webgl[0]!
-  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 3, terminalListeners: 10 })
+  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 3, terminalListeners: 8 })
   expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalWebglAddons: 1, terminalWebglAddonViews: 1 })
 
   await render(false)
   expect(first.disposed).toHaveBeenCalledOnce()
   expect(first.contextLossDisposed).toHaveBeenCalledOnce()
-  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 2, terminalListeners: 10 })
+  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 2, terminalListeners: 8 })
   expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalWebglAddons: 0, terminalWebglAddonViews: 0 })
   // Split an ANSI parser sequence across separate hidden writes, in byte order.
   await hiddenOutput('\u001b[3', 7)
@@ -726,7 +726,7 @@ it('mounts an initially hidden terminal without allocating a GPU context or obse
   expect(fixture.webgl).toHaveLength(0)
   expect(observe).not.toHaveBeenCalled()
   expect(fixture.attach).toHaveBeenCalledExactlyOnceWith(session.control, 0)
-  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 2, terminalListeners: 10 })
+  expect(terminalResourceOwnerCounts()).toEqual({ terminalViews: 1, terminalAddons: 2, terminalListeners: 8 })
   expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalWebglAddons: 0, terminalWebglAddonViews: 0 })
   await render(true)
   expect(fixture.terminals).toHaveLength(1)
@@ -1409,7 +1409,7 @@ it.each(['reading', 'latest', 'later wheel', 'later pointer', 'later key', 'late
     child.body.append(child.adoptNode(rootContainer));currentDocument=child
     await act(async()=>root!.render(tree()))
     expect(terminal.buffer.active.viewportY).toBe(originalLine)
-    expect(terminalResourceOwnerCounts()).toEqual({terminalViews:1,terminalAddons:3,terminalListeners:10})
+    expect(terminalResourceOwnerCounts()).toEqual({terminalViews:1,terminalAddons:3,terminalListeners:8})
     expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalWebglAddons: 1, terminalWebglAddonViews: 1 })
     if(mode.startsWith('later ')){
       terminal.scrollToLine(75)
