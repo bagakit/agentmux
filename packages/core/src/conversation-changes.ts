@@ -252,7 +252,8 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
   if (detailGaps) envelope.coverage = envelope.coverage.map(source => source.source.kind === 'captured'
     ? immutablePageValue({ ...source, gaps: [...detailGaps, ...source.gaps] }) : source)
   const snapshot = Object.freeze({ ...(validated ? envelope : immutablePageValue(envelope)), units: Object.freeze(units), ...(outline ? { outline: Object.freeze(outline.map(row => Object.freeze(row))) } : {}) })
-  acceptedSnapshots.add(snapshot)
+  const projected = relative && base && acceptedSnapshots.get(base)?.projected
+  acceptedSnapshots.set(snapshot, projected ? { base: projected } : {})
   return { kind: 'complete', snapshot }
 }
 

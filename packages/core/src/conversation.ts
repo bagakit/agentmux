@@ -133,6 +133,7 @@ type WindowContribution = {
   record: AgentConversationRecord
   input: ConversationInputEntity | undefined
   sourceUsers?: (AgentSessionUserMessage | undefined)[]
+  originalInputOnly?: boolean
   originals?: AgentConversationRecord[]
 }
 const windowContributions = new WeakMap<ConversationUnit, WindowContribution>()
@@ -165,6 +166,11 @@ export function projectConversationWindow(snapshot: ConversationWindowSnapshot) 
   }
   const accepted = acceptedSnapshots.has(snapshot)
   const scope = JSON.stringify([snapshot.hostId, snapshot.sourceHostId, snapshot.agentSessionId, snapshot.scope.sources])
+  const owner = acceptedSnapshots.get(snapshot)
+  const preceding = owner?.projected ?? owner?.base
+  const prior = preceding?.scope === scope ? preceding : undefined
+  const sequence = snapshot.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')?.sequence
+  let previous = prior?.inputs.deref()
   const readings = units.map(unit => {
     const cached = accepted && windowContributions.get(unit)
     return cached && cached.scope === scope ? cached : undefined
@@ -172,9 +178,21 @@ export function projectConversationWindow(snapshot: ConversationWindowSnapshot) 
   const fresh = units.flatMap((unit, index) => readings[index] ? [] : unit.records.filter(isCompleteConversationRecord))
   const input = { agentSessionId: snapshot.agentSessionId, routeHostId: snapshot.hostId,
     ...(historyPage ? { historyPage: { ...historyPage, source: { ...historyPage.source }, items: fresh.flatMap(r => r.original.kind === 'native' ? [r.original.item] : []) } } : {}),
-    timeline: { ...captured, items: fresh.flatMap(r => r.original.kind === 'captured' ? [r.original.item] : []) } }
+    timeline: { ...captured, items: fresh.flatMap(record => {
+      if (record.original.kind !== 'captured') return []
+      const { item } = record.original
+      // A non-user record absent from this window may replace a queried input.
+      // Only a proven first append or adjacent non-user update rules that out.
+      if (previous && item.kind !== 'user_message' &&
+        !(record.order.kind === 'captured-stream' && record.order.firstSequence === sequence)) {
+        const before = prior?.records.deref()?.get(record.id)?.original
+        if (prior?.sequence === undefined || sequence !== prior.sequence + 1 ||
+          before?.kind !== 'captured' || before.item.kind === 'user_message') previous = undefined
+      }
+      return [item]
+    }) } }
   const adapter = createConversationRecordAdapter(input, timeline, 'reading')
-  const inputs: ConversationInputEntity[] = []
+  let inputs = previous ?? [], count = 0, complete = true
   const projected: AgentConversationRecord[] = units.map((unit, index) => {
     if (unit.records.every(isCompleteConversationRecord)) {
       let reading = readings[index]
@@ -184,14 +202,22 @@ export function projectConversationWindow(snapshot: ConversationWindowSnapshot) 
         // A joined event may have additional raw input authors or triggers.
         readings[index] = reading
         if (accepted) {
-          if (unit.records.length > 1) reading.sourceUsers = unit.records.map(adapter.userFor)
+          if (unit.records.length > 1) {
+            reading.sourceUsers = unit.records.map(adapter.userFor)
+            if (!reading.input && reading.sourceUsers.some(Boolean)) reading.originalInputOnly = true
+          }
           freezeProjection(record); freezeProjection(reading.input)
           windowContributions.set(unit, reading)
         }
       }
-      if (reading.input) inputs.push(reading.input)
+      if (reading.input) {
+        if (inputs === previous && inputs[count] !== reading.input) inputs = inputs.slice(0, count)
+        if (inputs !== previous) inputs.push(reading.input)
+        count++
+      } else if (reading.originalInputOnly) complete = false
       return reading.record
     }
+    if (unit.records.some(record => isCompleteConversationRecord(record) && adapter.userFor(record))) complete = false
     const deferred = unit.records.filter((record): record is ConversationDeferredRecord => !isCompleteConversationRecord(record))
     const primary = deferred.find(record => record.id === unit.event.anchorId) ?? deferred[0]!
     const header = primary.original.item, reference = primary.reference!
@@ -202,6 +228,12 @@ export function projectConversationWindow(snapshot: ConversationWindowSnapshot) 
       author: unit.event.author, role: unit.event.role, event: unit.event, records: [], original: primary.original,
       deferred: { records: deferred, frontier: snapshot.window.checkpoint } }
   })
+  if (inputs.length !== count || !complete && inputs === previous) inputs = inputs.slice(0, count)
+  if (owner) {
+    delete owner.base
+    Object.freeze(inputs)
+    if (complete) owner.projected = { scope, sequence, inputs: new WeakRef(inputs), records: new WeakRef(adapter.records) }
+  }
   let originals: AgentConversationRecord[] | undefined
   return {
     timeline, records: projected,
@@ -288,7 +320,7 @@ function createConversationRecordAdapter<Event extends ConversationEventFacts>(i
       record.original.kind === 'native' ? record.original.item.contentParts : parts(sourceSlots.get(record.id) ?? []),
       undefined, undefined, sourceUsers?.[index]))
   }
-  return { userFor, adaptOriginals, adaptEvent }
+  return { userFor, adaptOriginals, adaptEvent, records }
 }
 
 function conversationInputEntity<Event extends ConversationEventFacts>(record: AdaptedConversationRecord<Event>): AdaptedConversationInput<Event> | undefined {
