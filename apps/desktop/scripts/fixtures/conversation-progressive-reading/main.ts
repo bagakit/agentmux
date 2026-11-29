@@ -598,6 +598,13 @@ app.whenReady().then(async () => {
         if(stable>=12)return resolve(true);if(++frames>600)return reject(new Error('Reading viewport did not settle'));
         requestAnimationFrame(check)}requestAnimationFrame(check);
     })`)
+    result.earlierClearance = await read(`(() => {
+      const feed = document.querySelector('.activity-feed')
+      const jump = document.querySelector('.activity-feed__jump')
+      return jump && { bottom: feed.getBoundingClientRect().bottom, top: jump.getBoundingClientRect().top }
+    })()`)
+    assert.ok(result.earlierClearance && result.earlierClearance.bottom <= result.earlierClearance.top,
+      'The latest button stays outside the readable viewport while browsing earlier messages')
     await sample('settled-earlier')
     await shot('earlier')
     // Exercise a selection on a retained page and, on restart, one at the live
