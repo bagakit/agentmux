@@ -13,6 +13,7 @@ FileDocument 的可选 readIdentity 仅保该份正文的原 Native 读取来源
 | 初始 raw Terminal 创建 admission 与既有 recovery 意图 | Core 原 Terminal recovery owner | 私有原 preparation、Runtime 与同 key 耐久 admission；Native Run 事实仍归 ctxmux，行为沿[Session 恢复](session-recovery.md#重启后的-tabregion-与-session-恢复) |
 | Space、Zone、Tab、Group、Region、拓扑与绑定 | Core Spatial | 与前端无关的原空间图 |
 | Desktop 草稿、待发送意图、未保存编辑内容、选择与界面偏好 | Desktop 宿主 | 本地持久文件或数据库；Renderer 负责编辑、投影与保存请求 |
+| 外部浏览器分享身份和撤权事实 | Desktop 外部浏览器桥 | 按原授权保存有限分组，单项变化只提交所在分组。未读到的分组保留，沿原目标发现重读，重开仍需原授权与文档确认。 |
 | 可从上述原事实重新构造的索引、DOM 与渲染缓存 | 对应消费者 | 可丢弃缓存，不承诺作为唯一恢复来源 |
 
 草稿、队列和未保存编辑内容属于用户数据；用户尚未点击发送或保存文件，不代表可以丢弃其工作。客户端意图不冒充 Core 已接受输入，恢复该意图也不授权投递。通用 Core 不依赖 Desktop 的数据结构、Electron 或 Renderer。
