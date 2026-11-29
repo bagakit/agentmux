@@ -11,7 +11,7 @@ import { AgentMuxFileAgentSessionStore, AgentMuxMemoryAgentSessionStore, loadAge
 import type { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import type { AgentPromptSubmissionCoordinator } from '../src/prompt-submission.js'
 import type { AgentScreenEvidenceStore } from '../src/screen-evidence.js'
-import type { CtxmuxAdapterRun } from '../src/ctxmux-run-adapter.js'
+import type { CtxmuxAdapterInputChannel, CtxmuxAdapterRun } from '../src/ctxmux-run-adapter.js'
 import type { AgentMuxClientEvent, AgentMuxStoredAgentSession } from '../src/types.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
@@ -37,10 +37,19 @@ type Internals = {
     isConnected(): boolean
     identity(): { daemonInstanceId: string }
     status(runId: string): Promise<CtxmuxAdapterRun>
+    openInput(runId: string): Promise<CtxmuxAdapterInputChannel>
     input(runId: string, input: Input): Promise<Ack>
   }
   promptSubmission: AgentPromptSubmissionCoordinator
   screenEvidence: AgentScreenEvidenceStore
+}
+
+function expectPreparationRefusal(error: unknown, cause: string) {
+  expect(error).toMatchObject({
+    code: 'AGENT_PROMPT_PREPARATION_FAILED',
+    controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
+  })
+  expect(JSON.parse((error as Error & { detail: string }).detail)).toMatchObject({ code: cause })
 }
 
 function deferred() {
@@ -77,7 +86,6 @@ async function fixture(singlePhase = false, durable = false) {
   const accepted = new Map<string, Ack>()
   const writes: Array<{ runId: string } & Input> = []
   let beforeStatus: (() => Promise<void>) | undefined
-  let beforeAck: (() => Promise<void>) | undefined
   const run = (runId: string): CtxmuxAdapterRun => ({
     nativeService: null,
     runId, lifecycleOperationId: null, program: 'codex', args: [], workspacePath: fixturePath("repo"),
@@ -106,7 +114,6 @@ async function fixture(singlePhase = false, durable = false) {
       cursors.set(runId, endByte)
       const receipt = { run: run(runId), appliedByteRange: { startByte: input.expectedByte, endByte } }
       accepted.set(key, receipt)
-      await beforeAck?.()
       return receipt
     }
     vi.spyOn(inner.screenEvidence, 'wait').mockResolvedValue(1)
@@ -123,8 +130,7 @@ async function fixture(singlePhase = false, durable = false) {
   }
   const input = { ...agentPromptCondition(current.client.agentSession('bound-agent')), agentSessionId: 'bound-agent', expectedRun: { runId: 'original-run' }, operationId: 'bound-operation', prompt: 'hello' }
   return { ...current, store, run, writes, input, replace, freshClient: setup,
-    beforeStatus: (callback?: () => Promise<void>) => { beforeStatus = callback },
-    beforeAck: (callback?: () => Promise<void>) => { beforeAck = callback } }
+    beforeStatus: (callback?: () => Promise<void>) => { beforeStatus = callback } }
 }
 
 describe('conditional exact Run prompt admission', () => {
@@ -202,12 +208,20 @@ describe('conditional exact Run prompt admission', () => {
     const h = await fixture()
     const acknowledged = deferred()
     const release = deferred()
-    h.beforeAck(async () => { acknowledged.resolve(); await release.promise })
+    h.inner.kernel.openInput = async runId => ({
+      run: h.run(runId),
+      waitWritable: async () => {},
+      async input(data) {
+        const receipt = await h.inner.kernel.input(runId, { data, operationId: 'raw', expectedByte: 0 })
+        acknowledged.resolve()
+        await release.promise
+        return receipt
+      }
+    })
     const first = h.client.writeAgent({ agentSessionId: 'bound-agent', expectedRun: h.client.agentSession('bound-agent').run, data: 'x', source: 'user' })
-    await acknowledged.promise
+    await expect(Promise.race([acknowledged.promise, first])).resolves.toBeUndefined()
     const second = h.client.submitAgentPrompt(h.input).then(() => null, (error: unknown) => error)
     await h.replace()
-    h.beforeAck()
     release.resolve()
     await expect(first).resolves.toMatchObject({ runId: 'original-run', acceptedThroughByte: 1 })
     expect(await second).toMatchObject({ code: 'STALE_AGENT_SESSION' })
@@ -327,7 +341,7 @@ describe('saved future-message admission', () => {
     const saved = (await h.client.readAgentFuturePromptIntent('bound-agent', 'schedule-split'))!
     const rejected = await h.client.submitAgentPrompt({ ...h.input, prompt: saved.prompt, expectedInputByte: 0, expectedFutureIntent: { intentId: 'schedule-split', occurrenceAt: 1000 } }).then(() => undefined, error => error)
     expect(h.writes).toEqual([])
-    expect(rejected).toMatchObject({ code: 'AGENT_FUTURE_INTENT_CHANGED' })
+    expectPreparationRefusal(rejected, 'AGENT_FUTURE_INTENT_CHANGED')
     expect(await h.client.readAgentFuturePromptIntent('bound-agent', 'schedule-split')).not.toHaveProperty('lastOccurrenceAt')
   })
   it.each([false, true])('persists exact future intent through the production client and admits each occurrence once (durable=%s)', async durable => {
@@ -351,7 +365,7 @@ describe('saved future-message admission', () => {
     })
     const rejected = await h.client.submitAgentPrompt({ ...h.input, ...agentPromptCondition(admitted), operationId: 'duplicate-new-operation', expectedInputByte: h.run('original-run').acceptedInputBytes!, expectedFutureIntent: future }).then(() => undefined, error => error)
     expect(h.writes).toHaveLength(count)
-    expect(rejected).toMatchObject({ code: 'AGENT_FUTURE_INTENT_CHANGED' })
+    expectPreparationRefusal(rejected, 'AGENT_FUTURE_INTENT_CHANGED')
   })
   it.each([true, false])('keeps the captured body and projects the separate trigger only for a qualified automatic submission: %s', async automatic => {
     const h = await fixture(true)
@@ -386,7 +400,7 @@ describe('saved future-message admission', () => {
     await h.client.submitAgentPrompt(h.input)
     await h.client.saveAgentFuturePromptIntent({ agentSessionId: 'bound-agent', intentId: 'schedule-1', operationId: 'saved-operation', prompt: 'hello', active: true })
     const admitted = h.client.agentSession('bound-agent'), count = h.writes.length
-    await expect(h.client.submitAgentPrompt({ ...h.input, ...agentPromptCondition(admitted), operationId: 'future-operation', expectedInputByte: h.run('original-run').acceptedInputBytes!, expectedFutureIntent: { intentId: 'schedule-1', occurrenceAt: 1000 } })).rejects.toMatchObject({ code: 'AGENT_TURN_END_UNCONFIRMED' })
+    expectPreparationRefusal(await h.client.submitAgentPrompt({ ...h.input, ...agentPromptCondition(admitted), operationId: 'future-operation', expectedInputByte: h.run('original-run').acceptedInputBytes!, expectedFutureIntent: { intentId: 'schedule-1', occurrenceAt: 1000 } }).catch(error => error), 'AGENT_TURN_END_UNCONFIRMED')
     expect(h.writes).toHaveLength(count)
     await expect(h.client.submitAgentPrompt({ ...h.input, ...agentPromptCondition(admitted), operationId: 'interval-operation', expectedInputByte: h.run('original-run').acceptedInputBytes!, expectedCompletionId: '["original-run",100]' })).rejects.toMatchObject({ code: 'AGENT_COMPLETION_CHANGED' })
   })
@@ -404,7 +418,7 @@ it('refuses to renew consumed automatic input authority from an idle screen whil
     frames.push(options); matcher?.({ geometryRevision: 2, snapshot: () => ({}) } as never); return 123
   })
   const before = h.client.agentSession('bound-agent'), count = h.writes.length
-  await expect(h.client.submitAgentPrompt({ ...h.input, ...agentPromptCondition(before), operationId: 'future-operation', expectedInputByte: h.run('original-run').acceptedInputBytes!, expectedFutureIntent: { intentId: 'schedule-1', occurrenceAt: 1000 } })).rejects.toMatchObject({ code: 'AGENT_TURN_END_UNCONFIRMED' })
+  expectPreparationRefusal(await h.client.submitAgentPrompt({ ...h.input, ...agentPromptCondition(before), operationId: 'future-operation', expectedInputByte: h.run('original-run').acceptedInputBytes!, expectedFutureIntent: { intentId: 'schedule-1', occurrenceAt: 1000 } }).catch(error => error), 'AGENT_TURN_END_UNCONFIRMED')
   expect(h.writes.length).toBe(count)
   expect(frames).toEqual([])
   expect(await h.client.readAgentFuturePromptIntent('bound-agent', 'schedule-1')).not.toHaveProperty('lastOccurrenceAt')

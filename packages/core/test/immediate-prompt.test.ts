@@ -273,7 +273,8 @@ describe('retired Native writer declaration', () => {
    // Only the new plan changes; the coordinator must consume the saved one.
    f.provider.planPromptInput = prompt => ({kind: 'render-then-submit',payload: prompt,renderedText: prompt,submit: '\r'})
    const native = f.provider.readPromptExecutionEvidence!
-   const presentation = vi.spyOn(f.provider, 'inspectPromptExecution').mockReturnValue('idle')
+   const presentation = vi.fn<NonNullable<typeof f.provider.inspectPromptExecution>>().mockReturnValue('idle')
+   f.provider.inspectPromptExecution = presentation
    f.provider.readPromptExecutionEvidence = async context => {
     const { terminalComposer: _hidden, ...observed } = (await native(context))!
     return observed

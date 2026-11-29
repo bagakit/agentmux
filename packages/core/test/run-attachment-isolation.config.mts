@@ -18,9 +18,9 @@ const variants = {
   'endpoint-lineage': ['ctxmux-run-adapter.ts', 'if (previous?.runtimeId !== runtime.runtimeId)', 'if (false)'],
   'endpoint-pending': ['client.ts', "if (epoch !== this.connectionEpoch) return\n    this.reconnectEndpoint = { ...observation", "if (epoch !== this.connectionEpoch || this.reconnectController) return\n    this.reconnectEndpoint = { ...observation"],
   'explicit-activation': ['client.ts', 'await this.kernel.connect({ refreshEndpointForRun: endpoint.runId })', 'await this.kernel.reobserveConnection(endpoint.runId)'],
-  'explicit-refresh': ['ctxmux-run-adapter.ts', 'if (this.client !== null && !options?.refreshEndpointForRun) return', 'if (this.client !== null) return'],
+  'explicit-refresh': ['ctxmux-run-adapter.ts', 'if (this.client !== null && !options?.refreshEndpointForRun) {', 'if (this.client !== null) {'],
   'explicit-lineage': ['ctxmux-run-adapter.ts', 'if (previousRuntime && previousRuntime.runtimeId !== runtime.runtimeId)', 'if (false)'],
-  'explicit-generation': ['ctxmux-run-adapter.ts', 'if (this.client !== previousClient || this.runtime !== previousRuntime)', 'if (false)'],
+  'explicit-generation': ['ctxmux-run-adapter.ts', 'if (epoch !== this.connectionEpoch || this.client !== previousClient || this.runtime !== previousRuntime)', 'if (false)'],
   'explicit-unbounded': ['ctxmux-run-adapter.ts', 'this.readRuntimeEndpoint(options.refreshEndpointForRun, previousRuntime)', 'diagnosticsClient.runtimeInfo()'],
   'native-initial-pin': ['hosted-client.ts', 'acceptOwner(observedOwner)', '/* Native owner receipt ignored. */'],
   'native-late-pin': ['hosted-client.ts', 'observedOwner && controlOwner?.ctxmux?.instanceId === nativeAtAdmission', 'observedOwner'],
@@ -62,7 +62,7 @@ export default defineConfig({ root, cacheDir: resolve(root, '.local/cache/run-at
       let code = original
       if (selected && path === 'packages/core/src/' + selected[0]) {
         const matches = original.split(selected[1]).length - 1
-        const expected = mutation === 'opening-owner' ? 3 : mutation === 'publication-pump' ? 2 : 1
+        const expected = mutation === 'opening-owner' ? 5 : mutation === 'publication-pump' ? 2 : 1
         if (matches !== expected) throw new Error('Attachment mutation must match the exact owning expressions')
         code = original.replaceAll(selected[1], selected[2])
       }

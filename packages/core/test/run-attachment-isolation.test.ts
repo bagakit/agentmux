@@ -115,6 +115,7 @@ describe('Core to Native Attachment fault isolation', () => {
 
   it.each(['detach', 'disconnect', 'replace'] as const)('discards an opening that became stale through %s', async action => {
     const h = await fixture(); await h.core.attachTerminal('run-a')
+    const healthy = h.latest('run-a')
     const nativeOpen = h.sdk.attach.getMockImplementation()!
     let release!: (value: Awaited<ReturnType<typeof nativeOpen>>) => void
     let opened!: Awaited<ReturnType<typeof nativeOpen>>
@@ -132,7 +133,10 @@ describe('Core to Native Attachment fault isolation', () => {
     expect(opened.close).toHaveBeenCalledOnce()
     expect(h.adapter.hasAttachment('run-a')).toBe(action === 'replace')
     if (action === 'replace') {
-      h.latest('run-a').push({ type: 'output', chunk: output(0, bytes('new-owner')) })
+      // A refresh of a healthy stream releases its snapshot reader, preserving queued live bytes.
+      expect(h.latest('run-a').detach).toHaveBeenCalledOnce()
+      expect(healthy.detach).not.toHaveBeenCalled()
+      healthy.push({ type: 'output', chunk: output(0, bytes('new-owner')) })
       await vi.waitFor(() => expect(h.events).toContainEqual(expect.objectContaining({ type: 'terminal-output', data: 'new-owner' })))
     }
     expect(observations(h.events)).toEqual([]); expect(h.lost).not.toHaveBeenCalled()
@@ -141,6 +145,8 @@ describe('Core to Native Attachment fault isolation', () => {
   it('ignores stale output and a late old failure after a valid replacement', async () => {
     const h = await fixture(); await h.core.attachTerminal('run-a')
     const old = h.latest('run-a'); old.detach.mockImplementationOnce(async () => {})
+    await h.core.releaseRunAttachment({ runId: 'run-a' })
+    expect(old.detach).toHaveBeenCalledOnce()
     await h.core.refreshRunAttachment({ runId: 'run-a' })
     old.push({ type: 'output', chunk: output(0, bytes('old')) }); old.end(new Error('old failure'))
     h.append('run-a', bytes('new'))
@@ -308,7 +314,8 @@ describe('Core to Native Attachment fault isolation', () => {
     const connect = vi.spyOn(h.adapter, 'connect').mockResolvedValue()
     const readOnly = vi.spyOn(h.adapter, 'reobserveConnection').mockRejectedValue(new Error('no listener'))
     expect(await h.core.connect().catch(error => error)).toBeUndefined()
-    expect(connect).toHaveBeenCalledExactlyOnceWith({ refreshEndpointForRun: 'run-a' })
+    // Explicit connect first observes the healthy activation receipt, then checks the exact endpoint.
+    expect(connect.mock.calls).toEqual([[], [{ refreshEndpointForRun: 'run-a' }]])
     expect(readOnly).not.toHaveBeenCalled()
     expect(h.events.filter(event => event.type === 'connection-state')).toEqual([])
   })
@@ -337,17 +344,36 @@ describe('Core to Native Attachment fault isolation', () => {
     expect(h.adapter.hasAttachment('run-b')).toBe(true)
   })
 
-  it('ignores an explicit endpoint confirmation superseded by a newer connection generation', async () => {
+  it.each(['disconnect', 'handoff'] as const)('ignores an explicit endpoint confirmation superseded by a newer connection generation through %s', async mode => {
     const h = await fixture(), original = h.adapterInner.runtime!
     await mkdir(dirname(h.adapter.socketPath), { recursive: true, mode: 0o700 })
     let release!: (value: typeof original) => void
-    vi.spyOn(CtxmuxClient.prototype, 'observeForeground').mockImplementationOnce(async () => await new Promise(resolve => { release = value => resolve({ runtime: value } as never) }))
+    const observation = vi.spyOn(CtxmuxClient.prototype, 'observeForeground').mockImplementationOnce(async () => await new Promise(resolve => { release = value => resolve({ runtime: value } as never) }))
     const pending = h.adapter.connect({ refreshEndpointForRun: 'run-a' }).catch(error => error)
     await vi.waitFor(() => expect(release).toBeTypeOf('function'))
-    h.adapter.resetConnection(); h.adapterInner.client = { ...h.sdk }
+    if (mode === 'disconnect') {
+      h.adapter.resetConnection()
+      h.adapterInner.client = { ...h.sdk }
+    } else {
+      // A same-lineage handoff replaces the dispatch owner without aborting the pending reader.
+      observation.mockRejectedValueOnce(new CtxmuxRuntimeIdentityMismatchError(original,
+        { ...original, daemonInstanceId: '33333333-3333-4333-8333-333333333333' }))
+      await h.adapter.reobserveConnection('run-b')
+    }
+    const replacement = h.adapterInner.client
     release(original)
     expect(await pending).toMatchObject({ code: 'CONTROL_CANCELLED' })
-    expect(h.adapterInner.client).not.toBe(h.sdk); expect(h.adapter.isConnected()).toBe(true)
+    expect(h.adapterInner.client).toBe(replacement)
+    expect(replacement).not.toBe(h.sdk); expect(h.adapter.isConnected()).toBe(true)
+  })
+
+  it('checks liveness once after an explicit endpoint read fails before its deadline', async () => {
+    const h = await fixture()
+    const failure = new Error('endpoint closed')
+    vi.spyOn(CtxmuxClient.prototype, 'observeForeground').mockRejectedValue(failure)
+    await expect(h.adapter.connect({ refreshEndpointForRun: 'run-a' })).rejects.toBe(failure)
+    expect(liveness).toHaveBeenCalledExactlyOnceWith(h.adapter.socketPath)
+    expect(h.adapterInner.client).toBe(h.sdk)
   })
 
   it('ends a stalled explicit endpoint observation and closes its real SDK socket without revoking healthy input', async () => {
@@ -359,11 +385,11 @@ describe('Core to Native Attachment fault isolation', () => {
     const unbounded = vi.spyOn(CtxmuxClient.prototype, 'runtimeInfo').mockRejectedValue(new Error('unbounded endpoint observation'))
     try {
       const result = await h.adapter.connect({ refreshEndpointForRun: 'run-a' }).catch(error => error)
-      expect(result).toBeInstanceOf(Error)
+      expect(result).toMatchObject({ code: 'CTXMUX_STARTUP_PENDING' })
       expect(unbounded).not.toHaveBeenCalled()
       await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce())
       expect(sockets.size).toBe(0)
-      expect(liveness).toHaveBeenCalledExactlyOnceWith(h.adapter.socketPath)
+      expect(liveness).not.toHaveBeenCalled()
       expect(h.adapterInner.client).toBe(h.sdk); expect(h.adapter.hasAttachment('run-b')).toBe(true)
       await expect(h.core.writeTerminal({ runId: 'run-b' }, { ownerInstanceId: h.adapterInner.runtime!.daemonInstanceId,
         operationId: 'same-input-after-stalled-endpoint', expectedByte: 0, data: 'x' })).resolves.toMatchObject({ acceptedThroughByte: 1 })
@@ -371,7 +397,7 @@ describe('Core to Native Attachment fault isolation', () => {
       for (const socket of sockets) socket.destroy()
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
     }
-  })
+  }, 10_000) // The real connection deadline itself is five seconds.
 
   it('takes the exact successful Attachment cut owner after Native identity changes during acquisition', async () => {
     const h = await fixture(), hosted = await hostedTestClient(h.core), old = h.adapterInner.runtime!
@@ -432,7 +458,8 @@ describe('Core to Native Attachment fault isolation', () => {
     const originalOpen = h.sdk.attach.getMockImplementation()!
     h.sdk.attach.mockImplementationOnce(originalOpen).mockRejectedValueOnce(new Error('later registration failed'))
     const first = h.adapter.attach('run-a', 0, () => {
-      later = h.core.refreshRunAttachment({ runId: 'run-a' }).catch(error => error)
+      // Start the competing opening synchronously, before the first publication returns.
+      later = h.adapter.attach('run-a', 0, undefined, 'raw', true).catch(error => error)
     }).catch(error => error)
     expect((await first).code).toBe('CONTROL_CANCELLED')
     expect((await later as Error).message).toBe('later registration failed')
