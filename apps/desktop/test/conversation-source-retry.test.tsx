@@ -5,13 +5,15 @@ import type { Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
+import { readCapturedProcessHistory } from '../../../packages/core/src/captured-history'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { activityReadingProps } from './helpers/activity-reading-props'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { api } from '../src/renderer/src/lib/api'
+import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { useAppStore } from '../src/renderer/src/store'
-import type { ConversationChangesPage } from '@agentmux/core/conversation'
+import { requestRelativeConversationView, type ConversationChangesPage } from '@agentmux/core/conversation'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { window.getSelection()?.removeAllRanges(); for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -49,7 +51,9 @@ it.each(['native', 'captured'] as const)('actual Activity keeps a failed %s sour
   const changes = vi.spyOn(f.client, 'readConversationChanges').mockImplementation(async (...args) => {
     const page = await originalChanges(...args); if (page.window.complete) frames.push(page); return page
   })
-  const originalNative = f.client.readSessionHistoryChanges.bind(f.client), originalCaptured = f.store.readCapturedHistory.bind(f.store)
+  const native = f.client as unknown as { nativeHistoryChangesPage: typeof f.client['nativeHistoryChangesPage'] }
+  const originalNative = native.nativeHistoryChangesPage.bind(f.client)
+  const originalCaptured = f.store[readCapturedProcessHistory].bind(f.store)
   let fail = false, attempts = 0, release: (() => void) | null = null
   const gate = async () => {
     attempts++
@@ -57,22 +61,33 @@ it.each(['native', 'captured'] as const)('actual Activity keeps a failed %s sour
     if (release === null) await new Promise<void>(resolve => { release = resolve })
   }
   let holdRetry = false
-  vi.spyOn(f.client, 'readSessionHistoryChanges').mockImplementation(async (...args) => {
-    if (failedSource === 'native' && (fail || holdRetry)) await gate()
+  vi.spyOn(native, 'nativeHistoryChangesPage').mockImplementation(async (...args) => {
+    if (failedSource === 'native' && args[1].checkpoint && (fail || holdRetry)) await gate()
     return originalNative(...args)
   })
-  vi.spyOn(f.store, 'readCapturedHistory').mockImplementation(async (id, input) => {
-    if (failedSource === 'captured' && input?.afterSequence !== undefined && (fail || holdRetry)) await gate()
-    return originalCaptured(id, input)
+  vi.spyOn(f.store, readCapturedProcessHistory).mockImplementation(async (...args) => {
+    if (failedSource === 'captured' && args[1]?.afterSequence !== undefined && (fail || holdRetry)) await gate()
+    return originalCaptured(...args)
   })
   const host = document.createElement('div'); document.body.append(host); const root: Root = createClientUiRoot(host)
   closes.push(async () => { release?.(); await act(async () => root.unmount()); host.remove() })
   const control = { hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run }
   const render = async (visible = true) => { await act(async () => root.render(<ActivityView {...activityReadingProps({ control, visible, workspaceRoot: f.root })} />)) }
+  const caughtUp = () => {
+    const { consumers } = inspectConversationConsumers(control)
+    expect(consumers).toHaveLength(1)
+    expect(consumers[0]).toMatchObject({ loading: false, inFlight: false, dirty: false, pending: null,
+      watch: { bound: true, binding: false, windowId: frames.at(-1)!.window.id } })
+  }
   await render()
-  await wait(() => { expect(host.textContent).toContain('Original selected words stay readable.'); expect(frames.length).toBeGreaterThan(0) })
-  await pause(120)
+  await wait(() => {
+    expect(host.textContent).toContain('Original selected words stay readable.')
+    expect(host.textContent).toContain('original-captured-input')
+    expect(frames.length).toBeGreaterThan(0)
+    caughtUp()
+  })
   const initialFrame = frames.at(-1)!, selected = host.querySelector('[data-native-record-id="original-selected-input"] strong')!
+  expect(sourceCut(initialFrame, failedSource)).toBeDefined()
   expect(selected).not.toBeNull()
   const range = document.createRange(); range.selectNodeContents(selected); window.getSelection()!.addRange(range)
   const feed = host.querySelector<HTMLElement>('.activity-feed')!; expect(feed).not.toBeNull()
@@ -88,6 +103,7 @@ it.each(['native', 'captured'] as const)('actual Activity keeps a failed %s sour
     expect(attempts).toBeGreaterThan(0)
     expect(notice(host), 'Actual Activity must expose the original failed source read').toContain(`Isolated ${failedSource} source read unavailable`)
     expect(retryButton(host), 'The existing Activity Retry action must be reachable').toBeDefined()
+    caughtUp()
   })
   const failedFrame = frames.at(-1)!, failedCoverage = failedFrame.coverage.find(source => source.source.kind === failedSource)!
   expect(failedCoverage.current).toBe('unavailable'); expect(failedCoverage.gaps).toHaveLength(1)
@@ -104,18 +120,19 @@ it.each(['native', 'captured'] as const)('actual Activity keeps a failed %s sour
   await render(false); const parkedReads = changes.mock.calls.length
   await pause(160); expect(changes.mock.calls).toHaveLength(parkedReads)
   expect(notice(host)).toContain(`Isolated ${failedSource} source read unavailable`)
-  await render(); await pause(200)
-  await wait(() => { expect(retryButton(host)).toBeDefined(); expect(retryButton(host)!.disabled).toBe(false) })
+  await render()
+  await wait(() => { caughtUp(); expect(retryButton(host)).toBeDefined(); expect(retryButton(host)!.disabled).toBe(false) })
   const retryFrame = frames.at(-1)!, priorCalls = changes.mock.calls.length, priorInitials = initialReads.mock.calls.length
   fail = false; holdRetry = true
-  await act(async () => retryButton(host)!.click()); await pause(30)
+  await act(async () => retryButton(host)!.click())
+  await wait(() => expect(release).not.toBeNull())
   expect(changes.mock.calls.length, 'Retry must use the original changes operation, not a new latest window').toBe(priorCalls + 1)
   expect(initialReads.mock.calls).toHaveLength(priorInitials)
   const retryInput = changes.mock.calls.at(-1)![0]
-  expect(retryInput.view).toBe(retryFrame.window.view); expect(retryInput.checkpoint).toEqual(retryFrame.window.checkpoint)
+  expect(retryInput.view).toBe(requestRelativeConversationView(retryFrame.window.view!)); expect(retryInput.checkpoint).toEqual(retryFrame.window.checkpoint)
   expect(notice(host), 'An in-flight source retry must retain the previous failure').toContain(`Isolated ${failedSource} source read unavailable`)
   expect(selected.isConnected).toBe(true); expect(window.getSelection()!.getRangeAt(0)).toBe(range)
-  expect(release).not.toBeNull(); await act(async () => release!()); holdRetry = false
+  await act(async () => release!()); holdRetry = false
   const target = `new-original-${failedSource}-input`
   await wait(() => { expect(host.textContent).toContain(target); expect(notice(host)).not.toContain(`Isolated ${failedSource} source read unavailable`) })
   const recovered = frames.at(-1)!
@@ -132,12 +149,15 @@ it('a healthy Provider without durable native changes keeps captured reading ava
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
-  // Pi's real Provider supports original history and observation, and does not
-  // declare durable native changes. No error or capability is mocked here.
-  const f = await nativeHistoryFixture('pi', root => jsonl([
-    { type: 'session', version: 3, id: 'native-main', cwd: root },
-    { type: 'message', id: 'supported-original-history', parentId: null, message: { role: 'user', content: [{ type: 'text', text: 'Readable original Provider history.' }] } }
-  ])); closes.push(f.close)
+  // This Provider reads original history without declaring durable native changes.
+  const nativeSessionId = '00000000-0000-4000-8000-000000000001'
+  const f = await nativeHistoryFixture('droid', jsonl([
+    { type: 'session_start', id: nativeSessionId },
+    { type: 'message', id: 'supported-original-history', message: { role: 'user', content: [{ type: 'text', text: 'Readable original Provider history.' }] } }
+  ]), { nativeSessionId, relativePath: nativeSessionId + '.jsonl' }); closes.push(f.close)
+  const provider = f.client.providers.get(f.session.providerId)
+  expect(provider.readSessionHistoryPage).toBeTypeOf('function')
+  expect(provider.readConversationChanges).toBeUndefined()
   await captured(f, 'healthy-captured-input'); await desktopConversationReadBridge(f, closes)
   const frames: ConversationChangesPage[] = [], original = f.client.readConversationChanges.bind(f.client)
   vi.spyOn(f.client, 'readConversationChanges').mockImplementation(async (...args) => {

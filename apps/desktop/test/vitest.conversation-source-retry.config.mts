@@ -9,8 +9,8 @@ const hook = 'packages/client-ui/src/lib/use-conversation-view.ts'
 const window = 'apps/desktop/src/renderer/src/lib/session-conversation-window.ts'
 const edits: Record<string, [string, string, string]> = {
   'hide-source-failure': [hook, 'const sourceError = sourceReadError(complete)', 'const sourceError = null'],
-  'replace-retry-window': [window, 'retry: () => { void view.retry() }', 'retry: () => { void view.refresh() }'],
-  'clear-pending-failure': [hook, "setState(value => ({ ...value, loading: true, error: null }))", "setState(value => ({ ...value, loading: true, error: null, sourceError: null }))"],
+  'replace-retry-window': [window, 'const retry = view.retry ?? showCurrent', 'const retry = view.refresh'],
+  'clear-pending-failure': [hook, 'setState(value => ({ ...value, loading: true, operation: kind, sourceRead }))', 'setState(value => ({ ...value, loading: true, operation: kind, sourceRead, error: null, sourceError: null }))'],
   'retry-unsupported-capability': [hook, "source.current === 'unavailable'", "source.current === 'unavailable' || source.current === 'unsupported'"]
 }
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-source-retry',
