@@ -1,7 +1,6 @@
 import { encodeTerminalBinaryInput, subscribeTerminalInput, type TerminalInputEventSource } from '@agentmux/client-ui/terminal/input'
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import ts from 'typescript'
 import type { AgentMuxRunInputData } from '@agentmux/core'
 import {
   TERMINAL_REVEAL_DEADLINE_MS,
@@ -22,9 +21,6 @@ import { classifyServiceNotice, serviceNoticeToRender } from '../src/renderer/sr
  *
  * 所以这里断言的是那条兜底本身：到点必须把画布交还用户，且**必定**同时说清情况。这两件事一件都
  * 不能少——只揭示不说话是静默降级，只说话不揭示是继续挡路。
- *
- * 承重断言落在纯函数上：本仓没有能跑 useEffect 的测试环境（renderToStaticMarkup），
- * 写在 effect 里的取舍没有断言够得着。
  */
 
 const startedAtMs = 1_000
@@ -143,16 +139,7 @@ describe('告示说清三件事', () => {
   })
 })
 
-/**
- * "放行"不等于"什么都通了"。
- *
- * 这是原则 11 第 2 类最容易做错的半句：画布交还用户之后，replay→live 的交接可能还没完成，
- * 此刻键盘敲下去会写进一个还没接上的 attachment。所以两件事必须同时成立——告示如实说输入
- * 还没通（上面那条），且输入**真的**没通（下面这些）。
- *
- * 这些断言是补一个真空洞：三条输入通路的 liveReady 卡口此前一条测试都没有，
- * 三个 gate 一起删掉全仓 1512 个测试照样全绿（变异实测）。
- */
+// The mounted input tests exercise these decisions through xterm while attachment is pending and live.
 describe('原Run与视图控制资格拥有输入，output ready没有输入否决权', () => {
   const ready = { canControlRun: true, acceptsInput: true }
 
@@ -177,12 +164,6 @@ describe('原Run与视图控制资格拥有输入，output ready没有输入否�
   })
 
   it('闸的极性真的跑得到：不收输入时一个字节都不许送出', () => {
-    // 判定是纯函数不等于**用法**被守住。此前三条通路各写一个 `if (acceptsInputNow())` 在
-    // attach effect 里，而本仓跑不了 effect，只有源码文本守卫够得着——它数得出闸的个数，
-    // 数不出极性：三处一起改成 `if (!...)`，76 条相关断言全绿（实测）。而那是「每次击键都丢，
-    // 且不该送的时候反而送」，用户侧等于键盘彻底哑掉。
-    //
-    // 所以送出这一步收进了 terminalInputSender：极性于是落在这里，跑得到、断言得着。
     const sent: string[] = []
     const open = terminalInputSender({ accepts: () => true, write: (data) => sent.push(data) })
     const shut = terminalInputSender({ accepts: () => false, write: (data) => sent.push(data) })
@@ -226,110 +207,6 @@ describe('原Run与视图控制资格拥有输入，output ready没有输入否�
     send('0')
     send(new Uint8Array([0]))
     expect(sent).toEqual(['0', new Uint8Array([0])])
-  })
-})
-
-/**
- * 三条输入通路共用同一个出口。
- *
- * 这一族只能用源码断言守住——它们长在 attach effect 里，本仓跑不了 effect。但守的东西换了：
- * 不再数"每处 write 前面有没有闸"（数得出个数、数不出极性，三处一起取反曾 76 条全绿），
- * 而是守"组件里根本没有第二个 write，也没有可以写反的 if"——闸与送出一起收在
- * terminalInputSender 里，极性由上面那两条真跑的断言守。
- */
-describe('输入只有一个出口', () => {
-  const terminalView = readFileSync(
-    new URL('../src/renderer/src/components/TerminalView.tsx', import.meta.url),
-    'utf8'
-  )
-
-  it('整个组件只有一处 api.sessions.write，就在那个 sender 里', () => {
-    // 一处以上就意味着有一条通路绕过了 sender——而绕过的那条不会被任何断言够得着。
-    const writes = [...terminalView.matchAll(/api\.sessions\.write\(/g)]
-    expect(writes.length, '出现了第二个写入点，它绕过了带闸的 sender').toBe(1)
-    const sender = terminalView.slice(
-      terminalView.indexOf('const sendInput = terminalInputSender({')
-    )
-    expect(
-      sender.slice(0, sender.indexOf('\n    })')),
-      '唯一那处 write 不在 sender 里'
-    ).toContain('api.sessions.write(')
-  })
-
-  it('组件里不再自己写闸——没有 if 可以取反', () => {
-    // 判定与送出一起在 lib 里，组件只提供三个取值。任何一处 `if (accepts...)` 回到组件里，
-    // 就等于把"极性没人守"这个洞装回去。
-    const code = terminalView.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
-    expect(code).not.toMatch(/if\s*\(!?\s*acceptsInputNow\(\)/)
-    expect(code).toContain('terminalInputSender({')
-    // 各通路都送进那一个出口，各自钉住自己的形状（宽松的 `/sendInput/` 会被任意一处满足，
-    // 于是"某条通路没接上"照旧全绿）。onData 与 onBinary 一起经 subscribeTerminalInput 接到
-    // 同一个 sender——两者的 accepts 极性由下面「两个输入事件源共用一把闸一个出口」那组**真跑**
-    // 的断言守，源码文本只钉"确实经那个共享出口接上了"。
-    expect(code, 'onData/onBinary 没经 subscribeTerminalInput 接到 sender')
-      .toContain('subscribeTerminalInput(terminal, (data, source) =>')
-    // 键那一路（Shift+Enter 换行）：判据是 `terminalKeyEventHandler({ … })` 那个选项对象里的
-    // `sendInput` **取的就是那个带闸的 sender 标识符本身**。
-    //
-    // 两次都判错过，记在这里：
-    //  - 原判据 `/sendInput\(shiftEnterInput\(/` 把字节编码的调用形状当接线证据。#360 把编码搬进
-    //    lib 之后那个形状不再出现，断言红了，而"键的字节经唯一带闸出口"一点没变——位置和调用
-    //    形状都不是判据。
-    //  - 改成"选项对象里有 sendInput 这个词"仍然不够：`sendInput: (data) => {}` 里也有那个词，
-    //    键路一个字节都送不出而 34 条全绿（实测存活）。取值手抄比调用手抄更隐蔽。
-    // 所以按 AST 判：属性值必须是标识符 `sendInput`（简写 `sendInput,` 或 `sendInput: sendInput`），
-    // 任何箭头函数、别的名字、别处的 write 都不算。送什么字节由 terminal-shortcuts.test.ts 真跑钉。
-    const source = ts.createSourceFile('TerminalView.tsx', terminalView, ts.ScriptTarget.Latest, true)
-    /** `terminalKeyEventHandler({...})` 里 sendInput 属性的值形状。 */
-    const keySendInputValues: string[] = []
-    let keyHandlerCalls = 0
-    const walk = (node: ts.Node): void => {
-      if (
-        ts.isCallExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === 'terminalKeyEventHandler'
-      ) {
-        keyHandlerCalls += 1
-        const options = node.arguments[0]
-        if (options && ts.isObjectLiteralExpression(options)) {
-          for (const property of options.properties) {
-            if (property.name?.getText() !== 'sendInput') continue
-            if (ts.isShorthandPropertyAssignment(property)) keySendInputValues.push('sendInput')
-            else if (ts.isPropertyAssignment(property)) keySendInputValues.push(property.initializer.getText())
-          }
-        }
-      }
-      ts.forEachChild(node, walk)
-    }
-    walk(source)
-    // 自检：真的找到了那次调用。找不到时下面按空数组判会恒绿。
-    expect(
-      keyHandlerCalls,
-      '组件里没有 terminalKeyEventHandler 调用——键判定被搬回组件里了，或者工厂改名'
-    ).toBeGreaterThan(0)
-    expect(
-      keySendInputValues,
-      'terminalKeyEventHandler 的 sendInput 取的不是那个带闸的 sender 标识符——键路的字节绕过了唯一出口'
-    ).toEqual(Array.from({ length: keyHandlerCalls }, () => 'sendInput'))
-    // OSC 那一路：按**它自己那个选项对象**里有没有 sendInput 判，不按它在对象里排第几。
-    // 此前这里写的是 `/sendInput\s*\n\s*\}\)/`——只有当 sendInput 恰好是最后一个属性时才匹配。
-    // 后来那个入口多了一个 `writeClipboard`（OSC 52 往剪贴板写），sendInput 不再靠着 `})`，
-    // 断言就红了，而"OSC 回复接到了 sender"这件事一点没变。位置不是判据，在不在场才是。
-    const oscAt = code.indexOf('installTerminalOscHandlers(terminal, {')
-    expect(oscAt, 'OSC 入口整段不见了——安装点改名或被删，下面那句会因空串而恒绿').toBeGreaterThan(-1)
-    const oscOptions = code.slice(oscAt)
-    expect(
-      oscOptions.slice(0, oscOptions.indexOf('\n    })')),
-      'OSC 回复没接到 sender'
-    ).toMatch(/\bsendInput\b/)
-  })
-
-  it('判定走共享纯函数，不在组件里各写一遍布尔表达式', () => {
-    // 各写一遍等于让"什么算可以输入"有第二个说法，且下一处新增通路会漏掉最新的那个条件。
-    expect(terminalView).toContain('terminalAcceptsInput({')
-    expect(terminalView).not.toMatch(
-      /canControlRunRef\.current && acceptsInputRef\.current && readyForLiveOutput/
-    )
   })
 })
 
@@ -444,7 +321,6 @@ describe('两个输入事件源共用一把闸一个出口', () => {
 /**
  * 揭示时序：live 视口同步不再排在揭示之前。
  *
- * 这是本轮的根因修复，且**只能**用源码断言守住——它发生在 attach effect 里，本仓跑不了 effect。
  * 那把锁的形状是：`startLiveSynchronization` → `api.sessions.resize` →
  * `resizeSessionAttachment`，与 attach 争用同一把按 Run 串行的锁；只要该 Run 上还排着一个不
  * settle 的操作，排在揭示之前的 live 同步就永远等不到，于是揭示永不发生。

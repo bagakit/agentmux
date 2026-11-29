@@ -16,6 +16,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
+import { createRunServiceProjection } from '../src/renderer/src/lib/run-service-projection'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import type { AppConfig, SessionControl, SessionSnapshot } from '../src/shared/contracts'
 
@@ -126,6 +127,17 @@ async function bytes(expected: Buffer) {
   expect(observed).toEqual(expected)
 }
 
+function binary(terminal: BrowserTerminal) {
+  // Trigger xterm's binary event source, including coordinates that cannot round-trip through UTF-8.
+  const core = (terminal as unknown as { _core: { coreService: { triggerBinaryEvent(value: string): void } } })._core
+  core.coreService.triggerBinaryEvent('\x1b[M\x20\x80\xff')
+}
+function shiftEnter(target: HTMLTextAreaElement) {
+  for (const type of ['keydown', 'keyup']) target.dispatchEvent(new KeyboardEvent(type, {
+    key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true, bubbles: true, cancelable: true
+  }))
+}
+
 it.each(['terminal', 'agent'] as const)('keeps actual %s keyboard/paste/binary and ACKs while its output attach is pending, retaining read-only and historical protocol guards', async kind => {
   const session = await create(kind)
   const attach = owner.runtime.attachSession.bind(owner.runtime)
@@ -142,11 +154,10 @@ it.each(['terminal', 'agent'] as const)('keeps actual %s keyboard/paste/binary a
   Object.defineProperty(paste, 'clipboardData', { value: { getData: () => 'paste\nline' } })
   await act(async () => { terminal.textarea!.dispatchEvent(paste) })
   expect(paste.defaultPrevented).toBe(true)
-  // xterm's real binary/user event source; synthetic mouse coordinates are not this proof.
-  await act(async () => { (terminal as unknown as { _core: { coreService: {
-    triggerBinaryEvent(value: string): void } } })._core.coreService.triggerBinaryEvent('\x1b[M\x20\x80\xff') })
+  await act(async () => { binary(terminal); shiftEnter(terminal.textarea!) })
   // The original Codex Provider encodes Agent paste independently of xterm's Terminal mode.
-  const expected = Buffer.concat([Buffer.from(kind === 'agent' ? 'key\x1b[200~paste\nline\x1b[201~' : 'keypaste\rline'), Buffer.from([27, 91, 77, 32, 128, 255])])
+  const expected = Buffer.concat([Buffer.from(kind === 'agent' ? 'key\x1b[200~paste\nline\x1b[201~' : 'keypaste\rline'),
+    Buffer.from([27, 91, 77, 32, 128, 255]), Buffer.from('\x1b\r')])
   await bytes(expected)
   await act(async () => await new Promise<void>(yes => terminal.write('\x1b[6n', yes)))
   expect(await readFile(received)).toEqual(expected)
@@ -154,14 +165,74 @@ it.each(['terminal', 'agent'] as const)('keeps actual %s keyboard/paste/binary a
   expect(confirmed.run.acceptedInputBytes).toBe(expected.length)
   expect(confirmed.run.pid).toBe(run.pid)
   const calls = bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:write' || call[0] === 'sessions:paste')
-  expect(calls.map(call => call[0])).toEqual(['sessions:write', 'sessions:paste', 'sessions:write'])
+  expect(calls.map(call => call[0])).toEqual(['sessions:write', 'sessions:paste', 'sessions:write', 'sessions:write'])
   expect(calls.every(call => JSON.stringify(call[1]) === JSON.stringify(session.control))).toBe(true)
   await act(async () => root.render(createElement(TerminalView, { session, readOnly: true, interactiveResize: false,
     visible: true, autoFocus: false, themeId: config.appearance.terminalTheme, linkOrigin: origin })))
-  await act(async () => { terminal.input('blocked'); terminal.textarea!.dispatchEvent(paste) })
+  await act(async () => { terminal.input('blocked'); terminal.textarea!.dispatchEvent(paste); binary(terminal); shiftEnter(terminal.textarea!) })
+  expect(bridge.invoke.mock.calls.filter(call => call[0] === 'sessions:write' || call[0] === 'sessions:paste')).toEqual(calls)
   expect(await readFile(received)).toEqual(expected)
   records.push({ kind, runId: run.runId, pid: run.pid, expectedHex: expected.toString('hex'), acceptedInputBytes: confirmed.run.acceptedInputBytes,
     liveOutputReady: false, originalControl: session.control, boundary: 'Actual Renderer/xterm→production api→preload→registered Main→Hosted public Core→private official ctxmux PTY. DOM paste and public xterm user input; binary triggered at real xterm event source. Addons/canvas and Electron transport are fixtures. No vendor/model or user Run claim.' })
+}, 90_000)
+
+it('routes mounted input and parser replies only to the eligible owner of this Run', async () => {
+  const session = await create('terminal')
+  if (session.kind !== 'terminal') throw new Error('Expected the original terminal Run')
+  const write = vi.spyOn(api.sessions, 'write').mockResolvedValue(undefined)
+  const first = await mount(session)
+  const textarea = first.textarea!
+  await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({
+    regionId: origin.regionId, sessionId: session.id, runId: run.runId
+  })?.liveReady).toBe(true)))
+  const exercise = async () => {
+    first.input('x')
+    binary(first)
+    shiftEnter(textarea)
+    await new Promise<void>(done => first.write('\x1b[5n\x1b]10;?\x07', done))
+  }
+  first.options.theme = { foreground: '#123456' }
+  for (const blocked of ['read-only', 'exited']) {
+    expect(await mount(blocked === 'exited' ? { ...session, processState: 'exited' } : session, blocked === 'read-only')).toBe(first)
+    await act(exercise)
+    expect(write, blocked).not.toHaveBeenCalled()
+  }
+  await mount(session)
+  expect(fixture.terminals).toEqual([first])
+  await act(exercise)
+  expect(write.mock.calls.map(([control, data, source]) => [control, data, source])).toEqual([
+    [session.control, 'x', 'user'],
+    [session.control, Uint8Array.of(27, 91, 77, 32, 128, 255), 'user'],
+    [session.control, '\x1b\r', 'user'],
+    [session.control, '\x1b[0n', 'terminal-protocol'],
+    [session.control, '\x1b]10;rgb:1212/3434/5656\x1b\\', 'terminal-protocol']
+  ])
+  write.mockClear()
+  // A replacement source owns its own Run. Hold its output attachment to distinguish
+  // user keys from parser replies and to catch any writes to the previous local owner.
+  const runId = 'replacement-run'
+  const next = { ...session, control: { ...session.control, runId, run: { runId } } }
+  const replacementWrite = vi.fn<typeof api.sessions.write>().mockResolvedValue(undefined)
+  const attach = vi.fn(() => new Promise<never>(() => {}))
+  const source = { services: createRunServiceProjection(), refresh: async () => next,
+    sessions: { ...api.sessions, write: replacementWrite, onEvent: () => () => {}, attach } }
+  await act(async () => root.render(createElement(TerminalView, { session: next, sessionSource: source,
+    interactiveResize: false, visible: true, autoFocus: false, themeId: config.appearance.terminalTheme, linkOrigin: origin })))
+  expect(fixture.terminals).toHaveLength(2)
+  expect(attach).toHaveBeenCalledExactlyOnceWith(next.control, 0)
+  await until(() => owner.runtime.resourceOwnerCounts().sessionAttachmentLeases, count => count === 0, 'previous attachment released')
+  const replacement = fixture.terminals[1]!
+  await act(async () => {
+    shiftEnter(textarea)
+    first.input('retired')
+    replacement.input('new')
+    shiftEnter(replacement.textarea!)
+    await new Promise<void>(done => replacement.write('\x1b[5n\x1b]10;?\x07', done))
+  })
+  expect(write).not.toHaveBeenCalled()
+  expect(replacementWrite.mock.calls.map(([control, data, source]) => [control, data, source])).toEqual([
+    [next.control, 'new', 'user'], [next.control, '\x1b\r', 'user']
+  ])
 }, 90_000)
 
 it('preserves typed original observation failures across Error-stripping IPC; human missing text does not recover the Agent', async () => {
