@@ -102,7 +102,7 @@ type Snapshot = { acceptedCoverage?: readonly ConversationSourceCoverage[]; proc
 type NativeLocation = { witness: string; offset: number; revisioned?: true }
 type ReadingView = ConversationRef & { frozenCaptured?: { epoch: string; sequence: number; byFirst: Map<number, CapturedPageRank> }; group?: ConversationGroupSpan; openingScope?: ConversationFrontier['scope']; pendingOpening?: PendingOpening; nativeLocations: Map<string, NativeLocation>; processDetails?: 'deferred' | 'outline'; id: string; scope: ConversationFrontier['scope']; revision: number; rows: ConversationReadRecord[];
   checkpoint: ConversationFrontier; snapshots: Map<string, Snapshot>; accepted?: { id: string; frame: Snapshot }; retainLatest: boolean; latest?: { id: string; frame: Snapshot };
-  outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; capturedBodyGap?: CapturedBodyGap; inputWitnesses: ConversationInputWitnessIndex; liveChanges?: LiveChanges; liveLifetime?: AbortController; observers: number }
+  outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; capturedBodyGap?: CapturedBodyGap; inputWitnesses: ConversationInputWitnessIndex; liveChanges?: LiveChanges; liveLifetime?: AbortController; liveSample?: number; observers: number }
 /** Temporary views live until their explicit release or this Reader owner's disposal.
  * Stopping observation parks a workface; unrelated reads cannot expire its continuation. */
 export class ConversationReaderState {
@@ -1645,9 +1645,14 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         })])
       } finally { if (cancel) signal?.removeEventListener('abort', cancel) }
     }
-    const requestKey = hash(JSON.stringify([mode, state.latest ? view.revision : state.viewRevision ?? view.revision, state.checkpoint, state.through, state.recover, state.changeSource,
+    // A partial empty receipt can keep the very same checkpoint. A plain
+    // continuation must now follow the new sample, while a signed cursor
+    // still names its exact frozen response, even across concurrent readers.
+    if (refreshSources) view.liveSample = (view.liveSample ?? 0) + 1
+    const sample = relativeView && !state.changeSource ? view.liveSample : undefined
+    const requestKey = hash(JSON.stringify([mode, sample, state.latest ? view.revision : state.viewRevision ?? view.revision, state.checkpoint, state.through, state.recover, state.changeSource,
       state.position, state.groupOffset, state.opening, state.anchor, state.pageIndex, state.sourcePages, state.availableSource, state.direction, state.latest, preserveCurrent, state.processDetails, state.ranges]))
-    if (!state.snapshotId && !refreshSources) {
+    if (!state.snapshotId) {
       const repeated = [...view.snapshots].find(([, snapshot]) => snapshot.requestKey === requestKey)
       if (repeated) { state.snapshotId = repeated[0]; state.batch = { index: 0, offset: 0 } }
     }
