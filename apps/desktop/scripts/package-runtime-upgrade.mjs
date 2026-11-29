@@ -278,13 +278,17 @@ async function daemonDeclaration(selected) {
   return { declaration, image }
 }
 
+function handoffWriter(declaration) {
+  return declaration.contract?.writes ?? declaration.handoff
+}
+
 async function handoffPair(old, candidate) {
   const declarations = await Promise.allSettled([daemonDeclaration(old), daemonDeclaration(candidate)])
   const [source, target] = declarations.map(result => {
     if (result.status === 'rejected') throw result.reason
     return result.value.declaration
   })
-  const writer = source.contract?.writes ?? source.handoff
+  const writer = handoffWriter(source)
   // A one-line source will check the header itself before releasing its Runs.
   const headerMatches = source.contract !== undefined || writer === target.handoff
   const compatible = target.contract
@@ -1051,7 +1055,7 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
   fail(observed.imageIdentity.cdHash === owner.imageIdentity.cdHash, 'The serving Runtime image changed during upgrade preparation.')
   const { source, target, compatible } = await handoffPair(old, candidate)
   if (!compatible) throw Object.assign(new Error(
-    `Runtime handoff is unsupported: ${source.contract?.writes ?? source.handoff} -> ${target.handoff}. ` +
+    `Runtime handoff is unsupported: ${handoffWriter(source)} -> ${handoffWriter(target)}. ` +
     `Source protocol ${source.protocol}, target protocol ${target.protocol}. ` +
     'The existing application, healthy Runs and durable state were kept. Review a cold restart before switching formats.'),
     { code: 'HANDOFF_FORMAT_MISMATCH' })
