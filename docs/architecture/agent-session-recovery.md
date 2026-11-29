@@ -64,6 +64,17 @@ Session 元数据与历史贡献可以在一次提交中合并：
 - Memory Store（代码名 `AgentMuxMemoryAgentSessionStore`）先同步 stage 受影响的 metadata、输入记录与一条历史版本，再修改内存中的 map。
 - 必需 metadata 的错误保留真实类型与原因，历史错误只作为辅助明细；仅在准备阶段出现的错误不会把本次回执标为保存未确认。保存承诺见[本地持久化合同](../design/behavior/persistence.md#保存合同)。
 
+### 自动备份的观察和发布
+
+[Headless Runtime](../../packages/core/src/headless-runtime.ts) 把各原持久来源交给同一[恢复服务](../../packages/core/src/storage-recovery.ts)。运行状态、持久写入和恢复覆盖分别由原 Runtime、写入者和恢复服务确认。用户可见承诺见[备份与正式还原](../design/behavior/persistence.md#备份与正式还原)。
+
+1. [Capsule](../../packages/core/src/capsule-run-manager.ts) 在同一轮校正中复用原 Run 的观察。已结算的命令无需重复握手或写回执。[Terminal 创建记录](../../packages/core/src/terminal-recovery-owner.ts) 只复用自己确认过的原文件和同一发布内容，比较时排除观察时刻。当前 Run 仍取自 Native。执行操作、写新回执、外部替换与未确认写入重新经过原确认路径。
+2. [空间来源](../../packages/core/src/spatial-state.ts) 分别记录主件和上一版的文件版本。先合并采集期间的通知，再对照实际快照检查外部变化。之前确认过的快照不能替代这一次复核。同一版本连续读不到复核结果时，自动补查一次，后续文件变化仍可触发。一个可读的上一版可以同时覆盖两个还原目标。每份暂存内容只发布一次，缺失的主件仍有独立缺口。
+3. [Session 来源](../../packages/core/src/storage-recovery-sources.ts) 把库文件、原别名与两份身份材料的物理版本绑定到一致快照。自动复用前后都要核对版本和原对象。存在 WAL、回滚日志或无法确认时，仍由原 Store 在线复制。用户显式请求保留完整采集语义。复制期间按剩余页、已分配块和同卷其他净消耗复核余量。
+4. 尚未创建的日志目录通过父目录观察自己的创建，忽略其他文件的通知。恢复服务独立调度每个来源。可重试的失败按原因退避，耗时超过合并窗口的成功来源也会在下一次自动任务前让出时间，最长沿用重试上限。没有待处理变更时，冷却结束不会唤醒采集。新变更在途时保留，其他来源能独立发布。
+5. [校验线程](../../packages/core/src/storage-recovery-check-worker.ts) 检查 SQLite 私有副本，并通过父线程持有的描述符分块计算大文件摘要。新硬链接只有在同一文件、同一原生数据代次下才能复用摘要。既有目标及证据不足的情况仍独立验证。摘要不能替代文件和目录同步。
+6. 只有恢复事实、来源依赖、成员和缺口都相同，自动复核才能沿用原恢复点及其时间。冷启动仅列出的清单须补做确认。历史保留按每份清单核对引用、大小和还原固定关系，单次计划对同一内容对象只做一次完整性检查。正式还原在预检和执行时仍重新核对准确目标。
+
 ## Provider 差异（恢复判定内）
 
 部分 Provider 在第一轮对话前不保存可续接的原生会话：原生 resume 会找不到记录。这是 Provider 的持久化合同；AgentMux 不改写、补造或伪装它的保存。Core 的 [`agentSessionHasNoNativeConversation`](../../packages/core/src/agent-session-recovery/continuity-policy.ts)／[`agentSessionHoldsNativeEvidence`](../../packages/core/src/agent-session-recovery/continuity-policy.ts) 只根据已确认的 Session 保存事实、托管身份通道与 ctxmux 输入计数判定，不推断 Provider 磁盘上保存过什么。[`performAgentContinuity`](../../packages/core/src/agent-session-recovery/continuity-attempt.ts) 在该情形下给出 `native-conversation-absent`，替代自动准入，不代替 supervised／resident 授权检查。用户可见表述见 [Session 恢复](../design/behavior/session-recovery.md)。
