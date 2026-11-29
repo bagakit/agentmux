@@ -40,7 +40,9 @@
     "expired-view-catch-up": "apps/desktop/test/conversation-expired-window.test.tsx",
     "original-input-projection": "apps/desktop/test/composer-history-merge-cost.test.tsx",
     "terminal-live-ownership": "apps/desktop/test/terminal-live-output.test.ts",
-    "conversation-reconnected-focus": "packages/client-ui/test/conversation-first-frame.test.tsx"
+    "conversation-reconnected-focus": "packages/client-ui/test/conversation-first-frame.test.tsx",
+    "reading-window-ownership": "packages/client-ui/test/conversation-view-custody.test.tsx",
+    "reading-follow-policy": "packages/client-ui/test/conversation-follow-policy.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -63,7 +65,9 @@
       "history-passage",
       "draft-image-identity",
       "original-input-projection",
-      "terminal-live-ownership"
+      "terminal-live-ownership",
+      "reading-window-ownership",
+      "reading-follow-policy"
     ],
     "fluency": [
       "conversation-frames",
@@ -95,7 +99,9 @@
       "draft-image-identity",
       "expired-view-catch-up",
       "reading-activation-cost",
-      "conversation-reconnected-focus"
+      "conversation-reconnected-focus",
+      "reading-follow-policy",
+      "presentation-invariants"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -104,5 +110,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "8e0fbba5e0b7e573998531b1b70c687e2e087b38f209cc8e1979a47216c6dc5b"
+  "revision": "58862ba82adee114eb2143e3ddbbb39d4414e0255dd6ad88b3c278b09da6f32e"
 }
