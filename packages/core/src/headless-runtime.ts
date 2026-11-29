@@ -54,6 +54,8 @@ export type AgentMuxHeadlessRuntimeOptions = AgentMuxClientOptions & {
   shutdown?: () => void | Promise<void>
   /** Original local owners contribute their own snapshots; no RPC caller supplies filesystem sources. */
   recoverySources?: readonly RecoverySource[]
+  /** Start automatic backup observation and capture by default. Manual recovery operations remain available when disabled. */
+  automaticBackups?: boolean
 }
 export type AgentMuxHeadlessRuntime = {
   readonly client: AgentMuxClient
@@ -273,7 +275,7 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
       hostedRuntime: () => hosted!,
       onControlEndpointState: state => hosted?.publishControlEndpointState(state) })
     await server.start()
-    storageRecovery?.start()
+    storageRecovery?.start(options.automaticBackups === false ? { automatic: false } : undefined)
     capsules.start()
     hosted.publishControlEndpointState(server.controlEndpointState())
     // The Client publishes scoped failures and continues its original observation. Metadata
