@@ -181,12 +181,17 @@ it.each([0, 180])('selects the card without reopening its reader on pointer focu
   await act(async () => button.focus())
   expect(agentInformationPreview.get()?.control?.agentSessionId).toBe(second)
 })
-it.each(['pointercancel', 'pointerup', 'pointerout'])('keeps the next keyboard preview after a press ends with %s without focusing', async end => {
+it.each(['pointercancel', 'pointerup', 'pointerout', 'mouseup'])('keeps the next keyboard preview after a press ends with %s without focusing', async end => {
   const button = card()
   destination.focus()
   await act(async () => {
-    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', buttons: 1 }))
-    button.dispatchEvent(new PointerEvent(end, { bubbles: true, pointerType: 'mouse' }))
+    if (end === 'mouseup') {
+      button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1 }))
+      button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    } else {
+      button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', buttons: 1 }))
+      button.dispatchEvent(new PointerEvent(end, { bubbles: true, pointerType: 'mouse' }))
+    }
     button.focus()
   })
   expect(agentInformationPreview.get()?.control?.agentSessionId).toBe(second)

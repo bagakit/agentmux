@@ -417,7 +417,7 @@ it('overview remount never replays a retained relationship highlight as a new re
   expect(requests).toHaveLength(1)
 })
 
-it.each(['pressed', 'released'])('does not turn point selection into reading when metadata arrives with the pointer %s', async phase => {
+it.each(['pressed', 'released', 'touch'])('does not turn point selection into reading when metadata arrives with the pointer %s', async phase => {
   const scene = scenario(24); await loaded(scene)
   const id = subject('canvas-0'), node = collaborationAgentNode('area-0', id), box = renderedBox(node)
   const unknown = new Map(scene.agents); unknown.set(id, { ...unknown.get(id)!, context: undefined })
@@ -425,20 +425,26 @@ it.each(['pressed', 'released'])('does not turn point selection into reading whe
   await dom.render(graph(scene, null, scene.relations, [], unknown, { onPreviewAgent: request }))
   await viewport(-box.x * .25 + 20, -box.y * .25 + 20, 520, 300, .25)
   const point = nodeElement(node)!.querySelector<HTMLButtonElement>('.collaboration-agent__dot')!
-  const mouse = { bubbles: true, cancelable: true, pointerType: 'mouse', view: window }
-  await act(async () => point.dispatchEvent(new PointerEvent('pointerover', mouse)))
+  const mouse = { bubbles: true, cancelable: true, view: window }
+  const pointer = { ...mouse, pointerType: phase === 'touch' ? 'touch' : 'mouse' }
+  await act(async () => point.dispatchEvent(new PointerEvent('pointerover', pointer)))
   request.mockClear()
   await act(async () => {
-    point.dispatchEvent(new PointerEvent('pointerdown', { ...mouse, buttons: 1 }))
+    point.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }))
+    // Chromium completes the touch sequence before compatibility mousedown focuses the button.
+    if (phase === 'touch') {
+      point.dispatchEvent(new PointerEvent('pointerup', pointer))
+      point.dispatchEvent(new PointerEvent('pointerout', pointer))
+    }
     if (point.dispatchEvent(new MouseEvent('mousedown', { ...mouse, buttons: 1 }))) point.focus()
   })
   expect(request).toHaveBeenCalledWith(id)
   const release = () => act(async () => {
-    point.dispatchEvent(new PointerEvent('pointerup', mouse))
+    if (phase !== 'touch') point.dispatchEvent(new PointerEvent('pointerup', pointer))
     point.dispatchEvent(new MouseEvent('mouseup', mouse))
     point.click()
   })
-  if (phase === 'released') await release()
+  if (phase !== 'pressed') await release()
   const schedule = vi.spyOn(agentInformationPreview, 'schedule')
   await dom.render(graph(scene))
   expect(document.activeElement).toBe(point)
