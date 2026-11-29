@@ -60,12 +60,17 @@ it.each(['working', 'waiting', 'error', 'unknown', 'unsupported', 'interrupted',
   await act(async () => useAppStore.setState({ sessions: [session], timelines: {} })); await hover()
   const context = agentContextForSession(session, undefined, kind, composerConfig.workspaces[0], null)
   await act(async () => root.render(<><SurfaceSwitch /><div data-card-reference><FocusContextStateMark context={context} /></div></>))
-  const expected = { working: 'status.working', waiting: 'status.needs-input', error: 'status.failed', unknown: 'status.activity-unknown', unsupported: 'status.activity-unknown', interrupted: 'status.interrupted', unobserved: 'status.presence-unknown', disconnected: 'status.interrupted' }[kind]
+  const expected = { working: 'status.working', waiting: 'status.needs-input', error: 'status.failed', unknown: 'status.activity-unknown', unsupported: 'status.activity-unknown', interrupted: 'status.activity-unknown', unobserved: 'status.presence-unknown', disconnected: 'status.activity-unknown' }[kind]
   // Replacing the tree above creates a new footer owner; explicitly focus its original trigger.
   await act(async () => focus().focus())
   expect(preview()?.querySelector('[data-preview-session] .focus-state-mark [data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe(expected)
   expect(container.querySelector('[data-card-reference] [data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe(expected)
-  expect(preview()?.querySelector('[data-preview-session]')?.getAttribute('aria-label')).toContain(context.stateLabel)
+  const row = preview()?.querySelector('[data-preview-session]')
+  expect(row?.getAttribute('aria-label')).toContain(context.stateLabel)
+  if (kind === 'interrupted' || kind === 'disconnected') {
+    expect(row?.getAttribute('aria-label')).toContain('Activity not confirmed')
+    expect(row?.querySelector('[data-recovery="unconfirmed"]')?.getAttribute('title')).toContain('Run interrupted')
+  }
 })
 it('separates working, pending request and real error counts with their current shared glyphs', async () => {
   await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, { ...agent('failure', 'error'), status: { ...agent('failure', 'error').status, detail: 'Model request failed' } }] })))
