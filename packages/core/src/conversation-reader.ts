@@ -1648,9 +1648,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     // A partial empty receipt can keep the very same checkpoint. A plain
     // continuation must now follow the new sample, while a signed cursor
     // still names its exact frozen response, even across concurrent readers.
-    if (refreshSources) view.liveSample = (view.liveSample ?? 0) + 1
-    const sample = relativeView && !state.changeSource ? view.liveSample : undefined
-    const requestKey = hash(JSON.stringify([mode, sample, state.latest ? view.revision : state.viewRevision ?? view.revision, state.checkpoint, state.through, state.recover, state.changeSource,
+    const sample = (view.liveSample ?? 0) + (refreshSources ? 1 : 0)
+    const requestKey = hash(JSON.stringify([mode, relativeView && !state.changeSource ? sample : undefined, state.latest ? view.revision : state.viewRevision ?? view.revision, state.checkpoint, state.through, state.recover, state.changeSource,
       state.position, state.groupOffset, state.opening, state.anchor, state.pageIndex, state.sourcePages, state.availableSource, state.direction, state.latest, preserveCurrent, state.processDetails, state.ranges]))
     if (!state.snapshotId) {
       const repeated = [...view.snapshots].find(([, snapshot]) => snapshot.requestKey === requestKey)
@@ -1690,6 +1689,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       freeze(snapshot, view.revision)
     } else {
       if (state.viewRevision !== undefined && state.viewRevision !== view.revision || mode === 'changes' && view.revision > 0 && !same(view.checkpoint, state.checkpoint)) return fail('This operation does not continue the accepted window revision and original source cut.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
+      if (refreshSources) view.liveSample = sample
       const baseRevision = view.revision
       const history = [...view.history], pageIndex = state.pageIndex ?? history.length
       // Signed navigation names a position already owned by this view revision.
