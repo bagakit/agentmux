@@ -3180,7 +3180,7 @@ describe('RuntimeController configuration transaction', () => {
     }
   })
 
-  it('live byte traffic does not construct a decoder and reaches the Desktop intact', async () => {
+  it('live byte traffic reaches the Desktop intact with one Host/Run key per event and no decoder', async () => {
     const controller = await configuredController()
     const renderer = webContentsFixture()
     const detach = controller.attach(renderer)
@@ -3197,6 +3197,7 @@ describe('RuntimeController configuration transaction', () => {
         constructed()
       }
     })
+    const stringify = vi.spyOn(JSON, 'stringify')
     try {
       for (let index = 0; index < count; index++) {
         client.eventListener?.({
@@ -3205,6 +3206,9 @@ describe('RuntimeController configuration transaction', () => {
             outputByteRange: { startByte: index * dataBytes.length, endByte: (index + 1) * dataBytes.length } }
         } satisfies AgentMuxClientEvent)
       }
+      const routeKeys = stringify.mock.calls.filter(([value]) =>
+        Array.isArray(value) && value.length === 2 && value[0] === 'local' && value[1] === 'run-1')
+      expect(routeKeys.length).toBeLessThanOrEqual(count)
       expect(renderer.send).toHaveBeenCalledTimes(count)
       expect(vi.mocked(renderer.send).mock.calls.at(-1)?.[1]).toMatchObject({
         type: 'core', hostId: 'local', event: { type: 'terminal-output', run: { runId: 'run-1' },
@@ -3213,6 +3217,7 @@ describe('RuntimeController configuration transaction', () => {
       expect(client.writeAgent).not.toHaveBeenCalled()
       expect(constructed).not.toHaveBeenCalled()
     } finally {
+      stringify.mockRestore()
       vi.unstubAllGlobals()
       detach()
     }
