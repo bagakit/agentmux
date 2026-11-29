@@ -58,15 +58,22 @@ it('keeps nested phase costs inclusive and distinct original entries with the sa
   expect(facts.recent[1]).toMatchObject({ result: 'failed', stage: 'native-input', serviceMs: 2, parentMatch: 'ambiguous' })
 })
 
-it('retains the original running semantic owner after a mouse flood through Core, Hosted, Unix metrics and Toolkit', async () => {
+it.each(['same process', 'different process'] as const)('retains the original running semantic owner after a mouse flood through Core, Hosted, Unix metrics and Toolkit: %s', async mode => {
   const h = await rpcOwnerFixture(['recipient', 'other'])
   const entered = deferred(), release = deferred()
   let ms = 0
   const inner = h.client as unknown as { inputPerformance: ReturnType<typeof createInputPerformanceRecorder>; providers: { get(id: string): AgentProvider } }
   inner.inputPerformance = createInputPerformanceRecorder(() => ms, () => 1000)
   h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), pid: 123 }))
+  const open = vi.mocked(h.inner.kernel.openInput as (id: string) => Promise<{ run: ReturnType<typeof h.run> }>).getMockImplementation()!
+  h.inner.kernel.openInput = vi.fn(async (id: string) => {
+    const channel = await open(id)
+    return { ...channel, run: { ...channel.run, pid: mode === 'same process' ? 123 : 456 } }
+  })
   const send = vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'turn' }))
+  const prepare = vi.fn()
   inner.providers.get('codex').prepareNativeInput = async () => {
+    prepare()
     entered.resolve(); await release.promise
     return { plan: { kind: 'native-rpc', protocolId: 'fixture-native', sourceId: JSON.stringify(['codex', 'thread']),
       actorId: 'actor', threadId: 'thread', operation: 'start-or-steer' }, assertCurrent: async () => {}, send, dispose: () => {} }
@@ -83,23 +90,44 @@ it('retains the original running semantic owner after a mouse flood through Core
     for (let i = 0; i < 70; i++) writes.push(hosted.sdk.writeAgent({ agentSessionId: 'recipient', expectedRun: { runId: 'run-recipient' },
       data: '\x1b[<35;10;20M', source: 'user' }))
     await vi.waitFor(async () => expect((await hosted.sdk.clientPerformanceDiagnostics()).input.pending).toBe(71))
+    const held = (await hosted.sdk.clientPerformanceDiagnostics()).input
+    expect(held.kinds.semantic).toBe(1)
+    expect(held.omittedActive).toBe(7)
     await hosted.sdk.writeAgent({ agentSessionId: 'other', expectedRun: { runId: 'run-other' }, data: 'x', source: 'user' })
     expect((await hosted.sdk.clientPerformanceDiagnostics()).input.recent.at(-1)?.blockedBy).toBeNull()
     ms = 10000; release.resolve(); await Promise.all(writes)
-    await vi.waitFor(async () => expect((await hosted.sdk.clientPerformanceDiagnostics()).input.pending).toBe(0))
+    await vi.waitFor(async () => expect((await hosted.sdk.clientPerformanceDiagnostics()).input)
+      .toMatchObject({ pending: 0, started: 73, kinds: { semantic: 2, mouse: 70, user: 1 } }))
     const facts = parseClientPerformanceDiagnostics(await hosted.sdk.clientPerformanceDiagnostics())
     const evidence: InputPerformanceSnapshot = facts.input
     expect(evidence.recent.some(entry => entry.id === first.id)).toBe(false)
-    expect(evidence.slowest[0]).toMatchObject({ id: first.id, work: 'prompt-submit', serviceMs: 10000, phases: { 'provider-prepare': 10000 } })
-    for (const phase of ['submission-store', 'session-state', 'input-authority', 'input-claim', 'provider-verify', 'provider-send', 'provider-cleanup', 'input-receipt'] as const) {
-      expect(evidence.slowest[0]!.phases[phase], phase + ' must be measured at its real consumer').not.toBeNull()
-    }
-    expect(evidence.recent.every(entry => entry.blockedBy?.id === first.id && entry.blockedBy.stage === 'provider-prepare'),
-      'Queued mouse reports must retain the actual running owner, not another queued victim').toBe(true)
-    expect(send).toHaveBeenCalledTimes(1)
+    // Mouse input yields the read-only preparation. Keep its cost on the interrupted
+    // entry and assert the one fresh authorization attempt after the original ACKs.
+    expect(evidence.slowest[0]).toMatchObject({ id: first.id, work: 'prompt-submit', result: 'failed', serviceMs: 10000,
+      phases: { 'provider-prepare': 10000, 'input-claim': null, 'provider-send': null } })
+    const reports = new Map([...held.active, ...evidence.recent].filter(entry => entry.kind === 'mouse').map(entry => [entry.id, entry]))
+    expect(reports.size).toBe(70)
+    for (const entry of reports.values()) expect(entry.blockedBy).toMatchObject({ id: first.id, stage: 'provider-prepare' })
+    const retried = evidence.recent.filter(entry => entry.work === 'prompt-submit')
+    expect(retried).toHaveLength(1)
+    expect(retried[0]).toMatchObject({ sessionId: first.sessionId, runId: first.runId })
     expect(h.rawInput).toHaveBeenCalledTimes(71)
     expect(h.inner.kernel.input).not.toHaveBeenCalled()
     expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+    expect(prepare).toHaveBeenCalledTimes(mode === 'same process' ? 2 : 1)
+    if (mode === 'different process') {
+      expect(retried[0]).toMatchObject({ result: 'failed', phases: { 'input-claim': null, 'provider-send': null } })
+      expect(send).not.toHaveBeenCalled()
+      const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: { runId: 'run-recipient' }, submissionId: 'original-prompt' }
+      await expect.poll(async () => (await h.client.inspectAgentInput({ key }))?.control.waiting)
+        .toMatchObject({ failure: { code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' } })
+      return
+    }
+    expect(retried[0]!.result).toBe('completed')
+    for (const phase of ['submission-store', 'session-state', 'input-authority', 'input-claim', 'provider-verify', 'provider-send', 'provider-cleanup', 'input-receipt'] as const) {
+      expect(retried[0]!.phases[phase], phase + ' must be measured at its real consumer').not.toBeNull()
+    }
+    expect(send).toHaveBeenCalledTimes(1)
     const toolkit = deepMetricsSnapshot(), observation = toolkit.observation!
     observation.diagnostics = { state: 'available', observedAt: 1000, lastSuccessAt: 1000, reason: null,
       data: { host: hostResourceFixture(), main: facts, hosts: [], omittedHosts: 0, storage: null,
@@ -113,6 +141,8 @@ it('retains the original running semantic owner after a mouse flood through Core
     await owner.start(); publicClient = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path } })
     const publicFacts = await publicClient.call('system.metrics.get', {})
     expect(publicFacts.observation.diagnostics.data!.main.input).toEqual(evidence)
+    const delivered = publicFacts.observation.diagnostics.data!.main.input.recent.find(entry => entry.kind === 'mouse')
+    expect(delivered?.phases).toMatchObject({ 'runtime-prepare': expect.any(Number), 'target-resolution': expect.any(Number) })
     expect((await publicClient.call('toolkit.inspect', { toolId: 'performance' })).snapshot).toEqual(toolkit)
     const invalid = structuredClone(facts); invalid.input.slowest.push(...invalid.input.slowest)
     expect(() => parseClientPerformanceDiagnostics(invalid)).toThrow()
