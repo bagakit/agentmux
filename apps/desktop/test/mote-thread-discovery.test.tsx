@@ -245,8 +245,9 @@ it('opens each requested settings destination for the original Mote without ente
 it('actual Desktop dialogue keeps work in Threads without replacing its current body', async () => {
   const read = prepareDesktop(), reference = { displayWorkspaceId: current.displayWorkspaceId, groupId: current.groupId, tabId: current.tabId, regionId: current.regionId }
   await act(async () => root.render(<MoteWorkface workspaceId={scratchWorkspace.id} topicId={moteTopics[0]!.id} floating visible recoverOnOpen={false} reference={reference}>
-    <MoteActivityConversation sessionId={current.sessionId} executionHostId={current.hostId} visible enabled sourceRevision="original-native-revision" records={[]}
-      renderCurrent={() => <textarea data-original-main defaultValue="保留原稿" />} />
+    <MoteActivityConversation sessionId={current.sessionId} executionHostId={current.hostId} visible enabled sourceRevision="original-native-revision">
+      <textarea data-original-main defaultValue="保留原稿" />
+    </MoteActivityConversation>
   </MoteWorkface>))
   await vi.waitFor(() => expect(container.querySelector('[data-mote-discussion] [data-original-main]')).not.toBeNull())
   const body = container.querySelector('[data-original-main]')

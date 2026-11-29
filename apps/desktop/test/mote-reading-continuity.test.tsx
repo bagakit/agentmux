@@ -206,8 +206,9 @@ it('current source stays readable through missing or foreign Mote context withou
   const draw = async (scope: typeof scopeA | null, value: MoteDialogueView | null, visible = true, hostId = 'local', sessionId = readingSessionId, native = 'native-A') => {
     const source = JSON.stringify([hostId, sessionId, native])
     await act(async () => root.render(<MoteWorkfaceContext.Provider value={scope}><MoteDialogueViewContext.Provider value={value}>
-      <MoteActivityConversation sessionId={sessionId} executionHostId={hostId} enabled visible={visible} records={[]} sourceRevision={native}
-        renderCurrent={() => <section key={source} data-current-source={source}><p>Original source {source}</p><details><summary>Original process</summary>Original expansion</details></section>} />
+      <MoteActivityConversation sessionId={sessionId} executionHostId={hostId} enabled visible={visible} sourceRevision={native}>
+        <section key={source} data-current-source={source}><p>Original source {source}</p><details><summary>Original process</summary>Original expansion</details></section>
+      </MoteActivityConversation>
     </MoteDialogueViewContext.Provider></MoteWorkfaceContext.Provider>)); await flush()
   }
   try {

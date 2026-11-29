@@ -14,7 +14,7 @@ export default { ...original, cacheDir: '.cache/mote-reading-continuity',
    const changes: Record<string, [string, string, string]> = {
     'eager-empty-host': [targets[0]!, '  if (!presented.current) return null\n  return <StableWorkbenchView homeId={`${target.hostId}:parked`}', '  void presented.current /* Mutant: eager unpresented secondary host */\n  return <StableWorkbenchView homeId={`${target.hostId}:parked`}'],
     'active-only': [targets[0]!, '  if (target.visible !== false) presented.current = true', '  if (target.active && target.visible !== false) presented.current = true'],
-    'raw-current-slot': [targets[1]!, '  return <MoteConversationThreads enabled={context !== null}', '  if (!context) return renderCurrent([])\n  return <MoteConversationThreads enabled={context !== null}'],
+    'raw-current-slot': [targets[1]!, '  return <MoteConversationThreads enabled={context !== null}', '  if (!context) return children\n  return <MoteConversationThreads enabled={context !== null}'],
     'foreign-page': [targets[1]!, '(!view.page || sameMotePreferencesTarget(target, view.page.main.target))', 'true /* Mutant: foreign page accepted */'],
     'stale-qualified-view': [targets[1]!, '[visible, context?.view.key, context?.view.refresh, sourceRevision, memberIntent, executionHostId, sessionId]', '[visible, Boolean(context), sourceRevision, memberIntent]'],
     'current-only-actor': [targets[1]!, '(!view.page || sameMotePreferencesTarget(target, view.page.main.target))', '(!view.page || sameMotePreferencesTarget(target, view.page.main.target) && view.page.main.current?.hostId === executionHostId && view.page.main.current.sessionId === sessionId)'],

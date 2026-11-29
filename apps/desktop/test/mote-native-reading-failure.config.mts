@@ -9,7 +9,7 @@ const mutation = process.env.AGENTMUX_MOTE_NATIVE_FAILURE_MUTATION
 if (mutation && mutation !== 'drop-empty-mote-wrapper') throw Error('Unknown Native failure mutation')
 export default defineConfig({ ...base, plugins: [...base.plugins ?? [], { name: 'loaded-native-reading-failure-counterexample', enforce: 'pre', transform(original, id) {
   if (!mutation || relative(root, id.split('?')[0]!) !== 'apps/desktop/src/renderer/src/components/ActivityView.tsx') return
-  const before = '!moteConversation && unlocated ? renderCurrent([])', after = 'unlocated ? renderCurrent([])'
+  const before = '!moteConversation && unlocated ? body', after = 'unlocated ? body'
   if (original.split(before).length !== 2) throw Error('The actual empty-reader Mote composition anchor must be unique')
   const changed = original.replace(before, after), trace = process.env.AGENTMUX_MOTE_NATIVE_FAILURE_TRACE
   if (!trace) throw Error('Production loading receipt is required')
