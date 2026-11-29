@@ -446,8 +446,20 @@ it('hidden scope stops new old-window pages and discards a physically completed 
   await h.click('[aria-label="Show focus history"]'); await h.readInputs()
   expect(listed()).toEqual(Array.from({ length: 100 }, (_, i) => nativeId(`late-${110 + i}`)))
   expect(h.nativeRead).toHaveBeenCalledTimes(2)
+  const retry = h.read.mock.calls.length
+  const discarded = await h.read.mock.results[retry - 1]!.value
+  expect(discarded.window.complete).toBe(false)
   await h.action('Read earlier records'); await h.windowSize(200)
-  expect(h.nativeRead).toHaveBeenCalledTimes(3)
+  expect(h.read).toHaveBeenCalledTimes(retry + 2)
+  const first = await h.read.mock.results[retry]!.value
+  const last = await h.read.mock.results[retry + 1]!.value
+  expect(first.window).toMatchObject({ id: discarded.window.id, complete: false })
+  expect(first.nextCursor).toBeTruthy()
+  expect(h.read.mock.calls[retry + 1]![0].cursor).toBe(first.nextCursor)
+  expect(last.window).toMatchObject({ id: first.window.id, revision: first.window.revision, complete: true, itemCount: 200 })
+  // Reopening may refresh the view before the retry. An exact frozen replay
+  // needs no new Provider page. A different receipt must read exactly one.
+  expect(h.nativeRead).toHaveBeenCalledTimes(first.window.replay === discarded.window.replay ? 2 : 3)
   expect(listed()).toEqual(Array.from({ length: 200 }, (_, i) => nativeId(`late-${10 + i}`)))
   h.verifyNoRuntime()
 })
