@@ -13,7 +13,7 @@ import { DatabaseSync } from 'node:sqlite'
 import xterm from '@xterm/headless'
 import { connectAgentMuxRpc } from '../dist/public-rpc-client.js'
 import { connectHostedAgentMux } from '../dist/hosted-client.js'
-import { inspectRuntimeAddress } from '../dist/agent-session-database.js'
+import { inspectRuntimeAddress } from '../dist/runtime-address.js'
 
 // Single machine, controlled Responses model; real CLI, Core and native tool processes.
 // This is not the real two-machine/bidirectional Feature acceptance gate.
