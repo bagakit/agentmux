@@ -109,7 +109,8 @@ The renderer falls back to the rule when the image is absent or invalid. Preview
 does not change the definition digest or its authorization.
 
 The bundled entry with
-`management: "mote-heartbeat"` leads to the original Mote's [quick preferences](mote.md#inspect-an-original-presence-and-heartbeat-arrangement).
+`management: "mote-heartbeat"` leads to the original Mote's quick preferences.
+Read [the presence guide](../actions/mote-presence.md "amux:ref code") to inspect them.
 This system entry represents that Mote's standing arrangement and can be managed there.
 Its controls use the original Mote and schedule receipts.
 
