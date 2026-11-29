@@ -2,7 +2,7 @@
 import { tmpdir as fixtureTmpdir } from 'node:os'
 import { join as fixtureJoin, sep as fixtureSep } from 'node:path'
 const fixturePath = relative => { const temporary = relative.replace(/^(?:private\/)?tmp\//u, ''); return (temporary === relative ? fixtureJoin(fixtureTmpdir(), 'agentmux-fixtures') : fixtureTmpdir()) + fixtureSep + temporary.replaceAll('/', fixtureSep) }
-import { closeSync, constants, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
+import { existsSync, closeSync, constants, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 const args = process.argv.slice(2)
@@ -24,7 +24,7 @@ if (capabilityReceipt) {
 const configuredReadyMode = process.env.AGENTMUX_FAKE_READY_MODE ?? 'before-delayed'
 const readyMode = configuredReadyMode === 'working-until-resume' ? (isResume ? 'before' : 'no-stop') : configuredReadyMode
 const promptRenderMode = process.env.AGENTMUX_FAKE_PROMPT_RENDER_MODE ?? 'normal'
-const publishPermissionRequest = process.env.AGENTMUX_FAKE_PERMISSION_REQUEST === '1'
+const permissionMode = process.env.AGENTMUX_FAKE_PERMISSION_REQUEST
 const exitAfterPermission = process.env.AGENTMUX_FAKE_EXIT_AFTER_PERMISSION === '1'
 const handshakeQueryDelay = Number(process.env.AGENTMUX_FAKE_HANDSHAKE_QUERY_DELAY_MS ?? '0')
 
@@ -58,6 +58,7 @@ const writeNativeBoundary = (type) => {
   if (nativeRecordDescriptor === undefined) return
   writeSync(nativeRecordDescriptor, `${JSON.stringify({ timestamp: new Date(Date.now() - nativeActivityAge).toISOString(),
     ordinal: ++nativeOrdinal, type: 'event_msg', payload: { type,
+      ...(type === 'turn_aborted' ? { reason: 'interrupted' } : {}),
       turn_id: `fixture-turn-${nativeTurnGeneration}`, thread_id: `native-${agentSessionId}` }
   })}\n`)
 }
@@ -158,7 +159,10 @@ const request = async (body) => {
         body: JSON.stringify(body)
       })
       if (response.ok) return response
-    } catch {}
+      if (body.decision) throw new Error('Original permission callback rejected: ' + response.status)
+    } catch (error) {
+      if (body.decision) throw error
+    }
     const waited = Date.now() - started
     if (waited >= (announced + 1) * 10_000) {
       announced = Math.floor(waited / 10_000)
@@ -212,15 +216,10 @@ const writeDiagnostic = (value) => {
   process.stdout.write(`\u001b7\u001b[${nativeRecordPath ? 5 : 24};1H${value}\u001b[K\u001b8`)
 }
 const writeComposerFrame = (value) => {
-  process.stdout.write('\u001b[?2026h\u001b[22;3H')
-  for (const [index, character] of Array.from(value).entries()) {
-    if (character === '\n') {
-      process.stdout.write('\u001b[K\r\n')
-      continue
-    }
-    process.stdout.write(`\u001b[${index % 2 === 0 ? '32' : '36'}m${character}\u001b[0m`)
-  }
-  process.stdout.write('\u001b[K\u001b[?2026l')
+  const frame = Array.from(value, (character, index) => character === '\n'
+    ? '\u001b[K\r\n'
+    : `\u001b[${index % 2 === 0 ? '32' : '36'}m${character}\u001b[0m`).join('')
+  process.stdout.write(`\u001b[?2026h\u001b[22;3H${frame}\u001b[K\u001b[?2026l`)
   writeDiagnostic(`codex-composer-rendered:${Buffer.byteLength(value)}`)
 }
 const writeHistoricalPromptMatch = (value) => {
@@ -244,12 +243,20 @@ const writeAssistantMarkerWithoutComposer = () => {
 }
 const publishStop = async () => {
   stopGeneration += 1
-  writeNativeBoundary('task_complete')
-  await request({
-    receiptId: `stop-${agentSessionId}-${stopGeneration}`,
-    eventName: 'Stop',
-    payload: { session_id: `native-${agentSessionId}`, ...(nativeRecordPath ? { transcript_path: nativeRecordPath } : {}) }
-  })
+  const payload = { session_id: `native-${agentSessionId}`, ...(nativeRecordPath ? { transcript_path: nativeRecordPath } : {}) }
+  const interrupted = process.env.AGENTMUX_FAKE_INTERRUPT_AFTER_STOP === '1'
+  if (!interrupted) writeNativeBoundary('task_complete')
+  await request({ receiptId: `stop-${agentSessionId}-${stopGeneration}`, eventName: 'Stop', payload })
+  // A vetoable Stop alone cannot end a Codex turn. In the interrupted-turn case,
+  // expose the actual end through both the retained record and the typed Hook.
+  if (interrupted) {
+    writeNativeBoundary('turn_aborted')
+    await request({
+      receiptId: `interrupt-${agentSessionId}-${stopGeneration}`,
+      eventName: 'Interrupt',
+      payload: { ...payload, hook_event_name: 'Interrupt', turn_id: `fixture-turn-${nativeTurnGeneration}` }
+    })
+  }
 }
 const settleTurn = async () => {
   if (readyMode === 'no-stop' || readyMode === 'stop-after-payload') {
@@ -264,6 +271,7 @@ const settleTurn = async () => {
     return
   }
   if (readyMode === 'pre-handshake-composer') {
+    fixtureComposerMounted = false
     controlledReadyPending = true
     writeDiagnostic('codex-post-handshake-status-only')
     return
@@ -373,17 +381,18 @@ process.stdin.on('data', (data) => {
     }
     composer += character
     composerReady = false
-    const generation = ++renderGeneration
-    setImmediate(() => {
-      if (generation !== renderGeneration || !composer) return
-      composerReady = true
-      writeComposerFrame(composer)
-      if (readyMode === 'stop-after-payload' && !payloadStopPublished) {
-        payloadStopPublished = true
-        void publishStop()
-      }
-    })
   }
+  if (!composer) return
+  const generation = ++renderGeneration
+  setImmediate(() => {
+    if (generation !== renderGeneration || !composer) return
+    composerReady = true
+    writeComposerFrame(composer)
+    if (readyMode === 'stop-after-payload' && !payloadStopPublished) {
+      payloadStopPublished = true
+      void publishStop()
+    }
+  })
 })
 process.on('SIGINT', () => {
   writeDiagnostic('codex-interrupt')
@@ -394,6 +403,8 @@ if (handshakeQueryDelay > 0) {
 process.stdout.write('\u001b[?u')
 if (readyMode === 'pre-handshake-composer') writeReadyFrame()
 await handshake
+const startGate = process.env.AGENTMUX_FAKE_START_GATE
+while (startGate && !existsSync(startGate)) await new Promise(resolve => setTimeout(resolve, 10))
 if (process.env.AGENTMUX_FAKE_OMIT_HANDLE !== '1') {
   await request({
     receiptId: `session-start-${agentSessionId}`,
@@ -407,12 +418,24 @@ if (process.env.AGENTMUX_FAKE_OMIT_HANDLE !== '1') {
     const context = JSON.parse(stdout)
     process.stdout.write(`codex-whoami:${JSON.stringify(context)}\n`)
   }
-  if (publishPermissionRequest) {
+  if (permissionMode === 'callback') {
+    const response = await request({
+      receiptId: 'permission-' + agentSessionId, eventName: 'PermissionRequest', decision: true,
+      payload: { hook_event_name: 'PermissionRequest', session_id: 'native-' + agentSessionId,
+        transcript_path: nativeRecordPath, turn_id: 'fixture-turn-0', tool_name: 'Bash', tool_input: { command: 'printf probe' } }
+    })
+    const { hookSpecificOutput } = await response.json()
+    if (hookSpecificOutput?.hookEventName !== 'PermissionRequest' || hookSpecificOutput.decision?.behavior !== 'allow') {
+      throw new Error('Expected the original permission callback to return allow')
+    }
+    writeDiagnostic('codex-permission-allowed')
+    if (exitAfterPermission) process.exit(0)
+  } else if (permissionMode === '1') {
     permissionPending = true
     await request({
       receiptId: `permission-${agentSessionId}`,
       eventName: 'PermissionRequest',
-      payload: { session_id: `native-${agentSessionId}`, tool_name: 'Bash' }
+      payload: { session_id: `native-${agentSessionId}`, transcript_path: nativeRecordPath, tool_name: 'Bash' }
     })
     await permission
   }

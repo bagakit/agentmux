@@ -1,11 +1,10 @@
+import { createCrashSession } from './packed-crash-session.mjs'
 import {
   AgentMuxFileAgentSessionStore,
   agentPromptCondition,
   connectLocalAgentMux
 } from '@agentmux/core'
 
-const fakeCodex = process.env.AGENTMUX_FAKE_CODEX
-if (!fakeCodex) throw new Error('AGENTMUX_FAKE_CODEX is required')
 const crashPoint = process.env.AGENTMUX_PROMPT_CRASH_POINT ?? 'after-store-ack'
 if (crashPoint !== 'after-store-ack' && crashPoint !== 'submit-before-store-ack') {
   throw new Error(`Unknown prompt crash point: ${crashPoint}`)
@@ -38,14 +37,9 @@ const crash = async (next, submission, phase) => {
   })
 }
 
-const base = new AgentMuxFileAgentSessionStore()
 let crashArmed = false
-const store = {
-  withPromptSubmission: (id, operation) => base.withPromptSubmission(id, operation),
-  async load() { return await base.load() },
-  async loadRetiredRuns() { return await base.loadRetiredRuns() },
-  async loadRetiredAgentSessions() { return await base.loadRetiredAgentSessions() },
-  async compareAndSwap(expected, next) {
+class CrashAtPromptAck extends AgentMuxFileAgentSessionStore {
+  async compareAndSwapMetadata(expected, next, ...args) {
     const submission = next?.terminalPromptSubmission
     // 唯一那次受据 CAS：两个受据在同一个 next 里一起从 false 翻成 true。
     const acknowledgement = (
@@ -57,31 +51,22 @@ const store = {
     if (acknowledgement && beforeSubmitStoreAck) {
       await crash(next, submission, 'submit')
     }
-    await base.compareAndSwap(expected, next)
+    const result = await super.compareAndSwapMetadata(expected, next, ...args)
     if (acknowledgement && !beforeSubmitStoreAck) {
       await crash(next, submission, 'payload')
     }
-  },
-  async reserveLifecycle(value) { await base.reserveLifecycle(value) },
-  async claimStaleLifecycles(value, target) { return await base.claimStaleLifecycles(value, target) },
-  async releaseLifecycle(value, retiredRuns) { await base.releaseLifecycle(value, retiredRuns) },
-  async retireRuns(runs) { await base.retireRuns(runs) },
-  async commitLifecycle(value, next) { await base.commitLifecycle(value, next) },
-  async loadTimeline(agentSessionId) { return await base.loadTimeline(agentSessionId) },
-  async applyTimelineMutation(mutation, signal) {
-    return await base.applyTimelineMutation(mutation, signal)
+    return result
   }
 }
 
-const client = await connectLocalAgentMux({ store })
-const session = await client.createAgent({
+const client = await connectLocalAgentMux({ store: new CrashAtPromptAck() })
+const session = await createCrashSession(client, {
   agentSessionId,
   createOperationId: `packed-${agentSessionId}-create`,
-  providerId: 'codex',
-  executorId: 'codex',
-  workspacePath: process.cwd(),
-  commandOverride: fakeCodex,
-  env: { AGENTMUX_FAKE_READY_MODE: 'stop-after-payload' }
+  env: {
+    AGENTMUX_FAKE_INTERRUPT_AFTER_STOP: '1',
+    AGENTMUX_FAKE_READY_MODE: 'stop-after-payload'
+  }
 })
 for (let attempt = 0; attempt < 400; attempt += 1) {
   const replay = await client.readRunReplay(session.run, 0)

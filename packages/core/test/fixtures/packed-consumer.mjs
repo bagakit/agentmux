@@ -3,6 +3,8 @@ import { tmpdir as fixtureTmpdir } from 'node:os'
 import { join as fixtureJoin, sep as fixtureSep } from 'node:path'
 const fixturePath = relative => { const temporary = relative.replace(/^(?:private\/)?tmp\//u, ''); return (temporary === relative ? fixtureJoin(fixtureTmpdir(), 'agentmux-fixtures') : fixtureTmpdir()) + fixtureSep + temporary.replaceAll('/', fixtureSep) }
 import assert from 'node:assert/strict'
+import { composeAgentResumePrompt } from '@agentmux/core/agent-outbound-message'
+import { parseAgentMuxMessagePrefix, renderHumanMessage } from '@agentmux/core/agent-message-render'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -14,6 +16,8 @@ import { promisify } from 'node:util'
 import { startPackedPublicControl, exercisePackedPublicControl, rawControlReceipt } from './packed-public-rpc.mjs'
 import {
   agentPromptCondition,
+  agentInteractionActiveRequest,
+  agentInteractionResponseUnavailableReason,
   AgentMuxFileAgentSessionStore,
   connectLocalAgentMux,
   connectSshAgentMux,
@@ -224,8 +228,8 @@ async function assertFrozenPromptKeepsInput(client, session, input) {
   const before = await client.statusAgent(session.agentSessionId)
   const beforeMessages = (await client.sessionTimeline(session.agentSessionId)).items.filter(item => item.kind === 'user_message')
   await assert.rejects(client.submitAgentPrompt(input), error => {
-    assert.equal(error?.code, 'AGENT_PROMPT_INPUT_UNCONFIRMED')
-    assert.equal(error?.detail, 'unknown')
+    assert.equal(error?.code, 'AGENT_PROMPT_CONDITION_CHANGED')
+    assert.deepEqual(error.controlFailure, { disposition: 'not_applied', confirmedInputBytes: 0 })
     return true
   })
   const after = await client.statusAgent(session.agentSessionId)
@@ -234,6 +238,11 @@ async function assertFrozenPromptKeepsInput(client, session, input) {
   assert.equal(after.run.state, 'running')
   assert.equal(after.run.acceptedInputBytes, before.run.acceptedInputBytes)
   assert.deepEqual((await client.sessionTimeline(session.agentSessionId)).items.filter(item => item.kind === 'user_message'), beforeMessages)
+}
+
+// The provider sends one bracketed paste followed by one submit byte.
+function codexPayloadBytes(prompt) {
+  return Buffer.byteLength(`\u001b[200~${prompt}\u001b[201~`)
 }
 
 async function assertUnverifiedTerminalSubmission(client, session, operationId, prompt) {
@@ -512,11 +521,39 @@ assert.ok(process.env.AGENTMUX_RUNTIME_DIRECTORY)
 const capabilityRoot = await mkdtemp(join(process.env.AGENTMUX_RUNTIME_DIRECTORY, 'cap-'))
 const capabilityReceiptPath = join(capabilityRoot, 'managed.json')
 const nativeRecordEnv = {
+  AGENTMUX_FAKE_INTERRUPT_AFTER_STOP: '1',
   AGENTMUX_FAKE_NATIVE_RECORD: '1',
   AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY: join(capabilityRoot, 'native'),
   AGENTMUX_FAKE_NATIVE_PRESERVE: '1'
 }
 let codexFirst = await connectLocalAgentMux()
+function allowOnce(session, request, operationId) {
+  return {
+    agentSessionId: session.agentSessionId, expectedRun: session.run, operationId, expectedRequest: request,
+    response: { kind: 'permission', requestId: request.id, decision: { outcome: 'selected', optionId: 'allow-once' } }
+  }
+}
+
+// A notification proves a request exists, but has no connection to receive a decision.
+const notice = await codexFirst.createAgent({
+  agentSessionId: 'packed-permission-notice', createOperationId: 'packed-permission-notice-create',
+  providerId: 'codex', executorId: 'codex', workspacePath: process.cwd(), commandOverride: fakeCodex,
+  prompt: 'notice', env: { ...nativeRecordEnv, AGENTMUX_FAKE_PERMISSION_REQUEST: '1' }
+})
+const noticeRequest = await waitFor('permission notification', () =>
+  codexFirst.agentSession(notice.agentSessionId).pendingInteraction?.request)
+assert.equal(noticeRequest.kind, 'permission')
+assert.equal(noticeRequest.permissionHook, undefined)
+const noticeRun = (await codexFirst.statusAgent(notice.agentSessionId)).run
+await assert.rejects(codexFirst.respondAgentInteraction(allowOnce(notice, noticeRequest, 'packed-notice-answer')),
+  { code: 'AGENT_INTERACTION_UNCONFIRMED' })
+assert.deepEqual(codexFirst.agentSession(notice.agentSessionId).pendingInteraction.request, noticeRequest)
+const retainedNotice = (await codexFirst.statusAgent(notice.agentSessionId)).run
+assert.equal(retainedNotice.runId, noticeRun.runId)
+assert.equal(retainedNotice.state, 'running')
+assert.equal(retainedNotice.acceptedInputBytes, noticeRun.acceptedInputBytes)
+await codexFirst.stopAgent(notice.agentSessionId, notice.run)
+
 const codexFirstEvents = []
 const codexTimelinePublicationSnapshots = []
 codexFirst.onEvent((event) => {
@@ -539,7 +576,7 @@ const codex = await codexFirst.createAgent({
     AGENTMUX_FAKE_PROMPT_RENDER_MODE: 'historical-match',
     AGENTMUX_FAKE_CAPABILITY_RECEIPT: capabilityReceiptPath,
     ...nativeRecordEnv,
-    AGENTMUX_FAKE_PERMISSION_REQUEST: '1'
+    AGENTMUX_FAKE_PERMISSION_REQUEST: 'callback'
   }
 })
 assert.equal('hookBindingId' in codex, false)
@@ -601,19 +638,28 @@ await assert.rejects(
 // Automatic terminal protocol replies preserve the typed request and remain writable.
 await codexFirst.writeAgent({ agentSessionId: codex.agentSessionId, expectedRun: codex.run, data: '\u001b[0n', source: 'terminal-protocol' })
 assert.equal(codexFirst.agentSession(codex.agentSessionId).pendingInteraction.request.id, initialInteraction.id)
-await codexFirst.respondAgentInteraction({
-  agentSessionId: codex.agentSessionId,
-  expectedRun: codex.run, operationId: 'packed-response', expectedRequest: initialInteraction,
-  response: {
-    kind: 'permission',
-    requestId: initialInteraction.id,
-    decision: { outcome: 'selected', optionId: 'allow-once' }
-  }
-})
+assert.equal(initialInteraction.permissionHook.receiptId, initialInteraction.id)
+const permissionCursor = (await codexFirst.statusAgent(codex.agentSessionId)).run.acceptedInputBytes
+const answer = allowOnce(codex, initialInteraction, 'packed-response')
+const decision = await codexFirst.respondAgentInteraction(answer)
+assert.equal(decision.delivery, 'hook-written')
+assert.equal((await codexFirst.statusAgent(codex.agentSessionId)).run.acceptedInputBytes, permissionCursor)
 await waitFor('Codex permission response settlement', () => (
-  codexFirst.agentSession(codex.agentSessionId).pendingInteraction === undefined &&
+  !agentInteractionActiveRequest(codexFirst.agentSession(codex.agentSessionId).pendingInteraction) &&
   output(codexFirstEvents, codex.run.runId).includes('codex-permission-allowed')
 ))
+const returned = await waitFor('original permission turn ended in the native record', () => {
+  const hook = codexFirst.agentSession(codex.agentSessionId).pendingInteraction.request.permissionHook
+  return hook.nativeTurnEnded && hook
+})
+assert.ok(returned.nativeTurnEnded.recordId)
+assert.equal(returned.receiptId, initialInteraction.id)
+assert.equal(returned.closed, 'decision-returned')
+assert.equal(returned.response.delivery, 'connection-written')
+assert.equal(returned.response.operationId, answer.operationId)
+assert.deepEqual(returned.response.value, answer.response)
+assert.equal(decision.inputByteRange, undefined)
+assert.equal(decision.nativeAdoption, 'unknown')
 const initialReadiness = await waitFor('Codex ready prompt epoch', () => {
   const readiness = codexFirst.agentSession(codex.agentSessionId).terminalPromptReadiness
   return readiness?.readyThroughByte === undefined ? null : readiness
@@ -727,7 +773,26 @@ assert.equal(
 const codexSecond = await connectLocalAgentMux()
 const codexSecondEvents = []
 codexSecond.onEvent((event) => codexSecondEvents.push(event))
-await cli(['agent', 'send', '--to-session', codex.agentSessionId, '--text', 'continue\nwith details'])
+// The test CLI owns a terminal, but no native message queue. An explicit
+// current-terminal send must carry the original human envelope byte for byte.
+async function sendTerminalMessage(client, session, body) {
+  const { result } = JSON.parse((await cli(['agent', 'send', '--execution', 'immediate',
+    '--to-session', session.agentSessionId, '--expect-run', session.run.runId, '--text', body])).stdout)
+  assert.equal(result.envelope.body, body)
+  const key = result.inputReceipt.key
+  assert.equal(key.messageId, result.messageId)
+  assert.equal(key.agentSessionId, session.agentSessionId)
+  assert.deepEqual(key.expectedRun, session.run)
+  const confirmed = await waitFor('original CLI terminal input', async () => {
+    const receipt = await client.inspectAgentInput({ key })
+    assert.equal(receipt?.control.waiting?.failure, undefined)
+    return receipt?.status === 'terminal-confirmed' && receipt
+  })
+  const message = renderHumanMessage(result.messageId, body)
+  assert.equal(confirmed.admission.admission.intent.prompt, message)
+  return message
+}
+const followupMessage = await sendTerminalMessage(packedControlClient, codex, 'continue\nwith details')
 await cli(['agent', 'interrupt', '--session', codex.agentSessionId])
 
 const codexReconnected = await codexSecond.statusAgent(codex.agentSessionId)
@@ -746,13 +811,19 @@ const currentCodexOutput = async () => {
   return normalizeOutput(snapshot.replay.map((event) => event.data).join('') + liveText())
 }
 await waitFor('Codex Provider submit sequence', async () => (
-  (await currentCodexOutput()).includes('codex-submit:continue\nwith details:accepted')
+  (await currentCodexOutput()).includes(`codex-submit:${followupMessage}:accepted`)
 ))
 const codexReplayText = normalizeOutput(`${replayText}${await currentCodexOutput()}`)
-assert.equal(codexReplayText.includes('codex-ready:first'), true)
-assert.equal(codexReplayText.includes('codex-submit:continue\nwith details:accepted'), true)
+function assertLaunchBody(text, expected) {
+  const argv = text.slice(text.indexOf('codex-ready:') + 'codex-ready:'.length).split('\n\u001b')[0]
+  const human = parseAgentMuxMessagePrefix(argv.split('\n\n').at(-1))
+  assert.ok(human?.declaredHumanMessageId)
+  assert.equal(human.body, expected)
+}
+assertLaunchBody(codexReplayText, 'first')
+assert.equal(codexReplayText.includes(`codex-submit:${followupMessage}:accepted`), true)
 assert.equal(
-  codexReplayText.includes(`codex-composer-rendered:${Buffer.byteLength('continue\nwith details')}`),
+  codexReplayText.includes(`codex-composer-rendered:${Buffer.byteLength(followupMessage)}`),
   true
 )
 assert.equal(codexReplayText.includes('codex-composer-near-miss'), true)
@@ -764,12 +835,12 @@ assert.equal(codexReplayText.includes('\u001b[13u'), false)
 const timelineAfterSubmittedPrompt = await codexSecond.sessionTimeline(codex.agentSessionId)
 assert.ok(timelineAfterSubmittedPrompt.revision > initialTimeline.revision)
 assert.equal(timelineAfterSubmittedPrompt.items.some((item) => (
-  item.kind === 'user_message' && item.source === 'user' && item.content === 'continue\nwith details'
+  item.kind === 'user_message' && item.source === 'user' && item.content === followupMessage
 )), true)
 const handshakeQueryIndex = codexReplayText.indexOf('\u001b[?u')
 const handshakeAckIndex = codexReplayText.indexOf('codex-handshake:kitty-flags-0')
-const initialPromptIndex = codexReplayText.indexOf('codex-ready:first')
-const submittedPromptIndex = codexReplayText.indexOf('codex-submit:continue\nwith details:accepted')
+const initialPromptIndex = codexReplayText.indexOf('codex-ready:')
+const submittedPromptIndex = codexReplayText.indexOf(`codex-submit:${followupMessage}:accepted`)
 assert.ok(handshakeQueryIndex >= 0)
 assert.ok(handshakeAckIndex > handshakeQueryIndex)
 assert.ok(initialPromptIndex > handshakeAckIndex)
@@ -818,20 +889,35 @@ await assert.rejects(
   codexSecond.submitAgentPrompt({
     ...packedPromptCondition1,
     agentSessionId: codex.agentSessionId,
-    operationId: 'packed-codex-oversized-prompt',
-    prompt: oversizedPrompt
+    operationId: 'packed-codex-empty-prompt',
+    prompt: ''
   }),
   (error) => error?.code === 'INVALID_AGENT_PROMPT'
 )
+// The optional launch-context budget no longer truncates or rejects terminal input.
+const priorLongEpoch = codexSecond.agentSession(codex.agentSessionId).terminalPromptReadiness.id
+const beforeLong = await codexSecond.statusAgent(codex.agentSessionId)
+const longPlan = codexSecond.providers.get('codex').planPromptInput(oversizedPrompt)
+await codexSecond.submitAgentPrompt({
+  ...packedPromptCondition1, agentSessionId: codex.agentSessionId, execution: 'immediate',
+  operationId: 'packed-codex-oversized-prompt', prompt: oversizedPrompt
+})
+assert.equal((await codexSecond.statusAgent(codex.agentSessionId)).run.acceptedInputBytes,
+  beforeLong.run.acceptedInputBytes + Buffer.byteLength(longPlan.payload + longPlan.submit))
 await waitFor('ready prompt epoch after long input', async () => {
   const readiness = (await codexSecond.refreshAgentSession(codex.agentSessionId, codex.run)).terminalPromptReadiness
-  return readiness?.readyThroughByte === undefined ? null : readiness
+  return readiness?.readyThroughByte === undefined || readiness.id === priorLongEpoch ? null : readiness
 })
+const longSubmissions = readFileSync(originalNative.transcriptPath, 'utf8').trimEnd().split('\n')
+  .map(line => JSON.parse(line))
+  .filter(({ type, payload }) => type === 'response_item' && payload.role === 'user' &&
+    payload.content.some(part => part.type === 'input_text' && part.text === oversizedPrompt))
+assert.equal(longSubmissions.length, 1)
 const packedPromptCondition2 = agentPromptCondition(codexSecond.agentSession(codex.agentSessionId))
 await codexSecond.submitAgentPrompt({
     ...packedPromptCondition2,
   agentSessionId: codex.agentSessionId,
-  operationId: 'packed-codex-exit',
+  operationId: 'packed-codex-exit', execution: 'immediate',
   prompt: 'exit'
 })
 await waitFor('Codex Run exit', async () => (
@@ -847,42 +933,47 @@ await assert.rejects(
   }),
   (error) => error?.code === 'STALE_AGENT_SESSION'
 )
+// Isolate ownership from the race below. The original RPC owner still holds
+// the live ingress, so another client cannot bind a replacement.
+const occupiedIngress = await codexSecond.ensureAgentContinuity({
+  agentSessionId: codex.agentSessionId, expectedRun: codex.run,
+  operationId: 'packed-held-ingress', env: nativeRecordEnv, commandOverride: fakeCodex
+})
+assert.equal(occupiedIngress.kind, 'conflict')
+assert.equal(occupiedIngress.reason, 'lifecycle-busy')
+assert.equal(occupiedIngress.evidence.kind, 'hook-ingress-owner')
 await codexSecond.dispose()
 // The public RPC server borrows the current phase's semantic owner. Release its previous
 // client before the two continuity clients compete for the single Hook ingress.
 await packedControlClient.dispose()
 packedControlClient = null
 
-const continuityClient = await connectLocalAgentMux()
-packedControlClient = continuityClient
-const continuityContender = await connectLocalAgentMux()
-const continuityTimelineBefore = await continuityClient.sessionTimeline(codex.agentSessionId)
+const contenders = [await connectLocalAgentMux(), await connectLocalAgentMux()]
+const continuityTimelineBefore = await contenders[0].sessionTimeline(codex.agentSessionId)
 const beforeContinuity = readFileSync(originalNative.transcriptPath)
-const continuityResults = await Promise.all([
-  continuityContender.ensureAgentContinuity({
-    agentSessionId: codex.agentSessionId,
-    expectedRun: codex.run,
-    operationId: 'packed-continuity-owner',
-    env: nativeRecordEnv,
-    commandOverride: fakeCodex
-  }),
-  continuityClient.ensureAgentContinuity({
-    agentSessionId: codex.agentSessionId,
-    expectedRun: codex.run,
-    operationId: 'packed-continuity-contender',
-    env: nativeRecordEnv,
-    commandOverride: fakeCodex
-  })
-])
+const continuityResults = await Promise.all(contenders.map((client, index) =>
+  client.ensureAgentContinuity({
+    agentSessionId: codex.agentSessionId, expectedRun: codex.run,
+    operationId: 'packed-continuity-' + index, env: nativeRecordEnv, commandOverride: fakeCodex
+  })))
 assert.deepEqual(
   continuityResults.map((result) => result.kind).sort(),
   ['conflict', 'resumed'],
   JSON.stringify(continuityResults.map(({ kind, evidence }) => ({ kind, evidence })))
 )
 const continuityConflict = continuityResults.find((result) => result.kind === 'conflict')
-assert.equal(continuityConflict?.evidence.kind, 'hook-ingress-owner')
+assert.equal(continuityConflict.agentSessionId, codex.agentSessionId)
+assert.deepEqual(continuityConflict.previousRun, codex.run)
+assert.equal(continuityConflict.reason, 'lifecycle-busy')
+assert.equal(continuityConflict.evidence.kind, 'agent-session-store')
 const continuityResumed = continuityResults.find((result) => result.kind === 'resumed')
 assert.ok(continuityResumed)
+const continuityClient = contenders[continuityResults.indexOf(continuityResumed)]
+const continuityContender = contenders[continuityResults.indexOf(continuityConflict)]
+packedControlClient = continuityClient
+const refreshed = await continuityContender.refreshAgentSession(codex.agentSessionId)
+assert.deepEqual(refreshed.run, continuityResumed.run)
+assert.deepEqual(refreshed.nativeHandle, originalNative)
 assert.equal(continuityResumed.session.agentSessionId, codex.agentSessionId)
 assert.notEqual(continuityResumed.run.runId, codex.run.runId)
 const continuityRuns = (await continuityClient.listRuns()).filter((run) => (
@@ -927,7 +1018,7 @@ assert.deepEqual(
 )
 const packedPromptCondition4 = agentPromptCondition(continuityClient.agentSession(codex.agentSessionId))
 await continuityClient.submitAgentPrompt({
-    ...packedPromptCondition4,
+    ...packedPromptCondition4, execution: 'immediate',
   agentSessionId: codex.agentSessionId,
   operationId: 'packed-continuity-exit',
   prompt: 'exit'
@@ -940,64 +1031,75 @@ await continuityClient.dispose()
 await continuityContender.dispose()
 packedControlClient = null
 
-const resumeRollbackDelegate = new AgentMuxFileAgentSessionStore()
-let failedResumeReservation = null
-let failedResumeRetiredRuns = []
-const resumeRollbackStore = {
-  load: async () => await resumeRollbackDelegate.load(),
-  loadRetiredRuns: async () => await resumeRollbackDelegate.loadRetiredRuns(),
-  withPromptSubmission: (id, operation) => resumeRollbackDelegate.withPromptSubmission(id, operation),
-  loadRetiredAgentSessions: async () => await resumeRollbackDelegate.loadRetiredAgentSessions(),
-  compareAndSwap: async (...args) => await resumeRollbackDelegate.compareAndSwap(...args),
-  reserveLifecycle: async (reservation) => await resumeRollbackDelegate.reserveLifecycle(reservation),
-  claimStaleLifecycles: async (claim, target) => await resumeRollbackDelegate.claimStaleLifecycles(claim, target),
-  retireRuns: async (runs) => await resumeRollbackDelegate.retireRuns(runs),
-  hasCapturedActivity: (id, activityId) => resumeRollbackDelegate.hasCapturedActivity(id, activityId),
-  loadTimeline: async (agentSessionId) => await resumeRollbackDelegate.loadTimeline(agentSessionId),
-  applyTimelineMutation: async (...args) => await resumeRollbackDelegate.applyTimelineMutation(...args),
-  async commitLifecycle(reservation, next) {
-    if (reservation.kind === 'resume') throw new Error('packed resume commit failed')
-    await resumeRollbackDelegate.commitLifecycle(reservation, next)
-  },
-  async releaseLifecycle(reservation, retiredRuns) {
+// Losing an acknowledgement cannot authorize killing a healthy resumed Run.
+const lostCommit = new Error('packed resume commit acknowledgement lost')
+let committedRun
+class LoseResumeAck extends AgentMuxFileAgentSessionStore {
+  async commitLifecycle(reservation, next, ...args) {
+    const result = await super.commitLifecycle(reservation, next, ...args)
     if (reservation.kind === 'resume') {
-      failedResumeReservation = reservation
-      failedResumeRetiredRuns = retiredRuns ?? []
-      throw new Error('packed resume rollback receipt failed')
+      committedRun = next.run
+      throw lostCommit
     }
-    await resumeRollbackDelegate.releaseLifecycle(reservation, retiredRuns)
+    return result
   }
 }
-const resumeRollbackClient = await connectLocalAgentMux({ store: resumeRollbackStore })
+const commitClient = await connectLocalAgentMux({ store: new LoseResumeAck() })
+const committed = await commitClient.ensureAgentContinuity({
+  agentSessionId: codex.agentSessionId, expectedRun: continuityResumed.run,
+  operationId: 'packed-continuity-resume-commit-failure', env: nativeRecordEnv, commandOverride: fakeCodex
+})
+assert.equal(committed.kind, 'resumed')
+assert.deepEqual(committed.run, committedRun)
+assert.notDeepEqual(committed.run, continuityResumed.run)
+assert.equal((await commitClient.statusAgent(codex.agentSessionId)).run.state, 'running')
+await waitFor('confirmed native source after lost resume acknowledgement', () =>
+  commitClient.agentSession(codex.agentSessionId).terminalPromptReadiness?.readyThroughByte !== undefined)
+verifyNativeSource(commitClient, committed.run, beforeRollback)
+await commitClient.submitAgentPrompt({
+  ...agentPromptCondition(commitClient.agentSession(codex.agentSessionId)),
+  agentSessionId: codex.agentSessionId, operationId: 'packed-commit-recovered-exit', execution: 'immediate', prompt: 'exit'
+})
+await waitFor('commit recovery Run exit', async () => (await commitClient.statusAgent(codex.agentSessionId)).run.state === 'exited')
+await commitClient.dispose()
+
+// A real bootstrap exit before handshake, plus a lost cleanup receipt, must
+// preserve the previous binding, the retired failed Run and both errors.
+const cleanupFailure = new Error('packed resume rollback receipt failed')
+let failedRun
+class LoseRollbackAck extends AgentMuxFileAgentSessionStore {
+  async commitLifecycle(reservation, next, ...args) {
+    if (reservation.kind === 'resume') failedRun = next.run
+    return super.commitLifecycle(reservation, next, ...args)
+  }
+  async releaseLifecycle(reservation, ...args) {
+    await super.releaseLifecycle(reservation, ...args)
+    if (reservation.kind === 'resume') throw cleanupFailure
+  }
+}
+const resumeRollbackClient = await connectLocalAgentMux({ store: new LoseRollbackAck() })
 packedControlClient = resumeRollbackClient
-const runsBeforeResumeRollback = new Set((await resumeRollbackClient.listRuns()).map((run) => run.runId))
-let resumeRollbackError = null
+let resumeRollbackError
 try {
   await resumeRollbackClient.ensureAgentContinuity({
-    agentSessionId: codex.agentSessionId,
-    expectedRun: continuityResumed.run,
-    operationId: 'packed-continuity-resume-commit-failure',
-    env: nativeRecordEnv,
+    agentSessionId: codex.agentSessionId, expectedRun: committed.run,
+    operationId: 'packed-continuity-bootstrap-failure',
+    env: { ...nativeRecordEnv, AGENTMUX_FAKE_NATIVE_RESUME_FAILURE: 'always',
+      AGENTMUX_FAKE_NATIVE_RESUME_FAILURE_DIRECTORY: capabilityRoot },
     commandOverride: fakeCodex
   })
 } catch (error) {
   resumeRollbackError = error
 }
-assert.ok(resumeRollbackError instanceof AggregateError)
-assert.ok(resumeRollbackError.errors.some((error) => `${error}`.includes('packed resume commit failed')))
-assert.ok(resumeRollbackError.errors.some((error) => `${error}`.includes('packed resume rollback receipt failed')))
-const rollbackRun = await waitFor('resume rollback Run stopped', async () => {
-  const candidates = (await resumeRollbackClient.listRuns()).filter((run) => !runsBeforeResumeRollback.has(run.runId))
-  if (candidates.length === 1 && candidates[0].state !== 'running') return candidates[0]
-  return null
-})
-assert.ok(rollbackRun)
-assert.equal(
-  resumeRollbackClient.agentSession(codex.agentSessionId).run.runId,
-  continuityResumed.run.runId
-)
-assert.ok(failedResumeReservation)
-await resumeRollbackDelegate.releaseLifecycle(failedResumeReservation, failedResumeRetiredRuns)
+assert.equal(resumeRollbackError.code, 'AGENT_TERMINAL_HANDSHAKE_FAILED')
+assert.ok(resumeRollbackError.cause instanceof AggregateError)
+assert.equal(resumeRollbackError.cause.errors[0].code, 'AGENT_TERMINAL_HANDSHAKE_FAILED')
+assert.equal(resumeRollbackError.cause.errors[1], cleanupFailure)
+const restored = await resumeRollbackClient.refreshAgentSession(codex.agentSessionId)
+assert.deepEqual(restored.run, committed.run)
+assert.deepEqual(restored.nativeHandle, originalNative)
+assert.ok(restored.retiredRuns.some(run => run.runId === failedRun.runId))
+assert.equal((await resumeRollbackClient.listRuns()).some(run => run.runId === failedRun.runId), false)
 await resumeRollbackClient.dispose()
 packedControlClient = null
 
@@ -1019,8 +1121,10 @@ const codexThirdEvents = []
 codexThird.onEvent((event) => codexThirdEvents.push(event))
 await reattachAgentWithReplay(codexThird, resumed.agentSessionId, codexThirdEvents)
 await waitFor('native resume argv prompt', () => (
-  output(codexThirdEvents, resumed.run.runId).includes(`codex-ready:${resumePrompt}`)
+  output(codexThirdEvents, resumed.run.runId).includes('codex-composer-ready-frame')
 ))
+assert.ok(normalizeOutput(output(codexThirdEvents, resumed.run.runId))
+  .includes(`codex-ready:${composeAgentResumePrompt(resumePrompt).text}\n`))
 await waitFor('resumed Codex Hook receipt', () => (
   codexThird.agentSession(resumed.agentSessionId).hookReceipt?.run.runId === resumed.run.runId
 ))
@@ -1031,7 +1135,7 @@ assert.ok(resumedTimeline.revision > timelineAfterSubmittedPrompt.revision)
 assert.equal(resumedTimeline.items.some((item) => (
   item.kind === 'user_message' && item.source === 'user' && item.content === resumePrompt
 )), true)
-assert.equal(resumedTimeline.items.some((item) => item.content === 'continue\nwith details'), true)
+assert.equal(resumedTimeline.items.some((item) => item.content === followupMessage), true)
 assert.equal(resumedTimeline.items.some((item) => item.id.startsWith(`${resumed.run.runId}:`)), true)
 await waitFor('resumed Codex ready prompt epoch', () => (
   codexThird.agentSession(resumed.agentSessionId).terminalPromptReadiness?.readyThroughByte !== undefined
@@ -1077,11 +1181,17 @@ assert.deepEqual(
 )
 await assert.rejects(
   cli(['agent', 'inspect', '--run', codex.run.runId]),
-  (error) => error?.stderr?.includes('STALE_AGENT_SESSION_BINDING')
+  error => {
+    const failure = JSON.parse(error.stderr)
+    assert.equal(failure.ok, false)
+    assert.equal(failure.operation, 'agent.inspect')
+    assert.equal(failure.error.code, 'UNKNOWN_AGENT_SESSION')
+    return true
+  }
 )
 const packedPromptCondition5 = agentPromptCondition(codexThird.agentSession(resumed.agentSessionId))
 await codexThird.submitAgentPrompt({
-    ...packedPromptCondition5,
+    ...packedPromptCondition5, execution: 'immediate',
   agentSessionId: resumed.agentSessionId,
   operationId: 'packed-codex-resumed-exit',
   prompt: 'exit'
@@ -1101,8 +1211,14 @@ const retiredContinuity = await codexStopped.ensureAgentContinuity({
   expectedRun: resumed.run,
   operationId: 'packed-continuity-retired'
 })
+const { continuity: retirement, ...retiredOutcome } = retiredContinuity
+assert.equal(retirement.operationId, 'packed-continuity-retired')
+assert.equal(retirement.kind, 'retired')
+assert.equal(retirement.agentSessionId, resumed.agentSessionId)
+assert.deepEqual(retirement.previousRun, resumed.run)
+assert.deepEqual(retirement.evidence, retiredOutcome.evidence)
 assert.deepEqual({
-  ...retiredContinuity,
+  ...retiredOutcome,
   evidence: { kind: retiredContinuity.evidence.kind }
 }, {
   kind: 'retired',
@@ -1123,7 +1239,8 @@ const literalPromptAgent = await literalPromptClient.createAgent({
   providerId: 'codex',
   executorId: 'codex',
   workspacePath: process.cwd(),
-  commandOverride: fakeCodex
+  commandOverride: fakeCodex,
+  env: nativeRecordEnv
 })
 await reattachAgentWithReplay(literalPromptClient, literalPromptAgent.agentSessionId, literalPromptEvents)
 await waitFor('literal prompt Agent ready epoch', () => (
@@ -1132,9 +1249,9 @@ await waitFor('literal prompt Agent ready epoch', () => (
   literalPromptClient.agentSession(literalPromptAgent.agentSessionId)
     .terminalPromptReadiness?.readyThroughByte !== undefined
 ))
-await cli(['agent', 'send', '--to-session', literalPromptAgent.agentSessionId, '--text', '--help'])
+const literalMessage = await sendTerminalMessage(literalPromptClient, literalPromptAgent, '--help')
 await waitFor('literal option-like prompt submitted', () => (
-  output(literalPromptEvents, literalPromptAgent.run.runId).includes('codex-submit:--help:accepted')
+  normalizeOutput(output(literalPromptEvents, literalPromptAgent.run.runId)).includes(`codex-submit:${literalMessage}:accepted`)
 ))
 await literalPromptClient.dispose()
 packedControlClient = null
@@ -1270,6 +1387,7 @@ assert.equal(
     .terminalPromptReadiness?.readyThroughByte,
   undefined
 )
+await assertUnverifiedTerminalSubmission(initialAssistantClient, initialAssistant, 'packed-initialAssistant-unverified', 'unverified-before-real-frame')
 await assertUnconfirmedTurnKeepsInput(initialAssistantClient, initialAssistant, 'packed-initial-assistant-too-early', 'must-not-reach-pty')
 await initialAssistantClient.writeAgent({ agentSessionId: initialAssistant.agentSessionId, expectedRun: initialAssistantClient.agentSession(initialAssistant.agentSessionId).run, data: '\u001d', source: 'user' })
 await waitFor('real initial composer after misleading assistant marker', () => (
@@ -1301,6 +1419,7 @@ assert.equal(
     .terminalPromptReadiness?.readyThroughByte,
   undefined
 )
+await assertUnverifiedTerminalSubmission(preHandshakeComposerClient, preHandshakeComposer, 'packed-preHandshakeComposer-unverified', 'unverified-before-real-frame')
 await assertUnconfirmedTurnKeepsInput(preHandshakeComposerClient, preHandshakeComposer, 'packed-pre-handshake-composer-too-early', 'must-require-post-handshake-frame')
 await preHandshakeComposerClient.writeAgent({ agentSessionId: preHandshakeComposer.agentSessionId, expectedRun: preHandshakeComposerClient.agentSession(preHandshakeComposer.agentSessionId).run, data: '\u001d', source: 'user' })
 await waitFor('new complete composer frame after handshake boundary', () => (
@@ -1324,7 +1443,7 @@ const promptedNoStop = await promptedNoStopClient.createAgent({
   workspacePath: process.cwd(),
   injectAgentMuxGuide: true,
   commandOverride: fakeCodex,
-  env: { AGENTMUX_FAKE_READY_MODE: 'no-stop' }
+  env: { ...nativeRecordEnv, AGENTMUX_FAKE_READY_MODE: 'no-stop' }
 })
 await reattachAgentWithReplay(promptedNoStopClient, promptedNoStop.agentSessionId, promptedNoStopEvents)
 await waitFor('prompted Run waiting before composer', () => (
@@ -1358,7 +1477,7 @@ const argsPrompt = await argsPromptClient.createAgent({
   workspacePath: process.cwd(),
   args: ['already-delivered-through-provider-args'],
   commandOverride: fakeCodex,
-  env: { AGENTMUX_FAKE_READY_MODE: 'no-stop' }
+  env: { ...nativeRecordEnv, AGENTMUX_FAKE_READY_MODE: 'no-stop' }
 })
 await reattachAgentWithReplay(argsPromptClient, argsPrompt.agentSessionId, argsPromptEvents)
 await waitFor('args-prompt Run waiting before composer', () => (
@@ -1386,7 +1505,7 @@ const staleHookSession = await staleHookOwner.createAgent({
   executorId: 'codex',
   workspacePath: process.cwd(),
   commandOverride: fakeCodex,
-  env: { AGENTMUX_FAKE_READY_MODE: 'before' }
+  env: { ...nativeRecordEnv, AGENTMUX_FAKE_READY_MODE: 'before' }
 })
 const staleHookAttachment = await staleHookOwner.reattachAgent(
   staleHookSession.agentSessionId,
@@ -1402,7 +1521,7 @@ const firstNativeReadiness = await waitFor('first native Stop readiness', () => 
 const staleHookContender = await connectLocalAgentMux()
 const packedPromptCondition13 = agentPromptCondition(staleHookContender.agentSession(staleHookSession.agentSessionId))
 await staleHookContender.submitAgentPrompt({
-    ...packedPromptCondition13,
+    ...packedPromptCondition13, execution: 'immediate',
   agentSessionId: staleHookSession.agentSessionId,
   operationId: 'packed-stale-hook-owner-submit',
   prompt: 'cross-client-hook'
@@ -1430,7 +1549,7 @@ assert.equal(
 )
 const packedPromptCondition14 = agentPromptCondition(staleHookContender.agentSession(staleHookSession.agentSessionId))
 await staleHookContender.submitAgentPrompt({
-    ...packedPromptCondition14,
+    ...packedPromptCondition14, execution: 'immediate',
   agentSessionId: staleHookSession.agentSessionId,
   operationId: 'packed-stale-hook-contender-second-submit',
   prompt: 'cross-client-hook-second'
@@ -1473,7 +1592,7 @@ const afterCursor = await afterCursorClient.createAgent({
   executorId: 'codex',
   workspacePath: process.cwd(),
   commandOverride: fakeCodex,
-  env: { AGENTMUX_FAKE_READY_MODE: 'after' }
+  env: { ...nativeRecordEnv, AGENTMUX_FAKE_READY_MODE: 'after' }
 })
 await reattachAgentWithReplay(afterCursorClient, afterCursor.agentSessionId, afterCursorEvents)
 const pendingAfterCursor = await waitFor('native Stop boundary before composer frame', () => (
@@ -1499,11 +1618,11 @@ const packedPromptCondition16 = agentPromptCondition(afterCursorClient.agentSess
 const nativeStopConcurrentBefore = await afterCursorClient.statusAgent(afterCursor.agentSessionId)
 const nativeStopPrompts = ['native-stop-owner', 'native-stop-contender']
 const nativeStopOwnerInput = {
-  ...packedPromptCondition16, agentSessionId: afterCursor.agentSessionId,
+  ...packedPromptCondition16, execution: 'immediate', agentSessionId: afterCursor.agentSessionId,
   operationId: 'packed-after-owner', prompt: nativeStopPrompts[0]
 }
 const nativeStopContenderInput = {
-  ...packedPromptCondition17, agentSessionId: afterCursor.agentSessionId,
+  ...packedPromptCondition17, execution: 'immediate', agentSessionId: afterCursor.agentSessionId,
   operationId: 'packed-after-contender', prompt: nativeStopPrompts[1]
 }
 const nativeStopConcurrentResults = await competeDuringHeldPromptScope(afterCursorStore,
@@ -1518,7 +1637,7 @@ const nativeStopWinner = nativeStopPrompts[nativeStopConcurrentResults.findIndex
 const nativeStopConcurrentAfter = await afterCursorClient.statusAgent(afterCursor.agentSessionId)
 assert.equal(nativeStopConcurrentAfter.run.runId, nativeStopConcurrentBefore.run.runId)
 assert.equal(nativeStopConcurrentAfter.run.state, 'running')
-assert.equal(nativeStopConcurrentAfter.run.acceptedInputBytes, nativeStopConcurrentBefore.run.acceptedInputBytes + Buffer.byteLength(nativeStopWinner) + 1)
+assert.equal(nativeStopConcurrentAfter.run.acceptedInputBytes, nativeStopConcurrentBefore.run.acceptedInputBytes + codexPayloadBytes(nativeStopWinner) + 1)
 await waitFor('exactly one native Stop concurrent prompt delivered', () => (
   output(afterCursorEvents, afterCursor.run.runId).includes(`codex-submit:${nativeStopWinner}:accepted`)
 ))
@@ -1526,14 +1645,14 @@ assert.equal((output(afterCursorEvents, afterCursor.run.runId).match(/codex-subm
 await waitFor('new native Stop after concurrent prompt', () => {
   const readiness = afterCursorClient.agentSession(afterCursor.agentSessionId).terminalPromptReadiness
   return readiness?.source === 'native-stop' && readiness.id !== readyAfterCursor.id &&
-    output(afterCursorEvents, afterCursor.run.runId).includes('codex-controlled-ready-pending')
+    output(afterCursorEvents, afterCursor.run.runId).split('codex-controlled-ready-pending').length === 3
 })
 await afterCursorClient.writeAgent({ agentSessionId: afterCursor.agentSessionId, expectedRun: afterCursor.run, data: '\u001d', source: 'user' })
 await waitFor('next complete composer before explicit exit', () => (
   afterCursorClient.agentSession(afterCursor.agentSessionId).terminalPromptReadiness?.readyThroughByte !== undefined
 ))
 await afterCursorClient.submitAgentPrompt({
-  ...agentPromptCondition(afterCursorClient.agentSession(afterCursor.agentSessionId)),
+  ...agentPromptCondition(afterCursorClient.agentSession(afterCursor.agentSessionId)), execution: 'immediate',
   agentSessionId: afterCursor.agentSessionId, operationId: 'packed-after-exit', prompt: 'exit'
 })
 await waitFor('after-cursor fake Codex exit', async () => (
@@ -1541,7 +1660,7 @@ await waitFor('after-cursor fake Codex exit', async () => (
 ))
 const nativeStopExit = await afterCursorClient.statusAgent(afterCursor.agentSessionId)
 assert.equal(nativeStopExit.run.runId, afterCursor.run.runId)
-assert.equal(nativeStopExit.run.acceptedInputBytes, nativeStopConcurrentAfter.run.acceptedInputBytes + 1 + Buffer.byteLength('exit') + 1)
+assert.equal(nativeStopExit.run.acceptedInputBytes, nativeStopConcurrentAfter.run.acceptedInputBytes + 1 + codexPayloadBytes('exit') + 1)
 assert.equal((output(afterCursorEvents, afterCursor.run.runId).match(/codex-submit:exit:accepted/gu) ?? []).length, 1)
 await afterCursorContender.dispose()
 await afterCursorClient.stopAgent(afterCursor.agentSessionId, afterCursor.run)
@@ -1557,7 +1676,7 @@ const assistantMarker = await assistantMarkerClient.createAgent({
   executorId: 'codex',
   workspacePath: process.cwd(),
   commandOverride: fakeCodex,
-  env: { AGENTMUX_FAKE_READY_MODE: 'after-assistant' }
+  env: { ...nativeRecordEnv, AGENTMUX_FAKE_READY_MODE: 'after-assistant' }
 })
 const assistantMarkerAttachment = await assistantMarkerClient.reattachAgent(
   assistantMarker.agentSessionId,
@@ -1641,7 +1760,7 @@ const concurrentAfter = await concurrentOwner.statusAgent(concurrent.agentSessio
 assert.equal(concurrentAfter.run.runId, concurrentBefore.run.runId)
 assert.equal(concurrentAfter.run.pid, concurrentBefore.run.pid)
 assert.equal(concurrentAfter.run.state, 'running')
-assert.equal(concurrentAfter.run.acceptedInputBytes, concurrentBefore.run.acceptedInputBytes + Buffer.byteLength(concurrentWinner) + 1)
+assert.equal(concurrentAfter.run.acceptedInputBytes, concurrentBefore.run.acceptedInputBytes + codexPayloadBytes(concurrentWinner) + 1)
 
 const concurrentReplay = await concurrentOwner.reattachAgent(concurrent.agentSessionId, 0)
 const concurrentOutput = concurrentReplay.attachment.replay.map((event) => event.data).join('')
@@ -1660,13 +1779,14 @@ const promptCrashWorker = spawnOwned(process.execPath, [promptCrashFixture], {
 })
 const promptCrashCheckpoint = await firstJsonLine(promptCrashWorker, 'prompt crash worker')
 assert.equal(promptCrashCheckpoint.type, 'prompt-payload-acknowledged-before-submit')
+const crashPayloadEnd = 6 + codexPayloadBytes('crash-between-phases')
 assert.deepEqual(promptCrashCheckpoint.payloadRange, {
   startByte: 6,
-  endByte: 6 + Buffer.byteLength('crash-between-phases')
+  endByte: crashPayloadEnd
 })
 assert.deepEqual(promptCrashCheckpoint.submitRange, {
-  startByte: 6 + Buffer.byteLength('crash-between-phases'),
-  endByte: 7 + Buffer.byteLength('crash-between-phases')
+  startByte: crashPayloadEnd,
+  endByte: crashPayloadEnd + 1
 })
 const [promptCrashCode] = await once(promptCrashWorker, 'exit')
 assert.equal(promptCrashCode, 91)
@@ -1743,8 +1863,8 @@ assert.equal(
   'prompt-submit-applied-before-store-ack'
 )
 assert.deepEqual(promptSubmitBeforeAckCrashCheckpoint.submitRange, {
-  startByte: 6 + Buffer.byteLength('crash-between-phases'),
-  endByte: 7 + Buffer.byteLength('crash-between-phases')
+  startByte: crashPayloadEnd,
+  endByte: crashPayloadEnd + 1
 })
 const [promptSubmitBeforeAckCrashCode] = await once(promptSubmitBeforeAckCrashWorker, 'exit')
 assert.equal(promptSubmitBeforeAckCrashCode, 93)
@@ -1830,26 +1950,35 @@ const interactionCrashCheckpoint = await firstJsonLine(
   interactionCrashWorker,
   'interaction response crash worker'
 )
-assert.equal(interactionCrashCheckpoint.type, 'interaction-input-applied-before-store-ack')
+assert.equal(interactionCrashCheckpoint.type, 'interaction-callback-written-before-store-ack')
 const [interactionCrashCode] = await once(interactionCrashWorker, 'exit')
 assert.equal(interactionCrashCode, 94)
 
 const interactionRecovered = await connectLocalAgentMux()
-const recoveredInteractionSession = interactionRecovered.agentSession(
-  interactionCrashCheckpoint.agentSessionId
-)
-assert.equal(recoveredInteractionSession.pendingInteraction, undefined)
-const recoveredInteractionRun = await interactionRecovered.statusAgent(
-  interactionCrashCheckpoint.agentSessionId
-)
+const { receipt, inputCursor } = interactionCrashCheckpoint
+const recoveredInteractionSession = interactionRecovered.agentSession(receipt.agentSessionId)
+assert.deepEqual(recoveredInteractionSession.run, receipt.run)
+assert.deepEqual(recoveredInteractionSession.nativeHandle, receipt.nativeHandle)
+const recoveredInteractionRun = await interactionRecovered.statusAgent(receipt.agentSessionId)
 assert.equal(recoveredInteractionRun.run.state, 'exited')
-assert.ok(
-  recoveredInteractionRun.run.acceptedInputBytes >= interactionCrashCheckpoint.inputByteRange.endByte
-)
-await interactionRecovered.stopAgent(
-  interactionCrashCheckpoint.agentSessionId,
-  { runId: interactionCrashCheckpoint.runId }
-)
+assert.equal(recoveredInteractionRun.run.exitCode, 0)
+assert.equal(recoveredInteractionRun.run.acceptedInputBytes, inputCursor)
+const recoveredDecision = await interactionRecovered.inspectAgentInteractionOperation({
+  agentSessionId: receipt.agentSessionId, operationId: receipt.operationId
+})
+assert.equal(receipt.delivery, 'unknown')
+assert.deepEqual(recoveredDecision, receipt)
+const retained = recoveredInteractionSession.pendingInteraction
+assert.equal(retained.request.id, receipt.expectedRequest.id)
+assert.equal(retained.request.permissionHook.response.delivery, 'unknown')
+assert.equal(retained.request.permissionHook.response.operationId, receipt.operationId)
+assert.ok(agentInteractionResponseUnavailableReason(retained))
+await assert.rejects(interactionRecovered.respondAgentInteraction({
+  agentSessionId: receipt.agentSessionId, operationId: receipt.operationId, expectedRun: receipt.run,
+  expectedRequest: receipt.expectedRequest, response: receipt.response
+}), { code: 'AGENT_INTERACTION_UNCONFIRMED' })
+assert.equal((await interactionRecovered.statusAgent(receipt.agentSessionId)).run.acceptedInputBytes, inputCursor)
+await interactionRecovered.stopAgent(receipt.agentSessionId, receipt.run)
 await interactionRecovered.dispose()
 
 const acpStore = new AgentMuxFileAgentSessionStore()
@@ -1929,6 +2058,23 @@ await beforeCrashRecovery.dispose()
 crashWorker.kill('SIGKILL')
 await once(crashWorker, 'exit')
 const afterCrashRecovery = await connectLocalAgentMux()
+// A lost Session commit must preserve the already started Run. Only an explicit
+// retirement below may remove its binding and reap the original process.
+const crashRun = { runId: crashCheckpoint.runId }
+const originalCreation = afterCrashRecovery.resolveAgentSession({ kind: 'run', run: crashRun })
+assert.equal(originalCreation.agentSessionId, 'crash-semantic')
+assert.equal(originalCreation.creation.createOperationId, 'crash-after-run-start')
+assert.deepEqual(originalCreation.creation.createdRun, crashRun)
+assert.deepEqual(afterCrashRecovery.agentSessions().map(session => session.run), [crashRun])
+const recoveredRun = (await afterCrashRecovery.statusAgent(originalCreation.agentSessionId)).run
+assert.equal(recoveredRun.state, 'running')
+assert.equal(recoveredRun.pid, uncommittedRun.pid)
+assert.deepEqual(originalCreation.terminalHandshake.run, crashRun)
+assert.equal(originalCreation.terminalHandshake.acknowledged, true)
+assert.deepEqual(originalCreation.terminalHandshake.inputByteRange, { startByte: 0, endByte: 5 })
+assert.equal(recoveredRun.acceptedInputBytes, originalCreation.terminalHandshake.inputByteRange.endByte)
+assert.equal(await processIsGone(uncommittedRun.pid), false)
+await afterCrashRecovery.stopAgent(originalCreation.agentSessionId, crashRun)
 assert.deepEqual(afterCrashRecovery.agentSessions(), [])
 assert.equal((await afterCrashRecovery.listRuns()).some(
   (run) => run.runId === crashCheckpoint.runId
