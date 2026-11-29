@@ -14,6 +14,7 @@ import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 import * as inputProjection from '@agentmux/core/session-user-messages'
 import { conversationRevision } from '@agentmux/core/conversation'
+import * as conversationProbe from '@agentmux/core/conversation'
 import { applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import type { AgentTimelineMutation } from '@agentmux/core'
 import { appendFileSync } from 'node:fs'
@@ -1087,3 +1088,93 @@ it('keeps original native query inputs and draft navigation while captured proce
   expect(panel().textContent).toContain(native.content)
   expect(dom.draft(sid)).toBe(draft)
 })
+
+it.each([
+  { count: 2, updates: 3, pending: false },
+  { count: 20, updates: 3, pending: false },
+  { count: 20, updates: 6, pending: true }
+])('keeps the mounted input groups across actual process-only watch frames: $count inputs, $updates updates, pending=$pending',
+  async ({ count, updates, pending }) => {
+    const f = await nativeHistoryFixture('claude', '', { agentSessionId: sid })
+    const closes: Array<() => unknown | Promise<unknown>> = [() => f.close()]
+    onTestFinished(async () => { for (const close of closes.reverse()) await close() })
+    await desktopConversationReadBridge(f, closes)
+    const session = composerSession(sid, 'claude')
+    session.control.run = f.session.run
+    for (let i = 0; i < count; i++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: captured(i) })
+    useAppStore.setState({ sessions: [session], timelines: { [sid]: await f.client.sessionTimeline(sid) } })
+    closes.push(f.client.onEvent(event => {
+      if (event.type === 'agent-timeline') useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event })
+    }))
+    const queries = vi.mocked(api.sessions.readHistory), deliver = Promise.withResolvers<void>()
+    queries.mockImplementation(async (reference, input, options) => {
+      const result = await f.client.readAgentSessionHistory({ ...reference, ...input }, options)
+      if (pending && input.source === 'captured') await deliver.promise
+      return result
+    })
+    const frames = vi.spyOn(conversationProbe, 'projectConversationWindow')
+    const groups = vi.spyOn(conversationProbe, 'projectSessionInputs')
+    const changes = vi.mocked(api.conversation.readConversationChanges)
+    const awaitFrame = async (sequence: number) => vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+      const frame = frames.mock.lastCall?.[0]
+      expect(frame?.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'captured' && cut.sequence === sequence)).toBe(true)
+      expect(useAppStore.getState().timelines[sid]!.stream!.sequence).toBe(sequence)
+    }, { timeout: 5000, interval: 5 })
+    const publish = async (item: AgentTimelineItem) => act(async () => {
+      await Reflect.get(f.client, 'persistAndPublishTimeline').call(f.client,
+        { type: 'upsert', agentSessionId: sid, item }, { source: 'native-hook', observedAt: item.updatedAt, run: f.session.run }, 'local')
+    })
+    await renderReading(true)
+    await openInputs()
+    await awaitFrame(count)
+    await act(async () => { await Promise.all(queries.mock.results.filter((_, i) =>
+      !pending || queries.mock.calls[i]![1].source === 'native').map(result => result.value)) })
+    const inputs = frames.mock.results.at(-1)!.value.inputs
+    expect(inputs).toHaveLength(count)
+    expect(groups.mock.calls.length).toBeGreaterThan(0)
+    expect(panel().textContent).toContain(tagged + (count - 1))
+    groups.mockClear()
+    const start = changes.mock.calls.length, initial = frames.mock.calls.length
+    for (let i = 0; i < updates; i++) {
+      await publish({ id: 'output-' + (i % 3), agentSessionId: sid, kind: 'assistant_message', source: 'native-hook',
+        status: 'streaming', title: 'Process', createdAt: 100 + i % 3, updatedAt: 110 + i, content: 'Process ' + i })
+      await awaitFrame(count + i + 1)
+    }
+    // The transport can acknowledge the same cut more than once. Count admitted
+    // projections and original RPC reads separately.
+    const admitted = frames.mock.results.slice(initial)
+    const sample = { count, updates, pending, frames: admitted.length, reads: changes.mock.calls.length - start,
+      queries: queries.mock.calls.length, reused: admitted.filter(frame => frame.value.inputs === inputs).length,
+      groups: groups.mock.calls.length, contributions: groups.mock.calls.reduce((n, [input]) => n + input.messages.length, 0) }
+    if (process.env.AGENTMUX_CAPTURED_INPUT_SAMPLE) appendFileSync(process.env.AGENTMUX_CAPTURED_INPUT_SAMPLE, JSON.stringify(sample) + '\n')
+    expect(sample.reads).toBeGreaterThanOrEqual(updates)
+    expect(sample).toMatchObject({ frames: updates, queries: 2, reused: updates, groups: 0, contributions: 0 })
+    const latest = captured(count - 1)
+    await publish({ ...latest, content: 'Corrected during active reading', updatedAt: 150 })
+    await awaitFrame(count + updates + 1)
+    expect(panel().textContent).toContain('Corrected during active reading')
+    await publish({ ...latest, kind: 'assistant_message', source: 'native-hook', content: 'Reclassified', updatedAt: 151 })
+    await awaitFrame(count + updates + 2)
+    deliver.resolve()
+    await act(async () => { await Promise.all(queries.mock.results.map(result => result.value)) })
+    expect(panel().textContent).not.toContain('Corrected during active reading')
+    expect(panel().textContent).not.toContain(latest.content!)
+    expect(panel().textContent).toContain(tagged + (count - 2))
+    expect(dom.draft(sid)).toBe(draft)
+    const window = frames.mock.lastCall![0].window
+    const tokens = frames.mock.calls.filter(([frame]) => frame.window.id === window.id)
+      .map(([frame]) => frame.window.view ?? frame.window.replay)
+    await renderReading(false)
+    const hidden = frames.mock.calls.length
+    groups.mockClear()
+    await publish({ ...latest, id: 'hidden', kind: 'assistant_message', source: 'native-hook', updatedAt: 152 })
+    expect(useAppStore.getState().timelines[sid]!.stream!.sequence).toBe(count + updates + 3)
+    expect(frames.mock.calls.length).toBe(hidden)
+    expect(groups).not.toHaveBeenCalled()
+    await dom.render(<></>)
+    await wait(() => expect(vi.mocked(api.conversation.releaseConversationView).mock.calls
+      .some(([input]) => input.agentSessionId === sid && tokens.includes(input.view))).toBe(true))
+    expect(queries).toHaveBeenCalledTimes(2)
+    expect(f.controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+  })

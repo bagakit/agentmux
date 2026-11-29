@@ -7,6 +7,7 @@ import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentProvider, AgentSessionHistoryReadInput, AgentSessionHistoryReadPage, AgentSessionUserMessage } from '@agentmux/core'
 import { parseSessionHistoryResourceOptions } from '../../../packages/core/src/session-history-resource'
 import { projectSessionUserMessages } from '@agentmux/core/session-user-messages'
+import * as conversationProbe from '@agentmux/core/conversation'
 import { createHostedHistoryFixture } from '../../../packages/core/test/helpers/session-history-query'
 import { MobileConversationHeaderFixture as MobileConversationSurface } from './conversation-header-fixture'
 import { createBrowserPlatform } from '../src/platform/browser'
@@ -89,6 +90,8 @@ describe('Mobile input history consumes the original shared reader and draft own
     const f = await createHostedHistoryFixture('claude', 2); closeActual.push(() => f.dispose())
     const sid = f.session.agentSessionId
     vi.spyOn(f.client, 'statusAgent').mockRejectedValue(new Error('Declared unavailable Runtime activity observation'))
+    const changes = vi.spyOn(f.client, 'readConversationChanges')
+    const groups = vi.spyOn(conversationProbe, 'projectSessionInputs')
     const reads = vi.spyOn(f.client, 'readAgentSessionHistory')
     const view = await mount(<MobileConversationSurface client={f.client} agentSessionId={sid} connection={connection} platform={createBrowserPlatform()} />)
     await paste(view.element, 'Unsent original draft')
@@ -99,11 +102,46 @@ describe('Mobile input history consumes the original shared reader and draft own
     expect(pages.find(page => page.source === 'captured')!.userMessages!.map(message => message.rawId)).toContain('captured-3')
     const publish = async (item: import('@agentmux/core').AgentTimelineItem) => Reflect.get(f.ownerClient, 'persistAndPublishTimeline').call(f.ownerClient,
       { type: 'upsert', agentSessionId: sid, item }, { source: 'agentmux', observedAt: item.updatedAt }, 'local')
+    // Opening can refine either source first. Wait for both on the original watch.
+    const cut = pages.find(page => page.source === 'captured')!.capturedStream!
+    await vi.waitFor(async () => {
+      const receipts = await Promise.allSettled(changes.mock.results.map(result => result.value))
+      expect(receipts.some(receipt => {
+        if (receipt.status !== 'fulfilled' || !receipt.value.window.complete) return false
+        const cuts = receipt.value.window.checkpoint.frontier.cuts
+        return cuts.some(candidate => candidate.kind === 'native') && cuts.some(candidate =>
+          candidate.kind === 'captured' && candidate.epoch === cut.epoch && candidate.sequence === cut.sequence)
+      })).toBe(true)
+    }, { timeout: 5000 })
     const updated = { ...f.captured(3, 'Corrected original'), updatedAt: 5 }
     await act(async () => publish(updated))
     await vi.waitFor(() => expect(entry(3)?.textContent).toContain('Corrected original'))
+    // The corrected input must have reached the mounted canonical frame.
+    // Initial native/captured source admission may legitimately replace it.
+    await vi.waitFor(() => expect(groups.mock.calls.some(([input]) =>
+      input.inputs?.some(message => message.rawId === updated.id && message.content === updated.content) &&
+      input.messages.some(message => message.rawId === updated.id && message.content === updated.content))).toBe(true))
+    // The initial response may replace the complete window. Measure progress
+    // on the accepted stream, after its original row is visible.
+    const stream = { id: 'process', agentSessionId: sid, kind: 'assistant_message' as const, source: 'native-hook' as const,
+      status: 'streaming' as const, title: 'Process', content: 'Mobile assistant started', createdAt: 6, updatedAt: 6 }
+    await act(async () => publish(stream))
+    await vi.waitFor(() => expect(view.element.textContent).toContain(stream.content))
+    groups.mockClear()
+    for (let i = 0; i < 3; i++) {
+      const content = 'Mobile assistant output ' + i
+      await act(async () => publish({ ...stream, content, updatedAt: 7 + i }))
+      await vi.waitFor(() => expect(view.element.textContent).toContain(content))
+    }
+    // A watch read may start before its actual update. Check the admitted cut,
+    // not the invocation time, after the correction and the stream opening.
+    const frames = await Promise.allSettled(changes.mock.results.map(result => result.value))
+    const retained = frames.flatMap(result => result.status === 'fulfilled' && result.value.items.some(row => row.kind === 'base')
+      ? result.value.window.checkpoint.frontier.cuts.flatMap(row => row.kind === 'captured' && row.epoch === cut.epoch ? [row.sequence] : []) : [])
+    expect(retained).toEqual(expect.arrayContaining([cut.sequence + 3, cut.sequence + 4, cut.sequence + 5]))
+    expect(groups).not.toHaveBeenCalled()
     await act(async () => publish({ id: updated.id, agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete',
-      title: 'Result', content: 'Confirmed replacement', createdAt: updated.createdAt, updatedAt: 6 }))
+      title: 'Result', content: 'Confirmed replacement', createdAt: updated.createdAt, updatedAt: 10 }))
     await vi.waitFor(() => expect(entry(3)).toBeNull())
     expect(entry(2)).not.toBeNull()
     expect(editor(view.element).textContent).toBe('Unsent original draft')
