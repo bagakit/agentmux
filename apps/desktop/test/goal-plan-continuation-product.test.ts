@@ -337,3 +337,61 @@ it('one confirmed worker failure reaches the original Supervisor once and leaves
   expect(f.native.start).not.toHaveBeenCalled()
   expect(f.native.stop).not.toHaveBeenCalled()
 })
+
+it('checks the exact held input without resuming, replacing the recipient or reissuing it', async () => {
+  const f = await fixture()
+  f.submitted.mockImplementationOnce(async (...args) => { await f.originalSubmit(...args); throw new Error('ACK lost') })
+  await f.manager.check()
+  const before = f.manager.list()[0]!, pending = before.pendingCompletion!, writes = [...f.native.writes]
+  expect(before).toMatchObject({ status: 'paused', pause: { reason: 'input-unconfirmed' }, lastOutcome: 'unknown' })
+  await f.goals.update('goal', { supervisorSessionId: 'reviewer' })
+  const inspect = vi.spyOn(f.runtime, 'inspectGoalAttention').mockRejectedValueOnce(new Error('owner temporarily unavailable'))
+  const check = (revision: number, operation: string) => f.manager.goalAction('goal', before.loopId, 'check', revision, operation)
+  const held = await check(before.revision!, 'inspect-original')
+  expect(held, 'unknown receipt stays on its exact paused operation').toMatchObject({
+    status: 'paused', lastOutcome: 'unknown', pendingCompletion: pending })
+  expect(inspect, 'a paused check reads the original Core receipt').toHaveBeenCalledExactlyOnceWith({ hostId: 'local', supervisorAgentSessionId: 'supervisor',
+    supervisorRunId: 'original-run', operationId: pending.operationId })
+  await check(before.revision!, 'inspect-original')
+  expect(inspect).toHaveBeenCalledOnce()
+  const resolved = await check(held.revision!, 'inspect-again')
+  expect(resolved).toMatchObject({ status: 'paused', lastOutcome: 'sent', agentSessionId: 'supervisor' })
+  expect(resolved.pendingCompletion).toBeUndefined()
+  expect((await f.loops.load())[0]?.pendingCompletion).toBeUndefined()
+  expect(f.submitted).toHaveBeenCalledOnce()
+  expect(f.native.writes).toEqual(writes)
+})
+
+it('a receipt check never revives a manual pause', async () => {
+  const f = await fixture()
+  f.submitted.mockRejectedValueOnce(new Error('No ACK'))
+  await f.manager.check()
+  const before = f.manager.list()[0]!
+  const paused = await f.manager.goalAction('goal', before.loopId, 'pause', before.revision!, 'pause-held')
+  const inspect = vi.spyOn(f.runtime, 'inspectGoalAttention')
+  await expect(f.manager.goalAction('goal', before.loopId, 'check', paused.revision!, 'manual-check')).rejects.toThrow()
+  expect(f.manager.list()[0]).toMatchObject({ status: 'paused', pause: { reason: 'manual' }, pendingCompletion: before.pendingCompletion })
+  expect(inspect).not.toHaveBeenCalled()
+  expect(f.submitted).toHaveBeenCalledOnce()
+})
+
+it('reconsiders unused work on real Goal evidence and waits for acceptance after retirement', async () => {
+  const f = await fixture()
+  await f.revise([node('other-team')])
+  const evidence = ['artifacts/current.txt']
+  await f.goals.update('goal', { grounding: { alignmentRevision: 1, summary: 'Verified current product',
+    checks: [{ criterionId: 'accepted', outcome: 'met', note: 'Observed', evidence }] } })
+  const submissionId = (await f.goals.get('goal'))!.grounding!.submissionId, id = f.ticketId('other-team')
+  await f.manager.check()
+  const turn = handoff(f.submitted.mock.calls[0]![1])
+  expect(turn.first, 'current scope takes priority over duplicate dispatch').toEqual({ id, kind: 'review-scope' })
+  expect(turn.nodes[0].next).toEqual({ kind: 'review-scope', submissionId })
+  f.advance(); await f.manager.check()
+  expect(f.submitted).toHaveBeenCalledOnce()
+  await f.goals.revisePlan('goal', { operationId: 'retire', expectedRevision: 1, alignmentRevision: 1,
+    retire: { submissionId, workRound: 0, nodeIds: [id] }, explanation: { reason: 'Another team completed it', evidence } }, { kind: 'agent', id: 'supervisor' })
+  f.manager.reconsiderGoalWait('goal')
+  f.advance(); await f.manager.check()
+  expect(f.manager.list()[0]).toMatchObject({ status: 'paused', lastDecision: expect.stringContaining('accept') })
+  expect(f.submitted).toHaveBeenCalledOnce()
+})

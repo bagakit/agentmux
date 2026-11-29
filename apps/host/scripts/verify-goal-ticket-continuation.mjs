@@ -29,6 +29,18 @@ const runs = [
   { id: 'forget-interruption', title: 'one confirmed worker failure', expected: 'confirmed failure reaches the original manager for recovery',
     path: 'apps/host/src/continuous-progress-task-source.ts',
     anchor: 'const feedback = executionFeedback(observation, goal)', replacement: 'const feedback = executionFeedback(undefined, goal)' },
+  { id: 'stale-report', file: 'packages/demand/test/goal-feedback.test.ts', title: 'revalidates independent evidence',
+    expected: 'a superseded report cannot retire work', path: 'packages/demand/src/demand-store.ts',
+    anchor: 'scope.submissionId !== revision.retire.submissionId', replacement: 'false' },
+  { id: 'orphan-dependent', file: 'packages/demand/test/goal-feedback.test.ts', title: 'revalidates independent evidence',
+    expected: 'a dependent cannot lose its prerequisite', path: 'packages/demand/src/demand-store.ts',
+    anchor: 'node.dependsOn.some(id => selected.has(id))', replacement: 'false' },
+  { id: 'skip-scope', title: 'reconsiders unused work', expected: 'current scope takes priority over duplicate dispatch',
+    path: 'apps/host/src/continuous-progress-task-source.ts',
+    anchor: 'goalTicketStep(goal, item, latest, scope)', replacement: 'goalTicketStep(goal, item, latest)' },
+  { id: 'skip-held', title: 'checks the exact held input', expected: 'a paused check reads the original Core receipt',
+    path: 'apps/host/src/continuous-progress-loop-manager.ts',
+    anchor: 'await this.reconcileLoopInput(committed,', replacement: 'if (false) await this.reconcileLoopInput(committed,' },
   { id: 'restored' },
 ]
 try {

@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import original from './vitest.goal-cross-host.config.mts'
 
 const variants: Record<string, [string, string, string]> = {
+  held: ['apps/host/src/goals.ts', 'heldGoalInput(loop) === heldInput', 'heldGoalInput(loop) !== undefined'],
   draft: ['apps/host/src/goal-workflow-dispatch.ts', 'if (!await inputClear(target, signal))', 'if (false)'],
   slot: ['packages/demand/src/demand-store.ts', 'if (goalWorkflowBusySessions(projection).has(intent.workerAgentSessionId))', 'if (false)'],
   retry: ['apps/host/src/goal-delegation-owner.ts', 'if (dispatch && original && !existing.message)', 'if (false)'],

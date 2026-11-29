@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import { openDemandStore } from '../src/demand-store.js'
-import { currentGoalGrounding } from '../src/goal-grounding.js'
+import { currentGoalGrounding, goalScopeReview } from '../src/goal-grounding.js'
 import { parseGoalPlan, projectGoalPlan, type GoalPlanNodeInput, type GoalTicketRecheck } from '../src/goal-plan.js'
 import { alignmentConfirmationIssue, groundingAcceptanceIssue, parseAlignmentProposal } from '../src/goals.js'
 import { goalTickets } from './helpers/goal-tickets.js'
@@ -162,4 +162,65 @@ it('retains an in-flight consumer and uses the exact late delivery to revisit ou
   await f.pass('running', 'current')
   expect((await f.project()).done).toBe(2)
   expect((await f.read()).delegations![1]!.report!.delivery!.hash).toBe(hash)
+})
+
+const observed = (summary: string) => ({ alignmentRevision: 1, summary,
+  checks: [{ criterionId: 'place', outcome: 'met' as const, evidence: ['checks/current.txt'], note: 'Checked original criterion' }] })
+
+it('revalidates independent evidence, occupied work and the entire dependency branch under the original writer', async () => {
+  const f = await fixture([node('root'), node('child', ['root']), node('other')])
+  const apply = (submissionId: string, ...ids: string[]) => f.store.revisePlan('goal', {
+    operationId: 'scope', alignmentRevision: 1, expectedRevision: 1, explanation,
+    retire: { submissionId, workRound: 0, nodeIds: ids.map(f.id) } }, manager)
+  await f.store.update('goal', { grounding: observed('Before change') })
+  const old = (await f.read()).grounding!.submissionId
+  await f.store.update('goal', { grounding: observed('Current') })
+  const current = (await f.read()).grounding!.submissionId
+  expect(await apply(old, 'child').then(() => true, () => false), 'a superseded report cannot retire work').toBe(false)
+  expect(await apply(current, 'root').then(() => true, () => false), 'a dependent cannot lose its prerequisite').toBe(false)
+  await f.dispatch('other', 'pending', false)
+  await expect(apply(current, 'other')).rejects.toThrow(/unused Tickets/)
+  const before = await f.read()
+  await apply(current, 'root', 'child')
+  await apply(current, 'root', 'child')
+  const after = (await openDemandStore({ root: f.root }).get('goal'))!
+  expect(after.delegations).toEqual(before.delegations)
+  expect(after.plan!.history).toHaveLength(2)
+  expect(after.plan!.history.at(-1)).toMatchObject({ retiredFor: { submissionId: current, workRound: 0 }, changedNodes: ['root', 'child'].map(f.id), explanation })
+  expect(after.plan!.reviews).toEqual([])
+  expect((await f.project()).nodes.map(item => item.state)).toEqual(['cancelled', 'cancelled', 'unknown'])
+  expect(currentGoalGrounding(after)?.checks[0]?.outcome).toBe('unknown')
+})
+
+it('keeps unsupported reports, open claims and their transitive prerequisites outside scope review', async () => {
+  const f = await fixture([node('root'), node('mid', ['root']), node('end', ['mid']), { ...node('claim'), executor: null }, node('free')])
+  const read = async () => [...(goalScopeReview(await f.read(), await f.project())?.nodeIds ?? [])]
+  await f.store.update('goal', { grounding: { ...observed('Missing evidence'),
+    checks: [{ ...observed('').checks[0]!, evidence: [] }] } })
+  expect(await read()).toEqual([])
+  await f.store.changePlanAssignment('goal', 1, 'open', { nodeId: f.id('claim'), assignment: { kind: 'open' } }, manager, () => {})
+  await f.store.update('goal', { grounding: observed('New evidence') })
+  const goal = await f.read(), branch = await f.project()
+  // Another live consumer still needs the intermediate artifact.
+  branch.nodes[2]!.node.criterionIds = ['another']
+  expect([...(goalScopeReview(goal, branch)?.nodeIds ?? [])]).toEqual([f.id('free')])
+  expect(await read()).toEqual(['root', 'mid', 'end', 'free'].map(f.id))
+})
+
+it('writes one bounded scope decision and retains unrelated proofs after reopening', async () => {
+  const sizes: number[] = []
+  for (const count of [0, 100]) {
+    const f = await fixture([node('unused'), ...Array.from({ length: count }, (_, i) => node('unrelated-' + i))])
+    await f.store.update('goal', { grounding: observed('Verified') })
+    const before = await f.read(), report = before.grounding!
+    await f.store.revisePlan('goal', { expectedRevision: 1, alignmentRevision: 1, operationId: 'retire', explanation,
+      retire: { workRound: 0, nodeIds: [f.id('unused')], submissionId: report.submissionId } }, manager)
+    const saved = (await openDemandStore({ root: f.root }).get('goal'))!
+    expect(saved.plan!.history.slice(0, -1)).toEqual(before.plan!.history)
+    expect(saved.plan!.nodes.slice(1)).toEqual(before.plan!.nodes.slice(1))
+    expect(saved.grounding).toEqual(report)
+    sizes.push(Buffer.byteLength(JSON.stringify(saved.plan!.history.at(-1))))
+  }
+  expect(sizes[0]).toBeLessThan(650)
+  expect(sizes[1]).toBe(sizes[0])
 })

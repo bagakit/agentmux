@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DemandStore } from '@agentmux/demand'
-import { AgentMuxControlServer } from '@agentmux/core'
+import { AgentMuxControlServer, AgentMuxError } from '@agentmux/core'
 import { parseGoalDelegationRpcResult } from '@agentmux/core/goal-delegation'
 import { crossHostOwner, trust, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
 
@@ -235,4 +235,66 @@ it('a direction and parallel delivery survive the real CLI, dispatch, lost artif
   expect(restored.plan.history.at(-1).recheck.affected).toEqual([{ nodeId, delegationOperationId: operationId }])
   expect(restored.goalState.alignment.boundaries).toEqual([{ id: 'proof', is: 'keep the original place', isNot: 'jump to the newest entry' }])
   expect(restored.planState.done).toBe(0)
+})
+
+it('reconciles work already covered through the original Goal CLI without issuing a pass', async () => {
+  const { host, input, supervisor } = await work()
+  const { goalId } = input(0)
+  const inspect = () => host.call(null, ['goal', 'plan', '--goal', goalId])
+  const evidence = ['project/parallel.txt']
+  const report = (summary: string) => host.call(null, ['goal', 'update', '--goal', goalId, '--grounding', JSON.stringify({
+    alignmentRevision: 1, summary, checks: [{ criterionId: 'proof', outcome: 'met', note: 'Read the actual artifact', evidence }] })])
+  expect((await inspect()).planState.scopeReview).toBeUndefined()
+  await report('Verified in project')
+  const before = await inspect(), retire = before.planState.scopeReview
+  const active = async () => (await host.rpc.call('goal.plan.active', { goalId, view: 'manage' }, supervisor)).goals[0]!
+  expect((await active()).nodes.map(node => node.next)).toEqual(Array(3).fill('review-scope'))
+  expect(retire).toEqual({ submissionId: expect.any(String), workRound: 0, nodeIds: [0, 1, 2].map(n => input(n).nodeId) })
+  const revision = { expectedRevision: 1, operationId: 'scope', alignmentRevision: 1, retire,
+    explanation: { reason: 'The other team delivered all three artifacts', evidence } }
+  await report('Verified again after a change')
+  await expect(host.rpc.call('goal.plan.revise', { goalId, revision }, supervisor)).rejects.toThrow(/original report/)
+  revision.retire = (await inspect()).planState.scopeReview
+  const apply = () => host.call('supervisor', ['goal', 'plan', 'revise', '--input', '-'], { goalId, revision })
+  const saved = await apply()
+  expect(saved.plan.history.at(-1)).toMatchObject({ retiredFor: { submissionId: revision.retire.submissionId, workRound: 0 }, changedNodes: retire.nodeIds })
+  expect((await apply()).plan.revision).toBe(2)
+  const current = await inspect()
+  expect(current.planState).toMatchObject({ done: 0, total: 0, next: [] })
+  expect(current.planState.scopeReview).toBeUndefined()
+  expect(await active()).toMatchObject({ total: 0, done: 0, resultState: 'awaiting-acceptance', nodes: [] })
+  expect(current.plan.reviews).toEqual([])
+  expect(current.delegations).toEqual([])
+  const { goal } = await host.call(null, ['goal', 'inspect', '--goal', goalId])
+  expect(goal).toMatchObject({ status: 'in_review', grounding: { acceptedAt: null, checks: [{ outcome: 'met' }] } })
+})
+
+it('dispatches independent work beside the exact held Supervisor input without resuming it', async () => {
+  const { host, input, supervisor, continuation } = await work()
+  const request = input(1), { goalId, nodeId, workflowLoopId, operationId } = request
+  const before = (await host.original.store.readMetadata('supervisor'))!, observedAt = Math.max(Date.now(), before.updatedAt + 1)
+  await host.original.store.compareAndSwapMetadata(before, { ...before, updatedAt: observedAt,
+    semanticStatus: { state: 'done', source: 'native-hook', observedAt, stateEnteredAt: observedAt, nativeTurnId: 'after-start' } })
+  await (host.client() as unknown as typeof host.original.inner).registry.load('local')
+  const submit = vi.spyOn(host.client(), 'submitAgentPrompt').mockRejectedValueOnce(new AgentMuxError('Lost ACK', 'AGENT_TURN_END_UNCONFIRMED'))
+  const action = (action: string, revision: number) => host.call(null, ['goal', 'continuation-action', '--goal', goalId,
+    '--loop', workflowLoopId, '--action', action, '--revision', String(revision), '--operation-id', action + '-' + revision])
+  const first = (await action('check', continuation.revision)).continuation
+  expect(first).toMatchObject({ status: 'paused', pause: { reason: 'input-unconfirmed' } })
+  const heldInput = first.pendingCompletion.operationId
+  const checked = (await action('check', first.revision)).continuation
+  expect(checked).toMatchObject({ status: 'paused', pendingCompletion: first.pendingCompletion })
+  const dispatch = (heldInput?: string) => host.rpc.call('goal.plan.dispatch', { ...request, ...(heldInput ? { heldInput } : {}) }, supervisor)
+  await expect(dispatch()).rejects.toThrow(/active original/)
+  await expect(dispatch('other-operation'), 'a different held input cannot authorize dispatch').rejects.toThrow(/active original/)
+  const saved = await host.call('supervisor', ['goal', 'plan', 'dispatch', '--goal', goalId, '--node', nodeId, '--revision',
+    '1', '--loop', workflowLoopId, '--operation-id', operationId, '--held-input', heldInput])
+  expect(saved.delegations).toMatchObject([{ planNodeId: nodeId, operationId, workerAgentSessionId: 'free', linkedAt: expect.any(Number) }])
+  expect((await dispatch(heldInput)).delegations).toEqual(saved.delegations)
+  await expect(dispatch()).rejects.toThrow(/different Ticket/)
+  const result = await host.call(null, ['goal', 'inspect', '--goal', goalId])
+  expect(result.goalContinuations).toMatchObject([{ status: 'paused', pendingCompletion: first.pendingCompletion }])
+  await action('pause', checked.revision)
+  await expect(host.rpc.call('goal.plan.dispatch', { ...input(2), heldInput }, supervisor)).rejects.toThrow(/active original|draft, queue/)
+  expect(submit).toHaveBeenCalledOnce()
 })
