@@ -24,3 +24,13 @@ Profile 输入取消后写入原 Launcher 持久草稿。第二个独立 Electro
 - 使用真实键盘输入分别写入主对话、Research 以及 Profile 原草稿，切换后核对原输入。由原保存 owner 确认持久化，第二进程先观察已恢复的 Tab、Group、Region、焦点、Session 引用和输入，再打开原主对话及 Profile 编辑器查看输入。确认恢复后，在原成员上提供一个同 Run 待处理请求，模拟目录读取失败，核对可见告警、现有成员与主输入。对话读取、Terminal 事实与磁盘端口使用同一套私有受控数据。
 
 由 `receipt.json` 核对编译输入、独立 PID 与清理，由 `review.md` 打开实际可见内容和操作中的完整画面。
+
+## Threads 内部会话树
+
+运行 `MOTE_PROFILE_CONVERSATIONS=1 MOTE_PROFILE_THREADS=1 node apps/desktop/scripts/verify-mote-initialization-renderer.mjs`，也可用 `MOTE_INITIALIZATION_VISUAL_EVIDENCE` 指定证据目录。沿用上面的完整 App、独有 profile、普通保存和恢复入口。
+
+- 进入原 Mote 的 Threads。样本包含本 Mote 的晋升回执、另一个 Mote 的晋升回执、组内和跨组创建关系。先确认当前 Mote 尚无晋升回执时的简明目录，再观察同一 Session 的原回执。核对原项目、分组、计数和唯一行。
+- 通过原树的独立控件折叠父会话，搜索暂时隐藏的子会话，再清空搜索确认原折叠。搜索原项目，打开原 Reader 后返回同一行。覆盖宽窄窗口和深浅主题。
+- 打开原会话工作区，核对原 Tab、Region、Session 与 Run 引用。第二个独立进程先核对原工作面和主对话未发送输入，再从 Threads 重开原 Reader。此路径使用受控的公共会话、原回执、Conversation 和磁盘端口。
+
+设计来源为[行为合同](../../../../../docs/design/behavior/motes-and-coordination.md)和[呈现合同](../../../../../docs/design/presentation/motes-and-coordination.md)。
