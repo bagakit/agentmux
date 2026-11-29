@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -204,7 +205,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     }))
     await vi.waitFor(async () => {
       const status = await oldClient.status(run.id)
-      expect(status.state.type).toBe('exited')
+      expect(status.state).toEqual({ type: 'exited', code: exitCode, signal: null })
       expect(status.durable_output_bytes).toBe(8)
       expect(status.latest_output_bytes).toBe(8)
     })
@@ -217,7 +218,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     const proofClient = new next.CtxmuxClient({ socketPath: proofSocket })
     const verified = await proofClient.runtimeInfo()
     expect(verified.runtimeId).toBe(original.runtimeId)
-    await expectReplay(proofClient, run.id)
+    await expectReplay(proofClient, run.id, exitCode)
     await stop(proofOwner)
     const [sourceSeal, convertedSeal] = await Promise.all([sealColdRuntimeDirectory(state), sealColdRuntimeDirectory(converted)])
     const review = { ...(candidateAlreadyInstalled ? { outgoingArtifact: join(sourceApp, vendor) } : {}), coldConversion: {
@@ -279,9 +280,10 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       install, repair, readRepair, retireRepair, expectNoCutover, originalIsKept, launch }
   }
 
-  async function expectReplay(client: any, runId: string) {
+  async function expectReplay(client: any, runId: string, code = 0) {
     const attachment = await client.attach(runId, 0)
     try {
+      expect(attachment.snapshot.run.state).toEqual({ type: 'exited', code, signal: null })
       expect(Buffer.concat(attachment.snapshot.replay.chunks.map((chunk: { data: Uint8Array }) => Buffer.from(chunk.data))).toString()).toBe('original')
     } finally { attachment.close() }
   }
@@ -309,9 +311,32 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       runtimeId: f.original.runtimeId, originalRuns: 1, previousStateDirectory: f.converted
     } })
     expect((await readPackageIdentity(f.oldApp)).sourceCommit).toBe('c'.repeat(40))
-    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
+    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id, 7)
     expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
   }, 20_000)
+
+  function changeExitCode(directory: string, id: string) {
+    const db = new DatabaseSync(join(directory, 'state.sqlite3'))
+    try {
+      // Change only the outcome. The Run ID, exited tag and retained bytes still agree.
+      const result = db.prepare(`UPDATE runs SET state_json = json_set(state_json, '$.code', 0)
+        WHERE id = ? AND json_extract(state_json, '$.code') = 7`).run(id)
+      expect(result.changes).toBe(1)
+    } finally { db.close() }
+  }
+
+  it('keeps both stores unconfirmed if the actual listener reports a different exit code', async () => {
+    const f = await fixture({ exitCode: 7 })
+    await expect(f.install({ launch: async (app: string) => {
+      changeExitCode(f.state, f.run.id)
+      return f.launch(app)
+    } })).rejects.toMatchObject({ transaction: {
+      ui: { status: 'unknown', error: expect.stringContaining('original Run') },
+      native: { status: 'unknown', previousStateDirectory: f.converted }
+    } })
+    expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
+    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id, 0)
+  }, 30_000)
 
   it('converts the original store when the installed App already contains the candidate', async () => {
     const f = await fixture({ candidateAlreadyInstalled: true })
@@ -355,23 +380,30 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     await expectReplay(original, f.run.id)
   }, 30_000)
 
-  it.each(['outgoing', 'native'] as const)('rejects different retained replay at the same offsets before quitting (%s)', async mode => {
-    const f = await fixture({ candidateAlreadyInstalled: true })
+  it.each([
+    ['outgoing', 'replay'], ['native', 'replay'],
+    ['outgoing', 'exit code'], ['native', 'exit code']
+  ])('rejects a resealed target with different %s evidence (%s) before quitting', async (mode, drift) => {
+    const f = await fixture({ candidateAlreadyInstalled: true, exitCode: 7 })
     if (mode === 'native') {
       delete f.review.outgoingArtifact
       const source = f.review.coldConversion.source
       Reflect.deleteProperty(source, 'manifestSha256')
       Object.assign(source, { verifier: 'ctxmux.convert-state' })
     }
-    const replay = join(f.converted, 'replay')
-    const files = await readdir(replay)
-    expect(files).toHaveLength(1)
-    const file = join(replay, files[0]!)
-    const bytes = await readFile(file)
-    const offset = bytes.indexOf('original')
-    expect(offset).toBeGreaterThanOrEqual(0)
-    bytes.write('modified', offset, 8)
-    await writeFile(file, bytes)
+    if (drift === 'exit code') {
+      changeExitCode(f.converted, f.run.id)
+    } else {
+      const replay = join(f.converted, 'replay')
+      const files = await readdir(replay)
+      expect(files).toHaveLength(1)
+      const file = join(replay, files[0]!)
+      const bytes = await readFile(file)
+      const offset = bytes.indexOf('original')
+      expect(offset).toBeGreaterThanOrEqual(0)
+      bytes.write('modified', offset, 8)
+      await writeFile(file, bytes)
+    }
     const changedSeal = await sealColdRuntimeDirectory(f.converted)
     f.review.coldConversion.target.stateSha256 = changedSeal
     gui.pid = 4101
@@ -388,7 +420,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     expect(await sealColdRuntimeDirectory(f.state)).toBe(f.sourceSeal)
     expect(await sealColdRuntimeDirectory(f.converted)).toBe(changedSeal)
     await daemon(f.sourceApp, f.socket, f.state)
-    await expectReplay(new f.old.CtxmuxClient({ socketPath: f.socket }), f.run.id)
+    await expectReplay(new f.old.CtxmuxClient({ socketPath: f.socket }), f.run.id, 7)
   }, 30_000)
 
   it('keeps a cancelled conversion locked against installation until its copy is detached', async () => {
