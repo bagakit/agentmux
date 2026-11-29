@@ -15792,7 +15792,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 [sessionId]: (current.agentSteerQueues[sessionId] ?? []).map(item => item.operationId === entry.operationId
                   ? { ...item, inputIntakeStarted: true as const } : item) } }))
               savingOriginalInput = !observed && !saved
+              // Only Core's live dispatch may retry automatically. A restored row
+              // or a lost first reply must not replay a previous refusal on read.
               const rejoin = observed && !originalInputIsInspectionOnly(saved) &&
+                (observed.status !== 'not-applied' || explicitlySelected) &&
                 (originalInputCanRejoin(observed) || observed.status === 'stopped' && observed.persistence === 'confirmed')
               dispatchStarted = savingOriginalInput || Boolean(rejoin)
               if (dispatchStarted) deliveryAttempt.stage = 'core-submit'

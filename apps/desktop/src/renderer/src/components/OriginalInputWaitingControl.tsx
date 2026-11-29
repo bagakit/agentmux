@@ -40,6 +40,9 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
   const enabled = !accepted && !changed && observed.status === 'waiting' && observed.control.state === 'enabled'
   const needsRejoin = !accepted && !changed && originalInputCanRejoin(observed)
   const handoff = observed.continuation === 'continue-handoff'
+  const retry = observed.status === 'not-applied'
+  const actionLabel = retry ? (showReceipt ? 'Retry original message' : '重试原消息')
+    : showReceipt ? 'Resume saved input' : handoff ? '继续原投递' : '接回这次等待'
   const control = { kind: 'agent' as const, hostId, agentSessionId: ref.key.agentSessionId, run: ref.key.expectedRun }
 
   async function refresh() {
@@ -87,13 +90,13 @@ function OriginalWaiting({ hostId, receipt, onRefresh, showReceipt = false, nati
   return <section className="original-input-waiting" aria-label="原输入等待操作" data-original-input-waiting data-show-receipt={showReceipt || undefined}>
     {explanation ? <><strong>{explanation.title}</strong><small>{explanation.detail}</small></> : null}
     <div className="original-input-waiting__actions">
-      {needsRejoin && !ack ? <button className={showReceipt ? 'primary-button' : 'small-button'} type="button" data-input-wait-action="rejoin" disabled={busy !== null || rejoinUnconfirmed} onClick={() => void run('rejoin')}>{showReceipt ? 'Resume saved input' : handoff ? '继续原投递' : '接回这次等待'}</button> : null}
+      {needsRejoin && !ack ? <button className={showReceipt ? 'primary-button' : 'small-button'} type="button" data-input-wait-action="rejoin" disabled={busy !== null || rejoinUnconfirmed} onClick={() => void run('rejoin')}>{actionLabel}</button> : null}
       <button className="small-button" type="button" data-input-wait-action="check" disabled={busy !== null} onClick={() => void run('check')}>{showReceipt ? busy === 'check' ? 'Checking…' : 'Check input result' : busy === 'check' ? '正在检查…' : '检查原输入'}</button>
       {enabled && !ack ? <button className={showReceipt ? 'original-input-waiting__quiet' : 'small-button'} type="button" data-input-wait-action="stop" disabled={busy !== null} onClick={() => void run('stop')}>{showReceipt ? 'Stop waiting' : '停止这次等待'}</button> : null}
     </div>
     {busy === 'stop' ? <p role="status">正在停止这次等待…</p> : null}
-    {busy === 'rejoin' ? <p role="status">正在接回原输入等待…</p> : null}
-    {needsRejoin && !showReceipt ? <p>{handoff ? '可继续已保存的原投递。Core 会先核对原输入的接纳记录。' : '原输入已保存，可以接回原来的等待。'}</p> : null}
+    {busy === 'rejoin' ? <p role="status">{retry ? '正在重试原消息…' : '正在接回原输入等待…'}</p> : null}
+    {needsRejoin && !showReceipt ? <p>{retry ? '这次投递未生效。重试会保留原消息和之前的回执。' : handoff ? '可继续已保存的原投递。Core 会先核对原输入的接纳记录。' : '原输入已保存，可以接回原来的等待。'}</p> : null}
     {rejoined ? <p role="status" data-input-rejoin-outcome>原输入的接回请求已有回执；这不代表 Agent 已接收。</p> : null}
     {ack ? <p role="status" data-input-stop-outcome={ack.outcome}>{ack.outcome === 'already-settled' && receipt.status === 'waiting'
       ? '上方等待状态是此前观测。原输入已结束等待；请检查原输入结果。' : stopMessages[ack.outcome]}</p> : null}

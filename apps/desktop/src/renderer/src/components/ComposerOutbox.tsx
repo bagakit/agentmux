@@ -74,6 +74,7 @@ export function queuedInputContinuationLabel(entry: ComposerQueuedMessage): stri
   if (entry.recoveryNotSent) return '核对原对话的接续'
   if (originalInputIsInspectionOnly(entry.inputReceipt)) return '核对原投递'
   if (!entry.inputReceipt || !originalInputCanRejoin(entry.inputReceipt)) return undefined
+  if (entry.inputReceipt.status === 'not-applied') return '重试原消息'
   if (entry.inputReceipt.continuation === 'continue-handoff') return '继续原投递'
   return '接回原等待'
 }
@@ -121,7 +122,7 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
           : '原消息已保存；原生输入环境尚未确认。不会自动重试或新建通道；可查看原原因后继续确认，或停止等待。', busy: Boolean(entry.preparing || entry.sending) }
     }
     if (input.status === 'stopped') return { label: '已停止等待', detail: 'Core 已停止这一代等待，原消息保留。点击发送可重新确认这条消息；不会投递到其他 Run。', busy: false }
-    if (input.status === 'not-applied') return { label: '原输入未接纳', detail: 'Core 已确认这条原输入未被接纳，原消息与回执保留。需要替换时创建一条明确的新消息。', busy: false }
+    if (input.status === 'not-applied') return { label: '原输入未接纳', detail: '这次投递未生效。可重试原消息，之前的回执会保留。', busy: false }
     return { label: '已保存 · 结果待核实', detail: '原消息已保存，派发或回执仍未确认。这条原操作不会自动重放；可检查原终端与回执。', busy: false }
   }
   if (entry.archived) return { label: entry.confirmed ? '已归档 · 输入已确认' : '已归档', detail: entry.confirmed ? '原输入已由 Core 确认；归档不会撤回输入。可读取原记录，不能恢复为待发。' : `这条原消息已退出待发队列，不会自动发送。${entry.unconfirmed ? '\n此前是否已输入仍待核实；归档保留原操作，恢复也不会重建或重发。' : ''}${entry.error ? `\n此前记录：${entry.error}` : ''}`, busy: false }

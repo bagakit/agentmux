@@ -9061,6 +9061,15 @@ export class AgentMuxClient {
     return assertCurrent
   }
 
+  /** Both an active dispatch and an explicit rejoin must prove the original refusal under the journal CAS. */
+  private retryRefusedInput(control: AgentInputJournalEntry['control'], assertCurrent: () => Promise<void>): Promise<AgentInputWaitRef> {
+    return this.messageQueue.retryInputWaiting(control.ref, async (key, gateId) => {
+      await assertCurrent()
+      const original = await this.inspectAgentPromptSubmission(key)
+      return control.gateId === gateId && agentInputSubmissionStatus(control, original) === 'not-applied'
+    })
+  }
+
   async rejoinAgentInputWaiting(input: { ref: AgentInputWaitRef; scope?: 'wake-only'; caller?: { agentSessionId: string; capability: string } }, context?: AgentInputCallContext): Promise<AgentInputSubmissionReceipt> {
     context?.requestSignal?.throwIfAborted()
     if (input.scope !== undefined && input.scope !== 'wake-only') throw new AgentMuxError('Unknown original input continuation scope.', 'INVALID_AGENT_INPUT_CONTROL')
@@ -9079,14 +9088,13 @@ export class AgentMuxClient {
     }
     const prompt = await this.inputWaitingPrompt(saved.intent, input.caller, context)
     const active = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
-    if (active?.active && isDeepStrictEqual(active.ref, ref)) return (await this.inspectAgentInput({ key: ref.key }))!
-    const next = refused ? await this.messageQueue.retryInputWaiting(ref, async (key, gateId) => {
+    // A definitive refusal can be visible before the old observer releases.
+    // The journal CAS, not that observer's cleanup, owns the successor.
+    if (!refused && active?.active && isDeepStrictEqual(active.ref, ref)) return (await this.inspectAgentInput({ key: ref.key }))!
+    const next = refused ? await this.retryRefusedInput(saved.control, async () => {
       await recipientContinuation?.()
       await prompt.authority?.assertCurrent()
       await context?.assertCurrent?.()
-      const original = await this.inspectAgentPromptSubmission(key)
-      return original?.admission?.inputDispatch?.gateId === gateId &&
-        isDeepStrictEqual(original.admission.inputDispatch.ref, ref) && agentInputSubmissionStatus(saved.control, original) === 'not-applied'
     }) : continueGate ? ref : await this.messageQueue.reenableInputWaiting(ref, recipientContinuation ? 'recipient-continue' : 'author-reenable')
     const previous = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
     if (previous && isDeepStrictEqual(previous.ref, ref)) previous.controller.abort()
@@ -9710,6 +9718,24 @@ export class AgentMuxClient {
             (controlled.control.state === 'enabled' || controlled.control.state === 'dispatch-authorized' && controlled.control.handoff) &&
             (isInputStorageFailure(error) || canWaitForInputStorage(error))) {
           throw error
+        }
+        // The first whole PTY refusal ends this physical write, not the human's send.
+        // Keep the live author and queue position. The durable predecessor prevents
+        // another automatic attempt, including after a restart or a manual rejoin.
+        if (dispatchAuthorized && !authorizationFailed && !context.controller.signal.aborted &&
+            saved.intent.source.kind === 'prompt' && saved.intent.source.authorHuman === true &&
+            isHumanPromptAdmission(saved.intent.admissionIntent.kind) && !saved.control.retry && !context.continueGate &&
+            controlled?.control.handoff?.carrier.kind === 'pty' && isDeepStrictEqual(controlled.control.ref, context.ref) &&
+            agentInputSubmissionStatus(controlled.control, admission) === 'not-applied') {
+          context.ref = await this.retryRefusedInput(controlled.control, async () => {
+            await authority?.assertCurrent()
+            const current = await this.currentStoredAgentSession(key.agentSessionId)
+            context.controller.signal.throwIfAborted()
+            if (!sameRun(current.run, attemptRun)) throw new AgentMuxError('The original terminal changed before retry.', 'STALE_AGENT_SESSION')
+          })
+          context.requested = true
+          void this.scheduleInputWaiting(key.agentSessionId)
+          return
         }
         if (admission || controlled?.control.state !== 'enabled') {
           release()

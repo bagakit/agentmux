@@ -1,4 +1,4 @@
-import type { AgentInputSubmissionReceipt } from './agent-input-wait.js'
+import { agentInputDeliveryKey, type AgentInputSubmissionReceipt } from './agent-input-wait.js'
 
 /** Author display resources belong to the original Core record, not this input-control projection. */
 function inputControlReceipt(receipt: AgentInputSubmissionReceipt): AgentInputSubmissionReceipt {
@@ -44,6 +44,7 @@ function receiptIdentity(record: NonNullable<AgentInputSubmissionReceipt['admiss
 /** A client can request continuation only for the exact recorded input. Core rechecks its authority. */
 export function originalInputCanRejoin(receipt: AgentInputSubmissionReceipt): boolean {
   return receipt.persistence === 'confirmed' && (receipt.continuation !== undefined ||
+    receipt.status === 'not-applied' && receipt.control.state === 'dispatch-authorized' ||
     receipt.status === 'waiting' && receipt.observation !== 'closed' &&
       (receipt.observation === 'rejoin-needed' || receipt.control.waiting?.wake === 'explicit-rejoin'))
 }
@@ -86,6 +87,18 @@ export function projectInputReceipt(prior: AgentInputSubmissionReceipt | undefin
     { code: 'CONTROL_REQUEST_CONFLICT' })
   if (prior.ref.waitGeneration > next.ref.waitGeneration) return prior
   if (prior.ref.waitGeneration !== next.ref.waitGeneration) {
+    // A Core successor is a new physical attempt on the same logical input.
+    // A reconnect may skip intermediate generations. When the predecessor is
+    // present locally, its gate and delivery key must match the journal link.
+    const retry = next.control.retry
+    if (retry && next.persistence === 'confirmed' && prior.control.state === 'dispatch-authorized' &&
+        (prior.status === 'not-applied' || prior.status === 'unknown' && prior.nativeAdoption?.state !== 'observed') &&
+        retry.previousWaitGeneration >= prior.ref.waitGeneration && retry.previousWaitGeneration < next.ref.waitGeneration) {
+      const previous = agentInputDeliveryKey(prior.control)
+      if (retry.previousWaitGeneration > prior.ref.waitGeneration ||
+          retry.previousGateId === prior.control.gateId && key(retry.previousKey) === key(previous) &&
+          retry.previousKey.attemptId === previous.attemptId) return next
+    }
     if (prior.admission || prior.control.state === 'dispatch-authorized' || settled(prior)) throw Object.assign(
       new Error('A later waiting generation conflicts with this original input claim or confirmed outcome. Its original receipt is retained.'), { code: 'CONTROL_REQUEST_CONFLICT' })
     return next
