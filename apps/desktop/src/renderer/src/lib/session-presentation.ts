@@ -103,15 +103,23 @@ export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], 
   return index.positions.duplicates.has(id) ? null : index.get(id)
 }
 
+// A native Hook and its transcript can report the same turn in either order.
+// Only the hidden display can defer their attribution. The Store keeps both sources.
+function sameWorkingSource(before: AgentStatus['source'] | undefined, after: AgentStatus['source'] | undefined, turn: string | undefined) {
+  return before === after || Boolean(turn && (before === 'native-hook' && after === 'native-transcript' ||
+    before === 'native-transcript' && after === 'native-hook'))
+}
+
 // The short status event omits turn identity and ordering counters. Only the
 // full Session can establish the retained turn, never its diagnostic detail.
-function workingDisplayFacts({ observedAt, evidenceRevision, currentActivityRevision, stateEnteredAt, detail, nativeTurnId, ...facts }: AgentStatus,
+function workingDisplayFacts({ observedAt, evidenceRevision, currentActivityRevision, stateEnteredAt, detail, nativeTurnId, source, ...facts }: AgentStatus,
   retainedTurn: string | undefined) {
   return { ...facts, nativeTurnId: nativeTurnId ?? retainedTurn, detail: retainedTurn ? undefined : detail }
 }
 
 function sameWorkingDisplay(before: AgentStatus, after: AgentStatus, retainedTurn: string | undefined): boolean {
   return before.state === 'working' && after.state === 'working' && !before.failure && !after.failure &&
+    sameWorkingSource(before.source, after.source, retainedTurn) &&
     shallow(workingDisplayFacts(before, retainedTurn), workingDisplayFacts(after, retainedTurn))
 }
 
@@ -131,7 +139,8 @@ export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, n
   if (previous?.kind !== 'agent' || next?.kind !== 'agent' || previous.control !== next.control) return false
   const before = previous.semanticStatus, after = next.semanticStatus
   const retainedTurn = before?.state === 'working' && !before.failure && before.nativeTurnId === after?.nativeTurnId &&
-    next.processState === 'running' && next.status.state === 'working' && !next.status.failure && next.status.source === before.source
+    next.processState === 'running' && next.status.state === 'working' && !next.status.failure &&
+    sameWorkingSource(before.source, next.status.source, before.nativeTurnId)
     ? before.nativeTurnId : undefined
   if (previous.status !== next.status) {
     if (!sameWorkingDisplay(previous.status, next.status, retainedTurn)) return false
@@ -155,10 +164,12 @@ export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, n
   // Activity notices also include the time of the last known observation.
   const now = Date.now()
   const from = mainObservation(previous, now), to = mainObservation(next, now)
+  if ((previous.status.source !== next.status.source || before?.source !== after?.source) &&
+    (to.semantic !== 'active' || to.mainSession?.semantic !== 'active')) return false
   // Unconfirmed children can make an idle main's aggregate activity unknown.
   if (next.nativeSubagents && to.semantic === 'idle') return false
   return !from.reason && !to.reason && from.semantic === to.semantic && from.mainSession?.semantic === to.mainSession?.semantic &&
-    from.mainSession?.source === to.mainSession?.source &&
+    sameWorkingSource(from.mainSession?.source, to.mainSession?.source, retainedTurn) &&
     (from.mainSession?.nativeTurnId ?? retainedTurn) === (to.mainSession?.nativeTurnId ?? retainedTurn)
 }
 
