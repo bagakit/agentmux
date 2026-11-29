@@ -48,10 +48,27 @@ describe('process-local input diagnostics', () => {
       expect(() => parseClientPerformanceDiagnostics(malformed)).toThrow()
       await f.hosted.pasteAgent({ ...agent, text: 'paste', terminalData: 'paste' })
       expect((await snapshot()).recent.at(-1)?.phases).toMatchObject({ 'runtime-prepare': 0, 'target-resolution': 0 })
+      const ownership = vi.spyOn(f.store, 'hasAgentRun').mockImplementationOnce(async () => { now += 23; return false })
       await f.hosted.writeTerminalBytes({ runId: 'original-terminal' }, 'shell')
       const shell = (await snapshot()).recent.at(-1)!
-      expect(shell.phases['runtime-prepare']).toBe(0)
-      expect(shell.phases['target-resolution']).toBeUndefined()
+      expect(shell).toMatchObject({ totalMs: 23, phases: { 'runtime-prepare': 0, 'target-resolution': 23 } })
+      expect(ownership).toHaveBeenCalledExactlyOnceWith({ runId: 'original-terminal' })
+      await f.core.writeTerminalBytes({ runId: 'original-terminal' }, '')
+      const empty = (await snapshot()).recent.at(-1)!
+      expect(empty.phases['runtime-prepare']).toBeUndefined()
+      expect(empty.phases['target-resolution']).toBeUndefined()
+      expect(ownership).toHaveBeenCalledOnce()
+      const operation = { ownerInstanceId: 'original-owner', operationId: 'original-operation', expectedByte: 0, data: 'typed' }
+      await expect(f.core.writeTerminal(agent.expectedRun, operation)).rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+      expect((await snapshot()).recent.at(-1)?.phases['target-resolution']).toBeUndefined()
+      expect(ownership).toHaveBeenCalledOnce()
+      expect(f.input).not.toHaveBeenCalled()
+      ownership.mockImplementationOnce(async () => { now += 7; return false })
+      await f.core.writeTerminal({ runId: 'original-terminal' }, operation)
+      const direct = (await snapshot()).recent.at(-1)!
+      expect(direct.phases['runtime-prepare']).toBeUndefined()
+      expect(direct.phases['target-resolution']).toBe(7)
+      expect(f.input).toHaveBeenCalledExactlyOnceWith('original-terminal', operation)
       const getter = vi.fn(() => { throw new Error('must not read an optional clock') })
       await expect(f.core.writeAgent({ ...agent, data: 'failure', source: 'user' },
         Object.defineProperty({}, 'runtimePreparationMs', { get: getter }))).rejects.toThrow(f.originalError.message)
@@ -62,8 +79,9 @@ describe('process-local input diagnostics', () => {
       expect(failed.phases['target-resolution']).toBe(0)
       const before = f.received.length
       vi.mocked(f.core.connectRuntime).mockRejectedValueOnce(f.originalError)
+      const started = (await snapshot()).started
       await expect(f.hosted.writeAgent({ ...agent, source: 'user', data: 'never' })).rejects.toThrow(f.originalError.message)
-      expect((await snapshot()).started).toBe(4)
+      expect((await snapshot()).started).toBe(started)
       expect(f.received).toHaveLength(before)
     } finally {
       target.resolve(); clock.mockRestore(); lookup.mockRestore(); await f.dispose()
