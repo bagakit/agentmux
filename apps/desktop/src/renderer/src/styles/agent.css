@@ -122,7 +122,11 @@
 .surface-navigation button.surface-navigation__slot:not(.surface-navigation__slot--launcher):is([aria-current='page'], [aria-expanded='true']) { color: var(--text); background: color-mix(in srgb, var(--text) 7%, transparent); }
 .surface-navigation button.surface-navigation__slot:not(.surface-navigation__slot--launcher):focus-visible, .window-status-bar__utility-button:focus-visible { outline: 1px solid color-mix(in srgb, var(--text) 60%, transparent); outline-offset: -2px; box-shadow: none; }
 .surface-navigation button .surface-navigation__icon, .window-status-bar__utility-button > svg { display: block; width: 14px; height: 14px; flex: none; }
-.surface-navigation__tooltip { position: fixed; z-index: var(--layer-tooltip); left: 0; top: 0; display: grid; width: max-content; max-width: calc(100vw - 16px); gap: 2px; padding: 6px 9px; border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); border-radius: 9px; color: var(--text); background: var(--surface-2); box-shadow: 0 10px 28px var(--scrim-2), inset 0 1px color-mix(in srgb, white 12%, transparent); opacity: 1; pointer-events: none; text-align: left; transform: translateY(-100%) scale(1); transform-origin: 0 100%; transition: opacity .12s ease, transform .14s var(--ease-enter, ease-out); }
+.surface-navigation__tooltip {
+  position: fixed; z-index: var(--layer-tooltip); left: 0; top: 0;
+  /* Percentage translation uses the hint's own width, including when its content changes. */
+  translate: clamp(8px, var(--navigation-anchor), 100vw - 100% - 8px) 0;
+  display: grid; width: max-content; max-width: calc(100vw - 16px); gap: 2px; padding: 6px 9px; border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); border-radius: 9px; color: var(--text); background: var(--surface-2); box-shadow: 0 10px 28px var(--scrim-2), inset 0 1px color-mix(in srgb, white 12%, transparent); opacity: 1; pointer-events: none; text-align: left; transform: translateY(-100%) scale(1); transform-origin: 0 100%; transition: opacity .12s ease, transform .14s var(--ease-enter, ease-out); }
 .surface-navigation__tooltip strong { color: var(--text); font-size: var(--fs-micro); font-weight: 600; line-height: 1.1; }
 .surface-navigation__tooltip small { color: var(--text-2); font-size: 10px; line-height: 1.1; }
 .surface-navigation__tooltip[data-focus-tooltip='true'] { max-height: calc(100vh - 48px); overflow: hidden; }
@@ -143,6 +147,11 @@
 .focus-navigation-preview__origin { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-micro); }
 .focus-navigation-preview__empty { margin: 0; color: var(--text-3); font-size: var(--fs-micro); }
 .focus-navigation-preview__hint { padding-top: var(--sp-1); border-top: 1px solid var(--line-soft); color: var(--text-3); }
+@media (max-height: 340px) {
+  .focus-navigation-preview, .focus-navigation-preview__rows { gap: var(--sp-1); }
+  .focus-navigation-preview__row { padding: 0; gap: var(--sp-1); }
+  .focus-navigation-preview__row .focus-context__detail, .focus-navigation-preview__row .focus-context__recap > span { -webkit-line-clamp: 1; }
+}
 .surface-navigation__slot--launcher { position: fixed; z-index: var(--layer-window-chrome); left: var(--sp-3); bottom: 4px; width: 34px; height: 34px; flex-basis: 34px; cursor: default; border-radius: 17px; }
 .surface-navigation__slot--launcher:hover { background: transparent; }
 .surface-navigation__slot--launcher .pmo-teams-topic-compact-launcher__surface { border: 1px solid var(--line); }

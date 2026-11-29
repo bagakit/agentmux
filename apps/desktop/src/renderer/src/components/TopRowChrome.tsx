@@ -1,6 +1,6 @@
 import { HostBadge } from './HostBadge'
 import { hostIdentityProjection } from '../lib/region-execution-host'
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, createContext, useContext, useEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../store'
 import { SurfaceWindowMenu } from './KnowledgeSurfaceWindow'
@@ -232,12 +232,7 @@ export function SurfaceSwitch({ settingsOpen = false, onCloseSettings }: {
       data-state="open"
       data-overlay-layer="tooltip"
       data-focus-tooltip={plugin.id === 'focus' ? 'true' : undefined}
-      style={{ left: `${tooltip?.left ?? 0}px`, top: `${tooltip?.top ?? 0}px` }}
-      ref={(element) => {
-        if (!element || !tooltip) return
-        const width = element.getBoundingClientRect().width
-        element.style.left = `${Math.max(8, Math.min(tooltip.left, window.innerWidth - width - 8))}px`
-      }}
+      style={{ '--navigation-anchor': `${tooltip?.left ?? 0}px`, top: `${tooltip?.top ?? 0}px` } as CSSProperties}
     >
       {plugin.id === 'focus' ? <FocusNavigationPreview /> : <><strong>{plugin.label}</strong><small>{plugin.tooltip}</small></>}
     </div>
