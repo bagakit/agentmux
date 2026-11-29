@@ -11,6 +11,7 @@ import { runSourceObjectCli } from './helpers/source-object-cli.js'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { appendFile } from 'node:fs/promises'
+import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import { SESSION_HISTORY_MAX_PAGE_BYTES } from '../src/session-history.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 
@@ -53,6 +54,37 @@ it('a direct native ACK can settle only its same native turn typed outcome in th
   const h = await fixture(); await h.emit('completed')
   const read = await h.rpc.call('agent.input.inspect', { key: h.key })
   expect(read.record?.nativeResult).toMatchObject({ state: 'completed', nativeTurnId: 'original-turn', nativeObservedAt: 12345 })
+})
+it.each([1, 256])('inspects the original queue receipt without loading a Session containing %i other turns', async count => {
+  const h = await fixture('queue'), id = h.key.agentSessionId
+  const session = (await h.store.readMetadata(id))!
+  const turns = Object.fromEntries(Array.from({ length: count }, (_, i) => ['other-' + i, { observedAt: i + 1, recordId: 'end-' + i }]))
+  await h.store.compareAndSwapMetadata(session, { ...session, nativeTurnEnds: {
+    run: session.run, providerId: session.providerId, nativeHandle: session.nativeHandle!, turns } })
+  const reads: number[] = [], prepare = DatabaseSync.prototype.prepare
+  vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+    const statement = prepare.call(this, sql)
+    const field = statement.columns().find(column => column.table === 'sessions' && column.column === 'json')
+    if (field) {
+      const measure = (row?: Record<string, SQLOutputValue>) => {
+        const raw = row?.[field.name]
+        if (typeof raw === 'string') reads.push(Buffer.byteLength(raw))
+      }
+      const get = statement.get.bind(statement), all = statement.all.bind(statement)
+      statement.get = (...args) => { const row = get(...args as SQLInputValue[]); measure(row); return row }
+      statement.all = (...args) => { const rows = all(...args as SQLInputValue[]); rows.forEach(measure); return rows }
+    }
+    return statement
+  })
+  expect(Object.keys((await h.store.readMetadata(id))!.nativeTurnEnds!.turns)).toHaveLength(count)
+  expect(reads[0]).toBeGreaterThan(0)
+  reads.length = 0
+  for (let i = 0; i < 3; i++) {
+    const result = await h.rpc.call('agent.input.inspect', { key: h.key })
+    expect(result.record).toMatchObject({ admission: { inputKey: h.key, native: { queuedSubmissionId: 'original-queue-item' } },
+      nativeSource: { actorId: h.plan.actorId }, nativeResult: { state: 'unknown' } })
+  }
+  expect(reads).toEqual([])
 })
 const nativeUser = (h: Awaited<ReturnType<typeof fixture>>, id = 'canonical-native-user', text = 'Original private input') => ({ timestamp: new Date(1_000).toISOString(), type: 'event_msg', payload: {
   type: 'item_completed', thread_id: h.source.nativeSessionId, turn_id: 'consumed-native-turn',
