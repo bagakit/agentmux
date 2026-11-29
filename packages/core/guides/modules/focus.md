@@ -39,8 +39,8 @@ confirmed execution Runtime. Use `reference` for insertion or navigation. It
 is null when the Desktop lacks a qualified address. Follow `nextCursor` with the original
 query. If the source or order changes, restart at the first page.
 
-[Find Agents](../../src/agentmux-cli-commands.ts "amux:generated command:focus.agents")
+[Find Agents](../../dist/agentmux-cli-commands.js "amux:generated command:focus.agents")
 
-[List groups](../../src/agentmux-cli-commands.ts "amux:generated command:focus.ls")
+[List groups](../../dist/agentmux-cli-commands.js "amux:generated command:focus.ls")
 
-[Read exact members](../../src/agentmux-cli-commands.ts "amux:generated command:focus.read")
+[Read exact members](../../dist/agentmux-cli-commands.js "amux:generated command:focus.read")

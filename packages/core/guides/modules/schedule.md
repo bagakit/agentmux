@@ -90,7 +90,7 @@ file. Each entry is a local inline plugin `{id,version,schedules}` or a remote `
 Publish the remote resource as a UTF-8 JSON array of inline plugins. Each schedule declares
 `{id,title,description,defaultTiming,prompt,category?,version?,preview?}`. External definitions without a category
 appear under Scenarios. Give each external plugin its own unique ID. The Host loads
-`agentmux.builtins` from the [official resource package](../../../official-schedules/README.md). The plugin version is the default definition version.
+`agentmux.builtins` from the `@agentmux/official-schedules` package. The plugin version is the default definition version.
 A schedule can declare its own version and advance it independently when its task changes. The manifest contributes descriptions, recurring timing and prompts for the existing
 scheduler. The Host accepts explicit HTTPS addresses and HTTPS redirects, with up to 4 MiB per
 resource. The release asset can be retrieved without a GitHub credential.
