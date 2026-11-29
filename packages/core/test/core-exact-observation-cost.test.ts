@@ -37,8 +37,7 @@ describe('exact Core status and single confirmed Host authentication', () => {
       expect(status.run.state).toBe('running')
       const statusReads = h.counts()
       expect(statusReads.catalogs).toBe(0); expect(statusReads.inventories).toBe(0)
-      expect(statusReads.metadata.length).toBeGreaterThan(0)
-      expect(new Set(statusReads.metadata)).toEqual(new Set(['recipient']))
+      expect(statusReads.metadata).toEqual(['recipient'])
       h.clear()
       const cli = await runCompiledObjectCli(['--endpoint', 'unix://' + h.path, 'message', 'read', '--operation-id', 'source-operation'], env)
       expect(cli.code, cli.stderr).toBe(0)
@@ -74,8 +73,8 @@ describe('exact Core status and single confirmed Host authentication', () => {
       expect(cold.agentSession('recipient').run.runId).toBe('run-recipient')
       expect(() => cold.agentSession('caller')).toThrow('Unknown Agent Session')
       expect(h.catalog).not.toHaveBeenCalled(); expect(h.inventories).not.toHaveBeenCalled()
-      expect(h.metadata.mock.calls.length).toBeGreaterThan(0)
-      expect(new Set(h.metadata.mock.calls.map(([id]) => id))).toEqual(new Set(['recipient']))
+      // First admission and the queued status refresh each read only this binding.
+      expect(h.counts().metadata).toEqual(['recipient', 'recipient'])
       expect(inner.kernel.stop).not.toHaveBeenCalled(); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
     } finally { await cold.dispose(); await h.close() }
   })
@@ -106,8 +105,45 @@ describe('exact Core status and single confirmed Host authentication', () => {
       expect(current.capabilities).toEqual(h.client.catalog().find(provider => provider.id === 'codex')!.capabilities)
       expect(current.observation.semantic).toBe('idle')
       expect(h.client.agentSession('caller')).toEqual(neighbor)
-      expect(new Set(h.metadata.mock.calls.map(([id]) => id))).toEqual(new Set(['recipient']))
+      expect(h.counts().metadata).toEqual(['recipient'])
       expect(h.catalog).not.toHaveBeenCalled(); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+    } finally { await h.close() }
+  })
+
+  it('keeps the original native observer while idle status refreshes only the current binding', async () => {
+    const h = await fixture()
+    try {
+      const original = (await h.store.readMetadata('recipient'))!
+      const nativeHandle = { kind: 'provider' as const, providerId: original.providerId, sessionId: 'original-native' }
+      await h.store.compareAndSwap(original, { ...original, nativeHandle })
+      const observe = vi.fn(async () => ({ dispose() {} }))
+      h.client.providers.replace({ ...h.client.providers.get(original.providerId), observeSessionStatus: observe })
+      h.clear()
+      await h.client.statusAgent('recipient')
+      await vi.waitFor(() => expect(observe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nativeHandle })))
+      // Starting the native observer independently verifies its original initialization source.
+      expect(h.counts().metadata).toEqual(['recipient', 'recipient'])
+      h.clear()
+      const status = await h.client.statusAgent('recipient')
+      expect(status.session).toMatchObject({ run: original.run, nativeHandle })
+      expect(h.counts()).toEqual({ metadata: ['recipient'], catalogs: 0, inventories: 0 })
+      expect(observe).toHaveBeenCalledOnce()
+    } finally { await h.close() }
+  })
+
+  it('does not use a cached Run when the durable status target is missing or belongs to another Host', async () => {
+    const h = await fixture()
+    try {
+      const original = (await h.store.readMetadata('recipient'))!
+      const before = h.client.agentSession('recipient')
+      h.metadata.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...original, hostId: 'other' })
+      for (let index = 0; index < 2; index++) {
+        await expect(h.client.statusAgent('recipient')).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' })
+        expect(h.client.agentSession('recipient')).toEqual(before)
+      }
+      expect(h.inner.kernel.status).not.toHaveBeenCalled()
+      expect((await h.client.statusAgent('recipient')).run.runId).toBe(original.run.runId)
+      expect(h.inner.kernel.stop).not.toHaveBeenCalled()
     } finally { await h.close() }
   })
 

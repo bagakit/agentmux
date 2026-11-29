@@ -55,6 +55,8 @@ it('keeps acknowledged direct resume work and original prepared input after comm
   const resumed = (outcome as { value: AgentMuxAgentSession }).value
   expect(resumed.continuity).toMatchObject({ reason: 'operation-unconfirmed', newRun: resumed.run })
   expect((await f.store.readMetadata(f.previous.agentSessionId))?.run).toEqual(f.previous.run)
+  await expect(f.client.statusAgent(f.previous.agentSessionId)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  expect(f.client.agentSession(f.previous.agentSessionId).run).toEqual(resumed.run)
   expect((await f.client.readAgentSessions())[0]!.run).toEqual(resumed.run)
   await f.inner.registry.load('local'); expect(f.client.agentSession(f.previous.agentSessionId).run).toEqual(resumed.run)
   expect((await f.client.refreshAgentSession(f.previous.agentSessionId)).run).toEqual(resumed.run)
