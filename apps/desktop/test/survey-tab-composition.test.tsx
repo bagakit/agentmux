@@ -943,9 +943,13 @@ async function chooseHorizontalClosePosition() {
   await click(original)
 }
 async function confirmHorizontalClose() {
+  await vi.waitFor(() => expect(document.querySelector('[data-survey-panel-reference]') ?? named('Close'),
+    document.querySelector('[role="dialog"]')?.textContent ?? document.body.textContent ?? '').toBeDefined())
   await chooseHorizontalClosePosition()
-  await vi.waitFor(() => expect(named('Close')).toBeDefined())
+  await act(async () => { await headerCloseOwner!.settle() })
+  await vi.waitFor(() => expect(named('Close'), document.body.textContent ?? '').toBeDefined())
   await click(named('Close'))
+  await act(async () => { await headerCloseOwner!.settle() })
 }
 async function horizontalPages(extra: { regionId: string; browserId: string }[] = []) {
   headerCloseOwner = await connectWorkbenchCloseApiOwner()
@@ -972,8 +976,9 @@ it('[horizontal-close] background exact page closes only its original Region, re
 it('[horizontal-close] closing the current exact page clears only its own page choice', async () => {
   const page = await horizontalPages()
   await act(async () => useAppStore.setState({ surveyZoneSelection: { kind: 'page', ...page } }))
-  vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
+  const close = vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
   await click(horizontalPageClose()); await confirmHorizontalClose()
+  expect(close).toHaveBeenCalledExactlyOnceWith(page.browserId)
   await vi.waitFor(() => expect(useAppStore.getState().surveyPageReferences).toEqual([]))
   expect(useAppStore.getState().surveyZoneSelection).toBeNull()
 })
@@ -1204,7 +1209,6 @@ it('[survey-pin-ui] original row menu pins and unpins research while preserving 
 })
 
 it('[survey-pin-ui] an ordinary page remains unpinned until its menu action and keeps its exact Close while pinned', async () => {
-  headerCloseOwner = await connectWorkbenchCloseApiOwner()
   const page = await horizontalPages(), before = useAppStore.getState(), oldFile = source().regions['composition-file'], oldAgent = source().regions['composition-agent-region']
   expect(document.querySelector('[aria-label="Pinned Survey items"]')).toBeNull()
   const options = document.querySelector<HTMLElement>('[data-survey-page-region-id="composition-page"] .survey-item-options')!
@@ -1917,7 +1921,6 @@ it('[survey-page-menu] consecutive page right-clicks remove only the last exact 
 })
 
 it('[survey-page-menu] exact page context Close uses the original Main plan and preserves mixed siblings and input', async () => {
-  headerCloseOwner = await connectWorkbenchCloseApiOwner()
   const page = await horizontalPages(), before = useAppStore.getState(), original = source()
   const file = await pageMenuFile()
   file.value = 'Keep the original page-menu sibling input'
@@ -1932,7 +1935,6 @@ it('[survey-page-menu] exact page context Close uses the original Main plan and 
 })
 
 it('[survey-page-menu] background sole page closes its own Browser through Main without closing the first reference', async () => {
-  headerCloseOwner = await connectWorkbenchCloseApiOwner()
   const other = await otherContextPage(), page = await horizontalPages([other]), original = source()
   const close = vi.spyOn(api.browser, 'close').mockResolvedValue(undefined)
   await pageContext(other); await pageContextAction('Close page'); await confirmHorizontalClose()
