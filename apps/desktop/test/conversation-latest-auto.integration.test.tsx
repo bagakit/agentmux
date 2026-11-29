@@ -1586,6 +1586,22 @@ it('hides the affordance when collapsing an expanded trace finishes at the loade
  expect(tailDistance()).toBe(0); expect(details.open).toBe(false); expect(currentButton()).toBeNull()
 })
 
+it.each([0, 120])('keeps the requested tail through a coalesced viewport expansion unless the reader scrolls up (distance %s)', async up => {
+ await render(); await followAt(900); await followAt(300)
+ const button = currentButton()!
+ resizeGeometry(1500, 560)
+ await act(async () => button.click())
+ expect(viewport().scrollTop).toBe(940)
+ // The control leaves before the browser sends its single scroll event.
+ resizeGeometry(1500, 600)
+ await followAt(900 - up)
+ expect(currentButton() !== null).toBe(up > 0)
+ resizeGeometry(1620)
+ await publishReadable(60, 2)
+ expect(viewport().scrollTop).toBe(up ? 900 - up : 1020)
+ expect(currentButton() !== null).toBe(up > 0)
+})
+
 it('a plain browser layout clamp preserves detached reading until the user scrolls back to the tail', async () => {
  await render(); await followAt(900); await followAt(600); expect(currentButton()).not.toBeNull()
  const before = requests.length
