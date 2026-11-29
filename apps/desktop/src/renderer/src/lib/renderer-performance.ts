@@ -1,5 +1,5 @@
 import { mintObjectId } from '@agentmux/core/object-id'
-import { createInputPerformanceRecorder, readInputObservation, RENDERER_SESSION_EVENT_TYPES, RENDERER_SURFACE_MODULES, RENDERER_TIMING_KINDS } from '@agentmux/core/control'
+import { createInputPerformanceRecorder, isTerminalMouseReportPayload, readInputObservation, RENDERER_SESSION_EVENT_TYPES, RENDERER_SURFACE_MODULES, RENDERER_TIMING_KINDS } from '@agentmux/core/control'
 import type { RendererSurfaceModule, RendererSurfaceModuleCost } from '@agentmux/core/control'
 import type { RendererConsumerCost, RendererOverlayObservation, RendererPerformanceSnapshot, RendererSessionEventType, RendererSlowEvent, RendererTerminalCleanupContext, RendererTerminalCost, RendererTerminalWriteContext, RendererWorkSource, RendererWorkTiming } from '@agentmux/core/control'
 import type { DesktopRuntimeEvent } from '../../../shared/contracts'
@@ -111,11 +111,13 @@ export function createRendererPerformance(now = () => performance.now(), wall = 
     commit(kind: keyof typeof consumers, visible: boolean) { consumers[kind][visible ? 'visible' : 'hidden'].commits++ },
     start: now,
     allocateTerminalInstance: () => ++terminalSerial,
-    beginInputRequest(kind: keyof typeof inputRequests, start: number, target: { hostId: string; sessionId: string | null; runId: string }) {
+    beginInputRequest(kind: keyof typeof inputRequests, start: number, target: { hostId: string; sessionId: string | null; runId: string },
+      data?: string | Uint8Array) {
       const cost = inputRequests[kind]
       cost.started++; cost.pending++
       const parent = observerId ? readInputObservation({ observerId, source: kind, sequence: cost.started }) : null
-      const diagnostic = inputDetails.begin({ ...target, kind, bytes: null, parent, stage: 'received' })
+      const payloadKind = kind === 'user' && data !== undefined && isTerminalMouseReportPayload(data) ? 'mouse' : kind
+      const diagnostic = inputDetails.begin({ ...target, kind: payloadKind, bytes: null, parent, stage: 'received' })
       let observing = false, settled = false
       const settle = (ok: boolean) => {
         if (settled) return

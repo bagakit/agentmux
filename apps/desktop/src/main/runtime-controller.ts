@@ -25,7 +25,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { AgentProviderRegistry, executorConfigurationRevision, loadAgentSessionMetadata, parseCreationContinueParams, parseCreationContinueResult,
   prepareProcessEnvironmentFromLoginShell, probeExecutorAvailability, type AgentMuxCreationContinueParams } from '@agentmux/core'
 import { executorEnvironmentRevision } from '../shared/executor-probe-context.js'
-import { readInputObservation, type InputObservationReference, type InputPerformanceSender, type InputPerformanceHandle } from '@agentmux/core/control'
+import { isTerminalMouseReportPayload, readInputObservation, type InputObservationReference, type InputPerformanceSender, type InputPerformanceHandle } from '@agentmux/core/control'
 import { MainPerformanceDiagnostics } from './performance-diagnostics.js'
 import {
   profileAgentContext,
@@ -2122,11 +2122,12 @@ export class RuntimeController {
   }
 
   async write(control: SessionControl, data: AgentMuxRunInputData, source: AgentMuxAgentWriteInput['source'],
-    observation?: InputObservationReference, sender?: InputPerformanceSender): Promise<void> {
+    observation?: InputObservationReference, sender?: InputPerformanceSender,
+    mouseReport = source === 'user' && isTerminalMouseReportPayload(data)): Promise<void> {
     return await this.trackHostOperation(control.hostId, async () => {
       const parent = readInputObservation(observation)
       const diagnostic = this.inputPerformance.begin({ sessionId: control.kind === 'agent' ? control.agentSessionId : null,
-        hostId: control.hostId, runId: control.run.runId, kind: source === 'terminal-protocol' ? 'protocol' : 'user',
+        hostId: control.hostId, runId: control.run.runId, kind: source === 'terminal-protocol' ? 'protocol' : mouseReport ? 'mouse' : 'user',
         bytes: typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength, parent, sender: sender ?? null, stage: 'received' })
       let client: AgentMuxClient | undefined
       try {

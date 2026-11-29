@@ -2416,9 +2416,10 @@ export async function registerIpc(args: {
     await signalManualInput(control)
   })
   handleWithEvent('sessions:write', async (event, session: SessionControl, data: AgentMuxRunInputData, source: AgentMuxAgentWriteInput['source'], observation?: import('@agentmux/core/control').InputObservationReference): Promise<SessionInputWriteResult> => {
-    if (source === 'user' && data.length > 0 && !isTerminalMouseReportPayload(data)) signalTypingBurst(session)
+    const mouseReport = source === 'user' && isTerminalMouseReportPayload(data)
+    if (source === 'user' && data.length > 0 && !mouseReport) signalTypingBurst(session)
     return await sessionInputWriteResult(() => args.runtime.write(session, data, source, readInputObservation(observation) ?? undefined,
-      inputSender(event)))
+      inputSender(event), mouseReport))
   })
   handleWithEvent('sessions:paste', async (event, session: SessionControl, text: string, terminalData: string, observation?: import('@agentmux/core/control').InputObservationReference): Promise<SessionInputWriteResult> => {
     if (text.length > 0) signalManualInputWithoutWaiting(session)

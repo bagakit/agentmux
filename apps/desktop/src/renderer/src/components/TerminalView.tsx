@@ -2243,7 +2243,7 @@ function TerminalViewOwner({
         if (!readOnlyRef.current) {
           const startedAt = rendererPerformance.start()
           const observation = rendererPerformance.beginInputRequest(source === 'user' ? 'user' : 'protocol', startedAt, {
-            hostId: session.control.hostId, sessionId: session.control.kind === 'agent' ? session.control.agentSessionId : null, runId: session.control.run.runId })
+            hostId: session.control.hostId, sessionId: session.control.kind === 'agent' ? session.control.agentSessionId : null, runId: session.control.run.runId }, data)
           let request: Promise<void>
           try { request = sessions.write(session.control, data, source, observation.parent) }
           catch (error) { observation.fail(); throw error }
