@@ -25,6 +25,8 @@ import { createMoteMainObservation, moteTargetKey } from './mote-main-observatio
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const requiresExplicitResume = ({ run, session }: AgentMuxAgentRuntimeStatus) =>
   run.exitCode === 0 || run.exitReason === 'user-stopped' || Boolean(session.continuity?.supervision?.cancellation)
+const explicitResumeIssue = 'The original Agent exited normally or was cancelled. Resume the original arrangement explicitly.'
+const pausedIssue = (loop: ContinuousProgressLoop) => loop.lastDecision ?? 'Original automatic maintenance is paused. Resume that exact arrangement explicitly.'
 const heartbeat = getAmuxProtocolTemplate('official-schedules', 'mote-heartbeat')
 const heartbeatGuidance = getAmuxProtocolTemplate('mote-task', 'heartbeat-source')
 const heartbeatNote = (target: MotePreferencesTarget) => {
@@ -235,14 +237,14 @@ export function createHostMotePresence(options: {
       if (loop.status !== 'stopped' && loop.everyMs !== preference.intervalMs) loop = (await options.schedules.call('schedule.update', { scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'mote-interval-' + digest([loop.loopId, loop.revision, preference.intervalMs]), everyMs: preference.intervalMs })).schedule
       readings.set(id, { status: loop.status === 'active' ? 'active' : 'paused', schedule: loop, issue: loop.status === 'active' ? null : loop.status === 'stopped'
         ? 'The original automatic arrangement was stopped. Inspect its retained record and explicitly configure any future automatic work.'
-        : loop.lastDecision ?? 'Original automatic maintenance is paused. Resume that exact arrangement explicitly.' })
+        : pausedIssue(loop) })
       if (loop.status !== 'active' && !moteHeartbeatFaultPause(loop)) return
       const observed = await read(() => client.statusAgent(original.agentSessionId))
       assertExecutionCurrent()
       if (observed.run.state === 'running') return
       if (requiresExplicitResume(observed)) {
         if (loop.status === 'active') loop = (await options.schedules.call('schedule.pause', { scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'mote-ended-' + digest([loop.loopId, observed.session.run]) }, undefined, 'execution-ended')).schedule
-        readings.set(id, { status: 'paused', schedule: loop, issue: 'The original Agent exited normally or was cancelled. Resume the original arrangement explicitly.' }); return
+        readings.set(id, { status: 'paused', schedule: loop, issue: explicitResumeIssue }); return
       }
       await read(() => options.main.assertCurrent(main)); assertOpen()
       // A fault pause retains its input. The original standing intent admits only Session recovery here.
@@ -296,8 +298,13 @@ export function createHostMotePresence(options: {
         if (loop && (loop.status === 'active' || moteHeartbeatFaultPause(loop)) && !dirty.has(id)) {
           try {
             const observed = await awaitUntilCancelled(() => exact(loop.hostId).statusAgent(loop.agentSessionId), signal)
-            // Only an active arrangement needs to record a stop. A held input stays on its original pause.
-            if (observed.run.state !== 'running' && (loop.status === 'active' || !requiresExplicitResume(observed))) dirty.add(id)
+            const ended = observed.run.state !== 'running'
+            if (ended && (loop.status === 'active' || !requiresExplicitResume(observed))) dirty.add(id)
+            else if (loop.status === 'paused' && !dirty.has(id)) {
+              // Only the diagnostic changes. The original pause still owns the outstanding input.
+              const issue = ended ? explicitResumeIssue : pausedIssue(loop)
+              if (reading?.issue !== issue) readings.set(id, { status: 'paused', schedule: loop, issue })
+            }
           } catch (error) {
             if (closed || signal.aborted) return
             readings.set(id, { status: 'unconfirmed', schedule: loop, issue: 'Observing the original main Run is unconfirmed. Its identity and manual input are retained: ' + String(error) })
