@@ -5,6 +5,47 @@ import { AgentMuxHostedTransferReader, decodeBase64, encodeBase64, hostedTransfe
 import { hostedCarrierPerformance } from '../src/performance-diagnostics.js'
 
 describe('bounded Hosted carrier portable bytes', () => {
+  it('decodes each single frame directly while keeping terminal bytes independent', () => {
+    const reader = new AgentMuxHostedTransferReader(), run = { runId: 'original-run' }
+    const data = '中🙂\r\n'.repeat(6), dataBytes = new TextEncoder().encode(data)
+    const events = Array.from({ length: 128 }, (_, i) => ({
+      kind: 'event', event: { type: 'terminal-output', run, data, dataBytes,
+        evidence: { source: 'terminal-output', run, observedAt: i,
+          outputByteRange: { startByte: i * dataBytes.length, endByte: (i + 1) * dataBytes.length } } }
+    }))
+    const frames = events.flatMap((event, i) => hostedTransfer(event, `live-${i}`))
+    expect(frames).toHaveLength(events.length)
+    const native = vi.spyOn(Buffer, 'from'), decoder = vi.spyOn(TextDecoder.prototype, 'decode')
+    let copiedFrameBytes = 0
+    try {
+      const received = frames.map(frame => {
+        const index = native.mock.calls.length
+        const value = reader.accept(frame)
+        // The outer base64 frame is decoded before any embedded output bytes.
+        const bytes = native.mock.results[index]!.value as Buffer
+        const input = decoder.mock.lastCall![0]
+        if (!ArrayBuffer.isView(input) || input.buffer !== bytes.buffer || input.byteOffset !== bytes.byteOffset ||
+          input.byteLength !== bytes.byteLength) copiedFrameBytes += bytes.byteLength
+        return value
+      }) as typeof events
+      expect(decoder).toHaveBeenCalledTimes(frames.length)
+      for (const { event } of received) {
+        expect(event.dataBytes.constructor).toBe(Uint8Array)
+        expect(event.dataBytes.buffer.byteLength).toBe(dataBytes.length)
+      }
+      expect(received).toEqual(events)
+      received[0]!.event.dataBytes.fill(0)
+      expect(received[1]!.event.dataBytes).toEqual(dataBytes)
+      expect(copiedFrameBytes).toBe(0)
+    } finally { native.mockRestore(); decoder.mockRestore() }
+  })
+  it('rejects noncanonical single frames and malformed UTF8 before accepting the next value', () => {
+    const reader = new AgentMuxHostedTransferReader()
+    const [frame] = hostedTransfer(0, 'original')
+    expect(() => reader.accept({ ...frame!, dataBase64: 'MB==' })).toThrowError(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+    expect(() => reader.accept({ ...frame!, dataBase64: encodeBase64(Uint8Array.of(34, 255, 34)) })).toThrow()
+    expect(reader.accept(frame!)).toBe(0)
+  })
   it('accepts the exact existing logical UTF8 maximum and rejects the next byte', () => {
     const text = 'x'.repeat(AGENTMUX_HOSTED_TRANSFER_MAX_BYTES - 2)
     const reader = new AgentMuxHostedTransferReader(), chunks = hostedTransfer(text, 'legal-boundary')
