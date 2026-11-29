@@ -24,10 +24,10 @@ export function MoteExternalThreads({ scope, active, observe, kind, onCount }: {
   }, [observe, group, direct, onCount])
   return <>
     <div className="mote-private-source__pane" hidden={kind !== 'group'}>
-      <MotePrivateConversations scope={scope} active={active && kind === 'group'} observe={observe} conversationKind="group" onCount={setGroup} />
+      <MotePrivateConversations scope={scope} active={active && kind === 'group'} observe={observe && kind === 'group'} conversationKind="group" onCount={setGroup} />
     </div>
     <div className="mote-private-source__pane" hidden={kind !== 'direct'}>
-      <MotePrivateConversations scope={scope} active={active && kind === 'direct'} observe={observe} onCount={setDirect} />
+      <MotePrivateConversations scope={scope} active={active && kind === 'direct'} observe={observe && kind === 'direct'} onCount={setDirect} />
     </div>
   </>
 }
@@ -38,7 +38,7 @@ export function MotePrivateConversations({ scope, active, observe = active, onCo
   const address = moteConnectionTarget(scope, bindings)
   const target = useMemo(() => address, [JSON.stringify(address)])
   return target ? <PrivateConversations key={JSON.stringify(target)} target={target} active={active} observe={observe} onCount={onCount} conversationKind={conversationKind} />
-    : <><MoteThreadHeading title={conversationKind ? '外部群聊' : '连接器私聊'} /><p role="status" className="mote-conversation__issue">原 Mote 位置尚未确认，无法读取外部交互。原对话仍保留。</p></>
+    : <><MoteThreadHeading /><p role="status" className="mote-conversation__issue">原 Mote 位置尚未确认，无法读取外部交互。原对话仍保留。</p></>
 }
 
 function PrivateConversations({ target, active, observe, onCount, conversationKind }: { target: MoteChatTarget; active: boolean; observe: boolean; onCount?: ((count: MoteThreadCount) => void) | undefined; conversationKind?: 'group' | undefined }) {
@@ -79,7 +79,7 @@ function PrivateConversations({ target, active, observe, onCount, conversationKi
   }, [issue, onCount])
   useEffect(() => { if (!source && issue) onCount?.({ value: null, unavailable: true }) }, [source, issue, onCount])
   return <section className="mote-private-conversations" aria-label={conversationKind ? "Mote external group conversations" : "Mote private conversations"} aria-busy={reading}>
-    {!source ? <MoteThreadHeading title={conversationKind ? '外部群聊' : '连接器私聊'} /> : null}
+    {!source ? <MoteThreadHeading /> : null}
     {issue ? <p role="status" className="mote-conversation__issue">{issue}{!source ? <Button type="button" disabled={reading} onClick={() => void read()}>重读连接器</Button> : null}</p> : null}
     {source?.peopleIssue ? <p role="status" className="mote-conversation__muted">人物资料暂未确认，原对话仍可读取。{source.peopleIssue}</p> : null}
     {source ? <MoteChatHistory listFirst key={JSON.stringify([target, source.owner])} target={target} hostingTarget={source.owner} people={source.people} conversationKind={conversationKind} active={active} observe={observe} refreshSource={conversationKind ? undefined : () => read(source.owner)} refreshingSource={!conversationKind && reading} onCount={onCount ? observeCount : undefined} />

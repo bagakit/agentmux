@@ -70,7 +70,8 @@ export function MoteChatHistory({ target, actor, people = [], hostingTarget, act
       row: <span data-mote-chat-generation={generation.generationId}><FocusListLine identity={group ? <GroupIcon size={18} /> : <PersonIcon size={18} />} title={name}
         supporting={<span className="focus-task-list__summary" title={listFirst && !confirmedName ? originalId : undefined}>{settings?.channelPresentation(generation.application)?.title ?? generation.application.domain}{listFirst && !confirmedName ? ` · …${originalId.slice(-6)}` : group ? ' · 群聊' : ''}{generation.phase === 'preparing' ? ' · 正在准备' : ''}</span>}
         trailing={<time dateTime={at.toISOString()}>{time}</time>} /></span>,
-      actions: <>{listFirst ? refresh : null}{group ? null : <OpenConversationAgent generation={generation} />}</>,
+      actions: group ? null : <OpenConversationAgent generation={generation} />,
+      stackActions: listFirst ? refresh : undefined,
       conversation: (visible: boolean) => group
         ? <ExternalGroupConversation key={JSON.stringify([target, hostingTarget, historyKey(generation)])} head={generation} target={target} hostingTarget={hostingTarget} configure={!!configureGroup} active={visible} />
         : <OriginalChatSession generation={generation} active={visible} /> }
@@ -79,7 +80,7 @@ export function MoteChatHistory({ target, actor, people = [], hostingTarget, act
 
   return <section className="mote-chat-history" aria-label={group ? 'External group conversations' : 'Private conversations'} aria-busy={reading}>
     <MoteConversationBrowser choices={choices} active={active} listFirst={listFirst}
-      heading={listFirst ? <MoteThreadHeading title={group ? '外部群聊' : '连接器私聊'}>{refresh}</MoteThreadHeading> : privateHeading}
+      heading={listFirst ? <MoteThreadHeading>{refresh}</MoteThreadHeading> : privateHeading}
       empty={!reading && !issue ? <p className="mote-details__hint">{group ? '还没有这个 Mote 的外部群 Thread。' : actor ? '还没有这个人的原私聊记录。' : '还没有读取到这个 Mote 的原独立私聊记录。'}</p> : null}
       footer={<>
         {reading ? <p className="mote-private-chat__activity" role="status"><LoadingIcon size={13} animation="spin" />读取{subject}…</p> : null}

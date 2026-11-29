@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -6,7 +6,7 @@ import { sameTakeoverOrganization, type AgentTakeoverOrganization } from '@agent
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { useAppStore } from '../store'
 import { agentContextForSession, retainedFocusContext } from '../lib/focus-context'
-import { focusAgentCreations, focusCreationTree, type FocusCreationTree } from '../lib/focus-agent-creations'
+import { focusAgentCreations, focusCreationTree, type FocusAgentCreations, type FocusCreationTree } from '../lib/focus-agent-creations'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import type { MoteMember, moteMemberSnapshot } from '../lib/mote-team'
 import { originalSessionNameMetadata } from '../lib/session-name-metadata'
@@ -17,19 +17,28 @@ import { FocusListLine } from './FocusListLine'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 import { MoteConversationBrowser, type MoteConversationChoice, type MoteConversationGroup } from './MoteConversationBrowser'
 import { MoteSessionConversation } from './MoteSessionConversation'
-import { MoteThreadHeading } from './MoteThreadNavigation'
+import { MoteThreadHeading, type MoteMemberThreadPage } from './MoteThreadNavigation'
 
 const Team = semanticIconComponent('object.team')
 const Search = semanticIconComponent('action.search')
 const noCollapsedRows: ReadonlySet<string> = new Set()
 const promoted = { id: 'promoted', name: '晋升接手' }
 const other = { id: 'other', name: '其他会话' }
+const memberPages: readonly MoteMemberThreadPage[] = ['members', 'promotion', 'initiated']
 
 type MemberSession = ReturnType<typeof moteMemberSnapshot>
 type MemberReading = { name: string | undefined; timeline: AgentTimelineSnapshot | undefined; revision: number | undefined; promptTitle: string | undefined }
+type MemberRow = {
+  member: MoteMember; observed: MemberSession; context: ReturnType<typeof agentContextForSession> | null
+  treeContext: ReturnType<typeof retainedFocusContext>; key: string; group: typeof promoted | typeof other
+  name: string; hostId: string | undefined; project: string | undefined; role: string | undefined; provenance: string | undefined
+}
 
-export function MoteInternalThreads({ members, sessions, target, sourceHostId, sourceGraph, topicId, spaceId, active, isPrimary, hasCurrentRequest, onOpen, onOpenMain }: {
+export function MoteInternalThreads({ members, scopeMembers, main, page, sessions, target, sourceHostId, sourceGraph, topicId, spaceId, active, isPrimary, hasCurrentRequest, onOpen, onOpenMain }: {
   members: readonly MoteMember[]
+  scopeMembers: readonly MoteMember[]
+  main: { hostId: string; sessionId: string } | undefined
+  page: MoteMemberThreadPage
   sessions: Readonly<Record<string, MemberSession>>
   target: AgentTakeoverOrganization | null
   sourceHostId: string
@@ -42,8 +51,10 @@ export function MoteInternalThreads({ members, sessions, target, sourceHostId, s
   onOpen(location: WorkbenchProjectionSelection): void
   onOpenMain?: (() => void) | undefined
 }) {
-  const [query, setQuery] = useState('')
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(noCollapsedRows)
+  const [visited, setVisited] = useState<ReadonlySet<MoteMemberThreadPage>>(() => new Set())
+  useEffect(() => {
+    if (active) setVisited(previous => previous.has(page) ? previous : new Set(previous).add(page))
+  }, [active, page])
   const observedMembers = useMemo(() => members.flatMap(member => {
     const session = sessions[member.key]
     return session ? [[member.key, session] as const] : []
@@ -62,10 +73,15 @@ export function MoteInternalThreads({ members, sessions, target, sourceHostId, s
     retainedFacts.current = next
     return next
   }))
-  const hostIds = useMemo(() => [...new Set(observedMembers.map(([, session]) => session.control.hostId))], [observedMembers])
+  const owners = useMemo(() => [...scopeMembers.flatMap(member => {
+    const original = sessions[member.key]?.control
+    const hostId = member.hostId ?? original?.hostId
+    return hostId ? [{ hostId, sessionId: original?.agentSessionId ?? member.agentSessionId }] : []
+  }), ...(main ? [main] : [])], [scopeMembers, sessions, main])
+  const hostIds = useMemo(() => [...new Set(owners.map(owner => owner.hostId))], [owners])
   const transports = useAppStore(useShallow(state => active ? Object.fromEntries(hostIds.map(hostId => [hostId, state.hostTransports?.[hostId]?.runtimeId])) : {}))
   const configuredHosts = useAppStore(state => active ? state.config?.hosts : undefined)
-  const rows = useMemo(() => members.map(member => {
+  const rows = useMemo<MemberRow[]>(() => members.map(member => {
     let observed = sessions[member.key]
     if (observed?.pendingInteraction && !hasCurrentRequest(member)) {
       const { pendingInteraction: _stale, ...confirmed } = observed
@@ -93,10 +109,7 @@ export function MoteInternalThreads({ members, sessions, target, sourceHostId, s
     const key = focusContextIdentityKey(treeContext.hostId, treeContext.id)
     return { member, observed, context, treeContext, key, group, name, hostId, project, role, provenance }
   }), [members, sessions, hasCurrentRequest, facts, topicId, spaceId, target, isPrimary])
-  const search = query.trim().toLocaleLowerCase()
-  const matches = useMemo(() => rows.filter(row => !search || row.name.toLocaleLowerCase().includes(search) || row.project?.toLocaleLowerCase().includes(search)), [rows, search])
-  const sections = useMemo(() => new Map(rows.map(row => [row.key, row.group])), [rows])
-  const retainedCreations = useRef<ReturnType<typeof focusAgentCreations> | null>(null)
+  const retainedCreations = useRef<{ tree: FocusAgentCreations; initiated: ReadonlySet<string> } | null>(null)
   const creations = useMemo(() => {
     if (!active) return retainedCreations.current
     const routes = new Map<string, string>(), scopedHosts = new Set(hostIds)
@@ -109,15 +122,50 @@ export function MoteInternalThreads({ members, sessions, target, sourceHostId, s
       return runtime ? [[hostId, runtime] as const] : []
     }))
     if (target) runtimeByHost.set(sourceHostId, target.reference.runtimeId)
-    const next = focusAgentCreations(rows.flatMap(({ observed }) => observed ? [{ ...observed.control, state: 'active', history: observed }] : []),
+    const tree = focusAgentCreations(rows.flatMap(({ observed }) => observed ? [{ ...observed.control, state: 'active', history: observed }] : []),
       rows.map(row => row.treeContext), [], runtimeByHost, sourceGraph)
+    const memberRoutes = new Set(owners.map(owner => focusContextIdentityKey(owner.hostId, owner.sessionId)))
+    const memberRuntimes = new Set(owners.flatMap(owner => {
+      const runtime = runtimeByHost.get(owner.hostId)
+      return runtime ? [focusContextIdentityKey(runtime, owner.sessionId)] : []
+    }))
+    const initiated = new Set(rows.flatMap(({ observed, key }) => {
+      const creation = observed?.creation, creator = creation?.createdBy
+      if (!observed || !creator || creation?.persistence === 'unconfirmed' || creation?.takeover || tree.parents.get(key)?.kind === 'takeover') return []
+      const source = creator.owner.kind === 'local' ? memberRoutes.has(focusContextIdentityKey(observed.control.hostId, creator.agentSessionId))
+        : memberRuntimes.has(focusContextIdentityKey(creator.owner.runtimeId, creator.agentSessionId))
+      return source ? [key] : []
+    }))
+    const next = { tree, initiated }
     retainedCreations.current = next
     return next
-  }, [active, rows, hostIds, transports, configuredHosts, target, sourceHostId, sourceGraph])
+  }, [active, rows, owners, hostIds, transports, configuredHosts, target, sourceHostId, sourceGraph])
+
+  return <>{memberPages.map(category => active && category === page || visited.has(category)
+    ? <div key={category} className="mote-member-thread-page" hidden={category !== page} data-member-thread-page={category}>
+      <MoteMemberThreadsPage page={category} rows={rows} creations={creations} spaceId={spaceId} active={active && category === page}
+        onOpen={onOpen} onOpenMain={onOpenMain} />
+    </div> : null)}</>
+}
+
+function MoteMemberThreadsPage({ page, rows, creations, spaceId, active, onOpen, onOpenMain }: {
+  page: MoteMemberThreadPage; rows: readonly MemberRow[]; creations: { tree: FocusAgentCreations; initiated: ReadonlySet<string> } | null
+  spaceId: string | null; active: boolean; onOpen(location: WorkbenchProjectionSelection): void; onOpenMain?: (() => void) | undefined
+}) {
+  const [query, setQuery] = useState('')
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(noCollapsedRows)
+  const search = query.trim().toLocaleLowerCase()
+  const listed = useMemo(() => rows.filter(row => {
+    if (page === 'promotion') return row.group === promoted
+    if (page === 'initiated') return creations?.initiated.has(row.key)
+    return true
+  }), [rows, page, creations])
+  const matches = useMemo(() => listed.filter(row => !search || row.name.toLocaleLowerCase().includes(search) || row.project?.toLocaleLowerCase().includes(search)), [listed, search])
+  const sections = useMemo(() => new Map(listed.map(row => [row.key, row.group])), [listed])
   const retainedTree = useRef<FocusCreationTree | null>(null)
   const tree = useMemo(() => {
     if (!active || !creations) return retainedTree.current
-    const next = focusCreationTree({ attention: [], working: [], results: [], idle: matches.map(row => row.treeContext) }, creations,
+    const next = focusCreationTree({ attention: [], working: [], results: [], idle: matches.map(row => row.treeContext) }, creations.tree,
       new Set(matches.map(row => row.key)), search ? noCollapsedRows : collapsed, sections)
     retainedTree.current = next
     return next
@@ -131,7 +179,7 @@ export function MoteInternalThreads({ members, sessions, target, sourceHostId, s
     })
   }
 
-  const choices = rows.map(({ member, observed, context, name, hostId, role, provenance, key }) => {
+  const choices = listed.map(({ member, observed, context, name, hostId, role, provenance, key }) => {
     const branch = tree?.rows.get(key)
     const listDepth = branch && (branch.depth || branch.childCount) ? branch.depth : undefined
     const description = [context?.stateLabel ?? '状态未确认', context && focusTaskListDescription(context),
@@ -160,14 +208,16 @@ export function MoteInternalThreads({ members, sessions, target, sourceHostId, s
       const choice = choicesById.get(context.id)
       return choice && sections.get(key) === section ? [{ choice, branch: choice.branch, onToggle: search ? undefined : () => toggle(key) }] : []
     })
-    return [{ id: section.id, title: hasPromoted ? section.name : undefined, count, rows: entries }]
+    return [{ id: section.id, title: page === 'members' && hasPromoted ? section.name : undefined, count, rows: entries }]
   })
+  const empty = !spaceId ? '成员来源尚未确认。' : page === 'promotion' ? '没有已确认的晋升接手。'
+    : page === 'initiated' ? '没有已确认由本 Mote 成员发起的会话。' : '这个 Mote 还没有其他 Agent。'
   return <MoteConversationBrowser choices={choices} directory={directory} active={active} listFirst query={search}
-    heading={<MoteThreadHeading title="内部会话">
-      {members.length || query ? <label className="mote-cooperation__search"><Search size={14} /><input aria-label="查找空间成员"
+    heading={<MoteThreadHeading>
+      {page === 'members' && (rows.length || query) ? <label className="mote-cooperation__search"><Search size={14} /><input aria-label="查找空间成员"
         aria-description={hasProjects ? '可按会话名或原项目查找' : undefined}
         placeholder={hasProjects ? '会话名或原项目…' : '查找空间成员…'} value={query} onChange={event => setQuery(event.target.value)} /></label> : null}
-      {onOpenMain ? <Button type="button" onClick={onOpenMain}>打开主对话</Button> : null}
+      {page === 'members' && onOpenMain ? <Button type="button" onClick={onOpenMain}>打开主对话</Button> : null}
     </MoteThreadHeading>}
-    empty={<p className="mote-cooperation__empty">{spaceId ? '这个 Mote 还没有其他 Agent。' : '成员来源尚未确认。'}</p>} />
+    empty={<p className="mote-cooperation__empty">{empty}</p>} />
 }

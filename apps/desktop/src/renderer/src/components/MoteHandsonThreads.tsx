@@ -121,7 +121,7 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
     {selection ? <>
       <header className="mote-handson-threads__bar">
         <Button type="button" onClick={goBack}>返回 Handson 列表</Button>
-        <MoteThreadPicker label="分类" />
+        <MoteThreadPicker />
         {selected ? <Button type="button" onClick={() => void copyMoteAddress({ spaceId: target.spaceId, eventId: handsonEvent(selected.operationId) }, useAppStore.getState().reportError)}>复制链接</Button> : null}
       </header>
       {selected ? <article className="mote-handson-thread" data-mote-work-thread={handsonEvent(selected.operationId)}>
@@ -137,7 +137,7 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
       </article> : <p className="mote-conversation__issue" role="status">{issue || '读取原 Handson Thread…'}{issue ? <Button type="button" onClick={() => void read({ operationId: selection })}>重读原 Thread</Button> : null}</p>}
     </> : null}
     <div className="mote-handson-threads__directory" hidden={selection !== null}>
-      <MoteThreadHeading title="项目会话">
+      <MoteThreadHeading>
         <Button type="button" ref={invoker} onClick={() => setCreate(true)}>{savedRequest ? '查看原 Handson 请求' : '新建 Handson Thread'}</Button>
       </MoteThreadHeading>
       {issue ? <p className="mote-conversation__issue" role="status">{issue}<Button type="button" disabled={reading} onClick={() => void read()}>重读</Button></p> : null}

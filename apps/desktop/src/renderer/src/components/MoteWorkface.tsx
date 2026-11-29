@@ -37,8 +37,7 @@ import { sameMoteDefaultConversation, sameMotePreferencesTarget } from '@agentmu
 import { api } from '../lib/api'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { motePresentationContextKey, usePublishMotePresentation } from '../lib/mote-presentation-context'
-import { emptyMoteThreadCounts, type MoteExternalKind, type MoteThreadCount, type MoteThreadPage, type MoteWorkingMember } from './MoteThreadNavigation'
-import type { MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
+import { emptyMoteThreadCounts, type MoteExternalKind, type MoteThreadCount, type MoteThreadCounts, type MoteThreadPage, type MoteWorkingMember } from './MoteThreadNavigation'
 import { MoteActiveWorkShortcut } from './MoteActiveWorkShortcut'
 import { MoteDirectThreads } from '@agentmux/client-ui/components/MoteDirectThreads'
 import { ComposerSurface, useComposerConnection, type SubmitFrozenComposerInput } from '@agentmux/client-ui/components/ComposerHost'
@@ -104,10 +103,11 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const currentThreads = threads.owner === owner ? threads : { owner, view: 'members' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined }
   const threadView = sharedFrame?.threadView ?? currentThreads.view
   const externalKind = sharedFrame?.externalKind ?? currentThreads.externalKind
-  const reportCount = useCallback((view: MoteThreadView, count: MoteThreadCount) => {
+  const reportCount = useCallback((view: keyof MoteThreadCounts, count: MoteThreadCount) => {
     setThreads(previous => {
       const current = previous.owner === owner ? previous : { owner, view: 'members' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [], event: undefined }
-      const retained = count.value === null && count.unavailable && current.counts[view].value !== null ? { ...current.counts[view], unavailable: true } : count
+      const previousCount = current.counts[view]
+      const retained = count.value === null && count.unavailable && previousCount?.value != null ? { ...previousCount, unavailable: true } : count
       return JSON.stringify(current.counts[view]) === JSON.stringify(retained) ? current : { ...current, counts: { ...current.counts, [view]: retained } }
     })
   }, [owner])

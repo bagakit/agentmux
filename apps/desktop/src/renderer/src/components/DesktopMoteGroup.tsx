@@ -264,7 +264,7 @@ export function DesktopMoteThreadGroups({ moteId, active, observe, onCount }: {
     if (observe) onCount({ value: directory.confirmed ? choices.length : null, more: directory.hasMore, unavailable: Boolean(directory.error) })
   }, [observe, directory.confirmed, choices.length, directory.hasMore, directory.error, onCount])
   return <MoteConversationBrowser key={moteId} active={active} choices={choices} listFirst
-    heading={<MoteThreadHeading title="Club" />}
+    heading={<MoteThreadHeading />}
     empty={directory.error && !directory.confirmed ? null : <p className="mote-conversation__muted">{directory.confirmed ? '尚未加入群聊。' : '群聊来源正在确认。'}</p>}
     footer={<>
       {directory.error ? <p className="mote-conversation__issue" role="status">{directory.error}<Button onClick={directory.refresh}>重读群聊</Button></p> : null}

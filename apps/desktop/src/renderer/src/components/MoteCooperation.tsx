@@ -28,7 +28,7 @@ import { api } from '../lib/api'
 import '../styles/mote-cooperation.css'
 import { agentActivityRemainingMs } from '@agentmux/core/agent-status'
 import { observeAgentSession } from '../lib/agent-observation'
-import type { MoteThreadCount, MoteWorkingMember } from './MoteThreadNavigation'
+import type { MoteMemberThreadPage, MoteThreadCount, MoteWorkingMember } from './MoteThreadNavigation'
 
 const Team = semanticIconComponent('object.team')
 const Forward = semanticIconComponent('navigation.forward')
@@ -47,7 +47,7 @@ function MoteMemberRow({ name, requestLabel, children, ...props }: ComponentProp
 }
 
 /** One compact reading surface over original members. All actions navigate existing owners. */
-export function MoteCooperation({ scope, active, reference, onSelect, presentation, conversation, onMembers, onOpenMain }: {
+export function MoteCooperation({ scope, active, reference, onSelect, presentation, conversation, onMembers, onOpenMain, memberPage = 'members' }: {
   scope: MoteWorkfaceScope; active: boolean; reference?: WorkbenchProjectionSelection | null | undefined
   onSelect(reference: WorkbenchProjectionSelection): boolean; presentation: 'navigation' | 'attention' | 'threads'
   conversation?: {
@@ -58,6 +58,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, presentati
   } | undefined
   onMembers?: ((count: MoteThreadCount, working: MoteWorkingMember[]) => void) | undefined
   onOpenMain?(): void
+  memberPage?: MoteMemberThreadPage
 }) {
   const facts = useAppStore(useShallow(state => ({ config: state.config, tabs: workbenchNavigationTabs(state.tabs), layouts: state.layouts,
     spaceZoneBindings: state.spaceZoneBindings, topicCategories: state.topicCategories, projectGroups: state.projectGroups,
@@ -311,7 +312,8 @@ export function MoteCooperation({ scope, active, reference, onSelect, presentati
     return <section className="mote-cooperation mote-cooperation--threads" aria-label="其他 Agent 对话">
       {issue ? <p role="status">{issue}</p> : null}
       {scope.issue || !spaceId ? <p className="mote-cooperation__issue" role="status">原团队绑定尚未确认，显示最后确认的成员及其原对话。</p> : null}
-      <MoteInternalThreads key={identity} members={ordered} sessions={sessions} target={target} sourceHostId={scope.workspace.hostId}
+      <MoteInternalThreads key={identity} members={ordered} scopeMembers={members} main={mainRoleConfirmed ? primary : undefined}
+        page={memberPage} sessions={sessions} target={target} sourceHostId={scope.workspace.hostId}
         sourceGraph={sourceGraph} topicId={scope.topic.id} spaceId={spaceId} active={active}
         isPrimary={isPrimary} hasCurrentRequest={member => Boolean(requestFor(member))} onOpen={open} onOpenMain={onOpenMain} />
     </section>

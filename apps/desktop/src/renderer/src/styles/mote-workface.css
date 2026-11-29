@@ -62,6 +62,24 @@
 .mote-main-history__body:is([data-original-reading], :has([data-shared-range-activity])),
 .mote-workface__period:is([data-original-reading], :has([data-shared-range-activity])) { display: flex; flex-direction: column; overflow: hidden; }
 .mote-workface__period:is([data-original-reading], :has([data-shared-range-activity])) > button { align-self: flex-start; }
+.mote-rotation-reader:not([hidden]), .mote-history-reading-range:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.mote-history-reading-range:not([hidden]):not(:has(> [data-shared-range-activity])) { overflow: auto; }
+.mote-rotation-reader { padding-inline: 12px; }
+.mote-rotation-reader > button { align-self: flex-start; margin-block: var(--sp-2); }
+.mote-rotation-reader .mote-conversation__handoff {
+  justify-content: flex-start;
+  gap: 4px 12px;
+  margin-block: 0 var(--sp-2);
+  border-block-start: 0;
+}
+.mote-rotation-reader .mote-conversation__handoff > details { margin-inline-start: auto; }
 [data-shared-range-activity].mote-conversation__earlier { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 [data-shared-range-activity] > .activity-feed-frame { flex: 1; }
 .mote-main-history__body .mote-start-history > footer { display: flex; justify-content: flex-end; margin-block-start: var(--sp-2); border-top: 1px solid var(--line-soft); }
