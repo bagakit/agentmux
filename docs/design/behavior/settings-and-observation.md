@@ -332,6 +332,8 @@ Agent CLIs 提供可直接到达的 Providers 和 Executors 入口。Provider �
 
 Providers 以纵向 Provider 行和固定能力列比较所选 Host，可按名称、标识或默认命令筛选。每项复用 Core 返回的声明，保留历史读取与实时流、观察权限与回复权限等差别。能力未声明、Host 上未验证和已确认不可用分别表达。根据实际回复出现的[推荐追问](conversation-input.md#推荐追问)在 Message Tools 查看。每行可进入对应 Host 的 Executors，或在 Provider 详情[按配置范围检查和更新受管 Hooks](agent-hooks.md#在-provider-中按配置范围检查和更新)。Skill versions 指向[原 Session 的 Skills 入口](conversation-input.md#skill-与-command-的发现不阻塞输入)。选择和探测 ACP 见 [ACP Provider 运行指南](../../guides/provider-acp.md)。
 
+从 Providers 进入所选 Host 的 Executor 详情，可在明确工作目录后手动检查该配置的 ACP。检查会在原 Host 启动所选命令，只握手并按声明尝试列举会话，不打开会话或发送输入。握手、声明的加载或续接方式、列举结果和读取时间分别可见。需要登录、未声明、未确认及失败步骤可辨，允许在原目标重查。回执只属于本次 Host、Runtime、Executor、配置修订与目录，改变目标或更换配置后不展示旧结果。原会话能否续接仍以[原生恢复事实](session-recovery.md#durable-runtime-健康)为准。
+
 Providers 同屏可看所选 Host 的有效 Executor 条目数及按 Provider 的分布，沿 Host Executor 清单区分默认与显式配置，数量不表示 CLI 已安装。Session 概览复用[所选 Host 的只读网络观察](mesh.md#所选-host-的只读网络观察)，分别呈现 Saved、Running saved 与 Retired。每项保留来源、时间与失败范围，Running saved 是 Saved 的子集，不当作单独分区加总。目录和概览沿所选 Host 的路由直接读取；打开、切换 Host 或刷新时取观察，无需轮询历史或启动额外进程。局部失败保留同一 Host 的上一确认值，并标为旧观察。
 
 结构化模式显示 Provider 目录中声明的非终端交互启动选项。目录声明 ACP 适配器且没有显式交互选项时，表中显示 ACP。基础权限交互也来自该目录。 已注册可管理结构化会话的 Provider 在模式项显示相应的权限声明，由 Core 从适配器贡献导出。仅有启动选项或握手探测能力时，目录不推断权限。模式的实际可用性、原 Executor 配置和原 Session／Run 的能力各按自己的来源确认。

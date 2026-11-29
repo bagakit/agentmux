@@ -4,7 +4,9 @@
 
 ## 查看与创建
 
-在 **Settings → Agent CLIs → Providers** 中选择 Host，查看该 Host 声明的 ACP 适配能力。目录读取不会启动 CLI，也不会检测账号。需要确认原执行环境时，先从 Executors 获取准确的 Host、Runtime、Executor 和配置修订，再执行原 Workspace 的探测。
+在 **Settings → Agent CLIs → Providers** 中选择 Host，查看该 Host 声明的 ACP 适配能力。目录读取不会启动 CLI，也不会检测账号。要检查具体启动配置，点 **Manage**，选择目标 Executor，在详情中选择或填写该 Host 的绝对工作目录，点 **Check ACP**。这会运行已保存的命令，执行握手，并在对方声明支持时请求会话列表。检查不发送提示词。握手成功后仍可能需要在该 Host 登录。Load 和 Resume 是服务声明，原会话的恢复结果仍须单独确认。
+
+命令行可从 `amux settings executors discover --host HOST --refresh false` 获取 Runtime、Executor 和配置修订，再指定同一 Host 的工作目录。
 
 ```sh
 amux agent provider probe --host HOST --runtime RUNTIME --executor EXECUTOR \
