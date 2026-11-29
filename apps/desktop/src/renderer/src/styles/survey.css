@@ -329,8 +329,8 @@
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-item strong,
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-item-meta,
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-new-page > span { display: none; }
-.global-survey-surface .survey-navigation[data-collapsed="true"] .survey-sidebar-actions { margin-inline: 4px; }
-.global-survey-surface .survey-navigation[data-collapsed="true"] .survey-new-page { justify-content: center; padding-inline: 0; }
+.global-survey-surface .survey-navigation[data-collapsed="true"] .survey-sidebar-actions { margin-inline: 4px; flex-direction: column; gap: 0; }
+.global-survey-surface .survey-navigation[data-collapsed="true"] .survey-new-page { flex: none; width: 100%; justify-content: center; padding-inline: 0; }
 /* Expand the rail for its per-item creation shortcuts; keyboard selection remains available while compact. */
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-item-shortcuts { display: none; }
 .global-survey-surface .survey-navigation[data-collapsed="true"] .survey-item-tabs { display: none; }
@@ -361,8 +361,7 @@
 .survey-drag-handle { touch-action: none; cursor: grab; }
 .survey-drag-handle:active { cursor: grabbing; }
 .survey-item-row > .survey-drag-handle { position: absolute; left: 8px; top: 2px; opacity: 0; }
-.survey-item-row:has(> .survey-drag-handle):is(:hover, :focus-within) > .survey-item > .survey-item-glyph,
-.survey-item-row:has(> .survey-drag-handle):is(:hover, :focus-within) > .survey-item > svg:first-child { visibility: hidden; }
+.survey-navigation:not([data-collapsed="true"]) .survey-item-row:has(> .survey-drag-handle):is(:hover, :focus-within) > .survey-item > :is(.survey-item-glyph, svg:first-child) { visibility: hidden; }
 .survey-item-row:is(:hover, :focus-within) > .survey-drag-handle { opacity: 1; }
 .survey-list-group-heading > .survey-drag-handle { width: 18px; opacity: 0; }
 .survey-list-group-heading:is(:hover, :focus-within) > .survey-drag-handle { opacity: 1; }
