@@ -135,6 +135,73 @@ describe('OSC host actions through the production write path', () => {
     vi.restoreAllMocks()
   })
 
+  it.each([8, 1024, 65536])('bounds JS byte reads for bracketed logs in %i-byte live writes', async size => {
+    view = terminalFixture()
+    const raw = new TextEncoder().encode('[ok] ' + 'x'.repeat(size - 7) + '\r\n')
+    let reads = 0, searches = 0
+    // Count framing work only. Native typed-array searches and xterm both receive the real bytes.
+    const measured = new Proxy(raw, {
+      get(target, key) {
+        if (key === 'indexOf') return (byte: number, from?: number) => {
+          searches++
+          return target.indexOf(byte, from)
+        }
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+        return Reflect.get(target, key)
+      }
+    })
+    const write = view.terminal.write.bind(view.terminal)
+    const writes = vi.spyOn(view.terminal, 'write').mockImplementation((data, done) => {
+      expect(data).toBe(measured)
+      write(raw, done)
+    })
+    const chunks = 8
+    for (let i = 0; i < chunks; i++) await view.handlers.write(measured, true)
+    expect(writes).toHaveBeenCalledTimes(chunks)
+    expect(reads).toBeLessThanOrEqual(2 * chunks)
+    expect(searches).toBeLessThanOrEqual(3 * chunks)
+    expect(view.sendInput).not.toHaveBeenCalled()
+    expect(view.writeClipboard).not.toHaveBeenCalled()
+  })
+
+  it('preserves split OSC openers, UTF-8 and CSI across ordinary bracketed output', async () => {
+    view = terminalFixture()
+    await view.write('[ok] ')
+    await view.write('\x1b[31m中\x1b[0m')
+    await view.write('\x1b')
+    await view.write(']10;?\x07')
+    const c1 = new TextEncoder().encode('[ok] \u009d11;?\u009c')
+    await view.handlers.write(c1.subarray(0, 6), true) // split the two-byte OSC introducer
+    await view.handlers.write(c1.subarray(6), true)
+    await view.write('\x1b]52;c;QQ==\x1b')
+    expect(view.writeClipboard).not.toHaveBeenCalled()
+    await view.write('\\[done]')
+    expect(view.writeClipboard.mock.calls).toEqual([['A']])
+    expect(view.sendInput.mock.calls).toEqual([
+      ['\x1b]10;rgb:ffff/ffff/ffff\x1b\\'],
+      ['\x1b]11;rgb:2828/2c2c/3434\x1b\\']
+    ])
+    const line = view.terminal.buffer.active.getLine(0)!
+    expect(line.translateToString(true)).toBe('[ok] 中[ok] [done]')
+    expect(line.getCell(5)?.getFgColor()).toBe(1)
+  })
+
+  it('does not complete a historical, cancelled or malformed clipboard frame with live output', async () => {
+    view = terminalFixture()
+    view.replay(true)
+    await view.write('\x1b')
+    view.replay(false)
+    await view.write(']52;c;QQ==\x07')
+    await view.write('\x1b]52;c;Qg==')
+    await view.write('\x18[ok]\x07')
+    await view.write('\x1b]52;c;Qw==\x1b')
+    await view.write('[31m[ok]')
+    await view.write('\x1b]52;c;')
+    await view.write('RA==\x07')
+    expect(view.writeClipboard.mock.calls).toEqual([['D']])
+    expect(view.sendInput).not.toHaveBeenCalled()
+  })
+
   it('consumes clipboard requests without returning any bytes to the PTY', async () => {
     view = terminalFixture()
     for (const payload of ['c;?', 's;?', 'p;?', body('written'), 'c;', 'c;garbage!!']) {
