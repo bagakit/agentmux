@@ -10,7 +10,7 @@ import {
 } from '@agentmux/core/agent-status'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { useAppStore } from '../store'
-import { retainAgentPresentationPositions } from './session-presentation'
+import { retainAgentPresentationPositions, sessionPresentationReplacementPosition } from './session-presentation'
 import { agentObservationInput, canObserveCurrentSubagents, workingSubagentRefreshDelay } from './agent-observation'
 
 type AgentSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
@@ -27,23 +27,40 @@ function decaySubject(session: AgentSnapshot) {
 }
 
 function createDecaySubjects() {
-  const bySnapshot = new WeakMap<AgentSnapshot, DecaySubject>()
+  const bySnapshot = new WeakMap<SessionSnapshot, DecaySubject>()
   let latestSessions: readonly SessionSnapshot[] | undefined
   let subjects: readonly DecaySubject[] = []
 
+  function read(session: SessionSnapshot, previous: DecaySubject | undefined) {
+    if (session.kind !== 'agent') return
+    const known = bySnapshot.get(session)
+    if (known) return known
+    const current = decaySubject(session)
+    const subject = previous && shallow(previous, current) ? previous : current
+    bySnapshot.set(session, subject)
+    return subject
+  }
+
   function select({ sessions }: { sessions: readonly SessionSnapshot[] }) {
     if (sessions === latestSessions) return subjects
+    // A captured reply replaces one row. Bind its new snapshot to the existing
+    // deadline without walking peers. Session slots can include terminals.
+    if (latestSessions) {
+      const slot = sessionPresentationReplacementPosition(latestSessions, sessions)
+      if (slot !== undefined) {
+        const previous = bySnapshot.get(latestSessions[slot]!)
+        if (read(sessions[slot]!, previous) === previous) {
+          latestSessions = sessions
+          return subjects
+        }
+      }
+    }
     let changed: DecaySubject[] | undefined
     let index = 0
     for (const session of sessions) {
-      if (session.kind !== 'agent') continue
       const previous = subjects[index]
-      let subject = bySnapshot.get(session)
-      if (!subject) {
-        const current = decaySubject(session)
-        subject = previous && shallow(previous, current) ? previous : current
-        bySnapshot.set(session, subject)
-      }
+      const subject = read(session, previous)
+      if (!subject) continue
       if (!changed && previous !== subject) changed = subjects.slice(0, index)
       changed?.push(subject)
       index++
