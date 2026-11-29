@@ -22,6 +22,13 @@ can include general comments, submitted reviews and discussion threads. Read pag
 limits, partial results and outdated line positions before acting on a comment.
 If a page is unavailable, check service access and retry.
 
+For a position with a commitOid, use git lines with the same workspace, Host,
+workspace path and --input FILE|-. Supply JSON {repoPath,url,commitOid,path,line}
+from the review and that position. A missing commitOid means that side's version
+is unknown. Keep headOid separate. firstLine numbers the first returned line.
+This reads a local object and checks the source project. Only git review verifies
+the comment.
+
 Use git worktree close for product closeout after integrating the work. It gathers the
 original Tabs into the same project's default workspace while retaining Session/Run and
 execution cwd. workface moved confirms the saved display move; pending keeps its unfinished
