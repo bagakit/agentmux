@@ -16,10 +16,16 @@ function errorFacts(error: unknown) {
 }
 function failure(error: unknown) { return content({ error: errorFacts(error) }, true) }
 
+// Leave room for the original identities, gap, cursor and omission notices.
+// The opening snapshot can repeat every step of the final event.
+const FOLLOW_PAYLOAD = 256 * 1024 - 4096
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
+
 /** One tool invocation observes an original stream, retaining its initial Gap and exact event sequences. */
 async function followWindow(sdk: BrowserSdk, input: { operationId: string; afterSequence?: number; durationMs: number; maxEvents: number }, signal: AbortSignal) {
   let initial: AgentMuxRpcStreamInitial<'browser.follow'> | undefined, bytes = 0, finished = false
-  let reason: 'window-ended' | 'event-limit' | 'byte-limit' | 'stream-ended' = 'window-ended'
+  let omittedEvent: { operationId: string; sequence: number; read: 'browser.inspect' } | undefined
+  let reason: 'window-ended' | 'event-limit' | 'byte-limit' | 'event-too-large' | 'stream-ended' = 'window-ended'
   let afterSequence = input.afterSequence ?? 0, timer: ReturnType<typeof setTimeout> | undefined
   const events: AgentMuxRpcStreamEvent<'browser.follow'>[] = []
   let resolve!: () => void, reject!: (error: unknown) => void
@@ -43,8 +49,20 @@ async function followWindow(sdk: BrowserSdk, input: { operationId: string; after
       onInitial: value => { initial = value; if (!finished) timer = setTimeout(() => finish('window-ended'), input.durationMs) },
       onEvent: event => {
         if (finished) return
-        const size = Buffer.byteLength(JSON.stringify(event))
-        if (bytes + size > 256 * 1024) { finish('byte-limit'); return }
+        const size = jsonBytes(event)
+        if (size > FOLLOW_PAYLOAD) {
+          if (event.type !== 'progress') {
+            finish('stream-ended', new AgentMuxError('The terminal response exceeded this observation window. Inspect the original operation with browser.inspect.', 'CONTROL_FAILED'))
+            return
+          }
+          // This event cannot fit even in an empty window. Name its exact
+          // sequence separately from Core retention gaps and from received events.
+          afterSequence = event.data.sequence
+          omittedEvent = { operationId: input.operationId, sequence: afterSequence, read: 'browser.inspect' }
+          finish('event-too-large')
+          return
+        }
+        if (bytes + size > FOLLOW_PAYLOAD) { finish('byte-limit'); return }
         events.push(event); bytes += size
         if (event.type === 'progress') afterSequence = event.data.sequence
         if (event.type === 'end' || event.type === 'error') finish('stream-ended')
@@ -53,7 +71,12 @@ async function followWindow(sdk: BrowserSdk, input: { operationId: string; after
       onEnd: error => finish('stream-ended', error)
     })
     await done
-    return { ...(initial === undefined ? {} : { initial }), events, afterSequence, observation: reason }
+    const opening = initial?.runOperation && bytes + jsonBytes(initial) > FOLLOW_PAYLOAD
+      ? { gap: initial.gap, omitted: { operationId: initial.runOperation.id, browserId: initial.runOperation.browserId,
+          phase: initial.runOperation.phase, read: 'browser.inspect' } }
+      : initial
+    return { ...(opening === undefined ? {} : { initial: opening }), events, afterSequence, observation: reason,
+      ...(omittedEvent ? { omittedEvent } : {}) }
   } finally {
     if (timer) clearTimeout(timer)
     signal.removeEventListener('abort', abort)
@@ -90,7 +113,7 @@ export async function createBrowserMcpServer(options: { endpoint: AgentMuxRpcEnd
       }
       catch (error) { return failure(error) }
     })
-  server.registerTool('browser_follow', { description: 'Observe a bounded window of the original operation stream, preserving initial Gap and event sequences. Window expiry or cancellation ends only this reader; use browser.stop to stop that exact operation.',
+  server.registerTool('browser_follow', { description: 'Observe a bounded window of the original operation stream, preserving initial Gap and event sequences. Use browser.inspect for initial.omitted or omittedEvent. Resume at afterSequence, which includes explicitly omitted events. Expiry and cancellation end only this reader. Use browser.stop to stop that exact operation.',
     inputSchema: z.object({ operationId: identity, afterSequence: z.number().int().nonnegative().optional(), durationMs: z.number().int().min(1).max(2000).default(250), maxEvents: z.number().int().min(1).max(128).default(16) }).strict() },
     async (input, ctx) => { try { return content(await followWindow(sdk, { operationId: input.operationId, durationMs: input.durationMs, maxEvents: input.maxEvents, ...(input.afterSequence === undefined ? {} : { afterSequence: input.afterSequence }) }, ctx.mcpReq.signal)) } catch (error) { return failure(error) } })
   return server
