@@ -600,6 +600,21 @@ assert.equal((await pairResult({ fault: 'no-render' })).coverage, 'missing')
 assert.equal((await pairResult({ restart: true, fault: 'lost' })).coverage, 'missing')
 assert.equal((await pairResult({ restart: true, fault: 'draft' })).coverage, 'missing', 'The persisted draft alone is insufficient')
 function pairedCases(evaluate) {
+  const adjacent = structuredClone(pair.evidence)
+  const terminal = adjacent.scenes[1]
+  const firstRead = terminal.checkpoints[0].runs[0]
+  assert.ok(firstRead.requestedAtMs > terminal.inputs[0].rawAtMs)
+  firstRead.outputBytes = terminal.inputs[0].outputEnd
+  const overlapping = terminal.checkpoints[3].runs[0]
+  const burst = terminal.inputs[1]
+  assert.equal(overlapping.requestedAtMs, burst.rawAtMs)
+  assert.ok(overlapping.outputBytes < burst.outputEnd)
+  assert.equal(evaluate('rehearsal', false, adjacent).coverage, 'complete', 'Equal cursor and concurrent request are valid')
+  overlapping.returnedAtMs += 2
+  burst.rawAtMs++
+  assert.equal(evaluate('rehearsal', false, adjacent).coverage, 'complete', 'An overlapping status reply can precede the echo')
+  firstRead.outputBytes--
+  assert.equal(evaluate('rehearsal', false, adjacent).coverage, 'missing', 'A later primary request cannot rewind the confirmed echo')
   const boundary = structuredClone(pair.evidence)
   const phase = boundary.scenes[0].checkpoints
   const width = original.pairedHeartbeatBytes(3)
@@ -669,6 +684,8 @@ const pairedMutants = [
   ['input.sequence === sequence', 'true', 'previous input'],
   ['input.inputAfter > input.inputBefore', 'true', 'input progress'],
   ['input.inputBefore >= previous.inputAfter', 'true', 'Input cursor reset between scenes'],
+  ['next.outputBytes >= input.outputEnd', 'true', 'later primary request'],
+  ['0) > input.rawAtMs', '0) >= input.rawAtMs', 'concurrent request'],
   ['read.outputBytes >= floor', 'read.outputBytes >= 0', 'background Run cannot rewind'],
   ['gap + cost', 'gap', 'interval through collection'],
   ['longestObservationGapMs < PAIRED_PULSE_MS', 'longestObservationGapMs <= PAIRED_PULSE_MS', 'interval through collection'],
