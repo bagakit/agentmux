@@ -794,6 +794,67 @@ it('commits a returned Earlier page during view-watch recovery after the first o
  } finally { firstWatchFailure.resolve(); recovery.resolve() }
 })
 
+it('shows the native opening before a blocked saved delta and follows more to an unannounced input', async () => {
+ // Commit directly to the original Store, without publishing an invalidation.
+ const save = async (id: string, content: string, sequence: number) => {
+  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+   id, agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+   title: 'Saved input', content, createdAt: sequence, updatedAt: sequence
+  } })
+  originalStore = await readFile(store.path)
+ }
+ await save('initial-input', 'Saved before native opening', 1)
+ const provider = nativeReader(), nativePage = provider.readSessionHistoryPage.bind(provider)
+ const captured = store[readCapturedProcessHistory].bind(store)
+ const opening = Promise.withResolvers<void>(), delta = Promise.withResolvers<void>()
+ const pages = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => {
+  await opening.promise; return nativePage(input)
+ })
+ const saved = vi.spyOn(store, readCapturedProcessHistory).mockImplementation(async (...args) => {
+  if (args[1]?.afterSequence !== undefined) await delta.promise
+  return captured(...args)
+ })
+ const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
+ // Withhold the opening wake so only the actual more receipt can drive the next read.
+ observe.mockImplementation((input, receive, options) => original(input, event => {
+  if (!input.view || event.code !== CONVERSATION_SOURCE_OPENING_READY) receive(event)
+ }, options))
+ const changes = vi.mocked(api.conversation.readConversationChanges)
+ try {
+  await mountReading()
+  await waitReading(() => {
+   expect(container.textContent).toContain('Saved before native opening')
+   expect(sample()).toMatchObject({ inFlight: true, watch: { bound: true } })
+   expect(saved.mock.calls.some(([, query]) => query?.afterSequence !== undefined)).toBe(true)
+  })
+  const first = sample()!.accepted!, feed = viewport()
+  const lower = first.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')!
+  expect(first.checkpoint.frontier.cuts).toEqual([lower])
+  expect(ids()).toEqual([])
+  expect(changes.mock.calls[0]![0].checkpoint).toEqual(first.checkpoint)
+  await save('silent-input', 'Saved while the first delta waited', 2)
+  await act(async () => opening.resolve())
+  const latest = () => container.querySelector('[data-native-record-id="original-59"]')
+  await waitReading(() => expect(latest()?.textContent).toContain('Original reply 59'))
+  const retained = latest()!
+  const page = await changes.mock.results[0]!.value
+  expect(page).toMatchObject({ more: true, window: { id: first.id, complete: true } })
+  expect(page.checkpoint.frontier.cuts).toContainEqual(lower)
+  expect(container.textContent).toContain('Saved before native opening')
+  expect(container.textContent).not.toContain('Saved while the first delta waited')
+  await act(async () => delta.resolve())
+  await waitReading(() => {
+   expect(container.textContent).toContain('Saved while the first delta waited')
+   expect(sample()).toMatchObject({ dirty: false, inFlight: false, accepted: { id: first.id, recordCount: 62 }, watch: { invalidations: 0 } })
+  })
+  expect(changes.mock.calls[1]![0].checkpoint).toEqual(page.checkpoint)
+  expect(saved.mock.calls.filter(([, query]) => query?.epoch === lower.epoch && query.afterSequence === lower.sequence)).toHaveLength(2)
+  expect(viewport()).toBe(feed)
+  expect(latest()).toBe(retained)
+  expect(pages).toHaveBeenCalledTimes(1)
+ } finally { opening.resolve(); delta.resolve() }
+})
+
 it.each([true, false])('makes first visible content independent of the view watch when captured opens last (native first empty: %s)', async nativeEmpty => {
  if (nativeEmpty) { expectedTranscript = Buffer.from(''); await writeFile(transcript, expectedTranscript) }
  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
