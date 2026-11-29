@@ -240,15 +240,33 @@ async function render(visible: boolean, overrides: Pick<Parameters<typeof Termin
     await vi.waitFor(() => expect(fixture.terminals[0]?.completed).toContain('before '))
   })
 }
+// A parser may consume the original span in successive views at a reply boundary.
+function expectParserSpan(parts: (string | Uint8Array)[], original: Uint8Array) {
+  let offset = 0
+  for (const part of parts) {
+    if (typeof part === 'string') throw new Error('Expected original terminal bytes')
+    expect(part.buffer).toBe(original.buffer)
+    expect(part.byteOffset).toBe(original.byteOffset + offset)
+    expect(part.byteLength).toBeGreaterThan(0)
+    offset += part.byteLength
+  }
+  expect(offset).toBe(original.byteLength)
+  if (parts.length === 1) expect(parts[0]).toBe(original)
+}
+
 async function hiddenOutput(data: string, startByte: number) {
   expect(fixture.receive).not.toBeNull()
-  await act(async () => {
-    fixture.receive!({ type: 'core', hostId: 'local', event: {
-      type: 'terminal-output', run: session.control.run, dataBytes: new TextEncoder().encode(data),
-      evidence: { outputByteRange: { startByte, endByte: startByte + data.length } }
-    } } as RuntimeEvent)
-    await vi.waitFor(() => expect(fixture.terminals[0]?.completed).toContain(data))
-  })
+  const terminal = fixture.terminals[0]!, from = terminal.completed.length
+  const dataBytes = new TextEncoder().encode(data)
+  const writes = vi.spyOn(terminal, 'write')
+  try {
+    await act(async () => {
+      fixture.receive!(liveOutput(dataBytes, startByte))
+      await vi.waitFor(() => expect(terminal.completed.slice(from).join('')).toBe(data))
+    })
+    expectParserSpan(writes.mock.calls.map(([part]) => part), dataBytes)
+    return startByte + dataBytes.byteLength
+  } finally { writes.mockRestore() }
 }
 
 // This is the only cold import in this module. Exercise it before any visible mount.
@@ -809,9 +827,16 @@ it.each([[2, false], [12, false], [29, false], [12, true]] as const)(
     const held: Array<() => void> = []
     for (const term of hidden) {
       const write = term.write.bind(term)
-      vi.spyOn(term, 'write').mockImplementationOnce((data, callback) => write(data, () => held.push(callback!)))
+      let parsed = 0
+      vi.spyOn(term, 'write').mockImplementation((data, callback) => write(data, () => {
+        parsed += typeof data === 'string' ? new TextEncoder().encode(data).byteLength : data.byteLength
+        if (parsed === TERMINAL_LIVE_OUTPUT_BATCH_BYTES) held.push(callback!)
+        else callback?.()
+      }))
     }
-    const issued = () => hidden.reduce((total, term) => total + term.written.length - 1, 0)
+    // Count scheduled live batches. Internal parser callbacks may still be
+    // outstanding when the historical CSI prefix has already been parsed.
+    const issued = () => rendererPerformance.snapshot().terminals.reduce((n, t) => n + (t.visible ? 0 : t.writes.live.started), 0)
     const samples: { issuedAtKey: number; issuedAtWrite: number; issuedAtEcho: number; parserMs: number }[] = []
     const key = (text: string, cursor: number) => {
       const write = foreground.write.bind(foreground)
@@ -844,8 +869,10 @@ it.each([[2, false], [12, false], [29, false], [12, true]] as const)(
     expect(foreground.buffer.active.getLine(0)?.translateToString(true)).toBe('before wx')
     expect(fixture.write).toHaveBeenNthCalledWith(1, session.control, 'w', 'user', expect.anything())
     expect(fixture.write).toHaveBeenNthCalledWith(2, session.control, 'x', 'user', expect.anything())
+    expect(issued()).toBe(2 * count)
     for (const [index, term] of hidden.entries()) {
-      expect(term.completed).toEqual(['tail', first, 'nend'])
+      expect(term.completed.join('')).toBe('tail' + first + 'nend')
+      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('tailend')
       expect(fixture.write).toHaveBeenCalledWith(expect.objectContaining({ runId: 'checkpoint-' + index }), '\x1b[0n', 'terminal-protocol', expect.anything())
     }
     const destination = process.env.TERMINAL_LIVE_SAMPLES
@@ -1270,6 +1297,8 @@ it('sends accepted hidden output to the original write owner while ordinary time
   const terminal = fixture.terminals[0]!
   const text = Array.from({ length: 40 }, (_, index) => `\r frame ${index} 中🙂\u001b[31mred\u001b[0m `).join('')
   const data = new TextEncoder().encode(text)
+  const writes = vi.spyOn(terminal, 'write')
+  let merged: Uint8Array
   let events = 0
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
@@ -1282,17 +1311,30 @@ it('sends accepted hidden output to the original write owner while ordinary time
       await yieldTerminalWork(undefined, 'hidden-live')
     })
     expect(events).toBeGreaterThan(1)
-    expect(terminal.written.join(''), 'accepted hidden bytes must reach the original write owner without advancing a timer').toBe('before ' + text)
-    expect(terminal.written).toHaveLength(2)
+    expect(rendererPerformance.snapshot().terminals[0]!.writes.live).toMatchObject({ started: 1, completed: 0, bytes: data.byteLength })
+    // The first live CSI may need its own parser call after replay. Its
+    // predecessor must reach xterm even while xterm's callback timer is held.
+    expect(writes).toHaveBeenCalledOnce()
+    const first = writes.mock.calls[0]![0] as Uint8Array
+    expect(first.byteLength).toBe(data.indexOf(0x1b))
+    merged = new Uint8Array(first.buffer, first.byteOffset, data.byteLength)
+    expect(merged).toEqual(data)
   } finally {
     // Let the headless parser finish its own callback before releasing this fixture.
     await act(async () => { await vi.runAllTimersAsync() })
     vi.useRealTimers()
   }
   await act(async () => { await vi.waitFor(() => expect(terminal.completed.join('')).toBe('before ' + text)) })
+  expect(rendererPerformance.snapshot().terminals[0]!.writes.live).toMatchObject({ started: 1, completed: 1, bytes: data.byteLength })
+  const line = terminal.buffer.active.getLine(0)!
+  expectParserSpan(writes.mock.calls.map(([part]) => part), merged)
+  writes.mockRestore()
+  expect(line.translateToString(true)).toBe(' frame 39 中🙂red ')
+  expect(line.getCell(terminal.buffer.active.cursorX - 4)?.getFgColor()).toBe(1)
   expect(rendererPerformance.snapshot().terminals[0]).toMatchObject({ visible: false, liveReady: true, acceptsInput: true, queuedBytes: 0 })
   if (process.env.AGENTMUX_TERMINAL_T084_SAMPLES) appendFileSync(process.env.AGENTMUX_TERMINAL_T084_SAMPLES,
     JSON.stringify({ phase: 'hidden-no-timer', events, bytes: data.byteLength, writes: terminal.written.length - 1,
+      liveBatches: rendererPerformance.snapshot().terminals[0]!.writes.live.started,
       originalBytesPreserved: terminal.completed.join('') === 'before ' + text, ordinaryTimerAdvancesBeforeWrite: 0 }) + '\n')
 })
 
@@ -1488,7 +1530,7 @@ it.each(['combined grid', 'column reflow', 'column continuation', 'narrow contin
     : mode === 'wide continuation'
     ? 'short original line\r\n'.repeat(100) + 'w'.repeat(79) + '界' + 'tail'.repeat(25) + '\r\n' + 'following original line\r\n'.repeat(200)
     : Array.from({ length: 300 }, (_, index) => `HISTORY_${String(index).padStart(4, '0')} ${wrapped ? 'x'.repeat(110) : ''}\r\n`).join('')
-  await hiddenOutput(history, 7)
+  const nextByte = await hiddenOutput(history, 7)
   if (mode === 'latest') terminal.scrollToBottom()
   else terminal.scrollToLine(mode === 'column reflow' ? 112 : mode === 'wide continuation' ? 101 : mode === 'wide padding chain' ? 150 : 113)
   const firstLine = terminal.buffer.active.viewportY
@@ -1521,7 +1563,7 @@ it.each(['combined grid', 'column reflow', 'column continuation', 'narrow contin
     const reading = terminal.buffer.active.viewportY
     const anchorLine = mode === 'wide continuation' || mode === 'wide padding chain' ? 100 : mode.endsWith('continuation') ? 112 : reading
     if (!firstFrame) marker = mode === 'latest' || mode === 'missing marker' ? undefined : terminal.registerMarker(anchorLine - terminal.buffer.active.baseY - terminal.buffer.active.cursorY)
-    await hiddenOutput('LIVE original output\r\n', 7 + history.length)
+    await hiddenOutput('LIVE original output\r\n', nextByte)
     await flushFrame()
     expect({ cols: terminal.cols, rows: terminal.rows }).toEqual(fixture.grid)
     const expectedLine = mode === 'latest' ? terminal.buffer.active.baseY : mode === 'missing marker' ? reading : marker!.line + (mode === 'wide padding chain' ? 100 : mode === 'narrow continuation' || mode === 'wide continuation' || mode === 'first-frame narrow continuation' ? 2 : 0)
