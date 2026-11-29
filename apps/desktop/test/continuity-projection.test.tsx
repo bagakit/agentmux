@@ -10,7 +10,8 @@ import{useAppStore,recoveryCandidateSession}from'../src/renderer/src/store'
 import{reduceAgentMembershipSnapshot,type SessionProjectionState}from'../src/renderer/src/lib/session-state'
 import{originalSessionRestart}from'../src/renderer/src/lib/session-original-recovery'
 import{ContinuitySupervisionNotice}from'../src/renderer/src/components/ContinuitySupervisionNotice'
-import{SessionRunEndedActions}from'../src/renderer/src/components/SessionRunEndedActions'
+import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
+import { currentNotificationRows, expandNotificationGroups, toggleNotificationCenter } from './helpers/notification-center'
 import{api}from'../src/renderer/src/lib/api'
 import{createWorkbenchTab}from'../src/renderer/src/lib/workbench-tabs'
 import{createWorkspaceLayout}from'@agentmux/layout'
@@ -41,7 +42,7 @@ beforeEach(()=>{
 afterEach(()=>vi.restoreAllMocks())
 function current(){const session=useAppStore.getState().sessions.find(session=>session.id===f.session.id)!;if(session.kind!=='agent')throw Error('Original Agent projection lost');return session}
 function apply(core:DesktopAgentSessionDisplay,hostId='local'){useAppStore.getState().applyEvent({type:'core',hostId,event:{type:'agent-session',session:core}})}
-function Surface(){const session=useAppStore(state=>state.sessions.find(session=>session.id==='projection-original'))!;return session.kind==='agent'?<><ContinuitySupervisionNotice session={session}/><SessionRunEndedActions session={session}/></>:null}
+function Surface(){const session=useAppStore(state=>state.sessions.find(session=>session.id==='projection-original'))!;return session.kind==='agent'?<ContinuitySupervisionNotice session={session}/>:null}
 function retainedHandler(text:string){const button=[...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent?.trim()===text)!;expect(button,text).toBeDefined();const key=Object.keys(button).find(key=>key.startsWith('__reactProps$'))!;const handler=Reflect.get(button,key).onClick as()=>void;expect(handler).toBeTypeOf('function');return handler}
 function bodyBytes(value:unknown,seen=new Set<object>()):number{
  if(!value||typeof value!=='object'||seen.has(value))return 0
@@ -124,17 +125,40 @@ it('existing exact Host, Session and stale Run/receipt guards precede graph reus
  apply(different);expect(current().continuity).not.toBe(current().continuityOperations?.[f.operation.operationId]);expect(originalSessionRestart(current())).toEqual(different.continuityOperations![f.operation.operationId])
  expect(api.sessions.recover).not.toHaveBeenCalled();expect(api.sessions.write).not.toHaveBeenCalled()
 })
-it('normal membership reuses only the same original subject and clones changed or foreign-owner incoming facts without aliasing the source',()=>{
+it('membership rejects same-ID foreign owners and isolates changed recovery facts from the original owner',()=>{
  apply(f.core);const original=current(),state=useAppStore.getState(),incoming=clone(original)
  const snapshot={sessions:[{...incoming,updatedAt:100}],timelines:{[incoming.id]:{agentSessionId:incoming.id,revision:0,items:[]}},recoveryCandidates:[]}
- const next=reduceAgentMembershipSnapshot(state,snapshot),retained=next.sessions.find(session=>session.id===incoming.id)!
- if(retained.kind!=='agent')throw Error('Membership lost the original Agent subject')
+ function subject(state:SessionProjectionState){
+  const matches=state.sessions.filter(session=>session.id===incoming.id)
+  expect(matches).toHaveLength(1)
+  if(matches[0]?.kind!=='agent')throw Error('Membership lost the original Agent subject')
+  return matches[0]
+ }
+ const next=reduceAgentMembershipSnapshot(state,snapshot),retained=subject(next)
+ expect(retained.updatedAt).toBe(100)
  expect(retained.continuity).toBe(original.continuity);expect(retained.continuityOperations).toBe(original.continuityOperations)
- const foreign=clone(incoming);foreign.hostId='other-owner';foreign.control.hostId='other-owner'
- const changed=reduceAgentMembershipSnapshot(next,{...snapshot,sessions:[foreign]}),projected=changed.sessions.find(session=>session.id===incoming.id)!
- if(projected.kind!=='agent')throw Error('Membership source was not projected as its original Agent')
- expect(projected.continuity).not.toBe(original.continuity);expect(projected.continuity).not.toBe(foreign.continuity)
- foreign.continuity!.launchInput!.message.userContent='Foreign source mutated';expect(projected.continuity?.launchInput?.message.userContent===generated).toBe(true)
+ const foreign=clone(retained)
+ foreign.hostId=foreign.control.hostId='other-owner'
+ foreign.updatedAt=102
+ foreign.continuity!.launchInput!.message.userContent='Foreign body'
+ const ignored=reduceAgentMembershipSnapshot(next,{...snapshot,sessions:[foreign]})
+ expect(subject(ignored)).toBe(retained)
+ const otherAgent={...composerSession('other-agent'),id:incoming.id,updatedAt:102}
+ expect(subject(reduceAgentMembershipSnapshot(next,{...snapshot,sessions:[otherAgent]}))).toBe(retained)
+ expect(retained.control).toEqual(f.session.control)
+ expect(retained.continuity?.launchInput?.message.userContent===generated).toBe(true)
+ const changed=clone(retained)
+ changed.updatedAt=101
+ changed.continuity!.launchInput!.message.userContent='Original owner changed the body'
+ const projected=subject(reduceAgentMembershipSnapshot(ignored,{...snapshot,sessions:[changed,foreign]}))
+ expect(projected.control).toEqual(f.session.control)
+ expect(projected.updatedAt).toBe(101)
+ expect(projected.continuity).not.toBe(original.continuity)
+ expect(projected.continuity).not.toBe(changed.continuity)
+ expect(projected.continuity).toBe(projected.continuityOperations?.[f.operation.operationId])
+ changed.continuity!.launchInput!.message.userContent='Source mutated after projection'
+ expect(projected.continuity?.launchInput?.message.userContent).toBe('Original owner changed the body')
+ expect(retained.continuity?.launchInput?.message.userContent===generated).toBe(true)
 })
 it.each(['pending','unavailable']as const)('actual %s recovery result installs one isolated full operation graph with original controls and no input replay',async kind=>{
  const operation=clone(f.operation),result:SessionRecoveryResult=kind==='pending'?{kind,agentSessionId:f.session.id,previousRun:f.session.control.run,reason:'operation-unconfirmed',evidence:{kind:'run-running',observedAt:2},continuity:operation}:{kind,agentSessionId:f.session.id,previousRun:f.session.control.run,reason:'provider-unavailable',evidence:{kind:'run-ended',state:'interrupted',observedAt:2},continuity:operation}
@@ -160,15 +184,57 @@ it('an actual successful recovery result retains its complete new-Run operation 
  expect(projected.continuity).toEqual(operation);session.continuity.launchInput!.message.userContent='Returned successful source changed';expect(projected.continuity?.launchInput?.message.userContent===generated).toBe(true)
  expect(api.sessions.recover).toHaveBeenCalledOnce();expect(api.sessions.launchAgent).not.toHaveBeenCalled();expect(api.sessions.write).not.toHaveBeenCalled()
 })
-it('a mounted retained Resume callback keeps its original control and cannot replace a newer accepted Run when Core returns that exact conflict',async()=>{
- apply(f.core);await dom.render(<Surface/>);const retained=retainedHandler('Resume'),newRun={runId:'newer-already-accepted-run'}
- await act(async()=>apply({...clone(f.core),run:newRun,retiredRuns:[f.session.control.run],updatedAt:3}))
- vi.mocked(api.sessions.recover).mockResolvedValue({kind:'conflict',agentSessionId:f.session.id,previousRun:f.session.control.run,currentRun:newRun,reason:'session-run-changed',evidence:{kind:'agent-session-store'}})
- await act(async()=>retained())
- expect(api.sessions.recover).toHaveBeenCalledOnce();expect(vi.mocked(api.sessions.recover).mock.calls[0]![0]).toEqual(f.session.control)
- expect(current().control.run).toEqual(newRun);expect(current().status).toMatchObject({continuity:'conflict',continuityConflict:'session-run-changed'})
- expect(api.sessions.launchAgent).not.toHaveBeenCalled();expect(api.sessions.write).not.toHaveBeenCalled();expect(useAppStore.getState().agentComposerDrafts[f.session.id]).toBe('Original unsent draft')
-})
+it.each(['original still projected', 'replaced before click', 'replaced before reply'] as const)(
+  'the restart notice reports conflict only on its original Run — %s', async timing => {
+    const { hostId, id: agentSessionId, control } = f.session
+    const newRun = { runId: 'newer-already-accepted-run' }
+    const replaceRun = () => {
+      apply({ ...clone(f.core), run: newRun, retiredRuns: [control.run], updatedAt: 4 })
+      useAppStore.getState().applyEvent({ type: 'core', hostId, event: {
+        type: 'process-state', agentSessionId, run: newRun, state: 'running', pid: 123,
+        evidence: { source: 'run-process', observedAt: 5, run: newRun }
+      } })
+      expect(current().control.run).toEqual(newRun)
+    }
+    apply(f.core)
+    useAppStore.getState().applyEvent({ type: 'core', hostId, event: {
+      type: 'process-state', agentSessionId, run: control.run, state: 'interrupted', pid: null,
+      interruptionReason: 'daemon_restart', evidence: { source: 'run-process', observedAt: 3, run: control.run }
+    } })
+    await dom.render(<GlobalSystemNotices />)
+    await toggleNotificationCenter(dom.container, 'open')
+    await expandNotificationGroups(dom.container)
+    const row = currentNotificationRows(dom.container).find(item => item.dataset.noticeId?.startsWith('ended-run:'))
+    expect(row).toBeDefined()
+    const resume = [...row!.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Resume')
+    expect(resume).toBeDefined()
+    let reply!: (value: SessionRecoveryResult) => void
+    const receipt = new Promise<SessionRecoveryResult>(resolve => { reply = resolve })
+    vi.mocked(api.sessions.recover).mockReturnValue(receipt)
+    await act(async () => {
+      // The Store can receive the next Run before React replaces the original button.
+      if (timing === 'replaced before click') replaceRun()
+      resume!.click()
+    })
+    expect(api.sessions.recover).toHaveBeenCalledWith(control, f.session.workspacePath, expect.any(String), { trigger: 'manual' })
+    if (timing === 'replaced before reply') await act(async () => replaceRun())
+    const accepted = current(), statusBeforeReply = clone(accepted.status)
+    expect(statusBeforeReply.state).toBe(timing === 'original still projected' ? 'disconnected' : 'running')
+    await act(async () => reply({ kind: 'conflict', agentSessionId, previousRun: control.run, currentRun: newRun,
+      reason: 'session-run-changed', evidence: { kind: 'agent-session-store' } }))
+    expect(api.sessions.recover).toHaveBeenCalledOnce()
+    if (timing === 'original still projected') {
+      expect(current().control).toEqual(control)
+      expect(current().status).toMatchObject({ state: 'error', continuity: 'conflict', continuityConflict: 'session-run-changed' })
+    } else {
+      expect(current().control).toEqual({ ...control, run: newRun })
+      expect(current()).toBe(accepted)
+      expect(current().status).toEqual(statusBeforeReply)
+    }
+    expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+    expect(api.sessions.write).not.toHaveBeenCalled()
+    expect(useAppStore.getState().agentComposerDrafts[agentSessionId]).toBe('Original unsent draft')
+  })
 it('changed metadata reaches mounted recovery consumers without re-cloning the unchanged large input body',async()=>{
  const copies:number[]=[]
  vi.spyOn(globalThis,'structuredClone').mockImplementation((value,options)=>{copies.push(bodyBytes(value));return clone(value,options)})
