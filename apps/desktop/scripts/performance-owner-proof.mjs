@@ -28,7 +28,7 @@ export function provePerformanceOwner(spec) {
       const executions = readFileSync(astLoaded,'utf8').trim().split('\n').map(value => JSON.parse(value))
       assert.ok(executions.length > 0, 'AST execution evidence missing')
       for (const execution of executions) {
-        assert.deepEqual(execution.declarations, ['sendInput','pasteInput','input','oscHandlers'])
+        assert.deepEqual(execution.declarations, ['sendDirect','sendInput','pasteInput','input','oscHandlers'])
         assert.match(execution.executedDeclarationsSHA256, /^[a-f0-9]{64}$/u)
         loadedSources[execution.path] = execution.sourceSHA256
       }
