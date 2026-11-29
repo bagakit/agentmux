@@ -970,12 +970,17 @@ export async function registerIpc(args: {
     const targets = browserResourceLocations([...live, ...cold], graph).filter(row => workspaceId === undefined || row.workspaceId === workspaceId)
     return { targets, coverage, ...(warnings.length ? { warning: warnings.join(' ') } : {}) }
   }
+  async function stopBrowserOperation(operationId: string) {
+    return await externalBrowsers.stopOperationById(operationId) ?? await browsers.stopOperationById(operationId)
+  }
   const executeControlOwner = async (
     request: AgentMuxControlRequest, signal?: AbortSignal
   ): Promise<AgentMuxControlResult> => {
     if (request.operation === 'browser.targets') return { operation: request.operation, ...await readBrowserTargets(request.workspaceId) }
     if (request.operation === 'browser.history') return projectBrowserControlResult({ operation: request.operation,
       ...await browsers.readOperationHistory(request.browserId) })
+    if (request.operation === 'browser.stop') return projectBrowserControlResult({ operation: request.operation,
+      runOperation: await stopBrowserOperation(request.operationId) })
     if (request.operation === 'browser.operation') return projectBrowserControlResult({ operation: request.operation,
       ...(request.resultRead
         ? await readBrowserOperationResult(request.operationId, request.resultRead, { getOperation: id => browsers.getOperation(id), readStepResult: readRetainedStepResult })
@@ -2892,7 +2897,7 @@ export async function registerIpc(args: {
   // 而这条是**停下**驱动。开关关掉之后仍然能停掉一个正在跑的操作，否则用户一旦关掉总开关就再也
   // 停不了手上这一个——把一道拒绝新动作的闸变成了一次能力损失。
   handleWithEvent('browser:stopOperationById', async (event, operationId: string) => {
-    return await externalBrowsers.stopOperationById(operationId) ?? await browsers.stopOperationById(operationId)
+    return await stopBrowserOperation(operationId)
   })
   handleWithEvent('browser:replayPlan', async (event, operationId: string) => {
     return await browsers.replayPlan(operationId)
