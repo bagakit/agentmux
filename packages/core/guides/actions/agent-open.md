@@ -40,15 +40,26 @@ from native discovery; never invent a managed SID. Preserve `expectedRuntimeId` 
 the source route or original execution Region supplies that exact Runtime; unknown
 does not authorize guessing local. Core verifies the original source,
 generates its context prompt and creates a separate Agent. The original Session stays open by default.
-To close it after confirmed delivery, include its exact `expectedRun` and a separate
-`closeOperationId` in the source JSON. Keep both operation IDs. The opening reply
-reports the Stop receipt in `sourceStop`; a `source-stop` issue leaves the new Agent
-available. On the original source Host, use `agent stop inspect --session SID --run RUN
---operation-id STOP_ID` to check retirement. Inspection never dispatches Stop. Original
-history stays available through `agent context`. To transfer eligible Automation for an
-original managed Agent, supply a separate `automationOperationId`. Read `automationTransfer`
-with the original opening ID through `space inspect`. When both are requested, transfer
-confirms before Stop. Derive Settings defaults preselect choices in Desktop only. Choose the execution Host/Runtime independently with the
+To close the source after handoff, include its exact `expectedRun` and a separate
+`closeOperationId` in the original source JSON. To transfer eligible Automation for an
+original managed Agent, supply a separate `automationOperationId`. Keep every operation
+ID and the complete request. When both are requested, transfer confirms before Stop.
+
+`initialPrompt: confirmed` can precede handoff. Core checks that the recipient's
+creation Run is still running and `agent.takeoverRecipient.handoff` is `confirmed`
+before advancing either action. A partial reply exits with code 1 and retains the
+result on stdout. Read `space inspect --operation-id ID` with the opening ID.
+Its `result.request.report` shows the original Agent, issues and available receipts
+without starting either action. With `TAKEOVER_HANDOFF_UNCONFIRMED`, check the
+recipient and keep the source available. With `TAKEOVER_SOURCE_ACTION_PENDING`,
+the recipient is ready. Explicitly continue the identical original `agent open`
+request to advance pending actions. Never send the handoff prompt again.
+
+Read `automationTransfer` and `sourceStop` separately. A `source-stop` issue leaves
+the new Agent available. On the original source Host, use
+`agent stop inspect --session SID --run RUN --operation-id STOP_ID` to check
+retirement. Original history stays available through `agent context`.
+Derive Settings defaults preselect choices in Desktop only. Choose the execution Host/Runtime independently with the
 original `--agent-host`/`--agent-runtime` pair when needed; a Host alias from the old
 Core is not automatically a route in the new Core. An unavailable history read keeps
 its exact diagnosis and available material rather than asserting empty history.

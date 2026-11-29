@@ -52,8 +52,8 @@ The original configuration owner holds settings, Host routes, saved Executors an
 resource revisions. Inspect the exact current owner and supported fields before changing
 them. A saved route/template is not a connected Host, running Agent or human approval.
 
-Read amux settings --help to select the exact configuration domain, then the matching leaf
-help for its fields, authority, revision and save receipt. Discovering settings saves nothing.
+Read amux settings --help to select the configuration domain. Use amux --help settings ACTION
+for its fields, authority, revision and save receipt. Discovering settings saves nothing.
 
 Creation-source trust and message-source trust are separate approvals that only the
 authenticated person can grant, one direction at a time. amux --help --full settings defines their
@@ -97,12 +97,11 @@ the write or replace a Session/Run to recover a presentation preference.
 
 ## Register and edit a Host
 
-Host commands that require an input or original operation accept a standalone
---help or -h without contacting a service. For an ID-only command such as
-settings hosts test or upgrade-check, that token can be the literal Host ID;
-read its help with amux --help settings hosts test (or upgrade-check). Adding
---input keeps option-looking Host IDs literal.
-
+For offline help use `amux --help settings hosts test`, `amux --help settings hosts install-check`
+or `amux --help settings hosts upgrade-check`. These commands accept a Host ID alone,
+so a trailing `--help` or `-h` selects that literal ID. Commands requiring additional
+input or an original operation show help for either token alone. With the complete
+request, the ID stays literal even when it looks like an option.
 
 Use settings hosts create <id> --input <file|-> to save a complete new SSH
 record. The command ID and JSON id must match; kind is ssh, with label and hostname.
@@ -183,12 +182,12 @@ SSH (the default), SSH with Tailcat backup, or Tailcat only. A remote Host keeps
 id, kind=ssh record, SSH fields and Runtime binding. transport selects the carrier;
 tailcat holds {address, keyFile}. Turning Tailcat off leaves the original SSH route intact.
 settings hosts ls/test/update and settings resource configuration use the same strict Host
-codec. Read each leaf's --help for the exact input and expected-value save contract.
+codec. Read amux --help settings hosts ACTION for the exact input and expected-value save contract.
 
 Tailcat needs AgentMux and the official Tailcat CLI on both machines, and AgentMux must
 already run on the receiving machine. The person can prepare a key in the App, or with
 settings hosts tailcat-key --role server on the receiving machine and --role client on
-the sending machine. Read its --help for an optional saved key name. Preparation belongs
+the sending machine. Read amux --help settings hosts tailcat-key for an optional saved key name. Preparation belongs
 to the answering Host, requires its transport-approved user, and refuses managed Agent
 callers. It uses the official CLI, creates only a missing key and never replaces an
 existing one. The result's created flag distinguishes new from reused; only the client
@@ -251,7 +250,7 @@ deployment digests, Core owner API protocol and required Native Runtime protocol
 are different facts. Missing current facts remain unknown; protocol numbers and
 commit hashes do not stand in for a package version.
 
-Read `settings hosts upgrade-check --help` for the exact input. The check reads
+Read `amux --help settings hosts upgrade-check` for the exact input. The check reads
 the exact supplied or saved Host and its original maintenance owner without
 upgrading it. Applying an update still requires that exact target to be saved. Its current
 observation and bundled candidate are separate from any historical operation.
@@ -284,7 +283,7 @@ transport while retaining its actual caller. An Agent on a device or delegated
 transport gains no operator authority. Command parameters cannot supply an identity. Read-only
 checks and original result inspection retain their diagnostic scope.
 
-Read `settings hosts upgrade --help` before an explicitly authorized update. Keep
+Read `amux --help settings hosts upgrade` before an explicitly authorized update. Keep
 the original input, expected and operationId. A lost or unknown receipt does not
 mean the operation did not happen. Use `settings hosts upgrade-inspect` with that
 original operationId to inspect its result; this query does not adopt a new

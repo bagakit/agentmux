@@ -89,8 +89,8 @@ build, original PID/creation identity and each actual interval; sequential captu
 simultaneous evidence. Deduplicate source samples and do not add inclusive parent/child times.
 Each explicit Renderer capture (system metrics profile, allocations, trace, scene and heap capture)
 defines its exact five-field Renderer target, any duration, size limits, sensitive content and
---output rules in its leaf --help, as do scene and heap inspect for their original capture IDs;
-read that help before capturing or exporting. These time and size limits bound observation and
+--output rules in amux --help system metrics ACTION. Scene and heap inspect require their original capture IDs.
+Read that help before capturing or exporting. These time and size limits bound observation and
 transport, not native peak memory. V8 samples do
 not cover all Main, native, worker or GPU work; a broad unknown share needs another relevant
 source, not a guessed owner. Renderer memory/backing counters overlap and are not an RSS bill.

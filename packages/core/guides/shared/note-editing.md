@@ -46,5 +46,5 @@ or fetch external resources. Unsupported bounded regions retain readable origina
 note-raw fence with html or markdown metadata. Preserve that source and its outside block anchor;
 preview cleaning never rewrites it.
 
-Read the matching leaf --help for arguments and receipt fields. Read amux --help --full notebook for
+Use amux --help MODULE ACTION for arguments and receipt fields. Read amux --help --full notebook for
 the original content, link, follow and history contracts.

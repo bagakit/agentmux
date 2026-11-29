@@ -22,6 +22,6 @@ Keep original operation identities after unknown replies; never automatically re
 | --- | --- | --- |
 [Current module-directory](README.md "amux:generated module-directory")
 
-Module and help reads are local: they do not connect, launch, send or register anything.
-Use the needed action's `--help` for exact arguments and receipts. For literal positional
-data, use `amux --help MODULE ACTION`. Guidance grants no permissions or proof of adoption.
+Use `amux --help MODULE ACTION` for exact arguments and receipts without connecting.
+A trailing `--help` or `-h` can be a literal ID and invoke the action.
+Guidance grants no permissions or proof of adoption.

@@ -9,7 +9,7 @@ when: "Observe OS apps/windows/displays, capture the screen, use the clipboard o
 <!-- amux:content -->
 The AgentMux native layer owns OS app/window discovery, AX references, system images,
 clipboard and typed input. It does not own Agent Sessions, Runs, PTYs or Browser page
-navigation. Read `amux native ACTION --help` for this version’s exact inputs.
+navigation. Read `amux --help native ACTION` for this version’s exact inputs.
 
 Start with `amux native capabilities --data FILE|-` and `{ "hostId": "EXACT_HOST" }`.
 Keep the returned native instanceId. Use apps list and displays list with that instance,

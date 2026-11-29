@@ -6,7 +6,7 @@ These instructions ship with Core. A person can read the source here or ask the 
 | --- | --- |
 | Find the right module | `amux --skill` or the [module directory](index.md) |
 | Use a module | `amux MODULE --skill` or [modules/](modules/). Start with [Sessions](modules/agent.md), [messages](modules/message.md), [spaces](modules/space.md), [Browser](modules/browser.md), [Goals](modules/goal.md) or [Capsules](modules/capsule.md). |
-| Check a command's arguments | Run the specific command with `--help` in the target installation. |
+| Check a command's arguments | Use `amux --help MODULE ACTION` in the target installation. A trailing `--help` can be a literal ID. |
 | Find an existing project decision or update it | [Knowledge](modules/knowledge.md) maps the task to one of [consolidate](actions/knowledge-consolidate.md), [extract](actions/knowledge-extract.md), [learn](actions/knowledge-learn.md) or [dream](actions/knowledge-dream.md). Edit the [shared steps](../protocols/knowledge-consolidation.amux.prompt.md) once. |
 | Work as a Mote | [Mote](modules/mote.md) routes to `amux mote playbook` for [Group](actions/mote-group.md), [private messages](actions/mote-direct.md), [team](actions/mote-team.md), [Main](actions/mote-main.md) or [presence](actions/mote-presence.md). |
 | Follow a longer procedure | [Browser programs](actions/browser-run.md), [opening an Agent](actions/agent-open.md), [remote execution](actions/remote-execution.md) or the [PMO manual](actions/mote-pmo.md) in [actions/](actions/). |

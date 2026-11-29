@@ -10,7 +10,7 @@ when: "Pin an authorized PNG, inspect its original effect or current presentatio
 The image module presents a fixed, authorized PNG as a temporary reference window.
 The Desktop owns its pixels, window and original operation receipts. Core delegates
 typed requests and creates no Browser, Tab, Session, Run or image library. Read
-`amux image ACTION --help` for the exact JSON arguments of this version.
+`amux --help image ACTION` for the exact JSON arguments of this version.
 
 Pin requires the exact hostId, an original operationId and an embedded PNG image
 with format, base64 data, actual width and height, and scale 1. It captures no screen,
