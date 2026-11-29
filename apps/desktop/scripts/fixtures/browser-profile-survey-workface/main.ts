@@ -311,6 +311,19 @@ async function run() {
    await frame('narrow', 'dark', 880, 580, saved.browserId)
    await contents.executeJavaScript(`document.querySelector('[aria-label="Hide Survey items"]').click()`)
    await until(() => contents.executeJavaScript(`Boolean(document.querySelector('.survey-navigation[data-collapsed="true"]'))`), 'collapsed Survey rail')
+   const rail = await contents.executeJavaScript(`(() => {
+     const nav = document.querySelector('.global-survey-surface .survey-navigation[data-collapsed="true"]')
+     const current = nav.querySelector('button[aria-current="page"]')
+     current.focus({ preventScroll: true })
+     const visible = icon => icon.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+       && icon.getBoundingClientRect().width >= 12 && icon.getBoundingClientRect().height >= 12
+     return {
+       focused: current === document.activeElement,
+       page: [...current.querySelectorAll('.survey-item-glyph :is(svg,img)')].some(visible),
+       create: visible(nav.querySelector('.survey-new-page svg'))
+     }
+   })()`)
+   assert.deepEqual(rail, { focused: true, page: true, create: true }, 'The collapsed rail retains the focused webpage and new-page icons')
    await frame('rail', 'light', 880, 580, saved.browserId)
   }
   receipt.cases.push({ kind: 'survey-opening-latency', passed: true })
