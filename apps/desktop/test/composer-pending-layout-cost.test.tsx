@@ -50,7 +50,8 @@ beforeEach(() => {
   })
   ancestorReveals.length = 0
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value(this: HTMLElement) {
-    if (this.classList.contains('composer-pending__card')) ancestorReveals.push(this.dataset.operationId!)
+    const row = this.closest<HTMLElement>('.composer-pending__card')
+    if (row) ancestorReveals.push(row.dataset.operationId!)
   } })
   for (const property of ['offsetLeft', 'offsetTop', 'offsetWidth', 'offsetHeight'] as const) {
     vi.spyOn(HTMLElement.prototype, property, 'get').mockImplementation(function (this: HTMLElement) {
@@ -172,6 +173,21 @@ it('does not reopen a removed editor over the current draft when the operation r
   await act(async () => useAppStore.setState({ agentSteerQueues: { 'agent-1': entries() } }))
   expect(document.activeElement).toBe(editor())
   expect(card('first').querySelector('textarea')).toBeNull()
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('keeps the in-progress edit in its own list when the original operation becomes locked', async () => {
+  await render()
+  await act(async () => card('first').querySelector<HTMLButtonElement>('.composer-pending__preview')!.click())
+  const field = card('first').querySelector('textarea')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'My unsaved edit')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await prepare('first')
+  expect(card('first').textContent).toContain('编辑稿仍可复制')
+  expect(document.activeElement).toBe(field)
+  expect(field.value).toBe('My unsaved edit')
   expect(dom.draft()).toBe('Keep my draft')
 })
 
