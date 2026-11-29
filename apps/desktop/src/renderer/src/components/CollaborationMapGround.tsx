@@ -27,6 +27,9 @@ export function collaborationGroundLevels(zoom: number) {
   return { minor: groundLevel(minor, zoom), major: groundLevel(minor * STEP, zoom) }
 }
 
+/** Mix colour into an opaque base so nested parents and the grid never bleed through. */
+export const collaborationLandInk = (zoom: number) => .03 + .97 * (1 - smooth(.26, 1, zoom)) ** 1.45
+
 /** A screen-space grid on empty ground only: land paints over it. It follows the camera by
  * direct style writes, never a React render, and its dots keep one screen size at any zoom. */
 export const CollaborationMapGround = memo(function CollaborationMapGround() {
@@ -34,7 +37,13 @@ export const CollaborationMapGround = memo(function CollaborationMapGround() {
   useLayoutEffect(() => {
     const element = root.current
     if (!element) return
+    let previousZoom = -1
+    const surface = element.closest<HTMLElement>('.collaboration-canvas')
     const paint = ({ transform: [x, y, zoom] }: { transform: [number, number, number] }) => {
+      if (zoom !== previousZoom) {
+        surface?.style.setProperty('--map-land-ink', (collaborationLandInk(zoom) * 100).toFixed(2) + '%')
+        previousZoom = zoom
+      }
       const { minor, major } = collaborationGroundLevels(zoom)
       element.style.setProperty('--map-grid-minor-spacing', `${minor.screen}px`)
       element.style.setProperty('--map-grid-major-spacing', `${major.screen}px`)

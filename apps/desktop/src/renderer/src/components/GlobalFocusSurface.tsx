@@ -639,14 +639,21 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const mapScope = useMemo(() => mapMode && filtering ? new Set(matchedExecution.map(context => collaborationSubjectKey({
     hostId: context.control?.hostId ?? context.hostId, agentSessionId: context.control?.agentSessionId ?? context.id
   }))) : undefined, [mapMode, filtering, matchedExecution])
-  const openMapWorkface = useCallback((context: FocusContext, reference?: WorkbenchProjectionSelection) => {
-    const state = useAppStore.getState()
-    const applied = onSelectContext ? onSelectContext(context.id, reference) : state.focusExecutionSession(context.id, reference)
+  const selectMapWorkface = useCallback((context: FocusContext, reference: WorkbenchProjectionSelection) => {
+    const applied = onSelectContext ? onSelectContext(context.id, reference) : storedFocusExecutionSession(context.id, reference)
     if (applied !== false) {
-      setMapAddress(null)
-      state.setFocusView('list')
+      dismissProjectLauncher()
+      setSourceChoices(null)
+      clearReveal()
     }
-  }, [onSelectContext])
+    return applied
+  }, [onSelectContext, storedFocusExecutionSession, dismissProjectLauncher, clearReveal])
+  const openMapWorkface = useCallback((context: FocusContext, reference: WorkbenchProjectionSelection) => {
+    if (selectMapWorkface(context, reference) !== false) {
+      setMapAddress(null)
+      useAppStore.getState().setFocusView('list')
+    }
+  }, [selectMapWorkface])
   const collectedLanes = useFocusCollectionLanes(allLanes, navigationCatalog, originContent, boardRowsRef, scanInteraction, taskScanVisible)
   const originalPins = groupPinPreferences[FOCUS_AGENT_PIN_SCOPE] ?? EMPTY_FOCUS_AGENT_PINS
   const previousPinGroups = useRef<ReadonlyMap<string, FocusAgentPinGroup>>(new Map())
@@ -1188,7 +1195,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         <AgentCollaborationMap request={mapTarget} active={addressingVisible && mapMode && (!trimmedQuery || activeSearchSegment === 'contexts')}
           addressing={{ history: catalogue, scope: mapScope, creation, tools: mapTools, reading: mapReading, selected: mapContext ? {
             hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id
-          } : undefined, onSelect: setMapAddress, locate: mapLocate }}
+          } : undefined, onSelect: setMapAddress, locate: mapLocate, onSelectWorkface: mapExpanded ? undefined : selectMapWorkface }}
           onViewInFocus={(subject, presentationSessionId) => useAppStore.getState().revealFocusAgent(subject, presentationSessionId)}
           onOpen={openMapWorkface} />
       </div> : null}

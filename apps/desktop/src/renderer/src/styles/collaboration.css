@@ -84,10 +84,10 @@
 .collaboration-canvas .react-flow__node-agent:has(> .collaboration-agent > .collaboration-agent__focus-proxy) { z-index: 2 !important; }
 .collaboration-area { height: 100%; pointer-events: none; }
 .collaboration-area__envelope { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
-.collaboration-area__envelope path { fill: color-mix(in srgb, var(--area-color) 5%, var(--map-band-2)); stroke: color-mix(in srgb, var(--area-color) 42%, var(--line)); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.collaboration-area[data-depth="0"] .collaboration-area__envelope path { fill: color-mix(in srgb, var(--area-color) 5%, var(--map-band-0)); stroke-width: 1.5; }
-.collaboration-area[data-depth="1"] .collaboration-area__envelope path { fill: color-mix(in srgb, var(--area-color) 5%, var(--map-band-1)); stroke-width: 1.15; }
-.collaboration-area[data-kind=unplaced] .collaboration-area__envelope path { fill: var(--map-band-0); stroke-dasharray: 3 4; }
+.collaboration-area__envelope path { fill: color-mix(in srgb, color-mix(in srgb, var(--area-color) 5%, var(--map-band-2)) var(--map-land-ink, 100%), var(--map-ground)); stroke: color-mix(in srgb, var(--area-color) 42%, var(--line)); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.collaboration-area[data-depth="0"] .collaboration-area__envelope path { fill: color-mix(in srgb, color-mix(in srgb, var(--area-color) 5%, var(--map-band-0)) var(--map-land-ink, 100%), var(--map-ground)); stroke-width: 1.5; }
+.collaboration-area[data-depth="1"] .collaboration-area__envelope path { fill: color-mix(in srgb, color-mix(in srgb, var(--area-color) 5%, var(--map-band-1)) var(--map-land-ink, 100%), var(--map-ground)); stroke-width: 1.15; }
+.collaboration-area[data-kind=unplaced] .collaboration-area__envelope path { fill: color-mix(in srgb, var(--map-band-0) var(--map-land-ink, 100%), var(--map-ground)); stroke-dasharray: 3 4; }
 .collaboration-area[data-folded=true] { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
 .collaboration-area[data-empty=true] { border-radius: var(--radius-sm); }
 .collaboration-agent { position: relative; height: 100%; pointer-events: none; --focus-reply-lines: 2; }
@@ -108,6 +108,13 @@
 .collaboration-agent__focus-proxy { position: absolute; z-index: 2; display: inline-flex; align-items: center; gap: 9px; max-width: 260px; padding: 5px 8px; border: 1px solid var(--focus-line); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text); box-shadow: var(--elev-1); font-size: 11px; line-height: 15px; transform-origin: 0 0; pointer-events: none; }
 .collaboration-agent__focus-proxy strong { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 .collaboration-agent__focus-proxy kbd { flex: 0 0 auto; color: var(--text-2); font: inherit; font-size: 10px; }
+.collaboration-agent__reading-state {
+  position: absolute; inset: auto 11px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--collaboration-state-size); color: var(--text-2); line-height: 1.25; pointer-events: none;
+}
+.collaboration-agent__reading-state strong { margin-right: 7px; font-weight: 550; }
+.collaboration-agent--active .collaboration-agent__reading-state strong { color: var(--green); }
+.collaboration-agent__body[data-selected] .focus-context { --focus-reply-lines: 2; }
 .collaboration-agent .focus-context-card { height: 100%; box-shadow: 0 2px 8px color-mix(in srgb, var(--text) 4%, transparent); background: var(--surface-1); }
 .collaboration-agent[data-recency] .focus-context-card { background: color-mix(in srgb, var(--text) var(--collaboration-warmth), var(--surface-1)); }
 .collaboration-agent .focus-context { height: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px; }
@@ -129,7 +136,7 @@
 .collaboration-edge__update { stroke: var(--amber); stroke-width: 2; stroke-dasharray: none; animation-name: collaboration-supervision; animation-timing-function: ease-out; }
 @keyframes collaboration-transfer { 0% { stroke-dashoffset: calc(var(--collaboration-transfer-span) * 1px); opacity: 0; } 9%, 78% { opacity: 1; } 100% { stroke-dashoffset: calc((var(--collaboration-transfer-span) - 1) * 1px); opacity: 0; } }
 @keyframes collaboration-supervision { 0% { opacity: 0; } 25% { opacity: .9; } 100% { opacity: 0; } }
-.collaboration-canvas__controls { z-index: 6; position: relative; display: flex; align-items: center; padding: 5px; gap: 2px; margin-left: auto; background: var(--surface-1); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--elev-1); pointer-events: auto; }
+.collaboration-canvas__controls { z-index: 6; position: relative; display: flex; align-items: center; padding: 3px; gap: 1px; margin-left: auto; background: color-mix(in srgb, var(--surface-1) 94%, transparent); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--elev-1); pointer-events: auto; }
 .collaboration-canvas__controls .collaboration-canvas__arrange { display: inline-flex; gap: 5px; width: auto; padding-inline: 7px; font-size: 11px; }
 .collaboration-canvas__empty { position: absolute; inset: 44% 0 auto; text-align: center; color: var(--text-2); font-size: var(--fs-meta); pointer-events: none; }
 .collaboration-inspector { flex: 0 0 296px; width: 296px; min-width: 0; border-left: 1px solid var(--line); padding: 18px; overflow: auto; overscroll-behavior: contain; background: var(--surface-1); }
@@ -235,6 +242,8 @@
 .collaboration-agent__dot .collaboration-agent__avatar { grid-area: 1 / 1; }
 .collaboration-agent__face { display: grid; position: relative; }
 .collaboration-agent__far-point { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; background: currentColor; pointer-events: none; }
+.collaboration-agent--active .collaboration-agent__far-point { background: var(--green); }
+.collaboration-agent--closed .collaboration-agent__far-point { background: var(--text-3); }
 .collaboration-agent--unknown .collaboration-agent__far-point { background: transparent; border: 1px solid currentColor; }
 .collaboration-agent__dot[data-distant]::after { content: ''; position: absolute; left: 50%; top: 50%; width: var(--collaboration-hit-size); height: var(--collaboration-hit-size); transform: translate(-50%, -50%); border-radius: 50%; }
 .focus-map-preview__far-point { position: absolute; inset: 0; border-radius: 50%; background: currentColor; }
@@ -259,7 +268,7 @@
 
 /* A selected or previewed Agent keeps its own and its peers' regions present; others recede.
  * Members, routes and controls stay; only land, contour and name ink step back. */
-.collaboration-area[data-recede=true] .collaboration-area__envelope path { opacity: .5; }
+.collaboration-area[data-recede=true] .collaboration-area__envelope path { stroke-opacity: .5; --map-land-ink: 0%; }
 .collaboration-area__overview-label[data-recede=true] .collaboration-area__name > strong { color: var(--text-2); }
 .collaboration-area__overview-label[data-recede=true] :is(.collaboration-area__meta, .collaboration-area__meta em) { color: var(--text-3); }
 .collaboration-area__overview-label[data-recede=true] .collaboration-area__identity { opacity: .6; }
@@ -292,6 +301,14 @@
 .collaboration-area__fold { position: absolute; right: 4px; top: calc(var(--collaboration-summary-bottom, 44px) - 28px); display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 4px; color: var(--text-2); background: transparent; cursor: pointer; pointer-events: auto; }
 :where(.collaboration-canvas:not([data-camera-moving])) .collaboration-area__fold:hover, .collaboration-area__fold:focus-visible { color: var(--text); background: var(--surface-3); }
 .collaboration-area__overview-label .collaboration-area__activity { position: absolute; right: 12px; top: calc(var(--collaboration-summary-top, 0px) + 10px); }
+.collaboration-area__overview-label[data-compact=true] { min-width: 0; border-radius: 6px; border-color: var(--line); background: var(--surface-1); }
+.collaboration-area__overview-label[data-compact=true] .collaboration-area__summary { padding: 4px 25px 4px 8px; min-height: 27px; gap: 5px; }
+.collaboration-area__overview-label[data-compact=true] .collaboration-area__identity { width: 22px; height: 22px; flex: 0 0 22px; }
+.collaboration-area__overview-label[data-compact=true] .collaboration-area__name { flex-direction: row; align-items: center; gap: 6px; }
+.collaboration-area__overview-label[data-compact=true] strong { font-size: 11px; line-height: 14px; }
+.collaboration-area__overview-label[data-compact=true] .collaboration-area__meta em { display: none; }
+.collaboration-area__overview-label[data-compact=true] .collaboration-area__fold { top: calc(50% - 11px); right: 1px; }
+.collaboration-area__overview-label[data-compact=true] .collaboration-area__activity { top: 3px; right: 20px; }
 .collaboration-area__overview-label[data-empty=true] .collaboration-area__summary { min-height: 42px; padding-block: 6px; }
 .collaboration-area__overview-label[data-empty=true] .collaboration-area__name > strong { font-weight: 400; color: var(--text-2); }
 .collaboration-agent__dot, .collaboration-agent__mark { position: relative; }
@@ -406,3 +423,43 @@
   .focus-map-reading .collaboration-agent-reading :is(.collaboration-inspector__heading, .collaboration-inspector__actions) { flex-basis: 100%; }
   .focus-map-reading .collaboration-identity { margin-bottom: 0; }
 }
+
+/* Keep the selected reader above neighbouring markers without moving their world slots. */
+.collaboration-canvas .react-flow__node-agent:has(.collaboration-agent__body[data-selected]) { z-index: 4 !important; }
+.collaboration-agent__pin {
+  position: absolute; pointer-events: none; width: max-content; max-width: 200px; overflow: hidden;
+  transform-origin: 0 0; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 550;
+  color: var(--text); background: var(--surface-1); border-radius: 5px; padding: 3px 7px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 55%, transparent);
+}
+.collaboration-minimap {
+  position: absolute; bottom: 12px; left: 12px; z-index: 5; width: 168px;
+  border-radius: 9px; overflow: hidden; background: color-mix(in srgb, var(--surface-0) 96%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line), 0 2px 9px rgb(0 0 0 / 8%);
+}
+.collaboration-minimap[data-dock=right] { left: auto; right: 12px; bottom: 60px; }
+.collaboration-minimap svg { width: 100%; display: block; cursor: crosshair; touch-action: none; outline-offset: -2px; }
+.collaboration-minimap__land { stroke: color-mix(in srgb, var(--blue) 45%, var(--line)); stroke-width: .8; fill: color-mix(in srgb, var(--blue) 9%, var(--surface-1)); }
+.collaboration-minimap__window { cursor: grab; stroke: var(--text); fill: var(--green); fill-opacity: .15; stroke-width: 1.4; }
+.collaboration-minimap svg:active, .collaboration-minimap__window:active { cursor: grabbing; }
+.collaboration-canvas__controls [aria-label='Toggle minimap'][aria-pressed=true] { color: var(--green); background: color-mix(in srgb, var(--green) 9%, transparent); }
+@container (max-width: 730px) {
+  .collaboration-canvas__controls .collaboration-canvas__arrange > span, .collaboration-canvas__motion strong { display: none; }
+  .collaboration-canvas__controls .collaboration-canvas__arrange { padding-inline: 5px; }
+  .collaboration-minimap { width: 138px; }
+}
+@container (max-width: 510px) {
+  .collaboration-minimap { width: 120px; bottom: 56px; }
+  .collaboration-area__overview-label[data-compact=true] :is(.collaboration-area__identity, .collaboration-area__meta small) { display: none; }
+  .collaboration-area__overview-label[data-compact=true] .collaboration-area__name { gap: 0; }
+  .collaboration-canvas__motion { font-size: 10px; padding-inline: 4px; }
+  .collaboration-canvas__controls { gap: 0; }
+
+}
+
+.focus-map-reading__bar > button { flex: none; max-width: min(100%, clamp(210px, 28cqi, 360px)); }
+.focus-map-reading__bar > button span { color: var(--text); }
+.collaboration-area-issues { margin-top: 8px; padding-block: 5px; border: 0; border-top: 1px solid var(--line-soft); font-size: var(--fs-micro); }
+.collaboration-area-issues summary { width: fit-content; padding-block: 4px; color: var(--amber); cursor: pointer; }
+.collaboration-agent-reading .collaboration-navigation { min-width: 0; margin: 6px 0; padding: 6px; }
+.collaboration-navigation button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

@@ -30,7 +30,8 @@ function compareLabelSearchPoints(a: LabelSearchPoint, b: LabelSearchPoint) { re
 
 /** One screen-space identity layer. Natural text size is observed only when it
  * changes; camera movement projects the same boxes without measuring the world. */
-export const CollaborationRegionLabels = memo(function CollaborationRegionLabels({ areas, geometry, selectedAgent, locatedAreas, active, hud, contextControl, readingProxies }: {
+export const CollaborationRegionLabels = memo(function CollaborationRegionLabels({ areas, geometry, selectedAgent, locatedAreas, active, hud, contextControl, readingProxies, minimap, selectedBoxes }: {
+  minimap: boolean; selectedBoxes: ReadonlyMap<string, CollaborationLayoutBox>
   areas: readonly { data: Region }[]; geometry: ReadonlyMap<string, CollaborationLayoutBox>
   selectedAgent?: string | undefined; locatedAreas?: readonly string[] | undefined; active: boolean; hud: RefObject<HTMLDivElement | null>
   contextControl: RefObject<HTMLButtonElement | null> | null
@@ -73,27 +74,50 @@ export const CollaborationRegionLabels = memo(function CollaborationRegionLabels
       const current = currentAreas.has(area.id)
       // A responsive text column, never a character-count approximation. The
       // browser wraps the complete name and supplies its actual block height.
-      const budget = Math.min(width - 24, current || area.kind === 'project' && data.totalMembers ? 320 : 260)
+      const breadcrumb = current && !overview && !headingVisible && currentAreas.size > 1 && !data.folded
+      const compact = (breadcrumb || overview && zoom < .1 && !data.folded && data.totalMembers > 0) && area.kind !== 'unplaced'
+      const budget = Math.min(width - 24, compact ? width <= 510 ? 122 : 190 : current || area.kind === 'project' && data.totalMembers ? 320 : 260)
       const measured = sizes.get(area.id), labelWidth = measured?.budget === budget ? measured.width : Math.min(180, budget)
       const labelHeight = measured?.budget === budget ? measured.height : 44
       const summaryHeight = measured?.budget === budget ? measured.summaryHeight : 44, inset = measured?.budget === budget ? measured.inset : 0
       const rowY = clamp(top + box.heading.height * zoom - summaryHeight - inset, 8, height - summaryHeight - inset - 8)
       const internalAbove = data.folded && data.internal.length > 0 && rowY + labelHeight > height - 8
       const summaryBottom = internalAbove ? labelHeight - inset : summaryHeight + inset
-      return [{ data, budget, width: labelWidth, height: labelHeight, x: clamp(left, 12, width - labelWidth - 12),
-        y: clamp(top + box.heading.height * zoom - summaryBottom, 8, height - labelHeight - 8), summaryBottom, summaryTop: summaryBottom - summaryHeight, internalAbove, current, context: !headingVisible }]
-    }).sort((a, b) => Number(b.current) - Number(a.current) || Number(!a.data.totalMembers) - Number(!b.data.totalMembers) || b.data.totalMembers - a.data.totalMembers || a.data.depth - b.data.depth || a.y - b.y || a.x - b.x || a.data.area.id.localeCompare(b.data.area.id))
+      // At whole-world scale a heading can sit over the previous cluster.
+      // Put each leaf beside its own footprint, level with the inspected member.
+      let x = left, y = top + box.heading.height * zoom - summaryBottom
+      if (compact && overview && !data.childCount) {
+        const right = (box.x + box.width) * zoom + panX
+        const member = current && [...selectedBoxes.values()].find(item => item.areaId === box.id)
+        const mid = member || box
+        x = right + labelWidth + 20 <= width ? right + 8 : box.x * zoom + panX - labelWidth - 8
+        y = (mid.y + mid.height / 2) * zoom + panY - labelHeight / 2
+      }
+      return [{ data, budget, breadcrumb, compact, width: labelWidth, height: labelHeight, x: clamp(x, 12, width - labelWidth - 12),
+        y: clamp(y, 8, height - labelHeight - 8), summaryBottom, summaryTop: summaryBottom - summaryHeight, internalAbove, current, context: !headingVisible }]
+    }).sort((a, b) => Number(b.breadcrumb) - Number(a.breadcrumb) || Number(b.current) - Number(a.current) || Number(!a.data.totalMembers) - Number(!b.data.totalMembers) || b.data.totalMembers - a.data.totalMembers || a.data.depth - b.data.depth || a.y - b.y || a.x - b.x || a.data.area.id.localeCompare(b.data.area.id))
     const placed: typeof candidates = [], clearance = 6
+    // A reading card can extend well outside the tiny indexed slot of a historical Agent.
+    const pinned = [...selectedBoxes.values()].map(box => ({ box }))
     const blockingAgents = (label: CollaborationBounds) => {
       const padded = { x: label.x - clearance, y: label.y - clearance, width: label.width + clearance * 2, height: label.height + clearance * 2 }
       const nearby = obstacles.query({ x: (padded.x - panX) / zoom, y: (padded.y - panY) / zoom, width: padded.width / zoom, height: padded.height / zoom })
-      return nearby.flatMap(({ box }) => {
+      return [...pinned, ...nearby.filter(({ box }) => !selectedBoxes.has(box.id))].flatMap(({ box }) => {
         const hit = collaborationVisibleHitBounds(box, zoom, preferences)
         const screen = { x: hit.x * zoom + panX, y: hit.y * zoom + panY, width: hit.width * zoom, height: hit.height * zoom }
         return collaborationBoundsOverlap(padded, screen) ? [screen] : []
       })
     }
+    let trailX = 12, trailY = 8, row = 0
     for (const candidate of candidates) {
+      if (candidate.breadcrumb) {
+        if (width <= 510 && placed.at(-1)?.breadcrumb) {
+          trailX = 12; trailY = placed.at(-1)!.y + placed.at(-1)!.height + clearance
+        } else if (trailX + candidate.width > width - 12) { trailX = 12; trailY += row + clearance; row = 0 }
+        candidate.x = trailX; candidate.y = trailY
+        trailX += candidate.width + clearance
+        row = Math.max(row, candidate.height)
+      }
       const pending = new Map<string, LabelSearchPoint>(), seen = new Set<string>()
       let order = 0
       const enqueue = (x: number, y: number) => {
@@ -128,7 +152,15 @@ export const CollaborationRegionLabels = memo(function CollaborationRegionLabels
         const rows = [candidate.y, 12, height - candidate.height - 12,
           ...placed.map(box => box.y + box.height + clearance * 2),
           ...occlusion.map(box => box.y + box.height + clearance * 2)]
-        const gutters = [12, width - candidate.width - 12].flatMap(x => rows.map(y => ({ x, y: clamp(y, 12, height - candidate.height - 12) })))
+        // A busy cluster may have hundreds of close, conflicting labels.
+        // Check its flanks before falling back to the distant screen gutter.
+        const columns = [12, width - candidate.width - 12]
+        if (overview) {
+          const area = candidate.data.box
+          columns.push(area.x * zoom + panX - candidate.width - clearance, (area.x + area.width) * zoom + panX + clearance)
+          rows.push(candidate.y - candidate.height - clearance, candidate.y + candidate.height + clearance)
+        }
+        const gutters = columns.map(x => clamp(x, 12, width - candidate.width - 12)).flatMap(x => rows.map(y => ({ x, y: clamp(y, 12, height - candidate.height - 12) })))
           .sort((a, b) => (a.x - candidate.x) ** 2 + (a.y - candidate.y) ** 2 - (b.x - candidate.x) ** 2 - (b.y - candidate.y) ** 2)
         for (const point of gutters) {
           const label = { ...point, width: candidate.width, height: candidate.height }
@@ -139,7 +171,7 @@ export const CollaborationRegionLabels = memo(function CollaborationRegionLabels
       }
     }
     return placed
-  }, [areas, camera, obstacles, sizes, occlusion, hierarchy, currentAreas, originalAreaIds, preferences])
+  }, [areas, camera, obstacles, sizes, occlusion, hierarchy, currentAreas, originalAreaIds, preferences, selectedBoxes])
   const mounted = labels.map(({ data, budget }) => `${data.area.id}:${budget}`).sort().join('\n')
   const readingCamera = readingProxies.length ? camera : null
   useLayoutEffect(() => {
@@ -169,10 +201,12 @@ export const CollaborationRegionLabels = memo(function CollaborationRegionLabels
   useLayoutEffect(() => {
     const element = hud.current
     if (!active || !element) return
+    const navigator = minimap ? element.parentElement!.querySelector('.collaboration-minimap') : null
     const update = () => {
       const canvas = element.parentElement!.getBoundingClientRect()
       const surfaces = [...element.children].filter(child => child.classList.contains('collaboration-canvas__controls') || child.classList.contains('collaboration-canvas__legend') || child.classList.contains('collaboration-canvas__issue'))
       if (contextControl?.current) surfaces.push(contextControl.current)
+      if (navigator) surfaces.push(navigator)
       surfaces.push(...readingProxies)
       const next = surfaces.map(child => {
         const box = child.getBoundingClientRect()
@@ -184,11 +218,13 @@ export const CollaborationRegionLabels = memo(function CollaborationRegionLabels
     }
     // Only held readers add camera-dependent measurement. Their actual screen
     // footprints include the inverse-zoom transform and can change with text.
-    if (readingProxies.length) update()
+    if (readingProxies.length || minimap) update()
+    const dock = navigator && new MutationObserver(update)
+    if (navigator && dock) dock.observe(navigator, { attributes: true, attributeFilter: ['data-dock'] })
     const observer = new ResizeObserver(update), window = element.ownerDocument.defaultView!
     const frame = window.requestAnimationFrame(() => { update(); observer.observe(element.parentElement!); observer.observe(element); for (const child of element.children) observer.observe(child); if (contextControl?.current) observer.observe(contextControl.current); for (const proxy of readingProxies) observer.observe(proxy) })
-    return () => { window.cancelAnimationFrame(frame); observer.disconnect() }
-  }, [active, hud, contextControl, readingProxies, readingCamera])
+    return () => { window.cancelAnimationFrame(frame); observer.disconnect(); dock?.disconnect() }
+  }, [active, hud, contextControl, readingProxies, readingCamera, minimap])
   // Labels were placed for the held camera. Until the next placement each keeps its slot and
   // travels with its own heading's world point, through direct style writes, never a React
   // render or a placement pass. A name pinned to the edge because its heading is off-screen
@@ -197,12 +233,13 @@ export const CollaborationRegionLabels = memo(function CollaborationRegionLabels
     const element = root.current
     if (!element) return
     const [placedX = 0, placedY = 0, placedZoom = 1] = camera
-    const anchors = labels.flatMap(({ data, x, y, width, height, context }, index) => {
+    const anchors = labels.flatMap(({ data, x, y, width, height, context, breadcrumb }, index) => {
       const label = element.children[index] as HTMLElement | undefined
-      return label ? [{ label, worldX: data.box.x + data.box.heading.x, worldY: data.box.y + data.box.heading.y + data.box.heading.height, x, y, width, height, context }] : []
+      return label ? [{ label, worldX: data.box.x + data.box.heading.x, worldY: data.box.y + data.box.heading.y + data.box.heading.height, x, y, width, height, context, breadcrumb }] : []
     })
     const follow = ({ transform: [x, y, zoom], width, height }: { transform: [number, number, number]; width: number; height: number }) => {
       for (const anchor of anchors) {
+        if (anchor.breadcrumb) { anchor.label.style.translate = ''; continue }
         let dx = anchor.worldX * (zoom - placedZoom) + x - placedX, dy = anchor.worldY * (zoom - placedZoom) + y - placedY
         if (anchor.context) {
           const left = Math.max(12, Math.min(anchor.x + dx, width - anchor.width - 12))
@@ -221,8 +258,8 @@ export const CollaborationRegionLabels = memo(function CollaborationRegionLabels
   }, [store, camera, labels, occlusion])
   // Names live inside the camera surface, so wheel, pinch and drag over them move the map.
   const surface = useStore(state => state.domNode?.querySelector<HTMLElement>('.react-flow__renderer') ?? null)
-  const layer = <div ref={root} className="collaboration-region-labels">{labels.map(({ data, x, y, budget, width, height, summaryBottom, summaryTop, internalAbove, context, current }) => <div key={data.area.id} className="collaboration-area__overview-label" data-region-id={data.area.id} data-area-id={data.box.id} data-kind={data.area.kind} data-depth={data.depth} data-empty={!data.totalMembers && !data.childCount || undefined} data-context={context || undefined} data-current={current || undefined} data-recede={focus !== null && !focus.has(data.area.id) || undefined} data-internal-above={internalAbove || undefined} data-label-width={width} data-label-height={height} style={{ left: x, top: y, maxWidth: budget, '--collaboration-summary-bottom': `${summaryBottom}px`, '--collaboration-summary-top': `${summaryTop}px` } as CSSProperties}>
-    <RegionIdentity data={data} hasChildren={data.childCount > 0} onToggle={() => data.onToggle({ x, y: y + summaryBottom })} />
+  const layer = <div ref={root} className="collaboration-region-labels">{labels.map(({ data, x, y, budget, width, height, summaryBottom, summaryTop, internalAbove, context, current, breadcrumb, compact }) => <div key={data.area.id} className="collaboration-area__overview-label" data-region-id={data.area.id} data-area-id={data.box.id} data-kind={data.area.kind} data-depth={data.depth} data-empty={!data.totalMembers && !data.childCount || undefined} data-context={context || undefined} data-compact={compact || undefined} data-breadcrumb={breadcrumb || undefined} data-current={current || undefined} data-recede={focus !== null && !focus.has(data.area.id) || undefined} data-internal-above={internalAbove || undefined} data-label-width={width} data-label-height={height} style={{ left: x, top: y, maxWidth: budget, '--collaboration-summary-bottom': `${summaryBottom}px`, '--collaboration-summary-top': `${summaryTop}px` } as CSSProperties}>
+    <RegionIdentity data={data} compact={compact} hasChildren={data.childCount > 0} onToggle={() => data.onToggle({ x, y: y + summaryBottom })} />
   </div>)}</div>
   return surface ? createPortal(layer, surface) : layer
 })
@@ -243,7 +280,7 @@ function usePlacementCamera(moving: boolean) {
   return useStore(select, same)
 }
 
-function RegionIdentity({ data, hasChildren, onToggle }: { data: Region; hasChildren: boolean; onToggle(): void }) {
+function RegionIdentity({ data, compact, hasChildren, onToggle }: { data: Region; compact: boolean; hasChildren: boolean; onToggle(): void }) {
   const { area } = data, target = area.iconTarget
   const { manualIcon, configuredHost } = useAppStore(useShallow(state => ({
     manualIcon: target ? state.spaceObjectIcons[target.key] ?? null : null,
@@ -256,7 +293,7 @@ function RegionIdentity({ data, hasChildren, onToggle }: { data: Region; hasChil
         {...(area.workspaceId ? { workspaceId: area.workspaceId } : {})} folderIdentityKey={target.kind === 'folder' ? target.key : undefined}
         avatarWorkspaceId={target.avatarTarget?.workspaceId} avatarTopicId={target.avatarTarget?.topicId} avatarObjectKey={target.avatarTarget?.objectKey}
         imageTarget={target.imageTarget} visible={false} /> : <SemanticIcon name={COLLABORATION_AREA_KINDS[area.kind].icon} size={18} />}</span>
-      <span className="collaboration-area__name"><strong>{area.name}</strong><span className="collaboration-area__meta"><em>{COLLABORATION_AREA_KINDS[area.kind].label}</em><small>{data.totalMembers} {data.totalMembers === 1 ? 'Agent' : 'Agents'}{hasChildren ? ' incl. subspaces' : ''}</small>{host.kind !== 'local' ? <HostBadge host={host} context="Host" /> : null}</span></span>
+      <span className="collaboration-area__name"><strong>{area.name}</strong><span className="collaboration-area__meta"><em>{COLLABORATION_AREA_KINDS[area.kind].label}</em><small>{data.totalMembers}{compact ? null : <> {data.totalMembers === 1 ? 'Agent' : 'Agents'}{hasChildren ? ' incl. subspaces' : ''}</>}</small>{host.kind !== 'local' ? <HostBadge host={host} context="Host" /> : null}</span></span>
       <i className="collaboration-area__activity" data-kind={data.activity?.pulse.kind} aria-hidden={!data.activity || undefined} aria-label={data.activity ? data.activity.pulse.kind === 'communication' ? 'Recent message activity' : 'Recent dispatch update' : undefined} />
     </button>
     {data.folded && data.internal.length ? <button type="button" className="collaboration-area__internal nodrag" aria-label={`${area.name}: ${data.internal.length} internal connections`} onClick={data.onInspect}>{data.internal.length} internal connections<SemanticIcon name="navigation.next" size={11} /></button> : null}

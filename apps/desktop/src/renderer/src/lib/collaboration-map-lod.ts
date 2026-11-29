@@ -24,7 +24,7 @@ const smooth = (from: number, to: number, value: number) => {
 }
 
 /** Camera presentation is continuous and never changes the world's layout slots. */
-export function collaborationMapLod(zoom: number, preferences: FocusMapPreferences = DEFAULT_FOCUS_MAP_PREFERENCES) {
+export function collaborationMapLod(zoom: number, preferences: FocusMapPreferences = DEFAULT_FOCUS_MAP_PREFERENCES, reading = false) {
   let identity = 0, detail = 0, status = 0, summary = 0
   for (const [index, level] of preferences.levels.entries()) {
     const progress = index === 0 ? 1 : smooth(level.from, level.to, zoom)
@@ -33,10 +33,18 @@ export function collaborationMapLod(zoom: number, preferences: FocusMapPreferenc
     status = mix(status, Number(level.information !== 'identity'), progress)
     summary = mix(summary, Number(level.information === 'summary'), progress)
   }
+  // The inspected Agent reaches the configured final form first. Keep the
+  // distant overview intact, including profiles which never request a card.
+  if (reading && preferences.levels.at(-1)?.form === 'card') {
+    const reveal = smooth(.44, .56, zoom)
+    detail = mix(detail, 1, reveal)
+    status = mix(status, Number(preferences.levels.at(-1)?.information !== 'identity'), reveal)
+    summary = mix(summary, Number(preferences.levels.at(-1)?.information === 'summary'), reveal)
+  }
   // A chosen form is a capacity. Preserve readable ink at very early custom
   // thresholds rather than projecting a complete card into a few pixels.
   identity *= smooth(.18, .32, zoom)
-  detail *= smooth(.5, COLLABORATION_DETAIL_START, zoom)
+  detail *= reading ? smooth(.44, .56, zoom) : smooth(.5, COLLABORATION_DETAIL_START, zoom)
   return { identity, detail, status, summary: summary * detail }
 }
 
@@ -68,7 +76,9 @@ export const collaborationDistantFaceInk = (zoom: number) => smooth(.16, .32, zo
 export const collaborationOverviewScale = (box: CollaborationLayoutBounds, zoom: number, diameter = COLLABORATION_OVERVIEW_MARK_SIZE, distant = false) => {
   const side = Math.min(box.width, box.height), point = pointSlot(box)
   const room = (point ? side + COLLABORATION_ENVELOPE_PAD : 2 * side) / (point ? COLLABORATION_CLOSED_FACE_MAX : COLLABORATION_OVERVIEW_MARK_SIZE)
-  const scale = Math.min(1 / zoom, Math.max(room, overviewFloor(diameter) / (diameter * zoom)))
+  // Below the settings scale a large world needs dots, not overlapping portraits.
+  const floor = mix(3 + diameter / 14, overviewFloor(diameter), smooth(.032, .05, zoom))
+  const scale = Math.min(1 / zoom, Math.max(room, floor / (diameter * zoom)))
   return distant ? mix(4 / (diameter * zoom), scale, collaborationDistantFaceInk(zoom)) : scale
 }
 
@@ -76,9 +86,15 @@ export type CollaborationVisibleHull = CollaborationLayoutBounds & { radius: num
 
 /** One footprint owner for the rendered body, directed endpoints and label clearance.
  * The circle, compact identity and readable body share the original slot's center. */
-export function collaborationVisibleHull(box: CollaborationLayoutBounds, zoom: number, overviewRadius = COLLABORATION_OVERVIEW_MARK_SIZE / 2, pointRadius = 6, preferences: FocusMapPreferences = DEFAULT_FOCUS_MAP_PREFERENCES, distant = false): CollaborationVisibleHull {
-  const { identity, detail, status } = collaborationMapLod(zoom, preferences)
+export function collaborationVisibleHull(box: CollaborationLayoutBounds & { reading?: boolean }, zoom: number, overviewRadius = COLLABORATION_OVERVIEW_MARK_SIZE / 2, pointRadius = 6, preferences: FocusMapPreferences = DEFAULT_FOCUS_MAP_PREFERENCES, distant = false): CollaborationVisibleHull {
+  const { identity, detail, status } = collaborationMapLod(zoom, preferences, box.reading)
   const scale = collaborationOverviewScale(box, zoom, overviewRadius * 2, distant)
+  if (box.reading && detail > 0) {
+    const base = collaborationVisibleHull({ ...box, reading: false }, zoom, overviewRadius, pointRadius, preferences, distant)
+    const width = mix(base.width, Math.max(250, 202 / zoom), detail)
+    const height = mix(base.height, Math.max(94, 78 / zoom), detail)
+    return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height, radius: mix(base.radius, 6, detail) }
+  }
   if (pointSlot(box)) {
     const radius = mix(overviewRadius, pointRadius, identity) * mix(scale, 1, identity)
     return { x: box.x + box.width / 2 - radius, y: box.y + box.height / 2 - radius, width: radius * 2, height: radius * 2, radius }
