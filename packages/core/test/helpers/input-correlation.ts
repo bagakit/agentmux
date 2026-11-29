@@ -5,7 +5,8 @@ import { AgentMuxMemoryAgentSessionStore } from '../../src/agent-session-store.j
 import { AgentMuxHostedRuntimeService } from '../../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../../src/hosted-client.js'
 import type { AgentMuxHostedRpcPort } from '../../src/hosted-client-contract.js'
-import type { AgentMuxRunInputOperation } from '../../src/types.js'
+import type { CtxmuxRunAdapter } from '../../src/ctxmux-run-adapter.js'
+import type { AgentMuxRunInputData, AgentMuxRunInputOperation } from '../../src/types.js'
 import { hostedTestOwner, hostedTestFence } from './hosted-runtime-port.js'
 export const correlationParent = (source: 'user' | 'protocol' | 'paste' = 'user', sequence = 1) => ({
   observerId: '11111111-1111-4111-8111-111111111111', source, sequence })
@@ -26,13 +27,13 @@ export async function inputCorrelationCore(providerId: 'codex' | 'traex' = 'code
   const run = () => ({ nativeService: null, runId: 'original', lifecycleOperationId: null, program: fixturePath("private/worker"), args: [],
     workspacePath: fixturePath("private/fixture"), pid: 421, state: { type: 'running' as const }, cols: 80, rows: 24,
     latestOutputBytes: 0, firstAvailableByte: 0, acceptedInputBytes })
-  const input = vi.fn(async (_runId: string, operation: AgentMuxRunInputOperation) => {
+  const input = vi.fn(async (runId: string, operation: AgentMuxRunInputOperation) => {
     if (gates.native) await gates.native.promise
     if (operation.data === 'failure') throw originalError
     if (operation.expectedByte !== acceptedInputBytes) throw new Error('original input cursor changed')
     const startByte = acceptedInputBytes
     acceptedInputBytes += typeof operation.data === 'string' ? Buffer.byteLength(operation.data) : operation.data.byteLength
-    return { run: run(), appliedByteRange: { startByte, endByte: acceptedInputBytes } }
+    return { run: { ...run(), runId }, appliedByteRange: { startByte, endByte: acceptedInputBytes } }
   })
   Object.assign(inner.kernel, { isConnected: () => true,
     identity: () => ({ daemonInstanceId: daemon, protocolVersion: 22, buildIdentity: 'controlled-build' }),
@@ -55,4 +56,28 @@ export async function inputCorrelationCore(providerId: 'codex' | 'traex' = 'code
   return { core, hosted, service, store, calls, gates, input, originalError, run, changeDaemon: (id: string) => { daemon = id },
     rawInvoke: (method: string, args: unknown[]) => service.call('runtime.invoke', { fence: hostedTestFence, consumerId: 'raw-diagnostic-consumer', invocation: { method, args } }),
     dispose: async () => { gates.connect?.resolve(); gates.status?.resolve(); gates.native?.resolve(); await hosted.dispose(); await service.dispose(); await core.dispose() } }
+}
+
+// Live bytes enter a physical channel. Keep the SDK, Hosted codec, Core
+// admission and ordering real, with only the native channel under test control.
+export async function liveInputCore() {
+  const f = await inputCorrelationCore()
+  let cursor = 0
+  const received: Array<{ runId: string; data: AgentMuxRunInputData; startByte: number; ownerInstanceId: string | null }> = []
+  const waitWritable = vi.fn(async (_bytes: number, signal?: AbortSignal) => { signal?.throwIfAborted() })
+  const input = vi.fn(async function (this: { run: { runId: string } }, data: AgentMuxRunInputData) {
+    const startByte = cursor
+    received.push({ runId: this.run.runId, data, startByte, ownerInstanceId: f.core.runtimeIdentity().instanceId })
+    if (data === 'failure') throw f.originalError
+    cursor += Buffer.byteLength(data)
+    const appliedByteRange = { startByte, endByte: cursor }
+    if (f.gates.native) await f.gates.native.promise
+    return { appliedByteRange }
+  })
+  const kernel = Reflect.get(f.core, 'kernel') as CtxmuxRunAdapter
+  const openInput = vi.spyOn(kernel, 'openInput').mockImplementation(async runId => {
+    if (f.gates.status) await f.gates.status.promise
+    return { run: { ...f.run(), runId, acceptedInputBytes: cursor }, waitWritable, input }
+  })
+  return { ...f, received, openInput, waitWritable, native: input }
 }

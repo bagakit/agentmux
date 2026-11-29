@@ -3,7 +3,10 @@ import { createInputPerformanceRecorder, readInputObservation, sanitizeInputObse
 import { createRendererPerformance } from '../../../apps/desktop/src/renderer/src/lib/renderer-performance'
 const inputOutcome = (request: Promise<unknown>) => request.then(() => ({ ok: true }), error => ({ ok: false, error }))
 
-import { correlationParent, flushInput, inputCorrelationCore, inputDeferred } from './helpers/input-correlation.js'
+import { correlationParent, flushInput, liveInputCore, inputDeferred } from './helpers/input-correlation.js'
+
+// The Agent owns 'original'. Durable terminal operations use their own Run and cursor.
+const terminal = { runId: 'original-terminal' }
 
 it('uses fixed bounded detached local facts, snapshot ages, source-qualified duplicates and unknown omission coverage', async () => {
   let ms = 0
@@ -73,22 +76,23 @@ it('reserves before dispatch with per-source sequence and recorder nonce; failed
 })
 
 it('preserves the default Renderer observer identity through the actual Hosted input consumer', async () => {
-  const f = await inputCorrelationCore(), renderer = createRendererPerformance()
+  const f = await liveInputCore(), renderer = createRendererPerformance()
   const request = renderer.beginInputRequest('user', performance.now(), { hostId: 'local', sessionId: 'private-agent', runId: 'original' })
   try {
     expect(request.parent).toBeDefined()
     expect(request.parent?.observerId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
-    const operation = f.hosted.writeAgent({ agentSessionId: 'private-agent', expectedRun: { runId: 'original' }, source: 'user', data: 'original bytes', observation: request.parent })
+    const operation = f.hosted.writeAgent({ agentSessionId: 'private-agent', expectedRun: { runId: 'original' }, source: 'user', data: 'original bytes', observation: request.parent! })
     request.observe(operation); await operation; await flushInput()
     expect((await f.core.clientPerformanceDiagnostics()).input.recent.at(-1)).toMatchObject({ parent: request.parent, parentMatch: 'unique' })
     expect(renderer.snapshot().inputRequestDetails.recent.at(-1)).toMatchObject({ parent: request.parent, parentMatch: 'unique' })
-    expect(f.input.mock.calls[0]![1].data).toBe('original bytes')
-    expect(f.input.mock.calls[0]![1]).not.toHaveProperty('observation')
+    expect(f.native.mock.calls).toEqual([['original bytes']])
+    expect(f.received[0]).toMatchObject({ runId: 'original', startByte: 0 })
+    expect(f.input).not.toHaveBeenCalled()
   } finally { await f.dispose() }
 })
 
 it('actual Core FIFO keeps parent tied to original Run and captures the actual native owner after queued connection change', async () => {
-  const f = await inputCorrelationCore()
+  const f = await liveInputCore()
   f.gates.status = inputDeferred(); f.gates.native = inputDeferred()
   try {
     const request = { agentSessionId: 'private-agent', expectedRun: { runId: 'original' }, source: 'user' as const }
@@ -99,25 +103,25 @@ it('actual Core FIFO keeps parent tied to original Run and captures the actual n
     f.changeDaemon('current-daemon'); f.gates.status.resolve(); await flushInput()
     expect((await f.core.clientPerformanceDiagnostics()).input.active[0]).toMatchObject({ stage: 'native-input', ownerInstanceId: 'current-daemon', hostId: 'local', parent: correlationParent() })
     f.gates.native.resolve(); await Promise.all([a, b])
-    expect(f.input.mock.calls.map(([run, op]) => [run, op.data, op.expectedByte, op.ownerInstanceId])).toEqual([
+    expect(f.received.map(({ runId, data, startByte, ownerInstanceId }) => [runId, data, startByte, ownerInstanceId])).toEqual([
       ['original', 'first', 0, 'current-daemon'], ['original', 'second', 5, 'current-daemon']])
-    expect(f.input.mock.calls.every(([, op]) => !('observation' in op) && !('parent' in op))).toBe(true)
+    expect(f.native.mock.calls).toEqual([['first'], ['second']])
     let failure: unknown
     try { await f.core.writeAgent({ ...request, data: 'failure', observation: correlationParent('user', 3) }) } catch (error) { failure = error }
     expect(failure).toBe(f.originalError)
     const changed = await f.core.writeAgent({ ...request, expectedRun: { runId: 'wrong' }, data: 'untouched', observation: correlationParent() }).then(() => null, error => error)
-    expect(changed).toMatchObject({ code: 'STALE_AGENT_SESSION' }); expect(f.input).toHaveBeenCalledTimes(3)
+    expect(changed).toMatchObject({ code: 'STALE_AGENT_SESSION' }); expect(f.native.mock.calls).toEqual([['first'], ['second'], ['failure']])
     expect((await f.core.clientPerformanceDiagnostics()).input.recent.at(-1)).toMatchObject({ parent: correlationParent('user', 3), result: 'failed', stage: 'native-input' })
-    const terminalOperation = { ownerInstanceId: 'original-operation-owner', operationId: 'original-terminal-operation', expectedByte: 11, data: 'failure' }
-    const terminalFailure = await f.core.writeTerminal({ runId: 'original' }, terminalOperation, correlationParent('protocol', 2)).then(() => null, error => error)
+    const terminalOperation = Object.freeze({ ownerInstanceId: 'original-operation-owner', operationId: 'original-terminal-operation', expectedByte: 0, data: 'failure' })
+    const terminalFailure = await f.core.writeTerminal(terminal, terminalOperation, correlationParent('protocol', 2)).then(() => null, error => error)
     expect(terminalFailure).toBe(f.originalError)
-    expect(f.input.mock.calls.at(-1)![1]).toBe(terminalOperation)
+    expect(f.input.mock.calls).toStrictEqual([[terminal.runId, terminalOperation]])
     expect((await f.core.clientPerformanceDiagnostics()).input.recent.at(-1)).toMatchObject({ ownerInstanceId: 'original-operation-owner', parent: correlationParent('protocol', 2), result: 'failed' })
   } finally { await f.dispose() }
 })
 
 it.each(['bigint', 'cycle', 'getter', 'marker'] as const)('actual Hosted encoder discards bad optional %s while preserving original Agent and terminal bytes', async variant => {
-  const f = await inputCorrelationCore()
+  const f = await liveInputCore()
   try {
     const cycle: any = {}; cycle.self = cycle
     const invalid = variant === 'bigint' ? 1n : variant === 'cycle' ? cycle : variant === 'marker' ? { $agentmuxValue: 'invalid-marker' } : null
@@ -125,25 +129,28 @@ it.each(['bigint', 'cycle', 'getter', 'marker'] as const)('actual Hosted encoder
     if (variant === 'getter') Object.defineProperty(input, 'observation', { enumerable: true, get() { throw new Error('optional getter must not execute') } })
     else input.observation = invalid
     expect(await inputOutcome(f.hosted.writeAgent(input))).toEqual({ ok: true })
-    expect(await inputOutcome(f.hosted.writeTerminal({ runId: 'original' }, { ownerInstanceId: 'controlled-daemon', operationId: 'terminal', expectedByte: 2, data: 'terminal' }, invalid as any))).toEqual({ ok: true })
-    expect(f.input.mock.calls.map(([, op]) => op.data)).toEqual([Uint8Array.of(128, 255), 'terminal'])
+    expect(await inputOutcome(f.hosted.writeTerminal(terminal, { ownerInstanceId: 'controlled-daemon', operationId: 'terminal', expectedByte: 0, data: 'terminal' }, invalid as any))).toEqual({ ok: true })
+    expect(f.native.mock.calls).toEqual([[Uint8Array.of(128, 255)]])
+    expect(f.input.mock.calls).toStrictEqual([[terminal.runId, { ownerInstanceId: 'controlled-daemon', operationId: 'terminal', expectedByte: 0, data: 'terminal' }]])
     expect((await f.core.clientPerformanceDiagnostics()).input.recent.map(entry => entry.parent)).toEqual([null, null])
   } finally { await f.dispose() }
 })
 
 it('actual Hosted strict receiver drops corrupt optional markers before decoding but retains rejection of corrupt business fields', async () => {
-  const f = await inputCorrelationCore()
+  const f = await liveInputCore()
   try {
     const business = { agentSessionId: 'private-agent', expectedRun: { runId: 'original' }, data: 'safe', source: 'user' }
     const malformedWireRecord = { $agentmuxValue: 'record', entries: [['missing-value']] }
     expect(await inputOutcome(f.rawInvoke('writeAgent', [{ ...business, observation: malformedWireRecord }]))).toEqual({ ok: true })
     expect(await inputOutcome(f.rawInvoke('writeAgent', [{ $agentmuxValue: 'record', entries: [...Object.entries(business), ['observation', malformedWireRecord]] }]))).toEqual({ ok: true })
-    expect(await inputOutcome(f.rawInvoke('writeTerminal', [{ runId: 'original' }, { ownerInstanceId: 'controlled-daemon', operationId: 'raw-terminal', expectedByte: 8, data: 't' }, malformedWireRecord]))).toEqual({ ok: true })
-    expect(f.input.mock.calls.map(([, op]) => op.data)).toEqual(['safe', 'safe', 't'])
-    expect((await f.core.clientPerformanceDiagnostics()).input.recent.every(entry => entry.parent === null)).toBe(true)
+    expect(await inputOutcome(f.rawInvoke('writeTerminal', [terminal, { ownerInstanceId: 'controlled-daemon', operationId: 'raw-terminal', expectedByte: 0, data: 't' }, malformedWireRecord]))).toEqual({ ok: true })
+    expect(f.native.mock.calls).toEqual([['safe'], ['safe']])
+    expect(f.input.mock.calls).toStrictEqual([[terminal.runId, { ownerInstanceId: 'controlled-daemon', operationId: 'raw-terminal', expectedByte: 0, data: 't' }]])
+    expect((await f.core.clientPerformanceDiagnostics()).input.recent.map(entry => entry.parent)).toEqual([null, null, null])
     const failed = await f.rawInvoke('writeAgent', [{ ...business, data: malformedWireRecord, observation: correlationParent() }]).then(() => null, error => error)
     expect(failed).toBeInstanceOf(Error)
-    expect(f.input).toHaveBeenCalledTimes(3)
+    expect(f.native).toHaveBeenCalledTimes(2)
+    expect(f.input).toHaveBeenCalledOnce()
     await f.hosted.writeAgent({ ...business, source: 'user', observation: correlationParent() })
     expect((await f.core.clientPerformanceDiagnostics()).input.recent.at(-1)).toMatchObject({ parent: correlationParent(), parentMatch: 'unique' })
   } finally { await f.dispose() }
@@ -151,24 +158,25 @@ it('actual Hosted strict receiver drops corrupt optional markers before decoding
 
 
 it('late settlement retains the original execution instance and duplicate label instead of adopting the next request owner', async () => {
-  const f = await inputCorrelationCore(); f.gates.native = inputDeferred()
+  const f = await liveInputCore(); f.gates.native = inputDeferred()
   try {
     const input = { agentSessionId: 'private-agent', expectedRun: { runId: 'original' }, source: 'user' as const, observation: correlationParent() }
     const one = f.core.writeAgent({ ...input, data: 'old' }); await flushInput()
     expect((await f.core.clientPerformanceDiagnostics()).input.active[0]).toMatchObject({ stage: 'native-input', ownerInstanceId: 'controlled-daemon' })
     f.changeDaemon('replacement-daemon')
     const two = f.core.writeAgent({ ...input, data: 'new' }); await flushInput()
-    expect((await f.core.clientPerformanceDiagnostics()).input.active.every(entry => entry.parentMatch === 'ambiguous')).toBe(true)
+    expect((await f.core.clientPerformanceDiagnostics()).input.active.map(entry => [entry.ownerInstanceId, entry.parentMatch])).toEqual([
+      ['controlled-daemon', 'ambiguous'], ['replacement-daemon', 'ambiguous']])
     f.gates.native.resolve(); await Promise.all([one, two])
     expect((await f.core.clientPerformanceDiagnostics()).input.recent.map(entry => [entry.ownerInstanceId, entry.parentMatch])).toEqual([
       ['controlled-daemon', 'ambiguous'], ['replacement-daemon', 'ambiguous']])
-    expect(f.input.mock.calls.map(([, operation]) => operation.ownerInstanceId)).toEqual(['controlled-daemon', 'replacement-daemon'])
+    expect(f.received.map(entry => [entry.data, entry.ownerInstanceId])).toEqual([['old', 'controlled-daemon'], ['new', 'replacement-daemon']])
   } finally { await f.dispose() }
 })
 
 
 it('actual Hosted codec preserves reserved-key business records while stripping only bad optional metadata before encode', async () => {
-  const f = await inputCorrelationCore(), observed = vi.spyOn(f.core, 'writeAgent')
+  const f = await liveInputCore(), observed = vi.spyOn(f.core, 'writeAgent')
   try {
     let markerReads = 0
     const entries = [['business', 'retained'], ['observation', 'ordinary nested business data']]
@@ -178,12 +186,12 @@ it('actual Hosted codec preserves reserved-key business records while stripping 
     expect(markerReads).toBe(1)
     expect(observed.mock.calls[0]![0]).toMatchObject({ $agentmuxValue: 'record', entries, data: 'reserved-safe' })
     expect(Object.hasOwn(observed.mock.calls[0]![0], 'observation')).toBe(false)
-    expect(f.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['reserved-safe'])
+    expect(f.native.mock.calls).toEqual([['reserved-safe']])
     expect((await f.core.clientPerformanceDiagnostics()).input.recent[0]).toMatchObject({ parent: null })
     const ordinaryReservedRecord = { $agentmuxValue: 'record', agentSessionId: 'private-agent', expectedRun: { runId: 'original' }, data: 'data-property-safe', source: 'user', entries, observation: 1n }
     expect(await inputOutcome(f.hosted.writeAgent(ordinaryReservedRecord as never))).toEqual({ ok: true })
     expect(observed.mock.calls[1]![0]).toMatchObject({ $agentmuxValue: 'record', entries, data: 'data-property-safe' })
     expect(Object.hasOwn(observed.mock.calls[1]![0], 'observation')).toBe(false)
-    expect(f.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['reserved-safe', 'data-property-safe'])
+    expect(f.native.mock.calls).toEqual([['reserved-safe'], ['data-property-safe']])
   } finally { await f.dispose() }
 })
