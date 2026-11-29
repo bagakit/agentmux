@@ -300,7 +300,11 @@ export function evaluatePairedResources(mode: PairedMode, restart: boolean, evid
     const runId = primary?.runId ?? ''
     const actions = inputs.length === count && inputs.every((input, i) => {
       const previous = i ? inputs[i - 1] : scenes[index - 1]?.inputs.at(-1)
-      return !previous || input.inputBefore >= previous.inputAfter
+      // A status requested during replay can legitimately precede the echo.
+      // Only the first later request for this scene's primary Run must cover it.
+      const next = checkpoints.find(point => (point.runs[0]?.requestedAtMs ?? 0) > input.rawAtMs)?.runs[0]
+      return (!previous || input.inputBefore >= previous.inputAfter) &&
+        (!next || next.outputBytes !== null && next.outputBytes >= input.outputEnd)
     }) && pairedEcho(inputs[0], 'w', sequence, runId, 0, start) &&
       windows.filter(window => window.phase === 'activity').every(({ startMs, durationMs }, i) =>
         pairedEcho(inputs[i + 1], 'p', sequence + i + 1, runId, start + startMs, start + startMs + durationMs))
