@@ -6,7 +6,7 @@ import { mintObjectId } from './object-id.js';
 import { watch, type FSWatcher } from 'node:fs';
 import { createRequire } from 'node:module';
 import { lstat, mkdir, open, readFile, type FileHandle } from 'node:fs/promises';
-import { snapshotRecoveryFile, restoreMissingRecoveryFile, type RecoverySource, type RecoverySourceMember } from './storage-recovery.js';
+import { recoveryFileRevision, snapshotRecoveryFile, restoreMissingRecoveryFile, type RecoverySource, type RecoverySourceMember } from './storage-recovery.js';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -156,28 +156,64 @@ export class AgentMuxSpatialStateStore {
   }
   /** The original topology owner contributes data; reading/restoring never executes a stored operation. */
   storageRecoverySource(): RecoverySource {
-    return { id: 'core.spatial', ownedPaths: [this.path, this.path + '.previous'],
+    const sourceId = 'core.spatial'
+    const originals = [['original', this.path], ['previous', this.path + '.previous']] as const
+    const ownedPaths = originals.map(([, target]) => target)
+    const resumeObservers = new Set<() => void>()
+    let capturing = 0
+    let capturedRevisions = new Map<string, string | null>()
+    const observe = async (target: string): Promise<string | null | undefined> => {
+      try { return await recoveryFileRevision(target) }
+      catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined }
+    }
+    return { id: sourceId, ownedPaths,
       capture: async directory => {
+        capturing++
         const members: RecoverySourceMember[] = [], gaps: Array<{ sourceId: string; memberId?: string; code: string }> = []
-        let revision = 'unavailable'
-        for (const [id, target] of [['original', this.path], ['previous', this.path + '.previous']] as const) {
-          const file = join(directory, id)
-          try {
-            const stamp = await snapshotRecoveryFile(target, file), point = this.decode(await readFile(file, 'utf8'))
-            members.push({ id, file, target, kind: 'file', revision: stamp, capturedAt: Date.now() })
-            if (id === 'original') revision = 'original:' + point.revision
-          } catch (error) { gaps.push({ sourceId: 'core.spatial', memberId: id, code: (error as NodeJS.ErrnoException).code ?? 'SPATIAL_RECOVERY_SOURCE_UNAVAILABLE' }) }
-        }
-        if (!members.some(member => member.id === 'original')) {
-          const previous = members.find(member => member.id === 'previous')
-          if (previous) {
+        const revisions = new Map<string, string | null>()
+        try {
+          let revision = 'unavailable'
+          let previous: { member: RecoverySourceMember; revision: number } | undefined
+          for (const [id, target] of originals) {
+            const file = join(directory, id)
+            try {
+              const stamp = await snapshotRecoveryFile(target, file)
+              // A decode failure still identifies the exact version accounted for by its gap.
+              revisions.set(target, stamp)
+              const point = this.decode(await readFile(file, 'utf8'))
+              const member: RecoverySourceMember = { id, file, target, kind: 'file', revision: stamp, capturedAt: Date.now() }
+              members.push(member)
+              if (id === 'original') revision = 'original:' + point.revision
+              else previous = { member, revision: point.revision }
+            } catch (error) {
+              const code = (error as NodeJS.ErrnoException).code ?? 'SPATIAL_RECOVERY_SOURCE_UNAVAILABLE'
+              if (code === 'ENOENT') revisions.set(target, null)
+              gaps.push({ sourceId, memberId: id, code })
+            }
+          }
+          if (revision === 'unavailable' && previous) {
             // This is an explicit retained recovery point, never a live-read
             // empty/default fallback or a reconstructed write acknowledgment.
-            const point = this.decode(await readFile(previous.file, 'utf8')); revision = 'previous-original:' + point.revision
-            members.unshift({ ...previous, id: 'original', target: this.path })
+            revision = 'previous-original:' + previous.revision
+            members.unshift({ ...previous.member, id: 'original', target: this.path })
           }
+          // The earlier member may have changed while the later member was being
+          // captured, even when the directory watcher omits the notification.
+          for (const [id, target] of originals) {
+            const stamp = revisions.get(target)
+            if (stamp === undefined) continue
+            const current = await observe(target)
+            // A replacement can race the last stat. Recheck a new cut once
+            // even without an event, without looping on unsupported volumes.
+            if (current === undefined ? capturedRevisions.get(target) !== stamp : current !== stamp)
+              gaps.push({ sourceId, memberId: id, code: 'RECOVERY_SOURCE_CHANGED' })
+          }
+          capturedRevisions = revisions
+          return { revision, members, gaps }
+        } finally {
+          capturing--
+          for (const resume of resumeObservers) resume()
         }
-        return { revision, members, gaps }
       },
       restoreMissing: async member => {
         const target = member.id === 'original' ? this.path : member.id === 'previous' ? this.path + '.previous' : null
@@ -192,9 +228,38 @@ export class AgentMuxSpatialStateStore {
         })
       },
       subscribe: (changed, unavailable) => {
-        const watcher = watch(dirname(this.path), (_event, name) => { if (name && [basename(this.path), basename(this.path) + '.previous'].includes(String(name))) changed() })
-        watcher.on('error', error => { unavailable?.({ sourceId: 'core.spatial', code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_WATCH_UNAVAILABLE' }); changed() })
-        return () => watcher.close()
+        const names = new Map(ownedPaths.map(target => [basename(target), target]))
+        const pending = new Set<string>()
+        let stopped = false, checking = false
+        const check = async () => {
+          checking = true
+          try {
+            while (!stopped && !capturing && pending.size) {
+              const targets = [...pending], baseline = capturedRevisions
+              pending.clear()
+              const differs = await Promise.all(targets.map(async target => {
+                const revision = await observe(target)
+                return revision === undefined || revision !== baseline.get(target)
+              }))
+              if (stopped) return
+              if (capturing || baseline !== capturedRevisions) for (const target of targets) pending.add(target)
+              else if (differs.includes(true)) changed()
+            }
+          } finally { checking = false }
+        }
+        const resume = () => {
+          if (!stopped && !capturing && !checking && pending.size) void check()
+        }
+        const watcher = watch(dirname(this.path), (_event, name) => {
+          if (name === null) for (const target of ownedPaths) pending.add(target)
+          else { const target = names.get(String(name)); if (target) pending.add(target) }
+          // Cloning can notify on the original. Wait for the actual captured
+          // revision so that a real write during capture still reaches recovery.
+          resume()
+        })
+        resumeObservers.add(resume)
+        watcher.on('error', error => { unavailable?.({ sourceId, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_WATCH_UNAVAILABLE' }); changed() })
+        return () => { stopped = true; resumeObservers.delete(resume); watcher.close() }
       }
     }
   }
