@@ -6,13 +6,14 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { z } from 'zod'
 import { BROWSER_PAGE_CAPABILITY_NAMES, durableWriteFile } from '@agentmux/core'
 import type { AgentMuxBrowserTarget, AgentMuxBrowserTargetsResult, AgentMuxExternalBrowserPairing } from '@agentmux/core'
-import { EXTERNAL_BROWSER_PROTOCOL, MAX_BRIDGE_BYTES, EXTERNAL_CDP_METHODS, isShareUrl, isTabScopedCommand } from '../../browser-extension/protocol.js'
+import { EXTERNAL_BROWSER_PROTOCOL, MAX_BRIDGE_BYTES, sharedTabTitle, EXTERNAL_CDP_METHODS, isShareUrl, isTabScopedCommand } from '../../browser-extension/protocol.js'
 
 const id = z.string().min(1).max(200)
 // Existing shares retain their original UUID; only new local identities use the shared allocator.
 const storedIdentity = z.string().refine(value => isObjectId(value) || z.uuid().safeParse(value).success)
-const grantSchema = z.object({ tabId: z.number().int().nonnegative(), grantId: storedIdentity,
-  navigationId: id, url: z.string().max(8192).refine(isShareUrl), title: z.string().max(512) }).strict()
+const grantEnvelope = z.object({ tabId: z.number().int().nonnegative(), grantId: storedIdentity,
+  navigationId: id, url: z.string(), title: z.string().transform(sharedTabTitle) }).strict()
+const grantSchema = grantEnvelope.extend({ url: z.string().refine(isShareUrl) })
 const savedSchema = grantSchema.extend({ id: storedIdentity, workspaceId: id,
   extensionId: z.string().regex(/^[a-p]{32}$/), instanceId: storedIdentity,
   status: z.enum(['ready', 'disconnected', 'revoked', 'closed', 'unavailable']), warning: z.string().max(2000).optional(),
@@ -127,7 +128,7 @@ export class ExternalBrowserBridge {
       try { message = JSON.parse(bytes.toString()) as Record<string, unknown>; if (!message || typeof message !== 'object') throw new Error() } catch { socket.close(1008); return }
       if (!connection) {
         const hello = z.object({ type: z.literal('hello'), protocol: z.literal(EXTERNAL_BROWSER_PROTOCOL),
-          token: z.string().regex(/^[a-f0-9]{64}$/), instanceId: storedIdentity, grants: z.array(grantSchema).max(64) }).strict().safeParse(message)
+          token: z.string().regex(/^[a-f0-9]{64}$/), instanceId: storedIdentity, grants: z.array(grantEnvelope).max(64) }).strict().safeParse(message)
         if (!hello.success) { socket.close(1008); return }
         const pairing = this.pairings.get(hello.data.token)
         if (!pairing || (!pairing.extensionId && pairing.expiresAt < Date.now()) ||
@@ -144,7 +145,7 @@ export class ExternalBrowserBridge {
         const bindings = []
         const rejectedGrants = []
         for (const grant of hello.data.grants) {
-          const row = this.bind(connection, grant, false)
+          const row = isShareUrl(grant.url) ? this.bind(connection, grant, false) : null
           if (row) bindings.push({ tabId: row.tabId, grantId: row.grantId, bindingId: row.id })
           else rejectedGrants.push(grant.grantId)
         }
@@ -153,9 +154,13 @@ export class ExternalBrowserBridge {
       }
       if (message.connectionId !== connection.id || !this.connections.has(connection)) return
       if (message.type === 'share') {
-        const grant = grantSchema.safeParse({ tabId: message.tabId, grantId: message.grantId,
+        const grant = grantEnvelope.safeParse({ tabId: message.tabId, grantId: message.grantId,
           navigationId: message.navigationId, url: message.url, title: message.title })
         if (!grant.success) { socket.close(1008); return }
+        if (!isShareUrl(grant.data.url)) {
+          this.send(connection, { type: 'rejected', grantId: grant.data.grantId, reason: 'This document address cannot be shared. Inspect the original tab.' })
+          return
+        }
         const row = this.bind(connection, grant.data, true)
         if (row) this.send(connection, { type: 'bound', tabId: row.tabId, grantId: row.grantId, bindingId: row.id })
         else this.send(connection, { type: 'rejected', grantId: grant.data.grantId, reason: 'This target could not be shared. Remove unused bindings or explicitly share the original tab again.' })
@@ -169,7 +174,7 @@ export class ExternalBrowserBridge {
       else if (message.type === 'metadata') {
         const row = this.original(connection, message.tabId, message.grantId)
         if (row && row.status === 'ready' && message.navigationId === row.navigationId && typeof message.title === 'string') {
-          row.title = message.title.slice(0, 512); this.changed()
+          row.title = sharedTabTitle(message.title); this.changed()
         }
       }
     })

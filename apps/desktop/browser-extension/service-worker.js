@@ -1,5 +1,5 @@
 import { mintObjectId } from './identity-runtime.js'
-import { EXTERNAL_BROWSER_PROTOCOL, MAX_BRIDGE_BYTES, isShareUrl, isTabScopedCommand, BROWSER_OPERATION_FEEDBACK_WORLD_NAME, buildOwnedFeedbackClearScript } from './protocol.js'
+import { EXTERNAL_BROWSER_PROTOCOL, MAX_BRIDGE_BYTES, MAX_SHARED_ADDRESS_LENGTH, sharedTabTitle, isShareUrl, isTabScopedCommand, BROWSER_OPERATION_FEEDBACK_WORLD_NAME, buildOwnedFeedbackClearScript } from './protocol.js'
 
 /** Authority stays with the extension popup's explicit share, never a CDP caller's tab argument. */
 export class SharedTabWorker {
@@ -18,7 +18,7 @@ export class SharedTabWorker {
       if (!Number.isInteger(grant.tabId) || typeof grant.grantId !== 'string') continue
       try {
         const tab = await this.api.tabs.get(grant.tabId)
-        if (isShareUrl(tab.url)) this.grants.set(grant.tabId, { ...grant, attached: false, frames: new Map() })
+        if (isShareUrl(tab.url) && isShareUrl(grant.url)) this.grants.set(grant.tabId, { ...grant, title: sharedTabTitle(typeof grant.title === 'string' ? grant.title : ''), attached: false, frames: new Map() })
       } catch { /* A closed tab is no longer shared. No replacement is chosen. */ }
     }
     await this.persist()
@@ -39,7 +39,7 @@ export class SharedTabWorker {
       if (!grant) return
       if (change.url && !isShareUrl(change.url)) { void this.revoke(tabId, 'unavailable'); return }
       if (typeof change.title === 'string') {
-        grant.title = change.title.slice(0, 512)
+        grant.title = sharedTabTitle(change.title)
         this.send({ type: 'metadata', ...this.describe(grant) })
       }
     })
@@ -59,11 +59,12 @@ export class SharedTabWorker {
     const [selected] = await this.api.tabs.query({ active: true, currentWindow: true })
     if (selected?.id !== message.tabId) throw new Error('The selected tab changed. Choose the original tab and share it explicitly.')
     const tab = await this.api.tabs.get(message.tabId)
+    if (tab.url?.length > MAX_SHARED_ADDRESS_LENGTH) throw new Error('This tab’s address is too long to share. Other tabs remain connected. Check the original address before sharing.')
     if (!isShareUrl(tab.url)) throw new Error('Share a normal HTTPS or local HTTP page. Browser-restricted pages remain unavailable.')
     const current = this.grants.get(tab.id)
     if (current) return { bindingId: current.bindingId }
     const grant = { tabId: tab.id, grantId: mintObjectId(), navigationId: mintObjectId(),
-      url: tab.url, title: tab.title || '', attached: false, frames: new Map() }
+      url: tab.url, title: sharedTabTitle(tab.title || ''), attached: false, frames: new Map() }
     this.grants.set(tab.id, grant)
     await this.persist()
     if (this.grants.get(tab.id) !== grant) throw new Error('The selected tab is no longer shared.')
@@ -79,7 +80,7 @@ export class SharedTabWorker {
   }
   describe(grant) {
     return { tabId: grant.tabId, grantId: grant.grantId, navigationId: grant.navigationId,
-      url: grant.url, title: grant.title }
+      url: grant.url, title: sharedTabTitle(grant.title) }
   }
   async connect(link) {
     const url = new URL(link)
@@ -259,10 +260,15 @@ export class SharedTabWorker {
         const tree = await this.api.debugger.sendCommand(target, 'Page.getFrameTree')
         current(true)
         if (this.attachOwners.get(grant.tabId) !== lease || lease.cancelled || !grant.attached) throw new Error('The original operation stopped during debugger preparation.')
+        const address = tree.frameTree?.frame?.url || tab.url
+        if (!isShareUrl(address)) {
+          await this.revoke(grant.tabId, 'unavailable')
+          throw new Error('The original document address cannot be shared. Inspect the tab before sharing again.')
+        }
         grant.navigationId = tree.frameTree?.frame?.loaderId || grant.navigationId
-        grant.url = tree.frameTree?.frame?.url || tab.url
+        grant.url = address
         grant.rootFrameId = tree.frameTree?.frame?.id
-        grant.title = typeof tab.title === 'string' ? tab.title.slice(0, 512) : grant.title
+        grant.title = typeof tab.title === 'string' ? sharedTabTitle(tab.title) : grant.title
         value = this.describe(grant)
       } else if (message.action === 'detach') {
         const lease = this.attachOwners.get(grant.tabId)

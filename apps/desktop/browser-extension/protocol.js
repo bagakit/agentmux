@@ -15,7 +15,14 @@ export function buildOwnedFeedbackClearScript(operationId) {
   return `(${clearOwnedFeedback.toString()})(${JSON.stringify(operationId)})`
 }
 
+export const MAX_SHARED_ADDRESS_LENGTH = 8192
+
+export function sharedTabTitle(value) {
+  return value.slice(0, 512).replace(/[\uD800-\uDBFF]$/u, '')
+}
+
 export function isShareUrl(value) {
+  if (typeof value !== 'string' || value.length > MAX_SHARED_ADDRESS_LENGTH) return false
   try {
     const url = new URL(value)
     return !url.username && !url.password && (url.protocol === 'https:' ||
