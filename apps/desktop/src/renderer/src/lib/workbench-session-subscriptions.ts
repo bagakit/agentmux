@@ -36,17 +36,23 @@ export function useLauncherMotePreferences(tabId: string | undefined, workspaceI
 }
 
 /** A Tab consumes only its Regions' Session references, never another Tab's runtime updates. */
+function sessionsForIds(sessions: readonly SessionSnapshot[], ids: readonly string[]) {
+  if (ids.length === 0) return []
+  const byId = sessionPresentationById(sessions)
+  return ids.flatMap(id => {
+    const session = byId.get(id)
+    return session ? [session] : []
+  })
+}
+
+export function sessionsForWorkbenchTab(sessions: readonly SessionSnapshot[], tab: WorkbenchTab) {
+  return sessionsForIds(sessions, tabSessionIds(tab))
+}
+
 export function useWorkbenchTabSessions(tab: WorkbenchTab | undefined) {
   const scope = useWorkbenchTabScope(tab)
-  const ids = scope.sessionIds
-  return useObservedAppStore('workbenchTab', true, scope, useShallow((state) => {
-    if (ids.length === 0) return []
-    const byId = sessionPresentationById(state.sessions)
-    return ids.flatMap((id) => {
-      const session = byId.get(id)
-      return session ? [session] : []
-    })
-  }))
+  return useObservedAppStore('workbenchTab', true, scope, useShallow(state =>
+    sessionsForIds(state.sessions, scope.sessionIds)))
 }
 
 export function nameMetadataForTab(state: Pick<ReturnType<typeof useAppStore.getState>, 'sessions' | 'sessionNameMetadata' | 'pendingAgentLaunches'>, tab: WorkbenchTab | undefined) {

@@ -364,7 +364,7 @@ function SortableWorkbenchTab({
       await tabClose.requestUnplacedTab(tab.id, displayName)
       return
     }
-    await tabClose.request({ workspaceId, group, tabIds, subject: displayName })
+    await tabClose.request({ workspaceId, group, tabIds })
   }
 
   async function requestClose(event: React.MouseEvent): Promise<void> {

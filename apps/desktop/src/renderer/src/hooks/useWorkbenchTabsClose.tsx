@@ -6,6 +6,10 @@ import { preparedCloseConfirmation, lastViewCloseCopy, lastViewCloseStops, type 
 import { samePreparedCloseReview } from '../lib/workbench-close-owner'
 import { ConfirmationDialog } from '../components/ConfirmationDialog'
 import { useSourceWorkbenchClose } from './useSourceWorkbenchClose'
+import { titleWorkbenchSurface, type WorkbenchTab } from '../lib/workbench-tabs'
+import { nameMetadataForTab, sessionsForWorkbenchTab } from '../lib/workbench-session-subscriptions'
+import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
+import { currentNoteFileName } from '../lib/note-source-name'
 import { requiresSourceWorkbenchClose } from '../lib/source-workbench-close'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { WorkbenchDocumentContext, type WorkbenchDocument } from '../lib/workbench-document'
@@ -13,9 +17,16 @@ import { DesktopClientUiProvider } from '../components/DesktopClientUiProvider'
 import { observeWorkbenchDocumentReturn, workbenchDocumentHasPlacement, workbenchDocumentIdentity, workbenchDocuments } from '../lib/workbench-window-registry'
 import type { WorkbenchWindowDocument } from '../../../shared/workbench-windows'
 
-export type WorkbenchTabsCloseRequest = { workspaceId: string; group: Pick<TabGroup, 'id' | 'tabOrder'>; tabIds: readonly string[]; subject: string; keepAgentSessions?: boolean }
+export type WorkbenchTabsCloseRequest = { workspaceId: string; group: Pick<TabGroup, 'id' | 'tabOrder'>; tabIds: readonly string[]; subject?: string; keepAgentSessions?: boolean }
 type CloseRequest = Omit<WorkbenchTabsCloseRequest, 'group'> & { group: WorkbenchTabsCloseRequest['group'] | null; regionId?: string }
-type Pending = { request: CloseRequest; remaining: string[]; record: SpaceCloseReceipt; keep: SpaceCloseReceipt | null; confirmation: LastViewCloseConfirmation }
+type Pending = { request: CloseRequest; subject: string; remaining: string[]; record: SpaceCloseReceipt; keep: SpaceCloseReceipt | null; confirmation: LastViewCloseConfirmation }
+
+function tabCloseSubject(state: ReturnType<typeof useAppStore.getState>, tab: WorkbenchTab) {
+  const surface = titleWorkbenchSurface(tab)
+  return workbenchTabDisplayName(tab, sessionsForWorkbenchTab(state.sessions, tab), state.agentNames, state.timelines,
+    nameMetadataForTab(state, tab), surface.kind === 'file' ? currentNoteFileName(state, surface.workspaceId, surface.path) : undefined)
+}
+
 /** Each GUI confirmation applies exactly the same durable plan as the public CLI. */
 export function useWorkbenchTabsClose() {
   const sourceClose = useSourceWorkbenchClose()
@@ -35,7 +46,7 @@ export function useWorkbenchTabsClose() {
           if (!tab || group && !state.checkTabClose(workspaceId, group.id, tabId, regionId)) continue
           if (group && requiresSourceWorkbenchClose(state, tabId, regionId)) {
             applied = sourceClose.request({ displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId: regionId ?? tab.layout.activeRegionId },
-              regionId ? 'region' : 'tab', request.subject, remaining.length > 0)
+              regionId ? 'region' : 'tab', request.subject ?? tabCloseSubject(state, tab), remaining.length > 0)
           } else {
             const target = !group ? { kind: 'unplaced-tab' as const, workspaceId, tabId }
               : regionId ? { kind: 'region' as const, displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId }
@@ -46,7 +57,7 @@ export function useWorkbenchTabsClose() {
               const keep = lastViewCloseStops(confirmation) ? await state.prepareWorkbenchClose({ target: record.plan.target, keepAgentSessions: true }) : null
               // Preparing the alternate Keep decision cannot silently approve intervening draft input.
               if (keep && !samePreparedCloseReview(record, keep)) throw new Error('The draft changed while preparing the close choices. Review the current workface and close it again.')
-              setPending({ request, remaining, record, keep, confirmation }); return
+              setPending({ request, subject: request.subject ?? tabCloseSubject(state, tab), remaining, record, keep, confirmation }); return
             }
             applied = state.applyWorkbenchClose(record)
           }
@@ -90,7 +101,7 @@ export function useWorkbenchTabsClose() {
   const busyDraft = pending?.record.plan.projection.surfaces.some(s => s.blocker === 'draft-busy')
   const dialog = <ConfirmationDialog open={pending !== null} title={copy?.title ?? ''}
     description={(copy?.description ?? '') + (busyDraft ? ' Pending save, shared input or composition stays open; only confirmed independent content can close.' : '')}
-    subject={pending?.request.subject ?? ''} confirmLabel={copy?.confirmLabel ?? 'Close'}
+    subject={pending?.subject ?? ''} confirmLabel={copy?.confirmLabel ?? 'Close'}
     {...(copy?.secondaryLabel ? { secondaryLabel: copy.secondaryLabel, onSecondary: () => void confirm(true) } : {})}
     busy={closing} onCancel={() => !closing && setPending(null)} onConfirm={() => void confirm()} />
   return { request, requestRegion, requestUnplacedTab, dialog: <>{dialog}{sourceClose.dialog}</>, closing, active: closing || pending !== null }
@@ -125,7 +136,7 @@ export function WorkbenchCloseRequests() {
       state.clearCloseTabRequest(tabRequest.nonce)
       const group = state.layouts[tabRequest.workspaceId]?.groups.find(group => group.id === tabRequest.tabGroupId && group.tabOrder.includes(tabRequest.tabId))
       if (!group) { state.reportError(new Error('This Tab display location changed. Its content is retained; choose its current exact position before closing.')); return }
-      void close.request({ workspaceId: tabRequest.workspaceId, group, tabIds: [tabRequest.tabId], subject: state.tabs[tabRequest.tabId]?.name ?? 'Workface', ...(tabRequest.keepAgentSessions ? { keepAgentSessions: true } : {}) })
+      void close.request({ workspaceId: tabRequest.workspaceId, group, tabIds: [tabRequest.tabId], ...(tabRequest.keepAgentSessions ? { keepAgentSessions: true } : {}) })
     } else if (regionRequest && state.closeRegionRequest === regionRequest) {
       if (!present(regionRequest.originWindow)) return
       state.clearCloseRegionRequest(regionRequest.nonce)
