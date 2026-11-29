@@ -101,6 +101,43 @@ it.each([false, true])('current terminal writes only payload then submit without
   } finally { await h.close() }
 })
 
+it.each(['single-phase', 'render-then-submit'] as const)('persists the original %s receipt across consecutive observer commits without sending again', async kind => {
+  const h = await fixture()
+  try {
+    const inputPlan: AgentPromptInputPlan = kind === 'single-phase' ? { kind, data: text + '\r' } : plan
+    const compare = h.store.compareAndSwapMetadata.bind(h.store)
+    const neighbour = (await h.store.readMetadata('caller'))!
+    const neighbourUpdate = { ...neighbour, updatedAt: neighbour.updatedAt + 1 }
+    let settlements = 0
+    vi.spyOn(h.store, 'compareAndSwapMetadata').mockImplementation(async (expected, next, ...args) => {
+      if (next?.promptCompletionAdmission?.acknowledged && !expected?.promptCompletionAdmission?.acknowledged) {
+        // Compete at every attempt. A whole-Session retry could never catch up.
+        settlements++
+        await compare(neighbour, neighbourUpdate)
+        for (let observedAt = 1; observedAt <= 4; observedAt++) {
+          const live = await h.stored()
+          await compare(live, { ...live, updatedAt: live.updatedAt + 1,
+            semanticStatus: { state: 'working', source: 'native-hook', observedAt } })
+        }
+      }
+      return compare(expected, next, ...args)
+    })
+    await expectWritten(h.submit('A', { inputPlan }))
+    expect(settlements).toBe(1)
+    const saved = await h.stored()
+    expect(saved.semanticStatus?.observedAt).toBe(4)
+    expect(saved.promptCompletionAdmission).toMatchObject({ submissionId: 'A', acknowledged: true })
+    const phases = saved.terminalPromptSubmission
+    const ids = phases ? [phases.payload.operationId, phases.submit.operationId] : [saved.promptCompletionAdmission!.operationId]
+    expect([...h.accepted.keys()]).toEqual(ids)
+    expect([...h.accepted.values()].map(value => value.data)).toEqual(kind === 'single-phase' ? [text + '\r'] : [plan.payload, plan.submit])
+    await expectWritten(h.submit('A', { inputPlan }))
+    expect(h.input).toHaveBeenCalledTimes(ids.length)
+    expect(await h.store.readMetadata('caller')).toEqual(neighbourUpdate)
+    expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+  } finally { await h.close() }
+})
+
 it('manual predecessor is selected under the original lock while an explicit stale condition remains rejected', async () => {
   const h = await fixture()
   try {

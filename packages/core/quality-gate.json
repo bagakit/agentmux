@@ -93,10 +93,12 @@
     "backup-independent-restart": "packages/core/test/headless-runtime-backup-boundary.integration.test.ts",
     "signalled-run-recovery": "packages/core/test/startup-recovery-lifecycle.test.ts",
     "input-claim-read-cost": "packages/core/test/session-input-recovery.test.ts",
-    "native-sdk-archive": "packages/core/test/ctxmux-sdk-archive.test.ts"
+    "native-sdk-archive": "packages/core/test/ctxmux-sdk-archive.test.ts",
+    "terminal-input-receipt": "packages/core/test/current-terminal-prompt.test.ts"
   },
   "coverage": {
     "performance": [
+      "terminal-input-receipt",
       "session-metadata-cas",
       "exact-takeover-recipient-observation",
       "bounded-reading",
@@ -178,6 +180,7 @@
       "input-claim-read-cost"
     ],
     "disk": [
+      "terminal-input-receipt",
       "session-metadata-cas",
       "foreground-human-input-receipts",
       "exact-takeover-recipient-observation",
@@ -217,5 +220,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "7f8b4556019945f74c658b660672dcff79f5f086b6262bd61e5ca22f4f92a6a6"
+  "revision": "efed585f6cb3d5b490bbfe73cb6795ecc92ccaf4533f53dbc25991a9bfb56753"
 }

@@ -50,6 +50,55 @@ async function fixture(kind: 'file' | 'memory') {
 }
 
 for (const kind of ['memory', 'file'] as const) describe(kind + ' original PTY receipts', () => {
+  it('only a scoped receipt can settle across an observation and it preserves the newer row', async () => {
+    const f = await fixture(kind), one = session()
+    try {
+      await f.store.compareAndSwap(null, project(one, record(one, 'original-input', false)))
+      const expected = (await f.store.readMetadata(one.agentSessionId))!
+      const next = project(expected, record(one))
+      const observed = { ...expected, updatedAt: 4, terminalPromptReadiness: {
+        id: 'next-stop', source: 'native-stop' as const, run: one.run, observedAt: 4, outputCursorBytes: 71, readyThroughByte: 73
+      } }
+      await f.store.compareAndSwapMetadata(expected, observed)
+      await expect(f.store.compareAndSwapMetadata(expected, next)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+      const committed = vi.fn()
+      await f.store.compareAndSwapMetadata(expected, next, undefined, undefined, undefined, committed, 'terminal-receipt')
+      const saved = await f.store.readMetadata(one.agentSessionId)
+      expect(saved).toMatchObject({ updatedAt: 4, terminalPromptReadiness: observed.terminalPromptReadiness,
+        terminalPromptSubmission: { submit: { acknowledged: true } } })
+      expect(committed).toHaveBeenCalledWith(saved)
+      expect((await f.read())?.admission?.acknowledged).toBe(true)
+    } finally { await f.close() }
+  })
+
+  it('rejects a receipt from a different input, owner, byte range, Run or restore epoch without touching its neighbour', async () => {
+    const f = await fixture(kind), one = session()
+    const neighbour = { ...session(), agentSessionId: 'neighbour', run: { runId: 'neighbour-run' } }
+    try {
+      await f.store.compareAndSwap(null, project(one, record(one, 'original-input', false)))
+      await f.store.compareAndSwap(null, neighbour)
+      const live = (await f.store.readMetadata(one.agentSessionId))!
+      const other = (await f.store.readMetadata(neighbour.agentSessionId))!
+      const changedRange = structuredClone(live)
+      changedRange.terminalPromptSubmission!.submit.inputByteRange.endByte++
+      const changedRuntime = structuredClone(live)
+      changedRuntime.promptCompletionAdmission!.intent!.ownerInstanceId = 'other-runtime'
+      const wrongRun = { ...one, run: { runId: 'prior-run' } }
+      for (const expected of [
+        project(one, record(one, 'other-input', false)), changedRange, changedRuntime,
+        project(wrongRun, record(wrongRun, 'original-input', false)), { ...live, inputEpoch: 'prior-epoch' },
+        { ...live, hookBindingId: 'other-hook' }, { ...live, hostId: 'other-host' }
+      ]) {
+        await expect(f.store.compareAndSwapMetadata(expected, project(expected, record(expected)), undefined, undefined,
+          undefined, undefined, 'terminal-receipt')).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+      }
+      await f.store.compareAndSwapMetadata(other, { ...other, updatedAt: 9 })
+      expect((await f.store.readMetadata(neighbour.agentSessionId))?.updatedAt).toBe(9)
+      expect(await f.store.readMetadata(one.agentSessionId)).toEqual(live)
+      expect((await f.read())?.admission?.acknowledged).toBe(false)
+    } finally { await f.close() }
+  })
+
   it('retains exact phase ACKs when current cleanup weakens or removes the terminal projection', async () => {
     const f = await fixture(kind), one = session(), original = record(one)
     try {
