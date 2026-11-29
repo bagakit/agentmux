@@ -11,6 +11,8 @@ const mutations: Record<string, [string, string, string]> = {
   facts: ['packages/connectors/src/durable-ingress.ts', 'JSON.stringify(nativeEventFacts(event))', 'JSON.stringify(event)'],
   page: ['packages/connectors/src/adapters/telegram/client.ts', "method === 'getUpdates'", 'false'],
   credentials: ['packages/connectors/src/adapters/telegram/api.ts', '|getManagedBotToken|replaceManagedBotToken', ''],
+  receipt: ['packages/connectors/src/adapters/telegram/publication.ts', 'code === response.status && ', ''],
+  advice: ['packages/connectors/src/adapters/telegram/publication.ts', "receipt.state === 'not-applied' && receipt.reason === 'rate-limited'", 'response.data.ok === false && response.data.error_code === 429'],
   recipient: ['packages/connectors/src/adapters/telegram/publication.ts', 'chat_id: target.chatId', "chat_id: '-999'"]
 }
 const mutation = process.env.TELEGRAM_MUTANT, selected = mutation ? mutations[mutation] : undefined

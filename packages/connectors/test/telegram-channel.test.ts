@@ -3,7 +3,7 @@ import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { ConnectionApiIdentity, ConnectionRecord } from '@agentmux/core/connections'
+import type { ConnectionApiIdentity, ConnectionDelivery, ConnectionRecord } from '@agentmux/core/connections'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
 import * as core from '../../core/src/index.js'
 import { agentPromptCondition } from '../../core/src/agent-prompt-condition.js'
@@ -129,8 +129,7 @@ it('default Telegram registration carries native mentions through durable ingres
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
-it('Telegram compiled CLI discovers the registered native API and configures, checks, binds and inspects the original message through RPC', async () => {
-  const f = await fixture()
+async function connectionCli(f: Awaited<ReturnType<typeof fixture>>) {
   const server = new core.AgentMuxControlServer({ socketPath: join(f.root, 'cli.sock'), connections: f.services.connections, spatialState: f.spatial, coreClients: f.coreClients })
   await server.start(); cleanup.push(() => server.stop())
   vi.stubEnv('AGENTMUX_TEST_OBJECT_CLI', resolve('packages/core/bin/amux'))
@@ -140,6 +139,12 @@ it('Telegram compiled CLI discovers the registered native API and configures, ch
     expect(result.code, result.stderr).toBe(0)
     return JSON.parse(result.stdout).result as T
   }
+  return { cli, run }
+}
+
+it('Telegram compiled CLI discovers the registered native API and configures, checks, binds and inspects the original message through RPC', async () => {
+  const f = await fixture()
+  const { cli, run } = await connectionCli(f)
   const credential = await f.services.secrets.store({ operationId: 'telegram-cli-secret', secret: '102:fixture-token' })
   const connection = { ...telegramConfig, connectionId: 'telegram-cli-bot', application: { ...telegramConfig.application, appId: '102' }, credentialRef: credential.credentialRef }
   expect((await cli<{ connection: ConnectionRecord }>(['connection', 'configure', '--input', '-'], { operationId: 'telegram-cli-configure', expectedRevision: null, connection })).connection.config.application).toEqual(connection.application)
@@ -216,17 +221,83 @@ it('Telegram preserves unsupported native content and the durable cursor through
   expect((await f.services.ingress!.list({ connectionId: telegramConfig.connectionId })).ingresses).toHaveLength(2)
 })
 
-it('Telegram retains a lost send as the same unknown operation across reopen and never guesses absence from the missing Bot API read method', async () => {
+it.each([
+  [503, 429, 'effect-unconfirmed'], [200, 403, 'effect-unconfirmed'], [403, 400, 'effect-unconfirmed'],
+  [429, 403, 'effect-unconfirmed'], [429, '429', 'effect-unconfirmed'], [500, 500, 'effect-unconfirmed'],
+  [400, 400, 'unsupported-format'], [401, 401, 'platform-rejected'], [403, 403, 'platform-rejected'],
+  [404, 404, 'platform-rejected'], [429, 429, 'rate-limited']
+] as const)('Telegram publication requires matching rejection evidence for HTTP %i and Bot API error %j', async (status, code, reason) => {
+  const calls: string[] = [], reportRateLimit = vi.fn()
+  const adapter = new TelegramAdapter({ fetch: async input => {
+    const method = String(input).split('/').at(-1)!
+    calls.push(method)
+    return method === 'getMe' ? Response.json({ ok: true, result: { id: 100, is_bot: true } })
+      : Response.json({ ok: false, error_code: code, parameters: { retry_after: 13 } }, { status })
+  } })
+  cleanup.push(() => adapter.close())
+  const { publication } = adapter
+  const target = { connectionId: telegramConfig.connectionId, application: telegramConfig.application, externalConversationId: '-300' }
+  const prepared = publication.prepare({ operationId: 'original-send', projectionId: 'native-reply', sourceRevision: 'exact',
+    bindingId: 'binding', bindingRevision: 1, target, effect: 'upsert', fragment: { ordinal: 0, count: 1 }, state: 'pending',
+    reference: { hostId: 'local', agentSessionId: 'original-agent', source: { kind: 'ingress', ingressId: 'original' } },
+    payload: { kind: 'speech', phase: 'final', text: 'Native reply.' } })
+  const receipt = await publication.dispatch(prepared, target, telegramCredential, new AbortController().signal, undefined, { readResource: vi.fn(), reportRateLimit })
+  expect(receipt).toEqual({ state: reason === 'effect-unconfirmed' ? 'unknown' : 'not-applied', reason })
+  expect(calls).toEqual(['getMe', 'sendMessage'])
+  expect(reportRateLimit).toHaveBeenCalledTimes(reason === 'rate-limited' ? 1 : 0)
+  if (reason === 'rate-limited') expect(reportRateLimit).toHaveBeenCalledWith({
+    scopeKey: publication.rateLimitScopes(prepared, target).request, observedAt: expect.any(Number), resetSeconds: 13
+  })
+})
+
+async function sendWithFault(fault: 'disconnect' | 'conflict' | 'reject' | 'limit') {
   const f = await fixture()
-  await until(() => expect(f.services.publication!.store.list(f.binding).every(operation => operation.state === 'confirmed')).toBe(true))
-  f.wire.loseNextSend()
-  await appendFile(f.transcript, speech('telegram-unknown-reply', 'Original Telegram unknown reply')); f.services.publication!.refresh()
-  const operation = () => f.services.publication!.store.list(f.binding).find(item => item.payload.kind === 'speech')
-  await until(() => expect(operation()?.state).toBe('unknown'))
-  const frozen = structuredClone(operation()!), count = f.wire.calls.filter(call => call.method === 'sendMessage').length
+  await until(() => {
+    const initial = f.services.publication!.store.list(f.binding)
+    expect(initial.length).toBeGreaterThan(0)
+    expect(initial.every(operation => operation.state === 'confirmed')).toBe(true)
+  })
+  f.wire.faultNextSend(fault)
+  const sentAt = Date.now(), text = 'Original Telegram reply'
+  await appendFile(f.transcript, speech('telegram-reply', text)); f.services.publication!.refresh()
+  const speeches = () => f.services.publication!.store.list(f.binding).filter(item => item.payload.kind === 'speech')
+  const sends = () => f.wire.calls.filter(call => call.method === 'sendMessage' && call.body.text.includes(text))
+  const state = fault === 'limit' || fault === 'reject' ? 'not-applied' : 'unknown'
+  await until(() => expect(speeches().map(item => item.state)).toEqual([state]))
+  const frozen = structuredClone(speeches()[0]!), { operationId } = frozen
+  expect([...f.wire.messages.values()].filter(message => message.text?.includes(text))).toHaveLength(state === 'unknown' ? 1 : 0)
   await f.restart(); f.services.publication!.refresh()
-  expect(operation()).toEqual(frozen)
-  expect(f.wire.calls.filter(call => call.method === 'sendMessage')).toHaveLength(count)
+  const { cli } = await connectionCli(f)
+  const { delivery } = await cli<{ delivery: ConnectionDelivery }>(['connection', 'delivery', 'inspect', '--operation-id', operationId])
+  expect(delivery).toMatchObject({ operationId, state, target: { externalConversationId: '-300' } })
+  expect(delivery.lastContinuation).toBeUndefined()
+  expect(f.services.publication!.store.inspect(operationId)).toEqual(frozen)
+  expect(sends()).toHaveLength(1)
+  return { f, sentAt, frozen, delivery, speeches, sends }
+}
+
+it.each(['reject', 'limit'] as const)('Telegram publication keeps the original retry source after confirmed %s', async fault => {
+  const { delivery, sentAt } = await sendWithFault(fault)
+  expect(delivery.retrySource).toEqual({ kind: 'message', attempt: 1 })
+  if (fault === 'limit') {
+    expect(delivery).toMatchObject({ reason: 'rate-limited', wait: { reason: 'rate-limit', basis: 'native' } })
+    expect(delivery.wait!.notBefore).toBeGreaterThanOrEqual(sentAt + 60_000)
+  } else {
+    expect(delivery.reason).toBe('platform-rejected')
+    expect(delivery.wait).toBeUndefined()
+  }
+})
+
+it.each(['disconnect', 'conflict'] as const)('Telegram retains a lost send as the same unknown operation across reopen after %s', async fault => {
+  const { f, frozen, delivery, speeches, sends } = await sendWithFault(fault), { operationId } = frozen
+  expect(delivery.reason).toBe('effect-unconfirmed')
+  expect(delivery.retrySource).toBeUndefined()
+  expect(delivery.wait).toBeUndefined()
+  await expect(f.services.publication!.retry({ operationId, source: { kind: 'message', attempt: 1 } }, context)).rejects.toMatchObject({ code: 'PUBLICATION_RETRY_UNCONFIRMED' })
+  await appendFile(f.transcript, speech('telegram-independent', 'Independent Telegram reply')); f.services.publication!.refresh()
+  await until(() => expect(speeches().find(item => item.operationId !== operationId)?.state).toBe('confirmed'))
+  expect(f.services.publication!.store.inspect(operationId)).toEqual(frozen)
+  expect(sends()).toHaveLength(1)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 

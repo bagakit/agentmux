@@ -9,7 +9,8 @@ export async function telegramTransport() {
   const updateOwners = new Map<number, number>()
   const batchBytes: number[] = []
   const waiting = new Map<ServerResponse, () => void>()
-  let updateId = 10, messageId = 700, changedBotId: number | undefined, webhook = false, loseSend = false, identityStatus = 200, pollsPaused = false
+  let updateId = 10, messageId = 700, changedBotId: number | undefined, webhook = false, identityStatus = 200, pollsPaused = false
+  let sendFault: 'disconnect' | 'conflict' | 'reject' | 'limit' | undefined
   const bot = (nativeBotId = 100) => ({ id: changedBotId ?? nativeBotId, is_bot: true, first_name: 'Original Telegram bot', username: 'original_bot', can_read_all_group_messages: true })
   const reply = (response: ServerResponse, status: number, value: unknown) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)) }
   const server = createServer(async (request, response) => {
@@ -45,6 +46,10 @@ export async function telegramTransport() {
       return reply(response, 200, { ok: true, result: true })
     }
     if (method === 'sendMessage' || method === 'editMessageText') {
+      const fault = method === 'sendMessage' ? sendFault : undefined
+      if (fault) sendFault = undefined
+      if (fault === 'reject') return reply(response, 403, { ok: false, error_code: 403 })
+      if (fault === 'limit') return reply(response, 429, { ok: false, error_code: 429, parameters: { retry_after: 60 } })
       if (typeof body.text !== 'string' || !body.text.length || body.text.length > 4096) return reply(response, 400, { ok: false, error_code: 400 })
       const original = messages.get(originalKey)
       if (method === 'editMessageText' && !original) return reply(response, 400, { ok: false, error_code: 400 })
@@ -55,7 +60,8 @@ export async function telegramTransport() {
         ...(parent ? { reply_to_message: parent } : {}), ...(mention ? { entities: [{ type: 'text_mention', offset: 0, length: 1, user: { id: Number(mention), is_bot: false } }] } : {}),
         ...(body.message_thread_id === undefined ? {} : { message_thread_id: body.message_thread_id }) }
       messages.set(chatId + ':' + result.message_id, result)
-      if (loseSend && method === 'sendMessage') { loseSend = false; request.socket.destroy(); return }
+      if (fault === 'disconnect') { request.socket.destroy(); return }
+      if (fault === 'conflict') return reply(response, 503, { ok: false, error_code: 429, parameters: { retry_after: 60 } })
       return reply(response, 200, { ok: true, result })
     }
     return reply(response, 404, { ok: false, error_code: 404 })
@@ -74,7 +80,8 @@ export async function telegramTransport() {
     pausePolls() { pollsPaused = true },
     resumePolls() { pollsPaused = false; for (const flush of [...waiting.values()]) flush() },
     identityStatus(status: number) { identityStatus = status },
-    webhook(active: boolean) { webhook = active }, changeBot(id: number) { changedBotId = id }, loseNextSend() { loseSend = true },
+    webhook(active: boolean) { webhook = active }, changeBot(id: number) { changedBotId = id },
+    faultNextSend(fault: NonNullable<typeof sendFault>) { sendFault = fault },
     async close() { for (const response of waiting.keys()) response.destroy(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
   }
 }
