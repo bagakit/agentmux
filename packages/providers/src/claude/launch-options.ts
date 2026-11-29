@@ -49,8 +49,19 @@ export const CLAUDE_LAUNCH_OPTIONS = [
   }
 ] as const
 
-/** Native single-value options shared by launch readers; values remain opaque data. */
-export const claudeLaunchValueOptions = new Set(['--model', '--permission-mode', '--settings', '--setting-sources', '--system-prompt', '--system-prompt-file', '--append-system-prompt', '--append-system-prompt-file', '--agent', '--agents', '--resume', '-r', '--session-id', '--effort', '--output-format', '--input-format', '--max-turns', '--max-budget-usd', '--add-dir', '--plugin-dir', '--plugin-url'])
+/**
+ * Only required values can hide a following option. For a list the first value is
+ * required, subsequent non-options are already opaque to option readers. Optional
+ * arguments such as --resume [value] leave the next option visible.
+ */
+export const claudeLaunchValueOptions = new Set([
+  '--model', '--fallback-model', '--permission-mode', '--permission-prompts', '--settings', '--setting-sources',
+  '--system-prompt', '--system-prompt-file', '--system-prompt-snapshot', '--append-system-prompt', '--append-system-prompt-file',
+  '--agent', '--agents', '--session-id', '--name', '-n', '--debug-file', '--effort', '--output-format', '--input-format',
+  '--max-turns', '--max-budget-usd', '--autocompact', '--environment', '--json-schema', '--remote-control-session-name-prefix',
+  '--plugin-dir', '--plugin-url', '--add-dir', '--betas', '--file', '--mcp-config', '--tools',
+  '--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools'
+])
 
 /** Native Claude safe-mode environment values; unrelated nonempty values do not enable it. */
 export function claudeSafeModeEnvironmentEnabled(env: Readonly<NodeJS.ProcessEnv>): boolean {

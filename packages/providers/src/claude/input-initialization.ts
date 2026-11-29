@@ -36,6 +36,12 @@ function authenticationArgs(original: readonly string[]): string[] | undefined {
     // Safe mode also changes which native configuration is active.
     if (arg === '--safe-mode') { selected.push(arg); continue }
     const at = arg.indexOf('='), name = at < 0 ? arg : arg.slice(0, at)
+    // Unlike Hook option readers, this probe must also distinguish a positional
+    // resume target from a saved prompt. Neither belongs in the auth invocation.
+    if (name === '--resume' || name === '-r') {
+      if (at < 0 && original[i + 1] !== undefined && !original[i + 1]!.startsWith('-')) i++
+      continue
+    }
     if (name === '--mcp-config') {
       if (at >= 0) continue
       const start = ++i
