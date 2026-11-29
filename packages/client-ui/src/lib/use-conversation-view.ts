@@ -51,6 +51,11 @@ type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: Co
 type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; settledReads: number; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: { kind: Operation; retry?: ReadIntent | null } | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
 const empty = (): ViewState => ({ snapshot: null, loading: false, settledReads: 0, operation: null, sourceRead: null, error: null, errorOperation: null, sourceError: null, observationError: null, held: false, historical: false, newerAvailable: false })
 const errorOf = (error: unknown) => error instanceof Error ? error : new Error(String(error))
+
+function pageCursor(snapshot: ConversationWindowSnapshot | null, direction: 'older' | 'newer', directional?: boolean) {
+  return directional ? conversationDirectionCursor(snapshot, direction) : snapshot?.window.navigation[direction]
+}
+
 /** Cancellation settles the owned opening even when transport returns its handle later. */
 function awaitObservation(observed: Promise<ConversationObservationHandle>, signal: AbortSignal): Promise<ConversationObservationHandle> {
   return new Promise((resolve, reject) => {
@@ -534,7 +539,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
         if (kind === 'changes' && canYieldBackfill()) return read('reopen', {}, false, { background: true })
         deferred(kind, 'in-flight'); return current.inFlight
       }
-      if (kind !== 'latest' && !current.snapshot || kind === 'older' && !current.snapshot?.window.navigation.older || kind === 'newer' && !current.snapshot?.window.navigation.newer) return Promise.resolve()
+      // Cancelling a held navigation restores the displayed window and its cursors.
+      const continuation = kind === 'changes' || kind === 'resume' ? current.pending?.admission && current.pending : null
+      if (!continuation) current.pending?.admission?.cancel()
+      const direction = kind === 'older' || kind === 'newer' ? kind : undefined
+      const adjacent = direction && pageCursor(current.snapshot, direction, readOptions.directional)
+      if ((kind !== 'latest' && !current.snapshot) || (direction && !adjacent)) return Promise.resolve()
       if (kind !== 'changes' && kind !== 'resume' && !readOptions.background && !readOptions.sourceSupplement?.discovery) current.intent++
       // An explicit navigation replaces only the related read, never its Run or
       // accepted frame. A late superseded reply cannot bind or commit a window.
@@ -545,8 +555,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         current.attempt.superseded = true
         note({ phase: 'read-superseded', attemptId: current.attempt.id, operation: current.attempt.operation, reason: 'navigation' })
       }
-      const continuation = kind === 'changes' || kind === 'resume' ? current.pending?.admission && current.pending : null
-      if (!continuation) { current.pending?.admission?.cancel(); current.request?.abort() }
+      if (!continuation) current.request?.abort()
       if (current.timer) { clearTimeout(current.timer); current.timer = null }
       const requestController = new AbortController(), requestSignal = requestController.signal
       current.request = requestController
@@ -575,9 +584,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
       // This consumer assembles a complete bounded frame before committing it.
       // Use the existing wire budget instead of fragmenting it into CLI-sized pages.
       const limit = options.limit ?? 100
-      const direction = kind === 'older' || kind === 'newer' ? kind : undefined
-      const adjacent = direction && (readOptions.directional ? conversationDirectionCursor(prior, direction) : prior?.window.navigation[direction])
-      const request: ConversationTimelineReadInput = { ...ref, ...(!selection.record && !selection.anchor && !(kind === 'resume' && prior?.window.anchor) ? { processDetails } : {}), limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
+      // A continuation keeps the accepted representation. Record and anchor reads
+      // omit processDetails, which is itself part of their cursor contract.
+      const opening = kind === 'reopen' || kind === 'latest' && !retainedLatest
+      const details = opening ? (selection.record || selection.anchor ? undefined : processDetails) : prior?.processDetails
+      const representation = details ? { processDetails: details } : {}
+      const request: ConversationTimelineReadInput = { ...ref, ...representation, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
         ...((kind === 'latest' || kind === 'reopen') && inputProjection && !selection.record && !selection.anchor ? { inputProjection } : {}),
         ...((kind === 'latest' || kind === 'reopen') && retainLatest && !retainedLatest && !selection.record && !selection.anchor ? { retainLatest } : {}),
         ...wireSelection, ...(retainedLatest ? { cursor: retainedLatest } : (kind === 'reopen' || latestOfAcceptedSource) && originalNative?.kind === 'native'
@@ -587,7 +599,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         ...(adjacent ? { cursor: requestRelativeConversationView(adjacent) } : {}) }
       const change: ConversationChangesInput | null = kind === 'changes' && prior && !openingCursor ? {
         ...(liveSource ? { source: liveSource } : {}),
-        ...ref, ...(prior.processDetails ? { processDetails: prior.processDetails } : {}), checkpoint: prior.window.checkpoint, view: requestRelativeConversationView(prior.window.view!), limit, maxBytes: CONVERSATION_MAX_READ_BYTES
+        ...ref, ...representation, checkpoint: prior.window.checkpoint, view: requestRelativeConversationView(prior.window.view!), limit, maxBytes: CONVERSATION_MAX_READ_BYTES
       } : null
       // Full catch-up can reuse a sibling's previous coverage. Only a direct
       // read from the original cut can settle this exact pre-existing failure.
@@ -698,7 +710,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             // Earlier can adopt a backfill between pages. Keep the in-flight page and use the current intent for each continuation.
             const scheduling = (kind === 'older' ? attempt.background : readOptions.background) ? { background: true as const } : {}
             const page = recovery === 'replay' ? await client.readAgentConversation({ ...ref, ...scheduling, view: replayView!, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
-              ...(prior?.processDetails ? { processDetails: prior.processDetails } : {}), ...(cursor ? { cursor } : {}) }, options)
+              ...representation, ...(cursor ? { cursor } : {}) }, options)
               : change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } :
                 readOptions.refreshSources ? { refreshSources: true } : {}) }, options)
               : await client.readAgentConversation({ ...request, ...scheduling, ...(cursor ? { cursor, limit } : {}) }, options)
@@ -741,7 +753,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
               const replay = result.snapshot
               if (!prior || replay.window.id !== prior.window.id || replay.window.revision <= prior.window.revision || !continuesOriginalScope(prior, replay, true))
                 throw Object.assign(new Error('The original view did not supply a newer frame for this reading position.'), { code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
-              const next = direction && (readOptions.directional ? conversationDirectionCursor(replay, direction) : replay.window.navigation[direction])
+              const next = direction && pageCursor(replay, direction, readOptions.directional)
               if (next) {
                 base = replay; request.cursor = requestRelativeConversationView(next)
                 recovery = 'continue'; sourceCursor = undefined
@@ -891,13 +903,26 @@ export function useConversationView(client: ConversationViewClient | null, refer
             conversationSourceKey(coverage.source) === conversationSourceKey(liveSource) && coverage.current === 'unavailable')))
             sourceRetry.current = { client, key, kind, selection }
           setState(value => {
-            // The exact full-window recovery resolves its relative base failure.
-            const recoveredBase = kind === 'resume' && (value.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_BASE_MISMATCH'
-            return { ...value, ...(current.held ? {} : { snapshot: complete, historical: frame.historical, sourceError }), held: current.held,
+            const next = { ...value, held: current.held,
+              ...(current.held ? {} : { snapshot: complete, historical: frame.historical, sourceError }),
               ...(resolvedNotice && value.observationError === resolvedNotice ? { observationError: null } : {}),
-              ...(current.held && sourceError ? { error: sourceError, errorOperation: { kind } }
-                : sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation?.kind === kind || recoveredBase ? { error: null, errorOperation: null } : {}),
               newerAvailable: kind === 'latest' || kind === 'changes' && !more && !current.held && !current.historical ? false : value.newerAvailable }
+
+            // A live frame can advance the cursor without resolving the user's failed page read.
+            const retry = value.errorOperation?.retry
+            const pageRetry = retry?.kind === 'older' || retry?.kind === 'newer' ? retry.kind : null
+            if (pageRetry && (kind === 'changes' || kind === 'resume') && value.snapshot?.window.id === frame.snapshot.window.id &&
+              pageCursor(frame.snapshot, pageRetry, retry?.directional)) return next
+
+            const recoveredBase = kind === 'resume' && (value.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_BASE_MISMATCH'
+            if (current.held && sourceError) {
+              next.error = sourceError
+              next.errorOperation = { kind }
+            } else if (pageRetry || sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation?.kind === kind || recoveredBase) {
+              next.error = null
+              next.errorOperation = null
+            }
+            return next
           })
           // An opening returns a frozen first page. Once admitted, close the
           // gap on the same watch, or let the next binding do so at install.
