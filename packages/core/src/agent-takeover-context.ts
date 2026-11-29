@@ -36,10 +36,10 @@ export function agentSourceContextNote(source: AgentTakeoverContextSource, conte
 }
 
 export function agentTakeoverInput(source: AgentTakeoverContextSource, contextHostId: string | null = 'local', page?: unknown,
-  mote?: { spaceId: string; zoneId: string }) {
+  mote?: { spaceId: string; zoneId: string; task?: 'initialize' | 'integrate' }) {
   const takeover = getAmuxProtocolTemplate('agent-source', 'takeover')
   return {
-    prompt: mote ? takeover + '\n\n' + renderAmuxProtocol('mote-promotion', 'initialize', { space: mote.spaceId, zone: mote.zoneId }) : takeover,
+    prompt: mote ? takeover + '\n\n' + renderAmuxProtocol('mote-promotion', mote.task ?? 'initialize', { space: mote.spaceId, zone: mote.zoneId }) : takeover,
     agentMuxNote: agentSourceContextNote(source, contextHostId, page)
   }
 }

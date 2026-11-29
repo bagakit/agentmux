@@ -779,6 +779,10 @@ export class AgentMuxRpcService {
     // Resolve exactly as the final original allocator, including zone-only and empty-Region targets.
     const located = spatialDestination(spatialCatalog(state.graph), request.destination, { tabId: mintObjectId(), regionId: mintObjectId() }, state.graph.layouts)
     const destination = takeoverDestinationOrganization(state.graph, located.address, current.runtimeId)
+    const nature = agentTakeoverNature(organization, destination)
+    // A shared Zone can be displayed under another Space. Use the same original Mote as the frozen relation.
+    const mote = request.moteMain?.target ?? (nature === 'promotion' && destination && located.address.zoneId
+      ? { spaceId: destination.reference.spaceId, zoneId: located.address.zoneId, task: 'integrate' as const } : undefined)
     let contextPage: unknown, diagnostic = 'Read the original complete context through its exact owner.'
     const sameCore = (request.content.agentTarget?.runtimeId ?? current.runtimeId) === identity.runtimeId
     if (!sameCore) try { contextPage = origin.agentSessionId
@@ -786,9 +790,9 @@ export class AgentMuxRpcService {
       : await this.call('agent.native.history', { hostId: origin.hostId, executorId: origin.executorId!, source: origin.nativeSource!, limit: 100 }, context) }
     catch (cause) { diagnostic = 'Original context observation is unavailable: ' + String(cause) }
     const input = agentTakeoverInput({ hostId: origin.hostId, agentSessionId: origin.agentSessionId, nativeSource: origin.nativeSource,
-      executorId: metadata.executorId, diagnostic }, sameCore ? 'local' : null, contextPage, request.moteMain?.target)
+      executorId: metadata.executorId, diagnostic }, sameCore ? 'local' : null, contextPage, mote)
     context.agentTakeover = { requestId: request.requestId, requestDigest, ...input, preparation: { source: { hostId: origin.hostId, runtimeId: identity.runtimeId, agentSessionId: origin.agentSessionId ?? null, ...(origin.closeOperationId ? { closeOperationId: origin.closeOperationId } : {}), ...(origin.automationOperationId ? { automationOperationId: origin.automationOperationId } : {}), ...(origin.nativeSource ? { nativeSource: origin.nativeSource } : {}), ...(origin.executorId ? { executorId: origin.executorId } : {}), run: session?.run ?? null, organization, ...(organizationIssue ? { organizationIssue } : {}) },
-      destination: { owner: { runtimeId: current.runtimeId }, organization: destination }, nature: agentTakeoverNature(organization, destination) } }
+      destination: { owner: { runtimeId: current.runtimeId }, organization: destination }, nature } }
   }
 
   /** Follow-up effects use the frozen handoff; inspection can read each receipt without advancing it. */

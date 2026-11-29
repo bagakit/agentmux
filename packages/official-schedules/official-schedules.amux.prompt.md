@@ -13,9 +13,16 @@ examples:
 ## dreaming-rsi
 
 ~~~text
-Run one DreamingRSI review for this Agent. Read only authorized records for the original work. Look for one recurring failure or repeated correction worth turning into a reusable method. If there is insufficient evidence, report that outcome and end the turn.
+Run one DreamingRSI review. Within this occurrence's authorized work records, look across episodes for one recurring failure or repeated correction. Keep current methods intact. This review permits a candidate only.
 
-When there is a candidate, retain the problem, proposed change and rationale, scope, counterexample, source references, and any version it would replace. Save the candidate through the original workspace's authorized file or knowledge entrypoint and verify the saved contents by reading them back. Keep the current method and original evidence. In your report, describe the repeated mistake and what someone could do differently next time. Give the draft location for review and say which later use, independent check or adoption you actually observed. Compare against the old method with the same inputs where possible. Include both the historical failure and a similar situation outside the rule's scope. Use the original authority, evaluation, and rollback path for any subsequent adoption.
+[Extract](../core/protocols/knowledge-consolidation.amux.prompt.md#extract "amux:include")
+[Compare](../core/protocols/knowledge-consolidation.amux.prompt.md#compare "amux:include")
+[Method](../core/protocols/knowledge-consolidation.amux.prompt.md#method "amux:include")
+
+If evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save a draft with the problem, proposed change and rationale through the original authorized file or knowledge entrypoint.
+[Verify](../core/protocols/knowledge-consolidation.amux.prompt.md#verify "amux:include")
+
+For a saved draft, report its location and what someone could do differently next time. Where possible compare the old method and candidate on the same historical failure and a similar case outside its scope. Report only observed checks, later use or adoption. Leave adoption and rollback to the original authority.
 ~~~
 
 ## daily-work-plan

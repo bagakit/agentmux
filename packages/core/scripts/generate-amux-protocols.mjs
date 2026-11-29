@@ -15,6 +15,7 @@ const entries = (await Promise.all([directory, official].map(async folder =>
 if (!entries.length) throw new Error('No AMUX protocol templates found.')
 
 const definitions = {}, templates = {}, parameters = {}, examples = {}
+const sources = new Map()
 const literal = value => JSON.stringify(value, null, 2)
 for (const { entry, url } of entries) {
   const id = entry.name.slice(0, -suffix.length)
@@ -40,6 +41,27 @@ for (const { entry, url } of entries) {
   if (!Object.keys(members).length) throw new Error('No AMUX text variants: ' + id)
   templates[id] = members
   parameters[id] = slots
+  sources.set(url.href, { id, url, samples })
+}
+
+// Like guide includes, resolve only registered, parameter-free prompt text. Never
+// interpret links inside runtime arguments (history, user text or approved drafts).
+function expand(source, variant, stack = []) {
+  const key = source.id + '/' + variant
+  if (stack.includes(key)) throw new Error('Cyclic AMUX include: ' + [...stack, key].join(' -> '))
+  const text = templates[source.id][variant].replace(/\[[^\]\n]+\]\(([^\s)#]+)#([a-z][a-z0-9-]*) "amux:include"\)/gu, (_, path, name) => {
+    const target = sources.get(new URL(path, source.url).href)
+    if (!target || parameters[target.id][name]?.length !== 0) throw new Error('Invalid AMUX include in ' + key + ': ' + path + '#' + name)
+    return expand(target, name, [...stack, key])
+  })
+  if (text.includes('"amux:include')) throw new Error('Unresolved AMUX include in ' + key)
+  return text
+}
+
+for (const source of sources.values()) {
+  const { id, samples } = source
+  const members = templates[id], slots = parameters[id]
+  for (const variant of Object.keys(members)) members[variant] = expand(source, variant)
   if (!Array.isArray(samples) || !samples.length) throw new Error('AMUX examples are required: ' + id)
   examples[id] = samples.map(({ label, template, parameters: values = {}, after = '' }) => {
     if (typeof label !== 'string' || !Object.hasOwn(members, template) || typeof after !== 'string' ||

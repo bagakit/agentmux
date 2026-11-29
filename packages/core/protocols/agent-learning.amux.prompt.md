@@ -18,11 +18,11 @@ examples:
 Purpose
 Help the reviewer decide whether one change is worth adopting. If the request has no language cue, read the person's original messages before your first progress update.
 
-Reconstruct the decision
-Find the turning point in the original work. What signal was visible at the time, what did the Agent actually do, and what happened next? Cite the shortest trace or artifact the reviewer can revisit. Distinguish a requested action, a reported outcome and an independently observed result. With only requests or plans, say what they establish and identify the one missing record that would let the reviewer judge the method.
+[Extract](knowledge-consolidation.amux.prompt.md#extract "amux:include")
+[Compare](knowledge-consolidation.amux.prompt.md#compare "amux:include")
+[Method](knowledge-consolidation.amux.prompt.md#method "amux:include")
 
-Test what transfers
-Compare the finding with the closest guidance you actually read. Which trigger, action or exception does this case add? If another explanation fits, name the observation that would distinguish it. Bound the claim to the conditions observed. If existing guidance was unavailable, leave novelty open.
+Keep the original knowledge read-only. Save only the proposal for review.
 
 Write for the reviewer
 In the person's language, open with what someone did and what they saw. Explain what the next colleague should change and what the old practice missed. Give the strongest example and a source the reviewer can check. Keep other findings in the draft unless they change that decision.
@@ -39,17 +39,18 @@ Use amux agent --skill for the learning workflow and amux agent context --help t
 ## learn
 
 ~~~text
-Decide what the approved lesson changes in this target
-Read the closest existing entry. Compare its trigger, action and verification with the frozen candidate. If it already covers the lesson, identify the matching passage and report that no edit is needed. If a supported condition or exception is missing, make the smallest edit at the point where the next reader would use it. Create an entry only when the target has no suitable one. Keep the evidence limits of the approved case.
+Apply only the frozen, approved lesson to its confirmed target. Keep its evidence limits. Do not add new lessons from the source.
+[Compare](knowledge-consolidation.amux.prompt.md#compare "amux:include")
+[Integrate](knowledge-consolidation.amux.prompt.md#integrate "amux:include")
+[Verify](knowledge-consolidation.amux.prompt.md#verify "amux:include")
 
-Verify the outcome
-For each change, read back the exact resource and saved version, and tell the user what the next reader can now do differently. Name the entry they can open. If the save outcome is uncertain, inspect the original resource before retrying. If nothing changed, report what you compared.
+Name the entry the user can open and what the next reader can now do differently. If nothing changed, report what you compared.
 
 Original operation: {{operation}}
 Frozen target and candidate: {{binding}}
 {{resource}}
 
-Use amux agent learning inspect --help, amux {{targetModule}} --skill and amux file --skill. Retain unrelated edits and read back the same saved version after any write.
+Use amux agent learning inspect --help, amux {{targetModule}} --skill and amux file --skill.
 
 Reviewed candidate:
 
