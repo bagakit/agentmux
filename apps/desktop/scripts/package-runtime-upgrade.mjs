@@ -408,7 +408,7 @@ async function inspectColdStore(selected, directory, temporary, label, runtimeId
         fail(run.id === summary.id && !runs.has(run.id) && ['exited', 'interrupted'].includes(run.state.type) &&
           run.latest_output_bytes === run.durable_output_bytes && run.first_available_byte <= run.durable_output_bytes,
         'The original Runtime has an active or unsettled Run.')
-        runs.set(run.id, { id: run.id, state: run.state.type, first: run.first_available_byte,
+        runs.set(run.id, { id: run.id, state: run.state, first: run.first_available_byte,
           published: run.latest_output_bytes, committed: run.durable_output_bytes,
           ...(replay && run.durable_output_bytes > run.first_available_byte
             ? { replaySha256: await replay(run) } : {}) })
@@ -459,7 +459,9 @@ export async function prepareColdRuntimeRepair(appPath, _homeDirectory, runtimeE
       schema: 'agentmux.cold-runtime-conversion.v1',
       source: { runtimeId: source.runtimeId, verifier: 'ctxmux.convert-state', stateSha256: sourceSeal },
       target: { runtimeId: source.runtimeId, manifestSha256: candidate.manifestSha256, stateSha256: targetSeal, stateDirectory: converted },
-      conversion, runs
+      conversion,
+      // The review lists lifecycle categories. Verification compares the SDK outcomes directly.
+      runs: runs.map(run => ({ ...run, state: run.state.type }))
     } })
     await writeFile(reviewFile, text, { flag: 'wx', mode: 0o600, flush: true })
     prepared = true
@@ -1011,12 +1013,12 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
       }
       const originalRuns = await inspectColdStore(nativeSource ? candidate : old, reference, temporary, 'old', runtimeId, true)
       const convertedRuns = await inspectColdStore(candidate, target, temporary, 'new', runtimeId, true)
-      fail(JSON.stringify(originalRuns) === JSON.stringify(convertedRuns),
-        'The converted Native Run inventory or retained replay differs from the original cold Runtime.')
+      fail(isDeepStrictEqual(originalRuns, convertedRuns),
+        'The converted Native Run inventory, outcome or retained replay differs from the original cold Runtime.')
       const reviewed = new Map(coldConversion.runs.map(run => [run.id, run]))
       fail(reviewed.size === originalRuns.length && originalRuns.every(run => {
         const expected = reviewed.get(run.id)
-        return expected && expected.state === run.state && expected.published === run.published &&
+        return expected && expected.state === run.state.type && expected.published === run.published &&
           expected.committed === run.committed && (expected.first === undefined || expected.first === run.first)
       }), 'The cold review does not account for the complete original Native Run inventory.')
       return originalRuns
@@ -1225,10 +1227,10 @@ export async function confirmColdRuntimeConversion(plan, currentApp) {
     const client = new CtxmuxClient({ socketPath: candidate.socketPath, expectedRuntimeIdentity: runtime })
     for (const expected of plan.originalRuns) {
       const run = await read('converted status', { runId: expected.id }, () => client.status(expected.id))
-      fail(run.id === expected.id && run.state.type === expected.state &&
+      fail(run.id === expected.id && isDeepStrictEqual(run.state, expected.state) &&
         run.first_available_byte === expected.first &&
         run.latest_output_bytes === expected.published && run.durable_output_bytes === expected.committed,
-      'An original Run or its confirmed output position differs after cold conversion.')
+      'An original Run outcome or its confirmed output position differs after cold conversion.')
     }
     assertServingOwner(owner, await processOwner(candidate.socketPath, candidate))
     return { runtimeId: runtime.runtimeId, daemonInstanceId: runtime.daemonInstanceId,
