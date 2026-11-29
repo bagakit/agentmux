@@ -903,8 +903,11 @@ it('logical main exact-condition input returns its original record without fabri
   expect(await f.rpc.call('space.mote.dialogue.input.submit',{target:f.target,expectedRoleRevision:main.roleRevision!,input})).toEqual(result)
   expect(write).toHaveBeenCalledTimes(writes)
   await f.submit('original-native-record')
-  const native=await f.client.inspectAgentPromptSubmission(f.key('original-native-record'))
-  expect(agentPromptSubmissionOutcome(native)).toBe('admitted')
+  const native = await vi.waitFor(async () => {
+    const record = await f.client.inspectAgentPromptSubmission(f.key('original-native-record'))
+    expect(agentPromptSubmissionOutcome(record)).toBe('admitted')
+    return record
+  }, { timeout: 15_000 })
   const unknown=structuredClone(native!),notApplied=structuredClone(native!)
   if(unknown.admission?.transport!=='native'||notApplied.admission?.transport!=='native')throw Error('Actual native admission fixture did not execute')
   unknown.admission.acknowledged=false;unknown.admission.native.outcome='unknown'

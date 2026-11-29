@@ -90,7 +90,7 @@ describe('compiled object discovery through the actual public service and origin
     expect(seen[0]).toMatchObject({ operation: 'inspect.client' })
   })
 
-  it('preserves exact Region/Tab debugging facts and rejects ambiguous self aliases, while keeping unavailable presentation separate', async () => {
+  it('preserves exact Region/Tab facts and resolves self only for the authenticated caller, while keeping unavailable presentation separate', async () => {
     await server.stop()
     const capability = issueAgentCapability(), storePath = join(root, 'sessions.json')
     const store = new AgentMuxFileAgentSessionStore(storePath)
@@ -128,11 +128,11 @@ describe('compiled object discovery through the actual public service and origin
         expect(JSON.parse(reply.stdout).result.presentation[flag.slice(2)]).toEqual(expected)
       }
       const self = await runCompiledObjectCli(['space', 'inspect', '--region', 'self'], managed)
-      expect(self.code).toBe(1)
-      expect(JSON.parse(self.stderr).error.code).toBe('INVALID_CONTROL_REQUEST')
+      expect(self.code, self.stderr).toBe(0)
+      expect(JSON.parse(self.stdout).result.presentation.region).toEqual(region)
       const unmanaged = await run(['space', 'inspect', '--region', 'self'])
       expect(unmanaged.code).toBe(1)
-      expect(JSON.parse(unmanaged.stderr).error.code).toBe('INVALID_CONTROL_REQUEST')
+      expect(JSON.parse(unmanaged.stderr).error.code).toBe('MANAGED_AGENT_CONTEXT_REQUIRED')
       viewFailure = 'CONTROL_UNAVAILABLE'
       const unknown = await run(['space', 'inspect', '--region', 'R'])
       expect(unknown.code, unknown.stderr).toBe(0)

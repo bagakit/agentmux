@@ -51,15 +51,14 @@ async function fixture(options: { mainHostId?: string; restoredUnknown?: boolean
     async () => { throw Error('A read must not dispatch automatic input') }, () => 100000, runtime.observeContinuousProgress, runtime)
   if (options.restoredUnknown) {
     const previous = newManager()
-    let retained!: import('../../../packages/core/src/continuous-progress-scheduler.js').ContinuousProgressLoop
+    await previous.start()
     try {
       const { schedule } = await previous.call('schedule.create', { target: { hostId: mainHostId, agentSessionId: mainSessionId, providerId: 'codex', workspacePath: remote?.root ?? f.root },
         operationId: 'retained-original-arrangement', everyMs: 60000, prompt: 'Original private retained work' }, { principal: { kind: 'user', id: 'private-original-owner' } })
       const paused = await previous.call('schedule.pause', { scheduleId: schedule.loopId, expectedRevision: schedule.revision!, operationId: 'retained-original-pause' }, { principal: { kind: 'user', id: 'private-original-owner' } })
       // A retained unknown is fixture data at its original durable owner, never inferred from the display text.
-      retained = { ...paused.schedule, lastOutcome: 'unknown' }
+      await scheduleStore.save([{ ...paused.schedule, lastOutcome: 'unknown' }])
     } finally { await previous.stop() }
-    await scheduleStore.save([retained])
   }
   const schedules = newManager()
   await schedules.start(); closes.push(() => schedules.stop())

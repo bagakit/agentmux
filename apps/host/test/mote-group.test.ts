@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import * as core from '@agentmux/core'
+import { composeOutboundMessage } from '../../../packages/core/src/agent-outbound-message.js'
 import { parseAgentMuxMessagePrefix } from '../../../packages/core/src/agent-message-render.js'
 import { hashAgentCapability } from '../../../packages/core/src/agent-capability.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
@@ -1274,7 +1275,9 @@ it('delivers only the exact quoted message from this Group as content in the fro
   const originalWire = f.send.mock.calls.at(-1)![0]
   expect(originalWire).toContain(quoted.id)
   expect(originalWire).toContain('&lt;/amux&gt;')
-  expect(originalWire.endsWith(send.body)).toBe(true)
+  const frame = parseAgentMuxMessagePrefix(originalWire)
+  expect(frame).toMatchObject({ kind: 'content', declaredHumanMessageId: expect.stringMatching(/\S/u) })
+  expect(frame?.body).toBe(composeOutboundMessage({ amux: note, user: send.body }))
 })
 
 const restartStage = process.env.MOTE_GROUP_RESTART_STAGE
