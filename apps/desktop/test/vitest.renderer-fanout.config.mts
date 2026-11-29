@@ -19,7 +19,7 @@ const mutations = {
  'fingerprint-no-cache': ['apps/desktop/src/renderer/src/lib/use-service-notices.ts', 'if (known && facts.length === known.facts.length && facts.every((fact, index) => fact === known.facts[index]))', 'if (known && false && facts.length === known.facts.length && facts.every((fact, index) => fact === known.facts[index]))', 1],
  'index-no-cache': ['apps/desktop/src/renderer/src/lib/session-presentation.ts', 'let index = sessionIndexes.get(sessions)', 'let index = undefined as ReadonlyMap<string, SessionSnapshot> | undefined', 1],
  'surface-body-memo': ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'const SurfaceContentBody = memo(function SurfaceContentBody(', 'const SurfaceContentBody = (function SurfaceContentBody(', 1],
- 'tab-sort-order': ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'const tabNavigation = <SortableContext items={orderedTabIds}', 'const tabNavigation = <SortableContext items={[...orderedTabIds]}', 1],
+ 'tab-sort-order': ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', '<SortableContext items={tabIds}', '<SortableContext items={[...tabIds]}', 1],
  'tab-close-eager': ['apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'const tabIndex = group.tabOrder.indexOf(tab.id)', "const tabsToLeft = tabIdsForCloseScope(group.tabOrder, tab.id, 'left'); const tabsToRight = tabIdsForCloseScope(group.tabOrder, tab.id, 'right'); const otherTabs = tabIdsForCloseScope(group.tabOrder, tab.id, 'others'); const tabIndex = group.tabOrder.indexOf(tab.id)", 1]
 } as const
 const counter = (name: string) => `;globalThis.__rendererFanoutCounts ??= {}; globalThis.__rendererFanoutCounts[${JSON.stringify(name)}] = (globalThis.__rendererFanoutCounts[${JSON.stringify(name)}] ?? 0) + 1;`
@@ -48,9 +48,9 @@ export default defineConfig({ ...source, cacheDir: resolve(root, '.tmp/renderer-
   const effective=code
   if (file === 'apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx') {
     // Observe the exact original prop delivered to SortableContext; return it unchanged.
-    const order = /const tabNavigation = <SortableContext items=\{([^}]+)\}/g
+    const order = /<SortableContext items=\{([^}]+)\}/g
     assert.equal([...code.matchAll(order)].length, 1, 'Unique actual SortableContext order consumer')
-    code = code.replace(order, (_match, items) => `const tabNavigation = <SortableContext items={((value) => { globalThis.__workbenchTabDemandProbe?.order(workspaceId, group.id, value); return value })(${items})}`)
+    code = code.replace(order, (_match, items) => `<SortableContext items={((value) => { globalThis.__workbenchTabDemandProbe?.order(workspaceId, group.id, value); return value })(${items})}`)
 
   }
   if (file === 'apps/desktop/src/renderer/src/hooks/useWorkbenchTabsClose.tsx') {
