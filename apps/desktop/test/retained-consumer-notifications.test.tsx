@@ -225,6 +225,8 @@ for (const count of [1, 32, 100]) it(`production mounted ${count} retained Pane/
   const ids = Array.from({ length: count }, (_, n) => `retained-${n}`)
   const browserTab = createWorkbenchTab('browser-tab', browser)
   useAppStore.setState({ sessions: [...ids.map(id => composerSession(id)), composerSession('unrelated')],
+    demands: { other: { id: 'other', title: 'Project', description: '', status: 'in_progress', priority: 'normal',
+      projectId: null, projectName: null, sessionIds: [], createdAt: 1, updatedAt: 1, source: 'session' } },
     agentComposerDrafts: Object.fromEntries(ids.map(id => [id, `Draft ${id}`])),
     viewModes: Object.fromEntries(ids.map(id => [id, 'terminal' as const])), tabs: { [browserTab.id]: browserTab },
     timelines: {}, recoveryCandidates: [], pendingAgentLaunches: {}, scratchTopicSnapshots: {} })
@@ -238,6 +240,8 @@ for (const count of [1, 32, 100]) it(`production mounted ${count} retained Pane/
   const before = checks()
   sessionNotificationChecks.length = 0
   await unrelatedUpdates()
+  await act(async () => useAppStore.setState(state => ({ demands: { other: { ...state.demands.other!, projectId: 'another-project' } } })))
+  expect(useAppStore.getState().demands.other?.projectId).toBe('another-project')
   expect(sessionNotificationChecks, 'an event with no mounted consumer checks no retained row').toEqual([])
   const after = checks()
   expect(after, JSON.stringify({ count, before, after })).toEqual(before)
@@ -1304,7 +1308,6 @@ it('the unobserved local Region rechecks its original Native repair on exact end
   useAppStore.setState({ sessions: [], tabs: { [tabId]: tab }, pendingAgentLaunches: {}, runtimeEndpointWarnings: [],
     recoveryCandidates: [{ ...session, agentSessionId: session.id, run: session.control.run }],
     agentComposerDrafts: { [session.id]: 'Keep this draft' } })
-  vi.spyOn(api.sessions, 'historySources').mockImplementation(async input => input?.observation ? { sources: [], warnings: [] } : [])
   vi.spyOn(api.sessions, 'onEvent').mockReturnValue(() => {})
   const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValue(null)
     .mockResolvedValueOnce(null).mockResolvedValueOnce({ state: 'available', sourceSchema: 6 })
