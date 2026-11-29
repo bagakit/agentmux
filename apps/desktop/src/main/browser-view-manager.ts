@@ -2996,8 +2996,6 @@ export class BrowserViewManager {
     if (this.entries.get(id)?.releaseAttempt?.pending) await this.prepareForConsumption(id)
     if (originalView && this.entries.get(id)?.view !== originalView) throw new Error('Browser native page changed during release. Refresh this original Browser snapshot before running the program; it has not been dispatched.')
     const entry = this.require(id)
-    // Capture releases its native/CDP owner before its first await. Durable draft writes do not gate a healthy run.
-    void this.releaseDemonstrationCapture(entry)
     if (entry.humanControl) {
       // 带类型化的码，不是一句散文：调用方要能把「人在用这一页」与「出故障了」分开，并且知道恢复
       // 动作是**人明确交还控制**，不是重试。裸 Error 会让两者在机读侧长得一模一样。
@@ -3014,6 +3012,8 @@ export class BrowserViewManager {
     if (entry.runInFlight || entry.activeRun) {
       throw new Error('Another Browser operation is already running. Wait for it to finish or stop it before starting another program.')
     }
+    // Capture releases its native/CDP owner before its first await. Durable draft writes do not gate a healthy run.
+    void this.releaseDemonstrationCapture(entry)
     entry.runInFlight = true
     const admittedControlRevision = entry.controlRevision
     // attach 抛是**常规路径**，不是意外：用户开着 DevTools 就必然抛（见 browser-cdp-session.ts）。
