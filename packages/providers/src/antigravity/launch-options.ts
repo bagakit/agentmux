@@ -45,7 +45,6 @@ export const ANTIGRAVITY_LAUNCH_OPTIONS = [
   },
   {
     id: 'sandbox',
-    argumentAliases: [{ flag: '-s', arity: 1 }, { flag: '--yolo', arity: 0 }, { flag: '--approve-for-me', arity: 0 }, { flag: '--dangerously-bypass-approvals-and-sandbox', arity: 0 }],
     label: 'Sandbox',
     description: 'Whether Antigravity runs with terminal restrictions.',
     choices: [

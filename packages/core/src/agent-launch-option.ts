@@ -14,7 +14,7 @@ import type { AgentProviderId, RiskTier } from './types.js'
  *     the provider it came from.
  *   - the CONTRIBUTE half is the `argv` carried on each {@link LaunchOptionChoiceDeclaration}. It never
  *     crosses IPC; {@link resolveLaunchOptionArgv} runs core-side at spawn, turning the choice ids the UI
- *     sent back into the exact argv fragment appended to the launch.
+ *     sent back into the exact argv used to build the launch.
  *
  * One {@link LaunchOptionDeclaration} is the single source of truth for BOTH halves, so the label the UI
  * shows and the argv used at launch can never drift. A Provider that declares no option contributes
@@ -175,16 +175,17 @@ export function cloneLaunchOptions(options: readonly LaunchOption[]): LaunchOpti
 
 /**
  * CONTRIBUTE half: turn a Provider's declarations plus the choice ids the UI sent back into the argv
- * fragment to append at launch. Argv order follows declaration order, so composing two options is
+ * used to build a launch. Argv order follows declaration order, so composing two options is
  * deterministic regardless of how the renderer serialized the selection. Fails closed — an option id or
  * choice id the Provider does not declare throws rather than being silently ignored, so a stale or
  * tampered selection can never launch a process with a posture the Provider never offered. A Provider
- * that declares nothing, or a selection that names nothing, resolves to an empty fragment.
+ * that declares nothing, or a selection that names nothing, retains the authored args.
  */
 export function resolveLaunchOptionArgv(
   providerId: AgentProviderId,
   declarations: readonly LaunchOptionDeclaration[],
-  selections: LaunchOptionSelection
+  selections: LaunchOptionSelection,
+  args: readonly string[] = []
 ): string[] {
   const declaredById = new Map(declarations.map((option) => [option.id, option]))
   for (const optionId of Object.keys(selections)) {
@@ -195,7 +196,7 @@ export function resolveLaunchOptionArgv(
       )
     }
   }
-  const argv: string[] = []
+  const selected: { option: LaunchOptionDeclaration; choice: LaunchOptionChoiceDeclaration }[] = []
   for (const option of declarations) {
     const choiceId = selections[option.id]
     if (choiceId === undefined) continue
@@ -206,9 +207,9 @@ export function resolveLaunchOptionArgv(
         'UNKNOWN_LAUNCH_OPTION_CHOICE'
       )
     }
-    argv.push(...choice.argv)
+    selected.push({ option, choice })
   }
-  return argv
+  return applyLaunchOptionArgs(args, selected)
 }
 
 /** Apply only explicitly declared unrestricted choices to a future launch's authored args. */
@@ -219,7 +220,13 @@ export function withUnrestrictedLaunchOptionArgs(
     const choice = option.choices.find(value => value.unrestricted === true)
     return choice ? [{ option, choice }] : []
   })
-  if (!selected.length) return null
+  return selected.length ? applyLaunchOptionArgs(args, selected) : null
+}
+
+function applyLaunchOptionArgs(
+  args: readonly string[], selected: readonly { option: LaunchOptionDeclaration; choice: LaunchOptionChoiceDeclaration }[]
+): string[] {
+  if (!selected.length) return [...args]
   const replaced = new Map<string, number>()
   for (const { option } of selected) {
     // Every regular spelling and value arity already belongs to the existing choice argv.
@@ -232,13 +239,18 @@ export function withUnrestrictedLaunchOptionArgs(
     }
     for (const alias of option.argumentAliases ?? []) replaced.set(alias.flag, alias.arity)
   }
+  const contribution = selected.flatMap(({ choice }) => [...choice.argv])
   const result: string[] = []
   for (let index = 0; index < args.length; index++) {
     const token = args[index]!
-    if (token === '--') { result.push(...selected.flatMap(({ choice }) => [...choice.argv]), ...args.slice(index)); return result }
-    const flag = token.split('=', 1)[0]!, arity = replaced.get(flag)
+    if (token === '--') return [...result, ...contribution, ...args.slice(index)]
+    const flag = token.split('=', 1)[0]!
+    const short = flag.slice(0, 2)
+    // Native value-taking short aliases also accept an attached value, such as -sread-only.
+    if (/^-[^-].+/.test(flag) && replaced.get(short) === 1) continue
+    const arity = replaced.get(flag)
     if (arity === undefined) { result.push(token); continue }
     if (!token.includes('=') && arity === 1 && args[index + 1] !== undefined && !args[index + 1]!.startsWith('-')) index++
   }
-  return [...result, ...selected.flatMap(({ choice }) => [...choice.argv])]
+  return [...result, ...contribution]
 }

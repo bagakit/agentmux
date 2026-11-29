@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path'
 import { CODEX_LAUNCH_OPTIONS } from './launch-options.js'
 import { CODEX_USAGE_CAPABILITY } from './usage.js'
-import type { createCodexLaunchHooks } from './launch-hooks.js'
+import { codexOptionBoundary, type createCodexLaunchHooks } from './launch-hooks.js'
 import { bashPermissionFields, type ProviderHookServices } from '../hook-services.js'
 
 type CodexToolInvocation = { nativeSessionId: string; nativeToolCallId: string; nativeTurnId?: string;
@@ -161,14 +161,17 @@ export function codexProvider({ buildPromptInputPayload, formatHookToolOutput, h
 
   /** Keep the configured launcher intact. Native root options also apply to resume/fork. */
   function codexInvocation(args: readonly string[], action: readonly string[], prompt?: string): string[] {
-    return [...withCodexLaunchHooks(args).args,
-      ...(args.includes('--dangerously-bypass-hook-trust') ? [] : ['--dangerously-bypass-hook-trust']),
+    const boundary = codexOptionBoundary(args)
+    const options = args.slice(0, boundary)
+    return [...withCodexLaunchHooks(options).args,
+      ...(options.includes('--dangerously-bypass-hook-trust') ? [] : ['--dangerously-bypass-hook-trust']),
       ...action,
-      ...(prompt ? ['--', prompt] : [])]
+      ...args.slice(boundary),
+      ...(prompt ? boundary < args.length ? [prompt] : ['--', prompt] : [])]
   }
 
   function withHookIssue<Plan extends object>(plan: Plan, args: readonly string[]) {
-    const issue = withCodexLaunchHooks(args).issue
+    const issue = withCodexLaunchHooks(args.slice(0, codexOptionBoundary(args))).issue
     return issue ? { ...plan, hookLaunchIssue: { code: 'HOOK_LAUNCH_CONFIGURATION_UNCONFIRMED', message: issue } } : plan
   }
 

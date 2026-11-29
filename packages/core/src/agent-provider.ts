@@ -306,7 +306,7 @@ export type AgentProvider = {
     /** Recheck the original recovery authorization after Provider preparation. */
     assertCurrent(): Promise<void>
   }, request: AgentTerminalFrontendRecoveryRequest): Promise<AgentTerminalFrontendObservation>
-  resolveLaunchArgv(selections: LaunchOptionSelection): string[]
+  resolveLaunchArgv(selections: LaunchOptionSelection, args?: readonly string[]): string[]
   /** Provider-selected startup policy to retain when reopening the original native conversation. */
   launchOptionsForReopen?(selections: LaunchOptionSelection | undefined): LaunchOptionSelection | undefined
   planPromptInput(prompt: string, context?: { execution?: AgentPromptExecution; currentTerminal?: true }): AgentPromptInputPlan
@@ -720,8 +720,8 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
         env: { ...context.env }
       }
     },
-    resolveLaunchArgv(selections) {
-      return resolveLaunchOptionArgv(catalog.id, launchOptionDeclarations, selections)
+    resolveLaunchArgv(selections, args) {
+      return resolveLaunchOptionArgv(catalog.id, launchOptionDeclarations, selections, args)
     },
     planPromptInput(prompt, context) {
       const immediate = context?.execution === 'immediate'

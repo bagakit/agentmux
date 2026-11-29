@@ -7263,9 +7263,6 @@ export class AgentMuxClient {
       const { atLaunch: launchPrompt, deferred: deferredPrompt } = splitLaunchPromptByDelivery(
         provider.catalog, composed.text
       )
-      // Sealed launch options resolve to their argv core-side (fails closed on an un-declared choice) and
-      // join the caller's args ahead of the prompt, exactly as buildArgs orders every other flag.
-      const launchOptionArgv = provider.resolveLaunchArgv(input.launchOptions ?? {})
       if (forkSource && (!provider.catalog.capabilities.providerFork?.current || !provider.buildForkLaunch)) {
         throw new AgentMuxError(`${provider.label} does not support native current-conversation fork.`, 'AGENT_FORK_UNSUPPORTED')
       }
@@ -7288,7 +7285,7 @@ export class AgentMuxClient {
       const launchContext = {
         workspacePath: input.workspacePath,
         prompt: launchPrompt,
-        args: [...(input.args ?? []), ...launchOptionArgv],
+        args: provider.resolveLaunchArgv(input.launchOptions ?? {}, input.args),
         env: input.env ?? {},
         ...(input.commandOverride === undefined ? {} : { commandOverride: input.commandOverride })
       }

@@ -14,6 +14,16 @@ const VALUE_OPTIONS = new Set(['-c', '--config', '--enable', '--disable', '--rem
   '-C', '--cd', '--add-dir', '-a', '--ask-for-approval'])
 const SWITCHES = new Set(['--strict-config', '--oss', '--approve-for-me', '--dangerously-bypass-approvals-and-sandbox',
   '--dangerously-bypass-hook-trust', '--yolo', '--worktree', '--search', '--no-alt-screen', '--no-daemon', '-h', '--help', '-V', '--version'])
+
+export function codexOptionBoundary(args: readonly string[]): number {
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index]!
+    if (token === '--') return index
+    if (VALUE_OPTIONS.has(token)) index++
+  }
+  return args.length
+}
+
 function unknownOption(arg: string): boolean {
   return arg.startsWith('--') ? !arg.includes('=') && !SWITCHES.has(arg)
     : arg.startsWith('-') && !SWITCHES.has(arg) &&

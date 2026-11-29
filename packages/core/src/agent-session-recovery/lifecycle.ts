@@ -361,7 +361,7 @@ export class AgentSessionRunLifecycle {
   buildResumePlan(session: Pick<AgentMuxAgentSession, 'workspacePath' | 'providerId' | 'nativeHandle' | 'launchOptions'>,
     input: Pick<AgentMuxAgentResumeOperationInput, 'args' | 'env' | 'commandOverride'>, prompt?: string) {
     const provider = this.ports.providers.providers.get(session.providerId)
-    const resumeLaunchOptionArgv = provider.resolveLaunchArgv(session.launchOptions ?? {})
+    const invocationArgs = provider.resolveLaunchArgv(session.launchOptions ?? {}, input.args)
     // 与 launch 同一条判据、同一个函数：`post-launch-only` 的 Provider 续跑时也收不到启动期
     // prompt，于是不把它交给 buildResumeLaunch（交了只会被拒），改在下面进程起来之后键入。
     const { atLaunch: launchTimePrompt, deferred: deferredResumePrompt } =
@@ -370,11 +370,11 @@ export class AgentSessionRunLifecycle {
       workspacePath: session.workspacePath,
       nativeHandle: session.nativeHandle!,
       ...(launchTimePrompt ? { prompt: launchTimePrompt } : {}),
-      args: [...(input.args ?? []), ...resumeLaunchOptionArgv],
+      args: invocationArgs,
       env: input.env ?? {},
       ...(input.commandOverride === undefined ? {} : { commandOverride: input.commandOverride })
     })
-    return { plan: captureLaunchPath(plan), deferredResumePrompt }
+    return { plan: captureLaunchPath(plan), deferredResumePrompt, invocationArgs }
   }
 
   /** Only the original input owner stores the launch outcome; observation failure keeps the Run usable. */
@@ -507,11 +507,10 @@ export class AgentSessionRunLifecycle {
       }
       // resume 换了 Run，就换一枚凭证——旧 Run 的那枚随之作废，不能再以此 Agent 名义说话。
       const invocationCapability = issueAgentCapability()
-      // Re-resolve the posture the create fixed and append it to the resume args exactly as createAgent
-      // does, so the sandbox/approval/permission-mode flags survive the stop/resume boundary rather than
-      // reverting to the Provider's more permissive default. The Provider owns the native argument
-      // order and the prompt's data boundary; Core retains the configured invocation intact.
-      let { plan, deferredResumePrompt } = this.buildResumePlan(current, input, prompt)
+      // Use the original choices and the same argv composition as createAgent.
+      const { plan: resumePlan, deferredResumePrompt: deferredPrompt, invocationArgs } = this.buildResumePlan(current, input, prompt)
+      let plan = resumePlan
+      let deferredResumePrompt = deferredPrompt
       const executableContext = { workspacePath: current.workspacePath, env: terminalEnvironment(plan.env) }
       const capability = knownCapability?.snapshot.providerId === current.providerId && knownCapability.snapshot.executable === plan.command &&
         isDeepStrictEqual(knownCapability.context, executableContext)
@@ -526,7 +525,7 @@ export class AgentSessionRunLifecycle {
         ? { plan: await this.ports.executors.prepareToolExecutionLaunch!(provider, plan, current.toolExecution, current.workspacePath, current.agentSessionId, { lifecycleOperationId, capability: invocationCapability }) }
         : await provider.prepareManagedLaunch?.(plan, lifecycleOperationId, { kind: 'resume', workspacePath: current.workspacePath,
           ...(current.launchOptions ? { launchOptions: current.launchOptions } : {}), ...(prompt === undefined ? {} : { prompt }),
-          invocationArgs: [...(input.args ?? []), ...provider.resolveLaunchArgv(current.launchOptions ?? {})],
+          invocationArgs,
           originalResume: { nativeHandle: current.nativeHandle, ...(originalLaunchOptions ? { launchOptions: originalLaunchOptions } : {}) } })
       if (managedLaunch) plan = managedLaunch.plan
       if (managedLaunch?.promptDelivery === 'post-launch' && prompt) {

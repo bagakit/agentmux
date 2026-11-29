@@ -1,9 +1,15 @@
 // codex top-level (interactive) flags. `-s/--sandbox <read-only|workspace-write|danger-full-access>` and
 // `-a/--ask-for-approval <on-request|never>` verified via `codex --help`. Two options that compose.
+// These switches set both sandbox and approval behavior, so either explicit option replaces them.
+const coupledPermissions = [
+  { flag: '--yolo', arity: 0 }, { flag: '--approve-for-me', arity: 0 },
+  { flag: '--dangerously-bypass-approvals-and-sandbox', arity: 0 }
+] as const
+
 export const CODEX_LAUNCH_OPTIONS = [
   {
     id: 'sandbox',
-    argumentAliases: [{ flag: '-s', arity: 1 }, { flag: '--yolo', arity: 0 }, { flag: '--approve-for-me', arity: 0 }, { flag: '--dangerously-bypass-approvals-and-sandbox', arity: 0 }],
+    argumentAliases: [{ flag: '-s', arity: 1 }, ...coupledPermissions],
     label: 'Sandbox',
     description: 'How much of the machine Codex may touch when it runs commands.',
     choices: [
@@ -26,7 +32,7 @@ export const CODEX_LAUNCH_OPTIONS = [
   },
   {
     id: 'approval',
-    argumentAliases: [{ flag: '-a', arity: 1 }],
+    argumentAliases: [{ flag: '-a', arity: 1 }, ...coupledPermissions],
     label: 'Approval policy',
     description: 'When Codex pauses for human approval before running a command.',
     choices: [

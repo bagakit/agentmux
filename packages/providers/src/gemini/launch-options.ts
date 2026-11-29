@@ -6,6 +6,7 @@
 export const GEMINI_LAUNCH_OPTIONS = [
   {
     id: 'approval-mode',
+    argumentAliases: [{ flag: '-y', arity: 0 }, { flag: '--yolo', arity: 0 }],
     label: 'Approval mode',
     description: 'When Gemini pauses for approval before using a tool.',
     choices: [

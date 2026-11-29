@@ -7,7 +7,7 @@
 export const TRAEX_LAUNCH_OPTIONS = [
   {
     id: 'sandbox',
-    argumentAliases: [{ flag: '-s', arity: 1 }, { flag: '--yolo', arity: 0 }, { flag: '--approve-for-me', arity: 0 }, { flag: '--dangerously-bypass-approvals-and-sandbox', arity: 0 }],
+    argumentAliases: [{ flag: '-s', arity: 1 }],
     label: 'Sandbox',
     description: 'How much of the machine TraeX may touch when it runs commands.',
     choices: [

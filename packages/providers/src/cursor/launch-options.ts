@@ -19,7 +19,6 @@ export const CURSOR_LAUNCH_OPTIONS = [
   },
   {
     id: 'sandbox',
-    argumentAliases: [{ flag: '-s', arity: 1 }, { flag: '--yolo', arity: 0 }, { flag: '--approve-for-me', arity: 0 }, { flag: '--dangerously-bypass-approvals-and-sandbox', arity: 0 }],
     label: 'Sandbox',
     description: 'Whether Cursor runs commands inside its sandbox.',
     choices: [
@@ -29,6 +28,7 @@ export const CURSOR_LAUNCH_OPTIONS = [
   },
   {
     id: 'approvals',
+    argumentAliases: [{ flag: '-f', arity: 0 }, { flag: '--yolo', arity: 0 }],
     label: 'Approvals',
     description: 'Whether Cursor asks before running a command.',
     choices: [
