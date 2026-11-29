@@ -81,7 +81,7 @@ describe('historical terminal parsing does not answer the current process', () =
     let replaying = true
     const copied: string[] = []
     // Headless 5.5 lacks the browser 6.1 parser's APC method. This handler uses
-    // only their shared registerOscHandler API; keep the production type unchanged.
+    // only their shared OSC and DCS parser APIs; keep the production type unchanged.
     const handlers = installTerminalOscHandlers(terminal as unknown as Parameters<typeof installTerminalOscHandlers>[0], {
       isReplaying: () => replaying, respondFromRenderer: true,
       sendInput: () => { throw new Error('A clipboard write is not process input') },
