@@ -139,8 +139,12 @@ export async function performAgentContinuity(
       if (confirmed.archivedObservation) original = confirmed
     }
   }
-  const archived = original.archivedObservation
-  if (current && archived?.kind === 'pending') {
+  // A failure to compact an old Run must not change the result of
+  // re-inspecting that original decision or rewrite the live pointer.
+  const inline = current?.continuityOperations?.[input.operationId]
+  const archived = original.archivedObservation ?? (current && inline && isPriorRunObservation(current, inline) &&
+    current.retiredRuns.some(run => sameRun(run, inline.previousRun)) ? inline : null)
+  if (current && archived) {
     const executors = 'archivedExecutor' in original ? { [archived.operationId]: original.archivedExecutor } : current.continuityExecutors
     assertFrozenContinuityExecutor(current, input, archived.operationId, executors)
     if (input.input || input.messageInputRef || input.inputEpoch !== undefined && input.inputEpoch !== archived.inputEpoch) {
@@ -155,9 +159,19 @@ export async function performAgentContinuity(
     if (!sameRun(current.run, input.expectedRun)) return { kind: 'conflict', agentSessionId: input.agentSessionId,
       previousRun: { ...input.expectedRun }, currentRun: { ...current.run }, reason: 'session-run-changed',
       evidence: { kind: 'agent-session-store' }, continuity: archived }
-    return { kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...archived.previousRun },
+    if (archived.kind === 'pending') return { kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...archived.previousRun },
       reason: archived.reason, evidence: archived.evidence as import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence,
       continuity: archived }
+    // The replacement may have rolled back. Rejoin only this exact operation,
+    // then let the live Run and original policy determine the response.
+    await ports.sessions.resolveRawAgentSession(input.agentSessionId)
+    current = await ports.sessions.updateExactAgentSession(input.agentSessionId, input.expectedRun, session => {
+      if (session.continuityOperations?.[input.operationId]) return session
+      return { ...session, continuityOperations: { ...session.continuityOperations, [input.operationId]: archived },
+        ...('archivedExecutor' in original ? { continuityExecutors: {
+          ...continuityExecutorEntries(session.continuityExecutors), [input.operationId]: original.archivedExecutor
+        } } : {}) }
+    })
   }
   assertStartupObservation(current)
   // An admitted explicit restart owns its frozen Stop/Start transaction. A
