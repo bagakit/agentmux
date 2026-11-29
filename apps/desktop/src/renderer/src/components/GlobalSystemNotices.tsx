@@ -11,6 +11,8 @@ import { classifyServiceNotice, serviceNoticeToRender, serviceNoticeAriaLive } f
 import { NotificationGroup } from './NotificationGroup'
 import { groupNotifications, notificationCategories, notificationTimestamp, type NotificationCategory, type NotificationFilter, type NotificationSection, type NotificationSubject } from '../lib/notification-center'
 import { createSessionServiceNoticeSelector } from '../lib/session-service-notices'
+import { sessionPresentationReplacementPosition } from '../lib/session-presentation'
+import type { SessionSnapshot } from '../../../shared/contracts'
 import { runEndedByRuntimeRestart, sessionExitPresentation } from '../lib/session-recovery-banner'
 import { SessionRunEndedActions } from './SessionRunEndedActions'
 import { DORMANT_AGENT_INPUT_NOTICES, dormantByRecoveryPolicy } from '../lib/continuity-supervision'
@@ -96,6 +98,30 @@ function useBellPopoverPosition(open: boolean, document: ReturnType<typeof useWo
   }, [open, document])
 }
 
+/** Captured replies advance updatedAt without changing a notice or its subject.
+ * A clock-expiry clone with identical fields must still refresh activity notices. */
+function createNoticeSessionsSelector() {
+  let previous: WeakRef<SessionSnapshot[]> | undefined
+  let presented: SessionSnapshot[] | undefined
+  return ({ sessions }: { sessions: SessionSnapshot[] }) => {
+    const before = previous?.deref()
+    if (presented && before === sessions) return presented
+    previous = new WeakRef(sessions)
+    if (presented && before) {
+      const slot = sessionPresentationReplacementPosition(before, sessions)
+      if (slot !== undefined) {
+        const old = before[slot]!, current = sessions[slot]!
+        if (old.updatedAt !== current.updatedAt) {
+          const keys = Object.keys(old) as (keyof SessionSnapshot)[]
+          if (keys.length === Object.keys(current).length && keys.every(key => key === 'updatedAt' ||
+            Object.hasOwn(current, key) && Object.is(old[key], current[key]))) return presented
+        }
+      }
+    }
+    return presented = sessions
+  }
+}
+
 /** One window-level inbox. Reading a service notice never changes its owner's current facts. */
 export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWarning?: string | undefined } = {}) {
   const document = useWorkbenchDocument()
@@ -119,7 +145,7 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
   const inventories = useAppStore(state => state.hostExecutorInventories)
   const detectExecutors = useAppStore(state => state.detectExecutors)
   const settings = useContext(SettingsNavigation)
-  const sessions = useAppStore((state) => state.sessions)
+  const sessions = useAppStore(useMemo(createNoticeSessionsSelector, []))
   const tabs = useAppStore((state) => state.tabs)
   const displacedIds = useAppStore((state) => state.displacedAgentSessionIds)
   const loading = useAppStore((state) => state.loading)
