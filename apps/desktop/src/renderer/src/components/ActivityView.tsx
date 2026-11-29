@@ -126,42 +126,37 @@ function ConversationDirectionActions({ progress, hasEarlier, hasNewer, disabled
   </>
 }
 
-/**
- * A run of consecutive machine-reported steps between two turns the user can read. Collapsing the run
- * is the second level of folding: level one expands one step's payload, level two hides the whole
- * stretch of lifecycle noise that sits between a prompt and its answer.
- */
-type Segment = { kind: 'item'; item: AgentTimelineItem; record: ConversationRecord }
+function capturedSegmentKey(item: AgentTimelineItem): string {
+  return JSON.stringify(['item', item.id])
+}
 
-/** Source payloads for the existing leaf renderer and ruler; sequence order stays canonical. */
+/** The ruler and the mounted rows use the same captured order and original item keys. */
 function buildActivityEntries(projection: ReturnType<typeof projectConversationWindow> | null) {
   const records = projection?.records ?? []
-  const nativeTail = records.reduce((last, record, index) => record.source.kind === 'native' ? index : last, -1)
-  const afterNativeTail = nativeTail < 0 ? undefined : records[nativeTail + 1]
-  const segments: Segment[] = records.flatMap(record => record.original.kind === 'captured'
-    ? [{ kind: 'item' as const, item: record.original.item, record }] : [])
-  return { records, nativeTailBeforeRecordId: afterNativeTail?.presentationKey ?? afterNativeTail?.id, originalRecords: projection?.originalRecords ?? [], coverage: projection?.timeline.coverage ?? [],
-    unifiedItems: segments.map(entry => entry.item), segments }
-}
-
-/** A segment paired with the half-open range of event indices it covers, so a position on the ruler
- *  can find the row that hosts that event and the band can read which events are on screen. */
-type PlacedSegment = { entry: Segment; key: string; from: number; to: number }
-
-function placeSegments(segments: Segment[]): PlacedSegment[] {
-  const placed: PlacedSegment[] = []
-  let index = 0
-  for (const entry of segments) {
-    const size = 1
-    const identity = entry.item.id
-    const key = JSON.stringify([entry.kind, identity])
-    placed.push({ entry, key, from: index, to: index + size - 1 })
-    index += size
+  const originalRecords = projection?.originalRecords ?? []
+  const unifiedItems: AgentTimelineItem[] = []
+  let nativeTail = -1
+  for (const [index, record] of records.entries()) {
+    if (record.source.kind === 'native') nativeTail = index
+    if (record.original.kind === 'captured') unifiedItems.push(record.original.item)
   }
-  return placed
+  // A coalesced native row can still have a captured contribution.
+  let lastCapturedId: string | undefined
+  for (let index = originalRecords.length - 1; index >= 0; index--) {
+    const record = originalRecords[index]!
+    if (record.source.kind === 'captured') {
+      lastCapturedId = record.id
+      break
+    }
+  }
+  const afterNativeTail = nativeTail < 0 ? undefined : records[nativeTail + 1]
+  return {
+    records, originalRecords, unifiedItems, coverage: projection?.timeline.coverage ?? [],
+    capturedKeys: unifiedItems.map(capturedSegmentKey),
+    nativeTailBeforeRecordId: afterNativeTail?.presentationKey ?? afterNativeTail?.id,
+    lastCapturedId
+  }
 }
-
-
 
 /**
  * 「在进行」。
@@ -493,7 +488,7 @@ export const ActivityView = memo(function ActivityView({
     if (!conversationReading?.enabled || !conversationReading.opened || !conversationReading.onClose) return
     returnRef.current?.focus({ preventScroll: true })
   }, [conversationReading?.opened, conversationReading?.identity])
-  const { records: conversationRecords, originalRecords: originalConversationRecords, coverage: conversationCoverage, nativeTailBeforeRecordId, unifiedItems, segments } = useMemo(
+  const { records: conversationRecords, originalRecords: originalConversationRecords, coverage: conversationCoverage, nativeTailBeforeRecordId, unifiedItems, capturedKeys, lastCapturedId } = useMemo(
     () => buildActivityEntries(readingWindow.projection), [readingWindow.projection])
   const nativeHandle = conversationReading?.nativeSourceFacts?.nativeHandle
   const showWorking = useMemo(() => !readingWindow.historical &&
@@ -517,7 +512,6 @@ export const ActivityView = memo(function ActivityView({
       describeBaseSpeaker?.(speaker, size) ?? external(speaker)) satisfies DescribeSpeaker
   }, [describeBaseSpeaker, channelProfiles, channelAuthors.length, originalChannel])
 
-  const placed = useMemo(() => placeSegments(segments), [segments])
   const segmentEls = useRef(new Map<string, HTMLElement>())
   function captureLayoutAnchor(viewport: HTMLElement): ReturnType<typeof conversationReadingAnchor> {
     const previous = positionedFrame.current
@@ -567,8 +561,6 @@ export const ActivityView = memo(function ActivityView({
     scope: string; place: RulerPlace; selected: string | null; following: boolean; unavailable?: boolean
   } | null>(null)
   useEffect(() => { setPreviousPlace(null) }, [readingScope])
-  const selectedRecord = rulerRecords.find(record => record.id === selectedRecordId)
-  const selectedIndex = selectedRecord?.target.kind === 'observed' ? selectedRecord.target.index : null
 
 
   const [locateRequest, setLocateRequest] = useState<(ConversationLocateRequest & { passage?: ReadingPassage }) | null>(null)
@@ -979,19 +971,6 @@ export const ActivityView = memo(function ActivityView({
     Boolean(conversationReading), conversationReading?.consumer?.activityShown,
     readingWindow.snapshot, readingWindow.settledReads, readingWindow.loading, readingWindow.held, readingWindow.error])
 
-  // Segment elements keyed by segment key, so a resolved event index can find its host row and the
-  // observer can watch each one.
-
-  const segmentForIndex = (index: number): PlacedSegment | undefined =>
-    placed.find((entry) => index >= entry.from && index <= entry.to)
-
-  const selectEvent = (index: number): void => {
-    const record = rulerRecords.find(record => record.target.kind === 'observed' && record.target.index === index)
-    if (record) selectRulerRecord(record)
-  }
-
-
-
   const locateRef = useRef<{ frame: number | null; source: readonly ConversationRecord[]; enabled: boolean }>({ frame: null, source: rulerParent, enabled: readingEnabled })
   locateRef.current.source = rulerParent
   locateRef.current.enabled = readingEnabled
@@ -1044,8 +1023,8 @@ export const ActivityView = memo(function ActivityView({
     const sourceKey = conversationMessageSourceKey(accepted.agentSessionId, accepted.source)
     if (sourceKey) setLocateRequest({ sourceKey })
     const findNode = (): HTMLElement | undefined => {
-      const host = target.kind === 'observed' ? segmentForIndex(target.index) : undefined
-      const node = target.kind === 'observed' ? host && segmentEls.current.get(host.key)
+      const key = target.kind === 'observed' ? capturedKeys[target.index] : undefined
+      const node = target.kind === 'observed' ? (key === undefined ? undefined : segmentEls.current.get(key))
         : [...thread.querySelectorAll<HTMLElement>('[data-native-record-id], [data-native-step-id]')]
           .find(node => node.closest<HTMLElement>('[data-native-source]')?.dataset.nativeSource === target.source && (node.dataset.nativeRecordId === target.recordId || node.dataset.nativeStepId === target.recordId))
       return node ?? [...thread.querySelectorAll<HTMLElement>('[data-deferred-process-id][data-message-source-key]')]
@@ -1284,7 +1263,7 @@ export const ActivityView = memo(function ActivityView({
   const renderMoteBody = (body: ReactNode, unlocated = false) => !moteConversation && unlocated ? body : (
     <div ref={logRef}>
       <MoteActivityConversation sessionId={sessionId} executionHostId={executionHostId} enabled={moteConversation} visible={readingEnabled && documentVisible}
-        {...(describeSpeaker ? { describeSpeaker } : {})} sourceRevision={JSON.stringify([activitySemantic, originalConversationRecords.filter(record => record.source.kind === 'captured').at(-1)?.id])}
+        {...(describeSpeaker ? { describeSpeaker } : {})} sourceRevision={JSON.stringify([activitySemantic, lastCapturedId])}
         geometry={{ viewport: () => feedEl, content: () => logRef.current, following: () => false, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureLayoutAnchor(feedEl) },
           restoreAnchor: () => { if (feedEl && anchorRef.current) { anchorRef.current = restoreConversationAnchor(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } } }}>
@@ -1316,7 +1295,6 @@ export const ActivityView = memo(function ActivityView({
     ))
   }
 
-  const placedByRecord = new Map(placed.flatMap(segment => segment.entry.kind === 'item' && segment.entry.record ? [[segment.entry.record.id, segment] as const] : []))
   const registerSegment = (key: string) => (el: HTMLDivElement | null): void => {
     if (el) {
       el.dataset.segmentKey = key
@@ -1326,54 +1304,56 @@ export const ActivityView = memo(function ActivityView({
     }
   }
 
-  const renderPlaced = ({ entry, key }: PlacedSegment, disclosure?: ConversationProcessProps['disclosure'], capturedPresentation?: CapturedMessagePresentation): JSX.Element => {
-  // Identity is resolved once here; the shared message only renders that verdict.
-  const speaker = entry.record.speaker ?? speakerOf(entry.item)
-  const described = speaker ? describeSpeaker?.(speaker) : undefined
-  return (
-    // One wrapper per segment carries the scroll target, the observer key, and the selection
-    // marker, so the three log registers below stay unaware of the ruler wiring.
-    <div
-      key={key}
-      className="activity-log__segment"
-      {...(entry.kind === 'item' && entry.record?.role === 'process' ? { 'data-conversation-process-source-key': conversationMessageSourceKey(sessionId, entry.record.source), 'data-message-source-key': conversationMessageSourceKey(sessionId, entry.record.source) } : {})}
-      ref={registerSegment(key)}
-    >
-      {entry.record?.role !== 'process' && entry.record?.role !== 'interaction' && speaker ? (
-        <CapturedConversationMessage
-          active={readingEnabled}
-          item={entry.item}
-          {...capturedPresentation}
-          {...(entry.record ? { record: entry.record } : {})}
-          messageActions={<>{entry.record && conversationItemRef(entry.record) && messageRecordActions(conversationItemRef(entry.record)!, readingEnabled, executionHostId, entry.record)}{entry.item.kind === 'assistant_message' && entry.item.agentSessionId === sessionId &&
-            !entry.item.authorAgentSessionId && entry.item.authorHuman !== true && entry.item.authorExternal === undefined && entry.item.source !== 'user'
-            ? renderMessageActions?.({ kind: 'captured', agentSessionId: sessionId, recordId: entry.item.id }) : null}</>}
-          conversationSessionId={sessionId}
-          {...(executionHostId ? { executionHostId } : {})}
-          {...(entry.item.kind === 'user_message' ? { publicContent: entry.item.publicContent ?? 'unknown' } : {})}
-          {...(entry.item.kind === 'user_message' || speaker.role === 'system' || entry.item.sourceDevice || entry.item.sourceChannel ? { inputSource: { kind: 'captured' as const, submissionId: entry.item.id, ...(entry.item.sourceChannel ? { channel: entry.item.sourceChannel } : {}), ...(entry.item.sourceDevice ? { device: entry.item.sourceDevice } : {}) } } : {})}
-          located={locatedMessageKey === conversationMessageSourceKey(sessionId, { kind: 'captured', recordId: entry.item.id })}
-          locatedSourceKey={locatedMessageKey}
-          {...(describeSpeaker ? { describeSpeaker } : {})}
-          {...(speaker.role === 'system' ? { recordTitle: entry.item.title } : {})}
-          origin={origin}
-          speaker={speaker}
-          workspaceRoot={workspaceRoot}
-          homeDir={homeDir}
-          {...(described ?? {})}
-          {...(openWorkspaceFile ? { openWorkspaceFile } : {})}
-          {...(readPastedImage ? { readPastedImage: readEntryImage } : {})}
-          {...(openHttpLink ? { openHttpLink } : {})}
-          {...(onContinue ? { onContinue: () => onContinue(buildContinuationPrompt(unifiedItems, entry.item)) } : {})}
-          {...(onSelectAnnotation ? { onSelectAnnotation } : {})}
-        />
-      ) : (
-        <CapturedProcessRecord record={entry.record} origin={origin} workspaceRoot={workspaceRoot}
-          located={locatedMessageKey === conversationMessageSourceKey(sessionId, entry.record.source)}
-          {...(disclosure ? { disclosure } : {})} />
-      )}
-    </div>
-  )
+  const renderCaptured = (record: ConversationRecord, item: AgentTimelineItem, disclosure?: ConversationProcessProps['disclosure'], capturedPresentation?: CapturedMessagePresentation): JSX.Element => {
+    const key = capturedSegmentKey(item)
+    // Identity is resolved once here; the shared message only renders that verdict.
+    const reference = conversationItemRef(record)
+    const speaker = record.speaker ?? speakerOf(item)
+    const described = speaker ? describeSpeaker?.(speaker) : undefined
+    return (
+      // One wrapper per segment carries the scroll target, the observer key, and the selection
+      // marker, so the three log registers below stay unaware of the ruler wiring.
+      <div
+        key={key}
+        className="activity-log__segment"
+        {...(record.role === 'process' ? { 'data-conversation-process-source-key': conversationMessageSourceKey(sessionId, record.source), 'data-message-source-key': conversationMessageSourceKey(sessionId, record.source) } : {})}
+        ref={registerSegment(key)}
+      >
+        {record.role !== 'process' && record.role !== 'interaction' && speaker ? (
+          <CapturedConversationMessage
+            active={readingEnabled}
+            item={item}
+            {...capturedPresentation}
+            record={record}
+            messageActions={<>{reference && messageRecordActions(reference, readingEnabled, executionHostId, record)}{item.kind === 'assistant_message' && item.agentSessionId === sessionId &&
+              !item.authorAgentSessionId && item.authorHuman !== true && item.authorExternal === undefined && item.source !== 'user'
+              ? renderMessageActions?.({ kind: 'captured', agentSessionId: sessionId, recordId: item.id }) : null}</>}
+            conversationSessionId={sessionId}
+            {...(executionHostId ? { executionHostId } : {})}
+            {...(item.kind === 'user_message' ? { publicContent: item.publicContent ?? 'unknown' } : {})}
+            {...(item.kind === 'user_message' || speaker.role === 'system' || item.sourceDevice || item.sourceChannel ? { inputSource: { kind: 'captured' as const, submissionId: item.id, ...(item.sourceChannel ? { channel: item.sourceChannel } : {}), ...(item.sourceDevice ? { device: item.sourceDevice } : {}) } } : {})}
+            located={locatedMessageKey === conversationMessageSourceKey(sessionId, { kind: 'captured', recordId: item.id })}
+            locatedSourceKey={locatedMessageKey}
+            {...(describeSpeaker ? { describeSpeaker } : {})}
+            {...(speaker.role === 'system' ? { recordTitle: item.title } : {})}
+            origin={origin}
+            speaker={speaker}
+            workspaceRoot={workspaceRoot}
+            homeDir={homeDir}
+            {...(described ?? {})}
+            {...(openWorkspaceFile ? { openWorkspaceFile } : {})}
+            {...(readPastedImage ? { readPastedImage: readEntryImage } : {})}
+            {...(openHttpLink ? { openHttpLink } : {})}
+            {...(onContinue ? { onContinue: () => onContinue(buildContinuationPrompt(unifiedItems, item)) } : {})}
+            {...(onSelectAnnotation ? { onSelectAnnotation } : {})}
+          />
+        ) : (
+          <CapturedProcessRecord record={record} origin={origin} workspaceRoot={workspaceRoot}
+            located={locatedMessageKey === conversationMessageSourceKey(sessionId, record.source)}
+            {...(disclosure ? { disclosure } : {})} />
+        )}
+      </div>
+    )
   }
 
   return renderSurface(findTrigger => {
@@ -1390,7 +1370,7 @@ export const ActivityView = memo(function ActivityView({
         </div>
       ) : null}
       {renderReadingHeader(tools, rulerRecords.length > 0 ? <ConversationReadingRuler
-        feedEl={feedEl} sessionId={sessionId} readingEnabled={readingEnabled} rulerRecords={rulerRecords} placed={placed}
+        feedEl={feedEl} sessionId={sessionId} readingEnabled={readingEnabled} rulerRecords={rulerRecords} capturedKeys={capturedKeys}
         visibleShells={visibleShells} rulerWindow={rulerWindow} onWindow={setRulerWindow} selectedRecordId={selectedRecordId}
         atCurrentTail={readingEnabled && atLoadedTail && !readingWindow.historical && !readingWindow.currentOutside}
         selectRulerRecord={record => selectRulerRecord(record, true)} hasMore={conversationReading ? readingWindow.hasMore : undefined}
@@ -1418,10 +1398,8 @@ export const ActivityView = memo(function ActivityView({
         originalRecords={originalConversationRecords}
         coverage={conversationCoverage}
         onLocateRecord={revealLoadedRecord}
-        renderCapturedRecord={(record, disclosure, capturedPresentation) => {
-          const segment = placedByRecord.get(record.id) ?? (record.original.kind === 'captured' ? { entry: { kind: 'item' as const, item: record.original.item, record }, key: JSON.stringify(['item', record.rawId]), from: 0, to: 0 } : undefined)
-          return segment ? renderPlaced(record.original.kind === 'captured' ? { ...segment, entry: { kind: 'item', item: record.original.item, record } } : segment, disclosure, capturedPresentation) : null
-        }}
+        renderCapturedRecord={(record, disclosure, presentation) => record.original.kind === 'captured'
+          ? renderCaptured(record, record.original.item, disclosure, presentation) : null}
         insertions={[{ key: 'native-reading-tail', role: 'anchor', ...(nativeTailBeforeRecordId ? { beforeRecordId: nativeTailBeforeRecordId } : {}), content: nativeTailMarker }]}
         traceDisclosure={traceDisclosure}
         questionAnswerContext={questionAnswerContext}

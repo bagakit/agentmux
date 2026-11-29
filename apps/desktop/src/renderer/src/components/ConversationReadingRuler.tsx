@@ -12,13 +12,13 @@ export type ConversationVisibleShells = { feed: HTMLDivElement; sessionId: strin
 const measuredHeaderSizes = new WeakMap<HTMLElement, number>()
 
 /** Visibility updates belong to the ruler, not to the message rendering owner. */
-export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, rulerRecords, placed,
+export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, rulerRecords, capturedKeys,
   visibleShells, rulerWindow, onWindow, atCurrentTail = false, selectedRecordId, selectRulerRecord, hasMore, pending, activity, describeSpeaker, tools }: {
   feedEl: HTMLDivElement | null
   sessionId: string
   readingEnabled: boolean
   rulerRecords: readonly RulerRecord[]
-  placed: readonly { key: string; from: number; to: number }[]
+  capturedKeys: readonly string[]
   visibleShells: RefObject<ConversationVisibleShells | null>
   rulerWindow: RulerWindow
   atCurrentTail?: boolean
@@ -51,8 +51,6 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
     const expected = new Map<string, string[]>()
     const outline = new Map<string, Map<string, string>>()
     const recordIds = new Set(rulerRecords.map(record => record.id))
-    const segmentsByIndex = new Map<number, string>()
-    for (const segment of placed) for (let index = segment.from; index <= segment.to; index++) segmentsByIndex.set(index, segment.key)
     for (const record of rulerRecords) {
       const target = record.target
       if (target.kind === 'outline') {
@@ -61,7 +59,7 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
         outline.set(target.groupId, members)
         continue
       }
-      const key = target.kind === 'native' ? JSON.stringify([target.source, target.recordId]) : segmentsByIndex.get(target.index)
+      const key = target.kind === 'native' ? JSON.stringify([target.source, target.recordId]) : capturedKeys[target.index]
       if (key) { const ids = expected.get(key) ?? []; ids.push(record.id); expected.set(key, ids) }
     }
     const mapping = new Map<Element, readonly string[]>()
@@ -150,7 +148,7 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
       mutations.disconnect(); resize?.disconnect(); observer?.disconnect()
       feedEl.style.removeProperty('--activity-ruler-height')
     }
-  }, [rulerRecords, placed, feedEl, sessionId, readingEnabled])
+  }, [rulerRecords, capturedKeys, feedEl, sessionId, readingEnabled])
   return <Ruler visible={readingEnabled}
         items={ruler.items}
         scale={scale}
