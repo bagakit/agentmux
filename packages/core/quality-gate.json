@@ -90,7 +90,8 @@
     "terminal-creation-durability": "packages/core/test/terminal-initial-creation.test.ts",
     "capsule-quiet-observation": "packages/core/test/capsule-recovery.test.ts",
     "backup-independent-restart": "packages/core/test/headless-runtime-backup-boundary.integration.test.ts",
-    "signalled-run-recovery": "packages/core/test/startup-recovery-lifecycle.test.ts"
+    "signalled-run-recovery": "packages/core/test/startup-recovery-lifecycle.test.ts",
+    "input-claim-read-cost": "packages/core/test/session-input-recovery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -138,7 +139,8 @@
       "session-backup-cut-reuse",
       "terminal-creation-durability",
       "capsule-quiet-observation",
-      "signalled-run-recovery"
+      "signalled-run-recovery",
+      "input-claim-read-cost"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -169,7 +171,8 @@
       "input-correlation",
       "native-input-listener-cost",
       "backup-independent-restart",
-      "signalled-run-recovery"
+      "signalled-run-recovery",
+      "input-claim-read-cost"
     ],
     "disk": [
       "session-metadata-cas",
@@ -211,5 +214,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "64b4f46b4d99313b8828c10d26d24547acfa2c260f636e586e856c56cf2472d6"
+  "revision": "832a68703d9ba0253fe523519e8fde489d5b301fa20fe88977e02195d6c8e13f"
 }

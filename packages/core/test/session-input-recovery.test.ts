@@ -4,6 +4,8 @@ import { basename, dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineRun } from '@ctxmux/sdk'
 import { AgentMuxClient } from '../src/client.js'
+import { promptMessageId } from '../src/agent-message-identity.js'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { AgentMuxError } from '../src/errors.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -597,6 +599,37 @@ it('returns the exact original selector when direct message receipt durability i
   expect(h.writes).not.toHaveBeenCalled()
 })
 
+it.each([[0, false], [32, false], [32, true]] as const)('reads each distinct claim once per dispatch with %i unrelated saved inputs and resume=%s', async (count, resume) => {
+  const h = await fixture()
+  const saved = await h.save('first-delivery')
+  for (let i = 0; i < count; i++) {
+    const intent = structuredClone(saved.intent)
+    intent.key = { ...h.key('unrelated-' + i), agentSessionId: 'sender', expectedRun: { runId: 'run-sender' } }
+    intent.admissionIntent.expectedRun = intent.key.expectedRun
+    expect(await h.queue.savePromptInput(intent)).toBeTruthy()
+  }
+  const resumed = resume ? await h.resumeFacts() : undefined
+  const reads = vi.spyOn(h.store, 'readPromptAdmission')
+  const gate = h.queue.authorizeInputDispatch.bind(h.queue)
+  const checks: string[][] = []
+  vi.spyOn(h.queue, 'authorizeInputDispatch').mockImplementation(async (ref, signal, delivery, owner) => {
+    if (!delivery) return gate(ref, signal, delivery, owner)
+    return gate(ref, signal, { ...delivery, claimsAbsent: async () => {
+      const start = reads.mock.calls.length
+      const absent = await delivery.claimsAbsent()
+      checks.push(reads.mock.calls.slice(start).map(([, run]) => run.runId))
+      return absent
+    } }, owner)
+  })
+  await h.wake()
+  expect(checks).toEqual([[...(resumed ? [resumed.run.runId] : []), h.original.run.runId]])
+  expect(h.writes).toHaveBeenCalledTimes(2)
+  expect(await h.read('first-delivery')).toMatchObject({ status: 'terminal-confirmed', ref: saved.control.ref })
+  await h.reopen()
+  expect(await h.client.inspectAgentInput({ key: saved.intent.key })).toMatchObject({ status: 'terminal-confirmed', ref: saved.control.ref })
+  expect(h.writes).toHaveBeenCalledTimes(2)
+})
+
 it('continues the saved public human message on the same recovered conversation', async () => {
   const h = await fixture()
   const payload = { operationId: 'original-human-message', messageId: 'original-human-mid', execution: 'immediate' as const,
@@ -736,7 +769,8 @@ it('first delivers a retained human input on the verified resumed Session and ex
       inputDispatch: { ref: saved.control.ref, deliveryKey: actualKey } } } })
   expect(parseAgentInputSubmissionReceipt(receipt)).toEqual(receipt)
   expect(h.writes.mock.calls.map(([id]) => id)).toEqual([resumed.run.runId, resumed.run.runId])
-  expect(h.writes.mock.calls.map(([, op]) => op.data)).toEqual(['\u001b[200~' + h.input('accepted-human').prompt + '\u001b[201~', '\r'])
+  const wire = renderHumanMessage(promptMessageId(saved.intent.key), h.input('accepted-human').prompt)
+  expect(h.writes.mock.calls.map(([, op]) => op.data)).toEqual(['\u001b[200~' + wire + '\u001b[201~', '\r'])
   expect(h.beforeWrites).toHaveLength(2)
   for (const before of h.beforeWrites) {
     expect(before.intent).toEqual(saved.intent)
