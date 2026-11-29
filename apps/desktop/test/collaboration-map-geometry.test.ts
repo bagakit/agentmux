@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { collaborationEnvelope, collaborationVisiblePath } from '../src/renderer/src/lib/collaboration-map-geometry'
+import { collaborationCaptionAnchor, collaborationEnvelope, collaborationVisiblePath } from '../src/renderer/src/lib/collaboration-map-geometry'
 import { collaborationCameraDuration, collaborationMapLod, collaborationOverviewScale, collaborationVisibleHull } from '../src/renderer/src/lib/collaboration-map-lod'
 import { routeCollaborationLayout, type CollaborationLayoutBox, type CollaborationPath } from '../src/renderer/src/lib/collaboration-layout-engine'
 
@@ -139,4 +139,15 @@ it('keeps actual endpoint ink continuous through both former LOD thresholds with
   expect(collaborationCameraDuration(false)).toBe(0)
   expect(collaborationCameraDuration(true, true)).toBe(0)
   expect(collaborationCameraDuration(true)).toBeGreaterThanOrEqual(200)
+})
+
+it('keeps short captions near the visible cubic and long phases clear of both endpoints', () => {
+  const path = [{ x: 100, y: 0 }, { x: 80, y: 24 }, { x: 20, y: 24 }, { x: 0, y: 0 },
+    { x: 0, y: 1 }, { x: 0, y: 3 }, { x: 0, y: 4 }]
+  const left = { x: -80, y: -30, width: 80, height: 60, radius: 6 }
+  const right = { ...left, x: 100 }
+  const long = 'Creation records · includes unconfirmed'
+  expect(collaborationCaptionAnchor(path, right, left, 1, long)).toMatchObject({ x: 50, y: -30 })
+  expect(collaborationCaptionAnchor(path, right, left, 1, 'Created')).toEqual({ x: 50, y: 18, dx: -100, dy: 0 })
+  expect(collaborationCaptionAnchor(path.reverse(), left, right, 1, 'Created')).toEqual({ x: 50, y: 18, dx: 100, dy: 0 })
 })

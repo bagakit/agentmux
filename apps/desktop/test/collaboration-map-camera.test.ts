@@ -122,3 +122,21 @@ it('retains explicit Agent locate identity and its original first exact occurren
   }
   expect(collaborationCameraTarget(geometry, areas, agents, viewport, { token: {}, agentId: 'unconfirmed' })).toBeNull()
 })
+
+it('frames direct peers only for implicit entry and stops at a fully readable level', () => {
+  const { local, remote, geometry, areas, agents } = nestedWorld()
+  const source = collaborationAgentNode('leaf', local.id), target = collaborationAgentNode('leaf', remote.id)
+  const implicit = { agentId: local.id, token: {}, neighborhood: true }
+  const frame = (links: { source: string; target: string }[], width = 550, preferences?: FocusMapPreferences) =>
+    collaborationCameraTarget(geometry, areas, agents, { width, height: 600 }, implicit, preferences, links)
+  const direct = [{ source, target }]
+  expect(frame([])?.zoom).toBe(1)
+  expect(frame([{ source: target, target: collaborationAgentNode('elsewhere', remote.id) }])?.zoom).toBe(1)
+  expect(frame(direct)).toEqual({ x: 525, y: 547, zoom: .58, anchor: source })
+  expect(frame([{ source: target, target: source }], 550, { boundary: 'polygon', levels: focusMapPreset(4) })?.zoom).toBe(.64)
+  expect(frame(direct, 550, { boundary: 'bezier', levels: focusMapPreset(2) })?.zoom).toBe(1)
+  expect(collaborationCameraTarget(geometry, areas, agents, viewport, { token: {}, agentId: local.id }, undefined, direct)?.zoom).toBe(1)
+  geometry.set(target, { ...geometry.get(target)!, x: 720, y: 500 })
+  expect(frame(direct, 1200)?.zoom).toBe(1)
+  expect(frame(direct, 820)?.zoom).toBeCloseTo(394 / 445)
+})

@@ -142,6 +142,47 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
         return box.width >= right.right - 1 && box.top >= right.bottom - 1 && dock.querySelector('.collaboration-relation') &&
           !document.querySelector('.focus-addressing-history').getClientRects().length
       })()`))
+      const neighborhood = () => read(`(() => {
+        const canvas = document.querySelector('.collaboration-canvas').getBoundingClientRect()
+        const selected = document.querySelector('.collaboration-agent__body[data-selected=true]')?.getBoundingClientRect()
+        const visible = ['working', 'coverage', 'permission', 'reviews', 'mobile'].filter(id => {
+          const node = [...document.querySelectorAll('.collaboration-agent')].find(agent =>
+            agent.dataset.collaborationAgent === JSON.stringify(['local', id]))?.querySelector('.collaboration-agent__mark')
+          const box = node?.getBoundingClientRect()
+          return box?.width && box.left >= canvas.left && box.right <= canvas.right && box.top >= canvas.top &&
+            box.bottom <= canvas.bottom && node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+        })
+        const rows = [...document.querySelectorAll('.focus-map-reading .collaboration-relation')]
+        const bottom = document.querySelector('.focus-map-reading').getBoundingClientRect().bottom
+        return { visible, centered: !!selected && Math.abs(selected.left + selected.right - canvas.left - canvas.right) < 4,
+          visibleRows: rows.filter(row => row.getBoundingClientRect().bottom <= bottom).length }
+      })()`)
+      await until('the active Agent and three direct peers fit, above all four relation rows', async () => {
+        const proof = await neighborhood()
+        result.neighborhood = proof
+        return proof.centered && proof.visible.includes('working') && proof.visible.length >= 4 && proof.visibleRows === 4
+      })
+      const shortCaptions = await read(`(() => {
+        const paths = [...document.querySelectorAll('.collaboration-connections .react-flow__edge-path')]
+        const canvas = document.querySelector('.collaboration-canvas').getBoundingClientRect()
+        return [...document.querySelectorAll('.collaboration-edge__caption[data-detached]')].flatMap(label => {
+          const box = label.getBoundingClientRect()
+          if (box.left < canvas.left || box.right > canvas.right || box.top < canvas.top || box.bottom > canvas.bottom) return []
+          const closest = path => {
+            const matrix = path.getScreenCTM(), length = path.getTotalLength()
+            let distance = Infinity
+            for (let offset = 0; offset <= length; offset += 2) {
+              const p = path.getPointAtLength(offset).matrixTransform(matrix)
+              distance = Math.min(distance, Math.hypot(Math.max(0, box.left - p.x, p.x - box.right), Math.max(0, box.top - p.y, p.y - box.bottom)))
+            }
+            return distance
+          }
+          const owner = paths.find(path => path.closest('[data-id]').dataset.id === label.dataset.relationId)
+          return [{ gap: closest(owner), clearsOthers: paths.every(path => path === owner || closest(path) > 1) }]
+        })
+      })()`)
+      result.shortCaptions = shortCaptions
+      assert.ok(shortCaptions.length >= 2 && shortCaptions.every(({ gap, clearsOthers }) => gap <= 12 && clearsOthers), JSON.stringify(shortCaptions))
       await frame('addressing-map-split', 'Map beside the selected Agent and the same draft')
       await click('[aria-label="Collapse map details"]')
       await until('collapsed map reading', () => read("document.querySelector('.collaboration-inspector').hidden"))
@@ -158,9 +199,15 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
       await click(expand)
       await waitForMap(true)
       assert.ok(await read(`document.querySelector('${map}').getBoundingClientRect().width > innerWidth - 150`), 'Map uses the released workface width')
+      await until('the same neighborhood stays centered across expansion', async () => (await neighborhood()).centered)
       await frame('addressing-map-wide', 'Focus Map with the right workface collapsed')
       win.setContentSize(480, 900)
       await motion('reduce')
+      await read('window.unifiedFocusProof.theme("light")')
+      await settle()
+      await frame('addressing-map-neighborhood', 'Relationship view at 480 px in the light theme, before explicit Locate')
+      await read('window.unifiedFocusProof.theme("dark")')
+      await click('.collaboration-map__locate')
       const locatedCardFits = () => read(`(() => {
         const card = document.querySelector('.collaboration-map button.focus-context[data-session-id="working"]')
         const canvas = document.querySelector('.collaboration-canvas')?.getBoundingClientRect()
