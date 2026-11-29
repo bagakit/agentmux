@@ -17,7 +17,7 @@ const spec = {
     'apps/desktop/test/terminal-shortcuts.test.ts',
     'apps/desktop/test/terminal-replay.test.ts'
   ],
-  count: 4,
+  count: 6,
   mutants: [
     ['live-first-chunk-bound-removed', liveOutput, 'if (node.bytes > remaining) {', 'if (false) {'],
     ['live-byte-cursor-corrupt', liveOutput, 'const endByte = item.startByte + remaining', 'const endByte = item.startByte + remaining + 1'],
@@ -36,7 +36,9 @@ const spec = {
   callers: [
     [terminalView, 'liveOutputQueue.take()', 1],
     [terminalView, 'batchTerminalReplay(terminalContinuationSteps(snapshot))', 1],
-    [terminalView, "await hydrateTerminalReplay(step.chunks, data => writeOutput(data, 'history'))", 1],
+    // applyContinuation now shares one writer across history and live repair.
+    // The behavior tests exercise chunk order, disposal and both preserve modes.
+    [terminalView, 'hydrateTerminalReplay(', 1],
     [terminalView, 'await applyContinuation(', 2],
     ['apps/mobile/src/terminal/reader.ts', 'batchTerminalReplay(terminalContinuationSteps(snapshot))', 1],
     ['apps/desktop/src/renderer/src/components/SessionPane.tsx', '<TerminalView', 1]
