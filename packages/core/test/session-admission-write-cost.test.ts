@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { createNativeInputCorrelation, nativeInputSourceId } from '../src/native-input-correlation.js'
+import { promptNativeResult } from '../src/prompt-native-result.js'
 import type { AgentMuxStoredAgentSession, AgentNativePromptInputPlan } from '../src/types.js'
 
 const roots: string[] = []
@@ -155,6 +157,35 @@ it('does not rewrite equal admissions during a real Registry metadata update', a
   expect(await reopened.readMetadata(f.initial.agentSessionId)).toEqual(next)
   expect(await reopened.readPromptAdmission(f.initial.agentSessionId, f.initial.run, 'A')).toEqual(originalA)
   expect(await reopened.readPromptAdmission(f.initial.agentSessionId, f.initial.run, 'B')).toEqual(originalB)
+})
+
+it.each([16, 32768])('retains the native source and settled result without rewriting a %i-byte input on a state change', async bytes => {
+  const f = await fixture(), { agentSessionId, providerId, run } = f.initial
+  const nativeHandle = { kind: 'provider' as const, providerId, sessionId: 'original-native' }
+  const key = { kind: 'prompt' as const, agentSessionId, expectedRun: run, submissionId: 'original-input' }
+  const plan: AgentNativePromptInputPlan = { kind: 'native-rpc', operation: 'start-or-steer', protocolId: 'original-protocol',
+    sourceId: nativeInputSourceId({ providerId, nativeSessionId: nativeHandle.sessionId }), actorId: 'original-actor',
+    threadId: nativeHandle.sessionId, clientCorrelation: createNativeInputCorrelation(key) }
+  const prompt = 'p'.repeat(bytes), turnId = 'original-turn'
+  const current = await f.registry.update(agentSessionId, run, previous => ({ ...previous, nativeHandle,
+    nativeTurnEnds: { run, providerId, nativeHandle, turns: { [turnId]: { observedAt: 120, recordId: 'original-end', endReason: 'completed', sequence: 1 } } },
+    promptCompletionAdmission: { transport: 'native', submissionId: key.submissionId, inputKey: key, operationId: key.submissionId,
+      acknowledged: true, native: { plan, outcome: 'admitted', turnId },
+      intent: { run, ownerInstanceId: 'original-runtime', prompt, plan, execution: 'immediate', message: { userContent: prompt } } } }))
+  const read = () => f.reopen().readPromptAdmission(agentSessionId, run, key.submissionId)
+  const original = (await read())!
+  expect(original.nativeSource).toEqual({ nativeHandle, actorId: plan.actorId })
+  const settled = { ...original, nativeResult: promptNativeResult(original, current) }
+  expect(settled.nativeResult).toMatchObject({ state: 'completed', nativeTurnId: turnId })
+  await f.store.settlePromptAdmission(original, settled)
+  expect(writes(f.path).filter(row => row.kind === 'admission').map(row => row.event)).toEqual(['insert', 'update'])
+  expect(await read()).toEqual(settled)
+  resetWrites(f.path)
+  const changed = await f.registry.update(agentSessionId, run, previous => ({ ...previous, updatedAt: 300,
+    semanticStatus: { state: 'working', source: 'native-transcript', observedAt: 300, nativeTurnId: 'next' } }))
+  expect(await f.reopen().readMetadata(agentSessionId)).toEqual(changed)
+  expect(await read()).toEqual(settled)
+  expect(writes(f.path)).toEqual([{ kind: 'metadata', event: 'update' }])
 })
 
 it('persists exact unknown and final receipts while rejecting changed frozen claims', async () => {
