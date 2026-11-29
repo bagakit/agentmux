@@ -1,5 +1,48 @@
+diff --git a/css/xterm.css b/css/xterm.css
+index a4387c38e481b34dc37a41dfa516f2434e292db8..741c64c9a9061a82cd7a7d4d9a22f4fad23ef377 100644
+--- a/css/xterm.css
++++ b/css/xterm.css
+@@ -48,7 +48,17 @@
+     outline: none;
+ }
+ 
++.xterm .xterm-char-measure-element {
++    /* The fallback glyph probe must not participate in preedit sizing. */
++    position: absolute;
++    visibility: hidden;
++}
++
+ .xterm .xterm-helpers {
++    /* Only the preedit contributes inline size. Keep the helper out of hit testing. */
++    width: max-content;
++    max-width: 100%;
++    height: 0;
+     position: absolute;
+     top: 0;
+     /**
+@@ -80,14 +90,17 @@
+     /* TODO: Composition position got messed up somewhere */
+     background: #000;
+     color: #FFF;
+-    display: none;
+-    position: absolute;
++    /* Preserve the last width until the normal cursor sync takes over. */
++    visibility: hidden;
++    max-height: 0;
+     white-space: nowrap;
+     z-index: 1;
+ }
+ 
+ .xterm .composition-view.active {
+-    display: block;
++    visibility: inherit;
++    position: relative;
++    max-height: none;
+ }
+ 
+ .xterm .xterm-viewport {
 diff --git a/lib/xterm.js b/lib/xterm.js
-index 5de883f434d2e60af7181461b1e36cd5e75bdfc0..1fec41f3ce0800bb1feac63b7f6967eec982c52b 100644
+index 5de883f434d2e60af7181461b1e36cd5e75bdfc0..2326f6e87bdbc5d344d1fac156489c8633019647 100644
 --- a/lib/xterm.js
 +++ b/lib/xterm.js
 @@ -1,2 +1,356 @@
@@ -81,7 +124,7 @@ index 5de883f434d2e60af7181461b1e36cd5e75bdfc0..1fec41f3ce0800bb1feac63b7f6967ee
 + *//**
 + * Copyright (c) 2016 The xterm.js authors. All rights reserved.
 + * @license MIT
-+ */var ft=class{constructor(i,e,t,r,s,o){this._textarea=i;this._compositionView=e;this._bufferService=t;this._optionsService=r;this._coreService=s;this._renderService=o;this._isComposing=!1,this._isSendingComposition=!1,this._compositionPosition={start:0,end:0},this._compositionSuffix="",this._dataAlreadySent=""}get isComposing(){return this._isComposing}compositionstart(){this._isComposing=!0;let i=this._textarea.selectionStart??this._textarea.value.length,e=this._textarea.selectionEnd??i;this._compositionPosition.start=Math.min(i,e),this._compositionPosition.end=Math.max(i,e),this._compositionSuffix=this._textarea.value.substring(this._compositionPosition.end),this._compositionView.textContent="",this._dataAlreadySent="",this._compositionView.classList.add("active")}compositionupdate(i){this._compositionView.textContent=`\u200E${i.data}\u200E`,this.updateCompositionElements(),setTimeout(()=>{let e=this._textarea.selectionEnd??this._textarea.value.length;this._compositionPosition.end=Math.max(this._compositionPosition.start,e)},0)}compositionend(){this._finalizeComposition(!0)}keydown(i){if(this._isComposing||this._isSendingComposition){if(i.keyCode===20||i.keyCode===229||i.keyCode===16||i.keyCode===17||i.keyCode===18)return!1;this._finalizeComposition(!1)}return i.keyCode===229?(this._handleAnyTextareaChanges(),!1):!0}_finalizeComposition(i){if(this._compositionView.classList.remove("active"),this._isComposing=!1,i){let e={start:this._compositionPosition.start,end:this._compositionPosition.end},t=this._compositionSuffix;this._isSendingComposition=!0,setTimeout(()=>{if(this._isSendingComposition){this._isSendingComposition=!1;let r;if(e.start+=this._dataAlreadySent.length,this._isComposing)r=this._textarea.value.substring(e.start,this._compositionPosition.start);else{let s=this._textarea.value,o=t.length>0&&s.endsWith(t)?s.length-t.length:s.length;r=s.substring(e.start,Math.max(e.start,o))}r.length>0&&this._coreService.triggerDataEvent(r,!0)}},0)}else{this._isSendingComposition=!1;let e=this._textarea.value.substring(this._compositionPosition.start,this._compositionPosition.end);this._coreService.triggerDataEvent(e,!0)}}_handleAnyTextareaChanges(){if(this._textareaChangeTimer)return;let i=this._textarea.value;this._textareaChangeTimer=window.setTimeout(()=>{if(this._textareaChangeTimer=void 0,!this._isComposing){let e=this._textarea.value,t=e.replace(i,"");this._dataAlreadySent=t,e.length>i.length?this._coreService.triggerDataEvent(t,!0):e.length<i.length?this._coreService.triggerDataEvent("\x7F",!0):e.length===i.length&&e!==i&&this._coreService.triggerDataEvent(e,!0)}},0)}updateCompositionElements(i){if(this._isComposing){if(this._bufferService.buffer.isCursorInViewport){let e=Math.min(this._bufferService.buffer.x,this._bufferService.cols-1),t=this._renderService.dimensions.css.cell.height,r=this._bufferService.buffer.y*this._renderService.dimensions.css.cell.height,s=e*this._renderService.dimensions.css.cell.width;this._compositionView.style.left=s+"px",this._compositionView.style.top=r+"px",this._compositionView.style.height=t+"px",this._compositionView.style.lineHeight=t+"px",this._compositionView.style.fontFamily=this._optionsService.rawOptions.fontFamily,this._compositionView.style.fontSize=this._optionsService.rawOptions.fontSize+"px";let o=this._bufferService.cols*this._renderService.dimensions.css.cell.width-s;this._compositionView.style.maxWidth=o+"px",this._compositionView.style.overflow="hidden",this._compositionView.style.direction="rtl";let a=this._compositionView.getBoundingClientRect();this._textarea.style.left=s+"px",this._textarea.style.top=r+"px",this._textarea.style.width=Math.max(a.width,1)+"px",this._textarea.style.height=Math.max(a.height,1)+"px",this._textarea.style.lineHeight=a.height+"px"}i||setTimeout(()=>this.updateCompositionElements(!0),0)}}};ft=y([m(2,T),m(3,R),m(4,Y),m(5,G)],ft);/**
++ */var ft=class{constructor(i,e,t,r,s,o){this._textarea=i;this._compositionView=e;this._bufferService=t;this._optionsService=r;this._coreService=s;this._renderService=o;this._isComposing=!1,this._isSendingComposition=!1,this._compositionPosition={start:0,end:0},this._compositionSuffix="",this._dataAlreadySent=""}get isComposing(){return this._isComposing}compositionstart(){this._isComposing=!0;let i=this._textarea.selectionStart??this._textarea.value.length,e=this._textarea.selectionEnd??i;this._compositionPosition.start=Math.min(i,e),this._compositionPosition.end=Math.max(i,e),this._compositionSuffix=this._textarea.value.substring(this._compositionPosition.end),this._compositionView.textContent="",this._dataAlreadySent="",this._compositionView.classList.add("active")}compositionupdate(i){this._compositionView.textContent=`\u200E${i.data}\u200E`,this.updateCompositionElements(),setTimeout(()=>{let e=this._textarea.selectionEnd??this._textarea.value.length;this._compositionPosition.end=Math.max(this._compositionPosition.start,e)},0)}compositionend(){this._finalizeComposition(!0)}keydown(i){if(this._isComposing||this._isSendingComposition){if(i.keyCode===20||i.keyCode===229||i.keyCode===16||i.keyCode===17||i.keyCode===18)return!1;this._finalizeComposition(!1)}return i.keyCode===229?(this._handleAnyTextareaChanges(),!1):!0}_finalizeComposition(i){if(this._compositionView.classList.remove("active"),this._isComposing=!1,i){let e={start:this._compositionPosition.start,end:this._compositionPosition.end},t=this._compositionSuffix;this._isSendingComposition=!0,setTimeout(()=>{if(this._isSendingComposition){this._isSendingComposition=!1;let r;if(e.start+=this._dataAlreadySent.length,this._isComposing)r=this._textarea.value.substring(e.start,this._compositionPosition.start);else{let s=this._textarea.value,o=t.length>0&&s.endsWith(t)?s.length-t.length:s.length;r=s.substring(e.start,Math.max(e.start,o))}r.length>0&&this._coreService.triggerDataEvent(r,!0)}},0)}else{this._isSendingComposition=!1;let e=this._textarea.value.substring(this._compositionPosition.start,this._compositionPosition.end);this._coreService.triggerDataEvent(e,!0)}}_handleAnyTextareaChanges(){if(this._textareaChangeTimer)return;let i=this._textarea.value;this._textareaChangeTimer=window.setTimeout(()=>{if(this._textareaChangeTimer=void 0,!this._isComposing){let e=this._textarea.value,t=e.replace(i,"");this._dataAlreadySent=t,e.length>i.length?this._coreService.triggerDataEvent(t,!0):e.length<i.length?this._coreService.triggerDataEvent("\x7F",!0):e.length===i.length&&e!==i&&this._coreService.triggerDataEvent(e,!0)}},0)}updateCompositionElements(){if(this._isComposing&&this._bufferService.buffer.isCursorInViewport){let i=Math.min(this._bufferService.buffer.x,this._bufferService.cols-1),e=this._renderService.dimensions.css.cell.height,t=this._bufferService.buffer.y*this._renderService.dimensions.css.cell.height,r=i*this._renderService.dimensions.css.cell.width;this._compositionView.style.left=r+"px",this._compositionView.style.top=t+"px",this._compositionView.style.height=e+"px",this._compositionView.style.lineHeight=e+"px",this._compositionView.style.fontFamily=this._optionsService.rawOptions.fontFamily,this._compositionView.style.fontSize=this._optionsService.rawOptions.fontSize+"px";let s=this._bufferService.cols*this._renderService.dimensions.css.cell.width-r;this._compositionView.style.maxWidth=s+"px",this._compositionView.style.overflow="hidden",this._compositionView.style.direction="rtl",this._textarea.style.left=r+"px",this._textarea.style.top=t+"px",this._textarea.style.width="max(1px, 100%)",this._textarea.style.height=Math.max(e,1)+"px",this._textarea.style.lineHeight=e+"px"}}};ft=y([m(2,T),m(3,R),m(4,Y),m(5,G)],ft);/**
 + * Copyright (c) 2017 The xterm.js authors. All rights reserved.
 + * @license MIT
 + *//**
@@ -363,7 +406,7 @@ index 5de883f434d2e60af7181461b1e36cd5e75bdfc0..1fec41f3ce0800bb1feac63b7f6967ee
 +`,e)}paste(i){this._core.paste(i)}refresh(i,e){this._verifyIntegers(i,e),this._core.refresh(i,e)}reset(){this._core.reset()}clearTextureAtlas(){this._core.clearTextureAtlas()}loadAddon(i){this._addonManager.loadAddon(this,i)}static get strings(){return{get promptLabel(){return Wt.get()},set promptLabel(i){Wt.set(i)},get tooMuchOutput(){return Ze.get()},set tooMuchOutput(i){Ze.set(i)}}}_verifyIntegers(...i){for(Ce of i)if(Ce===1/0||isNaN(Ce)||Ce%1!==0)throw new Error("This API only accepts integers")}_verifyPositiveIntegers(...i){for(Ce of i)if(Ce&&(Ce===1/0||isNaN(Ce)||Ce%1!==0||Ce<0))throw new Error("This API only accepts positive integers")}};return Ln(yo);})();
 +;return XtermBundle;});
 diff --git a/lib/xterm.mjs b/lib/xterm.mjs
-index 7be5c35968284a175066eaefc3be48fde9990601..1ca4b503acf77e9394800a6bd165bec5d29a28ac 100644
+index 7be5c35968284a175066eaefc3be48fde9990601..dd928277f8c1d97640aeaee1223dae4daa87e90d 100644
 --- a/lib/xterm.mjs
 +++ b/lib/xterm.mjs
 @@ -1,7 +1,278 @@
@@ -444,7 +487,7 @@ index 7be5c35968284a175066eaefc3be48fde9990601..1ca4b503acf77e9394800a6bd165bec5
 + *//**
 + * Copyright (c) 2016 The xterm.js authors. All rights reserved.
 + * @license MIT
-+ */var ft=class{constructor(i,e,t,r,s,o){this._textarea=i;this._compositionView=e;this._bufferService=t;this._optionsService=r;this._coreService=s;this._renderService=o;this._isComposing=!1,this._isSendingComposition=!1,this._compositionPosition={start:0,end:0},this._compositionSuffix="",this._dataAlreadySent=""}get isComposing(){return this._isComposing}compositionstart(){this._isComposing=!0;let i=this._textarea.selectionStart??this._textarea.value.length,e=this._textarea.selectionEnd??i;this._compositionPosition.start=Math.min(i,e),this._compositionPosition.end=Math.max(i,e),this._compositionSuffix=this._textarea.value.substring(this._compositionPosition.end),this._compositionView.textContent="",this._dataAlreadySent="",this._compositionView.classList.add("active")}compositionupdate(i){this._compositionView.textContent=`\u200E${i.data}\u200E`,this.updateCompositionElements(),setTimeout(()=>{let e=this._textarea.selectionEnd??this._textarea.value.length;this._compositionPosition.end=Math.max(this._compositionPosition.start,e)},0)}compositionend(){this._finalizeComposition(!0)}keydown(i){if(this._isComposing||this._isSendingComposition){if(i.keyCode===20||i.keyCode===229||i.keyCode===16||i.keyCode===17||i.keyCode===18)return!1;this._finalizeComposition(!1)}return i.keyCode===229?(this._handleAnyTextareaChanges(),!1):!0}_finalizeComposition(i){if(this._compositionView.classList.remove("active"),this._isComposing=!1,i){let e={start:this._compositionPosition.start,end:this._compositionPosition.end},t=this._compositionSuffix;this._isSendingComposition=!0,setTimeout(()=>{if(this._isSendingComposition){this._isSendingComposition=!1;let r;if(e.start+=this._dataAlreadySent.length,this._isComposing)r=this._textarea.value.substring(e.start,this._compositionPosition.start);else{let s=this._textarea.value,o=t.length>0&&s.endsWith(t)?s.length-t.length:s.length;r=s.substring(e.start,Math.max(e.start,o))}r.length>0&&this._coreService.triggerDataEvent(r,!0)}},0)}else{this._isSendingComposition=!1;let e=this._textarea.value.substring(this._compositionPosition.start,this._compositionPosition.end);this._coreService.triggerDataEvent(e,!0)}}_handleAnyTextareaChanges(){if(this._textareaChangeTimer)return;let i=this._textarea.value;this._textareaChangeTimer=window.setTimeout(()=>{if(this._textareaChangeTimer=void 0,!this._isComposing){let e=this._textarea.value,t=e.replace(i,"");this._dataAlreadySent=t,e.length>i.length?this._coreService.triggerDataEvent(t,!0):e.length<i.length?this._coreService.triggerDataEvent("\x7F",!0):e.length===i.length&&e!==i&&this._coreService.triggerDataEvent(e,!0)}},0)}updateCompositionElements(i){if(this._isComposing){if(this._bufferService.buffer.isCursorInViewport){let e=Math.min(this._bufferService.buffer.x,this._bufferService.cols-1),t=this._renderService.dimensions.css.cell.height,r=this._bufferService.buffer.y*this._renderService.dimensions.css.cell.height,s=e*this._renderService.dimensions.css.cell.width;this._compositionView.style.left=s+"px",this._compositionView.style.top=r+"px",this._compositionView.style.height=t+"px",this._compositionView.style.lineHeight=t+"px",this._compositionView.style.fontFamily=this._optionsService.rawOptions.fontFamily,this._compositionView.style.fontSize=this._optionsService.rawOptions.fontSize+"px";let o=this._bufferService.cols*this._renderService.dimensions.css.cell.width-s;this._compositionView.style.maxWidth=o+"px",this._compositionView.style.overflow="hidden",this._compositionView.style.direction="rtl";let a=this._compositionView.getBoundingClientRect();this._textarea.style.left=s+"px",this._textarea.style.top=r+"px",this._textarea.style.width=Math.max(a.width,1)+"px",this._textarea.style.height=Math.max(a.height,1)+"px",this._textarea.style.lineHeight=a.height+"px"}i||setTimeout(()=>this.updateCompositionElements(!0),0)}}};ft=y([m(2,T),m(3,R),m(4,Y),m(5,G)],ft);/**
++ */var ft=class{constructor(i,e,t,r,s,o){this._textarea=i;this._compositionView=e;this._bufferService=t;this._optionsService=r;this._coreService=s;this._renderService=o;this._isComposing=!1,this._isSendingComposition=!1,this._compositionPosition={start:0,end:0},this._compositionSuffix="",this._dataAlreadySent=""}get isComposing(){return this._isComposing}compositionstart(){this._isComposing=!0;let i=this._textarea.selectionStart??this._textarea.value.length,e=this._textarea.selectionEnd??i;this._compositionPosition.start=Math.min(i,e),this._compositionPosition.end=Math.max(i,e),this._compositionSuffix=this._textarea.value.substring(this._compositionPosition.end),this._compositionView.textContent="",this._dataAlreadySent="",this._compositionView.classList.add("active")}compositionupdate(i){this._compositionView.textContent=`\u200E${i.data}\u200E`,this.updateCompositionElements(),setTimeout(()=>{let e=this._textarea.selectionEnd??this._textarea.value.length;this._compositionPosition.end=Math.max(this._compositionPosition.start,e)},0)}compositionend(){this._finalizeComposition(!0)}keydown(i){if(this._isComposing||this._isSendingComposition){if(i.keyCode===20||i.keyCode===229||i.keyCode===16||i.keyCode===17||i.keyCode===18)return!1;this._finalizeComposition(!1)}return i.keyCode===229?(this._handleAnyTextareaChanges(),!1):!0}_finalizeComposition(i){if(this._compositionView.classList.remove("active"),this._isComposing=!1,i){let e={start:this._compositionPosition.start,end:this._compositionPosition.end},t=this._compositionSuffix;this._isSendingComposition=!0,setTimeout(()=>{if(this._isSendingComposition){this._isSendingComposition=!1;let r;if(e.start+=this._dataAlreadySent.length,this._isComposing)r=this._textarea.value.substring(e.start,this._compositionPosition.start);else{let s=this._textarea.value,o=t.length>0&&s.endsWith(t)?s.length-t.length:s.length;r=s.substring(e.start,Math.max(e.start,o))}r.length>0&&this._coreService.triggerDataEvent(r,!0)}},0)}else{this._isSendingComposition=!1;let e=this._textarea.value.substring(this._compositionPosition.start,this._compositionPosition.end);this._coreService.triggerDataEvent(e,!0)}}_handleAnyTextareaChanges(){if(this._textareaChangeTimer)return;let i=this._textarea.value;this._textareaChangeTimer=window.setTimeout(()=>{if(this._textareaChangeTimer=void 0,!this._isComposing){let e=this._textarea.value,t=e.replace(i,"");this._dataAlreadySent=t,e.length>i.length?this._coreService.triggerDataEvent(t,!0):e.length<i.length?this._coreService.triggerDataEvent("\x7F",!0):e.length===i.length&&e!==i&&this._coreService.triggerDataEvent(e,!0)}},0)}updateCompositionElements(){if(this._isComposing&&this._bufferService.buffer.isCursorInViewport){let i=Math.min(this._bufferService.buffer.x,this._bufferService.cols-1),e=this._renderService.dimensions.css.cell.height,t=this._bufferService.buffer.y*this._renderService.dimensions.css.cell.height,r=i*this._renderService.dimensions.css.cell.width;this._compositionView.style.left=r+"px",this._compositionView.style.top=t+"px",this._compositionView.style.height=e+"px",this._compositionView.style.lineHeight=e+"px",this._compositionView.style.fontFamily=this._optionsService.rawOptions.fontFamily,this._compositionView.style.fontSize=this._optionsService.rawOptions.fontSize+"px";let s=this._bufferService.cols*this._renderService.dimensions.css.cell.width-r;this._compositionView.style.maxWidth=s+"px",this._compositionView.style.overflow="hidden",this._compositionView.style.direction="rtl",this._textarea.style.left=r+"px",this._textarea.style.top=t+"px",this._textarea.style.width="max(1px, 100%)",this._textarea.style.height=Math.max(e,1)+"px",this._textarea.style.lineHeight=e+"px"}}};ft=y([m(2,T),m(3,R),m(4,Y),m(5,G)],ft);/**
 + * Copyright (c) 2017 The xterm.js authors. All rights reserved.
 + * @license MIT
 + *//**
@@ -964,7 +1007,7 @@ index eeadbe01862f79c735cbfd1df8029e92ce2d2d24..a8475901cb7fba4f91ffe945763edea8
  
    private _innerRefresh(): void {
 diff --git a/src/browser/Types.ts b/src/browser/Types.ts
-index 497afcf535f3eaca00889525a77e15eb633ccd96..1d8edeaa552a6ac5abec92fd33d95dc9532671ac 100644
+index 497afcf535f3eaca00889525a77e15eb633ccd96..06834e9e06c1f7c29570bce1d6a19f708a3f05c6 100644
 --- a/src/browser/Types.ts
 +++ b/src/browser/Types.ts
 @@ -13,7 +13,7 @@ import type { IEvent } from '../common/Event';
@@ -976,6 +1019,15 @@ index 497afcf535f3eaca00889525a77e15eb633ccd96..1d8edeaa552a6ac5abec92fd33d95dc9
  
  export interface ITerminal extends InternalPassthroughApis, ICoreTerminal {
    screenElement: HTMLElement | undefined;
+@@ -42,7 +42,7 @@ export interface ICompositionHelper {
+   compositionstart(): void;
+   compositionupdate(ev: CompositionEvent): void;
+   compositionend(): void;
+-  updateCompositionElements(dontRecurse?: boolean): void;
++  updateCompositionElements(): void;
+   keydown(ev: KeyboardEvent): boolean;
+ }
+ 
 @@ -133,6 +133,7 @@ export interface ILinkifier2 extends IDisposable {
    onShowLinkUnderline: IEvent<ILinkifierEvent>;
    onHideLinkUnderline: IEvent<ILinkifierEvent>;
@@ -1133,6 +1185,52 @@ index 18c275ccbe583f48ccb5c5f66cd26d0bd8621e39..a6dc3c76e596136f3df03a6723e14972
        return;
      }
      this._isHandlingScroll = true;
+diff --git a/src/browser/input/CompositionHelper.ts b/src/browser/input/CompositionHelper.ts
+index c9ec396ab66cb966d49aa63bed09cdf9cd6c4246..1359d6538f6bb22a68ae9aa87963f63e77a79cfb 100644
+--- a/src/browser/input/CompositionHelper.ts
++++ b/src/browser/input/CompositionHelper.ts
+@@ -237,12 +237,11 @@ export class CompositionHelper {
+   }
+ 
+   /**
+-   * Positions the composition view on top of the cursor and the textarea just below it (so the
+-   * IME helper dialog is positioned correctly).
+-   * @param dontRecurse Whether to use setTimeout to recursively trigger another update, this is
+-   *   necessary as the IME events across browsers are not consistently triggered.
++   * Anchor both elements at composition start, preedit updates and actual renders.
++   * CSS tracks text width through event propagation. A deferred geometry pass could
++   * outlive the renderer when the terminal closes during composition.
+    */
+-  public updateCompositionElements(dontRecurse?: boolean): void {
++  public updateCompositionElements(): void {
+     if (!this._isComposing) {
+       return;
+     }
+@@ -266,19 +265,13 @@ export class CompositionHelper {
+       this._compositionView.style.maxWidth = maxWidth + 'px';
+       this._compositionView.style.overflow = 'hidden';
+       this._compositionView.style.direction = 'rtl';
+-      // Sync the textarea to the exact position of the composition view so the IME knows where the
+-      // text is.
+-      const compositionViewBounds = this._compositionView.getBoundingClientRect();
++      // The absolute helper shrink-wraps the preedit. Share its used width without
++      // flushing document style and layout.
+       this._textarea.style.left = cursorLeft + 'px';
+       this._textarea.style.top = cursorTop + 'px';
+-      // Ensure the text area is at least 1x1, otherwise certain IMEs may break
+-      this._textarea.style.width = Math.max(compositionViewBounds.width, 1) + 'px';
+-      this._textarea.style.height = Math.max(compositionViewBounds.height, 1) + 'px';
+-      this._textarea.style.lineHeight = compositionViewBounds.height + 'px';
+-    }
+-
+-    if (!dontRecurse) {
+-      setTimeout(() => this.updateCompositionElements(true), 0);
++      this._textarea.style.width = 'max(1px, 100%)';
++      this._textarea.style.height = Math.max(cellHeight, 1) + 'px';
++      this._textarea.style.lineHeight = cellHeight + 'px';
+     }
+   }
+ }
 diff --git a/src/browser/public/Terminal.ts b/src/browser/public/Terminal.ts
 index 69ab09bf1e0..c2ac524575b 100644
 --- a/src/browser/public/Terminal.ts

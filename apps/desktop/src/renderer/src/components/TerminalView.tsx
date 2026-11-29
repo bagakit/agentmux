@@ -1210,10 +1210,20 @@ function TerminalViewOwner({
         if (!currentInputElement()) return () => {}
         const changed = () => { if (currentInputElement()) onChange() }
         const helperObserver = new MutationObserver(changed)
-        if (terminal.textarea) helperObserver.observe(terminal.textarea, { attributes: true, attributeFilter: ['style'] })
+        const helper = terminal.textarea
+        if (helper) {
+          helperObserver.observe(helper, { attributes: true, attributeFilter: ['style'] })
+          // The preedit can change the helper's used width without mutating its inline style.
+          helper.addEventListener('compositionupdate', changed)
+        }
         const events = [terminal.onRender(changed), terminal.onCursorMove(changed), terminal.onScroll(changed)]
-        const releaseListeners = resourceOwners.acquireListeners(events.length)
-        return () => { helperObserver.disconnect(); for (const event of events) event.dispose(); releaseListeners() }
+        const releaseListeners = resourceOwners.acquireListeners(events.length + (helper ? 1 : 0))
+        return () => {
+          helper?.removeEventListener('compositionupdate', changed)
+          helperObserver.disconnect()
+          for (const event of events) event.dispose()
+          releaseListeners()
+        }
       }
     }
     inputGeometryRef.current = inputGeometry
