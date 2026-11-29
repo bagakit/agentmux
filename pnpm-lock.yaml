@@ -17,7 +17,7 @@ catalogs:
       version: 6.1.0-beta.303
 
 overrides:
-  '@ctxmux/sdk@0.0.0': file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz
+  '@ctxmux/sdk@0.1.1': file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz
 
 patchedDependencies:
   '@discordjs/ws@2.0.4': fc0840116fafcd62251a20ecaa5fff5116a9eb5e428fdef8bb4d7174811f58ff
@@ -851,8 +851,8 @@ importers:
         specifier: 1.10.1
         version: 1.10.1
       '@ctxmux/sdk':
-        specifier: file:vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz
-        version: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz
+        specifier: file:vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz
+        version: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz
       '@types/luxon':
         specifier: 3.7.6
         version: 3.7.6
@@ -1302,9 +1302,9 @@ packages:
   '@chevrotain/utils@13.2.0':
     resolution: {integrity: sha512-SzKYY68rseOrb9KILVzPsl6SjkQtdWw01SRGB5aCVI5kFcHltQsOYV3JB0Ffst72DgkvHCyDQ0NLwxtmCCf97Q==}
 
-  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz':
-    resolution: {integrity: sha512-ZTwl82Oey4T39GSuCd0k/ucuI439eBQ6LE1eSvLezp/pgpKJq4c373BzswsRKJGygXDjw7Lxj8DLI/uq8U/KZw==, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz}
-    version: 0.0.0
+  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz':
+    resolution: {integrity: sha512-5pk7JUec1zEveWdyKDE68v4YMbiwQh03lzpmJ3MPYhFu3+fXDfnmS5vTYGDa8FCwRuC5ZyFS1LK+TGER6PwIlw==, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz}
+    version: 0.1.1
     engines: {node: '>=24'}
 
   '@dimforge/rapier3d-compat@0.12.0':
@@ -5899,7 +5899,7 @@ snapshots:
 
   '@chevrotain/utils@13.2.0': {}
 
-  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz': {}
+  '@ctxmux/sdk@file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.1.1.tgz': {}
 
   '@dimforge/rapier3d-compat@0.12.0': {}
 
