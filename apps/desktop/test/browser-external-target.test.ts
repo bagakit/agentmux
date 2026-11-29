@@ -1002,3 +1002,39 @@ describe('external feedback original owner lifecycle', () => {
 })
 
 function ownerOperator() { return { id: owner.callerId, name: 'Fixture Agent' } }
+
+describe('original browser continuity across page metadata changes', () => {
+  it('bounds a display title on first share and reconnect without detaching another tab', async () => {
+    const f = await fixture()
+    const first = await f.share()
+    const title = 'a'.repeat(511) + '🌱'.repeat(20)
+    f.tabs.get(2)!.title = title
+    const second = await f.share(2)
+    expect(second.title).toBe('a'.repeat(511))
+    expect(first.status).toBe('ready')
+    f.worker.grants.get(2).title = title
+    expect((await f.popup({ type: 'connect', link: f.pairing.link })).ok).toBe(true)
+    expect(f.bridge.require(first.id).status).toBe('ready')
+    expect(f.bridge.require(second.id).title).toBe(second.title)
+  })
+
+  it('never truncates a long address or poisons the next handshake with an invalid grant', async () => {
+    const f = await fixture()
+    const first = await f.share()
+    f.select(2)
+    const tab = f.tabs.get(2)!
+    const original = tab.url
+    tab.url = original + '?data=' + 'a'.repeat(9000)
+    expect(await f.popup({ type: 'share', tabId: 2 })).toMatchObject({ ok: false, error: expect.stringMatching(/address/i) })
+    expect(first.status).toBe('ready')
+    expect(f.worker.grants.has(2)).toBe(false)
+    tab.url = original
+    const second = await f.share(2)
+    f.worker.grants.get(2).url = original + '#' + 'b'.repeat(9000)
+    expect((await f.popup({ type: 'connect', link: f.pairing.link })).ok).toBe(true)
+    expect(first.status).toBe('ready')
+    expect(second.status).not.toBe('ready')
+    expect(f.worker.grants.has(2)).toBe(false)
+    expect((await f.share(2)).id).not.toBe(second.id)
+  })
+})
