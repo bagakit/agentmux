@@ -641,6 +641,7 @@ function ResourceContextWorkbench() {
   return <SurfaceMemoryBudgetProvider state={released}>{child}</SurfaceMemoryBudgetProvider>
 }
 const resourceRegion = (id: string) => dom.container.querySelector<HTMLElement>(`[data-workbench-region-id="${id}"]`)!
+const resourceAddress = (id: string) => resourceRegion(id).querySelector<HTMLInputElement>('input[aria-label="Browser address"]')!
 const settleResources = async () => act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve() })
 function resourceContextFixture(count: number) {
   const sessions = ['resource-affected', 'resource-unrelated'].map(id => composerSession(id))
@@ -684,7 +685,7 @@ function preserveResourceWorkface(original: ReturnType<typeof resourceContextFix
   range.selectNodeContents(editor); selection.removeAllRanges(); selection.addRange(range)
   const files = original.fileIds.map(id => resourceRegion(id).querySelector<HTMLElement>('[data-native-editor-substitute]')!)
   for (const file of files) { expect(file).not.toBeNull(); file.scrollTop = 43 }
-  const browsers = original.browserIds.map(id => resourceRegion(id).querySelector<HTMLInputElement>('input')!)
+  const browsers = original.browserIds.map(resourceAddress)
   for (const input of browsers) expect(input).not.toBeNull()
   return { state, node, editor, files, browsers, selectionText: selection.toString(), anchor: selection.anchorNode,
     focus: selection.focusNode, anchorOffset: selection.anchorOffset, focusOffset: selection.focusOffset }
@@ -700,7 +701,7 @@ function unchangedResourceWorkface(original: ReturnType<typeof resourceContextFi
   original.fileIds.forEach((id, i) => {
     expect(resourceRegion(id).querySelector('[data-native-editor-substitute]')).toBe(saved.files[i]); expect(saved.files[i]!.scrollTop).toBe(43)
   })
-  original.browserIds.forEach((id, i) => expect(resourceRegion(id).querySelector('input')).toBe(saved.browsers[i]))
+  original.browserIds.forEach((id, i) => expect(resourceAddress(id)).toBe(saved.browsers[i]))
 }
 function currentResourceBrowser(): BrowserWorkbenchSurface {
   const value = useAppStore.getState().tabs['resource-other-1']?.regions['region-resource-other-1']
@@ -733,6 +734,7 @@ it('keeps unrelated resource-context bodies quiet while original Workbench facts
     resourceProbe.phase = ''; originalResourceConfirmation = vi.fn()
     const original = resourceContextFixture(count)
     await dom.render(<ResourceContextWorkbench key={count} />); await settleResources()
+    await act(async () => { await vi.dynamicImportSettled() })
     await vi.waitFor(() => expect(document.querySelectorAll('[data-original-terminal]')).toHaveLength(2))
     const originalTty = resourceRegion('region-resource-unrelated').querySelector('[data-original-terminal]')
     await dom.click('button[data-workbench-tab-id="resource-unrelated"]')
@@ -742,19 +744,37 @@ it('keeps unrelated resource-context bodies quiet while original Workbench facts
     expect(resourceRegion('region-resource-unrelated').querySelector('[data-original-terminal]')).toBe(originalTty)
     await dom.click('button[data-workbench-tab-id="resource-affected"]'); await settleResources()
     await vi.waitFor(() => expect(document.querySelectorAll('[data-native-editor-substitute]')).toHaveLength(original.fileIds.length))
-    const saved = preserveResourceWorkface(original)
+    const target = original.fileIds[0]!, originalFile = resourceRegion(target)
+    const unrelated = { fileIds: original.fileIds.slice(1), browserIds: original.browserIds }
+    expect(originalFile.querySelector('[data-native-editor-substitute]')).not.toBeNull()
+    const saved = preserveResourceWorkface(unrelated)
+    for (const phase of ['release', 'restore']) {
+      resourceProbe.counts[phase] = {}
+      resourceProbe.phase = phase
+      try {
+        await act(async () => updateResourceRelease({ monacoRegionIds: new Set(phase === 'release' ? [target] : []), browserRegionIds: new Set() }))
+      } finally { resourceProbe.phase = '' }
+      const row = resourceProbe.counts[phase]!
+      expect(row[`file:commit:${target}`]).toBeGreaterThan(0)
+      for (const id of ['region-resource-affected', 'region-resource-unrelated', ...unrelated.fileIds, ...unrelated.browserIds]) {
+        expect(row[`wrapper:render:${id}`]).toBeGreaterThan(0)
+        for (const kind of ['body', 'session', 'file', 'browser']) for (const stage of ['render', 'commit']) {
+          expect(row[`${kind}:${stage}:${id}`] ?? 0, `${phase} unrelated ${kind} ${stage} ${id}`).toBe(0)
+        }
+      }
+      unchangedResourceWorkface(unrelated, saved)
+      if (phase === 'release') {
+        expect(originalFile.textContent).toContain('Editor parked')
+        expect(originalFile.querySelector('[data-native-editor-substitute]')).toBeNull()
+      } else expect(originalFile.querySelector('[data-native-editor-substitute]')).not.toBeNull()
+      sample('resource-context', count, { phase, resourceCounts: row, originalDomDraftRangeAndScrollPreserved: true })
+    }
     if (count === 12) {
-      const originalFile = resourceRegion(original.fileIds[0]!)
-      await act(async () => updateResourceRelease({ monacoRegionIds: new Set([original.fileIds[0]!]), browserRegionIds: new Set() }))
-      expect(originalFile.textContent).toContain('Editor parked')
-      expect(originalFile.querySelector('[data-native-editor-substitute]')).toBeNull()
-      await act(async () => updateResourceRelease({ monacoRegionIds: new Set(), browserRegionIds: new Set() })); await settleResources()
-      expect(originalFile.querySelector('[data-native-editor-substitute]')).not.toBeNull()
       await act(async () => useAppStore.getState().updateDocument('resource-other-0', 'Related original file changed', original.fileIds[0]!))
       expect(originalFile.querySelector('[data-native-editor-substitute]')?.textContent).toBe('Related original file changed')
       await dom.click('button[data-workbench-tab-id="resource-other-1"]'); await settleResources()
       expect(useAppStore.getState().layouts.workspace?.groups[0]?.activeTabId).toBe('resource-other-1')
-      const originalAddress = resourceRegion(original.browserIds[0]!).querySelector<HTMLInputElement>('input')!
+      const originalAddress = resourceAddress(original.browserIds[0]!)
       await act(async () => useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: {
         ...resourceBrowserSnapshot(currentResourceBrowser()), navigationId: 'related-new-navigation', url: 'https://example.test/changed-original'
       } })); await settleResources()
