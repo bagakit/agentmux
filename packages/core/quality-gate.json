@@ -81,7 +81,8 @@
     "input-correlation": "packages/core/test/performance-input-correlation.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
     "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts",
-    "native-input-listener-cost": "packages/core/test/native-listener-cost.test.ts"
+    "native-input-listener-cost": "packages/core/test/native-listener-cost.test.ts",
+    "public-performance-observation": "packages/core/test/performance-public-diagnostics.test.ts"
   },
   "coverage": {
     "performance": [
@@ -121,7 +122,8 @@
       "passive-hook-load",
       "input-correlation",
       "knowledge-consolidation",
-      "native-input-listener-cost"
+      "native-input-listener-cost",
+      "public-performance-observation"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -185,5 +187,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "aae081c3ff31562f4e4bea67ba712ed4f015ce6b12884a17c4521d0223f4dd54"
+  "revision": "900dd0fa3c74b31848ffc527c68d568b99aea1f0dc06b0fa3fd0489a5e04f6c6"
 }
