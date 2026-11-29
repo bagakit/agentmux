@@ -26,6 +26,7 @@ const sources = ['vitest.config.ts', 'vitest.setup.ts', 'test/fixture-values.mjs
   ...regressions, hook, placements, heading,
   'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx',
   'apps/desktop/src/renderer/src/lib/focus-collection-lanes.ts', 'apps/desktop/src/renderer/src/lib/focus-project-lanes.ts',
+  'apps/desktop/src/renderer/src/lib/use-focus-card-order.ts', 'apps/desktop/src/renderer/src/lib/focus-context-identity.ts',
   'apps/desktop/src/renderer/src/lib/focus-context.ts', 'apps/desktop/src/renderer/src/lib/workbench-navigation-catalog.ts',
   'apps/desktop/src/renderer/src/lib/space-agent-control.ts', 'apps/desktop/src/shared/space-addresses.ts',
   'apps/desktop/src/renderer/src/lib/scratch-topic-snapshots.ts', 'apps/desktop/src/renderer/src/store.ts',
@@ -130,19 +131,8 @@ const sourceBefore = Object.fromEntries(await Promise.all(inputs.map(async file 
   const bytes = await readFile(join(root, file)); assert.ok(bytes.length > 0, `Nonempty owning input: ${file}`)
   return [file, digest(bytes)]
 })))
-let mutationPath = join(evidence, 'receipt.json')
 const reused = Boolean(process.env.AGENTMUX_MUTATION_RECEIPTS)
-if (reused) {
-  const paths = JSON.parse(process.env.AGENTMUX_MUTATION_RECEIPTS)
-  assert.ok(Array.isArray(paths) && paths.length > 0)
-  const matching = []
-  for (const path of paths) {
-    const saved = JSON.parse(await readFile(resolve(path), 'utf8'))
-    if (saved.name === name && JSON.stringify(saved.cases?.map(({ label, file, before, after }) => ({ label, file, before, after }))) === JSON.stringify(mutations)) matching.push(resolve(path))
-  }
-  assert.equal(matching.length, 1, 'Supply exactly one actual Focus cost mutation receipt')
-  mutationPath = matching[0]
-} else {
+if (!reused) {
   await mkdir(evidence, { recursive: true })
   // These adjacent regressions run once against the candidate, not for every mutant.
   const result = await new Promise((yes, no) => {
@@ -154,13 +144,10 @@ if (reused) {
   await writeFile(join(evidence, 'regression-green.log'), result.output)
   assert.equal(result.code, 0, result.output); assert.equal(result.signal, null)
 }
-await verifyRendererSourceMutations({ name, evidenceRoot, owningConfig: config, tests, sources, mutations })
+const mutationPath = await verifyRendererSourceMutations({ name, evidenceRoot, owningConfig: config, tests, sources, mutations })
 const directory = dirname(mutationPath)
 const receiptBytes = await readFile(mutationPath), receipt = JSON.parse(receiptBytes)
-assert.equal(receipt.passed, true); assert.deepEqual(receipt.sourceBefore, sourceBefore)
-assert.deepEqual(receipt.sourceAfter, sourceBefore); assert.deepEqual(receipt.copyAfter, sourceBefore)
-assert.deepEqual(receipt.cases.map(({ label, file, before, after }) => ({ label, file, before, after })), mutations)
-assert.equal(receipt.cleanup.copyRemoved, true)
+assert.deepEqual(receipt.sourceBefore, sourceBefore)
 const regressionBytes = await readFile(join(directory, 'regression-green.log')), regressionLog = regressionBytes.toString()
 const adjacentRegressionTests = verifyRun(regressionLog, regressions).reduce((sum, count) => sum + count, 0)
 const baselineBytes = await readFile(join(directory, 'baseline-green.log')), baseline = baselineBytes.toString()

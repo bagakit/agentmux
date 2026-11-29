@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 
 /** The private run and any consumer of its receipt must bind the same build inputs. */
 export function rendererMutationInputs({ tests, sources, owningConfig }) {
@@ -29,7 +29,8 @@ export async function verifyRendererSourceMutations({ name, tests, sources, muta
     const paths = JSON.parse(process.env.AGENTMUX_MUTATION_RECEIPTS)
     assert.ok(Array.isArray(paths) && paths.length > 0)
     const records = await Promise.all(paths.map(async path => ({ path: resolve(path), saved: JSON.parse(await readFile(resolve(path), 'utf8')) })))
-    const matching = records.filter(({ saved }) => JSON.stringify(saved.cases?.map(({ label, file, before, after }) => ({ label, file, before, after }))) === JSON.stringify(mutations))
+    const matching = records.filter(({ saved }) => saved.name === name &&
+      JSON.stringify(saved.cases?.map(({ label, file, before, after }) => ({ label, file, before, after }))) === JSON.stringify(mutations))
     assert.equal(matching.length, 1, 'Explicit receipt list must contain exactly one proof for these mutation definitions.')
     const { path, saved } = matching[0]
     assert.equal(saved.schema, receipt.schema); assert.equal(saved.passed, true)
@@ -44,6 +45,8 @@ export async function verifyRendererSourceMutations({ name, tests, sources, muta
       const source = original.get(item.file).toString()
       assert.equal(source.split(item.before).length - 1, 1)
       assert.ok(item.exit > 0); assert.equal(item.restore.exit, 0)
+      assert.ok(item.loaded.file?.endsWith(join(sep, item.file)))
+      assert.equal(item.restore.loaded.file, item.loaded.file)
       assert.equal(item.loaded.sha256, digest(source.replace(item.before, item.after)))
       assert.equal(item.restore.loaded.sha256, receipt.sourceBefore[item.file])
       const red = await readFile(join(dirname(path), item.log), 'utf8')
@@ -55,7 +58,7 @@ export async function verifyRendererSourceMutations({ name, tests, sources, muta
       assert.deepEqual(redLoad, item.loaded); assert.deepEqual(greenLoad, item.restore.loaded)
     }
     console.log(JSON.stringify({ passed: true, exactEvidenceReused: true, mutants: mutations.length, receipt: path }))
-    return
+    return path
   }
   const copy = await realpath(await mkdtemp(_hygiene_fixturePath("tmp/amx-renderer-mutation-")))
   let observedSource = null
@@ -137,7 +140,7 @@ test: { ...owning.test, server: { ...owning.test?.server, sourcemap: false, deps
       const green = await run(`${label}-restore-green`)
       assert.equal(green.code, 0, green.output)
       const loaded = JSON.parse(await readFile(join(evidence, `${label}-restore-green-loaded.json`), 'utf8'))
-      assert.equal(loaded.sha256, digest(original.get(file)))
+      assert.equal(loaded.file, join(copy, file)); assert.equal(loaded.sha256, digest(original.get(file)))
       receipt.cases.at(-1).restore = { exit: green.code, log: green.log, loaded }
       console.log(`PASS ${label}: actual loaded AssertionRED -> restoreGREEN`)
     }
@@ -153,5 +156,7 @@ test: { ...owning.test, server: { ...owning.test?.server, sourcemap: false, deps
     await writeFile(join(evidence, 'receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`)
   }
   assert.equal(receipt.passed, true, receipt.failure?.message)
-  console.log(JSON.stringify({ passed: true, mutants: receipt.cases.length, receipt: join(evidence, 'receipt.json') }))
+  const path = join(evidence, 'receipt.json')
+  console.log(JSON.stringify({ passed: true, mutants: receipt.cases.length, receipt: path }))
+  return path
 }
