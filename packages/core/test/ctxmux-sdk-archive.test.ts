@@ -69,5 +69,7 @@ it('binds the installed SDK, workspace override and frozen lock to the declared 
   }
   expect(lock.importers['packages/core'].devDependencies[name]).toEqual({ specifier, version: tarball })
   const integrity = 'sha512-' + createHash('sha512').update(readFileSync(ctxmuxSdkArchive(original))).digest('base64')
-  expect(lock.packages[name + '@' + tarball].resolution).toEqual({ tarball, integrity })
+  const locked = lock.packages[name + '@' + tarball]
+  expect(locked.version).toBe(version)
+  expect(locked.resolution).toEqual({ tarball, integrity })
 })
