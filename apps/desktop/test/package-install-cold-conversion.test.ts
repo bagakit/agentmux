@@ -16,9 +16,11 @@ const platform = 'darwin-arm64'
 const native = 'Contents/Resources/app/node_modules/@agentmux/core'
 const vendor = join(native, 'vendor/ctxmux', platform)
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+const restartVersions = [process.env.AGENTMUX_TEST_RESTART_OLD_ARTIFACT, process.env.AGENTMUX_TEST_RESTART_NEW_ARTIFACT]
 const versions = [process.env.AGENTMUX_TEST_COLD_OLD_ARTIFACT, process.env.AGENTMUX_TEST_COLD_NEW_ARTIFACT]
 const gui = vi.hoisted(() => ({ pid: 0, failureAfterExchange: '', failAfterLaunch: false, failHostStop: false,
   failAppInstallAt: '', failAppRetirementAt: '', failTrashDirectoryAt: '', workspace: 'original-workspace',
+  alterRestartCopy: undefined as undefined | ((path: string) => void),
   beforeDiscardRename: undefined as undefined | (() => Promise<void>),
   eligibilityIo: undefined as undefined | string[] }))
 const hostStopFailure = 'Private Semantic Host shutdown failed.'
@@ -80,6 +82,9 @@ vi.mock('node:fs/promises', async original => {
       return actual.copyFile(...args)
     },
     mkdir: async (...args: Parameters<typeof actual.mkdir>) => {
+      // SDK extraction occurs after the private copies have been sealed.
+      if (String(args[0]).startsWith('/private/tmp/amx-restart-') && String(args[0]).endsWith('/new'))
+        gui.alterRestartCopy?.(join(dirname(String(args[0])), 'target'))
       if (String(args[0]) === gui.failTrashDirectoryAt) throw new Error(trashDirectoryFailure)
       return actual.mkdir(...args)
     },
@@ -107,7 +112,7 @@ vi.mock('node:fs/promises', async original => {
   }
 })
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && versions.every(Boolean))('reviewed cold conversion through installApplication', () => {
+describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && (versions.every(Boolean) || restartVersions.every(Boolean)))('reviewed cold conversion through installApplication', () => {
   let sandbox: string, reviewPath: string
   let installApplication: typeof import('../scripts/package-macos.mjs').installApplication
   const processes = new Set<ChildProcess>()
@@ -133,6 +138,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     gui.failAppInstallAt = ''
     gui.failAppRetirementAt = ''
     gui.failTrashDirectoryAt = ''
+    gui.alterRestartCopy = undefined
     gui.beforeDiscardRename = undefined
     gui.eligibilityIo = undefined
     gui.workspace = 'original-workspace'
@@ -288,10 +294,91 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     } finally { attachment.close() }
   }
 
+  function changeExitCode(directory: string, id: string) {
+    const db = new DatabaseSync(join(directory, 'state.sqlite3'))
+    try {
+      // Change only the outcome. The Run ID, exited tag and retained bytes still agree.
+      const result = db.prepare(`UPDATE runs SET state_json = json_set(state_json, '$.code', 0)
+        WHERE id = ? AND json_extract(state_json, '$.code') = 7`).run(id)
+      expect(result.changes).toBe(1)
+    } finally { db.close() }
+  }
+
+  describe.runIf(restartVersions.every(Boolean))('same-schema restart with incompatible live handoff', () => {
+    async function restartFixture() {
+      const home = join(sandbox, 'home'), app = join(home, 'Applications/AgentMux.app')
+      const candidate = join(sandbox, 'Candidate.app'), socket = join(sandbox, 'ctxmux.sock'), state = join(sandbox, 'ctxmux')
+      vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', sandbox)
+      vi.stubEnv('AGENTMUX_STATE_DIRECTORY', sandbox)
+      await Promise.all([bundle(app, restartVersions[0]!, 'b'), bundle(candidate, restartVersions[1]!, 'c')])
+      const old = await sdk(restartVersions[0]!, join(sandbox, 'old-sdk'))
+      const next = await sdk(restartVersions[1]!, join(sandbox, 'new-sdk'))
+      const original = await daemon(app, socket, state)
+      const client = new old.CtxmuxClient({ socketPath: socket })
+      const runtime = await client.runtimeInfo()
+      const start = (command: string) => client.start(old.defineRun('/bin/sh', {
+        args: ['-c', command], cwd: sandbox, env: {}, initialSize: { rows: 16, cols: 80 }
+      }))
+      const run = await start('printf original; exit 7')
+      await vi.waitFor(async () => expect((await client.status(run.id)).state.code).toBe(7))
+      await mkdir(join(state, 'hooks'))
+      await writeFile(join(state, 'hooks/preserved'), 'Core')
+      const launch = vi.fn(async (target: string) => {
+        await daemon(target, socket, state)
+        gui.pid = 5101
+        return [gui.pid]
+      })
+      const install = (confirmRestart: () => Promise<boolean>) => installApplication(candidate, { homeDirectory: home,
+        intent: 'full', launch, confirmRestart })
+      return { app, state, client, runtime, original, run, next: new next.CtxmuxClient({ socketPath: socket }),
+        start, install, launch }
+    }
+
+    it('cancels before stopping the original owner, and rechecks newly admitted tasks', async () => {
+      const f = await restartFixture()
+      await expect(f.install(async () => false)).rejects.toThrow('cancelled')
+      expect((await f.client.runtimeInfo()).daemonInstanceId).toBe(f.runtime.daemonInstanceId)
+      await expect(f.install(async () => { await f.start('exec sleep 90'); return true })).rejects.toThrow('changed after confirmation')
+      expect((await f.client.runtimeInfo()).daemonInstanceId).toBe(f.runtime.daemonInstanceId)
+      expect(f.launch).not.toHaveBeenCalled()
+      expect((await readPackageIdentity(f.app)).sourceCommit).toBe('b'.repeat(40))
+    }, 45_000)
+
+    it('rejects a changed exit code even when the Run ID and retained bytes match', async () => {
+      const f = await restartFixture()
+      await stop(f.original)
+      const seal = await sealColdRuntimeDirectory(f.state)
+      gui.alterRestartCopy = path => changeExitCode(path, f.run.id)
+      await expect(f.install(async () => true)).rejects.toThrow('changed a Run outcome')
+      expect(await sealColdRuntimeDirectory(f.state)).toBe(seal)
+      expect(f.launch).not.toHaveBeenCalled()
+      expect((await readPackageIdentity(f.app)).sourceCommit).toBe('b'.repeat(40))
+    }, 45_000)
+
+    for (const active of [true, false]) it('verifies retained bytes and real exit on restart, active=' + active, async () => {
+      const f = await restartFixture()
+      const live = active ? await f.start('printf live; exec sleep 90') : null
+      if (live) await vi.waitFor(async () => expect((await f.client.status(live.id)).latest_output_bytes).toBe(4))
+      else await stop(f.original)
+      const approve = vi.fn(async () => true)
+      const receipt = await f.install(approve)
+      expect(approve).toHaveBeenCalledTimes(active ? 1 : 0)
+      expect(receipt.native).toMatchObject({ status: 'committed', restart: { runtimeId: f.runtime.runtimeId,
+        originalRuns: active ? 2 : 1, stopped: live ? [live.id] : [] } })
+      expect((await f.next.runtimeInfo()).daemonInstanceId).not.toBe(f.runtime.daemonInstanceId)
+      await expectReplay(f.next, f.run.id, 7)
+      if (live) expect((await f.next.status(live.id)).state.type).toBe('exited')
+      expect(await readFile(join(f.state, 'hooks/preserved'), 'utf8')).toBe('Core')
+      expect(await readdir(receipt.native.restart.previousStateDirectory)).not.toContain('hooks')
+    }, 45_000)
+  })
+
+  describe.runIf(versions.every(Boolean))('cross-schema conversion', () => {
   it('preserves managed Hook receipts and relative framework links across the real exchange', async () => {
     const f = await fixture()
     const hooks = (root: string) => join(root, 'hooks')
-    const versions = (root: string) => join(hooks(root), 'hook-runtime/interpreters/Test.framework/Versions')
+    const restartVersions = [process.env.AGENTMUX_TEST_RESTART_OLD_ARTIFACT, process.env.AGENTMUX_TEST_RESTART_NEW_ARTIFACT]
+const versions = (root: string) => join(hooks(root), 'hook-runtime/interpreters/Test.framework/Versions')
     await mkdir(join(versions(f.state), 'A'), { recursive: true })
     await symlink('A', join(versions(f.state), 'Current'))
     await writeFile(join(hooks(f.state), 'receipt'), 'original hook')
@@ -314,16 +401,6 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id, 7)
     expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
   }, 20_000)
-
-  function changeExitCode(directory: string, id: string) {
-    const db = new DatabaseSync(join(directory, 'state.sqlite3'))
-    try {
-      // Change only the outcome. The Run ID, exited tag and retained bytes still agree.
-      const result = db.prepare(`UPDATE runs SET state_json = json_set(state_json, '$.code', 0)
-        WHERE id = ? AND json_extract(state_json, '$.code') = 7`).run(id)
-      expect(result.changes).toBe(1)
-    } finally { db.close() }
-  }
 
   it('keeps both stores unconfirmed if the actual listener reports a different exit code', async () => {
     const f = await fixture({ exitCode: 7 })
@@ -730,4 +807,5 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     expect(await sealColdRuntimeDirectory(f.state)).toBe(f.sourceSeal)
     expect(await sealColdRuntimeDirectory(f.converted)).toBe(changedSeal)
   }, 30_000)
+  })
 })

@@ -34,6 +34,13 @@ async function runUpdate({ command = 'update:local', argv = [], before = install
       `export async function inspectInstalledRuntimeImage() { return { status: ${JSON.stringify(image)} } }`)
     await cp(join(desktop, 'src/shared/update-policy.ts'), join(app, 'src/shared/update-policy.ts'))
     await symlink(join(desktop, 'node_modules'), join(app, 'node_modules'))
+    await writeFile(join(scripts, 'macos-signing.mjs'), `
+      export const preflightMacosSigning=async({argv})=>{ console.log('sign_argv='+JSON.stringify(argv)); return {kind:'certificate'} }
+      export const signAndVerifyMacosApplication=async()=>({kind:'certificate'})
+    `)
+    await writeFile(join(scripts, 'native-desktop-package.mjs'), `
+      export const verifyNativeDesktopCopy=async()=>{}, verifyNativeDesktopSigning=async()=>{}
+    `)
     const source = await readFile(join(desktop, 'scripts/package-macos.mjs'), 'utf8')
     const ast = ts.createSourceFile('package-macos.mjs', source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS)
     const names = ['main', 'sourceIdentity', 'reportInstallTransaction', 'assert', 'writeProgress', 'reportPackageStage']
@@ -50,10 +57,8 @@ async function runUpdate({ command = 'update:local', argv = [], before = install
       const PRODUCT_NAME='AgentMux', manifest={version:'fixture'}, outputApp=join(releaseRoot,'AgentMux.app')
       const noop=async()=>{}, brandApplication=app=>mkdir(app,{recursive:true}), sha256=async()=>'fixture'
       const inspectElectronApplication=async()=>({application:'private-electron'})
-      const preflightMacosSigning=async({argv})=>{ console.log('sign_argv='+JSON.stringify(argv)); return {kind:'certificate'} }
-      const signAndVerifyMacosApplication=async()=>({kind:'certificate'})
       const copyRuntimeApplication=noop, verifyIdentity=noop, verifyThirdPartyNotices=noop, auditBundle=noop
-      const verifyWorkspaceMoveHelper=noop, verifyNativeDesktopCopy=noop, verifyNativeDesktopSigning=noop
+      const verifyWorkspaceMoveHelper=noop
       const verifyPackagedRuntime=noop, verifyLaunchServices=noop, preservePackageSmokeFailure=async()=>({directory:tmpdir()})
       const installApplication=async path=>{ if(path!==outputApp)throw Error('wrong App'); return {intent:installIntent,ui:{status:'fixture'},native:{status:'fixture'}} }
       async function run(command,args,options) {
@@ -89,6 +94,7 @@ for (const [label, options, expectedIntent] of [
   ['shell changed', {}, 'full'],
   ['first loader adoption', { before: 'absent' }, 'full'],
   ['old serving image after UI-only installation', { after: installed, image: 'different' }, 'full'],
+  ['automatic Runtime alignment', { after: changedNative }, 'full'],
   ['reviewed Runtime change', { after: changedNative, argv: ['--runtime-reviewed=review.json'] }, 'full'],
   ['Native explicitly deferred', { after: changedNative, argv: ['--ui-only'] }, 'ui-only'],
   ['explicit App installation even with matching identities', { after: installed, argv: ['--ui-only'] }, 'ui-only']
@@ -108,7 +114,6 @@ for (const [label, options, expectedIntent] of [
 }
 
 for (const [label, options, reason] of [
-  ['changed Runtime', { after: changedNative }, /--runtime-reviewed=/],
   ['unknown Runtime', { after: null }, /--runtime-reviewed=/],
   ['malformed release', { before: '{' }, /JSON/],
   ['uncommitted staged files', { staged: true }, /clean source tree/],
