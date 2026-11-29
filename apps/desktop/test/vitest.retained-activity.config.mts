@@ -31,7 +31,8 @@ export default defineConfig({ ...base, cacheDir: '.cache/retained-activity',
       ...(code !== source && !probe ? { mutation } : {}), probe: Boolean(probe), returnedReplacement: code !== source }) + '\n')
     return code === source ? undefined : { code, map: null }
   } }],
-  test: { ...base.test, include: ['apps/desktop/test/retained-activity-cost.test.tsx',
+  test: { ...base.test, pool: 'forks', poolOptions: { forks: { execArgv: ['--expose-gc'] } },
+    include: ['apps/desktop/test/retained-activity-cost.test.tsx',
     'apps/desktop/test/session-pane-reading-demand.test.tsx', 'apps/desktop/test/semantic-icon-activity-observation.test.tsx',
     'apps/desktop/test/activity-reading-demand.test.tsx'] }
 })

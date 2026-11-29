@@ -100,15 +100,32 @@ for (const [name, render] of [['primary', pane], ['secondary', stage]] as const)
 }
 
 it('the primary hidden retained tree receives a real native source replacement', async () => {
-  const original = { ...session, nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: 'source-a', transcriptPath: fixturePath('source-a') } }
+  const original = { ...session, nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: 'original-source', transcriptPath: fixturePath('original-source') } }
   useAppStore.setState({ sessions: [original] })
-  await dom.render(pane(true)); await flush(); await dom.render(pane(false)); await flush()
+  await dom.render(pane(true)); await flush()
+  const feed = dom.container.querySelector('.activity-feed')
+  expect(feed).not.toBeNull()
+  await dom.render(pane(true)); await flush()
+  expect(latest.conversationReading?.nativeSourceFacts?.nativeHandle).toBe(original.nativeHandle)
+  const visibleControls = new WeakRef(latest.conversationReading!)
+  await dom.render(pane(false)); await flush()
   const previous = latest.conversationReading?.nativeSourceFacts
   const replacement = { ...original, nativeHandle: { ...original.nativeHandle, sessionId: 'source-b' } }
   await act(async () => useAppStore.setState({ sessions: [replacement] })); await flush()
   expect(latest.conversationReading?.nativeSourceFacts).not.toBe(previous)
   expect(latest.conversationReading?.nativeSourceFacts?.nativeHandle).toBe(replacement.nativeHandle)
   expect(latest.conversationReading?.enabled).toBe(false)
+  // Advance both React trees without showing the pane or replacing the mounted reader.
+  for (const sessionId of ['source-c', 'source-d']) {
+    await act(async () => useAppStore.setState({ sessions: [{ ...replacement, nativeHandle: { ...replacement.nativeHandle, sessionId } }] }))
+    await flush()
+  }
+  expect(latest.conversationReading?.nativeSourceFacts?.nativeHandle?.sessionId).toBe('source-d')
+  expect(globalThis.gc).toBeTypeOf('function')
+  await new Promise(resolve => setTimeout(resolve, 0))
+  globalThis.gc!()
+  expect(dom.container.querySelector('.activity-feed')).toBe(feed)
+  expect(visibleControls.deref() === undefined).toBe(true)
   expect(dom.container.textContent).toContain(body); expect(dom.draft(session.id)).toBe('Original unsent draft')
 })
 
