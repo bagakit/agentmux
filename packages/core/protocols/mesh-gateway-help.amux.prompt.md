@@ -15,7 +15,7 @@ examples:
 ## diagnose
 
 ~~~text
-Help me connect this Mac to the selected AgentMux Mesh gateway. Use amux mesh --skill. Use the recorded failure code, exact network and public identities, and explain which facts you can verify.
+Help me connect this Mac to the selected AgentMux Mesh gateway. Use [mesh](../guides/modules/mesh.md "amux:ref"). Use the recorded failure code, exact network and public identities, and explain which facts you can verify.
 
 Original Mesh connection context:
 {{context}}

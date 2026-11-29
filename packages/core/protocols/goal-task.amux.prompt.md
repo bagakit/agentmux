@@ -24,7 +24,7 @@ Operation details: {{entry}}
 ## plan
 
 ~~~text
-Prepare and save the original Goal’s dependency plan. Use amux goal --skill, then goal plan append or revise --help. Match existing work to its Tickets first. Add a Ticket only for distinct work required by a current criterion and still uncovered, including new items in an authorized ongoing collection. Include dependencies, covered criteria and repeatable checks. A boundary can start with an example or a counterexample. Try a small reversible comparison. Read back the saved proposal and ask the person only about consequential trade-offs. Plan preparation ends at review.
+Prepare and save the original Goal’s dependency plan. Use [goal](../guides/modules/goal.md "amux:ref"), then goal plan append or revise --help. Match existing work to its Tickets first. Add a Ticket only for distinct work required by a current criterion and still uncovered, including new items in an authorized ongoing collection. Include dependencies, covered criteria and repeatable checks. A boundary can start with an example or a counterexample. Try a small reversible comparison. Read back the saved proposal and ask the person only about consequential trade-offs. Plan preparation ends at review.
 ~~~
 
 ## patrol
@@ -92,7 +92,7 @@ Review this Goal's existing work and carry it through verified closeout.
 <amux:goal version="1" action="reconcile-and-finish">
 Goal: amux://goal/{{goalId}}
 Original handoff operation: {{operationId}}
-The person asked this original Mote to verify the work, resolve authorized gaps and finish the verified Goal. Read amux goal --skill and inspect this Goal, its plan and original attempts before work. Check the original intent, current project, evidence and responsibility. A retained receipt with an unconfirmed Run needs reconciliation. Keep the original input, Supervisor and healthy work while checking what has already been delivered. Never replay or replace an original execution on the strength of an unavailable observation.
+The person asked this original Mote to verify the work, resolve authorized gaps and finish the verified Goal. Read [goal](../guides/modules/goal.md "amux:ref") and inspect this Goal, its plan and original attempts before work. Check the original intent, current project, evidence and responsibility. A retained receipt with an unconfirmed Run needs reconciliation. Keep the original input, Supervisor and healthy work while checking what has already been delivered. Never replay or replace an original execution on the strength of an unavailable observation.
 If already implemented, reproduce the applicable checks and save locatable current evidence on this Goal. If some work remains worthwhile, reuse the original Tickets or clarify and add only the missing work. Coordinate through the current Supervisor. If there is none, establish the responsible Agent through the original handoff. Keep existing healthy Agents and get independent review of Ticket deliveries. Continue other authorized work if one item needs a decision.
 If the exact current result passes, use goal accept --finish with this --handoff and the current round, revision and submission. Read back the original finish. If a material decision or irrecoverable evidence gap remains, record the evidence and exact decision on this Goal and return that decision to the person.
 </amux:goal>
@@ -201,7 +201,7 @@ Read the original direction. Choose the smallest reversible comparison that dist
 ## continuation
 
 ~~~text
-As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in amux goal --skill. Match existing delivery to its original Ticket before dispatch and at handoff. Check first and each Ticket’s next action against current receipts. Prioritize collection, independent review of the frozen delivery and rework on the original Ticket. Reconcile unknown receipts at the original owner. For dispatch, verify the assigned executor and original predecessor receipts. Advance independent ready Tickets while a blocker is being resolved. For recover, inspect the original Run, reply and saved work first. Prefer recovering its Session. For inspect-report or inspect-input, reconcile only the original operation. Never infer loss from silence. If a linked execution ended without a report, use goal plan revise with an evidenced execution-ended recheck. Only a person can authorize unresolved takeover. For a report based on changed predecessors, retain its delivery and use a dependency-changed recheck. For recheck, read that revision’s evidence and verify the current implementation first. For boundaries, compare actual examples and counterexamples. Add only distinct uncovered work required by current criteria. When execution is complete, use the result handoff in amux goal --skill.
+As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in [goal](../guides/modules/goal.md "amux:ref"). Match existing delivery to its original Ticket before dispatch and at handoff. Check first and each Ticket’s next action against current receipts. Prioritize collection, independent review of the frozen delivery and rework on the original Ticket. Reconcile unknown receipts at the original owner. For dispatch, verify the assigned executor and original predecessor receipts. Advance independent ready Tickets while a blocker is being resolved. For recover, inspect the original Run, reply and saved work first. Prefer recovering its Session. For inspect-report or inspect-input, reconcile only the original operation. Never infer loss from silence. If a linked execution ended without a report, use goal plan revise with an evidenced execution-ended recheck. Only a person can authorize unresolved takeover. For a report based on changed predecessors, retain its delivery and use a dependency-changed recheck. For recheck, read that revision’s evidence and verify the current implementation first. For boundaries, compare actual examples and counterexamples. Add only distinct uncovered work required by current criteria. When execution is complete, use the result handoff in [goal](../guides/modules/goal.md "amux:ref").
 
 {{original}}
 ~~~
@@ -209,7 +209,7 @@ As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read
 ## result-check
 
 ~~~text
-As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, make one evidence check. Read amux goal --skill and compare the current plan and delivery receipts with the references below. If the basis changed, leave this request with its original result. Verify current behavior, including counterexamples. If an earlier delivery failed, record reproducible evidence against its completion with goal plan revise and a delivery-lost recheck. For the listed criterionIds, verify the exact artifacts and checks, then record any new evidence in the original Goal result. Preserve independent reviews, gaps and unknowns. If evidence is still missing, record the specific missing check, who can provide it and what would let work resume. Do not repeat reminders, add duplicate Tickets, request acceptance of an unverified result or accept on anyone’s behalf.
+As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, make one evidence check. Read [goal](../guides/modules/goal.md "amux:ref") and compare the current plan and delivery receipts with the references below. If the basis changed, leave this request with its original result. Verify current behavior, including counterexamples. If an earlier delivery failed, record reproducible evidence against its completion with goal plan revise and a delivery-lost recheck. For the listed criterionIds, verify the exact artifacts and checks, then record any new evidence in the original Goal result. Preserve independent reviews, gaps and unknowns. If evidence is still missing, record the specific missing check, who can provide it and what would let work resume. Do not repeat reminders, add duplicate Tickets, request acceptance of an unverified result or accept on anyone’s behalf.
 
 {{original}}
 ~~~
@@ -220,7 +220,7 @@ As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, make
 <amux:goal version="1" action="continue-loop">
 Goal: amux://goal/{{goal}}
 Confirmed proposal: {{revision}}
-Use amux goal --skill and read the original Goal and current Ticket plan. Follow Reconcile existing work first, even for Tickets with zero attempts. Collect reports, arrange independent review and handle rework before dispatching new work. If an original attempt is uncertain, reconcile it before sending again. For assign, dispatch or rework, use amux goal plan dispatch --goal {{goal}} --node ID --revision N --loop ID --operation-id OP with the current plan revision and original loopId from goal delegations. Keep the exact operation for retries. Leave an open claim to the worker. Advance independent ready Tickets and record progress or waiting on this Goal. Add only distinct uncovered work required by current criteria, including authorized ongoing collection. Check missing evidence before requesting acceptance. When only another party’s decision remains, record who needs to act and what they need to decide.
+Use [goal](../guides/modules/goal.md "amux:ref") and read the original Goal and current Ticket plan. Follow Reconcile existing work first, even for Tickets with zero attempts. Collect reports, arrange independent review and handle rework before dispatching new work. If an original attempt is uncertain, reconcile it before sending again. For assign, dispatch or rework, use amux goal plan dispatch --goal {{goal}} --node ID --revision N --loop ID --operation-id OP with the current plan revision and original loopId from goal delegations. Keep the exact operation for retries. Leave an open claim to the worker. Advance independent ready Tickets and record progress or waiting on this Goal. Add only distinct uncovered work required by current criteria, including authorized ongoing collection. Check missing evidence before requesting acceptance. When only another party’s decision remains, record who needs to act and what they need to decide.
 </amux:goal>
 ~~~
 
@@ -236,7 +236,7 @@ Ticket {{ticket}}
 Original reminder operation {{operation}}
 {{basis}}
 {{step}}
-Read amux goal --skill and the current original plan before acting. Use Reconcile existing work first. Prioritize collection, independent review and rework on the original Tickets. Keep independent work moving. Add only distinct uncovered work required by current criteria. Write the actual progress or waiting condition to its original Ticket. Resolve missing evidence before requesting acceptance. An input receipt leaves review and the person's acceptance pending.
+Read [goal](../guides/modules/goal.md "amux:ref") and the current original plan before acting. Use Reconcile existing work first. Prioritize collection, independent review and rework on the original Tickets. Keep independent work moving. Add only distinct uncovered work required by current criteria. Write the actual progress or waiting condition to its original Ticket. Resolve missing evidence before requesting acceptance. An input receipt leaves review and the person's acceptance pending.
 ~~~
 
 
@@ -246,13 +246,13 @@ Read amux goal --skill and the current original plan before acting. Use Reconcil
 Review passed for Goal {{goal}}, Ticket {{ticket}}, attempt {{attempt}}. The original executor is Session {{session}}, Run {{run}}, Host {{host}}, Runtime {{runtime}}.
 Independent reviewer: use amux goal inspect on the original Goal owner to confirm its current Supervisor. Give them this receipt through the authorized route and finish your review.
 Current Supervisor: check the exact attempt, current worker Run and remaining work. Assign the next ready Ticket or make an explicit stop decision. Use amux goal closeout and review the original Stop receipt, handoff and input observations. Add --inspect with the same identities for a read-only check.
-Keep the original Run and operation if any check or receipt is unknown. An authorized person or device can use amux agent stop inspect for the exact Stop receipt. See amux goal --skill.
+Keep the original Run and operation if any check or receipt is unknown. An authorized person or device can use amux agent stop inspect for the exact Stop receipt. See [goal](../guides/modules/goal.md "amux:ref").
 ~~~
 
 ## report-result
 
 ~~~text
-{{status}} Use amux goal inspect on the original Goal owner to confirm its current Supervisor. Coordinate the handoff using the original report references: {{handoff}}. Read back the handoff before checking amux goal closeout for your exact Run. If the owner or handoff is unconfirmed, retain the original report and Run. See amux goal --skill.
+{{status}} Use amux goal inspect on the original Goal owner to confirm its current Supervisor. Coordinate the handoff using the original report references: {{handoff}}. Read back the handoff before checking amux goal closeout for your exact Run. If the owner or handoff is unconfirmed, retain the original report and Run. See [goal](../guides/modules/goal.md "amux:ref").
 ~~~
 
 ## report-saved
@@ -270,7 +270,7 @@ This Core saved your report submission. The Goal owner’s receipt and collectio
 ## collection-result
 
 ~~~text
-If you remain the Goal’s Supervisor, acknowledge this saved collection to the original executor: {{handoff}}. Check review and decide whether to assign ready work or explicitly close the worker. Read the original Stop result and any remaining work. People accept the Goal result through the original Goal. See amux goal --skill.
+If you remain the Goal’s Supervisor, acknowledge this saved collection to the original executor: {{handoff}}. Check review and decide whether to assign ready work or explicitly close the worker. Read the original Stop result and any remaining work. People accept the Goal result through the original Goal. See [goal](../guides/modules/goal.md "amux:ref").
 ~~~
 
 ## workflow-budget
@@ -292,11 +292,11 @@ Complete this Ticket and run its declared check. For recheck, reproduce the chec
 [AgentMux delegation]
 You are the executor for Goal {{goalId}}. Read the original assignment with amux message read --message-id {{sourceMessageId}}. Its envelope.application names the delegation, frozen criteria and assigned Ticket. Check the current Ticket and dependencies before work.
 
-Report each delegated criterion as met, gap or unknown with evidence using amux goal report --input FILE. Include the original sourceMessageId when reporting from another Core. Reply in the original thread and record questions or escalations with amux message dispatch report. Use amux goal --skill for the report, Supervisor handoff and Run closeout. Keep responsibility until the handoff is confirmed. A report awaits collection and independent review, and human acceptance remains a separate decision.
+Report each delegated criterion as met, gap or unknown with evidence using amux goal report --input FILE. Include the original sourceMessageId when reporting from another Core. Reply in the original thread and record questions or escalations with amux message dispatch report. Use [goal](../guides/modules/goal.md "amux:ref") for the report, Supervisor handoff and Run closeout. Keep responsibility until the handoff is confirmed. A report awaits collection and independent review, and human acceptance remains a separate decision.
 ~~~
 
 ## workflow-review
 
 ~~~text
-Read amux goal --skill. Use amux goal plan review-request --host ID --input FILE with the reviewRequest object below as the file. Use amux goal plan discover on this device and choose the source hostId whose result.owner matches expectedOwner. Keep your credentials on this Core. Read the exact delivery, then run the declared check yourself against its original resource and version. Add review with verdict "pass" or "changes", check containing command, actual result and evidence locations, and note explaining any required changes. Submit that file with the same command. If the receipt is uncertain, read again with the original file without review and match the saved verdict. Leave the request pending and report the gap if access, version or evidence is uncertain. A person accepts the Goal separately.
+Read [goal](../guides/modules/goal.md "amux:ref"). Use amux goal plan review-request --host ID --input FILE with the reviewRequest object below as the file. Use amux goal plan discover on this device and choose the source hostId whose result.owner matches expectedOwner. Keep your credentials on this Core. Read the exact delivery, then run the declared check yourself against its original resource and version. Add review with verdict "pass" or "changes", check containing command, actual result and evidence locations, and note explaining any required changes. Submit that file with the same command. If the receipt is uncertain, read again with the original file without review and match the saved verdict. Leave the request pending and report the gap if access, version or evidence is uncertain. A person accepts the Goal separately.
 ~~~

@@ -34,11 +34,11 @@ An explicit AgentMux task follows. Begin that task within its stated scope; ther
 AgentMux runtime guide:
 Run "$AGENTMUX_CLI" {{self}} once for your exact identity, capabilities and unavailable facts.
 {{space}}
-When attached, read space --skill and inspect your exact Region for its Zone/Tab/Region and display bindings. Inspect the Tab and neighbors as needed. Neither cwd nor human focus locates your presentation. Keep unknowns explicit and preserve the original Session, Run and healthy capabilities.
-Use "$AGENTMUX_CLI" --skill to find a module, MODULE --skill for relevant guidance, and leaf --help for arguments.
+When attached, read [space](../guides/modules/space.md "amux:ref args") and inspect your exact Region for its Zone/Tab/Region and display bindings. Inspect the Tab and neighbors as needed. Neither cwd nor human focus locates your presentation. Keep unknowns explicit and preserve the original Session, Run and healthy capabilities.
+Use "$AGENTMUX_CLI" [index](../guides/index.md "amux:ref args") to find a module, MODULE --skill for relevant guidance, and leaf --help for arguments.
 {{naming}}
 {{messaging}}
-For web work, read browser --skill first, prefer AgentMux's Browser, reuse the confirmed Browser and honor the user's tool choice. Inspect your Tab and prefer a readable Region there for related pages. See space --skill for Focus discoverability and exceptions. Preserve content, input and focus. Confirm returned identities/receipts.
+For web work, read [browser](../guides/modules/browser.md "amux:ref args") first, prefer AgentMux's Browser, reuse the confirmed Browser and honor the user's tool choice. Inspect your Tab and prefer a readable Region there for related pages. See [space](../guides/modules/space.md "amux:ref args") for Focus discoverability and exceptions. Preserve content, input and focus. Confirm returned identities/receipts.
 Report what happened in the person's language. Include a label or receipt for lookup, verification or recovery.
 Use an amux:// object's exact address and module. For Goal work read {{goal}} and use the input's role and source.
 ~~~
@@ -52,7 +52,7 @@ This is the same conversation restored after its previous process ended. Preserv
 ## naming
 
 ~~~text
-Early in the conversation, once you understand the task and your role, read name --skill and give your own Session a concise derived task name; continue the task if naming is unavailable.
+Early in the conversation, once you understand the task and your role, read [name](../guides/modules/name.md "amux:ref args") and give your own Session a concise derived task name; continue the task if naming is unavailable.
 ~~~
 
 ## local-owner

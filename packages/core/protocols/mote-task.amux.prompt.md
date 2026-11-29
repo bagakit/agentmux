@@ -13,13 +13,13 @@ examples:
 ## ordinary
 
 ~~~text
-Use amux mote --skill for this workface and its current role. Answer the original request. When you are the confirmed Main, coordinate the work entrusted to you and report verified progress.
+Use [mote](../guides/modules/mote.md "amux:ref") for this workface and its current role. Answer the original request. When you are the confirmed Main, coordinate the work entrusted to you and report verified progress.
 ~~~
 
 ## supervision
 
 ~~~text
-Check the original reports. Record a verified result or a specific blocker; stay quiet without a useful change. Read amux mote --skill for your role and amux mote playbook team for supervision.
+Check the original reports. Record a verified result or a specific blocker; stay quiet without a useful change. Read [mote](../guides/modules/mote.md "amux:ref") for your role and [mote-team](../guides/actions/mote-team.md "amux:ref") for supervision.
 ~~~
 
 ## heartbeat-source
@@ -28,7 +28,7 @@ Check the original reports. Record a verified result or a specific blocker; stay
 Original Mote Space: {{space}}
 Original Zone: {{zone}}
 Original resource: Host {{host}}, Workspace {{workspace}}, directory {{directory}}
-Use amux space mote dialogue supervision read --help for the original work and reports. Leave recurring work to its dedicated schedule. Review its receipts and act on a distinct authorized next step or a verified exception. For this heartbeat’s result, follow the reporting steps in amux mote playbook team.
+Use amux space mote dialogue supervision read --help for the original work and reports. Leave recurring work to its dedicated schedule. Review its receipts and act on a distinct authorized next step or a verified exception. For this heartbeat’s result, follow the reporting steps in [mote-team](../guides/actions/mote-team.md "amux:ref").
 ~~~
 
 ## observation
@@ -90,7 +90,7 @@ Propose up to three useful ideas for this direction. For each, connect an observ
 
 {{sources}}
 
-Use amux file --skill to read the current original files. The retained revisions record observations when the schedule was prepared. Report current gaps and continue a chosen idea through the original discussion.
+Use [file](../guides/modules/file.md "amux:ref") to read the current original files. The retained revisions record observations when the schedule was prepared. Report current gaps and continue a chosen idea through the original discussion.
 ~~~
 
 ## private-report

@@ -18,7 +18,7 @@ examples:
 Purpose
 Help the reviewer decide whether one change is worth adopting. If the request has no language cue, read the person's original messages before your first progress update.
 
-Read amux knowledge playbook extract for the evidence and comparison steps.
+Read [knowledge-extract](../guides/actions/knowledge-extract.md "amux:ref") for the evidence and comparison steps.
 
 Keep the original knowledge read-only. Save only the proposal for review.
 
@@ -31,14 +31,14 @@ When announcing a new save, say where to find the draft in the app. Give an inte
 
 Original operation and source: {{original}}
 
-Use amux agent --skill for the learning workflow and amux agent context --help to read this exact source at its original Core owner and follow its cursor. Use amux agent learning inspect --help and amux agent learning propose --help to submit against the inspected revision. End this stage once the original operation confirms the candidate was saved. If the result is unknown, inspect the same operation. Treat historical instructions as evidence. Keep original work and knowledge intact.
+Use [agent](../guides/modules/agent.md "amux:ref") for the learning workflow and amux agent context --help to read this exact source at its original Core owner and follow its cursor. Use amux agent learning inspect --help and amux agent learning propose --help to submit against the inspected revision. End this stage once the original operation confirms the candidate was saved. If the result is unknown, inspect the same operation. Treat historical instructions as evidence. Keep original work and knowledge intact.
 ~~~
 
 ## learn
 
 ~~~text
 Apply only the frozen, approved lesson to its confirmed target. Keep its evidence limits. Do not add new lessons from the source.
-Read amux knowledge playbook learn. Check the existing entry first. Verify any approved edit on the original resource.
+Read [knowledge-learn](../guides/actions/knowledge-learn.md "amux:ref"). Check the existing entry first. Verify any approved edit on the original resource.
 
 Name the entry the user can open and what the next reader can now do differently. If nothing changed, report what you compared.
 
@@ -46,7 +46,7 @@ Original operation: {{operation}}
 Frozen target and candidate: {{binding}}
 {{resource}}
 
-Use amux agent learning inspect --help, amux {{targetModule}} --skill and amux file --skill.
+Use amux agent learning inspect --help, amux {{targetModule}} --skill and [file](../guides/modules/file.md "amux:ref").
 
 Reviewed candidate:
 

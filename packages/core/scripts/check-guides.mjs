@@ -25,6 +25,7 @@ async function check(directory) {
   if (!roots.length || JSON.stringify(roots) !== JSON.stringify(Object.keys(generated.MODULE_GUIDES).sort()))
     throw new Error('Module guides differ from the executable command registry')
   const texts = [modules.agentMuxBaseSkill(), ...roots.map(modules.agentMuxModuleSkill),
+    ...commands.AGENTMUX_CLI_COMMANDS.flatMap(({ playbook }) => playbook ? [modules.agentMuxPlaybook(playbook).document] : []),
     ...paths.flatMap(path => [help.agentMuxCommandHelp(path), help.agentMuxCommandHelp(path, 'full')]),
     pmo.agentMuxPmoPlaybook().document, outbound.composeAgentLaunchPrompt('guide check', true).systemContext,
     outbound.composeAgentResumePrompt('guide check').systemContext,

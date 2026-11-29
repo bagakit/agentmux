@@ -1,5 +1,7 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { parseDocument } from 'yaml'
+import { resolveGuideReferences } from './guide-sources.mjs'
 
 const directory = new URL('../protocols/', import.meta.url)
 const destination = new URL('../src/generated/amux-protocols.ts', import.meta.url)
@@ -35,7 +37,7 @@ for (const { entry, url } of entries) {
   const members = {}, slots = {}
   for (const [, variant, text] of source.slice(frontmatter[0].length).matchAll(/^## ([a-z][a-z0-9-]*)\n\n~~~text\n([\s\S]*?)\n~~~$/gmu)) {
     if (Object.hasOwn(members, variant) || !text.trim() || /\{\{|\}\}/u.test(text.replace(slot, ''))) throw new Error('Invalid AMUX variant: ' + id + '/' + variant)
-    members[variant] = text
+    members[variant] = resolveGuideReferences(text, fileURLToPath(url), id + '/' + variant)
     slots[variant] = [...new Set([...text.matchAll(slot)].map(match => match[1]))]
   }
   if (!Object.keys(members).length) throw new Error('No AMUX text variants: ' + id)

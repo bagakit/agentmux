@@ -113,7 +113,7 @@ import { AGENTMUX_CAPSULE_CLI_COMMANDS } from './capsule-cli.js'
 import { parseFileHistoryParams, parseFileRestoreParams, parseFileUndoParams, parseFileListParams, parseFileUploadIdentity, parseFileUploadParams } from './public-rpc-files.js'
 import { parseToolkitCommand } from './toolkit-cli.js'
 import { isSplitDirection, SPLIT_DIRECTIONS, SPLIT_FLAG_DIRECTIONS } from './split-direction-ssot.js'
-import type { GuideId } from './generated/agentmux-guides.js'
+import { AGENTMUX_CLI_PLAYBOOKS } from './agentmux-cli-guide-commands.js'
 import type { AgentMuxRpcParams } from './public-rpc.js'
 import { isConnectionReceiverMethod } from './connection-receiver-codec.js'
 
@@ -132,7 +132,7 @@ export interface AgentMuxCliCommand {
   positionalData?: number
   stream?: boolean
   local?: boolean
-  playbook?: Extract<GuideId, `actions/${string}`>
+  playbook?: typeof AGENTMUX_CLI_PLAYBOOKS[number]['guide']
   documentOutput?: boolean
   parse(args: readonly string[]): Promise<Record<string, unknown>>
 }
@@ -218,8 +218,6 @@ function command(method: string, usage: string, summary: string, specs: FlagSpec
   return { method, usage, summary, flags: specs, ...(details ? { details } : {}), ...(fullDetails ? { fullDetails } : {}), parse: async args => parse(flags(args, specs)) }
 }
 const empty = (method: string, summary: string): AgentMuxCliCommand => command(method, '', summary, {}, () => ({}))
-const playbook = (method: string, summary: string, guide: NonNullable<AgentMuxCliCommand['playbook']>): AgentMuxCliCommand =>
-  ({ ...empty(method, summary), local: true, playbook: guide })
 const OP = { '--operation-id': 'data' } as const
 const BINDING = { '--space': 'data', '--zone': 'data', '--tab': 'data', '--display-workspace': 'data', '--group': 'data' } as const
 const OCCURRENCE = '[--display-workspace ID --group ID]'
@@ -1951,16 +1949,9 @@ All destinations: [--input preserve] [--operation-id ID]`, 'Select a main Surfac
 
 Only hosts and network-node Settings pages accept --host. Use --thread only with a Space ID. A Mote URI already names the full target. Survey selects an existing saved page or research. Choose a complete occurrence when several presentations exist.`,
     '--surface survey with --browser BROWSER --region REGION selects that exact saved page; --zone ZONE selects an existing saved research. Optional --display-workspace, --group, --tab, --region name one complete original occurrence. Selection does not collect an unsaved target or change Work selection; it preserves input and reports the actual Survey choice, presentation and save independently. Read space survey-list and space ls --presentation first. --mote SPACE_ID opens the exact persistent Mote logical Main; --thread EVENT_ID opens its original linked work event. This never selects a member by title or starts another Agent. Mote navigation preserves input; URI and CLI use the same typed focus owner. --close-settings closes only the original Settings overlay, retaining its mounted editors and drafts without synthetic input focus. --settings-section ID opens the exact registered Settings page without changing the retained main Surface or workface. Read overlays.settingsPage.sectionIds and its actual selected sectionId/visible from app inspect; unknown pages leave the original page and drafts intact. Navigation does not save preferences or submit input. --host HOST --session SID reveals that exact original Agent in Focus list, preserving existing filters with one explained temporary reveal. Both identities are required; map view and input transfer are invalid. app inspect reports focus.agent with its actual card presentation, never just the selected Surface. --view is valid only with --surface focus. list shows execution contexts; map opens the same collaboration map. Omitting --view preserves the current Focus view. Space always presents the original workbench. app inspect reports selection.focusView separately from actual presentation and input; a retained Region selection does not prove its content is visible. Navigation preserves eligible conversation input; it never creates Agents, moves Regions, reads message bodies or transfers input to the map.'),
-  playbook('knowledge.playbook.consolidate', 'Maintain original knowledge after a useful change or takeover.', 'actions/knowledge-consolidate'),
-  playbook('knowledge.playbook.extract', 'Prepare a read-only experience proposal.', 'actions/knowledge-extract'),
-  playbook('knowledge.playbook.learn', 'Apply only an approved candidate.', 'actions/knowledge-learn'),
-  playbook('knowledge.playbook.dream', 'Review episodes for a candidate without adopting it.', 'actions/knowledge-dream'),
-  playbook('mote.playbook.group', 'Work with a built-in Group.', 'actions/mote-group'),
-  playbook('mote.playbook.direct', 'Message another Mote privately.', 'actions/mote-direct'),
-  playbook('mote.playbook.team', 'Assign, link and follow up on member work.', 'actions/mote-team'),
-  playbook('mote.playbook.main', 'Set up or recover Main and inspect original Threads.', 'actions/mote-main'),
-  playbook('mote.playbook.presence', 'Inspect preferences and heartbeat arrangements.', 'actions/mote-presence'),
-  { ...empty('mote.playbook.pmo', 'Read the PMO work manual using the actual public commands.'), local: true },
+  ...AGENTMUX_CLI_PLAYBOOKS.map(({ method, guide, summary }) => ({
+    ...empty(method, summary), local: true, playbook: guide
+  })),
   { ...empty('settings.appearance.watch', 'Observe the original client appearance snapshot and later changes; cancel only this reader.'), stream: true,
     details: 'Opening contains the current owner sourceId and revision. Later snapshots are newer values from that owner; they are observations, not configuration writes. Disconnect preserves the last confirmed theme; reopen to read the current owner.' },
   command('connection.reply', '--source MID --operation-id ID [--text TEXT] [--mention-back | --mention USER_ID]', 'Reply to an original external message with this Session’s exact reply authority.',

@@ -1,48 +1,15 @@
 import { protocolSources } from './generate-amux-protocols.mjs'
-import { readFile, readdir, writeFile, mkdir } from 'node:fs/promises'
+import { documents, modules } from './guide-sources.mjs'
+import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createRequire } from 'node:module'
 
-const require = createRequire(import.meta.url)
-const { parseDocument } = require('yaml')
 const packageRoot = fileURLToPath(new URL('../', import.meta.url))
 const guidesRoot = resolve(packageRoot, 'guides')
 const check = process.argv.slice(2).includes('--check')
 if (process.argv.slice(2).some(arg => arg !== '--check')) throw new Error('Usage: generate-guides.mjs [--check]')
 
-const documents = new Map(), modules = {}
-async function discover(directory) {
-  for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name, 'en'))) {
-    const file = resolve(directory, entry.name)
-    if (entry.isSymbolicLink()) throw new Error('Guide sources cannot be symlinks: ' + relative(guidesRoot, file))
-    if (entry.isDirectory()) await discover(file)
-    else if (entry.name.endsWith('.md') && entry.name !== 'README.md') {
-      const id = relative(guidesRoot, file).split(sep).join('/').slice(0, -3)
-      const source = await readFile(file, 'utf8')
-      const frontmatter = /^---\n([\s\S]*?)\n---\n/u.exec(source)
-      const parsed = frontmatter ? parseDocument(frontmatter[1], { uniqueKeys: true }) : null
-      if (parsed?.errors.length) throw new Error('Invalid guide metadata: ' + id + ': ' + parsed.errors[0].message)
-      const metadata = parsed?.toJS() ?? {}
-      const marker = '<!-- amux:content -->\n'
-      const contentStart = source.indexOf(marker)
-      if (contentStart < 0 || source.indexOf(marker, contentStart + marker.length) >= 0) throw new Error('One content marker is required: ' + id)
-      const body = source.slice(contentStart + marker.length).replace(/\n$/u, '')
-      if (!body.trim()) throw new Error('Guide content is empty: ' + id)
-      if (id.startsWith('modules/')) {
-        const root = id.slice('modules/'.length)
-        if (!/^[a-z][a-z0-9-]*$/u.test(root) || Object.keys(metadata).sort().join(',') !== 'roles,summary,when' ||
-          ['summary', 'roles', 'when'].some(key => typeof metadata[key] !== 'string' || !metadata[key].trim())) throw new Error('Invalid module metadata: ' + id)
-        modules[root] = { ...metadata, guide: id }
-      } else if (Object.keys(metadata).length) throw new Error('Only module guides declare metadata: ' + id)
-      documents.set(id, { file, body })
-    }
-  }
-}
-await discover(guidesRoot)
-if (!documents.size || !Object.keys(modules).length) throw new Error('No system guides or modules were discovered')
-
-// The only composition syntax is an ordinary Markdown link with one of these titles.
+// References to commands are already resolved in the original source file.
 // Readers can follow the same source/owner link without running the CLI.
 const directive = /\[([^\]\n]+)\]\(([^\s)]+) "amux:(include|generated)(?: ([a-z][a-z0-9:.-]*))?"\)/gu
 const generatedSlots = new Set(['module-directory', 'module-root', 'goal-skill-entry', 'self-context-verb', 'protocol-catalog',

@@ -58,7 +58,7 @@ Saved behavior from {{file}} is unavailable: {{diagnostic}}. Read the original S
 ## knowledge
 
 ~~~text
-Read "$AGENTMUX_CLI" topic --skill for this shared Topic's knowledge structure and maintenance methods.
+Read "$AGENTMUX_CLI" [topic](../guides/modules/topic.md "amux:ref args") for this shared Topic's knowledge structure and maintenance methods.
 
 At confirmed decisions, important corrections and reusable results, assess what the next collaborator needs. Update the relevant original knowledge and the Topic's short context and links when needed; read saved changes back before reporting them as maintained.
 
@@ -68,9 +68,9 @@ Preserve custom instructions, existing organization and source evidence. Current
 ## mote-role
 
 ~~~text
-Read "$AGENTMUX_CLI" mote --skill to establish your role from your original whoami identity and MOTE.md binding. The persistent Mote and its Main, members, work threads and arranged heartbeats each keep their own original identity.
+Read "$AGENTMUX_CLI" [mote](../guides/modules/mote.md "amux:ref args") to establish your role from your original whoami identity and MOTE.md binding. The persistent Mote and its Main, members, work threads and arranged heartbeats each keep their own original identity.
 
-Preserve original goals, decisions and commitments across changes. As the confirmed Main, answer short questions directly and proactively reuse a suitable member or open a background member for authorized independent work. Use the Mote guide for assignment and reporting so the main conversation stays available. Members deliver and report along their original assignments. Use amux mote playbook pmo for Project/Goal coordination and amux goal --skill for Goal work.
+Preserve original goals, decisions and commitments across changes. As the confirmed Main, answer short questions directly and proactively reuse a suitable member or open a background member for authorized independent work. Use the Mote guide for assignment and reporting so the main conversation stays available. Members deliver and report along their original assignments. Use [mote-pmo](../guides/actions/mote-pmo.md "amux:ref") for Project/Goal coordination and [goal](../guides/modules/goal.md "amux:ref") for Goal work.
 
 [Recall](knowledge-consolidation.amux.prompt.md#recall "amux:include")
 

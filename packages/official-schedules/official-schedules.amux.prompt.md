@@ -14,7 +14,7 @@ examples:
 
 ~~~text
 Run one DreamingRSI review of this occurrence's authorized records. Look for a recurring failure or repeated correction. This review permits a candidate only. Preserve active methods and original evidence.
-Read amux knowledge playbook dream. If evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save and verify a draft via the authorized original entrypoint, keeping the problem, change and rationale.
+Read [knowledge-dream](../core/guides/actions/knowledge-dream.md "amux:ref"). If evidence is insufficient or nothing changes, report why there is no candidate. Otherwise save and verify a draft via the authorized original entrypoint, keeping the problem, change and rationale.
 Report the draft location if saved and what someone could do differently next time. Leave adoption and rollback to the original authority.
 ~~~
 
@@ -39,7 +39,7 @@ Review confirmed commitments in the authorized work records for this schedule. F
 ## goal-progress-review
 
 ~~~text
-Review the active AgentMux Goals you can read from this Host. Read amux goal --skill, then use amux goal ls --all --latest-activity and the original goal inspect records. Follow the available list coverage, including Goals with no recent activity. For a Goal that is stalled, has unverified work, or needs a decision, report its original address, confirmed progress, any missing evidence, and the next decision or action. Separate blocked work from an unavailable observation. If the Goal list is incomplete, name the missing coverage. If nothing needs attention, report the checked scope and end the turn. Leave Goal state, ownership, and dispatch under their original controls.
+Review the active AgentMux Goals you can read from this Host. Read [goal](../core/guides/modules/goal.md "amux:ref"), then use amux goal ls --all --latest-activity and the original goal inspect records. Follow the available list coverage, including Goals with no recent activity. For a Goal that is stalled, has unverified work, or needs a decision, report its original address, confirmed progress, any missing evidence, and the next decision or action. Separate blocked work from an unavailable observation. If the Goal list is incomplete, name the missing coverage. If nothing needs attention, report the checked scope and end the turn. Leave Goal state, ownership, and dispatch under their original controls.
 ~~~
 
 ## mote-heartbeat

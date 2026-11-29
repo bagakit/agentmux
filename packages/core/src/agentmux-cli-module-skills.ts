@@ -1,5 +1,7 @@
 import { guideIndex, guideSharedModuleCommandContract } from './generated/agentmux-guides.js'
 import { AGENTMUX_CLI_COMMANDS, type AgentMuxCliCommand } from './agentmux-cli-commands.js'
+import { moduleSkillCommand } from './agentmux-cli-guide-commands.js'
+import { agentMuxPmoPlaybook } from './agentmux-pmo-playbook.js'
 import { AGENTMUX_GOAL_SKILL_ENTRY } from './goal-role-guidance.js'
 import { AGENTMUX_PROTOCOL_CATALOG } from './amux-protocol.js'
 import { guideText } from './guide-text.js'
@@ -41,7 +43,7 @@ export interface AgentMuxCliModule {
 const registeredRoots = new Set(AGENTMUX_CLI_COMMANDS.map(command => command.method.split('.')[0]!))
 
 export function agentMuxModuleSkillEntry(root: string): string | null {
-  return registeredRoots.has(root) && Object.hasOwn(definitions, root) ? `amux ${root} --skill` : null
+  return registeredRoots.has(root) && Object.hasOwn(definitions, root) ? moduleSkillCommand(root) : null
 }
 
 /** Includes unsupported document slots honestly, so a missing owner is never silently hidden. */
@@ -50,7 +52,7 @@ export function agentMuxCliModuleCatalog(): readonly AgentMuxCliModule[] {
     const definition = Object.hasOwn(definitions, root) ? definitions[root] : undefined
     return { root, summary: definition?.summary ?? 'Module guidance unavailable in this version',
       roles: definition?.roles ?? 'Use current command help', when: definition?.when ?? 'Inspect supported commands before acting',
-      readCommand: `amux ${root} --skill` }
+      readCommand: moduleSkillCommand(root) }
   })
 }
 
@@ -62,6 +64,7 @@ export function agentMuxModuleSkill(root: string): string | null {
 }
 
 export function agentMuxPlaybook(id: NonNullable<AgentMuxCliCommand['playbook']>) {
+  if (id === 'actions/mote-pmo') return agentMuxPmoPlaybook()
   const document = guideText({ id, text: GUIDE_DOCUMENTS[id] }, key => moduleGuideFacts[key]!)
   return { readOnly: true, format: 'markdown', document } as const
 }
