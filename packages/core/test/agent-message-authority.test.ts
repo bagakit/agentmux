@@ -94,6 +94,7 @@ it('keeps foreign outbox intents out of the native consumer and qualifies discov
   await queue.append({ ...outsider, execution: 'default', sourceChannel: 'cli' }, { deliveryMode: 'reference', provenance: outsiderProof })
   const observation = await queue.readDispatch({ sourceMessageId: f.packet.envelope.messageId, callerAgentSessionId: 'same-session' }, async () => {}, async () => [])
   expect(observation.replies.map(message => message.envelope.messageId)).toEqual(['reply-message'])
+  expect((await queue.readFederatedThread(f.packet.envelope.messageId)).replies).toEqual(observation.replies)
   expect((await queue.check({ consumerId: 'same-session', readerRun: { runId: 'same-run' }, limit: 10 }, async () => {})).messages.map(message => message.envelope.messageId)).toEqual(['reply-message'])
   expect((await queue.listMessages({ participantSessionId: 'same-session', direction: 'outgoing', limit: 1 }, async () => {}, f.a.runtimeId)).messages.map(message => message.envelope.messageId)).toEqual(['message-id'])
   const events = await queue.listMessageEvents({ participantSessionId: 'same-session', limit: 100 }, async () => {}, f.a.runtimeId)

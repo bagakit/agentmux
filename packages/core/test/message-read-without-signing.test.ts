@@ -20,32 +20,46 @@ async function dispatchFixture() {
   const endpoint = { transport: 'unix' as const, path: server.path }
   const reader = await connectAgentMuxRpc({ endpoint })
   const managed = await connectAgentMuxRpc({ endpoint, credentials: h.credentials })
-  const append = (id: string, sender: string, senderRunId: string, recipient: string, replyTo: string | null) => queue.append({
+  const append = (id: string, sender: string, senderRunId: string, recipient: string, replyTo: string | null,
+    recipientRunId: string | null = 'run-' + recipient) => queue.append({
     messageId: id, operationId: 'operation-' + id, createdAt: 1,
     sender: { kind: 'agent-session', agentSessionId: sender }, recipient: { kind: 'agent-session', agentSessionId: recipient },
-    senderSessionId: sender, senderRunId, recipientSessionId: recipient, recipientRunId: 'run-' + recipient,
+    senderSessionId: sender, senderRunId, recipientSessionId: recipient, recipientRunId,
     threadId: 'work', correlationId: id, replyTo, workspaceId: null, body: 'Original ' + id
   })
   await append('source', 'caller', 'run-caller', 'recipient', null)
   await h.client.openDispatch({ capability: h.capability, callerAgentSessionId: 'caller', sourceMessageId: 'source' })
   await append('reply', 'recipient', 'earlier-run', 'caller', 'source')
   const db = new DatabaseSync(h.store.path)
-  return { ...h, db, read: () => reader.call('message.dispatch.read', { hostId: 'local', sourceMessageId: 'source' }),
+  return { ...h, db, queue, append, read: () => reader.call('message.dispatch.read', { hostId: 'local', sourceMessageId: 'source' }),
     managedRead: () => managed.call('message.dispatch.read', { sourceMessageId: 'source' }),
     close: async () => { vi.restoreAllMocks(); db.close(); await managed.dispose(); await reader.dispose(); await server.stop(); await h.close() } }
 }
 
 async function measureDispatch(f: Awaited<ReturnType<typeof dispatchFixture>>) {
   const ids: string[] = []
+  const replyReads: string[] = []
+  let replyBytes = 0
+  let chainBytes = 0
   let returned = 0
   const prepare = DatabaseSync.prototype.prepare
   const queries = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
     const stmt = prepare.call(this, sql)
-    if (/FROM sessions WHERE id=\?/i.test(sql)) {
+    if (sql.includes('INDEXED BY message_reply_chain')) {
+      const all = stmt.all.bind(stmt)
+      stmt.all = (...parameters: unknown[]) => {
+        const rows = Reflect.apply(all, undefined, parameters)
+        for (const row of rows) if (typeof row.json === 'string') chainBytes += Buffer.byteLength(row.json)
+        return rows
+      }
+    } else if (/FROM sessions WHERE id=\?|FROM messages m/i.test(sql)) {
       const get = stmt.get.bind(stmt)
       stmt.get = (...parameters: unknown[]) => {
         const row = Reflect.apply(get, undefined, parameters)
-        if (typeof row?.json === 'string') {
+        if (typeof row?.original === 'string' && parameters[0] !== 'source') {
+          replyReads.push(String(parameters[0]))
+          replyBytes += Buffer.byteLength(row.original)
+        } else if (typeof row?.json === 'string') {
           ids.push(String(parameters[0]))
           returned += Buffer.byteLength(row.json)
         }
@@ -58,9 +72,46 @@ async function measureDispatch(f: Awaited<ReturnType<typeof dispatchFixture>>) {
     const result = await f.read()
     expect(ids.sort()).toEqual(['caller', 'recipient'])
     expect(returned).toBeGreaterThan(0)
-    return { result, returned }
+    return { result, returned, replyReads, replyBytes, chainBytes }
   } finally { queries.mockRestore() }
 }
+
+it.each([1, 16])('joins each of %i ordinary Dispatch replies once and keeps journal sequence', async count => {
+  const f = await dispatchFixture()
+  try {
+    const expected = ['reply']
+    for (let i = 1; i < count; i++) {
+      const id = 'reply-' + i
+      if (i % 2) await f.append(id, 'caller', 'run-caller', 'recipient', 'reply')
+      else await f.append(id, 'recipient', 'run-recipient', 'caller', 'source')
+      expected.push(id)
+    }
+    const { result, replyReads, replyBytes, chainBytes } = await measureDispatch(f)
+    expect(result.replies.map(item => item.envelope.messageId)).toEqual(expected)
+    expect(result.replies.map(item => item.envelope.body)).toEqual(expected.map(id => 'Original ' + id))
+    expect(result.identityDiagnostics).toMatchObject([{ agentSessionId: 'recipient', runId: 'earlier-run' }])
+    // All indexed candidates in this fixture belong to the thread. Joining their
+    // delivery facts should return one more copy of each original, in total.
+    expect(chainBytes).toBeGreaterThan(0)
+    expect(replyBytes).toBe(chainBytes)
+    expect(replyReads.sort()).toEqual(expected.sort())
+  } finally { await f.close() }
+})
+
+it('uses the original delivery condition for Dispatch admission without rewriting the reply', async () => {
+  const f = await dispatchFixture()
+  try {
+    const original = await f.append('pending', 'caller', 'run-caller', 'recipient', 'reply', null)
+    await expect(f.read()).rejects.toMatchObject({ code: 'DISPATCH_MESSAGE_INVALID' })
+    const condition = { expectedRun: { runId: 'pending-run' }, afterSubmissionId: null }
+    await f.queue.preparePrompt('pending', async () => condition)
+    const first = await f.read()
+    expect(first.replies[1]).toMatchObject({ envelope: original.envelope, promptCondition: condition, delivery: { state: 'queued' } })
+    expect(first.identityDiagnostics).toContainEqual(expect.objectContaining({ agentSessionId: 'recipient', runId: 'pending-run' }))
+    await f.queue.recordDelivery('pending', 'delivered', 2)
+    expect((await f.read()).replies[1]).toMatchObject({ envelope: original.envelope, promptCondition: condition, delivery: { state: 'delivered' } })
+  } finally { await f.close() }
+})
 
 it('reads each participant once for the full Dispatch including replies without an event', async () => {
   const f = await dispatchFixture()
