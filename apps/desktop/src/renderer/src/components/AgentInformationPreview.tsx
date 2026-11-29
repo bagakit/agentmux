@@ -132,6 +132,8 @@ export function useAgentInformationPreview(context: FocusContext | undefined, re
       // A press consumes hover. Its browser focus can outlast the click and the metadata request.
       onPointerDown: () => { invoker.current.focus = 'press'; cancelHover(); close() },
       onPointerUp: releasePointer, onPointerCancel: releasePointer,
+      // A tap can focus via mousedown after pointerout. Map gestures consume its bubble phase.
+      onMouseDownCapture: () => { invoker.current.focus = 'press' }, onMouseUpCapture: releasePointer,
       onFocus: () => {
         if (previewTrigger !== 'keyboard' && !restoringFocus.current && invoker.current.focus !== 'press') {
           invoker.current.focus = 'read'
