@@ -5,6 +5,7 @@ import type { ScratchTopicSnapshot, SessionSnapshot, WorkspaceRecord } from '../
 import { agentRegionExecution, useAppStore } from '../store'
 import { useTopicSessions } from '../lib/topic-session-subscriptions'
 import { recordForSessionIds } from '../lib/workbench-session-subscriptions'
+import { useObservedAppStore } from '../lib/use-observed-app-store'
 import { topicAgentPresentation, topicsWithAgents } from '../lib/surface-tool-dock'
 import { tabDisplayName, type WorkbenchTab } from '../lib/workbench-tabs'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
@@ -14,6 +15,10 @@ import { assertUnreachableSurface } from '../lib/workbench-surface-kinds'
 import { topicTabRegionCells, type TopicTabSurface } from '../lib/scratch-topic-layout'
 import { TopicPresence } from './TopicPresence'
 import type { WorkbenchTabDetail } from './WorkbenchTopology'
+
+const directoryScope = { sessionIds: [], navigation: false }
+const noTabs: WorkbenchTab[] = []
+const noRecords: Record<string, never> = {}
 
 /** Live facts stay on their displayed row; directory ordering never consumes Runtime updates. */
 export const TopicRowPresence = memo(function TopicRowPresence({ workspace, topic, paths, surfaces, active,
@@ -28,18 +33,21 @@ export const TopicRowPresence = memo(function TopicRowPresence({ workspace, topi
     return group?.tabOrder.includes(reference.tabId) && surface?.kind === 'agent' && surface.sessionId === execution.sessionId && binding
       ? { tabId: reference.tabId, groupId: reference.groupId, regionId: reference.regionId, sessionId: execution.sessionId, hostId: binding.hostId } : null
   }))
-  const tabs = useAppStore(useShallow(state => active ? surfaces.map(entry => state.tabs[entry.tabId]) : []))
+  const tabs = useObservedAppStore('workbenchTab', active, directoryScope,
+    useShallow(state => active ? surfaces.map(entry => state.tabs[entry.tabId]) : noTabs))
   const regionIds = useMemo(() => tabs.flatMap(tab => tab ? Object.values(tab.regions).flatMap(surface =>
     'sessionId' in surface ? [surface.sessionId] : []) : []), [tabs])
   const sessions = useTopicSessions(workspace.hostId, paths, regionIds, active)
-  const ids = useMemo(() => sessions.map(session => session.id), [sessions])
-  const names = useAppStore(useShallow(state => recordForSessionIds(state.agentNames, ids)))
-  const timelines = useAppStore(useShallow(state => recordForSessionIds(state.timelines, ids)))
-  const executors = useAppStore(state => state.config?.executors)
-  const retainedAvatars = useAppStore(state => state.config?.appearance.agentAvatars)
-  const root = useAppStore(state => state.layouts[workspace.id]?.root)
+  const scope = useMemo(() => active ? { sessionIds: [...new Set(sessions.map(session => session.id))], navigation: false }
+    : directoryScope, [active, sessions])
+  const names = useObservedAppStore('workbenchTab', active, scope,
+    useShallow(state => active ? recordForSessionIds(state.agentNames, scope.sessionIds) : noRecords))
+  const timelines = useObservedAppStore('workbenchTab', active, scope,
+    useShallow(state => active ? recordForSessionIds(state.timelines, scope.sessionIds) : noRecords))
+  const executors = useObservedAppStore('workbenchTab', active, directoryScope, state => active ? state.config?.executors : undefined)
+  const retainedAvatars = useObservedAppStore('workbenchTab', active, directoryScope, state => active ? state.config?.appearance.agentAvatars : undefined)
+  const root = useObservedAppStore('workbenchTab', active, directoryScope, state => active ? state.layouts[workspace.id]?.root : undefined)
   const groups = useMemo(() => root ? groupIds(root) : [], [root])
-  const selectSession = useAppStore(state => state.selectSession)
   // Geometry and activity facts are independent from active-tab selection. Selecting another
   // Topic may update the highlight, but does not scan unchanged timelines or Region trees.
   const details = useMemo(() => {
@@ -120,7 +128,7 @@ export const TopicRowPresence = memo(function TopicRowPresence({ workspace, topi
       .map(agent => ({ key: agent.sessionId, providerId: agent.providerId, executorId: agent.live!.executorId,
         sessionId: agent.live!.id, appearance: executors?.[agent.live!.executorId]?.avatar,
         label: resolveAgentName({ userName: names[agent.sessionId], firstPrompt: firstPromptFromTimeline(timelines[agent.sessionId]),
-          fallback: agent.live!.label }).name, state: topicAgentPresentation(agent).state, onOpen: () => selectSession(agent.sessionId) }))
-  }, [tabs, topic, sessions, workspace, executors, names, timelines, selectSession])
+          fallback: agent.live!.label }).name, state: topicAgentPresentation(agent).state, onOpen: () => useAppStore.getState().selectSession(agent.sessionId) }))
+  }, [tabs, topic, sessions, workspace, executors, names, timelines])
   return <TopicPresence tabs={presentedTabs} agents={agents} onSelectTab={(tabId, groupId) => { void onSelectTab(topic.id, tabId, groupId) }} />
 })
