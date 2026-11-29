@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { WebContentsView, type BrowserWindow } from 'electron'
+import { verifySelectedSurveyRow } from './survey-opening-latency'
 import type { SystemWebUrlResult } from '../../../src/shared/system-web-url'
 
 export async function surveyBrowsingCase({ phase, directory, window, evaluate, result, receipt, pageUrl, holdSurveyReply, openSystemUrl, until }: {
@@ -67,6 +68,12 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
     window.setContentSize(width, height)
     await evaluate(`profileSurveyNative.appearance(${JSON.stringify(theme)})`)
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    if (scene === 'settings') {
+      await wait(`(() => {
+        const save = document.querySelector('[aria-label="Survey browsing"] [data-settings-save-bar] button:not(:disabled)')
+        return save && !save.getAnimations({ subtree: true }).some(animation => animation.playState === 'running')
+      })()`)
+    }
     const file = `${phase}-survey-browsing-${scene}-${theme}.png`
     const image = await window.capturePage()
     receipt.frames.push({ file, size: image.getSize(), scene, theme })
@@ -157,6 +164,7 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
     } finally { held.release() }
     assert.deepEqual(await repeated, first, 'The repeated link must return the original Browser and Region')
     receipt.existingPageTransition = await finishFrameObservation(first.browserId)
+    await verifySelectedSurveyRow(window, first.browserId)
     assert.deepEqual(await pageReferences(), original)
     assert.equal(receipt.ipc.filter((entry: { channel: string }) => entry.channel === 'browser:create').length, creates)
     assert.equal(receipt.ipc.filter((entry: { channel: string }) => entry.channel === 'browser:navigate').length, navigations)
