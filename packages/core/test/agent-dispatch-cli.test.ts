@@ -135,7 +135,7 @@ describe('public durable Dispatch authority', () => {
     await f.client.openDispatch({ ...f.input('owner'), sourceMessageId: 'source' })
     const reported = await f.client.recordDispatchEvent({ ...f.input('worker'), sourceMessageId: 'source', replyMessageId: 'done', kind: 'worker_done' })
     expect(events).toEqual([{ sourceMessageId: 'source' }, { sourceMessageId: 'source', replyMessageId: 'done' }])
-    expect((await new DurableAgentMuxMessageQueue(f.queue.path).readDispatch({ sourceMessageId: 'source' }, async () => [])).dispatch).toEqual(reported)
+    expect((await new DurableAgentMuxMessageQueue(f.queue.path).readDispatch({ sourceMessageId: 'source' }, async () => {}, async () => [])).dispatch).toEqual(reported)
     await f.client.recordDispatchEvent({ ...f.input('worker'), sourceMessageId: 'source', replyMessageId: 'done', kind: 'worker_done' })
     expect(events.at(-1)).toEqual({ sourceMessageId: 'source', replyMessageId: 'done' })
     expect((await f.queue.readJournal()).filter(record => record.kind === 'dispatch-event')).toHaveLength(1)

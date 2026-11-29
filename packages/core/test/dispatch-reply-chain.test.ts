@@ -84,7 +84,7 @@ describe('original Dispatch reply lineage', () => {
       expect(first.identityDiagnostics).toEqual([])
       expect(first.dispatch).toMatchObject({ originAwaits: true, events: [expect.objectContaining({ kind: 'question', replyMessageId: 'question' })] })
       // A new queue reader finds the same records, without replacing the original identities or events.
-      expect((await new core.DurableAgentMuxMessageQueue(h.queue.path).readDispatch({ sourceMessageId: 'source' }, async () => [])).replies).toEqual(first.replies)
+      expect((await new core.DurableAgentMuxMessageQueue(h.queue.path).readDispatch({ sourceMessageId: 'source' }, async () => {}, async () => [])).replies).toEqual(first.replies)
       expect((await h.queue.append(message('late-report', 'recipient', 'caller', 'answer'))).envelope).toEqual(first.replies[2]!.envelope)
       expect((await h.rpc.call('message.dispatch.read', { sourceMessageId: 'source' })).replies).toEqual(first.replies)
       const unknown = vi.spyOn(h.store, 'readMetadata'), read = core.AgentMuxFileAgentSessionStore.prototype.readMetadata
