@@ -73,6 +73,27 @@ it.each(['daemon restart', 'signal'] as const)('public continuity consumes the e
   expect(status).toHaveBeenCalledWith(f.session.run.runId, expect.any(AbortSignal))
   expect(f.inner.kernel.start).not.toHaveBeenCalled()
 })
+it.each([true, false])('retains the signalled backend across a frontend reconnect, confirmed=%s', async confirmed => {
+  const f = await fixture()
+  await f.inner.registry.update('original', f.session.run, (value: any) => {
+    const previous = value.continuityOperations['previous-boot']
+    const root = { ...previous, supervision: { ...previous.supervision, activeAttemptOperationId: 'frontend', attemptCount: 2 } }
+    const frontend = { operationId: 'frontend', intentOperationId: root.operationId, agentSessionId: value.agentSessionId,
+      trigger: 'manual', policy: root.policy, nativeTarget: root.nativeTarget, previousRun: value.run,
+      admittedAt: 2, observedAt: 2, rechecks: 0, evidence: { kind: 'run-running', observedAt: 2 },
+      kind: confirmed ? 'reattachable' : 'pending', reason: confirmed ? 'frontend-reconnected' : 'operation-unconfirmed',
+      frontendReconnect: { previousFrontendId: 'before', outputAfterByte: 0, ...(confirmed ? { frontendId: 'after' } : {}) } }
+    return { ...value, continuity: frontend, continuityOperations: { 'previous-boot': root, frontend } }
+  })
+  f.inner.kernel.status = vi.fn(async () => ({ ...f.observed, state: { type: 'exited', code: 1, signal: 'SIGKILL' } }))
+  f.inner.kernel.startPrepared = vi.fn()
+  const result = await f.client.ensureAgentContinuity({ ...f.request, policy: { resumeAfterExit: false } })
+  expect(result).toMatchObject(confirmed
+    ? { kind: 'pending', reason: 'resume-disabled', continuity: { operationId: 'this-boot' } }
+    : { kind: 'pending', reason: 'recovery-supervised', continuity: { operationId: 'frontend' } })
+  expect(f.inner.kernel.startPrepared).not.toHaveBeenCalled()
+  expect((await f.store.readMetadata('original'))!.continuityOperations!['previous-boot']!.supervision!.attemptCount).toBe(2)
+})
 it.each([0, 2000])('checks only the signalled Run and its exact owner with %i unrelated operations', async count => {
   const f = await fixture()
   const seen: PropertyKey[] = []

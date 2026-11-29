@@ -2,7 +2,6 @@ import { appendFile, readFile, writeFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js';
-import { agentLifecycleOperationIdentity } from '../src/agent-session-identity.js'
 import { initialHumanMessageId } from '../src/agent-message-identity.js'
 import { renderHumanMessage } from '../src/agent-message-render.js'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
