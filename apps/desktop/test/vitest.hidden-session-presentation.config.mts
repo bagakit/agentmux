@@ -6,7 +6,9 @@ const inverses = {
     'const PaneAgentComposer = AgentSessionComposer'],
   'status-clock': ['/components/AgentSessionComposer.tsx', 'processState, state: status.state,',
     'processState, state: status.state, observedAt: status.observedAt,'],
-  'snapshot-field-identities': ['/lib/session-state.ts', 'else projected[key] = previous[key]', 'else continue'],
+  // Keep the same facts and isolation while breaking reference reuse on a real clock advance.
+  'snapshot-field-identities': ['/lib/session-state.ts', 'projected[key] = previous[key]',
+    'projected[key] = structuredClone(previous[key])'],
   'snapshot-activity-clock': ['/lib/session-presentation.ts', " || key === 'agentSessionUpdatedAt'", ''],
   'timeline-slot-routing': ['/lib/use-observed-app-store.ts', "key === 'timelines' ? changedTimelineIds(previous.timelines, current.timelines) : undefined",
     'undefined']
