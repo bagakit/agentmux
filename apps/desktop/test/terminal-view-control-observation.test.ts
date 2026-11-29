@@ -231,8 +231,10 @@ it('releases Session facts after the last ordinary reader leaves a retained term
   }
   const element = document.createElement('div'), ordinary = createRoot(element)
   try {
-    await act(async () => ordinary.render(createElement(Reader)))
+    await act(async () => ordinary.render([createElement(Reader, { key: 'closing' }), createElement(Reader, { key: 'remaining' })]))
     await act(async () => replace())
+    expect(element.textContent).toBe('11')
+    await act(async () => ordinary.render([createElement(Reader, { key: 'remaining' })]))
     expect(element.textContent).toBe('1')
     expect(new Set(reads.mock.calls.flat())).toEqual(new Set(['timeline', 'names', 'recovery']))
     timeline.revision++

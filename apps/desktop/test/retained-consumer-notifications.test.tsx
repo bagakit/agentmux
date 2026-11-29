@@ -2,10 +2,10 @@ import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { createRequire } from 'node:module'
-import { act, useMemo } from 'react'
+import { act, useLayoutEffect, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { editComposerDraft } from '../src/renderer/src/lib/composer-draft-edits'
-import { useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
+import { observeTerminalAssociation, useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { indexScratchTopicPaths, scratchTopicDirectoryName, scratchTopicIdFromWorkspacePath } from '@agentmux/host/mote-model'
@@ -1062,6 +1062,46 @@ async function retainedNoticeScene(count: number) {
   }
   return { target, first, second, show, checkOriginal }
 }
+
+it.each([1, 500])('Region navigation skips scanning %i retained terminal views and associations', async count => {
+  const { first, second, checkOriginal } = await retainedNoticeScene(1)
+  const reads = vi.fn()
+  function TerminalReader({ id }: { id: string }) {
+    const scope = useMemo(() => ({ sessionIds: [], navigation: false, terminal: { hostId: 'local', regionId: id } }), [id])
+    useObservedAppStore('terminal', false, scope, state => { reads(); return state.regionCaretFocus?.regionId === id })
+    useLayoutEffect(() => observeTerminalAssociation(id, reads), [id])
+    return null
+  }
+  function NavigationReader() {
+    const scope = useMemo(() => ({ sessionIds: [first.id], navigation: true }), [])
+    return useObservedAppStore('sessionPane', true, scope, state => state.workbenchSpaceSelection?.tabId)
+  }
+  const output = document.createElement('div'), root = createRoot(output)
+  const visits: string[] = []
+  vi.stubGlobal('__agentmuxRetainedScopeVisit', (kind: string) => visits.push(kind))
+  try {
+    await act(async () => root.render(<><NavigationReader />{Array.from({ length: count }, (_, i) =>
+      <TerminalReader key={i} id={`retained-${i}`} />)}</>))
+    expect(reads.mock.calls.length).toBeGreaterThanOrEqual(2 * count)
+    reads.mockClear()
+    const prior = useAppStore.getState().workbenchSpaceSelection
+    expect(output.textContent).toBe(`tab-${first.id}`)
+    visits.length = 0
+    await act(async () => useAppStore.getState().focusRegion('workspace', `tab-${second.id}`, `region-${second.id}`))
+    expect(output.textContent).toBe(`tab-${second.id}`)
+    expect(visits).toContain('sessionPane')
+    expect.soft(visits.filter(kind => kind === 'terminal')).toHaveLength(0)
+    visits.length = 0
+    await act(async () => useAppStore.setState({ workbenchSpaceSelection: prior }))
+    expect(output.textContent).toBe(`tab-${first.id}`)
+    expect(visits).toHaveLength(1)
+    expect(reads).not.toHaveBeenCalled()
+    checkOriginal()
+  } finally {
+    Reflect.deleteProperty(globalThis, '__agentmuxRetainedScopeVisit')
+    await act(async () => root.unmount())
+  }
+})
 
 it.each([1, 29])('retained receipt selectors ignore unrelated input, status and focus with %i mounted pairs', async count => {
   const reads = { local: 0, shared: 0 }
