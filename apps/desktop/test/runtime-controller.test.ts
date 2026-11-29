@@ -6,6 +6,7 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
 import { saveRuntimeConfig } from '../src/main/runtime-config-transaction.js'
 import { EventEmitter } from 'node:events'
+import { deserialize, serialize } from 'node:v8'
 import { mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -19,7 +20,7 @@ import type { AgentMuxAgentSessionRegistry } from '../../../packages/core/src/ag
 import type { CtxmuxAdapterRun } from '../../../packages/core/src/ctxmux-run-adapter.js'
 import type { AgentScreenEvidenceStore } from '../../../packages/core/src/screen-evidence.js'
 import type { AgentMuxStoredAgentSession } from '../../../packages/core/src/types.js'
-import { AgentMuxError, type AgentCatalogEntry, type AgentCapabilities, type AgentMuxClientEvent, type AgentMuxAgentSession, type AgentMuxAgentSessionStore, type AgentMuxRuntimeProjection, type AgentSessionHistoryDescriptor } from '@agentmux/core'
+import { AgentMuxError, type AgentCatalogEntry, type AgentCapabilities, type AgentMuxClientEvent, type AgentMuxRunDataEvent, type AgentMuxAgentSession, type AgentMuxAgentSessionStore, type AgentMuxRuntimeProjection, type AgentSessionHistoryDescriptor } from '@agentmux/core'
 import { type AgentMuxAgentContinuityResult } from '@agentmux/core/agent-session-recovery'
 // 衰减判据从 core 的 node-free 子路径取，而不是在测试里手抄阈值：阈值刻意不导出（它没有产品
 // 调用方），所以「带回的时刻对不对」只能由 core 自己回答。
@@ -85,7 +86,7 @@ const runtimeFixture = vi.hoisted(() => {
         latestOutputBytes: 12,
         acceptedInputBytes: 4
       },
-      replay: [],
+      replay: [] as AgentMuxRunDataEvent[],
       gap: null
     }))
     readonly readRunReplay = vi.fn(async (run: { runId: string }) => ({
@@ -104,7 +105,7 @@ const runtimeFixture = vi.hoisted(() => {
         latestOutputBytes: 12,
         acceptedInputBytes: 4
       },
-      replay: [],
+      replay: [] as AgentMuxRunDataEvent[],
       gap: null
     }))
     readonly refreshRunAttachment = vi.fn(async (run: { runId: string }) => this.attachTerminal(run.runId))
@@ -3496,6 +3497,57 @@ describe('RuntimeController configuration transaction', () => {
       sessionAttachmentLeases: 0
     })
     detachRenderer()
+  })
+
+  it.each([1024, 256 * 1024])('sends terminal replay bytes once across attach, refresh, retained reads and reconnect (%i bytes)', async length => {
+    const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
+    const control: SessionControl = { kind: 'terminal', hostId: 'local', runId: 'run-1', run: { runId: 'run-1' } }
+    const initial = await client.attachTerminal.getMockImplementation()!(control.runId)
+    const snapshot = { ...initial, run: { ...initial.run, nativeService: null },
+      terminal: { type: 'unknown', reason: 'origin_unknown' } as const, resizeRevision: 2 }
+    const bytes = new TextEncoder().encode('中\x1b[5n' + 'x'.repeat(length - 7))
+    const decoder = new TextDecoder()
+    snapshot.run.latestOutputBytes = bytes.byteLength
+    snapshot.replay = [0, 1, 5].map((startByte, index) => {
+      const dataBytes = bytes.subarray(startByte, [1, 5, length][index])
+      return { type: 'data', runId: control.runId, startByte, endByte: startByte + dataBytes.length,
+        dataBytes, data: decoder.decode(dataBytes, { stream: true }),
+        terminalReplies: { profile: 'native_dsr_da', queryEndBytes: index === 2 ? [7] : [] } }
+    })
+    client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects: [{ subjectId: 'terminal:local:run-1', kind: 'terminal',
+      hostId: 'local', workspacePath: snapshot.run.workspacePath, run: snapshot.run }] })
+    client.attachTerminal.mockResolvedValue(snapshot)
+    client.readRunReplay.mockResolvedValue(snapshot)
+    const renderer = webContentsFixture()
+    const detach = controller.attach(renderer)
+    controller.setTerminalEventDemand(renderer, control.hostId, control.runId, true)
+    try {
+      const attached = await controller.attachSession(17, control, 0, localConfig)
+      const refreshed = await controller.refreshSessionAttachment(17, control, attached.attachmentId, 0, localConfig)
+      const retained = await controller.readSessionReplay(17, attached.attachmentId, 0)
+      expect(refreshed.attachmentId).toBe(attached.attachmentId)
+      const restored = { type: 'terminal-snapshot', afterByte: 5, ...snapshot } satisfies AgentMuxClientEvent
+      client.eventListener?.(restored)
+      await controller.detachSession(17, attached.attachmentId)
+      const publication: RuntimeEvent = vi.mocked(renderer.send).mock.calls.at(-1)?.[1]
+      const { replay: _replay, ...facts } = restored
+      expect(publication).toMatchObject({ type: 'core', hostId: 'local', event: facts })
+      if (publication.event.type !== 'terminal-snapshot') throw Error('Missing reconnect snapshot')
+      for (const { replay } of [attached, refreshed, retained, publication.event]) {
+        const payload = serialize(replay)
+        expect(payload.length).toBeLessThan(length + 512)
+        const received = deserialize(payload)
+        expect(received).toHaveLength(3)
+        for (const [index, chunk] of replay.entries()) {
+          const { data: _text, dataBytes, ...original } = snapshot.replay[index]!
+          expect(chunk.dataBytes).toBe(dataBytes)
+          const { dataBytes: delivered, ...metadata } = received[index]
+          expect(metadata).toEqual(original)
+          expect(Buffer.compare(delivered, dataBytes)).toBe(0)
+        }
+      }
+      expect(snapshot.replay.map(item => item.data).join('')).toBe(new TextDecoder().decode(bytes))
+    } finally { detach(); await controller.dispose() }
   })
 
   it('coalesces actual shared observation refresh and preserves both Region leases and exact Run identity', async () => {

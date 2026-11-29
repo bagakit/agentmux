@@ -44,7 +44,10 @@ beforeEach(async () => {
     releases.push(release)
     return release
   })
-  const preload = { sessions: { onEvent: subscribe }, control: {}, hosts: {}, browser: {} } as unknown as AgentMuxPreloadApi
+  const preload = {
+    sessions: { onEvent: subscribe, setTerminalEventDemand: vi.fn(async () => {}) },
+    control: {}, hosts: {}, browser: {}, spatial: {}, storageRetention: {}, workbenchRecovery: {}
+  } as unknown as AgentMuxPreloadApi
   window.agentmux = preload
   api = (await import('../src/renderer/src/lib/api')).api
 })
@@ -265,9 +268,10 @@ it('routes nonempty checkpoint snapshots only to matching Run views, preserving 
   const bytes=new TextEncoder().encode('original-tail')
   const event:RuntimeEvent={type:'core',hostId:'target-host',event:{type:'terminal-snapshot',afterByte:100,
     run:{runId:'target-run',kind:'terminal',providerId:null,executorId:null,agentSessionId:null,workspacePath:_hygiene_fixturePath("private"),
-      pid:1,state:'running',cols:80,rows:24,observedAt:1,latestOutputBytes:100+bytes.length,acceptedInputBytes:0},
-    terminal:{type:'basic-vt',checkpoint:{runId:'target-run',throughByte:100,resizeRevision:0,size:{cols:80,rows:24}},restoreBytes:seed,resizes:[]},
-    gap:null,resizeRevision:0,replay:[{type:'data',runId:'target-run',startByte:100,endByte:100+bytes.length,dataBytes:bytes,data:'original-tail'}]}}
+      pid:1,state:'running',cols:80,rows:24,observedAt:1,latestOutputBytes:100+bytes.length,acceptedInputBytes:0,nativeService:null},
+    terminal:{type:'basic-vt',checkpoint:{runId:'target-run',throughByte:100,resizeRevision:0,size:{cols:80,rows:24},
+      restoreSize:{cols:80,rows:24},restoreScrollbackRows:null,resizeAfterRestoreBytes:0},restoreBytes:seed,resizes:[]},
+    gap:null,resizeRevision:0,replay:[{type:'data',runId:'target-run',startByte:100,endByte:100+bytes.length,dataBytes:bytes}]}}
   emit(event)
   expect(matching).toEqual([event]);expect(matching[0]).toBe(event)
   expect(unrelated).toEqual([]);expect(global).toEqual([])
