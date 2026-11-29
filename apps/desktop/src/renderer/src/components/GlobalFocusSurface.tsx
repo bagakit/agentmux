@@ -495,7 +495,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     previousMembers.current = next
     return next
   }, [memberLanes])
-  const retained = useMemo(() => retainedFocusProjectVisits(executionHistory, membership), [executionHistory, membership])
+  const now = Date.now()
+  const retained = useMemo(() => retainedFocusProjectVisits(executionHistory, membership, now), [executionHistory, membership])
   const selectVisitTimelines = useMemo(() => {
     let observed: AppState['timelines'] | undefined
     let held: AppState['timelines'] = {}
@@ -523,9 +524,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     }
   }, [retained])
   const timelines = useAppStore(useShallow(state => selectVisitTimelines(state, addressingVisible)))
+  // After a clock rollback, only reaching another recorded visit changes the saved projection.
+  const reachedVisit = retained.futureFocusTimes?.find(at => at <= now)
   const retainedProjects = useMemo(() => deriveRetainedFocusProjects(retained, {
-    timelines, sources: catalogue.sources, sourcesAvailable: catalogue.available
-  }), [retained, timelines, catalogue.sources, catalogue.available])
+    now, timelines, sources: catalogue.sources, sourcesAvailable: catalogue.available
+  }), [retained, timelines, catalogue.sources, catalogue.available, reachedVisit])
   const searchingMetadata = taskSearchVisible && Boolean(trimmedQuery)
   const searchCatalog = useMemo(() => searchingMetadata ? focusSearchCatalog(navigationCatalog, agentRegionExecution) : null,
     [searchingMetadata, navigationCatalog, executionRows])
@@ -604,7 +607,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     return [...new Set(lanes.flatMap(lane => laneOrigins.get(lane.id)?.contextTypes?.get(key) ?? ['unknown' as const]))]
   }, [lanesByContext, laneOrigins])
   const localHosts = useMemo(() => new Set(config?.hosts.filter(host => host.kind === 'local').map(host => host.id)), [config?.hosts])
-  const now = Date.now()
   const interactionDuration = filters.interactionMinutes === undefined ? undefined : filters.interactionMinutes * 60_000
   const interactionTimes = interactionDuration === undefined ? undefined : new Map<string, number>()
   let nextInteractionExpiry = Infinity

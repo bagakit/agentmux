@@ -201,19 +201,21 @@ export function focusProjectMembers(lanes: readonly FocusProjectLane[]) {
 
 /** A current Context replaces only its own saved card. An earlier project
  * or a different Host can still need the same Session's Timeline. */
-export function retainedFocusProjectVisits(entries: readonly AgentFocusHistoryEntry[], current: ReadonlyMap<string, true>) {
+export function retainedFocusProjectVisits(entries: readonly AgentFocusHistoryEntry[], current: ReadonlyMap<string, true>, now = Date.now()) {
   const visits: { entry: AgentFocusHistoryEntry; identity: AgentFocusHistoryIdentity; project: NonNullable<AgentFocusHistoryIdentity['project']> }[] = []
   const hosts = new Map<string, Set<string>>()
+  let futureFocusTimes: number[] | undefined
   for (const entry of entries) {
     const identity = entry.identity
     if (identity?.kind !== 'agent' || !identity.hostId || !identity.project?.id || !identity.project.name) continue
     if (current.has(projectMemberKey(identity.hostId, identity.project.id, entry.sessionId))) continue
     visits.push({ entry, identity, project: identity.project })
+    if (entry.focusedAt > now && Number.isSafeInteger(entry.focusedAt)) (futureFocusTimes ??= []).push(entry.focusedAt)
     const sessionHosts = hosts.get(entry.sessionId) ?? new Set<string>()
     sessionHosts.add(identity.hostId)
     hosts.set(entry.sessionId, sessionHosts)
   }
-  return { visits, hosts }
+  return { visits, hosts, futureFocusTimes: futureFocusTimes?.sort((a, b) => b - a) }
 }
 
 /** Only retained observations contribute historical projects. Never fabricate
