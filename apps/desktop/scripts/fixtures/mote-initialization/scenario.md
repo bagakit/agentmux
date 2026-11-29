@@ -25,7 +25,10 @@ Profile 输入取消后写入原 Launcher 持久草稿。第二个独立 Electro
 
 由 `receipt.json` 核对编译输入、独立 PID 与清理，由 `review.md` 打开实际可见内容和操作中的完整画面。
 
-## Threads 内部会话树
+## Threads 自我分类与分栏阅读
+
+- 从自我组逐一打开晋升、轮转和自行发起。读取主对话已交接的历史任期，验证无完整消息边界时的提示。对照原成员、创建关系与准确的 Mote 目标，检查来源筛选。
+- 宽窗保留目录、列表与所选正文，中等宽度收起目录，窄窗展开同一分类菜单，直接阅读再返回。实拍参与 Club 的原成员会话、无项目会话时的 Hands-on 入口及极短窗口分类菜单的末端。逐一进入原外部群聊和私聊，检查选中时的原会话、左右位置及工作面选择。用实际可见区域、原节点和工作面选择验证连续选读、跨组引用、筛选与缩放。
 
 运行 `MOTE_PROFILE_CONVERSATIONS=1 MOTE_PROFILE_THREADS=1 node apps/desktop/scripts/verify-mote-initialization-renderer.mjs`，也可用 `MOTE_INITIALIZATION_VISUAL_EVIDENCE` 指定证据目录。沿用上面的完整 App、独有 profile、普通保存和恢复入口。
 
