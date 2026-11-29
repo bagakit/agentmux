@@ -50,12 +50,14 @@ export function FocusTaskListContent({ context, identity, listDepth, title, deta
   const detail = showExplanation && !context.detailIsRecap && context.detail !== context.stateLabel ? context.detail : null
   const statePrefix = `${context.stateLabel} · `
   const explanation = showStatus && detail?.startsWith(statePrefix) ? detail.slice(statePrefix.length) : detail
+  const state = showStatus ? <span className="focus-task-list__state">{context.stateLabel}</span> : null
   const summary = listWorkDetail(context)
   const recap = placeholder ? undefined : listResultRecap(context)
   const activity = context.lastActivityAt
   const subagents = context.nativeSubagents
   const mark = <span title={inlineStatus ? context.detail : context.stateLabel}><FocusContextStateMark context={context} /></span>
   const metadata = <>
+    {!explanation && !detailAction ? state : null}
     <FocusRecoveryMark context={context} />
     <FocusCreationMarks createdBy={creationLabel} createdAgents={createdAgents} />
     {subagents ? <span className="focus-task-list__subagents" title={`Subagents · ${subagents.summary}`} aria-hidden="true">
@@ -78,8 +80,8 @@ export function FocusTaskListContent({ context, identity, listDepth, title, deta
         {inlineStatus ? <span className="focus-task-list__summary" title={context.detail}>{context.stateLabel}</span>
           : excerpt ? <span className="focus-task-list__summary focus-task-list__summary--excerpt">{excerpt}</span> : null}
       </>} />
-    {showStatus || explanation || detailAction ? <span className="focus-task-list__detail" role={detailAction ? 'status' : undefined}>
-      {showStatus ? <span className="focus-task-list__state">{context.stateLabel}</span> : null}
+    {explanation || detailAction ? <span className="focus-task-list__detail" role={detailAction ? 'status' : undefined}>
+      {state}
       {explanation ? <span className="focus-task-list__explanation">{explanation}</span> : null}
       {detailAction}
     </span> : null}

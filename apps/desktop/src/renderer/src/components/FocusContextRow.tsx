@@ -25,6 +25,7 @@ import { FocusExecutionDevice, useFocusExecutionDevice } from './FocusExecutionD
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { FocusZoneFooter } from './FocusZoneFooter'
 import { OperationFeedback } from './AgentOperationFeedback'
+import type { AgentOperationFeedback } from '../lib/agent-operation'
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { focusRecoveryLabel } from '@agentmux/client-ui/agent-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -46,6 +47,10 @@ function moveTaskFocus(button: HTMLButtonElement, forward: boolean) {
   const next = (forward ? walker.nextNode() : walker.previousNode()) as HTMLButtonElement | null
   next?.focus({ preventScroll: true })
   next?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+function isSessionAction(item: AgentOperationFeedback) {
+  return item.kind === 'restart' || item.kind === 'stop'
 }
 
 export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, searchActive = false, searchOptionId, compact = false, list = false, listDepth, visible = true, pinGroup, pinControl, onUnpin, listCreationPorts, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, interactionAt, createdBy, createdAgents, listCreationMark, menuSelection, changedGroup, groupChangeSlot }: { changedGroup?: string | undefined; groupChangeSlot?: ReactNode; menuSelection?: ReadonlyMap<string, AgentMuxFocusContextReference> | undefined; createdBy?: string | undefined; createdAgents?: string | undefined; listCreationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; searchActive?: boolean; searchOptionId?: string | undefined; compact?: boolean; list?: boolean; listDepth?: number | undefined; visible?: boolean; pinGroup?: FocusAgentPinGroup | undefined; pinControl?: ReactNode; onUnpin?: ((origin: HTMLElement) => void) | undefined; listCreationPorts?: boolean; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string, click?: WorkfaceClickTiming): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined }) {
@@ -122,16 +127,19 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
   </FocusAgentNameEdit> : context.kind === 'agent' ? <FocusContextMenu selection={menuSelection} open={active && menuOpen} context={context} onOpenChange={setMenuOpen} onRestoreFocus={hover.suppressRestoredFocus} onRename={beginRename} pinGroup={pinGroup} onUnpin={onUnpin ? () => { if (hover.anchor.current) onUnpin(hover.anchor.current) } : undefined}>{card}</FocusContextMenu> : card
   if (compact) return main
   const goal = goalLinks ? <FocusGoalLinks links={goalLinks} onOpenChange={goalDisclosure} /> : null
+  const inline = list && operations.length ? operations.filter(isSessionAction) : undefined
+  const other = inline?.length ? operations.filter(item => !isSessionAction(item)) : operations
   const fork = operations.length ? <OperationFeedback originals={operations} compact="focus-fork" onOpen={hover.close} /> : null
   return <div className="focus-context-card">
     {main}
     {!list ? <FocusZoneFooter zone={topic} card status={<>{status}{fork}</>}
       metadata={<>{deviceLabel}{rename ? age : null}{context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}</>}
       actions={goal || pinControl || createdBy || createdAgents ? <>{goal}{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : null} /> : null}
+    {inline?.length ? <OperationFeedback originals={inline} compact onOpen={hover.close} /> : null}
     {list ? fork : null}
     {context.kind === 'agent' ? <FocusCommunicationFeedback subject={focusListActivityKey(context)} /> : null}
     {context.kind === 'agent' && (context.access || context.control) ? <FocusTakeoverFeedback context={context} active={active} onOpen={hover.close} /> : null}
-    {operations.length ? <OperationFeedback originals={operations} excludeFork onCardDismiss={() => {
+    {other.length ? <OperationFeedback originals={other} excludeFork onCardDismiss={() => {
       hover.suppressRestoredFocus()
       hover.anchor.current?.focus({ preventScroll: true })
     }} /> : null}

@@ -20,7 +20,7 @@ import { FocusTopicLabel } from './FocusTopicLabel'
 import { FocusZoneFooter } from './FocusZoneFooter'
 import { FocusPlacementCard } from './FocusPlacementCard'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { FocusAgentCreations, FocusCreationRow } from '../lib/focus-agent-creations'
+import { focusCreationIndentLimit, type FocusAgentCreations, type FocusCreationRow } from '../lib/focus-agent-creations'
 import { FOCUS_BUCKET_PRESENTATION, FocusContextStatus } from './FocusContextState'
 import { FocusCreationMarks } from './FocusCreationConnections'
 import { FocusCardAge } from './FocusInteractionAge'
@@ -303,7 +303,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       : undefined
     const listCreationPorts = list && Boolean(creationRelatedKeys?.has(key) || (selected && creationRelatedKeys?.size))
     const listCreationMark = listCreationPorts || Boolean(createdBy && !branch?.depth && !branch?.childCount)
-    const branchStyle = list ? { minHeight: cardHeight, '--focus-creation-depth': Math.min(branch?.depth ?? 0, 4) } as CSSProperties
+    const branchStyle = list ? { minHeight: cardHeight, '--focus-creation-depth': Math.min(branch?.depth ?? 0, focusCreationIndentLimit) } as CSSProperties
       : { display: 'flex', flexDirection: 'column', minHeight: `var(--focus-card-min-height, ${cardHeight}px)` } as CSSProperties
     const pinControl = pin && pinPlacement?.renderPin(pin)
     return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.kind === 'worktree' ? undefined : section.id} aria-label={`${section.kind === 'worktree' ? 'Zone' : 'Topic'} · ${section.name}`} data-focus-zone-section={section.kind === 'worktree' ? section.id : undefined}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
@@ -340,7 +340,10 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
                 </span>
               </span>}
           </button>}
+      {hasTree && branch?.guides.map(column => <span key={column} aria-hidden="true" className="focus-creation-guide"
+        style={{ '--focus-creation-column': column } as CSSProperties} />)}
       {branch?.childCount && onToggleCreation ? <button type="button" className="focus-creation-disclosure"
+        data-local-children={branch.expanded && branch.childCount > branch.references.length && branch.depth < focusCreationIndentLimit || undefined}
         aria-expanded={branch.expanded} aria-label={`${branch.expanded ? 'Collapse' : 'Expand'} agents created by ${context.name}`}
         title={`${branch.childCount} direct child ${branch.childCount === 1 ? 'Agent' : 'Agents'}`}
         onClick={() => onToggleCreation(key)}><DisclosureIcon size={12} /></button> : null}

@@ -111,7 +111,10 @@ export function focusAgentCreations(sources: readonly AgentSessionHistoryDescrip
 type Bucket = FocusContext['bucket']
 type GroupedContexts = Record<Bucket, FocusContext[]>
 
+export const focusCreationIndentLimit = 4
 export type FocusCreationRow = {
+  /** Visible ancestor columns whose next sibling still follows this row. */
+  guides: readonly number[]
   depth: number
   childCount: number
   references: readonly { context: FocusContext; label: string | undefined }[]
@@ -167,11 +170,12 @@ export function focusCreationTree(groups: GroupedContexts, creation: FocusAgentC
   }
   const displayed: GroupedContexts = { attention: [], working: [], results: [], idle: [] }
   const rows = new Map<string, FocusCreationRow>()
+  const noGuides: readonly number[] = []
   for (const { context, bucket } of ordered) {
     if (parents.has(contextKey(context))) continue
-    const stack = [{ context, depth: 0 }]
+    const stack = [{ context, depth: 0, guides: noGuides }]
     while (stack.length) {
-      const { context, depth } = stack.pop()!
+      const { context, depth, guides } = stack.pop()!
       const key = contextKey(context)
       const descendants = children.get(key) ?? []
       const references = (creation.children.get(key) ?? []).flatMap(({ child }) => {
@@ -180,9 +184,14 @@ export function focusCreationTree(groups: GroupedContexts, creation: FocusAgentC
           ? [{ context: child, label: local.has(childKey) ? section?.get(childKey)?.name : child.workspaceName }] : []
       })
       const expanded = !collapsed.has(key) || revealAncestors.has(key)
-      rows.set(key, { depth, childCount: descendants.length + references.length, references: expanded ? references : [], expanded })
+      rows.set(key, { depth, guides, childCount: descendants.length + references.length, references: expanded ? references : [], expanded })
       displayed[bucket].push(context)
-      if (expanded) for (let index = descendants.length - 1; index >= 0; index--) stack.push({ context: descendants[index]!, depth: depth + 1 })
+      if (expanded && descendants.length) {
+        const through = depth < focusCreationIndentLimit && descendants.length > 1 ? [...guides, depth] : guides
+        for (let index = descendants.length - 1; index >= 0; index--) {
+          stack.push({ context: descendants[index]!, depth: depth + 1, guides: index === descendants.length - 1 ? guides : through })
+        }
+      }
     }
   }
   return { rows, groups: displayed, revealAncestors }

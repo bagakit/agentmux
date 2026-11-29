@@ -48,17 +48,35 @@
   transition: background-color var(--dur-fast) var(--ease-enter);
 }
 .focus-context--list[data-focus-list-goal] { padding-inline-end: 30px; }
-.focus-context-card:has(> .agent-operation-feedback--focus-fork, > .focus-goal__trigger) {
+.focus-context-card:has(> .agent-operation-feedback--compact, > .focus-goal__trigger) {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) fit-content(44%) auto auto;
 }
-.focus-context-card:has(> .agent-operation-feedback--focus-fork, > .focus-goal__trigger) > * { grid-column: 1 / -1; }
-.focus-context-card:has(> .agent-operation-feedback--focus-fork, > .focus-goal__trigger) > .focus-context--list {
+.focus-context-card:has(> .agent-operation-feedback--compact, > .focus-goal__trigger) > * { grid-column: 1 / -1; }
+.focus-context-card:has(> .agent-operation-feedback--compact, > .focus-goal__trigger) > .focus-context--list {
   grid-column: 1; grid-row: 1; padding-inline-end: var(--sp-2);
 }
-.focus-context-card > .agent-operation-feedback--focus-fork { grid-column: 2; grid-row: 1; align-self: start; margin: 6px 2px 0; }
+.focus-context-card > .agent-operation-feedback--compact {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  min-width: 0;
+  margin: 6px 2px 0;
+  gap: 2px;
+  font-size: var(--fs-micro);
+}
+.focus-context-card > .agent-operation-feedback--focus-fork { grid-column: 3; }
+.focus-context-card > .agent-operation-feedback--compact:not(.agent-operation-feedback--focus-fork) button.agent-operation-feedback__label {
+  gap: 4px;
+  min-height: 22px;
+  padding: 1px 4px;
+  white-space: nowrap;
+}
+.focus-context-card > .agent-operation-feedback--compact button:is(:hover, [aria-expanded='true']) { background: var(--wash-2); }
+.focus-context-card > .agent-operation-feedback--compact button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.focus-task-list__trailing .focus-task-list__state { font-size: var(--fs-micro); white-space: nowrap; }
 .focus-context-card:has(> .focus-context--list) > .focus-goal__trigger {
-  position: static; grid-column: 3; grid-row: 1; align-self: start; margin: 8px 6px 0 2px;
+  position: static; grid-column: 4; grid-row: 1; align-self: start; margin: 8px 6px 0 2px;
 }
 .focus-task-list__line {
   display: grid;
@@ -163,6 +181,7 @@
   .focus-task-list__clock { flex: none; inline-size: auto; }
 }
 @container focus-task-rows (max-width: 559px) {
+  .focus-context-card:has(> .agent-operation-feedback:is([data-kind='restart'], [data-kind='stop'])) .focus-task-list__clock { display: none; }
   .focus-task-list__copy:has(.focus-execution-device) {
     display: grid;
     grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
@@ -196,16 +215,13 @@
   [data-task-layout='list'] .focus-zone-layout__modes button:active:not(:disabled) { scale: .97; }
 }
 
-[data-focus-creation-tree] {
-  --focus-creation-step: min(16px, 4cqi);
-}
+[data-focus-creation-tree] { --focus-creation-step: min(16px, 4cqi); }
 [data-focus-creation-tree] > [data-focus-card-key] {
   position: relative;
   margin-inline-start: calc(2px + var(--focus-creation-depth, 0) * var(--focus-creation-step));
   padding-inline-start: 16px;
 }
-[data-focus-creation-depth]::before,
-.focus-creation-references > button::before {
+[data-focus-creation-depth]::before {
   content: "";
   position: absolute;
   inset-block-start: 0;
@@ -218,26 +234,51 @@
   opacity: .68;
   pointer-events: none;
 }
-/* Auto-contained rows clip outside ink. Keep the elbow inside the child's padding. */
-.focus-context-group__cards[data-focus-creation-tree] > [data-focus-creation-depth] {
-  margin-inline-start: calc(2px + (var(--focus-creation-depth) - 1) * var(--focus-creation-step));
-  padding-inline-start: calc(16px + var(--focus-creation-step));
+/* Keep every branch inside its paint-contained row, including the ancestor columns. */
+.focus-context-group__cards[data-focus-card-layout='list'][data-focus-creation-tree] {
+  --focus-creation-step: clamp(14px, 4cqi, 18px);
+  --focus-creation-ink: color-mix(in srgb, var(--text-3) 45%, transparent);
+  row-gap: 0;
 }
-.focus-context-group__cards [data-focus-creation-depth]::before {
-  inset-inline-start: 8px;
-  width: calc(var(--focus-creation-step) + 4px);
-  opacity: .52;
+.focus-context-group__cards[data-focus-creation-tree] > [data-focus-card-key] {
+  --focus-creation-axis: calc(9px + var(--focus-creation-depth) * var(--focus-creation-step));
+  margin-inline-start: 0;
+  padding-inline-start: calc(var(--focus-creation-axis) + 9px);
 }
-.focus-context-group__cards [data-focus-creation-depth][data-focus-creation-parent]::before {
-  width: max(3px, var(--focus-creation-step) - 6px);
+.focus-creation-guide,
+[data-focus-creation-tree] > :has(> [data-local-children])::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset-block: 0;
+  inset-inline-start: calc(9px + var(--focus-creation-column) * var(--focus-creation-step));
+  border-inline-start: 1px solid var(--focus-creation-ink);
 }
-.focus-context-group__cards [data-focus-creation-depth] > .focus-creation-disclosure {
-  inset-inline-start: calc(var(--focus-creation-step) + 2px);
+[data-focus-creation-tree] > :has(> [data-local-children])::after {
+  inset-block-start: 25px;
+  inset-inline-start: var(--focus-creation-axis);
+}
+.focus-context-group__cards [data-focus-creation-depth]::before,
+.focus-creation-references > button::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(var(--focus-creation-axis) - var(--focus-creation-step));
+  opacity: 1;
+  width: calc(var(--focus-creation-step) + 8px);
+  height: 17px;
+  border-inline-start: 1px solid var(--focus-creation-ink);
+  border-block-end: 1px solid var(--focus-creation-ink);
+  border-end-start-radius: 6px;
+  pointer-events: none;
+}
+[data-focus-creation-depth][data-focus-creation-parent]::before {
+  width: calc(var(--focus-creation-step) - 8px);
 }
 .focus-creation-disclosure {
   position: absolute;
   inset-block-start: 6px;
-  inset-inline-start: 1px;
+  inset-inline-start: calc(var(--focus-creation-axis) - 7px);
   display: grid;
   place-items: center;
   width: 14px;
@@ -249,12 +290,11 @@
   background: transparent;
   cursor: pointer;
 }
-[data-focus-creation-depth] > .focus-creation-disclosure { inset-inline-start: 5px; width: 12px; }
 .focus-creation-disclosure:hover, .focus-creation-disclosure:focus-visible { background: var(--surface-2); color: var(--text); }
 .focus-creation-disclosure[aria-expanded='true'] svg { transform: rotate(90deg); }
 .focus-creation-references {
   grid-column: 1 / -1;
-  margin-inline-start: calc(var(--focus-creation-step) - 16px);
+  margin-inline-start: -9px;
 }
 .focus-creation-references > button {
   position: relative;
@@ -264,7 +304,7 @@
   width: 100%;
   min-width: 0;
   min-height: 24px;
-  padding-inline: 20px 7px;
+  padding-inline: 24px 7px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -274,7 +314,23 @@
   text-align: start;
   cursor: pointer;
 }
-.focus-creation-references > button::before { height: 11px; border-style: dashed; border-inline-end: 0; border-block-start: 0; }
+.focus-creation-references > button::before { inset-inline-start: 0; height: 12px; width: 15px; }
+.focus-creation-references > button:first-child::before { inset-block-start: -9px; height: 21px; }
+.focus-creation-references > button:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-inline-start: 1px solid var(--focus-creation-ink);
+  pointer-events: none;
+}
+[data-focus-card-key]:has(> [data-local-children]) > .focus-creation-references > button::before {
+  border-inline-start-color: transparent;
+  inset-block-start: 0;
+  height: 12px;
+  border-end-start-radius: 0;
+}
+[data-focus-card-key]:has(> [data-local-children]) > .focus-creation-references > button::after { content: none; }
 .focus-creation-references > button:hover { background: var(--surface-2); }
 .focus-creation-references :is(strong, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .focus-creation-references strong { font-weight: 500; }
