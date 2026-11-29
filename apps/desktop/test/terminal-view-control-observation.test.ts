@@ -15,7 +15,7 @@ import * as storeModule from '../src/renderer/src/store'
 import { goalDiscussionBindingKey } from '@agentmux/host/goal-discussion-bindings'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { editComposerDraft } from '../src/renderer/src/lib/composer-draft-edits'
-import { useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
+import { observeTerminalAssociation, useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
 import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
 import * as fileContext from '../src/renderer/src/lib/session-project-file-context'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -250,6 +250,47 @@ it('releases Session facts after the last ordinary reader leaves a retained term
   expect(reads).not.toHaveBeenCalled()
   expect(readTerminalViewObservation(geometryIdentity)?.liveReady).toBe(true)
   expect(attach).toHaveBeenCalledOnce()
+})
+
+it.each([1, 500])('routes changed Goal recipients past %i unrelated retained Session slots', count => {
+  const graph = desktopSpatialGraph(useAppStore.getState(), [])
+  let current: typeof graph | null = graph
+  vi.spyOn(storeModule, 'currentCoreSpatialGraph').mockImplementation(() => current)
+  const local = { ...session, id: 'local-presentation' }
+  const remote = { ...session, id: 'remote-presentation', hostId: 'remote', control: { ...session.control, hostId: 'remote' } }
+  const others = Array.from({ length: count }, (_, i) => {
+    const id = `unrelated-${i}`
+    return { ...session, id, control: { ...session.control, agentSessionId: id } }
+  })
+  const reads = vi.fn(), visited = vi.fn()
+  const sessions = new Proxy([local, remote, ...others], { get(target, key, receiver) {
+    if (typeof key === 'string' && Number(key) >= 2) reads()
+    return Reflect.get(target, key, receiver)
+  } })
+  useAppStore.setState({ sessions })
+  for (const row of sessions) releases.push(observeTerminalAssociation(row.id, () => visited(row.id)))
+  expect(visited).toHaveBeenCalledTimes(count + 2)
+  expect(reads).toHaveBeenCalled()
+  const key = goalDiscussionBindingKey('target')
+  const binding = (hostId: string, regionId = origin.regionId) => ({ [key]: {
+    schema: 'agentmux.goal-discussion-binding.v1', tabId: origin.tabId, regionId,
+    recipient: { kind: 'agent', hostId, agentSessionId: session.control.agentSessionId }
+  } })
+  const publish = (resources: typeof graph.resources | null, ...ids: string[]) => {
+    visited.mockClear()
+    current = resources && { ...graph, resources }
+    useAppStore.setState({ demands: {} })
+    expect(visited.mock.calls.flat().sort()).toEqual(ids.sort())
+  }
+  publish(binding('local'), local.id)
+  reads.mockClear()
+  publish(binding('local'))
+  publish(binding('local', 'another-region'), local.id)
+  publish(binding('remote'), local.id, remote.id)
+  publish({ [key]: { schema: 'agentmux.goal-discussion-binding.v1', tabId: origin.tabId, regionId: origin.regionId } }, remote.id)
+  publish(binding('local'), local.id)
+  publish(null, local.id)
+  expect(reads).not.toHaveBeenCalled()
 })
 
 it('remembers a hidden original Goal association even when removed before React commits', async () => {
