@@ -23,7 +23,9 @@
   inset: 0;
   display: block;
 }
-.semantic-icon-work-pen > svg { display: block; animation-play-state: inherit; }
+/* Only the HTML pen moves. Explicit inheritance makes Chromium restyle its
+   static SVG drawing on every transform sample. */
+.semantic-icon-work-pen > svg { display: block; }
 .semantic-icon-work-body { --icon-work-pen-display: none; }
 [data-semantic-icon-part="writing-pen"] { display: var(--icon-work-pen-display, inline); }
 .semantic-icon-work-pen {
