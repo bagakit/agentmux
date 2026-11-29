@@ -65,10 +65,7 @@ import { resolveTerminalDeclaredLink, resolveTerminalLinkPath, terminalLocalWork
   type TerminalLinkScope, type TerminalLinkTarget } from '../lib/terminal-link-target'
 import { directoryIdentity, workspaceZoneId } from '../../../shared/space-addresses'
 import { terminalOptions, terminalTheme, activateTerminalUnicodeWidth, UNICODE_WIDTH_VERSION } from '../lib/terminal-theme'
-import {
-  terminalKeyEventHandler,
-  terminalSelectionForCopy
-} from '../lib/terminal-shortcuts'
+import { terminalKeyEventHandler } from '../lib/terminal-shortcuts'
 import { matchShortcut } from '../lib/shortcut-registry'
 import {
   DEFAULT_TERMINAL_SEARCH_TOGGLES,
@@ -149,6 +146,10 @@ function importWebglAddon() {
 
 function terminalWrite(terminal: Terminal, data: string | Uint8Array): Promise<void> {
   return new Promise((resolve) => terminal.write(data, resolve))
+}
+
+function terminalSelectionText(terminal: Terminal | null): string {
+  return terminal?.hasSelection() ? terminal.getSelection() : ''
 }
 
 function reportError(error: unknown): void {
@@ -381,15 +382,13 @@ function TerminalViewOwner({
   const searchOwnerRef = useRef<(TerminalSearchOwner & { setVisible(visible: boolean): void }) | null>(null)
   const pasteTargetRef = useRef<TerminalPasteTarget | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const rememberedSelectionRef = useRef('')
-  const [hasSelection, setHasSelection] = useState(false)
   /**
    * 右键那一刻 xterm 的鼠标上报模式——复制三合一失效的**根因取值**。
    *
    * 为什么是 state 而不是每次渲染读 `terminal.modes.mouseTrackingMode`：那是个 getter，PTY 里的 TUI
    * 随时切换（DECSET ?1000/?1002/?1003），xterm 不为它发 React 能订阅的事件。渲染期读到的值与用户
    * 右键那一刻的值可以不同，于是提示会说错话。这里在**右键手势本身**里采样——那正是菜单即将打开的
-   * 时刻，也是同一个 handler 已经在抢救选区快照的地方（两件事同因同时，别拆成两处）。
+   * 时刻。
    *
    * 初值 'none'（不压制、不提示）：还没右键过就没有可信的模式，不猜。
    */
@@ -759,7 +758,6 @@ function TerminalViewOwner({
     setContinuationAbsence(null)
     setViewportSyncFailed(false)
     setPathActions(null)
-    rememberedSelectionRef.current = ''
     let incidents: ReturnType<typeof createClientIncidentRecorder> | undefined
     let renderCallbacks = 0, writeCompletions = 0
     const writeCost = () => ({ started: 0, completed: 0, bytes: 0, stringCodeUnits: 0,
@@ -1718,7 +1716,6 @@ function TerminalViewOwner({
         if (repair ? repair.reading === repair.pending.reading : !newReadingIntent && revealedCaretNonceRef.current === caretAtMount) {
           if (gridMatches && historicalSelection.isRetained()) return
           terminal.clearSelection()
-          rememberedSelectionRef.current = ''
         }
         historicalSelection.dispose()
         historicalSelection = undefined
@@ -2222,12 +2219,7 @@ function TerminalViewOwner({
     const input = subscribeTerminalInput(terminal, (data, source) => {
       if (!pasteInput.consume(data)) sendInput(data, source)
     })
-    const selection = terminal.onSelectionChange(() => {
-      clearLinkPreview()
-      const text = terminal.getSelection()
-      if (text) rememberedSelectionRef.current = text
-      setHasSelection(text.length > 0)
-    })
+    const selection = terminal.onSelectionChange(clearLinkPreview)
     const linkPreviewScroll = terminal.onScroll(clearLinkPreview)
     const oscHandlers = installTerminalOscHandlers(terminal, {
       isReplaying: () => !repairEffects && (replayingContinuation || pendingLiveRepair !== null || historicalOutputDepth > 0),
@@ -2273,10 +2265,7 @@ function TerminalViewOwner({
         sendInput,
         kittyKeyboardActive: () => terminal.modes.kittyKeyboardFlags > 0,
         setSearchOpen,
-        readSelection: () => terminal.getSelection(),
-        rememberSelection: (text) => {
-          rememberedSelectionRef.current = text
-        },
+        readSelection: () => terminalSelectionText(terminal),
         writeClipboard: (text) => {
           void copyTextToClipboard(text, reportError)
         },
@@ -2712,14 +2701,6 @@ function TerminalViewOwner({
     finally { terminalRef.current?.focus() }
   }
 
-  function copySelection(): void {
-    const terminal = terminalRef.current
-    const text = terminalSelectionForCopy(terminal?.getSelection() ?? '', rememberedSelectionRef.current)
-    if (!text) return
-    rememberedSelectionRef.current = text
-    void copyTextToClipboard(text, reportError)
-  }
-
   function copyOutput(scope: TerminalOutputCopyScope): void {
     const label = terminalOutputCopyLabels[scope]
     const terminal = terminalRef.current
@@ -2779,12 +2760,6 @@ function TerminalViewOwner({
       local: !sessionSource && context.placement?.resource.hostId === 'local',
       onReveal: path => runAction(() => api.files.reveal({ kind: 'workspace', workspaceId, path })),
       onOpenSystem: path => runAction(() => api.files.openSystem({ kind: 'workspace', workspaceId, path })) })
-  }
-
-  function captureMenuSelection(): boolean {
-    const text = terminalRef.current?.getSelection() ?? ''
-    if (text) rememberedSelectionRef.current = text
-    return text.length > 0
   }
 
   function closeSearch(): void {
@@ -2894,16 +2869,14 @@ function TerminalViewOwner({
   return (
     <Fragment>
       <TerminalContextMenu
-        hasSelection={hasSelection}
         historyBoundary={!hydrating && !historyReadFailure && !replayGap && !runtimeHistoryGap ? historyBoundary : null}
         observeHistoryBoundary={observeHistoryBoundary}
         pathActions={pathActions ?? []}
         contextSource={{
           identity: JSON.stringify([session.id, session.control]),
           instance: () => terminalRef.current,
-          captureSelection: captureMenuSelection,
+          captureSelection: () => terminalSelectionText(terminalRef.current),
           read: point => ({
-            hasSelection: captureMenuSelection(),
             mouseTrackingMode: terminalRef.current?.modes.mouseTrackingMode ?? mouseTrackingMode,
             pathActions: pathMenuActions(point && rootRef.current ? terminalPathAtPointer(
               terminalRef.current, rootRef.current, point.clientX, point.clientY, linkScope()
@@ -2920,7 +2893,7 @@ function TerminalViewOwner({
           writeClipboardText: async (text) => { await copyTextToClipboard(text, reportError) }
         })}
         mouseTrackingMode={mouseTrackingMode}
-        onCopy={copySelection}
+        onCopy={text => { void copyTextToClipboard(text, reportError) }}
         onCopyScrollback={() => copyOutput('all')}
         onCopyViewport={() => copyOutput('visible')}
         onPaste={pasteClipboard}
@@ -2940,15 +2913,8 @@ function TerminalViewOwner({
             onPointerLeave={clearLinkPreview}
             onPointerDown={(event) => {
               clearLinkPreview()
-              // xterm may clear its live selection while the native context-menu gesture
-              // moves focus. Snapshot it before that transition so Radix Copy stays enabled.
               if (event.button === 2) {
-                const text = terminalRef.current?.getSelection() ?? ''
-                if (text) {
-                  rememberedSelectionRef.current = text
-                  setHasSelection(true)
-                }
-                // 与上面同因同时：菜单即将打开，此刻采样鼠标上报模式。选区为空时**尤其**要采——那正是
+                // 菜单即将打开，此刻采样鼠标上报模式。选区为空时**尤其**要采——那正是
                 // 需要解释「为什么 Copy 是灰的」的情形，若只在有选区时采样，提示永远不会出现。
                 const mode = terminalRef.current?.modes.mouseTrackingMode
                 if (mode) setMouseTrackingMode(mode)
