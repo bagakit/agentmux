@@ -15,6 +15,7 @@ import { terminalInputSender } from '../src/renderer/src/lib/terminal-reveal'
 import { createTerminalPasteInput } from '../src/renderer/src/lib/terminal-paste'
 import { installTerminalOscHandlers } from '../src/renderer/src/lib/terminal-capability-replies'
 import { createRendererPerformance } from '../src/renderer/src/lib/renderer-performance'
+import { parseClientPerformanceDiagnostics, parseRendererPerformanceSnapshot } from '@agentmux/core/control'
 
 // Execute the actual declarations in the production attach effect. The public xterm event
 // source and IPC promises are controlled; no copied input/diagnostic implementation lives here.
@@ -193,6 +194,41 @@ it('actual Renderer callback → preload → registered IPC → Main → Hosted/
       main: complete, core, renderer: view.rendererPerformance.snapshot().inputRequestDetails,
       nativeCalls: f.native.mock.calls.length, nativeMetadataAbsent }) + '\n')
   } finally { f.gates.connect.resolve(); f.gates.status.resolve(); f.gates.native.resolve(); await owner.dispose(); await f.dispose() }
+})
+
+it('distinguishes complete mouse reports from the user source across Renderer, Main and Hosted Agent input', async () => {
+  const f = await liveInputCore(), owner = await owningBridge({ client: f.hosted as never, store: f.store, config: structuredClone(DEFAULT_CONFIG) })
+  try {
+    const view = terminalInputFixture({
+      write: (...args: Parameters<NonNullable<typeof bridge.api>['sessions']['write']>) => bridge.api!.sessions.write(...args).then(result => { unwrapSessionInputWriteResult(result) }),
+      paste: (...args: Parameters<NonNullable<typeof bridge.api>['sessions']['paste']>) => bridge.api!.sessions.paste(...args).then(result => { unwrapSessionInputWriteResult(result) })
+    }, { kind: 'agent', hostId: 'local', agentSessionId: 'private-agent', run: { runId: 'original' } })
+    const sgr = '\x1b[<64;12;23M', legacy = '\x1b[M \x80\xff'
+    view.data(sgr + sgr, true)
+    view.binary(legacy)
+    view.data(sgr + 'x', true)
+    view.data(sgr)
+    view.data('z', true)
+    await Promise.all(view.api.sessions.write.mock.results.map(result => result.value))
+    view.pasteInput.paste(sgr)
+    await view.api.sessions.paste.mock.results[0]!.value
+    await flushInput()
+    const renderer = parseRendererPerformanceSnapshot(view.rendererPerformance.snapshot())
+    const main = parseClientPerformanceDiagnostics((await owner.runtime.performanceDiagnostics(new AbortController().signal, 0)).main)
+    const core = parseClientPerformanceDiagnostics(await f.core.clientPerformanceDiagnostics())
+    expect(renderer.inputRequests.user).toMatchObject({ started: 4, completed: 4, pending: 0 })
+    for (const input of [renderer.inputRequestDetails, main.input, core.input]) {
+      expect(input.kinds).toMatchObject({ user: 2, mouse: 2, protocol: 1, paste: 1 })
+      expect([...input.recent].sort((a, b) => a.id - b.id).map(entry => [entry.kind, entry.parent])).toEqual([
+        ['mouse', parent('user', 1)], ['mouse', parent('user', 2)], ['user', parent('user', 3)],
+        ['protocol', parent('protocol', 1)], ['user', parent('user', 4)], ['paste', parent('paste', 1)]
+      ])
+      expect(JSON.stringify(input)).not.toContain('<64;12;23M')
+    }
+    expect(f.received.map(entry => entry.data)).toEqual([sgr + sgr, Uint8Array.of(27, 91, 77, 32, 128, 255),
+      sgr + 'x', sgr, 'z', '\x1b[200~\u241b[<64;12;23M\x1b[201~'])
+    expect(view.reportError).not.toHaveBeenCalled()
+  } finally { await owner.dispose(); await f.dispose() }
 })
 
 it('actual Agent callbacks keep Core FIFO identity/error and trusted Main window separate from the untrusted label', async () => {
