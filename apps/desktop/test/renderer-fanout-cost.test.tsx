@@ -498,6 +498,32 @@ async function appendTimeline(revision: number, observedAt: number) {
   expect(state.sessions.at(-1)?.updatedAt).toBe(observedAt)
 }
 
+it.each([1, 500])('retains the original Host index across status and timeline publications with %i foreign aliases', async count => {
+  fixture(1)
+  const local = composerSession('unrelated')
+  let reads = 0
+  const peers = Array.from({ length: count }, (_, i) => {
+    const hostId = `peer-${i}`
+    const control = { ...local.control, hostId }
+    return { ...local, hostId, id: `peer-view-${i}`, get control() { reads++; return control } }
+  })
+  useAppStore.setState({ sessions: [...peers, local] })
+  const at = Date.now()
+  await status(local.id, 'working', at)
+  expect(useAppStore.getState().sessions.at(-1)?.status.state).toBe('working')
+  expect(reads).toBeGreaterThanOrEqual(count)
+  reads = 0
+  await appendTimeline(1, at + 1)
+  await appendTimeline(2, at + 2)
+  await status(local.id, 'waiting', at + 3)
+  expect(reads).toBe(0)
+  const current = useAppStore.getState()
+  expect(current.sessions.at(-1)?.status.state).toBe('waiting')
+  expect(current.sessions[0]).toBe(peers[0])
+  expect(current.sessions.at(-1)?.control).toBe(local.control)
+  expect(current.timelines[peers[0]!.id]).toBeUndefined()
+})
+
 it.each([1, 32, 100])('keeps global notices quiet on committed timeline and preview clocks at %i peer Sessions', async count => {
   const reads = countPeerStatusReads(count)
   await dom.render(<Profiler id="notices" onRender={() => { commitCount++ }}><GlobalSystemNotices /></Profiler>)

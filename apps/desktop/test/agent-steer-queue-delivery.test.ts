@@ -27,13 +27,13 @@ function message(operationId: string, overrides: Partial<AgentTimelineItem> = {}
     source: 'user', title: 'Prompt', content: 'same words', createdAt: 1, updatedAt: 1, ...overrides }
 }
 
-function timelineEvent(item: AgentTimelineItem): RuntimeEvent {
+function timelineEvent(item: AgentTimelineItem, runId = 'r'): RuntimeEvent {
   return { type: 'core', hostId: 'local', event: {
     type: 'agent-timeline', sourceHostId: 'local', agentSessionId: 's', revision: 1,
     stream: { epoch: 'original-captured-stream', sequence: 1, revision: 1, origin: 'beginning', gaps: [] },
     position: { id: item.id, firstSequence: 1, sequence: 1, revision: conversationRevision(item) },
     mutation: { type: 'append', agentSessionId: 's', item },
-    evidence: { source: 'user', observedAt: 2, run: { runId: 'r' } }
+    evidence: { source: 'user', observedAt: 2, run: { runId } }
   } }
 }
 
@@ -41,6 +41,43 @@ const queued = { operationId: 'sent-operation', runId: 'r', text: 'same words', 
 const originalCondition = { expectedRun: { runId: 'r' }, afterSubmissionId: null }
 
 describe('pending Outbox converges with durable Core delivery', () => {
+  it.each(['captured', 'goal'] as const)('routes the %s event to its original local view without confusing receipt owners', async origin => {
+    const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue(undefined)
+    const view = { ...session(), id: 'local-view' }
+    const goal = { ...queued, operationId: 'controlled', awaitingExplicitSend: true as const,
+      goalDispatch: { goalId: 'goal', operationId: 'dispatch' } }
+    const pending = [{ ...queued, awaitingExplicitSend: true as const }, goal]
+    const item = message(origin === 'goal' ? goal.operationId : queued.operationId)
+    const event = timelineEvent(item)
+    const initialQueues = { [view.id]: pending }
+    const drafts = { [view.id]: 'Unsent text' }
+    useAppStore.setState({ sessions: [view, { ...view, id: 'second-view' }], agentSteerQueues: initialQueues,
+      agentComposerDrafts: drafts, timelines: {} })
+    const original = useAppStore.getState()
+    original.applyEvent(event)
+    expect(useAppStore.getState().timelines).toBe(original.timelines)
+    useAppStore.setState({ sessions: [{ ...view, hostId: 'remote' }] })
+    original.applyEvent(event)
+    expect(useAppStore.getState().timelines).toBe(original.timelines)
+    useAppStore.setState({ sessions: [{ ...view, control: { ...view.control, hostId: 'remote' } }] })
+    original.applyEvent(event)
+    expect(useAppStore.getState().timelines).toBe(original.timelines)
+    useAppStore.setState({ sessions: [view] })
+    original.applyEvent(timelineEvent(item, 'other-run'))
+    original.applyEvent({ ...event, hostId: 'remote' })
+    expect(useAppStore.getState().timelines).toBe(original.timelines)
+    expect(useAppStore.getState().agentSteerQueues).toBe(initialQueues)
+    original.applyEvent(event)
+    await Promise.resolve()
+    const current = useAppStore.getState()
+    expect(current.timelines[view.id]).toMatchObject({ agentSessionId: 's', items: [{ id: item.id }] })
+    expect(current.timelines.s).toBeUndefined()
+    expect(current.agentSteerQueues[view.id]).toEqual(origin === 'goal' ? pending : [goal])
+    expect(current.sessions[0]!.control).toBe(view.control)
+    expect(current.agentComposerDrafts).toBe(drafts)
+    expect(submit).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['no original queue', {}],
     ['archived input', { s: [{ ...queued, archived: true as const }] }],

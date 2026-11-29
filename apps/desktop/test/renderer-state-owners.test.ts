@@ -21,8 +21,10 @@ import {
   reduceTerminalMembershipSnapshot,
   reduceTimelineSnapshot,
   reduceTimelineSnapshots,
+  runtimeEventSession,
   type SessionProjectionState
 } from '../src/renderer/src/lib/session-state.js'
+import { agentSessionPresentationIndex, sessionPresentationReplacementPosition } from '../src/renderer/src/lib/session-presentation.js'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import {
   addWorkbenchRegion,
@@ -106,6 +108,58 @@ function sessionTab(tabId: string, phase: 'launching' | 'attached') {
 }
 
 describe('Renderer resource state owners', () => {
+  it.each([1, 500])('routes Run events past %i same-name Sessions on other Hosts', count => {
+    const local = { ...session, id: 'local-view' }
+    const foreign = Array.from({ length: count }, (_, i) => {
+      const hostId = `peer-${i}`
+      return { ...session, id: `other-view-${i}`, hostId, control: { ...session.control, hostId } }
+    })
+    let reads = 0
+    const sessions = new Proxy([...foreign, local], { get(rows, key, receiver) {
+      if (typeof key === 'string' && Number(key) < count) reads++
+      return Reflect.get(rows, key, receiver)
+    } })
+    const state = { sessions, timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
+    const agentSessionId = session.control.agentSessionId, run = session.control.run
+    const observedAt = session.updatedAt + 1
+    const status = core({ type: 'agent-status', agentSessionId, state: 'waiting',
+      evidence: { source: 'native-hook', observedAt, run } })
+    const exit = core({ type: 'process-state', agentSessionId, run, state: 'exited', exitCode: 0,
+      evidence: { source: 'run-process', observedAt, run } })
+
+    // One cold directory build. A subsequent match must not enumerate other Hosts.
+    expect(runtimeEventSession(sessions, status)).toBe(local)
+    expect(reads).toBeGreaterThanOrEqual(count)
+    const cold = reads
+    expect(runtimeEventSession(sessions, exit)).toBe(local)
+    expect(reads - cold).toBe(0)
+    for (const event of [status, exit]) {
+      const before = reads
+      const next = reduceRuntimeEvent(state, event)
+      // A changed immutable array copies each peer reference once, without a second search.
+      expect(reads - before).toBe(count)
+      expect(sessionPresentationReplacementPosition(sessions, next.sessions)).toBe(count)
+      expect(next.sessions[count]).toMatchObject(event === exit ? { processState: 'exited' } : { status: { state: 'waiting' } })
+      expect(next.sessions[0]).toBe(foreign[0])
+      expect(reduceRuntimeEvent(next, event)).toBe(next)
+    }
+    expect(agentSessionPresentationIndex(sessions).get(agentSessionId)).toEqual([...foreign, local])
+  })
+
+  it('leaves an ambiguous presentation alone and distinguishes the original Run on the same Host', () => {
+    const run = session.control.run
+    const first = { ...session, id: 'original-view' }
+    const second = { ...session, id: 'second-view' }
+    const state = { sessions: [first, second], timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
+    const event = core({ type: 'process-state', agentSessionId: session.control.agentSessionId, run,
+      state: 'exited', exitCode: 0, evidence: { source: 'run-process', observedAt: session.updatedAt + 1, run } })
+    expect(reduceRuntimeEvent(state, event)).toBe(state)
+    const other = { ...second, control: { ...session.control, run: { runId: 'another-run' } } }
+    const next = reduceRuntimeEvent({ ...state, sessions: [first, other] }, event)
+    expect(next.sessions[0]?.processState).toBe('exited')
+    expect(next.sessions[1]).toBe(other)
+  })
+
   it('keeps terminal output out of the global Session projection', () => {
     const state = {
       sessions: [session],
@@ -1101,6 +1155,18 @@ describe('运行时成员快照收敛 Terminal projection', () => {
   }
 
   const empty = { sessions: [], recoveryCandidates: [] }
+
+  it('routes a plain Terminal exit by Host and Run without assuming an Agent identity', () => {
+    const run = terminal.control.run
+    const foreign = { ...terminal, hostId: 'remote', control: { ...terminal.control, hostId: 'remote' } }
+    const state = { sessions: [session, foreign, terminal], timelines: {}, pendingAgentLaunches: {},
+      tabs: {}, layouts: {}, viewModes: {} }
+    const next = reduceRuntimeEvent(state, core({ type: 'process-state', run, state: 'exited', exitCode: 0,
+      evidence: { source: 'run-process', observedAt: terminal.updatedAt + 1, run } }))
+    expect(next.sessions[0]).toBe(session)
+    expect(next.sessions[1]).toBe(foreign)
+    expect(next.sessions[2]?.processState).toBe('exited')
+  })
 
   it('keeps Agent and Terminal projections when the snapshot is empty', () => {
     const state = {
