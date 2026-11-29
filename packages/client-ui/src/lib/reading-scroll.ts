@@ -1,5 +1,5 @@
 import type { ReadingScrollOrigin, ScrollGeometry } from './activity-autoscroll.js'
-import { conversationSelectedRange } from './use-conversation-reading-selection.js'
+import { conversationRangeIntersects, conversationSelectedRange } from './use-conversation-reading-selection.js'
 
 type ReadingScrollKind = Exclude<ReadingScrollOrigin, 'user'>
 const scrolls = new WeakMap<HTMLElement, { top: number; kind: ReadingScrollKind }>()
@@ -13,6 +13,12 @@ export function consumeProgrammaticReadingScroll(viewport: HTMLElement): Reading
   const scroll = scrolls.get(viewport)
   scrolls.delete(viewport)
   return scroll?.top === viewport.scrollTop ? scroll.kind : null
+}
+
+/** A selection holds the physical reading position without cancelling follow intent. */
+export function hasReadingSelection(viewport: HTMLElement | null): boolean {
+  const range = conversationSelectedRange(viewport?.ownerDocument.defaultView?.getSelection())
+  return Boolean(viewport && range && conversationRangeIntersects(viewport, range))
 }
 
 /** Explicit viewport navigation may clear its own selection, never another pane's. */

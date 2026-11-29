@@ -10,7 +10,7 @@ import type { ConversationPresentationController } from '@agentmux/client-ui/use
 import { type AgentConversationRecord, type ConversationItemRef } from '@agentmux/core/conversation'
 import { projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { conversationReadSourceKey, unreadSubmissionReadSources } from '@agentmux/client-ui/conversation-sources'
-import { clearSelectionForReadingNavigation, observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
+import { clearSelectionForReadingNavigation, hasReadingSelection, observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { CapturedConversationMessage, type CapturedMessagePresentation } from '@agentmux/client-ui/components/CapturedConversationMessage'
 import { ConversationHistoryFind } from './ConversationHistoryFind'
 import { ReadingFind, type ReadingPassage } from '@agentmux/client-ui/components/ReadingFind'
@@ -285,10 +285,11 @@ export function ActivityView({
   const documentVisible = useWorkbenchDocumentVisibility(consumerDocument)
   const openingFitsViewport = useCallback(() => Boolean(feedEl?.isConnected && feedEl.clientHeight > 0 &&
     readingContentEnd(feedEl) <= feedEl.clientHeight), [feedEl, readingContentEnd])
+  const followLayout = () => followRef.current.following && !hasReadingSelection(feedEl)
   const readingWindow = useSessionConversationWindow(conversationReading, (frame, intent, beforeRecordId) => {
     const paging = intent === 'earlier' || intent === 'newer'
     if (paging || intent === 'record') followRef.current = { ...followRef.current, following: false }
-    const keepAnchor = intent !== 'current' && intent !== 'record' && !followRef.current.following
+    const keepAnchor = intent !== 'current' && intent !== 'record' && !followLayout()
     if (presentation.current?.canPresent(frame, { ...(beforeRecordId ? { beforeRecordId } : {}), preserveAnchor: keepAnchor && !paging }) === false) return false
     anchorRef.current = keepAnchor && feedEl ? captureLayoutAnchor(feedEl) : null
     if (intent === 'current') {
@@ -611,6 +612,7 @@ export function ActivityView({
   const pinToBottom = (): ScrollGeometry | null => {
     const el = feedEl ?? logRef.current?.closest('.activity-feed')
     if (!(el instanceof HTMLElement)) return null
+    anchorRef.current = null
     const clientHeight = el.clientHeight, scrollHeight = readingHeight(el)
     const target = Math.max(0, scrollHeight - clientHeight)
     if (el.scrollTop !== target) el.scrollTop = target
@@ -723,14 +725,9 @@ export function ActivityView({
   useEffect(() => {
     if (!conversationReading?.enabled || !readingWindow.newerOutside || readingWindow.historical
       || readingWindow.loading || !followRef.current.following || !feedEl) return
-    const document = feedEl.ownerDocument
     const attempt = (): void => {
       if (!followRef.current.following || !conversationReading.enabled) return
-      const range = conversationSelectedRange(document.getSelection())
-      if (range) {
-        try { if (range.intersectsNode(feedEl)) return }
-        catch { return }
-      }
+      if (hasReadingSelection(feedEl)) return
       readingWindow.showLatestAutomatically()
     }
     attempt()
@@ -1095,7 +1092,7 @@ export function ActivityView({
       anchorRef.current = restoreConversationAnchor(feedEl, anchorRef.current)
       markProgrammaticReadingScroll(feedEl)
     } else if (frameChanged || previous?.phase === 'parked') {
-      if (!followRef.current.following) markProgrammaticReadingScroll(feedEl)
+      if (!followLayout()) markProgrammaticReadingScroll(feedEl)
       // Mote can already display its own messages while the original Reader waits.
       else if (hasAcceptedFrame || moteConversation) pinToBottom()
     }
@@ -1402,7 +1399,7 @@ export function ActivityView({
       {renderMoteBody(moteInsertions => (
       <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary={coverageSummary} coverageNotice={coverageNotice}
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
-          following: followingCurrent, pinToBottom: () => acceptObservedLayout() && pinToBottom() !== null,
+          following: () => !readingWindow.historical && followLayout(), pinToBottom: () => acceptObservedLayout() && pinToBottom() !== null,
           captureAnchor: () => {
             if (feedEl && positionedFrame.current?.phase !== 'awaiting-layout') anchorRef.current = captureLayoutAnchor(feedEl)
           },

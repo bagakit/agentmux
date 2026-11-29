@@ -1,7 +1,7 @@
 import { useMobileCommands } from './use-mobile-commands'
 import { chineseConversationToolLabels } from '@agentmux/client-ui/platform'
 import { useMobileAgentReferences } from './use-mobile-agent-references'
-import { observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
+import { clearSelectionForReadingNavigation, hasReadingSelection, observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversation-body-work'
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery-presentation'
@@ -165,17 +165,18 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     setJump(Boolean(viewport && shouldShowJumpToLatest(follow.current) && !isAtReadingTail(viewport)))
   }, [follow])
   useLayoutEffect(updateJump, [updateJump])
+  const followLayout = () => follow.current.following && !reading.olderWindow && !hasReadingSelection(feed.current)
   useLayoutEffect(() => {
     const node = feed.current
     if (!visible || !node) return
     const tail = reading.page?.items.at(-1) ?? reading.timeline?.items.at(-1)
     const change = onContentChange(follow.current, { itemCount: reading.page?.items.length ?? reading.timeline?.items.length ?? 0, lastItemId: tail?.id ?? null, lastItemLength: tail ? JSON.stringify(tail).length : 0 })
     follow.current = change.state
-    if (change.scrollToBottom && !reading.olderWindow) node.scrollTop = node.scrollHeight
+    if (change.scrollToBottom && followLayout()) node.scrollTop = node.scrollHeight
   }, [reading.page, reading.timeline, reading.olderWindow, visible])
   const readingGeometry: ConversationReadingGeometry = {
     viewport: () => feed.current,
-    following: () => follow.current.following && !reading.olderWindow,
+    following: followLayout,
     pauseFollowing: () => {
       if (!follow.current.following) return
       follow.current = { ...follow.current, following: false }
@@ -757,6 +758,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           : !reading.reading ? <p className="mobile-conversation__empty">暂无已确认的对话内容，可发送消息或查看 Terminal。</p> : null}
       </div>
       {(jump || reading.newerAvailable || reading.olderWindow) && <ConversationLatestButton className="mobile-reading-latest" onClick={() => {
+        if (feed.current && !clearSelectionForReadingNavigation(feed.current)) return
         gesture.cancel(); follow.current = initFollowState(); presentationIntent.current++; setJump(false)
         if (reading.olderWindow || reading.newerAvailable) void reading.returnToLatest()
         else if (feed.current) feed.current.scrollTop = feed.current.scrollHeight

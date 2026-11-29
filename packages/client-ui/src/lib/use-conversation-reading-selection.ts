@@ -21,7 +21,7 @@ export function conversationRangeIntersects(root: HTMLElement, range: Range): bo
 }
 
 /** DOM facts only. React rechecks them before committing each candidate frame. */
-export function useConversationReadingSelection(root: RefObject<HTMLElement | null>, candidate: unknown, active: boolean, onChange: () => void): ReadingSelection {
+export function useConversationReadingSelection(root: RefObject<HTMLElement | null>, candidate: unknown, active: boolean, onChange: (released: boolean) => void): ReadingSelection {
   const platformDocument = useClientUiOwnerDocument()
   const document = root.current?.ownerDocument ?? platformDocument
   const committedOnChange = useRef(onChange)
@@ -59,8 +59,9 @@ export function useConversationReadingSelection(root: RefObject<HTMLElement | nu
     let notified = readSnapshot()
     const update = () => {
       const snapshot = readSnapshot()
+      const released = !notified.isCollapsed && snapshot.isCollapsed
       if (snapshot !== notified) { notified = snapshot; notify() }
-      committedOnChange.current()
+      committedOnChange.current(released)
     }
     document.addEventListener('selectionchange', update)
     document.addEventListener('focusin', update)
