@@ -12,7 +12,7 @@ import { ConversationMessage, type ConversationReadingProps } from '@agentmux/cl
 import { speakerOfUserMessage, type DescribeSpeaker } from '@agentmux/client-ui/conversation-speaker'
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { InputHistoryList, InputHistoryOriginalRecords, sameOriginalReading, type InputHistoryLocalEntry } from '@agentmux/client-ui/components/InputHistoryList'
-import { useAgentInputHistory, type InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
+import { useAgentInputHistory, type InputHistoryRead, type InputHistoryReading } from '@agentmux/client-ui/use-agent-input-history'
 import { mobilePromptInputGroupId, type PromptAttempt } from './local-drafts'
 import { MobileSheetHeader } from '../navigation/MobileSheetHeader'
 
@@ -21,9 +21,9 @@ const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
 
 /** A client presentation of original Core messages and state, never a second mailbox owner. */
-export function MobileMailbox({ client, session, connected, messages, inputs, sourceHostId, platform, describeSpeaker, refresh, terminal,
-  historyScope, readHistory, onHistoryFill, onHistoryCopy, localEntries = [], onHistoryFillLocal, promptAttempts = [], diagnostics, reading, visible = true, onBackChange }: {
-  client?: MobileConversationClient | null; session: AgentMuxAgentSession | null; connected: boolean; messages: readonly AgentSessionUserMessage[]; platform: ClientUiPlatform;
+export function MobileMailbox({ client, session, connected, messages, captured, inputs, sourceHostId, platform, describeSpeaker, refresh, terminal,
+  historyScope, readHistory, onHistoryFill, onHistoryCopy, localEntries = [], onHistoryFillLocal, promptAttempts = [], diagnostics, reading, visible = true, onBackChange }: InputHistoryReading & {
+  client?: MobileConversationClient | null; session: AgentMuxAgentSession | null; connected: boolean; platform: ClientUiPlatform;
   inputs?: readonly ConversationInputEntity[]; sourceHostId?: string
   describeSpeaker: DescribeSpeaker; refresh(): void; terminal?: () => void
   onBackChange?: ((back: (() => void) | null) => void) | undefined
@@ -54,7 +54,8 @@ export function MobileMailbox({ client, session, connected, messages, inputs, so
           event.type === 'connection-state' && event.state === 'restored') void mailbox.refresh()
     })
   }, [client, open, visible, session?.agentSessionId, mailbox.refresh])
-  const history = useAgentInputHistory({ scope: historyScope, enabled: open && visible, read: readHistory, initialMessages: messages })
+  const readings = useMemo(() => [{ messages, ...(captured ? { captured } : {}) }], [messages, captured])
+  const history = useAgentInputHistory({ scope: historyScope, enabled: open && visible, read: readHistory, readings })
   const originalHostId = sourceHostId && history.sourceHostId && sourceHostId !== history.sourceHostId
     ? undefined : history.sourceHostId ?? sourceHostId
   const groups = useMemo(() => projectSessionInputs({ hostId, agentSessionId: session?.agentSessionId ?? '',

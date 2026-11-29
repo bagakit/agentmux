@@ -2,7 +2,7 @@ import { timelineInputVersion } from './session-timeline-patch'
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { AgentSessionUserMessage, AgentSessionHistoryResourceRequest } from '@agentmux/core'
 import { createCapturedInputSelector } from './session-captured-inputs'
-import { useAgentInputHistory, type InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
+import { conversationInputReading, useAgentInputHistory, type InputHistoryRead, type InputHistoryReading } from '@agentmux/client-ui/use-agent-input-history'
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import type { AgentSessionControl, AgentTimelineSnapshot, SessionHistoryReference } from '../../../shared/contracts'
@@ -67,8 +67,15 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     [selectCaptured, sid, timelineInputVersion(timeline), reference?.hostId])
   // The original live reader retains input facts independently of its clipped continuous page.
   const nativeMessages = native.sourceMessages.length ? native.sourceMessages : EMPTY_MESSAGES
-  const initialMessages = useMemo(() => [...nativeMessages, ...captured], [nativeMessages, captured])
-  const history = useAgentInputHistory({ scope, enabled, read, initialMessages })
+  const view = native.conversation?.snapshot
+  const originals = native.conversation?.reading?.captured
+  const conversation = useMemo(() => conversationInputReading(nativeMessages, view, originals), [nativeMessages, view, originals])
+  const readings = useMemo<readonly InputHistoryReading[]>(() => [conversation,
+    { messages: captured, ...(timeline?.stream && timeline.sourceHostId && timeline.agentSessionId === sid
+      ? { captured: { agentSessionId: sid, sourceHostId: timeline.sourceHostId, epoch: timeline.stream.epoch,
+        sequence: timeline.stream.sequence, items: timeline.items } } : {}) }
+  ], [conversation, sid, captured, timelineInputVersion(timeline)])
+  const history = useAgentInputHistory({ scope, enabled, read, readings })
   // Closing a filtered list releases its query. Reset while inactive, without opening another reader.
   useEffect(() => {
     if (!enabled && !mailboxOpen && visible && history.query) {

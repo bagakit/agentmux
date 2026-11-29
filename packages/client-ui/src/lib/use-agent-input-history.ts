@@ -1,35 +1,38 @@
+import { admitInputPage, readingCut, reconcileInputs, type Cut, type InputChanges, type InputHistoryReading, type OriginalInput } from './input-history-originals.js'
+export { conversationInputReading, type InputHistoryReading } from './input-history-originals.js'
 import { readHistoryQuery } from './history-query-read.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AgentSessionHistoryReadInput, AgentSessionHistoryReadPage, AgentSessionUserMessage } from '@agentmux/core'
+import type { AgentSessionHistoryReadInput, AgentSessionHistoryReadPage } from '@agentmux/core'
 
 export type InputHistoryRead = (input: Omit<AgentSessionHistoryReadInput, 'hostId' | 'agentSessionId'>,
   signal: AbortSignal) => Promise<AgentSessionHistoryReadPage>
 export type InputHistorySource = 'captured' | 'native'
-type SourcePage = { source: InputHistorySource; messages: readonly AgentSessionUserMessage[]; cursor: string | null;
+type SourcePage = { source: InputHistorySource; started?: readonly Cut[]; records: readonly OriginalInput[]; cursor: string | null;
   sourceHostId?: string; complete: boolean; examined: number; loading: boolean; error: string | null; retry?: { cursor?: string; retain?: boolean } }
 const sources: readonly InputHistorySource[] = ['captured', 'native']
-const EMPTY_MESSAGES: readonly AgentSessionUserMessage[] = Object.freeze([])
-const empty = (source: InputHistorySource): SourcePage => ({ source, messages: [], cursor: null, complete: false, examined: 0, loading: false, error: null })
+const empty = (source: InputHistorySource): SourcePage => ({ source, records: [], cursor: null, complete: false, examined: 0, loading: false, error: null })
 
 /** One visible reader's temporary query window. No transcript, delivery or draft state is owned here. */
-export function useAgentInputHistory({ scope, enabled, read, initialMessages = EMPTY_MESSAGES }: {
-  scope: string; enabled: boolean; read: InputHistoryRead; initialMessages?: readonly AgentSessionUserMessage[]
+export function useAgentInputHistory({ scope, enabled, read, readings }: {
+  scope: string; enabled: boolean; read: InputHistoryRead; readings: readonly InputHistoryReading[]
 }) {
   const [draftQuery, setDraftQuery] = useState('')
-  const [state, setState] = useState<{ scope: string; read: InputHistoryRead; query: string; pages: readonly SourcePage[] }>(
+  const [state, setState] = useState<{ scope: string; read: InputHistoryRead; query: string; pages: readonly SourcePage[]; corrections?: InputChanges | undefined }>(
     () => ({ scope, read, query: '', pages: sources.map(empty) }))
   const stateRef = useRef(state); stateRef.current = state
-  const current = useRef({ scope, enabled, read, generation: 0 })
+  const cuts = useMemo(() => readings.flatMap(frame => frame.captured ? [readingCut(frame.captured)] : []), [readings])
+  const current = useRef({ scope, enabled, read, generation: 0, cuts })
+  current.current.cuts = cuts
   const controllers = useRef(new Map<InputHistorySource, AbortController>())
   current.current.scope = scope; current.current.enabled = enabled; current.current.read = read
 
   const load = useCallback(async (source: InputHistorySource, query: string, cursor?: string, retain = false) => {
     controllers.current.get(source)?.abort()
     const controller = new AbortController(); controllers.current.set(source, controller)
-    const generation = current.current.generation
+    const { generation, cuts } = current.current
     const matches = () => !controller.signal.aborted && current.current.enabled && current.current.scope === scope &&
       current.current.read === read && current.current.generation === generation
-    setState(value => ({ ...value, pages: value.pages.map(page => page.source === source ? { ...page, loading: true, error: null } : page) }))
+    setState(value => ({ ...value, pages: value.pages.map(page => page.source === source ? { ...page, loading: true, error: null, started: cursor ? [] : cuts } : page) }))
     try {
       const input: Omit<AgentSessionHistoryReadInput, 'hostId' | 'agentSessionId'> = { source, kind: 'user-message', query,
         limit: 30, scanLimit: 200, maxBytes: 128 * 1024, ...(cursor ? { cursor } : {}) }
@@ -42,9 +45,8 @@ export function useAgentInputHistory({ scope, enabled, read, initialMessages = E
           if (old.source !== source) return old
           // A refresh rechecks the head, retaining the reader's earlier observations.
           // Paging resumes from the new snapshot; retained records do not claim scan coverage.
-          const messages = [...new Map([...(cursor || retain ? old.messages : []), ...page.userMessages!]
-            .map(message => [message.id, message])).values()]
-          return { source, messages, ...(page.sourceHostId ? { sourceHostId: page.sourceHostId } : {}), cursor: page.nextCursor, complete: page.scan!.complete,
+          const records = admitInputPage(cursor || retain ? old.records : [], page)
+          return { source, records, ...(page.sourceHostId ? { sourceHostId: page.sourceHostId } : {}), cursor: page.nextCursor, complete: page.scan!.complete,
             examined: (cursor ? old.examined : 0) + page.scan!.examined, loading: false, error: null }
         }) }
       })
@@ -60,7 +62,7 @@ export function useAgentInputHistory({ scope, enabled, read, initialMessages = E
     controllers.current.clear()
     setState(value => value.scope === scope && value.read === read && value.query === query
       ? { ...value, pages: value.pages.map(page => ({ ...page, loading: false, error: null })) }
-      : { scope, read, query, pages: sources.map(empty) })
+      : { scope, read, query, pages: sources.map(empty), ...(value.scope === scope && value.read === read && value.corrections ? { corrections: value.corrections } : {}) })
     if (current.current.enabled) for (const source of sources) void load(source, query)
   }, [scope, read, load, draftQuery])
   const refresh = useCallback(() => {
@@ -89,30 +91,16 @@ export function useAgentInputHistory({ scope, enabled, read, initialMessages = E
     }
   }, [scope, read, enabled, load])
   const valid = state.scope === scope && state.read === read
-  const pages = valid ? state.pages : sources.map(empty)
-  const messages = useMemo(() => {
-    const seen = new Set<string>()
-    const messages = pages.flatMap(page => page.messages).filter(message => {
-      if (seen.has(message.id)) return false
-      seen.add(message.id); return true
-    })
-    // The unfiltered current view also retains original live observations. Search pages
-    // stay bound to their query snapshots; neither path settles delivery records.
-    if (valid && state.query === '') {
-      const indices = new Map(messages.map((message, index) => [message.id, index]))
-      for (const message of initialMessages) {
-        const index = indices.get(message.id)
-        // An unversioned seed cannot replace an accepted query's original proof.
-        if (index !== undefined) {
-          if (message.sourceRecord || !messages[index]!.sourceRecord) messages[index] = message
-        }
-        else { indices.set(message.id, messages.length); messages.push(message) }
-      }
-    }
-    messages.sort((a, b) => a.recordedAt === undefined ? b.recordedAt === undefined ? 0 : 1
-      : b.recordedAt === undefined ? -1 : b.recordedAt - a.recordedAt)
-    return messages
-  }, [pages, valid, state.query, initialMessages])
+  const currentPages = valid ? state.pages : sources.map(empty)
+  const accepted = useMemo(() => reconcileInputs(currentPages, state.corrections, valid ? readings : [], state.query !== ''),
+    [currentPages, state.corrections, valid, readings, state.query])
+  if (valid && (accepted.pages.some((page, i) => page !== currentPages[i]) || accepted.corrections !== state.corrections)) {
+    setState({ ...state, pages: accepted.pages, corrections: accepted.corrections })
+  }
+  const { messages } = accepted
+  const pages = useMemo(() => currentPages.map(({ records, started: _started, ...page }) => ({
+    ...page, get messages() { return records.map(row => row.message) }
+  })), [currentPages])
   const loadMore = (source: InputHistorySource) => {
     const page = pages.find(page => page.source === source)
     if (!page || page.loading || (!page.error && !page.cursor)) return

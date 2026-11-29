@@ -23,7 +23,7 @@ import { agentLocationKey } from '../navigation/mobile-agent-locations'
 import { mobileCapability, type MobileConversationClient } from './mobile-conversation-client'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentInputMoteSource, AgentPostureControl, AgentSessionUserMessage } from '@agentmux/core'
-import type { InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
+import { conversationInputReading, type InputHistoryRead } from '@agentmux/client-ui/use-agent-input-history'
 import { inputHistoryText } from '@agentmux/client-ui/input-history-text'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { useContentCopyAction } from '@agentmux/client-ui/use-content-copy-action'
@@ -535,7 +535,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     }
   }, [client, session, agentSessionId, displayName, peerNames, moteDialogue?.page?.main.current, reading.pageOwner, moteTarget, moteName, mainAvatar])
   // Source-history search is keyed by original records, independently of message entities.
-  const mailboxMessages = useMemo(() => reading.projection?.originalRecords.flatMap(record => record.input ? [record.input] : []) ?? [], [reading.projection])
+  const mailboxInputs = useMemo(() => conversationInputReading(
+    reading.projection?.originalRecords.flatMap(record => record.input ? [record.input] : []) ?? [], reading.frame, reading.timeline
+  ), [reading.projection, reading.frame, reading.timeline])
   const showAttempt = Boolean(attempt && (attempt.phase !== 'confirmed' || attempt.logId))
   const hasAttempts = showAttempt || retainedAttempts.length > 0
   const currentPage = reading.pageOwner?.client === client && reading.pageOwner?.agentSessionId === agentSessionId
@@ -543,9 +545,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const adoptedGroups = useMemo(() => {
     const projection = reading.projection, sourceHostId = projection?.timeline.reference?.hostId
     if (!hasAttempts || !currentPage || !agentSessionId || !projection || !sourceHostId) return new Set<string>()
-    const groups = projectSessionInputs({ hostId: 'local', sourceHostId, agentSessionId, messages: mailboxMessages, inputs: projection.inputs })
+    const groups = projectSessionInputs({ hostId: 'local', sourceHostId, agentSessionId, messages: mailboxInputs.messages, inputs: projection.inputs })
     return new Set(groups.filter(group => group.nativeAdmitted).map(group => group.id))
-  }, [hasAttempts, currentPage, agentSessionId, reading.projection, mailboxMessages])
+  }, [hasAttempts, currentPage, agentSessionId, reading.projection, mailboxInputs.messages])
   const representedByConversation = (original: PromptAttempt) => {
     const groupId = mobilePromptInputGroupId(original, runtimeId)
     return groupId !== undefined && adoptedGroups.has(groupId) && originalInputAcceptance(original.inputReceipt, true) !== undefined
@@ -664,7 +666,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const conversationTools = (
     <div className="mobile-conversation__floating-tools" role="group" aria-label="对话工具">
       {onShowGoals && <button type="button" className="mobile-conversation__goal" aria-label="目标与结果" title="目标与结果" onClick={event => onShowGoals(event.currentTarget)}><SemanticIcon name="object.goal" size={18} /></button>}
-      <MobileMailbox key={historyConnection.current.generation} onBackChange={onMailboxBackChange} client={client} session={session} connected={connection.state === 'connected'} messages={mailboxMessages} platform={platform} describeSpeaker={describeSpeaker}
+      <MobileMailbox key={historyConnection.current.generation} onBackChange={onMailboxBackChange} client={client} session={session} connected={connection.state === 'connected'} {...mailboxInputs} platform={platform} describeSpeaker={describeSpeaker}
       {...(reading.projection ? { inputs: reading.projection.inputs } : {})}
       {...(reading.projection?.timeline.reference?.hostId ? { sourceHostId: reading.projection.timeline.reference.hostId } : {})}
       refresh={() => { void reading.refresh() }} historyScope={historyScope} readHistory={readInputHistory} visible={visible}
