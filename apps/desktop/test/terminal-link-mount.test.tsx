@@ -35,7 +35,7 @@ const renderer = vi.hoisted(() => {
     open(root: HTMLElement) { this.element = root; root.innerHTML = '<div class="xterm-screen"></div>' }
     registerLinkProvider(provider: ILinkProvider) {
       this.provider = provider
-      return { dispose: () => { if (this.provider === provider) this.provider = undefined } }
+      return { dispose: () => { if (this.provider === provider) delete this.provider } }
     }
     onSelectionChange = vi.fn((callback: () => void) => {
       this.selectionListeners.add(callback)
@@ -288,7 +288,7 @@ describe('mounted Terminal object-link activation', () => {
     expect(link).toMatchObject({ text: uri, range: {
       start: { x: prefix.length + 1, y: 1 }, end: { x: endIndex % cols + 1, y: lastRow }
     } })
-    await act(async () => link!.activate(pointer(), link!.text, link!.range))
+    await act(async () => link!.activate(pointer(), link!.text))
     expect(api.ui.openObjectLink).toHaveBeenCalledExactlyOnceWith(uri, source)
     expect(api.sessions.write).not.toHaveBeenCalled()
   })
@@ -515,7 +515,7 @@ describe('mounted Terminal link exits', () => {
 
     const link = await fileLink()
     expect(projection).toHaveBeenCalled()
-    await act(async () => link.activate(pointer(), link.text, link.range))
+    await act(async () => link.activate(pointer(), link.text))
     expect(openFile).toHaveBeenCalledExactlyOnceWith('src/example.ts', origin.tabGroupId, { line: 3 }, origin.workspaceId,
       undefined, expect.objectContaining({ resource: { hostId: session.hostId, path: session.workspacePath } }), undefined)
     expect(renderer.Terminal.instances).toEqual([terminal])
@@ -527,7 +527,7 @@ describe('mounted Terminal link exits', () => {
     await act(async () => {
       const release = pointer()
       useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [] } }))
-      link.activate(release, link.text, link.range)
+      link.activate(release, link.text)
     })
     expect(openFile).not.toHaveBeenCalled()
     expect(reportError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('original file resource changed') }))
@@ -993,13 +993,13 @@ describe('mounted passive link readout', () => {
   ])('labels the Workspace %s with its source and action without opening on hover', async (_name, path, description) => {
     const file = await fileLink(path)
     await act(async () => {
-      file.hover!(new MouseEvent('mousemove', { clientX: 50, clientY: 80 }), file.text, file.range)
+      file.hover!(new MouseEvent('mousemove', { clientX: 50, clientY: 80 }), file.text)
       await vi.advanceTimersByTimeAsync(350)
     })
     const readout = element.querySelector<HTMLElement>('[role="tooltip"]')
     expect(readout?.querySelector('.terminal-link-preview__url')?.textContent).toBe(path)
     expect(readout?.querySelector('.terminal-link-preview__hint')?.textContent).toBe(description)
-    await act(async () => { file.leave!(new MouseEvent('mouseleave'), file.text, file.range) })
+    await act(async () => { file.leave!(new MouseEvent('mouseleave'), file.text) })
     expect(openFile).not.toHaveBeenCalled()
     expect(api.files.openSystem).not.toHaveBeenCalled()
   })
