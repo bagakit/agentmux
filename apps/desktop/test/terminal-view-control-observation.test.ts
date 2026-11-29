@@ -1,7 +1,7 @@
 const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => await import("../../../test/fixture-values.mjs"))
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
-import { act, createElement, type ReactNode } from 'react'
+import { act, createElement, useMemo, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
@@ -15,6 +15,8 @@ import * as storeModule from '../src/renderer/src/store'
 import { goalDiscussionBindingKey } from '@agentmux/host/goal-discussion-bindings'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { editComposerDraft } from '../src/renderer/src/lib/composer-draft-edits'
+import { useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
+import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
 import * as fileContext from '../src/renderer/src/lib/session-project-file-context'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 const { TerminalView } = await import(process.env.AGENTMUX_TEST_TERMINAL_ENTRY ?? '../src/renderer/src/components/TerminalView') as typeof import('../src/renderer/src/components/TerminalView')
@@ -124,6 +126,11 @@ afterEach(async () => {
   document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
+const warning = (boundary: 'core-ctxmux' | 'consumer-core', hostId = 'local') => ({ hostId, scope: 'observation' as const,
+  step: boundary === 'core-ctxmux' ? 'Core to ctxmux connection' : 'Core control connection', availability: 'unverified' as const,
+  observationOrigin: { kind: 'runtime-connection' as const, boundary },
+  evidence: { source: 'agentmux' as const, observedAt: _reshape_fixtureEpoch(0, 0, 20) }, code: 'RUNTIME_UNAVAILABLE', message: 'This connection is lost', recovery: 'Refresh original observation' })
+
 it.each([1, 15])('limits retained terminal Store work across %i original views', async count => {
   const observe = vi.fn()
   const create = fileContext.createSessionProjectFileContextSelector
@@ -133,14 +140,20 @@ it.each([1, 15])('limits retained terminal Store work across %i original views',
     selector.observeAssociation = (...input) => { observe(args[0]); original(...input) }
     return selector
   })
-  const filters = vi.spyOn(useAppStore.getState().runtimeEndpointWarnings!, 'filter')
+  const local = warning('core-ctxmux'), foreign = warning('core-ctxmux', 'other-host')
+  const reads = vi.fn()
+  const warnings = new Proxy([foreign, local], { get(target, key, receiver) {
+    if (key === '0' || key === '1') reads(key)
+    return Reflect.get(target, key, receiver)
+  } })
   const focus = vi.fn(() => 'unrelated')
   useAppStore.setState({ regionCaretFocus: { get regionId() { return focus() }, nonce: 1 } })
   const sessions = Array.from({ length: count }, (_, index) => {
     const id = 'retained-' + index
     return { ...session, id, control: { ...session.control, agentSessionId: id, run: { runId: 'run-' + index } } }
   })
-  useAppStore.setState({ sessions })
+  useAppStore.setState({ sessions, runtimeEndpointWarnings: warnings })
+  reads.mockClear()
   attach.mockImplementation(async control => ({ ...replay(''), attachmentId: 'lease-' + control.run.runId,
     session: sessions.find(current => current.control.run.runId === control.run.runId)! }))
   await act(async () => root.render(sessions.map((value, index) => createElement(TerminalView, { key: value.id,
@@ -150,10 +163,10 @@ it.each([1, 15])('limits retained terminal Store work across %i original views',
     regionId: value.id, runId: value.control.run.runId, sessionId: value.id })?.liveReady)).toBe(true)))
   expect(fixture.terminals).toHaveLength(count)
   expect(observe).toHaveBeenCalledTimes(count)
-  expect(filters).toHaveBeenCalled()
+  expect(reads.mock.calls).toEqual([['0'], ['1']])
   expect(focus).toHaveBeenCalled()
   observe.mockClear()
-  filters.mockClear()
+  reads.mockClear()
   focus.mockClear()
   await act(async () => {
     for (let index = 1; index <= 32; index++) useAppStore.setState(state => ({
@@ -161,9 +174,26 @@ it.each([1, 15])('limits retained terminal Store work across %i original views',
     }))
   })
   expect(useAppStore.getState().agentComposerDrafts.unrelated).toBe('32')
-  expect([filters.mock.calls.length, focus.mock.calls.length, observe.mock.calls.length]).toEqual([0, 0, 0])
+  expect([reads.mock.calls.length, focus.mock.calls.length, observe.mock.calls.length]).toEqual([0, 0, 0])
   await act(async () => useAppStore.setState({ regionCaretFocus: { regionId: 'elsewhere', nonce: 2 } }))
-  expect(filters).not.toHaveBeenCalled()
+  expect(reads).not.toHaveBeenCalled()
+
+  // The real Store removes the old observation, then appends its replacement.
+  // Moving the unchanged local row must not notify any of the local terminals.
+  await act(async () => useAppStore.setState({ regionCaretFocus: { get regionId() { return focus() }, nonce: 3 } }))
+  focus.mockClear()
+  const replace = (issue: typeof local) => act(async () => useAppStore.getState().applyEvent({
+    type: 'core', hostId: issue.hostId, endpointObservation: { step: issue.step, warning: issue },
+    event: { type: 'session-observation-state', observation: { state: 'unavailable', hasSnapshot: true }, evidence: issue.evidence }
+  }))
+  const newer = { ...foreign, message: 'Other Host changed' }
+  await replace(newer)
+  expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([local, newer])
+  expect(focus).not.toHaveBeenCalled()
+  await replace({ ...local, message: 'Original Host changed' })
+  expect(focus).toHaveBeenCalled()
+  expect(document.body.textContent).toContain('Original Host changed')
+  expect(document.body.textContent).not.toContain('Other Host changed')
 
   // The original grid and input owner stay mounted. A new recipient changes only its own file scope.
   const target = sessions.at(-1)!
@@ -177,6 +207,47 @@ it.each([1, 15])('limits retained terminal Store work across %i original views',
   await act(async () => useAppStore.setState({ sessions }))
   expect(observe).not.toHaveBeenCalled()
   expect(api.sessions.detach).toHaveBeenCalledTimes(count)
+})
+
+it('releases Session facts after the last ordinary reader leaves a retained terminal', async () => {
+  await ready('')
+  await render(session, { visible: false })
+  const reads = vi.fn()
+  const timeline = { agentSessionId: session.id, revision: 1, items: [] }
+  const replace = () => useAppStore.setState({
+    timelines: new Proxy({ [session.id]: timeline }, { get(target, key, receiver) {
+      if (key === session.id) reads('timeline')
+      return Reflect.get(target, key, receiver)
+    } }),
+    sessionNameMetadata: new Proxy({}, { ownKeys() { reads('names'); return [] } }),
+    recoveryCandidates: new Proxy([], { get(target, key, receiver) {
+      if (key === Symbol.iterator) reads('recovery')
+      return Reflect.get(target, key, receiver)
+    } })
+  })
+  function Reader() {
+    const scope = useMemo(() => ({ sessionIds: [session.id], navigation: false }), [])
+    return useObservedAppStore('sessionPane', true, scope, state => state.timelines[session.id]?.revision ?? 0)
+  }
+  const element = document.createElement('div'), ordinary = createRoot(element)
+  try {
+    await act(async () => ordinary.render(createElement(Reader)))
+    await act(async () => replace())
+    expect(element.textContent).toBe('1')
+    expect(new Set(reads.mock.calls.flat())).toEqual(new Set(['timeline', 'names', 'recovery']))
+    timeline.revision++
+    await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines } })))
+    expect(element.textContent).toBe('2')
+  } finally { await act(async () => ordinary.unmount()) }
+  reads.mockClear()
+  await act(async () => replace())
+  expect(reads).not.toHaveBeenCalled()
+  const updated = patchSessionTimelines(useAppStore.getState().timelines, { [session.id]: timeline })
+  reads.mockClear()
+  await act(async () => useAppStore.setState({ timelines: updated }))
+  expect(reads).not.toHaveBeenCalled()
+  expect(readTerminalViewObservation(geometryIdentity)?.liveReady).toBe(true)
+  expect(attach).toHaveBeenCalledOnce()
 })
 
 it('remembers a hidden original Goal association even when removed before React commits', async () => {
@@ -250,20 +321,25 @@ it('consumes both connection origins through mounted TerminalView and explicitly
       completedInputBytes: 0, activeConfirmedBytes: 0, currentSize: { cols: 80, rows: 24 } }, terminalFault: null }
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'run-service',
     run: session.control.run, agentSessionId: session.id, nativeService, evidence: { source: 'run-process', observedAt: _reshape_fixtureEpoch(0, 0, 9), run: session.control.run } } }))
-  const warning = (boundary: 'core-ctxmux' | 'consumer-core', hostId = 'local') => ({ hostId, scope: 'observation' as const,
-    step: boundary === 'core-ctxmux' ? 'Core to ctxmux connection' : 'Core control connection', availability: 'unverified' as const,
-    observationOrigin: { kind: 'runtime-connection' as const, boundary },
-    evidence: { source: 'agentmux' as const, observedAt: _reshape_fixtureEpoch(0, 0, 20) }, code: 'RUNTIME_UNAVAILABLE', message: 'This connection is lost', recovery: 'Refresh original observation' })
   const originalDrafts = useAppStore.getState().agentComposerDrafts
   const foreign = [warning('core-ctxmux', 'unrelated-host')]
-  const filtered = vi.spyOn(foreign, 'filter')
+  const focus = vi.fn(() => 'elsewhere')
+  await act(async () => useAppStore.setState({ regionCaretFocus: { get regionId() { return focus() }, nonce: 1 } }))
+  focus.mockClear()
   await act(async () => useAppStore.setState({ runtimeEndpointWarnings: foreign }))
-  expect(filtered).not.toHaveBeenCalled()
+  expect(focus).not.toHaveBeenCalled()
+  const unknown = { ...warning('consumer-core'), observationOrigin: null, code: 'CONTROL_PROTOCOL_ERROR', message: 'Unknown observation source' }
+  await act(async () => useAppStore.setState({ runtimeEndpointWarnings: [unknown] }))
+  expect(document.body.textContent).toContain(unknown.message)
+  await act(async () => useAppStore.setState({ runtimeEndpointWarnings: foreign }))
+  expect(document.body.textContent).not.toContain(unknown.message)
+  focus.mockClear()
   await act(async () => useAppStore.setState({ runtimeEndpointWarnings: [warning('core-ctxmux'), warning('consumer-core'), warning('core-ctxmux', 'unrelated-host')] }))
   const container = document.body.querySelector('.terminal-view')!
   const connectionRows = () => [...container.querySelectorAll('.terminal-service-window .service-window')]
     .filter(row => row.querySelector('h2')?.textContent?.includes('connection'))
   expect(connectionRows()).toHaveLength(2)
+  expect(focus).toHaveBeenCalled()
   expect(container.textContent).toContain('Core to ctxmux connection')
   expect(container.textContent).toContain('Core control connection')
   expect(container.textContent).toContain('last observed running')
