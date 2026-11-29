@@ -77,9 +77,14 @@
 }
 .note-recall-origin:hover, .note-recall-origin:focus-visible { background: var(--wash-1); color: var(--text); }
 .note-recall-origin:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
-.recall-card-capture { grid-column: 1 / -1; display: grid; gap: var(--sp-2); }
-/* Note authorship buttons sit just after the text and include a focus outline. */
-.recall-card-capture .note-embedded-content { padding-inline-end: 25px; }
+.recall-card-capture { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+.recall-card-capture .recall-knowledge-card { container-type: inline-size; grid-template-columns: auto minmax(0, 1fr); }
+.recall-card-capture .recall-knowledge-card::before { content: "闪念卡"; }
+.recall-card-capture .recall-knowledge-card > * { grid-column: 1 / -1; }
+.recall-card-capture .recall-knowledge-card > .recall-card-updating { grid-area: 1 / 2; align-self: center; color: var(--text-2); }
+.recall-card-capture .recall-knowledge-card__title { line-height: 1.45; }
+.recall-card-capture .recall-card-reference-actions { order: 1; border-top: 1px solid var(--line-soft); padding-top: var(--sp-1); }
+.recall-card-capture .recall-card-link-copy { margin-inline-start: auto; flex: none; }
 .conversation-landmark .recall-card-capture form { display: grid; gap: 7px; padding-block: 5px; }
 .recall-card-capture select { max-width: 100%; min-width: 0; }
 

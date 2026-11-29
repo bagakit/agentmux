@@ -10,7 +10,6 @@ import { checkRecallCard, saveRecallCard } from '../lib/recall-card-capture'
 import { openRecallCardNote, type RecallBacklinks, type RecallDestination } from '../lib/recall-card-navigation'
 import { recallIntentKey } from '../lib/recall-card-intent'
 import { refreshNotebookLibrary, useNotebookLibrary } from '../lib/notebook-library'
-import { RecallCardLinkCopy, RecallCardReference, RecallKnowledgeCard } from './RecallKnowledgeCard'
 import { SavedRecallCardBody } from './SavedRecallCardBody'
 
 const Chevron = semanticIconComponent('navigation.down')
@@ -20,7 +19,8 @@ export function ConversationRecallCard({ card, backlinks, inNamedRow = false }: 
     const intent = state.recallCardIntents[recallIntentKey(card)]
     return intent?.phase === 'checking' ? intent : undefined
   })
-  const library = useNotebookLibrary(state => state.state)
+  const [choosing, setChoosing] = useState(false)
+  const library = useNotebookLibrary(state => choosing ? state.state : null)
   const [selected, setSelected] = useState('')
   const [saving, setSaving] = useState<'save' | 'check' | null>(null)
   const [issue, setIssue] = useState<string | null>(null)
@@ -48,11 +48,9 @@ export function ConversationRecallCard({ card, backlinks, inNamedRow = false }: 
   return <div className="recall-card-capture">
     {links.map(destination => {
       const { page, blockId } = destination
-      const title = destination.title ?? card.title
-      return <RecallKnowledgeCard key={JSON.stringify([href, page.noteId, blockId, page.resource])} title={title} showTitle={!inNamedRow || title !== card.title} reference={<div className="recall-card-reference-actions">
-        <RecallCardReference label={page.title} openLabel={`打开笔记「${page.title}」`} onOpen={document => { void openRecallCardNote(page, blockId, document).catch(error => setIssue(presentError(error))) }} />
-        <RecallCardLinkCopy noteId={page.noteId} blockId={blockId} resource={page.resource} />
-      </div>}><SavedRecallCardBody destination={destination} href={href} /></RecallKnowledgeCard>
+      return <SavedRecallCardBody key={JSON.stringify([href, page.noteId, blockId, page.resource])}
+        destination={destination} href={href} observation={backlinks ?? destination} bookmark={inNamedRow ? card.title : undefined}
+        onOpen={document => { void openRecallCardNote(page, blockId, document).catch(error => setIssue(presentError(error))) }} />
     })}
     {pending ? <div className="recall-card-capture__save">
       <p>{pending.location.resource.path}</p>
@@ -60,6 +58,7 @@ export function ConversationRecallCard({ card, backlinks, inNamedRow = false }: 
     </div> : <>
     {!links.length ? <Button type="button" disabled={Boolean(saving)} onClick={() => void capture()}>{saving ? '正在保存…' : '保存到今日日记'}</Button> : null}
     <details className="recall-card-capture__save" onToggle={event => {
+      setChoosing(event.currentTarget.open)
       if (event.currentTarget.open) void refreshNotebookLibrary().catch(error => setIssue(presentError(error)))
     }}>
       <summary><Chevron size={12} aria-hidden="true" />保存到其他笔记</summary>
