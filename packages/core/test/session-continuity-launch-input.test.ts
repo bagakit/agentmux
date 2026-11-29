@@ -32,7 +32,19 @@ async function fixture(options: { providerId?: 'codex' | 'claude' | 'gemini'; lo
   // same-PID env wrapper. Its physical launch identity must describe that port.
   core.kernel.launchIdentity = ({ program, args }: { program: string; args: readonly string[] }) => ({ program,
     argsDigest: createHash('sha256').update(JSON.stringify(args)).digest('base64url') })
-  const provider = { ...originalProvider, catalog: { ...originalProvider.catalog, ...(options.postLaunch ? { promptDelivery: 'post-launch-only' as const } : {}) }, prepareManagedLaunch: async (plan: any) => ({ plan }) }
+  // This port can resume a native Session but only implements PTY input.
+  // It has no actor or native startup witness. Keep the real terminal plan,
+  // rendering and two-phase acknowledgements exercised below.
+  const provider = { ...originalProvider, prepareManagedLaunch: async (plan: any) => ({ plan }) }
+  if (options.postLaunch) {
+    provider.hook = { rules: [] }
+    provider.catalog = { ...originalProvider.catalog, promptDelivery: 'post-launch-only', hookStrategy: { kind: 'none' },
+      capabilities: { terminal: true, timeline: 'unavailable', permission: 'none', providerResume: true, replyCorrelation: 'none' } }
+    delete provider.readInputInitialization
+    delete provider.prepareNativeInput
+    delete provider.observeTerminalFrontend
+    delete provider.buildForkLaunch
+  }
   h.client.providers.replace(provider)
   const previousRun = { runId: 'run-recipient' }, newRun = { runId: 'new-run' }
   const started: any[] = []
@@ -159,6 +171,10 @@ it('reconciles an applied Start with lost ACK from the original reservation and 
     next = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(h.store.path) })
     const core = next as any; await core.registry.load('local'); core.connected = true
     core.kernel.isConnected = () => true; core.kernel.list = h.core.kernel.list; core.kernel.inspectCreation = h.core.kernel.inspectCreation; core.kernel.status = h.core.kernel.status
+    // The new client inspects the same prepared Start on the original test Runtime.
+    core.kernel.inspectPreparedStart = h.core.kernel.inspectPreparedStart
+    core.kernel.creationRuntimeIdentity = h.core.kernel.creationRuntimeIdentity
+    core.kernel.launchIdentity = h.core.kernel.launchIdentity
     core.kernel.start = vi.fn(() => { throw new Error('An unknown Start must not repeat') }); core.kernel.input = vi.fn(() => { throw new Error('A launch must not repeat via PTY') })
     core.recovery.lifecycle.restoreReopenObservation = async () => {}; core.ensureTerminalHandshakeOrDegrade = h.core.ensureTerminalHandshakeOrDegrade
     const restored = await next.ensureAgentContinuity(h.request)
