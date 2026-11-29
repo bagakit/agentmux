@@ -95,13 +95,21 @@ export class TerminalOscFraming {
     if (!data.length) return
     let previous = this.previous
     this.previous = data[data.length - 1]!
-    // A printable tail clears ESC state on CSI redraws without ']'. Bracketed
-    // logs also need no framing when ESC is absent on both sides of the cut.
-    if (!this.frame && data.indexOf(0x9d) < 0 &&
-        ((this.previous >= 0x20 && this.previous < 0x7f && data.indexOf(0x5d) < 0) ||
-         (!this.escaped && data.indexOf(ESC) < 0))) {
-      this.escaped = false
-      return
+    // 9D alone is common in UTF-8 text. Only C2 9D (possibly split) opens OSC.
+    if (!this.frame && ((previous !== C1 && data.indexOf(C1) < 0) || data.indexOf(0x9d) < 0)) {
+      if (!this.escaped && data.indexOf(ESC) < 0) return
+      // Without ']', a printable tail (including before CR/LF) clears any
+      // ESC carried by a CSI redraw. A bare ESC followed by controls must survive.
+      if (data.indexOf(0x5d) < 0) {
+        let end = data.length - 1
+        let tail = this.previous
+        if (tail === 0x0a && end > 0) tail = data[--end]!
+        if (tail === 0x0d && end > 0) tail = data[--end]!
+        if (tail >= 0x20 && tail < 0x7f) {
+          this.escaped = false
+          return
+        }
+      }
     }
 
     // Until a new live opener, the parser may still finish a historical
