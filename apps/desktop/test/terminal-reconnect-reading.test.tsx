@@ -15,8 +15,9 @@ import { rendererPerformance } from '../src/renderer/src/lib/renderer-performanc
 import { clientIncidentDispatcher } from '../src/renderer/src/lib/client-incident-recorder'
 import { TERMINAL_REVEAL_DEADLINE_MS } from '../src/renderer/src/lib/terminal-reveal'
 import { createRunServiceProjection } from '../src/renderer/src/lib/run-service-projection'
-import { attachTerminalReading, pruneTerminalRegionReading, type TerminalReadingPlacement } from '../src/renderer/src/lib/terminal-region-reading'
-import type { TerminalRegionReadingRecord } from '../src/shared/workbench-user-state'
+import { attachTerminalReading, loadTerminalRegionReading, pruneTerminalRegionReading, rememberTerminalRegionReading,
+  takeTerminalRegionReading, type TerminalReadingPlacement } from '../src/renderer/src/lib/terminal-region-reading'
+import { terminalRegionReadingRecord, type TerminalRegionReadingRecord } from '../src/shared/workbench-user-state'
 
 // Actual xterm.open/parser/selection and viewport owner; only transport and font/paint are fixture seams.
 const fixture = vi.hoisted(() => ({ terminals: [] as BrowserTerminal[] }))
@@ -116,6 +117,14 @@ afterEach(async () => {
 })
 const history = '\x1bc' + Array.from({ length: 800 }, (_, index) => 'ROW' + String(index).padStart(3, '0')).join('\r\n')
 
+function persistReading() {
+  let saved: TerminalRegionReadingRecord | null = null
+  vi.spyOn(api.ui, 'readTerminalRegionReading').mockImplementation(async () => saved)
+  return vi.spyOn(api.ui, 'writeTerminalRegionReading').mockImplementation(async (_id, value) => {
+    saved = value && terminalRegionReadingRecord(JSON.parse(JSON.stringify(value)))
+  })
+}
+
 it.each(['retained row', 'active screen', 'evicted duplicate', 'reflow'] as const)(
   'cold rebuild restores the exact old cut before applying its tail (%s)', async scenario => {
   const seedId = 'a3ed668c-8f03-46e4-9e9d-55dcbe095ba2'
@@ -131,6 +140,7 @@ it.each(['retained row', 'active screen', 'evicted duplicate', 'reflow'] as cons
     result.terminal.checkpoint.historyPolicy = { status: 'observed', scrollbackRows: 1000 }
     return result
   }
+  persistReading()
   const original = await ready(terminalRead('', fence))
   await deliver(output(fence, prefix))
   const activeRow = original.buffer.normal.baseY + original.buffer.normal.cursorY
@@ -138,7 +148,9 @@ it.each(['retained row', 'active screen', 'evicted duplicate', 'reflow'] as cons
   await act(async () => { if (!active) original.scrollToLine(selectedRow); original.select(0, selectedRow, active ? 20 : 6) })
   expect(original.getSelection()).toBe(active ? 'SHOWN-BEFORE-CLOSING' : 'ROW300')
 
+  await checkpointTerminalViewReadings()
   await act(async () => root.unmount())
+  pruneTerminalRegionReading(new Set())
   root = createRoot(container)
   fixture.terminals.length = 0
   const tail = evicted ? '\r\nROW300'.repeat(1200) : '\r\x1b[2KCHANGED-AFTER-CLOSING\r\n\x1b[6n'
@@ -574,6 +586,165 @@ it('live reconnect does not erase an earlier missing resize after a later comple
   expect(api.sessions.write).not.toHaveBeenCalled()
 })
 
+
+it('keeps an untouched suffix on wrap and accepts a selection clear during parser dispatch', async () => {
+  const term = await ready(attachment('\x1bc\x1b[2;1HABCDEFGH\x1b[1;80HZ'))
+  const selected = { anchor: { x: 4, y: 1 }, minimumEnd: { x: 6, y: 1 }, mode: 'normal' as const, selectAll: false }
+  await act(() => term.restoreSelection(selected, true))
+  await deliver(output(fence, 'X'))
+  expect(term.buffer.normal.getLine(1)?.isWrapped).toBe(true)
+  expect(term.getSelection()).toBe('EF')
+  const earlier = term.onWriteParsed(() => term.clearSelection())
+  try {
+    await act(() => term.restoreSelection(selected, true))
+    await deliver(output(fence + 1, 'Y'))
+    expect(term.hasSelection()).toBe(false)
+  } finally { earlier.dispose() }
+})
+
+it.each(['word', 'all', 'overwrite', 'same glyphs', 'append', 'new choice', 'moved rows', 'scrollback', 'column', 'resize'] as const)(
+  'keeps only original selected cells across live output after a cold restore (%s)', async kind => {
+    const narrow = kind === 'word'
+    const initial = attachment(history + (narrow ? 'a'.repeat(65) : kind === 'all' ? '界  ' : ''))
+    if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+    const { checkpoint, restoreBytes } = initial.terminal
+    checkpoint.readPosition = { seedId: '63d53437-6c5b-47a8-9f5f-d59c90577a32', throughByte: fence, resizeRevision: 3 }
+    const write = persistReading()
+    const before = await ready(initial)
+    await act(() => {
+      if (narrow) {
+        before.restoreSelection({ anchor: { x: 1, y: 799 }, active: { x: 2, y: 798 },
+          minimumEnd: { x: 65, y: 799 }, mode: 'word', selectAll: false })
+        before.resize(40, 24)
+        expect(before.getSelectionSnapshot()?.minimumEnd?.y).toBe(before.buffer.normal.length)
+      } else if (kind === 'all') before.selectAll()
+      else if (kind === 'column') before.restoreSelection({ anchor: { x: 4, y: 798 }, active: { x: 1, y: 799 },
+        mode: 'column', selectAll: false })
+      else before.select(0, 799, 6)
+    })
+    const expected = narrow ? 'W798\nROW799' + 'a'.repeat(34) : before.getSelection()
+    expect(expected).not.toBe('')
+    await checkpointTerminalViewReadings()
+    if (narrow) {
+      expect(write.mock.calls[0]?.[1]?.selection).toEqual({
+        anchor: { x: 1, y: 799 }, active: { x: 2, y: 798 },
+        minimumEnd: { x: 40, y: 799 }, mode: 'word', selectAll: false
+      })
+    }
+    await act(async () => root.unmount())
+    pruneTerminalRegionReading(new Set())
+    fixture.terminals.length = 0
+    root = createRoot(container)
+    if (narrow) {
+      initial.currentSize = checkpoint.size = { cols: 40, rows: 24 }
+      checkpoint.resizeAfterRestoreBytes = restoreBytes.length
+    }
+    const restored = await ready(initial)
+    expect(restored.getSelection()).toBe(expected)
+    expect(restored.getSelectionPosition()?.end.y).toBe(799)
+    if (narrow) {
+      expect(restored.getSelectionSnapshot()).toEqual(write.mock.calls[0]?.[1]?.selection)
+      expect(restored.isSelectionProtected).toBe(true)
+    }
+    if (kind === 'new choice') {
+      await act(() => restored.select(0, 300, 6))
+      await deliver(output(fence, '\rNEW-OUTPUT'))
+      expect(restored.getSelection()).toBe('ROW300')
+      expect(restored.isSelectionProtected).toBe(false)
+    } else if (kind === 'scrollback') {
+      const tail = '\r\nLATER'.repeat(30)
+      await deliver(output(fence, tail))
+      expect(restored.buffer.normal.baseY).toBeGreaterThan(799)
+      await deliver(output(fence + tail.length, '\rNEW-OUTPUT'))
+      expect(restored.getSelection()).toBe(expected)
+    } else if (narrow || kind === 'all' || kind === 'append') {
+      await deliver(output(fence, narrow ? '\r\nNEW-OUTPUT' : 'NEW-OUTPUT'))
+      expect(restored.getSelection()).toBe(expected)
+    } else {
+      if (kind === 'resize') await deliver(snapshot(attachment(history, '', fence, [
+        { throughByte: fence, resizeRevision: 4, size: { cols: 72, rows: 24 } }
+      ])))
+      expect(restored.getSelection()).toBe(expected)
+      const data = kind === 'same glyphs' ? '\rROW799' : kind === 'moved rows' ? '\x1b[M' : '\rNEW-OUTPUT'
+      await deliver(output(fence, data))
+      expect(restored.hasSelection()).toBe(false)
+      expect(restored.getSelection()).toBe('')
+    }
+    expect(api.sessions.write).not.toHaveBeenCalled()
+  })
+
+it('keeps a newer selection when the original read arrives late and rejects other sources and cuts', async () => {
+  const term = await ready(attachment(history))
+  const source = { hostId: session.hostId, sessionId: session.id, runId: session.id, runtimeId: 'original' }
+  const cursor = { seedId: '63d53437-6c5b-47a8-9f5f-d59c90577a32', throughByte: fence, resizeRevision: 3 }
+  const { regionId } = origin
+  await act(() => term.select(0, 290, 6))
+  const old = rememberTerminalRegionReading(regionId, source, cursor, term)!
+  pruneTerminalRegionReading(new Set())
+  let reply!: (record: TerminalRegionReadingRecord) => void
+  vi.spyOn(api.ui, 'readTerminalRegionReading').mockReturnValue(new Promise(resolve => { reply = resolve }))
+  const loading = loadTerminalRegionReading(regionId, source, () => true)
+  await act(() => term.select(0, 300, 6))
+  rememberTerminalRegionReading(regionId, source, cursor, term)
+  reply(old)
+  await loading
+  for (const key of Object.keys(source)) {
+    expect(takeTerminalRegionReading(regionId, { ...source, [key]: 'other' }, cursor, term)).toBeUndefined()
+  }
+  for (const changed of [{ seedId: 'other' }, { throughByte: fence + 1 }, { resizeRevision: 4 }]) {
+    expect(takeTerminalRegionReading(regionId, source, { ...cursor, ...changed }, term)).toBeUndefined()
+  }
+  expect(takeTerminalRegionReading(regionId, source, cursor, term)?.selection).toEqual(term.getSelectionSnapshot())
+})
+
+it.each(['normal', 'reverse', 'line', 'word', 'column', 'all', 'latest'] as const)(
+  'restores the persisted terminal selection after losing all canvas state (%s)', async kind => {
+    const write = persistReading()
+    const initial = attachment(history)
+    if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+    const position = { seedId: '63d53437-6c5b-47a8-9f5f-d59c90577a32', throughByte: fence, resizeRevision: 3 }
+    initial.terminal.checkpoint.readPosition = position
+    const before = await ready(initial)
+    await act(() => {
+      if (kind !== 'latest') before.scrollToLine(290)
+      if (kind === 'all') before.selectAll()
+      else if (kind === 'reverse') before.restoreSelection({
+        anchor: { x: 0, y: 291 }, active: { x: 0, y: 290 }, mode: 'normal', selectAll: false })
+      else if (kind === 'line') before.selectLines(290, 291)
+      else if (kind === 'word') before.restoreSelection({
+        anchor: { x: 1, y: 290 }, minimumEnd: { x: 5, y: 290 }, mode: 'word', selectAll: false })
+      else if (kind === 'column') before.restoreSelection({
+        anchor: { x: 1, y: 290 }, active: { x: 4, y: 291 }, mode: 'column', selectAll: false })
+      else before.select(0, kind === 'latest' ? 783 : 290, 6)
+    })
+    const expected = before.getSelection(), snapshot = before.getSelectionSnapshot()!
+    expect(expected).not.toBe('')
+    const text = vi.spyOn(before, 'getSelection')
+    await checkpointTerminalViewReadings()
+    expect(text).not.toHaveBeenCalled()
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(write.mock.calls[0]![1]).length).toBeLessThan(400)
+    await act(async () => root.unmount())
+    pruneTerminalRegionReading(new Set())
+    root = createRoot(container)
+    fixture.terminals.length = 0
+    const after = await ready(initial)
+    expect(after.getSelection()).toBe(expected)
+    expect(after.buffer.normal.viewportY).toBe(kind === 'latest' ? after.buffer.normal.baseY : 290)
+    if (kind === 'all') {
+      expect(after.getSelectionSnapshot()?.selectAll).toBe(false)
+      await deliver(output(fence, '\r\nNEW-OUTPUT'))
+      expect(after.getSelection()).toBe(expected)
+    } else expect(after.getSelectionSnapshot()).toEqual(snapshot)
+    if (kind !== 'all') {
+      await checkpointTerminalViewReadings()
+      expect(write).toHaveBeenCalledTimes(1)
+    }
+    await act(() => { after.clearSelection(); after.scrollToLine(after.buffer.normal.baseY) })
+    expect(after.buffer.normal.viewportY).toBe(after.buffer.normal.baseY)
+    await checkpointTerminalViewReadings()
+    expect(write).toHaveBeenLastCalledWith(origin.regionId, null)
+  })
 
 it('restores the persisted original viewport after the Renderer forgets its Region cache', async () => {
   let saved: TerminalRegionReadingRecord | null = null

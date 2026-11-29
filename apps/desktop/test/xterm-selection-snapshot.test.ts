@@ -186,3 +186,42 @@ it.each(['restore', 'dispose'] as const)('releases drag listeners from the exact
     expect(terminal.getSelection()).toBe('BCDEF')
   }
 })
+
+it.each(['blank', 'unmeasured', 'word', 'link', 'past link'] as const)(
+  'changes a protected selection only on a right-click hit (%s)', async target => {
+    const { terminal, host } = await open('Next item\r\nOriginal')
+    terminal.options.rightClickSelectsWord = true
+    const selected: ISelectionSnapshot = {
+      anchor: { x: 8, y: 1 }, active: { x: 0, y: 1 }, mode: 'normal', selectAll: false
+    }
+    terminal.restoreSelection(selected, true)
+    const screen = host.querySelector<HTMLElement>('.xterm-screen')!
+    screen.style.padding = '0px'
+    const cell = terminal.dimensions!.css.cell
+    const event = (type: string, col: number) => new MouseEvent(type, {
+      button: type === 'contextmenu' ? 2 : 0, clientX: (col + .25) * cell.width,
+      clientY: cell.height / 2, bubbles: true, cancelable: true
+    })
+    if (target === 'link' || target === 'past link' || target === 'unmeasured') {
+      const hover = vi.fn()
+      terminal.registerLinkProvider({ provideLinks: (_, done) => done([{
+        text: 'Next item', range: { start: { x: 1, y: 1 }, end: { x: 9, y: 1 } }, hover, activate: vi.fn()
+      }]) })
+      screen.dispatchEvent(event('mousemove', 1))
+      await vi.waitFor(() => expect(hover).toHaveBeenCalled())
+    }
+    if (target === 'unmeasured') {
+      const { _mouseCoordsService } = (terminal as unknown as {
+        _core: { _selectionService: { _mouseCoordsService: { getCoords(): [number, number] | undefined } } }
+      })._core._selectionService
+      vi.spyOn(_mouseCoordsService, 'getCoords').mockReturnValue(undefined)
+    }
+    screen.dispatchEvent(event('contextmenu', target === 'blank' || target === 'past link' ? 30 : 1))
+    const replacement = target === 'word' ? 'Next' : target === 'link' ? 'Next item' : ''
+    if (!replacement) expect(snapshot(terminal)).toEqual(selected)
+    expect(terminal.getSelection()).toBe(replacement || 'Original')
+    expect(terminal.isSelectionProtected).toBe(!replacement)
+    await new Promise<void>(resolve => terminal.write('\rREPLACED', resolve))
+    expect(terminal.getSelection()).toBe(replacement)
+  }
+)

@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { durableWriteFile, recoveryDigest } from '@agentmux/core'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
-import type { WorkbenchInputQueueChange } from '../src/shared/workbench-user-state'
+import { terminalRegionReadingRecord, type WorkbenchInputQueueChange } from '../src/shared/workbench-user-state'
 import { knowledgeDraftKey, type SavedKnowledgeDraft } from '../src/shared/topic-knowledge-draft'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../src/shared/side-question-draft'
 import { attentionQuestionDraftAddress, type AttentionQuestionDraftOwner } from '../src/shared/attention-question-draft'
@@ -713,34 +713,84 @@ it('preserves an exact terminal Region reading across new Main owners and ordina
 })
 
 
-it('changes one bounded terminal row regardless of unrelated workbench state and skips repeated writes', async () => {
+it('keeps the exact terminal selection on the original row across reopening without retaining text', async () => {
+  const { path } = await fixture()
+  const owner = new WorkbenchUserStateStore(path)
+  await owner.write(value('Original draft'))
+  const selection = { anchor: { x: 0, y: 302 }, active: { x: 4, y: 300 }, mode: 'normal' as const, selectAll: false }
+  const record = { source: { hostId: 'local', sessionId: 'source-session', runId: 'source-run', runtimeId: 'original-runtime' },
+    seedId: '617c341f-60e8-4558-95b4-ed5fccf1e2ab', throughByte: 4096, resizeRevision: 3, cols: 80, rows: 24, historyRows: 500, line: 299,
+    selection }
+  const untrusted = { ...record, selection: { ...selection, text: 'private', anchor: { ...selection.anchor, text: 'private' } } }
+  await owner.writeTerminalRegionReading('original', untrusted)
+  await owner.write(value('Updated draft'))
+  const reopened = new WorkbenchUserStateStore(path)
+  expect(await reopened.readTerminalRegionReading('original')).toEqual(record)
+  expect(await reopened.readTerminalRegionReading('other')).toBeNull()
+  await reopened.writeTerminalRegionReading('original', null)
+  expect(await owner.readTerminalRegionReading('original')).toBeNull()
+})
+
+it('drops malformed terminal selection coordinates without changing the original reading line', () => {
+  const record = { source: { hostId: 'local', sessionId: 'source-session', runId: 'source-run' },
+    seedId: '617c341f-60e8-4558-95b4-ed5fccf1e2ab', throughByte: 4096, resizeRevision: 3, cols: 80, rows: 24, historyRows: 500, line: 301 }
+  const selection = { anchor: { x: 1, y: 302 }, active: { x: 80, y: 300 }, mode: 'normal', selectAll: false }
+  expect(terminalRegionReadingRecord({ ...record, selection }).selection).toEqual(selection)
+  const wide = { ...selection, mode: 'column', active: { x: 0xffff, y: 301 } }
+  expect(terminalRegionReadingRecord({ ...record, selection: wide }).selection).toEqual(wide)
+  const wrapped = { mode: 'word', selectAll: false, anchor: { x: 1, y: 0 }, minimumEnd: { x: 80, y: 999 } }
+  expect(terminalRegionReadingRecord({ ...record, historyRows: 1000, selection: wrapped }).selection).toEqual(wrapped)
+  for (const invalid of [
+    { selectAll: true }, { mode: 'unknown' }, { anchor: { x: -1, y: 302 } }, { active: { x: 81, y: 300 } },
+    { active: { x: 0, y: 524 } }, { active: { x: 2.5, y: 300 } }, { active: selection.anchor },
+    { mode: 'column', active: { x: Number.MAX_SAFE_INTEGER, y: 301 } },
+    { mode: 'word', minimumEnd: { x: 10, y: 524 } }, { mode: 'word', minimumEnd: { x: 10, y: 20_000 } },
+    { mode: 'word', anchor: { x: 1, y: 523 }, minimumEnd: { x: 10, y: 524 } },
+    { minimumEnd: { x: 0, y: 302 } }, { minimumEnd: { x: 1, y: 301 } }, { minimumEnd: { x: 1, y: Number.MAX_SAFE_INTEGER } }
+  ]) {
+    expect(terminalRegionReadingRecord({ ...record, selection: { ...selection, ...invalid } })).toEqual(record)
+  }
+})
+
+it.each([1, 1024])('keeps terminal selection reads and writes on one row beside %i unrelated workfaces', async count => {
   const { path } = await fixture()
   const started = new WorkbenchUserStateStore(path)
   const draft = value('Original draft')
   await started.write(draft)
   const database = new DatabaseSync(started.databasePath)
   const record = { source: { hostId: 'local', sessionId: 'source-session', runId: 'source-run' },
-    seedId: '617c341f-60e8-4558-95b4-ed5fccf1e2ab', throughByte: 4096, resizeRevision: 3, cols: 80, rows: 24, historyRows: 500, line: 301 }
+    seedId: '617c341f-60e8-4558-95b4-ed5fccf1e2ab', throughByte: 4096, resizeRevision: 3, cols: 80, rows: 24, historyRows: 500, line: 301,
+    selection: { anchor: { x: 0, y: 302 }, active: { x: 4, y: 300 }, mode: 'normal' as const, selectAll: false } }
   try {
     database.exec('BEGIN')
     const insert = database.prepare("INSERT INTO document_rows VALUES ('terminalReading', ?, ?)")
     const serialized = JSON.stringify(record)
-    for (let index = 0; index < 1024; index++) insert.run('unrelated-' + index, serialized)
+    for (let index = 0; index < count; index++) insert.run('unrelated-' + index, serialized)
     database.exec(`COMMIT;
       CREATE TABLE read_test_changes (name TEXT);
       CREATE TRIGGER read_test_insert AFTER INSERT ON document_rows BEGIN INSERT INTO read_test_changes VALUES (NEW.name); END;
       CREATE TRIGGER read_test_update AFTER UPDATE ON document_rows BEGIN INSERT INTO read_test_changes VALUES (NEW.name); END;`)
   } finally { database.close() }
   const owner = new WorkbenchUserStateStore(path)
-  await owner.writeTerminalRegionReading('target', record)
+  const oversized = { ...record, selection: { ...record.selection, text: 'private'.repeat(count * 128) } }
+  await owner.writeTerminalRegionReading('target', oversized)
   const databaseOwner = new WorkbenchUserDatabase(path), stamp = databaseOwner.fileStamp()
   await owner.writeTerminalRegionReading('target', record)
   expect(databaseOwner.fileStamp()).toBe(stamp)
-  expect(await owner.readTerminalRegionReading('target')).toEqual(record)
+  const reopened = new WorkbenchUserStateStore(path)
+  const one = vi.spyOn(StatementSync.prototype, 'get')
+  const many = vi.spyOn(StatementSync.prototype, 'all')
+  const reading = await reopened.readTerminalRegionReading('target')
+  const bodies = [...one.mock.results.map(result => result.value), ...many.mock.results.flatMap(result => result.value)]
+    .filter(row => typeof row?.body === 'string').map(row => row.body)
+  one.mockRestore()
+  many.mockRestore()
+  expect(reading).toEqual(record)
+  expect(bodies.map(body => JSON.parse(body))).toEqual([record])
   const observer = new DatabaseSync(owner.databasePath, { readOnly: true })
   try {
     expect(observer.prepare('SELECT name FROM read_test_changes').all()).toEqual([{ name: 'target' }])
-    expect(observer.prepare("SELECT count(*) AS count FROM document_rows WHERE scope = 'terminalReading'").get()?.count).toBe(1025)
+    expect(observer.prepare("SELECT count(*) AS count FROM document_rows WHERE scope = 'terminalReading'").get()?.count).toBe(count + 1)
     expect(observer.prepare("SELECT length(body) AS bytes FROM document_rows WHERE scope = 'terminalReading' AND name = 'target'").get()?.bytes).toBeLessThan(400)
   } finally { observer.close() }
   expect(await readDocument(owner)).toEqual(decoded(draft))
