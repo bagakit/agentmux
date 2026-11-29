@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import type { Terminal as BrowserTerminal } from '@xterm/xterm'
+import { Terminal as BrowserTerminal } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AgentMuxTerminalResize } from '@agentmux/core'
@@ -75,7 +75,7 @@ async function idle() {
   })
 }
 async function deliver(event: RuntimeEvent) { await act(async () => receive(event)); await idle() }
-async function ready(value: SessionAttachResult, readingPlacement?: TerminalReadingPlacement, firstAttachError?: Error) {
+async function ready(value: SessionAttachResult, readingPlacement?: TerminalReadingPlacement, firstAttachError?: Error, visible = true) {
   const attach = vi.spyOn(api.sessions, 'attach').mockResolvedValue(value).mockClear()
   if (firstAttachError) attach.mockRejectedValueOnce(firstAttachError)
   const tab = createWorkbenchTab(origin.tabId, { regionId: origin.regionId, kind: 'terminal', phase: 'attached',
@@ -88,7 +88,7 @@ async function ready(value: SessionAttachResult, readingPlacement?: TerminalRead
   } } : { linkOrigin: origin }
   await act(async () => root.render(createElement(TerminalView, { session: value.session,
     onObservationRefresh: refresh => { refreshObservation = refresh },
-    interactiveResize: false, visible: true, autoFocus: false, themeId: configuration.appearance.terminalTheme, ...sourceProps })))
+    interactiveResize: false, visible, autoFocus: false, themeId: configuration.appearance.terminalTheme, ...sourceProps })))
   if (readingPlacement) await act(async () => await vi.waitFor(() =>
     expect(rendererPerformance.snapshot().terminals.find(value => value.runId === session.id)).toMatchObject({ liveReady: true })))
   else await idle()
@@ -901,4 +901,44 @@ it('keeps the old reading preference and live input when its durable checkpoint 
   expect(container.textContent).toContain('Original terminal reading position unavailable')
   await checkpointTerminalViewReadings()
   expect(write).not.toHaveBeenCalled()
+})
+
+it.each([1, 800])('reads selection text only on copy after hidden restoration of %i rows', async rows => {
+  const write = persistReading()
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  const initial = attachment(history)
+  if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+  initial.terminal.checkpoint.readPosition = {
+    seedId: '63d53437-6c5b-47a8-9f5f-d59c90577a32', throughByte: fence, resizeRevision: 3 }
+  const before = await ready(initial)
+  const reads = vi.spyOn(BrowserTerminal.prototype, 'getSelection')
+  await act(() => {
+    before.select(0, 0, 1)
+    if (rows === 1) before.select(0, 0, 6)
+    else before.selectAll()
+  })
+  await checkpointTerminalViewReadings()
+  expect(write).toHaveBeenCalledTimes(1)
+  expect(JSON.stringify(write.mock.calls[0]![1]).length).toBeLessThan(400)
+  expect(reads).not.toHaveBeenCalled()
+  await act(async () => root.unmount())
+  pruneTerminalRegionReading(new Set())
+  fixture.terminals.length = 0
+  root = createRoot(container)
+  const restored = await ready(initial, undefined, undefined, false)
+  expect(restored.getSelectionPosition()?.end.y).toBe(rows - 1)
+  await deliver(output(fence, '\r\nNEW-OUTPUT'))
+  expect(await ready(initial)).toBe(restored)
+  expect(reads).not.toHaveBeenCalled()
+  expect(copy).not.toHaveBeenCalled()
+  const input = container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!
+  await act(() => {
+    for (const type of ['keydown', 'keyup']) input.dispatchEvent(new KeyboardEvent(type, {
+      key: 'c', code: 'KeyC', keyCode: 67, ctrlKey: true, bubbles: true, cancelable: true }))
+  })
+  expect(copy).toHaveBeenCalledExactlyOnceWith(history.slice(2).split('\r\n').slice(0, rows).join('\n'))
+  expect(reads).toHaveBeenCalledOnce()
+  expect(api.sessions.write).not.toHaveBeenCalled()
+  await act(() => restored.input('approved-input', true))
+  expect(vi.mocked(api.sessions.write).mock.calls[0]?.slice(0, 3)).toEqual([session.control, 'approved-input', 'user'])
 })

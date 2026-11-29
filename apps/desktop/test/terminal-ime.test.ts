@@ -38,7 +38,7 @@ it('commits only the new Chinese text when the helper caret is moved ahead of ex
 it('composition keys bypass both terminal actions and global window shortcuts', () => {
   const send = vi.fn(), match = vi.fn(() => 'terminal.newline')
   const handle = terminalKeyEventHandler({ sendInput: send, matchTerminalShortcut: match, kittyKeyboardActive: () => false,
-    hasSelection: () => false, readSelection: () => '', rememberSelection: vi.fn(), writeClipboard: vi.fn(), clear: vi.fn(), setSearchOpen: vi.fn() })
+    hasSelection: () => false, readSelection: () => '', writeClipboard: vi.fn(), clear: vi.fn(), setSearchOpen: vi.fn() })
   for (const properties of [{ isComposing: true }, { keyCode: 229 }]) {
     const event = new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, ...properties })
     expect(handle(event)).toBe(true)

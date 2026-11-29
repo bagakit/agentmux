@@ -281,7 +281,6 @@ describe('terminalKeyEventHandler ← 旁路接线（非 mac 环境）', () => {
       kittyKeyboardActive: () => false,
       setSearchOpen: bump,
       readSelection: () => (hasSelection ? 'picked' : ''),
-      rememberSelection: bump,
       writeClipboard: bump,
       clear: bump
     })

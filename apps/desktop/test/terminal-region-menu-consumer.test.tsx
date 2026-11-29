@@ -86,9 +86,10 @@ function item(label: string, root: ParentNode = menu()!) {
     .find(node => (node.getAttribute('aria-label') ?? node.querySelector('span')?.textContent ?? node.textContent)?.trim() === label)
   expect(found, `Original ${label} action`).toBeDefined(); return found!
 }
-async function openBody() {
+async function openBody(beforeMenu?: () => void) {
   await act(async () => {
     body().dispatchEvent(new PointerEvent('pointerdown', { button: 2, buttons: 2, pointerType: 'mouse', clientX: 20, clientY: 8, bubbles: true, cancelable: true }))
+    beforeMenu?.()
     body().dispatchEvent(new MouseEvent('contextmenu', { button: 2, clientX: 20, clientY: 8, bubbles: true, cancelable: true }))
   })
   await vi.waitFor(() => expect(menu()).not.toBeNull())
@@ -511,3 +512,142 @@ it('closed live output reaches the real buffer without publishing terminal tools
   expect(entries, 'closed terminal output does not render its sibling Header menu').not.toHaveBeenCalled()
   expect(menu()).toBeNull(); expect(api.sessions.write).not.toHaveBeenCalled()
 })
+
+it.each([false, true])('copies only this menu snapshot through focus loss (standalone=%s)', async standalone => {
+  const terminal = await mount(plainSession(), false, standalone)
+  const read = vi.spyOn(terminal, 'getSelection')
+  await act(() => terminal.select(0, 0, 16))
+  expect(read).not.toHaveBeenCalled()
+  const opened = await openBody(() => terminal.clearSelection())
+  expect(terminal.hasSelection()).toBe(false)
+  expect(item('Copy', opened).hasAttribute('data-disabled')).toBe(false)
+  await act(() => terminal.select(0, 1, 8))
+  await act(async () => item('Copy', opened).click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith('src/original.txt')
+  expect(read).toHaveBeenCalledOnce()
+  await close()
+
+  // A different gesture on trailing blank cells has a range but no copyable text.
+  await act(() => terminal.select(40, 0, 4))
+  expect(terminal.hasSelection()).toBe(true)
+  const blank = await openBody()
+  expect(item('Copy', blank).hasAttribute('data-disabled')).toBe(true)
+  await act(async () => item('Copy', blank).click())
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(copy).toHaveBeenCalledOnce()
+  expect(api.sessions.write).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('uses a single read per copy chord and sends empty Ctrl+C to the original Run (mac=%s)', async mac => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(mac ? 'Macintosh' : 'Linux')
+  const session = plainSession(), terminal = await mount(session)
+  const read = vi.spyOn(terminal, 'getSelection')
+  const input = container.querySelector<HTMLTextAreaElement>('.xterm-helper-textarea')!
+  const send = (modifiers: KeyboardEventInit) => act(() => {
+    for (const type of ['keydown', 'keyup']) input.dispatchEvent(new KeyboardEvent(type, {
+      key: 'c', code: 'KeyC', keyCode: 67, bubbles: true, cancelable: true, ...modifiers }))
+  })
+  await act(() => terminal.select(0, 0, 16))
+  await send(mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true })
+  expect(copy).toHaveBeenCalledExactlyOnceWith('src/original.txt')
+  expect(read).toHaveBeenCalledOnce()
+  expect(api.sessions.write).not.toHaveBeenCalled()
+  await act(() => terminal.select(40, 0, 4))
+  expect(terminal.hasSelection()).toBe(true)
+  await send({ ctrlKey: true })
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(copy).toHaveBeenCalledOnce()
+  expect(api.sessions.write).toHaveBeenCalledOnce()
+  expect(vi.mocked(api.sessions.write).mock.calls[0]?.slice(0, 3)).toEqual([session.control, '\x03', 'user'])
+})
+
+it.each([false, true])('expires the previous Run’s menu snapshot (standalone=%s)', async standalone => {
+  const first = await mount(original, false, standalone)
+  await act(() => first.select(0, 0, 16))
+  expect(item('Copy', await openBody()).hasAttribute('data-disabled')).toBe(false)
+  const replacement = { ...original, control: { ...original.control, run: { runId: 'replacement-menu-run' } } }
+  const current = await mount(replacement, false, standalone)
+  expect(current).not.toBe(first)
+  if (standalone) {
+    expect(item('Copy').hasAttribute('data-disabled')).toBe(true)
+    await act(async () => item('Copy').click())
+  } else expect(document.querySelector('[data-terminal-menu-tools]')).toBeNull()
+  expect(copy).not.toHaveBeenCalled()
+  await close()
+  await act(() => current.select(0, 1, 8))
+  await openBody()
+  await act(async () => item('Copy').click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith('Original')
+})
+
+it.each([false, true])('allows release before contextmenu and forgets an abandoned press (standalone=%s)', async standalone => {
+  const terminal = await mount(plainSession(), false, standalone)
+  const read = vi.spyOn(terminal, 'getSelection')
+  const trigger = { button: 2, pointerType: 'mouse', clientX: 20, clientY: 8, bubbles: true, cancelable: true }
+  await act(() => terminal.select(0, 0, 16))
+  const release = () => {
+    terminal.clearSelection()
+    body().dispatchEvent(new PointerEvent('pointerup', trigger))
+  }
+  const opened = await openBody(release)
+  await act(async () => item('Copy', opened).click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith('src/original.txt')
+  expect(read).toHaveBeenCalledOnce()
+  await close()
+
+  await act(() => {
+    terminal.select(0, 0, 16)
+    body().dispatchEvent(new PointerEvent('pointerdown', { ...trigger, buttons: 2 }))
+    release()
+    body().dispatchEvent(new MouseEvent('auxclick', trigger))
+  })
+  expect(menu()).toBeNull()
+  await act(() => {
+    terminal.select(0, 1, 8)
+    body().dispatchEvent(new MouseEvent('contextmenu', trigger))
+  })
+  await vi.waitFor(() => expect(menu()).not.toBeNull())
+  await act(async () => item('Copy').click())
+  expect(copy.mock.calls).toEqual([['src/original.txt'], ['Original']])
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
+for (const standalone of [false, true]) {
+  it.each(['move', 'control', 'blur', 'cancel', 'late cancel', 'foreign pointer'] as const)(
+    'binds the menu snapshot to its pointer lifetime: %s (standalone=' + standalone + ')', async scenario => {
+      const control = scenario === 'control'
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(control ? 'Macintosh' : 'Linux')
+      const terminal = await mount(plainSession(), false, standalone)
+      const reads = vi.spyOn(terminal, 'getSelection')
+      const pointer = { button: control ? 0 : 2, ctrlKey: control, pointerType: 'mouse', pointerId: 9,
+        clientX: 20, clientY: 8, bubbles: true, cancelable: true }
+      const release = { ...pointer, clientX: scenario === 'move' ? 21 : 20 }
+      const original = scenario === 'move' || control
+      await act(() => {
+        terminal.select(0, 0, 16)
+        body().dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: control ? 1 : 2 }))
+        terminal.clearSelection()
+        if (scenario === 'move') body().dispatchEvent(new PointerEvent('pointermove', { ...release, buttons: 2 }))
+        body().dispatchEvent(new PointerEvent('pointerup', release))
+        if (scenario === 'blur') window.dispatchEvent(new Event('blur'))
+        if (scenario === 'cancel') body().dispatchEvent(new PointerEvent('pointercancel', pointer))
+        if (!original) terminal.select(0, 1, 8)
+        if (scenario === 'late cancel') {
+          body().dispatchEvent(new PointerEvent('pointerdown', { ...pointer, pointerId: 10, buttons: 2 }))
+          terminal.clearSelection()
+          body().dispatchEvent(new PointerEvent('pointercancel', pointer))
+        }
+        const menuEvent = { ...release, button: 2 }
+        body().dispatchEvent(scenario === 'foreign pointer' || scenario === 'late cancel'
+          ? new PointerEvent('contextmenu', { ...menuEvent, pointerId: 10 })
+          : new MouseEvent('contextmenu', menuEvent))
+      })
+      await vi.waitFor(() => expect(menu()).not.toBeNull())
+      // The open menu owns the snapshot now, including while it takes focus.
+      await act(() => item('Copy').focus())
+      await act(async () => item('Copy').click())
+      expect(copy).toHaveBeenCalledExactlyOnceWith(original ? 'src/original.txt' : 'Original')
+      expect(reads).toHaveBeenCalledTimes(original ? 1 : 2)
+      expect(api.sessions.write).not.toHaveBeenCalled()
+    })
+}

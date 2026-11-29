@@ -6,7 +6,6 @@ import {
   isBareCtrlC,
   shiftEnterInput,
   terminalKeyEventHandler,
-  terminalSelectionForCopy,
   terminalShortcutHandlers
 } from '../src/renderer/src/lib/terminal-shortcuts.js'
 import { SHORTCUT_BINDINGS, matchShortcut } from '../src/renderer/src/lib/shortcut-registry.js'
@@ -23,14 +22,6 @@ function key(overrides: Partial<KeyboardEvent> = {}): KeyboardEvent {
     ...overrides
   } as KeyboardEvent
 }
-
-describe('Terminal copy-selection source', () => {
-  it('keeps the last non-empty selection when a context-menu focus transition clears xterm selection', () => {
-    expect(terminalSelectionForCopy('live text', 'remembered text')).toBe('live text')
-    expect(terminalSelectionForCopy('', 'remembered text')).toBe('remembered text')
-    expect(terminalSelectionForCopy('', '')).toBe('')
-  })
-})
 
 // TerminalView 的终端作用域接线。键判定发生在 xterm 的 attachCustomKeyEventHandler 回调里，
 // renderToStaticMarkup 不跑 effect、更不会触发 xterm 的键回调——所以这一族曾经只能读源码断言
@@ -53,7 +44,6 @@ describe('terminal 绑定的动作', () => {
     const calls = {
       sentInput: [] as string[],
       searchOpen: [] as boolean[],
-      remembered: [] as string[],
       clipboard: [] as string[],
       cleared: 0
     }
@@ -62,7 +52,6 @@ describe('terminal 绑定的动作', () => {
       kittyKeyboardActive: () => kitty,
       setSearchOpen: (open) => calls.searchOpen.push(open),
       readSelection: () => selection,
-      rememberSelection: (text) => calls.remembered.push(text),
       writeClipboard: (text) => calls.clipboard.push(text),
       clear: () => {
         calls.cleared += 1
@@ -101,26 +90,13 @@ describe('terminal 绑定的动作', () => {
     expect(calls.searchOpen).toEqual([true])
   })
 
-  it('terminal.copy 把当前选区记下来并写进剪贴板', () => {
+  it('terminal.copy 把当前选区写进剪贴板', () => {
     const { calls, handlers } = spyDeps('picked text')
     handlers['terminal.copy']!()
     expect(calls.clipboard).toEqual(['picked text'])
-    // 记住这次选区，右键 Copy 在焦点转移后仍可用（见 terminalSelectionForCopy）。
-    expect(calls.remembered).toEqual(['picked text'])
-  })
-
-  it('terminal.copy 在没选区时不去覆盖记住的那份', () => {
-    // 空选区若也写进 rememberedSelection，就把上一次的可用来源抹掉了。
-    const { calls, handlers } = spyDeps('')
-    handlers['terminal.copy']!()
-    expect(calls.remembered).toEqual([])
   })
 
   it('terminal.copy 在没选区时连剪贴板都不碰——写空串会抹掉用户上一次复制的内容', () => {
-    // 与上一条分开成两个 it，因为它们守的是两个不同的出口：上面那条守「别覆盖记住的那份」，
-    // 这条守「别覆盖用户的剪贴板」。写在同一个 it 里时先失败的那条会让后面成死代码，于是只杀
-    // 剪贴板那一侧的变异读起来像「已经被守住了」（记忆 two-throws-in-one-it-mask-each-other）。
-    //
     // 这条分支为什么可达：xterm 的 `hasSelection()`（纯坐标）与 `getSelection()`（trimRight 之后
     // 的文本）对「有没有选区」判得不一样，在空白处横拖就分岔。用户报的 #610 那句「划词的时候它
     // 自己显示一个 Copy，但那个 Copy 又不成功」正是这一刻，而且它比「没复制成」更糟：剪贴板里
@@ -198,7 +174,6 @@ describe('终端键回调的吞键判定', () => {
       kittyKeyboardActive: () => false,
       setSearchOpen: bump,
       readSelection: () => options.selection ?? '',
-      rememberSelection: bump,
       writeClipboard: bump,
       clear: bump
     })
@@ -261,7 +236,7 @@ describe('终端键回调的吞键判定', () => {
     const outcome = touchesOf(keydown(REGISTRY_COPY_EVENT))
     expect(outcome.swallowed, '没选区时 Ctrl+C 被吞成「复制空串」——用户中断不了跑飞的程序').toBe(false)
     // 连剪贴板都不该碰：吞不吞与做不做是两件事，把空串写进剪贴板会抹掉用户上一次复制的内容。
-    expect(outcome.touches, '没选区时仍去动了剪贴板／选区记忆').toBe(0)
+    expect(outcome.touches, '没选区时仍去动了剪贴板').toBe(0)
   })
 
   it('有选区的 terminal.copy 才认领', () => {
@@ -289,7 +264,7 @@ describe('终端键回调的吞键判定', () => {
     expect(outcome.swallowed, '坐标有区间但文本为空时键被吞掉了——那一刻的 Ctrl+C 是 SIGINT').toBe(
       false
     )
-    expect(outcome.touches, '文本为空却动了剪贴板／选区记忆——上一次复制的内容被抹掉').toBe(0)
+    expect(outcome.touches, '文本为空却动了剪贴板——上一次复制的内容被抹掉').toBe(0)
   })
 
   it('keyup 也吞掉，但动作不再跑第二遍', () => {
@@ -347,7 +322,6 @@ describe('裸 Ctrl+C：有选区复制，没选区发 SIGINT（#610）', () => {
       kittyKeyboardActive: () => false,
       setSearchOpen: bump,
       readSelection: () => selection,
-      rememberSelection: bump,
       writeClipboard: (text) => {
         written.push(text)
         bump()
@@ -393,7 +367,7 @@ describe('裸 Ctrl+C：有选区复制，没选区发 SIGINT（#610）', () => {
     const { run, written } = harness(false)
     const outcome = run(bareCtrlC)
     expect(outcome.swallowed, '没选区的 Ctrl+C 被吞掉了——用户中断不了跑飞的程序').toBe(false)
-    expect(outcome.touches, '没选区时仍去动了剪贴板／选区记忆').toBe(0)
+    expect(outcome.touches, '没选区时仍去动了剪贴板').toBe(0)
     expect(written).toEqual([])
   })
 
@@ -410,7 +384,7 @@ describe('裸 Ctrl+C：有选区复制，没选区发 SIGINT（#610）', () => {
       outcome.swallowed,
       '坐标有区间但文本为空时 Ctrl+C 被吞成「复制空串」——SIGINT 发不出去，且现场无任何报错'
     ).toBe(false)
-    expect(outcome.touches, '文本为空却动了剪贴板／选区记忆').toBe(0)
+    expect(outcome.touches, '文本为空却动了剪贴板').toBe(0)
     expect(written, '往剪贴板写了空串——用户上一次复制的内容被静默抹掉').toEqual([])
   })
 

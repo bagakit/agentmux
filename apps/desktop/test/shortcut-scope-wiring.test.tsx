@@ -219,7 +219,6 @@ const SCOPE_INTERROGATIONS = new Map<string, (ids: readonly string[]) => void>([
         kittyKeyboardActive: () => false,
         setSearchOpen: () => touched.push('setSearchOpen'),
         readSelection: () => 'selected text',
-        rememberSelection: () => touched.push('rememberSelection'),
         writeClipboard: () => touched.push('writeClipboard'),
         clear: () => touched.push('clear')
       })
