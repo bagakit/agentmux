@@ -150,6 +150,48 @@ it('uses one keyboard-readable preview and the same exact-SID menu without selec
   expect(useAppStore.getState().agentFocus).toBe(before.agentFocus); expect(useAppStore.getState().sessions).toBe(before.sessions)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })
+it.each([0, 180])('selects the card without reopening its reader on pointer focus after %i ms of hover', async delay => {
+  const read = vi.spyOn(api.conversation, 'readAgentConversation')
+  const button = card()
+  destination.focus()
+  await pointer(button, 'pointerover')
+  await advance(delay)
+  expect(Boolean(preview())).toBe(delay > 0)
+  expect(read).toHaveBeenCalledTimes(delay ? 1 : 0)
+  // happy-dom does not perform the browser's default focus action after mousedown.
+  const down = { bubbles: true, cancelable: true, pointerType: 'mouse', buttons: 1 }
+  await act(async () => { button.dispatchEvent(new PointerEvent('pointerdown', down)) })
+  expect(preview()).toBeNull()
+  await act(async () => {
+    if (button.dispatchEvent(new MouseEvent('mousedown', down))) button.focus()
+  })
+  expect(document.activeElement).toBe(button)
+  const reopened = Boolean(preview())
+  await act(async () => {
+    button.dispatchEvent(new PointerEvent('pointerup', { ...down, buttons: 0 }))
+    button.dispatchEvent(new MouseEvent('mouseup', { ...down, buttons: 0 }))
+    button.click()
+  })
+  await advance(200)
+  expect(select).toHaveBeenCalledExactlyOnceWith(second, { start: expect.any(Number), eventTimestamp: null })
+  expect(document.activeElement).toBe(destination)
+  expect(reopened).toBe(false)
+  expect(preview()).toBeNull()
+  expect(read).toHaveBeenCalledTimes(delay ? 1 : 0)
+  await act(async () => button.focus())
+  expect(agentInformationPreview.get()?.control?.agentSessionId).toBe(second)
+})
+it.each(['pointercancel', 'pointerup', 'pointerout'])('keeps the next keyboard preview after a press ends with %s without focusing', async end => {
+  const button = card()
+  destination.focus()
+  await act(async () => {
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', buttons: 1 }))
+    button.dispatchEvent(new PointerEvent(end, { bubbles: true, pointerType: 'mouse' }))
+    button.focus()
+  })
+  expect(agentInformationPreview.get()?.control?.agentSessionId).toBe(second)
+  expect(select).not.toHaveBeenCalled()
+})
 it('keeps exact card navigation after dismissing its action menu', async () => {
   await menu(second, true)
   await act(async () => document.querySelector('.focus-context-menu')!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })))

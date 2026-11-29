@@ -417,6 +417,39 @@ it('overview remount never replays a retained relationship highlight as a new re
   expect(requests).toHaveLength(1)
 })
 
+it.each(['pressed', 'released'])('does not turn point selection into reading when metadata arrives with the pointer %s', async phase => {
+  const scene = scenario(24); await loaded(scene)
+  const id = subject('canvas-0'), node = collaborationAgentNode('area-0', id), box = renderedBox(node)
+  const unknown = new Map(scene.agents); unknown.set(id, { ...unknown.get(id)!, context: undefined })
+  const request = vi.fn()
+  await dom.render(graph(scene, null, scene.relations, [], unknown, { onPreviewAgent: request }))
+  await viewport(-box.x * .25 + 20, -box.y * .25 + 20, 520, 300, .25)
+  const point = nodeElement(node)!.querySelector<HTMLButtonElement>('.collaboration-agent__dot')!
+  const mouse = { bubbles: true, cancelable: true, pointerType: 'mouse', view: window }
+  await act(async () => point.dispatchEvent(new PointerEvent('pointerover', mouse)))
+  request.mockClear()
+  await act(async () => {
+    point.dispatchEvent(new PointerEvent('pointerdown', { ...mouse, buttons: 1 }))
+    if (point.dispatchEvent(new MouseEvent('mousedown', { ...mouse, buttons: 1 }))) point.focus()
+  })
+  expect(request).toHaveBeenCalledWith(id)
+  const release = () => act(async () => {
+    point.dispatchEvent(new PointerEvent('pointerup', mouse))
+    point.dispatchEvent(new MouseEvent('mouseup', mouse))
+    point.click()
+  })
+  if (phase === 'released') await release()
+  const schedule = vi.spyOn(agentInformationPreview, 'schedule')
+  await dom.render(graph(scene))
+  expect(document.activeElement).toBe(point)
+  expect(agentInformationPreview.getAll()).toHaveLength(0)
+  expect(schedule).not.toHaveBeenCalled()
+  if (phase === 'pressed') await release()
+  expect(select).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', id })
+  await act(async () => point.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+  expect(agentInformationPreview.get()?.context.id).toBe('canvas-0')
+})
+
 it('keeps the original point and actual focus through first metadata without replaying keyboard-only reading', async () => {
   const scene = scenario(24); await loaded(scene)
   const id = subject('canvas-0'), node = collaborationAgentNode('area-0', id), box = renderedBox(node)
