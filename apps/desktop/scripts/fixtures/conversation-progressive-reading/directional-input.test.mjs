@@ -178,7 +178,7 @@ test('every direction trial fingerprints both the physical return and the later 
 test('a prepared answer must expose an original text fragment inside the unobstructed reading viewport', () => {
   const evaluate = runInNewContext('(' + visiblePassage + ')', { NodeFilter: { SHOW_TEXT: 4 } })
   const original = '段落 12。相邻的原文。'
-  const inspect = ({ top = 30, left = 20, visible = true, text = original, occluded, color = 'rgb(255, 255, 255)' } = {}) => {
+  const inspect = ({ top = 30, left = 20, visible = true, text = original, occluded, rulerBottom = 20, color = 'rgb(255, 255, 255)' } = {}) => {
     const bounds = { top: 20, left: 10, right: 300, bottom: 500 }
     const rect = { top, bottom: top + 16, left, right: left + 150, width: 150, height: 16 }
     const parent = { checkVisibility: options => visible && options.checkOpacity && options.checkVisibilityCSS }
@@ -190,10 +190,13 @@ test('a prepared answer must expose an original text fragment inside the unobstr
         getBoundingClientRect: () => ({ ...rect, toJSON: () => rect }) }),
       elementFromPoint: x => x === left + rect.width * occluded ? {} : parent
     }
-    const feed = { ownerDocument: doc, getBoundingClientRect: () => ({ ...bounds, toJSON: () => bounds }) }
+    const feed = { ownerDocument: doc, getBoundingClientRect: () => ({ ...bounds, toJSON: () => bounds }),
+      querySelector: selector => selector === '.activity-ruler' ? { getBoundingClientRect: () => ({ bottom: rulerBottom }) } : null }
     return evaluate(feed, body, [original])?.passage ?? null
   }
   assert.equal(inspect().text, original)
+  assert.equal(inspect({ top: 118, rulerBottom: 123 }), null, 'The middle is visible but the ruler clips the top of the line')
+  assert.equal(inspect({ top: 123, rulerBottom: 123, color: 'rgb(0, 0, 0)' }).text, original)
   for (const mutation of [{ top: 503 }, { left: -220 }, { top: 499 }, { text: '另一段原文' },
     { visible: false }, { color: 'rgba(255, 255, 255, 0)' }, { occluded: .1 }, { occluded: .5 }, { occluded: .9 }]) {
     assert.equal(inspect(mutation), null, JSON.stringify(mutation))

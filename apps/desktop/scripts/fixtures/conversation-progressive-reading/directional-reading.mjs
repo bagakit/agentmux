@@ -5,12 +5,13 @@ import assert from 'node:assert/strict'
 export function visibleRangeRect(viewport, parent, range) {
   const doc = viewport.ownerDocument
   const bounds = viewport.getBoundingClientRect()
+  const top = Math.max(bounds.top, viewport.querySelector('.activity-ruler')?.getBoundingClientRect().bottom ?? bounds.top)
   const rect = range.getBoundingClientRect()
-  if (!(rect.width > 0 && rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom &&
+  if (!(rect.width > 0 && rect.height > 0 && rect.top >= top && rect.bottom <= bounds.bottom &&
     rect.left >= bounds.left && rect.right <= bounds.right)) return null
   if (!parent?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null
   const style = doc.defaultView.getComputedStyle(parent)
-  if ([style.color, style.webkitTextFillColor].some(value => value === 'transparent' || /, 0\)$/.test(value))) return null
+  if ([style.color, style.webkitTextFillColor].some(value => value === 'transparent' || /^rgba\([^)]*, 0\)$/.test(value))) return null
   const y = (rect.top + rect.bottom) / 2
   return [.1, .5, .9].every(fraction => doc.elementFromPoint(rect.left + rect.width * fraction, y) === parent) ? rect : null
 }
