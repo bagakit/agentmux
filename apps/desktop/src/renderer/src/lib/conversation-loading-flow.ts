@@ -1,4 +1,4 @@
-import { THEME_CHANGE_EVENT } from '@agentmux/client-ui/theme'
+import { observeResolvedTheme } from '@agentmux/client-ui/theme'
 
 const MAX_PIXELS = 800_000
 const FRAME_INTERVAL = 1000 / 30
@@ -95,13 +95,12 @@ export function paintConversationLoadingFlow(canvas: HTMLCanvasElement, clock: {
   const time = gl.getUniformLocation(program, 'u_time')
   const mint = gl.getUniformLocation(program, 'u_mint')
   const light = gl.getUniformLocation(program, 'u_light')
-  const palette = () => {
-    const accent = host.getComputedStyle(canvas).getPropertyValue('--green').trim()
-    const rgb = Number.parseInt(accent.slice(1), 16)
+  // Child workbench windows mirror the root theme but own their drawing surfaces.
+  const disposeTheme = observeResolvedTheme(({ variant, mode }) => {
+    const rgb = Number.parseInt(variant.colors.action.slice(1), 16)
     gl.uniform3f(mint, (rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255)
-    gl.uniform1f(light, canvas.ownerDocument.documentElement.dataset.appearance === 'light' ? 1 : 0)
-  }
-  palette()
+    gl.uniform1f(light, mode === 'light' ? 1 : 0)
+  })
   let frame: number | null = null, nextDraw = 0, lastDraw: number | undefined
   const draw = (now: number) => {
     if (now >= nextDraw - 1) {
@@ -131,12 +130,11 @@ export function paintConversationLoadingFlow(canvas: HTMLCanvasElement, clock: {
   })
   observer.observe(canvas, { box: 'device-pixel-content-box' })
   canvas.addEventListener('webglcontextlost', stop)
-  host.addEventListener(THEME_CHANGE_EVENT, palette)
   return () => {
     stop()
     observer.disconnect()
     canvas.removeEventListener('webglcontextlost', stop)
-    host.removeEventListener(THEME_CHANGE_EVENT, palette)
+    disposeTheme()
     gl.deleteProgram(program)
     gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
