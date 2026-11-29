@@ -23,7 +23,7 @@ import { GoalDelegationOwner } from './goal-delegation-owner.js'
 import { GoalWorkflowReviewOwner } from './goal-workflow-review.js'
 import { GoalDelegationAttentionOwner } from './goal-delegation-attention.js'
 import { GoalStartResponsibilityOwner } from './goal-start-responsibility.js'
-import { GoalResponsibilityOwner } from './goal-responsibility-owner.js'
+import { currentResponsibilityWork, GoalResponsibilityOwner } from './goal-responsibility-owner.js'
 import { GoalPatrolOwner } from './goal-patrol-owner.js'
 import { GoalDispatchInputOwner } from './goal-dispatch-input.js'
 import { goalRoleInputNote } from './goal-role-input.js'
@@ -182,7 +182,13 @@ export function createHostGoals(options: HostAutomationOptions & {
   const reportInbox = createGoalReportInbox(runtime)
   attention = new GoalDelegationAttentionOwner(demands, runtime, delegations, changed, reportInbox)
   starts = new GoalStartResponsibilityOwner(demands, runtime, changed)
-  responsibility = new GoalResponsibilityOwner(demands, runtime, readDelegations, ids => {
+  responsibility = new GoalResponsibilityOwner(demands, runtime, async (goalId, context, purpose) => {
+    if (purpose === 'handoff') return readDelegations(goalId, context)
+    const goal = await get(goalId), work = currentResponsibilityWork(goal)
+    const observations = await Promise.all(work.delegations.map(item => delegations.observeDelegation(goalId, item, context, { actor: person }, goal)))
+    const startObservations = await Promise.all(work.dispatches.filter(start => start.execution === 'finite').map(start => starts.observe(goal, start)))
+    return { responsibility: await responsibility.observe(goal, { ...work, observations, startObservations }) }
+  }, ids => {
     changed(ids)
     for (const id of ids) progress.reconsiderGoalWait(id)
   })

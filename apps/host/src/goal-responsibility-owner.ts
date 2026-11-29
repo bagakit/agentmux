@@ -6,6 +6,7 @@ import { goalResponsibilityBasis, observeGoalExecution, type GoalExecutionFacts,
   type GoalSupervisorObservation } from '@agentmux/core/goal-responsibility'
 import { goalPlanAttemptState, isClosedGoalPlanAttempt } from '@agentmux/demand/goal-plan'
 import { goalSupervisorHost, isGoalSupervisor } from './goal-supervisor-identity.js'
+import { hostGoalPlan } from './goal-projection.js'
 
 export interface GoalResponsibilityRuntime {
   observeGoalAgent(hostId: string, agentSessionId: string): Promise<AgentMuxAgentRuntimeStatus>
@@ -15,6 +16,19 @@ export interface GoalResponsibilityRuntime {
 const key = (hostId: string, id: string) => JSON.stringify([hostId, id])
 const describe = (value: unknown) => value instanceof Error ? value.message : String(value)
 const principal = { kind: 'user' as const, id: 'local-user:' + (process.getuid?.() ?? 'current') }
+
+/** Re-evaluate the same Ticket rule at registration and on the latest durable Goal. */
+export function currentResponsibilityWork(goal: Demand) {
+  const dispatches = goal.dispatches ?? []
+  if (!goal.plan || !goal.delegations?.length) return { delegations: goal.delegations ?? [], dispatches }
+  const plan = hostGoalPlan(goal)
+  const nodes = new Map(plan.planState?.nodes.map(node => [node.id, node]))
+  const delegations = goal.delegations.filter(item => {
+    const node = item.planNodeId ? nodes.get(item.planNodeId) : undefined
+    return !isClosedGoalPlanAttempt(goalPlanAttemptState(node, item.operationId))
+  })
+  return { ...plan, delegations, dispatches }
+}
 
 /** Related original facts + one idle deadline. No polling, task registry, input or Runtime lifecycle. */
 export class GoalResponsibilityOwner {
@@ -26,7 +40,7 @@ export class GoalResponsibilityOwner {
   private readonly versions = new Map<string, string>()
   private readonly observations = new Map<string, GoalResponsibilityObservation>()
   private readonly deadlines = new Map<string, number>()
-  private readonly flights = new Map<string, Promise<void>>()
+  private readonly flights = new Set<string>()
   private readonly dirty = new Set<string>()
   private disposers: Array<() => void> = []
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -35,7 +49,7 @@ export class GoalResponsibilityOwner {
   private revision = -1
   private readonly indexed = new Map<string, () => void>()
   constructor(private readonly demands: DemandStore, private readonly runtime: GoalResponsibilityRuntime,
-    private readonly read: (goalId: string, context: AgentMuxRpcCallContext) => Promise<GoalDelegationResult>,
+    private readonly read: (goalId: string, context: AgentMuxRpcCallContext, purpose: 'refresh' | 'handoff') => Promise<Pick<GoalDelegationResult, 'responsibility'>>,
     private readonly changed: (goalIds: string[]) => void) {}
 
   async start(): Promise<void> {
@@ -62,15 +76,17 @@ export class GoalResponsibilityOwner {
         removals.push(() => { const current = index.get(id)!; current.delete(goalId); if (!current.size) index.delete(id) })
       }
       this.indexed.set(goalId, () => { for (const remove of removals) remove() })
-      const refs = demandExecutionReferences(goal)
       const version = demandResponsibilityScope(goal), changed = this.versions.get(goal.id) !== version
       this.versions.set(goal.id, version)
-      if (goal.status === 'done' || goal.status === 'cancelled' || !refs.length) { this.observations.delete(goal.id); deadlinesChanged = this.deadlines.delete(goal.id) || deadlinesChanged; continue }
+      const work = goal.status === 'done' || goal.status === 'cancelled' ? undefined : currentResponsibilityWork(goal)
+      const refs = work ? demandExecutionReferences(work) : []
+      // A Supervisor can still be managing this Goal after its last Ticket closed.
+      if (!work || !refs.length && !goal.delegations?.length) { this.observations.delete(goal.id); deadlinesChanged = this.deadlines.delete(goal.id) || deadlinesChanged; continue }
       for (const ref of refs) {
         if ('target' in ref) continue // Full qualified records remain in read(); no immediate Host/SID event alias exists.
         add(this.sessions, key(ref.hostId, ref.agentSessionId), goal.id); add(this.runs, key(ref.hostId, ref.runId), goal.id); add(this.hosts, ref.hostId, goal.id)
       }
-      for (const delegation of goal.delegations ?? []) add(this.sources, key(delegation.hostId, delegation.sourceMessageId), goal.id)
+      for (const delegation of work.delegations) add(this.sources, key(delegation.hostId, delegation.sourceMessageId), goal.id)
       if (typeof goal.supervisorSessionId === 'string') add(this.managers, goal.supervisorSessionId, goal.id)
       if (changed) queueMicrotask(() => { void this.refresh(goal.id) })
     }
@@ -90,13 +106,12 @@ export class GoalResponsibilityOwner {
     }
     for (const id of ids) void this.refresh(id)
   }
-  private refresh(goalId: string): Promise<void> {
-    if (this.disposed) return Promise.resolve()
-    const active = this.flights.get(goalId)
-    if (active) { this.dirty.add(goalId); return active }
-    const flight = this.read(goalId, { principal }).then(result => {
-      if (result.responsibility && !this.disposed) this.remember(goalId, result.responsibility)
-    }).catch(error => {
+  private async refresh(goalId: string): Promise<void> {
+    if (this.disposed) return
+    if (this.flights.has(goalId)) { this.dirty.add(goalId); return }
+    this.flights.add(goalId)
+    try { await this.read(goalId, { principal }, 'refresh') }
+    catch (error) {
       if (this.disposed) return
       const original = this.observations.get(goalId)
       if (original) this.remember(goalId, { ...original, executions: original.executions.map(row => {
@@ -105,11 +120,10 @@ export class GoalResponsibilityOwner {
         return { ...retained, phase: 'unknown', alert: 'unknown', reason: 'Reading this original responsibility failed: ' + describe(error) }
       }) })
       this.changed([goalId])
-    }).finally(() => {
+    } finally {
       this.flights.delete(goalId)
       if (this.dirty.delete(goalId) && !this.disposed) queueMicrotask(() => { void this.refresh(goalId) })
-    })
-    this.flights.set(goalId, flight); return flight
+    }
   }
   private remember(goalId: string, value: GoalResponsibilityObservation): void {
     const before = this.observations.get(goalId)
@@ -142,10 +156,10 @@ export class GoalResponsibilityOwner {
     }, Math.max(1, due - Date.now()))
     this.timer.unref?.()
   }
-  async observe(goal: Demand, work: GoalDelegationResult): Promise<GoalResponsibilityObservation> {
-    const now = Date.now(), references = demandExecutionReferences(goal)
+  async observe(goal: Demand, work: Pick<GoalDelegationResult, 'delegations' | 'planState' | 'observations' | 'startObservations'>): Promise<GoalResponsibilityObservation> {
+    const now = Date.now(), references = demandExecutionReferences({ delegations: work.delegations, dispatches: goal.dispatches ?? [] })
     const starts = new Map((work.startObservations ?? []).map(item => [item.operationId, item]))
-    const delegations = new Map((goal.delegations ?? []).map(item => [item.operationId, item]))
+    const delegations = new Map(work.delegations.map(item => [item.operationId, item]))
     const observations = new Map((work.observations ?? []).map(item => [item.operationId, item]))
     const planNodes = new Map(work.planState?.nodes.map(node => [node.id, node]))
     const states = new Map<string, Promise<AgentMuxAgentRuntimeStatus>>()
@@ -201,7 +215,8 @@ export class GoalResponsibilityOwner {
     const progress = latestDemandProgress(goal), indexed = { progress, handoffs: demandHandoffDestinations(goal, progress) }
     const executions = facts.map(fact => observeGoalExecution(goal, fact, now, (unresolved.get(runKey(fact)) ?? 0) > 1, indexed))
     const result = { scope: demandResponsibilityScope(goal), observedAt: now, supervisor, executions }
-    if (!this.disposed) this.remember(goal.id, result)
+    // Explicit reads keep every original binding. Only live work drives automatic progress.
+    if (!this.disposed) this.remember(goal.id, { ...result, executions: executions.filter(row => row.phase !== 'closed') })
     return result
   }
   async progress(goalId: string, input: DemandProgressInput, _context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority): Promise<DemandReceipt> {
@@ -216,7 +231,7 @@ export class GoalResponsibilityOwner {
       if (observed && (observed.session.agentSessionId !== input.execution.agentSessionId || observed.session.run.runId !== input.execution.runId || observed.run.runId !== input.execution.runId)) observed = undefined
     }
     if (input.phase === 'handed-off' && input.handoffExecution) {
-      const target = await this.read(goalId, { principal })
+      const target = await this.read(goalId, { principal }, 'handoff')
       if (!target.responsibility?.executions.some(row => sameDemandExecution(row.execution, input.handoffExecution!) && row.binding === 'confirmed'))
         throw new AgentMuxError('Handoff requires the actual verified target execution. A proposed next Agent is not a handoff.', 'CONTROL_REQUEST_CONFLICT')
     }
