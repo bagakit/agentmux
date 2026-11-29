@@ -8,7 +8,10 @@ import type { NoteLinkTarget } from '@agentmux/core/note-links'
 import type { NoteProvenanceSnapshot } from '@agentmux/core/note-provenance'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { hydrateNoteProvenance } from './note-metadata.js'
-export type NoteFileDocument = { path: string; content: string; revision: string; noteProvenance?: NoteProvenanceSnapshot }
+import { noteBlockContentFingerprint } from './note-provenance.js'
+
+type SavedContent = { content: string; revision: string }
+export type NoteFileDocument = SavedContent & { path: string; noteProvenance?: NoteProvenanceSnapshot; noteEditing?: { baseline?: SavedContent } }
 export type NoteLocation = { workspaceId: string; path: string }
 export type NoteBlock = { blockId: string; content: JSONContent; text: string; list?: { type: string; attrs: Record<string, unknown>; index: number; item?: boolean; itemType?: string; itemAttrs?: Record<string, unknown> } }
 export type NoteSource = { location: NoteLocation; note: NoteDocument; revision: string; blocks: ReadonlyMap<string, NoteBlock>; blockForwardings: readonly NoteBlockForwarding[] }
@@ -31,12 +34,36 @@ export type NoteBlockResolution =
 // Two displays of the same document share parsing; a content/revision change replaces that document.
 const parsedDocuments = new WeakMap<NoteFileDocument, NoteDocumentRead>()
 const indexedDocuments = new WeakMap<NoteDocument, { blocks: ReadonlyMap<string, NoteBlock>; blockForwardings: readonly NoteBlockForwarding[]; references: Omit<NoteBacklink, 'source'>[]; unanchoredReferences: NonNullable<NoteKnowledge['unanchoredReferences']> }>()
+// A draft has a different file hash, even if just one paragraph changed.
+// Reuse only the original, verified baseline already held by the File owner.
+const savedBlocks = new WeakMap<SavedContent, { noteId: string; fingerprints: Map<string, string> }>()
+function draftBaseline(document: NoteFileDocument, metadata: NoteProvenanceSnapshot) {
+  const baseline = document.noteEditing?.baseline
+  if (metadata.status !== 'recorded' || !baseline || baseline.revision !== metadata.revision ||
+      baseline.revision !== document.revision || baseline.content === document.content) return
+  let saved = savedBlocks.get(baseline)
+  if (!saved) {
+    if (fileUploadRevision(new TextEncoder().encode(baseline.content)) !== baseline.revision) return
+    const parsed = readNoteDocument(baseline.content)
+    if (parsed.status !== 'valid') return
+    const fingerprints = new Map<string, string>()
+    function collect(node: JSONContent) {
+      if (node.attrs?.blockId) fingerprints.set(node.attrs.blockId, noteBlockContentFingerprint(node))
+      node.content?.forEach(collect)
+    }
+    collect(parsed.note.content)
+    saved = { noteId: parsed.note.noteId, fingerprints }
+    savedBlocks.set(baseline, saved)
+  }
+  return saved.noteId === metadata.noteId ? saved.fingerprints : undefined
+}
+
 export function parseNoteFile(document: NoteFileDocument): NoteDocumentRead {
   const cached = parsedDocuments.get(document)
   if (cached) return cached
   const parsed = readNoteDocument(document.content)
   const read = parsed.status === 'valid' && document.noteProvenance && document.noteProvenance.resource.path === document.path
-    ? { ...parsed, note: hydrateNoteProvenance(parsed.note, document.noteProvenance, fileUploadRevision(new TextEncoder().encode(document.content))) }
+    ? { ...parsed, note: hydrateNoteProvenance(parsed.note, document.noteProvenance, fileUploadRevision(new TextEncoder().encode(document.content)), draftBaseline(document, document.noteProvenance)) }
     : parsed
   parsedDocuments.set(document, read)
   return read
