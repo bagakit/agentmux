@@ -524,8 +524,7 @@ export function SessionPane({
     state => connectingExecutorId ? sessionPresentationSettings(state)?.executors[connectingExecutorId] : undefined)
   const tabName = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => linkOrigin.tabId ? state.tabs?.[linkOrigin.tabId]?.name : undefined)
   const sourceWorkspaceId = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => linkOrigin.tabId ? state.tabs[linkOrigin.tabId]?.workspaceId : undefined)
-  const moteOwner = useMoteConversationOwner(linkOrigin.workspaceId, linkOrigin.tabId,
-    visible || presentations.some(target => target.visible !== false))
+  const moteOwner = useMoteConversationOwner(linkOrigin.workspaceId, linkOrigin.tabId, observationVisible)
   const moteDialogue = useMoteDialogueView()
   const moteWorkface = useContext(MoteWorkfaceContext)
   const mainSources = useMemo(() => {

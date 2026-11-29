@@ -19,12 +19,13 @@ export function useMoteConversationOwner(workspaceId: string, tabId: string | un
   const facts = useAppStore(useShallow(state => {
     const tab = visible && tabId ? state.tabs[tabId] : undefined
     const topicId = tab?.workspaceId === workspaceId ? tab.topicId : undefined
-    const snapshot = topicId ? publishedTopicDirectory(state.scratchTopicSnapshots[workspaceId]) : undefined
+    if (!topicId) return null
+    const snapshot = publishedTopicDirectory(state.scratchTopicSnapshots[workspaceId])
     return { topicId, scope: snapshot?.scope, topics: snapshot?.topics,
-      workspaces: topicId ? sessionPresentationSettings(state)?.workspaces : undefined,
-      bindings: topicId ? state.spaceZoneBindings : undefined }
+      workspaces: sessionPresentationSettings(state)?.workspaces, bindings: state.spaceZoneBindings }
   }))
   const owner = useMemo(() => {
+    if (!facts) return null
     const workspace = facts.workspaces?.find(item => item.id === workspaceId)
     const topics = workspace && facts.scope === scratchTopicsScope(workspace) ? facts.topics : null
     const topic = topics?.find(item => item.id === facts.topicId)
