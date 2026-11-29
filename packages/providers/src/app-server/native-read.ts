@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { codexNativeReadArgs } from '../codex/launch-options.js'
 import type { NativeProviderError } from '../provider-error.js'
 
 export type AppServerNativeReadContext = {
@@ -62,9 +63,7 @@ export function createAppServerNativeRead(services: {
       if (value === undefined) delete env[name]
       else env[name] = value
     }
-    const child = spawn(context.command, [
-      ...context.args, '-s', 'read-only', '-a', 'never', 'app-server', '--stdio'
-    ], {
+    const child = spawn(context.command, codexNativeReadArgs(context.args), {
       cwd: context.workspacePath, env, detached: true, stdio: ['pipe', 'pipe', 'pipe']
     })
     const pending = new Map<number, { method: ReadMethod; resolve(value: unknown): void; reject(error: unknown): void }>()

@@ -53,3 +53,43 @@ export const CODEX_LAUNCH_OPTIONS = [
     ]
   }
 ] as const
+
+export const codexValueOptions = new Set(['-c', '--config', '--enable', '--disable', '--env', '--remote', '--remote-auth-token-env',
+  '-i', '--image', '-m', '--model', '--local-provider', '-p', '--profile', '-s', '--sandbox',
+  '-C', '--cd', '--add-dir', '-a', '--ask-for-approval'])
+
+export function codexConfigValue(arg: string, next: string | undefined): string | undefined {
+  if (arg === '-c' || arg === '--config') return next
+  if (arg.startsWith('--config=')) return arg.slice('--config='.length)
+  if (arg.startsWith('-c=')) return arg.slice(3)
+  if (arg.startsWith('-c')) return arg.slice(2)
+}
+
+/** Only the private reader replaces policy. Native option values and the literal footer are opaque. */
+export function codexNativeReadArgs(args: readonly string[]): string[] {
+  const result: string[] = []
+  let index = 0
+  for (; index < args.length && args[index] !== '--'; index++) {
+    const arg = args[index]!
+    const next = args[index + 1]
+    if (coupledPermissions.some(({ flag }) => flag === arg)) continue
+    if (arg === '-s' || arg === '-a' || arg === '--sandbox' || arg === '--ask-for-approval') {
+      if (next !== undefined && !next.startsWith('-')) index++
+      continue
+    }
+    if (arg.startsWith('--sandbox=') || arg.startsWith('--ask-for-approval=') || arg.startsWith('-s') || arg.startsWith('-a')) continue
+    const config = codexConfigValue(arg, next)
+    const split = codexValueOptions.has(arg) && next !== undefined
+    if (split) index++
+    if (config !== undefined && config.includes('=')) {
+      const key = config.slice(0, config.indexOf('=')).trim()
+      if (key === 'sandbox_mode' || key === 'approval_policy') continue
+    }
+    result.push(arg)
+    if (split) result.push(next)
+  }
+  // Codex 0.177.4 accepts the root CLI flags but app-server config/read still reports
+  // the configured permissions unless the private configuration layer also pins them.
+  return [...result, '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"',
+    '-s', 'read-only', '-a', 'never', 'app-server', '--stdio', ...args.slice(index)]
+}

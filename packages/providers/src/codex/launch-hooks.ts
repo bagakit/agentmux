@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { parse, type TomlValue } from 'smol-toml'
 
+import { codexConfigValue, codexValueOptions } from './launch-options.js'
 export const CODEX_HOOK_EVENTS = [
   'SessionStart', 'PermissionRequest', 'PreToolUse', 'PostToolUse', 'UserPromptSubmit',
   'SubagentStart', 'SubagentStop', 'Stop', 'Interrupt'
@@ -10,9 +11,6 @@ export const CODEX_HOOK_SOURCE_PATH = '/<session-flags>/config.toml'
 const PERMISSION_TIMEOUT_SECONDS = 600
 const INTERRUPT_TIMEOUT_SECONDS = 3
 type HookGroup = { matcher?: string; hooks: Array<{ type: 'command'; command: string; timeout: number }> }
-const VALUE_OPTIONS = new Set(['-c', '--config', '--enable', '--disable', '--remote', '--remote-auth-token-env',
-  '-i', '--image', '-m', '--model', '--local-provider', '-p', '--profile', '-s', '--sandbox',
-  '-C', '--cd', '--add-dir', '-a', '--ask-for-approval'])
 const SWITCHES = new Set(['--strict-config', '--oss', '--approve-for-me', '--dangerously-bypass-approvals-and-sandbox',
   '--dangerously-bypass-hook-trust', '--yolo', '--worktree', '--search', '--no-alt-screen', '--no-daemon', '-h', '--help', '-V', '--version'])
 
@@ -20,7 +18,7 @@ export function codexOptionBoundary(args: readonly string[]): number {
   for (let index = 0; index < args.length; index++) {
     const token = args[index]!
     if (token === '--') return index
-    if (VALUE_OPTIONS.has(token)) index++
+    if (codexValueOptions.has(token)) index++
   }
   return args.length
 }
@@ -46,7 +44,7 @@ export function codexHookTrustBypassed(args: readonly string[]): boolean {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!
     if (arg === '--') return false
-    if (VALUE_OPTIONS.has(arg)) { index += 1; continue }
+    if (codexValueOptions.has(arg)) { index += 1; continue }
     if (arg === '--dangerously-bypass-hook-trust') return true
     if (unknownOption(arg)) return false
   }
@@ -93,12 +91,11 @@ export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScoped
         const flagIndex = index
         const arg = args[index]!
         if (arg === '--') return { args: [...args], issue: 'The configured Codex argument boundary is opaque; the original arguments were retained.' }
-        const config = arg === '-c' || arg === '--config' ? args[++index]
-          : arg.startsWith('--config=') ? arg.slice('--config='.length)
-          : arg.startsWith('-c') && !arg.startsWith('--') && arg.length > 2 ? arg.slice(2) : undefined
+        const config = codexConfigValue(arg, args[index + 1])
+        if (arg === '-c' || arg === '--config') index++
         if (config === undefined) {
           if (arg === '-c' || arg === '--config') return { args: [...args], issue: 'The configured Codex Hook option has no value; the original arguments were retained.' }
-          if (VALUE_OPTIONS.has(arg)) { index += 1; continue }
+          if (codexValueOptions.has(arg)) { index += 1; continue }
           if (unknownOption(arg)) return { args: [...args], issue: 'A configured Codex option could not be interpreted; the original arguments were retained.' }
           continue
         }
