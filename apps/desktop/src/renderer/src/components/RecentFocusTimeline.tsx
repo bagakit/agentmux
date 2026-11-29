@@ -139,6 +139,7 @@ function useFocusSpeakerResolver(messages: readonly ConversationRecord[], visibl
 
 type LatestInputs = { messages: readonly ConversationRecord[]; loading: boolean; error: Error | null; observationError: Error | null; windowFrozen: boolean; windowIncomplete: boolean; refresh(): Promise<void> }
 const EMPTY_LATEST_INPUTS: LatestInputs = { messages: [], loading: false, error: null, observationError: null, windowFrozen: false, windowIncomplete: false, refresh: async () => {} }
+type PreviewOrigin = { scope: string; runtimeId: string | null | undefined; presentationReference: SessionHistoryReference }
 type NativeWindow = {
   scope: string; reference: SessionHistoryReference | undefined
   port?: ConversationReadApi; runtimeId?: string | null | undefined; presentationReference?: SessionHistoryReference | undefined
@@ -196,10 +197,10 @@ const FocusInputSource = memo(function FocusInputSource({ reference, port, runti
 })
 
 /** Presentation retention of whole accepted frames, never a private native/captured merge. */
-function useFocusInputWindow(control: SessionHistoryReference | undefined, port: ConversationReadApi | undefined, runtimeId: string | null | undefined, presentationReference: SessionHistoryReference | undefined, scope: string, enabled: boolean, historical: boolean, pinned: ConversationRecord | undefined) {
+function useFocusInputWindow(control: SessionHistoryReference | undefined, port: ConversationReadApi | undefined, runtimeId: string | null | undefined, presentationReference: SessionHistoryReference | undefined, scope: string, enabled: boolean, historical: boolean, pinned: ConversationRecord | undefined, pinnedScope: string | undefined) {
   const [window, setWindow] = useState<ReadingWindow>(EMPTY_READING_WINDOW)
   const windowRef = useRef(window); windowRef.current = window
-  const pin = useRef(pinned); pin.current = pinned
+  const pin = useRef(pinnedScope); pin.current = pinnedScope
   const selected = useRef(scope); selected.current = scope
   const active = useRef(enabled); active.current = enabled
   const sizes = useRef(new WeakMap<object, number>())
@@ -232,7 +233,7 @@ function useFocusInputWindow(control: SessionHistoryReference | undefined, port:
       return { nativeCount, capturedCount, workCount, bytes, sourceCount, readerCount }
     }
     let trimmed = windowRef.current.trimmed, count = totals()
-    const protectedFrame = (part: NativeWindow) => part.scope === selected.current || Boolean(pin.current && part.messages.some(message => message.id === pin.current!.id))
+    const protectedFrame = (part: NativeWindow) => part.scope === selected.current || part.scope === pin.current
     // An original frame is indivisible. Release older unselected frames first;
     // the current frame obeys the backend's original record/body bound.
     for (const [key, part] of partitions) {
@@ -265,7 +266,7 @@ function useFocusInputWindow(control: SessionHistoryReference | undefined, port:
     // reader resumes observation through the current connection.
     return [<FocusInputSource key={key} scope={key} active={active} historical={key === scope && historical}
       reference={part.reference} port={active && port ? port : part.port} runtimeId={part.runtimeId}
-      presentationReference={part.presentationReference} pinned={pinned} onChange={admit} />]
+      presentationReference={part.presentationReference} pinned={key === pinnedScope ? pinned : undefined} onChange={admit} />]
   })
   return { ...current, window, readers, observeWork, continueReading: () => void current.earlier?.(), refresh: () => void current.refresh?.() }
 }
@@ -317,7 +318,7 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
   observeWork(reference: SessionHistoryReference, items: readonly AgentTimelineItem[], identity: AgentFocusHistoryIdentity | undefined): void
   lanePath?: string | undefined; laneProject?: string | undefined; laneSummary?: string | null | undefined
   time: FocusTimeFormatters
-  onSelect(id: string, context?: FocusContext): void; onPreview(message: ConversationRecord, target: HTMLElement, interactive: boolean, immediate?: boolean, records?: readonly ConversationRecord[]): void; onDismiss(messageId: string): void
+  onSelect(id: string, context?: FocusContext): void; onPreview(track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean, immediate?: boolean, records?: readonly ConversationRecord[]): void; onDismiss(messageId: string): void
   onInspect(segment: FocusTimeSegment, anchor: HTMLElement): void; onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void; onPresence(key: string, present: boolean): void
 }) {
   const displayPath = usePathDisplay()
@@ -504,9 +505,9 @@ const FocusTimeTrack = memo(function FocusTimeTrack({ track, selected, nativeMes
         return <button key={message.id} type="button" className={`recent-focus__message${multiple ? ' recent-focus__message--group' : ''}`} data-message-id={message.id} data-message-ids={JSON.stringify(records.map(record => record.id))} data-message-raw-ids={JSON.stringify(records.map(record => record.rawId))} data-conversation-item-refs={JSON.stringify(records.map(conversationItemRef))} data-record-count={records.length} data-message-raw-id={message.rawId} data-message-source={message.source.kind} data-message-at={startAt} data-message-through={endAt} data-message-author={multiple ? undefined : speaker.role} data-record-kind={recordKind} data-input-message-id={message.input?.id}
           style={{ left: `${fraction * 100}%` }} data-anchor-fraction={anchorFraction} data-display-fraction={fraction} aria-label={multiple ? `${records.length} conversation records in ${name} ${recordedRange}, including ${recordCounts}. Open recorded messages.` : speaker.nativeCollaboration ? `Native collaboration in ${name} at ${clock(message.recordedAt!)}, from ${described.name}` : speaker.role === 'external' ? `External message in ${name} at ${clock(message.recordedAt!)}, from ${described.name}, channel ${speaker.external?.actor.application.domain ?? 'not recorded'}, conversation ${speaker.external?.externalConversationId ?? 'not recorded'}` : message.role === 'interaction' ? `Recorded interaction in ${name} at ${clock(message.recordedAt!)}` : message.role === 'observation' ? `${COLLECTED_REPLY_TITLE} · ${name} at ${clock(message.recordedAt!)}, author ${speaker.role === 'unknown' ? 'not recorded' : speaker.id}` : speaker.role === 'system' ? `System message in ${name} at ${clock(message.recordedAt!)}, from ${speaker.id}` : speaker.role === 'agent' ? `${message.input ? 'Agent input' : 'Agent reply'} in ${name} at ${clock(message.recordedAt!)}, sender ${speaker.id}` : speaker.role === 'human' ? `Your message in ${name} at ${clock(message.recordedAt!)}` : `Prompt in ${name} at ${clock(message.recordedAt!)}, sender not recorded`}
 
-          onMouseEnter={event => { if (multiple) inspectGroup(event.currentTarget); else onPreview(message, event.currentTarget, false) }} onMouseLeave={() => onDismiss(message.id)}
-          onFocus={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.recent-focus__message-preview'))) { if (multiple) inspectGroup(event.currentTarget, true); else onPreview(message, event.currentTarget, false, true) } }} onBlur={() => onDismiss(message.id)}
-          onClick={event => onPreview(message, event.currentTarget, true, false, multiple ? records : undefined)}>{Math.abs(anchorOffset) > .1 ? <span className="timeline-marker-stem" data-anchor-side={anchorOffset < 0 ? 'left' : 'right'} style={{ left: `calc(50% + ${Math.min(0, anchorOffset)}px)`, width: `${Math.abs(anchorOffset)}px` }} aria-hidden="true" /> : null}{multiple ? <><span className="recent-focus__message-count">{records.length > 99 ? '99+' : records.length}</span>{recordKind !== 'system-message' && recordKind !== 'observation' && recordKind !== 'interaction' ? <span className="recent-focus__message-direction" aria-hidden="true">{recordKind === 'mixed' ? <ThemeConversationMixedIcon size={7} /> : observations ? <ThemeObjectHistoryIcon size={12} /> : replies ? <ThemeConversationOutgoingIcon size={7} /> : <ThemeConversationIncomingIcon size={7} />}</span> : null}</> : <><span className="recent-focus__message-avatar"><ConversationSpeakerAvatar speaker={speaker} name={described.name} channelProfile={described.channelProfile} mote={described.mote} {...(described.providerId ? { providerId: described.providerId } : {})} size={16} /></span>{recordKind !== 'system-message' && recordKind !== 'observation' && recordKind !== 'interaction' ? <span className="recent-focus__message-direction" aria-hidden="true">{replies ? <ThemeConversationOutgoingIcon size={7} /> : <ThemeConversationIncomingIcon size={7} />}</span> : null}</>}</button>
+          onMouseEnter={event => { if (multiple) inspectGroup(event.currentTarget); else onPreview(track, message, event.currentTarget, false) }} onMouseLeave={() => onDismiss(message.id)}
+          onFocus={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.recent-focus__message-preview'))) { if (multiple) inspectGroup(event.currentTarget, true); else onPreview(track, message, event.currentTarget, false, true) } }} onBlur={() => onDismiss(message.id)}
+          onClick={event => onPreview(track, message, event.currentTarget, true, false, multiple ? records : undefined)}>{Math.abs(anchorOffset) > .1 ? <span className="timeline-marker-stem" data-anchor-side={anchorOffset < 0 ? 'left' : 'right'} style={{ left: `calc(50% + ${Math.min(0, anchorOffset)}px)`, width: `${Math.abs(anchorOffset)}px` }} aria-hidden="true" /> : null}{multiple ? <><span className="recent-focus__message-count">{records.length > 99 ? '99+' : records.length}</span>{recordKind !== 'system-message' && recordKind !== 'observation' && recordKind !== 'interaction' ? <span className="recent-focus__message-direction" aria-hidden="true">{recordKind === 'mixed' ? <ThemeConversationMixedIcon size={7} /> : observations ? <ThemeObjectHistoryIcon size={12} /> : replies ? <ThemeConversationOutgoingIcon size={7} /> : <ThemeConversationIncomingIcon size={7} />}</span> : null}</> : <><span className="recent-focus__message-avatar"><ConversationSpeakerAvatar speaker={speaker} name={described.name} channelProfile={described.channelProfile} mote={described.mote} {...(described.providerId ? { providerId: described.providerId } : {})} size={16} /></span>{recordKind !== 'system-message' && recordKind !== 'observation' && recordKind !== 'interaction' ? <span className="recent-focus__message-direction" aria-hidden="true">{replies ? <ThemeConversationOutgoingIcon size={7} /> : <ThemeConversationIncomingIcon size={7} />}</span> : null}</>}</button>
       })}
     </div>
   </div>
@@ -525,7 +526,7 @@ const FocusTimeProject = memo(function FocusTimeProject({ project, registered, c
   window: FocusTimeWindow; now: number; scaleWidth: number
   lanesByContext: ReadonlyMap<string, FocusProjectLane>
   time: FocusTimeFormatters
-  onSelect(id: string, context?: FocusContext): void; onPreview(message: ConversationRecord, target: HTMLElement, interactive: boolean, immediate?: boolean, records?: readonly ConversationRecord[]): void
+  onSelect(id: string, context?: FocusContext): void; onPreview(track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean, immediate?: boolean, records?: readonly ConversationRecord[]): void
   onDismiss(id: string): void; onInspect(segment: FocusTimeSegment, anchor: HTMLElement): void
   onInspectWork(segment: FocusWorkInterval, track: FocusTimelineTrack, anchor: HTMLElement): void
 }) {
@@ -680,7 +681,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const readerOpenRef = useRef(readerOpen); readerOpenRef.current = readerOpen
   const [earlier, setEarlier] = useState(false)
   const previewFocusIntent = useRef(false)
-  const [preview, setPreview] = useState<{ message: ConversationRecord | undefined; interactive: boolean; anchor: HTMLElement; initialBounds?: DOMRect | undefined; records?: readonly ConversationRecord[] | undefined; event?: FocusTimelineEventFacts; eventKey?: string; eventTrack?: string; recipient?: Pick<FocusContext, 'id' | 'hostId'> | undefined } | null>(null)
+  const [preview, setPreview] = useState<{ message: ConversationRecord | undefined; interactive: boolean; anchor: HTMLElement; initialBounds?: DOMRect | undefined; records?: readonly ConversationRecord[] | undefined; event?: FocusTimelineEventFacts; eventKey?: string; eventTrack?: string; origin?: PreviewOrigin | undefined } | null>(null)
   const previewRef = useRef(preview); previewRef.current = preview
   const previewTimers = useRef<{ open?: ReturnType<typeof setTimeout>; close?: ReturnType<typeof setTimeout>; messageId?: string; eventTrack?: string }>({})
   const cancelPreviewIntent = useCallback(() => {
@@ -861,11 +862,11 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   useEffect(() => {
     cancelPreviewIntent()
     const inspected = previewRef.current
-    const context = contexts.find(item => item.id === currentSessionId && (!inspected?.recipient || item.hostId === inspected.recipient.hostId))
+    const context = contexts.find(item => item.id === currentSessionId && (!inspected?.origin || item.hostId === inspected.origin.presentationReference.hostId))
     const selected = context?.access ? context.access.session : currentSessionId ? sessionPresentationById(useAppStore.getState().sessions).get(currentSessionId) : undefined
     // An explicit return must retain the original body and any unavailable diagnosis.
-    const returningToOriginal = inspected?.interactive && (inspected.recipient
-      ? inspected.recipient.id === currentSessionId && inspected.recipient.hostId === context?.hostId
+    const returningToOriginal = inspected?.interactive && (inspected.origin
+      ? inspected.origin.presentationReference.agentSessionId === currentSessionId && inspected.origin.presentationReference.hostId === context?.hostId
       : inspected.message?.agentSessionId === (context?.access?.conversationReference?.agentSessionId ?? context?.control?.agentSessionId ?? currentSessionId) &&
         selected?.kind === 'agent' && inspected.message.executionHostId === selected.control.hostId)
     if (currentSessionId !== null && observedFocusSession.current !== currentSessionId && !returningToOriginal) { setPreview(null); setReaderOpen(false) }
@@ -884,10 +885,10 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const historical = earlier || readonlyReading
   // The viewport filters a bounded snapshot; it is not another reading intent.
   const readingScope = JSON.stringify([inputKey, access?.identity.runtimeId, inputReference?.hostId, inputReference?.agentSessionId, inputControl?.run.runId])
-  const nativeWindow = useFocusInputWindow(inputReference, access ? access.conversationPort : api.conversation, access?.identity.runtimeId, presentationReference, readingScope, readingEnabled, historical, preview?.message)
+  const nativeWindow = useFocusInputWindow(inputReference, access ? access.conversationPort : api.conversation, access?.identity.runtimeId, presentationReference, readingScope, readingEnabled, historical, preview?.message, preview?.origin?.scope)
   const latest = nativeWindow.latest ?? EMPTY_LATEST_INPUTS
   const readSources = useMemo(() => [...nativeWindow.window.partitions.values()].filter(part => part.reference && (part.page || part.timeline || part.work)).map(part => ({
-    reference: part.presentationReference ?? part.reference!, originalReference: part.reference!, messages: part.messages, conversationRead: !!(part.page || part.timeline), work: part.work, capturedError: part.capturedError
+    scope: part.scope, runtimeId: part.runtimeId, reference: part.presentationReference ?? part.reference!, originalReference: part.reference!, messages: part.messages, conversationRead: !!(part.page || part.timeline), work: part.work, capturedError: part.capturedError
   })), [nativeWindow.window.partitions])
   const readMessagesByReference = useMemo(() => {
     const result = new Map<string, readonly ConversationRecord[]>()
@@ -911,15 +912,16 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
 
   const inputNativeSource = inputMessages.find(item => item.source.kind === 'native')?.source
   const sourceIdentity = inputNativeSource?.kind === 'native' ? JSON.stringify([inputNativeSource.providerId, inputNativeSource.nativeSessionId]) : undefined
-  const observedNativeSource = useRef<{ reference: string; source: string } | undefined>(undefined)
+  const observedNativeSource = useRef<{ scope: string; source: string } | undefined>(undefined)
   useEffect(() => {
-    if (!sourceIdentity || !inputReference) return
-    const reference = focusContextIdentityKey(inputReference.hostId, inputReference.agentSessionId)
-    if (observedNativeSource.current?.reference === reference && observedNativeSource.current.source !== sourceIdentity) {
-      cancelPreviewIntent(); setPreview(current => current?.message?.agentSessionId !== inputReference.agentSessionId ? current : readerOpenRef.current && current?.interactive ? { ...current, message: undefined } : null)
+    if (!sourceIdentity) return
+    if (observedNativeSource.current?.scope === readingScope && observedNativeSource.current.source !== sourceIdentity) {
+      cancelPreviewIntent()
+      setPreview(current => current?.origin?.scope !== readingScope ? current
+        : readerOpenRef.current && current.interactive ? { ...current, message: undefined, origin: undefined } : null)
     }
-    observedNativeSource.current = { reference, source: sourceIdentity }
-  }, [sourceIdentity, inputReference?.hostId, inputReference?.agentSessionId, cancelPreviewIntent])
+    observedNativeSource.current = { scope: readingScope, source: sourceIdentity }
+  }, [sourceIdentity, readingScope, cancelPreviewIntent])
   useEffect(() => {
     if (!documentVisible) { setObservation(null); setWorkObservation(null); previewFocusIntent.current = false; cancelPreviewIntent(); setPreview(current => current?.interactive ? current : null) }
     if (mode === 'collapsed') { cancelPreviewIntent(); setPreview(null); setObservation(null); setWorkObservation(null); setReaderOpen(false); setReadingKey(null); setEarlier(false) }
@@ -1006,20 +1008,25 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     return readInputTracks.filter(source => source.messages.some(message => message.recordedAt !== undefined && Number.isFinite(message.recordedAt) && message.recordedAt >= range.start && message.recordedAt <= recordedThrough) || source.work?.items.some(item => item.createdAt <= Math.min(now, range.end)))
   }, [readInputTracks, range, now])
   const previewTargets = useRef({ readSources, contexts, selectContext }); previewTargets.current = { readSources, contexts, selectContext }
-  const inspectMessage = useCallback((message: ConversationRecord, target: HTMLElement, interactive: boolean, immediate = false, records?: readonly ConversationRecord[]) => {
+  const inspectMessage = useCallback((track: FocusTimelineTrack, message: ConversationRecord, target: HTMLElement, interactive: boolean, immediate = false, records?: readonly ConversationRecord[]) => {
     cancelPreviewIntent()
     if (!interactive && previewRef.current?.interactive) return
+    // Capture the marker's address before a delayed hover or recipient selection
+    // can replace it. The preview must not retain a reader or its entire frame.
+    const hostId = track.current?.hostId ?? track.inputReference?.hostId ?? track.identity?.hostId
+    const source = previewTargets.current.readSources.find(item => item.conversationRead && item.reference.hostId === hostId &&
+      item.reference.agentSessionId === track.sessionId && item.originalReference.agentSessionId === message.agentSessionId &&
+      (!message.executionHostId || message.executionHostId === item.originalReference.hostId))
+    const origin = source && { scope: source.scope, runtimeId: source.runtimeId, presentationReference: source.reference }
     const open = () => {
       if (!target.isConnected || target.closest('[inert]') || document.visibilityState === 'hidden') return
-      const { readSources, contexts, selectContext } = previewTargets.current
+      const { contexts, selectContext } = previewTargets.current
       previewFocusIntent.current = interactive
       // Resolve the original presentation of the record's recipient, never its author or a same-ID Host.
-      const source = interactive ? readSources.find(source => source.messages.includes(message)) : undefined
-      const recipient = source && contexts.find(context => context.hostId === source.reference.hostId && context.id === source.reference.agentSessionId)
+      const recipient = interactive && origin && contexts.find(context => context.hostId === origin.presentationReference.hostId && context.id === origin.presentationReference.agentSessionId)
       // Selecting the recipient can replace this marker in the same commit.
       const initialBounds = recipient ? target.getBoundingClientRect() : undefined
-      setPreview(current => !interactive && current?.interactive ? current : { message, interactive, anchor: target, initialBounds, records,
-        ...(recipient ? { recipient: { id: recipient.id, hostId: recipient.hostId } } : {}) })
+      setPreview(current => !interactive && current?.interactive ? current : { message, interactive, anchor: target, initialBounds, records, origin })
       if (recipient) selectContext(recipient.id, recipient)
     }
     if (interactive || immediate) open()
@@ -1108,8 +1115,8 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
   const position = focusTimePosition(now, range)
   const previewRecordStart = preview?.records ? Math.min(...preview.records.map(record => record.recordedAt!)) : undefined
   const previewRecordEnd = preview?.records ? Math.max(...preview.records.map(record => record.recordedAt!)) : undefined
-  const previewPartition = preview?.message ? [...nativeWindow.window.partitions.values()].find(part => part.messages.includes(preview.message!)) : undefined
-  const previewContext = preview?.message ? contexts.find(context => context.id === (previewPartition?.presentationReference?.agentSessionId ?? preview.message!.agentSessionId) && context.hostId === (previewPartition?.presentationReference?.hostId ?? preview.message!.executionHostId)) : inputContext
+  const previewReference = preview?.origin?.presentationReference
+  const previewContext = preview?.message ? contexts.find(context => context.id === (previewReference?.agentSessionId ?? preview.message!.agentSessionId) && context.hostId === (previewReference?.hostId ?? preview.message!.executionHostId)) : inputContext
   const inputName = inputContext?.name ?? listedSources.find(choice => choice.id === inputKey)?.name
   const previewSpeaker = preview?.message ? preview.message.speaker : undefined
   const senderId = previewSpeaker?.role === 'agent' ? previewSpeaker.id : undefined
@@ -1220,7 +1227,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         error: !inputReference ? null : historical ? [nativeWindow.error, nativeWindow.capturedError].filter(Boolean).join(' ') || null : latest.error ? presentError(latest.error) : null,
         canContinue: !!inputReference && (!historical || nativeWindow.page?.nextCursor !== null || nativeWindow.capturedCursor !== null),
         onContext: (id: string) => { setReadingKey(id); setEarlier(false) },
-        onMessage: (message: ConversationRecord) => setPreview(current => current ? { ...current, message } : current),
+        onMessage: (message: ConversationRecord) => setPreview(current => current ? { ...current, message, origin: presentationReference && { scope: readingScope, runtimeId: access?.identity.runtimeId, presentationReference } } : current),
         onContinue: () => { if (!historical) setEarlier(true); else nativeWindow.continueReading() },
         onRefresh: () => {
           if (!inputSource) {
