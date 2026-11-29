@@ -9650,7 +9650,9 @@ export class AgentMuxClient {
               claimsAbsent: async () => {
                 if (await this.inspectAgentPromptSubmission(deliveryKey)) return false
                 const retry = saved.control.retry
-                if (!retry) return !await this.inspectAgentPromptSubmission(key)
+                // Only this claim lease and journal lock cover the absence just observed.
+                // A resumed delivery still has to exclude a claim on its original Run.
+                if (!retry) return isDeepStrictEqual(deliveryKey, key) || !await this.inspectAgentPromptSubmission(key)
                 const prior = await this.inspectAgentPromptSubmission(retry.previousKey)
                 return prior?.admission?.inputDispatch?.gateId === retry.previousGateId &&
                   prior.admission.inputDispatch.ref.waitGeneration === retry.previousWaitGeneration &&
