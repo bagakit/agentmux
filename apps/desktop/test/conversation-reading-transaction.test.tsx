@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+/// <reference lib="es2024.promise" />
 import { access, rm, writeFile } from 'node:fs/promises'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -66,6 +67,41 @@ function anchorOf(view: ReturnType<typeof useConversationView>) {
   const record = view.snapshot!.units.flatMap(unit => unit.records)[0]!
   return { record: record.reference!, revision: record.revision, frontier: view.snapshot!.window.checkpoint }
 }
+it('finishes the original Session check after a timeline read before removing its Store', async () => {
+  const f = await nativeHistoryFixture('claude', transcript('Original retained body'))
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), disposed = Promise.withResolvers<void>()
+  const load = f.store.loadTimeline.bind(f.store)
+  vi.spyOn(f.store, 'loadTimeline').mockImplementationOnce(async id => {
+    const value = await load(id)
+    entered.resolve()
+    await release.promise
+    return value
+  })
+  const dispose = f.client.dispose.bind(f.client)
+  vi.spyOn(f.client, 'dispose').mockImplementation(async () => { await dispose(); disposed.resolve() })
+  const removal = vi.fn(rm)
+  const pending = f.client.sessionTimeline(f.session.agentSessionId)
+  let closing: Promise<void> | undefined
+  try {
+    await entered.promise
+    closing = f.close(removal)
+    await disposed.promise
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(removal).not.toHaveBeenCalled()
+    const check = vi.spyOn(f.store, 'readRecordDeletion')
+    release.resolve()
+    await expect(pending).resolves.toMatchObject({ sourceHostId: f.session.hostId })
+    await closing
+    expect(removal).toHaveBeenCalledExactlyOnceWith(f.root, { recursive: true, force: true })
+    expect(check).toHaveBeenCalledBefore(removal)
+    await expect(access(f.root)).rejects.toHaveProperty('code', 'ENOENT')
+  } finally {
+    release.resolve()
+    await Promise.allSettled([pending, closing ?? f.close()])
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
 it('drains the original SQLite operation of a derived client before deleting the private history fixture', async () => {
   const f = await nativeHistoryFixture('claude', transcript('Original retained body'))
   const derived = f.createClient(() => new AgentMuxClient({ store: f.store }))

@@ -4,14 +4,15 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
-const owners = ['packages/client-ui/src/lib/use-conversation-view.ts', 'packages/client-ui/src/lib/use-conversation-record-layout.ts', 'packages/client-ui/src/components/ConversationView.tsx']
+const owners = ['packages/client-ui/src/lib/use-conversation-view.ts', 'packages/client-ui/src/lib/use-conversation-record-layout.ts', 'packages/client-ui/src/components/ConversationView.tsx', 'packages/core/test/fixtures/native-history-session.ts']
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-reading-transaction', plugins: [...base.plugins ?? [], {
   name: 'original-reading-transaction-proof', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
     if (!owners.includes(path)) return
     const mutation = process.env.AGENTMUX_TRANSACTION_MUTATION
     const edits: Record<string, [string, string, string]> = {
-      'hide-held-failure': [owners[0]!, 'current.held && sourceError ?', 'false ?'],
+      'hide-held-failure': [owners[0]!, 'if (current.held && sourceError) {', 'if (false) {'],
+      'drop-record-drain': [owners[3]!, 'trackIo(readRecord(agentSessionId, read))', 'readRecord(agentSessionId, read)'],
       'mixed-metadata': [owners[0]!, '            newerAvailable: kind ===', '            historical: current.historical, newerAvailable: kind ==='],
       'lose-held-intent': [owners[0]!, 'beforeCommit.current?.(frame.snapshot, frame.operation,', "beforeCommit.current?.(frame.snapshot, 'changes',"],
       'resume-overwrites-intent': [owners[0]!, "(kind === 'resume' || kind === 'changes') && current.pending?.snapshot.window.id", "kind === 'changes' && current.pending?.snapshot.window.id"],
