@@ -3,13 +3,17 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AppConfig, RuntimeEvent, RuntimeSnapshot, SessionSnapshot, SessionStatus } from '../src/shared/contracts'
-import type { AgentMuxAgentSession } from '@agentmux/core'
+import { webcrypto } from 'node:crypto'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { ipcResult } from '../src/shared/ipc-result'
+import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
+import { historySourcesReader, providerCatalogReader } from './helpers/startup-observation-api-fixture'
+import type { AppConfig, DesktopAgentSessionDisplay, RuntimeEvent, RuntimeSnapshot, SessionSnapshot, SessionStatus } from '../src/shared/contracts'
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false))
 const bridge = vi.hoisted(() => ({
   listeners: new Map<string, Set<(...args: unknown[]) => void>>(),
-  handlers: new Map<string, () => unknown>(),
+  handlers: new Map<string, (...args: unknown[]) => unknown>(),
   calls: [] as string[]
 }))
 // The real preload, API, Store and mounted component remain intact; only Electron's IPC transport is private.
@@ -17,17 +21,18 @@ vi.mock('electron', () => ({
   contextBridge: { exposeInMainWorld: (name: string, api: unknown) => Object.assign(window, { [name]: api }) },
   webFrame: { getZoomFactor: () => 1 },
   ipcRenderer: {
-    async invoke(channel: string) {
+    async invoke(channel: string, ...args: unknown[]) {
       bridge.calls.push(channel)
       const handler = bridge.handlers.get(channel)
       if (!handler) throw new Error(`Unexpected private IPC call: ${channel}`)
-      return await handler()
+      return await handler(...args)
     },
     on(channel: string, listener: (...args: unknown[]) => void) {
       const listeners = bridge.listeners.get(channel) ?? new Set()
       listeners.add(listener); bridge.listeners.set(channel, listeners)
     },
     off: (channel: string, listener: (...args: unknown[]) => void) => bridge.listeners.get(channel)?.delete(listener),
+    removeListener: (channel: string, listener: (...args: unknown[]) => void) => bridge.listeners.get(channel)?.delete(listener),
     send: vi.fn()
   }
 }))
@@ -35,6 +40,7 @@ import '../src/preload/index'
 import { ProjectActivity } from '../src/renderer/src/components/ProjectActivity'
 import { SESSION_EVENT_CHANNEL } from '../src/shared/contracts'
 import { prepareRendererUpdate, useAppStore } from '../src/renderer/src/store'
+import { desktopUserDocument } from '../src/renderer/src/lib/desktop-user-state'
 
 const initial = useAppStore.getState()
 const config: AppConfig = {
@@ -63,17 +69,29 @@ function Activity() {
 async function mount(status: SessionStatus = { state: 'working', source: 'native-hook', observedAt: 1000 }) {
   const sessions = ids.map(agent)
   sessions[0]!.status = status
-  const snapshot: RuntimeSnapshot = { sessions, timelines: {}, recoveryCandidates: [] }
+  const snapshot: RuntimeSnapshot = { sessions, recoveryCandidates: [] }
   bridge.handlers.set('config:get', () => config)
-  bridge.handlers.set('providers:list', () => [])
+  const providers = providerCatalogReader()
+  const history = historySourcesReader(ids.map(agentSessionId => ({ hostId: 'local', agentSessionId, state: 'active' })))
+  bridge.handlers.set('providers:list', options => options ? providers({ observation: true }) : providers())
+  bridge.handlers.set('sessions:historySources', options => options ? history({ observation: true }) : history())
+  bridge.handlers.set('sessions:syncRuntimeBindings', () => [])
+  bridge.handlers.set('sessions:endpointWarnings', () => [])
+  bridge.handlers.set('sessions:timelineBodyDemand', input => (input as { generation: number } | null)?.generation ?? null)
+  bridge.handlers.set('sessions:nameMetadata', () => ({ sessionNameMetadata: [] }))
+  bridge.handlers.set('ui:spatialLinksReady', () => undefined)
+  bridge.handlers.set('notesStorage:inspect', () => ({ directory: _hygiene_fixturePath('notes'),
+    catalogPath: _hygiene_fixturePath('notes/notebooks.json'), resourceChanges: [], directoryChanges: [], operation: null }))
   bridge.handlers.set('demands:list', () => [])
   bridge.handlers.set('sessions:snapshot', () => structuredClone(snapshot))
   bridge.handlers.set('ui:requestStorageFlush', () => undefined)
   dispose = await useAppStore.getState().initialize()
+  await vi.waitFor(() => expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(ids))
   expect(useAppStore.getState().loading).toBe(false)
   expect(useAppStore.getState().error).toBeNull()
-  expect(bridge.calls).toEqual(['config:get', 'sessions:snapshot', 'providers:list', 'demands:list'])
-  expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(ids)
+  expect(useAppStore.persist.hasHydrated()).toBe(true)
+  expect(useAppStore.getState().workbenchSaveWarning).toBeNull()
+  expect(bridge.calls.filter(channel => channel === 'sessions:snapshot')).toHaveLength(1)
   container = document.createElement('div'); document.body.append(container)
   root = createRoot(container)
   await act(async () => root!.render(<Activity />))
@@ -87,7 +105,7 @@ function statusEvent(change: Partial<Extract<RuntimeEvent['event'], { type: 'age
   return { type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId: ids[0]!,
     state: 'working', evidence: { source: 'native-hook', observedAt: 1000, run: { runId: `run-${ids[0]}` } }, ...change } }
 }
-function sessionEvent(change: Partial<AgentMuxAgentSession> = {}): RuntimeEvent {
+function sessionEvent(change: Partial<DesktopAgentSessionDisplay> = {}): RuntimeEvent {
   return { type: 'core', hostId: 'local', event: { type: 'agent-session', session: {
     kind: 'agent', agentSessionId: ids[0]!, providerId: 'codex', executorId: 'private', hostId: 'local',
     workspacePath: _hygiene_fixturePath("private/projection"), createdAt: 1, updatedAt: 1000,
@@ -95,18 +113,24 @@ function sessionEvent(change: Partial<AgentMuxAgentSession> = {}): RuntimeEvent 
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: 1000 }, ...change
   } } }
 }
-function resetMeasuredWork() {
-  // Drain the already-admitted startup state using its actual owner before counting semantic work.
-  prepareRendererUpdate()
+async function resetMeasuredWork() {
+  // A reload checkpoint forces a native write even when nothing has changed. Prove that
+  // path is live before measuring, then only drain writes admitted by the events.
+  const beforeCheckpoint = bridge.calls.length
+  await prepareRendererUpdate()
+  expect(bridge.calls.slice(beforeCheckpoint)).toContain('ui:writeWorkbenchState')
+  const start = bridge.calls.length
   commits = 0; collectionChanges = 0
   const encoding = vi.spyOn(JSON, 'stringify')
   const writes = vi.spyOn(window.localStorage, 'setItem')
-  return () => {
-    prepareRendererUpdate()
+  return async () => {
+    await desktopUserDocument.persistent.flush()
     const persistedEncoding = encoding.mock.calls.filter(([value]) => value && typeof value === 'object' &&
-      'state' in value && value.state && typeof value.state === 'object' && 'restoredWorkbench' in value.state)
+      'state' in value && value.state && typeof value.state === 'object' &&
+      ('restoredWorkbench' in value.state || 'inputQueueDelta' in value))
     expect(persistedEncoding).toHaveLength(0)
     expect(writes).not.toHaveBeenCalled()
+    expect(bridge.calls.slice(start)).not.toContain('ui:writeWorkbenchState')
     encoding.mockRestore(); writes.mockRestore()
   }
 }
@@ -130,10 +154,20 @@ function currentAgent() {
   return item
 }
 beforeEach(() => {
+  vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   bridge.calls.length = 0; bridge.handlers.clear(); bridge.listeners.clear(); window.localStorage.clear()
-  useAppStore.setState({ ...initial, loading: true }, true)
-  vi.spyOn(useAppStore.persist, 'hasHydrated').mockReturnValue(true)
+  const user = testWorkbenchUserState()
+  const spatial = new AgentMuxSpatialStateStore(user.path + '.spatial')
+  bridge.handlers.set('spatial:read', () => spatial.read())
+  bridge.handlers.set('spatial:commit', input => ipcResult(() => spatial.commit(input as Parameters<typeof spatial.commit>[0])))
+  bridge.handlers.set('spatial:retainLabels', values => spatial.retainDisplayLabels(values as Parameters<typeof spatial.retainDisplayLabels>[0]))
+  bridge.handlers.set('ui:readWorkbenchState', () => user.read())
+  bridge.handlers.set('ui:importWorkbenchState', value => user.importIfAbsent(value as string))
+  bridge.handlers.set('ui:writeWorkbenchState', async input => {
+    const { value, writeRevision } = input as { value: string; writeRevision: number }
+    return { ...await user.write(value), writeRevision }
+  })
   commits = 0; collectionChanges = 0
 })
 afterEach(async () => {
@@ -142,7 +176,11 @@ afterEach(async () => {
   root = undefined; container?.remove(); container = undefined
   dispose?.(); dispose = undefined
   expect(bridge.listeners.get(SESSION_EVENT_CHANNEL)?.size).toBe(0)
-  useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  useAppStore.setState(initial, true)
+  await desktopUserDocument.persistent.flush()
+  vi.restoreAllMocks(); vi.unstubAllGlobals()
+  // An unexpected launch, recovery or input may be caught and reported by the Store.
+  expect(bridge.calls.filter(channel => !bridge.handlers.has(channel))).toEqual([])
 })
 
 it('rejects old Run, stale and foreign-host events without waking the mounted activity', async () => {
@@ -206,7 +244,7 @@ it('keeps disconnected Run projection untouched despite a newer valid Hook', asy
 
 it('rejects old AgentSession snapshots and unproven Run replacement without collection or mounted work', async () => {
   await mount()
-  const finishStorageControl = resetMeasuredWork(), before = useAppStore.getState()
+  const finishStorageControl = await resetMeasuredWork(), before = useAppStore.getState()
   for (let i = 0; i < 8; i++) {
     await emit(sessionEvent({ updatedAt: 999 }))
     await emit(sessionEvent({ updatedAt: 2000 + i, run: { runId: 'unproven-new-run' }, retiredRuns: [] }))
@@ -215,7 +253,7 @@ it('rejects old AgentSession snapshots and unproven Run replacement without coll
   expect(useAppStore.getState().sessions).toBe(before.sessions)
   expectUnrelatedUnchanged(before.sessions)
   expect({ collectionChanges, commits }).toEqual({ collectionChanges: 0, commits: 0 })
-  finishStorageControl()
+  await finishStorageControl()
 })
 
 it('repeated accepted AgentSession facts preserve references, notifications and persistent writer control', async () => {
@@ -225,18 +263,18 @@ it('repeated accepted AgentSession facts preserve references, notifications and 
   const event = sessionEvent({ turnUsage: usage })
   await emit(event)
   expect(currentAgent().turnUsage).toEqual(usage)
-  const finishStorageControl = resetMeasuredWork(), before = useAppStore.getState()
+  const finishStorageControl = await resetMeasuredWork(), before = useAppStore.getState()
   for (let i = 0; i < 8; i++) await emit(structuredClone(event))
   expect(useAppStore.getState()).toBe(before)
   expect(useAppStore.getState().sessions).toBe(before.sessions)
   expectUnrelatedUnchanged(before.sessions)
   expect({ collectionChanges, commits }).toEqual({ collectionChanges: 0, commits: 0 })
-  finishStorageControl()
+  await finishStorageControl()
 })
 
 it('same-clock real metadata changes and deletion replace only their related AgentSession', async () => {
   await mount(); await emit(sessionEvent())
-  const finishStorageControl = resetMeasuredWork(), before = useAppStore.getState().sessions
+  const finishStorageControl = await resetMeasuredWork(), before = useAppStore.getState().sessions
   const capability = { state: 'unknown' as const, mode: 'degraded' as const, reason: 'handshake-timeout' as const,
     run: { runId: `run-${ids[0]}` }, observedAt: 1000 }
   await emit(sessionEvent({ terminalCapability: capability }))
@@ -252,12 +290,12 @@ it('same-clock real metadata changes and deletion replace only their related Age
   expect(useAppStore.getState().sessions[0]!.status).toBe(before[0]!.status)
   expectUnrelatedUnchanged(before)
   expect({ collectionChanges, commits }).toEqual({ collectionChanges: 2, commits: 2 })
-  finishStorageControl()
+  await finishStorageControl()
 })
 
 it('proven AgentSession Run takeover and a newer clock remain reachable with unrelated items intact', async () => {
   await mount(); await emit(sessionEvent())
-  const finishStorageControl = resetMeasuredWork(), before = useAppStore.getState().sessions
+  const finishStorageControl = await resetMeasuredWork(), before = useAppStore.getState().sessions
   const oldRun = { ...before[0]!.control.run }, nextRun = { runId: 'proven-next-run' }
   await emit(sessionEvent({ updatedAt: 1001, run: nextRun, retiredRuns: [oldRun] }))
   const resumed = currentAgent()
@@ -274,6 +312,5 @@ it('proven AgentSession Run takeover and a newer clock remain reachable with unr
   expectUnrelatedUnchanged(before)
   expect({ collectionChanges, commits }).toEqual({ collectionChanges: 2, commits: 2 })
   // No input/recovery transport is admitted by a pure snapshot observation.
-  expect(bridge.calls.filter(channel => /^sessions:(write|paste|send|resume|reattach|stop)/.test(channel))).toEqual([])
-  finishStorageControl()
+  await finishStorageControl()
 })
