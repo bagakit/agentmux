@@ -75,16 +75,14 @@ it.each(['daemon restart', 'signal'] as const)('public continuity consumes the e
 })
 it.each([true, false])('retains the signalled backend across a frontend reconnect, confirmed=%s', async confirmed => {
   const f = await fixture()
-  await f.inner.registry.update('original', f.session.run, (value: any) => {
-    const previous = value.continuityOperations['previous-boot']
-    const root = { ...previous, supervision: { ...previous.supervision, activeAttemptOperationId: 'frontend', attemptCount: 2 } }
-    const frontend = { operationId: 'frontend', intentOperationId: root.operationId, agentSessionId: value.agentSessionId,
-      trigger: 'manual', policy: root.policy, nativeTarget: root.nativeTarget, previousRun: value.run,
-      admittedAt: 2, observedAt: 2, rechecks: 0, evidence: { kind: 'run-running', observedAt: 2 },
-      kind: confirmed ? 'reattachable' : 'pending', reason: confirmed ? 'frontend-reconnected' : 'operation-unconfirmed',
-      frontendReconnect: { previousFrontendId: 'before', outputAfterByte: 0, ...(confirmed ? { frontendId: 'after' } : {}) } }
-    return { ...value, continuity: frontend, continuityOperations: { 'previous-boot': root, frontend } }
-  })
+  const root = { ...f.operation, supervision: { ...f.operation.supervision, activeAttemptOperationId: 'frontend', attemptCount: 2 } }
+  const frontend = { operationId: 'frontend', intentOperationId: root.operationId, agentSessionId: f.session.agentSessionId,
+    trigger: 'manual', policy: root.policy, nativeTarget: root.nativeTarget, previousRun: f.session.run,
+    admittedAt: 2, observedAt: 2, rechecks: 0, evidence: { kind: 'run-running', observedAt: 2 },
+    kind: confirmed ? 'reattachable' : 'pending', reason: confirmed ? 'frontend-reconnected' : 'operation-unconfirmed',
+    frontendReconnect: { previousFrontendId: 'before', outputAfterByte: 0, ...(confirmed ? { frontendId: 'after' } : {}) } } as const
+  await f.store.compareAndSwap(f.session, { ...f.session, continuity: frontend, continuityOperations: { 'previous-boot': root, frontend } })
+  await f.inner.registry.load('local')
   f.inner.kernel.status = vi.fn(async () => ({ ...f.observed, state: { type: 'exited', code: 1, signal: 'SIGKILL' } }))
   f.inner.kernel.startPrepared = vi.fn()
   const result = await f.client.ensureAgentContinuity({ ...f.request, policy: { resumeAfterExit: false } })
