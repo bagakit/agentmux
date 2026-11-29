@@ -95,9 +95,11 @@ export class TerminalOscFraming {
     if (!data.length) return
     let previous = this.previous
     this.previous = data[data.length - 1]!
-    // Ordinary output including CSI redraws: no OSC opener, no bytes retained.
-    if (!this.frame && data.indexOf(0x5d) < 0 && data.indexOf(0x9d) < 0 &&
-        ((this.previous >= 0x20 && this.previous < 0x7f) || (!this.escaped && data.indexOf(ESC) < 0))) {
+    // A printable tail clears ESC state on CSI redraws without ']'. Bracketed
+    // logs also need no framing when ESC is absent on both sides of the cut.
+    if (!this.frame && data.indexOf(0x9d) < 0 &&
+        ((this.previous >= 0x20 && this.previous < 0x7f && data.indexOf(0x5d) < 0) ||
+         (!this.escaped && data.indexOf(ESC) < 0))) {
       this.escaped = false
       return
     }
