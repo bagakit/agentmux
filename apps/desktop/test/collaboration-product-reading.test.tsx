@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { AgentMuxMessageEvent, AgentMuxRpcResult, AgentSessionHistoryDescriptor, DurableAgentMuxMessage } from '@agentmux/core'
+import type { AgentMuxMessageEvent, AgentMuxRpcResult, AgentSessionHistoryDescriptor } from '@agentmux/core'
 import { projectRunProcessStatus } from '@agentmux/core/run-status'
 import type { RuntimeEvent, SessionHistoryReference } from '../src/shared/contracts'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -19,6 +19,7 @@ import * as collaborationReading from '../src/renderer/src/lib/use-collaboration
 import { COLLABORATION_ACTIVITY_MS, collaborationAgentPresentation } from '../src/renderer/src/lib/collaboration-map-presentation'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { collaborationAgentNode } from '../src/renderer/src/lib/collaboration-presentation'
+import { scratchWorkspace } from './fixtures/mote-workface'
 
 const dom = composerDOM({ agentInformation: true }), workspace = composerConfig.workspaces[0]!
 const sessions = ['agent-a', 'agent-b', 'agent-c', 'agent-d'].map(id => ({ ...composerSession(id),
@@ -35,16 +36,23 @@ function deferred<T>() {
 function event(sequence: number, messageId: string, sender = 'agent-a', recipient = 'agent-b'): AgentMuxMessageEvent {
   return { sequence, kind: 'message', at: fixtureEpoch(1), messages: [{ messageId, senderSessionId: sender, recipientSessionId: recipient, threadId: 'thread-' + messageId, replyTo: null }] }
 }
-function message(messageId: string, sender = 'agent-a', recipient = 'agent-b', body = 'Original body with a stable reading selection.'): DurableAgentMuxMessage {
-  return { sequence: messageId === 'message-c' ? 8 : 7, envelope: { schema: 'agentmux.a2a.v1', messageId, operationId: 'operation-' + messageId,
+function message(messageId: string, sender = 'agent-a', recipient = 'agent-b', body = 'Original body with a stable reading selection.', replyTo: string | null = null): NonNullable<AgentMuxRpcResult<'message.read'>['message']> {
+  return { inputOrigin: null, sequence: messageId === 'message-c' ? 8 : 7, envelope: { schema: 'agentmux.a2a.v1', messageId, operationId: 'operation-' + messageId,
     sender: { kind: 'agent-session', agentSessionId: sender }, recipient: { kind: 'agent-session', agentSessionId: recipient },
     senderSessionId: sender, senderRunId: 'run-' + sender, recipientSessionId: recipient, recipientRunId: 'run-' + recipient,
-    threadId: 'thread-' + messageId, correlationId: 'correlation-' + messageId, replyTo: null, workspaceId: null, createdAt: fixtureEpoch(1), body },
+    threadId: 'thread-' + messageId, correlationId: 'correlation-' + messageId, replyTo, workspaceId: null, createdAt: fixtureEpoch(1), body },
     delivery: { state: 'delivered', at: fixtureEpoch(1) } }
 }
 const graph = () => document.querySelector<HTMLElement>('.collaboration-map')!
 const mapPoint = (sessionId: string, tier: 'closed' | 'unknown') =>
   graph().querySelector<HTMLButtonElement>(`button[data-tier="${tier}"][data-session-id="${sessionId}"]`)
+async function readSelectedCard(sessionId: string) {
+  const card = graph().querySelector<HTMLButtonElement>(`.focus-context[data-session-id="${sessionId}"][aria-pressed="true"]`)!
+  expect(card).toBeTruthy()
+  expect(card.closest('[inert], [aria-hidden="true"]')).toBeNull()
+  await act(async () => card.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+  await settleCollaborationCanvas(() => expect(document.querySelector('.agent-information-reader')).not.toBeNull())
+}
 const bodyNode = () => graph().querySelector<HTMLElement>('.composer-mailbox__detail .log-turn__body')
 async function render(request: CollaborationMapTarget | null = original) {
   await dom.render(<AgentCollaborationMap request={request} onViewInFocus={() => { throw Error("Reading cannot navigate") }} onOpen={() => { throw Error('Reading must not navigate') }} />)
@@ -223,8 +231,7 @@ it('does not begin a supervised request body read after its qualification return
 
 it('keeps the original supervised read and Retry focus through refresh failure and recovery', async () => {
   records = [records[0]!, { ...records[0]!, sequence: 8, kind: 'dispatch-open' }]
-  const reply = message('reply-a', 'agent-b', 'agent-a', 'Original supervised reply.')
-  reply.envelope.replyTo = 'message-a'
+  const reply = message('reply-a', 'agent-b', 'agent-a', 'Original supervised reply.', 'message-a')
   const first: AgentMuxRpcResult<'message.dispatch.read'> = {
     hostId: 'local', dispatch: { sourceMessageId: 'message-a', ownerAgentSessionId: 'agent-a', workerAgentSessionId: 'agent-b',
       threadId: 'thread-message-a', openedAt: fixtureEpoch(1), originAwaits: true, events: [] },
@@ -283,7 +290,7 @@ it('keeps the original supervised read and Retry focus through refresh failure a
   const readEvents = vi.mocked(api.sessions.messageEvents).getMockImplementation()!
   vi.mocked(api.sessions.messageEvents).mockImplementation(async (target, options) => {
     const page = await readEvents(target, options)
-    return options.messageId === 'message-a' ? { ...page, incarnation: 'replaced-journal' } : page
+    return options?.messageId === 'message-a' ? { ...page, incarnation: 'replaced-journal' } : page
   })
   clock.mockReturnValue(fixtureEpoch(7))
   await emit({ ...changed(10), messageId: 'message-a' } as RuntimeEvent['event'])
@@ -401,7 +408,7 @@ it('keeps the original Map body mounted while real reading demand leaves and ret
   // Inject demand at the original hook argument boundary; the hook, store, projection, Card and Reader remain real.
   const originalHook = collaborationReading.useCollaborationReading
   let demand = [subject('agent-a')]
-  vi.spyOn(collaborationReading, 'useCollaborationReading').mockImplementation((_subjects, enabled) => originalHook(demand, enabled))
+  vi.spyOn(collaborationReading, 'useCollaborationReading').mockImplementation((_subjects, enabled, scope, view) => originalHook(demand, enabled, scope, view))
   await render(); await selectRelation(); await clickText('Read original message')
   const body = bodyNode()!, detail = graph().querySelector('[data-message-id="message-a"]')!
   expect(body.textContent).toContain('Original body with a stable reading selection.')
@@ -424,17 +431,21 @@ it('keeps a confirmed exited Agent a closed map point while preserving its origi
   const runningError = { ...sessions[1]!, status: { state: 'error' as const, source: 'native-hook' as const, observedAt: fixtureEpoch(2) } }
   const unobserved = { ...sessions[2]!, processState: 'exited' as const, runUnobserved: true as const,
     status: projectRunProcessStatus({ state: 'exited', source: 'run-process', observedAt: fixtureEpoch(1), exitCode: 0 }) }
-  useAppStore.setState({ sessions: [exited, runningError, unobserved, sessions[3]!] })
+  useAppStore.setState({ sessions: [exited, runningError, unobserved, sessions[3]!],
+    config: { ...composerConfig, focus: { recentActivityHours: 48, mapMotion: 'off' } } })
   await render()
   const closedPoint = () => mapPoint('agent-a', 'closed')
   await settleCollaborationCanvas(() => expect(closedPoint()).not.toBeNull())
-  expect(graph().querySelector('.focus-context[data-session-id="agent-a"]')).toBeNull()
+  const selectedCard = graph().querySelector<HTMLButtonElement>('.focus-context[data-session-id="agent-a"]')!
+  expect(selectedCard.dataset.state).toBe('error')
+  expect(selectedCard.getAttribute('aria-label')).toContain('SIGSEGV')
+  expect(selectedCard.closest('.collaboration-agent--closed')).not.toBeNull()
   expect(focusContext.focusBucketForSession(exited, false)).toBe('attention')
   expect(collaborationAgentPresentation(runningError).tier).toBe('active')
   expect(collaborationAgentPresentation(unobserved).tier).toBe('unknown')
   const control = exited.control
-  // Each explicit zoom animates; the next step starts from where the camera rests.
-  for (let index = 0; index < 4; ++index) {
+  // The selected card remains readable longer. Zoom out until its mark owns interaction.
+  for (let index = 0; index < 8 && graph().querySelector('.focus-context[data-session-id="agent-a"]'); ++index) {
     await act(async () => graph().querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')!.click())
     await settleCollaborationCanvas(() => expect(graph().querySelector('.collaboration-canvas')!.hasAttribute('data-camera-moving')).toBe(false))
   }
@@ -464,8 +475,7 @@ it('opens the shared reader for a retired map point without inventing a live Ses
   // The catalogue carries the original retirement record: a closed face in the day step, titled as retirement.
   expect(point!.closest('[data-recency]')?.getAttribute('data-recency')).toBe('today')
   expect(point!.title).toBe(`Closed · Retired ${new Date(retiredAt).toLocaleString()}`)
-  await act(async () => { point!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
-  await settleCollaborationCanvas(() => expect(document.querySelector('.agent-information-reader')).not.toBeNull())
+  await readSelectedCard(retired.agentSessionId)
   expect(agentInformationPreview.get()).toMatchObject({ context: { id: retired.agentSessionId, hostId: retired.hostId, actionable: false, liveAgent: false }, session: undefined, control: undefined })
   expect(document.querySelector('.agent-information-reader')?.textContent).toContain('Retained Session')
   expect(useAppStore.getState().sessions.some(session => session.id === retired.agentSessionId)).toBe(false)
@@ -481,8 +491,7 @@ it('keeps an active catalogue identity missing from the current snapshot readabl
     point = mapPoint('unobserved-task', 'unknown')
     expect(point).not.toBeNull()
   })
-  await act(async () => point!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-  await settleCollaborationCanvas(() => expect(document.querySelector('.agent-information-reader')).not.toBeNull())
+  await readSelectedCard(source.agentSessionId)
   expect(agentInformationPreview.get()).toMatchObject({ context: { id: source.agentSessionId, hostId: source.hostId, actionable: false, liveAgent: false }, session: undefined, control: undefined })
   expect(graph().querySelector('.collaboration-inspector')?.textContent).toContain('Current Run unconfirmed')
   expect(useAppStore.getState().sessions.some(session => session.id === source.agentSessionId)).toBe(false)
@@ -510,11 +519,47 @@ it('keeps the exact map identity through live removal unknown observation and so
     point = mapPoint('agent-a', 'closed')
     expect(point).not.toBeNull()
   })
-  await act(async () => point!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-  await settleCollaborationCanvas(() => expect(document.querySelector('.agent-information-reader')).not.toBeNull())
+  await readSelectedCard(current.agentSessionId)
   expect(agentInformationPreview.get()).toMatchObject({ context: { id: current.agentSessionId, hostId: current.hostId, actionable: false, liveAgent: false }, session: undefined, control: undefined })
   expect(useAppStore.getState().agentComposerDrafts['agent-a']).toBe('Original A draft')
   expect(api.sessions.readMessage).not.toHaveBeenCalled(); expect(api.sessions.dispatch).not.toHaveBeenCalled()
+})
+
+it('groups repeated area issues after the Agent and relations and refreshes their original owners', async () => {
+  const categories = ['Research', 'Reading', 'Delivery'].map((title, index) => ({
+    categoryId: 'category-' + index, spaceId: 'space-' + index, title, hostId: scratchWorkspace.hostId,
+    directoryPath: scratchWorkspace.path + '/' + title, revision: 'original',
+    readError: index < 2 ? 'Directory unreadable' : 'Category entry incomplete'
+  }))
+  const spatial = vi.fn().mockResolvedValue(undefined), topics = vi.fn().mockResolvedValue(undefined)
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace, scratchWorkspace] },
+    topicCategories: categories, refreshSpatialState: spatial, refreshScratchTopics: topics })
+  await render()
+  await emit({ type: 'agent-message-observation', state: 'available' })
+  const inspector = graph().querySelector('.collaboration-inspector')!
+  const issues = inspector.querySelector<HTMLDetailsElement>('[aria-label="Area membership issues"]')!
+  expect(issues.open).toBe(false)
+  expect(issues.querySelector('summary')?.textContent).toBe('3 area membership issues')
+  expect(graph().querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('3 source issues')
+  expect(inspector.querySelector('h3')?.textContent).toBe('Task A')
+  const relations = inspector.querySelector('[aria-label="Agent relations"]')!
+  expect(relations.compareDocumentPosition(issues) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  expect(spatial).not.toHaveBeenCalled()
+  await act(async () => issues.querySelector('summary')!.click())
+  expect(issues.open).toBe(true)
+  expect(issues.querySelectorAll('p')).toHaveLength(2)
+  for (const { title, readError } of categories) {
+    expect(issues.textContent).toContain(title)
+    expect(issues.textContent).toContain(readError)
+  }
+  await clickText('Refresh areas')
+  expect(spatial).toHaveBeenCalledOnce()
+  expect(topics).toHaveBeenCalledExactlyOnceWith(scratchWorkspace.id, true)
+  expect(inspector.querySelector('h3')?.textContent).toBe('Task A')
+  await act(async () => useAppStore.setState({ topicCategories: categories.map(({ readError, ...item }) => item) }))
+  await emit({ type: 'agent-message-observation', state: 'available' })
+  expect(inspector.querySelector('[aria-label="Area membership issues"]')).toBeNull()
+  expect(graph().querySelector('[aria-label="Map sources"]')?.getAttribute('title')).not.toContain('source issues')
 })
 
 it('surfaces original catalogue failure with no selection and recovers through its owner while keeping the world usable', async () => {

@@ -208,6 +208,7 @@
     "focus-device-demand": "apps/desktop/test/agent-work-mode.test.tsx",
     "terminal-replay-payload": "apps/desktop/test/runtime-controller.test.ts",
     "member-replay-payload": "apps/desktop/test/source-member-workface.test.tsx",
+    "focus-dense-map": "apps/desktop/scripts/fixtures/focus-source-unification/dense-map.cjs",
     "focus-map-selection": "apps/desktop/test/collaboration-canvas-product.test.tsx",
     "focus-navigation-preview": "apps/desktop/test/focus-navigation-preview.test.tsx",
     "semantic-owner-survival": "apps/desktop/test/extreme-event-main.integration.test.ts",
@@ -349,6 +350,7 @@
       "terminal-replay-payload",
       "member-replay-payload",
       "focus-map-selection",
+      "focus-dense-map",
       "focus-navigation-preview",
       "focus-timeline-order",
       "conversation-page-retry",
@@ -525,6 +527,7 @@
       "terminal-input-authority",
       "focus-device-demand",
       "focus-map-selection",
+      "focus-dense-map",
       "focus-map-geometry",
       "focus-map-camera",
       "focus-navigation-preview",
@@ -588,5 +591,5 @@
       "terminal-write-attribution"
     ]
   },
-  "revision": "e398281606a16d82267ac340e600b8cca234791e37ba15066938c75737e24f07"
+  "revision": "a32f7ca0d382644dba427ca21aad5703c3344426053beeeed1251e2cbef3e42d"
 }

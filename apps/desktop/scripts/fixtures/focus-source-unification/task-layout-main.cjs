@@ -156,7 +156,8 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
         const selected = document.querySelector('.collaboration-agent__body[data-selected=true]')?.getBoundingClientRect()
         const visible = ['working', 'coverage', 'permission', 'reviews', 'mobile'].filter(id => {
           const node = [...document.querySelectorAll('.collaboration-agent')].find(agent =>
-            agent.dataset.collaborationAgent === JSON.stringify(['local', id]))?.querySelector('.collaboration-agent__mark')
+            agent.dataset.collaborationAgent === JSON.stringify(['local', id]))
+            ?.querySelector('[data-map-layer]:not([inert]) button:is(.collaboration-agent__mark, .focus-context)')
           const box = node?.getBoundingClientRect()
           return box?.width && box.left >= canvas.left && box.right <= canvas.right && box.top >= canvas.top &&
             box.bottom <= canvas.bottom && node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
@@ -215,6 +216,25 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
       await read('window.unifiedFocusProof.theme("light")')
       await settle()
       await frame('addressing-map-neighborhood', 'Relationship view at 480 px in the light theme, before explicit Locate')
+      // The narrow reading area only fits three rows. Verify actual scroll
+      // reach and hit testing for the fourth, independently of the wide count.
+      result.narrowRelations = await read(`(() => {
+        const port = document.querySelector('.focus-map-reading .collaboration-inspector')
+        const rows = [...port.querySelectorAll('.collaboration-relation')]
+        const prior = port.scrollTop, bounds = port.getBoundingClientRect()
+        const visible = row => {
+          const box = row.getBoundingClientRect()
+          return box.height > 0 && box.top >= bounds.top && box.bottom <= bounds.bottom &&
+            row.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+        }
+        const initial = rows.filter(visible).length
+        port.scrollTop = port.scrollHeight
+        const lastReachable = visible(rows.at(-1)), scrolled = port.scrollTop
+        port.scrollTop = prior
+        return {initial, count:rows.length, lastReachable, scrolled}
+      })()`)
+      assert.equal(result.narrowRelations.count, 4)
+      assert.ok(result.narrowRelations.initial >= 3 && result.narrowRelations.lastReachable, JSON.stringify(result.narrowRelations))
       await read('window.unifiedFocusProof.theme("dark")')
       await click('.collaboration-map__locate')
       const locatedCardFits = () => read(`(() => {

@@ -151,3 +151,12 @@ it('keeps short captions near the visible cubic and long phases clear of both en
   expect(collaborationCaptionAnchor(path, right, left, 1, 'Created')).toEqual({ x: 50, y: 18, dx: -100, dy: 0 })
   expect(collaborationCaptionAnchor(path.reverse(), left, right, 1, 'Created')).toEqual({ x: 50, y: 18, dx: 100, dy: 0 })
 })
+
+it('keeps extreme world fit legible without stacking full portraits over dense regions', () => {
+  const box = member('dense', 0, 0)
+  const size = (zoom: number) => collaborationOverviewScale(box, zoom) * 28 * zoom
+  expect(size(.005)).toBeGreaterThanOrEqual(4)
+  expect(size(.035)).toBeLessThan(8)
+  expect(size(.04)).toBeGreaterThan(size(.035))
+  expect(size(.05)).toBeGreaterThan(20)
+})

@@ -11,6 +11,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { executionFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
+import { focusMapPreset } from '../src/shared/focus-map-preferences'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
@@ -20,6 +21,7 @@ vi.mock('../src/renderer/src/store', async importOriginal => ({ ...await importO
 const activeSession = (id: string) => ({ ...composerSession(id), status: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now() } })
 const dom = composerDOM({ agentInformation: true }), workspace = composerConfig.workspaces[0]!, session = activeSession('graph-agent'), peer = activeSession('graph-peer'), isolated = activeSession('graph-isolated')
 const ref = { displayWorkspaceId: workspace.id, groupId: 'graph-group', tabId: 'graph-tab', regionId: 'graph-region' }
+const peerRef = { ...ref, tabId: 'graph-peer-tab', regionId: 'graph-peer-region' }
 const envelope = { messageId: 'graph-message', senderSessionId: session.control.agentSessionId, recipientSessionId: peer.control.agentSessionId, threadId: 'graph-thread', replyTo: null }
 function Fixture() {
   const state = useAppStore()
@@ -30,6 +32,9 @@ function Fixture() {
 const open = vi.fn()
 const reading = () => document.querySelector<HTMLElement>('.focus-map-reading')!
 const graph = () => document.querySelector<HTMLElement>('.collaboration-map')!
+const displayedTab = () => document.querySelector<HTMLElement>('.global-session-workspace [data-focus-tab-id]')?.dataset.focusTabId
+const mapCard = (id: string) => graph().querySelector<HTMLButtonElement>(`.focus-context[data-session-id="${id}"]`)
+const readingButton = (text: string) => [...reading().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes(text))
 async function click(label: string) { const button = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!; expect(button).toBeTruthy(); await act(async () => button.click()) }
 beforeEach(() => {
   installCollaborationCanvasGeometry()
@@ -47,7 +52,7 @@ beforeEach(() => {
   executionBindings.clear(); executionBindings.set(JSON.stringify([ref.tabId, ref.regionId]), { hostId: session.control.hostId }); executionBindings.set(JSON.stringify([peerTab.id, 'graph-peer-region']), { hostId: peer.control.hostId })
   useAppStore.setState({ config: composerConfig, sessions: [session, peer, isolated], tabs: { [tab.id]: tab, [peerTab.id]: peerTab }, layouts: { [workspace.id]: createWorkspaceLayout(ref.groupId, [tab.id, peerTab.id]) }, activeWorkspaceId: workspace.id, mainSurface: 'agents', focusView: 'list', collaborationMapTarget: null, agentNames: { [session.id]: 'Graph task', [peer.id]: 'Peer task', [isolated.id]: 'Isolated task' },
     timelines: {}, agentComposerDrafts: { [session.id]: 'Original graph draft' }, agentFocus: { execution: { sessionId: session.id, history: [], reference: ref }, pmo: { sessionId: null } } })
-  open.mockReset()
+  open.mockReset().mockImplementation((id: string, reference: typeof ref) => useAppStore.getState().focusExecutionSession(id, reference))
   vi.spyOn(api.sessions, 'messageEvents').mockImplementation(async (reference, options): Promise<AgentMuxRpcResult<'message.events'>> => ({ ...reference, participantSessionId: reference.agentSessionId, afterSequence: options?.afterSequence ?? 0,
     latest: options?.latest ?? false, beforeSequence: options?.beforeSequence ?? null, throughSequence: 7, incarnation: 'graph-journal', messageId: options?.messageId ?? null, broadcastOperationId: null,
     events: reference.agentSessionId === isolated.id ? [] : [{ sequence: 7, kind: 'message', at: fixtureEpoch(1), messages: [envelope] }], nextAfterSequence: null, nextBeforeSequence: null }))
@@ -75,12 +80,103 @@ it('locates the exact Focus Agent in the shared map and keeps the complete world
   expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(document.querySelector('.global-focus-layout')).toBe(workface)
-  await act(async () => graph().querySelector<HTMLButtonElement>('.focus-context[data-session-id="graph-peer"]')!.click())
-  expect(open).not.toHaveBeenCalled()
-  await act(async () => [...reading().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.startsWith('Open workface'))!.click())
-  expect(open).toHaveBeenCalledExactlyOnceWith(peer.id, { displayWorkspaceId: workspace.id, groupId: ref.groupId, tabId: 'graph-peer-tab', regionId: 'graph-peer-region' })
+  const transform = graph().querySelector<HTMLElement>('.react-flow__viewport')!.style.transform
+  expect(displayedTab()).toBe(ref.tabId)
+  await act(async () => mapCard(peer.id)!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(peer.id, peerRef)
+  expect(displayedTab()).toBe(peerRef.tabId)
+  expect(useAppStore.getState()).toMatchObject({ focusView: 'map', agentFocus: { execution: { sessionId: peer.id, reference: peerRef } },
+    workbenchSpaceSelection: { tabId: peerRef.tabId, regionId: peerRef.regionId } })
+  expect(reading().querySelector('.focus-map-reading__bar')?.textContent).toContain('Peer task')
+  expect(reading().querySelector('h3')?.textContent).toBe('Peer task')
+  expect(reading().querySelector('.collaboration-relation')?.textContent).toContain('Incoming')
+  expect(graph().querySelector<HTMLElement>('.react-flow__viewport')!.style.transform).toBe(transform)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+  expect(graph().hidden).toBe(false)
+  open.mockClear()
+  await act(async () => readingButton('Open workface')!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(peer.id, peerRef)
   expect(graph().hidden).toBe(true)
   expect(useAppStore.getState()).toMatchObject({ focusView: 'list', mainSurface: 'agents' })
+  expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original graph draft')
+})
+
+it('selects a compact mark before its card exists and reads only that Agent without clearing the filter', async () => {
+  const levels = focusMapPreset(2).map(level => ({ ...level, form: 'point' as const, information: 'identity' as const }))
+  const others = Array.from({ length: 60 }, (_, index) => activeSession('unrelated-' + index))
+  useAppStore.setState({ sessions: [session, peer, ...others],
+    config: { ...composerConfig, focus: { recentActivityHours: 48, mapMotion: 'off', map: { boundary: 'bezier', levels } } } })
+  await dom.render(createElement(Fixture))
+  const search = document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'task')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('Map')
+  const point = () => graph()?.querySelector<HTMLButtonElement>('button[aria-label="Peer task · active"]')
+  await settleCollaborationCanvas(() => expect(point()).toBeTruthy())
+  expect(point()!.hasAttribute('data-session-id')).toBe(false)
+  expect(mapCard(peer.id)).toBeNull()
+  const before = useAppStore.getState().agentComposerDrafts
+  const reads = vi.mocked(api.sessions.messageEvents)
+  reads.mockClear()
+  await act(async () => point()!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(peer.id, peerRef)
+  expect(displayedTab()).toBe(peerRef.tabId)
+  expect(search.value).toBe('task')
+  expect(reading().querySelector('h3')?.textContent).toBe('Peer task')
+  expect(reads.mock.calls.map(([subject]) => subject.agentSessionId)).toEqual([peer.id])
+  expect(api.sessions.readMessage).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before)
+  expect(useAppStore.getState().focusView).toBe('map')
+})
+
+it('keeps expanded activation, hover and locate in the map without replaying them on restore', async () => {
+  useAppStore.setState({ config: { ...composerConfig, focus: { recentActivityHours: 48, mapMotion: 'off' } } })
+  await dom.render(createElement(Fixture))
+  await click('Locate Agent in map')
+  await settleCollaborationCanvas(() => expect(mapCard(peer.id)).toBeTruthy())
+  const before = useAppStore.getState()
+  await dom.hover('.collaboration-map .focus-context[data-session-id="graph-peer"]')
+  expect(open).not.toHaveBeenCalled()
+  await click('Expand map')
+  await act(async () => mapCard(peer.id)!.click())
+  expect(reading().querySelector('h3')?.textContent).toBe('Peer task')
+  await click('Restore Focus workspace')
+  await act(async () => readingButton('Locate')!.click())
+  await settleCollaborationCanvas(() => expect(mapCard(peer.id)).toBeTruthy())
+  expect(open).not.toHaveBeenCalled()
+  expect(displayedTab()).toBe(ref.tabId)
+  expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+  await act(async () => mapCard(peer.id)!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(peer.id, peerRef)
+})
+
+it('rechecks each workface choice without redirecting a stale click or leaving the map', async () => {
+  const other = { ...peerRef, tabId: 'another-tab', regionId: 'another-region' }
+  const tab = createWorkbenchTab(other.tabId, { regionId: other.regionId, kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: peer.id })
+  const binding = JSON.stringify([other.tabId, other.regionId])
+  executionBindings.set(binding, { hostId: peer.control.hostId })
+  useAppStore.setState(state => ({ tabs: { ...state.tabs, [tab.id]: tab },
+    layouts: { [workspace.id]: createWorkspaceLayout(ref.groupId, [ref.tabId, peerRef.tabId, tab.id]) } }))
+  await dom.render(createElement(Fixture))
+  await click('Locate Agent in map')
+  await settleCollaborationCanvas(() => expect(mapCard(peer.id)).toBeTruthy())
+  await act(async () => mapCard(peer.id)!.click())
+  expect(displayedTab()).toBe(ref.tabId)
+  expect(open).not.toHaveBeenCalled()
+  expect(reading().querySelector('[aria-label="Original workface locations"]')?.textContent).toContain('Choose a workface')
+  expect(readingButton(peerRef.regionId)).toBeTruthy()
+  executionBindings.set(binding, { hostId: 'different-host' })
+  await act(async () => readingButton(other.regionId)!.click())
+  expect(readingButton(other.regionId)).toBeUndefined()
+  expect(open).not.toHaveBeenCalled()
+  await act(async () => readingButton(peerRef.regionId)!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(peer.id, peerRef)
+  expect(displayedTab()).toBe(peerRef.tabId)
+  expect(reading().querySelector('[aria-label="Original workface locations"]')).toBeNull()
+  expect(useAppStore.getState().focusView).toBe('map')
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original graph draft')
 })
 
@@ -259,6 +355,11 @@ it('keeps an unconfirmed workface readable without navigating a same-SID locatio
   await dom.render(createElement(Fixture)); await click('Locate Agent in map')
   await settleCollaborationCanvas(() => expect(graph()?.querySelector('.focus-context[data-session-id="graph-peer"]')).not.toBeNull())
   await act(async () => graph().querySelector<HTMLButtonElement>('.focus-context[data-session-id="graph-peer"]')!.click())
+  expect(open).not.toHaveBeenCalled()
+  expect(displayedTab()).toBe(ref.tabId)
+  expect(reading().querySelector('h3')?.textContent).toBe('Peer task')
+  expect(reading().textContent).toContain('Original workface location is unconfirmed')
+  expect(readingButton('Refresh locations')).toBeTruthy()
   await act(async () => [...reading().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.startsWith('Open workface'))!.click())
   expect(open).not.toHaveBeenCalled(); expect(reading().textContent).toContain('Original workface location is unconfirmed')
   expect(graph().querySelector('.focus-context[data-session-id="graph-peer"]')).not.toBeNull()

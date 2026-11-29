@@ -16,6 +16,7 @@ import '../../../src/renderer/src/styles/index.css'
 import { prepareTakeoverFeedback } from './feedback.mjs'
 import { prepareSourceConnection } from './connection.mjs'
 import { prepareInlineRename } from './inline-rename.mjs'
+import { prepareDenseMap } from './dense-map.mjs'
 import { prepareCardRelations } from './card-relations.mjs'
 
 // Original authority/Native process IO are controlled preview leaves. The App,
@@ -107,6 +108,7 @@ if (window.__taskLayoutScene) {
  addRoster('retention', 'original-run-retention', [child('other-native-session-only', 'working', 'running', now - 1000)], {rosterSessionId: 'native-replaced-retention'})
  addRoster('audit', 'original-run-audit', [], {unconfirmed: true})
 }
+const denseMap = window.__denseMapScene && prepareDenseMap({sessions, workspaces, workspace, now})
 const localReply='已核对原始数据与发布记录，接下来定位异常项并给出可验证的结论。'
 const timelines=Object.fromEntries(sessions.map(s=>[s.id,{agentSessionId:s.id,revision:1,items:[{id:'original-answer-'+s.id,agentSessionId:s.id,kind:'assistant_message',title:'Original answer',source:'native-hook',status:'complete',content:s.id==='working'?localReply:'原始分析内容与恢复位置仍然保留。',createdAt:now-30000,updatedAt:now-30000}]}]))
 if (window.__taskLayoutScene) {
@@ -285,10 +287,10 @@ if (window.__taskLayoutScene) {
 }
 useAppStore.setState({loading:false,initialize:async()=>()=>{},config:{...config,workspaces,hosts:[{id:'local',kind:'local',label:'Original local device'},...(agentPinsScene ? [analysisHost] : []),...(window.__taskLayoutScene ? [{id:'fixture-archive-device',kind:'ssh',hostname:'archive.example.invalid',label:'Archive device'}] : [])],
  ...(localTaskScene || agentPinsScene ? {focus:{...config.focus,previewTrigger:'keyboard'}} : {})},
- sessions,agentNames:Object.fromEntries(sessions.map(s=>[s.id,s.label])),timelines,
+ sessions,agentNames:{...Object.fromEntries(sessions.map(s=>[s.id,s.label])),...denseMap?.names},timelines,
  tabs:restoreWorkbench?{}:Object.fromEntries(originalTabs.map(item => [item.id,item])),
  layouts:restoreWorkbench?{}:Object.fromEntries(workspaces.map((item,index) => [item.id,createWorkspaceLayout(index ? item.id+'-group' : 'ordinary-group',[...originalTabs.filter(tab => tab.workspaceId === item.id).map(tab => tab.id), ...(window.__focusWorkfaceScene && item.id===secondary.id ? ['fixture-file-tab'] : [])])])),
- activeWorkspaceId:workspace.id,mainSurface:'agents',focusView:'list',toolsOpen:false,projectRailOpen:false,agentFocus:{execution:{sessionId:null,history:projectVisits},pmo:{sessionId:null}},agentComposerDrafts:restoreWorkbench?{}:{working:'原未发送草稿',...(window.__taskLayoutScene ? {'region-branch-api':'核对 API 灰度回执的草稿'} : {})},mountedSpaceInputs:{[key]:{target,drafts:{}}},mountedSpaceObservations:{},mountedSpaceSessions:{},selectedSpaceMount:null})
+ activeWorkspaceId:workspace.id,mainSurface:'agents',focusView:'list',toolsOpen:false,projectRailOpen:false,agentFocus:{execution:{sessionId:null,history:projectVisits},pmo:{sessionId:null}},agentComposerDrafts:restoreWorkbench?{}:{working:'原未发送草稿',...(denseMap ? {'project-platform-storage-0':'回归前核对持久化迁移清单，保留原草稿。'} : {}),...(window.__taskLayoutScene ? {'region-branch-api':'核对 API 灰度回执的草稿'} : {})},mountedSpaceInputs:{[key]:{target,drafts:{}}},mountedSpaceObservations:{},mountedSpaceSessions:{},selectedSpaceMount:null})
 if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
 
  api.ui.requestStorageFlush=async()=>{}
@@ -301,7 +303,7 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
  }
  const arranged = useAppStore.getState()
  const originalSpatial = await api.spatial.read()
- await api.spatial.commit({expectedRevision:originalSpatial?.revision??0,graph:desktopSpatialGraph(arranged,[])})
+ await api.spatial.commit({expectedRevision:originalSpatial?.revision??0,graph:desktopSpatialGraph(denseMap ? denseMap.spatialInput(arranged) : arranged,[])})
  if (agentPinsScene) await api.config.save(arranged.config, config)
  else api.config.get = async () => arranged.config
  api.sessions.snapshot = async () => ({...initial,sessions,timelines,recoveryCandidates:[]})
@@ -325,7 +327,9 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
     creation:{createOperationId:'original-creation-'+id,initialPrompt:'not-requested',createdBy:{agentSessionId:parent,owner,run:{runId}}}
    }}
   })
+  if (denseMap) subjects.push(...denseMap.sources)
   api.sessions.historySources = async options => {
+   if (denseMap) window.denseMapProof.historyReads++
    const original = await historySources(options)
    return options?.observation ? {...original,sources:subjects} : subjects
   }

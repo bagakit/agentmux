@@ -743,7 +743,7 @@ it('passes the effective Motion preference to explicit camera intent and cancels
   expect(dom.container.querySelector('.collaboration-canvas')?.getAttribute('data-motion')).toBe('off')
 })
 
-it('joins the drawn hull of every Agent tier through LOD and keeps glyph geometry unchanged by selection', async () => {
+it('joins the drawn hull of every Agent tier and clips only the inspected Agent routes to its reading card', async () => {
   const now = 1_000_000_000, hour = 3_600_000
   vi.spyOn(Date, 'now').mockReturnValue(now)
   // Every tier, one Provider-less member, and all three recency steps (live, retired, unknown time).
@@ -799,8 +799,20 @@ it('joins the drawn hull of every Agent tier through LOD and keeps glyph geometr
       expect(Math.abs(endpointDistance(points.at(-1)!, connection.target))).toBeLessThan(1e-4)
     }
     const curves = [...dom.container.querySelectorAll('.react-flow__edge-path')].map(path => path.getAttribute('d'))
+    const reading = agentNodes()[3]!.id
     await dom.render(graph(scene, { kind: 'agent', id: subject('canvas-3') }))
-    expect([...dom.container.querySelectorAll('.react-flow__edge-path')].map(path => path.getAttribute('d'))).toEqual(curves)
+    const edges = [...dom.container.querySelectorAll<SVGGElement>('.collaboration-connections .react-flow__edge')]
+    expect(edges).toHaveLength(curves.length)
+    for (const [index, edge] of edges.entries()) {
+      const link = requests.flatMap(request => request.type === 'arrange' ? request.input.connections : []).find(connection => connection.id === edge.dataset.id)!
+      const d = edge.querySelector('.react-flow__edge-path')!.getAttribute('d')!
+      if (link.target !== reading || zoom <= .44) expect(d).toBe(curves[index])
+      else {
+        expect(d).not.toBe(curves[index])
+        expect(Math.abs(endpointDistance(curvePoints(d).at(-1)!, reading))).toBeLessThan(1e-4)
+      }
+    }
+    if (zoom >= .58) expect(nodeElement(reading)!.querySelector('.collaboration-agent__detail-layer[aria-hidden=false] .focus-context')).not.toBeNull()
     await dom.render(graph(scene))
   }
   expect(captured.nodes.map(node => node.data.box)).toEqual(originalNodes.map(node => node.data.box))
@@ -1915,6 +1927,11 @@ it('keeps a new gesture moving when the deferred end of the previous gesture arr
   const end = new MouseEvent('mouseup'); Object.defineProperty(end, 'timeStamp', { value: 1400 })
   await act(async () => captured.moveEnd!(end, { x, y, zoom }))
   expect(cameraMoving()).toBe(false)
+  // A button zoom supersedes a click whose 150ms deferred end is cancelled.
+  await act(async () => captured.moveStart!(second, { x, y, zoom }))
+  expect(cameraMoving()).toBe(true)
+  await act(async () => captured.moveStart!(null, { x, y, zoom }))
+  expect(cameraMoving()).toBe(false)
 })
 
 it('starts no card reading or route tooltip for content swept past during a camera move, and reads at rest', async () => {
@@ -2691,4 +2708,73 @@ it('keeps creation category, original direction and recorded phase distinct thro
   await act(async () => mixed.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   expect(select).toHaveBeenLastCalledWith({ kind: 'relation', id: expect.any(String), relatedIds: expect.arrayContaining(['creation-active', 'creation-prepared', 'creation-retired']) })
   expect(dom.container.querySelector('.collaboration-edge__caption[data-creation-unconfirmed="true"]')?.textContent).toBe('Creation records · includes unconfirmed')
+})
+
+it('navigates a large world without changing selection or reissuing layout and fades nested terrain on zoom', async () => {
+  const scene = scenario(260)
+  await loaded(scene)
+  const toggle = '[aria-label="Toggle minimap"]'
+  if (dom.container.querySelector(toggle)?.getAttribute('aria-pressed') !== 'true') await dom.click(toggle)
+  const surface = dom.container.querySelector<HTMLElement>('.collaboration-canvas')!
+  const navigator = surface.querySelector<SVGSVGElement>('[aria-label="Map navigator"]')!
+  const outline = navigator.querySelector('.collaboration-minimap__window')!
+  const landmarks = navigator.querySelector('path[stroke-linecap=round]')!.getAttribute('d')!
+  expect(landmarks.split('M').length - 1).toBe(260)
+  const operations = requests.length
+  const ink = () => Number.parseFloat(surface.style.getPropertyValue('--map-land-ink'))
+  await viewport(0, 0, 600, 400, .15)
+  const overview = ink()
+  await viewport(0, 0, 600, 400, .58)
+  const middle = ink(), left = Number(outline.getAttribute('x'))
+  expect(middle).toBeLessThan(overview)
+  await act(async () => { navigator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
+  expect(captured.store!.getState().transform).toEqual([-200, 0, .58])
+  expect(Number(outline.getAttribute('x'))).toBeGreaterThan(left)
+  expect(ink()).toBe(middle)
+  await viewport(-200, 0, 600, 400, 1)
+  expect(ink()).toBeLessThan(5)
+  expect(navigator.querySelector('path[stroke-linecap=round]')!.getAttribute('d')).toBe(landmarks)
+  await dom.click(toggle)
+  expect(surface.querySelector('.collaboration-minimap')).toBeNull()
+  expect(requests).toHaveLength(operations)
+  expect(select).not.toHaveBeenCalled()
+})
+
+it('defers region placement during a 260 Agent minimap drag and releases only its own pointer', async () => {
+  const scene = scenario(260), id = subject('canvas-0')
+  await loaded(scene, current => graph(current, { kind: 'agent', id }))
+  const toggle = '[aria-label="Toggle minimap"]'
+  if (dom.container.querySelector(toggle)?.getAttribute('aria-pressed') !== 'true') await dom.click(toggle)
+  const surface = dom.container.querySelector<HTMLElement>('.collaboration-canvas')!
+  const svg = surface.querySelector<SVGSVGElement>('[aria-label="Map navigator"]')!
+  const outline = svg.querySelector('.collaboration-minimap__window')!
+  const bounds = vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 168, 108))
+  Object.defineProperty(svg, 'setPointerCapture', { configurable: true, value: vi.fn() })
+  const box = renderedBox(collaborationAgentNode('area-0', id)), zoom = .035
+  await viewport(600 - (box.x + box.width / 2) * zoom, 350 - (box.y + box.height / 2) * zoom, 1200, 700, zoom)
+  await settledViewport()
+  const input = async (type: string, clientX: number, pointerId = 42) => {
+    const event = new PointerEvent(type, { pointerId, isPrimary: pointerId === 42, button: 0, buttons: 1, bubbles: true, clientX, clientY: 54 })
+    await act(async () => { (type === 'pointerdown' ? outline : svg).dispatchEvent(event) })
+  }
+  const queries = vi.spyOn(CollaborationBoundsIndex.prototype, 'query'), operations = requests.length
+  const placement = () => queries.mock.results.filter(result => result.value?.[0]?.box?.kind === 'agent').length
+  try {
+    await input('pointerdown', 84)
+    await input('pointerup', 84, 99)
+    const frames = new Set<number>()
+    queries.mockClear()
+    for (let x = 85; x <= 92; x++) {
+      await input('pointermove', x)
+      frames.add(captured.store!.getState().transform[0])
+    }
+    expect(frames.size).toBe(8)
+    expect(placement()).toBe(0)
+    expect(bounds).toHaveBeenCalledTimes(1)
+    expect(surface.hasAttribute('data-camera-moving')).toBe(true)
+    await input('pointercancel', 92)
+    expect(surface.hasAttribute('data-camera-moving')).toBe(false)
+    expect(placement()).toBeGreaterThan(0)
+    expect(requests).toHaveLength(operations)
+  } finally { queries.mockRestore(); bounds.mockRestore() }
 })
