@@ -47,7 +47,9 @@ Amp 使用独立的 [amp-acp](https://github.com/tao12345666333/amp-acp) 桥接�
 
 [ACP 目录](https://github.com/agentclientprotocol/registry)列出发行方式。每个进程可以提供不同的能力。实时输出和权限以本次交互回执为准。冷恢复需要原服务支持 [session/resume 或 session/load](https://agentclientprotocol.com/protocol/v1/session-setup) 并接受原会话 ID。无法确认时保留原会话和失败原因，不创建替代会话。独立读取磁盘历史需要额外的原生支持。
 
-注册包装命令时，如果它只接收 Terminal，在 `settings executors register` 的 `config` 中声明 `"terminalOnly": true`。原 Host 的 Executor 发现会回读该限制，只给这个 Executor 保留 Terminal 和仍适用的启动选项。Provider 目录继续列出该 Provider 自身提供的通道。该声明只约束新建 Agent，已保存会话沿原启动配置恢复。
+只有 Provider 本身支持 Terminal 时，才能为只接收终端输入的包装命令在 `settings executors register` 的 `config` 中声明 `"terminalOnly": true`。例如，Antigravity 的包装命令可用此设置。DeepSeek Harness、Vercel fx 和上表中的 Provider 都要求 ACP，注册这类包装命令会失败，请改用能完成 ACP 握手的命令。
+
+该限制只影响通过这个 Executor 新建的 Agent。Host 仍会列出同一 Provider 下其他 Executor 各自的启动选项，已保存会话沿原启动配置恢复。
 
 ## 运行与恢复
 
