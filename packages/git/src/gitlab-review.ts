@@ -1,16 +1,20 @@
 import type { GitCommandRunner } from './git-repository.js'
 import type { GitReviewNote } from './types.js'
-import { invalid, oid, positive, record, text, type ReviewTarget, type Summary } from './review-target.js'
+import { isRepositoryFilePath } from './repository-path.js'
+import { invalid, isRecord, oid, positive, record, text, type ReviewTarget, type Summary } from './review-target.js'
 
 const unavailable = 'Could not read this review. Check glab installation and login for this host, project access and the URL, then retry.'
 
-function position(value: unknown): GitReviewNote['position'] {
-  if (!value) return null
-  const p = record(value)
+// null is a comment without a line. An invalid anchor makes only the location unknown.
+function position(p: unknown): GitReviewNote['position'] | undefined {
+  if (p == null) return null
+  if (!isRecord(p)) return undefined
   if (p.position_type != null && p.position_type !== 'text') return null
   const headOid = oid(p.head_sha) ? p.head_sha : null
-  if (positive(p.new_line)) return { path: text(p.new_path), line: p.new_line, side: 'new', headOid, commitOid: headOid }
-  if (positive(p.old_line)) return { path: text(p.old_path), line: p.old_line, side: 'old', headOid, commitOid: oid(p.base_sha) ? p.base_sha : null }
+  if (positive(p.new_line)) return isRepositoryFilePath(p.new_path)
+    ? { path: p.new_path, line: p.new_line, side: 'new', headOid, commitOid: headOid } : undefined
+  if (positive(p.old_line)) return isRepositoryFilePath(p.old_path)
+    ? { path: p.old_path, line: p.old_line, side: 'old', headOid, commitOid: oid(p.base_sha) ? p.base_sha : null } : undefined
   return null
 }
 
@@ -28,7 +32,10 @@ function feedback(page: unknown, id: number): Summary['feedback'] {
       if (result.notes.length === 80) { result.clipped = true; continue }
       // Isolate content errors only after validating the note's owner and kind.
       try {
-        result.notes.push({ author: text(record(note.author).username), body: text(note.body), position: position(note.position),
+        const author = text(record(note.author).username), body = text(note.body)
+        const anchor = position(note.position)
+        if (anchor === undefined) result.partial = true
+        result.notes.push({ author, body, position: anchor ?? null,
           resolved: note.resolvable === true && typeof note.resolved === 'boolean' ? note.resolved : null })
       } catch { result.partial = true }
     }

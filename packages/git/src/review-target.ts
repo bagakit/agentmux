@@ -4,9 +4,12 @@ export type Summary = Omit<GitReviewResult, 'hostId' | 'workspacePath' | 'repoPa
 export const invalid = 'The service did not confirm this review. Check the project and request URL, then try again.'
 export const oid = (value: unknown): value is string => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(value)
 export const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
 export function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(invalid)
-  return value as Record<string, unknown>
+  if (!isRecord(value)) throw new Error(invalid)
+  return value
 }
 export function text(value: unknown): string {
   if (typeof value !== 'string' || !value || value.includes('\0')) throw new Error(invalid)

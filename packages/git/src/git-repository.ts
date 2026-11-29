@@ -8,6 +8,7 @@ import type {
   GitCommitDetailsInput, GitCommitDetails, GitCommitDetailsResult, GitCommitDiffDescriptor
 } from './types.js'
 import { reviewTarget } from './review-target.js'
+import { isRepositoryFilePath } from './repository-path.js'
 import { readGitHubReview } from './github-review.js'
 import { readGitLabReview } from './gitlab-review.js'
 import { normalizeGitProjectRemote } from './project-identity.js'
@@ -542,8 +543,7 @@ export function parseGitHistory(output: string): Omit<GitHistoryCommit, 'refs'>[
 }
 
 function assertComparisonPath(path: string): void {
-  if (typeof path !== 'string' || path === '' || path.includes('\0') ||
-    path.split('/').some((part) => part === '' || part === '.' || part === '..')) {
+  if (!isRepositoryFilePath(path)) {
     throw new Error('Comparison file paths must be repository-relative')
   }
 }

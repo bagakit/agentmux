@@ -1,6 +1,7 @@
 import type { GitCommandRunner } from './git-repository.js'
 import type { GitReviewNote } from './types.js'
-import { invalid, oid, positive, record, text, type ReviewTarget, type Summary } from './review-target.js'
+import { isRepositoryFilePath } from './repository-path.js'
+import { invalid, isRecord, oid, positive, record, text, type ReviewTarget, type Summary } from './review-target.js'
 
 // One fixed GraphQL read. Keep the request and the anchors on the same PR head.
 // At most 10 conversation comments, 10 submitted reviews and 15 × 4 thread replies.
@@ -52,14 +53,17 @@ function feedback(pr: Record<string, unknown>, partial: boolean): Summary['feedb
     const outdated = thread.isOutdated, resolved = thread.isResolved
     const line = outdated ? thread.originalLine : thread.line
     const side = thread.diffSide === 'LEFT' ? 'old' : thread.diffSide === 'RIGHT' ? 'new' : null
+    const path = isRepositoryFilePath(thread.path) ? thread.path : null
+    if (side && positive(line) && path === null) partial = true
     page(thread.comments, 4, item => {
-      const original = item.originalCommit ? record(item.originalCommit).oid : null
+      const original = isRecord(item.originalCommit) ? item.originalCommit.oid : null
       const revision = outdated ? original : pr.headRefOid
       const headOid = oid(revision) ? revision : null
+      if (outdated && item.originalCommit != null && !headOid) partial = true
       // LEFT needs the merge base and pre-rename path. A PR head cannot prove either.
       const commitOid = side === 'new' && (!outdated || item.originalLine === line && item.path === thread.path) ? headOid : null
       notes.push({ author: text(record(item.author).login), body: text(item.body), resolved, ...(outdated ? { outdated: true } : {}),
-        position: side && positive(line) ? { path: text(thread.path), line, side, headOid, commitOid } : null })
+        position: path && side && positive(line) ? { path, line, side, headOid, commitOid } : null })
     })
   })
   if (partial && notes.length === 0) return null
