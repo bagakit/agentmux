@@ -63,7 +63,7 @@ type HistoryNavigation = {
   evicted: EvictedPositions
 }
 type Cursor = ConversationRef & { group?: { parent: string; id: string; revision: string; cut: string }; groupOffset?: number; gapDetail?: true; detailOffset?: number; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
-  opening?: true; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; changeSource?: ConversationSourceRef; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; sourcePages?: HistoryPages; availableSource?: HistorySource; direction?: 'newer'; latest?: true; preserveCurrent?: true; unchanged?: true; ranges?: true }
+  opening?: true; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; changeSource?: ConversationSourceRef; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; sourcePages?: HistoryPages; availableSource?: HistorySource; direction?: 'newer'; latest?: true; preserveCurrent?: true; unchanged?: true | 'pending'; ranges?: true }
 type HistoryPosition = { position: Position; only?: HistorySource; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
   native?: { witness: string; first: string; last: string; count: number; membership?: string; ids?: readonly string[] };
   captured?: { first: number; last: number; count: number; membership?: string; orderedMembers?: readonly number[]; ranks?: readonly CapturedPageRank[] };
@@ -849,6 +849,15 @@ function sameLiveBatch(loaded: LoadedBatch, lower: ConversationFrontier, prior: 
     !loaded.batch.nativeRecoveryRange && same(loaded.batch.end, lower) && retainsLiveCoverage(prior, loaded.batch.coverage)
 }
 
+function emptySourceSample(source: SourceDelta, coverage: Batch['coverage']) {
+  const sample = source.ready()
+  if (!sample) return false
+  const cut = sample.batch.end?.cuts.find(cut => cut.kind === source.source.kind)
+  return !sample.rows.length && !sample.supplementalUpdates?.length && !sample.batch.more && !sample.batch.capturedBodyGap &&
+    !sample.batch.nativeRecoveryRange && same(cut, source.lower) &&
+    retainsLiveCoverage(coverage, sample.batch.coverage.filter(entry => same(entry.source, source.source)))
+}
+
 function liveBatchCanJoin(work: LiveChanges | undefined, limit: number, capturedBudget: number | undefined): boolean {
   return !work?.readers || work.limit === limit && !work.remaining.some(delta =>
     delta.source.kind === 'captured' && delta.capturedBudget !== capturedBudget)
@@ -864,15 +873,15 @@ function startLiveChanges(ref: ConversationRef, port: ConversationReaderPort, st
   const work = view.liveChanges ??= { remaining: [], limit, next: new Map(lower.scope.sources.map(source =>
     [source, lower.cuts.find(cut => cut.kind === source.kind)!])), readers: 0 }
   if (refresh) {
-    // A previous partial delivery may have exhausted one source. Re-sample
-    // finished cuts, but let a slow read finish even under repeated wakes.
+    // Keep a pending read or actual progress. Discarding either on every
+    // wake can starve a slow source. An old empty sample cannot cover a wake.
+    work.remaining = work.remaining.filter(delta => !emptySourceSample(delta, coverage))
     work.next.clear()
     for (const source of lower.scope.sources) {
-      const pending = work.remaining.find(delta => delta.source.kind === source.kind && !delta.ready())
-      if (pending) pending.refresh = true
+      const retained = work.remaining.find(delta => delta.source.kind === source.kind)
+      if (retained) retained.refresh = true
       else work.next.set(source, lower.cuts.find(cut => cut.kind === source.kind)!)
     }
-    work.remaining = work.remaining.filter(delta => !delta.ready())
   }
   // Only the captured process projection uses this budget at its source.
   const captured = !work.readers && work.remaining.find(source => source.source.kind === 'captured')
@@ -896,7 +905,8 @@ function startLiveChanges(ref: ConversationRef, port: ConversationReaderPort, st
           delete delta.refresh
           return sample()
         }
-        return ready = result
+        ready = result
+        return result
       }
       const delta: SourceDelta = { source, lower: cut, controller, read: sample(), ready: () => ready,
         ...(source.kind === 'captured' && capturedBudget !== undefined ? { capturedBudget } : {}) }
@@ -909,7 +919,7 @@ function startLiveChanges(ref: ConversationRef, port: ConversationReaderPort, st
 }
 
 async function readLiveChanges(port: ConversationReaderPort, state: Cursor, view: ReadingView,
-  work: LiveChanges): Promise<{ loaded: LoadedBatch; receipt: NonNullable<Snapshot['liveChanges']> }> {
+  work: LiveChanges, refresh: boolean): Promise<{ loaded: LoadedBatch; pendingOnly: boolean; receipt: NonNullable<Snapshot['liveChanges']> }> {
   const lower = state.checkpoint!, coverage = view.accepted!.frame.batch.coverage
   const baseRevision = view.revision
   const sources = [...work.remaining]
@@ -921,13 +931,10 @@ async function readLiveChanges(port: ConversationReaderPort, state: Cursor, view
       if (sources.some(source => !source.ready())) await observeRead(new Promise<void>(resolve => setImmediate(resolve)), port.signal)
       ready = sources.filter(source => source.ready())
     }
-    if (ready.length < sources.length && ready.every(source => {
-      const batch = source.ready()!
-      const next = batch.batch.end?.cuts.find(cut => cut.kind === source.source.kind)
-      return !batch.rows.length && !batch.supplementalUpdates?.length && !batch.batch.more && !batch.batch.capturedBodyGap &&
-        !batch.batch.nativeRecoveryRange && same(next, source.lower) &&
-        retainsLiveCoverage(coverage, batch.batch.coverage.filter(entry => same(entry.source, source.source)))
-    })) {
+    // A new joint sample can settle its empty side without a new revision.
+    // An ordinary continuation waits for the outstanding read, avoiding a poll.
+    const emptyFirst = ready.length < sources.length && ready.every(source => emptySourceSample(source, coverage))
+    if (emptyFirst && !refresh) {
       await observeRead(Promise.all(sources.map(source => source.read)), port.signal)
       ready = sources
     }
@@ -940,7 +947,7 @@ async function readLiveChanges(port: ConversationReaderPort, state: Cursor, view
       batch: { ...native?.batch, ...captured?.batch, index: 0, offset: 0, after: state.position, more,
         coverage: coverage.map(entry => byKind(entry.source.kind)?.batch.coverage.find(result => same(result.source, entry.source)) ?? entry),
         end: { ...lower, cuts: lower.cuts.map(cut => byKind(cut.kind)?.batch.end?.cuts.find(loadedCut => loadedCut.kind === cut.kind) ?? cut) } } }
-    return { loaded, receipt: { work, sources: ready } }
+    return { loaded, pendingOnly: emptyFirst && refresh, receipt: { work, sources: ready } }
   } catch (error) {
     port.signal?.throwIfAborted()
     if (view.revision !== baseRevision)
@@ -1604,7 +1611,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
   try {
     state.viewId = view.id
     if (mode === 'changes' && view.anchor) return fail('This view inspects one exact original version. Reopen history explicitly to follow later changes.')
-    const unchanged = (snapshot: Snapshot, snapshotId: string): ConversationChangesPage => {
+    const unchanged = (snapshot: Snapshot, snapshotId: string, more = state.unchanged === 'pending'): ConversationChangesPage => {
       const accepted = snapshot.acceptedWindow
       if (!relativeView || !accepted || accepted.view !== relativeView || !same(state.checkpoint, snapshot.checkpoint))
         return fail('The unchanged read does not match its original accepted window.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
@@ -1613,8 +1620,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const receipt: ConversationChangesPage = { ...target, sourceHostId: ref.hostId, scope: state.scope,
         ...(state.processDetails ? { processDetails: state.processDetails } : {}), coverage: snapshot.coverage,
         order: { ...snapshot.order, direction: 'newest-first' }, items: [], nextCursor: null, budgetBytes,
-        window: { ...accepted, checkpoint, replay: encode({ ...state, snapshotId, unchanged: true }) },
-        checkpoint, more: false, update: 'unchanged' }
+        window: { ...accepted, checkpoint, replay: encode({ ...state, snapshotId, unchanged: more ? 'pending' : true }) },
+        checkpoint, more, update: 'unchanged' }
       if (Buffer.byteLength(JSON.stringify(receipt)) > budgetBytes)
         return fail('The accepted conversation receipt cannot fit this budget. Increase maxBytes; its original cut remains valid.', 'AGENT_SESSION_HISTORY_BUDGET')
       port.signal?.throwIfAborted()
@@ -1755,7 +1762,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         liveWork = startLiveChanges(ref, port, state, view, limit, capturedBudget, supplemental, refreshSources)
         liveWork.readers++
       }
-      const live = liveWork ? await readLiveChanges(port, state, view, liveWork) : undefined
+      const live = liveWork ? await readLiveChanges(port, state, view, liveWork, refreshSources) : undefined
       const loaded: LoadedBatch = late ? acceptOpeningPage(view, history, late, mode === 'changes') : mode === 'changes' ? live?.loaded ?? await changesBatch(ref, port, state, limit, id => indexAccepted().get(id)?.order,
         supplemental, view.accepted?.frame.batch.coverage)
         : state.anchor ? await anchorBatch(ref, port, state, state.anchor)
@@ -1788,10 +1795,10 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         // The accepted cut is identical. Keep its historical extent and compare
         // the source observations from this tail read.
         if (!prior.frame.batch.coverage.some(entry => entry.gaps.some(isCapturedProcessDetailGap)) &&
-            sameLiveBatch(loaded, state.checkpoint!, prior.frame.batch.coverage)) {
+            (live?.pendingOnly || sameLiveBatch(loaded, state.checkpoint!, prior.frame.batch.coverage))) {
           retainLiveChanges(view, live?.receipt)
           delivered = true
-          return unchanged(prior.frame, prior.id)
+          return unchanged(prior.frame, prior.id, live?.pendingOnly)
         }
       }
       const records = indexAccepted()

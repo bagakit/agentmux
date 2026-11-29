@@ -743,7 +743,8 @@ function changesPage(value: unknown, input: ConversationChangesInput, original?:
     if (!same(otherCuts(input.checkpoint.frontier), otherCuts(checkpoint.frontier))) return bad('A source-specific read moved another original cut.')
   }
   if (p.update === 'unchanged' && (!input.view || originalRelativeConversationView(input.view) !== result.window.view ||
-      !result.window.complete || result.items.length || result.nextCursor !== null || p.more || p.nativeRecoveryRange !== undefined ||
+      !result.window.complete || result.items.length || result.nextCursor !== null || p.nativeRecoveryRange !== undefined ||
+      p.more && (!input.refreshSources && !input.cursor || source || input.through || input.recover || checkpoint.frontier.cuts.length !== 2) ||
       !same(checkpoint, input.checkpoint))) return bad('Invalid unchanged conversation receipt.')
   const range = p.nativeRecoveryRange === undefined ? undefined : rpcRecord(p.nativeRecoveryRange, ['from', 'through'], 'CONTROL_PROTOCOL_ERROR')
   const nativeRecoveryRange = range ? { from: parseNativeConversationCheckpoint(range.from), through: parseNativeConversationCheckpoint(range.through) } : undefined
