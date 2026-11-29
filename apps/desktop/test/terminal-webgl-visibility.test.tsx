@@ -744,7 +744,7 @@ function continuedAttachment(text: string) {
     replay: [{ runId: session.control.run.runId, data: text, dataBytes, startByte: 0, endByte: dataBytes.byteLength }] }
 }
 
-async function contendForCheckpoint(count: number, rows: number) {
+async function contendForReplay(count: number, rows: number, tail = 'tail') {
   const peers = Array.from({ length: count }, (_, i): SessionSnapshot => {
     if (session.kind !== 'terminal') throw new Error('Expected a renderer-owned terminal protocol fixture')
     const runId = 'checkpoint-' + i
@@ -757,20 +757,24 @@ async function contendForCheckpoint(count: number, rows: number) {
   await act(async () => { await vi.waitFor(() => expect(fixture.terminals[0]?.completed).toContain('before ')) })
   const foreground = fixture.terminals[0]!, echo = fixture.receive!
   const seed = 'history'.padEnd(62) + '\r\n'
-  const checkpoint = seed.repeat(rows) + '\x1b[5n'
+  const checkpoint = rows ? seed.repeat(rows) + '\x1b[5n' : ''
   let start!: () => void
   const attached = new Promise<void>(resolve => { start = resolve })
   for (const peer of peers) {
-    const snapshot = continuedAttachment('tail')
+    const snapshot = continuedAttachment(tail)
     snapshot.attachmentId = peer.id
-    snapshot.session = { ...peer, latestOutputBytes: checkpoint.length + 4 }
+    const endByte = checkpoint.length + snapshot.replay[0]!.dataBytes.byteLength
+    snapshot.session = { ...peer, latestOutputBytes: endByte }
     snapshot.terminal.checkpoint.runId = peer.id
     snapshot.terminal.checkpoint.throughByte = checkpoint.length
     snapshot.terminal.restoreBytes = new TextEncoder().encode(checkpoint)
     snapshot.replay[0]!.runId = peer.id
     snapshot.replay[0]!.startByte = checkpoint.length
-    snapshot.replay[0]!.endByte = checkpoint.length + 4
-    fixture.attach.mockImplementationOnce(async () => { await attached; return snapshot })
+    snapshot.replay[0]!.endByte = endByte
+    fixture.attach.mockImplementationOnce(async () => {
+      await attached
+      return checkpoint ? snapshot : { ...snapshot, terminal: { type: 'unavailable', reason: 'origin_unknown' } }
+    })
   }
   await act(async () => mount(peers))
   const hidden = fixture.terminals.slice(1)
@@ -778,8 +782,69 @@ async function contendForCheckpoint(count: number, rows: number) {
   return { peers, mount, hidden, foreground, echo, checkpoint, start }
 }
 
-it.each([[2, 32], [29, 32], [29, 10_000]])('checkpoint contention with %i hidden Runs and %i rows', async (count, rows) => {
-  const { peers, hidden, foreground, echo, checkpoint, start } = await contendForCheckpoint(count, rows)
+async function contendForHistory(count: number) {
+  // Split a status query across parser batches. Replaying it must not send a live reply.
+  const tail = '\0'.repeat(TERMINAL_REPLAY_BATCH_BYTES - 3) + '\x1b[5ntail'
+  const group = await contendForReplay(count, 32, tail)
+  const held = new Map<FixtureTerminal, () => void>(), resumed: number[] = []
+  for (const [index, term] of group.hidden.entries()) {
+    const write = term.write.bind(term)
+    vi.spyOn(term, 'write').mockImplementation((data, callback) => {
+      if (term.written.length === 1) return write(data, () => held.set(term, callback!))
+      if (term.written.length === 2) resumed.push(index)
+      write(data, callback)
+    })
+  }
+  await act(async () => {
+    group.start()
+    await vi.waitFor(() => expect(held.size).toBe(count))
+  })
+  // Finish the first history batches together. Queue input in the next host task,
+  // after all parser callbacks have requested their next turn on the real channel.
+  const nextTask = yieldTerminalWork()
+  for (const term of group.hidden) held.get(term)!()
+  await nextTask
+  return { ...group, resumed, tail }
+}
+
+it.each([2, 12])('history contention bounds work ahead of a visible echo with %i hidden Runs', async count => {
+  const { hidden, foreground, echo, checkpoint, resumed, tail } = await contendForHistory(count)
+  const write = foreground.write.bind(foreground)
+  let issuedAtEcho = -1
+  vi.spyOn(foreground, 'write').mockImplementationOnce((data, callback) => {
+    issuedAtEcho = resumed.length
+    write(data, callback)
+  })
+  const issuedAtKey = resumed.length
+  await act(async () => {
+    foreground.userInput('w')
+    echo(liveOutput('w', 7))
+    await vi.waitFor(() => expect(foreground.completed).toContain('w'))
+    await vi.waitFor(() => expect(rendererPerformance.snapshot().terminals.filter(term => term.liveReady)).toHaveLength(count + 1))
+  })
+  expect(foreground.buffer.active.getLine(0)?.translateToString(true)).toBe('before w')
+  expect(fixture.write).toHaveBeenCalledExactlyOnceWith(session.control, 'w', 'user', expect.anything())
+  for (const term of hidden) expect(term.completed.join('')).toBe(checkpoint + tail)
+  expect(issuedAtKey).toBe(0)
+  expect(issuedAtEcho - issuedAtKey).toBe(1)
+})
+
+it('history contention promotes the revealed reader and cancels a retired reader before its next batch', async () => {
+  const { mount, peers, hidden, checkpoint, resumed, tail } = await contendForHistory(3)
+  const [waiting, retired, promoted] = hidden as [FixtureTerminal, FixtureTerminal, FixtureTerminal]
+  await act(async () => {
+    flushSync(() => mount([peers[0]!, peers[2]!], peers[2]))
+    await vi.waitFor(() => expect(rendererPerformance.snapshot().terminals.filter(term => term.liveReady)).toHaveLength(3))
+  })
+  expect(resumed).toEqual([2, 0])
+  expect(retired.written).toHaveLength(2)
+  expect(retired.dispose).toHaveBeenCalledOnce()
+  expect(fixture.detach).toHaveBeenCalledExactlyOnceWith(peers[1]!.id)
+  for (const term of [waiting, promoted]) expect(term.completed.join('')).toBe(checkpoint + tail)
+})
+
+it.each([[12, 0], [2, 32], [29, 32], [29, 10_000]])('checkpoint contention with %i hidden Runs and %i rows', async (count, rows) => {
+  const { peers, hidden, foreground, echo, checkpoint, start } = await contendForReplay(count, rows)
   const first = hidden[0]!, write = first.write.bind(first)
   let release!: () => void, issuedAtKey = -1, issuedAtEcho = -1, keyAt = 0, parserMs = 0
   const foregroundWrite = foreground.write.bind(foreground)
@@ -832,7 +897,7 @@ it.each([[2, 32], [29, 32], [29, 10_000]])('checkpoint contention with %i hidden
 })
 
 it('checkpoint contention promotes the revealed owner, drops a retired wait and isolates a parser failure', async () => {
-  const { mount, peers, hidden, start, checkpoint } = await contendForCheckpoint(4, 32)
+  const { mount, peers, hidden, start, checkpoint } = await contendForReplay(4, 32)
   const [broken, waiting, retired, promoted] = hidden as [FixtureTerminal, FixtureTerminal, FixtureTerminal, FixtureTerminal]
   const order: string[] = []
   for (const [name, term] of [['waiting', waiting], ['promoted', promoted]] as const) {
@@ -861,7 +926,7 @@ it('checkpoint contention promotes the revealed owner, drops a retired wait and 
 const firstYieldCases = [[1, 'retire'], [7, 'retire'], [24, 'retire'], [7, 'reveal']] as const
 it.each(firstYieldCases)('checkpoint contention during the first yield of %i batches: %s', async (batches, action) => {
   const rows = batches * TERMINAL_REPLAY_BATCH_BYTES / 64 - 1
-  const { mount, peers, hidden, start, checkpoint } = await contendForCheckpoint(1, rows)
+  const { mount, peers, hidden, start, checkpoint } = await contendForReplay(1, rows)
   expect(Math.ceil(checkpoint.length / TERMINAL_REPLAY_BATCH_BYTES)).toBe(batches)
   const restore = vi.spyOn(terminalReplay, 'restoreTerminalCheckpoint')
   const schedule = terminalReplay.yieldTerminalWork

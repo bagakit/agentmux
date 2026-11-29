@@ -41,7 +41,7 @@ function owner(onYield?: (count: number) => void) {
     applyTerminalCheckpoint, terminalGridMatches, unicodeMatches: true,
     hydrateTerminalReplay, restoreTerminalCheckpoint, observationLifetime: new AbortController(),
     yieldTerminalWork: yieldWork,
-    visibleRef: { current: true }, yieldCheckpoint: yieldWork,
+    visibleRef: { current: true }, yieldReplay: yieldWork,
     viewport: { acceptOwnerSize: (size: { cols: number; rows: number }) => terminal.resize(size.cols, size.rows) },
     terminal,
     writeTerminal: async (bytes: Uint8Array) => { writes.push(bytes.slice()) },
@@ -57,7 +57,7 @@ function owner(onYield?: (count: number) => void) {
     let disposed = false, continuationKnown = true, replayingContinuation = false, historyPolicyPending = false;
     const readyForLiveOutput = true;
     let droppedPendingThrough = 0, liveGapRedrawPending = false;
-    let hiddenCheckpoint, historicalSelection, liveDrainBoundary = null, pendingLiveRepair = null;
+    let hiddenReplay, historicalSelection, liveDrainBoundary = null, pendingLiveRepair = null;
     const liveDrainAtBoundary = ${arrow('liveDrainAtBoundary')};
     const liveOutputCanDrain = ${arrow('liveOutputCanDrain')};
     const acceptUncontinuedSnapshot = () => { throw new Error('unexpected discontinuity') };

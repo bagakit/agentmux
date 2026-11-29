@@ -100,20 +100,6 @@ vi.mock('../src/renderer/src/lib/api', () => ({ api: { sessions: {
     return fixture.unsubscribe
   }
 } } }))
-vi.mock('../src/renderer/src/store', () => {
-  const state = {
-    config: null, regionCaretFocus: null,
-    noticeReadReceipts: {},
-    clearRegionCaretFocus: vi.fn(), recoverSession: vi.fn(),
-    openHttpLink: vi.fn(), openFile: vi.fn(), reportError: vi.fn()
-  }
-  return { useAppStore: Object.assign((select: (value: typeof state) => unknown) => select(state), {
-    getState: () => state,
-    setState: (update: Partial<typeof state> | ((value: typeof state) => Partial<typeof state>)) => {
-      Object.assign(state, typeof update === 'function' ? update(state) : update)
-    }
-  }) }
-})
 vi.mock('../src/renderer/src/lib/terminal-viewport-sync', () => ({
   TerminalViewportSynchronizer: class {
     constructor(private readonly options: ConstructorParameters<typeof import('../src/renderer/src/lib/terminal-viewport-sync').TerminalViewportSynchronizer>[0]) {}
