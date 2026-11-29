@@ -116,7 +116,7 @@ describe('original Dispatch reply lineage', () => {
       const rows: number[] = [], queries: Array<{ sql: string; parameters: unknown[] }> = []
       vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function(this: DatabaseSync, sql: string) {
         const statement = prepare.call(this, sql)
-        if (/^SELECT sequence, json FROM records/u.test(sql)) {
+        if (/^SELECT\b/iu.test(sql) && sql.includes('FROM records') && sql.includes('$.envelope.replyTo')) {
           const all = statement.all.bind(statement)
           statement.all = ((...parameters: any[]) => { const result = all(...parameters); rows.push(result.length); queries.push({ sql, parameters }); return result }) as typeof statement.all
         }

@@ -92,14 +92,24 @@ it('keeps foreign outbox intents out of the native consumer and qualifies discov
   const outsiderProof = await foreign.attestMessage({ agentSessionId: 'same-session', runId: 'same-run' },
     { runtimeId: f.a.runtimeId, agentSessionId: 'other-recipient', runId: 'same-run' }, messagePacketDigest({ envelope: outsider, execution: 'default', sourceChannel: 'cli' }), f.a.fingerprint)
   await queue.append({ ...outsider, execution: 'default', sourceChannel: 'cli' }, { deliveryMode: 'reference', provenance: outsiderProof })
-  const observation = await queue.readDispatch({ sourceMessageId: f.packet.envelope.messageId, callerAgentSessionId: 'same-session' }, async () => {}, async () => [])
-  expect(observation.replies.map(message => message.envelope.messageId)).toEqual(['reply-message'])
-  expect((await queue.readFederatedThread(f.packet.envelope.messageId)).replies).toEqual(observation.replies)
   expect((await queue.check({ consumerId: 'same-session', readerRun: { runId: 'same-run' }, limit: 10 }, async () => {})).messages.map(message => message.envelope.messageId)).toEqual(['reply-message'])
   expect((await queue.listMessages({ participantSessionId: 'same-session', direction: 'outgoing', limit: 1 }, async () => {}, f.a.runtimeId)).messages.map(message => message.envelope.messageId)).toEqual(['message-id'])
   const events = await queue.listMessageEvents({ participantSessionId: 'same-session', limit: 100 }, async () => {}, f.a.runtimeId)
   expect(events.events.flatMap(event => event.messages.map(message => message.messageId))).not.toContain('outsider-message')
   expect((await queue.listDispatches({ participantSessionId: 'same-session', limit: 1 }, async () => {}, f.a.runtimeId)).dispatches).toHaveLength(1)
+  // Same thread, Session IDs and Runs. Only one of the signed Runtime endpoints differs.
+  for (const [sender, target] of [[foreign, f.a], [f.target, await foreign.identity()]] as const) {
+    const id = 'other-' + target.runtimeId
+    const envelope = { ...reply, messageId: id, operationId: 'operation-' + id,
+      senderRuntimeId: (await sender.identity()).runtimeId, recipientRuntimeId: target.runtimeId }
+    const proof = await sender.attestMessage({ agentSessionId: 'same-session', runId: 'same-run' },
+      { runtimeId: target.runtimeId, agentSessionId: 'same-session', runId: 'same-run' },
+      messagePacketDigest({ envelope, execution: 'default', sourceChannel: 'cli' }), target.fingerprint)
+    await queue.append({ ...envelope, execution: 'default', sourceChannel: 'cli' }, { deliveryMode: 'reference', provenance: proof })
+  }
+  const observation = await queue.readDispatch({ sourceMessageId: f.packet.envelope.messageId, callerAgentSessionId: 'same-session' }, async () => {}, async () => [])
+  expect(observation.replies.map(message => message.envelope.messageId)).toEqual(['reply-message'])
+  expect((await queue.readFederatedThread(f.packet.envelope.messageId)).replies).toEqual(observation.replies)
 })
 
 it('persists only the exact target Core signed inbox proof without changing outbox or granting reverse source trust', async () => {

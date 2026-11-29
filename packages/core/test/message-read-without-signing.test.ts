@@ -12,7 +12,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 
-async function dispatchFixture() {
+async function dispatchFixture(replySuffix = '') {
   const h = await rpcOwnerFixture(['caller', 'recipient'])
   const queue = new DurableAgentMuxMessageQueue(h.client.agentMessageQueuePath())
   const server = new AgentMuxControlServer({ socketPath: join(h.root, 'dispatch.sock'), coreClients: h.coreClients })
@@ -25,7 +25,7 @@ async function dispatchFixture() {
     messageId: id, operationId: 'operation-' + id, createdAt: 1,
     sender: { kind: 'agent-session', agentSessionId: sender }, recipient: { kind: 'agent-session', agentSessionId: recipient },
     senderSessionId: sender, senderRunId, recipientSessionId: recipient, recipientRunId,
-    threadId: 'work', correlationId: id, replyTo, workspaceId: null, body: 'Original ' + id
+    threadId: 'work', correlationId: id, replyTo, workspaceId: null, body: 'Original ' + id + (replyTo ? replySuffix : '')
   })
   await append('source', 'caller', 'run-caller', 'recipient', null)
   await h.client.openDispatch({ capability: h.capability, callerAgentSessionId: 'caller', sourceMessageId: 'source' })
@@ -49,7 +49,9 @@ async function measureDispatch(f: Awaited<ReturnType<typeof dispatchFixture>>) {
       const all = stmt.all.bind(stmt)
       stmt.all = (...parameters: unknown[]) => {
         const rows = Reflect.apply(all, undefined, parameters)
-        for (const row of rows) if (typeof row.json === 'string') chainBytes += Buffer.byteLength(row.json)
+        for (const row of rows) for (const value of Object.values(row)) {
+          if (typeof value === 'string') chainBytes += Buffer.byteLength(value)
+        }
         return rows
       }
     } else if (/FROM sessions WHERE id=\?|FROM messages m/i.test(sql)) {
@@ -90,12 +92,41 @@ it.each([1, 16])('joins each of %i ordinary Dispatch replies once and keeps jour
     expect(result.replies.map(item => item.envelope.messageId)).toEqual(expected)
     expect(result.replies.map(item => item.envelope.body)).toEqual(expected.map(id => 'Original ' + id))
     expect(result.identityDiagnostics).toMatchObject([{ agentSessionId: 'recipient', runId: 'earlier-run' }])
-    // All indexed candidates in this fixture belong to the thread. Joining their
-    // delivery facts should return one more copy of each original, in total.
     expect(chainBytes).toBeGreaterThan(0)
-    expect(replyBytes).toBe(chainBytes)
+    expect(chainBytes).toBeLessThan(replyBytes)
     expect(replyReads.sort()).toEqual(expected.sort())
   } finally { await f.close() }
+})
+
+it('keeps reply bodies out of the Dispatch index read while returning the entire original once', async () => {
+  const measure = async (suffix: string) => {
+    const f = await dispatchFixture(suffix)
+    try {
+      const { result, replyReads, replyBytes, chainBytes } = await measureDispatch(f)
+      expect(result.replies.map(item => item.envelope.body)).toEqual(['Original reply' + suffix])
+      expect(replyReads).toEqual(['reply'])
+      expect(chainBytes).toBeGreaterThan(0)
+      return { chainBytes, replyBytes }
+    } finally { await f.close() }
+  }
+  const suffix = '原文'.repeat(8192)
+  const small = await measure(''), large = await measure(suffix)
+  expect(large.replyBytes - small.replyBytes).toBe(Buffer.byteLength(suffix))
+  expect(large.chainBytes).toBe(small.chainBytes)
+})
+
+it('reports an indexed reply with a damaged identity or missing original instead of omitting it', async () => {
+  const f = await dispatchFixture()
+  const db = new DatabaseSync(f.queue.path)
+  try {
+    const rename = db.prepare(`UPDATE records SET json=json_set(json,'$.envelope.messageId',?)
+      WHERE sequence=(SELECT message_sequence FROM messages WHERE message_id='reply')`)
+    expect(rename.run('source\0invalid').changes).toBe(1)
+    await expect(f.read()).rejects.toMatchObject({ code: 'MESSAGE_ENVELOPE_INVALID' })
+    rename.run('reply')
+    expect(db.prepare("DELETE FROM messages WHERE message_id='reply'").run().changes).toBe(1)
+    await expect(f.read()).rejects.toMatchObject({ code: 'DISPATCH_MESSAGE_UNAVAILABLE' })
+  } finally { db.close(); await f.close() }
 })
 
 it('uses the original delivery condition for Dispatch admission without rewriting the reply', async () => {
