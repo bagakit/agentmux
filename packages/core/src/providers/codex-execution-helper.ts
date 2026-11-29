@@ -1,22 +1,12 @@
 import { fileURLToPath } from 'node:url'
-import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import type { AgentExecutionHelperContext, AgentExecutionHelperLaunchPlan } from '../agent-execution-helper.js'
-import { classifyExecutable } from '../executable-probe.js'
+import { resolveHostExecutable } from '../executable-probe.js'
 import { runProcess } from '../process-runner.js'
 import { validateCodexExecutionRunConfiguration } from './codex-execution-run.js'
 
 /** Qualify the actual Host invocation, not another helper's similarly named CLI. */
 export async function qualifyCodexExecutionExecutable(command: string, options: { workspacePath?: string; env: Readonly<NodeJS.ProcessEnv> }): Promise<string> {
-  const candidates = isAbsolute(command) || command.includes('/')
-    ? [command]
-    : (options.env.PATH ?? '').split(delimiter).map(directory => join(directory, command))
-  let executable: string | undefined
-  for (const candidate of candidates) {
-    if (!isAbsolute(candidate) && !options.workspacePath) throw new Error('The exact backend launch directory is required to resolve this native executable')
-    const absolute = isAbsolute(candidate) ? candidate : resolve(options.workspacePath!, candidate)
-    if ((await classifyExecutable(absolute)).availability === 'available') { executable = absolute; break }
-  }
-  if (!executable) throw new Error('The native executable is unavailable on this helper Host')
+  const executable = await resolveHostExecutable(command, options)
   // Stable CLI version protocol, not a screen/readiness heuristic. Only this
   // native release has qualified environment and exec-server transport contracts.
   const version = await runProcess(executable, ['--version'], { ...(options.workspacePath === undefined ? {} : { cwd: options.workspacePath }), env: options.env, timeoutMs: 2_000, maxOutputBytes: 4096 }).catch(() => null)

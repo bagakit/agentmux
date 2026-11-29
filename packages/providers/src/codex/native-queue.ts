@@ -11,19 +11,20 @@ import { codexMainNativeRecord } from './native-record-role.js'
 
 type FileObject = { path: string; device: bigint; inode: bigint }
 type NativeProcessFile = FileObject & { processId: number; access?: string }
-type QueueContext = { signal: AbortSignal; processId: number; workspacePath: string;
+type QueueContext = { command?: string; signal: AbortSignal; processId: number; workspacePath: string;
   nativeHandle?: Readonly<{ kind: string; providerId?: string; sessionId: string; transcriptPath?: string }> }
 type QueueTarget = { providerId: string; nativeSessionId: string; idleOnly?: boolean; expectedTurnId?: string }
 type FrozenPlan = { kind: string; protocolId: string; sourceId: string; threadId: string; actorId: string;
   operation?: string; clientCorrelation?: string; expectedTurnId?: string }
 
-export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, nativeProcessBirth, nativeProcessExecutable,
+export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, nativeProcessBirth, nativeProcessExecutable, queueClientPath,
   nativeProcessFiles, nativeInputSourceId, locateAppServerNativeSession, queueSourceUnconfirmed }: {
   AgentMuxError: new (message: string, code: string, detail?: string, controlFailure?: ControlFailure, logId?: string) =>
     Error & { code: string; detail?: string | undefined; controlFailure?: ControlFailure | undefined; logId?: string | undefined }
   queueSourceUnconfirmed(message: string, code: string): Error
   nativeProcessBirth(processId: number, signal: AbortSignal): Promise<string>
-  nativeProcessExecutable(processId: number, signal: AbortSignal): Promise<FileObject>
+  nativeProcessExecutable(processId: number, signal: AbortSignal): Promise<FileObject | { unavailable: Error }>
+  queueClientPath?(command: string): Promise<string>
   nativeProcessFiles(processId: number, signal: AbortSignal, scope: 'process'): Promise<NativeProcessFile[]>
   nativeInputSourceId(target: { providerId: string; nativeSessionId: string }): string
   locateAppServerNativeSession: ReturnType<typeof createAppServerNativeSession>['locateAppServerNativeSession']
@@ -81,6 +82,25 @@ export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, na
     const state = await fileObject(join(dirname(queue.path), 'state_5.sqlite'))
     if (files.some(file => file.path === state.path && !sameFile(file, state))) throw unavailable()
     return { queue, state }
+  }
+
+  // The writer's mapped file and the executable available for a new queue client
+  // have separate lifetimes. An upgrade may unlink the former or reuse its path.
+  async function queueClient(owner: number, context: QueueContext): Promise<FileObject> {
+    const mapped = await nativeProcessExecutable(owner, context.signal)
+    if (!('unavailable' in mapped)) {
+      try {
+        if (sameFile(await fileObject(mapped.path), mapped)) return mapped
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (code !== 'ENOENT' && code !== 'ELOOP') throw error
+      }
+    }
+    context.signal.throwIfAborted()
+    const gap = 'unavailable' in mapped ? mapped.unavailable : sourceUnconfirmed()
+    if (context.command !== 'codex' || !queueClientPath || !context.nativeHandle?.transcriptPath) throw gap
+    try { return await fileObject(await queueClientPath(context.command)) }
+    catch { throw gap }
   }
 
   /** This private helper exposes only queue preparation and admission. It cannot load a
@@ -159,11 +179,11 @@ export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, na
     if (original.id !== target.nativeSessionId || context.nativeHandle?.transcriptPath !== undefined &&
         context.nativeHandle.transcriptPath !== original.file.path) throw unavailable()
     const owner = original.file.processId, ownerBirth = await nativeProcessBirth(owner, signal)
-    const executable = await nativeProcessExecutable(owner, signal)
-    await assertFile(executable)
     const ownerStores = async () => stores(await nativeProcessFiles(owner, signal, 'process'), 'owner')
     const storage = await ownerStores()
     await assertFile(storage.queue); await assertFile(storage.state)
+    const executable = await queueClient(owner, context)
+    signal.throwIfAborted()
     const helper = await openQueueHelper(executable.path, dirname(storage.queue.path), context.workspacePath, signal)
     try {
       const helperBirth = await nativeProcessBirth(helper.processId, signal)

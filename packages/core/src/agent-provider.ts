@@ -185,6 +185,8 @@ export type AgentProviderManagedLaunch = {
 export type AgentProviderNativeInputContext = { processId: number; nativeActor: AgentPrivateNativeActor; workspacePath: string; signal: AbortSignal }
 /** Provider resolves the actual input channel; a managed frontend actor is only one possible origin. */
 export type AgentProviderNativeInputPreparationContext = Omit<AgentProviderNativeInputContext, 'nativeActor'> & {
+  /** Original Runtime launch address, distinct from the live writer and any client opened today. */
+  command?: string
   nativeActor?: AgentPrivateNativeActor
   nativeHandle?: Readonly<AgentNativeSessionHandle>
 }

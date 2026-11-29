@@ -8,11 +8,16 @@ export function nativeInputObservationUnavailable(message: string, code: string,
   return new AgentMuxError(message, code, observationDetail(phase))
 }
 
+export function isNativeExecutableObservationGap(error: unknown): error is AgentMuxError & { code: 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' } {
+  return error instanceof AgentMuxError && error.code === 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' &&
+    error.detail === observationDetail('executable')
+}
+
 /** Only the Input owner can confirm that the failed preparation never reached its claim. */
 export function isUnclaimedNativeInputObservation(error: unknown): boolean {
   return error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied' &&
     error.controlFailure.confirmedInputBytes === 0 &&
-    (error.code === 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' && error.detail === observationDetail('executable') ||
+    (isNativeExecutableObservationGap(error) ||
       error.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE' && error.detail === observationDetail('queue-source'))
 }
 

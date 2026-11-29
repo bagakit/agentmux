@@ -27,6 +27,19 @@ export async function probeExecutorAvailability(
 
 /** Observe one command without executing it or modifying the Host environment. */
 export async function classifyExecutable(executable: string, context: AgentExecutableProbeContext = {}): Promise<AgentMuxExecutorProbeResult> {
+  const result = await findHostExecutable(executable, context)
+  return { ...result, executable }
+}
+
+/** Use the same Host search as discovery, retaining the selected path for launch only. */
+export async function resolveHostExecutable(command: string, options: { workspacePath?: string; env: Readonly<NodeJS.ProcessEnv> }): Promise<string> {
+  const result = await findHostExecutable(command, { ...options, env: { PATH: options.env.PATH ?? '' } })
+  if (result.availability === 'available') return result.executable
+  if (result.cause?.code === 'EXECUTABLE_WORKSPACE_REQUIRED') throw new Error('The exact backend launch directory is required to resolve this native executable')
+  throw new Error('The native executable is unavailable on this helper Host')
+}
+
+async function findHostExecutable(executable: string, context: AgentExecutableProbeContext): Promise<AgentMuxExecutorProbeResult> {
   const searchPath = context.env?.PATH ?? process.env.PATH ?? ''
   const candidates = isAbsolute(executable) || executable.includes('/')
     ? [executable]
@@ -54,7 +67,7 @@ export async function classifyExecutable(executable: string, context: AgentExecu
       await access(candidate, constants.X_OK)
       // An earlier workspace-dependent PATH entry may select another executable.
       if (relative) return { executable, availability: 'check-failed', cause: relative }
-      return { executable, availability: 'available' }
+      return { executable: candidate, availability: 'available' }
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
         ? error.code : 'EXECUTABLE_CHECK_FAILED'

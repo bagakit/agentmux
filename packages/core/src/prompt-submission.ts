@@ -964,7 +964,9 @@ export class AgentPromptSubmissionCoordinator {
         throw new AgentMuxError('This exact native input target has no confirmed Provider transport. The original terminal remains available.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
       }
       const original = nativeOriginal!, processId = run.pid
+      const command = run.program && (this.deps.providerCommand?.(session, run) ?? run.program)
       const context: import('./agent-provider.js').AgentProviderNativeInputPreparationContext = { processId,
+        ...(command ? { command } : {}),
         ...(original.nativeActor ? { nativeActor: original.nativeActor } : {}),
         ...(original.nativeHandle ? { nativeHandle: original.nativeHandle } : {}),
         workspacePath: session.workspacePath, signal: signal ?? new AbortController().signal }
