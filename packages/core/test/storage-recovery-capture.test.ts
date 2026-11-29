@@ -62,6 +62,10 @@ vi.mock('node:fs/promises', async original => {
       }
     }
     return file
+  }, async readFile(path: string, encoding?: BufferEncoding) {
+    const bytes = await fs.readFile(path, encoding)
+    control.backupIo?.('read', String(path), Buffer.byteLength(bytes))
+    return bytes
   }, async link(...args: Parameters<typeof fs.link>) {
     control.backupIo?.('link', String(args[1]))
     await fs.link(...args)
@@ -131,7 +135,7 @@ const reserve = 64n * 1024n * 1024n
 function walOriginal(path: string) {
   const writer = new DatabaseSync(path)
   writer.exec('PRAGMA journal_mode = WAL; CREATE TABLE original (id INTEGER PRIMARY KEY, value INTEGER, payload BLOB)')
-  for (let id = 0; id < 64; id++) writer.prepare('INSERT INTO original VALUES (?,0,zeroblob(8000))').run(id)
+  for (let id = 0; id < 64; id++) writer.prepare('INSERT INTO original VALUES (?,0,zeroblob(20000))').run(id)
   return writer
 }
 
@@ -142,6 +146,28 @@ it('rejects a lookalike connection before reading or creating a recovery destina
     .rejects.toMatchObject({ code: 'STORAGE_RECOVERY_INVALID' })
   expect(prepare).not.toHaveBeenCalled()
   expect(existsSync(candidate)).toBe(false)
+})
+
+it('bounds synchronous volume checks on large SQLite copies while retaining every page', async () => {
+  const path = await root(), original = join(path, 'original.sqlite'), candidate = join(path, 'candidate.sqlite')
+  const writer = walOriginal(original)
+  try {
+    const mib = 1024 * 1024
+    writer.prepare('INSERT INTO original VALUES (64,1,zeroblob(?))').run(12 * mib)
+    const progress: number[] = []
+    const page = Number(writer.prepare('PRAGMA page_size').get()?.page_size)
+    control.backupProgress = ({ totalPages, remainingPages }) => { progress.push((totalPages - remainingPages) * page) }
+    await snapshotRecoverySqlite(original, candidate)
+    const size = (await lstat(candidate)).size
+    expect(progress.length).toBeGreaterThan(0)
+    expect(progress.length).toBeLessThanOrEqual(Math.ceil(size / mib))
+    for (const [i, bytes] of [...progress, size].entries()) expect(bytes - (progress[i - 1] ?? 0)).toBeLessThanOrEqual(mib)
+    const copy = new DatabaseSync(candidate, { readOnly: true })
+    try {
+      expect(copy.prepare('PRAGMA integrity_check').get()?.integrity_check).toBe('ok')
+      expect(copy.prepare('SELECT length(payload) AS size FROM original WHERE id=64').get()?.size).toBe(12 * mib)
+    } finally { copy.close() }
+  } finally { writer.close() }
 })
 
 it('rechecks actual backup progress against the target volume as the WAL original grows', async () => {
@@ -283,7 +309,9 @@ it('backs off repeatedly stalled SQLite while a newly dirty owner still captures
     await stalled(30_000)
     await stalled(120_000)
     await stalled(240_000)
-    await stalled(300_000)
+    await stalled(480_000)
+    await stalled(960_000)
+    await stalled(1_800_000)
     expect(writer.prepare('SELECT value FROM original WHERE id = 0').get()?.value).toBe(totalWrites)
     await expect(recovery.inspect(first.generationId)).resolves.toMatchObject({ manifestHash: first.manifestHash, verification: 'members' })
     await expect(recovery.restoreInspect(pin.operationId)).resolves.toMatchObject({ state: 'prepared' })
@@ -298,7 +326,7 @@ it('backs off repeatedly stalled SQLite while a newly dirty owner still captures
     await expect(recovery.restoreApply(restore.operationId)).resolves.toMatchObject({ state: 'complete' })
     expect(await readFile(independent, 'utf8')).toBe('draft saved during SQLite backoff')
     control.backupProgress = undefined
-    const converged = await next(300_000)
+    const converged = await next(1_800_000)
     expect(converged.gaps).toEqual([])
     expect(recovery.status()).toMatchObject({ state: 'idle', pending: false })
     const manifest = (await recovery.readManifest(converged.generationId)).manifest
@@ -503,8 +531,15 @@ it('charges retention object checks to distinct objects even across many identic
   const blob = recovery.blobPath(recoveryDigest('original'))
   const checks = async () => {
     let probes = 0
-    control.backupIo = (op, target) => { if (op === 'lstat' && target === blob) probes++ }
+    const directory = join(recovery.directory, 'generations')
+    const manifests = (await readdir(directory)).filter(name => name.endsWith('.json'))
+    const reads: string[] = []
+    control.backupIo = (op, target) => {
+      if (op === 'lstat' && target === blob) probes++
+      if (op === 'read' && dirname(target) === directory) reads.push(basename(target))
+    }
     try { await recovery.retentionPreview({ ordinaryGenerations: 1 }) } finally { control.backupIo = undefined }
+    expect(reads.sort()).toEqual(manifests.sort())
     return probes
   }
   const baseline = await checks()
@@ -1057,6 +1092,7 @@ it('resumes a capacity-gapped original source while reusing its completed neighb
   const recovery = owner(path, [first, second])
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   try {
+    recovery.start()
     const partial = await recovery.capture()
     expect(partial).toMatchObject({ memberCount: 1, gaps: [{ sourceId: 'second', code: 'RECOVERY_SPACE_UNAVAILABLE' }] })
     expect(second.capture).not.toHaveBeenCalled()
@@ -1192,4 +1228,101 @@ it('reclaims only unadmitted restore preparations after a failure or a cold retr
     await client?.dispose()
     await server.stop()
   }
+})
+
+it.each(['manual', 'offline'] as const)('keeps explicit backups and restores independent of timers in %s mode', async mode => {
+  const path = await root(), target = join(path, 'draft')
+  await writeFile(target, 'durable')
+  const source = fileSource('original', target), subscribe = vi.fn(() => () => {})
+  const producer = owner(path, [source])
+  const previous = await producer.capture()
+  await producer.dispose()
+  const service = owner(path, [{ ...source, subscribe, restoreMissing: m => restoreMissingRecoveryFile(m.file, m.target, m.sha256) }])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    if (mode === 'manual') {
+      service.start({ automatic: false })
+      await vi.waitFor(() => expect(service.status().lastGeneration?.generationId).toBe(previous.generationId))
+      service.changed()
+    }
+    expect(subscribe).not.toHaveBeenCalled()
+    source.capture.mockRejectedValueOnce(Object.assign(new Error('stalled'), { code: 'RECOVERY_SQLITE_STALLED' }))
+    const failed = await service.capture()
+    expect(failed.gaps).toEqual([{ sourceId: 'original', code: 'RECOVERY_SQLITE_STALLED' }])
+    expect(service.status()).toMatchObject({ state: 'unavailable', pending: false })
+    control.availableBytes = 0n
+    await expect(service.capture()).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    control.availableBytes = undefined
+    await vi.advanceTimersByTimeAsync(900_000)
+    expect(service.status()).toMatchObject({ state: 'unavailable', pending: false, issue: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(source.capture).toHaveBeenCalledTimes(2)
+    expect(await service.list()).toHaveLength(2)
+    await unlink(target)
+    const request = { operationId: 'manual-restore', generationId: previous.generationId, manifestHash: previous.manifestHash,
+      selectors: [{ sourceId: 'original', memberId: 'original' }] }
+    expect((await service.restorePreflight(request)).state).toBe('prepared')
+    expect((await service.restoreApply(request.operationId)).state).toBe('complete')
+    expect(await readFile(target, 'utf8')).toBe('durable')
+    expect((await service.capture()).gaps).toEqual([])
+    expect(service.status()).toMatchObject({ state: 'idle', pending: false })
+  } finally { vi.useRealTimers() }
+})
+
+it('does not republish a healthy cut because maintenance on an older object failed', async () => {
+  const path = await root(), file = join(path, 'original')
+  await writeFile(file, 'old')
+  const source = fileSource('draft', file), recovery = owner(path, [source])
+  const first = await recovery.capture()
+  const member = (await recovery.readManifest(first.generationId)).manifest.sources[0]!.members[0]!
+  await writeFile(recovery.blobPath(member.sha256), 'corrupt')
+  await writeFile(file, 'healthy')
+  const healthy = await recovery.capture()
+  expect(recovery.status().state).toBe('unavailable')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    recovery.changed('draft')
+    vi.advanceTimersByTime(30_001)
+    expect(recovery.status().state).toBe('capturing')
+    const renewed = await recovery.capture({ changedOnly: true })
+    expect(renewed.generationId).toBe(healthy.generationId)
+    expect(recovery.status()).toMatchObject({ state: 'unavailable', pending: false })
+    expect(await recovery.list()).toHaveLength(2)
+    await expect(recovery.inspect(first.generationId)).rejects.toThrow()
+    expect((await recovery.inspect(renewed.generationId)).manifestHash).toBe(healthy.manifestHash)
+  } finally { vi.useRealTimers() }
+})
+
+it('captures a first dirty notification even when its deadline falls inside a manual copy', async () => {
+  const path = await root(), file = join(path, 'draft')
+  await writeFile(file, 'manual cut')
+  const source = fileSource('draft', file), recovery = owner(path, [source])
+  const copied = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>()
+  const capture = source.capture.getMockImplementation()!
+  source.capture.mockImplementationOnce(async output => {
+    const original = await capture(output)
+    copied.resolve()
+    await resume.promise
+    return original
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+  try {
+    const manual = recovery.capture()
+    await copied.promise
+    await writeFile(file, 'draft during backup')
+    recovery.changed('draft')
+    vi.advanceTimersByTime(30_000)
+    resume.resolve()
+    const first = await manual
+    expect(recovery.status().pending).toBe(true)
+    vi.advanceTimersByTime(30_000)
+    expect(recovery.status().state).toBe('capturing')
+    const last = await recovery.capture({ changedOnly: true })
+    const bytes = async (id: string) => {
+      const { manifest } = await recovery.readManifest(id)
+      return await readFile(recovery.blobPath(manifest.sources[0]!.members[0]!.sha256), 'utf8')
+    }
+    expect(await bytes(first.generationId)).toBe('manual cut')
+    expect(await bytes(last.generationId)).toBe('draft during backup')
+    expect(recovery.status().pending).toBe(false)
+  } finally { resume.resolve(); vi.useRealTimers() }
 })

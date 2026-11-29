@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 22 : 40, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 23 : 45, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -76,7 +76,10 @@ try {
     ['skip-input-settlement', 'imports exact offline SQLite'], ['accept-changed-manifest', 'pins an admitted operation'],
     ['restore-permission-bypass', 'serves real typed Unix SDK'], ['operation-without-lock', 'serializes two original owners']
   ] : [
+    ['arm-manual-capture', 'independent of timers'], ['republish-on-maintenance-error', 'does not republish a healthy'],
+    ['lose-first-notification', 'first dirty notification'], ['frequent-stall-retry', 'backs off repeatedly stalled'],
     ['publish-idle-cut', 'keeps the previous cut on a notification'], ['repeat-slow-source', 'paces expensive successful sources'],
+    ['read-manifests-twice', 'charges retention object checks'], ['sqlite-default-steps', 'bounds synchronous volume checks'],
     ['probe-repeated-references', 'charges retention object checks'], ['ignore-concurrent-disk-use', 'yields SQLite staging'],
     ['hash-large-on-host', 'hashes a large cut'], ['partial-database', 'full original physical database'], ['hold-save-lock', 'ordinary saving continues'],
     ['recopy-unrelated', 'only changed owners'], ['expire-only-member', 'unrelated permanent gap'],
@@ -94,7 +97,7 @@ try {
   ]
   for (const [mutation, pattern] of variants) await tests('mutation-' + mutation, mutation, pattern)
   await tests('restored')
-  const paths = ['storage-recovery.ts', 'storage-snapshot.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
+  const paths = ['storage-recovery.ts', 'storage-snapshot.ts', 'storage-backup-scheduler.ts', 'storage-recovery-check-worker.ts', 'storage-recovery-sources.ts', 'agent-session-store.ts', 'agent-creation-authority.ts',
     'headless-runtime.ts', 'client.ts', 'agent-provider.ts', 'native-creation-admission.ts',
     'providers/grok-history.ts']
   for (const path of paths) receipt.sourceHashes['packages/core/src/' + path] = sha(await readFile(join(root, 'packages/core/src', path)))
