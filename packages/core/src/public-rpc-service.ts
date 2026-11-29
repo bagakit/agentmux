@@ -2070,7 +2070,7 @@ export class AgentMuxRpcService {
           if (!runtime || !enrollment) throw new AgentMuxError('Select the original connector Host with token enrollment. No credential was read.', 'CONTROL_UNAVAILABLE')
           const { owner } = await runtime.call('runtime.owner.identity', {})
           return parseConnectionResult(method, { runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId },
-            adapters: await enrollment.adapters() }, input) as unknown as AgentMuxRpcResult<M>
+            adapters: await enrollment.adapters(), ...(!caller && enrollment.hostIdentities ? { hostIdentities: await enrollment.hostIdentities() } : {}) }, input) as unknown as AgentMuxRpcResult<M>
         }
         if (!context.runtimeFence || (caller && method !== 'connection.credential.enroll')) throw new AgentMuxError('Credential administration requires the original person/device and exact Runtime owner.', 'CONTROL_PERMISSION_DENIED')
         if (method !== 'connection.credential.inspect' && context.transport !== 'unix' && context.transport !== 'relay') throw new AgentMuxError('Credential entry requires the original protected Unix, SSH-to-Unix or end-to-end relay transport.', 'CONTROL_PERMISSION_DENIED')

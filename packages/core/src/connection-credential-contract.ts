@@ -17,8 +17,10 @@ export type ConnectionCredentialParamsMap = {
   'connection.credential.identify': ConnectionCredentialIdentifyInput
   'connection.credential.inspect': { operationId: string }
 }
+/** Adapter-owned descriptor format for original user/device enrollment with a Host identity. */
+export type ConnectionHostIdentityFormat = { adapterId: string; format: string }
 export type ConnectionCredentialResultMap = {
-  'connection.credential.discover': { runtimeFence: import('./hosted-client-contract.js').AgentMuxRuntimeFence; adapters: string[] }
+  'connection.credential.discover': { runtimeFence: import('./hosted-client-contract.js').AgentMuxRuntimeFence; adapters: string[]; hostIdentities?: ConnectionHostIdentityFormat[] }
   'connection.credential.enroll': import('./connections-contract.js').ConnectionOperation
   'connection.credential.store': ConnectionCredentialReference
   'connection.credential.identify': ConnectionCredentialIdentity

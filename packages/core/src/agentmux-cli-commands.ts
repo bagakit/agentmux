@@ -2049,17 +2049,17 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
     return parseConnectionParams('connection.enrollment.inspect', { operationId: id(f, '--operation-id', true), ...(trace ? { requestTrace: { ...fields(f, { '--trace-cursor': 'cursor' }), ...numbers(f, { '--trace-limit': 'limit' }) } } : {}) })
   }, 'Request trace is a bounded ordered projection of this actor-owned operation journal. It does not load QR/account/secret material, call the platform or retry. network:null means HTTP details were not recorded; settled is a journal result, not proof of request success. Copy next with --trace-cursor on the same original operation.'),
   command('connection.enrollment.ls', '[--cursor CURSOR] [--limit N]', 'Discover original enrollment operations and implemented issuer capabilities without platform requests.', { '--cursor': 'data', '--limit': 'value' }, f => parseConnectionParams('connection.enrollment.ls', { ...fields(f, { '--cursor': 'cursor' }), ...numbers(f, { '--limit': 'limit' }) })),
-  empty('connection.credential.discover', 'List token enrollment adapters and the exact connector Runtime fence. Reads no secrets and makes no platform request.'),
+  empty('connection.credential.discover', 'List bot token adapters, user/device Host identity formats and the exact connector Runtime fence. Reads no secrets and makes no platform request.'),
   { method: 'connection.credential.enroll', usage: '--adapter ID --operation-id ID --secret-stdin',
-    summary: 'Connect an existing bot as the original caller using its token on protected stdin.',
+    summary: 'Connect an existing bot with a token or Host identity descriptor on protected stdin.',
     flags: { ...OP, '--adapter': 'data', '--secret-stdin': 'boolean' },
-    details: 'Use connection credential discover on the exact Host. With explicit delegation, a managed Agent may create a new connection for itself. Never pass credentials in argv or env. Existing applications cannot be claimed. After an unknown result use connection inspect --operation-id ID. Use connection test and connection bind separately. No member access is granted.',
+    details: 'Use connection credential discover on the exact Host. Only an original person/device can use a hostIdentities descriptor. A delegated Agent may enroll its own bot with a token from adapters. Never pass credentials in argv or env. Existing applications cannot be claimed. After an unknown result use connection inspect --operation-id ID. Use connection test and connection bind separately. No member access is granted.',
     parse: async args => {
       try {
         const f = flags(args, { ...OP, '--adapter': 'data', '--secret-stdin': 'boolean' })
-        if (!f.booleans.has('--secret-stdin')) invalid('Bot token enrollment requires verbatim stdin.')
+        if (!f.booleans.has('--secret-stdin')) invalid('Bot enrollment requires verbatim credential stdin.')
         return { adapterId: id(f, '--adapter', true), operationId: id(f, '--operation-id', true) }
-      } catch { return invalid('Use only --adapter ID --operation-id ID --secret-stdin. Supply the token verbatim through stdin.') }
+      } catch { return invalid('Use only --adapter ID --operation-id ID --secret-stdin. Supply the credential verbatim through stdin.') }
     } },
   { method: 'connection.credential.store', usage: '--operation-id ID --secret-stdin',
     summary: 'Store UTF-8 stdin in the original private Host database, returning only an opaque reference.',
@@ -2072,10 +2072,10 @@ Only hosts and network-node Settings pages accept --host. Use --thread only with
       return { operationId: id(f, '--operation-id', true) }
     } catch { return invalid('Credential entry accepts only --operation-id ID --secret-stdin. Secret values must be provided verbatim through stdin.') }
   } },
-  command('connection.credential.identify', '--adapter ID --secret-stdin', 'Read the application identity authenticated by a bot token without saving it.', { '--adapter': 'data', '--secret-stdin': 'boolean' }, f => {
+  command('connection.credential.identify', '--adapter ID --secret-stdin', 'Verify a bot token or Host identity descriptor without saving it.', { '--adapter': 'data', '--secret-stdin': 'boolean' }, f => {
     if (!f.booleans.has('--secret-stdin')) invalid('Credential entry requires stdin.')
     return { adapterId: id(f, '--adapter', true) }
-  }, 'Use the original trusted person/device on this connector Host. Pass the token verbatim on stdin. This checks native bot identity, returns public application fields and saves nothing. It confirms neither human identity nor message delivery.'),
+  }, 'Use the original trusted person/device on this connector Host. Pass the credential verbatim on stdin. This checks native bot identity, returns public application fields and saves nothing. It confirms neither human identity nor message delivery.'),
   command('connection.credential.inspect', '--operation-id ID', 'Read the original credential operation reference without decrypting or replaying it.', { ...OP }, f => parseConnectionParams('connection.credential.inspect', { operationId: id(f, '--operation-id', true) })),
   command('connection.service.get', '[--adapter ID]', 'Read this endpoint’s global or exact adapter Connector service policy without starting automatic traffic.', { '--adapter': 'data' }, f => parseConnectionParams('connection.service.get', { ...fields(f, { '--adapter': 'adapterId' }) }), 'Omit --adapter for the global policy. An adapter policy has its own revision and does not enable traffic while global sync or the individual bot is disabled.'),
   command('connection.service.configure', '--input FILE|-', 'Enable or disable new automatic Connector traffic on this endpoint without changing application enabled values.', { '--input': 'data' }, async f => parseConnectionParams('connection.service.configure', await readControlJsonInput(value(f, '--input', true)!, 'Connector service policy')), 'Requires a transport-approved user/device. Input requires operationId, expectedRevision and service: {enabled: boolean}; optional adapterId selects that independent policy, while omission keeps the global scope. Retain the exact scope/input and inspect the original operation after an unknown response; current policy is not its ACK. Existing Agents, bindings and unknown effects are retained.'),

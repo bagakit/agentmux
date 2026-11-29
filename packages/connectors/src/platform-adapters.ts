@@ -3,6 +3,8 @@ import { AgentMuxError } from '@agentmux/core'
 import type { ConnectionAdapter } from './connection-host.js'
 import { FeishuPublicationAdapter } from './adapters/feishu/publication.js'
 import { createFeishuLinkPreview } from './adapters/feishu/link-preview.js'
+import type { FeishuAssertionSource } from './adapters/feishu/assertion.js'
+export type { FeishuAssertionSource } from './adapters/feishu/assertion.js'
 import { FEISHU_ENROLLMENT_PROTOCOL } from './adapters/feishu/enrollment-protocol.js'
 import { DISCORD_PUBLICATION, prepareDiscordPublication } from './adapters/discord/render.js'
 import { createDiscordMetadataCache, readDiscordActor } from './adapters/discord/metadata-cache.js'
@@ -12,22 +14,25 @@ import { DISCORD_API_DESCRIPTION, validateDiscordApiRequest } from './adapters/d
 import { TELEGRAM_PUBLICATION, prepareTelegramPublication, telegramRateLimitScopes } from './adapters/telegram/publication.js'
 import { TELEGRAM_API_DESCRIPTION, validateTelegramApiRequest } from './adapters/telegram/api.js'
 
-/** Built-in leaves stay unloaded until an explicit adapter operation or receiver consumes them. */
-export function createBuiltinConnectionAdapters(connectionProxy?: import('./adapters/discord/egress.js').ResolveConnectionProxy): readonly ConnectionAdapter[] {
+/** Compose a trusted third-party connector with the same lazy platform leaves as the built-in adapter. */
+export function createFeishuConnectionAdapter(assertions?: FeishuAssertionSource): ConnectionAdapter {
   let feishuRetention = (_connectionId: string) => true
   let feishuClosed = false
   let feishuAdapter: import('./adapters/feishu/index.js').FeishuAdapter | undefined
   let loading: Promise<import('./adapters/feishu/index.js').FeishuAdapter> | undefined
   const feishu = () => loading ??= import('./adapters/feishu/index.js').then(({ FeishuAdapter }) => {
-    feishuAdapter = new FeishuAdapter()
+    feishuAdapter = new FeishuAdapter(assertions ? { assertions } : {})
     feishuAdapter.setClientRetention(id => !feishuClosed && feishuRetention(id))
     return feishuAdapter
   }).catch(() => {
     loading = undefined
     throw new AgentMuxError('The connection adapter is unavailable. Existing Agents are retained.', 'CONNECTION_ADAPTER_UNAVAILABLE')
   })
-  const adapter: ConnectionAdapter = {
+  return {
     adapterId: 'feishu',
+    ...(assertions ? { hostIdentity: {
+      format: assertions.format, identify: async (...input) => (await feishu()).hostIdentity!.identify(...input)
+    } } : {}),
     linkPreview: createFeishuLinkPreview(),
     api: { description: FEISHU_API_DESCRIPTION, validate: validateFeishuApiRequest,
       request: async (...input) => (await feishu()).api.request(...input),
@@ -105,6 +110,10 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
       addMembers: async (input, credential, signal) => (await feishu()).rooms.addMembers(input, credential, signal)
     }
   }
+}
+
+/** Built-in leaves stay unloaded until an explicit adapter operation or receiver consumes them. */
+export function createBuiltinConnectionAdapters(connectionProxy?: import('./adapters/discord/egress.js').ResolveConnectionProxy): readonly ConnectionAdapter[] {
   let discordClosed = false
   let discordRetention = (_connectionId: string) => true
   let discordAdapterOwner: import('./adapters/discord/index.js').DiscordAdapter | undefined
@@ -195,5 +204,5 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
       get: async (...input) => (await slack()).roomDiscovery.get(...input), members: async (...input) => (await slack()).roomDiscovery.members(...input)
     }
   }
-  return [adapter, discordAdapter, telegramAdapter, slackAdapter]
+  return [createFeishuConnectionAdapter(), discordAdapter, telegramAdapter, slackAdapter]
 }

@@ -311,7 +311,8 @@ export async function createConnectionServices(options: { directory: string | un
       inspectDeletion: async input => (await directoryServices()).connections.inspectDeletion(input),
       list: async () => (await directoryServices()).connections.list(),
       tokenEnrollment: {
-        adapters: async () => adapters.filter(adapter => adapter.identifyCredential).map(adapter => adapter.adapterId),
+        adapters: async () => adapters.filter(adapter => adapter.identifyCredential && !adapter.hostIdentity).map(adapter => adapter.adapterId),
+        hostIdentities: async () => adapters.flatMap(adapter => adapter.hostIdentity ? [{ adapterId: adapter.adapterId, format: adapter.hostIdentity.format }] : []),
         enroll: async (input, context) => {
           const owner = await ensure()
           const result = await owner.connections.enrollToken(input, context)

@@ -33,10 +33,16 @@ export function parseConnectionCredentialParams<M extends ConnectionCredentialMe
 }
 export function parseConnectionCredentialResult<M extends ConnectionCredentialMethod>(method: M, value: unknown): ConnectionCredentialResultMap[M] {
   if (method === 'connection.credential.discover') {
-    const row = object(value, ['runtimeFence', 'adapters']), fence = object(row.runtimeFence, ['runtimeId', 'ownerInstanceId'])
+    const row = rpcRecord(value, ['runtimeFence', 'adapters', 'hostIdentities'], 'INVALID_CONNECTION_CREDENTIAL_DATA'), fence = object(row.runtimeFence, ['runtimeId', 'ownerInstanceId'])
     if (!Array.isArray(row.adapters) || new Set(row.adapters).size !== row.adapters.length) return fail()
+    if (row.hostIdentities !== undefined && !Array.isArray(row.hostIdentities)) return fail()
+    const hostIdentities = row.hostIdentities?.map(item => {
+      const entry = object(item, ['adapterId', 'format'])
+      return { adapterId: connectionCredentialIdentity(entry.adapterId), format: connectionCredentialIdentity(entry.format) }
+    })
+    if (hostIdentities && new Set(hostIdentities.map(item => item.adapterId)).size !== hostIdentities.length) return fail()
     return { runtimeFence: { runtimeId: connectionCredentialIdentity(fence.runtimeId), ownerInstanceId: connectionCredentialIdentity(fence.ownerInstanceId) },
-      adapters: row.adapters.map(connectionCredentialIdentity) } as ConnectionCredentialResultMap[M]
+      adapters: row.adapters.map(connectionCredentialIdentity), ...(hostIdentities ? { hostIdentities } : {}) } as ConnectionCredentialResultMap[M]
   }
   if (method === 'connection.credential.enroll') {
     const saved = parseConnectionOperation(value)

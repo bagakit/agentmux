@@ -35,6 +35,8 @@ export interface ConnectionAdapter {
   readonly adapterId: string
   /** Read the application authenticated by this transient credential. No local save or native write. */
   identifyCredential?(secret: string, signal: AbortSignal): Promise<ConnectionCredentialIdentity>
+  /** A selector borrows the Host's identity. Only a person/device can authorize this enrollment. */
+  readonly hostIdentity?: { format: string; identify(secret: string, signal: AbortSignal): Promise<ConnectionCredentialIdentity> }
   /** Original Host configuration decides retention; this never authorizes platform calls. */
   setClientRetention?(read: (connectionId: string) => boolean): void
   /** Release cached clients only; already admitted requests retain their original lifetime. */
@@ -383,10 +385,12 @@ export class ConnectionHost implements ConnectionPort {
     this.database.prepare('INSERT INTO connection_configuration_operation (operation_id, input_json, result_json) VALUES (?, ?, ?)').run(input.operationId, JSON.stringify(actor ? { tokenEnrollment: input, actor } : input), JSON.stringify(operation))
     return operation
   }
-  /** Only authenticated token possession can create a fresh application. Never adopt a pre-existing Connection. */
+  /** Verify the original credential and caller. Never adopt a pre-existing Connection. */
   async enrollToken(value: ConnectionTokenEnrollment, context: ConnectionTokenEnrollmentContext): Promise<ConnectionOperation> {
     const input = parseConnectionParams('connection.credential.enroll', value)
     const { operationId, adapterId, secret } = input, { actor } = context, secrets = this.options.secrets
+    if (actor.kind === 'agent' && this.adapters.get(adapterId)?.hostIdentity)
+      throw new AgentMuxError('A Host identity requires enrollment by the original person or device.', 'CONTROL_PERMISSION_DENIED')
     if (!(secrets instanceof ConnectionSecrets)) throw new AgentMuxError('Token enrollment requires the original private connection database.', 'CONTROL_UNAVAILABLE')
     const original = () => {
       const saved = this.storedOperation(operationId)
@@ -464,12 +468,14 @@ export class ConnectionHost implements ConnectionPort {
   }
   async identifyCredential({ adapterId, secret }: ConnectionCredentialIdentifyInput, signal?: AbortSignal): Promise<ConnectionCredentialIdentity> {
     const adapter = this.adapters.get(adapterId)
-    if (!adapter?.identifyCredential) throw new AgentMuxError('This connector does not identify bots from a token.', 'CONNECTION_CREDENTIAL_IDENTITY_UNSUPPORTED')
+    if (!adapter?.identifyCredential && !adapter?.hostIdentity) throw new AgentMuxError('This connector does not identify bots from a token.', 'CONNECTION_CREDENTIAL_IDENTITY_UNSUPPORTED')
     const deadline = AbortSignal.timeout(15_000)
     try {
-      const identity = await adapter.identifyCredential(secret, signal ? AbortSignal.any([signal, deadline]) : deadline)
+      const current = signal ? AbortSignal.any([signal, deadline]) : deadline
+      const identity = adapter.hostIdentity ? await adapter.hostIdentity.identify(secret, current) : await adapter.identifyCredential!(secret, current)
       return { application: identity.application, name: identity.name?.includes(secret) ? null : identity.name }
     } catch (error) {
+      if (adapter.hostIdentity) throw new AgentMuxError('Host identity unconfirmed. Check the adapter descriptor, Host provider, identity grant and application before retrying.', 'CONNECTION_CREDENTIAL_IDENTITY_UNCONFIRMED')
       if (error instanceof AgentMuxError && error.code === 'CONNECTION_CREDENTIAL_REJECTED')
         throw new AgentMuxError('The platform rejected this bot token. Check the token in the original bot’s settings.', error.code)
       throw new AgentMuxError('Could not confirm the bot identity from this hosting device. Check the connection to the platform and try again.', 'CONNECTION_CREDENTIAL_IDENTITY_UNCONFIRMED')

@@ -87,6 +87,7 @@ export interface ConnectionPort {
   applicationAccess?: import('./connection-application-access-contract.js').ConnectionApplicationAccessPort
   tokenEnrollment?: {
     adapters(): Promise<string[]>
+    hostIdentities?(): Promise<import('./connection-credential-contract.js').ConnectionHostIdentityFormat[]>
     enroll(input: import('./connection-credential-contract.js').ConnectionTokenEnrollment, context: import('./connection-credential-contract.js').ConnectionTokenEnrollmentContext): Promise<ConnectionOperation>
   }
   credential?: import('./connection-credential-contract.js').ConnectionCredentialPort

@@ -1,3 +1,4 @@
+import { assertionDescriptor, feishuAuth, isIdentityDescriptor, type FeishuAssertionSource } from './assertion.js'
 import { createFeishuSetup } from './setup.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Readable } from 'node:stream'
@@ -19,7 +20,7 @@ import { createFeishuHistory } from './history.js'
 import { createFeishuChannelProfiles } from './channel-profile.js'
 import { createFeishuApi, type FeishuApiScope, type FeishuApiHttpResponse } from './api.js'
 
-export type FeishuAdapterOptions = { http?: HttpInstance }
+export type FeishuAdapterOptions = { http?: HttpInstance; assertions?: FeishuAssertionSource }
 /** Only original application identity is needed by the SDK; Host authorization stays outside the leaf. */
 export type FeishuClientScope = Pick<ConnectionConfig, 'connectionId' | 'application'>
 type NativeApiHttpOptions<D> = HttpRequestOptions<D> & { signal?: AbortSignal; maxRedirects?: number; maxContentLength?: number; validateStatus?: (status: number) => boolean;
@@ -48,6 +49,7 @@ const questionAnswerRefusals: Readonly<Record<string, string>> = {
 
 export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
   readonly adapterId = 'feishu'
+  readonly hostIdentity?: NonNullable<ConnectionAdapter['hostIdentity']>
   readonly api = createFeishuApi((config, credential, scope, request, signal) => {
     this.configuration(config)
     const read = (client: Client) => client.request<FeishuApiHttpResponse>({
@@ -74,7 +76,19 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
   private readonly clients = new Map<string, { application: string; credential: string; client: Client }>()
   private closed = false
   private clientRetention = (_connectionId: string) => true
-  constructor(private readonly options: FeishuAdapterOptions = {}) {}
+  constructor(private readonly options: FeishuAdapterOptions = {}) {
+    const source = options.assertions
+    if (source) this.hostIdentity = {
+      format: source.format,
+      identify: async (credential, signal) => {
+        const { appId, domain } = assertionDescriptor(credential, source)
+        const application = { appId, domain }
+        // Only the native bot read authenticates this transient candidate.
+        await this.requests.run({ signal }, () => this.bot(this.createClient(application, credential)))
+        return { application, name: null }
+      }
+    }
+  }
   setClientRetention(read: (connectionId: string) => boolean): void { this.clientRetention = read }
   releaseConnection(connectionId: string): void { this.clients.delete(connectionId) }
   close(): void { this.closed = true; this.clientRetention = () => false; this.clients.clear() }
@@ -87,19 +101,30 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
     if (config.adapterId !== this.adapterId) feishuFailure('FEISHU_APPLICATION_INVALID')
     this.application(config)
   }
-  private http(receiverSignal?: AbortSignal, endpoint?: (value: unknown) => void): HttpInstance {
+  private http(assertionEndpoint?: string, receiverSignal?: AbortSignal, endpoint?: (value: unknown) => void): HttpInstance {
     const transport: HttpInstance = this.options.http ?? defaultHttpInstance as unknown as HttpInstance
     const http = Object.create(transport) as HttpInstance
     http.request = async <T, R = T, D = unknown>(input: HttpRequestOptions<D> & { signal?: AbortSignal }): Promise<R> => {
       const scope = this.requests.getStore()
       const signals = [receiverSignal, scope?.signal, input.signal].filter((signal): signal is AbortSignal => signal !== undefined)
-      const signal = signals.length ? AbortSignal.any(signals) : undefined
+      const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0]
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         if (signal?.aborted) feishuFailure('FEISHU_SDK_REQUEST_CANCELLED')
         const api = this.apiRequests.getStore()
         let request: NativeApiHttpOptions<D> = { ...input, ...(signal ? { signal } : {}) }
-        if (api) {
+        const exchange = assertionEndpoint !== undefined && input.url === assertionEndpoint
+        if (assertionEndpoint) {
+          const body = input.data as { client_assertion?: unknown; ClientAssertion?: unknown } | undefined
+          const assertion = body?.client_assertion ?? body?.ClientAssertion
+          if (exchange) {
+            if (typeof assertion !== 'string' || !assertion) feishuFailure('FEISHU_AUTHENTICATION_UNCONFIRMED')
+            api?.protect(assertion)
+            request.maxRedirects = 0
+            request.maxContentLength = CONNECTION_API_LIMITS.responseBytes
+          } else if (assertion !== undefined) feishuFailure('FEISHU_AUTHENTICATION_UNCONFIRMED')
+        }
+        if (api && !exchange) {
           if (!input.url || new URL(input.url).origin !== new URL(api.url).origin) feishuFailure('CONNECTION_API_ENDPOINT_UNAVAILABLE')
           for (const [name, value] of Object.entries(input.headers ?? {})) if (name.toLowerCase() === 'authorization' && typeof value === 'string') {
             api.protect(value)
@@ -148,12 +173,17 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
     http.post = <T, R = T, D = unknown>(url: string, data?: D, options?: HttpRequestOptions<D>): Promise<R> => http.request<T, R, D>({ ...options, method: 'POST', url, ...(data === undefined ? {} : { data }) })
     return http
   }
+  private createClient(application: ConnectionConfig['application'], credential: string): Client {
+    const auth = feishuAuth(application, credential, 'oauth', this.options.assertions, () => this.requests.getStore()?.signal)
+    return new Client({ appId: application.appId, ...auth.params, domain: `https://${application.domain}`, appType: AppType.SelfBuild,
+      httpInstance: this.http(auth.endpoint), cache: new DefaultCache(), logger: safeLogger, loggerLevel: LoggerLevel.error })
+  }
   private client(config: FeishuClientScope, credential: string): Client {
     this.application(config)
     const application = applicationKey(config), cached = this.clients.get(config.connectionId)
     if (cached?.application === application && cached.credential === credential) return cached.client
     try {
-      const client = new Client({ appId: config.application.appId, appSecret: credential, domain: `https://${config.application.domain}`, appType: AppType.SelfBuild, httpInstance: this.http(), cache: new DefaultCache(), logger: safeLogger, loggerLevel: LoggerLevel.error })
+      const client = this.createClient(config.application, credential)
       let retain = false
       try { retain = !this.closed && this.clientRetention(config.connectionId) } catch { /* Only retention is unknown; the admitted call remains available. */ }
       if (retain) this.clients.set(config.connectionId, { application, credential, client })
@@ -180,6 +210,10 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
   }
   async test(config: ConnectionConfig, credential: string): Promise<ConnectionObservation> {
     this.configuration(config)
+    if (!this.options.assertions && isIdentityDescriptor(credential)) {
+      return { authentication: { state: 'unavailable', reason: 'credential-format-unsupported' },
+        transport: { state: 'unknown', reason: 'not-started' }, intake: { state: 'unknown', reason: 'not-started' }, delivery: { state: 'unknown', reason: 'not-started' } }
+    }
     await this.withClient(config, credential, client => this.bot(client))
     return { authentication: { state: 'ready' }, transport: { state: 'unknown', reason: 'not-started' }, intake: { state: 'unknown', reason: 'not-started' }, delivery: { state: 'unknown', reason: 'not-started' } }
   }
@@ -297,8 +331,9 @@ export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
         catch { return feishuFailure('FEISHU_RECEIVE_FAILED') }
         finally { this.witnesses.delete(witness) }
       }
-      receiver.ws = new WSClient({ appId: config.application.appId, appSecret: credential, domain: `https://${config.application.domain}`,
-        httpInstance: this.http(signal, endpoint), logger: safeLogger, loggerLevel: LoggerLevel.error,
+      const auth = feishuAuth(config.application, credential, 'ws', this.options.assertions, () => signal)
+      receiver.ws = new WSClient({ appId: config.application.appId, ...auth.params, domain: `https://${config.application.domain}`,
+        httpInstance: this.http(auth.endpoint, signal, endpoint), logger: safeLogger, loggerLevel: LoggerLevel.error,
         wsConfig: { pingTimeout: RECEIVER_PONG_SECONDS }, handshakeTimeoutMs: RECEIVER_HANDSHAKE_MS,
         onError: terminal })
       await receiver.ws.start({ eventDispatcher: dispatcher })
