@@ -235,6 +235,42 @@ it('refreshSources bypasses a frozen response while its original cursor replays 
   untouched(f)
 })
 
+it('refreshSources replays an unchanged cut with more and resumes only the pending native read', async () => {
+  const f = await fixture(); await captured(f, 'retained-captured')
+  const base = await frame(f)
+  const watch = await f.rpc.subscribe('agent.conversation.watch', { ...f.ref, view: base.window.view! }, { onInitial() {}, onEvent() {} })
+  const request = { ...f.ref, view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint }
+  const provider = f.client.providers.get('claude'), original = provider.readConversationChanges!.bind(provider)
+  const held = Promise.withResolvers<void>()
+  const readNative = vi.spyOn(provider, 'readConversationChanges').mockImplementationOnce(async input => {
+    await observeRead(held.promise, input.signal)
+    return original(input)
+  })
+  const readCaptured = vi.spyOn(f.store, 'readCapturedHistory')
+  try {
+    await appendFile(f.path, jsonl([native('new-native')]))
+    const page = await f.rpc.call('agent.conversation.changes', { ...request, refreshSources: true }, { signal: AbortSignal.timeout(1500) })
+    expect(page).toMatchObject({ update: 'unchanged', items: [], more: true, checkpoint: request.checkpoint })
+    const same = consumeConversationWindowPage(page, undefined, base)
+    if (same.kind !== 'complete') throw Error('The unchanged receipt must preserve the accepted frame')
+    expect(same.snapshot).toBe(base)
+    expect(() => parseConversationChangesPage(page, request)).toThrow(/unchanged/i)
+    expect(await f.rpc.call('agent.conversation.changes', { ...request, cursor: page.window.replay })).toEqual(page)
+    expect(readNative).toHaveBeenCalledTimes(1); expect(readCaptured).toHaveBeenCalledTimes(1)
+    expect(readNative.mock.calls[0]![0].signal?.aborted).toBe(false)
+    held.resolve()
+    const resumed = await f.rpc.call('agent.conversation.changes', request)
+    const next = consumeConversationWindowPage(resumed, undefined, base)
+    if (next.kind !== 'complete') throw Error('The pending native change must complete')
+    expect(resumed.more).toBe(false)
+    expect(next.snapshot.window).toMatchObject({ id: base.window.id, revision: base.window.revision + 1 })
+    expect(ids(next.snapshot).sort()).toEqual(['new-native', 'retained-captured', 'retained-native'])
+    expect(cut(next.snapshot, 'captured')).toEqual(cut(base, 'captured'))
+    expect(readNative).toHaveBeenCalledTimes(1); expect(readCaptured).toHaveBeenCalledTimes(1)
+    untouched(f)
+  } finally { held.resolve(); await watch.dispose() }
+})
+
 it('a same-cut no-op and watch disposal leave another original unary read attached', async () => {
   const f = await fixture(); await captured(f, 'retained-captured')
   const base = await frame(f)
