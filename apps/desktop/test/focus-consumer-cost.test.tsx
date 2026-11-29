@@ -251,6 +251,38 @@ it.each([16, 1024])('keeps %i retained visits stable when activity swaps two exe
   expect(checks).not.toHaveBeenCalled()
 })
 
+it('enables saved history as the clock catches up with each restored visit', async () => {
+  const state = useAppStore.getState(), now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  const history = observed.counted([10, 20].map(offset => ({ sessionId: 'saved', focusedAt: now + offset,
+    identity: { kind: 'agent' as const, hostId: 'local', providerId: 'codex', workspacePath: state.sessions[0]!.workspacePath,
+      name: 'Saved agent', project: { id: 'saved', name: 'Saved project' } } })), 'visitRows')
+  const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
+  vi.stubGlobal('__agentmuxFocusTimelineRead', reads)
+  useAppStore.setState({ agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, history } } })
+  await render()
+  const row = () => host.querySelector<HTMLButtonElement>('button[data-retained-project], button[data-recent-project]')!
+  expect(row().disabled).toBe(true)
+  expect(row().dataset.retainedProject).toBe(focusProjectKey('local', 'saved'))
+  expect(reads.mock.calls).toEqual([['saved']])
+  reads.mockClear(); projection.mockClear(); observed.reset()
+  for (const offset of [10, 20]) {
+    clock.mockReturnValue(now + offset - 1)
+    await render()
+    expect(projection).not.toHaveBeenCalled()
+    clock.mockReturnValue(now + offset)
+    await render()
+    expect(row().disabled).toBe(false)
+    expect(row().dataset.recentProject).toBe(focusProjectKey('local', 'saved'))
+    expect(row().querySelector('time')?.dateTime).toBe(new Date(now + offset).toISOString())
+    expect(projection).toHaveBeenCalledTimes(1)
+    projection.mockClear()
+  }
+  expect(reads).not.toHaveBeenCalled()
+  expect(observed.counts.visitRows).toBe(0)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(state.agentComposerDrafts)
+})
+
 it.each([16, 1024])('skips a current Focus visit among %i retained visits until the original project leaves the board', async count => {
   const id = 'alpha', original = useAppStore.getState()
   const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
