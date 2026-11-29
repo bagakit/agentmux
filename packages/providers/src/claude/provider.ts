@@ -2,12 +2,13 @@ import { bashPermissionFields, type ProviderHookServices } from '../hook-service
 import { CLAUDE_LAUNCH_OPTIONS } from './launch-options.js'
 import { CLAUDE_USAGE_CAPABILITY } from './usage.js'
 import {
-  CLAUDE_ASKED_TOOL_END_EVENT, CLAUDE_CHILD_ACTIVITY_EVENT, CLAUDE_TURN_END_DECISION, CLAUDE_TURN_END_EVENT,
+  type claudePlugin, withClaudePlugin, CLAUDE_ASKED_TOOL_END_EVENT, CLAUDE_CHILD_ACTIVITY_EVENT, CLAUDE_TURN_END_DECISION, CLAUDE_TURN_END_EVENT,
   CLAUDE_NOTICE_ADMISSION_EVENT, CLAUDE_INFORMATION_EVENT, claudeNativeActivity, claudeNativeObservationFailure, claudeNativeTurnIdentity, claudeNativeInformation
 } from './native-activity.js'
 
 type Payload = Readonly<Record<string, unknown>>
 type ClaudeHookServices = ProviderHookServices<'claude'> & {
+  createPlugin(groups: Readonly<Record<string, readonly unknown[]>>): ReturnType<typeof claudePlugin>
   normalizeNativeSessionId(value: unknown): string | undefined
   buildPromptInputPayload(prompt: string): string
   sanitizeBracketedPasteText(prompt: string): string
@@ -43,7 +44,7 @@ export const CLAUDE_HOOK_EVENTS = [
 
 export function claudeProvider({
   hookToolFields, formatHookToolOutput, normalizeNativeSessionId, buildPromptInputPayload, sanitizeBracketedPasteText,
-  runScopedHookCommand, hookCommandTimeout
+  runScopedHookCommand, hookCommandTimeout, createPlugin
 }: ClaudeHookServices) {
   const hook = {
     toolFields(eventName: string, payload: Payload) {
@@ -166,12 +167,16 @@ export function claudeProvider({
     { id: 'reject-once', label: 'Deny', kind: 'reject-once', tier: 'safe', input: PERMISSION_ESC }
   ] as const
 
-  function managedHookGroups() {
+  function managedPlugin() {
     const command = runScopedHookCommand('claude')
-    return Object.fromEntries(CLAUDE_HOOK_EVENTS.map(eventName => [eventName, [{
+    return createPlugin(Object.fromEntries(CLAUDE_HOOK_EVENTS.map(eventName => [eventName, [{
       ...(['PreToolUse', 'PostToolUse', 'PostToolUseFailure'].includes(eventName) ? { matcher: '*' } : {}),
       hooks: [{ type: 'command', command, ...(eventName === 'PermissionRequest' ? {} : hookCommandTimeout('claude')) }]
-    }]]))
+    }]])))
+  }
+
+  function launchArgs(args: readonly string[], prompt?: string) {
+    return withClaudePlugin(args, managedPlugin().directory, prompt)
   }
 
   const composer = {
@@ -186,7 +191,7 @@ export function claudeProvider({
   }
   const turnOutcomes = { observation: ['failed' as const] }
   return {
-    managedHookGroups,
+    managedPlugin,
     catalog: {
       composer,
       id: 'claude', label: 'Claude', executable: 'claude', expectedProcess: 'claude',
@@ -203,7 +208,7 @@ export function claudeProvider({
         usage: CLAUDE_USAGE_CAPABILITY
       }
     },
-    buildArgs: (prompt: string, args: readonly string[]) => [...args, ...(prompt ? [prompt] : [])],
+    buildArgs: (prompt: string, args: readonly string[]) => launchArgs(args, prompt),
     // Claude's composer is a real TUI input line. Send the payload first, verify that the \`❯\` line
     // contains the exact text, then send Enter as a separate CtxMux operation. A single write can
     // visibly populate the line while the TUI is still in a redraw/steer transition, leaving the
@@ -229,10 +234,10 @@ export function claudeProvider({
     hook,
     launchOptions: CLAUDE_LAUNCH_OPTIONS,
     buildForkArgs: (sessionId: string, _transcriptPath: string | undefined, prompt: string | undefined, args: readonly string[]) => [
-      '--resume', sessionId, '--fork-session', ...args, ...(prompt ? [prompt] : [])
+      '--resume', sessionId, '--fork-session', ...launchArgs(args, prompt)
     ],
     buildResumeArgs: (sessionId: string, _transcriptPath: string | undefined, prompt: string | undefined, args: readonly string[]) => [
-      '--resume', sessionId, ...args, ...(prompt ? [prompt] : [])
+      '--resume', sessionId, ...launchArgs(args, prompt)
     ]
   } as const
 }

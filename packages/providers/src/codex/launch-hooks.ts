@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { parse, type TomlValue } from 'smol-toml'
 
 export const CODEX_HOOK_EVENTS = [
@@ -69,14 +70,12 @@ export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScoped
   function codexManagedHooks() { return groupsWithCommand(runScopedHookCommand('codex')) }
 
   /** The same declarations feed launch, the native reader and managed-server qualification. */
-  function codexManagedHookConfigs(): string[] {
-    return Object.entries(codexManagedHooks()).map(([event, groups]) => `hooks.${event}=${inline(groups)}`)
-  }
+  function codexManagedHookConfigs(): string[] { return [...managedConfigs.keys()] }
 
-  const retainedGroups = new Map(Object.entries(retainedLaunchCommand === undefined ? {} : groupsWithCommand(retainedLaunchCommand))
-    .map(([event, groups]) => [event, inline(groups[0]!)]))
-  const retainedConfigs = new Set([...retainedGroups].map(([event, group]) => `hooks.${event}=[${group}]`))
-  const managedConfigs = new Set(codexManagedHookConfigs())
+  const current = codexManagedHooks()
+  const retained = retainedLaunchCommand === undefined ? undefined : groupsWithCommand(retainedLaunchCommand)
+  const retainedConfigs = new Set(Object.entries(retained ?? {}).map(([event, groups]) => `hooks.${event}=${inline(groups)}`))
+  const managedConfigs = new Map(CODEX_HOOK_EVENTS.map(event => [`hooks.${event}=${inline(current[event])}`, event]))
   function isCodexManagedHookConfig(value: string): boolean { return managedConfigs.has(value) || retainedConfigs.has(value) }
 
   /**
@@ -85,7 +84,9 @@ export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScoped
    * override stays byte-for-byte on the original invocation; inspection reports that exact gap.
    */
   function withCodexLaunchHooks(args: readonly string[]): { args: string[]; issue?: string } {
-    let overrides: Record<string, TomlValue> = {}
+    // Only standalone, byte-exact generated flags can be removed. Mixed flags remain
+    // intact and participate in native last-override precedence, including whole tables.
+    const overrides = new Map<string, { groups: TomlValue } | { start: number; end: number }>()
     const replacedFlags = new Set<number>()
     try {
       for (let index = 0; index < args.length; index += 1) {
@@ -101,6 +102,13 @@ export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScoped
           if (unknownOption(arg)) return { args: [...args], issue: 'A configured Codex option could not be interpreted; the original arguments were retained.' }
           continue
         }
+        const managed = managedConfigs.get(config)
+        if (managed) {
+          replacedFlags.add(flagIndex)
+          replacedFlags.add(index)
+          overrides.set(managed, { start: flagIndex, end: index })
+          continue
+        }
         const equals = config.indexOf('=')
         if (equals < 0) continue
         // Parsing the key separately avoids treating Codex's unrelated raw-string values as TOML.
@@ -110,37 +118,48 @@ export function createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScoped
         if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks) || hooks instanceof Date) {
           return { args: [...args], issue: 'The configured Codex hooks override is not a table.' }
         }
-        overrides = key === 0 ? { ...hooks } : { ...overrides, ...hooks }
+        if (key === 0) overrides.clear()
+        for (const [event, groups] of Object.entries(hooks)) overrides.set(event, { groups })
         if (retainedConfigs.has(config)) {
           replacedFlags.add(flagIndex)
           replacedFlags.add(index)
         }
       }
       const flags: string[] = []
-      let complete = true
-      for (const [event, owned] of Object.entries(codexManagedHooks())) {
-        const existing = overrides[event]
+      for (const [config, event] of managedConfigs) {
+        const effective = overrides.get(event)
+        if (effective && 'start' in effective) {
+          replacedFlags.delete(effective.start)
+          replacedFlags.delete(effective.end)
+          continue
+        }
+        const existing = effective?.groups
         if (existing !== undefined && !Array.isArray(existing)) {
           return { args: [...args], issue: `The configured Codex hooks.${event} override is not an array.` }
         }
-        const originalGroups = existing ?? []
-        const retained = retainedGroups.get(event)
-        const ownedGroup = inline(owned[0]!)
-        let present = originalGroups.some(group => inline(group) === ownedGroup)
-        let replaced = false
-        const groups = retained === undefined ? originalGroups : originalGroups.flatMap(group => {
-          if (inline(group) !== retained) return [group]
-          replaced = true
-          if (present) return []
-          present = true
-          return owned
-        })
-        complete &&= present && !replaced
-        const declaration = present ? groups : [...groups, ...owned]
-        flags.push('-c', `hooks.${event}=${inline(declaration)}`)
+        if (!existing?.length) {
+          flags.push('-c', config)
+          continue
+        }
+        // Compare parsed TOML tables, including scope and timeout, independent of key order.
+        // Keep an existing current callback in its original position even if an older one precedes it.
+        const owned = parse('group=' + inline(current[event][0]!)).group!
+        const previous = retained && parse('group=' + inline(retained[event][0]!)).group
+        const currentAt = existing.findIndex(group => isDeepStrictEqual(group, owned))
+        let present = currentAt >= 0
+        const groups: TomlValue[] = []
+        for (const [index, group] of existing.entries()) {
+          if (index === currentAt) groups.push(group)
+          else if (previous && isDeepStrictEqual(group, previous)) {
+            if (!present) groups.push(owned)
+            present = true
+          } else if (!isDeepStrictEqual(group, owned)) groups.push(group)
+        }
+        if (currentAt >= 0 && groups.length === existing.length) continue
+        if (!present) groups.push(owned)
+        flags.push('-c', `hooks.${event}=${inline(groups)}`)
       }
-      const effectiveArgs = args.filter((_, index) => !replacedFlags.has(index))
-      return { args: complete ? effectiveArgs : [...effectiveArgs, ...flags] }
+      return { args: [...args.filter((_, index) => !replacedFlags.has(index)), ...flags] }
     } catch {
       return { args: [...args], issue: 'The configured Codex Hook session flags could not be interpreted; the original flags were retained.' }
     }

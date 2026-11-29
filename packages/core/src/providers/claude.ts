@@ -5,7 +5,7 @@ import { prepareClaudeToolExecutionLaunch } from './claude-tool-execution-launch
 import { prepareClaudeExecutionHelper } from './claude-execution-helper.js'
 import { claudeProvider } from '@agentmux/providers/claude/provider'
 import { prepareClaudeNativeInput } from './claude-native-input.js'
-import { CLAUDE_ASKED_TOOL_END_EVENT, withClaudePlugin } from '@agentmux/providers/claude/native-activity'
+import { CLAUDE_ASKED_TOOL_END_EVENT } from '@agentmux/providers/claude/native-activity'
 import { createClaudePlugin } from './claude-plugin.js'
 import { observeNativeJsonlHistory } from '../native-history-source-observer.js'
 import { normalizeNativeSessionId } from '../agent-native-locator.js'
@@ -25,18 +25,16 @@ import {
 
 type ProviderFactory = (definition: AgentProviderDefinition) => AgentProvider
 
-const { hook, catalog: seed, terminalInteraction, managedHookGroups, ...claude } = claudeProvider({
+const { hook, catalog: seed, terminalInteraction, managedPlugin, ...claude } = claudeProvider({
   hookToolFields, formatHookToolOutput, normalizeNativeSessionId, buildPromptInputPayload, sanitizeBracketedPasteText,
-  runScopedHookCommand, hookCommandTimeout
+  runScopedHookCommand, hookCommandTimeout, createPlugin: createClaudePlugin
 })
 export const CLAUDE_HOOKS: AgentNativeHookSpecification = hook
 
-export function claudeManagedPlugin(): ReturnType<typeof createClaudePlugin> {
-  return createClaudePlugin(managedHookGroups())
-}
+export { managedPlugin as claudeManagedPlugin }
 
 export function createClaudeManagedHookPlan(): AgentManagedHookPlan {
-  return { providerId: 'claude', mutations: claudeManagedPlugin().mutations }
+  return { providerId: 'claude', mutations: managedPlugin().mutations }
 }
 
 export function createClaudeProvider(defineAgentProvider: ProviderFactory): AgentProvider {
@@ -105,18 +103,6 @@ export function createClaudeProvider(defineAgentProvider: ProviderFactory): Agen
           }) }
       }
       return normalized
-    },
-    buildLaunch(context) {
-      const launch = provider.buildLaunch(context)
-      return { ...launch, args: withClaudePlugin(launch.args, claudeManagedPlugin().directory) }
-    },
-    buildResumeLaunch(context) {
-      const launch = provider.buildResumeLaunch(context)
-      return { ...launch, args: withClaudePlugin(launch.args, claudeManagedPlugin().directory) }
-    },
-    ...(provider.buildForkLaunch ? { buildForkLaunch(context: Parameters<NonNullable<AgentProvider['buildForkLaunch']>>[0]) {
-      const launch = provider.buildForkLaunch!(context)
-      return { ...launch, args: withClaudePlugin(launch.args, claudeManagedPlugin().directory) }
-    } } : {})
+    }
   }
 }

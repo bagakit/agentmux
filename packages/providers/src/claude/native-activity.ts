@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { claudeLaunchValueOptions } from './launch-options.js'
 
 type NativeActivity = {
   state: 'active' | 'idle' | 'unknown'
@@ -550,9 +551,25 @@ export function claudePlugin(stateDirectory: string, activitySource: string, cla
   return { directory, mutations: files.map(([path, content]) => ({ path: join(directory, path), mode: 0o600, content })) }
 }
 
-/** The repeatable, single-value --plugin-dir follows prompts; an explicit -- keeps its meaning. */
-export function withClaudePlugin(args: readonly string[], directory: string): string[] {
-  const separator = args.indexOf('--')
-  const at = separator < 0 ? args.length : separator
-  return [...args.slice(0, at), '--plugin-dir', directory, ...args.slice(at)]
+/** Only configured options participate in plugin selection. Keep opaque values and prompts intact. */
+export function withClaudePlugin(args: readonly string[], directory: string, prompt?: string): string[] {
+  const result: string[] = []
+  let present = false
+  let index = 0
+  for (; index < args.length && args[index] !== '--'; index++) {
+    const arg = args[index]!
+    const split = claudeLaunchValueOptions.has(arg) && index + 1 < args.length
+    const value = split ? args[++index]! : undefined
+    if ((arg === '--plugin-dir' && value === directory) || arg === '--plugin-dir=' + directory) {
+      if (present) continue
+      present = true
+    }
+    result.push(arg)
+    if (value !== undefined) result.push(value)
+  }
+  const footer = args.slice(index)
+  if (!footer.length && prompt?.startsWith('-')) footer.push('--')
+  if (prompt) (footer.length ? footer : result).push(prompt)
+  if (!present) result.push('--plugin-dir', directory)
+  return result.concat(footer)
 }
