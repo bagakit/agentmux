@@ -175,15 +175,25 @@ it('observes a WAL-only commit and captures its original SQLite contents', async
     const baseline = await nextAutomatic(f.owner)
     expect((await f.database(baseline)).revision).toBeUndefined()
     expect(await f.retainedReceipt(baseline)).toBe('wal-before')
+    // macOS can deliver journal creation events from setup after the first
+    // cut. A live WAL has no reusable main-file version. Allow one recheck
+    // of that setup batch, then require quiescence before the measured write.
+    if (f.owner.status().pending) {
+      const settled = await nextAutomatic(f.owner)
+      expect(await f.retainedReceipt(settled)).toBe('wal-before')
+      expect(settled.generationId).toBe(baseline.generationId)
+    }
     const main = await stat(physical, { bigint: true })
     const wal = await stat(physical + '-wal', { bigint: true })
+    const initialCuts = f.captures.mock.calls.length
+    expect(initialCuts).toBeLessThanOrEqual(2)
     expect(f.owner.status().pending).toBe(false)
     writer.exec("UPDATE original_history SET receipt = 'wal-after'")
     expect((await stat(physical, { bigint: true })).mtimeNs).toBe(main.mtimeNs)
     expect((await stat(physical + '-wal', { bigint: true })).size).toBeGreaterThan(wal.size)
     await vi.waitFor(() => expect(f.owner.status().pending).toBe(true))
     expect(await f.retainedReceipt(await nextAutomatic(f.owner))).toBe('wal-after')
-    expect(f.captures).toHaveBeenCalledTimes(2)
+    expect(f.captures).toHaveBeenCalledTimes(initialCuts + 1)
   } finally { writer.close() }
 })
 
