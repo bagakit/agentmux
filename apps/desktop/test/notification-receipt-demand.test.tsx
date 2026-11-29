@@ -13,6 +13,27 @@ beforeEach(() => useAppStore.setState({ loading: false, sessions: [], tabs: {}, 
   error: null, lastError: null, errorNoticeContext: null, environmentWarning: undefined, runtimeOwnershipWarnings: [],
   runtimeEndpointWarnings: [], displacedAgentSessionIds: [], agentSteerQueues: {}, agentSteerInFlight: {} }))
 
+it('mounts the notification center without empty receipt writes and prunes a resolved notice once', async () => {
+  const publish = useAppStore.setState
+  publish({ environmentWarning: 'Shell lookup did not finish.' })
+  const writes = vi.spyOn(useAppStore, 'setState')
+  await dom.render(<GlobalSystemNotices />)
+  const initial = writes.mock.calls.length
+  expect(notificationTrigger(dom.container).getAttribute('aria-label')).toContain('1 unread')
+  await toggleNotificationCenter(dom.container, 'open')
+  await markShownNotificationsRead(dom.container)
+  const receipts = useAppStore.getState().noticeReadReceipts
+  expect(receipts['global:environment']?.shell).toBeTruthy()
+  writes.mockClear()
+  await dom.render(<GlobalSystemNotices key="restored" />)
+  expect(notificationTrigger(dom.container).getAttribute('aria-label')).toContain('0 unread')
+  expect(useAppStore.getState().noticeReadReceipts).toBe(receipts)
+  expect({ initial, restored: writes.mock.calls.length }).toEqual({ initial: 0, restored: 0 })
+  await act(async () => publish({ environmentWarning: null }))
+  expect(useAppStore.getState().noticeReadReceipts['global:environment']).toBeUndefined()
+  expect(writes).toHaveBeenCalledTimes(1)
+})
+
 it.each([1, 32, 256])('reuses receipts for %i unchanged events while unrelated original Session statuses stay live', async count => {
   const session = { ...composerSession('receipt-owner-control'), status: { state: 'working' as const, source: 'native-hook' as const, observedAt: 1 } }
   useAppStore.setState({ sessions: [session], agentComposerDrafts: { [session.id]: 'Original draft' } })
