@@ -71,6 +71,20 @@ function check(evaluate) {
   assert.equal(half.coverage, 'missing', 'Alternating lost samples hide the peak')
   assert.deepEqual([half.activity.expectedCount, half.activity.sampleCount, half.activity.validCount,
     half.activity.missingCount, half.activity.longestGapMs], [51, 26, 26, 25, 400])
+  const shifted = evidence.activity.map((sample, index) => {
+    const drift = index % 2 ? 199 : 0
+    return { ...sample, sampledAtMs: sample.sampledAtMs + drift, elapsedMs: sample.elapsedMs + drift, collectionMs: 0 }
+  })
+  const jitter = evaluate({ ...evidence, activity: shifted })
+  assert.equal(jitter.coverage, 'missing', 'One sample per bucket must not conceal alternating 399 ms gaps')
+  assert.deepEqual([jitter.activity.sampleCount, jitter.activity.validCount, jitter.activity.lateCount,
+    jitter.activity.longestGapMs], [51, 26, 25, 399])
+  const blocked = structuredClone(peak)
+  blocked[5].collectionMs = 220
+  const slow = evaluate({ ...evidence, activity: blocked })
+  assert.equal(slow.coverage, 'missing', 'A blocking metrics read cannot fill its own and the next deadline')
+  assert.deepEqual([slow.activity.maxCollectionMs, slow.activity.overrunCount, slow.exceededPhases], [220, 1, ['activity']],
+    'Missing coverage must preserve a real excess during a blocking read')
   peak[7].workingSetKiB = null
   const both = evaluate({ ...evidence, activity: peak })
   assert.equal(both.coverage, 'missing')
@@ -125,6 +139,8 @@ const mutants = [
   ['aggregate pass', "scope: 'terminal-short'", "status: 'passed', scope: 'terminal-short'", 'cannot grant formal admission'],
   ['capacity ignored', 'hostMemoryBytes === REPRESENTATIVE_CAPACITY_BYTES', 'true', 'unmatched'],
   ['half missing', 'window.missingCount === 0 && window.sampleCount === window.expectedCount', 'window.validCount > 0', 'Alternating lost'],
+  ['late buckets', '!late && !overrun', '!overrun', 'alternating 399 ms gaps'],
+  ['slow metrics', '!late && !overrun', '!late', 'blocking metrics read'],
   ['mixed rounds', 'sampledAtMs - start !== elapsedMs', 'false', 'splice samples'],
   ['creation identity', 'creationTime === rendererCreationTime && ', '', 'different process creation time'],
   ['suppressed excess', '=> window.exceeded)', '=> complete && window.exceeded)', 'Missing coverage'],
