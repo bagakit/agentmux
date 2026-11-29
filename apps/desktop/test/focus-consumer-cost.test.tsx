@@ -22,6 +22,7 @@ import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapsh
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { chooseFocusFilter, openFocusFilters } from './fixtures/focus-filter-menu'
 import { focusProjectKey } from '../src/renderer/src/lib/focus-project-lanes'
+import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
 import * as focusProjects from '../src/renderer/src/lib/focus-project-lanes'
 import * as focusOrigin from '../src/renderer/src/lib/focus-lane-origin'
 import { mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
@@ -199,6 +200,100 @@ it.each([16, 1024])('does not read any of %i distinct Focus Timeline keys for an
   expect(saved).toMatchObject({ agentSessionId: related.id, sourceHostId: related.hostId, revision: 1 })
   expect(reads.mock.calls.map(([id]) => id)).toEqual([related.id])
   expect(projection.mock.calls.some(([, , input]) => input?.timelines?.[related.id] === saved)).toBe(true)
+})
+
+it.each([16, 1024])('skips a current Focus visit among %i retained visits until the original project leaves the board', async count => {
+  const id = 'alpha', original = useAppStore.getState()
+  const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
+  vi.stubGlobal('__agentmuxFocusTimelineRead', reads)
+  const timeline = { agentSessionId: id, sourceHostId: 'local', revision: 1, items: [] }
+  useAppStore.setState({ timelines: { [id]: timeline } })
+  await render()
+  const current = projection.mock.calls.at(-1)![1].find(lane => lane.contextRefs.some(ref => ref.hostId === 'local' && ref.id === id))!
+  const visit = { sessionId: id, focusedAt: 1, identity: { kind: 'agent' as const, hostId: 'local', providerId: 'codex',
+    workspacePath: original.sessions.find(session => session.id === id)!.workspacePath, name: 'Task alpha', project: { id: current.projectId, name: current.name } } }
+  const others = Array.from({ length: count }, (_, index) => ({ ...visit, sessionId: `past-${index}`,
+    identity: { ...visit.identity, project: { id: 'past', name: 'Past project' } } }))
+  const history = observed.counted([visit, ...others], 'visitRows')
+  const updateHistory = (entries: typeof history) => act(async () => useAppStore.setState(state => ({
+    agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, history: entries } }
+  })))
+  const publish = (revision: number) => act(async () => useAppStore.setState(state => ({
+    timelines: patchSessionTimelines(state.timelines, { [id]: { ...timeline, revision } })
+  })))
+  const retained = () => [...host.querySelectorAll<HTMLElement>('[data-retained-project]')].map(node => node.dataset.retainedProject)
+  const key = focusProjectKey('local', current.projectId)
+  reads.mockClear()
+  await updateHistory(history)
+  const initialKeys = reads.mock.calls.map(([id]) => id)
+  expect(retained()).toContain(focusProjectKey('local', 'past'))
+  expect(retained()).not.toContain(key)
+  const activeCard = card(id)
+  expect(activeCard).not.toBeNull()
+  reads.mockClear(); projection.mockClear(); observed.reset()
+  await publish(2)
+  expect(useAppStore.getState().timelines[id]?.revision).toBe(2)
+  expect({ reads: reads.mock.calls.length, projections: projection.mock.calls.length, visits: observed.counts.visitRows,
+    renders: observed.counts.renders }).toEqual({ reads: 0, projections: 0, visits: 0, renders: 0 })
+  expect(initialKeys).toEqual(others.map(entry => entry.sessionId))
+  expect(card(id)).toBe(activeCard)
+
+  await act(async () => useAppStore.setState({ sessions: original.sessions.filter(session => session.id !== id) }))
+  expect(retained()).toContain(key)
+  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]?.revision).toBe(2)
+  reads.mockClear()
+  await publish(3)
+  expect(reads.mock.calls).toEqual([[id]])
+  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]?.revision).toBe(3)
+  await act(async () => useAppStore.setState({ sessions: original.sessions }))
+  expect(retained()).not.toContain(key)
+  reads.mockClear()
+  await publish(4)
+  expect(reads).not.toHaveBeenCalled()
+
+  const previousProject = { ...visit, identity: { ...visit.identity, project: { id: 'elsewhere', name: 'Previous project' } } }
+  const foreignHost = { ...visit, identity: { ...visit.identity, hostId: 'another-host' } }
+  reads.mockClear()
+  await updateHistory([visit, { ...visit, sessionId: 'other-member' }])
+  expect(reads.mock.calls).toEqual([['other-member']])
+  await updateHistory([visit, previousProject, foreignHost])
+  expect(retained().sort()).toEqual([focusProjectKey('local', 'elsewhere'), focusProjectKey('another-host', current.projectId)].sort())
+  reads.mockClear()
+  await publish(5)
+  expect(reads.mock.calls).toEqual([[id]])
+  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]?.revision).toBe(5)
+  await render(false)
+  reads.mockClear(); projection.mockClear()
+  await publish(6)
+  expect(reads).not.toHaveBeenCalled()
+  expect(projection).not.toHaveBeenCalled()
+  await render()
+  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]?.revision).toBe(6)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(original.agentComposerDrafts)
+})
+
+it('a cold Focus visit subscribes only when a saved project is readable and sees replacement and removal', async () => {
+  const id = 'original-saved', state = useAppStore.getState()
+  const agent = { kind: 'agent' as const, hostId: 'local', providerId: 'codex', workspacePath: state.sessions[0]!.workspacePath, name: 'Original saved' }
+  const identity = { ...agent, project: { id: 'saved', name: 'Saved' } }
+  const history = [{ sessionId: id, identity, focusedAt: 1 },
+    { sessionId: 'without-project', identity: agent, focusedAt: 1 },
+    { sessionId: 'without-host', identity: { ...identity, hostId: '' }, focusedAt: 1 }]
+  const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
+  vi.stubGlobal('__agentmuxFocusTimelineRead', reads)
+  useAppStore.setState({ agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, history } } })
+  await render(false)
+  const timeline = { agentSessionId: id, sourceHostId: 'local', revision: 1, items: [] }
+  await act(async () => useAppStore.setState({ timelines: { [id]: timeline } }))
+  expect(reads).not.toHaveBeenCalled()
+  await render()
+  expect(reads.mock.calls).toEqual([[id]])
+  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]).toBe(timeline)
+  const next = { ...timeline, revision: 2 }
+  await act(async () => useAppStore.setState({ timelines: { [id]: next } }))
+  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]).toBe(next)
+  await act(async () => useAppStore.setState(state => ({ timelines: patchSessionTimelines(state.timelines, { [id]: null }) })))
+  expect(projection.mock.calls.at(-1)![2]?.timelines).toEqual({})
 })
 
 it('only wakes the original Focus board for Browser names it actually displays', async () => {
