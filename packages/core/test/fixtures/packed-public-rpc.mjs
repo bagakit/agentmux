@@ -82,7 +82,9 @@ const controlServer = new AgentMuxControlServer({
       }
     }
     if (request.operation === 'open.browser') {
+      assert.equal(request.survey, undefined)
       return {
+        survey: { outcome: 'not-requested', save: null, issues: [] },
         operation: request.operation,
         region: {
           tabId: agentRegion.tabId,
@@ -177,6 +179,7 @@ export async function exercisePackedPublicControl(cli, managedEnv, host) {
   assert.equal(openedTerminal.result.region.runId, 'packed-created-terminal')
   const openedBrowser = await read(['browser', 'open', '--url', 'http://localhost:5173', '--tab', agentRegion.tabId, '--new-tab'])
   assert.equal(openedBrowser.operation, 'browser.open')
+  assert.deepEqual(openedBrowser.result.survey, { outcome: 'not-requested', save: null, issues: [] })
   assert.equal(openedBrowser.result.region.browserId, 'packed-browser')
   const arranged = await read(['space', 'arrange', `--tab=${agentRegion.tabId}`, '--preset', 'columns-3'])
   assert.equal(arranged.operation, 'space.arrange')
