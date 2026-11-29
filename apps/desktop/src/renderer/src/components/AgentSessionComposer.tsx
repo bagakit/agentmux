@@ -218,7 +218,7 @@ function rolloverDeliveryLayout(pendingLayout: PendingDeliveryLayout | undefined
 function ActiveFileReference({ visible, workspaceId, onReference }: {
   visible: boolean; workspaceId: string; onReference(path: string): void
 }) {
-  const scope = useMemo(() => ({ sessionIds: [], navigation: false, activeFileWorkspaceId: visible ? workspaceId : undefined }),
+  const scope = useMemo(() => ({ sessionIds: [], navigation: false, activeFile: { workspaceId, visible } }),
     [visible, workspaceId])
   const path = useObservedAppStore('composer', visible, scope, state => state.lastActiveFileByWorkspace[workspaceId])
   return path ? <button type="button" className="composer-tool" onClick={() => onReference(path)}

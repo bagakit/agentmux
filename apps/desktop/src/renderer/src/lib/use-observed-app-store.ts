@@ -55,7 +55,8 @@ type ConsumerFacts<K extends ConsumerKind> = Pick<State,
 export type RetainedConsumerScope = {
   readonly sessionIds: readonly string[]
   readonly navigation: boolean
-  readonly activeFileWorkspaceId?: string | undefined
+  readonly activeFile?: { readonly workspaceId: string; readonly visible: boolean }
+  readonly terminalAssociation?: true
   readonly pane?: { readonly tabId: string | undefined; readonly regionId: string | undefined }
   readonly terminal?: { readonly hostId: string; readonly regionId: string | undefined }
   readonly timeline?: boolean
@@ -292,7 +293,7 @@ function notify(current: State, previous: State): void {
       let onlyDisplay: boolean | undefined
       for (const scope of scopes) {
         const kind = listenersByScope.get(scope)!.kind
-        if (identityChanged && (kind === 'terminal' || kind === 'sessionPane')) routeGoalReader(scope, nextSession)
+        if (identityChanged && goalPresentationId(kind, scope) === id) routeGoalReader(scope, nextSession)
         if (kind === 'terminal') {
           if (identityChanged) changed.add(scope)
           continue
@@ -382,6 +383,12 @@ function removeScope(index: Map<string, Set<RetainedConsumerScope>>, id: string,
   if (!scopes.size) index.delete(id)
 }
 
+// Speaker facts also use the Pane counters but follow multiple senders, never their Goal associations.
+function goalPresentationId(kind: ConsumerKind, scope: RetainedConsumerScope) {
+  return (kind === 'sessionPane' && scope.pane || kind === 'terminal' && scope.terminalAssociation)
+    ? scope.sessionIds[0] : undefined
+}
+
 // Each Pane or terminal association follows one presentation. Retain only its subscription key,
 // never the Session row or a reverse directory for unmounted Agents.
 function routeGoalReader(scope: RetainedConsumerScope, session: State['sessions'][number] | undefined) {
@@ -393,15 +400,16 @@ function routeGoalReader(scope: RetainedConsumerScope, session: State['sessions'
 
 function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listener: Listener): () => void {
   const group = kind === 'sessionPane' && scope.navigation ? 'navigation' : kind
+  const shared = sharedFacts[kind].length && !scope.activeFile
   let listeners = listenersByScope.get(scope)?.listeners
   if (!listeners) {
     listeners = new Set()
     listenersByScope.set(scope, { kind, listeners })
-    const presentationId = scope.sessionIds[0]
-    if (presentationId !== undefined && (kind === 'terminal' || kind === 'sessionPane'))
+    const presentationId = goalPresentationId(kind, scope)
+    if (presentationId !== undefined)
       routeGoalReader(scope, sessionPresentationById(useAppStore.getState().sessions).get(presentationId))
-    if (sharedFacts[kind].length) indexScope(sharedReaders, group, scope)
-    if (scope.activeFileWorkspaceId !== undefined) indexScope(activeFileReaders, scope.activeFileWorkspaceId, scope)
+    if (shared) indexScope(sharedReaders, group, scope)
+    if (scope.activeFile?.visible) indexScope(activeFileReaders, scope.activeFile.workspaceId, scope)
     if (scope.pane?.regionId !== undefined) indexScope(panesByRegion, scope.pane.regionId, scope)
     if (scope.terminal) indexScope(terminalsByHost, scope.terminal.hostId, scope)
     if (scope.terminal?.regionId !== undefined) indexScope(terminalsByRegion, scope.terminal.regionId, scope)
@@ -418,10 +426,10 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
   return () => {
     listeners!.delete(listener)
     if (listeners!.size === 0) {
-      if (kind === 'terminal' || kind === 'sessionPane') routeGoalReader(scope, undefined)
+      if (listenersByScope.get(scope)?.goalKey !== undefined) routeGoalReader(scope, undefined)
       listenersByScope.delete(scope)
-      if (sharedFacts[kind].length) removeScope(sharedReaders, group, scope)
-      if (scope.activeFileWorkspaceId !== undefined) removeScope(activeFileReaders, scope.activeFileWorkspaceId, scope)
+      if (shared) removeScope(sharedReaders, group, scope)
+      if (scope.activeFile?.visible) removeScope(activeFileReaders, scope.activeFile.workspaceId, scope)
       if (scope.pane?.regionId !== undefined) removeScope(panesByRegion, scope.pane.regionId, scope)
       if (scope.terminal) removeScope(terminalsByHost, scope.terminal.hostId, scope)
       if (scope.terminal?.regionId !== undefined) removeScope(terminalsByRegion, scope.terminal.regionId, scope)
@@ -453,7 +461,7 @@ function createScopedSubscription(kind: ConsumerKind, scope: RetainedConsumerSco
 export function observeTerminalAssociation(sessionId: string, observe: (state: State) => void): () => void {
   const read = () => observe(useAppStore.getState())
   read()
-  return createScopedSubscription('terminal', { sessionIds: [sessionId], navigation: false })(read)
+  return createScopedSubscription('terminal', { sessionIds: [sessionId], navigation: false, terminalAssociation: true })(read)
 }
 
 /** One shared admission, then only related consumers. Visibility limits presentation reads. */
