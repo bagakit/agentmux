@@ -200,6 +200,24 @@ it('renders per-block Agent authors and a non-blocking unconfirmed save notice w
   useAppStore.setState({ documents: { ...useAppStore.getState().documents, [sourceKey]: { path: sourceRegion.path, content, revision, noteProvenance: { status: 'recorded', noteId: source.noteId, resource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, path: sourceRegion.path }, revision, blocks: { 'source-block': authored.content.content![0]!.attrs!.provenance } } } } })
   await mount()
   const originalEditor = editor()
+  const toggle = '[aria-label="Show authors"]'
+  expect(dom.container.querySelector(toggle)?.getAttribute('aria-pressed')).toBe('false')
+  expect(dom.container.querySelector('[data-author-block]')).toBeNull()
+  await act(async () => { originalEditor.commands.setTextSelection({ from: 1, to: 3 }) })
+  const before = originalEditor.state.selection.toJSON(), undo = originalEditor.can().undo()
+  const reads = vi.mocked(api.files.read).mock.calls.length
+  const original = useAppStore.getState().documents[sourceKey]
+  for (const expanded of [true, false, true]) {
+    await dom.click(toggle)
+    expect(dom.container.querySelector(toggle)?.getAttribute('aria-pressed')).toBe(String(expanded))
+    expect(Boolean(dom.container.querySelector('[data-author-block]'))).toBe(expanded)
+    expect(editor()).toBe(originalEditor)
+    expect(editor().state.selection.toJSON()).toEqual(before)
+    expect(editor().can().undo()).toBe(undo)
+    expect(useAppStore.getState().documents[sourceKey]).toBe(original)
+    expect(api.files.read).toHaveBeenCalledTimes(reads)
+    expect(api.files.write).not.toHaveBeenCalled()
+  }
   expect(dom.container.querySelector('[data-author-block]')?.textContent).toBe('')
   expect(dom.container.querySelector('[data-author-block]')?.getAttribute('aria-label')).toContain('Agent · verified…')
   await dom.click('[data-author-block]')
@@ -672,4 +690,31 @@ it.each(['different-note', 'whole-page', 'external-block'] as const)('keeps a hi
   expect(editor().state.selection.$from.parent.attrs.blockId).toBe('source-block')
   expect(useAppStore.getState().dirtyDocuments[sourceKey]).toBe(true)
   expect(api.files.write).not.toHaveBeenCalled()
+})
+
+it.each([0, 128])('inspects one Note without reading or editing %i unrelated files', async count => {
+  const unrelated = Object.fromEntries(Array.from({ length: count }, (_, index) => {
+    const path = 'unrelated-' + index + '.md'
+    return [documentKey('workspace', path), { path, content: 'Separate page', revision: 'unchanged' }]
+  }))
+  useAppStore.setState(state => ({ documents: { ...state.documents, ...unrelated } }))
+  await mount()
+  const original = editor(), state = useAppStore.getState()
+  const reads = vi.mocked(api.files.read).mock.calls.length
+  const ticker = vi.fn()
+  original.on('update', ticker)
+  try {
+    await dom.click('[aria-label="Show authors"]')
+    expect(dom.container.querySelectorAll('[data-author-block]')).toHaveLength(1)
+    await dom.click('[data-author-block="source-block"]')
+    expect(document.querySelector('[role="dialog"][aria-label="Block authors"]')).not.toBeNull()
+    await dom.click('[aria-label="Show authors"]')
+    expect(dom.container.querySelector('[data-author-block]')).toBeNull()
+    expect(document.querySelector('[role="dialog"][aria-label="Block authors"]')).toBeNull()
+    expect(editor()).toBe(original)
+    expect(ticker).not.toHaveBeenCalled()
+    expect(useAppStore.getState().documents).toBe(state.documents)
+    expect(api.files.read).toHaveBeenCalledTimes(reads)
+    expect(api.files.write).not.toHaveBeenCalled()
+  } finally { original.off('update', ticker) }
 })

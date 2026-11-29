@@ -63,6 +63,7 @@ it('keeps the actual read attribution reason and original creator visible in Rec
  await dom.render(<WorkbenchPresentationContext.Provider value={presentation}><EditorPane tabId={tab.id} surface={surface} preview={<NoteFileSurfaceView tabId={tab.id} surface={surface}/>}/></WorkbenchPresentationContext.Provider>)
  expect(notices()).toHaveLength(0)
  const originalEditor=editor()
+ await dom.click('[aria-label="Show authors"]')
  await act(async()=>dom.container.querySelector<HTMLButtonElement>('[data-author-block="original-block"]')!.click())
  const authors=document.querySelector('[role="dialog"][aria-label="Block authors"]')!
  expect(authors).not.toBeNull()

@@ -207,6 +207,14 @@ it('returns to today without losing focus, reopening the Note or rereading the v
   expect(button('.recall-daily-today')).toBeNull()
   expect(button('.recall-daily-toolbar .recall-return-note')?.textContent).toContain('Research original')
   const fileReads = vi.mocked(api.files.read).mock.calls.length
+  const contentReads = vi.mocked(api.notebooks.content).mock.calls.length
+  const journalAuthors = '.recall-daily-toolbar [aria-label="Show authors"]'
+  expect(stream.querySelector('[data-author-block]')).toBeNull()
+  await dom.click(journalAuthors)
+  expect(stream.querySelector('[data-author-block]')).not.toBeNull()
+  await dom.click(journalAuthors)
+  expect(stream.querySelector('[data-author-block]')).toBeNull()
+  expect(api.notebooks.content).toHaveBeenCalledTimes(contentReads)
   const scroll = (top: number) => act(async () => { stream.scrollTop = top; stream.dispatchEvent(new Event('scroll')) })
   await scroll(180)
   const back = button('.recall-daily-today')!
