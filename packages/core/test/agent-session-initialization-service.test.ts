@@ -364,6 +364,43 @@ it('does not bind or dispatch from an old initialization reply after the origina
   expect(f.inner.kernel.start).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 
+function nativeReceiver(f: Awaited<ReturnType<typeof fixture>>, provider: import('../src/agent-provider.js').AgentProvider) {
+  const send = vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'original-native-turn' }))
+  if (!provider.prepareNativeInput) throw new Error('Managed fixture requires native input')
+  vi.spyOn(provider as Required<Pick<typeof provider, 'prepareNativeInput'>>, 'prepareNativeInput').mockImplementation(async (_context, target) => ({
+    plan: { kind: 'native-rpc', protocolId: f.actor.protocolId, actorId: f.actor.actorId, threadId: target.nativeSessionId,
+      sourceId: JSON.stringify([target.providerId, target.nativeSessionId]), operation: 'start-or-steer' },
+    assertCurrent: async () => {}, send, dispose: () => {}
+  }))
+  return send
+}
+
+it.each(['ready', 'late'] as const)('settles a new input once on the original Run after %s managed initialization', async response => {
+  const f = await fixture({ resume: true }), provider = f.client.providers.get('codex')
+  const send = nativeReceiver(f, provider)
+  const request = { ...f.original, trigger: 'input' as const, input: { submissionId: 'same-run-input', prompt: 'Keep my original input.', authorHuman: true } }
+  if (response === 'late') {
+    f.reconnect.mockRejectedValueOnce(new AgentMuxError('Still observing', 'AGENT_NATIVE_INITIALIZATION_OBSERVATION_UNCONFIRMED'))
+    expect(await f.client.ensureAgentContinuity(request)).toMatchObject({ kind: 'pending' })
+    expect(send).not.toHaveBeenCalled()
+  }
+  const result = await f.client.ensureAgentContinuity(request)
+  expect(result).toMatchObject({ kind: 'reattachable', continuity: { launchInput: { delivery: 'post-launch', state: 'native-admitted',
+    key: { agentSessionId: 'recipient', expectedRun: request.expectedRun, submissionId: request.input.submissionId } } } })
+  const saved = (await f.store.readMetadata('recipient'))!.continuityOperations![request.operationId]!
+  expect(saved.newRun).toBeUndefined()
+  expect(saved.launchInput?.receipt).toBeUndefined()
+  expect((await f.client.inspectAgentPromptSubmission(saved.launchInput!.key!))?.admission)
+    .toMatchObject({ transport: 'native', acknowledged: true, native: { outcome: 'admitted' } })
+  await f.client.ensureAgentContinuity(request)
+  expect(send).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  f.inner.kernel.status.mockImplementation(async (id: string) => ({ ...f.run(id), state: { type: 'exited', code: 1, signal: null } }))
+  await expect(f.client.ensureAgentContinuity(request)).rejects.toMatchObject({ code: 'AGENT_CONTINUITY_SUPERSEDED' })
+  expect(send).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.start).not.toHaveBeenCalled()
+})
+
 it('records native admission on the original managed resume key without inventing a terminal or argv receipt', async () => {
   const f = await fixture({ resume: true }), provider = f.client.providers.get('codex')
   const run = f.original.expectedRun, previousRun = { runId: 'previous-ended-run' }
@@ -378,12 +415,7 @@ it('records native admission on the original managed resume key without inventin
   bindContinuityLaunchInput(operation, run)
   await f.inner.registry.update('recipient', run, (value: AgentMuxStoredAgentSession) => ({ ...value, retiredRuns: [previousRun],
     continuity: operation, continuityOperations: { [operation.operationId]: operation } }))
-  const send = vi.fn(async () => ({ outcome: 'admitted' as const, turnId: 'original-native-turn' }))
-  vi.spyOn(provider, 'prepareNativeInput').mockImplementation(async (_context, target) => ({
-    plan: { kind: 'native-rpc', protocolId: f.actor.protocolId, actorId: f.actor.actorId, threadId: target.nativeSessionId,
-      sourceId: JSON.stringify([target.providerId, target.nativeSessionId]), operation: 'start-or-steer' },
-    assertCurrent: async () => {}, send, dispose: () => {}
-  }))
+  const send = nativeReceiver(f, provider)
   const request = { agentSessionId: 'recipient', expectedRun: previousRun, operationId: operation.operationId }
   expect(await f.client.ensureAgentContinuity(request)).toMatchObject({ kind: 'resumed' })
   expect((await f.store.readMetadata('recipient'))!.continuityOperations?.[operation.operationId]?.launchInput)

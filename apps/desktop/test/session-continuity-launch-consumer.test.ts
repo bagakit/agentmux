@@ -53,6 +53,33 @@ it('carries the first fresh recovery input once through actual Store recovery wi
   expect(useAppStore.getState().agentComposerDrafts[old.id]).toBe('Independent unsent draft')
 })
 
+it('settles a new input on the original Run only from the matching managed initialization admission', async () => {
+  const recover = vi.spyOn(api.sessions, 'recover').mockImplementation(async (_control, _cwd, operationId, request) => {
+    const session = launched(operationId!, request?.input), operation = session.continuity, input = operation.launchInput!
+    delete operation.newRun
+    operation.kind = 'reattachable'
+    operation.reason = 'initialization-ready'
+    operation.evidence = { kind: 'run-running', observedAt: 2 }
+    operation.initializationRecovery = { actorId: 'original-actor', run: old.control.run, lifecycleOperationId: input.lifecycleOperationId,
+      previousFrontendId: 'original-frontend', outputAfterByte: 0,
+      observation: { frontendId: 'original-frontend', state: 'attached', source: 'managed-process', backendState: 'running', observedAt: 2,
+        initialization: { lifecycleOperationId: input.lifecycleOperationId, phase: 'ready', native: { state: 'confirmed', sessionId: 'original-thread' } } } }
+    input.state = 'native-admitted'
+    input.delivery = 'post-launch'
+    input.key!.expectedRun = old.control.run
+    delete input.receipt
+    return { kind: 'reattachable', session: { ...session, control: old.control } }
+  })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  expect(useAppStore.getState().send(old.id, body, undefined, 'manual', undefined, { execution: 'immediate' })).toBe(true)
+  await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[old.id]?.[0]?.resumeInputReceipt?.state).toBe('native-admitted'))
+  const entry = useAppStore.getState().agentSteerQueues[old.id]![0]!
+  expect(entry.archived).toBe(true)
+  expect(pendingSteerInput(entry)).toBe(false)
+  expect(recover).toHaveBeenCalledOnce()
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it('keeps the original launch input unknown instead of reissuing PTY after a lost recovery reply', async () => {
   const recover = vi.spyOn(api.sessions, 'recover').mockRejectedValue(new Error('Lost original recovery reply'))
   vi.spyOn(api.sessions, 'refresh').mockRejectedValue(new Error('Original lookup unavailable'))
