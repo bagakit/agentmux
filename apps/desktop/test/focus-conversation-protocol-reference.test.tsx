@@ -58,7 +58,8 @@ const captured = (recordId: string): ConversationItemRef => ({ hostId: 'local', 
 let navigate: ReturnType<typeof vi.fn>
 const overlay = () => document.getElementById('agentmux-window-overlay-host')!
 const inputRecord = (source: string, recordId: string) => overlay().querySelector<HTMLButtonElement>(`[data-record-source="${source}"][data-record-raw-id="${recordId}"]`)!
-const located = () => dom.container.querySelector<HTMLElement>('.activity-feed [data-message-located]')
+const locatedRecords = () => dom.container.querySelectorAll<HTMLElement>('.activity-feed [data-message-located]')
+const located = () => locatedRecords().item(0)
 async function flush() { await act(async () => { for (let i = 0; i < 15; i++) await Promise.resolve() }); await act(async () => new Promise(resolve => setTimeout(resolve, 20))) }
 async function wait(check: () => void) {
   await vi.waitFor(async () => {
@@ -69,6 +70,18 @@ async function wait(check: () => void) {
 }
 async function click(button: HTMLElement | null) { expect(button).not.toBeNull(); await act(async () => button!.click()); await flush() }
 async function records() { await click(dom.container.querySelector('[aria-label="View conversation records"]')); await wait(() => expect(inputRecord('native', 'untimed')).not.toBeNull()) }
+async function expectFocusReturn(reference: ConversationItemRef) {
+  // The marker precedes the frame that focuses the record and completes the request.
+  await wait(() => {
+    expect(located()?.dataset.messageSourceKey).toBe(conversationMessageSourceKey(SESSION, reference.source))
+    expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+    expect(overlay().querySelector('.recent-focus__message-body')).toBeNull()
+  })
+  expect(locatedRecords()).toHaveLength(1)
+  const target = located()!
+  expect(JSON.parse(target.dataset.conversationItemRef!)).toEqual(reference)
+  expect(document.activeElement).toBe(target)
+}
 function render(focus = true, pane = true, visible = true, presentationId = SESSION) {
   return dom.render(<>{focus ? <GlobalFocusSurface visible={visible} onSelectContext={navigate} /> : null}{pane ? <SessionPane sessionId={presentationId} surfaceKind="agent" visible={visible} interactiveResize={false} linkOrigin={{ ...origin, sessionId: presentationId }} /> : null}</>)
 }
@@ -182,15 +195,12 @@ it.each([SESSION, 'original-presentation'])('returns from Focus to the original 
   const reader = vi.mocked(api.conversation.readAgentConversation)
   const priorCalls = reader.mock.calls.length
   await click([...overlay().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to Context')!)
-  await wait(() => expect(located()?.dataset.messageSourceKey).toBe(conversationMessageSourceKey(SESSION, reference.source)))
-  expect(JSON.parse(located()!.dataset.conversationItemRef!)).toEqual(reference)
-  expect(document.activeElement).toBe(located())
+  await expectFocusReturn(reference)
   expect(navigate.mock.calls).toEqual([[presentationId, location]])
   const targetReads = reader.mock.calls.slice(priorCalls).map(([input]) => input)
   expect(targetReads.length).toBeGreaterThan(0)
   expect(targetReads.every(input => input.hostId === REMOTE_ROUTE && input.agentSessionId === SESSION)).toBe(true)
   expect(useAppStore.getState().agentFocus.execution.reference).toEqual(location)
-  expect(useAppStore.getState().conversationRevealIntent).toBeNull()
   expect(dom.draft(presentationId)).toBe('Keep original draft')
   noRuntime()
 })
@@ -309,11 +319,8 @@ it('actual Focus → original spatial selection → public Core reader → Sessi
     if (ref.source.recordId === 'untimed') expect(overlay().textContent).toContain('Record time unknown')
     const button = [...overlay().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to Context')!
     await click(button)
-    await wait(() => expect(located()?.dataset.messageSourceKey).toBe(conversationMessageSourceKey(SESSION, ref.source)))
-    expect(JSON.parse(located()!.dataset.conversationItemRef!)).toEqual(ref)
-    expect(document.activeElement).toBe(located())
+    await expectFocusReturn(ref)
     expect(useAppStore.getState().agentFocus.execution.reference).toEqual(location)
-    expect(useAppStore.getState().conversationRevealIntent).toBeNull()
     witnesses.push({ itemRef: ref, rendered: located()!.dataset.conversationItemRef, selectedLocation: useAppStore.getState().agentFocus.execution.reference })
     if (ref.source.recordId !== 'untimed') await records()
   }
