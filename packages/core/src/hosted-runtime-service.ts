@@ -247,13 +247,27 @@ export class AgentMuxHostedRuntimeService {
       } catch (error) { reader.fail(error) }
     }
   }
-  private async scopedSessions(ids: readonly string[], signal?: AbortSignal) {
+  private async scopedSessions(ids: readonly string[], signal?: AbortSignal, events?: InitialReader) {
     const sessions = new Map<string, import('./types.js').AgentMuxAgentSession>(), missing = new Set<string>()
     const unavailable = new Map<string, { agentSessionId: string; code: string; message: string }>()
     for (const id of ids) {
       signal?.throwIfAborted()
-      try { const session = await observe(this.client.readAgentSession(id), signal); if (session) sessions.set(id, session); else missing.add(id) }
-      catch (error) { signal?.throwIfAborted(); unavailable.set(id, { agentSessionId: id, code: error instanceof AgentMuxError ? error.code : 'AGENT_SESSION_STORE_READ_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) }) }
+      try {
+        // Cover earlier events inside the same SID queue as the durable read.
+        // Later publications already update the dispatch index themselves.
+        const session = await observe(events ? this.client.metadata.readScoped(id, current => {
+          if (current) this.eventReaders.observe(events, current)
+          events.coverMetadata(id, queued => this.client.metadata.retainObservation(current, queued))
+        }, signal) : this.client.readAgentSession(id), signal)
+        if (session) sessions.set(id, session)
+        else missing.add(id)
+      } catch (error) {
+        signal?.throwIfAborted()
+        // Only an authoritative deletion supersedes even the metadata
+        // published between the queue cut and the final record check.
+        if (error instanceof AgentMuxError && error.code === 'AGENT_SESSION_RECORD_DELETED') events?.coverMetadata(id, () => null)
+        unavailable.set(id, { agentSessionId: id, code: error instanceof AgentMuxError ? error.code : 'AGENT_SESSION_STORE_READ_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) })
+      }
     }
     return { sessions, missing, unavailable }
   }
@@ -671,28 +685,17 @@ export class AgentMuxHostedRuntimeService {
       context.signal?.addEventListener('abort', abort, { once: true })
       if (context.signal?.aborted) { await dispose(); throw new AgentMuxError('Host subscription was cancelled.', 'CONTROL_CANCELLED') }
       try {
-        const scoped = selected === undefined ? undefined : await this.scopedSessions(selected, context.signal)
+        const scoped = selected === undefined ? undefined : await this.scopedSessions(selected, context.signal, events)
         const sessions = scoped?.sessions ?? new Map((await observe(this.client.readAgentSessions(), context.signal)).map(session => [session.agentSessionId, session]))
-        // Only identities with queued publications or an in-flight metadata turn
-        // need a scoped cut. Each callback runs inside that existing SID queue:
-        // older events are covered, and later writes remain after the initial.
-        const ids = selected ?? new Set([...events.metadataIds(), ...this.client.metadata.pendingIds()])
-        for (const id of ids) {
-          try { await observe(this.client.metadata.read(id, session => {
+        // Only the full inventory needs to reconcile concurrent changes.
+        if (!scoped) for (const id of new Set([...events.metadataIds(), ...this.client.metadata.pendingIds()])) {
+          await observe(this.client.metadata.read(id, session => {
             if (events.closed || consumer.events !== events) return
-            if (session) { sessions.set(id, session); scoped?.missing.delete(id); this.eventReaders.observe(events, session) }
-            else { sessions.delete(id); scoped?.missing.add(id) }
-            scoped?.unavailable.delete(id)
+            if (session) sessions.set(id, session)
+            else sessions.delete(id)
             events.coverMetadata(id, queued => this.client.metadata.retainObservation(session, queued))
-          }, context.signal), context.signal) }
-          catch (error) {
-            context.signal?.throwIfAborted()
-            if (!scoped) throw error
-            sessions.delete(id); scoped.missing.delete(id)
-            scoped.unavailable.set(id, { agentSessionId: id, code: error instanceof AgentMuxError ? error.code : 'AGENT_SESSION_STORE_READ_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) })
-          }
+          }, context.signal), context.signal)
         }
-        for (const session of sessions.values()) this.eventReaders.observe(events, session)
         context.signal?.throwIfAborted(); this.assertFence(p.fence)
         if (events.closed || consumer.events !== events) throw new AgentMuxError('Host opening was released.', 'CONTROL_CANCELLED')
         events.begin(this.bootstrapSnapshot([...sessions.values()], projection, selected === undefined ? undefined : { agentSessionIds: selected, missing: [...scoped!.missing], unavailable: [...scoped!.unavailable.values()] }))

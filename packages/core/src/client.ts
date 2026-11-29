@@ -3043,13 +3043,17 @@ export class AgentMuxClient {
     pendingIds: (): readonly string[] => this.registry.pendingMetadataIds(),
     assertRawTerminal: (ref: AgentMuxRunRef): Promise<void> => this.assertRawTerminal(ref),
     resolveRaw: async (agentSessionId: string): Promise<AgentMuxAgentSession> => this.projectSession(await this.resolveRawAgentSession(agentSessionId)),
-    read: async (agentSessionId: string, consume: (session: AgentMuxAgentSession | null) => void, signal?: AbortSignal): Promise<void> => {
-      await this.registry.readMetadata(agentSessionId, session => {
-        const started = !session && this.registry.has(agentSessionId) ? this.registry.get(agentSessionId) : null
-        const retained = session ?? (started?.creation?.persistence === 'unconfirmed' ? started : null)
-        consume(retained ? this.projectSession(retained) : null)
-      }, signal)
-    },
+    read: (id: string, cover: (session: AgentMuxAgentSession | null) => void, signal?: AbortSignal) =>
+      this.registry.openMetadata(id, session => {
+        const projected = this.projectRetainedSession(id, session)
+        cover(projected)
+        return projected
+      }, signal),
+    readScoped: (id: string, cover: (session: AgentMuxAgentSession | null) => void, signal?: AbortSignal): Promise<AgentMuxAgentSession | null> =>
+      this.withSessionRecordRead(id, () => {
+        safeId(id, 'Agent Session id')
+        return this.metadata.read(id, cover, signal)
+      }),
     retainObservation: (current: AgentMuxAgentSession | null, queued: readonly AgentMuxClientEvent[]): AgentMuxClientEvent | null => {
       const latest = queued.at(-1) as (Extract<AgentMuxClientEvent, { type: 'agent-session' }> & { [localSessionObservation]?: LocalSessionObservation }) | undefined
       const field = latest?.[localSessionObservation]
@@ -3073,6 +3077,12 @@ export class AgentMuxClient {
     return await this.readDurableAgentSession(agentSessionId, { includeArchivedStartupObservations: true })
   }
 
+  private projectRetainedSession(id: string, session: AgentMuxStoredAgentSession | null): AgentMuxAgentSession | null {
+    if (session) return this.projectSession(session)
+    const started = this.registry.has(id) ? this.registry.get(id) : undefined
+    return started?.creation?.persistence === 'unconfirmed' ? this.projectSession(started) : null
+  }
+
   private async readDurableAgentSession(agentSessionId: string, options?: { includeArchivedStartupObservations: true }): Promise<AgentMuxAgentSession | null> {
     return await this.withSessionRecordRead(agentSessionId, async () => {
       safeId(agentSessionId, 'Agent Session id')
@@ -3085,8 +3095,7 @@ export class AgentMuxClient {
         }
         return this.projectSession(live)
       }
-      const started = this.registry.has(agentSessionId) ? this.registry.get(agentSessionId) : undefined
-      return started?.creation?.persistence === 'unconfirmed' ? this.projectSession(started) : null
+      return this.projectRetainedSession(agentSessionId, null)
     })
   }
 

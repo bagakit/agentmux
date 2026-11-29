@@ -189,14 +189,29 @@ export class AgentMuxAgentSessionRegistry {
   /** Existing metadata turns only; Native lifecycle waits do not enter this queue. */
   pendingMetadataIds(): readonly string[] { return [...this.writeQueues.keys()] }
 
+  private async storedMetadata(agentSessionId: string, options?: { includeArchivedStartupObservations: true }) {
+    const session = await this.store.readMetadata(agentSessionId, options)
+    if (session) assertMetadataIdentity(agentSessionId, session)
+    return session
+  }
+
   /** Take one exact read/publication cut before a later metadata turn may run. */
   async readMetadata(agentSessionId: string, consume: (session: AgentMuxStoredAgentSession | null) => void, signal?: AbortSignal,
     options?: { includeArchivedStartupObservations: true }): Promise<void> {
     await this.enqueue(agentSessionId, async readSignal => {
-      const session = await this.store.readMetadata(agentSessionId, options)
+      const session = await observeRead(this.storedMetadata(agentSessionId, options), signal ? readSignal : undefined)
       readSignal.throwIfAborted()
-      if (session) assertMetadataIdentity(agentSessionId, session)
       consume(session)
+    }, signal)
+  }
+
+  /** @internal Deliver the original live identity at the event boundary. Never await a subscriber inside its own Session queue. */
+  async openMetadata(id: string, publish: (session: AgentMuxStoredAgentSession | null) => AgentMuxAgentSession | null, signal?: AbortSignal): Promise<AgentMuxAgentSession | null> {
+    return this.enqueue(id, async current => {
+      const row = await observeRead(this.storedMetadata(id), signal ? current : undefined)
+      const session = row ? await observeRead(this.readStartedResume(row), signal ? current : undefined) : null
+      current.throwIfAborted()
+      return publish(session)
     }, signal)
   }
 
