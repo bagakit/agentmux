@@ -184,3 +184,31 @@ it('unmanaged MCP tool JSON cannot manufacture real Profile approval DTOs or rep
   }
   expect(f.signInWrites).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled(); expect(f.neighborStop).not.toHaveBeenCalled()
 }, 40_000)
+
+it('original browser continuity reports an oversized event, advances once and keeps the original receipt readable', async () => {
+  const f = await fixture(), peer = await mcp(f)
+  const operationId = f.operation.id, summary = '页'.repeat(220)
+  for (let i = 0; i < 350; i++) {
+    const step = await f.journal.startStep(operationId, { method: 'snapshot', label: 'Read', summary })
+    await f.journal.finishStep(operationId, step!.sequence, { status: 'completed', summary })
+  }
+  await f.journal.finish(operationId, 'completed')
+  const follow = async (afterSequence: number) => body(await peer.client.callTool({
+    name: 'browser_follow', arguments: { operationId, afterSequence }
+  }))
+  const first = await follow(0)
+  expect(first.initial.gap.droppedThrough).toBeGreaterThan(0)
+  expect(first.initial.omitted).toMatchObject({ operationId, browserId, phase: 'completed', read: 'browser.inspect' })
+  expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(256 * 1024)
+  expect(first.events.length).toBeGreaterThan(0)
+  const last = first.events.at(-1).data.sequence
+  expect(first).toMatchObject({ observation: 'event-too-large', afterSequence: last + 1,
+    omittedEvent: { operationId, sequence: last + 1, read: 'browser.inspect' } })
+  const next = await follow(first.afterSequence)
+  expect(next).toMatchObject({ observation: 'window-ended', events: [], afterSequence: first.afterSequence })
+  expect(next.omittedEvent).toBeUndefined()
+  const inspected = body(await peer.client.callTool({ name: 'browser_call', arguments: { method: 'browser.inspect', params: { operationId } } }))
+  expect(inspected.result.runOperation.steps).toHaveLength(350)
+  expect(f.stop).not.toHaveBeenCalled()
+  expect(f.neighborStop).not.toHaveBeenCalled()
+}, 40_000)
