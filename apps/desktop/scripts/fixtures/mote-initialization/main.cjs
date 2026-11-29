@@ -3,6 +3,7 @@ const fs = require('node:fs/promises'), path = require('node:path'), assert = re
 const [html, privateRoot, phase, evidence] = process.argv.slice(2)
 const profileOnly = process.env.MOTE_INITIALIZATION_PROFILE_ONLY === '1'
 const profileConversations = process.env.MOTE_PROFILE_CONVERSATIONS === '1'
+const profileThreads = profileConversations && process.env.MOTE_PROFILE_THREADS === '1'
 app.setPath('userData', path.join(privateRoot, 'user-data'))
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const result = { passed: false, phase, profileOnly, profileConversations, pid: process.pid, frames: [], input: [], errors: [] }
@@ -13,7 +14,8 @@ app.whenReady().then(async () => {
     win = new BrowserWindow({ width: 1180, height: 820, useContentSize: true, show: false,
       webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } })
     win.webContents.on('console-message', (_event, level, message) => { if (level >= 2) result.errors.push(String(message)) })
-    await win.loadFile(html, { query: { phase: 'initialization-' + phase, ...(profileConversations ? { 'profile-conversations': '1' } : {}) } })
+    await win.loadFile(html, { query: { phase: 'initialization-' + phase, ...(profileConversations ? { 'profile-conversations': '1' } : {}),
+      ...(profileThreads ? { 'profile-threads': '1' } : {}) } })
     const read = expression => win.webContents.executeJavaScript(expression)
     const until = async expression => {
       const end = Date.now() + 12000
@@ -61,7 +63,7 @@ app.whenReady().then(async () => {
       await until('document.querySelector("[data-mote-page=profile]")')
     }
     if (profileConversations) {
-      await require('./profile-conversations.cjs')({ phase, evidence, result, win, read, until, input, pause, key, click, button, capture, profile, visible })
+      await require(profileThreads ? './profile-threads.cjs' : './profile-conversations.cjs')({ phase, evidence, result, win, read, until, input, pause, key, click, button, capture, profile, visible })
       assert.deepEqual(lifecycleCounts((await read('window.moteInit.facts()')).calls), lifecycleCounts(result.baseline.calls),
         'The entire Profile and switcher journey preserves healthy Runs and does not submit input')
       result.passed = true

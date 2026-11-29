@@ -8,7 +8,7 @@ const mutations: Record<string, { file: string; before: string; after: string }>
   'oversize-narrow-tools': { file: 'SpaceWorkbenchShell.tsx', before: ' || sidebars.chromeInFrame === true', after: '' },
   'reuse-unconfirmed-profile': { file: 'PmoTeamsTopicFloatingPanel.tsx', before: "material && (topic.quickMode?.status === 'unconfirmed' ||", after: 'material && (false ||' },
   'skip-empty-profile-handoff': { file: 'MoteProfilePopover.tsx', before: '!owner.reference && onOpenInSpace ?', after: 'false ?' },
-  'generic-thread-title': { file: 'MoteCooperation.tsx', before: "context?.nameSource === 'fallback' ?", after: 'false ?' },
+  'generic-thread-title': { file: 'MoteInternalThreads.tsx', before: ': tabTitle || context?.name || member.agentSessionId', after: ': context?.name || member.agentSessionId' },
   'hide-requested-materials': { file: 'SpaceTopicsTree.tsx', before: 'sidebars?.revealTools?.()', after: 'void sidebars' },
   'show-thread-tools': { file: 'SpaceWorkbenchShell.tsx', before: ' && sidebars.spaceToolsAvailable !== false', after: '' },
   'leak-tool-toggle': { file: 'TopRowChrome.tsx', before: ' || sidebars?.spaceToolsAvailable === false) return null', after: ') return null' },

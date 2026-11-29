@@ -1,13 +1,22 @@
 import { DEFAULT_MOTE_BEHAVIOR, serializeMoteBehaviorDocument, serializeMoteQuickMode } from '@agentmux/host/mote-model'
 import { conversationRevision, parseConversationReadPage, projectConversationTimeline } from '@agentmux/core/conversation'
+import { parseAgentTakeoverProvenance } from '@agentmux/core/agent-takeover'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 
-export const conversations = [
+const originalConversations = [
   { sessionId: 'mote-primary', tabId: 'profile-main-tab', regionId: 'profile-main-region', title: 'Plan the launch review' },
   { sessionId: 'mote-neighbor', tabId: 'profile-research-tab', regionId: 'profile-research-region', title: 'Research · Compare source notes and reconcile the unresolved evidence before the launch review' },
   { sessionId: 'custom-mote', tabId: 'profile-writing-tab', regionId: 'profile-writing-region', title: 'Writing · Prepare the handoff' }
 ]
+const internalThreads = new URLSearchParams(location.search).has('profile-threads')
+const [main, research, writing] = originalConversations
+const sources = { sessionId: 'mote-source-index', tabId: 'profile-source-index-tab', regionId: 'profile-source-index-region', title: 'Index original citations' }
+const archive = { sessionId: 'mote-archive', tabId: 'profile-archive-tab', regionId: 'profile-archive-region', title: 'Archive meeting notes' }
+export const conversations = internalThreads ? [...originalConversations, sources, archive] : originalConversations
+const runtimeId = 'private-profile-runtime'
+const originalProject = 'Launch research'
+const otherProject = 'Partner planning'
 export const profileEvidence = {
   intro: 'I help you turn open questions into decisions you can explain.',
   custom: 'Keep the first round small and cite the original decisions.',
@@ -21,12 +30,14 @@ export const profileEvidence = {
   reply: 'The original research compared the two source notes.',
   writingReply: 'The original handoff is ready to read.',
   draft: 'Can we agree on the review criteria before sharing the launch checklist?',
-  memberDraft: 'Could you include the original source notes with the research handoff?'
+  memberDraft: 'Could you include the original source notes with the research handoff?',
+  threads: internalThreads ? { originalProject, otherProject,
+    sourcesReply: 'I kept the original citations together with the notes they support.',
+    archiveReply: 'The meeting notes are ready to archive.' } : null
 }
 const initializationTab = 'original-initialization-tab', groupId = 'original-initialization-group'
 
-export function profileSources({ api, scratch, absolute, topicId, spaceId, zoneId, now, active }) {
-  const main = conversations[0]
+export function profileSources({ api, scratch, absolute, topicId, spaceId, zoneId, now, active, promotions }) {
   const reference = { hostId: scratch.hostId, sessionId: main.sessionId, displayWorkspaceId: scratch.id,
     groupId, tabId: main.tabId, regionId: main.regionId }
   const goal = { id: 'private-profile-goal', title: profileEvidence.goal, description: 'Compare the original launch criteria.',
@@ -37,10 +48,44 @@ export function profileSources({ api, scratch, absolute, topicId, spaceId, zoneI
   const schedule = { hostId: scratch.hostId, agentSessionId: main.sessionId, providerId: 'codex', workspacePath: absolute,
     loopId: profileEvidence.scheduleId, creationOperationId: 'private-profile-schedule-creation', futureIntentId: 'private-profile-schedule-intent',
     revision: 1, everyMs: 3600000, intervalMs: 3600000, status: 'active', prompt: profileEvidence.schedule, nextCheckAt: now + 3600000 }
-  const session = value => active() && conversations.some(item => item.sessionId === value?.id)
-    ? { ...value, workspacePath: absolute, executorId: 'cck3' } : value
+  const receipt = (item, sourceId, project, destinationSpaceId, destinationTopicId) => ({
+    createOperationId: 'private-profile-create-' + item.sessionId,
+    takeover: parseAgentTakeoverProvenance({
+      nature: 'promotion',
+      source: { hostId: scratch.hostId, runtimeId, agentSessionId: sourceId, run: { runId: 'original-run-' + sourceId },
+        organization: { kind: 'project', reference: { runtimeId, spaceId: 'original-project-' + sourceId },
+          organizationId: sourceId, title: project } },
+      destination: { owner: { runtimeId }, address: { spaceId: destinationSpaceId, zoneId,
+        workspaceId: scratch.id, displayWorkspaceId: scratch.id, groupId, tabId: item.tabId, regionId: item.regionId },
+        organization: { kind: 'mote', reference: { runtimeId, spaceId: destinationSpaceId },
+          organizationId: destinationTopicId, title: 'Launch review Mote' } }
+    })
+  })
+  const promotion = internalThreads ? receipt(research, 'project-worker', originalProject, spaceId, topicId) : null
+  const wrongDestination = internalThreads ? receipt(archive, 'project-reader', otherProject, spaceId + '-other', topicId + '-other') : null
+  const spawn = parent => ({ createOperationId: 'private-profile-child-of-' + parent.sessionId,
+    createdBy: { owner: { kind: 'local' }, agentSessionId: parent.sessionId, run: { runId: 'original-run-' + parent.sessionId } } })
+  const originalCreations = { [archive.sessionId]: wrongDestination, [sources.sessionId]: spawn(writing), [writing.sessionId]: spawn(research) }
+  const session = value => {
+    const member = active() && conversations.find(item => item.sessionId === value?.id)
+    if (!member) return value
+    const observed = { ...value, workspacePath: absolute, executorId: 'cck3' }
+    if (!internalThreads) return observed
+    const creation = (member === research && promotions() ? promotion : originalCreations[member.sessionId]) ?? undefined
+    const status = member === archive ? { state: 'done', source: 'native-hook', observedAt: now } : observed.status
+    return { ...observed, creation, status }
+  }
+  const extra = (template, item) => ({ ...template, id: item.sessionId,
+    control: { ...template.control, agentSessionId: item.sessionId, run: { runId: 'original-run-' + item.sessionId } } })
+  let spatialOwnerReads = 0
+  if (internalThreads) {
+    const owner = { runtimeId, ownerInstanceId: 'private-profile-owner', protocolVersion: 2, processId: null, availability: 'connected', ctxmux: null }
+    api.spatial.owner = async () => { spatialOwnerReads += 1; return { owner } }
+    api.sessions.owner = async () => ({ owner })
+  }
   const snapshot = api.sessions.snapshot, refresh = api.sessions.refresh, attach = api.sessions.attach, recover = api.sessions.recover
-  const replies = [profileEvidence.mainReply, profileEvidence.reply, profileEvidence.writingReply]
+  const replies = [profileEvidence.mainReply, profileEvidence.reply, profileEvidence.writingReply,
+    profileEvidence.threads?.sourcesReply, profileEvidence.threads?.archiveReply]
   const timelines = Object.fromEntries(conversations.map(({ sessionId, title }, index) => {
     const item = { id: 'private-reply-' + sessionId, agentSessionId: sessionId, kind: 'assistant_message', source: 'native-hook',
       status: 'complete', title, content: replies[index], createdAt: now, updatedAt: now }
@@ -54,7 +99,9 @@ export function profileSources({ api, scratch, absolute, topicId, spaceId, zoneI
     broadcastOperationId: null, events: [], nextAfterSequence: null, nextBeforeSequence: null })
   api.sessions.snapshot = async () => {
     const result = await snapshot()
-    return { ...result, sessions: result.sessions.map(session), timelines: active() ? { ...result.timelines, ...timelines } : result.timelines }
+    const extras = internalThreads && active()
+      ? [sources, archive].map(item => extra(result.sessions.find(value => value.id === main.sessionId), item)) : []
+    return { ...result, sessions: [...result.sessions, ...extras].map(session), timelines: active() ? { ...result.timelines, ...timelines } : result.timelines }
   }
   // The actual Reader consumes the same controlled records through its public port.
   const ownsConversation = input => active() && input.hostId === scratch.hostId && Object.hasOwn(timelines, input.agentSessionId)
@@ -108,6 +155,7 @@ export function profileSources({ api, scratch, absolute, topicId, spaceId, zoneI
     return { operation: 'demand.list', demands: active() ? [goal] : [] }
   }
   return {
+    spatialOwnerReads: () => spatialOwnerReads,
     async storeFacts(state, includeTopology) {
       const { sessions, timelines } = await api.sessions.snapshot()
       if (!includeTopology) return { sessions, timelines, demands: { ...state.demands, [goal.id]: goal } }

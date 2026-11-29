@@ -33,6 +33,8 @@ const revisions = new Map(await Promise.all(Object.values(files).map(async value
 const revision = value => { const result = revisions.get(value); if (!result) throw Error('Original controlled content has no revision'); return result }
 const defaults = () => { const result = parseMoteQuickMode(files[root + '/MOTE.md']); if (result.status !== 'valid') throw Error('Controlled original settings invalid'); return result.defaults }
 let populated = profileConversations && restore && Boolean(defaults().conversation)
+const promotionKey = dataKey + '.promotion-known'
+let promotionsKnown = localStorage.getItem(promotionKey) === 'true'
 const timeKey = dataKey + '.profile-time'
 const profileNow = Number(localStorage.getItem(timeKey)) || Date.now()
 const topic = () => ({ id: topicId, kind: 'mote', ...topicPublicCopy(files[root + '/topic.md']), directoryPath: absolute, identityDirectoryPath: absolute, physicalDirectoryPath: absolute,
@@ -103,7 +105,7 @@ if (!restore) {
   useAppStore.setState({ mainSurface: 'workbench', activeWorkspaceId: scratch.id, tabs: { [tab.id]: tab }, layouts: { [scratch.id]: createWorkspaceLayout('original-initialization-group', [tab.id]) },
     workbenchSpaceSelection: { spaceId, zoneId, workspaceId: scratch.id, groupId: 'original-initialization-group', tabId: tab.id, regionId: 'original-initialization-region', topicId }, projectRailOpen: false, toolsOpen: false })
 } else if (!useAppStore.getState().tabs['original-initialization-tab']) throw Error('Original durable Tab missing after actual Renderer restart')
-const profile = profileConversations ? profileSources({ api, scratch, absolute, topicId, spaceId, zoneId, now: profileNow, active: () => populated }) : null
+const profile = profileConversations ? profileSources({ api, scratch, absolute, topicId, spaceId, zoneId, now: profileNow, active: () => populated, promotions: () => promotionsKnown }) : null
 const fixtureWrites = []
 const savedWorkspace = () => ({
   selection: useAppStore.getState().workbenchSpaceSelection,
@@ -127,7 +129,7 @@ window.moteInit = { ready: true, phase, facts: () => {
     profilePage: document.querySelector('[data-mote-page]')?.getAttribute('data-mote-page'), theme: readResolvedTheme().mode }
 }, theme: value => { const result = updateThemeSelection({ ...config.appearance, appAppearance: value }); if (!result.applied) throw Error(result.reason) } }
 if (profile) window.moteProfileConversations = {
-  conversations, evidence: profileEvidence, inputAtEntry,
+  conversations, evidence: profileEvidence, inputAtEntry, spatialOwnerReads: profile.spatialOwnerReads,
   tools: () => {
     const state = useAppStore.getState()
     return { open: state.toolsOpen, projectRailOpen: state.projectRailOpen, collapsed: state.explorerCollapsed[scratch.id], selected: state.workspaceTool }
@@ -156,6 +158,11 @@ if (profile) window.moteProfileConversations = {
       const topics = snapshot.topics.map(item => item.id === topicId ? { ...item, readError: 'Original metadata unavailable' } : item)
       return { scratchTopicSnapshots: { ...state.scratchTopicSnapshots, [scratch.id]: { ...snapshot, topics } } }
     })
+  },
+  async observePromotion() {
+    promotionsKnown = true
+    localStorage.setItem(promotionKey, 'true')
+    useAppStore.setState(await profile.storeFacts(useAppStore.getState(), false))
   },
   async populate() {
     if (restore || populated) throw Error('The original controlled data may only be seeded once in the first process')

@@ -13,6 +13,7 @@ import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixture
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { createMoteApp, selectMoteThreadCategory, settleMoteApp } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, neighborAgent, moteAgent, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { installMotePlacement, moteRuntimeId } from './fixtures/mote-internal-list'
 import { moteChatHostingKey } from '../src/renderer/src/lib/mote-chat-intent'
 import { moteConnectionTarget } from '../src/renderer/src/lib/mote-connection-default'
 import { api } from '../src/renderer/src/lib/api'
@@ -187,20 +188,21 @@ it('reads retained original history even when the current chat configuration is 
 
 
 it('members directly read their exact original Sessions without navigating and only the selected Reader observes', async () => {
+  installMotePlacement()
   const otherId = 'second-member-agent', other = moteAgent(otherId, moteTopics[0]!.id)
   const lastActivityAt = Date.now() - 120_000
   const result = '共享行保留的原工作摘要'
   other.status = { state: 'done', source: 'native-hook', observedAt: lastActivityAt }
   const projectOrigin = { runtimeId: 'original-project-runtime', spaceId: 'original-project-space' }
-  const destination = { runtimeId: 'original-mote-runtime', spaceId: target.spaceId }
-  other.creation = { createOperationId: 'promoted-original-member', takeover: {
+  const destination = { runtimeId: moteRuntimeId, spaceId: target.spaceId }
+  other.creation = { createOperationId: 'promoted-original-member', initialPrompt: 'not-requested', takeover: {
     nature: 'promotion',
     source: { hostId: 'original-project-host', runtimeId: projectOrigin.runtimeId, agentSessionId: 'original-project-agent', run: null,
       organization: { kind: 'project', reference: projectOrigin, organizationId: 'project', title: '设计系统' } },
     destination: { owner: { runtimeId: destination.runtimeId },
       address: { spaceId: target.spaceId, zoneId: target.zoneId, workspaceId: scratchWorkspace.id, displayWorkspaceId: scratchWorkspace.id,
         groupId: 'mote-group', tabId: 'second-member-tab', regionId: 'second-member-region' },
-      organization: { kind: 'mote', reference: destination, organizationId: 'original-mote', title: '原 Mote' } }
+      organization: { kind: 'mote', reference: destination, organizationId: moteTopics[0]!.id, title: moteTopics[0]!.title } }
   } }
   for (const id of [defaultAgent.id, neighborAgent.id, otherId]) {
     const transcriptPath = join(core.root, id + '.jsonl'), nativeId = 'native-' + id
@@ -231,7 +233,10 @@ it('members directly read their exact original Sessions without navigating and o
   expect(internalRow(otherId).querySelector('.focus-card-age')?.getAttribute('datetime')).toBe(new Date(lastActivityAt).toISOString())
   expect(internalRow(otherId).querySelector('.focus-task-list__summary--excerpt')?.textContent).toContain(result)
   expect(internalRow(neighborAgent.id).textContent).not.toContain(result)
-  expect(internalRow(otherId).textContent).toContain('晋升接手 · 原项目 设计系统')
+  const internalGroup = (id: string) => internalRow(id).closest('ol')?.closest('section')?.querySelector('h3')
+  expect(internalGroup(otherId)?.textContent).toContain('晋升接手')
+  expect(internalGroup(neighborAgent.id)?.textContent).toContain('其他会话')
+  expect(internalRow(otherId).textContent).toContain('原项目 设计系统')
   expect(internalRow(otherId).textContent).not.toContain('执行项目')
   expect(internalRow(neighborAgent.id).textContent).not.toContain('晋升接手')
   const creation = other.creation!
@@ -241,7 +246,7 @@ it('members directly read their exact original Sessions without navigating and o
       ? { ...session, creation: { ...creation, takeover: { ...takeover, source: { ...takeover.source, organization: null } } } }
       : session),
   })))
-  expect(internalRow(otherId).textContent).toContain('晋升接手')
+  expect(internalGroup(otherId)?.textContent).toContain('晋升接手')
   expect(internalRow(otherId).textContent).not.toContain('原项目')
   await act(async () => app.container.querySelector<HTMLElement>(`.mote-cooperation--threads [data-mote-member="${neighborAgent.id}"]`)?.closest('button')?.click())
   await wait(() => expect(app.container.querySelector('.mote-cooperation--threads .mote-session-conversation')?.textContent).toContain('小脏手的原完整回复'))
@@ -253,7 +258,7 @@ it('members directly read their exact original Sessions without navigating and o
   expect(originalReader?.textContent).toContain('小脏手的原完整回复')
   expect(app.container.querySelector('.mote-cooperation--threads')?.textContent).toContain('原列表来源暂未确认')
   await act(async () => useAppStore.setState({ tabs }))
-  const selected = app.container.querySelector('.mote-cooperation--threads .mote-conversation-browser__choice[aria-current="page"] [data-mote-member]')!
+  const selected = app.container.querySelector('.mote-cooperation--threads button[aria-current="page"] [data-mote-member]')!
   expect(selected.getAttribute('data-mote-member')).toBe(neighborAgent.id)
   await click('返回对话列表')
   const next = app.container.querySelector(`[data-mote-member="${otherId}"]`)!

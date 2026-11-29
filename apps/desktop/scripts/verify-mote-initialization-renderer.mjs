@@ -10,6 +10,7 @@ import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 const desktop = resolve(import.meta.dirname, '..'), repository = resolve(desktop, '../..')
 const reliability = process.env.MOTE_SETUP_RELIABILITY === '1'
 const profileConversations = !reliability && process.env.MOTE_PROFILE_CONVERSATIONS === '1'
+const profileThreads = profileConversations && process.env.MOTE_PROFILE_THREADS === '1'
 const recoveryVisualOnly = reliability && process.env.MOTE_RECOVERY_VISUAL_ONLY === '1'
 const visualOnly = recoveryVisualOnly || reliability && process.env.MOTE_HEARTBEAT_ICON === '1'
 const fixture = join(desktop, 'scripts/fixtures/' + (reliability ? 'mote-reliability' : 'mote-initialization')), require = createRequire(join(desktop, 'package.json'))
@@ -39,11 +40,12 @@ const binding = { name: 'bind-shared-frame-current-source', enforce: 'pre', asyn
   }
 } }
 let controlledApiTransforms = 0
-const result = { scenario: profileConversations ? 'profile-conversations' : reliability ? 'reliability' : 'initialization', schema: 'agentmux.mote-initialization-renderer-proof.v1', passed: false, captureOnly: true, aestheticReview: 'not-performed', phases: [],
+const result = { scenario: profileThreads ? 'profile-threads' : profileConversations ? 'profile-conversations' : reliability ? 'reliability' : 'initialization', schema: 'agentmux.mote-initialization-renderer-proof.v1', passed: false, captureOnly: true, aestheticReview: 'not-performed', phases: [],
   boundary: 'Complete production App and ordinary Store initialize; controlled public API facts, current source compilation, private original durable profile, ' + (visualOnly ? 'one capture-only Electron process' : 'two independent Electron processes') + '. No user App/Session/Run, real Runtime lifecycle, package or install is touched.' }
 await mkdir(evidence, { recursive: true })
 try {
   const fixtureFiles = ['main.cjs', 'entry.mjs', 'index.html', 'scenario.md']
+  if (profileThreads) fixtureFiles.push('profile-threads.cjs')
   if (profileConversations) fixtureFiles.push('profile-conversations.cjs', 'profile-conversations-data.mjs', 'space-page-tools.cjs')
   for (const file of [import.meta.filename, join(desktop, 'scripts/probe-process.mjs'), join(desktop, 'scripts/fixtures/mote-shared-space-frame/entry.mjs'),
     ...fixtureFiles.map(name => join(fixture, name))]) inputs.set(file, hash(await readFile(file)))
@@ -94,6 +96,7 @@ try {
   assert.ok(styles.size > 1 && watchedStyles.size > 1, 'Actual consumed style graph is nonempty')
   assert.deepEqual([...styles].sort(), [...watchedStyles].sort(), 'Consumed bytes cover Vite stylesheet dependencies')
   for (const owner of ['App.tsx', 'store.ts', 'PmoTeamsTopicEntry.tsx', 'PmoTeamsTopicFloatingPanel.tsx', 'WorkspaceWorkbench.tsx', 'MoteWorkface.tsx', 'MoteDetailsPanel.tsx', 'SurfaceToolDock.tsx', 'pmo-teams-topic-floating.ts', 'MoteProfileDialog.tsx', 'MoteQuickMode.tsx',
+    ...(profileThreads ? ['MoteInternalThreads.tsx', 'FocusCreationBranch.tsx'] : []),
     ...(profileConversations ? ['MoteCooperation.tsx', 'MoteConversationIdentity.tsx', 'MoteNavigationPopover.tsx', 'MoteDiscussions.tsx', 'MotePageNavigation.tsx', 'MoteMainActions.tsx', 'MoteFirstCooperation.tsx'] : []), ...(reliability ? ['MoteHeartbeatStatus.tsx', 'MoteStartupStatus.tsx'] : [])])
     assert.ok([...inputs.keys()].some(file=>file.endsWith('/'+owner)), 'Actual product consumer compiled: '+owner)
   const compiled = {}
