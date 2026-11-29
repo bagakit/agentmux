@@ -715,6 +715,45 @@ it.each(['copy', 'retry'] as const)('keeps an Inputs %s failure in this mailbox 
   expect(unread()).toBe('false')
 })
 
+it('clears only the original queued send failure, including when an older retry completes late', async () => {
+  const queued = ['first', 'second'].map(operationId => ({
+    operationId, runId: 'run-agent-1', text: operationId, status: 'queued' as const
+  }))
+  useAppStore.setState({ sessions: [composerSession()], agentSteerQueues: { 'agent-1': queued } })
+  let finish!: () => void
+  const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer')
+    .mockRejectedValueOnce(new Error('First unavailable'))
+    .mockResolvedValueOnce('submitted')
+    .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve('submitted') }))
+    .mockRejectedValueOnce(new Error('Second unavailable'))
+    .mockResolvedValueOnce('submitted')
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await toggle('open')
+  const submit = async (id: string) => {
+    await folder('user')
+    const row = mailbox().querySelector(`li[data-operation-id="${id}"]`)
+    const button = row?.querySelector<HTMLButtonElement>('[aria-label="Send queued message"]')
+    expect(button).toBeTruthy()
+    await act(async () => button!.click())
+  }
+  const expectFailure = async (text: string) => {
+    await folder('system')
+    await dom.click('.composer-notice .composer-mailbox__row')
+    expect(mailbox().querySelector('.composer-notice')?.textContent).toContain(text)
+  }
+  await submit('first')
+  await submit('second')
+  await expectFailure('First unavailable')
+  await submit('first')
+  await submit('second')
+  await act(async () => finish())
+  await expectFailure('Second unavailable')
+  await submit('second')
+  await folder('system')
+  expect(mailbox().querySelector('.composer-notice')).toBeNull()
+  expect(send.mock.calls).toEqual(['first', 'second', 'first', 'second', 'second'].map(id => ['agent-1', id]))
+})
+
 function delivered(id: string, authorAgentSessionId?: string) {
   return { id: `prompt:${id}`, agentSessionId: 'agent-1', kind: 'user_message' as const,
     status: 'complete' as const, source: 'user' as const, title: 'Prompt', content: `Body ${id}`, createdAt: _reshape_fixtureEpoch(0, 0, 100), updatedAt: _reshape_fixtureEpoch(0, 0, 100),
