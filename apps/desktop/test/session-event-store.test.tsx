@@ -2,7 +2,7 @@
 import { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { RuntimeEvent } from '../src/shared/contracts'
+import type { DesktopAgentSessionDisplay, RuntimeEvent } from '../src/shared/contracts'
 import { ProjectActivity } from '../src/renderer/src/components/ProjectActivity'
 import { useAppStore } from '../src/renderer/src/store'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
@@ -18,12 +18,15 @@ const statusEvent = (observedAt: number, state: 'waiting' | 'working' = 'working
   type: 'core', hostId: session().control.hostId, event: { type: 'agent-status', agentSessionId: session().control.agentSessionId,
     state, evidence: { source: 'native-hook', observedAt, run: session().control.run } }
 })
-const sessionEvent = (): RuntimeEvent => ({ type: 'core', hostId: session().hostId, event: { type: 'agent-session', session: {
+const snapshot = (): DesktopAgentSessionDisplay => ({
   kind: 'agent', agentSessionId: session().control.agentSessionId, providerId: session().providerId, executorId: session().executorId,
   hostId: session().hostId, workspacePath: session().workspacePath, createdAt: 1, updatedAt: 1000,
   run: session().control.run, retiredRuns: [], semanticStatus: { state: 'working', source: 'native-hook', observedAt: 1000 },
   turnUsage: { inputTokens: 11, outputTokens: 7, totalTokens: 18, observedAt: 2000 }
-} } })
+})
+const sessionEvent = (value = snapshot()): RuntimeEvent => ({
+  type: 'core', hostId: value.hostId, event: { type: 'agent-session', session: value }
+})
 function Activity() {
   const sessions = useAppStore(state => state.sessions)
   return <Profiler id="event-activity" onRender={() => commits++}><ProjectActivity sessions={sessions} /></Profiler>
@@ -53,6 +56,104 @@ it('attributes real Store events by protocol type while retaining noop, useful u
   expect(after.count - before.count).toBe(3)
   for (const kind of ['agent-status', 'agent-session', 'control-endpoint-state'] as const) expect(after.byType[kind].count - before.byType[kind].count).toBe(1)
   expect(after.byType.unknown.count).toBe(before.byType.unknown.count)
+})
+
+function populatedSnapshot(size: number) {
+  const base = snapshot()
+  return {
+    ...base,
+    nativeHandle: { kind: 'provider', providerId: base.providerId, sessionId: 'payload-original-native' },
+    nativeSubagents: { run: base.run, providerId: base.providerId, nativeSessionId: 'payload-original-native', unconfirmed: false,
+      sessions: Array.from({ length: size }, (_, i) => ({ nativeAgentId: 'child-' + i, hookReceiptId: 'payload-hook-' + i,
+        phase: 'running' as const, state: 'working' as const, observedAt: base.updatedAt })) },
+    pendingInteraction: { request: { kind: 'question', id: 'original-request', agentSessionId: base.agentSessionId,
+      evidence: { source: 'native-hook', observedAt: base.updatedAt, run: base.run },
+      questions: [{ id: 'question', prompt: 'payload-question-' + 'x'.repeat(1024 * size), options: [], acceptsText: true }] } },
+    creation: { createOperationId: 'original-create', createdRun: { ...base.run }, initialPrompt: 'not-requested' },
+    toolExecution: { bindingId: 'original-binding', resourceHostId: 'resource', resourceRuntimeId: 'runtime', workspacePath: base.workspacePath },
+    workPlacement: { agentHostId: base.hostId, resourceHostId: 'resource' }
+  } satisfies DesktopAgentSessionDisplay
+}
+
+// Count only the synthetic ASCII payload entering structured clone, including inside larger objects.
+function payloadBytes(value: unknown): number {
+  if (typeof value === 'string' && value.startsWith('payload-')) return value.length
+  if (!value || typeof value !== 'object') return 0
+  return Object.values(value).reduce<number>((bytes, item) => bytes + payloadBytes(item), 0)
+}
+
+function eventOwner() {
+  const row = useAppStore.getState().sessions[0]
+  if (row?.kind !== 'agent' || row.id !== 'event-owner') throw Error('Expected the original Agent')
+  return row
+}
+
+it.each([1, 256])('does not recopy unchanged question and child facts on replay or usage updates (%i children)', async size => {
+  const source = populatedSnapshot(size)
+  const clone = vi.spyOn(globalThis, 'structuredClone')
+  const bytes = () => clone.mock.calls.reduce((sum, [value]) => sum + payloadBytes(value), 0)
+  const publish = async () => {
+    const frame = structuredClone(sessionEvent(source))
+    expect(bytes()).toBeGreaterThan(1024 * size)
+    clone.mockClear() // Transfer is complete before the renderer starts projecting.
+    commits = 0
+    let copied = 0
+    await act(async () => {
+      useAppStore.getState().applyEvent(frame)
+      copied = bytes()
+    })
+    clone.mockClear()
+    return copied
+  }
+  await publish()
+  const before = useAppStore.getState(), row = eventOwner()
+  expect(row.nativeSubagents?.sessions).toHaveLength(size)
+  expect(row.pendingInteraction).toEqual(source.pendingInteraction.request)
+  expect(container.querySelector('.project-activity__metric--needs-you')).not.toBeNull()
+  const replay = await publish()
+  expect(useAppStore.getState()).toBe(before)
+  expect(commits).toBe(0)
+  source.turnUsage = { ...source.turnUsage!, outputTokens: 8, totalTokens: 19 }
+  const update = await publish()
+  const after = useAppStore.getState(), changed = eventOwner()
+  expect(changed.turnUsage?.totalTokens).toBe(19)
+  expect(changed.pendingInteraction).toBe(row.pendingInteraction)
+  expect(changed.nativeSubagents).toBe(row.nativeSubagents)
+  expect(after.sessions[1]).toBe(before.sessions[1])
+  expect(commits).toBeGreaterThan(0)
+  expect({ replay, update }).toEqual({ replay: 0, update: 0 })
+})
+
+it('isolates same-clock replacements, rejects an unrelated Run and removes withdrawn facts from the original Agent', async () => {
+  const initial = populatedSnapshot(2), id = initial.agentSessionId
+  useAppStore.setState({ agentComposerDrafts: { [id]: 'Keep my draft' } })
+  const publish = (value: DesktopAgentSessionDisplay) => act(async () => useAppStore.getState().applyEvent(sessionEvent(value)))
+  await publish(initial)
+  const before = eventOwner()
+  const replacement = structuredClone(initial)
+  initial.nativeHandle.sessionId = 'caller-mutation'
+  expect(before.nativeHandle).toEqual(replacement.nativeHandle)
+  initial.creation.createdRun.runId = 'caller-mutation'
+  expect(before.creation?.createdRun).toEqual(replacement.run)
+  replacement.pendingInteraction.request.questions[0]!.prompt = 'Revised question'
+  replacement.nativeSubagents.sessions[1]!.hookReceiptId = 'revised-hook'
+  await publish(replacement)
+  const accepted = useAppStore.getState(), row = eventOwner()
+  replacement.pendingInteraction.request.questions[0]!.prompt = 'Caller mutation'
+  replacement.nativeSubagents.sessions[1]!.hookReceiptId = 'caller-mutation'
+  expect(before.pendingInteraction).toEqual(initial.pendingInteraction.request)
+  expect(row).toMatchObject({ control: { run: replacement.run }, creation: replacement.creation, toolExecution: initial.toolExecution,
+    workPlacement: initial.workPlacement, pendingInteraction: { questions: [{ prompt: 'Revised question' }] } })
+  expect(row.nativeSubagents?.sessions[1]?.hookReceiptId).toBe('revised-hook')
+  await publish({ ...snapshot(), run: { runId: 'unrelated-run' }, updatedAt: initial.updatedAt + 1 })
+  expect(useAppStore.getState().sessions).toBe(accepted.sessions)
+  await publish(snapshot())
+  const cleared = useAppStore.getState()
+  for (const key of ['pendingInteraction', 'nativeSubagents', 'nativeHandle', 'toolExecution', 'workPlacement', 'creation'])
+    expect(cleared.sessions[0]).not.toHaveProperty(key)
+  expect(container.querySelector('.project-activity__metric--needs-you')).toBeNull()
+  expect(cleared.sessions[0]?.control).toEqual(before.control)
+  expect(cleared.agentComposerDrafts[id]).toBe('Keep my draft')
 })
 
 it('includes original synchronous subscribers, preserves the exact thrown error and excludes later microtasks', async () => {
