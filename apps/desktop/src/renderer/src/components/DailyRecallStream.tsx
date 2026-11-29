@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import type { NotebookPage } from '@agentmux/core/notebook-catalog'
+import { NoteAuthorToggle, NoteAuthorVisibility } from '@agentmux/client-ui/components/NoteBlockAuthors'
 import { NoteFileContext } from '@agentmux/client-ui/components/NoteFileContext'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useSavedNote } from '../lib/saved-note-read'
@@ -29,6 +30,7 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
   returnToNote: ReactNode; active: boolean; onOpenPage: OpenPage
 }) {
   const scroller = useRef<HTMLDivElement>(null)
+  const [showAuthors, setShowAuthors] = useState(false)
   const todayButton = useRef<HTMLButtonElement>(null)
   const [showBackToToday, setShowBackToToday] = useState(false)
   const position = useRef<ReadingPosition | null>(null)
@@ -116,7 +118,7 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
   const sourceName = useNoteSourceTitle(active)
   if (!active) return null
 
-  return <>
+  return <NoteAuthorVisibility.Provider value={showAuthors}>
     <div className="recall-daily-toolbar">
       <div className="recall-daily-location">Daily <span aria-hidden="true">·</span>
         <button type="button" className="note-text-button" onClick={onOpenNotebook}
@@ -124,6 +126,11 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
           <NotebookIcon size={14} /><span>{notebookName}</span>
         </button>
       </div>
+      {pages.length > 0 && <NoteAuthorToggle visible={showAuthors} onToggle={() => {
+        rememberPosition(true)
+        pendingBlock.current = position.current
+        setShowAuthors(value => !value)
+      }} />}
       {showBackToToday ? <button ref={todayButton} type="button" className="note-text-button recall-daily-today" onClick={goToToday}>
         <UpIcon size={14} /> Back to today
       </button> : null}
@@ -152,7 +159,7 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
     {source.issue ? <p className="survey-relation-notice" role="status">{source.issue}</p> : null}
     {links.dialog}
     {source.dialog}
-  </>
+  </NoteAuthorVisibility.Provider>
 }
 
 function DailyPage({ page, active, estimatedHeight, sourceName, openLink, openSource, onOriginalReady }: {
@@ -161,12 +168,13 @@ function DailyPage({ page, active, estimatedHeight, sourceName, openLink, openSo
   onOriginalReady(article: HTMLElement, noteId: string): void
 }) {
   const { result, retry } = useSavedNote(page, active)
+  const showAuthors = useContext(NoteAuthorVisibility)
   const initialHeight = useRef(estimatedHeight)
   const content = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const article = content.current?.closest('article')
     if (article) onOriginalReady(article, page.noteId)
-  }, [onOriginalReady, page.noteId, result])
+  }, [onOriginalReady, page.noteId, result, showAuthors])
   if (!result) return <p className="recall-daily-status" role="status" style={{ minHeight: Math.max(0, initialHeight.current - 96) }}>Reading saved Daily…</p>
   if ('issue' in result) return <p className="recall-daily-status" role="status">{result.issue} <button type="button" className="note-text-button" onClick={retry}>Retry Daily</button></p>
   return <NoteFileContext.Provider value={page.resource}>

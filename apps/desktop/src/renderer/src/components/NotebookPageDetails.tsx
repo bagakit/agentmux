@@ -4,7 +4,7 @@ import { requestRecallView } from '../lib/recall-view-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TextInput } from '@agentmux/client-ui/input'
 import * as Menu from './DropdownMenu'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { notebookFingerprint, notebookPageArchiveRoot, type NotebookActor, type NotebookPage } from '@agentmux/core/notebook-catalog'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
@@ -38,10 +38,11 @@ function FollowerSince({ at }: { at: number }) {
   return Number.isFinite(date.getTime()) ? <time dateTime={date.toISOString()} title={date.toLocaleString()}>Following since {date.toLocaleDateString()}</time> : <span>Time unavailable</span>
 }
 
-export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, savedEditors, onCheckOriginal }: {
+export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, savedEditors, onCheckOriginal, authorToggle }: {
   page: NotebookPage
   sourceTitle?: string
   sourceDirty?: boolean
+  authorToggle?: ReactNode
   savedEditors?: NoteSavedEditors
   onCheckOriginal?: () => void
 }) {
@@ -145,6 +146,7 @@ export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, sa
     }}><span>{book?.name ?? page.notebookId}</span><ThemeNavigationDisclosureIcon size={12} /></button>
     <div className="notebook-page-actions">
       {!editors.length ? editorSummary : null}
+      {authorToggle}
       <button type="button" className="note-text-button notebook-follow-action" aria-label={following ? 'Unfollow page' : 'Follow page'} title={following ? 'Unfollow page' : 'Follow page'} aria-pressed={self === null ? undefined : following}
         disabled={followOperation.busy || Boolean(followOperation.issue)} onClick={() => void followOperation.run({ kind: following ? 'unfollow' : 'follow', noteId: page.noteId })}>
         <ThemeObjectBookmarkIcon size={13} /><span>{following ? 'Following' : 'Follow'}</span>

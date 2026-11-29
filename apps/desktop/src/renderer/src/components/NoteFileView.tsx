@@ -1,3 +1,4 @@
+import { NoteAuthorToggle, NoteAuthorVisibility } from '@agentmux/client-ui/components/NoteBlockAuthors'
 import { noteProvenanceResourceKey } from '@agentmux/core/note-provenance'
 import { useRecallSourceNavigation } from './RecallOriginalRecord'
 import { presentKnowledgeSurface } from '../lib/knowledge-surface-navigation'
@@ -66,6 +67,8 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
   const savedEditors = useMemo(() => noteSavedEditors(document, read.status === 'valid' ? read.note.noteId : '', resource),
     [document.noteProvenance, document.path, document.revision, read.status === 'valid' ? read.note.noteId : null, resource?.hostId, resource?.workspaceId, resource?.workspacePath, resource?.path])
   const sourceIdentity = JSON.stringify([resource?.hostId, resource?.workspaceId, resource?.workspacePath, document.path, read.status === 'valid' ? read.note.noteId : null])
+  const [authorSource, setAuthorSource] = useState<string | null>(null)
+  const showAuthors = authorSource === sourceIdentity
   const recall = useRecallSourceNavigation(sourceIdentity, presentation.active)
   const [issue, setIssue] = useState<string | null>(null)
   const [restoreIssue, setRestoreIssue] = useState<string | null>(null)
@@ -179,17 +182,18 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
   const location = document.recallLocation
   const recoveryShown = resource && recordedPage && location?.noteId === read.note.noteId &&
     sameNoteResource(location.from, recordedPage.resource) && sameNoteResource(location.to, resource)
+  const authorToggle = <NoteAuthorToggle visible={showAuthors} onToggle={() => setAuthorSource(showAuthors ? null : sourceIdentity)} />
   const identityIcon = <NoteFileIdentity key={sourceIdentity} scope={sourceIdentity} document={document} resource={resource} dirty={dirty} active={presentation.active} />
   return <NoteFileLinkContext.Provider value={openAttachment}><NoteFileContext.Provider value={resource ?? parentResource}><div className="note-file-view" data-recall-note-id={read.note.noteId}
     data-recall-resource={resource ? noteProvenanceResourceKey(resource) : undefined}
     data-recall-revealed-block={revealedBlock?.source === sourceIdentity ? revealedBlock.blockId : undefined}>
     {restoreIssue || issue || recall.issue ? <div className="note-knowledge-notice" role="status">{restoreIssue || issue || recall.issue}</div> : null}
-    {resource && catalog?.pages[read.note.noteId] && sameNoteResource(catalog.pages[read.note.noteId]!.resource, resource) ? <NotebookPageDetails key={read.note.noteId} page={catalog.pages[read.note.noteId]!} savedEditors={savedEditors}
+    {resource && catalog?.pages[read.note.noteId] && sameNoteResource(catalog.pages[read.note.noteId]!.resource, resource) ? <NotebookPageDetails key={read.note.noteId} page={catalog.pages[read.note.noteId]!} savedEditors={savedEditors} authorToggle={authorToggle}
       {...(read.note.title === undefined ? {} : { sourceTitle: read.note.title })} {...(dirty === undefined ? {} : { sourceDirty: dirty })} {...(onCheckOriginal ? { onCheckOriginal } : {})} /> : null}
-    {!registered ? <header className="notebook-page-heading"><h1 title={document.path} aria-description={`Original file: ${document.path}`}>{identityIcon} {read.note.title ?? 'Untitled note'}</h1></header> : null}
+    {!registered ? <header className="notebook-page-heading note-file-heading"><h1 title={document.path} aria-description={`Original file: ${document.path}`}>{identityIcon} {read.note.title ?? 'Untitled note'}</h1>{authorToggle}</header> : null}
     {resource && recordedPage && !registered && !recoveryShown ? <p className="note-knowledge-notice" role="status">This file has a different recorded Note location. Editing stays available; recover its Notebook history or inspect the original resource.</p> : null}
     {resource && registered && toolbar && toolbar.documentKey === documentKey(resource.workspaceId, document.path) ? createPortal(identityIcon, toolbar.element) : null}
-    <div className="note-original-editor">
+    <NoteAuthorVisibility.Provider value={showAuthors}><div className="note-original-editor">
     <NoteBlockEditor note={read.note} knowledge={knowledge} onChange={onChange} onSave={onSave} onOpen={onOpen} onIssue={setIssue} handleRef={attachHandle} onOpenLink={links.openLink} active={presentation.active} showBacklinks={!hasLinkedReferences} sourceIdentity={sourceIdentity} onOpenRecall={recall.open} {...(onSelectedBlock ? { onSelectedBlock } : {})} {...(onCompositionChange ? { onCompositionChange } : {})}
       {...(onSnapshotIssue ? { onSnapshotIssue: (displayedRaw: string, incomingRaw: string, reason: string) => {
         // The PM snapshot is canonical, while a file edited outside the app may
@@ -200,7 +204,7 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
       {...(onKeepDisplayedDraft ? { onKeepDisplayedDraft: (displayedRaw: string, incomingRaw: string) => {
         if (incomingRaw === serializeNoteDocument(read.note)) onKeepDisplayedDraft(displayedRaw, document.content)
       } } : {})} />
-    </div>
+    </div></NoteAuthorVisibility.Provider>
     {links.dialog}
     {recall.dialog}
     {footer}
