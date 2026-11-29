@@ -144,10 +144,6 @@ function importWebglAddon() {
 }
 
 
-function terminalWrite(terminal: Terminal, data: string | Uint8Array): Promise<void> {
-  return new Promise((resolve) => terminal.write(data, resolve))
-}
-
 function terminalSelectionText(terminal: Terminal | null): string {
   return terminal?.hasSelection() ? terminal.getSelection() : ''
 }
@@ -943,7 +939,7 @@ function TerminalViewOwner({
       if (typeof data === 'string') cost.stringCodeUnits += data.length
       else cost.bytes += data.byteLength
       try {
-        await terminalWrite(terminal, data)
+        await oscHandlers.write(data, cause === 'live')
         writeCompletions++
         cost.completed++
         try {
@@ -1679,6 +1675,15 @@ function TerminalViewOwner({
       }
     }
 
+    // An unavailable observation can leave the exact live cursor intact.
+    // Only bytes skipped without parsing invalidate a partial host command.
+    const skipUnparsedOutput = (throughByte: number): void => {
+      if (throughByte > cursor) {
+        oscHandlers.breakContinuity()
+        cursor = throughByte
+      }
+    }
+
     // Initial attach and reconnect consume the same authoritative ordering. Synthetic bytes
     // bypass original-output inspectors, while input readiness keeps its existing live owner.
     const applyContinuation = async (snapshot: Parameters<typeof terminalContinuationSteps>[0], preserve = false,
@@ -1718,7 +1723,7 @@ function TerminalViewOwner({
       if ((!preserve || !continuationKnown) && historyPolicy?.status === 'unavailable') {
         // This is a consumer observation failure, not a source Gap or loss of the healthy Run.
         historyPolicyPending = true
-        cursor = Math.max(cursor, snapshot.run.latestOutputBytes)
+        skipUnparsedOutput(snapshot.run.latestOutputBytes)
         resizeRevision = snapshot.resizeRevision
         return false
       }
@@ -1761,6 +1766,7 @@ function TerminalViewOwner({
             if (preserve) continue
             const checkpoint = step.checkpoint
             if (historyPolicy?.status !== 'observed') return false
+            oscHandlers.breakContinuity()
             parserAppliedBytes = undefined
             gridMatches = await applyTerminalCheckpoint(terminal, checkpoint, step.restoreBytes, {
               scrollbackRows: historyPolicy.scrollbackRows,
@@ -1889,7 +1895,7 @@ function TerminalViewOwner({
 
     const acceptUncontinuedSnapshot = (snapshot: { run: Pick<AgentMuxRunAttachment['run'], 'latestOutputBytes'> & Partial<Pick<AgentMuxRunAttachment['run'], 'cols' | 'rows'>>; resizeRevision: number }, absence: TerminalContinuationAbsence): void => {
       // This is the snapshot processing fence, never an ACK or proof that old bytes were read.
-      cursor = Math.max(cursor, snapshot.run.latestOutputBytes)
+      skipUnparsedOutput(snapshot.run.latestOutputBytes)
       resizeRevision = snapshot.resizeRevision
       if (typeof snapshot.run.cols === 'number' && typeof snapshot.run.rows === 'number') {
         const size = { cols: snapshot.run.cols, rows: snapshot.run.rows }
@@ -2436,7 +2442,7 @@ function TerminalViewOwner({
           gapIncidentActive = true
           setReplayGap(true)
           setRuntimeHistoryGap(true)
-          if (pendingLiveRepair === null) cursor = result.gap.firstAvailableByte
+          if (pendingLiveRepair === null) skipUnparsedOutput(result.gap.firstAvailableByte)
         }
         if (hasReplay) observeOutput()
         applyingReplay = true
