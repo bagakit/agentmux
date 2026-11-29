@@ -144,7 +144,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
   useLayoutEffect(() => { committed.current = { state, client, key, snapshot, active } }, [state, client, key, snapshot, active])
   const owner = useRef<{ key: string; controller: AbortController; snapshot: ConversationWindowSnapshot | null;
     request: AbortController | null; handle: ConversationObservationHandle | null; observed: ObservedConversation | null; inFlight: Promise<void> | null; timer: ReturnType<typeof setTimeout> | null;
-    retryTimer: ReturnType<typeof setTimeout> | null; retryDelay: number; historical: boolean; dirty: boolean; held: boolean;
+    retryTimer: ReturnType<typeof setTimeout> | null; retryDelay: number; historical: boolean; readonly dirty: boolean; readQueuedChanges(): void; held: boolean;
     binding: ConversationWindowSnapshot | null; failures: Map<string, ObservationFailure>; pending: PendingFrame | null; invalidations: number; unavailable: number;
     note(event: ConversationDiagnosticEvent): void; flush(trigger: 'progress' | 'held' | 'failure' | 'recovered' | 'release'): void;
     retireFirstViewWatch(replacementViewId: string): void;
@@ -191,10 +191,13 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const parked = retained.current?.key === key && retained.current.client === client ? retained.current : null
     const sameReader = sourceRetry.current.client === client && sourceRetry.current.key === key
     if (!sameReader) sourceRetry.current = { client, key, kind: 'latest', selection: {} }
+    const pendingLiveSources = new Map<string, LiveSource>()
+    let pendingCatchUp = false
     const current = { key, controller: new AbortController(), snapshot: parked?.snapshot ?? null as ConversationWindowSnapshot | null,
       request: null as AbortController | null, handle: null as ConversationObservationHandle | null, observed: null as ObservedConversation | null, inFlight: null as Promise<void> | null,
       timer: null as ReturnType<typeof setTimeout> | null, retryTimer: null as ReturnType<typeof setTimeout> | null, retryDelay: 100,
-      historical: parked?.historical ?? false, dirty: false, held: Boolean(parked?.pending), pending: parked?.pending ?? null,
+      get dirty() { return pendingCatchUp || pendingLiveSources.size > 0 }, readQueuedChanges,
+      historical: parked?.historical ?? false, held: Boolean(parked?.pending), pending: parked?.pending ?? null,
       binding: null as ConversationWindowSnapshot | null, failures: parked?.failures ?? new Map<string, ObservationFailure>(), invalidations: 0, unavailable: 0,
       note, flush, retireFirstViewWatch, intent: 0, attempt: null as ReadAttempt | null, diagnosticWatchId: null as string | null }
     owner.current = current
@@ -218,17 +221,15 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (alive() && current.historical && !current.inFlight && !current.held && current.snapshot)
         latest?.read(current.snapshot, current.invalidations)
     }
-    const pendingLiveSources = new Map<string, LiveSource>()
-    let resumeInterruptedCatchUp = false
-    const requeueChanges = (attempt: ReadAttempt) => {
-      if (attempt.liveSource) pendingLiveSources.set(conversationSourceKey(attempt.liveSource), attempt.liveSource)
-      else resumeInterruptedCatchUp = true
-      current.dirty = true
+    // A source delta cannot cover another source's read → watch gap.
+    // Record demand when it arises, not when a timer happens to start.
+    const queueChanges = (source?: LiveSource) => {
+      if (source) pendingLiveSources.set(conversationSourceKey(source), source)
+      else pendingCatchUp = true
     }
     const retirePriorDemand = () => {
       pendingLiveSources.clear()
-      resumeInterruptedCatchUp = false
-      current.dirty = false
+      pendingCatchUp = false
     }
     const reportObservationError = (observationError: Error | null) => setState(value => ({ ...value, observationError: observationError ?? sourceNotice }))
     let publishedDeferral: { reason: ReadingDiagnosticReason; operation: Operation; attemptId: string | null; watchId: string | null; windowId: string | undefined; revision: number | undefined } | null = null
@@ -249,39 +250,38 @@ export function useConversationView(client: ConversationViewClient | null, refer
       !current.historical && !current.held && !current.snapshot?.window.anchor &&
       current.snapshot?.scope.sources.some(source => source.kind === 'native'))
     const scopeHasCut = (source: LiveSource) => current.snapshot && conversationFrontierHasSource(current.snapshot.window.checkpoint.frontier, source)
+    function readQueuedChanges() {
+      if (current.historical) { prepareLatestWhileReadingHistory(); return }
+      let liveSource: LiveSource | undefined
+      for (const [sourceKey, queued] of pendingLiveSources) {
+        if (!scopeHasCut(queued)) pendingLiveSources.delete(sourceKey)
+        else {
+          liveSource = queued
+          // A replacement's confirmation must not delay a healthy sibling.
+          if (!current.failures.get(sourceKey)?.reobserved) break
+        }
+      }
+      void read('changes', liveSource ? { liveSource } : {})
+    }
     const schedule = (source?: LiveSource) => {
-      current.dirty = true
       if (!alive()) return
       if (source && scopeHasCut(source)) {
         const sourceKey = conversationSourceKey(source)
-        pendingLiveSources.set(sourceKey, source)
+        queueChanges(source)
         const attempt = current.attempt
         if (current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&
             (!attempt.liveSource || conversationSourceKey(attempt.liveSource) !== sourceKey)) {
-          requeueChanges(attempt)
-          pendingLiveSources.delete(sourceKey)
+          queueChanges(attempt.liveSource)
           void read('changes', { liveSource: source }, false, { yieldLiveSource: true })
           return
         }
-      }
+      } else if (source) queueChanges()
       if (canYieldBackfill()) { void read('changes'); return }
       const reason = current.inFlight ? 'in-flight' : current.timer ? 'coalesced' : current.held ? 'held' : current.historical && !latest ? 'historical' : null
       if (reason) { deferred('changes', reason); return }
       current.timer = setTimeout(() => {
         current.timer = null
-        if (current.historical) { prepareLatestWhileReadingHistory(); return }
-        let liveSource: LiveSource | undefined
-        for (const [sourceKey, queued] of pendingLiveSources) {
-          if (!scopeHasCut(queued)) pendingLiveSources.delete(sourceKey)
-          else {
-            liveSource = queued
-            // A replacement's confirmation must not delay a healthy sibling.
-            if (!current.failures.get(sourceKey)?.reobserved) break
-          }
-        }
-        if (liveSource) pendingLiveSources.delete(conversationSourceKey(liveSource))
-        else resumeInterruptedCatchUp = false
-        void read('changes', liveSource ? { liveSource } : {})
+        readQueuedChanges()
       }, 50)
     }
     const cancelReconnect = () => {
@@ -353,7 +353,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           } else if (observation.code === CONVERSATION_SOURCE_OPENING_READY) {
             // The existing view owns this first page. Its next catch-up can join
             // it after the current read; only a live source change preempts backfill.
-            if (!opening) schedule()
+            if (!opening) { queueChanges(); schedule() }
           } else {
             note({ phase: 'invalidation-received', watchId, ...frame, sourceHostId: observation.sourceHostId,
               ...conversationDiagnosticSource(observation.source) })
@@ -427,10 +427,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
               failures.set(key, { error: original, reobserved: true })
               // The aggregate catch-up may reuse prior coverage. Confirm this
               // source separately, retaining the normal read-to-watch catch-up.
-              if (conversationFrontierHasSource(snapshot.window.checkpoint.frontier, source)) {
-                pendingLiveSources.set(key, source)
-                resumeInterruptedCatchUp = true
-              }
+              if (conversationFrontierHasSource(snapshot.window.checkpoint.frontier, source)) queueChanges(source)
             }
           }
         }
@@ -451,7 +448,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           }
         }, { once: true })
         // The same physical-page checkpoint closes the read→watch interval.
-        current.dirty = true
+        queueChanges()
       } }
       if (deferInstallation) return prepared
       prepared.install()
@@ -529,7 +526,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (current.attempt && current.inFlight && !current.attempt.superseded) {
         // A candidate can fail to replace the displayed window. Its interrupted
         // catch-up still belongs to that window until a replacement takes over.
-        if (kind === 'latest' && current.attempt.operation === 'changes') requeueChanges(current.attempt)
+        if (kind === 'latest' && current.attempt.operation === 'changes') queueChanges(current.attempt.liveSource)
         current.attempt.superseded = true
         note({ phase: 'read-superseded', attemptId: current.attempt.id, operation: current.attempt.operation, reason: 'navigation' })
       }
@@ -608,7 +605,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
         attempt.localProgress = { loading: true, operation: kind, sourceRead }
         requestSignal.addEventListener('abort', finishProgress, { once: true })
       } else setState(value => ({ ...value, loading: true, operation: kind, sourceRead }))
-      if (change) current.dirty = pendingLiveSources.size > 0 || resumeInterruptedCatchUp
+      if (change) {
+        if (liveSource) pendingLiveSources.delete(conversationSourceKey(liveSource))
+        else pendingCatchUp = false
+      }
       if (kind === 'changes' || kind === 'latest' || kind === 'reopen') sampledInvalidations = current.invalidations
       const pending = (async () => {
         let complete: ConversationWindowSnapshot | null = null
@@ -637,7 +637,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           const ready = awaitObservation(client.observeConversation({ ...ref, ...(inputProjection ? { inputProjection } : {}) }, observation => {
             if (!isCurrent()) return
             if (observation.kind === 'unavailable') reportObservationError(Object.assign(new Error(observation.message), { code: observation.code }))
-            else current.dirty = true
+            else queueChanges()
           }, { signal: sourceSignal }), sourceSignal).then(handle => {
             if (sourceSignal.aborted) { handle.dispose(); return undefined }
             sourceHandle = handle
@@ -798,7 +798,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           else latest?.clear()
           // Preloading older pages does not close a still-retained source head.
           // Returning from an evicted-head window must catch up its original cut.
-          if (wasHistorical && !current.historical) current.dirty = true
+          if (wasHistorical && !current.historical) queueChanges()
           // A replay or live delta of the same pending view keeps the original
           // navigation intent. Explicit navigation starts its own transaction.
           const original = (kind === 'resume' || kind === 'changes') && current.pending?.snapshot.window.id === complete.window.id ? current.pending : null
@@ -878,10 +878,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
                 : sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation?.kind === kind || recoveredBase ? { error: null, errorOperation: null } : {}),
               newerAvailable: kind === 'latest' || kind === 'changes' && !more && !current.held && !current.historical ? false : value.newerAvailable }
           })
-          if (more) {
-            if (liveSource) pendingLiveSources.set(conversationSourceKey(liveSource), liveSource)
-            current.dirty = true
-          }
+          if (more) queueChanges(liveSource)
           // The first watch follows the accepted view while reading may advance its pages.
           // Keep the original source witness through the handoff, independent of later reads.
           if (publishBeforeWatch && !cancellable) {
@@ -928,8 +925,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
               cancelReconnect()
             }
             if (readOptions.yieldLiveSource && liveSource) {
-              pendingLiveSources.set(conversationSourceKey(liveSource), liveSource)
-              current.dirty = true
+              queueChanges(liveSource)
               resumeAfterYield = true
             }
           }
@@ -1106,7 +1102,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     if (retained.current?.key === current.key) retained.current.pending = null
     setState(value => ({ ...value, snapshot: frame.snapshot, historical: frame.historical, sourceError: sourceReadError(frame.snapshot), held: false,
       newerAvailable: frame.historical || current.dirty ? value.newerAvailable : false }))
-    if (current.dirty && !current.historical) void operation.current('changes')
+    if (current.dirty && !current.historical) current.readQueuedChanges()
   }, [])
   /** The presentation owner may report its actual commit/visibility without another reader. */
   const noteDiagnostic = useCallback((event: ConversationDiagnosticEvent) => {
