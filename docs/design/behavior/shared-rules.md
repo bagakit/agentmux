@@ -29,7 +29,7 @@
 
 ## 主题切换与样式真值
 
-- App chrome 的主题由一个根运行时控制器统一投影：它解析已保存的主题身份、dark／light／system 明度、系统偏好与临时预览，写入根文档的 `data-theme`、`data-appearance` 与语义 custom properties（`packages/client-ui/src/theme/runtime.ts`）。设置、系统偏好与启动恢复都经同一控制器生效；选择 system 时随系统外观变化更新；启动首帧由 preload 从同步主题快照写入同一组根属性（`apps/desktop/src/preload/theme-bootstrap.ts`），不先闪回默认主题。组件不得各自保存一份主题真值。
+- App chrome 的主题由一个根运行时控制器统一投影：它解析已保存的主题身份、dark／light／system 明度、系统偏好与临时预览，写入根文档的 `data-theme`、`data-appearance` 与语义 custom properties（`packages/client-ui/src/theme/runtime.ts`）。设置、系统偏好与启动恢复都经同一控制器生效；选择 system 时随系统外观变化更新；启动首帧由 preload 从同步主题快照写入同一组根属性（`apps/desktop/src/preload/theme-bootstrap.ts`），不先闪回默认主题。组件不得各自保存一份主题真值。画布等非 CSS 读者直接消费同一份解析结果及其变更，首次显示和主题预览都无需从页面反查计算样式。
 - 投影的属性、主题值与语义映射属于 Surface SSOT，见[Surface 与密度合同《主题与样式 SSOT 规范》](../presentation/shared-rules.md#主题与样式-ssot-规范)。
 - Monaco 编辑器跟随已解析的 App 主题与明度；Terminal 继续使用独立的 Terminal palette。切换 App 外观不得改变 Session、Run、Layout 或 Terminal palette 的持久化事实。
 - utility 样式与共享 primitives 只消费语义 token，不引入构建期 CSS 工具（见呈现合同[《非目标》](../presentation/shared-rules.md#非目标)）；切换主题不能改变 Session、Run、Layout 或其他产品事实，也不能为同一事实创建第二套状态。
