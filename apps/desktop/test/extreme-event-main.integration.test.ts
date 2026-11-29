@@ -35,6 +35,7 @@ it('actual Main restores the same original Agent workface and ordered attachment
     processState: 'running', control: { kind: 'agent', hostId: 'local', agentSessionId: f.original.agentSessionId, run: f.original.run } })
   const recovered = await controller.recoverSession(projected.control, config, undefined, 'main-original-after-fault', { trigger: 'manual' })
   expect(recovered, 'Main recovery must deliver the original retained Run').toMatchObject({ kind: 'reattachable', session: { id: projected.id, control: { run: f.original.run } } })
+  controller.setTerminalEventDemand(contents, projected.control.hostId, f.original.run.runId, true)
   const attached = await controller.attachSession(contents.id, projected.control, 0, config)
   try {
     const restore = attached.terminal.type === 'basic-vt' ? new TextDecoder().decode(attached.terminal.restoreBytes) : ''
@@ -42,7 +43,8 @@ it('actual Main restores the same original Agent workface and ordered attachment
     const cut = delivered.length
     await writeFile(f.output, 'main-ordered-after-fault')
     const events = await until(() => delivered.slice(cut).flatMap(event => event.type === 'core' && event.event.type === 'terminal-output' &&
-      event.event.run.runId === f.original.run.runId ? [event.event] : []), value => value.map(row => row.data).join('').includes('main-ordered-after-fault'), 'same original ordered Main output')
+      event.event.run.runId === f.original.run.runId ? [event.event] : []),
+    value => Buffer.concat(value.map(row => row.dataBytes)).toString('utf8').includes('main-ordered-after-fault'), 'same original ordered Main output')
     let cursor = attached.session.latestOutputBytes
     for (const event of events) { expect(event.evidence.outputByteRange.startByte).toBe(cursor); cursor = event.evidence.outputByteRange.endByte }
     expect(cursor).toBeGreaterThan(attached.session.latestOutputBytes)
