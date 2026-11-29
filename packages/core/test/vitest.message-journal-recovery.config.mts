@@ -12,9 +12,12 @@ export default defineConfig({
   cacheDir: resolve(import.meta.dirname, '../../../.local/cache/message-journal-recovery-vite'),
   plugins: [{ name: 'message-journal-source-binding', enforce: 'pre', load(id) {
     const path = id.split('?')[0]!, output = process.env.AGENTMUX_RECEIPT_SOURCE_LOADS
-    if (output && path.includes('/packages/core/src/') && path.endsWith('.ts')) appendFileSync(output,
-      JSON.stringify({ path: resolve(path), sha256: createHash('sha256').update(readFileSync(path)).digest('hex') }) + '\n', { mode: 0o600 })
-    return null
+    if (!output || !path.includes('/packages/core/src/') || !path.endsWith('.ts')) return null
+    const overlay = relative(root, path) === process.env.AGENTMUX_TEST_JOURNAL_TARGET && process.env.AGENTMUX_TEST_JOURNAL_SOURCE
+    const changed = overlay ? readFileSync(overlay, 'utf8') : null
+    appendFileSync(output, JSON.stringify({ path: resolve(path), sha256: createHash('sha256').update(readFileSync(path)).digest('hex'),
+      ...(changed ? { mutation: createHash('sha256').update(changed).digest('hex') } : {}) }) + '\n', { mode: 0o600 })
+    return changed
   }, transform(code, id) {
     const name = process.env.AGENTMUX_TEST_JOURNAL_PAYLOAD_MUTATION, mutation = name && mutations[name]
     if (name && !mutation) throw Error('Unknown message journal payload mutation')

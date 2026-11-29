@@ -275,9 +275,9 @@ describe('Core-owned durable A2A global message queue', () => {
 
   it('serializes concurrent OS processes on one durable path', async () => {
     const first = await queue()
-    const modulePath = fileURLToPath(new URL('../dist/agent-global-message-queue.js', import.meta.url))
+    const modulePath = fileURLToPath(new URL('../src/agent-global-message-queue.ts', import.meta.url))
     const script = `import { DurableAgentMuxMessageQueue } from ${JSON.stringify(modulePath)}; const q = new DurableAgentMuxMessageQueue(process.env.QUEUE_PATH); const original = JSON.parse(process.env.QUEUE_INPUT); for (let attempt = 0; ; attempt++) { try { await q.append(original); break } catch (error) { if (error.code !== 'MESSAGE_QUEUE_BACKPRESSURE' || attempt >= 199) throw error; await new Promise(resolve => setTimeout(resolve, 5)) } }`
-    const launch = (suffix: string) => exec(process.execPath, ['--input-type=module', '--eval', script], {
+    const launch = (suffix: string) => exec(process.execPath, ['--experimental-loader', fileURLToPath(new URL('./helpers/prompt-receipt-source-loader.mjs', import.meta.url)), '--input-type=module', '--eval', script], {
       env: { ...process.env, QUEUE_PATH: first.path, QUEUE_INPUT: JSON.stringify(input({ operationId: `process-${suffix}-op`, messageId: `process-${suffix}` })) }
     })
     await Promise.all([launch('left'), launch('right')])
@@ -289,9 +289,9 @@ describe('Core-owned durable A2A global message queue', () => {
     const lockPath = `${first.path}.lock`
     await mkdir(dirname(lockPath), { recursive: true })
     await writeFile(lockPath, JSON.stringify({ pid: 99_999_999, acquiredAt: Date.now() - 60_000 }))
-    const modulePath = fileURLToPath(new URL('../dist/agent-global-message-queue.js', import.meta.url))
+    const modulePath = fileURLToPath(new URL('../src/agent-global-message-queue.ts', import.meta.url))
     const script = `import { DurableAgentMuxMessageQueue } from ${JSON.stringify(modulePath)}; const q = new DurableAgentMuxMessageQueue(process.env.QUEUE_PATH); const original = JSON.parse(process.env.QUEUE_INPUT); for (let attempt = 0; ; attempt++) { try { await q.append(original); break } catch (error) { if (error.code !== 'MESSAGE_QUEUE_BACKPRESSURE' || attempt >= 199) throw error; await new Promise(resolve => setTimeout(resolve, 5)) } }`
-    const launch = (index: number) => exec(process.execPath, ['--input-type=module', '--eval', script], {
+    const launch = (index: number) => exec(process.execPath, ['--experimental-loader', fileURLToPath(new URL('./helpers/prompt-receipt-source-loader.mjs', import.meta.url)), '--input-type=module', '--eval', script], {
       env: { ...process.env, QUEUE_PATH: first.path, QUEUE_INPUT: JSON.stringify(input({ operationId: `stale-${index}-op`, messageId: `stale-${index}`, sender: { kind: 'agent-session', agentSessionId: `sender-${index}` } })) }
     })
     await Promise.all(Array.from({ length: 16 }, (_, index) => launch(index)))
