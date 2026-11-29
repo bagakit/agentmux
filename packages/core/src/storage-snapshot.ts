@@ -223,7 +223,10 @@ export async function backupRecoverySqlite(db: RecoverySqliteSource, destination
         throw new AgentMuxError('The SQLite recovery copy exhausted this attempt’s time budget.', 'RECOVERY_SQLITE_TIMEOUT')
     }
     let previousCopiedPages = -1, highWater = -1, stalledBatches = 0
-    await backup(db, destination, { progress({ totalPages, remainingPages }) {
+    // Each callback performs two synchronous volume probes. Bound the
+    // unchecked interval in bytes regardless of the database page size.
+    const rate = Math.floor(1024 * 1024 / Number(pageSize))
+    await backup(db, destination, { rate, progress({ totalPages, remainingPages }) {
       // Throwing here finalizes the native backup before its promise rejects.
       // Node does not report progress during an individual native step.
       checkDeadline()
