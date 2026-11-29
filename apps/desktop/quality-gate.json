@@ -249,7 +249,8 @@
     "terminal-write-attribution": "apps/desktop/test/renderer-performance-event-coverage.test.tsx",
     "capsule-runtime-recovery": "apps/desktop/test/capsule-runtime-recovery.test.tsx",
     "runtime-preflight": "apps/desktop/test/package-ui-runtime-preflight.test.ts",
-    "composer-original-input-retry": "apps/desktop/test/workbench-input-archive.test.tsx"
+    "composer-original-input-retry": "apps/desktop/test/workbench-input-archive.test.tsx",
+    "survey-page-location": "apps/desktop/test/survey-browser-preferences.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -434,6 +435,7 @@
       "terminal-menu-first-level",
       "survey-opening-latency",
       "survey-page-rendering",
+      "survey-page-location",
       "background-tab-rendering",
       "survey-agent-input",
       "composer-image-preparation-frames",
@@ -604,5 +606,5 @@
       "terminal-write-attribution"
     ]
   },
-  "revision": "3e4453659e3adbe058bb9caba737b53f09e7c7a74f735e66788de3be355b22c0"
+  "revision": "5b9d87f3b4226e480b055f8fd513962ee539a80577302f65c883494ee7e06538"
 }
