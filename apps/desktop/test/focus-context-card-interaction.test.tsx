@@ -15,6 +15,8 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { formatSessionAddress } from '../src/renderer/src/lib/agent-address'
 import { agentInformationPreview } from '../src/renderer/src/lib/agent-information-preview'
+import { agentBookmarks } from '../src/renderer/src/lib/agent-bookmarks'
+import { sessionPresentationById } from '../src/renderer/src/lib/session-presentation'
 vi.mock('../src/renderer/src/components/AgentAvatar', async importOriginal => ({
   ...await importOriginal<typeof import('../src/renderer/src/components/AgentAvatar')>(),
   AgentAvatar: () => createElement('span')
@@ -98,6 +100,182 @@ afterEach(async () => {
   container.remove(); destination.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
   useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
   await rm(privateSpatialRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 })
+})
+
+it('bounds preview preference reads and invoker notifications as unrelated cards grow', async () => {
+  await act(async () => root.render(null))
+  const config = useAppStore.getState().config!
+  const drafts = useAppStore.getState().agentComposerDrafts
+  const trigger = vi.fn(() => 'quick' as const)
+  await act(async () => useAppStore.setState({ config: { ...config, focus: { recentActivityHours: 48, get previewTrigger() { return trigger() } } } }))
+  const contexts = createFocusProjectionSelector()(useAppStore.getState()).contexts
+  const one = contexts.find(item => item.id === first)!, two = contexts.find(item => item.id === second)!
+  const groupReads = vi.spyOn(agentInformationPreview, 'getAll')
+  const subscribe = agentInformationPreview.subscribeOpen
+  const notified = vi.fn()
+  vi.spyOn(agentInformationPreview, 'subscribeOpen').mockImplementation((token, listener) =>
+    subscribe(token, () => { notified(token); listener() }))
+  async function exercise(extra: number) {
+    const rows = [one, one, two, ...Array.from({ length: extra }, (_, i) => ({ ...two, id: 'other-' + i }))]
+    trigger.mockClear()
+    await act(async () => root.render(<>{rows.map((context, i) =>
+      <FocusContextRow key={i} context={context} compact selected={false} onSelect={select} />)}</>))
+    const buttons = container.querySelectorAll<HTMLButtonElement>('button[data-session-id]')
+    expect(buttons).toHaveLength(3 + extra)
+    expect(trigger).toHaveBeenCalled()
+    trigger.mockClear(); groupReads.mockClear(); notified.mockClear()
+    await act(async () => useAppStore.setState({ agentComposerDrafts: { ...drafts, [first]: 'Editing' } }))
+    const preferenceReads = trigger.mock.calls.length
+    const changes: object[] = []
+    for (const index of [0, 1, 2]) {
+      await act(async () => buttons[index]!.focus())
+      const request = agentInformationPreview.get()!
+      expect(request.anchor).toBe(buttons[index])
+      expect(request.control?.agentSessionId).toBe(rows[index]!.id)
+      expect(container.querySelectorAll('button[aria-describedby]')).toHaveLength(1)
+      expect(buttons[index]!.getAttribute('aria-describedby')).toBe(preview()!.id)
+      changes.push(request.token)
+    }
+    await act(async () => agentInformationPreview.dismiss(changes[2]!))
+    expect(preview()).toBeNull()
+    expect(container.querySelector('button[aria-describedby]')).toBeNull()
+    expect(useAppStore.getState().agentComposerDrafts[second]).toBe('Original unsent draft')
+    const work = { preferenceReads, groupReads: groupReads.mock.calls.length,
+      notifications: notified.mock.calls.map(([token]) => changes.indexOf(token)) }
+    await act(async () => root.render(null))
+    await act(async () => useAppStore.setState({ agentComposerDrafts: drafts }))
+    return work
+  }
+  const small = await exercise(0), large = await exercise(96)
+  expect(small.groupReads).toBeGreaterThan(0)
+  expect(large).toEqual(small)
+  expect(small).toMatchObject({ preferenceReads: 0, notifications: [0, 0, 1, 1, 2, 2] })
+  expect(select).not.toHaveBeenCalled()
+})
+
+it('opens the original Session without rescanning indexed neighbors and qualifies duplicate IDs by Host and Run', async () => {
+  const state = useAppStore.getState()
+  const context = createFocusProjectionSelector()(state).contexts.find(item => item.id === second)!
+  const original = state.sessions.find(item => item.id === second && item.kind === 'agent')!
+  await act(async () => root.render(<FocusContextRow context={context} compact selected={false} onSelect={select} />))
+  const show = agentInformationPreview.show, reads = vi.fn(), openingReads: number[] = []
+  vi.spyOn(agentInformationPreview, 'show').mockImplementation(request => {
+    reads.mockClear()
+    const result = show(request)
+    openingReads.push(reads.mock.calls.length)
+    return result
+  })
+  for (const extra of [1, 96]) {
+    reads.mockClear()
+    const sessions = [...Array.from({ length: extra }, (_, i) => ({
+      ...original, get id() { reads(); return 'neighbor-' + i }
+    })), original]
+    expect(sessionPresentationById(sessions).get(second)).toBe(original)
+    expect(reads.mock.calls.length).toBeGreaterThanOrEqual(extra)
+    await act(async () => useAppStore.setState({ sessions }))
+    await act(async () => card().focus())
+    expect(agentInformationPreview.get()?.session).toBe(original)
+    await act(async () => destination.focus()); await advance(160)
+    expect(preview()).toBeNull()
+  }
+  expect(openingReads).toEqual([0, 0])
+  const otherHost = { ...original, hostId: 'another-host' }
+  const otherRun = structuredClone(original)
+  otherRun.control.run.runId = 'another-run'
+  await act(async () => useAppStore.setState({ sessions: [otherHost, otherRun, original, otherHost] }))
+  await act(async () => card().focus())
+  expect(agentInformationPreview.get()?.session).toBe(original)
+  expect(preview()?.textContent).toContain(response)
+})
+
+it.each(['agentSessionId', 'hostId'] as const)('preserves the original control without navigating by a shared ID with another control.%s', async field => {
+  const state = useAppStore.getState()
+  const context = createFocusProjectionSelector()(state).contexts.find(item => item.id === second)!
+  const original = state.sessions.filter(item => item.kind === 'agent').find(item => item.id === second)!
+  expect(context.control).toEqual(original.control)
+  const other = { ...original, control: { ...original.control, [field]: 'other-owner' } }
+  const read = vi.spyOn(api.conversation, 'readAgentConversation')
+  // Keep the invoker's original projection while the Store replaces the display slot.
+  const navigate = vi.spyOn(useAppStore.getState(), 'selectSession')
+  await act(async () => root.render(<FocusContextRow context={context} compact selected={false} onSelect={select}
+    onOpenWorkface={id => useAppStore.getState().selectSession(id)} />))
+  await act(async () => useAppStore.setState({ sessions: [other] }))
+  await act(async () => card().focus())
+  const held = agentInformationPreview.get()!
+  expect(held.session).toBeUndefined()
+  expect(held.control).toBeUndefined()
+  expect(preview()?.textContent).toContain(response)
+  expect(preview()?.querySelector('.agent-information-reader__service[role="status"]')).toBeTruthy()
+  expect(read).not.toHaveBeenCalled()
+  const open = () => preview()!.querySelector<HTMLButtonElement>('.agent-information-reader__open')!.click()
+  await act(async () => open())
+  expect(navigate).not.toHaveBeenCalled()
+  await act(async () => { agentInformationPreview.dismiss(held.token); destination.focus() })
+  // Selection can create a surface from the first row while the pane resolves the last.
+  const sessions = field === 'hostId' ? [original, other] : [other, original]
+  await act(async () => useAppStore.setState({ sessions }))
+  await act(async () => card().focus())
+  expect(agentInformationPreview.get()?.session).toBe(original)
+  expect(read.mock.calls.map(([subject]) => [subject.hostId, subject.agentSessionId])).toEqual([[original.control.hostId, original.control.agentSessionId]])
+  const reader = preview()!
+  await act(async () => open())
+  const heldState = useAppStore.getState()
+  expect(heldState.agentFocus.execution.sessionId).toBeNull()
+  expect(heldState.tabs).toBe(state.tabs)
+  expect(heldState.workbenchSpaceSelection).toBe(state.workbenchSpaceSelection)
+  expect(heldState.sessionLocationRequest).toBeNull()
+  expect(navigate).not.toHaveBeenCalled()
+  expect(preview()).toBe(reader)
+  expect(reader.textContent).toContain(response)
+  expect(reader.querySelector('.agent-information-details [role="status"]')?.textContent).toContain('Try Open Agent again')
+  expect(reader.querySelector('.agent-locations')).toBeNull()
+  expect(heldState.agentComposerDrafts[second]).toBe('Original unsent draft')
+  await act(async () => useAppStore.setState({ sessions: field === 'hostId' ? [original, { ...original }] : [original] }))
+  expect(preview()).toBe(reader)
+  expect(reader.querySelector('.agent-locations')).not.toBeNull()
+  await act(async () => open())
+  expect(navigate).toHaveReturnedWith(true)
+  const opened = useAppStore.getState()
+  expect(opened.agentFocus.execution.sessionId).toBe(second)
+  const target = opened.workbenchSpaceSelection!
+  expect(opened.tabs[target.tabId!]!.regions[target.regionId!]).toMatchObject({ sessionId: second })
+  expect(opened.agentComposerDrafts[second]).toBe('Original unsent draft')
+  expect(preview()).toBeNull()
+})
+
+it('cancels pending intent on preference changes and preserves the original pinned reading through another preview', async () => {
+  const config = useAppStore.getState().config!
+  const setTrigger = (previewTrigger: 'keyboard' | 'deliberate') => act(async () =>
+    useAppStore.setState({ config: { ...config, focus: { recentActivityHours: 48, previewTrigger } } }))
+  await pointer(card(first), 'pointerover')
+  await setTrigger('keyboard')
+  await advance(650); expect(preview()).toBeNull()
+  await act(async () => card(first).focus()); expect(preview()).toBeNull()
+  await act(async () => card(first).dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+  const held = preview()!, reading = held.querySelector<HTMLElement>('.agent-information-reader__reading')!
+  expect(document.activeElement).toBe(reading)
+  reading.scrollTop = 43
+  const token = agentInformationPreview.get()!.token
+  let promotion: ReturnType<typeof agentInformationPreview.ensurePinned>
+  await act(async () => { promotion = agentInformationPreview.ensurePinned(token, { x: 20, y: 20, width: 460, height: 600 }) })
+  expect(promotion!.created).toBe(true)
+  expect(agentBookmarks.get().bookmarks.map(item => item.agentSessionId)).toEqual([first])
+  await setTrigger('deliberate')
+  await pointer(card(), 'pointerover')
+  await advance(599); expect(document.querySelectorAll('.focus-context-hover')).toHaveLength(1)
+  await advance(1); expect(document.querySelectorAll('.focus-context-hover')).toHaveLength(2)
+  expect(card(first).getAttribute('aria-describedby')).toBe(held.id)
+  expect(card().getAttribute('aria-describedby')).toBe(agentInformationPreview.get()!.id)
+  expect(held.querySelector('.agent-information-reader__reading')).toBe(reading)
+  expect(reading.scrollTop).toBe(43)
+  await setTrigger('keyboard')
+  expect(preview()).toBe(held); expect(card().hasAttribute('aria-describedby')).toBe(false)
+  await act(async () => promotion!.cancel())
+  expect(agentBookmarks.get().bookmarks).toHaveLength(0)
+  expect(agentInformationPreview.get()?.pinned).toBe(false)
+  await act(async () => agentInformationPreview.dismiss(token))
+  expect(preview()).toBeNull(); expect(card(first).hasAttribute('aria-describedby')).toBe(false)
+  expect(select).not.toHaveBeenCalled()
 })
 
 it('reveals held facts and scoped inputs after intent, allows reading transfer and inner scrolling without moving input', async () => {
