@@ -362,6 +362,61 @@ it('ignores a stale native detail response after a different conversation has be
  expect(document.querySelector('[aria-label="Selected Session details"]')?.textContent).not.toContain('STALE answer')
 })
 
+it.each(['Host', 'canonical SID', 'Run'])('keeps the original reading when a managed native refresh races a different %s', async change => {
+ const id = 'managed-original', listed = catalog({ hostId: 'local', executorId: 'codex' })
+ const native = listed.sessions[0]!
+ native.managed = { agentSessionId: id, executorId: 'codex', run: { runId: 'listed-run' }, state: 'active' }
+ const refreshed = running(id)
+ if (refreshed.kind !== 'agent') throw new Error('Expected an Agent')
+ vi.spyOn(api.sessions, 'nativeSessions').mockResolvedValue(listed)
+ vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => nativePage(input))
+ const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'resumed', session: refreshed })
+ const create = vi.spyOn(api.sessions, 'launchAgent')
+ let finishRefresh!: () => void
+ const refresh = vi.spyOn(api.sessions, 'refresh').mockImplementation(() => new Promise(resolve => {
+  finishRefresh = () => resolve(refreshed)
+ }))
+ await open()
+ await click(button('Resume Session'))
+ expect(refresh).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', hostId: 'local', agentSessionId: id, run: native.managed.run })
+
+ // A membership publication can claim the presentation while the read is pending.
+ const hostId = change === 'Host' ? 'other-route' : 'local'
+ const agentSessionId = change === 'canonical SID' ? 'other-canonical' : id
+ const current = { ...refreshed, hostId, runUnobserved: true as const,
+  control: { ...refreshed.control, hostId, agentSessionId, run: { runId: 'prior-run' } } }
+ const prompt = { id: 'held-input', agentSessionId, kind: 'user_message' as const, source: 'user' as const,
+  status: 'complete' as const, createdAt: 1, updatedAt: 1, title: 'Input', content: 'Original work' }
+ const timeline = { sourceHostId: 'original-core', agentSessionId, revision: 1, items: [prompt] }
+ const tab = createWorkbenchTab('held', { regionId: 'held-region', kind: 'agent', phase: 'attached', workspaceId: workspace.id, sessionId: id })
+ const tabs = { ...useAppStore.getState().tabs, held: tab }
+ let finishTimeline!: () => void
+ const read = vi.spyOn(api.sessions, 'timeline').mockImplementation(() => new Promise(resolve => {
+  finishTimeline = () => resolve({ ...timeline, revision: 2 })
+ }))
+ await act(async () => useAppStore.setState({ sessions: [current], timelines: { [id]: timeline }, tabs,
+  layouts: { project: createWorkspaceLayout('group', Object.keys(tabs)) }, agentComposerDrafts: { [id]: 'Original draft' } }))
+ const pending = useAppStore.getState().resyncTimeline(id, { observationOnly: true })
+ expect(read).toHaveBeenCalledExactlyOnceWith(current.control)
+ await act(async () => { finishRefresh() })
+ const after = useAppStore.getState()
+ await act(async () => { finishTimeline(); await pending })
+ expect(create).not.toHaveBeenCalled()
+ expect(after.agentComposerDrafts[id]).toBe('Original draft')
+ expect(after.timelines[id]).toBe(timeline)
+ if (change === 'Run') {
+  expect(recover).toHaveBeenCalledExactlyOnceWith(refreshed.control, workspace.path, expect.any(String), expect.any(Object))
+  expect(after.sessions[0]?.control).toEqual(refreshed.control)
+ } else {
+  expect(recover).not.toHaveBeenCalled()
+  expect(after.sessions[0]).toBe(current)
+  expect(after.tabs).toBe(tabs)
+  expect(document.body.textContent).toContain('another Session. No recovery was requested')
+  expect(button('Resume Session').disabled).toBe(false)
+ }
+ expect(useAppStore.getState().timelines[id]).toEqual({ ...timeline, revision: 2 })
+})
+
 it('rejects an active managed native source changed after discovery, before state write or recovery', async () => {
  const native = catalog({ hostId: 'local', executorId: 'codex' }).sessions[0]!
  native.managed = { agentSessionId: 'managed-original', executorId: 'codex', run: { runId: 'listed-run' }, state: 'active' }
