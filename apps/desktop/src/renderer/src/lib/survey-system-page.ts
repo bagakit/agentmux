@@ -50,6 +50,12 @@ export async function openSystemPageInSurvey(host: SystemPageHost, request: { ur
       navigation = host.navigation(); surveySelection = get().surveyZoneSelection; profile = get().surveyProfileView
     } finally { presenting = false }
   }
+  let saveView: Promise<string | null> | undefined
+  const showDefaultPage = (profileId: string) => {
+    const state = get()
+    if (state.surveyProfileView.kind === 'profile' && state.surveyProfileView.profileId !== profileId)
+      saveView ??= state.setSurveyProfileView({ kind: 'default' }).then(save => save.reason, () => 'Saving the original environment view was unconfirmed.')
+  }
   const reveal = (prepared: SurveyBrowserPreparation, recovering = false): void => {
     if (!prepared.reference || prepared.admission?.outcome === 'unknown') return
     const { tabId, regionId } = prepared.reference
@@ -58,6 +64,7 @@ export async function openSystemPageInSurvey(host: SystemPageHost, request: { ur
     const launcher = browser?.kind === 'launcher' && browser === prepared.surface
     if (!page && !(recovering && launcher)) return
     present(() => {
+      if (page && browser.mode === 'normal' && browser.profileId) showDefaultPage(browser.profileId)
       get().setSurveyZoneSelection(page ? { kind: 'page', regionId, browserId: browser.browserId }
         : { zoneId: prepared.zone.zoneId, selection: [{ tabId, regionId }], active: { tabId, regionId } })
       clearOpening()
@@ -75,13 +82,10 @@ export async function openSystemPageInSurvey(host: SystemPageHost, request: { ur
     const reusable = hasMatch && defaultProfileId && surveyPageReuseCandidates(get(), request.url).find(candidate => candidate.profileId === defaultProfileId)
     if (reusable) {
       const { page, reference } = reusable
-      let saveView: Promise<string | null> | undefined
       present(() => {
-        const state = get()
-        if (state.surveyProfileView.kind === 'profile' && state.surveyProfileView.profileId !== defaultProfileId)
-          saveView = state.setSurveyProfileView({ kind: 'default' }).then(save => save.reason, () => 'Saving the original environment view was unconfirmed.')
+        showDefaultPage(reusable.profileId)
         const selected = get().surveyZoneSelection
-        if (!isSurveyPage(selected) || !samePage(selected, page)) state.setSurveyZoneSelection({ kind: 'page', ...page })
+        if (!isSurveyPage(selected) || !samePage(selected, page)) get().setSurveyZoneSelection({ kind: 'page', ...page })
         clearOpening()
       })
       if (focus && !await focus) return { state: 'unconfirmed', browserId: page.browserId, reference, message: 'The existing page is available. Bringing its Survey window forward was unconfirmed.' }
@@ -95,7 +99,10 @@ export async function openSystemPageInSurvey(host: SystemPageHost, request: { ur
     reveal(prepared)
     if (focus && !await focus) return { state: 'unconfirmed', browserId: browser.browserId, reference: prepared.reference,
       message: 'The original page is available in Survey. Bringing its window forward was unconfirmed. Show the Survey window to view the page.' }
-    if (prepared.admission?.issues.length) return { state: 'unconfirmed', browserId: browser.browserId, reference: prepared.reference, message: 'The page is available. ' + prepared.admission.issues.map(issue => issue.message).join(' ') }
+    const issues = prepared.admission?.issues.map(issue => issue.message) ?? []
+    const viewIssue = await saveView
+    if (viewIssue) issues.push(viewIssue)
+    if (issues.length) return { state: 'unconfirmed', browserId: browser.browserId, reference: prepared.reference, message: 'The page is available. ' + issues.join(' ') }
     return { state: 'opened', browserId: browser.browserId, reference: prepared.reference }
   } catch (error) {
     const prepared = preparation as SurveyBrowserPreparation | null
