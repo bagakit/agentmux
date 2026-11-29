@@ -80,6 +80,7 @@
     "native-read-policy": "packages/core/test/provider-hook-activation.test.ts",
     "passive-hook-load": "packages/core/test/launch-scoped-hook.test.ts",
     "input-correlation": "packages/core/test/performance-input-correlation.test.ts",
+    "local-guide-isolation": "packages/core/test/agentmux-guide-isolation.test.ts",
     "knowledge-playbook": "packages/core/test/knowledge-playbook.test.ts",
     "knowledge-consolidation": "apps/host/test/knowledge-consolidation.test.ts",
     "amux-prompt-includes": "packages/core/test/amux-protocol-includes.test.ts",
@@ -142,6 +143,7 @@
       "native-read-policy",
       "passive-hook-load",
       "input-correlation",
+      "local-guide-isolation",
       "knowledge-playbook",
       "knowledge-consolidation",
       "native-input-listener-cost",
@@ -221,6 +223,7 @@
       "system-context-history"
     ],
     "memory": [
+      "local-guide-isolation",
       "session-metadata-cas",
       "foreground-human-input-receipts",
       "reader-release",
@@ -234,5 +237,5 @@
       "passive-hook-load"
     ]
   },
-  "revision": "c11a0d73c0988d23150ccf3ea3c6c5afbd415e2aa2f38f403f4f3ecc907dd405"
+  "revision": "46f51bcdc549b40f5b3477285a36c15ca795c64085b063a1493c5cfd1d10bbee"
 }
