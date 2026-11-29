@@ -535,9 +535,10 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     }
   }, [client, session, agentSessionId, displayName, peerNames, moteDialogue?.page?.main.current, reading.pageOwner, moteTarget, moteName, mainAvatar])
   // Source-history search is keyed by original records, independently of message entities.
-  const mailboxInputs = useMemo(() => conversationInputReading(
-    reading.projection?.originalRecords.flatMap(record => record.input ? [record.input] : []) ?? [], reading.frame, reading.timeline
-  ), [reading.projection, reading.frame, reading.timeline])
+  const mailboxMessages = useMemo(() => reading.projection?.originalRecords.flatMap(record => record.input ? [record.input] : []) ?? [],
+    [reading.projection?.inputs])
+  const mailboxInputs = useMemo(() => conversationInputReading(mailboxMessages, reading.frame, reading.timeline),
+    [mailboxMessages, reading.frame, reading.timeline])
   const showAttempt = Boolean(attempt && (attempt.phase !== 'confirmed' || attempt.logId))
   const hasAttempts = showAttempt || retainedAttempts.length > 0
   const currentPage = reading.pageOwner?.client === client && reading.pageOwner?.agentSessionId === agentSessionId
@@ -545,9 +546,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const adoptedGroups = useMemo(() => {
     const projection = reading.projection, sourceHostId = projection?.timeline.reference?.hostId
     if (!hasAttempts || !currentPage || !agentSessionId || !projection || !sourceHostId) return new Set<string>()
-    const groups = projectSessionInputs({ hostId: 'local', sourceHostId, agentSessionId, messages: mailboxInputs.messages, inputs: projection.inputs })
+    const groups = projectSessionInputs({ hostId: 'local', sourceHostId, agentSessionId, messages: mailboxMessages, inputs: projection.inputs })
     return new Set(groups.filter(group => group.nativeAdmitted).map(group => group.id))
-  }, [hasAttempts, currentPage, agentSessionId, reading.projection, mailboxInputs.messages])
+  }, [hasAttempts, currentPage, agentSessionId, reading.projection?.inputs, reading.projection?.timeline.reference?.hostId, mailboxMessages])
   const representedByConversation = (original: PromptAttempt) => {
     const groupId = mobilePromptInputGroupId(original, runtimeId)
     return groupId !== undefined && adoptedGroups.has(groupId) && originalInputAcceptance(original.inputReceipt, true) !== undefined

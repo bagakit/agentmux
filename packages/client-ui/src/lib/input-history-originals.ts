@@ -4,16 +4,17 @@ import { conversationMessageSourceKey } from './conversation-message-location.js
 
 export type Cut = { sourceHostId: string; epoch: string; sequence: number }
 export type InputHistoryReading = {
+  inputs?: readonly import('@agentmux/core/conversation').ConversationInputEntity[]
   messages: readonly AgentSessionUserMessage[]
   captured?: Cut & { agentSessionId: string; items: readonly AgentTimelineItem[] }
 }
 
 export function conversationInputReading(messages: readonly AgentSessionUserMessage[],
-  snapshot?: ConversationWindowSnapshot | null, timeline?: AgentTimelineSnapshot | null): InputHistoryReading {
+  snapshot?: ConversationWindowSnapshot | null, timeline?: AgentTimelineSnapshot | null, inputs?: InputHistoryReading['inputs']): InputHistoryReading {
   const cut = snapshot?.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')
   if (!cut || !timeline?.sourceHostId || timeline.sourceHostId !== snapshot?.sourceHostId ||
     timeline.agentSessionId !== snapshot.agentSessionId) return { messages }
-  return { messages, captured: { agentSessionId: timeline.agentSessionId, sourceHostId: timeline.sourceHostId,
+  return { messages, ...(inputs ? { inputs } : {}), captured: { agentSessionId: timeline.agentSessionId, sourceHostId: timeline.sourceHostId,
     epoch: cut.epoch, sequence: cut.sequence, items: timeline.items } }
 }
 

@@ -69,12 +69,13 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   const nativeMessages = native.sourceMessages.length ? native.sourceMessages : EMPTY_MESSAGES
   const view = native.conversation?.snapshot
   const originals = native.conversation?.reading?.captured
-  const conversation = useMemo(() => conversationInputReading(nativeMessages, view, originals), [nativeMessages, view, originals])
-  const readings = useMemo<readonly InputHistoryReading[]>(() => [conversation,
-    { messages: captured, ...(timeline?.stream && timeline.sourceHostId && timeline.agentSessionId === sid
+  const conversation = useMemo(() => conversationInputReading(nativeMessages, view, originals, native.messages),
+    [nativeMessages, view, originals, native.messages])
+  const localReading = useMemo<InputHistoryReading>(() => ({ messages: captured, ...(timeline?.stream && timeline.sourceHostId && timeline.agentSessionId === sid
       ? { captured: { agentSessionId: sid, sourceHostId: timeline.sourceHostId, epoch: timeline.stream.epoch,
-        sequence: timeline.stream.sequence, items: timeline.items } } : {}) }
-  ], [conversation, sid, captured, timelineInputVersion(timeline)])
+        sequence: timeline.stream.sequence, items: timeline.items } } : {}) }),
+    [sid, captured, timelineInputVersion(timeline)])
+  const readings = useMemo(() => [conversation, localReading], [conversation, localReading])
   const history = useAgentInputHistory({ scope, enabled, read, readings })
   // Closing a filtered list releases its query. Reset while inactive, without opening another reader.
   useEffect(() => {

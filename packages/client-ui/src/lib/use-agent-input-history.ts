@@ -92,8 +92,14 @@ export function useAgentInputHistory({ scope, enabled, read, readings }: {
   }, [scope, read, enabled, load])
   const valid = state.scope === scope && state.read === read
   const currentPages = valid ? state.pages : sources.map(empty)
+  // Keep the current frame for an arriving query, but reuse the accepted result
+  // while every original contributing input collection is unchanged.
+  const contributors = useRef<readonly object[]>([])
+  const owners = readings.map(frame => frame.inputs ?? frame)
+  if (contributors.current.length !== owners.length || owners.some((owner, i) => contributors.current[i] !== owner))
+    contributors.current = owners
   const accepted = useMemo(() => reconcileInputs(currentPages, state.corrections, valid ? readings : [], state.query !== ''),
-    [currentPages, state.corrections, valid, readings, state.query])
+    [currentPages, state.corrections, valid, contributors.current, state.query])
   if (valid && (accepted.pages.some((page, i) => page !== currentPages[i]) || accepted.corrections !== state.corrections)) {
     setState({ ...state, pages: accepted.pages, corrections: accepted.corrections })
   }

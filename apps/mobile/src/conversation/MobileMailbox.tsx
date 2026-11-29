@@ -3,7 +3,7 @@ import { InputMailboxRecords, inputMailboxPresentation } from '@agentmux/client-
 import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import type { ClientDeliveryDiagnostics } from '@agentmux/client-ui/delivery-diagnostics'
 import type { MobileConversationClient } from './mobile-conversation-client'
-import { projectSessionInputs, type ConversationInputEntity } from '@agentmux/core/conversation'
+import { projectSessionInputs } from '@agentmux/core/conversation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -24,7 +24,7 @@ const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
 export function MobileMailbox({ client, session, connected, messages, captured, inputs, sourceHostId, platform, describeSpeaker, refresh, terminal,
   historyScope, readHistory, onHistoryFill, onHistoryCopy, localEntries = [], onHistoryFillLocal, promptAttempts = [], diagnostics, reading, visible = true, onBackChange }: InputHistoryReading & {
   client?: MobileConversationClient | null; session: AgentMuxAgentSession | null; connected: boolean; platform: ClientUiPlatform;
-  inputs?: readonly ConversationInputEntity[]; sourceHostId?: string
+  sourceHostId?: string
   describeSpeaker: DescribeSpeaker; refresh(): void; terminal?: () => void
   onBackChange?: ((back: (() => void) | null) => void) | undefined
   historyScope: string; readHistory: InputHistoryRead; reading?: ConversationReadingProps; visible?: boolean
@@ -54,7 +54,8 @@ export function MobileMailbox({ client, session, connected, messages, captured, 
           event.type === 'connection-state' && event.state === 'restored') void mailbox.refresh()
     })
   }, [client, open, visible, session?.agentSessionId, mailbox.refresh])
-  const readings = useMemo(() => [{ messages, ...(captured ? { captured } : {}) }], [messages, captured])
+  const readings = useMemo(() => [{ messages, ...(captured ? { captured } : {}), ...(inputs ? { inputs } : {}) }],
+    [messages, captured, inputs])
   const history = useAgentInputHistory({ scope: historyScope, enabled: open && visible, read: readHistory, readings })
   const originalHostId = sourceHostId && history.sourceHostId && sourceHostId !== history.sourceHostId
     ? undefined : history.sourceHostId ?? sourceHostId
