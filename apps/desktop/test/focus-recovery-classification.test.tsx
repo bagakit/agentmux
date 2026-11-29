@@ -2,6 +2,7 @@ const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => awa
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { webcrypto } from 'node:crypto'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionRecoveryCandidate, RuntimeEvent, SessionSnapshot } from '../src/shared/contracts'
@@ -19,6 +20,8 @@ import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
+import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 
 // Keep the real Store projection/event owner, Focus selector, hierarchy and cards.
 // Native PTY paint and the independent history reader are outside classification.
@@ -145,34 +148,84 @@ it('never treats stale starting, working or done facts and an old complete respo
     expect(card.querySelector('.focus-context__recap')).toBeNull()
   }
 })
-it('uses the same retained recovery facts in the board, current-focus preview, Space Agents and public Mobile presentation', async () => {
+it('shares retained recovery facts across the board, Focus preview, Space Agents and Mobile without treating execution MRU as Current', async () => {
   const lost:SessionSnapshot={...composerSession('lost'),processState:'interrupted',status:{state:'disconnected',source:'run-process',observedAt:_reshape_fixtureEpoch(0, 0, 1)}}
   await act(async()=>useAppStore.setState({sessions:[pending(),lost],agentFocus:{execution:{sessionId:'lost',history:[]},pmo:{sessionId:null}}}))
   const workspace=composerConfig.workspaces[0]!,snapshot=vi.spyOn(api.sessions,'snapshot'),recover=vi.spyOn(api.sessions,'recover')
   await act(async()=>root.render(<><GlobalFocusSurface workspaceOpen={false}/><FocusNavigationPreview/><WorkspaceAgentsTool workspace={workspace} sessions={useAppStore.getState().sessions} onOpen={()=>{}}/></>))
-  expect(row('lost')).not.toBeNull()
-  expect(container.querySelector('[data-preview-session="lost"]')?.textContent).toContain('Focused')
+  const boardCard = container.querySelector('.global-focus-surface button[data-session-id="lost"]')
+  expect(boardCard?.getAttribute('aria-label')).toContain('Activity not confirmed · Recovery unconfirmed')
+  expect(boardCard?.getAttribute('data-bucket')).toBe('idle')
+  const preview = container.querySelector('[data-preview-session="lost"]')
+  expect(preview?.textContent).not.toContain('Focused')
+  expect(preview?.getAttribute('aria-label')).toContain('Project · Activity not confirmed')
+  expect(preview?.textContent).toContain('Recovery unconfirmed')
+  expect(preview?.textContent).toContain('Run interrupted · Cause unknown')
+  expect(container.querySelector('[data-preview-session="missing"]')?.getAttribute('aria-label')).toContain('Run not observed')
   expect(container.querySelector('[data-preview-count="idle"] b')?.textContent).toBe('2')
-  expect(container.querySelector('.focus-navigation-preview__counts')?.textContent).toContain('Recovery')
-  const space=container.querySelector('.workspace-agents-tool')!
-  expect(space.querySelector('[data-session-id="lost"]')?.textContent).toContain('Run interrupted')
+  expect(container.querySelector('[data-preview-count="idle"]')?.getAttribute('title')).toContain('Recovery 2')
+  const space = container.querySelector('[data-agent-list-workspace="workspace"]')!
+  const spaceCard = space.querySelector('button[data-session-id="lost"]')
+  expect(spaceCard?.getAttribute('aria-label')).toContain('Activity not confirmed · Recovery unconfirmed')
+  expect(spaceCard?.getAttribute('aria-description')).toContain('Run interrupted · Cause unknown')
   expect(space.querySelector('[role="group"][aria-label="Filter Agents by state"]')).not.toBeNull()
-  expect(space.querySelector('[data-session-id="lost"]')?.getAttribute('data-bucket')).toBe('idle')
+  expect(spaceCard?.getAttribute('data-bucket')).toBe('idle')
   const publicRows=readAgentPresentation(useAppStore.getState())
   expect(publicRows.map(r=>[r.agentSessionId,r.group,r.state])).toEqual([['missing','idle','disconnected'],['lost','idle','disconnected']])
   expect(publicRows.find(r=>r.agentSessionId==='lost')!.detail).toContain('Run interrupted')
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe('lost')
+  expect(document.activeElement).toBe(input); expect([input.selectionStart, input.selectionEnd]).toEqual([2, 8])
   expect(snapshot).not.toHaveBeenCalled();expect(recover).not.toHaveBeenCalled()
 })
 it('closing the original Tab with Keep Session and then stopping its Run does not remove the task or current attention', async () => {
   const session=composerSession('missing'),tab=createWorkbenchTab('original-tab',{kind:'agent',phase:'attached',workspaceId:'workspace',regionId:'original-region',sessionId:session.id})
-  await act(async()=>useAppStore.setState({sessions:[session],tabs:{[tab.id]:tab},layouts:{workspace:createWorkspaceLayout('original-group',[tab.id])},agentFocus:{execution:{sessionId:session.id,history:[]},pmo:{sessionId:null}}}));await render()
-  await act(async()=>{expect(await useAppStore.getState().closeTab('workspace','original-group',tab.id,{keepAgentSessions:true})).toBe(true)})
-  expect(useAppStore.getState().sessions.map(s=>s.id)).toEqual(['missing']);expect(row()).not.toBeNull()
-  await act(async()=>useAppStore.getState().applyEvent(processEvent({state:'exited'})))
-  expect(columns()).toEqual({missing:'idle'});expect(row()).not.toBeNull()
-  expect(useAppStore.getState().agentFocus.execution.sessionId).toBe('missing')
-  expect(useAppStore.getState().agentComposerDrafts.missing).toBe('Keep my original unsent draft')
+  vi.stubGlobal('crypto', webcrypto)
+  vi.spyOn(api.config, 'get').mockResolvedValue(composerConfig)
+  vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
+  vi.spyOn(api.demands, 'list').mockResolvedValue([])
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
+  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
+  const dispose = await initial.initialize()
+  const owner = await connectWorkbenchCloseApiOwner()
+  const stop = vi.spyOn(api.sessions, 'stop')
+  try {
+    useAppStore.setState({ mainSurface: 'agents', activeWorkspaceId: 'workspace', sessions: [session], recoveryCandidates: [],
+      tabs: { [tab.id]: tab }, layouts: { workspace: createWorkspaceLayout('original-group', [tab.id]) },
+      agentComposerDrafts: { missing: 'Keep my original unsent draft' },
+      agentFocus: { execution: { sessionId: session.id, history: [] }, pmo: { sessionId: null } } })
+    await useAppStore.getState().retryWorkbenchSave()
+    expect((await api.spatial.read())?.graph.tabs.map(item => item.tabId)).toContain(tab.id)
+    await render()
+    await act(async () => {
+      const target = { kind: 'tab-occurrence' as const, displayWorkspaceId: 'workspace', groupId: 'original-group', tabId: tab.id }
+      const prepare = vi.spyOn(useAppStore.getState(), 'prepareWorkbenchClose')
+      const closed = await useAppStore.getState().closeTab('workspace', 'original-group', tab.id, { keepAgentSessions: true })
+      expect(prepare).toHaveBeenCalledExactlyOnceWith({ target, keepAgentSessions: true })
+      const approved = await prepare.mock.results[0]!.value
+      // Browser preview can apply the exact topology but cannot acknowledge a durable Desktop user document.
+      const receipt = await api.workbenchClose.call('space.close.inspect', { operationId: approved.operationId })
+      expect(receipt).toMatchObject({ operation: {
+        phase: 'settled', diskDurability: 'confirmed', outcome: __AGENTMUX_WEB_PREVIEW__ ? 'unknown' : 'applied',
+        clientProjection: { applied: true, removedRegions: ['original-region'], retainedRegions: [],
+          save: { layoutApplied: true, clientStateWritten: true, storageFlushRequested: true, diskDurability: __AGENTMUX_WEB_PREVIEW__ ? 'unconfirmed' : 'confirmed' } },
+        spatialContribution: { save: { layoutApplied: true, diskDurability: 'confirmed' } }
+      } })
+      expect(closed).toBe(!__AGENTMUX_WEB_PREVIEW__)
+    })
+    expect((await api.spatial.read())!.graph.tabs.map(item => item.tabId)).not.toContain(tab.id)
+    expect(stop).not.toHaveBeenCalled()
+    expect(useAppStore.getState().tabs[tab.id]).toBeUndefined()
+    expect(useAppStore.getState().sessions).toMatchObject([{ id: session.id, control: session.control, processState: 'running' }])
+    expect(row()).not.toBeNull()
+    await act(async () => useAppStore.getState().applyEvent(processEvent({ state: 'exited' })))
+    expect(useAppStore.getState().sessions).toMatchObject([{ id: session.id, control: session.control, processState: 'exited' }])
+    expect(columns()).toEqual({ missing: 'idle' }); expect(row()).not.toBeNull()
+    expect(useAppStore.getState().agentFocus.execution.sessionId).toBe('missing')
+    expect(useAppStore.getState().agentComposerDrafts.missing).toBe('Keep my original unsent draft')
+  } finally {
+    await owner.dispose()
+    dispose()
+  }
 })
 
 
