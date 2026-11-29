@@ -289,17 +289,33 @@ it('storage recovery admits the original interrupted Main while a heartbeat inpu
   await expect(f.manager.check(f.advance())).rejects.toThrow('ENOSPC')
   const held = f.loop()
   expect(held).toMatchObject({ status: 'paused', pause: { reason: 'input-unconfirmed' }, lastOutcome: 'unknown' })
-  expect(held.pendingCompletion?.operationId).toBe(f.sent[0]?.operationId)
+  expect(f.sent).toHaveLength(1)
+  const [{ loop: prepared, operationId }] = f.sent
+  // The preparation reached disk and the input was handed off. The later ENOSPC diagnostic did not.
+  expect(await f.store.load([held.loopId])).toEqual([prepared])
+  expect(prepared).toMatchObject({ status: 'active', pendingCompletion: { operationId },
+    lastInputRef: { inputKey: { agentSessionId: 'main', expectedRun: original.session.run, submissionId: operationId },
+      futureIntent: { intentId: held.futureIntentId, occurrenceAt: held.nextCheckAt },
+      definitionOperationId: held.creationOperationId, managedSource: held.managedSource } })
+  expect(held).toEqual({ ...prepared, status: 'paused', pause: held.pause, lastOutcome: 'unknown', lastDecision: expect.stringContaining('ENOSPC') })
   diskFull = false
   vi.spyOn(f.f.client, 'statusAgent').mockResolvedValueOnce({ ...original, run: { ...original.run, state: 'interrupted' } })
   const recover = vi.spyOn(f.f.client, 'ensureAgentContinuity').mockResolvedValue({ kind: 'resumed' } as any)
+  const reopenedAt = f.at(held.nextCheckAt + 1000)
   await f.restart()
   expect(recover).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: 'main', expectedRun: original.session.run,
     trigger: 'standing-maintenance', policy: { continuationEnabled: false, reminderMode: 'off' },
     standingIntent: { ...held.managedSource, intentId: held.futureIntentId, operationId: held.creationOperationId } }))
   expect(recover.mock.calls[0]?.[0]).not.toHaveProperty('input')
-  expect(f.loop()).toEqual(held)
-  expect((await f.manager.call('schedule.inspect', { scheduleId: held.loopId })).input).toMatchObject({ delivery: 'unconfirmed' })
+  const reopened = f.manager.inspectLoop(held.loopId)
+  expect(reopened).toEqual({ ...prepared, status: 'paused', lastOutcome: 'unknown',
+    pause: { reason: 'input-unconfirmed', pausedAt: reopenedAt, episodeId: expect.any(String) } })
+  expect(await f.store.load([held.loopId])).toEqual([reopened])
+  await f.restart()
+  expect(f.manager.inspectLoop(held.loopId)).toEqual(reopened)
+  const input = (await f.manager.call('schedule.inspect', { scheduleId: held.loopId })).input
+  expect(input?.reference).toEqual(prepared.lastInputRef)
+  expect(input).toMatchObject({ delivery: 'unconfirmed', nativeResult: { state: 'unknown' } })
   await f.manager.check(f.advance())
   expect(f.sent).toHaveLength(1)
   expect(recover).toHaveBeenCalledTimes(1)
@@ -385,9 +401,29 @@ it('a maintenance rejection reaches its caller after due work and does not pause
   try { await expect(f.manager.check(f.at(due+60000))).resolves.toBeUndefined() }
   finally { recovered() }
 })
-it('a changed role generation cannot receive a due occurrence even when its Host and SID are the same',async()=>{
-  const f=await managedFixture();f.snapshot.roleRevision='new-generation-same-sid'
-  await f.manager.check(f.advance());expect(f.sent).toHaveLength(0);expect(f.loop().status).toBe('paused')
+it('a changed role generation cannot receive a due occurrence even when its Host and SID are the same', async () => {
+  const f = await managedFixture(), original = f.loop()
+  const updates: typeof original[] = []
+  const release = f.manager.subscribe(loop => { if (loop.loopId === original.loopId) updates.push(loop) })
+  f.snapshot.roleRevision = 'new-generation-same-sid'
+  try {
+    const due = f.advance()
+    await f.manager.check(due)
+    await f.manager.check(f.at(due + 1000))
+  } finally { release() }
+  expect(f.sent).toHaveLength(0)
+  const paused = updates.find(loop => loop.status === 'paused')
+  expect(paused?.pause).toMatchObject({ reason: 'source-changed', episodeId: expect.any(String) })
+  const stopped = f.manager.inspectLoop(original.loopId)
+  expect(stopped).toMatchObject({ status: 'stopped', managedSource: original.managedSource, pause: paused?.pause })
+  expect(await f.f.client.readAgentFuturePromptIntent('main', original.futureIntentId!))
+    .toMatchObject({ active: false, continuitySource: original.managedSource })
+  const replacement = f.presence.read(f.target).schedule!
+  expect(replacement).toMatchObject({ status: 'active', hostId: original.hostId, agentSessionId: original.agentSessionId,
+    managedSource: { sourceId: original.managedSource!.sourceId, revision: f.snapshot.roleRevision } })
+  expect(replacement.loopId).not.toBe(original.loopId)
+  expect(await f.f.client.readAgentFuturePromptIntent('main', replacement.futureIntentId!))
+    .toMatchObject({ active: true, continuitySource: replacement.managedSource })
 })
 it('maintenance observation failure is a service window while the original healthy manual input remains usable',async()=>{
   const f=await rpcOwnerFixture(['main'],core);cleanup.push(f.close)
