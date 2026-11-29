@@ -89,6 +89,7 @@ Provider 启动项的当前声明唯一见 [launch-options.ts](../../../packages
 - **Interaction 的固定 ID 表达通道。** `terminal` 与 `terminal-*` 保留给使用原 Terminal 通道的选择。Terminal-only Executor 通过这些 ID 保留其 Provider 已声明的 Terminal 变体，公开发现、Core 启动和 Launcher 共用此规则。
 - **未声明即不渲染。** 没有声明的启动项在界面上完全不出现，而不是显示一个禁用控件；给某个 Provider 后补一项能力，不需要改动 Renderer。
 - **作用域是启动时。** 选择确定实际 spawn 参数和终端或结构化执行通道，并随原执行身份保留。运行中配置是独立能力，必须读取原会话公开的选项与采用回执，不能从启动选项推断已经改变。
+- **显式选择覆盖同项的启动默认参数。** Core 在构造原生启动计划时，让 Provider 声明的显式选项替换 Executor 或调用者参数中同项的原生拼写和别名。未选择的项沿原参数；已选的无参数档同样覆盖旧开关。只处理 `--` 之前的选项，保留原配置、无关参数、数据顺序和 Prompt。创建、派生和恢复共用合成规则，结构化启动消费同一次合成结果；各路径仍沿原准入、执行身份与已冻结的启动计划。
 - **结构化会话持有原执行身份。** 用户显式选择结构化通道后，原 Runtime Run 托管协议进程；客户端或 Core 观察断开只影响观察。同 Run 重接校验原进程和原生 Session，替换 Run 的 Level B 续接还须等待准确原生请求的确认。保留原启动通道和执行目录，不能把终端会话或未确认的结构化目标当成恢复成功。
 - **只声明对着真实二进制核实过的 flag。** 核实的对象是 Provider 真正启动的可执行文件（例如 cursor 是 `cursor-agent` 而非 `cursor`），核实不了的一律不声明；这也是部分 Provider 不提供任何启动项的原因。
 - **名册行显示启动时固定的授权范围。** 来源是 Core Session 记录中已持久化的 launch-option 选择：Desktop 只取得 choice id，标签由 Renderer 用该 Provider 的 catalog 声明解析，argv 不离开 Core。创建时未收窄任何一项则不显示，不写「默认」（那是无人记录过的事实）；选择对应的 option 或 choice 若 Provider 已不再声明，该项丢弃而不渲染裸 id（裸 id 会像已核实的授权）。每行最多一枚风险标记，取该行各范围中最宽的一档；Provider 未声明 tier 的选项不被补成 `safe`。
