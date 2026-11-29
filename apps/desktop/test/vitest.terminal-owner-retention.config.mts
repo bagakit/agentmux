@@ -32,7 +32,7 @@ export default defineConfig({
     exclude: [],
     passWithNoTests: false,
     testNamePattern: process.env.TERMINAL_OWNER_PATTERN ??
-      '\\[terminal-owner-retention\\]|releases only the GPU when hidden|records cleanup spans while hide|keeps retiring xterm cleanup on the original Run|refresh waits for accepted hidden bytes|maps the public retained selection range through actual document reflow: same columns',
+      '\\[terminal-owner-retention\\]|releases only the GPU when hidden|records cleanup spans while hide|keeps retiring xterm cleanup on the original Run|refresh waits for accepted hidden bytes|checkpoint contention|maps the public retained selection range through actual document reflow: same columns',
     pool: 'forks',
     poolOptions: { forks: { execArgv: ['--expose-gc'] } },
     testTimeout: 30000

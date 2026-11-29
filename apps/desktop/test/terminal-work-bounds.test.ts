@@ -42,6 +42,7 @@ function owner(onYield?: (count: number) => void) {
     hydrateTerminalReplay: (chunks: Parameters<typeof hydrateTerminalReplay>[0], write: Parameters<typeof hydrateTerminalReplay>[1]) => hydrateTerminalReplay(chunks, write, yieldWork),
     restoreTerminalCheckpoint: (bytes: Uint8Array, write: Parameters<typeof hydrateTerminalReplay>[1]) => restoreTerminalCheckpoint(bytes, write, yieldWork),
     yieldTerminalWork: yieldWork,
+    visibleRef: { current: true }, yieldCheckpoint: yieldWork,
     viewport: { acceptOwnerSize: (size: { cols: number; rows: number }) => terminal.resize(size.cols, size.rows) },
     terminal,
     writeTerminal: async (bytes: Uint8Array) => { writes.push(bytes.slice()) },
@@ -57,7 +58,9 @@ function owner(onYield?: (count: number) => void) {
     let disposed = false, continuationKnown = true, replayingContinuation = false, historyPolicyPending = false;
     const readyForLiveOutput = true;
     let droppedPendingThrough = 0, liveGapRedrawPending = false;
-    let historicalSelection;
+    let hiddenCheckpoint, historicalSelection, liveDrainBoundary = null, pendingLiveRepair = null;
+    const liveDrainAtBoundary = ${arrow('liveDrainAtBoundary')};
+    const liveOutputCanDrain = ${arrow('liveOutputCanDrain')};
     const acceptUncontinuedSnapshot = () => { throw new Error('unexpected discontinuity') };
     const applyContinuation = ${arrow('applyContinuation')};
     const drainLiveOutput = ${arrow('drainLiveOutput')};

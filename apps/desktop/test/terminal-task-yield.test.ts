@@ -44,6 +44,24 @@ it('uses one lazy channel and a separate real task for every FIFO continuation',
   expect(channels).toHaveLength(1)
 })
 
+it('lets ordinary work and hidden checkpoint batches make progress while removing a retired wait', async () => {
+  const owner = await measuredOwner()
+  const seen: Array<[string, number]> = []
+  const wait = (name: string, signal?: AbortSignal) => owner.yieldTerminalWork(signal)
+    .then(() => { seen.push([name, owner.task()]) })
+  const retired = new AbortController()
+  const work = [
+    wait('first seed', new AbortController().signal), wait('retired', retired.signal),
+    wait('second seed', new AbortController().signal), wait('third seed', new AbortController().signal),
+    wait('one'), wait('two'), wait('three'), wait('four')
+  ]
+  retired.abort()
+  await Promise.all(work)
+  expect(seen).toEqual([['retired', 0], ['one', 1], ['first seed', 2], ['two', 3],
+    ['second seed', 4], ['three', 5], ['third seed', 6], ['four', 7]])
+  expect(channels).toHaveLength(1)
+})
+
 it('keeps exact replay bytes, parser batch bounds and raw byte cursor through shared tasks', async () => {
   const owner = await measuredOwner()
   const bytes = new TextEncoder().encode('A'.repeat(owner.TERMINAL_REPLAY_BATCH_BYTES) + '中\x1b[31mTAIL')

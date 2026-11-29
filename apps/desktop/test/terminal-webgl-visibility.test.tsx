@@ -7,13 +7,14 @@ import { WorkbenchDocumentContext } from '../src/renderer/src/lib/workbench-docu
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import type { IBufferRange, ISelectionSnapshot } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RuntimeEvent, SessionSnapshot } from '../src/shared/contracts'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
-import { yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
+import { TERMINAL_REPLAY_BATCH_BYTES, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { terminalAddonOwnerCounts, terminalResourceOwnerCounts } from '../src/renderer/src/lib/terminal-resource-owners'
 import * as terminalResourceOwners from '../src/renderer/src/lib/terminal-resource-owners'
 import * as clientIncidents from '../src/renderer/src/lib/client-incident-recorder'
@@ -741,6 +742,120 @@ function continuedAttachment(text: string) {
       restoreBytes: new TextEncoder().encode('\u001b[0m'), resizes: [] },
     replay: [{ runId: session.control.run.runId, data: text, dataBytes, startByte: 0, endByte: dataBytes.byteLength }] }
 }
+
+async function contendForCheckpoint(count: number, rows: number) {
+  const peers = Array.from({ length: count }, (_, i): SessionSnapshot => {
+    if (session.kind !== 'terminal') throw new Error('Expected a renderer-owned terminal protocol fixture')
+    const runId = 'checkpoint-' + i
+    return { ...session, id: runId, control: { kind: 'terminal', hostId: 'local', runId, run: { runId } } }
+  })
+  const mount = (others: SessionSnapshot[], visible = session) => root!.render([session, ...others].map(item =>
+    <TerminalView key={item.id} session={item} themeId="graphite" interactiveResize={false} visible={item === visible} autoFocus={false}
+      linkOrigin={{ ...linkOrigin, regionId: item.id }} />))
+  await act(async () => mount([]))
+  await act(async () => { await vi.waitFor(() => expect(fixture.terminals[0]?.completed).toContain('before ')) })
+  const foreground = fixture.terminals[0]!, echo = fixture.receive!
+  const seed = 'history'.padEnd(62) + '\r\n'
+  const checkpoint = seed.repeat(rows) + '\x1b[5n'
+  let start!: () => void
+  const attached = new Promise<void>(resolve => { start = resolve })
+  for (const peer of peers) {
+    const snapshot = continuedAttachment('tail')
+    snapshot.attachmentId = peer.id
+    snapshot.session = { ...peer, latestOutputBytes: checkpoint.length + 4 }
+    snapshot.terminal.checkpoint.runId = peer.id
+    snapshot.terminal.checkpoint.throughByte = checkpoint.length
+    snapshot.terminal.restoreBytes = new TextEncoder().encode(checkpoint)
+    snapshot.replay[0]!.runId = peer.id
+    snapshot.replay[0]!.startByte = checkpoint.length
+    snapshot.replay[0]!.endByte = checkpoint.length + 4
+    fixture.attach.mockImplementationOnce(async () => { await attached; return snapshot })
+  }
+  await act(async () => mount(peers))
+  const hidden = fixture.terminals.slice(1)
+  expect(hidden).toHaveLength(count)
+  return { peers, mount, hidden, foreground, echo, checkpoint, start }
+}
+
+it.each([[2, 32], [29, 32], [29, 10_000]])('checkpoint contention with %i hidden Runs and %i rows', async (count, rows) => {
+  const { peers, hidden, foreground, echo, checkpoint, start } = await contendForCheckpoint(count, rows)
+  const first = hidden[0]!, write = first.write.bind(first)
+  let release!: () => void, issuedAtKey = -1, issuedAtEcho = -1, keyAt = 0, parserMs = 0
+  const foregroundWrite = foreground.write.bind(foreground)
+  vi.spyOn(foreground, 'write').mockImplementationOnce((data, callback) => foregroundWrite(data, () => {
+    parserMs = performance.now() - keyAt
+    issuedAtEcho = hidden.reduce((sum, term) => sum + term.written.length, 0)
+    callback?.()
+  }))
+  // Stall the first parser callback only. The other parsers and user input must not depend on it.
+  vi.spyOn(first, 'write').mockImplementationOnce((data, callback) => {
+    write(data, () => { release = callback! })
+    queueMicrotask(() => {
+      issuedAtKey = hidden.filter(term => term.written.length > 0).length
+      keyAt = performance.now()
+      foreground.userInput('w')
+      echo(liveOutput('w', 7))
+    })
+  })
+  await act(async () => {
+    start()
+    await vi.waitFor(() => {
+      expect(foreground.completed).toContain('w')
+      expect(hidden.slice(1).every(term => term.completed.includes('tail'))).toBe(true)
+      expect(release).toBeDefined()
+    }, { timeout: 10000 })
+  })
+  expect(foreground.buffer.active.getLine(0)?.translateToString(true)).toBe('before w')
+  expect(first.written).toHaveLength(1)
+  await act(async () => {
+    release()
+    await vi.waitFor(() => expect(rendererPerformance.snapshot().terminals.filter(term => term.liveReady)).toHaveLength(count + 1))
+  })
+  expect(fixture.write).toHaveBeenCalledExactlyOnceWith(session.control, 'w', 'user', expect.anything())
+  for (const term of hidden) expect(term.completed.join('')).toBe(checkpoint + 'tail')
+  const checkpointWrites = hidden.reduce((sum, term) => sum + term.completed.length - 1, 0)
+  expect(checkpointWrites).toBe(count * Math.ceil(checkpoint.length / TERMINAL_REPLAY_BATCH_BYTES))
+  const last = peers.at(-1)!
+  const startByte = checkpoint.length + 4
+  await act(async () => {
+    fixture.receive!({ type: 'core', hostId: 'local', event: { type: 'terminal-output', run: last.control.run,
+      dataBytes: new TextEncoder().encode('\x1b[5n'), evidence: { outputByteRange: { startByte, endByte: startByte + 4 } } } } as RuntimeEvent)
+    await vi.waitFor(() => expect(fixture.write).toHaveBeenCalledTimes(2))
+  })
+  expect(fixture.write).toHaveBeenLastCalledWith(last.control, '\x1b[0n', 'terminal-protocol', expect.anything())
+  const destination = process.env.TERMINAL_CHECKPOINT_SAMPLES
+  if (destination) appendFileSync(destination, JSON.stringify({ count, rows, issuedAtKey, issuedAtEcho, parserMs,
+    checkpointBytes: checkpoint.length * count, checkpointWrites }) + '\n')
+  expect(issuedAtKey, 'unrelated hidden seeds admitted in the first parser task').toBe(1)
+  expect(issuedAtEcho, 'the visible drain gets the next turn').toBe(1)
+})
+
+it('checkpoint contention promotes the revealed owner, drops a retired wait and isolates a parser failure', async () => {
+  const { mount, peers, hidden, start, checkpoint } = await contendForCheckpoint(4, 32)
+  const [broken, waiting, retired, promoted] = hidden as [FixtureTerminal, FixtureTerminal, FixtureTerminal, FixtureTerminal]
+  const order: string[] = []
+  for (const [name, term] of [['waiting', waiting], ['promoted', promoted]] as const) {
+    const write = term.write.bind(term)
+    vi.spyOn(term, 'write').mockImplementationOnce((data, callback) => { order.push(name); write(data, callback) })
+  }
+  vi.spyOn(broken, 'write').mockImplementationOnce(() => {
+    flushSync(() => mount(peers.filter(peer => peer !== peers[2]), peers[3]))
+    throw new Error('Failed checkpoint parser')
+  })
+  await act(async () => {
+    start()
+    await vi.waitFor(() => expect(rendererPerformance.snapshot().terminals.filter(term => term.liveReady)).toHaveLength(3))
+  })
+  expect(order).toEqual(['promoted', 'waiting'])
+  expect(rootContainer.textContent).toContain('Failed checkpoint parser')
+  expect(retired.written).toEqual([])
+  expect(retired.dispose).toHaveBeenCalledOnce()
+  expect(fixture.detach).toHaveBeenCalledExactlyOnceWith(peers[2]!.id)
+  expect(fixture.attach).toHaveBeenCalledTimes(5)
+  for (const term of [waiting, promoted]) expect(term.completed.join('')).toBe(checkpoint + 'tail')
+  promoted.userInput('p')
+  expect(fixture.write).toHaveBeenCalledExactlyOnceWith(peers[3]!.control, 'p', 'user', expect.anything())
+})
 
 it('uses the shared width table for the first characters parsed by a mounted TerminalView', async () => {
   const attachment = continuedAttachment('before ')
