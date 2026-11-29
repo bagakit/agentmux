@@ -1,3 +1,4 @@
+import { ctxmuxSdkArchive } from '../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import { fixturePath as _hygiene_fixturePath } from "./lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
@@ -219,7 +220,7 @@ async function inputs() {
     for(const directory of ['out','node_modules/@agentmux/core/dist','node_modules/@agentmux/core/vendor'])await visit(join(app,directory))
     paths.push(packageIdentityPath(candidateInput),join(candidateInput,'Contents/MacOS/AgentMux'))
   }
-  paths.push(join(oldArtifacts,'bin/ctxmuxd'),join(oldArtifacts,'manifest.json'),join(oldArtifacts,'ctxmux-sdk-0.0.0.tgz'),require('electron'))
+  paths.push(join(oldArtifacts,'bin/ctxmuxd'),join(oldArtifacts,'manifest.json'),ctxmuxSdkArchive(oldArtifacts),require('electron'))
   return Object.fromEntries(await Promise.all(paths.map(async path=>{const full=path.startsWith('/')?path:join(repositoryRoot,path);return [full,hash(await readFile(full))]})))
 }
 const hardDeadline = setTimeout(() => { failure ??= {phase,message:'Private UI transaction exceeded its 300s deadline'}; for(const child of children) { if(child.pid>1) void identity(child.pid).then(birth=>birth&&birth===owners.get(child.pid)?stopProbeProcesses(child.pid,root):undefined).catch(()=>{}) } }, 300000)

@@ -1,3 +1,4 @@
+import { ctxmuxSdkArchive } from '../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import { fixturePath as _hygiene_fixturePath } from "./lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
@@ -16,14 +17,13 @@ const exec = promisify(execFile), base = resolve('.'), out = join(base, '.tmp/ru
 const oldArtifacts = process.argv.find((entry) => entry.startsWith('--previous-artifacts='))?.slice('--previous-artifacts='.length) ?? join(canonicalInstallPath(homedir()), 'Contents/Resources/app/node_modules/@agentmux/core/vendor/ctxmux', `${process.platform}-${process.arch}`)
 const supplied = process.argv.find((entry) => entry.startsWith('--candidate-artifacts='))?.slice('--candidate-artifacts='.length) ?? join(base, 'packages/core/vendor/ctxmux', `${process.platform}-${process.arch}`)
 const daemon18 = join(supplied, 'bin/ctxmuxd')
-const sdk18 = join(supplied, 'ctxmux-sdk-0.0.0.tgz')
 const oldManifest = JSON.parse(await readFile(join(oldArtifacts, 'manifest.json')))
 const candidateManifest = JSON.parse(await readFile(join(supplied, 'manifest.json')))
 assert.ok([17, 18].includes(oldManifest.product.protocol)); assert.equal(candidateManifest.product.protocol, 18)
 await mkdir(out, { recursive: true })
 const sha = async (p) => createHash('sha256').update(await readFile(p)).digest('hex')
-const critical = [join(oldArtifacts, 'manifest.json'), join(oldArtifacts, 'bin/ctxmuxd'), join(oldArtifacts, 'ctxmux-sdk-0.0.0.tgz'),
-  daemon18, sdk18, new URL(import.meta.url).pathname, new URL('./package-runtime-upgrade.mjs', import.meta.url).pathname,
+const critical = [join(oldArtifacts, 'manifest.json'), join(oldArtifacts, 'bin/ctxmuxd'), ctxmuxSdkArchive(oldArtifacts, oldManifest),
+  join(supplied, 'manifest.json'), daemon18, ctxmuxSdkArchive(supplied, candidateManifest), new URL(import.meta.url).pathname, new URL('./package-runtime-upgrade.mjs', import.meta.url).pathname,
   new URL('./probe-process.mjs', import.meta.url).pathname,
   join(base, 'apps/desktop/scripts/package-macos.mjs'), join(base, 'packages/core/src/runtime-paths.ts'),
   join(base, 'packages/core/dist/runtime-paths.js')]
@@ -49,8 +49,9 @@ async function app(appPath, candidate) {
   await copyFile(join(base, 'packages/core/dist/runtime-paths.js'), join(core, 'dist/runtime-paths.js'))
   await copyFile(candidate ? daemon18 : join(oldArtifacts, 'bin/ctxmuxd'), join(vendor, 'bin/ctxmuxd'))
   await chmod(join(vendor, 'bin/ctxmuxd'), 0o755)
-  await copyFile(candidate ? sdk18 : join(oldArtifacts, 'ctxmux-sdk-0.0.0.tgz'), join(vendor, 'ctxmux-sdk-0.0.0.tgz'))
-  const manifest = candidate ? structuredClone(candidateManifest) : structuredClone(oldManifest)
+  const manifest = structuredClone(candidate ? candidateManifest : oldManifest)
+  const archive = manifest.sdk.archive.path
+  await copyFile(join(candidate ? supplied : oldArtifacts, archive), join(vendor, archive))
   await writeFile(join(vendor, 'manifest.json'), JSON.stringify(manifest))
   return { core, vendor, manifest }
 }
@@ -72,7 +73,7 @@ async function scenario(name) {
     records.push({ name, passed: true, signals: 0 }); return
   }
   const sdkDir = join(directory, 'fixture-sdk'); await mkdir(sdkDir)
-  await exec('/usr/bin/tar', ['-xzf', join(old.vendor, 'ctxmux-sdk-0.0.0.tgz'), '-C', sdkDir])
+  await exec('/usr/bin/tar', ['-xzf', ctxmuxSdkArchive(old.vendor, old.manifest), '-C', sdkDir])
   const oldSdk = await import(pathToFileURL(join(sdkDir, 'package/dist/index.js')).href)
   const client17 = new oldSdk.CtxmuxClient({ socketPath: socket })
   let launchPath = join(old.vendor, 'bin/ctxmuxd')

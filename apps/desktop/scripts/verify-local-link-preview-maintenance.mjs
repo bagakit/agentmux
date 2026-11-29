@@ -1,3 +1,4 @@
+import { ctxmuxSdkArchive } from '../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -45,7 +46,8 @@ const helpers = [config, 'apps/desktop/scripts/fixtures/bookmark-local-link/vite
   'packages/client-ui/package.json', 'packages/client-ui/src/platform.tsx',
   'apps/desktop/src/renderer/src/components/DesktopClientUiProvider.tsx', 'apps/desktop/test/helpers/client-ui-render.tsx',
   'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'apps/desktop/tsconfig.json', 'tsconfig.base.json', compilerConfig,
-  'packages/core/package.json', 'packages/core/vendor/ctxmux/darwin-arm64/manifest.json', 'packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz',
+  'packages/core/package.json', 'packages/core/scripts/lib/ctxmux-sdk-archive.ts',
+  'packages/core/vendor/ctxmux/darwin-arm64/manifest.json', relative(ctxmuxSdkArchive(resolve(root, 'packages/core/vendor/ctxmux/darwin-arm64'))),
   'packages/core/node_modules/@ctxmux/sdk/package.json',
   ...readdirSync(resolve(root, 'packages/core/node_modules/@ctxmux/sdk/dist'), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
     .map(entry => relative(resolve(entry.parentPath, entry.name))).sort()]

@@ -24,7 +24,7 @@ const sdk = await import(pathToFileURL(join(root, 'packages/core/node_modules/@c
 assert.equal(sdk.PROTOCOL_VERSION, 22, 'The actually resolved SDK must match the archive')
 const sdkTar = await readFile(join(artifactRoot, manifest.sdk.archive.path))
 const integrity = `sha512-${createHash('sha512').update(sdkTar).digest('base64')}`
-assert.ok((await readFile(join(root, 'pnpm-lock.yaml'), 'utf8')).includes(`resolution: {integrity: ${integrity}, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz}`))
+assert.ok((await readFile(join(root, 'pnpm-lock.yaml'), 'utf8')).includes(`resolution: {integrity: ${integrity}, tarball: file:packages/core/vendor/ctxmux/darwin-arm64/${manifest.sdk.archive.path}}`))
 // Verify loaded module bytes against the selected archive, not just a same-version package label.
 const archiveEntries = execFileSync('tar', ['-tzf', join(artifactRoot, manifest.sdk.archive.path)], { encoding: 'utf8' })
   .split('\n').filter(path => path.startsWith('package/dist/') && !path.endsWith('/'))
@@ -51,7 +51,7 @@ const production = ['packages/core/src/ctxmux-run-adapter.ts', 'packages/core/sr
   'packages/core/src/runtime-paths.ts', 'packages/core/src/output-gap-evidence.ts', 'packages/core/src/public-rpc.ts',
   'packages/core/src/public-rpc-service.ts', 'packages/core/src/public-rpc-client.ts', 'packages/core/src/hosted-output-observer.ts',
   'packages/core/src/hosted-client.ts', 'packages/core/src/hosted-runtime-service.ts',
-  'packages/core/vendor/ctxmux/darwin-arm64/manifest.json', 'packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz',
+  'packages/core/vendor/ctxmux/darwin-arm64/manifest.json', relative(root, join(artifactRoot, manifest.sdk.archive.path)),
   'packages/core/vendor/ctxmux/darwin-arm64/bin/ctxmux', 'packages/core/vendor/ctxmux/darwin-arm64/bin/ctxmuxd',
   'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/renderer/src/lib/session-state.ts', 'apps/desktop/src/renderer/src/store.ts']
 const proofFiles = ['apps/desktop/scripts/verify-ctxmux-p22-source.mjs', 'apps/desktop/scripts/fixtures/ctxmux-p22-qualification/core-gap.mjs',

@@ -1,3 +1,4 @@
+import { ctxmuxSdkArchive } from '../../../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
 import { once } from 'node:events'
@@ -18,7 +19,7 @@ const runGroups = []
 const receipt = { passed: false, userAppOrRunTouched: false, scope: 'Private packaged Native + actual installer helper; no GUI packaging/installation or Core recovery attribution', cleanup: {} }
 try {
   await Promise.all([mkdir(sdkRoot), mkdir(cwd), mkdir(state, { mode: 0o700 })])
-  await exec('/usr/bin/tar', ['-xzf', join(vendor, 'ctxmux-sdk-0.0.0.tgz'), '-C', sdkRoot])
+  await exec('/usr/bin/tar', ['-xzf', ctxmuxSdkArchive(vendor), '-C', sdkRoot])
   const sdkPath = join(sdkRoot, 'package/dist/index.js'), { CtxmuxClient, defineRun } = await import(pathToFileURL(sdkPath).href)
   const launch = async () => {
     const child = spawn(join(vendor, 'bin/ctxmuxd'), ['--socket', socket, '--state-dir', state, '--readiness-fd', '3'],

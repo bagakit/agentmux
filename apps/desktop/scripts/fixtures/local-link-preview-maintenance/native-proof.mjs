@@ -1,10 +1,11 @@
+import { ctxmuxSdkArchive } from '../../../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import { browserSourceBuild } from '../../../../../packages/browser/scripts/source-build.mjs'
 import { fixturePath as _hygiene_fixturePath } from "../../lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, writeFile, copyFile, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { resolve, join } from 'node:path'
+import { relative, resolve, join } from 'node:path'
 import { createServer } from 'node:http'
 import { runProbeProcess, listProbeProcesses, signalOwnedProbeProcess } from '../../probe-process.mjs'
 import { sourceAliases } from './vitest.owning.config.mts'
@@ -23,7 +24,8 @@ const sourceNames = ['src/shared/bookmark-file.ts', 'src/main/bookmark-file.ts',
 async function bindings(root) {
   const entries = []; for (const file of sourceNames) entries.push([join('apps/desktop', file), sha(await readFile(join(root, 'apps/desktop', file)))])
   const sdk = 'packages/core/node_modules/@ctxmux/sdk'
-  const dependencies = ['packages/core/vendor/ctxmux/darwin-arm64/manifest.json', 'packages/core/vendor/ctxmux/darwin-arm64/ctxmux-sdk-0.0.0.tgz', sdk + '/package.json',
+  const dependencies = ['packages/core/scripts/lib/ctxmux-sdk-archive.ts',
+    'packages/core/vendor/ctxmux/darwin-arm64/manifest.json', relative(root, ctxmuxSdkArchive(join(root, 'packages/core/vendor/ctxmux/darwin-arm64'))), sdk + '/package.json',
     ...(await readdir(join(root, sdk, 'dist'), { recursive: true, withFileTypes: true })).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(root.length + 1)).sort()]
   for (const file of dependencies) entries.push([file, sha(await readFile(join(root, file)))])
   return Object.fromEntries(entries)

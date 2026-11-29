@@ -1,3 +1,4 @@
+import { ctxmuxSdkArchive } from '../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -27,7 +28,7 @@ const hashFile = async file => createHash('sha256').update(await readFile(file))
 const jsonFile = async file => JSON.parse(await readFile(file, 'utf8'))
 const sdkBundle = join(payload, 'node_modules/@agentmux/core/vendor/ctxmux/darwin-arm64')
 const binary = await realpath(join(sdkBundle, 'bin/ctxmuxd'))
-const sdkArchive = join(sdkBundle, 'ctxmux-sdk-0.0.0.tgz')
+const sdkArchive = ctxmuxSdkArchive(sdkBundle)
 const root = await realpath(await mkdtemp('/tmp/amux-key-'))
 const userData = join(root, 'profile'), runtime = join(root, 'runtime'), workspace = join(root, 'work')
 const env = privatePackageSmokeEnvironment(process.env, { userData, runtimeRoot: runtime, readyFile: join(root, 'ready') })

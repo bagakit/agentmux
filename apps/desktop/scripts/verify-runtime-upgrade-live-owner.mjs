@@ -1,3 +1,4 @@
+import { ctxmuxSdkArchive } from '../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import { fixturePath as _hygiene_fixturePath } from "./lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
@@ -35,8 +36,10 @@ const inputs = [...new Set([new URL(import.meta.url).pathname, new URL('./packag
   new URL('./package-identity.mjs', import.meta.url).pathname, join(base, 'apps/desktop/src/shared/client-observation.ts'),
   join(base, 'apps/desktop/test/package-runtime-upgrade-owner.test.ts'), join(base, 'apps/desktop/test/package-runtime-upgrade.test.ts'),
   join(base, 'apps/desktop/test/package-runtime-cold-authority.test.ts'), join(base, 'apps/desktop/test/desktop-client-observation.test.ts'), join(base, 'packages/core/src/socket-liveness.ts'),
-  join(base, 'packages/core/src/runtime-paths.ts'), join(base, 'packages/core/dist/runtime-paths.js'),
-  ...[oldRoot, candidateRoot].flatMap(root => [join(root, 'manifest.json'), join(root, 'bin/ctxmuxd'), join(root, 'ctxmux-sdk-0.0.0.tgz')])])]
+  join(base, 'packages/core/scripts/lib/ctxmux-sdk-archive.ts'), join(base, 'packages/core/src/runtime-paths.ts'), join(base, 'packages/core/dist/runtime-paths.js'),
+  ...[[oldRoot, oldManifest], [candidateRoot, candidateManifest]].flatMap(([root, manifest]) => [
+    join(root, 'manifest.json'), join(root, 'bin/ctxmuxd'), ctxmuxSdkArchive(root, manifest)
+  ])])]
 assert.ok(inputs.length >= 10)
 const inputsBefore = Object.fromEntries(await Promise.all(inputs.map(async path => [path, await digest(path)])))
 await mkdir(out, { recursive: true })
@@ -56,18 +59,17 @@ const wait = async (read, accept, label) => {
   throw new Error(`Private deadline: ${label}`)
 }
 const alive = pid => { try { process.kill(pid, 0); return true } catch (error) { if (error.code === 'ESRCH') return false; throw error } }
-async function app(path, artifacts) {
+async function app(path, artifacts, manifest) {
   const core = join(path, relative), vendor = join(core, 'vendor/ctxmux', `${process.platform}-${process.arch}`)
   await mkdir(join(vendor, 'bin'), { recursive: true }); await mkdir(join(core, 'dist'))
   await writeFile(join(core, 'package.json'), '{"type":"module"}\n')
   await copyFile(join(base, 'packages/core/dist/runtime-paths.js'), join(core, 'dist/runtime-paths.js'))
-  const manifest = JSON.parse(await readFile(join(artifacts, 'manifest.json')))
   const contract = JSON.parse(await readFile(join(base, 'packages/core/src/ctxmux-artifact-contract.json')))
   const platform = `${process.platform}-${process.arch}`
   contract.sources[platform] = { commit: manifest.source.commit, tree: manifest.source.tree }
   contract.manifests[platform] = await digest(join(artifacts, 'manifest.json'))
   await writeFile(join(core, 'dist/ctxmux-artifact-contract.json'), JSON.stringify(contract))
-  for (const file of ['bin/ctxmuxd', 'ctxmux-sdk-0.0.0.tgz', 'manifest.json']) await copyFile(join(artifacts, file), join(vendor, file))
+  for (const file of ['bin/ctxmuxd', manifest.sdk.archive.path, 'manifest.json']) await copyFile(join(artifacts, file), join(vendor, file))
   await chmod(join(vendor, 'bin/ctxmuxd'), 0o755)
   return { vendor, executable: join(vendor, 'bin/ctxmuxd') }
 }
@@ -87,13 +89,13 @@ async function daemon(executable) {
 }
 try {
   await mkdir(runtimeDir); await mkdir(dirname(uiBackup), { recursive: true })
-  const old = await app(current, oldRoot)
-  await app(uiNext, startup ? candidateRoot : oldRoot)
-  if (!startup) await app(fullNext, candidateRoot)
+  const old = await app(current, oldRoot, oldManifest)
+  await app(uiNext, startup ? candidateRoot : oldRoot, startup ? candidateManifest : oldManifest)
+  if (!startup) await app(fullNext, candidateRoot, candidateManifest)
   const environment = { AGENTMUX_RUNTIME_DIRECTORY: runtimeDir, AGENTMUX_STATE_DIRECTORY: configuredBase }
   if (startup) assert.deepEqual(await alignInstalledRuntime(current, environment), { status: 'absent' })
   const sdkDir = join(root, 'sdk'); await mkdir(sdkDir)
-  await exec('/usr/bin/tar', ['-xzf', join(oldRoot, 'ctxmux-sdk-0.0.0.tgz'), '-C', sdkDir])
+  await exec('/usr/bin/tar', ['-xzf', ctxmuxSdkArchive(old.vendor), '-C', sdkDir])
   const sdk = await import(pathToFileURL(join(sdkDir, 'package/dist/index.js')).href)
   client = new sdk.CtxmuxClient({ socketPath: socket })
   // Create a truthful receipt from a previous private incarnation, then allow
