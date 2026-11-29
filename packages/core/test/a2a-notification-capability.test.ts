@@ -95,7 +95,7 @@ it('uses the built-in Grok terminal input to explicitly notify an original MID w
   expect(wire).not.toContain('Retained original original-grok-reference')
   expect((await h.queue.readByMessageId('original-grok-reference'))?.envelope.body).toBe('Retained original original-grok-reference')
   const repeated = await h.client.notifyMessages(request)
-  expect(repeated.notification.key).toEqual(result.notification.key)
+  expect(repeated.notification).toEqual(result.notification)
   expect(h.inner.kernel.input).toHaveBeenCalledTimes(1)
   expect(h.inner.kernel.stop).not.toHaveBeenCalled()
 })
