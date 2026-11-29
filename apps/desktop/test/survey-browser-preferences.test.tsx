@@ -35,13 +35,13 @@ it('saves the real Survey Settings draft through the original configuration owne
   const setGap = (value: number) => executeSettingsControl({ ...envelope, operation: 'settings.set', key: prefix + '.groupGapMinutes', value }, f.owner)
   expect(await inspect()).toMatchObject({ entries: expect.arrayContaining([
     expect.objectContaining({ key: prefix + '.reuseOpenPages', value: true, default: true }),
-    expect.objectContaining({ key: prefix + '.pageGrouping', value: 'none', enum: ['none', 'site', 'time'] }),
+    expect.objectContaining({ key: prefix + '.pageGrouping', value: 'day', enum: ['day', 'none', 'site', 'time'] }),
     expect.objectContaining({ key: prefix + '.groupGapMinutes', value: 30 })
   ]) })
   await expect(setGap(241)).rejects.toMatchObject({ code: 'INVALID_SETTING_VALUE' })
   await dom.render(<SettingsPanel initialSection="survey" onClose={() => {}} />)
   const trigger = dom.container.querySelector<HTMLButtonElement>('[aria-label="Group saved webpages"]')!
-  expect(trigger.dataset.value).toBe('none')
+  expect(trigger.dataset.value).toBe('day')
   await chooseField(trigger, 'time')
   await dom.click('[aria-label="Switch to an already open page"]')
   expect(dom.container.querySelector('output')?.textContent).toBe('30 min')
@@ -54,7 +54,7 @@ it('saves the real Survey Settings draft through the original configuration owne
   expect((await f.disk()).browser.surveyBrowsing).toEqual({ reuseOpenPages: false, pageGrouping: 'time', groupGapMinutes: 45 })
 })
 
-function setupPages() {
+function setupPages(sameProfile = false) {
   const make = (regionId: string, hostname: string, profileId = 'default-profile') => createWorkbenchTab(`tab-${regionId}`, {
     kind: 'browser', id: `browser-${regionId}`, browserId: `browser-${regionId}`, regionId, workspaceId: 'workspace',
     profileId, mode: 'normal', url: `https://${hostname}/${regionId}?q=source#section`, title: regionId,
@@ -62,7 +62,7 @@ function setupPages() {
     viewport: 'responsive', error: null, driving: false, appLinkPrompt: null
   })
   const created = [make('first-doc', 'docs.example.test'), make('second-doc', 'docs.example.test'), make('article', 'journal.example.test'),
-    make('other-profile', 'private.example.test', 'other-profile')]
+    make('other-profile', 'private.example.test', sameProfile ? undefined : 'other-profile')]
   const refs = created.map(tab => {
     const regionId = tab.layout.activeRegionId!
     return { regionId, browserId: `browser-${regionId}` }
@@ -111,10 +111,13 @@ it('groups only the current environment’s saved webpages and restores actual a
   useAppStore.setState(state)
   await dom.render(<GlobalSurveySurface catalog={catalog} selection={null} projection={null} />)
   await vi.waitFor(() => expect(browserProfiles.get().profiles?.[0]?.id).toBe('default-profile'))
-  expect(groups()).toEqual([])
-  const grouping = async (pageGrouping: 'site' | 'time', groupGapMinutes = 30) => {
+  expect(groups().at(-1)?.getAttribute('aria-label')).toBe('Earlier webpages')
+  const grouping = async (pageGrouping: 'none' | 'site' | 'time', groupGapMinutes = 30) => {
     await act(async () => useAppStore.setState({ config: { ...config, browser: { ...config.browser, surveyBrowsing: { pageGrouping, groupGapMinutes } } } }))
   }
+  await grouping('none')
+  expect(groups()).toEqual([])
+  expect(savedNames(dom.container)).toEqual(['first-doc', 'second-doc', 'article'])
   await grouping('site')
   expect(groups().map(title)).toEqual(['docs.example.test', 'journal.example.test'])
   expect(groups().map(savedNames)).toEqual([['first-doc', 'second-doc'], ['article']])
@@ -128,4 +131,45 @@ it('groups only the current environment’s saved webpages and restores actual a
   expect(dom.container.querySelector('.survey-pinned-heading')?.textContent).toBe('Pinned')
   expect(useAppStore.getState().tabs).toBe(tabs)
   expect(useAppStore.getState().surveyPageReferences).toBe(refs)
+})
+
+it('orders pinned items, today, research, older days and undated pages without changing stored order', async () => {
+  const { refs, catalog } = setupPages(true)
+  const [first, second, article, pinned] = refs
+  const now = new Date(), prior = new Date(now)
+  prior.setDate(prior.getDate() - 1)
+  useAppStore.setState({ pinnedItems: {
+    [SURVEY_PIN_SCOPE]: [surveyPinKey({ kind: 'page', ...pinned! })] },
+    surveyPageAddedAt: { [surveyPageKey(second!)]: prior.getTime(), [surveyPageKey(article!)]: now.getTime(),
+      [surveyPageKey(pinned!)]: now.getTime() } })
+  await dom.render(<GlobalSurveySurface catalog={catalog} selection={null} projection={null} />)
+  const list = dom.container.querySelector('.survey-page-list')!
+  const sections = [...list.querySelectorAll('.survey-pinned-items, .survey-automatic-page-group, .survey-list-ungrouped')]
+  expect(sections.map(savedNames)).toEqual([['other-profile'], ['article'], [], ['second-doc'], ['first-doc']])
+  expect(groups().map(title)).toEqual(['Today', prior.toLocaleDateString(undefined, { dateStyle: 'medium' }), 'Earlier webpages'])
+  expect(useAppStore.getState().surveyPageReferences).toBe(refs)
+  expect(useAppStore.getState().surveyPageAddedAt[surveyPageKey(first!)]).toBeUndefined()
+})
+
+it('reveals the selected original in the list without moving input or following ordinary updates', async () => {
+  const { refs, catalog } = setupPages()
+  const page = { kind: 'page' as const, ...refs[2]! }
+  const render = (selected: boolean) => dom.render(<GlobalSurveySurface catalog={catalog} selection={null}
+    projection={null} pageSelection={selected ? page : null} />)
+  await render(false)
+  const list = dom.container.querySelector<HTMLElement>('.survey-page-list')!
+  const row = list.querySelector<HTMLElement>('[data-survey-page-region-id="article"]')!
+  const origin = list.querySelector<HTMLButtonElement>('.survey-item')!
+  origin.focus()
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 160, 120))
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 300, 160, 32))
+  await render(true)
+  await vi.waitFor(() => expect(list.scrollTop).toBeGreaterThan(0))
+  expect(list.querySelectorAll('[aria-current="page"]')).toHaveLength(1)
+  expect(row.querySelector('.survey-item')!.getAttribute('aria-current')).toBe('page')
+  expect(document.activeElement).toBe(origin)
+  list.scrollTop = 0
+  await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs } })))
+  await new Promise(resolve => requestAnimationFrame(resolve))
+  expect(list.scrollTop).toBe(0)
 })

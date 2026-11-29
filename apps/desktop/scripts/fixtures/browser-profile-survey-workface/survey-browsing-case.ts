@@ -79,7 +79,7 @@ export async function surveyBrowsingCase({ phase, directory, window, evaluate, r
   const labels = () => evaluate('[...document.querySelectorAll(".survey-automatic-page-group > h3")].map(node => node.textContent)')
   const identityPath = join(directory, 'survey-browsing-identity.json')
   if (phase === 'first') {
-    assert.deepEqual(await getSettings(), { reuseOpenPages: true, pageGrouping: 'none', groupGapMinutes: 30 })
+    assert.deepEqual(await getSettings(), { reuseOpenPages: true, pageGrouping: 'day', groupGapMinutes: 30 })
     const heldCreate = holdSurveyReply('browser:create'), heldPosition = holdSurveyReply('spatial:commit')
     const firstUrl = pageUrl + '?source=one#evidence'
     await startFrameObservation()
