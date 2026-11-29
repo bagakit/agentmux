@@ -1,11 +1,17 @@
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { expect, it, vi } from 'vitest'
+import { assert, expect, it, vi } from 'vitest'
+import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { runSourceObjectCli } from './helpers/source-object-cli.js'
 import type { AgentMuxAgentSession } from '../src/types.js'
 import { core, cleanups, fixture, otherRuntime } from './helpers/prepared-resume-fixture.js'
+
+function fileStore({ store }: Awaited<ReturnType<typeof fixture>>) {
+  assert(store instanceof core.AgentMuxFileAgentSessionStore)
+  return store
+}
 
 it('resumes the original native conversation when the prepared launch has no HTTP Hooks', async () => {
   const f = await fixture()
@@ -145,7 +151,8 @@ it('retains the original unknown post-launch claim without replay after retry', 
 
 it('releases unused direct preparation for an authoritatively not-applied Start', async () => {
   const f = await fixture()
-  f.start.mockImplementationOnce(async (_request: unknown, operationKey: string) => {
+  f.start.mockImplementationOnce(async (_request: unknown, operationKey: unknown) => {
+    assert(typeof operationKey === 'string')
     throw new core.AgentMuxError('Start not applied', 'CONTROL_UNAVAILABLE', undefined, undefined, undefined,
       { operationId: operationKey, disposition: 'not_applied' })
   })
@@ -172,7 +179,7 @@ it.each(['foreign-operation', 'input-receipt', 'unknown-start'] as const)('retai
 
 it('existing Hosted direct resume and actual public CLI inspect share the original typed receipt', async () => {
   const f = await fixture()
-  const hosted = new core.AgentMuxHostedRuntimeService(f.client, f.store.path, () => ({ runtimeId: 'resume-runtime', ownerInstanceId: 'resume-owner', protocolVersion: 2,
+  const hosted = new core.AgentMuxHostedRuntimeService(f.client, fileStore(f).path, () => ({ runtimeId: 'resume-runtime', ownerInstanceId: 'resume-owner', protocolVersion: 2,
     processId: process.pid, ctxmux: f.client.runtimeIdentity(), availability: 'connected' }))
   cleanups.push(() => hosted.dispose())
   const server = new core.AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }], hostedRuntime: () => hosted })
@@ -274,6 +281,75 @@ it('keeps the prepared operation after a real fatal exit and unconfirmed origina
   f.noReplacement()
 })
 
+it.each([false, true])('preserves a concurrent original observation across handshake rollback (archive failure %s)', async failArchive => {
+  const f = await fixture('positional-argv', true)
+  const owner = fileStore(f), path = owner.path
+  const { agentSessionId, run: expectedRun, providerId, executorId } = f.previous
+  const operationId = 'concurrent-observation'
+  const policy = normalizeAgentContinuityPolicy({ resumeAfterExit: false })
+  const observation: AgentMuxContinuityOperation = {
+    agentSessionId, operationId, previousRun: expectedRun, trigger: 'startup', policy,
+    admittedAt: f.previous.createdAt, observedAt: f.previous.createdAt, rechecks: 0,
+    kind: 'reattachable', reason: 'reattachable', evidence: { kind: 'run-running', observedAt: f.previous.createdAt }
+  }
+  const executor = { source: 'creation', providerId, executorId }
+  const older = { ...observation, operationId: 'existing-observation' }
+  await f.store.compareAndSwapMetadata(f.previous, { ...f.previous, updatedAt: f.previous.updatedAt + 1,
+    continuityOperations: { [older.operationId]: older }, continuityExecutors: { [older.operationId]: executor } })
+  const refreshed = { ...older, observedAt: older.observedAt + 1,
+    evidence: { kind: 'run-running' as const, observedAt: older.observedAt + 1 } }
+  if (failArchive) {
+    const db = new DatabaseSync(path)
+    try {
+      db.exec(`CREATE TRIGGER fail_retirement BEFORE INSERT ON startup_observation_history
+        WHEN NEW.operation_id = 'concurrent-observation'
+        BEGIN SELECT RAISE(ROLLBACK, 'controlled archive failure'); END`)
+    } finally { db.close() }
+  }
+  // A second writer publishes before the Store commit, then again before
+  // the first Registry consumes its acknowledgement and checks the handshake.
+  const afterCommit = 'after-commit'
+  const commit = owner.commitLifecycle.bind(owner)
+  vi.spyOn(owner, 'commitLifecycle').mockImplementationOnce(async (...args) => {
+    const peer = new core.AgentMuxFileAgentSessionStore(path)
+    const current = (await peer.readMetadata(agentSessionId))!
+    await peer.compareAndSwapMetadata(current, { ...current, updatedAt: current.updatedAt + 1,
+      continuityOperations: { ...current.continuityOperations, [operationId]: observation, [refreshed.operationId]: refreshed },
+      continuityExecutors: { ...current.continuityExecutors as object, [operationId]: executor } })
+    const result = await commit(...args)
+    const replacement = (await peer.readMetadata(agentSessionId))!
+    expect(replacement.run).not.toEqual(expectedRun)
+    const latest = { ...observation, operationId: afterCommit, previousRun: replacement.run }
+    await peer.compareAndSwapMetadata(replacement, { ...replacement, updatedAt: replacement.updatedAt + 1,
+      continuityOperations: { ...replacement.continuityOperations, [afterCommit]: latest } })
+    return result
+  })
+  const request = { agentSessionId, expectedRun, operationId: 'failed-manual-recovery', trigger: 'manual' as const,
+    args: f.request.args!, env: f.request.env! }
+  await expect(f.client.ensureAgentContinuity(request)).rejects.toMatchObject({ code: 'AGENT_TERMINAL_HANDSHAKE_FAILED' })
+  const reader = new core.AgentMuxFileAgentSessionStore(path)
+  const restored = await reader.readMetadataForContinuity(agentSessionId, operationId)
+  const late = await reader.readMetadataForContinuity(agentSessionId, afterCommit)
+  expect(late.archivedObservation ?? late.session?.continuityOperations?.[afterCommit])
+    .toEqual({ ...observation, operationId: afterCommit, previousRun: restored.session?.continuity?.newRun })
+  const latest = await reader.readMetadataForContinuity(agentSessionId, older.operationId)
+  expect(latest.archivedObservation ?? latest.session?.continuityOperations?.[older.operationId]).toEqual(refreshed)
+  expect(restored.session).toMatchObject({ run: expectedRun, continuity: { operationId: request.operationId, kind: 'unavailable' } })
+  if (failArchive) {
+    expect(restored.archivedObservation).toBeNull()
+    expect(restored.session).toMatchObject({ continuityOperations: { [operationId]: observation },
+      continuityExecutors: { [operationId]: executor } })
+  } else {
+    expect(restored).toMatchObject({ archivedObservation: observation, archivedExecutor: executor })
+    expect(restored.session?.continuityOperations?.[operationId]).toBeUndefined()
+  }
+  // The old running sample cannot override the actual exit or launch another Run.
+  const result = await f.client.ensureAgentContinuity({ agentSessionId, operationId, expectedRun, trigger: 'startup', policy })
+  expect(result).toMatchObject({ kind: 'pending', reason: 'resume-disabled', continuity: { operationId } })
+  expect((await reader.readMetadata(agentSessionId))?.run).toEqual(expectedRun)
+  f.noReplacement()
+})
+
 it('keeps a real failed recovery terminal through public CLI reads and permits a separate explicit recovery', async () => {
   const f = await fixture('positional-argv', true)
   const runCli = process.env.AGENTMUX_TEST_OBJECT_CLI ? runCompiledObjectCli : runSourceObjectCli
@@ -348,7 +424,7 @@ it.each(['positional-argv', 'post-launch-only'] as const)('settles a legacy prep
   await expect(f.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
   await f.client.dispose()
   // Private historical fixture: preserve the original prepared Session but omit the field old owners never wrote.
-  const db = new DatabaseSync(f.store.path)
+  const db = new DatabaseSync(fileStore(f).path)
   try { db.prepare("UPDATE reservations SET json=json_remove(json, '$.preparedDispatch') WHERE id=?").run(f.previous.agentSessionId) } finally { db.close() }
   expect((await f.correlation())?.preparedDispatch).toBeUndefined()
   const second = await f.reader(), resumed = await f.resume({}, second)
@@ -365,7 +441,7 @@ it.each(['AGENTMUX_AGENT_CAPABILITY', 'AGENTMUX_HOOK_TOKEN', 'AGENTMUX_PROVIDER_
     actual = await f.nativeStart(...args); throw new core.AgentMuxError('Original legacy Start ACK lost', 'CONTROL_UNAVAILABLE')
   })
   await expect(f.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
-  const db = new DatabaseSync(f.store.path)
+  const db = new DatabaseSync(fileStore(f).path)
   try { db.prepare("UPDATE reservations SET json=json_remove(json, '$.preparedDispatch') WHERE id=?").run(f.previous.agentSessionId) } finally { db.close() }
   const native = f.inner.kernel.client, observe = native.observeCreation.bind(native)
   vi.spyOn(native, 'observeCreation').mockImplementationOnce(async (...args: any[]) => {
@@ -383,7 +459,7 @@ it('keeps a legacy missing key unknown without backfilling current Runtime or di
   const f = await fixture()
   f.start.mockRejectedValueOnce(new core.AgentMuxError('Original Start unknown', 'CONTROL_UNAVAILABLE'))
   await expect(f.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_UNCONFIRMED' })
-  const db = new DatabaseSync(f.store.path)
+  const db = new DatabaseSync(fileStore(f).path)
   try { db.prepare("UPDATE reservations SET json=json_remove(json, '$.preparedDispatch') WHERE id=?").run(f.previous.agentSessionId) } finally { db.close() }
   const original = await f.correlation()
   await expect(f.resume()).rejects.toMatchObject({ code: 'AGENT_RESUME_SOURCE_UNCONFIRMED', message: expect.stringContaining('dispatch Runtime and complete request') })
@@ -451,7 +527,9 @@ it.each(['memory', 'file'] as const)('binds frozen Agent secrets through the ori
     const wrong = structuredClone(preparedDispatch!), launch = JSON.parse(wrong.prepared.launch)
     launch.request.env[field] = 'different-subject'; wrong.prepared.launch = JSON.stringify(launch)
     await expect(store.prepareResume(reservation, preparedSession!, wrong)).rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_STORE' })
-    expect((await store.readLifecycleReservation(f.previous.agentSessionId))?.preparedSession).toBeUndefined(); rejected++
+    const retained = await store.readLifecycleReservation(f.previous.agentSessionId)
+    assert(retained?.kind === 'resume')
+    expect(retained.preparedSession).toBeUndefined(); rejected++
   }
   expect(rejected).toBe(4)
   expect((await store.prepareResume(reservation, preparedSession!, preparedDispatch!)).preparedDispatch).toEqual(preparedDispatch)
@@ -461,10 +539,10 @@ it.each(['memory', 'file'] as const)('binds frozen Agent secrets through the ori
 
 it('publishes the current legacy source gap on original continuity recheck without rewriting its historical failure', async () => {
   const f = await fixture(), request = { agentSessionId: f.previous.agentSessionId, expectedRun: f.previous.run,
-    operationId: f.request.operationId, trigger: 'manual' as const, args: f.request.args, env: f.request.env }
+    operationId: f.request.operationId, trigger: 'manual' as const, args: f.request.args!, env: f.request.env! }
   f.start.mockRejectedValueOnce(new core.AgentMuxError('Historical private database mutation failed', 'CTXMUX_io'))
   await expect(f.client.ensureAgentContinuity(request)).resolves.toMatchObject({ kind: 'pending', reason: 'operation-unconfirmed' })
-  const db = new DatabaseSync(f.store.path)
+  const db = new DatabaseSync(fileStore(f).path)
   try { db.prepare("UPDATE reservations SET json=json_remove(json, '$.preparedDispatch') WHERE id=?").run(f.previous.agentSessionId) } finally { db.close() }
   const original = await f.correlation()
   const before = (await f.store.readMetadata(f.previous.agentSessionId))!, old = before.continuity!
