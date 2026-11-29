@@ -131,7 +131,7 @@ it.each(['automatic', 'explicit'] as const)('FileStore %s full rollback before C
   const fallback = vi.spyOn(f.store, 'compareAndSwapMetadata')
   const result = await write(f)
   expect(result).toMatchObject({ timelineFailure: { code: 'AGENT_SESSION_STORE_UNAVAILABLE' } })
-  expect(fallback).toHaveBeenCalledExactlyOnceWith(f.original, f.next, undefined)
+  expect(fallback).toHaveBeenCalledExactlyOnceWith(f.original, f.next, undefined, undefined, undefined, undefined)
   if (fault) expect(fault.outer()).toBe(1)
   expect(await f.store.readMetadata(f.original.agentSessionId)).toEqual(f.next)
   expect(await f.store.readCapturedHistory(f.original.agentSessionId)).toEqual(before)

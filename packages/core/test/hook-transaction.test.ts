@@ -51,20 +51,32 @@ it.each(['codex', 'claude'] as const)('%s warm Tool HTTP owner commits receipt a
   expect((await f.post('warm-end', 'PostToolUse', 'warm')).status).toBe(204)
   const path = await realpath(f.store.path), execute = DatabaseSync.prototype.exec
   io.target(path)
-  let commits = 0
+  let commits = 0, reads = 0, projections = 0
+  const headers = new WeakMap<DatabaseSync, ReturnType<DatabaseSync['createSession']>>()
   const samples: unknown[] = []
   let originalPosition: number | undefined
   vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function(this: DatabaseSync, sql: string) {
-    if (sql === 'COMMIT' && this.prepare('PRAGMA database_list').all().some(row => row.file === path)) commits++
+    if (sql === 'BEGIN IMMEDIATE') headers.set(this, this.createSession({ table: 'captured_process_headers' }))
+    if (sql === 'COMMIT' && this.prepare('PRAGMA database_list').all().some(row => row.file === path)) {
+      // The deletion probe and the derived process header have independent
+      // connections. Count every other writing transaction against the receipt.
+      const header = headers.get(this)
+      if (header?.changeset().length) projections++
+      else if (this.prepare('SELECT total_changes() AS n').get()!.n === 0) reads++
+      else commits++
+      header?.close()
+    }
     return execute.call(this, sql)
   })
   for (const [receiptId, eventName, callId] of [['pre', 'PreToolUse', 'original-call'], ['post', 'PostToolUse', 'original-call']] as const) {
-    commits = 0; io.reset(); f.events.splice(0)
+    commits = reads = projections = 0; io.reset(); f.events.splice(0)
     const response = await f.post(receiptId, eventName, callId)
     expect(response.status, await response.text()).toBe(204)
-    const measured = { receiptId, eventName, commits, sqliteVfs: io.stats() }
+    const measured = { receiptId, eventName, commits, reads, projections, sqliteVfs: io.stats() }
     samples.push(measured)
     expect(measured.commits, receiptId + ': one original SQLite transaction, not metadata then history').toBe(1)
+    expect(measured.reads).toBeLessThanOrEqual(1)
+    expect(measured.projections).toBeLessThanOrEqual(1)
     expect(measured.sqliteVfs.writes).toBeGreaterThan(0); expect(measured.sqliteVfs.syncs).toBeGreaterThan(0)
     expect(await f.store.readMetadata(f.id)).toMatchObject({ hookReceipt: { id: receiptId }, run: { runId: 'run-' + f.id }, nativeHandle: f.handle })
     const history = await f.store.readCapturedHistory(f.id)
