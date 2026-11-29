@@ -9,7 +9,7 @@ import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-
 import { act } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
-import type { Terminal as HeadlessTerminal } from '@xterm/headless'
+import type { IMarker, Terminal as HeadlessTerminal } from '@xterm/headless'
 import type { IBufferRange, ISelectionSnapshot } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RuntimeEvent, SessionSnapshot } from '../src/shared/contracts'
@@ -22,6 +22,7 @@ import * as terminalResourceOwners from '../src/renderer/src/lib/terminal-resour
 import * as clientIncidents from '../src/renderer/src/lib/client-incident-recorder'
 import type { AgentMuxAgentSession, AgentMuxNativeService } from '@agentmux/core'
 import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '@agentmux/core/agent-session-recovery'
+import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
 import { projectRuntimeEvent, type SessionProjectionState } from '../src/renderer/src/lib/session-state'
 import { useAppStore } from '../src/renderer/src/store'
 
@@ -94,7 +95,7 @@ vi.mock('@xterm/xterm', async () => {
       for (const listener of this.userInputListeners) listener()
       this.input(data, true)
     }
-    onRender() { return { dispose: fixture.renderDispose } }
+    onRender: HeadlessTerminal['onRender'] = () => ({ dispose: fixture.renderDispose })
     onSelectionChange() { return { dispose() {} } }
     getSelection() { return '' }
     getSelectionSnapshot() { return fixture.snapshot ?? (fixture.selection ? { anchor: fixture.selection.start, active: fixture.selection.end, mode: 'normal' as const, selectAll: false } : undefined) }
@@ -1496,8 +1497,9 @@ it.each(['combined grid', 'column reflow', 'column continuation', 'narrow contin
   const schedule = vi.spyOn(child.defaultView!, 'requestAnimationFrame').mockImplementation(callback => { const id = ++frameId; queued.set(id, callback); return id })
   const cancel = vi.spyOn(child.defaultView!, 'cancelAnimationFrame').mockImplementation(id => { queued.delete(id) })
   const flushFrame = async () => { await act(async () => { const callbacks = [...queued.values()]; queued.clear(); for (const callback of callbacks) callback(0) }) }
-  let marker: ReturnType<FixtureTerminal['registerMarker']>
-  const unavailableMarker = mode === 'missing marker' ? vi.spyOn(terminal, 'registerMarker').mockReturnValue(undefined) : null
+  let marker: IMarker | undefined
+  const markerPort: { registerMarker(offset?: number): IMarker | undefined } = terminal
+  const unavailableMarker = mode === 'missing marker' ? vi.spyOn(markerPort, 'registerMarker').mockReturnValue(undefined) : null
   if (firstFrame) {
     marker = terminal.registerMarker(112 - terminal.buffer.active.baseY - terminal.buffer.active.cursorY)
     fixture.grid = { cols: mode === 'first-frame narrow continuation' ? 40 : 160, rows: 61 }
@@ -1522,6 +1524,7 @@ it.each(['combined grid', 'column reflow', 'column continuation', 'narrow contin
     await flushFrame()
     expect({ cols: terminal.cols, rows: terminal.rows }).toEqual(fixture.grid)
     const expectedLine = mode === 'latest' ? terminal.buffer.active.baseY : mode === 'missing marker' ? reading : marker!.line + (mode === 'wide padding chain' ? 100 : mode === 'narrow continuation' || mode === 'wide continuation' || mode === 'first-frame narrow continuation' ? 2 : 0)
+    if (unavailableMarker) expect(unavailableMarker).toHaveBeenCalled()
     expect(terminal.buffer.active.viewportY).toBe(expectedLine)
     if (mode === 'wide continuation') expect(terminal.buffer.active.getLine(expectedLine)?.translateToString()).toMatch(/^界/)
     if (mode === 'column reflow') expect(marker!.line).toBeLessThan(reading)
@@ -2059,14 +2062,24 @@ function terminalOwnerScene(value: SessionSnapshot) {
 function terminalCoreFacts(base: TerminalAgentFixture, updatedAt: number, continuity?: AgentMuxContinuityOperation): AgentMuxAgentSession {
   return { kind: 'agent', agentSessionId: base.id, providerId: base.providerId, executorId: base.executorId,
     hostId: base.hostId, workspacePath: base.workspacePath, run: base.control.run, retiredRuns: [],
-    createdAt: base.createdAt, updatedAt, ...(continuity ? { continuity } : {}) }
+    createdAt: base.createdAt, updatedAt, ...(continuity ? { continuity, continuityOperations: { [continuity.operationId]: continuity } } : {}) }
 }
+const privateBodyPrefix = 'Original pending body 中文'
+const privatePrompt = 'Original pending terminal input'
 function terminalCoreProjection(state: SessionProjectionState, base: TerminalAgentFixture, updatedAt: number, continuity?: AgentMuxContinuityOperation) {
-  return projectRuntimeEvent(state, { type: 'core', hostId: base.hostId,
-    event: { type: 'agent-session', session: terminalCoreFacts(base, updatedAt, continuity) } }).state
+  const session = terminalCoreFacts(base, updatedAt, continuity)
+  const event = structuredClone(projectDesktopRuntimeEvent({ type: 'agent-session', session }))
+  if (continuity) {
+    expect(session.continuity?.messageInput?.message.userContent?.startsWith(privateBodyPrefix)).toBe(true)
+    expect(session.continuity?.messageInput?.message.userContent?.length).toBeGreaterThan(1_000_000)
+    expect(session.continuity?.messageInput?.prompt).toBe(privatePrompt)
+    const wire = JSON.stringify(event)
+    expect(wire.includes('messageInput') || wire.includes(privateBodyPrefix) || wire.includes(privatePrompt)).toBe(false)
+  }
+  return projectRuntimeEvent(state, { type: 'core', hostId: base.hostId, event }).state
 }
 function terminalOwnerAttach(base: SessionSnapshot) {
-  // The native port owns no synthetic input; only the public Core projection does.
+  // Neither the native port nor the terminal receives the Core-only input.
   fixture.attach.mockResolvedValue({ attachmentId: 'attachment-retained', currentSize: { cols: 80, rows: 24 },
     session: { ...base, latestOutputBytes: 7 }, terminal: { type: 'unavailable', reason: 'source_gap' },
     resizeRevision: 0, gap: null,
@@ -2079,15 +2092,17 @@ async function terminalOwnerSeed() {
     policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY }, previousRun: base.control.run, admittedAt: 1, observedAt: 2,
     rechecks: 0, kind: 'pending', reason: 'operation-unconfirmed', evidence: { kind: 'run-running', observedAt: 2 },
     messageInput: { ref: { key, waitGeneration: 1 }, key, admissionIntent: { kind: 'session-conversation', expectedRun: base.control.run },
-      prompt: 'Original pending terminal input', message: { userContent: 'Original pending body 中文'.repeat(50_000), authorHuman: true },
+      prompt: privatePrompt, message: { userContent: privateBodyPrefix.repeat(50_000), authorHuman: true },
       lifecycleOperationId: 'terminal-original-lifecycle' } }
   const state = terminalCoreProjection({ sessions: [base], timelines: {}, pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }, base, 2, continuity)
   const current = state.sessions[0]!
-  if (current.kind !== 'agent' || !current.continuity?.messageInput) throw Error('The actual Core projection must carry its nonempty current input')
+  if (current.kind !== 'agent' || !current.continuity) throw Error('The Desktop projection must carry the current recovery summary')
+  expect(current.continuity).toMatchObject({ operationId: continuity.operationId, previousRun: base.control.run, evidence: continuity.evidence })
+  expect(current.continuityOperations?.[continuity.operationId]).toBe(current.continuity)
   terminalOwnerAttach(base)
   await act(async () => root!.render(terminalOwnerScene(current)))
   await act(async () => { await vi.waitFor(() => expect(fixture.terminals[0]?.completed).toContain('before ')) })
-  return { state, base, weak: new WeakRef(current.continuity.messageInput.message) }
+  return { state, base, weak: new WeakRef(current.continuity) }
 }
 async function collectTerminalOwner() {
   for (let index = 0; index < 30; index++) { globalThis.gc!(); await new Promise(done => setTimeout(done, 15)) }
@@ -2096,7 +2111,7 @@ function terminalOwnerFact(value: unknown) {
   if (process.env.TERMINAL_OWNER_FACTS) appendFileSync(process.env.TERMINAL_OWNER_FACTS, JSON.stringify(value) + '\n')
 }
 
-it('[terminal-owner-retention] releases retired Core input while the same actual terminal keeps its current body, reading, queued bytes and input', async () => {
+it('[terminal-owner-retention] excludes private input and releases the retired recovery summary while preserving terminal reading, queued bytes and input', async () => {
   expect(globalThis.gc).toBeTypeOf('function')
   const trace = Error.stackTraceLimit
   Error.stackTraceLimit = 0
@@ -2105,8 +2120,9 @@ it('[terminal-owner-retention] releases retired Core input while the same actual
     let { state, base, weak } = await terminalOwnerSeed()
     const terminal = fixture.terminals[0]!, node = rootContainer.querySelector('.terminal-view')
     await collectTerminalOwner()
-    expect(weak.deref(), 'The current legitimate Core/props input must remain held').toBeDefined()
-    expect(state.sessions[0]!.kind === 'agent' && state.sessions[0]!.continuity?.messageInput?.message.userContent?.startsWith('Original pending body 中文')).toBe(true)
+    const currentSummaryHeld = state.sessions[0]!.kind === 'agent' && state.sessions[0]!.continuity?.operationId === 'terminal-original-operation' &&
+      weak.deref() === state.sessions[0]!.continuity
+    expect(currentSummaryHeld, 'The active Desktop projection must still own the recovery summary').toBe(true)
     const history = Array.from({ length: 70 }, (_, index) => 'history-' + index + '\r\n').join('')
     await hiddenOutput(history, 7)
     terminal.scrollToLine(10)
@@ -2134,9 +2150,11 @@ it('[terminal-owner-retention] releases retired Core input while the same actual
       state = terminalCoreProjection(state, base, 3 + index)
       await act(async () => root!.render(terminalOwnerScene(state.sessions[0]!)))
     }
-    expect(state.sessions[0]!.kind === 'agent' && state.sessions[0]!.continuity).toBeFalsy()
+    expect(state.sessions[0]!.kind).toBe('agent')
+    expect(state.sessions[0]).not.toHaveProperty('continuity')
+    expect(state.sessions[0]).not.toHaveProperty('continuityOperations')
     await collectTerminalOwner()
-    const retiredInputHeld = weak.deref() !== undefined
+    const retiredSummaryHeld = weak.deref() !== undefined
     await act(async () => { resume!(); resume = undefined; await vi.waitFor(() => expect(terminal.completed).toContain(second)) })
     expect(terminal.completed.indexOf(second)).toBeGreaterThan(terminal.completed.indexOf(first))
     expect(rendererPerformance.snapshot().terminals[0]).toMatchObject({ runId: base.control.run.runId, liveReady: true,
@@ -2151,12 +2169,12 @@ it('[terminal-owner-retention] releases retired Core input while the same actual
     expect(fixture.detach).not.toHaveBeenCalled()
     expect(terminal.dispose).not.toHaveBeenCalled()
     expect(fixture.webgl).toHaveLength(0)
-    terminalOwnerFact({ case: 'core-clear-during-real-queued-output', currentBodyHeld: true, retiredInputHeld,
+    terminalOwnerFact({ case: 'recovery-summary-clear-during-real-queued-output', privateInputExcluded: true, currentSummaryHeld, retiredSummaryHeld,
       sameTerminalDOMRun: true, queuedOutputOrdered: true, readingPreserved: true, inputTarget: base.control,
       sourceClock: state.sessions[0]!.kind === 'agent' ? state.sessions[0]!.agentSessionUpdatedAt : null,
       attachCalls: fixture.attach.mock.calls.length, owners: terminalResourceOwnerCounts(),
-      isolation: 'Private Node GC and nonempty synthetic Core input; actual TerminalView lifecycle, headless parser and controlled native ports; no user App or RSS claim.' })
-    expect(retiredInputHeld, 'The actual mounted terminal owner must release the retired complete input after authoritative same-Run clearing').toBe(false)
+      isolation: 'Private Node GC, Main event projection and Desktop recovery summary, actual TerminalView lifecycle, headless parser and controlled native ports. No user App or RSS claim.' })
+    expect(retiredSummaryHeld, 'The mounted terminal must release the retired recovery summary after authoritative same-Run clearing').toBe(false)
   } finally { restoreWrite?.(); Error.stackTraceLimit = trace }
 })
 
