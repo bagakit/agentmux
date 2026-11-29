@@ -96,7 +96,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, presentati
     return Object.fromEntries(members.map(member => [member.key, moteMemberSnapshot(member, facts.tabs, state.sessions)]))
   }))
   const threadSessionIds = useMemo(() => Object.values(sessions).flatMap(session => session ? [session.id] : []), [sessions])
-  const threadConsumer = useMemo(() => ({ sessionIds: presentation === 'threads' && active ? threadSessionIds : [], navigation: false, sessionActivityTime: true }),
+  const threadConsumer = useMemo(() => ({ sessionIds: presentation === 'threads' && active ? threadSessionIds : [], navigation: false }),
     [active, presentation, threadSessionIds])
   const threadFacts = useObservedAppStore('workbenchTab', active, threadConsumer, useShallow(state => presentation === 'threads' && active ? {
     names: state.agentNames, timelines: state.timelines, metadata: state.sessionNameMetadata

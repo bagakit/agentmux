@@ -114,25 +114,30 @@ function sameWorkingDisplay(before: AgentStatus, after: AgentStatus): boolean {
     shallow(workingDisplayFacts(before), workingDisplayFacts(after))
 }
 
-/** Captured activity and repeated Core facts can advance clocks without changing a workface. */
-export function onlyAgentActivityTimeChanged(previous: SessionSnapshot | undefined, next: SessionSnapshot | undefined): boolean {
+function usageFieldCount(session: AgentSessionSnapshot): number {
+  return Number(Object.hasOwn(session, 'turnUsage')) + Number(Object.hasOwn(session, 'contextWindowUsage'))
+}
+
+/** Hidden workfaces can defer activity clocks and usage until reveal. */
+export function onlyAgentTimeOrUsageChanged(previous: SessionSnapshot | undefined, next: SessionSnapshot | undefined): boolean {
   if (previous?.kind !== 'agent' || next?.kind !== 'agent' || previous.control !== next.control) return false
   if (previous.status !== next.status) {
     if (!sameWorkingDisplay(previous.status, next.status)) return false
-  } else if (previous.updatedAt === next.updatedAt && previous.agentSessionUpdatedAt === next.agentSessionUpdatedAt &&
-    previous.semanticStatus === next.semanticStatus) return false
+  }
   if (previous.semanticStatus !== next.semanticStatus) {
     const before = previous.semanticStatus, after = next.semanticStatus
     if (next.status.state !== 'working' || !before || !after || before.stateEnteredAt !== after.stateEnteredAt ||
       !sameWorkingDisplay(before, after)) return false
   }
   const keys = Object.keys(previous) as (keyof AgentSessionSnapshot)[]
-  return keys.length === Object.keys(next).length && keys.every(key =>
+  // Removing usage must not mask a newly added control or other live field.
+  return keys.length - usageFieldCount(previous) === Object.keys(next).length - usageFieldCount(next) && keys.every(key =>
     key === 'updatedAt' || key === 'agentSessionUpdatedAt' || key === 'status' || key === 'semanticStatus' ||
+    key === 'turnUsage' || key === 'contextWindowUsage' ||
     Object.hasOwn(next, key) && Object.is(previous[key], next[key]))
 }
 
-/** Hidden workfaces hold a stable display result across clock-only changes. Reveal reads the current row. */
+/** Reveal reads the current row even if the hidden selector skipped intermediate updates. */
 export function createSessionWorkfaceSelector(sessionId: string, visible: boolean) {
   let observed: SessionSnapshot | undefined
   let presented: SessionSnapshot | undefined
@@ -140,7 +145,7 @@ export function createSessionWorkfaceSelector(sessionId: string, visible: boolea
     const next = sessionPresentationById(state.sessions).get(sessionId)
     if (next !== observed) {
       observed = next
-      if (visible || !onlyAgentActivityTimeChanged(presented, next)) presented = next
+      if (visible || !onlyAgentTimeOrUsageChanged(presented, next)) presented = next
     }
     return presented
   }

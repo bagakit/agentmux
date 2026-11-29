@@ -6,7 +6,7 @@ import { composerDraftEditOwner } from './composer-draft-edits'
 import { changedDemandIds } from './goal-current-work'
 import { directReceiptEdit } from './notification-read-identity'
 import { rendererPerformance } from './renderer-performance'
-import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationSettings } from './session-presentation'
+import { agentSessionPresentationIndex, onlyAgentTimeOrUsageChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationSettings } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
 import { sessionNameMetadataKey } from './session-name-metadata'
@@ -53,7 +53,7 @@ export type RetainedConsumerScope = {
   readonly navigation: boolean
   readonly pane?: { readonly tabId: string | undefined; readonly regionId: string | undefined }
   readonly timeline?: boolean
-  readonly sessionActivityTime?: boolean
+  readonly sessionTimeAndUsage?: boolean
   readonly displayNames?: boolean
   readonly receiptScopes?: readonly { scope: string; key?: string }[]
 }
@@ -236,10 +236,10 @@ function notify(current: State, previous: State): void {
       const previousSession = (before ??= sessionPresentationById(previous.sessions)).get(id)
       const nextSession = (after ??= sessionPresentationById(current.sessions)).get(id)
       if (previousSession === nextSession) continue
-      let onlyClockChanged: boolean | undefined
+      let onlyTimeOrUsage: boolean | undefined
       for (const scope of scopes) {
-        // Compare the row once, only if a hidden presentation can skip its recency update.
-        if (scope.sessionActivityTime !== false || !(onlyClockChanged ??= onlyAgentActivityTimeChanged(previousSession, nextSession))) changed.add(scope)
+        // Compare the row once, only if a hidden presentation can skip the update.
+        if (scope.sessionTimeAndUsage !== false || !(onlyTimeOrUsage ??= onlyAgentTimeOrUsageChanged(previousSession, nextSession))) changed.add(scope)
       }
     }
   }

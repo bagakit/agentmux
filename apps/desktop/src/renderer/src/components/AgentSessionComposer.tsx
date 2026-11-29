@@ -125,14 +125,14 @@ function createComposerResourceReader(session: Parameters<typeof sessionResource
   }
 }
 
-function composerSessionFields(session: SessionSnapshot | undefined, includeRecoveryFacts: boolean) {
+function composerSessionFields(session: SessionSnapshot | undefined, includeRecoveryFacts: boolean, visible: boolean) {
   if (!session) return undefined
   const { id, hostId, workspacePath, nativeService, processState, status } = session
   const common = { id, hostId, workspacePath, processState, state: status.state,
     ...(nativeService === undefined ? {} : { nativeService }) }
   if (session.kind === 'terminal') return { ...common, kind: session.kind, control: session.control }
   const { control, providerId, executorId, label, capabilities, inputEpoch, structuredPromptInput, nativeHandle, terminalFrontend,
-    toolExecution, workPlacement, pendingInteraction, nativeConfiguration, nativeInformation, turnUsage, contextWindowUsage,
+    toolExecution, workPlacement, pendingInteraction, nativeConfiguration, nativeInformation,
     nativeBinding, nativeConfirmation, nativeSourceObservation, mainSessionActivity } = session
   return { ...common, kind: session.kind, control, providerId, executorId, label, capabilities,
     statusSource: status.source, settledAt: status.state === 'done' ? status.observedAt : undefined,
@@ -142,7 +142,9 @@ function composerSessionFields(session: SessionSnapshot | undefined, includeReco
     ...(nativeHandle ? { nativeHandle } : {}), ...(terminalFrontend ? { terminalFrontend } : {}),
     ...(toolExecution ? { toolExecution } : {}), ...(workPlacement ? { workPlacement } : {}),
     ...(pendingInteraction ? { pendingInteraction } : {}), ...(nativeConfiguration ? { nativeConfiguration } : {}),
-    nativeInformation, turnUsage, contextWindowUsage, mainSessionActivity,
+    nativeInformation, mainSessionActivity,
+    turnUsage: visible ? session.turnUsage : undefined,
+    contextWindowUsage: visible ? session.contextWindowUsage : undefined,
     ...(nativeBinding ? { nativeBinding } : {}),
     ...(nativeConfirmation ? { nativeConfirmation } : {}),
     ...(nativeSourceObservation ? { nativeSourceObservation } : {}) }
@@ -294,7 +296,7 @@ export function AgentSessionComposer({
   // Without an explicit Agent from the Pane, keep observing the original source or Session discovery.
   const observeTimeline = visible || Boolean(source) || !paneSession
   const consumerScope = useMemo(() => ({ sessionIds: [...new Set([sessionId, ownerKey])], navigation: false,
-    timeline: observeTimeline, sessionActivityTime: visible, displayNames: visible }), [sessionId, ownerKey, observeTimeline, visible])
+    timeline: observeTimeline, sessionTimeAndUsage: visible, displayNames: visible }), [sessionId, ownerKey, observeTimeline, visible])
   const insertionRef = useRef<ComposerInsertionHandle>(null)
   useEffect(() => { void reportMessageDeliveryDiagnostics() }, [])
   const feedback = useComposerFeedback(ownerKey)
@@ -345,7 +347,7 @@ export function AgentSessionComposer({
   const readSession = useMemo(() => createComposerSessionReader(sessionId, paneSession), [sessionId, paneSession])
   const includeRecoveryFacts = queuedEntries.some(entry => entry.resumeInputIntent && entry.errorCode === 'AGENT_NATIVE_IDENTITY_UNCONFIRMED')
   const fields = useObservedAppStore('composer', visible, consumerScope, useShallow(state =>
-    source ? undefined : composerSessionFields(readSession(state), includeRecoveryFacts)))
+    source ? undefined : composerSessionFields(readSession(state), includeRecoveryFacts, visible)))
   const observedSession = useMemo(() => fields && (fields.kind === 'terminal' ? { ...fields, status: { state: fields.state } }
     : { ...fields, status: { state: fields.state, source: fields.statusSource, observedAt: fields.settledAt,
       ...(fields.detail === undefined ? {} : { detail: fields.detail }),
