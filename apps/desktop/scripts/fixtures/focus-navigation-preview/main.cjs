@@ -27,20 +27,21 @@ app.whenReady().then(async () => {
       await until('!!document.querySelector("#surface-navigation-tooltip-focus")')
     }
     const bounded = geometry => {
-      assert.equal(geometry.footer.height, 32)
+      assert.equal(geometry.footer.height, 24)
       assert.ok(geometry.tooltip.x >= 8)
       assert.ok(geometry.tooltip.y >= 8)
       assert.ok(geometry.tooltip.right <= geometry.width - 8)
       assert.ok(geometry.content.right <= geometry.tooltip.right)
+      assert.ok(geometry.hint.height > 0 && geometry.hint.bottom <= geometry.tooltip.bottom)
       assert.ok(geometry.tooltip.bottom <= geometry.footer.y)
-      assert.deepEqual(geometry.rows, ['idle', 'attention', 'working'])
+      assert.deepEqual(geometry.rows, ['attention', 'working', 'result'])
       assert.equal(geometry.interactive, 0)
       assert.equal(geometry.surface, 'workbench')
       assert.equal(geometry.selectedId, 'idle')
     }
     await hover()
     result.wide = await read('window.previewGeometry()'); bounded(result.wide)
-    assert.deepEqual(result.wide.counts, { working: '1Working', attention: '1Attention', results: '1Results', idle: '1Idle' })
+    assert.deepEqual(result.wide.counts, { working: '1Working', attention: '1Attention', results: '1Results', idle: '2Activity unknown' })
     const capture = async name => {
       await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
       await win.webContents.capturePage().then(image => fs.writeFileSync(path.join(privateRoot, name), image.toPNG()))
@@ -56,6 +57,7 @@ app.whenReady().then(async () => {
     await read('window.updatePreview()')
     await until('document.querySelector("#surface-navigation-tooltip-focus").textContent.includes("Compiled successfully")')
     result.updated = await read('window.previewGeometry()')
+    assert.ok(result.updated.tooltip.x >= 8 && result.updated.tooltip.right <= result.updated.width - 8)
     assert.equal(result.updated.counts.attention, '0Attention')
     assert.ok(result.updated.text.includes('Parser ready'))
     await input('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })

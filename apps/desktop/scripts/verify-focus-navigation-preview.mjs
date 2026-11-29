@@ -14,12 +14,13 @@ const proof = path.join(root, '.tmp/focus-navigation-preview')
 const require = createRequire(path.join(desktop, 'package.json'))
 const { build } = await import(pathToFileURL(require.resolve('vite')).href)
 const privateRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'agentmux-focus-hover-'))
-let inputs = [fileURLToPath(import.meta.url), path.join(desktop, 'scripts/probe-process.mjs'), ...['main.cjs', 'entry.mjs', 'index.html'].map(name => path.join(fixture, name))]
+let inputs = [fileURLToPath(import.meta.url), path.join(desktop, 'scripts/probe-process.mjs'),
+  path.join(desktop, 'src/renderer/src/styles/agent.css'), ...['main.cjs', 'entry.mjs', 'index.html'].map(name => path.join(fixture, name))]
 const hashes = async () => Object.fromEntries(await Promise.all(inputs.map(async file => [path.relative(root, file), createHash('sha256').update(await fs.readFile(file)).digest('hex')])))
 const result = { passed: false, inputs: null, native: null, cleanup: null }
 await fs.mkdir(proof, { recursive: true })
 try {
-  await build({ configFile: false, root: fixture, base: './', logLevel: 'error', define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
+  await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' }, define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'bind-preview-source', buildEnd() { inputs = [...new Set([...inputs, ...this.getModuleIds()].filter(file => file.startsWith(root + '/') && !file.includes('/node_modules/') && !file.includes('?')))] } }],
     build: { target: 'esnext', outDir: path.join(privateRoot, 'renderer'), emptyOutDir: true } })
   result.inputs = await hashes()
