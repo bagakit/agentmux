@@ -14,7 +14,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-source-pag
     if (mutation && !['failure-as-eof', 'keep-unaccepted-native-page', 'ignore-missing-native-cut', 'retry-readable-only', 'overwrite-source-retry'].includes(mutation)) throw new Error('Unknown source-page retry mutation')
     let code = source
     if (mutation === 'overwrite-source-retry' && path === view) {
-      const before = 'let retry: ReadIntent = { kind, selection, directional: readOptions.directional }'
+      const before = 'let retry: ReadIntent | null = { kind, selection, directional: readOptions.directional }'
       if (code.split(before).length !== 2) throw new Error('Rejected operation Retry must match exactly once')
       code = code.replace(before, before + '\n          sourceRetry.current = { client, key, ...retry }')
     }

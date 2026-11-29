@@ -22,6 +22,14 @@ const wait = (assertion: () => void) => vi.waitFor(async () => {
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) }); assertion()
 }, { timeout: 7000, interval: 20 })
 
+// A readable first source can precede both its peer and the watch catch-up.
+function expectCaughtUp(view: ReturnType<typeof useSessionConversationWindow>) {
+  const state = view.inspect()
+  expect(state.snapshot).toBe(view.snapshot)
+  expect(state).toMatchObject({ loading: false, dirty: false, inFlight: false, pending: null,
+    watch: { bound: true, binding: false, windowId: view.snapshot!.window.id } })
+}
+
 it('restores the same native changes cut after a partial opening in one of two Desktop readers', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const reference = { hostId: 'local', agentSessionId: 'mote-partial-native-opening' }
@@ -162,13 +170,30 @@ it('Desktop keeps an accepted source across same-target confirmation and require
     facts = next
     await act(async () => root.render(<Consumer />))
   }
+  const opening = f.store[readCapturedHistoryOpening].bind(f.store)
+  const captured = Promise.withResolvers<void>()
+  closes.push(() => captured.resolve())
+  vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+    await captured.promise
+    return opening(...args)
+  })
   await select(handleA, 'first-confirmation')
-  await wait(() => { expect(current.page?.source).toEqual(sourceA); expect(current.loading).toBe(false); expect(current.error).toBeNull() })
-  const originalSnapshot = current.snapshot, originalNode = host.querySelector('p')!
+  await wait(() => { expect(current.page?.source).toEqual(sourceA); expect(current.error).toBeNull() })
+  const first = current.snapshot!, originalNode = host.querySelector('p')!
+  expect(first.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['native'])
   const selection = document.getSelection()!, range = document.createRange()
   range.setStart(originalNode.firstChild!, 0); range.setEnd(originalNode.firstChild!, 8)
   selection.removeAllRanges(); selection.addRange(range)
   closes.push(() => selection.removeAllRanges())
+  await act(async () => captured.resolve())
+  await wait(() => {
+    expectCaughtUp(current)
+    expect(current.snapshot!.window.checkpoint.frontier.cuts).toContainEqual(expect.objectContaining({ kind: 'captured', sequence: 0 }))
+  })
+  const originalSnapshot = current.snapshot!
+  expect(originalSnapshot.window.id).toBe(first.window.id)
+  expect(originalSnapshot.window.revision).toBeGreaterThan(first.window.revision)
+  expect(host.querySelector('p')).toBe(originalNode); expect(selection.getRangeAt(0)).toBe(range)
   const originalReads = f.nativeRead.mock.calls.length
   await select(handleA, 'same-target-upgrade')
   expect(current.historical, 'Confirming the same target must not turn its accepted source into historical reading').toBe(false)
@@ -188,7 +213,7 @@ it('Desktop keeps an accepted source across same-target confirmation and require
   expect(current.error).toContain('Native source changed'); expect(host.querySelector('p')).toBe(originalNode)
   await select(handleB, 'choose-b-for-explicit-reading')
   await act(async () => current.showCurrentSource())
-  await wait(() => { expect(current.page?.source).toEqual(sourceB); expect(current.loading).toBe(false); expect(current.error).toBeNull() })
+  await wait(() => { expect(current.page?.source).toEqual(sourceB); expectCaughtUp(current); expect(current.error).toBeNull() })
   const acceptedB = current.snapshot, nodeB = host.querySelector('p')!
   expect(nodeB.textContent).toBe(`Original body ${sourceB.nativeSessionId}`)
   await select(handleA, 'return-after-accepting-b')
@@ -282,9 +307,9 @@ it.each([
   }
   await act(async () => root.render(<Consumer />))
   await wait(() => {
-    expect(current.loading).toBe(false)
     expect(host.textContent).toContain('Original native body 199')
     expect(host.textContent).toContain(`Original captured body ${capturedTotal - 1}`)
+    expectCaughtUp(current)
   })
   expect(opening).toHaveBeenCalledOnce()
   const first = opening.mock.settledResults[0]
@@ -382,12 +407,22 @@ it('Desktop reads adjacent captured pages without retrying a known unavailable n
     current = useSessionConversationWindow({ reference, identity, enabled: true }, () => true, 0)
     return <div>{current.projection?.records.map(record => <p key={record.id}>{record.content}</p>)}</div>
   }
+  const watch = Promise.withResolvers<void>()
+  closes.push(() => watch.resolve())
+  const changes = f.client.readConversationChanges.bind(f.client)
+  const catchUp = vi.spyOn(f.client, 'readConversationChanges').mockImplementationOnce(async (...args) => {
+    await watch.promise
+    return changes(...args)
+  })
   await act(async () => root.render(<Consumer />))
   await wait(() => {
     expect(current.snapshot?.window.navigation.available?.older).toBeTruthy()
     expect(host.textContent).toContain('Original input 349')
-    expect(current.loading).toBe(false)
+    expect(catchUp).toHaveBeenCalled()
   })
+  expect(current.prepareDirection('earlier')).toBeNull()
+  await act(async () => watch.resolve())
+  await wait(() => expectCaughtUp(current))
   const failed = f.nativeRead.mock.calls.length
   for (const original of [150, 50]) {
     await act(async () => { expect(await current.prepareDirection('earlier')).toBeTruthy() })
@@ -401,8 +436,14 @@ it('Desktop reads adjacent captured pages without retrying a known unavailable n
   const displayed = current.snapshot
   const previousRetry = current.retry
   const read = vi.spyOn(f.client, 'readAgentConversation').mockRejectedValueOnce(new AgentMuxError('Earlier read rejected', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
-  await act(async () => { await current.prepareDirection('earlier') })
-  await wait(() => expect(current.error).toContain('Earlier read rejected'))
+  await act(async () => {
+    const pending = current.prepareDirection('earlier')
+    expect(pending).not.toBeNull()
+    await pending
+  })
+  expect(read).toHaveBeenCalledOnce()
+  expect(current.inspect().errorOperation).toBe('older')
+  expect(current.error).toContain('Earlier read rejected')
   expect(current.snapshot).toBe(displayed)
   expect(read.mock.calls[0]![0].cursor).toBeTruthy()
   await act(async () => current.retry())
