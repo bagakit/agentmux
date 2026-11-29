@@ -30,7 +30,7 @@ Read the matching leaf help for the exact JSON input:
 - amux capsule update and config update require the original expectedRevision. Creation
   defaults and a changed new-content root do not move or reinterpret existing pages.
 - amux capsule open --input FILE requests display of {capsuleId,operationId,placement?}.
-  Before opening, read amux space --skill and browser --skill. With an attached Region,
+  Before opening, read [space](space.md "amux:ref") and [browser](browser.md "amux:ref args"). With an attached Region,
   normally pass an explicit readable split in the same Tab instead of relying on the
   Desktop's new-Tab default when placement is omitted; preserve the user's new-Tab/tool
   choice and real layout exceptions. Reuse the confirmed Browser. Read rendering.status: only

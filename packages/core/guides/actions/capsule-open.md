@@ -2,13 +2,13 @@
 
 <!-- amux:content -->
 Request display of the exact saved Capsule with amux capsule open --input FILE|-.
-Read amux space --skill and browser --skill first. Reuse the confirmed Browser for that
+Read [space](../modules/space.md "amux:ref") and [browser](../modules/browser.md "amux:ref args") first. Reuse the confirmed Browser for that
 Capsule; placement is used only when a new Browser is needed, not to move a reused page.
 
 With an attached Agent Region, normally provide an explicit readable split in the same
 Tab. Do not rely on the Desktop's new-Tab default when placement is omitted. Choose the
 anchor and direction from the actual Tab geometry and content; the anchor Region is not the result Region.
-Focus discoverability and new-Tab/tool/readability exceptions follow amux space --skill.
+Focus discoverability and new-Tab/tool/readability exceptions follow [space](../modules/space.md "amux:ref").
 An explicit user request for a new Tab remains valid. These are placement instructions,
 not an additional input permission or approval gate.
 

@@ -9,7 +9,7 @@ The shortest assignment-to-thread path uses the existing public owners:
 
 1. Read this Mote's `space mote dialogue read` result and retain its exact `target` and
    current `main.roleRevision`. Reuse a suitable member or discover a readable background
-   placement through `space --skill`, then assign through `agent send` or `agent open`.
+   placement through [space](../modules/space.md "amux:ref args code"), then assign through `agent send` or `agent open`.
    Retain the original receipt: `messageId` for send, or `agent.initialMessageId` for open
    with a first task. Do not resend that first task to obtain another message.
 2. Read `message dispatch open --help`, then open that exact source with

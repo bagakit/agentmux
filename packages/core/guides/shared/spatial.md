@@ -71,7 +71,7 @@ without trimming or changing the original ID. Supported kinds are agent, region,
 Read a copied Goal, plan or Ticket with `goal inspect --link URL` at its original
 endpoint. Keep the complete link, including any owner coordinates and Ticket fragment.
 The original owner verifies the binding. Use `goal focus --link URL` only to show
-that target in Desktop. Read `goal --skill` for editing and plan work.
+that target in Desktop. Read [goal](../modules/goal.md "amux:ref args code") for editing and plan work.
 For amux://agent/<SID>, use agent inspect --session SID or agent send --to-session SID --text TEXT.
 For spatial kinds, use space inspect with --region, --tab, --space or --zone and the decoded ID.
 For a copied amux://mote/LINK_ID?runtime=RUNTIME, keep the entire URI and use
@@ -81,7 +81,7 @@ The opaque linkId is not a spaceId and grants no permission, connection or trust
 Query-free saved amux://mote/<SPACE> and amux://mote/<SPACE>/thread/<EVENT> remain
 literal original Space/event inputs to app focus --mote SPACE [--thread EVENT]; preserve
 those original inputs and entities. Do not guess a target from a token, title, path or member.
-For amux://capsule/<ID>, read capsule --skill and use capsule inspect with JSON {capsuleId:ID}.
+For amux://capsule/<ID>, read [capsule](../modules/capsule.md "amux:ref args") and use capsule inspect with JSON {capsuleId:ID}.
 Request display through capsule open with the same ID and an original operationId; its page
 owner resolves the service before Browser presentation. A Capsule is not a spatial selector.
 Discover current Agent display positions with space ls; keep all original location candidates.

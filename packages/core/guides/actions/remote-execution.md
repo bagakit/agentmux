@@ -111,7 +111,7 @@ describes the current adapters and their limits.
 The existing `agent open` command uses `--execution-workspace AGENT_WORKSPACE`
 and `--tool-workspace RESOURCE_WORKSPACE` for the same separation. This creation
 mode requires an authenticated user/device; a managed Agent cannot assume that
-identity. Read `agent open --help` for exact parameters and `space --skill` before
+identity. Read `agent open --help` for exact parameters and [space](../modules/space.md "amux:ref args code") before
 choosing a display destination. `agent execution --help` describes original
 binding observation and operation inspection.
 

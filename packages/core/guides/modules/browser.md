@@ -20,7 +20,7 @@ from the native document and its original navigation error; see browser targets 
 `browser open --survey` explicitly registers only the returned Browser/Region in Survey,
 including the persistent default environment; it keeps the original destination and does
 not select or create a whole research. Registration/save failure retains the healthy page.
-Read `space --skill` for the creation → exact registration → `app focus --surface survey`
+Read [space](space.md "amux:ref args code") for the creation → exact registration → `app focus --surface survey`
 selection workflow and its SDK calls. `browser create` belongs to standalone Browser hosts;
 Desktop uses the spatial `browser open` owner. Read `browser capture --help` and the capture
 section of `amux --help --full browser run` for the same page's PNG export and precise pixel scope.
@@ -30,7 +30,7 @@ Before creating an Agent from an existing Browser, use browser agent-workspace p
 {workspaceId,mode,profileId}. The original Browser and Host owners prepare or reuse its
 execution directory and saved Workspace; no Zone, Agent or Run is created by preparation.
 Continue only from outcome=ready and registration=confirmed, using the returned Workspace
-as the execution resource in agent open --help and space --skill. An unconfirmed result
+as the execution resource in agent open --help and [space](space.md "amux:ref args"). An unconfirmed result
 keeps its directory/registration observations and original page; inspect that same Browser
 and resource before another explicit attempt, without silently choosing another directory.
 
@@ -305,7 +305,7 @@ Read only the matching local help:
   For durable generated content, prefer amux capsule open. The optional --capsule ID
   keeps the exact Capsule container and document policy; it cannot use private mode.
 For a new page in the same task, usually choose an explicit readable Region in the Agent's
-Tab. Read amux space --skill before placement for actual geometry, Focus discoverability,
+Tab. Read [space](space.md "amux:ref") before placement for actual geometry, Focus discoverability,
 the user's new-Tab/tool choice and crowded-layout exceptions, and separate navigation/input
 focus. A link that the system hands to a desktop application may wait for the person's
 handoff choice while the original page stays unchanged.

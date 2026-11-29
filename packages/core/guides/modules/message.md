@@ -42,7 +42,7 @@ when: "Browse original A2A messages, inspect delivery, manage pending input or r
 
 For Channel context, read the exact MID and field from the reminder. Use `message read --help`
 for bounded field reads and keep the original continuation. The original author may be external.
-Use `connection --skill` to find the bound identity for any authorized reaction. A connector's
+Use [connection](connection.md "amux:ref args code") to find the bound identity for any authorized reaction. A connector's
 waiting or delivered marker describes transport. Report your result through the original channel.
 
 [A2A communication contract](../shared/messaging/contract.md "amux:include")

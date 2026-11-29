@@ -21,7 +21,7 @@ to read the script. To read exact arguments offline, use
   `amux --help toolkit watch` for the flags.
 - `amux system metrics get` reads the first resource metrics frame.
   `amux system metrics watch` follows the resource sources independently of the
-  Toolkit execution. `amux system --skill` covers diagnostic captures.
+  Toolkit execution. [system](system.md "amux:ref code") covers diagnostic captures.
 - `amux settings inspect toolkit.performance` discovers the display preferences.
   It lists metric toggles and the network interface selector. Use
   `settings set` on the specific key to change it.

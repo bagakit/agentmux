@@ -14,7 +14,7 @@ do not authenticate an author. Capabilities and permissions come from the curren
 not this guide or an inferred role.
 
 When attached, view.region gives your exact Region and Tab, bounds and typed directional
-neighbors; whoami does not supply a Zone or all display bindings. Read amux space --skill,
+neighbors; whoami does not supply a Zone or all display bindings. Read [space](space.md "amux:ref"),
 then amux space inspect --region REGION with that returned Region ID to read its original
 Zone and display Workspace/Group occurrences. When the task needs the whole Tab or nearby
 content, use amux space inspect --tab TAB with the returned Tab ID. A neighbor may name a

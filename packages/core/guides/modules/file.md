@@ -158,7 +158,7 @@ For removing saved shared include occurrences while preserving ordinary draft ed
 amux file share undo --help, then the shared-content section of amux --help --full notebook for partial
 undo results and for combining new promotions with removed uses in one file.share save.
 For saved-version recovery or actor-batch undo, read amux file restore --help or amux file undo --help.
-Only for Note links, attribution or history, read amux notebook --skill. Unknown edits never authorize automatic replay.
+Only for Note links, attribution or history, read [notebook](notebook.md "amux:ref"). Unknown edits never authorize automatic replay.
 
-Before opening or moving an editor workface, read amux space --skill for placement and focus.
+Before opening or moving an editor workface, read [space](space.md "amux:ref") for placement and focus.
 Use the exact file action's --help for its arguments, original revision and receipt contract.

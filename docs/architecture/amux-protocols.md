@@ -4,7 +4,7 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 ## 仓库阅读路径
 
-从[场景索引](../../packages/core/protocols/README.md)选择正在排查的任务。仓库按内容的维护责任存放文件，索引按实际业务入口把它们连起来。同一场景可以由不同层参与，正文只在原文件维护。
+从[模板目录](../../packages/core/protocols/README.md)阅读源文件，从[知识沉淀的业务入口](#知识沉淀的业务入口)反查负责选择和发送模板的代码。源文件按职责存放。场景通过相对路径直接引用所需的说明。
 
 | 想确认的事实 | 读到哪里就够了 |
 | --- | --- |
@@ -25,7 +25,30 @@ Core 持有 AMUX 的编译模板和文本生成 API。产品要求见[AMUX 协�
 
 日常启动只展开召回。长步骤在构建时组成独立手册，实际任务只带权限边界和读取命令。CLI 根据[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)中的静态文档标识，在本地返回一个手册的 Markdown。操作名、只读标志和正文可核对。没有远端资源、模型调用或业务写入。读取回执只能证明返回过说明，采用与复用由[后续任务评测](../testing/mote-knowledge-reuse.md)另行验证。
 
-场景模板限定本次工作，阶段手册组合步骤，共用片段定义单个判断。日常维护与晋升共用一份手册，转正提案、确认学习和 Dreaming 各自只组合本阶段需要的片段。具体调用者和验证入口见[知识沉淀场景索引](../../packages/core/protocols/README.md#mote-知识沉淀)。
+### 知识沉淀的业务入口
+
+场景模板限定当前任务，阶段手册组合步骤，共用片段定义单个判断。普通 Takeover 不附加 Mote 任务。对晋升的两个分支，先看 Core 确定的目标，再读初始化或加入已有 Mote 的模板。
+
+| 场景 | 任务模板 | 按需读取 | 业务入口 |
+| --- | --- | --- | --- |
+| 日常启动 | [mote-role](../../packages/core/protocols/topic-context.amux.prompt.md#mote-role) 引入 [recall](../../packages/core/protocols/knowledge-consolidation.amux.prompt.md#recall) | [Mote 指南](../../packages/core/guides/modules/mote.md)在有变化时指向 [consolidate](../../packages/core/guides/actions/knowledge-consolidate.md) | Host 的 [ScratchTopics.prepareAgent](../../apps/host/src/mote-resources.ts) 选择 [MOTE_COORDINATION_ROLE](../../apps/host/src/mote-topic-model.ts)，Core 的 [composeAgentLaunchPrompt](../../packages/core/src/agent-outbound-message.ts) 组合输入 |
+| 已有对话中的普通 Mote 输入 | [ordinary](../../packages/core/protocols/mote-task.amux.prompt.md#ordinary) | [Mote 指南](../../packages/core/guides/modules/mote.md) | [agentInputGuidance](../../packages/core/src/agent-input-submit.ts) 选择 [MOTE_INPUT_GUIDANCE](../../packages/core/src/mote/input-source.ts) |
+| Promotion | [初始化 Main](../../packages/core/protocols/mote-promotion.amux.prompt.md#initialize) 和 [加入既有 Mote](../../packages/core/protocols/mote-promotion.amux.prompt.md#integrate) 都引入 [handoff](../../packages/core/protocols/mote-promotion.amux.prompt.md#handoff) | [consolidate](../../packages/core/guides/actions/knowledge-consolidate.md) | Desktop 的 [takeOverAtDestination](../../apps/desktop/src/renderer/src/lib/session-takeover.ts) 提交选择，Core 的 [prepareTakeover](../../packages/core/src/public-rpc-service.ts) 确定目标，[agentTakeoverInput](../../packages/core/src/agent-takeover-context.ts) 选择模板 |
+| 转正提案 | [extract](../../packages/core/protocols/agent-learning.amux.prompt.md#extract) | [extract](../../packages/core/guides/actions/knowledge-extract.md) | Host 的 [AgentLearningOwner.call](../../apps/host/src/agent-learning-owner.ts) 使用 [composeAgentExtraction](../../apps/host/src/agent-learning-prompts.ts) |
+| 确认后学习 | [learn](../../packages/core/protocols/agent-learning.amux.prompt.md#learn) | [learn](../../packages/core/guides/actions/knowledge-learn.md) | [AgentLearningOwner.confirm](../../apps/host/src/agent-learning-owner.ts) 核对确认和目标，[composeAgentLearning](../../apps/host/src/agent-learning-prompts.ts) 组合已批准的内容 |
+| Dreaming | 官方日程包的 [dreaming-rsi](../../packages/official-schedules/official-schedules.amux.prompt.md#dreaming-rsi) | [dream](../../packages/core/guides/actions/knowledge-dream.md) | [定义与周期](../../packages/official-schedules/definitions.json) 由 [Core 日程目录](../../packages/core/src/agent-plugin.ts) 解析，Host 的 [ContinuousProgressLoopManager](../../apps/host/src/continuous-progress-loop-manager.ts) 处理订阅 |
+
+### 文件引用如何变成读取命令
+
+[指南源目录](../../packages/core/scripts/guide-sources.mjs)在编译时发现系统 Markdown。模块从文件名得到模块名，操作手册只有在[本地命令定义](../../packages/core/src/agentmux-cli-guide-commands.ts)中绑定后才能按需读取。[协议编译器](../../packages/core/scripts/generate-amux-protocols.mjs)和[指南编译器](../../packages/core/scripts/generate-guides.mjs)在声明引用的文件内解析相对地址，随后才展开内联片段。按需引用不会沿目标继续展开，手册可以相互指路。写法见[指南引用](../../packages/core/guides/README.md#reference-a-local-guide)。
+
+[命令注册表](../../packages/core/src/agentmux-cli-commands.ts)消费同一份读取定义。[CLI 分发](../../packages/core/src/agentmux.ts)调用 [agentMuxPlaybook 或 agentMuxModuleSkill](../../packages/core/src/agentmux-cli-module-skills.ts)，从已编译的文档返回说明。运行时不解析源文件路径。动态目标由业务调用者选择，引用不能代替权限检查。应用内的[协议参考](../../apps/desktop/src/renderer/src/components/documentation/AmuxProtocolReference.tsx)继续展示当前构建的渲染结果。
+
+### 改完验证什么
+
+- 改正文或组合，运行 `node packages/core/scripts/generate-guides.mjs`，再用 `--check` 核对。[协议编译器](../../packages/core/scripts/generate-amux-protocols.mjs)和[指南编译器](../../packages/core/scripts/generate-guides.mjs)负责生成文件。
+- 改发送路径，核对[日常、转正和 Dreaming 的实际输入](../../apps/host/test/knowledge-consolidation.test.ts)、[普通输入和心跳](../../apps/host/test/mote-work-continuity-guidance.test.ts)或[晋升接手](../../apps/desktop/test/takeover-flow.test.tsx)。
+- 改手册路由，核对[阶段组合](../../packages/core/test/knowledge-playbook.test.ts)和[编译后的 CLI 回执](../../packages/core/test/agentmux-cli-module-skills.test.ts)。验证后续任务是否用对记忆，另见[复用评测](../../docs/testing/mote-knowledge-reuse.md)。
 
 ### 项目资料如何按问题读取
 

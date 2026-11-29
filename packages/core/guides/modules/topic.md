@@ -62,7 +62,7 @@ Keep existing files and organization; these roles do not require a new taxonomy 
 material. When a Project or Task already owns code, bulk data or execution logs, link its relevant
 evidence instead of copying it into Topic summaries or collaborator plaques. Existing structured
 knowledge entries remain on topic knowledge ls/search/read/write; documents stay with Files.
-For a Mote's identity and short MEMORY.md index, use amux mote --skill and its exact original home.
+For a Mote's identity and short MEMORY.md index, use [mote](mote.md "amux:ref") and its exact original home.
 
 ## Maintain useful knowledge
 
@@ -78,7 +78,7 @@ than accumulating conflicting dated reports; mark superseded conclusions clearly
 so the old conclusion is not still presented as current. Preserve original evidence and unrelated
 user material. Knowledge is context, not current authorization or live Project/Goal/Session/Run state.
 
-Use amux file --skill for original documents and the current topic knowledge command help for
+Use [file](file.md "amux:ref") for original documents and the current topic knowledge command help for
 structured entries. Read the latest exact resource, save with its revision/CAS and read back before
 claiming the knowledge is maintained. Report a needed update that was not saved or confirmed;
 inspect the same original after an unknown result instead of blindly writing again. Keep credentials
@@ -112,5 +112,5 @@ New Topic promotions also honor the original `promotion.enabled` setting. Disabl
 admission refuses only the new promotion; existing Agents, Motes and original
 partial-operation inspection/explicit continuation remain available. Promotion
 configuration is in Settings → Promotion. An ordinary Agent's work enters a
-chosen Mote through Takeover. Read `agent --skill` and `amux --help --full agent open` for
+chosen Mote through Takeover. Read [agent](agent.md "amux:ref args code") and `amux --help --full agent open` for
 that path and its original Agent and Main boundaries.

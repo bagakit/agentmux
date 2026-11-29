@@ -106,7 +106,7 @@ and requests for inspection, never blind creation or resend.
 
 Hand off communication without silently completing an external Task. Keep original
 message/thread/reply identities. Role registration is a separate explicitly authorized
-action, never a step this manual runs. Consult amux agent --skill and amux message --skill
+action, never a step this manual runs. Consult [agent](../modules/agent.md "amux:ref") and [message](../modules/message.md "amux:ref")
 for native collaboration versus independent Sessions and the exact message protocol.
 
 ## Collect results and close out
@@ -120,7 +120,7 @@ evidence and next action. Ground results in current criteria, locatable evidence
 and unknowns. Assignment, process exit, idle, delivered/ack and worker_done do not complete
 the business Goal. Do not invent an identity, capability, assignment or successful delivery.
 
-Read amux goal --skill for the shared execution/management contract. The following manager
+Read [goal](../modules/goal.md "amux:ref") for the shared execution/management contract. The following manager
 guidance comes from that same canonical owner, including report collection and patrol:
 
 [Current goal-manager-context](../shared/goal/contract.md "amux:generated goal-manager-context")
@@ -134,7 +134,7 @@ guidance comes from that same canonical owner, including report collection and p
 [Current command:name.history](../../dist/agentmux-cli-commands.js "amux:generated command:name.history")
 [Current command:name.confirm](../../dist/agentmux-cli-commands.js "amux:generated command:name.confirm")
 
-Follow `amux name --skill` for high-signal naming style, optional peer style checks and
+Follow [name](../modules/name.md "amux:ref code") for high-signal naming style, optional peer style checks and
 safety/recovery rules. Within PMO scope, apply them to your discussion and the unnamed or
 newly created execution Sessions explicitly entrusted to this work (inspecting the original
 Tab label in `space state` when naming a Tab). Do not rename on every progress change,
@@ -172,5 +172,5 @@ or stopping a healthy Run because a handshake or observation failed.
 Current user directions, authorization and authoritative Runtime, permission, Session,
 Project, Goal and Run facts take precedence over this manual, saved personality and Topic
 history. Keep healthy Agents, original files, drafts and work surfaces available. Everyday
-collaboration, useful memory and privacy guidance remain in amux mote --skill.
+collaboration, useful memory and privacy guidance remain in [mote](../modules/mote.md "amux:ref").
 

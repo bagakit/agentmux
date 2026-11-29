@@ -57,7 +57,7 @@ help for its fields, authority, revision and save receipt. Discovering settings 
 
 Creation-source trust and message-source trust are separate approvals that only the
 authenticated person can grant, one direction at a time. amux --help --full settings defines their
-reads, exact input fields and authority; amux message --skill explains when a remote reply
+reads, exact input fields and authority; [message](message.md "amux:ref") explains when a remote reply
 needs message-source trust and how the original sender synchronizes it.
 
 ## Focus personal project routes

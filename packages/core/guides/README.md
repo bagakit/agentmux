@@ -14,8 +14,8 @@ These instructions ship with Core. A person can read the source here or ask the 
 
 ## Maintaining system guides
 
-Start with the [scenario index](../protocols/README.md) to trace a task from its
-producer to the initial prompt, any on-demand guide and the tests for each.
+Start with the [scenario index](../protocols/README.md) to follow a task to its initial
+prompt, shared steps and on-demand guides.
 
 Edit the owning Markdown once. Keep product requirements in their owning design
 document and executable facts in their original code registry. This directory explains
@@ -27,7 +27,7 @@ that a model adopted an instruction. Choose the applicable change below, then us
 
 1. Find the source in `index.md`, `modules/`, `actions/` or `shared/`. Edit that source,
    never the generated TypeScript or a second copy of its text in a consumer.
-2. Identify affected readers before editing. Follow incoming `amux:include` links and
+2. Identify affected readers before editing. Follow incoming `amux:include` and `amux:ref` links and
    named document imports; for shared instructions also inspect the launch, resume,
    Goal or other composition function that supplies them. Search for both the guide ID
    and its generated export, then follow the existing adapter to its callers.
@@ -99,6 +99,28 @@ into help or appending it to every child. Update the nearby navigation and prove
 the exact intended read returns the new guidance. `check:guides` can pass for an
 unreferenced action file: add a focused assertion at the actual consumer so removing
 the new connection makes verification fail.
+
+### Reference a local guide
+
+Use a relative Markdown link titled `amux:ref` when a task needs to point to a
+procedure. For example, the [Promotion prompt](../protocols/mote-promotion.amux.prompt.md)
+contains this source relative to `protocols/`.
+
+```markdown
+Read [knowledge-consolidate](../guides/actions/knowledge-consolidate.md "amux:ref") once.
+```
+
+The Agent receives `Read amux knowledge playbook consolidate once.` The body is
+returned only on request. The label does not select the command. A link may target
+the [directory](index.md), a [module](modules/) or a playbook registered in
+`src/agentmux-cli-guide-commands.ts`. For other actions use their actual help entry.
+A missing or unpublished target fails generation. Do not embed a second command path
+in the label or add a new command by writing Markdown.
+
+Use `amux:ref args` to omit the executable when the caller supplies it. Append
+` code` to either title to wrap the emitted command in Markdown backticks.
+An included fragment resolves its links relative to its own file. Two guides may
+point to each other without including each other's contents.
 
 ### Compose shared text and code-owned facts
 

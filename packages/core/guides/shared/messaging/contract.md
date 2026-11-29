@@ -126,4 +126,4 @@ routes, keys or Runs do not authorize another send or recipient.
 
 Prefer ordinary idle Inbox delivery for routine requests, reports and handoffs. Consider an immediate reference when the recipient is waiting for your answer or a time-sensitive correction changes their next action. Use immediate full-message input when its complete content needs attention now. State the needed action and why it matters, combine related notices, and avoid repeated pings. These are judgment guidelines, not an input gate or a requirement for another user approval. A notification can arrive while the recipient is working; submission does not prove they read or adopted it.
 
-Use whoami for your current context; read "$AGENTMUX_CLI" message --skill for the collaboration contract and original-message commands. Updated guidance does not update a live model context; reading it does not prove delivery or adoption.
+Use whoami for your current context; read "$AGENTMUX_CLI" [message](../../modules/message.md "amux:ref args") for the collaboration contract and original-message commands. Updated guidance does not update a live model context; reading it does not prove delivery or adoption.

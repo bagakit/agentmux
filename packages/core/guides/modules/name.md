@@ -12,7 +12,7 @@ when: "Understand your task and role, refine a materially changed task, or inspe
 Name your own Session once early, as soon as you understand the task and your role (a clear
 first request is enough; otherwise clarify first). Refine only after a substantial task
 change when the current name no longer fits. Self-naming never renames a Tab or another
-Agent; coordinating main Agents naming entrusted Sessions follow `amux mote playbook pmo`.
+Agent; coordinating main Agents naming entrusted Sessions follow [mote-pmo](../actions/mote-pmo.md "amux:ref code").
 
 ## Choose a high-signal name
 

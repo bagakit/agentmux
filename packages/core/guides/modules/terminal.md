@@ -39,7 +39,7 @@ Read terminal open --help for its current exact target and operation contract. K
 original operation and returned terminal/Run facts. After an unknown opening response,
 inspect the same destination and original owner instead of opening another terminal or injecting
 probe commands. Navigation and input eligibility remain separate from creation. For a new
-split/Tab, read amux space --skill first and choose from the actual visible geometry.
+split/Tab, read [space](space.md "amux:ref") first and choose from the actual visible geometry.
 
 After an unknown initial opening, keep its original operation ID and read:
 

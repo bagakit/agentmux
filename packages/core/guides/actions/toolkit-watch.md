@@ -39,5 +39,5 @@ These flags apply to Performance. Ordinary reads leave capture unchanged.
   `observed-on-disk` confirms a read. Diagnostic persistence and cleanup
   issues keep their own operation, code and known write phase.
 
-Use `amux system --skill` for CPU profiles, allocation profiles, traces, scenes
+Use [system](../modules/system.md "amux:ref code") for CPU profiles, allocation profiles, traces, scenes
 and heap captures.

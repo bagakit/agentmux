@@ -2,7 +2,7 @@
 
 <!-- amux:content -->
 This task refers to an exact Focus group and the member cohort selected when it was requested.
-Read "$AGENTMUX_CLI" focus --skill, then execute every supplied exact read. These commands
+Read "$AGENTMUX_CLI" [focus](../modules/focus.md "amux:ref args"), then execute every supplied exact read. These commands
 carry only original scope/member references, not a snapshot of card facts. Follow each
 batch's returned nextCursor with that same scope and selection. Report incomplete or changed
 coverage when continuation is unavailable; do not restart with a broader cohort.

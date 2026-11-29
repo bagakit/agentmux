@@ -50,7 +50,7 @@ Use app focus --mote 'amux://mote/LINK_ID?runtime=RUNTIME' for a copied public M
 thread address. The original spatial Core resolves it read-only before navigation, and the
 receipt retains the address and original target. Wrong/unavailable authority keeps the
 reference and current workface; no alternative is selected or address registered. Read
-space --skill for publication and resolution.
+[space](space.md "amux:ref args") for publication and resolution.
 
 Use app focus --mote SPACE to open the exact Mote's logical main conversation, or
 app focus --mote SPACE --thread EVENT to open its original work thread. SPACE is the Mote's
@@ -105,7 +105,7 @@ native App updates, Host restart or safe reload of drafts and selected images.
 To select an already-saved Survey page, use `app focus --surface survey --browser BROWSER
 --region REGION`; a research uses `--zone ZONE`. An optional exact occurrence requires
 `--display-workspace`, `--group`, `--tab` and `--region` together. This uses Survey's original
-choice, preserves eligible input and does not register missing members. `space --skill`
+choice, preserves eligible input and does not register missing members. [space](space.md "amux:ref args code")
 describes creation and registration separately. Read `app focus --help` for valid combinations.
 
 Read app window ls for the original windowId and documentGeneration. app capture --input

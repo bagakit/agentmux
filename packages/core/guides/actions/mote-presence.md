@@ -4,7 +4,7 @@
 ## Inspect an original presence and heartbeat arrangement
 
 For linked work or current-Main schedules and their arrangements.ownerHostId,
-read amux mote playbook team. Use this procedure for the original presence settings.
+read [mote-team](mote-team.md "amux:ref"). Use this procedure for the original presence settings.
 
 <!-- amux:generated command:space.mote.preferences.read -->
 <!-- amux:generated command:space.mote.preferences.save -->

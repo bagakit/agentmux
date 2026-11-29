@@ -20,10 +20,10 @@ If a link breaks, search that topic narrowly. A superseded draft cannot fill the
 Avoid unrelated folders. Do not copy the project into Mote memory.
 
 Read only the procedure named by the task. Reuse it in this context.
-- amux knowledge playbook consolidate — maintain an authorized original or carry work into a Mote.
-- amux knowledge playbook extract — prepare a read-only proposal for review.
-- amux knowledge playbook learn — apply only the frozen, approved candidate.
-- amux knowledge playbook dream — compare episodes and retain at most a candidate.
+- [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref") — maintain an authorized original or carry work into a Mote.
+- [knowledge-extract](../actions/knowledge-extract.md "amux:ref") — prepare a read-only proposal for review.
+- [knowledge-learn](../actions/knowledge-learn.md "amux:ref") — apply only the frozen, approved candidate.
+- [knowledge-dream](../actions/knowledge-dream.md "amux:ref") — compare episodes and retain at most a candidate.
 
 These local documents read no user data. Use the original Mote, Topic and Files owners
 for reads, permissions and write receipts. A method never expands the allowed scope.

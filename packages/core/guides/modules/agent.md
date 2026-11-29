@@ -70,7 +70,7 @@ Use the original terminal for required confirmation, then inspect or rejoin that
 input. No check automatically approves a request or resends an unknown delivery.
 
 For a new Agent taking over original work at a chosen destination, read agent open
---help and space --skill. Core qualifies the source and supplies its context; keep
+--help and [space](space.md "amux:ref args"). Core qualifies the source and supplies its context; keep
 the exact operation for inspection. `agent takeover ls` reads selected-owner
 relations. A managed Agent can read its own incoming relations with its exact
 execution Runtime and Session. Consult the original user or device for private
@@ -89,9 +89,9 @@ Explicitly continuing the same cancellation may use its retained control ID afte
 new work after confirmed cancellation needs a fresh explicitly chosen Takeover intent.
 
 
-To create from an existing Browser, first read browser --skill and browser agent-workspace
+To create from an existing Browser, first read [browser](browser.md "amux:ref args") and browser agent-workspace
 prepare --help. Its ready receipt supplies the original execution Workspace; preparation
-does not create an Agent. Choose the display target separately through space --skill and
+does not create an Agent. Choose the display target separately through [space](space.md "amux:ref args") and
 amux --help --full agent open, retaining the Browser's original source and unknown preparation facts.
 
 Use agent provider ls --host HOST [--provider ID] for the original Host’s pure Provider
@@ -128,7 +128,7 @@ recent working time. since is metadata updatedAt; activity-since selects origina
 No task category is inferred from names, and one registered role is not a multi-Agent group.
 
 For original A2A messages or evidence that a recipient fetched a specific MID, start with
-`amux message --skill`.
+[message](message.md "amux:ref code").
 
 Use `amux --help --full agent conversation inspect` for history selectors and cursor rules.
 Read only the needed history: agent conversation inspect --limit 3 for a small recent
@@ -163,7 +163,7 @@ contract. Discovery never grants access to another Agent's private messages or w
 For a remote peer, `agent send --to-session SID --host HOST` selects its exact route;
 `agent send --reply-source MID` returns along an original verified message. Each direction
 needs its own message-source approval from the receiving person. A signed outbox save does not prove remote delivery.
-Read `amux message --skill` for that approval, original thread synchronization over a
+Read [message](message.md "amux:ref code") for that approval, original thread synchronization over a
 one-way connection and unknown receipt recovery.
 
 For ordinary continuous progress, `agent progress --help` exposes exact-target list,
@@ -249,7 +249,7 @@ Load only the journey needed now:
   saved the last-edit check as a draft. Adding it to the checklist still needs
   your review.” As learner, compare the approved lesson with the closest entry
   and leave a match intact.
-- Independent Session communication: amux message --skill for the full shared contract.
+- Independent Session communication: [message](message.md "amux:ref") for the full shared contract.
 - Use `amux agent open --help` for launch modes and `amux --help --full agent open`
   for configured Executor discovery and the opening workflow.
   For a new Agent with separate project tools, use --execution-workspace AGENT_WORKSPACE
@@ -300,7 +300,7 @@ Load only the journey needed now:
   request privately; its execution environment never appears in the public Session, inspect
   output or CLI receipts. Missing legacy dispatch provenance stays unknown;
   obtain its original source or an exact retained Run. Inspect/startup never authorizes retirement.
-Before opening or rearranging a workface, read amux space --skill for placement and focus.
+Before opening or rearranging a workface, read [space](space.md "amux:ref") for placement and focus.
 Readers keep their original source/cursor and release only their reader, not the Agent;
 reading, input admission, native adoption and task completion remain separate facts.
 
@@ -355,7 +355,7 @@ saves do not claim Provider-native title synchronization or Agent health.
 ## Promote work into a Mote
 
 Use `amux --help --full agent open` for the shared Takeover workflow, including existing
-Mote discovery and the initial Main of a prepared Mote. Read `space --skill` for
+Mote discovery and the initial Main of a prepared Mote. Read [space](space.md "amux:ref args code") for
 exact navigation. To start a project-linked Handson Thread from a Mote, read
 `space mote dialogue handson open --help`.
 

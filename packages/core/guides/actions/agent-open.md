@@ -3,7 +3,7 @@
 <!-- amux:content -->
 Agent-first workflow:
 1. Inspect Project resources and the intended Space separately with app snapshot and space inspect.
-2. Choose a split or a new Tab with the placement playbook in amux space --skill. For a new Tab
+2. Choose a split or a new Tab with the placement playbook in [space](../modules/space.md "amux:ref"). For a new Tab
    in an existing Zone, use agent open --zone ZONE --new-tab --executor EXECUTOR --prompt TASK.
 3. To create a Zone, supply --project PROJECT --space SPACE --new-zone and either
    --worktree --path PATH (--branch BRANCH|--new-branch BRANCH) or --directory PATH.
@@ -18,7 +18,7 @@ Agent-first workflow:
 5. Use agent inspect, agent output and agent send for follow-up. Delivery is not completed work.
 6. After a lost Agent creation/move reply, read space inspect --operation-id ID.
    For File open, retain the original resource and inspect its actual File Regions as
-   amux space --skill describes. An unknown original operation stays unconfirmed; do not blindly repeat.
+   [space](../modules/space.md "amux:ref") describes. An unknown original operation stays unconfirmed; do not blindly repeat.
 
 On a Source that reports `contracts.localDerivation:1` in `agent open describe`,
 use `agent open --fork-from SID --fork-source FILE|-` with an existing local
@@ -59,7 +59,7 @@ existing work and original requests. Core derives promotion, transfer or
 ordinary takeover from original organization identities. Unknown organization remains
 unknown, and a category display selector does not hide its Zone's Mote membership.
 For an Agent Promotion, use `topic ls --motes new-targets` to find Mote candidates.
-See `topic --skill` for archive observations and incomplete results. Retain the exact
+See [topic](../modules/topic.md "amux:ref args code") for archive observations and incomplete results. Retain the exact
 address for the authorized submission. A candidate can change before
 admission. If archive is confirmed first, restore the original Mote or choose a
 different one. If Core already admitted the original request, archive preserves
@@ -108,12 +108,12 @@ Creation remains no-input. Only after the original setup confirms binding does e
 space mote dialogue setup advance submit those retained intents through Core Main input.
 Inspect is read-only; a route alone does not prove sending. Keep the canonical original
 input key and unknown outcome across navigation or restart; never start another Agent or
-mint another Query to repair an observation. Use amux mote --skill for the complete contract.
+mint another Query to repair an observation. Use [mote](../modules/mote.md "amux:ref") for the complete contract.
 
 space mv moves a presentation and leaves the original execution cwd/Host/Session/Run intact.
 Default Agent/File opens and presentation changes keep background navigation and eligible input.
 space focus and goal focus navigate exact objects; app focus selects a Surface or reveals one
-exact Agent in the Focus list, as amux app --skill describes. Selection, presentation and actual
+exact Agent in the Focus list, as [app](../modules/app.md "amux:ref") describes. Selection, presentation and actual
 caret eligibility are separate facts. Never stop a healthy Run to repair an observation or
 handshake. Reader cancellation only detaches that reader.
 

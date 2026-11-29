@@ -13,7 +13,7 @@ The original scheduler resumes a known unsubmitted input when the previous turn 
 the original authorization is still current. Repeating the same continuation Start only reads
 the saved state or receipt and preserves pauses. Keep the original operation when delivery is unknown.
 
-As Supervisor, follow **Reconcile existing work** in `amux goal --skill` on the first
+As Supervisor, follow **Reconcile existing work** in [goal](../modules/goal.md "amux:ref code") on the first
 input and each continuation. Check original deliveries even for Tickets with zero
 attempts. Collect, review and arrange rework before adding distinct uncovered work
 within the current criteria. For a result check, verify the named criteria once

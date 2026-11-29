@@ -9,7 +9,7 @@
    Use notebook graph --help to choose a Notebook or all-catalog scope. Check coverage and
    per-file revisions: partial results do not prove missing links. A shared include points
    to one independent Markdown file; edit that exact original to change all its uses.
-3. Read amux file --skill, then file read --help and file write --help. Read the original
+3. Read [file](../modules/file.md "amux:ref"), then file read --help and file write --help. Read the original
    file and keep its complete returned resource and revision. Save edited Markdown through
    file write; for concurrent Note edits, retain the exact base body and original operation ID
    as described by that leaf help. Preserve stable IDs and later unsaved drafts. No page

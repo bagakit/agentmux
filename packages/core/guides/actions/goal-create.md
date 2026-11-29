@@ -17,4 +17,4 @@ Use `--content-refs JSON` on create or update to record exact
 Goal, use `goal update --expected-updated-at MS` from the original read. Read that
 Goal again after a conflict or uncertain update.
 Read the saved Goal using its returned link and `goal inspect --link URL`. For subsequent
-edits and plans use `goal --skill`. To request a dedicated discussion, read `goal discuss --help`.
+edits and plans use [goal](../modules/goal.md "amux:ref args code"). To request a dedicated discussion, read `goal discuss --help`.

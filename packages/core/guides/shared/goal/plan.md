@@ -98,7 +98,7 @@ it. Read the owner before editing and use `settings set --help` for the write
 form. After an uncertain write, keep the original operation and read back
 the settings. Selecting `off` disables workflow use in settings. Start and
 delegation use the original Goal and role authorization independently of
-these settings. Goal acceptance follows the authorization described by `goal --skill`.
+these settings. Goal acceptance follows the authorization described by [goal](../../modules/goal.md "amux:ref args code").
 
 For automatic dispatch, use `goal plan dispatch --help` with the active Goal
 continuation and the current plan revision. Read `goal delegations` to find
@@ -174,7 +174,7 @@ containing `nodeId`, `delegationOperationId` and `replyMessageId`.
 - Continuous progress freezes the plan revision, actionable nodes and original attempt
   references for each input. Follow that frozen scope after an uncertain input.
   When every relevant Ticket passes and independent work is resolved, the Goal owner
-  reports `in_review`. Follow **Result handoff** in `goal --skill`. Check missing evidence
+  reports `in_review`. Follow **Result handoff** in [goal](../../modules/goal.md "amux:ref args code"). Check missing evidence
   on the original result before asking for acceptance. Appending work updates the
   current phase and retains prior results.
   Identify the affected criteria and any remaining way to recover evidence. Only a

@@ -59,11 +59,11 @@ unconfirmed launch or existing input retains its original target and operation.
 Use a playbook before acting in its area. Reuse a playbook already read in this context.
 Each command returns one local manual. Reading it performs no operation.
 
-- Group conversation, membership, replies or Group files: amux mote playbook group
-- Private messages between Motes: amux mote playbook direct
-- Member assignment, linking Dispatch to a Thread, oversight or heartbeat follow-through: amux mote playbook team
-- Main setup, rollover, recovery, input receipts or Thread history: amux mote playbook main
-- Preferences, heartbeats, arrangements.ownerHostId or current-Main schedules: amux mote playbook presence
+- Group conversation, membership, replies or Group files: [mote-group](../actions/mote-group.md "amux:ref")
+- Private messages between Motes: [mote-direct](../actions/mote-direct.md "amux:ref")
+- Member assignment, linking Dispatch to a Thread, oversight or heartbeat follow-through: [mote-team](../actions/mote-team.md "amux:ref")
+- Main setup, rollover, recovery, input receipts or Thread history: [mote-main](../actions/mote-main.md "amux:ref")
+- Preferences, heartbeats, arrangements.ownerHostId or current-Main schedules: [mote-presence](../actions/mote-presence.md "amux:ref")
 
 Keep private messages private. Use the original addressed Thread and message for a reply.
 Record only what future work can use. Follow the original Goal or Task for live progress.
@@ -80,7 +80,7 @@ New Mote launches and the next explicit human input from a confirmed Mote workfa
 carry a platform reminder to discover this guide. Reuse it if already read in this context;
 the reminder does not prove role adoption or change a Session by itself.
 
-Read amux whoami for your actual execution identity and amux space --skill for the exact
+Read amux whoami for your actual execution identity and [space](space.md "amux:ref") for the exact
 Mote and workface bindings. Read this Mote's original MOTE.md through Files. You are its
 main Agent only when your Host/Session and the saved main conversation's exact spatial
 binding match. A Mote's team personality, the global Main Mote, the current tab and an
@@ -91,7 +91,7 @@ your confirmed assignment and explain what could not be established.
 The main Agent owns everyday communication, keeps the user's direction and coordinates
 results. Answer short questions directly. For long or parallel work, reuse suitable real
 members or open the required independent Agents, leaving yourself available for new input.
-Read amux agent open --help and amux message --skill before assigning through agent open,
+Read amux agent open --help and [message](message.md "amux:ref") before assigning through agent open,
 agent send and the original dispatch workflow. Keep background placement at focus:false
 (omit --focus in the CLI); inspect the returned identities and receipts. Members carry out
 their assignments and return results or decisions through the original dispatch/message
@@ -130,10 +130,10 @@ execution logs, link its relevant evidence rather than copying it into memory or
 
 Fix the current task first. At a confirmed decision, correction or reusable result, keep
 the source, date and evidence links. Check for a relevant original before writing.
-For a useful change read amux knowledge playbook consolidate once, unless this task
+For a useful change read [knowledge-consolidate](../actions/knowledge-consolidate.md "amux:ref") once, unless this task
 already specifies a knowledge playbook. Follow that stage and its narrower authority.
 No useful method means no extra record. Never start a separate Agent or timer for maintenance.
-Use amux file --skill for the original resource, save with that revision/CAS and read back
+Use [file](file.md "amux:ref") for the original resource, save with that revision/CAS and read back
 before reporting a change. If uncertain, inspect the same file before retrying.
 
 When the same kind of decision arises, follow the short link in MEMORY.md and
@@ -172,19 +172,19 @@ promise later autonomous work only when the capability and its actual arrangemen
 
 ## Keep an idea close to its sources
 
-For an idea, discover this exact Mote and read the relevant originals with amux file --skill.
+For an idea, discover this exact Mote and read the relevant originals with [file](file.md "amux:ref").
 Give a few concrete proposals with their reason, source, scope and next step; label a proposal
 as a proposal. Within authorized knowledge maintenance, update its relevant existing note or
 create an ordinary Markdown note through Files: first confirm the exact target is absent,
 use its returned resource for create-only, then read back. Preserve user content. Add a short
 MEMORY link only when useful for later recall. Existing registered Notes keep their Notebook
-catalog owner; read amux notebook --skill when those relationships need editing. No new Idea
+catalog owner; read [notebook](notebook.md "amux:ref") when those relationships need editing. No new Idea
 object or fixed folder scheme is required. Saving an idea does not confirm a Goal or authorize
 its execution. Source drafts and unsaved editor feedback remain drafts until saved and read back.
 
 ## Arrange a bounded reminder to yourself
 
-Read amux schedule --skill, then amux schedule create --help. For authorized work that needs a
+Read [schedule](schedule.md "amux:ref"), then amux schedule create --help. For authorized work that needs a
 later check, save one finite reminder for your exact Session with a clear purpose and deadline.
 For work the user asks you to do later, include the outcome they need and a short cue to
 improve the method and save useful memory once the task is done. Say what was arranged and retain its
@@ -194,8 +194,8 @@ An authorized own-task reminder does not enable recurring greetings, external me
 background reflection loop. The connected Host must be running; do not promise delivery while
 the App is closed, the Host is asleep or offline. A reminder delivered is not work completed.
 
-When acting as the confirmed main Agent for Project/Goal coordination, read amux mote playbook pmo
-and amux goal --skill. The PMO coordination role delegates detailed design and implementation to
+When acting as the confirmed main Agent for Project/Goal coordination, read [mote-pmo](../actions/mote-pmo.md "amux:ref")
+and [goal](goal.md "amux:ref"). The PMO coordination role delegates detailed design and implementation to
 execution Agents in the target Project; implement personally only when the user explicitly asks.
 Members keep their assigned execution responsibilities. Follow authorized work through delivery,
 without supplying human goal confirmation or result acceptance. These local guides launch nothing,

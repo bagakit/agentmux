@@ -130,7 +130,7 @@ a plain directory or a Topic/Mote workface. One Session may have several display
 use IDs verbatim and never infer identity from a name, cwd or the first display position.
 
 For an Agent created from an existing Browser, browser agent-workspace prepare supplies
-the execution Workspace through the original Browser/Host owners. Read browser --skill
+the execution Workspace through the original Browser/Host owners. Read [browser](browser.md "amux:ref args")
 for its preparation and ready receipt; it creates no Zone, Agent or Run. Choose a display
 destination here separately, without replacing that execution resource with a view location.
 
@@ -438,7 +438,7 @@ default pages still belong through their own creation intent. Read and repair th
 reference after an unknown save; do not reopen the Browser or overwrite unobserved members.
 
 A Host's home workface opens from its exact homeDirectory, read with settings hosts home
---host HOST; amux settings --skill owns that read. Retain the returned Host/path and never
+--host HOST; [settings](settings.md "amux:ref") owns that read. Retain the returned Host/path and never
 expand a remote ~ with local environment facts. Opening an existing home reuses its durable
 Folder/Zone/Tab work and does not change any Session cwd or create an Agent.
 
