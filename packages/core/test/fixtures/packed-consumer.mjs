@@ -245,6 +245,19 @@ function codexPayloadBytes(prompt) {
   return Buffer.byteLength(`\u001b[200~${prompt}\u001b[201~`)
 }
 
+function assertTerminalPhases(submission, operationId, plan, startByte) {
+  const payloadEnd = startByte + Buffer.byteLength(plan.payload)
+  const submitEnd = payloadEnd + Buffer.byteLength(plan.submit)
+  assert.equal(submission.submissionId, operationId)
+  assert.ok(submission.payload.operationId && submission.submit.operationId)
+  assert.notEqual(submission.payload.operationId, submission.submit.operationId)
+  assert.equal(submission.payload.acknowledged, true)
+  assert.deepEqual(submission.payload.inputByteRange, { startByte, endByte: payloadEnd })
+  assert.equal(submission.submit.acknowledged, true)
+  assert.deepEqual(submission.submit.inputByteRange, { startByte: payloadEnd, endByte: submitEnd })
+  return submitEnd
+}
+
 async function assertUnverifiedTerminalSubmission(client, session, operationId, prompt) {
   const before = await client.statusAgent(session.agentSessionId)
   const plan = client.providers.get('codex').planPromptInput(prompt)
@@ -254,23 +267,14 @@ async function assertUnverifiedTerminalSubmission(client, session, operationId, 
     agentSessionId: session.agentSessionId, operationId, prompt
   })
   const after = await client.statusAgent(session.agentSessionId)
-  const payloadEnd = before.run.acceptedInputBytes + Buffer.byteLength(plan.payload)
-  const submitEnd = payloadEnd + Buffer.byteLength(plan.submit)
   assert.equal(after.run.runId, before.run.runId)
   assert.equal(after.run.pid, before.run.pid)
   assert.equal(after.run.state, 'running')
-  assert.equal(after.run.acceptedInputBytes, submitEnd)
 
   const persisted = (await new AgentMuxFileAgentSessionStore().load()).find(item => item.agentSessionId === session.agentSessionId)
   assert.deepEqual(persisted.run, session.run)
   const submission = persisted.terminalPromptSubmission
-  assert.equal(submission.submissionId, operationId)
-  assert.ok(submission.payload.operationId && submission.submit.operationId)
-  assert.notEqual(submission.payload.operationId, submission.submit.operationId)
-  assert.equal(submission.payload.acknowledged, true)
-  assert.deepEqual(submission.payload.inputByteRange, { startByte: before.run.acceptedInputBytes, endByte: payloadEnd })
-  assert.equal(submission.submit.acknowledged, true)
-  assert.deepEqual(submission.submit.inputByteRange, { startByte: payloadEnd, endByte: submitEnd })
+  assert.equal(after.run.acceptedInputBytes, assertTerminalPhases(submission, operationId, plan, before.run.acceptedInputBytes))
   const original = await client.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: session.agentSessionId,
     expectedRun: session.run, submissionId: operationId })
   assert.deepEqual(original?.run, session.run)
@@ -1518,14 +1522,45 @@ const firstNativeReadiness = await waitFor('first native Stop readiness', () => 
     ? readiness
     : null
 })
+// A native Stop can reach its Hook owner before the other client commits the
+// input receipt. Observe the Stop independently, then read the original operation.
+async function assertHookReceipt({ operationId, prompt }, previousStop, nextStop, startByte) {
+  const { agentSessionId, run } = staleHookSession
+  const key = { kind: 'prompt', agentSessionId, expectedRun: run, submissionId: operationId }
+  const record = await staleHookOwner.inspectAgentPromptSubmission(key)
+  assert.equal(record?.agentSessionId, agentSessionId)
+  assert.equal(record.admission.submissionId, operationId)
+  assert.deepEqual(record.run, run)
+  assert.deepEqual(record.admission.inputKey, key)
+  assert.equal(record.admission.acknowledged, true)
+  assert.equal(record.admission.intent.prompt, prompt)
+  const plan = staleHookOwner.providers.get('codex').planPromptInput(prompt)
+  assert.equal(plan.kind, 'render-then-submit')
+  const phases = record.terminalPromptSubmission
+  assert.deepEqual(phases.run, run)
+  assert.equal(phases.readinessEvidence.id, previousStop.id)
+  assert.equal(record.admission.operationId, phases.payload.operationId)
+  const endByte = assertTerminalPhases(phases, operationId, plan, startByte)
+
+  const refreshed = await staleHookOwner.refreshAgentSession(agentSessionId, run)
+  assert.deepEqual(refreshed.run, run)
+  assert.equal(refreshed.terminalPromptReadiness.id, nextStop.id)
+  assert.deepEqual(refreshed.terminalPromptSubmission, phases)
+  assert.deepEqual(staleHookOwner.agentSession(agentSessionId).terminalPromptSubmission, phases)
+  return endByte
+}
+
 const staleHookContender = await connectLocalAgentMux()
+const hookBefore = (await staleHookContender.statusAgent(staleHookSession.agentSessionId)).run
+assert.equal(hookBefore.runId, staleHookSession.run.runId)
 const packedPromptCondition13 = agentPromptCondition(staleHookContender.agentSession(staleHookSession.agentSessionId))
-await staleHookContender.submitAgentPrompt({
-    ...packedPromptCondition13, execution: 'immediate',
+const firstHookInput = {
+  ...packedPromptCondition13, execution: 'immediate',
   agentSessionId: staleHookSession.agentSessionId,
   operationId: 'packed-stale-hook-owner-submit',
   prompt: 'cross-client-hook'
-})
+}
+await staleHookContender.submitAgentPrompt(firstHookInput)
 const secondNativeReadiness = await waitFor('stale Hook owner adopts next native Stop', () => {
   const readiness = staleHookOwner.agentSession(staleHookSession.agentSessionId)
     .terminalPromptReadiness
@@ -1542,18 +1577,15 @@ assert.equal(
   staleHookOutput.match(/codex-submit:cross-client-hook:accepted/gu)?.length ?? 0,
   1
 )
-assert.equal(
-  staleHookOwner.agentSession(staleHookSession.agentSessionId)
-    .terminalPromptSubmission?.submit.acknowledged,
-  true
-)
+const firstHookEnd = await assertHookReceipt(firstHookInput, firstNativeReadiness, secondNativeReadiness, hookBefore.acceptedInputBytes)
 const packedPromptCondition14 = agentPromptCondition(staleHookContender.agentSession(staleHookSession.agentSessionId))
-await staleHookContender.submitAgentPrompt({
-    ...packedPromptCondition14, execution: 'immediate',
+const secondHookInput = {
+  ...packedPromptCondition14, execution: 'immediate',
   agentSessionId: staleHookSession.agentSessionId,
   operationId: 'packed-stale-hook-contender-second-submit',
   prompt: 'cross-client-hook-second'
-})
+}
+await staleHookContender.submitAgentPrompt(secondHookInput)
 const thirdNativeReadiness = await waitFor('long-lived contender observes the next Stop', () => {
   const readiness = staleHookOwner.agentSession(staleHookSession.agentSessionId)
     .terminalPromptReadiness
@@ -1570,11 +1602,17 @@ assert.equal(
   staleHookFinalOutput.match(/codex-submit:cross-client-hook-second:accepted/gu)?.length ?? 0,
   1
 )
-assert.equal(
-  staleHookOwner.agentSession(staleHookSession.agentSessionId)
-    .terminalPromptSubmission?.submit.acknowledged,
-  true
-)
+const secondHookEnd = await assertHookReceipt(secondHookInput, secondNativeReadiness, thirdNativeReadiness, firstHookEnd)
+const hookAfter = (await staleHookContender.statusAgent(staleHookSession.agentSessionId)).run
+assert.equal(hookAfter.runId, hookBefore.runId)
+assert.equal(hookAfter.pid, hookBefore.pid)
+assert.equal(hookAfter.acceptedInputBytes, secondHookEnd)
+const hookRecord = join(nativeRecordEnv.AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY, `rollout-${staleHookSession.agentSessionId}.jsonl`)
+const hookInputs = readFileSync(hookRecord, 'utf8').trimEnd().split('\n')
+  .map(line => JSON.parse(line))
+  .filter(row => row.type === 'response_item' && row.payload.role === 'user')
+  .map(row => row.payload.content)
+assert.deepEqual(hookInputs, [firstHookInput, secondHookInput].map(({ prompt }) => [{ type: 'input_text', text: prompt }]))
 await staleHookContender.dispose()
 await staleHookOwner.stopAgent(staleHookSession.agentSessionId, staleHookSession.run)
 await staleHookOwner.dispose()
