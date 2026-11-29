@@ -6,10 +6,11 @@ import { api } from './api'
 type DraftSnapshot = {
   answers: ReadonlyMap<string, AgentMuxQuestionAnswer>
   changedVersion: boolean
+  restored: boolean
   issue: 'read' | 'write' | null
 }
 
-const empty: DraftSnapshot = { answers: new Map(), changedVersion: false, issue: null }
+const empty: DraftSnapshot = { answers: new Map(), changedVersion: false, restored: false, issue: null }
 const entries = new Map<string, AttentionQuestionDraftEntry>()
 const dirtyEntries = new Set<AttentionQuestionDraftEntry>()
 const emptySnapshot = () => empty
@@ -57,7 +58,10 @@ class AttentionQuestionDraftEntry {
       try {
         const { answers, changedVersion } = await api.ui.readAttentionQuestionDraft(this.owner)
         this.loaded = true
-        this.publish({ answers: this.mergedAnswers(answers), changedVersion, issue: null })
+        // A local edit can win the race with the initial read. Only describe answers actually restored.
+        const restored = answers.some(answer => !this.edits.has(answer.questionId) &&
+          (answer.optionId !== undefined || Boolean(answer.text)))
+        this.publish({ answers: this.mergedAnswers(answers), changedVersion, restored, issue: null })
       } catch (error) {
         this.publish({ ...this.snapshot, issue: 'read' })
         throw error
@@ -70,7 +74,7 @@ class AttentionQuestionDraftEntry {
   edit = (answer: AgentMuxQuestionAnswer) => {
     this.edits.set(answer.questionId, answer)
     dirtyEntries.add(this)
-    this.publish({ ...this.snapshot, answers: new Map(this.snapshot.answers).set(answer.questionId, answer) })
+    this.publish({ ...this.snapshot, restored: false, answers: new Map(this.snapshot.answers).set(answer.questionId, answer) })
     if (!this.timer && !this.writing && !this.snapshot.issue) {
       this.timer = setTimeout(() => { void this.flush().catch(() => {}) }, 180)
     }

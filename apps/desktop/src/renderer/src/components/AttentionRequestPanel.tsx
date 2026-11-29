@@ -2,7 +2,7 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { AgentMuxInteractionRequest, AgentMuxInteractionResponse } from '@agentmux/core'
 import { agentInteractionRequestsMatch } from '@agentmux/core/agent-interaction-state'
 import { useAppStore } from '../store'
@@ -48,6 +48,53 @@ function interactionRunId(
   return request.evidence?.run?.runId ?? runIdFor(session)
 }
 
+/** Context is read-only. A local draft is never an operation receipt. */
+function RequestContext({ session, request, restored, changedVersion }: {
+  session: Extract<SessionSnapshot, { kind: 'agent' }>
+  request: AgentMuxInteractionRequest
+  restored: boolean
+  changedVersion: boolean
+}) {
+  const { control } = session
+  if (control.hostId !== session.hostId || request.agentSessionId !== control.agentSessionId ||
+      request.evidence.run?.runId !== control.run.runId) return null
+
+  let summary: string
+  let source: string
+  let operation: string | undefined
+  if (request.kind === 'question') {
+    if (!restored && !changedVersion) return null
+    summary = changedVersion ? 'This question changed. Earlier answers are kept.' : 'Draft restored from this device'
+    source = changedVersion ? 'Local draft for another version' : 'Local draft for these questions'
+  } else {
+    const hook = request.permissionHook
+    const response = hook?.response
+    if (request.evidence.source !== 'native-hook' || !hook || hook.receiptId !== request.evidence.hookReceiptId ||
+        !response || response.value.requestId !== request.id) return null
+    const decision = response.value.decision
+    const choice = decision.outcome === 'selected'
+      ? request.options.find(option => option.id === decision.optionId)?.label : 'No decision'
+    if (!choice) return null
+    const status = response.delivery === 'connection-written' ? 'Returned to hook · adoption unknown'
+      : response.delivery === 'saved' ? 'Saved · delivery unconfirmed' : 'Delivery unknown'
+    summary = 'Hook response · ' + choice + ' · ' + status
+    source = 'Native hook · ' + hook.receiptId
+    operation = response.operationId
+  }
+
+  return <details className="attention-request-panel__context">
+    <summary>{summary}</summary>
+    <dl>
+      <dt>Source</dt><dd>{source}</dd>
+      <dt>Host</dt><dd>{control.hostId}</dd>
+      <dt>Session</dt><dd>{control.agentSessionId}</dd>
+      <dt>Run</dt><dd>{control.run.runId}</dd>
+      <dt>Request</dt><dd>{request.id}</dd>
+      {operation ? <><dt>Operation</dt><dd>{operation}</dd></> : null}
+    </dl>
+  </details>
+}
+
 /**
  * The in-place answer surface for one Core-owned request.
  *
@@ -72,6 +119,8 @@ export function AttentionRequestPanel({
   const openerRef = useRef<HTMLElement | null>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const [activeSessionId, setActiveSessionId] = useState(sessionId)
+  const requestBodyId = useId()
+  const [later, setLater] = useState<SubmittedInteraction | null>(null)
   const [submitted, setSubmitted] = useState<SubmittedInteraction | null>(null)
   const submittedRef = useRef<SubmittedInteraction | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -98,6 +147,11 @@ export function AttentionRequestPanel({
   const sameTarget = useMemo(() => request === requestTarget ||
     Boolean(request && requestTarget && agentInteractionRequestsMatch(request, requestTarget)), [request, requestTarget])
   if (!sameTarget) setRequestTarget(request)
+  // Keep the form mounted for this exact request only. A new request must open even with identical text.
+  const failed = session?.kind === 'agent' && session.status.state === 'error'
+  const deferred = !failed && later !== null && later.request === requestTarget && session?.kind === 'agent' &&
+    later.hostId === session.hostId && later.runId === runIdFor(session)
+  if (later && !deferred) setLater(null)
 
   // The parent owns whether the panel is mounted. Keep the initial opener so closing the panel
   // returns focus to the Review here control instead of leaving it on a detached node.
@@ -121,7 +175,6 @@ export function AttentionRequestPanel({
 
   // Observe the existing semantic event owner only while this failed Session is being reviewed.
   // Its dispatcher excludes terminal bytes. Absence or a fulfilled stop promise is not retirement.
-  const failed = session?.kind === 'agent' && session.status.state === 'error'
   useEffect(() => {
     if (!failed) return
     return api.sessions.onEvent((event) => {
@@ -323,33 +376,46 @@ export function AttentionRequestPanel({
   const submitting = submitted !== null
   const resolved = !needsYou(session)
   const failureTitle = canCloseFailure(session) ? 'Failed Session' : 'Session attention'
-  const requestCard = request ? (
-    <AgentInteractionCard
-      key={questionDraft.key ?? JSON.stringify([session.hostId, session.id, session.control.run.runId, request.id])}
-      request={request}
-      questionDraft={questionDraft.entry && { answers: questionDraft.answers, onAnswer: questionDraft.entry.edit }}
-      sourceNotice={questionDraft.issue ? <>
-        {questionDraft.issue === 'read' ? 'Couldn’t read the saved answers. Your current edits are kept.'
-          : 'Couldn’t save these answers. Your current edits are kept.'}{' '}
-        <Button type="button" onClick={() => void questionDraft.entry?.flush().catch(() => {})}>Retry draft</Button>
-      </> : questionDraft.changedVersion ? 'This question changed. Review the current form. Earlier answers are kept.' : undefined}
-      responseUnavailableReason={session.interactionResponseUnavailableReason}
-      onOpenTerminal={() => {
-        // Same handoff as the Session's own card, after navigating to the Region it selected.
-        if (selectSession(session.id)) useAppStore.getState().openSessionTerminal(session.id, useAppStore.getState().workbenchSpaceSelection?.regionId)
-      }}
-      // Same terms as the Session's own card: a request from an earlier Run stays readable but cannot be answered.
-      disabled={session.processState !== 'running' || session.status.state === 'disconnected' || submitting ||
-        Boolean(request.evidence.run && request.evidence.run.runId !== runIdFor(session))}
-      onInspect={operationId => useAppStore.getState().inspectInteraction(activeSessionId, operationId)}
-      onRespond={respond}
-    />
+  const showRequest = failed ? session.processState === 'running' : !caughtUp && !resolved
+  const requestCard = request && showRequest ? (
+    <>
+      {deferred ? <p className="attention-request-panel__later" role="status">
+        {request.kind === 'permission' ? request.title : request.questions[0]?.prompt || request.questions[0]?.title}
+      </p> : null}
+      <div id={requestBodyId} hidden={deferred}>
+        <RequestContext session={session} request={request} restored={questionDraft.restored} changedVersion={questionDraft.changedVersion} />
+        <AgentInteractionCard
+          key={questionDraft.key ?? JSON.stringify([session.hostId, session.id, session.control.run.runId, request.id])}
+          request={request}
+          questionDraft={questionDraft.entry && { answers: questionDraft.answers, onAnswer: questionDraft.entry.edit }}
+          sourceNotice={questionDraft.issue ? <>
+            {questionDraft.issue === 'read' ? 'Couldn’t read the saved answers. Your current edits are kept.'
+              : 'Couldn’t save these answers. Your current edits are kept.'}{' '}
+            <Button type="button" onClick={() => void questionDraft.entry?.flush().catch(() => {})}>Retry draft</Button>
+          </> : undefined}
+          responseUnavailableReason={session.interactionResponseUnavailableReason}
+          onOpenTerminal={() => {
+            // Same handoff as the Session's own card, after navigating to the Region it selected.
+            if (selectSession(session.id)) useAppStore.getState().openSessionTerminal(session.id, useAppStore.getState().workbenchSpaceSelection?.regionId)
+          }}
+          // Same terms as the Session's own card: a request from an earlier Run stays readable but cannot be answered.
+          disabled={session.processState !== 'running' || session.status.state === 'disconnected' || submitting ||
+            Boolean(request.evidence.run && request.evidence.run.runId !== runIdFor(session))}
+          onInspect={operationId => useAppStore.getState().inspectInteraction(activeSessionId, operationId)}
+          onRespond={respond}
+        />
+      </div>
+    </>
   ) : null
   return (
     <aside ref={panelRef} className="attention-request-panel" aria-label={`Request from ${session.label}`} tabIndex={-1} onKeyDown={handleKeyDown}>
       <header className="attention-request-panel__header">
         <div><span>{failed ? failureTitle : request ? 'Needs you' : 'No current request'}</span><strong>{session.label}</strong><small title={displayPath(session.workspacePath, session.hostId)}>{displayPath(session.workspacePath, session.hostId)}</small></div>
         <div className="attention-request-panel__actions">
+          {!failed && showRequest && requestTarget ? <Button type="button" aria-controls={requestBodyId} aria-expanded={!deferred}
+            onClick={() => setLater(deferred ? null : { hostId: session.hostId, request: requestTarget, runId: runIdFor(session) })}>
+            {deferred ? 'Resume review' : 'Review later'}
+          </Button> : null}
           <Button type="button" onClick={() => selectSession(session.id)}>Open Session</Button>
           <IconButton ref={closeButtonRef} type="button" aria-label="Close request" title="Close request" onClick={close}><ThemeActionCloseIcon size={14} /></IconButton>
         </div>
@@ -369,7 +435,6 @@ export function AttentionRequestPanel({
                 : session.processState === 'running' ? 'The Run is still alive. Open the Session to inspect the error; its input remains available.'
                   : 'The process state is not confirmed as exited. The Session and its work surface are kept.'}</div>
           {canCloseFailure(session) ? <Button type="button" className="attention-request-panel__next" disabled={failedClose?.phase === 'requesting'} onClick={() => void closeFailedSession()}>{failedClose?.phase === 'requesting' ? 'Closing…' : failedClose?.phase === 'unconfirmed' ? 'Retry closing failed Session' : 'Close failed Session'}</Button> : null}
-          {session.processState === 'running' ? requestCard : null}
         </>
       ) : caughtUp ? (
         <div className="attention-request-panel__empty" role="status" tabIndex={-1}>
@@ -377,11 +442,10 @@ export function AttentionRequestPanel({
         </div>
       ) : resolved ? (
         <div className="attention-request-panel__empty" role="status">No current request. This view follows the same Core facts as the Session.</div>
-      ) : request ? (
-        requestCard
-      ) : (
+      ) : !request ? (
         <div className="attention-request-panel__empty" role="status">This Session needs attention, but Core has not exposed a typed request. Open the Session to inspect it.</div>
-      )}
+      ) : null}
+      {requestCard}
       {caughtUp ? <Button type="button" className="attention-request-panel__next" onClick={close}><ThemeNavigationForwardIcon size={12} /> Return to Agents</Button> : null}
     </aside>
   )
