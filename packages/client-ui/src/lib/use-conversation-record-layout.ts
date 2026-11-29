@@ -223,5 +223,5 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
     return () => viewport.removeEventListener('scroll', update)
   }, [held, reason, document, active, presentation?.pending, presentation?.watchSelection, presentation?.onRelease])
   useLayoutEffect(() => () => { if (presentation) presentation.controller.current = null }, [presentation?.controller])
-  return { ...accepted.frame, sequence: accepted.sequence, root, bodyWork, preserve, held: held || Boolean(presentation?.pending), reason: reason ?? (presentation?.pending ? pendingReason.current : null) }
+  return { ...accepted.frame, sequence: accepted.sequence, candidatePlacements: incoming, root, bodyWork, preserve, held: held || Boolean(presentation?.pending), reason: reason ?? (presentation?.pending ? pendingReason.current : null) }
 }

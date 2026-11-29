@@ -156,8 +156,9 @@ export const ConversationView = memo(function ConversationView({
   }
   const showReading = (!page || page.agentSessionId === sessionId) &&
     (describedRecords.length > 0 || Boolean(layout.outline?.length || insertions?.length) || projection.coverage.length > 0)
-  // An active reader can start without a DOM root. Subscribe when its section mounts.
-  const selection = useConversationReadingSelection(layout.root, frame, showReading && reading.active !== false, released => {
+  // Subscribe once the section mounts. Even a held candidate needs its own
+  // check, but updating a label at a fixed slot cannot displace an original.
+  const selection = useConversationReadingSelection(layout.root, layout.candidatePlacements, showReading && reading.active !== false, released => {
     if (released && !layout.held && readingGeometry?.following()) layout.bodyWork.restore(undefined, false)
     if (layout.held || (presentation?.watchSelection && !conversationSelectedRange(layout.root.current?.ownerDocument.defaultView?.getSelection()))) {
       presentation?.onRelease()
