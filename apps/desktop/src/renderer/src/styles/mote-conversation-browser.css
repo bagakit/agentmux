@@ -3,7 +3,7 @@
 .mote-conversation-browser [hidden] { display: none; }
 .mote-conversation-browser__list { min-width: 0; min-height: 0; overflow: auto; padding: var(--sp-2); }
 .mote-conversation-browser[data-layout="split"] > .mote-conversation-browser__list { border-inline-end: 1px solid var(--line-soft); }
-.mote-conversation-browser__list > ol { display: grid; align-content: start; gap: var(--sp-1); list-style: none; margin: 0; padding: 0; }
+.mote-conversation-browser__list > ol, .mote-conversation-browser__group > ol { display: grid; align-content: start; gap: var(--sp-1); list-style: none; margin: 0; padding: 0; }
 .mote-conversation-browser__list li { min-width: 0; }
 .mote-conversation-browser__choice, .mote-work-event__summary--focus { display: flex; width: 100%; border: 0; background: transparent; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
 .mote-conversation-browser__choice:hover, .mote-conversation-browser__choice[aria-current="page"],
@@ -47,7 +47,8 @@
   z-index: 1;
   background: var(--surface-1);
 }
-.mote-conversation-browser[data-list-first] .mote-conversation-browser__list > ol {
+.mote-conversation-browser[data-list-first] .mote-conversation-browser__list > ol,
+.mote-conversation-browser[data-list-first] .mote-conversation-browser__group > ol {
   gap: 0;
   max-inline-size: none;
   padding: 5px 12px;
@@ -73,4 +74,63 @@
 .mote-conversation-browser[data-list-first] .focus-task-list__mark:empty + .focus-task-list__copy .focus-task-list__title {
   font-size: var(--fs-body);
   font-weight: 570;
+}
+
+.mote-conversation-browser__group > h3 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4) 0;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  font-weight: 550;
+}
+.mote-conversation-browser__group > h3 > small {
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.mote-cooperation--threads .mote-conversation-browser[data-list-first] > .mote-conversation-browser__list {
+  padding-block-end: var(--sp-2);
+  scroll-padding-block-end: var(--sp-2);
+}
+.mote-cooperation--threads .mote-conversation-browser__list [data-focus-creation-tree] li + li { border-block-start: 0; }
+.mote-cooperation--threads .mote-thread-heading > button { flex: none; white-space: nowrap; }
+.mote-cooperation--threads .mote-thread-heading > .mote-cooperation__search { min-inline-size: 0; }
+.mote-cooperation--threads .mote-conversation-browser__choice :is(.focus-task-list__line, .focus-task-list__detail) {
+  max-inline-size: calc(42rem - var(--focus-creation-depth, 0) * var(--focus-creation-step, 0px));
+}
+.mote-cooperation--threads .focus-creation-references > button { align-items: center; gap: 5px; }
+.mote-cooperation--threads .focus-creation-references svg { flex: none; color: var(--text-3); }
+.mote-cooperation--threads .focus-creation-references .mote-internal-threads__reference-group {
+  flex: none;
+  color: var(--text-2);
+  font-size: inherit;
+}
+.mote-cooperation--threads .mote-internal-threads__reference-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mote-cooperation--threads .focus-creation-disclosure {
+  inset-block-start: 10px;
+  width: 18px;
+  height: 24px;
+  inset-inline-start: calc(var(--focus-creation-axis) - 9px);
+}
+.mote-cooperation--threads .mote-conversation-browser__choice:has(.focus-task-list__level) .mote-internal-threads__provenance {
+  padding-inline-start: 50px;
+}
+.mote-cooperation--threads .mote-internal-threads__provenance { padding-inline-start: 29px; }
+@container mote-thread-directory (max-width: 680px) {
+  .mote-conversation-browser__group > h3 { padding-inline: 12px; }
+}
+@container focus-task-rows (max-width: 399px) {
+  .mote-cooperation--threads .mote-internal-threads__provenance { padding-inline-start: 27px; }
+  .mote-cooperation--threads .mote-conversation-browser__choice:has(.focus-task-list__level) .mote-internal-threads__provenance {
+    padding-inline-start: 46px;
+  }
 }

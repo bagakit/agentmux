@@ -1,4 +1,3 @@
-import { Button } from '@agentmux/client-ui/components/Button'
 import { useMoteDialogueView } from '../lib/mote-dialogue-view'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { MoteNavigationPopover } from './MoteNavigationPopover'
@@ -23,13 +22,9 @@ import { MoteFirstCooperation } from './MoteFirstCooperation'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { openMoteMaterial } from '../lib/mote-materials-actions'
 import { resolveMoteDefaultConversation, moteDefaultCatalog, useMoteDefaultConversation } from '../lib/mote-quick-preferences'
-import { MoteConversationBrowser } from './MoteConversationBrowser'
-import { MoteThreadHeading } from './MoteThreadNavigation'
-import { FocusListLine } from './FocusListLine'
-import { FocusTaskListContent } from './FocusTaskListContent'
-import { agentContextForSession } from '../lib/focus-context'
-import { originalSessionNameMetadata } from '../lib/session-name-metadata'
-import { MoteSessionConversation } from './MoteSessionConversation'
+import { takeoverOrganization } from '@agentmux/core/agent-takeover'
+import { MoteInternalThreads } from './MoteInternalThreads'
+import { api } from '../lib/api'
 import '../styles/mote-cooperation.css'
 import { agentActivityRemainingMs } from '@agentmux/core/agent-status'
 import { observeAgentSession } from '../lib/agent-observation'
@@ -95,12 +90,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, presentati
   const sessions = useObservedAppStore('workbenchTab', active, consumer, useShallow(state => {
     return Object.fromEntries(members.map(member => [member.key, moteMemberSnapshot(member, facts.tabs, state.sessions)]))
   }))
-  const threadSessionIds = useMemo(() => Object.values(sessions).flatMap(session => session ? [session.id] : []), [sessions])
-  const threadConsumer = useMemo(() => ({ sessionIds: presentation === 'threads' && active ? threadSessionIds : [], navigation: false }),
-    [active, presentation, threadSessionIds])
-  const threadFacts = useObservedAppStore('workbenchTab', active, threadConsumer, useShallow(state => presentation === 'threads' && active ? {
-    names: state.agentNames, timelines: state.timelines, metadata: state.sessionNameMetadata
-  } : null))
+  const sourceTransportRuntime = useAppStore(state => presentation === 'threads' && active ? state.hostTransports?.[scope.workspace.hostId]?.runtimeId : undefined)
   const defaults = useMoteDefaultConversation(scope.topic, scope.workspace.id, active)
   const saved = scope.topic.quickMode?.status === 'saved' ? scope.topic.quickMode.defaults.conversation : undefined
   const dialogue = useMoteDialogueView()
@@ -245,9 +235,8 @@ export function MoteCooperation({ scope, active, reference, onSelect, presentati
   const attentionOnly = presentation === 'attention'
   const shown = attentionOnly ? attention : ordered.filter(member => !search || title(member).toLocaleLowerCase().includes(search))
   const popupTitle = attentionOnly ? '待你处理' : '切换对话'
-  const searchBox = <label className="mote-cooperation__search"><Search size={14} /><input aria-label={presentation === 'threads' ? '查找空间成员' : '查找对话'}
-    aria-description={presentation === 'threads' ? undefined : '仅查找这个 Mote 的成员对话'}
-    placeholder={presentation === 'threads' ? '查找空间成员…' : '查找成员对话…'} value={query} onChange={event => setQuery(event.target.value)} /></label>
+  const searchBox = <label className="mote-cooperation__search"><Search size={14} /><input aria-label="查找对话"
+    aria-description="仅查找这个 Mote 的成员对话" placeholder="查找成员对话…" value={query} onChange={event => setQuery(event.target.value)} /></label>
   const currentTitle = mainCurrent ? '主对话' : current ? title(current) : '对话'
   const mainMember = members.find(isPrimary), mainRequest = mainMember && requestFor(mainMember)
   const confirmedMain = roleConfirmed && !primaryIssue ? primaryResolution.conversation : undefined
@@ -296,45 +285,35 @@ export function MoteCooperation({ scope, active, reference, onSelect, presentati
     </div> : null
   const editDialog = editing ? <MoteQuickModeDialog scope={scope} reference={reference} onOpenPath={path => openMoteMaterial(scope, path, { reference })}
       onClose={() => setEditing(false)} returnFocus={() => trigger.current} /> : null
-  if (presentation === 'threads') {
-    const choices = ordered.map(member => {
-      const observed = sessions[member.key], request = requestFor(member)
-      let confirmed = observed
-      if (observed?.pendingInteraction && !request) {
-        const { pendingInteraction: _stale, ...session } = observed
-        confirmed = session
-      }
-      const context = confirmed && threadFacts ? agentContextForSession(
-        confirmed, threadFacts.timelines[confirmed.id], threadFacts.names[confirmed.id], undefined, scope.topic.id,
-        originalSessionNameMetadata(threadFacts.metadata, confirmed.control)?.promptTitle
-      ) : null
-      const discussionTitle = context?.nameSource === 'fallback' ? member.regions.find(region => region.title)?.title : null
-      const name = discussionTitle || context?.name || title(member)
-      const hostId = member.hostId ?? observed?.control.hostId
-      const takeover = observed?.creation?.takeover
-      const promotedHere = takeover?.nature === 'promotion' && takeover.destination.organization?.reference.spaceId === spaceId
-      const origin = promotedHere ? takeover.source.organization : null
-      const provenance = promotedHere
-        ? origin?.kind === 'project' ? `晋升接手 · 原项目 ${origin.title}` : '晋升接手'
-        : null
-      const relationship = [isPrimary(member) ? '最后确认的主 Agent' : null, provenance].filter(Boolean).join(' · ')
-      return { id: member.key, title: name,
-        row: <span data-mote-member={member.agentSessionId} data-member-host={hostId ?? ''}>
-          {context ? <FocusTaskListContent context={context} title={discussionTitle} visible={active} /> : <FocusListLine title={name} identity={<Team size={18} />}
-            supporting={<span className="focus-task-list__summary">状态未确认</span>} />}
-          {relationship ? <span className="focus-task-list__detail">{relationship}</span> : null}
-        </span>,
-        actions: member.locations.length === 1 ? <Button type="button" onClick={() => open(member.locations[0]!)}>在工作区打开</Button>
-          : <details className="mote-conversation-browser__locations"><summary>原工作位置</summary>{member.locations.map((location, index) => <Button type="button" key={JSON.stringify(location)} onClick={() => open(location)}>位置 {index + 1}</Button>)}{!member.locations.length ? <span>原位置未确认</span> : null}</details>,
-        conversation: (visible: boolean) => hostId ? <MoteSessionConversation hostId={hostId} agentSessionId={observed?.control.agentSessionId ?? member.agentSessionId} identity={'mote-member:' + member.key} active={visible} />
-          : <p className="mote-cooperation__issue" role="status">原会话的执行 Host 尚未确认。原引用与工作位置保留，可在原工作区继续。</p> }
+  const sourceRuntime = sourceLocator?.spaceId === spaceId ? sourceLocator.runtimeId : undefined
+  const routeConflict = sourceRuntime && sourceTransportRuntime && sourceRuntime !== sourceTransportRuntime
+  const [localOwner, setLocalOwner] = useState<{ identity: string; spaceId: string; runtimeId: string } | null>(null)
+  const localRuntime = localOwner?.identity === identity && localOwner.spaceId === spaceId ? localOwner.runtimeId : undefined
+  const runtimeId = routeConflict ? undefined : sourceRuntime ?? sourceTransportRuntime ?? localRuntime
+  const needsLocalOwner = presentation === 'threads' && active && scope.workspace.hostId === 'local' && Boolean(spaceId) &&
+    !spaces[0]?.issue && !runtimeId && !routeConflict && ordered.some(member => {
+      const creation = sessions[member.key]?.creation, takeover = creation?.takeover, destination = takeover?.destination.organization
+      return creation?.persistence !== 'unconfirmed' && takeover?.nature === 'promotion' && destination?.kind === 'mote' &&
+        destination.organizationId === scope.topic.id && destination.reference.spaceId === spaceId &&
+        destination.reference.runtimeId === takeover.destination.owner.runtimeId
     })
+  useEffect(() => {
+    if (!needsLocalOwner || !spaceId) return
+    let current = true
+    // Old placement records can be unobserved even when the member still has its creation receipt.
+    void api.spatial.owner().then(({ owner }) => {
+      if (current) setLocalOwner({ identity, spaceId, runtimeId: owner.runtimeId })
+    }, () => { /* The candidate remains readable with its promotion target unconfirmed. */ })
+    return () => { current = false }
+  }, [needsLocalOwner, identity, spaceId])
+  if (presentation === 'threads') {
+    const target = spaceId && runtimeId ? takeoverOrganization(spaces[0], runtimeId) : null
     return <section className="mote-cooperation mote-cooperation--threads" aria-label="其他 Agent 对话">
       {issue ? <p role="status">{issue}</p> : null}
       {scope.issue || !spaceId ? <p className="mote-cooperation__issue" role="status">原团队绑定尚未确认，显示最后确认的成员及其原对话。</p> : null}
-      <MoteConversationBrowser key={identity} choices={choices} active={active} listFirst
-        heading={<MoteThreadHeading title="内部会话">{ordered.length > 1 || query ? searchBox : null}{onOpenMain ? <Button type="button" onClick={onOpenMain}>打开主对话</Button> : null}</MoteThreadHeading>} query={search}
-        empty={<p className="mote-cooperation__empty">{members.length ? '没有匹配的对话。' : spaceId ? '这个 Mote 还没有其他 Agent。' : '成员来源尚未确认。'}</p>} />
+      <MoteInternalThreads key={identity} members={ordered} sessions={sessions} target={target} sourceHostId={scope.workspace.hostId}
+        sourceGraph={sourceGraph} topicId={scope.topic.id} spaceId={spaceId} active={active}
+        isPrimary={isPrimary} hasCurrentRequest={member => Boolean(requestFor(member))} onOpen={open} onOpenMain={onOpenMain} />
     </section>
   }
   if (attentionOnly && !needed && !expanded) return null

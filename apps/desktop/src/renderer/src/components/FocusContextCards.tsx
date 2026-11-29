@@ -20,13 +20,13 @@ import { FocusTopicLabel } from './FocusTopicLabel'
 import { FocusZoneFooter } from './FocusZoneFooter'
 import { FocusPlacementCard } from './FocusPlacementCard'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { focusCreationIndentLimit, type FocusAgentCreations, type FocusCreationRow } from '../lib/focus-agent-creations'
-import { FOCUS_BUCKET_PRESENTATION, FocusContextStatus } from './FocusContextState'
+import type { FocusAgentCreations, FocusCreationRow } from '../lib/focus-agent-creations'
+import { FocusContextStatus } from './FocusContextState'
+import { FocusCreationBranch, focusCreationRowAttributes } from './FocusCreationBranch'
 import { FocusCreationMarks } from './FocusCreationConnections'
 import { FocusCardAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 
-const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 const SelectedIcon = semanticIconComponent('control.checkbox-checked')
 const contextKey = (context: FocusContext) => JSON.stringify([context.hostId, context.id])
 
@@ -303,13 +303,14 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       : undefined
     const listCreationPorts = list && Boolean(creationRelatedKeys?.has(key) || (selected && creationRelatedKeys?.size))
     const listCreationMark = listCreationPorts || Boolean(createdBy && !branch?.depth && !branch?.childCount)
-    const branchStyle = list ? { minHeight: cardHeight, '--focus-creation-depth': Math.min(branch?.depth ?? 0, focusCreationIndentLimit) } as CSSProperties
+    const { style: placement, ...branchAttributes } = focusCreationRowAttributes(branch)
+    const branchStyle = list ? { ...placement, minHeight: cardHeight }
       : { display: 'flex', flexDirection: 'column', minHeight: `var(--focus-card-min-height, ${cardHeight}px)` } as CSSProperties
     const pinControl = pin && pinPlacement?.renderPin(pin)
     return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.kind === 'worktree' ? undefined : section.id} aria-label={`${section.kind === 'worktree' ? 'Zone' : 'Topic'} · ${section.name}`} data-focus-zone-section={section.kind === 'worktree' ? section.id : undefined}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
     <FocusCardSlot cardKey={key} register={register} className={selected ? 'focus-context-card is-selected' : 'focus-context-card'} style={shortcut ? undefined : branchStyle}
       data-focus-agent-pin={pin?.key} data-pin-mode={pin?.mode} data-search-active={isSearchActive || undefined}
-      data-focus-creation-depth={branch?.depth ? branch.depth : undefined} data-focus-creation-parent={branch?.childCount ? true : undefined}
+      {...branchAttributes}
       data-focus-card-body={full ? 'mounted' : 'pending'} data-focus-heat={focusContextHeat(context, visits ? focusContextVisit(context, visits) : undefined, Date.now())}
       data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
       data-focus-presentation-session={context.id} data-focus-agent-selected={primary && selected ? 'true' : undefined}
@@ -340,17 +341,8 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
                 </span>
               </span>}
           </button>}
-      {hasTree && branch?.guides.map(column => <span key={column} aria-hidden="true" className="focus-creation-guide"
-        style={{ '--focus-creation-column': column } as CSSProperties} />)}
-      {branch?.childCount && onToggleCreation ? <button type="button" className="focus-creation-disclosure"
-        data-local-children={branch.expanded && branch.childCount > branch.references.length && branch.depth < focusCreationIndentLimit || undefined}
-        aria-expanded={branch.expanded} aria-label={`${branch.expanded ? 'Collapse' : 'Expand'} agents created by ${context.name}`}
-        title={`${branch.childCount} direct child ${branch.childCount === 1 ? 'Agent' : 'Agents'}`}
-        onClick={() => onToggleCreation(key)}><DisclosureIcon size={12} /></button> : null}
-      {branch?.references.length && onOpenRelated ? <div className="focus-creation-references">
-        {branch.references.map(({ context: child, label }) => <button key={contextKey(child)} type="button" title={`Open ${child.name} · ${child.workspaceName}`}
-          onClick={() => onOpenRelated(child)}><strong>{child.name}</strong><small>{label ?? FOCUS_BUCKET_PRESENTATION[child.bucket].label}</small></button>)}
-      </div> : null}
+      {branch ? <FocusCreationBranch branch={branch} name={context.name} guides={hasTree}
+        onToggle={onToggleCreation ? () => onToggleCreation(key) : undefined} onOpenRelated={onOpenRelated} /> : null}
       {!shortcut && topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}
       {shortcut ? <>{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : list || !full ? <FocusZoneFooter zone={topic} card={!list}
         status={!list ? <FocusContextStatus context={context} /> : null}

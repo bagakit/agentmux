@@ -1,4 +1,4 @@
-import type { AgentSessionHistoryDescriptor } from '@agentmux/core'
+import type { AgentSessionHistoryDescriptor, AgentSessionHistoryMetadata } from '@agentmux/core'
 import { agentCreationParent, type AgentMuxAgentParent } from '@agentmux/core/agent-derived-actions'
 import { agentCreationParentAtSource, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { HostConfig } from '../../../shared/contracts'
@@ -41,14 +41,21 @@ function setUnique(index: Map<string, FocusContext | null>, key: string, context
   index.set(key, previous === undefined || previous === context ? context : null)
 }
 
+type CreationSource = Pick<AgentSessionHistoryDescriptor, 'hostId' | 'agentSessionId' | 'state'> & {
+  history?: Pick<AgentSessionHistoryMetadata, 'creation' | 'executorId' | 'workspacePath' | 'toolExecution'> & {
+    forkedFrom?: AgentSessionHistoryMetadata['forkedFrom'] | undefined
+  }
+}
+
 /** A projection of the same durable metadata used by the collaboration map. */
-export function focusAgentCreations(sources: readonly AgentSessionHistoryDescriptor[], contexts: readonly FocusContext[],
+export function focusAgentCreations(sources: readonly CreationSource[], contexts: readonly FocusContext[],
   hosts: readonly HostConfig[] = [], originalRuntimes?: ReadonlyMap<string, string>, sourceGraph?: AgentMuxSpatialGraph | null): FocusAgentCreations {
   const runtimeByHost = new Map(hosts.flatMap(host => host.kind === 'ssh' && host.runtimeId ? [[host.id, host.runtimeId] as const] : []))
   for (const [host, runtime] of originalRuntimes ?? []) runtimeByHost.set(host, runtime)
   const related = sources.flatMap(source => {
     if (source.state === 'deleted' || !source.history) return []
-    const child = { ...source.history, agentSessionId: source.agentSessionId }
+    const { forkedFrom, ...facts } = source.history
+    const child = { ...facts, ...(forkedFrom ? { forkedFrom } : {}), agentSessionId: source.agentSessionId }
     const runtime = runtimeByHost.get(source.hostId)
     let parent = agentCreationParent(child, runtime)
     if (sourceGraph && runtime && !child.creation?.takeover && (!parent || parent.kind === 'spawn')) {
