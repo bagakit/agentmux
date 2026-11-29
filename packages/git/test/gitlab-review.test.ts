@@ -64,3 +64,18 @@ it('checks ownership and discussion structure even beyond the visible note limit
   expect(await read([full, { notes: [{ ...missing, noteable_id: mr.id + 1 }] }])).toBeNull()
   expect(await read([full, { notes: null }])).toBeNull()
 })
+
+it('uses the exact old and new paths and never assigns a head commit to an unverified base', async () => {
+  const base = 'b'.repeat(40), head = 'c'.repeat(40)
+  const position = { old_path: 'before.ts', new_path: 'after.ts', head_sha: head, old_line: 9 }
+  const result = await read([{ notes: [
+    { ...before, position: { ...position, base_sha: base } },
+    { ...before, position },
+    { ...after, position: { ...position, new_line: 8, base_sha: base } }
+  ] }])
+  expect(result?.notes.map(note => note.position)).toEqual([
+    { path: 'before.ts', line: 9, side: 'old', headOid: head, commitOid: base },
+    { path: 'before.ts', line: 9, side: 'old', headOid: head, commitOid: null },
+    { path: 'after.ts', line: 8, side: 'new', headOid: head, commitOid: head }
+  ])
+})

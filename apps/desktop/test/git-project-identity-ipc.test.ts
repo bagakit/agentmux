@@ -3,7 +3,7 @@ import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { testAppDocumentSources } from "./helpers/app-document-fixture"
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
@@ -120,7 +120,10 @@ it('reads native worktrees through the registered preload/Main owner and rejects
 it('delivers an exact review through preload and registered IPC and rejects another workspace', async () => {
   const url = 'https://reviews.example/team/tools/-/merge_requests/3'
   const input = { workspaceId: 'repo', expectedResource: { hostId: 'original-host', workspacePath: root }, url }
-  const targetOid = '4'.repeat(40)
+  await writeFile(join(root, 'note.txt'), 'line one\nline two\n')
+  await git('add', 'note.txt')
+  await git('-c', 'user.name=Review', '-c', 'user.email=review@example.invalid', 'commit', '--no-verify', '-m', 'Source')
+  const targetOid = (await host.run('git', ['-C', root, 'rev-parse', 'HEAD'], { timeoutMs: 20_000, maxOutputBytes: 1024 })).stdout.trim()
   await git('remote', 'set-url', 'origin', 'https://reviews.example/team/tools.git')
   const run = host.run.bind(host)
   const service = vi.spyOn(host, 'run').mockImplementation(async (command, args, options) => {
@@ -132,6 +135,10 @@ it('delivers an exact review through preload and registered IPC and rejects anot
   try {
     await expect(fixture.api.git.review(input)).resolves.toMatchObject({ url, hostId: 'original-host', headOid: targetOid, feedback: { notes: [] } })
     expect(fixture.invokes).toEqual([{ channel: 'git:review', values: [input] }])
+    const lookup = { workspaceId: input.workspaceId, expectedResource: input.expectedResource,
+      input: { url, repoPath: root, commitOid: targetOid, path: 'note.txt', line: 2 } }
+    await expect(fixture.api.git.lines(lookup)).resolves.toMatchObject({ input: lookup.input, firstLine: 1, lines: ['line one', 'line two'] })
+    expect(fixture.invokes.at(-1)).toEqual({ channel: 'git:lines', values: [lookup] })
     await expect(fixture.api.git.review({ ...input, workspaceId: 'foreign' })).rejects.toThrow('original Git Workspace')
     expect(service.mock.calls.filter(([command]) => command === 'glab')).toHaveLength(2)
   } finally { service.mockRestore() }

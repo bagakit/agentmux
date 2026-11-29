@@ -178,7 +178,7 @@ describe('public CLI to Desktop Git owner to neutral Git on a real private repos
     expect(history).not.toHaveBeenCalled()
     history.mockRestore()
     const original = config.workspaces[0]!
-    const pendingOwner = new GitPublicControl({ config: () => config, git: { ...gitService, review: gitService.review.bind(gitService), compareBranches: gitService.compareBranches.bind(gitService), history: async (...args) => {
+    const pendingOwner = new GitPublicControl({ config: () => config, git: { ...gitService, lines: gitService.lines.bind(gitService), review: gitService.review.bind(gitService), compareBranches: gitService.compareBranches.bind(gitService), history: async (...args) => {
       const value = await gitService.history(...args); config = { ...config, workspaces: [{ ...original, path: plain }] }; return value
     }, commitDetails: gitService.commitDetails.bind(gitService), commitDiff: gitService.commitDiff.bind(gitService), branchDiff: gitService.branchDiff.bind(gitService) } })
     try { await expect(pendingOwner.call('git.history', target())).rejects.toMatchObject({ code: 'GIT_RESOURCE_MISMATCH' }) }
@@ -200,7 +200,7 @@ describe('public CLI to Desktop Git owner to neutral Git on a real private repos
   it('prints the actual compiled command and skill discovery without needing a Git request', async () => {
     const program = process.env.AGENTMUX_TEST_GIT_CLI ?? resolve('packages/core/bin/amux')
     const objectHelp = await exec(process.execPath, [program, '--help', 'git'], { timeout: 15_000 })
-    for (const action of ['history', 'commit', 'diff', 'open', 'review']) expect(objectHelp.stdout).toContain('amux git ' + action)
+    for (const action of ['history', 'commit', 'diff', 'open', 'review', 'lines']) expect(objectHelp.stdout).toContain('amux git ' + action)
     const diffHelp = await exec(process.execPath, [program, '--help', 'git', 'diff'], { timeout: 15_000 })
     expect(diffHelp.stdout).toContain('--input FILE|-'); expect(diffHelp.stdout).toContain('Keep both rename paths')
     const skill = await exec(process.execPath, [program, 'git', '--skill'], { timeout: 15_000 })
@@ -208,6 +208,9 @@ describe('public CLI to Desktop Git owner to neutral Git on a real private repos
     const help = await exec(process.execPath, [program, 'git', 'review', '--help'], { timeout: 15_000 })
     expect(help.stdout).toContain('--workspace ID --host ID --workspace-path PATH --url URL')
     expect(help.stdout).toContain('No checkout, posting or Git writes')
+    expect(skill.stdout).toContain('use git lines')
+    const linesHelp = await exec(process.execPath, [program, 'git', 'lines', '--help'], { timeout: 15_000 })
+    expect(linesHelp.stdout).toContain('{repoPath,url,commitOid,path,line}')
     expect(objectHelp.stdout).toContain('Reading never checks out, stages or writes Git')
     expect(objectHelp.stdout.replace(/\s+/gu, ' ')).toContain('read and presentation are separate facts')
   }, 30_000)
@@ -226,7 +229,7 @@ it('reads a remote review through compiled CLI, private Unix RPC, real Git ident
     const mr={ id:74, iid:42, project_id:9, target_project_id:9, web_url:${JSON.stringify(url)}, title:'Read this change',
       source_branch:'topic', target_branch:'base', state:'opened', author:{username:'a'}, sha:'e'.repeat(40) }
     const note={ noteable_id:74, noteable_type:'MergeRequest', author:{username:'b'}, system:false, body:'Keep the original retry.',
-      position:{old_path:'src/original.ts',old_line:8,head_sha:'d'.repeat(40)},resolvable:true,resolved:false }
+      position:{old_path:'old name.txt',new_path:'renamed.txt',old_line:2,base_sha:${JSON.stringify(rootOid)},head_sha:'d'.repeat(40)},resolvable:true,resolved:false }
     if(mode==='foreign') mr.web_url=mr.web_url.replace('team','other')
     if(mode==='wrong-discussion') note.noteable_id=88
     const page=args.at(-1).includes('/discussions')
@@ -253,11 +256,24 @@ it('reads a remote review through compiled CLI, private Unix RPC, real Git ident
     const cliRead = await cli(['git', 'review', ...cliTarget(), '--url', url])
     expect(cliRead.code, cliRead.stderr).toBe(0)
     expect(cliRead.body.result).toMatchObject({ url, hostId: 'local', workspacePath: repo, repoPath: repo, headOid: 'e'.repeat(40),
-      feedback: { clipped: false, notes: [{ author: 'b', body: 'Keep the original retry.', position: { side: 'old', line: 8, headOid: 'd'.repeat(40) } }] } })
+      feedback: { clipped: false, notes: [{ author: 'b', body: 'Keep the original retry.', position: { side: 'old', line: 2, path: 'old name.txt', headOid: 'd'.repeat(40), commitOid: rootOid } }] } })
     const path = 'projects/team%2Ftools%2Fagent/merge_requests/42'
     expect((await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))).toEqual([path, path + '/discussions?per_page=20'].map(endpoint => ({
       args: ['api', '--hostname', 'reviews.example', '--method', 'GET', endpoint], cwd: '/', host: 'reviews.example', api: 'reviews.example'
     })))
+    const position = cliRead.body.result.feedback.notes[0].position
+    const input = { url, repoPath: repo, commitOid: position.commitOid, path: position.path, line: position.line }
+    const descriptor = join(root, 'lines.json')
+    await writeFile(descriptor, JSON.stringify(input))
+    const lines = await cli(['git', 'lines', ...cliTarget(), '--input', descriptor])
+    expect(lines.code, lines.stderr).toBe(0)
+    expect(lines.body.result).toEqual({ hostId: 'local', workspacePath: repo, input, firstLine: 1,
+      lines: ['original content', 'line two', 'line three'] })
+    expect(requests()).toHaveLength(2)
+    for (const bad of [{ ...input, repoPath: plain }, { ...input, url: url.replace('team', 'other') },
+      { ...input, commitOid: renamedOid }, { ...input, line: 4 }, { ...input, commitOid: 'c'.repeat(40) }]) {
+      await expect(owner.call('git.lines', { ...target(), input: bad })).rejects.toThrow()
+    }
     mode = 'foreign'
     await expect(review(), 'reject foreign response before discussions').rejects.toThrow('did not confirm')
     expect(requests()).toHaveLength(3)
@@ -269,6 +285,14 @@ it('reads a remote review through compiled CLI, private Unix RPC, real Git ident
       ...active.workspaces[0]!, id: 'unrelated-' + i, path: join(plain, String(i))
     }))] }
     try {
+      const start = spy.mock.calls.length
+      await expect(owner.call('git.lines', { ...target(), input })).resolves.toEqual(lines.body.result)
+      const reads = spy.mock.calls.slice(start).filter(([, args]) => args.includes('cat-file') || args.includes('ls-tree'))
+      expect(reads.map(([, args]) => args.includes('ls-tree') ? 'ls-tree' : args.at(-2))).toEqual(['-t', 'ls-tree', 'blob'])
+      for (const [, args, options] of reads) {
+        expect(args).toContain('--no-replace-objects')
+        expect(options).toMatchObject({ env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' }, maxOutputBytes: 2 * 1024 * 1024 })
+      }
       const large = await review()
       expect(large.feedback?.notes).toHaveLength(80)
       expect(large.feedback?.clipped).toBe(true)
@@ -292,7 +316,7 @@ it('binds PR discussion pages and outdated lines to the original Git source thro
   const page = (nodes: unknown[], hasNextPage = false) => ({ nodes, pageInfo: { hasNextPage } })
   const message = { author: { login: 'sam' }, body: 'An ordinary comment' }
   const thread = { path: 'original.ts', line: 42, originalLine: 7, diffSide: 'LEFT', isOutdated: true, isResolved: false,
-    comments: page([{ ...message, body: 'Old line', originalCommit: { oid: previous } }], true) }
+    comments: page([{ ...message, body: 'Old line', path: 'original.ts', originalLine: 7, originalCommit: { oid: previous } }], true) }
   const pr = { url, number: 17, headRefOid: current, headRefName: 'topic', baseRefName: 'main', state: 'OPEN', author: { login: 'alex' },
     title: 'Keep the selected resource', body: '', comments: page([message]), reviews: page([{ ...message, body: '', state: 'APPROVED' }]),
     reviewThreads: page([thread, { ...thread, diffSide: 'RIGHT', isResolved: true, isOutdated: false }]) }
@@ -324,9 +348,18 @@ it('binds PR discussion pages and outdated lines to the original Git source thro
     }
     expect(read.body.result.feedback).toMatchObject({ clipped: true, notes: [
       { body: message.body }, { review: 'approved' },
-      { outdated: true, resolved: false, position: { path: 'original.ts', side: 'old', line: 7, headOid: previous } },
-      { resolved: true, position: { side: 'new', line: 42, headOid: current } }
+      { outdated: true, resolved: false, position: { path: 'original.ts', side: 'old', line: 7, headOid: previous, commitOid: null } },
+      { resolved: true, position: { side: 'new', line: 42, headOid: current, commitOid: current } }
     ] })
+    const right = { ...thread, diffSide: 'RIGHT', comments: page([
+      { ...message, path: thread.path, originalLine: 7, originalCommit: { oid: previous } },
+      { ...message, path: 'renamed.ts', originalLine: 7, originalCommit: { oid: previous } }
+    ]) }
+    response = { repository: { url: project, pullRequest: { ...pr, reviewThreads: page([right]) } } }
+    const older = await owner.call('git.review', input)
+    expect(older.feedback?.notes.slice(-2)).toMatchObject([
+      { position: { side: 'new', commitOid: previous, line: 7 } }, { position: { commitOid: null } }
+    ])
     failed = true
     response = { repository: { url: project, pullRequest: { ...pr, reviewThreads: page([]), reviews: page([null]) } } }
     const partial = await owner.call('git.review', input)

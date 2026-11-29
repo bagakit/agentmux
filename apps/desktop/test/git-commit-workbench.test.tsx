@@ -347,3 +347,58 @@ it('reads a merge request only on submit, ignores superseded replies and keeps t
   expect(commitDetails).toHaveBeenCalledTimes(reads)
   expect(api.files.write).not.toHaveBeenCalled()
 })
+
+it('previews only the verified old side and returns to the original comment without replacing the commit', async () => {
+  const original = details()
+  useAppStore.getState().openGitHistory('repo', original.snapshot, null, original.snapshot)
+  const url = 'https://reviews.example/team/tools/-/merge_requests/9'
+  const { repoPath } = original.snapshot
+  const expectedResource = { hostId: workspace.hostId, workspacePath: workspace.path }
+  const input = { url, repoPath, commitOid: '3'.repeat(40), path: 'renamed/old.ts', line: 4 }
+  const position = { path: input.path, line: input.line, commitOid: input.commitOid, side: 'old', headOid: '2'.repeat(40) }
+  const reply = { url, repoPath, ...expectedResource, title: 'Preserve original', state: 'open', author: 'reader',
+    sourceBranch: 'source', targetBranch: 'target', headOid: '4'.repeat(40), description: '',
+    feedback: { clipped: false, notes: [
+      { author: 'Sam', body: 'Check deleted line', position, resolved: false },
+      { author: 'Jo', body: 'No original commit', position: { ...position, commitOid: null }, resolved: null }
+    ] } }
+  const review = vi.fn().mockResolvedValue(reply)
+  const lines = vi.fn()
+  Object.assign(window.agentmux!.git, { review, lines })
+  await mount()
+  await click('.git-remote-review > summary')
+  const field = element.querySelector<HTMLInputElement>('.git-remote-review input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, url)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('.git-remote-review form button')
+  const source = '.git-remote-review__source'
+  const trigger = element.querySelector<HTMLButtonElement>(source)!
+  expect(element.querySelectorAll(source)).toHaveLength(1)
+  expect(element.textContent).toContain('File revision unavailable')
+  expect(lines).not.toHaveBeenCalled()
+  const result = { ...expectedResource, input, firstLine: 1, lines: ['one', '', 'three', 'deleted source', 'five'] }
+  lines.mockResolvedValueOnce({ ...result, input: { ...input, commitOid: reply.headOid } })
+  await click(source)
+  expect(lines).toHaveBeenCalledExactlyOnceWith({ workspaceId: workspace.id, expectedResource, input })
+  expect(element.querySelector('.git-review-lines')?.textContent).toContain('another revision')
+  expect(element.textContent).not.toContain('deleted source')
+  lines.mockResolvedValueOnce(result)
+  await click(source)
+  expect(element.querySelector('.git-review-lines [aria-current="location"]')?.textContent).toBe('4deleted source')
+  await click('.git-review-lines button')
+  expect(element.querySelector('.git-review-lines')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+  let complete!: (value: unknown) => void
+  lines.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+  await click(source)
+  await click('.git-review-lines button')
+  await act(async () => complete(result))
+  expect(element.querySelector('.git-review-lines')).toBeNull()
+  expect(field.value).toBe(url)
+  expect(element.textContent).toContain('Check deleted line')
+  expect(element.querySelector('.git-workbench__message')?.textContent).toBe(original.commit.message)
+  expect(review).toHaveBeenCalledTimes(1)
+  expect(api.files.write).not.toHaveBeenCalled()
+})

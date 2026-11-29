@@ -21,6 +21,21 @@ const details: Extract<GitCommitDetailsResult, { kind: 'ready' }> = { kind: 'rea
 const input = { kind: 'commit' as const, snapshot, file: { path: details.entries[0]!.path, origPath: details.entries[0]!.origPath } }
 
 describe('public Git target and result contracts', () => {
+  it('binds each line receipt to the exact file, revision and first displayed line', () => {
+    const coords = { url: 'https://reviews.example/team/project/pull/9', repoPath: snapshot.repoPath,
+      commitOid: oid, path: 'old name.txt', line: 6 }
+    const params = { ...target, input: coords }
+    const receipt = { ...target.expectedResource, input: coords, firstLine: 3, lines: ['before', '', '', 'target'] }
+    expect(parseGitParams('git.lines', params)).toEqual(params)
+    expect(parseGitResult('git.lines', receipt, params)).toEqual(receipt)
+    for (const bad of [{ path: '../other' }, { url: 'https://user@foreign.example/repo' }, { commitOid: 'HEAD' }, { line: 0 }, { line: 1.5 }, { repoPath: 'relative' }]) {
+      expect(() => parseGitParams('git.lines', { ...target, input: { ...coords, ...bad } })).toThrow()
+    }
+    for (const bad of [{ hostId: 'other' }, { input: { ...coords, commitOid: parent } }, { input: { ...coords, line: 5 } },
+      { firstLine: 2 }, { lines: [] }, { lines: ['one', 'two', 'three'] }, { lines: ['a', 'b', 'c', 'd\ne'] }]) {
+      expect(() => parseGitResult('git.lines', { ...receipt, ...bad }, params)).toThrow()
+    }
+  })
   it('parses exact worktree closeout intent and preserves deferred cleanup facts across the public service', async () => {
     const params = { ...target, operationId: 'close-original-worktree', discardChanges: true }
     const receipt = { workspaceId: target.workspaceId, targetWorkspaceId: 'default-workspace',
@@ -130,7 +145,7 @@ describe('public Git target and result contracts', () => {
   it('generates target discovery, required flags and readonly/presentation guidance from registered commands', async () => {
     const args = ['--workspace', target.workspaceId, '--host', 'local', '--workspace-path', target.expectedResource.workspacePath]
     expect((await parseAgentMuxCliInvocation(['git', 'commit', ...args, '--oid', oid])).params).toEqual({ ...target, oid })
-    for (const method of ['git.history', 'git.commit', 'git.diff', 'git.open']) {
+    for (const method of ['git.history', 'git.commit', 'git.diff', 'git.open', 'git.lines']) {
       expect(AGENTMUX_CLI_COMMANDS.filter(command => command.method === method)).toHaveLength(1)
       expect(agentMuxCommandHelp(method)).toContain('--workspace ID --host ID --workspace-path PATH')
       expect(AGENTMUX_CLI_HELP).toContain('amux git')
