@@ -117,6 +117,7 @@ export function AttentionRequestPanel({
 }) {
   const panelRef = useRef<HTMLElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
+  const reviewButtonRef = useRef<HTMLButtonElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
   const [activeSessionId, setActiveSessionId] = useState(sessionId)
   const requestBodyId = useId()
@@ -377,22 +378,28 @@ export function AttentionRequestPanel({
   const resolved = !needsYou(session)
   const failureTitle = canCloseFailure(session) ? 'Failed Session' : 'Session attention'
   const showRequest = failed ? session.processState === 'running' : !caughtUp && !resolved
+  const draftNotice = questionDraft.issue ? <>
+    {questionDraft.issue === 'read' ? 'Couldn’t read the saved answers. Your current edits are kept.'
+      : 'Couldn’t save these answers. Your current edits are kept.'}{' '}
+    <Button type="button" onClick={event => {
+      // The retry control disappears when the write succeeds. Keep keyboard focus in the folded panel.
+      if (deferred && event.currentTarget === document.activeElement) reviewButtonRef.current?.focus()
+      void questionDraft.entry?.flush().catch(() => {})
+    }}>Retry draft</Button>
+  </> : undefined
   const requestCard = request && showRequest ? (
     <>
       {deferred ? <p className="attention-request-panel__later" role="status">
         {request.kind === 'permission' ? request.title : request.questions[0]?.prompt || request.questions[0]?.title}
       </p> : null}
+      {deferred && draftNotice ? <div className="attention-request-panel__error" role="status">{draftNotice}</div> : null}
       <div id={requestBodyId} hidden={deferred}>
         <RequestContext session={session} request={request} restored={questionDraft.restored} changedVersion={questionDraft.changedVersion} />
         <AgentInteractionCard
           key={questionDraft.key ?? JSON.stringify([session.hostId, session.id, session.control.run.runId, request.id])}
           request={request}
           questionDraft={questionDraft.entry && { answers: questionDraft.answers, onAnswer: questionDraft.entry.edit }}
-          sourceNotice={questionDraft.issue ? <>
-            {questionDraft.issue === 'read' ? 'Couldn’t read the saved answers. Your current edits are kept.'
-              : 'Couldn’t save these answers. Your current edits are kept.'}{' '}
-            <Button type="button" onClick={() => void questionDraft.entry?.flush().catch(() => {})}>Retry draft</Button>
-          </> : undefined}
+          sourceNotice={deferred ? undefined : draftNotice}
           responseUnavailableReason={session.interactionResponseUnavailableReason}
           onOpenTerminal={() => {
             // Same handoff as the Session's own card, after navigating to the Region it selected.
@@ -412,7 +419,7 @@ export function AttentionRequestPanel({
       <header className="attention-request-panel__header">
         <div><span>{failed ? failureTitle : request ? 'Needs you' : 'No current request'}</span><strong>{session.label}</strong><small title={displayPath(session.workspacePath, session.hostId)}>{displayPath(session.workspacePath, session.hostId)}</small></div>
         <div className="attention-request-panel__actions">
-          {!failed && showRequest && requestTarget ? <Button type="button" aria-controls={requestBodyId} aria-expanded={!deferred}
+          {!failed && showRequest && requestTarget ? <Button ref={reviewButtonRef} type="button" aria-controls={requestBodyId} aria-expanded={!deferred}
             onClick={() => setLater(deferred ? null : { hostId: session.hostId, request: requestTarget, runId: runIdFor(session) })}>
             {deferred ? 'Resume review' : 'Review later'}
           </Button> : null}
