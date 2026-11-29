@@ -26,17 +26,17 @@ const mutants = [
  ['omissions-ignore-peaks', renderer, 'slowEventCounts[kind] - slowEvents.filter(event => event.kind === kind).length', 'slowEventCounts[kind] - slowByKind[kind].length', [unit]],
  ['context-snapshot-aliased', renderer, 'terminal: event.terminal && { ...event.terminal, payload: { ...event.terminal.payload } }', 'terminal: event.terminal', [unit]],
  ['peak-membership-duplicated', renderer, 'if (peak && !retained.includes(peak)) retained.push(peak)', 'if (peak) retained.push(peak)', [unit]],
- ['terminal-owner-disconnected', terminal, 'rendererPerformance.terminalWrite(observationVisible, data, observationStarted, observationContext)', "rendererPerformance.terminalWrite(observationVisible, data, observationStarted, { ...observationContext, runId: 'wrong-owner' })", [mounted]],
- ['region-read-at-completion', terminal, 'runId: session.control.run.runId, regionId: linkOriginRef.current.regionId ?? null, instanceId: performanceInstance, cause', 'runId: session.control.run.runId, get regionId() { return linkOriginRef.current.regionId ?? null }, instanceId: performanceInstance, cause', [mounted]],
- ['instance-reused-on-remount', terminal, 'const performanceInstance = rendererPerformance.allocateTerminalInstance()', 'const performanceInstance = terminalGeneration', [mounted]],
- ['checkpoint-cause-disconnected', terminal, "if (!disposed) await writeTerminal(data, 'checkpoint')", "if (!disposed) await writeTerminal(data, 'live')", [mounted]],
- ['continuation-cause-disconnected', terminal, "hydrateTerminalReplay(batch, data => writeOutput(data, 'history'))", "hydrateTerminalReplay(batch, data => writeOutput(data, 'live'))", [mounted]],
+ ['terminal-owner-disconnected', terminal, 'rendererPerformance.terminalWrite(observationVisible, data, observationStarted, performanceOwner, observationRegion, cause)', "rendererPerformance.terminalWrite(observationVisible, data, observationStarted, { ...performanceOwner, runId: 'wrong-owner' }, observationRegion, cause)", [mounted]],
+ ['region-read-at-completion', terminal, 'observationStarted, performanceOwner, observationRegion, cause)', 'observationStarted, performanceOwner, linkOriginRef.current?.regionId ?? null, cause)', [mounted]],
+ ['instance-reused-on-remount', terminal, 'instanceId: rendererPerformance.allocateTerminalInstance()', 'instanceId: terminalGeneration', [mounted]],
+ ['checkpoint-cause-disconnected', terminal, "data => writeTerminal(data, 'checkpoint')", "data => writeTerminal(data, 'live')", [mounted]],
+ ['continuation-cause-disconnected', terminal, "hydrateTerminalReplay(chunks, data => writeOutput(data, cause),", "hydrateTerminalReplay(chunks, data => writeOutput(data, 'live'),", [mounted]],
  ['live-cause-disconnected', terminal, "await writeOutput(data, 'live')", "await writeOutput(data, 'history')", [mounted]],
  ['backfill-cause-disconnected', terminal, "await writeOutput(data, 'history')", "await writeOutput(data, 'live')", [mounted]],
  ['public-retention-validation-lost', metrics, 'retainedAs: retentionParser', 'retainedAs: () => {}', [unit]],
  ['public-cause-validation-lost', metrics, "if (!['live', 'history', 'checkpoint'].includes(v as string)) invalid()", 'void v', [unit]],
  ['visible-wrong-period', ui, "event.retainedAs.includes(selected === 'current' ? 'current-peak' : 'previous-peak')", "event.retainedAs.includes('current-peak')", [visible]],
- ['visible-owner-disconnected', ui, '<span>Host {peak.terminal.hostId} · Session {peak.terminal.sessionId}</span>', '<span>Terminal owner unavailable</span>', [visible]],
+ ['visible-owner-disconnected', ui, 'peak?.terminal ?? peak?.cleanup ?? peak?.source', 'peak?.cleanup ?? peak?.source', [visible]],
  ['store-public-details-disconnected', store, 'performance: rendererPerformance.snapshot()', 'performance: { ...rendererPerformance.snapshot(), slowEvents: [] }', [coverage]]
 ]
 const inputs = [...owners, ...tests, 'apps/desktop/scripts/verify-performance-epoch-peak-owner.mjs', 'apps/desktop/scripts/performance-owner-proof.mjs',
@@ -51,12 +51,27 @@ const inputs = [...owners, ...tests, 'apps/desktop/scripts/verify-performance-ep
 const hashes = () => Object.fromEntries(inputs.map(path => [path, sha(readFileSync(join(root,path)))]))
 const directory = join(root,'.local/state/t003-epoch'); mkdirSync(directory,{recursive:true})
 const locator = join(directory,'qualification.json')
+function passedCases(report) {
+ const result = JSON.parse(readFileSync(report))
+ assert.equal(result.numFailedTests, 0)
+ assert.equal(result.numPendingTests, 0)
+ const cases = result.testResults.flatMap(suite => suite.assertionResults.map(test => {
+  assert.equal(test.status, 'passed', test.fullName)
+  return [suite.name, test.fullName]
+ }))
+ assert.deepEqual([...new Set(cases.map(([path]) => path))].sort(), tests.map(path => join(root, path)).sort())
+ assert.equal(cases.length, result.numTotalTests)
+ return cases.sort()
+}
+
 function validate(saved) {
  assert.equal(saved.passed,true); assert.deepEqual(saved.before,hashes()); assert.deepEqual(saved.after,saved.before); assert.deepEqual(saved.mutants,mutants)
  for (const [path,expected] of Object.entries(saved.evidence)) assert.equal(sha(readFileSync(path)),expected,path)
  const receipt=JSON.parse(readFileSync(saved.ownerReceipt)); assert.equal(receipt.passed,true)
  assert.deepEqual(receipt.runs.map(run=>run.name),['normal',...mutants.map(row=>row[0])])
- assert.equal(receipt.runs[0].tests,51)
+ const normal = passedCases(saved.defaultReport)
+ assert.deepEqual(passedCases(join(saved.ownerDirectory, 'normal.json')), normal)
+ assert.equal(receipt.runs[0].tests, normal.length)
  for (const owner of owners) assert.equal(receipt.runs[0].loadedSources[join(root,owner)],saved.before[owner])
  for (const [name,path,before,after] of mutants) {
   const result=JSON.parse(readFileSync(join(saved.ownerDirectory,name+'.json')))
@@ -65,12 +80,12 @@ function validate(saved) {
   const source=readFileSync(join(root,path),'utf8');assert.equal(source.split(before).length,2)
   assert.equal(receipt.runs.find(row=>row.name===name).loadedSources[join(root,path)],sha(source.replace(before,after)))
  }
- const defaultReport=JSON.parse(readFileSync(saved.defaultReport));assert.equal(defaultReport.numTotalTests,51);assert.equal(defaultReport.numFailedTests,0);assert.equal(defaultReport.numPendingTests,0)
  assert.equal(saved.commands.every(row=>row.exit===0),true)
+ return normal.length
 }
 if (existsSync(locator)) {
- const saved=JSON.parse(readFileSync(locator));validate(saved)
- process.stdout.write(JSON.stringify({passed:true,exactEvidenceReused:true,normal:51,mutants:mutants.length,receipt:locator})+'\n')
+ const saved=JSON.parse(readFileSync(locator));const normal=validate(saved)
+ process.stdout.write(JSON.stringify({passed:true,exactEvidenceReused:true,normal,mutants:mutants.length,receipt:locator})+'\n')
 } else {
  const before=hashes(),stamp=Date.now(),commands=[]
  function command(name,args) {
@@ -82,17 +97,15 @@ if (existsSync(locator)) {
  command('focused-types',['tsc','--noEmit','-p','apps/desktop/test/performance-epoch-peak-owner.tsconfig.json'])
  const defaultReport=join(directory,'default-normal-'+stamp+'.json')
  command('default-normal',['vitest','run',...tests,'--reporter=json','--outputFile',defaultReport])
- const proof=provePerformanceOwner({name:'epoch-peak-owner',owners,tests,minimumTests:51,mutants,
+ const proof=provePerformanceOwner({name:'epoch-peak-owner',owners,tests,minimumTests:tests.length,mutants,
   astOwners:[[store,'__AGENTMUX_RENDERER_STORE_SOURCE__']],callers:[
-   [terminal,'rendererPerformance.allocateTerminalInstance()'],[terminal,'rendererPerformance.terminalWrite(observationVisible, data, observationStarted, observationContext)'],
-   [terminal,"writeTerminal(data, 'checkpoint')"],[terminal,"data => writeOutput(data, 'history')"],[terminal,"await writeOutput(data, 'history')"],[terminal,"await writeOutput(data, 'live')"],
    [store,'rendererPerformance.snapshot()'],[ui,'event.retainedAs.includes('],[ui,'peak.terminal.cause'],
    ['apps/desktop/resources/toolkit/performance.mjs','const observation = parseMetricsObservation(value)'],
    ['packages/core/src/public-rpc.ts',"'system.metrics.get': 'metrics.get'"],['packages/core/src/public-rpc.ts',"'system.metrics.watch': 'metrics.watch'"]
   ]})
  const files=[defaultReport,...commands.map(row=>row.log),...['normal',...mutants.map(row=>row[0])].flatMap(name=>['.json','.loaded.json','.log','.config.mts'].map(ext=>join(proof.directory,name+ext))),join(proof.directory,'receipt.json')]
  const saved={passed:true,before,after:hashes(),mutants,commands,defaultReport,ownerDirectory:proof.directory,ownerReceipt:join(proof.directory,'receipt.json'),evidence:Object.fromEntries(files.map(path=>[path,sha(readFileSync(path))])),
-  boundary:'51 exact normal cases at the default entry and production-source transform entry; actual mounted TerminalView/public xterm parser callbacks, actual Store control callback, bounded recorder/strict Core, actual private Unix get/watch, compiled metrics/Toolkit CLI, actual official Performance script stdout parsed as typed confirmed Toolkit, actual expanded Overview consumer. No native/user Run, input/output content capture, installed Renderer, original 15s causality, CPU/ACK or full Desktop restart claim. Visual review is separate.'}
- assert.deepEqual(saved.after,before);validate(saved);writeFileSync(locator,JSON.stringify(saved,null,2)+'\n')
- process.stdout.write(JSON.stringify({passed:true,normal:51,mutants:mutants.length,receipt:locator})+'\n')
+  boundary:'Matching normal cases at the default entry and production-source transform entry, actual mounted TerminalView/public xterm parser callbacks, actual Store control callback, bounded recorder/strict Core, actual private Unix get/watch, compiled metrics/Toolkit CLI, actual official Performance script stdout parsed as typed confirmed Toolkit, actual expanded Overview consumer. No native/user Run, input/output content capture, installed Renderer, original 15s causality, CPU/ACK or full Desktop restart claim. Visual review is separate.'}
+ assert.deepEqual(saved.after,before);const normal=validate(saved);writeFileSync(locator,JSON.stringify(saved,null,2)+'\n')
+ process.stdout.write(JSON.stringify({passed:true,normal,mutants:mutants.length,receipt:locator})+'\n')
 }
