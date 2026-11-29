@@ -5693,10 +5693,7 @@ export class AgentMuxClient {
   async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource?: true; inspectTakeover?: string }): Promise<AgentMuxAgentRuntimeStatus> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
-    const durable = await this.currentStoredAgentSession(agentSessionId)
-    // The SessionStore enforces durable Run uniqueness; this exact refresh also
-    // checks the original registry bindings before observing that one Run.
-    let session: AgentMuxAgentSession = this.projectSession(await this.registry.refresh(agentSessionId, durable.run))
+    let session: AgentMuxAgentSession = this.projectSession(await this.registry.refresh(agentSessionId, 'stored-local'))
     const run = await this.requireCurrentAgentRun(session)
     if (run.state.type === 'running') {
       // Exact physical facts are already confirmed. The existing native observer owns

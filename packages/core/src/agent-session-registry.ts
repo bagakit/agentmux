@@ -675,14 +675,18 @@ export class AgentMuxAgentSessionRegistry {
     }, signal)
   }
 
-  /** Refresh one binding without replacing unrelated Sessions or writing an unchanged record. */
-  async refresh(agentSessionId: string, expectedRun?: AgentMuxRunRef, futureIntentId?: string, signal?: AbortSignal): Promise<AgentMuxStoredAgentSession> {
+  /** Refresh one binding without replacing unrelated Sessions or writing an unchanged record.
+   * Status follows the stored local Run, even if the cached binding is older. */
+  async refresh(agentSessionId: string, expectedRun?: AgentMuxRunRef | 'stored-local', futureIntentId?: string, signal?: AbortSignal): Promise<AgentMuxStoredAgentSession> {
     return await this.enqueue(agentSessionId, async readSignal => {
       const previous = this.get(agentSessionId)
       // Cancelling this reader releases its queue entry, never a Store writer.
       // The original read owns cleanup; no late result may publish a projection.
       let current = await observeRead(this.store.readMetadata(agentSessionId), signal ? readSignal : undefined)
       readSignal.throwIfAborted()
+      if (expectedRun === 'stored-local' && (!current || current.hostId !== 'local')) {
+        throw new AgentMuxError('Agent Session is unknown.', 'UNKNOWN_AGENT_SESSION')
+      }
       if (!current) {
         throw new AgentMuxError(
           'The current Session record could not be confirmed. Its Run is kept; refresh the Store before retrying this prompt.',
@@ -692,12 +696,14 @@ export class AgentMuxAgentSessionRegistry {
       if (current.hostId !== previous.hostId) {
         throw new AgentMuxError('Agent Session Host changed before prompt Input.', 'STALE_AGENT_SESSION')
       }
+      // A prepared resume can supplement the registry before its new Run reaches the Store.
+      const requiredRun = expectedRun === 'stored-local' ? current.run : expectedRun
       current = await observeRead(this.readStartedResume(current), signal ? readSignal : undefined)
       readSignal.throwIfAborted()
       this.assertAvailable(current)
       this.forget(previous)
       this.remember(current)
-      if (expectedRun && !sameRun(current.run, expectedRun)) {
+      if (requiredRun && !sameRun(current.run, requiredRun)) {
         throw new AgentMuxError('Agent Session changed before prompt Input.', 'STALE_AGENT_SESSION')
       }
       if (futureIntentId === undefined) return this.get(agentSessionId)
