@@ -381,18 +381,22 @@ it('shows cumulative identity, status and summary on the actual shared card whil
   await loaded(scene)
   await dom.render(graph(scene, null, scene.relations, [], scene.agents, { ready: true, onVisibleAgents: visible }))
   await new Promise(resolve => setTimeout(resolve, 40)); await revealWorld()
-  const id = collaborationAgentNode('area-0', first.id), card = nodeElement(id)!.querySelector<HTMLElement>('.focus-context')!
+  const id = collaborationAgentNode('area-0', first.id), card = nodeElement(id)!.querySelector<HTMLElement>('.focus-context-card')!
   expect(card).not.toBeNull()
+  const trigger = card.querySelector('.focus-context')
+  expect(trigger).not.toBeNull()
   expect(card.querySelector<HTMLElement>('.focus-context__state')!.style.opacity).toBe('0')
   expect(card.querySelector<HTMLElement>('.focus-context__detail')!.style.opacity).toBe('0')
-  const service = [...dom.container.querySelectorAll<HTMLElement>('.focus-context__detail--service')]
-  expect(service.length).toBeGreaterThan(0); expect(service.every(node => node.style.opacity === '1')).toBe(true)
+  const service = nodeElement(collaborationAgentNode('area-1', second.id))!.querySelector<HTMLElement>('.focus-context__detail')!
+  expect(service.textContent).toContain('Approval required from the original Run')
+  expect(service.style.opacity).toBe('1')
   await act(async () => new Promise(resolve => setTimeout(resolve, 150)))
   expect(visible.mock.calls.at(-1)?.[0]).toEqual([])
   for (const information of ['status', 'summary'] as const) {
     const profile: FocusMapPreferences = { boundary: 'bezier', levels: levels.map((level, index) => index === 1 ? { ...level, information } : level) }
     await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, map: profile } } }))
-    expect(nodeElement(id)!.querySelector('.focus-context')).toBe(card)
+    expect(nodeElement(id)!.querySelector('.focus-context-card')).toBe(card)
+    expect(card.querySelector('.focus-context')).toBe(trigger)
     expect(card.querySelector<HTMLElement>('.focus-context__state')!.style.opacity).toBe('1')
     expect(card.querySelector<HTMLElement>('.focus-context__detail')!.style.opacity).toBe(information === 'summary' ? '1' : '0')
     await act(async () => new Promise(resolve => setTimeout(resolve, 150)))
