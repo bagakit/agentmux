@@ -305,6 +305,31 @@ describe('exact Core status and caller authentication across Hosts', () => {
     } finally { await service.dispose(); await other.close(); await h.close() }
   })
 
+  it('keeps local credentials away from a namesake remote while the ingress Host is unverified', async () => {
+    const h = await fixture(), other = await rpcOwnerFixture(['caller'], core)
+    const forward = vi.fn(), remote = forwarded(other.client, forward)
+    const authorize = vi.spyOn(other.client, 'authorizeRetainedAgentCaller')
+    const execute = vi.fn(async () => ({ operation: 'space.ls' as const, catalog: { spaces: [], zones: [], tabs: [], regions: [], bindings: [], locations: [] } }))
+    let connected = false
+    const local = new Proxy(h.client, { get(target, property) {
+      if (property === 'runtimeOwnerIdentity') return () => ({ availability: connected ? 'connected' : 'unverified' })
+      const value = Reflect.get(target, property); return typeof value === 'function' ? value.bind(target) : value
+    } }) as unknown as AgentMuxRpcCorePort
+    const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'remote', client: remote }, { hostId: 'local', client: local }], execute })
+    try {
+      const read = () => service.call('message.read', { operationId: 'source-operation' }, { caller: h.credentials })
+      const failure = await read().catch(error => error)
+      expect(authorize.mock.calls.length).toBe(0)
+      expect(failure).toMatchObject({ code: 'RUNTIME_UNAVAILABLE' })
+      await service.call('space.ls', { target: {} })
+      expect(execute).toHaveBeenCalledOnce()
+      connected = true
+      expect((await read()).message?.envelope.messageId).toBe('source')
+      expect(authorize).not.toHaveBeenCalled(); expect(forward).not.toHaveBeenCalled()
+      expect(h.inner.kernel.stop).not.toHaveBeenCalled(); expect(other.inner.kernel.stop).not.toHaveBeenCalled()
+    } finally { await service.dispose(); await other.close(); await h.close() }
+  })
+
   it('keeps an unverified endpoint unknown instead of authenticating through its cached inventory', async () => {
     const h = await fixture()
     try {
