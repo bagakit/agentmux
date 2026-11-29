@@ -113,6 +113,7 @@
     "launcher-render-scope": "apps/desktop/test/launcher-secondary-surfaces.test.tsx",
     "launcher-creation-target": "apps/desktop/test/launcher-mote-create.test.tsx",
     "group-inheritance": "apps/desktop/test/application-member-access.test.tsx",
+    "browser-task-handoff": "apps/desktop/test/browser-run-script-wiring.test.ts",
     "browser-control": "apps/desktop/test/browser-operation-surface.test.tsx",
     "phone-network": "apps/desktop/test/settings-direct-actions.test.tsx",
     "remote-application-receipts": "apps/desktop/test/remote-application-access.test.tsx",
@@ -460,6 +461,7 @@
       "recovery-input",
       "launcher-creation-target",
       "phone-network",
+      "browser-task-handoff",
       "browser-control",
       "remote-application-receipts",
       "restart-target",
@@ -600,5 +602,5 @@
       "terminal-write-attribution"
     ]
   },
-  "revision": "29cf140ace9e7ed0d3b5798d9515be0b727db46b9d72d75786e6d8cc79252d30"
+  "revision": "0c62724d13459327440513a79058cc0120d8dc7381befb2348b25412dac490e8"
 }
