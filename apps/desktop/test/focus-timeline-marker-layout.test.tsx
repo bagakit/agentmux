@@ -25,12 +25,26 @@ const messages=projectConversationRecords({agentSessionId:'s',timeline:{agentSes
 // Count actual array iteration (including spreads) and shifted suffix slots only
 // during synchronous packing, with input construction and assertions outside.
 function measurePacking<T>(pack: () => T) {
-  let visits = 0, moved = 0
+  let visits = 0, moved = 0, measured = 0, centerReads = 0
   const iterate = Array.prototype[Symbol.iterator], splice = Array.prototype.splice
+  // The prefix search uses direct indices. Count actual center reads after
+  // the initial screen sort, excluding its comparisons and the final checks.
+  const sort = Array.prototype.sort
+  const sorts = vi.spyOn(Array.prototype, 'sort').mockImplementation(function (this: { center: number }[]) {
+    Reflect.apply(sort, this, arguments)
+    if (!measured && typeof this[0]?.center === 'number') {
+      measured = this.length
+      this.forEach(mark => {
+        const center = mark.center
+        Object.defineProperty(mark, 'center', { get() { centerReads++; return center } })
+      })
+    }
+    return this
+  })
   const iterations = vi.spyOn(Array.prototype, Symbol.iterator).mockImplementation(function (this: unknown[]) {
-    const original = iterate.call(this)
-    return { next() { const step = original.next(); if (!step.done) visits++; return step },
-      [Symbol.iterator]() { return this } }
+    const original = iterate.call(this), next = original.next.bind(original)
+    original.next = () => { const step = next(); if (!step.done) visits++; return step }
+    return original
   })
   const splices = vi.spyOn(Array.prototype, 'splice').mockImplementation(function (this: unknown[], start) {
     const length = this.length
@@ -38,22 +52,27 @@ function measurePacking<T>(pack: () => T) {
     if (this.length !== length) moved += length - start - removed.length
     return removed
   })
-  try { return { result: pack(), visits, moved } }
-  finally { splices.mockRestore(); iterations.mockRestore() }
+  try { return { result: pack(), visits, moved, measured, centerReads } }
+  finally { splices.mockRestore(); iterations.mockRestore(); sorts.mockRestore() }
 }
 
-function checkConsumers(points: number[], expected: [number, number, number[]][]) {
-  const marks = conversationAxis(records(points), speaksAsHuman)
+function checkConsumers(points: number[], expected: [number, number, number[]][], width = 1000) {
+  // Boundary records set the same temporal scale as Focus even when the
+  // first and last inspected markers lie strictly inside the window.
+  const marks = conversationAxis(records([0, ...points, width]), speaksAsHuman).slice(1, -1)
   const inputs = points.map((recordedAt, index) => ({ ...messages[0]!, id: 'record-' + index, recordedAt }))
-  const axis = measurePacking(() => clusterConversationAxis(marks, 1000))
-  const focus = measurePacking(() => focusMessageMarkers(inputs, { start: 0, end: 1000 }, 1000))
+  const axis = measurePacking(() => clusterConversationAxis(marks, width))
+  const focus = measurePacking(() => focusMessageMarkers(inputs, { start: 0, end: width }, width))
   expect(axis.result).toEqual(expected.map(([fraction, anchorFraction, indices]) =>
     ({ fraction, anchorFraction, members: indices.map(i => marks[i]) })))
   expect(focus.result).toEqual(expected.map(([fraction, anchorFraction, indices]) => ({
     fraction, anchorFraction, records: indices.map(i => inputs[i]),
     startAt: Math.min(...indices.map(i => points[i]!)), endAt: Math.max(...indices.map(i => points[i]!))
   })))
-  for (const [owner, { visits, moved }] of Object.entries({ axis, focus })) {
+  for (const [owner, { visits, moved, measured, centerReads }] of Object.entries({ axis, focus })) {
+    expect(measured).toBe(points.length)
+    expect(centerReads).toBeGreaterThanOrEqual(points.length)
+    expect.soft(centerReads, owner + ' packed center reads').toBeLessThanOrEqual(points.length * 12)
     expect(visits).toBeGreaterThan(0)
     expect.soft(visits, owner + ' iterated entries').toBeLessThanOrEqual(points.length * 8)
     expect.soft(moved, owner + ' shifted slots').toBeLessThanOrEqual(points.length)
@@ -61,6 +80,16 @@ function checkConsumers(points: number[], expected: [number, number, number[]][]
 }
 
 describe('bounded local packing of original timeline authors',()=>{
+ it.each([1024, 2048, 4096])('keeps a long feasible prefix while packing coincident and distinct neighbours at width %i', width => {
+   const prefix = Array.from({ length: width / 32 }, (_, index) => 16 + index * 32)
+   for (const span of [0, 4]) {
+     const tail = Array.from({ length: width / 4 }, (_, i) => width - 16 + span * (i + 1) / (width / 4))
+     const expected = prefix.map<[number, number, number[]]>((x, index) => [
+       (index ? x : 20) / width, x / width, index === prefix.length - 1 ? [index, ...tail.map((_, i) => prefix.length + i)] : [index]
+     ])
+     checkConsumers([...prefix, ...tail], expected, width)
+   }
+ })
  it.each([64, 1024])('packs %i simultaneous records in both consumers without recopying members or moving pending records', count => {
    checkConsumers([0, ...Array(count).fill(500), 1000], [
      [.01, 0, [0]], [.49, .5, [1]], [.51, .5, Array.from({ length: count - 1 }, (_, i) => i + 2)], [.99, 1, [count + 1]]
@@ -102,7 +131,7 @@ describe('bounded local packing of original timeline authors',()=>{
     {id:'input',agentSessionId:id,kind:'user_message' as const,source:'user' as const,status:'complete' as const,createdAt:now-10000,updatedAt:now-10000,title:'Input',content:'Original input',authorHuman:true},
     {id:'extra-input',agentSessionId:id,kind:'user_message' as const,source:'user' as const,status:'complete' as const,createdAt:now-10000,updatedAt:now-10000,title:'Input',content:'Other original input',authorHuman:true},
     {id:'reply',agentSessionId:id,kind:'assistant_message' as const,source:'native-hook' as const,status:'complete' as const,createdAt:now-10000,updatedAt:now-10000,title:'Reply',content:'Original reply'}]}
-  vi.spyOn(api.sessions,'historySources').mockResolvedValue([])
+  vi.spyOn(api.sessions,'historySources').mockResolvedValue({ sources: [], warnings: [] })
   vi.spyOn(api.sessions,'historyPage').mockResolvedValue({agentSessionId:id,source:{providerId:'codex',nativeSessionId:'native'},items:[],nextCursor:null})
   vi.spyOn(api.sessions,'timeline').mockResolvedValue(timeline)
   useAppStore.setState({timelines:{[id]:timeline},agentFocus:{execution:{sessionId:id,history:[]},pmo:{sessionId:null}}})
