@@ -36,6 +36,17 @@ export type FocusMessageReader = {
 
 const readPastedImage = (path: string) => api.ui.readPastedImage(path)
 
+// Selecting the recipient can remount the track before the preview opens.
+function replacementMarker(header: HTMLElement, anchor: HTMLElement) {
+  const timeline = header.closest('.recent-focus')
+  const trackId = anchor.closest<HTMLElement>('[data-focus-timeline-id]')?.dataset.focusTimelineId
+  const messageId = anchor.dataset.messageId
+  const matches = timeline && trackId && messageId ? [...timeline.querySelectorAll<HTMLElement>('.recent-focus__message')].filter(marker =>
+    marker.dataset.messageId === messageId && marker.closest<HTMLElement>('[data-focus-timeline-id]')?.dataset.focusTimelineId === trackId
+  ) : []
+  return matches.length === 1 ? matches[0] : undefined
+}
+
 /** One inspected recorded message. Current Context facts never become its historical author or Run. */
 export function FocusMessagePreview({ headerRef, initialBounds, active = true, autoFocus = true, message, sender, recipient, recipientName, workspaceRoot, lane, hierarchy, interactive, anchor, reader, describeSpeaker, timeFormatters, onSelect, onReveal, onClose, onMouseEnter, onMouseLeave }: {
   headerRef?: RefObject<HTMLElement | null>
@@ -89,6 +100,7 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
     returnFocus.current = true
     let disposed = false
     let positioned = false
+    let keyboardClose = false
     const header = headerRef?.current ?? anchor.closest('.recent-focus')!.querySelector<HTMLElement>('.recent-focus__header')!
     let markerBounds = initialBounds ?? anchor.getBoundingClientRect()
     const reference: VirtualElement = {
@@ -116,7 +128,13 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
       }
     }
     const stopPosition = autoUpdate(reference, surface, () => { void update() })
-    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); onClose() } }
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        event.preventDefault(); event.stopPropagation()
+        keyboardClose = true
+        onClose()
+      }
+    }
     const outside = (event: PointerEvent) => {
       // A nested image Portal remains inside this React subtree, though DOM.contains is false.
       if (insidePointer.current === event) { insidePointer.current = null; return }
@@ -133,7 +151,12 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
         if (priorDescription) anchor.setAttribute('aria-describedby', priorDescription)
         else anchor.removeAttribute('aria-describedby')
       }
-      if (interactive && returnFocus.current && previous?.isConnected && surface?.contains(document.activeElement)) previous.focus()
+      if (interactive && returnFocus.current && surface.contains(document.activeElement)) {
+        const target = keyboardClose && anchor.dataset.messageId
+          ? anchor.isConnected ? anchor : replacementMarker(header, anchor)
+          : previous
+        if (target?.isConnected) target.focus()
+      }
     }
   }, [anchor, headerRef, initialBounds, interactive, onClose, previewId])
   const navigate = (context: FocusContext | undefined) => {
