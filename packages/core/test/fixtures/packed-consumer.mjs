@@ -158,10 +158,14 @@ async function waitFor(description, predicate) {
  */
 async function reattachAgentWithReplay(client, agentSessionId, events, afterByte = 0) {
   const { attachment } = await client.reattachAgent(agentSessionId, afterByte)
+  appendReplay(events, attachment)
+  return attachment
+}
+
+function appendReplay(events, attachment) {
   for (const event of attachment.replay) {
     events.push({ type: 'terminal-output', run: { runId: event.runId }, data: event.data })
   }
-  return attachment
 }
 
 function output(events, runId) {
@@ -371,7 +375,7 @@ const ownerInstanceId = first.runtimeIdentity().instanceId
 const firstEvents = []
 first.onEvent((event) => firstEvents.push(event))
 process.env.AGENTMUX_TEST_CURRENT_ENV = 'after-daemon'
-const run = await first.createTerminal({
+const { runId } = await first.createTerminal({
   workspacePath: process.cwd(),
   command: process.execPath,
   args: [controlFixture],
@@ -379,8 +383,10 @@ const run = await first.createTerminal({
   cols: 80,
   rows: 24
 })
-const firstAttachment = await first.attachTerminal(run.runId, 0)
+const run = { runId }
+const firstAttachment = await first.attachTerminal(runId, 0)
 assert.equal(firstAttachment.gap, null)
+appendReplay(firstEvents, firstAttachment)
 await waitFor('fragmented UTF-8 output', () => output(firstEvents, run.runId).includes('control-ready'))
 assert.equal(
   output(firstEvents, run.runId).includes('terminal-env:xterm-256color:truecolor:color-enabled'),
@@ -465,7 +471,7 @@ const stubborn = await third.createTerminal({
   command: process.execPath,
   args: [stubbornFixture]
 })
-await third.attachTerminal(stubborn.runId, 0)
+appendReplay(stubbornEvents, await third.attachTerminal(stubborn.runId, 0))
 const stubbornOutput = await waitFor('stubborn process tree identities', () => {
   const text = output(stubbornEvents, stubborn.runId)
   return text.includes('stubborn-root:') && text.includes('stubborn-child:') ? text : null
@@ -474,7 +480,7 @@ const rootMatch = /stubborn-root:(\d+):(\d+)/u.exec(stubbornOutput)
 const childMatch = /stubborn-child:(\d+)/u.exec(stubbornOutput)
 assert.ok(rootMatch && childMatch)
 const stubbornPids = [Number(rootMatch[1]), Number(rootMatch[2]), Number(childMatch[1])]
-await third.stopTerminal(stubborn)
+await third.stopTerminal({ runId: stubborn.runId })
 await waitFor('complete stubborn process-tree stop', async () => (
   (await Promise.all(stubbornPids.map(processIsGone))).every(Boolean)
 ))
