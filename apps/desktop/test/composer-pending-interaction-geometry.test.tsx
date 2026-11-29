@@ -18,9 +18,6 @@ vi.mock('@floating-ui/dom', () => ({
     return { x: 0, y: reference.getBoundingClientRect().top - geometry.height - gap }
   }
 }))
-vi.mock('../src/renderer/src/store', () => ({
-  useAppStore: Object.assign((selector: (state: unknown) => unknown) => selector({ sessions: [], agentNames: {}, noticeReadReceipts: {}, mailboxNotificationIntents: {}, mailboxNotificationFeedback: {}, mailboxNotificationHistory: {} }), { setState() {} })
-}))
 vi.mock('../src/renderer/src/lib/session-user-messages', () => ({ useSessionUserMessages: () => ({ messages: [], sourceMessages: [], conversation: {}, hasMore: false, loadEarlier() {}, refresh() {} }) }))
 vi.mock('@agentmux/client-ui/components/ComposerCompletionEditor', () => ({ ComposerCompletionEditor: () => <input aria-label="Original draft" defaultValue="Original draft" /> }))
 vi.mock('@agentmux/client-ui/components/ComposerReferenceTool', () => ({ ComposerReferenceTool: () => null }))
