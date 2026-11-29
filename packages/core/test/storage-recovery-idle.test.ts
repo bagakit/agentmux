@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
@@ -11,9 +12,17 @@ const control = vi.hoisted(() => ({
   notify: undefined as ((event: string, filename: string | null) => void) | undefined,
   afterSnapshot: undefined as ((source: string) => Promise<void> | void) | undefined,
   unknown: '',
+  sqliteCopies: 0,
   snapshots: [] as string[],
   observations: [] as string[],
 }))
+vi.mock('node:sqlite', async original => {
+  const sqlite = await original<typeof import('node:sqlite')>()
+  return { ...sqlite, backup(...args: Parameters<typeof sqlite.backup>) {
+    control.sqliteCopies++
+    return sqlite.backup(...args)
+  } }
+})
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
   type Listener = NonNullable<typeof control.notify>
@@ -86,7 +95,7 @@ afterEach(async () => {
     if (root) await rm(root, { recursive: true, force: true })
     root = ''; owner = undefined
     control.root = ''; control.notify = undefined; control.afterSnapshot = undefined; control.unknown = ''
-    control.snapshots.length = 0; control.observations.length = 0
+    control.sqliteCopies = 0; control.snapshots.length = 0; control.observations.length = 0
     vi.useRealTimers()
   }
 })
@@ -282,3 +291,62 @@ it('opens the real stores in a cold process without loading automatic backup, re
   expect(files).toEqual(expect.arrayContaining(['spatial-state.ts', 'agent-session-store.ts', 'agent-global-message-queue.ts']))
   expect(files.filter(file => ['storage-recovery.ts', 'storage-backup-scheduler.ts', 'storage-recovery-coverage.ts', 'storage-restore.ts'].includes(file))).toEqual([])
 }, 30000)
+
+it.each([1, 18])('reuses %i idle journal databases and captures only a replaced original', async count => {
+  root = await realpath(await mkdtemp(join(tmpdir(), 'amux-journal-db-')))
+  const directory = join(root, 'journal')
+  await mkdir(directory)
+  const create = (path: string, value: number) => {
+    const db = new DatabaseSync(path)
+    try { db.exec('CREATE TABLE receipt (value INTEGER)'); db.prepare('INSERT INTO receipt VALUES (?)').run(value) }
+    finally { db.close() }
+  }
+  for (let i = 0; i < count; i++) create(join(directory, i + '.sqlite'), 1)
+  const source = coreJournalRecoverySource('core.journals', [directory])
+  const recovery = owner = new AgentMuxStorageRecovery(join(root, 'backups'), 'runtime', [source], 8)
+  const initial = await recovery.capture()
+  expect(initial.memberCount).toBe(count)
+  expect(control.sqliteCopies).toBe(count)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+  const automatic = () => {
+    recovery.changed(source.id)
+    vi.advanceTimersByTime(30_001)
+    expect(recovery.status().state).toBe('capturing')
+    return recovery.capture({ changedOnly: true })
+  }
+  const read = async (generation: RecoveryGeneration) => {
+    const { manifest } = await recovery.readManifest(generation.generationId, true)
+    const member = manifest.sources[0]!.members.find(item => item.id === '0/0.sqlite')!
+    const db = new DatabaseSync(recovery.blobPath(member.sha256), { readOnly: true })
+    try { return db.prepare('SELECT value FROM receipt').get()?.value }
+    finally { db.close() }
+  }
+  for (let i = 0; i < 3; i++) {
+    expect((await automatic()).generationId).toBe(initial.generationId)
+    expect(control.sqliteCopies).toBe(count)
+  }
+  create(join(root, 'replace'), 2)
+  const target = join(directory, '0.sqlite')
+  await rename(join(root, 'replace'), target)
+  const changed = await automatic()
+  expect(control.sqliteCopies).toBe(count + 1)
+  expect(await read(changed)).toBe(2)
+  expect(await read(initial)).toBe(1)
+  const writer = new DatabaseSync(target)
+  try {
+    writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; UPDATE receipt SET value=3')
+    const wal = await automatic()
+    expect(await read(wal)).toBe(3)
+    expect((await automatic()).generationId).toBe(wal.generationId)
+    writer.exec('UPDATE receipt SET value=4')
+    const later = await automatic()
+    expect(control.sqliteCopies).toBe(count + 4)
+    expect(await read(later)).toBe(4)
+    expect(await read(wal)).toBe(3)
+    expect(await read(initial)).toBe(1)
+  } finally { writer.close() }
+  const manual = await recovery.capture()
+  expect(control.sqliteCopies).toBe(2 * count + 4)
+  expect(await read(manual)).toBe(4)
+  expect(await recovery.list()).toHaveLength(5)
+})

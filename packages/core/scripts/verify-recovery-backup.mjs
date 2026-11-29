@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), mode = process.argv[2]
-const expectedCount = mode === '--restore' ? 23 : 45, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
+const expectedCount = mode === '--restore' ? 23 : 58, testConfig = mode === '--restore' ? 'storage-restore.config.mts' : 'storage-recovery-capture.config.mts'
 assert.ok(['--capture', '--restore'].includes(mode), 'Select one exact backup owner gate')
 if (process.argv.includes('--verify-existing-proof')) {
   const { readdir } = await import('node:fs/promises')
@@ -35,7 +35,9 @@ function run(args, overrides = {}) {
 async function tests(label, mutation, pattern) {
   const output = join(evidence, label + '.private.json'), loads = join(evidence, label + '.loads.private.ndjson'), dependencies = join(evidence, label + '.dependencies.private.ndjson'), cold = join(evidence, label + '.cold.private.ndjson')
   for (const path of [loads, dependencies, cold]) await writeFile(path, '', { mode: 0o600 })
-  const result = run(['node_modules/vitest/vitest.mjs', 'run', '--configLoader', 'runner', '--config', 'packages/core/test/' + testConfig,
+  const selected = mutation && mode === '--capture'
+    ? [pattern === 'idle journal databases' ? 'storage-recovery-idle.test.ts' : 'storage-recovery-capture.test.ts'] : []
+  const result = run(['node_modules/vitest/vitest.mjs', 'run', ...selected, '--configLoader', 'runner', '--config', 'packages/core/test/' + testConfig,
     '--reporter=json', '--outputFile', output, ...(pattern ? ['-t', pattern] : [])], { AGENTMUX_BACKUP_MUTATION: mutation ?? '', AGENTMUX_BACKUP_SOURCE_LOADS: loads, AGENTMUX_TEST_RECEIPT_SOURCE_LOADS: cold, AGENTMUX_BACKUP_DEPENDENCY_LOADS: dependencies, NODE_OPTIONS: [env.NODE_OPTIONS ?? '', '--import=' + pathToFileURL(join(root, 'packages/core/scripts/helpers/recovery-dependency-proof.mjs')).href].join(' ').trim() })
   await writeFile(join(evidence, label + '.log'), result.stdout + result.stderr, { mode: 0o600 })
   const report = JSON.parse(await readFile(output, 'utf8')), failures = report.testResults.flatMap(suite => suite.assertionResults ?? []).filter(test => test.status === 'failed')
@@ -77,6 +79,8 @@ try {
     ['restore-permission-bypass', 'serves real typed Unix SDK'], ['operation-without-lock', 'serializes two original owners']
   ] : [
     ['arm-manual-capture', 'independent of timers'], ['republish-on-maintenance-error', 'does not republish a healthy'],
+    ['recopy-idle-journals', 'idle journal databases'], ['journal-observation-as-version', 'idle journal databases'],
+    ['ignore-journal-sidecars', 'idle journal databases'],
     ['lose-first-notification', 'first dirty notification'], ['frequent-stall-retry', 'backs off repeatedly stalled'],
     ['publish-idle-cut', 'keeps the previous cut on a notification'], ['repeat-slow-source', 'paces expensive successful sources'],
     ['read-manifests-twice', 'charges retention object checks'], ['sqlite-default-steps', 'bounds synchronous volume checks'],
@@ -104,7 +108,7 @@ try {
   for (const path of ['packages/providers/src/claude/native-catalog.ts', 'packages/providers/src/codex/native-catalog.ts', 'packages/providers/src/grok/native-history.ts']) {
     receipt.sourceHashes[path] = sha(await readFile(join(root, path)))
   }
-  const verificationPaths = ['packages/core/scripts/helpers/recovery-dependency-proof.mjs','packages/core/scripts/verify-recovery-backup.mjs', 'packages/core/test/storage-recovery-capture.config.mts', 'packages/core/test/storage-restore.config.mts', 'packages/core/test/storage-recovery-capture.test.ts', 'packages/core/test/storage-restore.test.ts', 'packages/core/test/helpers/prompt-receipt-source-loader.mjs', 'packages/core/test/helpers/storage-recovery-source-cli.ts', 'packages/core/test/helpers/storage-recovery-staging-writer.mjs', 'packages/core/test/helpers/prompt-receipt-reader.mjs', 'packages/core/test/helpers/prompt-receipt-process.ts', 'packages/core/test/helpers/storage-spatial-reader.mjs', process.execPath]
+  const verificationPaths = ['packages/core/scripts/helpers/recovery-dependency-proof.mjs','packages/core/scripts/verify-recovery-backup.mjs', 'packages/core/test/storage-recovery-capture.config.mts', 'packages/core/test/storage-restore.config.mts', 'packages/core/test/storage-recovery-capture.test.ts', 'packages/core/test/storage-recovery-idle.test.ts', 'packages/core/test/storage-restore.test.ts', 'packages/core/test/helpers/prompt-receipt-source-loader.mjs', 'packages/core/test/helpers/storage-recovery-source-cli.ts', 'packages/core/test/helpers/storage-recovery-staging-writer.mjs', 'packages/core/test/helpers/prompt-receipt-reader.mjs', 'packages/core/test/helpers/prompt-receipt-process.ts', 'packages/core/test/helpers/storage-spatial-reader.mjs', process.execPath]
   for (const path of verificationPaths) receipt.verificationHashes[path] = sha(await readFile(isAbsolutePath(path) ? path : join(root, path)))
   receipt.verdict = 'pass'
 } catch (error) { receipt.verdict = 'fail'; receipt.failure = error.stack ?? String(error); process.exitCode = 1 }

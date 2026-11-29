@@ -19,6 +19,9 @@ const changes: Record<string, Edits | Edits[]> = {
   'arm-manual-capture': { file: 'storage-recovery.ts', edits: [['    const scheduler = this.scheduler\n', '    const scheduler = this.automaticScheduler()\n']] },
   'republish-on-maintenance-error': { file: 'storage-recovery.ts', edits: [['const same = automatic && previous', 'const same = automatic && !this.maintenanceIssue && previous']] },
   'publish-idle-cut': { file: 'storage-recovery.ts', edits: [['const same = automatic && previous', 'const same = false && previous']] },
+  'recopy-idle-journals': { file: 'storage-snapshot.ts', edits: [['if (automatic && before && reuse)', 'if (false)']] },
+  'journal-observation-as-version': { file: 'storage-snapshot.ts', edits: [['members.map(member => [member.id, member.revision])', 'members.map(member => [member.id, member.revision ?? member.capturedAt])']] },
+  'ignore-journal-sidecars': { file: 'storage-snapshot.ts', edits: [["for (const suffix of ['-wal', '-journal'])", "for (const suffix of [])"]] },
   'lose-first-notification': { file: 'storage-recovery.ts', edits: [['this.scheduler?.finish()', 'scheduler?.finish()']] },
   'frequent-stall-retry': { file: 'storage-backup-scheduler.ts', edits: [['stalled ? stalledDatabaseDelay : maximumRetryDelay', 'maximumRetryDelay']] },
   'repeat-slow-source': { file: 'storage-backup-scheduler.ts', edits: [['if (cost > captureDelay)', 'if (false)']] },
@@ -117,6 +120,6 @@ export default defineConfig({
       mutation: source === code ? null : mutation, executedSHA256: createHash('sha256').update(code).digest('hex') }) + '\n', { mode: 0o600 })
     return source === code ? undefined : { code, map: null }
   } }],
-  test: { include: [resolve(core, 'test/storage-recovery-capture.test.ts')], environment: 'node', maxWorkers: 1, minWorkers: 1,
+  test: { include: [resolve(core, 'test/storage-recovery-capture.test.ts'), resolve(core, 'test/storage-recovery-idle.test.ts')], environment: 'node', maxWorkers: 1, minWorkers: 1,
     fileParallelism: false, passWithNoTests: false, testTimeout: 20000 }
 })
