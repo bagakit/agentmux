@@ -815,20 +815,23 @@ export class AgentSessionRunLifecycle {
         catch (cleanupError) { rollbackErrors.push(cleanupError) }
         if (persisted && previous) {
           try {
-            const restored = await this.ports.sessions.registry.update(current.agentSessionId, next.run, failed => {
+            const restored = await this.ports.sessions.updateExactAgentSession(current.agentSessionId, next.run, replacement => {
+              // The commit already merged peer decisions. Restoring the older
+              // operation map could overwrite or resurrect a moved receipt.
+              const { continuityOperations: _operations, continuityExecutors: _executors, ...prior } = previous
               const restored: AgentMuxStoredAgentSession = {
-              ...previous,
-              retiredRuns: [...previous.retiredRuns, next.run],
-              // Renderer Run fences require a strictly newer canonical transition, even within
-              // one clock tick or after a concurrent update of the failed binding.
-              updatedAt: Math.max(Date.now(), failed.updatedAt + 1, next.updatedAt + 1)
+                ...prior,
+                retiredRuns: [...previous.retiredRuns, next.run],
+                ...(replacement.continuityOperations && { continuityOperations: replacement.continuityOperations }),
+                ...(replacement.continuityExecutors !== undefined && { continuityExecutors: replacement.continuityExecutors }),
+                updatedAt: Math.max(Date.now(), replacement.updatedAt + 1, next.updatedAt + 1)
               }
               if (next.continuity) {
                 const failed = { ...next.continuity, kind: 'unavailable' as const, reason: 'process-exited',
                   errorCode: failure instanceof AgentMuxError ? failure.code : 'AGENT_RESUME_FAILED',
                   error: failure instanceof Error ? failure.message : String(failure) }
                 restored.continuity = failed
-                restored.continuityOperations = { ...previous.continuityOperations, [input.operationId]: failed }
+                restored.continuityOperations = { ...replacement.continuityOperations, [input.operationId]: failed }
               }
               delete restored.nativePromptPredecessor
               return restored
