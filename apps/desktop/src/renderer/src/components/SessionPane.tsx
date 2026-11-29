@@ -1406,9 +1406,10 @@ export function SessionPane({
     opened: historyOpen || inlineHistory,
     ...(!inlineHistory && historyOpen ? { onClose: closeHistory, returnLabel: pendingAgentRestore ? 'Session' : viewMode === 'terminal' ? 'Terminal' : 'Activity' } : {})
   } : undefined
-  const activityProps: ComponentProps<typeof ActivityView> = {
+  // Retain only the displayed content. Each host receives the current reading controls separately.
+  const activityProps: Omit<ComponentProps<typeof ActivityView>, 'conversationReading'> = {
     sessionId: session.kind === 'agent' ? session.control.agentSessionId : session.id, onReadingSpeakers, inspectLoadedProse: true,
-    ...(session.kind === 'agent' ? { executionHostId: session.control.hostId, ...(conversationReading ? { conversationReading } : {}) } : {}),
+    ...(session.kind === 'agent' ? { executionHostId: session.control.hostId } : {}),
     ...(restorePresentation ? { readingNotice: <div className="activity-feed__read-notice" role="status"><strong>{restorePresentation.title}</strong><span>{restorePresentation.detail}</span></div> } : {}),
     ...(!restorePresentation && recoverableFrontendNotice ? { readingNotice: <div className="activity-feed__read-notice" role="status"><strong>{recoverableFrontendNotice.title}</strong><span>{recoverableFrontendNotice.detail}</span></div> } : {}),
     ...(pendingAgentRestore || recoverableFrontendNotice ? { readingAction: agentRecoveryAction } : {}),
@@ -1503,30 +1504,40 @@ export function SessionPane({
     ? <NativeRuntimeRepairAction key={`native-repair:${activitySourceKey}`} tabId={linkOrigin.tabId} regionId={linkOrigin.regionId}
       agentSessionId={session.control.agentSessionId} receiptOnly /> : null
 
-  return (
-    <>
-    {session.kind === 'agent' && renderPresentationFrame ? presentations.map(target => <SessionActivityPresentation
+  const secondaryReaders: ReactNode[] = []
+  if (session.kind === 'agent' && renderPresentationFrame) for (const target of presentations) {
+    const displayId = workbenchSessionStageHostId(target, linkOrigin.regionId!)
+    const origin = presentationOrigin(target)
+    secondaryReaders.push(<SessionActivityPresentation
       key={JSON.stringify([activitySourceKey, target.hostId, target.reference!.displayWorkspaceId, target.reference!.groupId, target.reference!.tabId, linkOrigin.regionId])}
       target={target} regionId={linkOrigin.regionId!} sourceKey={activitySourceKey}
       header={presentationHeader(target, true)}
-      historyOpen={presentationHistory?.displayId === workbenchSessionStageHostId(target, linkOrigin.regionId!)}
+      historyOpen={presentationHistory?.displayId === displayId}
       historyReturnTrigger={presentationHistory?.trigger} onCloseHistory={() => setPresentationHistory(null)}
       historyReturnLabel={viewMode === 'terminal' ? 'Session' : 'Activity'}
-      takeoverSurface={takeoverAt(presentationOrigin(target), target.visible !== false, workbenchSessionStageHostId(target, linkOrigin.regionId!))}
+      takeoverSurface={takeoverAt(origin, target.visible !== false, displayId)}
       sessionId={session.id} name={agentInputIdentity!} executorLabel={agentInputExecutor!}
       executionHost={regionExecutionHost(session, configuredExecutionHost)}
-      activity={{ ...activityProps, onQuestionReply: input => sendConversationQuestionReply(session.control, input, moteInputSource(session.id, presentationOrigin(target))), renderReadingTools: active => <ConversationLandmarkList reference={session.control} active={active} reveal={(reference, routeHostId) => revealConversationItem(reference, target, undefined, undefined, routeHostId)}/>, revealRequest: revealRequest?.displayId === workbenchSessionStageHostId(target, linkOrigin.regionId!) ? revealRequest : null }} eligible={presentationHistory?.displayId === workbenchSessionStageHostId(target, linkOrigin.regionId!) || viewMode !== 'terminal' && canReadConversation}
-      recovery={pendingAgentRestore && !moteHistoryReading ? cloneElement(restoreSurface, { visible: target.visible !== false, supplement: null, actions: agentRecoveryActionAt(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!)), details: { ...restoreSurface.props.details, content: retainedDetailsAt(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!)) } }) : undefined}
+      activity={{ ...activityProps, ...(conversationReading ? { conversationReading } : {}),
+        onQuestionReply: input => sendConversationQuestionReply(session.control, input, moteInputSource(session.id, origin)),
+        renderReadingTools: active => <ConversationLandmarkList reference={session.control} active={active} reveal={(reference, routeHostId) => revealConversationItem(reference, target, undefined, undefined, routeHostId)}/>,
+        revealRequest: revealRequest?.displayId === displayId ? revealRequest : null }}
+      eligible={presentationHistory?.displayId === displayId || viewMode !== 'terminal' && canReadConversation}
+      recovery={pendingAgentRestore && !moteHistoryReading ? cloneElement(restoreSurface, { visible: target.visible !== false, supplement: null, actions: agentRecoveryActionAt(origin, displayId), details: { ...restoreSurface.props.details, content: retainedDetailsAt(origin, displayId) } }) : undefined}
       readOnly={readOnly} resourceOrigin={linkOrigin}
       {...(hasAgentComposer ? { onAnnotate: annotateMessage } : {})}
-      sideQuestion={hasAgentComposer ? currentConversationActions.sideQuestionAt(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!)) : undefined}
+      sideQuestion={hasAgentComposer ? currentConversationActions.sideQuestionAt(origin, displayId) : undefined}
       quoteBack={quoteBack}
       renderFrame={renderPresentationFrame} selectRegion={() => onPresentationSelected?.(target)}
       {...(hasAgentComposer ? { renderComposer: (pendingLayout: PendingDeliveryLayout) => <ProjectedAgentComposer {...composerExecutionProps} aboveInput={COMPOSER_PROCESS_DOCK} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} target={target} origin={linkOrigin} reveal={revealMailboxMessage} sessionId={session.id}
-        pendingDeliveryObscured={promotionCovers(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!))}
+        pendingDeliveryObscured={promotionCovers(origin, displayId)}
         visible={target.visible !== false} projectedReaderVisible={viewMode !== 'terminal' && canReadConversation}
         {...(tabName ? { tabName } : {})} /> } : {})}
-    />) : null}
+    />)
+  }
+  return (
+    <>
+    {secondaryReaders}
     <PrimarySessionSurface surfaceRef={surfaceRef} mode={session.kind === 'agent' ? viewMode : 'terminal'}
       composer={hasAgentComposer && session.kind === 'agent'
         ? <PaneAgentComposer {...composerExecutionProps} pendingDeliveryObscured={promotionCoversPrimary} aboveInput={COMPOSER_PROCESS_DOCK}
