@@ -30,6 +30,7 @@ const fixture = vi.hoisted(() => ({
   webgl: [] as FixtureWebgl[],
   receive: null as ((event: RuntimeEvent) => void) | null,
   attach: vi.fn(),
+  write: vi.fn(async () => {}),
   replay: vi.fn(),
   detach: vi.fn(),
   resize: vi.fn(),
@@ -103,6 +104,7 @@ vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class {
 } }))
 vi.mock('../src/renderer/src/lib/api', () => ({ api: { sessions: {
   attach: fixture.attach,
+  write: fixture.write,
   replay: fixture.replay,
   detach: fixture.detach,
   resize: fixture.resize,
@@ -261,6 +263,27 @@ function burst(data: string, startByte: number) {
     cursor+=line.length
   }
 }
+
+it('suppresses DSR and OSC replies during initial replay and retained backfill, then answers each live query once', async () => {
+  const queries = '\x1b[5n\x1b]10;?\x07\r\n'
+  const seed = initial + queries
+  const retained = seed + queries + tail
+  const terminal = await mountInitial(seed)
+  expect(fixture.write).not.toHaveBeenCalled()
+  terminal.options.theme = { foreground: '#123456' }
+  // The bounded live queue drops the oldest queries. Only the retained read restores those bytes.
+  fixture.replay.mockResolvedValueOnce(replay(retained, seed.length))
+  await act(async () => burst(queries + tail, seed.length))
+  await waitParsed(retained)
+  expect(fixture.replay).toHaveBeenCalledExactlyOnceWith('attachment-retained', seed.length)
+  expect(fixture.write).not.toHaveBeenCalled()
+  await act(async () => burst(queries, retained.length))
+  await waitParsed(retained + queries)
+  expect(fixture.write.mock.calls).toEqual([
+    [control, '\x1b[0n', 'terminal-protocol', expect.anything()],
+    [control, '\x1b]10;rgb:1212/3434/5656\x1b\\', 'terminal-protocol', expect.anything()]
+  ])
+})
 
 it('recovers client live overflow through the actual lease→Core replay seam before parsing live, once, retaining the reading line', async () => {
   const readRunReplay = vi.fn(async (_run,afterByte) => replay(full,afterByte))

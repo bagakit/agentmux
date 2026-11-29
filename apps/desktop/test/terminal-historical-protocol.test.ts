@@ -97,15 +97,5 @@ describe('historical terminal parsing does not answer the current process', () =
     } finally { handlers.dispose(); terminal.dispose() }
   })
 
-  it('the live terminal wires both continuation and retained history to the protocol-only guard', () => {
-    const source = readFileSync(new URL('../src/renderer/src/components/TerminalView.tsx', import.meta.url), 'utf8')
-    const sender = source.slice(source.indexOf('const sendInput = terminalInputSender({'), source.indexOf('const pasteInput ='))
-    expect(sender).toContain('replaying: () => replayingContinuation || historicalOutputDepth > 0')
-    const osc = source.slice(source.indexOf('const oscHandlers ='), source.indexOf('writeClipboard:', source.indexOf('const oscHandlers =')))
-    expect(osc).toContain('isReplaying: () => replayingContinuation || historicalOutputDepth > 0')
-    const backfill = source.slice(source.indexOf('const backfillRetainedOutput ='), source.indexOf('const applyContinuation ='))
-    expect(backfill).toContain('write: writeHistoricalOutput')
-    const historical = source.slice(source.indexOf('const writeHistoricalOutput ='), source.indexOf('const backfillRetainedOutput ='))
-    expect(historical).toMatch(/historicalOutputDepth\+\+[\s\S]*try[\s\S]*await writeOutput\(data, 'history'\)[\s\S]*finally[\s\S]*historicalOutputDepth--/)
-  })
+  // terminal-retained-history-recovery.test.ts exercises the mounted initial, backfill and live reply paths.
 })
