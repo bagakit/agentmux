@@ -220,6 +220,69 @@ function liveWriter(startByte = 0) {
   }
 }
 
+const status = '\x1bP$q'
+const endStatus = '\x1b\\'
+const styleReply = '\x1bP1$r0m' + endStatus
+
+it('waits for the last status terminator byte without holding user input or the display', async () => {
+  const terminal = await ready(replay('', ordinaryTerminal))
+  const send = liveWriter()
+  const start = fixture.writes.length
+  const prefix = 'Before' + status + 'm\x1b'
+  for (const part of ['Before\x1b', 'P$', 'qm', '\x1b']) await send(part)
+  expect(contents(terminal)).toContain('Before')
+  expect(write).not.toHaveBeenCalled()
+  await act(async () => terminal.input(styleReply, true))
+  expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([[styleReply, 'user']])
+  await send('\\After')
+  expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([
+    [styleReply, 'user'], [styleReply, 'terminal-protocol']
+  ])
+  expect(Buffer.concat(fixture.writes.slice(start))).toEqual(Buffer.from(prefix + '\\After'))
+  expect(contents(terminal)).toContain('BeforeAfter')
+})
+
+it('rejects broken status endings without swallowing the next escape, request or output', async () => {
+  const terminal = await ready(replay('', ordinaryTerminal))
+  const send = liveWriter()
+  await send(status + 'm\x1b')
+  await send('[5n' + status + 'm\x1b[0m' + status + 'm\x18' + endStatus + status + 'm\x1a' + endStatus +
+    status + 'm' + endStatus + status + 'r' + endStatus + status + 'm\x1b[0mTail')
+  expect(write.mock.calls.map(([, data]) => data)).toEqual([
+    '\x1b[0n', styleReply, '\x1bP1$r1;' + terminal.rows + 'r' + endStatus
+  ])
+  expect(contents(terminal)).toContain('Tail')
+})
+
+it.each(['', '\x1b'])('does not complete a historical status request with live bytes after %j', async suffix => {
+  const historical = status + 'm' + endStatus + status + 'm' + suffix
+  await ready(replay(historical, ordinaryTerminal))
+  const send = liveWriter(historical.length)
+  await send(endStatus.slice(suffix.length) + status + 'm' + endStatus)
+  expect(write.mock.calls.map(([, data]) => data)).toEqual([styleReply])
+})
+
+it.each(['', '\x1b'])('drops a status query spanning a gap after %j and preserves the next one', async suffix => {
+  const history = vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: [], gap: null })
+  const terminal = await ready(replay('', ordinaryTerminal))
+  const partial = status + 'm' + suffix
+  await liveWriter()(partial)
+  expect(write).not.toHaveBeenCalled()
+  await liveWriter(partial.length + 1)(endStatus.slice(suffix.length) + status + 'm' + endStatus + 'Suffix')
+  expect(history).toHaveBeenCalledWith('wheel-attachment', partial.length)
+  expect(write.mock.calls.map(([, data]) => data)).toEqual([styleReply])
+  expect(contents(terminal)).toContain('Suffix')
+})
+
+it('leaves supported status responses to xterm for split UTF-8 controls and repeated requests', async () => {
+  await ready(replay('', ordinaryTerminal))
+  const send = liveWriter()
+  const bytes = new TextEncoder().encode('\u0090$qm\u009c')
+  for (const byte of bytes) await send(Uint8Array.of(byte))
+  await send(status + 'm' + endStatus + status + 'm' + endStatus)
+  expect(write.mock.calls.map(([, data]) => data)).toEqual([styleReply, styleReply, styleReply])
+})
+
 it('waits for the whole live terminator and uses the palette at completion', async () => {
   const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   const terminal = await ready(replay('', ordinaryTerminal))
