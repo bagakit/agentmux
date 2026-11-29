@@ -347,12 +347,7 @@ it('the original Conversation reader Refresh source action can retry a failed mi
   const resync = vi.spyOn(useAppStore.getState(), 'resyncTimeline')
   h.calls.timeline.mockRestore()
   const reads = vi.spyOn(api.sessions, 'timeline')
-  await h.click('View conversation records')
-  await h.wait(() => expect(document.querySelector('[aria-label="Conversation records Context"] option[value="'+SID+'"]')).not.toBeNull())
-  await act(async () => {
-    const select = document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
-    select.value = SID; select.dispatchEvent(new Event('change', { bubbles: true }))
-  })
+  await h.selectSource(SID)
   await h.wait(() => expect([...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Refresh source')?.disabled).toBe(false))
   await h.button('Refresh source'); await h.wait(() => expect(useAppStore.getState().timelines[SID]).toBeDefined())
   expect(resync).toHaveBeenCalledWith(SID, { observationOnly: true })

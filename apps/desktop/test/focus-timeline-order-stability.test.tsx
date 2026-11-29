@@ -1,3 +1,4 @@
+import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { fixtureIso as _hygiene_fixtureIso, fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act, createElement } from 'react'
@@ -112,16 +113,20 @@ async function fixture(initialEntries = visits(), initialContexts: readonly Focu
     projections: projector.mock.calls.length, watches: vi.mocked(api.conversation.observeConversation).mock.calls.length
   })
   const reader = () => document.querySelector('[role="dialog"][aria-label="Message"]')
+  const sourceKey = focusContextIdentityKey(hostId, session.agentSessionId)
   const showSources = async () => {
     await click('View conversation records')
-    await wait(() => expect(reader()?.querySelector('[aria-label="Conversation records Context"] option[value="archive-order"]')?.textContent).toContain('Archived'))
+    await wait(() => {
+      const select = reader()!.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+      expect([...select.options].find(option => option.value === sourceKey)?.textContent).toContain('Archived')
+    })
   }
   const choose = async () => {
     await act(async () => { await desktopConversationReadBridge({ root: directory, client }, closes, () => [{ hostId, client }]) })
     await showSources()
     await act(async () => {
       const select = reader()!.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
-      select.value = session.agentSessionId
+      select.value = sourceKey
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })
   }

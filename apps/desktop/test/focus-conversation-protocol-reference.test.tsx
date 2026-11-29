@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 const { fixtureEpoch: _newTailFixtureEpoch } = await vi.hoisted(async () => await import("../../../test/fixture-values.mjs"))
+import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
 import { act, useEffect } from 'react'
 import { afterAll, afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
@@ -478,7 +479,7 @@ it('a failed return from another Context retains the exact original body and sou
   expect(useAppStore.getState().focusExecutionSession('decoy')).toBe(true)
   await render(); await click(dom.container.querySelector('[aria-label="View conversation records"]'))
   const context = overlay().querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
-  await act(async () => { context.value = SESSION; context.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => { context.value = focusContextIdentityKey('local', SESSION); context.dispatchEvent(new Event('change', { bubbles: true })) })
   await wait(() => expect(inputRecord('native', 'same')).not.toBeNull())
   await click(inputRecord('native', 'same'))
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.kind === 'agent' && session.id === SESSION ? { ...session, providerId: 'codex' as const } : session) })))
