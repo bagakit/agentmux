@@ -36,7 +36,7 @@ type LiveSource = NonNullable<ConversationChangesInput['source']>
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'> & { latestOfAcceptedSource?: true; liveSource?: LiveSource }
 type ReadIntent = { kind: Operation; selection?: Selection | undefined; recoverObservation?: boolean; directional?: boolean | undefined }
 type BackfillOptions = { background?: boolean; onDeferred?(): void }
-type ViewReadOptions = ConversationReadOptions & BackfillOptions & { explicit?: boolean; directional?: boolean; yieldLiveSource?: true; reactivating?: true; progress?: ConversationReadProgress; sourceSupplement?: {
+type ViewReadOptions = ConversationReadOptions & BackfillOptions & { explicit?: boolean; directional?: boolean; yieldLiveSource?: true; refreshSources?: true; reactivating?: true; progress?: ConversationReadProgress; sourceSupplement?: {
   capturedKey: string; discovery?: { source: CurrentSourceObservation; recoverNativeCut: boolean; transfer(): void }
 } }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
@@ -252,23 +252,23 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const scopeHasCut = (source: LiveSource) => current.snapshot && conversationFrontierHasSource(current.snapshot.window.checkpoint.frontier, source)
     function readQueuedChanges(overlap?: ReadAttempt) {
       if (current.historical) { prepareLatestWhileReadingHistory(); return }
+      // With both live cuts ready, Core can return the first advancing source.
+      // Notification order says nothing about which physical read will finish.
       let liveSource: LiveSource | undefined
-      for (const [sourceKey, queued] of pendingLiveSources) {
-        if (!scopeHasCut(queued)) pendingLiveSources.delete(sourceKey)
-        else if (current.failures.get(sourceKey)?.reobserved) {
-          // A replacement's confirmation must not delay a healthy sibling.
-          liveSource ??= queued
-        } else {
-          // The last distinct wake would have interrupted its predecessor.
-          // Repeats retain their Map position and the original deadline.
-          liveSource = queued
-          if (!overlap) break
-        }
+      let confirmation: LiveSource | undefined
+      const takeover: ViewReadOptions | undefined = overlap && current.attempt === overlap ? { yieldLiveSource: true } : undefined
+      for (const [key, source] of pendingLiveSources) {
+        if (!scopeHasCut(source)) pendingLiveSources.delete(key)
+        else if (current.failures.get(key)?.reobserved) confirmation ??= source
+        else if (liveSource) {
+          pendingLiveSources.clear()
+          void read('changes', {}, false, { ...takeover, refreshSources: true })
+          return
+        } else liveSource = source
       }
-      if (liveSource && overlap && current.attempt === overlap) {
-        queueChanges()
-        void read('changes', { liveSource }, false, { yieldLiveSource: true })
-      } else void read('changes', liveSource ? { liveSource } : {})
+      liveSource ??= confirmation
+      if (takeover) queueChanges()
+      void read('changes', liveSource ? { liveSource } : {}, false, takeover)
     }
     const schedule = (source?: LiveSource) => {
       if (!alive()) return
@@ -695,7 +695,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
             const scheduling = (kind === 'older' ? attempt.background : readOptions.background) ? { background: true as const } : {}
             const page = recovery === 'replay' ? await client.readAgentConversation({ ...ref, ...scheduling, view: replayView!, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
               ...(prior?.processDetails ? { processDetails: prior.processDetails } : {}), ...(cursor ? { cursor } : {}) }, options)
-              : change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } : {}) }, options)
+              : change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } :
+                readOptions.refreshSources ? { refreshSources: true } : {}) }, options)
               : await client.readAgentConversation({ ...request, ...scheduling, ...(cursor ? { cursor, limit } : {}) }, options)
             if (page.update !== 'unchanged') {
               const nextLease = custody(client, ref, page.window)
@@ -941,7 +942,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
               }
               cancelReconnect()
             }
-            if (readOptions.yieldLiveSource && liveSource) {
+            if (readOptions.yieldLiveSource) {
               queueChanges(liveSource)
               resumeAfterYield = true
             }
@@ -975,6 +976,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // the very same held page, including its unfinished opening.
           else if (current.snapshot === complete && ((!prior && kind === 'latest') || (kind === 'resume' && current.held)) &&
             unpresentedOpening(complete)) void read('changes')
+          // A busy source cannot keep winning over a gap already owed to the
+          // entire window. Give that gap the next turn after a source reply.
+          else if (liveSource && pendingCatchUp && !current.historical && !current.held) void read('changes')
           else if (current.dirty) schedule()
         }
       })()
