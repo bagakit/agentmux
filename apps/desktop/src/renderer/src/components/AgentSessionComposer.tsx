@@ -714,7 +714,9 @@ export function AgentSessionComposer({
         onMoveQueued={(operationId, direction) => moveAgentSteer(ownerKey, operationId, direction)}
         sendImmediately={sendImmediately}
         pendingInteraction={session?.kind === 'agent' && Boolean(session.pendingInteraction)}
-        {...(!readOnly ? { onSendQueued: (operationId: string) => { void feedback.run(async () => { await sendQueuedAgentSteer(ownerKey, operationId) }) } } : {})}
+        {...(!readOnly ? { onSendQueued: (operationId: string) => {
+          void feedback.run(async () => { await sendQueuedAgentSteer(ownerKey, operationId) }, `send-queued:${operationId}`)
+        } } : {})}
         {...(!readOnly ? { onCancelQueuedPreparation: (operationId: string) => { void feedback.run(async () => { if (!await useAppStore.getState().cancelAgentSteerPreparation(ownerKey, operationId)) throw new Error('当前未确认停止等待。请查看这条原消息的最新投递状态。') }) } } : {})}
         {...(!disabled && !readOnly ? { onEditQueued: async (id: string, expectedText: string, nextText: string) => {
           feedback.dismiss()
