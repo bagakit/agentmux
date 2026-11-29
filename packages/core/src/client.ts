@@ -25,7 +25,7 @@ import { parsePostureSet, parsePostureInspect, postureControlDigest, type Postur
 import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTerminalCreateInput, AgentMuxAgentPromptInput, AgentMuxSessionQuestionReplyInput, AgentMuxAgentMessageInput, AgentMuxAgentInteractionInput, AgentMuxAgentPostureInput, AgentMuxAgentRespawnInput, AgentMuxAgentAttachment, AgentMuxClientOptions, AgentMuxAgentRuntimeStatus } from './client-contract.js'
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
-import { readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readNativeHistoryMetadata } from './captured-history-contract.js'
+import { readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata } from './captured-history-contract.js'
 import type { AgentCapturedTimelineStream } from './types.js'
 import { nativeSnapshotSigningKey } from './native-snapshot-key.js'
 import { decodeNativeSnapshotCursor } from './native-snapshot-cursor.js'
@@ -4881,8 +4881,7 @@ export class AgentMuxClient {
     return { sourceHostId: descriptor.hostId, session, provider, executorOptions, handle: acceptedHandle, get transient() { return transient }, matches, assertCurrent,
       readMetadata: async () => {
         const available = scopedRead?.held?.currentMetadata()
-        const metadata = available !== undefined ? available : await (this.store instanceof AgentMuxFileAgentSessionStore
-          ? this.store[readNativeHistoryMetadata](agentSessionId) : this.store.readMetadata(agentSessionId))
+        const metadata = available !== undefined ? available : await this.readSessionObservationMetadata(agentSessionId)
         if (metadata && metadata.agentSessionId !== agentSessionId) {
           throw new AgentMuxError('Native history metadata belongs to another Session.', 'INVALID_AGENT_SESSION_STORE')
         }
@@ -6620,6 +6619,11 @@ export class AgentMuxClient {
     return this.messageQueue.inspectInboxHandled(consumerId, input.operationId)
   }
 
+  private readSessionObservationMetadata(agentSessionId: string) {
+    return this.store instanceof AgentMuxFileAgentSessionStore
+      ? this.store[readSessionObservationMetadata](agentSessionId) : this.store.readMetadata(agentSessionId)
+  }
+
   private async currentStoredAgentSession(agentSessionId: string): Promise<AgentMuxStoredAgentSession> {
     // Do not mutate/reload the active registry or trust a connect-time capability cache. Session
     // persistence is read at the admission boundary; no Session write/Provider probe.
@@ -6961,7 +6965,8 @@ export class AgentMuxClient {
     }
     const observations = await Promise.all([...participants].map(async ([agentSessionId, runs]) => {
       try {
-        const session = await this.store.readMetadata(agentSessionId)
+        const session = await this.readSessionObservationMetadata(agentSessionId)
+        if (session) assertMetadataIdentity(agentSessionId, session)
         return [...runs].flatMap(runId => session?.hostId === 'local' && (session.run.runId === runId || session.retiredRuns.some(run => run.runId === runId))
           ? [] : [{ agentSessionId, runId, code: 'DISPATCH_IDENTITY_UNAVAILABLE' as const,
             message: 'This recorded participant Run is not confirmed by the current retained Session history. Keep the original communication and inspect its identity.' }])
