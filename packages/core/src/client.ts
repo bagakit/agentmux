@@ -5748,10 +5748,17 @@ export class AgentMuxClient {
       isDeepStrictEqual(key, creation.initialInputKey) ? input.state : 'unknown'
     const nativeIdentity = session.nativeHandle && !this.registry.isDurabilityUnconfirmed(session.agentSessionId) ? 'confirmed'
       : session.nativeHandle || session.observedNativeHandle || session.nativeSourceObservation?.candidates?.length ? 'observed' : 'unconfirmed'
+    // On a managed actor only the original native admission proves input.
+    // A launch/PTY-only carrier needs its recoverable identity when the
+    // Provider owns one. A terminal-only Provider has no such second receipt.
+    const transported = state === 'launch-carried' || state === 'terminal-confirmed'
+    const accepted = state === 'native-admitted' || transported && !session.nativeActor?.initializationControl &&
+      (nativeIdentity === 'confirmed' || this.providers.get(session.providerId).catalog.resumeStrategy.kind === 'none')
     return {
       run: { runId: run.runId, state: run.state,
         ...(run.exitCode === undefined ? {} : { exitCode: run.exitCode }), ...(run.exitSignal ? { exitSignal: run.exitSignal } : {}) },
       nativeIdentity,
+      handoff: run.state === 'running' && accepted ? 'confirmed' : 'unconfirmed',
       initialInput: state === 'prepared' ? 'unknown' : state,
     }
   }

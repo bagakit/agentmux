@@ -29,6 +29,8 @@ export type AgentTakeoverRecipientObservation = {
   run: Pick<import('./types.js').AgentMuxRun, 'runId' | 'state' | 'exitCode' | 'exitSignal'>
   nativeIdentity: 'confirmed' | 'observed' | 'unconfirmed'
   initialInput: 'launch-carried' | 'terminal-confirmed' | 'native-admitted' | 'not-applied' | 'unknown'
+  /** Whether the execution owner can advance the selected source actions on this Run. */
+  handoff?: 'confirmed' | 'unconfirmed'
 }
 
 /** A confirmed first Run exit with no native recovery or admission evidence. */

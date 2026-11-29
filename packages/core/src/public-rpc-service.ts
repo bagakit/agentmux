@@ -799,11 +799,25 @@ export class AgentMuxRpcService {
   /** Follow-up effects use the frozen handoff; inspection can read each receipt without advancing it. */
   private async settleTakeoverHandoff(report: import('./space-control.js').AgentMuxSpaceMutationReport,
     request: import('./agent-takeover.js').AgentTakeoverSource | undefined, context: AgentMuxRpcCallContext) {
-    const source = report.agent?.takeover?.source
-    const transferred = await this.transferTakeoverAutomation(report, request !== undefined, context)
-    if (!source?.closeOperationId || request && (!request.closeOperationId || source.automationOperationId && !transferred.automationTransfer))
-      return transferred
-    return this.closeTakeoverSource(transferred, request, context)
+    const agent = report.agent, source = agent?.takeover?.source
+    if (!source?.closeOperationId && !source?.automationOperationId) return report
+    const observation = agent?.takeoverRecipient
+    const ready = observation?.handoff === 'confirmed' && observation.run.state === 'running' &&
+      observation.run.runId === agent?.runId && observation.run.runId === agent?.createdRun?.runId
+    // An early, missing or late observation can only inspect existing receipts.
+    const advance = ready ? request : undefined
+    const transferred = await this.transferTakeoverAutomation(report, advance !== undefined, context)
+    const result = source.closeOperationId && (!advance || advance.closeOperationId && (!source.automationOperationId || transferred.automationTransfer))
+      ? await this.closeTakeoverSource(transferred, advance, context) : transferred
+    if (!advance && report.outcome === 'opened' && !takeoverRecipientExited(observation) &&
+        (source.closeOperationId && !result.sourceStop || source.automationOperationId && !result.automationTransfer)) {
+      return { ...result, outcome: 'partial' as const, issues: [...result.issues, {
+        step: 'takeover-handoff', code: ready ? 'TAKEOVER_SOURCE_ACTION_PENDING' : 'TAKEOVER_HANDOFF_UNCONFIRMED',
+        message: ready ? 'The recipient is ready. The selected source actions are still unconfirmed.'
+          : 'The new Agent was created. Its handoff is unconfirmed, so no further source actions were started.',
+        recovery: 'Check the recipient and continue this same handoff once it is ready.' }] }
+    }
+    return result
   }
 
   private async transferTakeoverAutomation(report: import('./space-control.js').AgentMuxSpaceMutationReport, advance: boolean,

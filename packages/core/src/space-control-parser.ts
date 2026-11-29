@@ -587,7 +587,7 @@ function report(value: unknown, code: Code): AgentMuxSpaceMutationReport {
       runId: spaceControlId(fields(item.createdRun, ['runId'], code).runId, 'Creation Run', code),
     }
     const takeoverRecipient = item.takeoverRecipient === undefined ? undefined : (() => {
-      const observation = fields(item.takeoverRecipient, ['run', 'nativeIdentity', 'initialInput'], code)
+      const observation = fields(item.takeoverRecipient, ['run', 'nativeIdentity', 'initialInput', 'handoff'], code)
       const run = fields(observation.run, ['runId', 'state', 'exitCode', 'exitSignal'], code)
       const runId = spaceControlId(run.runId, 'Takeover creation Run', code)
       const state = member(run.state, ['running', 'exited', 'interrupted'], 'Takeover Run state', code)
@@ -599,6 +599,7 @@ function report(value: unknown, code: Code): AgentMuxSpaceMutationReport {
         ...(run.exitCode === undefined ? {} : { exitCode: run.exitCode as number }),
         ...(run.exitSignal === undefined ? {} : { exitSignal: string(run.exitSignal, 'Exit signal', code, 64) }) },
       nativeIdentity: member(observation.nativeIdentity, ['confirmed', 'observed', 'unconfirmed'], 'Native conversation identity', code),
+      ...(observation.handoff === undefined ? {} : { handoff: member(observation.handoff, ['confirmed', 'unconfirmed'], 'Takeover handoff', code) }),
       initialInput: member(observation.initialInput, ['launch-carried', 'terminal-confirmed', 'native-admitted', 'not-applied', 'unknown'], 'Takeover initial input', code) }
     })()
     return { ...(parent ? { parent } : {}), agentSessionId: spaceControlId(item.agentSessionId, 'Agent Session', code), runId: nullableId(item.runId, 'Run', code),
