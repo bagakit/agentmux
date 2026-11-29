@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import { AgentMuxError } from './errors.js'
 import type { AgentMuxAgentCreationFact, AgentMuxRunRef } from './types.js'
 import type { AgentMuxSpawnCreator } from './agent-spawn.js'
@@ -28,6 +27,13 @@ export type AgentMuxSpawnPage = {
   /** Missing historical provenance is never reconstructed from today's text or layout. */
   coverage: { scope: 'selected-owner'; history: 'recorded-creations' }
 }
+type SpawnQueryDatabase = {
+  prepare(sql: string): {
+    get(): Record<string, unknown> | undefined
+    all(...values: (string | number)[]): Record<string, unknown>[]
+  }
+}
+
 type SpawnRow = { phase: AgentMuxSpawnRecord['phase']; value: unknown }
 
 const invalid = (): never => { throw new AgentMuxError('Spawn query requires an exact participant, direction and original cursor.', 'INVALID_AGENT_SPAWN_QUERY') }
@@ -90,13 +96,13 @@ export const agentSpawnIndexes = sources.map(({ table, path }) => `CREATE INDEX 
   coalesce(json_extract(json,'${path}.createdBy.owner.runtimeId'),''),id);`).join('\n')
 
 /** Decode at most three bounded related windows, never the Session catalog or histories. */
-export function readAgentSpawnRows(db: DatabaseSync, query: AgentMuxSpawnQuery): { owner: string; rows: SpawnRow[] } {
+export function readAgentSpawnRows(db: SpawnQueryDatabase, query: AgentMuxSpawnQuery): { owner: string; rows: SpawnRow[] } {
   const owner = db.prepare('SELECT incarnation FROM identity').get()?.incarnation
   if (typeof owner !== 'string') throw new AgentMuxError('The original Session persistence identity is unconfirmed.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
   const bound = after(query, owner), limit = (query.limit ?? 50) + 1
   const rows = sources.flatMap(({ table, phase, path }) => {
     if (table === 'closed_creations' && !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='closed_creations'").get()) return []
-    const parameters: SQLInputValue[] = [query.participantSessionId]
+    const parameters = [query.participantSessionId]
     let where: string
     if (query.direction === 'creator') where = 'id=?'
     else {

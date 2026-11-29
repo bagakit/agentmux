@@ -1,7 +1,7 @@
 import { lstat, open, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { agentSignerFingerprint, mintAgentSigner, parseOriginalCreationIdentity, type AgentMuxCreationAuthority } from './agent-creation-authority.js'
-import type { SessionRuntimeAddress, SessionSignerReplacement } from './agent-session-database.js'
+import type { SessionRuntimeAddress, SessionSignerReplacement } from './runtime-address.js'
 import type { AgentMuxFileAgentSessionStore } from './agent-session-store.js'
 import { durableWriteFile } from './durable-write.js'
 import { AgentMuxError } from './errors.js'

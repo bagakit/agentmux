@@ -25,7 +25,7 @@ import { parsePostureSet, parsePostureInspect, postureControlDigest, type Postur
 import type { AgentMuxAgentCreateInput, AgentMuxHostAgentCreateInput, AgentMuxTerminalCreateInput, AgentMuxAgentPromptInput, AgentMuxSessionQuestionReplyInput, AgentMuxAgentMessageInput, AgentMuxAgentInteractionInput, AgentMuxAgentPostureInput, AgentMuxAgentRespawnInput, AgentMuxAgentAttachment, AgentMuxClientOptions, AgentMuxAgentRuntimeStatus } from './client-contract.js'
 import { parseScheduledInputRecoverySource, type ScheduledInputRecoverySource } from './continuous-progress-input.js'
 import { agentSessionHasCreationKey, agentSessionRetirementRevision } from './agent-session-store.js'
-import { readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite } from './captured-history.js'
+import { readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite } from './captured-history-contract.js'
 import type { AgentCapturedTimelineStream } from './types.js'
 import { nativeSnapshotSigningKey } from './native-snapshot-key.js'
 import { decodeNativeSnapshotCursor } from './native-snapshot-cursor.js'
@@ -198,7 +198,8 @@ import { observeMessageJournal } from './agent-message-observer.js'
 import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import { initialHumanMessageId, promptMessageId } from './agent-message-identity.js'
 import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
-import { parseScheduledPromptHistoryRequest, type ScheduledPromptHistoryRequest, type ScheduledPromptHistory } from './scheduled-prompt-history.js';
+import { parseScheduledPromptHistoryRequest } from './scheduled-prompt-history.js'
+import type { ScheduledPromptHistoryRequest, ScheduledPromptHistory } from './scheduled-prompt-history-contract.js'
 import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
 import { finalPromptNativeResult, promptNativeResult, queuedPromptNativeResult } from './prompt-native-result.js'
 import { transitionAgentSemanticStatus, activityEvidenceSupersedes, nextActivityEvidenceRevision } from './agent-semantic-state.js'

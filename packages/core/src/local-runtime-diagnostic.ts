@@ -1,4 +1,4 @@
-import { inspectRuntimeAddress } from './agent-session-database.js'
+import { inspectRuntimeAddress } from './runtime-address.js'
 import { addAbortListener } from 'node:events'
 import { lstat, opendir } from 'node:fs/promises'
 import { basename, join } from 'node:path'

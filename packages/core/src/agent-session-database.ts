@@ -1,5 +1,6 @@
 import { mintObjectId } from './object-id.js'
 import { createHash } from 'node:crypto'
+import type { SessionRuntimeAddress } from './runtime-address.js'
 import { startupObservationHistorySchema } from './agent-session-recovery/startup-observation-history.js'
 import { lstatSync, readlinkSync } from 'node:fs'
 import { chmod, link, lstat, mkdir, open, readFile, readdir, readlink, rename, symlink, unlink } from 'node:fs/promises'
@@ -266,9 +267,6 @@ export async function readCurrentSessionDatabase(path: string, options?: { readO
   catch (error) { return closeAfterFailure(db, error) }
 }
 
-export type SessionRuntimeAddress = { runtimeId: string; signerPublicKey: string | null }
-export type SessionSignerReplacement = { operationId: string; runtimeId: string; previousKey: string | null; publicKey: string }
-
 export function sessionRuntimeAddress(db: DatabaseSync): SessionRuntimeAddress | null {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='runtime_address'").get()) return null
   const row = db.prepare('SELECT runtime_id, signer_public_key FROM runtime_address WHERE singleton = 1').get()
@@ -287,10 +285,6 @@ export async function inspectSessionRuntimeBinding(path: string) {
 
 export async function inspectSessionRuntimeAddress(path: string): Promise<SessionRuntimeAddress | null> {
   return (await inspectSessionRuntimeBinding(path))?.address ?? null
-}
-
-export async function inspectRuntimeAddress(path: string): Promise<string | null> {
-  return (await inspectSessionRuntimeAddress(path))?.runtimeId ?? null
 }
 
 /** One-time lossless physical cutover, exclusively under the original stable-inode flock. */

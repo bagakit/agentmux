@@ -1,23 +1,18 @@
 import { createHash } from 'node:crypto'
 import { scheduledIntentColumn, scheduledTimeColumn } from './agent-session-database.js'
 import type { DatabaseSync } from 'node:sqlite'
-import { parseAutomaticInputSource, sameAutomaticInputSource, type AutomaticInputSource } from './automatic-input-source.js'
+import { parseAutomaticInputSource, sameAutomaticInputSource } from './automatic-input-source.js'
 import { matchesScheduledInputSource, projectContinuousProgressInputFacts } from './continuous-progress-input.js'
 import { agentPromptInputId } from './agent-prompt-condition.js'
 import { AgentMuxError } from './errors.js'
 import { parsePromptSubmissionRecord } from './prompt-submission-record.js'
-import { createScheduleHistoryBuckets, parseScheduleRpcParams, scheduleEventRecapLimit, scheduleHistoryPageSize, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryQuery } from './public-rpc-schedules.js'
+import { createScheduleHistoryBuckets, parseScheduleRpcParams, scheduleEventRecapLimit, scheduleHistoryPageSize, unconfirmedScheduleHistory } from './public-rpc-schedules.js'
 import { rpcRecord } from './rpc-data.js'
 import type { AgentFuturePromptIntent, AgentPromptSubmissionRecord } from './types.js'
 
-type Target = { agentSessionId: string; providerId: string; workspacePath: string }
-export type ScheduledPromptHistoryRequest = {
-  query: ScheduleHistoryQuery
-  target: Target
-  definitions: { intentId: string; operationId: string }[]
-  managedSource?: AutomaticInputSource
-}
-export type ScheduledPromptHistory = ScheduleHistoryReading
+import type { ScheduledPromptHistory, ScheduledPromptHistoryRequest } from './scheduled-prompt-history-contract.js'
+
+type Target = ScheduledPromptHistoryRequest['target']
 type Position = readonly [occurrenceAt: number, runId: string, recordId: string]
 type Original = { position: Position; readRecord(): unknown }
 const invalid = () => new AgentMuxError('Use the original schedule, published definitions and history cursor.', 'INVALID_CONTROL_REQUEST')

@@ -14,7 +14,7 @@ import { createAgentMuxDeviceAccess, createDeviceAdministration } from './device
 import { DeliveryAttemptStore } from './delivery-attempt-store.js'
 import { defaultAgentMuxControlSocketPath, defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { initializeRuntimeAddress, recoverRetainedSigner } from './runtime-address-initialization.js'
-import type { SessionRuntimeAddress } from './agent-session-database.js'
+import type { SessionRuntimeAddress } from './runtime-address.js'
 import { AgentMuxControlServer, type AgentMuxRpcHttpOptions, type AgentMuxControlServerOptions } from './public-rpc-server.js'
 import type { AgentMuxRpcCoreClient, AgentMuxRpcServiceOptions } from './public-rpc-service.js'
 import { AgentMuxHostedRuntimeService } from './hosted-runtime-service.js'

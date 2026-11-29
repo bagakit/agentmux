@@ -2,16 +2,11 @@ import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError } from '../errors.js'
 import type { AgentMuxStoredAgentSession } from '../types.js'
-import { normalizeAgentContinuityOperation, type AgentMuxContinuityOperation, type AgentMuxContinuityPendingReason } from './continuity-contract.js'
+import { normalizeAgentContinuityOperation, type AgentMuxContinuityOperation } from './continuity-contract.js'
 import { continuityExecutorEntries } from './executor.js'
 
-const policyReasons = ['active-manual', 'idle-unknown', 'not-active', 'idle-window-expired', 'resume-disabled'] as const satisfies readonly AgentMuxContinuityPendingReason[]
-type PolicyPauseReason = typeof policyReasons[number]
-export type ArchivedStartupObservation = AgentMuxContinuityOperation & { kind: 'pending'; reason: PolicyPauseReason }
+import { policyPauseReason, type ArchivedStartupObservation } from './startup-observation-contract.js'
 
-function policyPauseReason(reason: string): reason is PolicyPauseReason {
-  return (policyReasons as readonly string[]).includes(reason)
-}
 const receiptFields = new Set(['operationId', 'agentSessionId', 'trigger', 'policy', 'previousRun', 'nativeTarget',
   'admittedAt', 'observedAt', 'rechecks', 'kind', 'reason', 'evidence', 'supervision', 'inputEpoch'])
 const supervisionFields = new Set(['phase', 'activeAttemptOperationId', 'attemptCount', 'attemptLimit', 'observedAt', 'reason'])

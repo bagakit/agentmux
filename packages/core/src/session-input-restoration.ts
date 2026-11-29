@@ -8,18 +8,7 @@ import { normalizeStoredAgentSession } from './agent-session-store.js'
 import { initializeLegacyClosedCreationSchema, readCurrentSessionDatabase, syncSessionDatabase } from './agent-session-database.js'
 import { hashRecoveryFile, requireRecoverySpace } from './storage-recovery.js'
 
-export type SessionInputRestorePreparation = {
-  sourcePath: string
-  /** A fresh private staging directory. It is never the original live namespace. */
-  stagingPath: string
-  operationId: string
-  expectedIncarnation: string
-}
-export type RestoredInputSelector = { agentSessionId: string; operationId?: string; reason: string }
-export type SessionInputRestorePrepared =
-  | { state: 'unavailable'; selectors: RestoredInputSelector[] }
-  | { state: 'prepared'; file: string; incarnation: string; sourceVersion: number; inputEpoch: string; sourceSHA256: string;
-      heldInitialInputs: number; heldFutureIntents: number }
+import type { SessionInputRestorePreparation, SessionInputRestorePrepared, RestoredInputSelector } from './input-restoration-contract.js'
 
 function invalid(message: string): never { throw new AgentMuxError(message, 'STORAGE_RECOVERY_INVALID') }
 function identity(value: string): boolean { return typeof value === 'string' && !!value.trim() && value.length <= 512 && !/[\0\r\n]/u.test(value) }

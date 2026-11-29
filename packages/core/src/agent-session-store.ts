@@ -40,8 +40,8 @@ import { parseAgentSpawnCreator } from './agent-spawn.js'
 import { agentSpawnIndexes, agentSpawnPage, parseAgentSpawnQuery, readAgentSpawnRows,
   type AgentMuxSpawnPage, type AgentMuxSpawnQuery, type AgentMuxSpawnRecord } from './agent-spawn-query.js'
 import { unconfirmedScheduleHistory } from './public-rpc-schedules.js'
-import { readDatabaseScheduledPromptHistory, readMemoryScheduledPromptHistory,
-  type ScheduledPromptHistory, type ScheduledPromptHistoryRequest } from './scheduled-prompt-history.js'
+import { readDatabaseScheduledPromptHistory, readMemoryScheduledPromptHistory } from './scheduled-prompt-history.js'
+import type { ScheduledPromptHistory, ScheduledPromptHistoryRequest } from './scheduled-prompt-history-contract.js'
 import { assertCurrentAgentCapabilityBinding, type AgentCapabilityBinding } from './agent-capability.js'
 import { agentActivityTimelineItem } from './agent-activity-state.js'
 import { createHash } from 'node:crypto'
@@ -52,7 +52,8 @@ import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, promptMessageLocationSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
   hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
-  type SessionRuntimeAddress, type SessionSignerReplacement } from './agent-session-database.js'
+} from './agent-session-database.js'
+import type { SessionRuntimeAddress, SessionSignerReplacement } from './runtime-address.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { durableWriteFile, DurableWriteError } from './durable-write.js'
 import { backupRecoverySqlite, verifyRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-recovery.js'
@@ -61,12 +62,15 @@ import { canonicalHookLifecycleEvent, isAgentHookLifecycleEvent } from './agent-
 import { parseAgentRestartInput, type AgentMuxAgentRestartInput } from './agent-session-recovery/restart-contract.js'
 import { continuityExecutorEntries } from './agent-session-recovery/executor.js'
 import { archiveStartupObservations, hasStartupObservationHistory, migrateStartupObservationHistory, readArchivedStartupExecutors,
-  readArchivedStartupObservation, readArchivedStartupObservations, type ArchivedStartupObservation } from './agent-session-recovery/startup-observation-history.js'
+  readArchivedStartupObservation, readArchivedStartupObservations } from './agent-session-recovery/startup-observation-history.js'
+import type { ArchivedStartupObservation } from './agent-session-recovery/startup-observation-contract.js'
 import { isPermissionOptionKind, isPromptDeliveryDegradedReason, RISK_TIERS } from './types.js'
 import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
-import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, capturedOrderWork, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
-  readCapturedProcessPage, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening, maintainCapturedProcessHeader, repairCapturedProcessHeaders, type CapturedProcessRepair, type CapturedProcessVersion, type CapturedMaintenance } from './captured-history.js'
+import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
+  readCapturedProcessPage, readCapturedOpening, maintainCapturedProcessHeader, repairCapturedProcessHeaders, type CapturedProcessRepair, type CapturedMaintenance } from './captured-history.js'
+import { capturedOrderWork, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite,
+  type CapturedHistoryOpening, type CapturedInputProjection, type CapturedProcessVersion } from './captured-history-contract.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
 import { advanceCapturedOrder, CAPTURE_ORDER_UNAVAILABLE, prepareCapturedOrder } from './captured-history-order.js'
 import {
@@ -507,7 +511,7 @@ export type AgentMuxAgentSessionStore = {
     stop?: AgentMuxAgentStopRecord, committed?: SessionMetadataCommitted
   ): Promise<AgentMuxRetiredAgentSession | null>
   readCapturedHistory(agentSessionId: string, input?: AgentCapturedTimelineRead, signal?: AbortSignal): Promise<AgentCapturedTimelinePage>
-  readInputConversationProjection(agentSessionId: string, after?: string): Promise<ReturnType<typeof readCapturedInputProjection>>
+  readInputConversationProjection(agentSessionId: string, after?: string): Promise<CapturedInputProjection>
   recordInputConversationProjection(agentSessionId: string, cut: import('./agent-input-conversation.js').AgentInputJournalCut): Promise<void>
   hasCapturedActivity(agentSessionId: string, activityId: string): Promise<boolean>
   loadTimeline(agentSessionId: string): Promise<AgentTimelineSnapshot>
@@ -2903,7 +2907,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     return history;
   }
 
-  async readInputConversationProjection(id: string, after = ''): Promise<ReturnType<typeof readCapturedInputProjection>> {
+  async readInputConversationProjection(id: string, after = ''): Promise<CapturedInputProjection> {
     const rows = [...this.memoryCaptured(id).heads.values()].filter(({ item }) => item.id > after && item.inputOrigin && item.inputRef && item.inputSubmission &&
       (item.inputSubmission.status === 'waiting' || item.inputSubmission.status === 'unknown' || item.inputSubmission.observation === 'owned'))
       .sort((a, b) => a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0).slice(0, 101)
@@ -3293,7 +3297,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   async admitRecoveryInputCut(input: {operationId:string;sourceSHA256:string}) {
     const helpers=await import('./session-input-restoration.js')
     const ids=(await this.loadMetadata()).map(session=>session.agentSessionId).sort()
-    let result: {state:'admitted';inputEpoch:string;heldInitialInputs:number;heldFutureIntents:number}|{state:'unavailable';selectors:import('./session-input-restoration.js').RestoredInputSelector[]}|undefined
+    let result: {state:'admitted';inputEpoch:string;heldInitialInputs:number;heldFutureIntents:number}|{state:'unavailable';selectors:import('./input-restoration-contract.js').RestoredInputSelector[]}|undefined
     const execute=async()=>{await this.enqueue(async()=>{
       const currentIds=this.db.prepare('SELECT id FROM sessions ORDER BY id').all().map(row=>String(row.id))
       if(!isDeepStrictEqual(ids,currentIds))throw new AgentMuxError('The original input owners changed before cut admission. Retry this same operation.', 'STORAGE_RECOVERY_INPUT_CUT_UNCONFIRMED')
@@ -3312,7 +3316,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   /** Prepare only an isolated original snapshot; never open or mutate this live owner. */
-  async prepareRecoveryRestore(input: import('./session-input-restoration.js').SessionInputRestorePreparation) {
+  async prepareRecoveryRestore(input: import('./input-restoration-contract.js').SessionInputRestorePreparation) {
     const { prepareSessionInputRestore } = await import('./session-input-restoration.js')
     return await prepareSessionInputRestore(this.path, input)
   }
@@ -4731,7 +4735,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     }
   }
 
-  async readInputConversationProjection(id: string, after = ''): Promise<ReturnType<typeof readCapturedInputProjection>> {
+  async readInputConversationProjection(id: string, after = ''): Promise<CapturedInputProjection> {
     await this.timelineTails.get(id); await this.sessionWrites(id)
     await this.prepareCapturedHistory(id)
     return this.withCapturedRead(db => { this.assertRecordReadable(db, id); return readCapturedInputProjection(db, id, after) })

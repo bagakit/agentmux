@@ -6,8 +6,9 @@ import { mintObjectId } from './object-id.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
 import { observeRead } from './observation-read.js'
-import { capturedBodyGaps, capturedOrderWork, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage } from './captured-history.js'
-import { CAPTURE_ORDER_UNAVAILABLE, type CapturedOrderPosition } from './captured-history-order.js'
+import { capturedBodyGaps } from './captured-history.js'
+import { capturedOrderWork, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage, type CapturedOrderPosition } from './captured-history-contract.js'
+import { CAPTURE_ORDER_UNAVAILABLE } from './captured-history-order.js'
 import { rpcRecord } from './rpc-data.js'
 import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, isCapturedProcessDetailGap, withinConversationGapBudget, conversationInputAdoptionEdges,
   type CapturedPageRank, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
@@ -95,7 +96,7 @@ type LiveChanges = { limit: number; remaining: SourceDelta[]; next: Map<Conversa
 type RelativeFrame = { update: ConversationRelativeUpdate; items: (ConversationUnit | ConversationBaseRange | ConversationGroupEntry)[] }
 type ProcessGapPage = { peers: readonly string[]; gaps: ConversationSourceCoverage['gaps'] }
 type Snapshot = { acceptedCoverage?: readonly ConversationSourceCoverage[]; processGapPages?: ProcessGapPage[]; frozenCaptured?: FrozenCapturedPage; outline?: ConversationOutlineFrame; groupNext?: number; groupOffset?: number; rows: ConversationReadRecord[]; batch: Batch; units: ConversationUnit[]; deferredUnits?: ConversationUnit[];
-  pendingFragment?: { unit: ConversationUnit | ConversationGroupEntry; bytes: Buffer }; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
+  pendingFragment?: { unit: ConversationUnit | ConversationGroupEntry; bytes: Uint8Array }; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
   order: ReturnType<typeof projection>['order']; revision: number; checkpoint: ConversationFrontier; acceptedWindow?: ConversationReadWindow; relative?: RelativeFrame;
   completesOpening?: PendingOpening; liveChanges?: { work: LiveChanges; sources: SourceDelta[] }; relocations?: ReadonlyMap<string, NativeLocation>; requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationReadRecord[]; navigation: HistoryNavigation }
 /** Accepted source position. The view's lookup borrows the ID and witness of its measured history page. */
@@ -2087,7 +2088,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       if (!low) break
       const sha256 = wireDigests.get(unit) ?? hash(buffer)
       wireDigests.set(unit, sha256)
-      append({ ...fragment, sha256, dataBase64: buffer.subarray(offset, offset + low).toString('base64') }, fragmentBytes(low))
+      append({ ...fragment, sha256, dataBase64: Buffer.from(buffer.buffer, buffer.byteOffset + offset, low).toString('base64') }, fragmentBytes(low))
       offset += low
       if (offset === buffer.length) {
         if (pending) delete snapshot.pendingFragment

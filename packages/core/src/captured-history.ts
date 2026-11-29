@@ -5,11 +5,17 @@ import { AgentMuxError } from './errors.js';
 import { CONVERSATION_DEFAULT_READ_BYTES } from './conversation-changes.js'
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
-import { CAPTURE_ORDER_UNAVAILABLE, canRetireCapturedVersion, capturedOrderCut, hasCapturedOrderSeed, selectCapturedOrder, type CapturedOrderMaintenance, type CapturedOrderPosition } from './captured-history-order.js'
+import { CAPTURE_ORDER_UNAVAILABLE, canRetireCapturedVersion, capturedOrderCut, hasCapturedOrderSeed, selectCapturedOrder, type CapturedOrderMaintenance } from './captured-history-order.js'
+import { capturedOrderWork, capturedOrderTimes, type CapturedOrderPosition, type CapturedProcessVersion,
+  type ConversationVersion, type CapturedConversationPage, type CapturedHistoryOpening, type CapturedInputProjection } from './captured-history-contract.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js';
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
 import type { AgentCapturedTimelinePage, AgentCapturedTimelineRead, AgentCapturedTimelineRecord, AgentCapturedTimelineStream, AgentTimelineCommit, AgentTimelineItem, AgentTimelineItemKind, AgentTimelineMutation, AgentTimelineSnapshot } from './types.js';
+export { capturedOrderTimes, capturedOrderWork, readCapturedProcessHistory, readCommittedCapturedRecord,
+  readCapturedHistoryOpening, readConversationDuringCapturedWrite, type CapturedConversationPage,
+  type CapturedHistoryOpening, type CapturedProcessVersion } from './captured-history-contract.js'
+
 // These are tables in the original Session database, under its original transaction/flock.
 // Original headers survive body retirement. Heads and recent windows are indexes/queries.
 export const capturedHistorySchema = `
@@ -42,26 +48,7 @@ type StreamRow = {
   import_ack: string | null;
   import_index: number;
 };
-export type CapturedProcessVersion = {
-  recordId: string
-  firstSequence: number
-  sequence: number
-  revision: string
-  processHeader: CapturedConversationProcessHeader
-  summaryRevision: string
-}
-type UnreadProcessVersion = Pick<CapturedProcessVersion, 'recordId' | 'firstSequence' | 'sequence' | 'revision'> & { bodyBytes: number }
-type ConversationVersion = AgentCapturedTimelineRecord | CapturedProcessVersion | UnreadProcessVersion
 export type CapturedProcessRepair = (epoch: string, version: CapturedProcessVersion) => void
-
-// Only the original ordered read supplies these times, including for a retired body.
-export const capturedOrderTimes = Symbol('capturedOrderTimes')
-export const capturedOrderWork = Symbol('capturedOrderWork')
-export type CapturedConversationPage = Omit<AgentCapturedTimelinePage, 'records'> & {
-  [capturedOrderTimes]?: ReadonlyMap<number, number | null>
-  [capturedOrderWork]?: 'pending' | 'cleanup'
-  records: ConversationVersion[]
-}
 
 const processHeaderTable = `CREATE TABLE IF NOT EXISTS captured_process_headers (
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
@@ -232,7 +219,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
     position: { id: recordId, firstSequence, sequence, revision: itemRevision } };
 }
-export function readCapturedInputProjection(db: DatabaseSync, id: string, after = '') {
+export function readCapturedInputProjection(db: DatabaseSync, id: string, after = ''): CapturedInputProjection {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captured_input_projection'").get()) return { cut: null, pending: [], next: null }
   const row = db.prepare('SELECT cut_json FROM captured_input_projection WHERE session_id=?').get(id)
   const pending = db.prepare('SELECT record_id,key_json FROM captured_input_pending WHERE session_id=? AND record_id>? ORDER BY record_id LIMIT 101').all(id, after)
@@ -353,7 +340,6 @@ export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCaptu
   return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, orderPage);
 }
 
-export const readCapturedProcessHistory = Symbol('readCapturedProcessHistory')
 export function readCapturedProcessPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {},
   maxBytes = CONVERSATION_DEFAULT_READ_BYTES, repair?: CapturedProcessRepair): CapturedConversationPage {
   const { cut, rows, limit, epoch, orderPage } = selectCapturedPage(db, id, input, 'deferred')
@@ -361,12 +347,6 @@ export function readCapturedProcessPage(db: DatabaseSync, id: string, input: Age
   return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, orderPage)
 }
 
-/** An internal exact record read at a previously accepted, committed cut. */
-export const readCommittedCapturedRecord = Symbol('readCommittedCapturedRecord');
-/** The SQLite Store can confirm the opening cut even when a later row cannot decode. */
-export const readCapturedHistoryOpening = Symbol('readCapturedHistoryOpening');
-export const readConversationDuringCapturedWrite = Symbol('readConversationDuringCapturedWrite');
-export type CapturedHistoryOpening = { page: CapturedConversationPage } | { stream: AgentCapturedTimelineStream; error: unknown; ordered?: true };
 export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit: number, processDetails?: 'deferred',
   maxBytes = CONVERSATION_DEFAULT_READ_BYTES, repair?: CapturedProcessRepair): CapturedHistoryOpening {
   const original = accepted(db, id);

@@ -5,8 +5,8 @@ import { capturedOrderLane, conversationOrderTime, conversationTailTimeComesAfte
 import { CapturedOrderTree, capturedOrderTreeSchema, type CapturedOrderInsertion, type CapturedOrderMember, type CapturedOrderRoot } from './captured-order-tree.js'
 import type { AgentTimelineItem } from './types.js'
 
-/** The lower bound consumed from each original stream, newest first. */
-export type CapturedOrderPosition = readonly (readonly [lane: string, position: number, firstSequence: number])[]
+import type { CapturedOrderPosition } from './captured-history-contract.js'
+
 type Capture = { epoch: string; sequence: number }
 type IndexCut = { baseline: number; indexed_through: number }
 type OrderFact = { lane: string; position: number; recordedAt: number | null }

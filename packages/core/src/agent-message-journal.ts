@@ -7,6 +7,7 @@ import { constants } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
+import type { MessageJournalRestorePreparation } from './input-restoration-contract.js'
 import type { AgentMuxMessageJournalRecord } from './agent-global-message-queue.js'
 import { verifyJournalRecoveryContent } from './agent-message-journal-recovery-content.js'
 import { matchesOriginalJournalPayloads } from './agent-message-journal-payload.js'
@@ -15,10 +16,6 @@ import type { RecoveryGap, RecoverySourceMember } from './storage-recovery.js'
 
 const applicationId = 0x414d514a
 const sqliteHeader = Buffer.from('SQLite format 3\0')
-
-export type MessageJournalRestorePreparation = {
-  sourcePath: string; sourceMutexPath: string; stagingPath: string; operationId: string; expectedIncarnation: string
-}
 
 /** Prepare the original complete pair, never initialize or open the target live owner. */
 export async function prepareMessageJournalRestore(livePath: string, input: MessageJournalRestorePreparation) {

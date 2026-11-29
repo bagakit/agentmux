@@ -269,7 +269,7 @@ type QueueRecoveryContext={original(memberId:string):Promise<QueueRecoveryMember
 type QueueRecoveryPreparation={state:'prepared';members:QueueRecoveryMember[];metadata?:Record<string,string|number|boolean>}|{state:'unavailable';selectors:Array<{memberId?:string;reason:string}>}
 export class DurableAgentMuxMessageQueue {
   /** Stage the original complete pair and hold before any target publication. */
-  async prepareRecoveryRestore(input: import('./agent-message-journal.js').MessageJournalRestorePreparation) {
+  async prepareRecoveryRestore(input: import('./input-restoration-contract.js').MessageJournalRestorePreparation) {
     const { prepareMessageJournalRestore } = await import('./agent-message-journal.js')
     const prepared = await prepareMessageJournalRestore(this.path, input)
     try {
@@ -827,7 +827,11 @@ export class DurableAgentMuxMessageQueue {
   }
 
   /** Explicit user notification also resolves IDs without loading opaque original bodies. */
-  async readNotificationMessages(messageIds: readonly string[]) {
+  async readNotificationMessages(messageIds: readonly string[]): Promise<({
+    messageId: string; senderSessionId: string; recipientSessionId: string; recipientRunId: string
+    // Raw journal projection. Only the exact 'reference' value authorizes a notification.
+    deliveryMode: string | number | bigint | Uint8Array<ArrayBuffer> | null | undefined
+  } | null)[]> {
     return this.withLock(async () => messageIds.map(messageId => {
       const original = this.messageReference(nonEmpty(messageId, 'Original message ID'))
       return original ? { messageId, senderSessionId: String(original.sender_id), recipientSessionId: String(original.recipient_id),

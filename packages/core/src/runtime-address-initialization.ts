@@ -1,6 +1,7 @@
 import { AgentMuxCreationAuthority, inspectCreationSigner, parseOriginalCreationIdentity } from './agent-creation-authority.js'
 import { join } from 'node:path'
-import { inspectSessionRuntimeBinding, type SessionRuntimeAddress } from './agent-session-database.js'
+import { inspectSessionRuntimeBinding } from './agent-session-database.js'
+import type { SessionRuntimeAddress } from './runtime-address.js'
 import { parseSemanticRuntimeIdentity, readLegacyRuntimeIdentity, semanticRuntimeAuthority, type SemanticRuntimeLocation } from './legacy-runtime-address.js'
 import { NodePublishingOwner } from './node-publishing-owner.js'
 import { retainedSessionRuntimeAddress } from './storage-recovery-sources.js'
