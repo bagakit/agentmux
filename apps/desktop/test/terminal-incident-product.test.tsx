@@ -844,6 +844,51 @@ it('retires the initialization frame on its scheduling Window after the terminal
   nextFrames.clear()
   document.body.append(container); next.remove()
 })
+it('reuses one owner for fast parser writes and keeps the starting Region when the same terminal moves', async () => {
+  const readingPlacement = { tabId: origin.tabId, regionId: origin.regionId, workbenchSessionId: session.id, runtimeId: 'local' }
+  const terminal = await ready('seed', readingPlacement)
+  const instanceId = rendererPerformance.snapshot().terminals[0]!.instanceId
+  let mono = Math.ceil(performance.now())
+  vi.spyOn(performance, 'now').mockImplementation(() => mono)
+  const observed = vi.spyOn(rendererPerformance, 'terminalWrite')
+  for (let index = 0; index < 2; index++) {
+    await act(async () => {
+      fixture.receive!(output(4 + index, 'x'))
+      await vi.waitFor(() => expect(observed).toHaveBeenCalledTimes(index + 1))
+    })
+  }
+  const owner = observed.mock.calls[0]![3]
+  expect(owner).toEqual({ hostId: session.control.hostId, sessionId: session.control.agentSessionId,
+    runId: session.control.run.runId, instanceId })
+  expect(observed.mock.calls[1]![3]).toBe(owner)
+
+  const parsed = deferred<void>(), release = deferred<void>()
+  const parse = terminal.write.bind(terminal)
+  vi.spyOn(terminal, 'write').mockImplementationOnce((data, callback) => parse(data, () => {
+    parsed.resolve()
+    void release.promise.then(callback)
+  }))
+  await act(async () => { fixture.receive!(output(6, 'y')); await parsed.promise })
+  const moved = { readingPlacement, regionId: 'next-region', visible: false }
+  await render(session, moved)
+  mono += 50
+  await act(async () => {
+    release.resolve()
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledTimes(3))
+    fixture.receive!(output(7, 'z'))
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledTimes(4))
+  })
+  expect(observed.mock.calls[3]![3]).toBe(owner)
+  expect(observed.mock.calls[3]![0]).toBe(false)
+  expect(observed.mock.calls[3]![4]).toBe(moved.regionId)
+  const events = rendererPerformance.snapshot().slowEvents.filter(event => event.terminal?.instanceId === instanceId && event.terminal.cause === 'live')
+  expect(events).toMatchObject([{ detail: 'visible', durationMs: 50,
+    terminal: { ...owner, regionId: origin.regionId, cause: 'live', payload: { unit: 'bytes', length: 1 } } }])
+  expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('seedxxyz')
+  expect(fixture.terminals).toHaveLength(1)
+  expect(attach).toHaveBeenCalledOnce()
+})
+
 it('keeps a slow original input request on its starting Region after the same terminal moves', async () => {
   // Keep the reading owner fixed so the display change cannot retire the pending request's observer.
   const readingPlacement = { tabId: origin.tabId, regionId: origin.regionId, workbenchSessionId: session.id, runtimeId: 'local' }

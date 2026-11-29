@@ -759,11 +759,15 @@ it('actual mounted checkpoint, history and live parser writers retain explicit c
   await delivered(output(fence + 'replayed-tail'.length, 'LIVE'))
   const calls = observed.mock.calls
   expect(calls.length).toBeGreaterThanOrEqual(4)
-  expect(calls.map(call => call[3].cause)).toEqual(['checkpoint', 'checkpoint', 'history', 'live'])
+  expect(calls.map(call => call[5])).toEqual(['checkpoint', 'checkpoint', 'history', 'live'])
   const instanceId = calls[0]![3].instanceId
   expect(instanceId).toBeGreaterThan(0)
-  for (const call of calls) expect(call[3]).toEqual({ hostId: 'local', sessionId: session.control.agentSessionId,
-    runId: session.control.run.runId, regionId: origin.regionId, instanceId, cause: call[3].cause })
+  expect(calls[0]![3]).toEqual({ hostId: 'local', sessionId: session.control.agentSessionId,
+    runId: session.control.run.runId, instanceId })
+  for (const call of calls) {
+    expect(call[3]).toBe(calls[0]![3])
+    expect(call[4]).toBe(origin.regionId)
+  }
   const recorded = rendererPerformance.snapshot().slowEvents.filter(event => event.terminal?.instanceId === instanceId)
   expect(recorded.length).toBeGreaterThanOrEqual(4)
   expect(recorded.map(event => event.terminal!.cause)).toEqual(['checkpoint', 'checkpoint', 'history', 'live'])
@@ -793,7 +797,10 @@ it('actual pending parser completion keeps its begin Region/Run and a replacemen
   await act(async () => { mono += 100; fixture.callbacks.splice(0).forEach(done => done()); await Promise.resolve() })
   const late = observed.mock.calls.find(call => new TextDecoder().decode(call[1] as Uint8Array) === 'PENDING')!
   expect(late).toBeDefined()
-  expect(late[3]).toEqual({ hostId: 'local', sessionId: session.control.agentSessionId, runId: 'wheel-run', regionId: origin.regionId, instanceId: originalInstance, cause: 'live' })
+  expect(late[0]).toBe(true)
+  expect(late.slice(3)).toEqual([{ hostId: 'local', sessionId: session.control.agentSessionId, runId: 'wheel-run', instanceId: originalInstance }, origin.regionId, 'live'])
+  expect(rendererPerformance.snapshot().slowEvents.find(event => event.terminal?.instanceId === originalInstance
+    && event.terminal.cause === 'live')).toMatchObject({ detail: 'visible', terminal: { runId: 'wheel-run', regionId: origin.regionId } })
   const replacementInstance = observed.mock.calls.find(call => call[3].runId === 'replacement-run')![3].instanceId
   expect(replacementInstance).toBeGreaterThan(originalInstance)
   await act(async () => root.render(null))
@@ -815,7 +822,7 @@ it('actual retained backfill writer reports history and preserves the original c
   await delivered(output(fence + 3, 'LIVE'))
   expect(read).toHaveBeenCalledExactlyOnceWith('wheel-attachment', fence)
   expect(contents(terminal)).toContain('seedGAPLIVE')
-  expect(observed.mock.calls.filter(call => call[3].instanceId === instance).map(call => call[3].cause)).toEqual(['checkpoint', 'history', 'live'])
+  expect(observed.mock.calls.filter(call => call[3].instanceId === instance).map(call => call[5])).toEqual(['checkpoint', 'history', 'live'])
   expect(write).not.toHaveBeenCalled(); expect(recover).not.toHaveBeenCalled()
 })
 
