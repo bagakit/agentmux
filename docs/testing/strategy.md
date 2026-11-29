@@ -387,6 +387,8 @@ macOS Verify 执行此原生用例，计时使用与 Desktop 一致的 Vite 生�
 
 共同阅读面的[移焦用例](../../packages/client-ui/test/conversation-presentation.test.tsx)从空态开始，验证首个过程获得焦点后，单靠移焦就能放行暂留的更新。Hosted Mobile 的重连用例先等新连接读到原记录和完整切点，再区分直接呈现与焦点保护。只有后者且实际观察到过程失焦、原草稿框获焦，才计为移焦恢复证据。两条路径最后都复核原正文末行可见且可命中，草稿不变。
 
+延迟预读要在窗口仍能容纳相邻页时验证，随后再连续上翻。越过容量后，通过原来的返回最新入口核对同一来源切点。重开后在尾部选中正文再追加，复核原节点、选区和选中行的位置。两端的[跟随用例](../../packages/client-ui/test/conversation-follow-policy.test.tsx)另覆盖上方内容增高、外部选区和解除选区前主动上滚。[窗口交接用例](../../packages/client-ui/test/conversation-view-custody.test.tsx)核对定位取消、观察未完成时切换失败后，原窗口是否仍从原切点追读正确来源。
+
 用 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --direction-input <证据目录>` 核对真实 Electron 中 Chromium 接受的 PageUp、模拟触摸与滚轮事件是否伴随原游标请求和可读正文，另验收满窗返回及新进程恢复原 Run 和草稿。记录分两步。预读可以保持锚点不动，先核相邻页已提交。继续真实手势后，核相邻原记录的正文片段实际进入视口、文字可见且未被遮挡。回尾后追加正文，核同窗继续跟随。准备完成至继续滚动之间的固定观察期单列，避免计入手势至正文的等待。
 
 将相同 fixture 和 Electron 版本的原基线与候选配成至少三组，交替运行顺序。`node apps/desktop/scripts/verify-conversation-continuity-costs.mjs --input <配对文件>` 读取 JSON 的 `pairs`，每项的 `baseline` 与 `candidate` 指向各自 `receipt.json`，`restart` 指向同一候选的方向与重启回执。检查器核对实际候选和样本身份，同时比较从原 Activity 启动呈现与从第一条读取请求起算的最新正文时延，并输出追加、回翻、分位数和观察到的波动。`pnpm test:fast` 编译后通过 `pnpm test:conversation-reading-cost` 运行分片与 [Core 阅读成本套件](../../packages/core/test/vitest.conversation-reading-cost.config.mts)，持续检查确定性工作量上限。
