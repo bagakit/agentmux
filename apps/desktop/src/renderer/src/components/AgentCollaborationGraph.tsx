@@ -4,7 +4,7 @@ import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import type { FocusContext } from '../lib/focus-context'
 import { collaborationSubjectKey, type CollaborationAgent, type CollaborationArea, type CollaborationRelation } from '../lib/agent-collaboration'
-import { collaborationConnections, collaborationConnectionStrength, collaborationAreaNode, collaborationAgentNode } from '../lib/collaboration-presentation'
+import { collaborationConnections, collaborationConnectionStrength, collaborationAreaNode, collaborationAgentNode, type CollaborationConnection } from '../lib/collaboration-presentation'
 import { collaborationAreaAncestors, createCollaborationHierarchy, collaborationVisibleAreas } from '../lib/collaboration-hierarchy'
 import type { CollaborationPulse } from '../lib/use-collaboration-reading'
 import type { CollaborationLayoutBox as CollaborationBox, CollaborationLayoutInput, CollaborationPath } from '../lib/collaboration-layout-engine'
@@ -202,7 +202,18 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
   }, [areas, visibleIds])
   const hierarchy = useMemo(() => createCollaborationHierarchy(worldAreas), [worldAreas])
   const graphAreas = useMemo(() => collaborationVisibleAreas(worldAreas, folded), [worldAreas, folded])
-  const presentation = useMemo(() => collaborationConnections(worldAreas, relations, folded), [worldAreas, relations, folded])
+  // The projector replaces a relation when its evidence changes. Share the exact
+  // count between layout and paint, retaining only the current visible groups.
+  const heldConnections = useRef(new Map<string, CollaborationConnection & { strength: number }>())
+  const presentation = useMemo(() => {
+    const { connections, internal } = collaborationConnections(worldAreas, relations, folded)
+    const next = connections.map(connection => {
+      const old = heldConnections.current.get(connection.id)
+      return old && sameItems(old.relations, connection.relations) ? old : { ...connection, strength: collaborationConnectionStrength(connection) }
+    })
+    heldConnections.current = new Map(next.map(connection => [connection.id, connection]))
+    return { connections: next, internal }
+  }, [worldAreas, relations, folded])
   const allConnections = presentation.connections
   // Occurrence geometry is a reading choice, not live Agent state. Re-admit
   // sizes only for new occurrences or the user's explicit Arrange action.
@@ -218,7 +229,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       slotSizes.current.set(nodeId, size)
       return [{ id: nodeId, areaId: collaborationAreaNode(area.id), ...size }]
     })),
-    connections: allConnections.map(connection => ({ id: connection.id, source: connection.source, target: connection.target, kind: connection.relations[0]!.kind, strength: collaborationConnectionStrength(connection) }))
+    connections: allConnections.map(connection => ({ id: connection.id, source: connection.source, target: connection.target, kind: connection.relations[0]!.kind, strength: connection.strength }))
   }), [worldAreas, agents, allConnections, folded, slotRevision, steps])
   useEffect(() => {
     const retained = new Set(input.nodes.map(node => node.id))
@@ -361,7 +372,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       const sourcePointRadius = sourceGlyph.pointRadius, targetPointRadius = targetGlyph.pointRadius
       const count = connection.relations.reduce((count, relation) => count + relation.evidence.length, 0)
       // The same saturated strength the layout uses: one message reads 0, sixteen or more read 1.
-      const weight = Math.min(1, Math.log2(collaborationConnectionStrength(connection)) / 4)
+      const weight = Math.min(1, Math.log2(connection.strength) / 4)
       const { title, unconfirmed } = old && sameItems(old.relations, connection.relations) ? old
         : collaborationRelationSummary(first.kind, first.kind === 'creation' ? connection.relations.flatMap(relation => relation.evidence) : [])
       const detail = `${from} → ${to} · ${count} original ${count === 1 ? 'record' : 'records'}`
