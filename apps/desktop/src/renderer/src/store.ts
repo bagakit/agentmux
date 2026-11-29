@@ -16472,10 +16472,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           nativeHandle: source.source.nativeHandle, createdAt: source.createdAt ?? source.updatedAt } }, input.createOperationId, retry, reveal)
     } else if (source.managed?.state === 'active') {
       const managed = source.managed
-      session = await api.sessions.refresh({ kind: 'agent', hostId: input.hostId, agentSessionId: managed.agentSessionId, run: managed.run })
-      assertSource(session)
-      set(state => ({ sessions: [...state.sessions.filter(item => item.id !== session!.id), session!] }))
-      reconcileRetainedQuestionReplies([session.id])
+      const observed = await api.sessions.refresh({ kind: 'agent', hostId: input.hostId, agentSessionId: managed.agentSessionId, run: managed.run })
+      assertSource(observed)
+      set(state => {
+        // A refresh may observe a new Run, but cannot transfer another Session's view or drafts.
+        const current = uniqueSessionPresentation(state.sessions, observed.id)
+        if (current !== undefined && (current?.kind !== 'agent' || current.control.hostId !== observed.control.hostId ||
+          current.control.agentSessionId !== observed.control.agentSessionId)) {
+          throw new Error('This display is already held by another Session. No recovery was requested')
+        }
+        return { sessions: [...state.sessions.filter(item => item.id !== observed.id), observed] }
+      })
+      reconcileRetainedQuestionReplies([observed.id])
       const recovered = await get().recoverSession(managed.agentSessionId, input.createOperationId, { stillCurrent: reveal })
       if (recovered) assertSource(recovered)
       return recovered
