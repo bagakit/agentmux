@@ -58,7 +58,13 @@ App、DMG 和安装副本来自同次构建。逐阶段核对身份，复用功�
 
 ### 现有 Runtime 的升级
 
-已有清单的 `ctxmux` 指纹变化或缺失时，普通更新返回 `runtime-review` 并保留原工作面。要升级 Native，先按[分层更新与回切](../design/behavior/session-recovery.md#分层更新与回切)评审原 Run 兼容性及 Provider resume。同格式候选的评审记录复用[原默认预算下的冷启动与恢复验证](../design/behavior/shared-rules.md#低资源下的正确性与可恢复性)。安装时运行 `pnpm package:mac:install --app-only --runtime-reviewed=<评审记录路径>`。安装器读取非空记录，核对实际 Runtime，并验证交接结果。保存被拒或资格未知时沿[失败续做](#失败后从准确阶段续做)处理。
+本机完整更新发现两个已知的 `ctxmux` 指纹不同时，自动进入完整安装。仅热更或指纹缺失时仍报告 `runtime-review`。复用[原默认预算下的冷启动与恢复验证](../design/behavior/shared-rules.md#低资源下的正确性与可恢复性)及 Provider 恢复评审。已有材料可通过 `--runtime-reviewed=<评审记录路径>` 提供。以实际签名制品、服务归属和双方声明决定交接方式。
+
+1. 支持在线交接时，沿原 Runtime 验证健康 Run。在线握手失败或归属未知时保留服务，不能转为停机。
+2. 交接格式明确不兼容、磁盘格式相同时，安装程序须独立于原 Runtime 运行。原后台在线时，系统弹窗列明本机任务数和中断影响。用户取消则退出安装。确认后复核工作面保存，正常退出 GUI 和 Core，复核任务清单，再由原 Native 正常停止任务并提交输出。新增任务、停止未确认或写入未完成时保留原恢复入口。原后台已停止则直接核验。
+3. 持原锁在同级目录保留 Native 备份，Core 的 `hooks` 留在原位。用两版 Native 分别打开私有副本，逐 Run 比对完整终态、输出范围和保留字节。切换前复核原库与备份摘要。重开时核对原身份、历史和工作面，在 `native.restart` 记录已停任务和恢复目录。已结束的任务需要沿原 Session 继续，不重放输入。磁盘格式不同按下节处理。
+
+用下方隔离测试命令复核同格式停机时，改用环境变量 `AGENTMUX_TEST_RESTART_OLD_ARTIFACT` 和 `AGENTMUX_TEST_RESTART_NEW_ARTIFACT` 指定两版制品。
 
 包内制品相同而当前后台仍在上一个映像时，普通更新进入原完整安装路径。已移走的旧映像没有可读制品时，可在同一个评审 JSON 的 `outgoingArtifact` 字段提供已核准的原 manifest 所在目录，相对路径从评审文件计算。安装器用实际进程的代码签名身份核对准确旧制品，随后按原热交接流程验证。
 
