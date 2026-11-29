@@ -330,7 +330,7 @@ it('empty native pages and latest loading facts never claim a complete old windo
   expect(floating().querySelector('[role="dialog"]')!.textContent).toContain('0 native records retained'); h.verifyNoRuntime()
 })
 
-it('known captured Agent inspection stays read-only and navigation resolves the exact sender ID before the same-name decoy', async () => {
+it.each(['Escape', 'button'] as const)('known captured Agent inspection stays read-only and navigation resolves the exact sender ID before the same-name decoy (%s)', async closeBy => {
   const h = await fixture([record('one', 'Native input')], true)
   const { wire } = await submitRecordedAgentMessage(h.client, B, A, 'sender-core', 'Known Agent input', h.capability)
   expect(h.writes).toEqual([wire + '\r'])
@@ -377,11 +377,19 @@ it('known captured Agent inspection stays read-only and navigation resolves the 
   const knownBody = floating().querySelector<HTMLElement>('[data-input-preview-id="captured:prompt:sender-core"] .log-turn')
   expect(knownBody).not.toBeNull(); expect(knownBody!.dataset.speakerRole).toBe('agent')
   expect(knownBody!.querySelector('.conversation-avatar--human')).toBeNull()
-  const dismiss = async (moveTo?: HTMLElement) => {
+  const dismiss = async (method: 'Escape' | 'button' | 'pointer' = 'Escape', moveTo?: HTMLElement) => {
     await waitForConversation(() => expect(document.activeElement?.closest('[role="dialog"]')).toBeTruthy(), 2000)
     await act(async () => {
-      moveTo?.focus()
-      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      if (method === 'Escape') {
+        moveTo?.focus()
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      } else {
+        const close = floating().querySelector<HTMLButtonElement>('[aria-label="Close message"]')!
+        close.focus()
+        // Native Enter and Space activation delivers a click with no pointer count.
+        if (method === 'button') close.click()
+        else close.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true }))
+      }
     })
     expect(floating().querySelector('[role="dialog"]')).toBeNull()
     expect(floating().querySelector('[role="tooltip"]')).toBeNull()
@@ -392,7 +400,7 @@ it('known captured Agent inspection stays read-only and navigation resolves the 
   expect(current.isConnected).toBe(true)
   const other = current.cloneNode(true) as HTMLButtonElement
   h.element.querySelector(`[data-focus-timeline-id="${B}"]`)!.prepend(other)
-  await dismiss()
+  await dismiss(closeBy)
   expect(document.activeElement).toBe(current)
   other.remove()
   await act(async () => current.click())
@@ -401,7 +409,10 @@ it('known captured Agent inspection stays read-only and navigation resolves the 
 
   const scope = h.element.querySelector<HTMLButtonElement>('[aria-label="Follow selected project"]')!
   await act(async () => current.click())
-  await dismiss(scope)
+  await dismiss('Escape', scope)
+  expect(document.activeElement).toBe(scope)
+  await act(async () => current.click())
+  await dismiss('pointer')
   expect(document.activeElement).toBe(scope)
 
   await act(async () => { current.focus(); current.click() })
