@@ -36,7 +36,7 @@ import { findWorkbenchRegion, workspaceRootForPath } from '../lib/workbench-tabs
 import { dismissOpenDestinationRequest, type OpenHttpLinkOrigin } from '../lib/open-destination'
 import { parseAmuxObjectLink } from '@agentmux/core/sharing'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
-import { observeTerminalAssociation, useObservedAppStore } from '../lib/use-observed-app-store'
+import { observeTerminalAssociation, terminalConnectionWarnings, useObservedAppStore } from '../lib/use-observed-app-store'
 import { useShallow } from 'zustand/react/shallow'
 import { guardUnclassifiedTerminalReplies, installTerminalOscHandlers } from '../lib/terminal-capability-replies'
 import {
@@ -305,8 +305,8 @@ function TerminalViewOwner({
   const terminalScope = useMemo(() => ({ sessionIds: [], navigation: false,
     ...(!sessionSource && { terminal: { hostId: session.control.hostId, regionId: linkOrigin?.regionId } })
   }), [sessionSource, session.control.hostId, linkOrigin?.regionId])
-  const connectionWarnings = useObservedAppStore('terminal', visible, terminalScope, useShallow(state => (sessionSource ? [] : state.runtimeEndpointWarnings ?? [])
-    .filter(warning => warning.hostId === session.control.hostId && warning.observationOrigin !== undefined)))
+  const connectionWarnings = useObservedAppStore('terminal', visible, terminalScope, useShallow(state =>
+    terminalConnectionWarnings(sessionSource ? undefined : state.runtimeEndpointWarnings, session.control.hostId)))
   const observationAvailable = connectionWarnings.length === 0
   const hostDocument = useWorkbenchDocument()
   const terminalDocumentRef = useRef<Document | null>(null)

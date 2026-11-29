@@ -62,9 +62,35 @@ export type RetainedConsumerScope = {
   readonly receiptScopes?: readonly { scope: string; key?: string }[]
 }
 export const localNativeWarningScope: RetainedConsumerScope = { sessionIds: [], navigation: false }
+
+type EndpointWarnings = NonNullable<State['runtimeEndpointWarnings']>
+const noWarnings: EndpointWarnings = []
+const connectionWarningsByHost = new WeakMap<EndpointWarnings, Map<string, EndpointWarnings>>()
+
+// Replacing an endpoint moves it to the end of the Store array. Positions are
+// meaningful only within one Host, in the order consumed by its service window.
+function connectionWarnings(warnings: EndpointWarnings = noWarnings) {
+  let grouped = connectionWarningsByHost.get(warnings)
+  if (!grouped) {
+    grouped = new Map<string, EndpointWarnings>()
+    for (const warning of warnings) {
+      if (warning.observationOrigin === undefined) continue
+      const host = grouped.get(warning.hostId)
+      if (host) host.push(warning)
+      else grouped.set(warning.hostId, [warning])
+    }
+    connectionWarningsByHost.set(warnings, grouped)
+  }
+  return grouped
+}
+
+export function terminalConnectionWarnings(warnings: State['runtimeEndpointWarnings'], hostId: string): Readonly<EndpointWarnings> {
+  return connectionWarnings(warnings).get(hostId) ?? noWarnings
+}
+
 export function hasLocalNativeWarning(state: Pick<State, 'runtimeEndpointWarnings'>): boolean {
-  return Boolean(state.runtimeEndpointWarnings?.some(
-    warning => warning.hostId === 'local' && warning.observationOrigin?.boundary === 'core-ctxmux'))
+  return terminalConnectionWarnings(state.runtimeEndpointWarnings, 'local').some(
+    warning => warning.observationOrigin?.boundary === 'core-ctxmux')
 }
 type Listener = () => void
 const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener> }>()
@@ -77,9 +103,9 @@ const listenersByReceipt = new Map<string, Map<string | undefined, Set<Listener>
 let unsubscribe: (() => void) | undefined
 type CurrentGraph = ReturnType<typeof currentCoreSpatialGraph>
 let observedGoalGraph: CurrentGraph = null
-// Revisions are notification watermarks, including preview's in-place timeline append.
-// They never replace Store facts or supply selector results.
-const timelineRevisions = new Map<string, number | undefined>()
+// Only ordinary readers track Session facts and in-place timeline revisions.
+// Terminal associations share the identity index, but never own a watermark.
+const sessionFactReaders = new Map<string, { count: number; revision: number | undefined }>()
 const nameAliasesByGraph = new WeakMap<NonNullable<CurrentGraph>, Map<string, Set<string>>>()
 
 function changedConfiguration(before: State['config'], after: State['config']): Partial<Record<ConsumerKind, boolean>> | undefined {
@@ -138,11 +164,12 @@ function notify(current: State, previous: State): void {
   const changed = new Set<RetainedConsumerScope>()
   if (current.runtimeEndpointWarnings !== previous.runtimeEndpointWarnings) {
     if (listenersByScope.has(localNativeWarningScope) && hasLocalNativeWarning(current) !== hasLocalNativeWarning(previous)) changed.add(localNativeWarningScope)
-    const before = previous.runtimeEndpointWarnings ?? [], after = current.runtimeEndpointWarnings ?? []
-    for (let i = 0; i < Math.max(before.length, after.length); i++) {
-      if (before[i] === after[i]) continue
-      for (const warning of [before[i], after[i]]) {
-        if (warning?.observationOrigin) for (const scope of terminalsByHost.get(warning.hostId) ?? []) changed.add(scope)
+    if (terminalsByHost.size) {
+      const before = connectionWarnings(previous.runtimeEndpointWarnings), after = connectionWarnings(current.runtimeEndpointWarnings)
+      for (const hostId of new Set([...before.keys(), ...after.keys()])) {
+        const prior = before.get(hostId), next = after.get(hostId)
+        if (prior && next && prior.length === next.length && prior.every((warning, i) => warning === next[i])) continue
+        for (const scope of terminalsByHost.get(hostId) ?? []) changed.add(scope)
       }
     }
   }
@@ -170,6 +197,7 @@ function notify(current: State, previous: State): void {
     else changedKeys(beforeReads, afterReads, addReaders)
   }
   const addSession = (id: string, fact?: typeof sessionFacts[number] | 'sessionNameMetadata'): void => {
+    if (!sessionFactReaders.has(id)) return
     for (const scope of scopesBySession.get(id) ?? []) {
       const kind = listenersByScope.get(scope)!.kind
       if (kind === 'terminal') continue
@@ -273,21 +301,22 @@ function notify(current: State, previous: State): void {
     }
   }
   for (const key of sessionFacts) {
-    if (current[key] === previous[key]) continue
+    if (!sessionFactReaders.size || current[key] === previous[key]) continue
     const before = previous[key], after = current[key]
     const draftOwner = key === 'agentComposerDrafts' ? composerDraftEditOwner(previous[key], current[key]) : undefined
     const timelineIds = key === 'timelines' ? changedTimelineIds(previous.timelines, current.timelines) : undefined
-    const ids = timelineIds ?? (draftOwner === undefined ? scopesBySession.keys() : [draftOwner])
+    const ids = timelineIds ?? (draftOwner === undefined ? sessionFactReaders.keys() : [draftOwner])
     for (const id of ids) {
-      if (!scopesBySession.has(id)) continue
+      const readers = sessionFactReaders.get(id)
+      if (!readers) continue
       if (key === 'timelines') {
         const revision = current.timelines[id]?.revision
-        if (previous.timelines[id] !== current.timelines[id] || timelineRevisions.get(id) !== revision) addSession(id, key)
-        timelineRevisions.set(id, revision)
+        if (previous.timelines[id] !== current.timelines[id] || readers.revision !== revision) addSession(id, key)
+        readers.revision = revision
       } else if (before?.[id] !== after?.[id]) addSession(id, key)
     }
   }
-  if (current.sessionNameMetadata !== previous.sessionNameMetadata) {
+  if (sessionFactReaders.size && current.sessionNameMetadata !== previous.sessionNameMetadata) {
     const active = agentSessionPresentationIndex(current.sessions), retained = graph && namePresentationAliases(graph)
     const addName = ({ hostId, agentSessionId }: State['sessionNameMetadata'][string]): void => {
       addSession(agentSessionId, 'sessionNameMetadata')
@@ -303,13 +332,13 @@ function notify(current: State, previous: State): void {
       if (!Object.hasOwn(current.sessionNameMetadata, key)) addName(value)
     }
   }
-  if (current.recoveryCandidates !== previous.recoveryCandidates) {
+  if (sessionFactReaders.size && current.recoveryCandidates !== previous.recoveryCandidates) {
     // Pane consumes find(first); admission must preserve that even for overlapping observations.
     const before = new Map<string, State['recoveryCandidates'][number]>()
     const after = new Map<string, State['recoveryCandidates'][number]>()
     for (const candidate of previous.recoveryCandidates) if (!before.has(candidate.agentSessionId)) before.set(candidate.agentSessionId, candidate)
     for (const candidate of current.recoveryCandidates) if (!after.has(candidate.agentSessionId)) after.set(candidate.agentSessionId, candidate)
-    for (const id of scopesBySession.keys()) if (before.get(id) !== after.get(id)) addSession(id)
+    for (const id of sessionFactReaders.keys()) if (before.get(id) !== after.get(id)) addSession(id)
   }
   for (const scope of changed) for (const listener of listenersByScope.get(scope)?.listeners ?? []) listener()
   for (const reader of changedReaders ?? []) reader()
@@ -357,7 +386,11 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
     if (scope.terminal?.regionId !== undefined) indexScope(terminalsByRegion, scope.terminal.regionId, scope)
     for (const id of scope.sessionIds) {
       indexScope(scopesBySession, id, scope)
-      if (kind !== 'terminal') timelineRevisions.set(id, useAppStore.getState().timelines[id]?.revision)
+      if (kind !== 'terminal') {
+        const readers = sessionFactReaders.get(id)
+        if (readers) readers.count++
+        else sessionFactReaders.set(id, { count: 1, revision: useAppStore.getState().timelines[id]?.revision })
+      }
     }
   }
   listeners.add(listener)
@@ -370,7 +403,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
       if (scope.terminal?.regionId !== undefined) removeScope(terminalsByRegion, scope.terminal.regionId, scope)
       for (const id of scope.sessionIds) {
         removeScope(scopesBySession, id, scope)
-        if (!scopesBySession.has(id)) timelineRevisions.delete(id)
+        if (kind !== 'terminal' && --sessionFactReaders.get(id)!.count === 0) sessionFactReaders.delete(id)
       }
     }
   }
@@ -383,7 +416,11 @@ function createScopedSubscription(kind: ConsumerKind, scope: RetainedConsumerSco
     if (!unsubscribe) { observedGoalGraph = currentCoreSpatialGraph(); unsubscribe = useAppStore.subscribe(notify) }
     return () => {
       release()
-      if (!listenersByScope.size && !listenersByReceipt.size) { unsubscribe?.(); unsubscribe = undefined }
+      if (!listenersByScope.size && !listenersByReceipt.size) {
+        unsubscribe?.()
+        unsubscribe = undefined
+        observedGoalGraph = null
+      }
     }
   }
 }
