@@ -7,34 +7,19 @@ import {
 const fakeCodex = process.env.AGENTMUX_FAKE_CODEX
 if (!fakeCodex) throw new Error('AGENTMUX_FAKE_CODEX is required.')
 
-const delegate = new AgentMuxFileAgentSessionStore()
-const store = {
-  load: async () => await delegate.load(),
-  loadRetiredRuns: async () => await delegate.loadRetiredRuns(),
-  withPromptSubmission: (id, operation) => delegate.withPromptSubmission(id, operation),
-  loadRetiredAgentSessions: async () => await delegate.loadRetiredAgentSessions(),
-  compareAndSwap: async (expected, next) => await delegate.compareAndSwap(expected, next),
-  async reserveLifecycle(reservation) {
-    await delegate.reserveLifecycle(reservation)
+class ObserveStopReservation extends AgentMuxFileAgentSessionStore {
+  async reserveLifecycle(reservation, ...args) {
+    await super.reserveLifecycle(reservation, ...args)
     if (reservation.kind === 'stop') {
-      process.stdout.write(`${JSON.stringify({
+      process.stdout.write(JSON.stringify({
         phase: 'stop-reserved',
         operation: reservation.stopOperation
-      })}\n`)
+      }) + '\n')
     }
-  },
-  claimStaleLifecycles: async (claim, target) => await delegate.claimStaleLifecycles(claim, target),
-  commitLifecycle: async (reservation, next) => await delegate.commitLifecycle(reservation, next),
-  releaseLifecycle: async (reservation, runs) => await delegate.releaseLifecycle(reservation, runs),
-  retireRuns: async (runs) => await delegate.retireRuns(runs),
-  hasCapturedActivity: (id, activityId) => delegate.hasCapturedActivity(id, activityId),
-  loadTimeline: async (agentSessionId) => await delegate.loadTimeline(agentSessionId),
-  applyTimelineMutation: async (mutation, signal) => (
-    await delegate.applyTimelineMutation(mutation, signal)
-  )
+  }
 }
 
-const client = await connectLocalAgentMux({ store })
+const client = await connectLocalAgentMux({ store: new ObserveStopReservation() })
 const session = await client.createAgent({
   agentSessionId: 'packed-stop-response-loss',
   createOperationId: 'packed-stop-response-loss-create',

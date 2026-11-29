@@ -452,6 +452,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         cp(stubbornFixture, join(consumerDirectory, 'stubborn-process-tree.mjs')),
         cp(fakeCodexFixture, join(consumerDirectory, 'bin', 'codex')),
         cp(lifecycleCrashFixture, join(consumerDirectory, 'lifecycle-crash-worker.mjs')),
+        cp(new URL('./fixtures/packed-crash-session.mjs', import.meta.url), join(consumerDirectory, 'packed-crash-session.mjs')),
         cp(promptCrashFixture, join(consumerDirectory, 'prompt-submit-crash-worker.mjs')),
         cp(interactionCrashFixture, join(consumerDirectory, 'interaction-response-crash-worker.mjs')),
         cp(ownerReceiptFailurePreloadFixture, join(consumerDirectory, 'ctxmux-owner-receipt-failure.mjs')),
@@ -730,6 +731,13 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
           daemonInstanceId: string
         }
 
+        // Compare all stderr with an otherwise empty SQLite process under the same Node.
+        // Only its process id differs on releases that announce experimental SQLite.
+        const sqlite = await execFileAsync(process.execPath, ['-e', 'require("node:sqlite")'], {
+          cwd: consumerDirectory, env: runtimeEnvironment
+        })
+        const sqliteStderr = (pid: number | undefined) => sqlite.stderr.replace(/^\(node:\d+\)/u, `(node:${pid})`)
+
         stopResponseLossWorker = spawn(
           process.execPath,
           ['ctxmux-stop-response-loss-worker.mjs'],
@@ -794,7 +802,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         stopResponseLossWorker.kill('SIGKILL')
         const [, stopResponseLossSignal] = await stopResponseLossExited
         expect(stopResponseLossSignal).toBe('SIGKILL')
-        expect(stopResponseLossStderr).toBe('')
+        expect(stopResponseLossStderr).toBe(sqliteStderr(stopResponseLossWorker.pid))
         stopResponseLossWorker = null
         await stopResponseLossProxy.restore()
         stopResponseLossProxy = null
@@ -949,7 +957,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         expect(replacementRuns.stdout.trim()).toBe('')
         const [liveRuntimeFenceExitCode] = await liveRuntimeFenceExited
         expect(liveRuntimeFenceExitCode).toBe(0)
-        expect(liveRuntimeFenceStderr).toBe('')
+        expect(liveRuntimeFenceStderr).toBe(sqliteStderr(liveRuntimeFence.pid))
         liveRuntimeFence = null
         const fenced = await execFileAsync(process.execPath, ['ctxmux-compatible-runtime.mjs'], {
           cwd: consumerDirectory,
