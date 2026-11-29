@@ -1170,7 +1170,7 @@ it.each([false, true])('passes original replay storage through the mounted parse
   } finally { write.mockRestore() }
 })
 
-it.each(['completion clock', 'diagnostic recorder'] as const)(
+it.each(['start clock', 'completion clock', 'diagnostic recorder'] as const)(
   'keeps confirmed output and exact refresh independent of a failed %s', async stage => {
     fixture.attach.mockResolvedValue(continuedAttachment('before '))
     const control = { refresh: null as (() => Promise<void>) | null }
@@ -1184,7 +1184,7 @@ it.each(['completion clock', 'diagnostic recorder'] as const)(
     const observer = stage === 'diagnostic recorder'
       ? vi.spyOn(rendererPerformance, 'terminalWrite').mockImplementationOnce(() => { faultObserved = true; throw failure })
       : vi.spyOn(rendererPerformance, 'start').mockImplementation(() => {
-        if (!faultObserved && terminal.completed.length > baseline) { faultObserved = true; throw failure }
+        if (!faultObserved && (stage === 'start clock' || terminal.completed.length > baseline)) { faultObserved = true; throw failure }
         return start()
       })
     try {
@@ -1193,7 +1193,8 @@ it.each(['completion clock', 'diagnostic recorder'] as const)(
       await act(async () => { await yieldTerminalWork() })
       expect(faultObserved).toBe(true)
       expect(rendererPerformance.snapshot().terminals[0]).toMatchObject({ inFlightWrites: 0, queuedBytes: 0,
-        liveReady: true, acceptsInput: true, writes: { live: { started: 1, completed: 1 } } })
+        liveReady: true, acceptsInput: true, writes: { live: { started: 1, completed: 1, bytes: 5,
+          callbackWall: { count: stage === 'diagnostic recorder' ? 1 : 0 } } } })
       expect(rootContainer.textContent).toContain(failure.message)
       fixture.refreshAttachment.mockImplementation(async (target, attachmentId, cursor) => {
         expect(target).toEqual(session.control)

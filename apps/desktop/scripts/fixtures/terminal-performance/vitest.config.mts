@@ -4,6 +4,9 @@ import { defineConfig } from 'vitest/config'
 import base from '../../../../../vitest.config'
 const root = resolve(import.meta.dirname, '../../../../..')
 const mutations: Record<string, [string, string, string]> = {
+  'unguarded-write-start': ['apps/desktop/src/renderer/src/components/TerminalView.tsx',
+    "try { observationStarted = rendererPerformance.start() }\n      catch (error) { recordWriteObservationFailure('Measuring terminal write start', error) }",
+    'observationStarted = rendererPerformance.start()'],
   retention: ['apps/desktop/src/renderer/src/lib/renderer-performance.ts', 'if (slowEvents.length === 32) slowEvents.shift()', '/* mutant: unbounded retention */'],
   cleanup: ['apps/desktop/src/renderer/src/components/TerminalView.tsx', '      releasePerformance()', '      /* mutant: leaked Terminal reader */'],
   projection: ['apps/desktop/src/main/resource-usage-control.ts', 'performance: result.performance', 'performance: undefined'],
