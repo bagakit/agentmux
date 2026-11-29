@@ -13,7 +13,10 @@ function interacting(card: HTMLElement): boolean {
   const document = card.ownerDocument
   if (card.contains(document.activeElement) || card.querySelector('.focus-context--renaming, .is-menu-open')) return true
   const selection = document.getSelection()
-  return Boolean(selection && !selection.isCollapsed && (card.contains(selection.anchorNode) || card.contains(selection.focusNode)))
+  // Blink's Selection.isCollapsed requests layout even with a cached range.
+  // Both endpoints of the document range count, regardless of drag direction.
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null
+  return Boolean(range && !range.collapsed && (card.contains(range.startContainer) || card.contains(range.endContainer)))
 }
 
 type Bucket = FocusContext['bucket']
