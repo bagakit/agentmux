@@ -36,7 +36,7 @@ import { replaceSessionPresentation, sessionPresentationById, sessionTakeoverPre
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
 import { defaultAgent, defaultTab, executionAgent, moteTopic, moteTopics, ordinaryTopicId, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
-import type { AgentMuxClientEvent } from '@agentmux/core'
+import type { AgentMuxAgentSession, AgentMuxClientEvent } from '@agentmux/core'
 import { projectDesktopRuntimeEvent } from '../src/main/session-continuity-display'
 import { nativeHistoryFixture } from '../../../packages/core/test/fixtures/native-history-session'
 
@@ -1545,6 +1545,61 @@ it('a retained Composer skips hidden timeline metadata while its Pane keeps live
   expect(useAppStore.getState().sessions[0]?.control).toBe(session.control)
 })
 
+it('retained event scope keeps a visible reader current and admits control changes with a usage withdrawal', async () => {
+  const session = composerSession('shared-usage')
+  const { id, hostId, workspacePath, providerId, executorId, createdAt, control } = session
+  const original = { kind: 'agent' as const, agentSessionId: id, hostId, workspacePath, providerId, executorId,
+    createdAt, updatedAt: 2, run: control.run, retiredRuns: [] }
+  const turnUsage = { inputTokens: 20, outputTokens: 5, totalTokens: 25, observedAt: 2, context: { usedTokens: 25, capacityTokens: 100 } }
+  const contextWindowUsage = { usedTokens: 61, capacityTokens: 100, observedAt: 2 }
+  const publish = (facts: Partial<Pick<AgentMuxAgentSession,
+    'contextWindowUsage' | 'turnUsage' | 'inputEpoch' | 'updatedAt'>>) => act(async () => {
+    const event = projectDesktopRuntimeEvent({ type: 'agent-session', session: { ...original, ...facts } })
+    useAppStore.getState().applyEvent({ type: 'core', hostId, event: structuredClone(event) })
+  })
+  useAppStore.setState({ sessions: [session], viewModes: { [id]: 'terminal' } })
+  await publish({ turnUsage })
+  const scene = (visible: boolean) => dom.render(<>
+    <SessionPane sessionId={id} surfaceKind="agent" interactiveResize={false} visible={visible} linkOrigin={{ workspaceId: 'workspace' }} />
+    <aside><AgentSessionComposer sessionId={id} visible /></aside>
+  </>)
+  await scene(false)
+  const visibleUsage = () => dom.container.querySelector('aside .composer__context')?.textContent
+  expect(visibleUsage()).toContain('25%')
+  // A catalog publication re-reads both selectors. It must not expose deferred usage
+  // or refresh the Pane when the Store returns to its original display facts.
+  const before = checks()
+  const refreshCatalog = () => act(async () => useAppStore.setState(state => ({
+    providerCatalogsByHost: { ...state.providerCatalogsByHost }
+  })))
+  await publish({ turnUsage, contextWindowUsage })
+  await refreshCatalog()
+  expect(checks().commits).toBe(before.commits)
+  await publish({ turnUsage })
+  await refreshCatalog()
+  const hidden = checks()
+  expect(hidden.pane).toBeGreaterThan(before.pane)
+  expect(hidden.composer).toBeGreaterThan(before.composer)
+  expect(hidden.commits).toBe(before.commits)
+  await publish({ turnUsage, contextWindowUsage, updatedAt: 3 })
+  expect(visibleUsage()).toContain('61%')
+  await publish({ turnUsage, contextWindowUsage: { ...contextWindowUsage, usedTokens: 72 }, updatedAt: 3 })
+  expect(visibleUsage()).toContain('72%')
+  expect(checks()).toEqual(hidden)
+
+  // Swapping one optional display key for one input key keeps the row size unchanged.
+  await publish({ turnUsage, inputEpoch: 'new-input', updatedAt: 3 })
+  expect(visibleUsage()).toContain('25%')
+  expect(checks().pane).toBeGreaterThan(hidden.pane)
+  expect(checks().composer).toBeGreaterThan(hidden.composer)
+  expect(checks().commits).toBeGreaterThan(hidden.commits)
+  await publish({ inputEpoch: 'new-input', updatedAt: 3 })
+  expect(visibleUsage()).toContain('—')
+  await scene(true)
+  expect(dom.container.querySelector('.composer__context')?.textContent).toContain('—')
+  expect(useAppStore.getState().sessions[0]?.control).toBe(control)
+})
+
 it.each([1, 29])('retained event scope with %i visited Pane/Composer pairs keeps the original delivery owner live', async count => {
   const originalSession = 'composer-retained-input-history'
   const native = await nativeHistoryFixture('codex', '', { agentSessionId: originalSession })
@@ -1628,6 +1683,20 @@ it.each([1, 29])('retained event scope with %i visited Pane/Composer pairs keeps
   expect(useAppStore.getState().sessions.at(-1)?.status.state).toBe('working')
   expect(await measure('freshness', snapshot(timestamp, timestamp + 1))).toEqual(silent)
   expect(await measure('semantic-clock', snapshot(timestamp + 2))).toEqual(silent)
+  const sample = snapshot(timestamp + 2)
+  const turnUsage = { inputTokens: 20, outputTokens: 5, totalTokens: 25, observedAt: timestamp,
+    context: { usedTokens: 25, capacityTokens: 100 } }
+  const contextWindowUsage = { usedTokens: 61, capacityTokens: 100, observedAt: timestamp }
+  const turn = { ...sample, session: { ...sample.session, turnUsage } }
+  const windowSample = { ...sample, session: { ...turn.session, contextWindowUsage } }
+  expect(await measure('turn-usage', turn)).toEqual(silent)
+  expect(await measure('window-usage', windowSample)).toEqual(silent)
+  expect(useAppStore.getState().sessions[0]).toMatchObject({ turnUsage, contextWindowUsage })
+  expect(await measure('window-withdrawn', turn)).toEqual(silent)
+  expect(useAppStore.getState().sessions[0]).not.toHaveProperty('contextWindowUsage')
+  expect(await measure('usage-withdrawn', sample)).toEqual(silent)
+  expect(useAppStore.getState().sessions[0]).not.toHaveProperty('turnUsage')
+  expect(await measure('usage-restored', windowSample)).toEqual(silent)
   expect(await measure('working-echo', status(session, timestamp + 2))).toEqual(silent)
   expect(useAppStore.getState().sessions[0]).toMatchObject({ status: { observedAt: timestamp + 2 },
     semanticStatus: { observedAt: timestamp + 2, currentActivityRevision: 3, evidenceRevision: 3, stateEnteredAt: timestamp } })
@@ -1635,6 +1704,7 @@ it.each([1, 29])('retained event scope with %i visited Pane/Composer pairs keeps
   await dom.render(scene(true))
   expect(dom.container.querySelector('[data-pty-paint]')).toBe(terminal)
   expect(terminal.dataset.paneObservedAt).toBe(String(timestamp + 2))
+  expect(dom.container.querySelector('.composer__context')?.textContent).toContain('61%')
   await dom.render(scene(false))
   const epoch = await measure('new-epoch', snapshot(timestamp + 3, timestamp + 3, timestamp + 3))
   expect(epoch.pane.commits).toBe(1)
