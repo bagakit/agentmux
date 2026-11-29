@@ -33,7 +33,7 @@ export async function loadTerminalRegionReading(regionId: string, source: Readin
     const { source, seedId, throughByte, resizeRevision, cols, rows, historyRows, line } = saved
     checkpoints.set(regionId, {
       source, seedId, throughByte, resizeRevision, cols, rows, historyRows,
-      viewport: { kind: 'line', line }, selection: undefined
+      viewport: line === null ? { kind: 'latest' } : { kind: 'line', line }, selection: saved.selection
     })
   }
   return saved
@@ -69,7 +69,18 @@ export function captureTerminalReading(terminal: Terminal) {
   if (selection?.selectAll) {
     // Freeze the selection's end so output while the Region is cold never becomes selected.
     const selected = terminal.getSelectionPosition()!
-    selection = { anchor: selected.start, active: selected.end, mode: 'normal', selectAll: false }
+    const last = buffer.getLine(selected.end.y)!
+    const cell = buffer.getNullCell()
+    let x = selected.end.x
+    // The right margin contains unwritten cells. Keep real spaces and both
+    // columns of a wide glyph without copying any selected text.
+    while (x > 0 && last.getCell(x - 1, cell)?.getCode() === 0 && cell.getWidth() === 1) x--
+    selection = { anchor: selected.start, active: { x, y: selected.end.y }, mode: 'normal', selectAll: false }
+  }
+  // A narrowed, non-reflowing cursor group can encode a minimum beyond
+  // the buffer. Freeze its actual last cell while the original cut is live.
+  if (selection?.minimumEnd && selection.minimumEnd.y >= buffer.length) {
+    selection = { ...selection, minimumEnd: { x: terminal.cols, y: buffer.length - 1 } }
   }
   if (viewport.kind === 'latest' && !selection) return null
 
@@ -120,10 +131,11 @@ export function rememberTerminalRegionReading(
   checkpoints.delete(regionId)
   const reading = captureTerminalReading(terminal)
   if (!reading) return null
-  const { viewport, cols, rows, historyRows } = reading
+  const { viewport, selection, cols, rows, historyRows } = reading
   checkpoints.set(regionId, { source, ...cursor, ...reading })
-  if (viewport.kind !== 'line' || !cursor.seedId) return null
-  return { source, ...cursor, seedId: cursor.seedId, cols, rows, historyRows, line: viewport.line }
+  if (!cursor.seedId) return null
+  return { source, seedId: cursor.seedId, throughByte: cursor.throughByte, resizeRevision: cursor.resizeRevision, cols, rows, historyRows,
+    line: viewport.kind === 'line' ? viewport.line : null, ...(selection && { selection }) }
 }
 
 export function takeTerminalRegionReading(
@@ -157,7 +169,7 @@ export function trackTerminalReadingSelection(terminal: Terminal) {
     isRetained(): boolean {
       const buffer = terminal.buffer.active
       return terminal.cols === cols && buffer === origin && buffer.type === 'normal' &&
-        markers.every(marker => marker && !marker.isDisposed && marker.line < buffer.baseY)
+        markers.every(marker => marker && !marker.isDisposed && (terminal.isSelectionProtected || marker.line < buffer.baseY))
     }
   }
 }

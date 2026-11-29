@@ -1,4 +1,5 @@
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
+import type { ISelectionSnapshot } from '@xterm/xterm'
 export type WorkbenchUserStateFailure = {
   operation: 'read' | 'write'
   phase: 'request' | 'before-replace' | 'after-replace' | null
@@ -174,7 +175,32 @@ export type TerminalRegionReadingRecord = {
   cols: number
   rows: number
   historyRows: number
-  line: number
+  /** A selection can coexist with following live output. No historical line is pinned then. */
+  line: number | null
+  selection?: ISelectionSnapshot
+}
+
+// Project only the native coordinates. Never clamp a bad point to another
+// cell or re-enable dynamic select-all on a later buffer.
+function savedTerminalSelection(snapshot: ISelectionSnapshot | undefined, cols: number, lines: number): ISelectionSnapshot | undefined {
+  if (!snapshot || snapshot.selectAll !== false || !['normal', 'word', 'line', 'column'].includes(snapshot.mode)) return
+  // Core continuationSize admits uint16 PTY axes. Column mode keeps the
+  // original column across narrowing, even when the current grid is smaller.
+  const maxPtyCols = 0xffff
+  const width = snapshot.mode === 'column' ? maxPtyCols : cols
+  const point = (p: ISelectionSnapshot['anchor'] | undefined, limit = width) =>
+    p && Number.isSafeInteger(p.x) && p.x >= 0 && p.x <= limit &&
+      Number.isSafeInteger(p.y) && p.y >= 0 && p.y < lines
+      ? { x: p.x, y: p.y } : undefined
+  // Capture resolves a narrowed cursor row's virtual minimum while its cells
+  // still exist. A saved endpoint outside that cut cannot prove any span.
+  const anchor = point(snapshot.anchor), active = point(snapshot.active), minimumEnd = point(snapshot.minimumEnd, cols)
+  if (!anchor || snapshot.active !== undefined && !active || snapshot.minimumEnd !== undefined && !minimumEnd) return
+  if (minimumEnd) {
+    const span = (minimumEnd.y - anchor.y) * cols + minimumEnd.x - anchor.x
+    if (minimumEnd.x < 1 || !Number.isSafeInteger(span) || span <= 0) return
+  } else if (!active || active.x === anchor.x && (active.y === anchor.y || snapshot.mode === 'column')) return
+  return { anchor, mode: snapshot.mode, selectAll: false, ...(active && { active }), ...(minimumEnd && { minimumEnd }) }
 }
 
 export function terminalRegionReadingRecord(value: unknown): TerminalRegionReadingRecord {
@@ -185,11 +211,15 @@ export function terminalRegionReadingRecord(value: unknown): TerminalRegionReadi
   if (!record || !source || ![source.hostId, source.sessionId, source.runId].every(identity) ||
       (source.runtimeId !== undefined && !identity(source.runtimeId)) ||
       !number(record.cols, 1) || !number(record.rows, 1) ||
-      !number(record.historyRows, 1) || !number(record.line) || record.line >= record.historyRows) {
+      !number(record.historyRows) || !Number.isSafeInteger(record.historyRows + record.rows) ||
+      (record.line !== null && (!number(record.line) || record.line >= record.historyRows))) {
     throw new Error('The original terminal reading position is invalid.')
   }
   const { hostId, sessionId, runtimeId, runId } = source
   const { seedId, throughByte, resizeRevision, cols, rows, historyRows, line } = record as TerminalRegionReadingRecord
   parseTerminalAttachmentRequest({ kind: 'terminal-read', position: { seedId, throughByte, resizeRevision } })
-  return { source: { hostId, sessionId, runId, ...(runtimeId === undefined ? {} : { runtimeId }) }, seedId, throughByte, resizeRevision, cols, rows, historyRows, line }
+  const selection = savedTerminalSelection(record.selection, cols, rows + historyRows)
+  if (line === null && !selection) throw new Error('The original terminal reading position is invalid.')
+  return { source: { hostId, sessionId, runId, ...(runtimeId === undefined ? {} : { runtimeId }) },
+    seedId, throughByte, resizeRevision, cols, rows, historyRows, line, ...(selection && { selection }) }
 }

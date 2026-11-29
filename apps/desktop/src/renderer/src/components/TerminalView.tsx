@@ -1339,6 +1339,7 @@ function TerminalViewOwner({
     const preserveResizeReading = (resize: () => void): void => {
       clearLinkPreview()
       const selected = terminal.getSelectionSnapshot()
+      const protectCells = terminal.isSelectionProtected
       const cols = terminal.cols
       const minimumLength = selected?.minimumEnd ? (selected.minimumEnd.y - selected.anchor.y) * cols + selected.minimumEnd.x - selected.anchor.x : 0
       const rows = terminal.rows
@@ -1458,10 +1459,11 @@ function TerminalViewOwner({
             }
           }
           if (anchor && active !== null && minimumEnd !== null) {
-            terminal.restoreSelection({ ...selected,
-              anchor,
+            const mapped = { ...selected, anchor,
               ...(active ? { active } : {}),
-              ...(minimumEnd ? { minimumEnd } : {}) })
+              ...(minimumEnd ? { minimumEnd } : {}) }
+            if (protectCells) terminal.restoreSelection(mapped, true)
+            else terminal.restoreSelection(mapped)
             if (reflowHistory) {
               historicalSelection?.dispose()
               historicalSelection = trackTerminalReadingSelection(terminal)
@@ -2431,7 +2433,7 @@ function TerminalViewOwner({
           viewportMemoryRef.current = reading.viewport
           restoreRememberedViewport(terminal)
           rememberViewport(terminal)
-          if (reading.selection) terminal.restoreSelection(reading.selection)
+          if (reading.selection) terminal.restoreSelection(reading.selection, true)
           readingRestored = true
           return true
         }
