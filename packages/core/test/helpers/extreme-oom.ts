@@ -3,6 +3,8 @@ import { stat, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from 'vitest'
 import * as core from '../../dist/index.js'
+import { inspectCreationSigner } from '../../dist/agent-creation-authority.js'
+import { inspectSessionRuntimeBinding } from '../../dist/agent-session-database.js'
 import { processWitness, type extremeFixture } from './extreme-event-fixture.js'
 
 /** Fatal managed-heap exhaustion after the original healthy checkpoint. */
@@ -11,7 +13,11 @@ export async function exhaustOwnedSemantic(f: Awaited<ReturnType<typeof extremeF
   const child = f.scope.ownerProcess, witness = await processWitness(child.pid!)
   expect(witness).toMatchObject({ pid: f.scope.owner.processId, command: expect.stringContaining('--max-old-space-size=96') })
   expect(witness.parent).toBe(process.pid)
-  const filePaths = [f.store.path, join(f.state, 'semantic-runtime.json'), join(f.state, 'spatial-state.json'), f.nativePath]
+  const marker = f.store.path + '.sqlite-identity'
+  const incarnation = await readFile(marker, 'utf8')
+  const signer = await inspectCreationSigner(f.state)
+  expect(signer?.runtimeId).toBe(originalOwner.runtimeId)
+  const filePaths = [f.store.path, marker, join(f.state, 'agent-creation-identity.json'), join(f.state, 'spatial-state.json'), f.nativePath]
   const files = await Promise.all(filePaths.map(async path => { const value = await stat(path); return { path, dev: value.dev, ino: value.ino } }))
   let fatal = ''; child.stderr!.on('data', data => { fatal += String(data) })
   const exit = once(child, 'exit')
@@ -32,10 +38,16 @@ export async function exhaustOwnedSemantic(f: Awaited<ReturnType<typeof extremeF
   }
   const physical = (await f.observer.listRuns()).find(value => value.runId === f.original.run.runId)
   expect(physical).toMatchObject({ state: 'running', pid: f.before.run.pid, acceptedInputBytes: f.before.run.acceptedInputBytes })
+  // Inspect the persisted binding after the writer died and before any new owner can initialize it.
+  expect(await inspectSessionRuntimeBinding(f.store.path)).toEqual({
+    incarnation, address: { runtimeId: originalOwner.runtimeId, signerPublicKey: signer!.publicKey }
+  })
   const cold = await f.scope.restart(), nextWitness = await processWitness(f.scope.ownerProcess.pid!)
   f.owned.push(nextWitness)
   expect(cold.owner.processId).not.toBe(witness.pid)
   expect(cold.owner.runtimeId).toBe(originalOwner.runtimeId)
+  expect(await readFile(marker, 'utf8')).toBe(incarnation)
+  expect((await inspectCreationSigner(f.state))?.publicKey).toBe(signer!.publicKey)
   const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: cold.socketPath } }); f.cleanups.push(() => rpc.dispose())
   const sdk = await f.scope.client(rpc)
   for (const file of files) {

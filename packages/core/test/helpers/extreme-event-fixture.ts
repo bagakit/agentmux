@@ -68,8 +68,10 @@ export async function extremeFixture(options: { ownerNodeArgs?: string[] } = {})
       env: { AGENTMUX_FAKE_READY_MODE: 'before', AGENTMUX_FAKE_NATIVE_RECORD: '1', AGENTMUX_FAKE_NATIVE_PRESERVE: '1',
         AGENTMUX_FAKE_NATIVE_CONTEXT: 'Original retained conversation and decision.', AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY: join(scope.root, 'native') } })
     const native = sdk.runtimeIdentity()
-    const authority = { ownerInstanceId: native.instanceId, operationId: 'extreme-authorized-protocol', expectedByte: 0, data: '\x1b[?0u' }
-    const originalAck = await sdk.writeTerminal(original.run, authority)
+    const reply = '\x1b[?0u'
+    const originalAck = await sdk.writeAgent({ agentSessionId: original.agentSessionId, expectedRun: original.run,
+      source: 'terminal-protocol', data: reply })
+    expect(originalAck).toMatchObject({ runId: original.run.runId, appliedByteRange: { startByte: 0, endByte: Buffer.byteLength(reply) } })
     original = await until(() => sdk.readAgentSession(original.agentSessionId), value => Boolean(value?.nativeHandle), 'original native context') as core.AgentMuxAgentSession
     const before = await sdk.statusAgent(original.agentSessionId)
     const inputCursor = before.run.acceptedInputBytes
