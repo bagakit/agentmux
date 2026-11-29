@@ -289,10 +289,10 @@ it('consumes a nonempty incomplete Main catalogue without removing original work
   const snapshot = owner.runtime.snapshot.bind(owner.runtime)
   let incompleteReads = 0
   const catalogue = vi.spyOn(owner.runtime, 'snapshot').mockImplementation(async (...args) => {
-    incompleteReads++
     const actual = await snapshot(...args)
     const sessions = actual.sessions.filter(session => session.id !== agent.id && session.id !== terminal!.id)
-    return { ...actual, sessions, timelines: Object.fromEntries(Object.entries(actual.timelines).filter(([id]) => id !== agent.id)) }
+    incompleteReads++
+    return { ...actual, sessions }
   })
   const other = await client.createAgent({ createOperationId: 'unrelated-agent', providerId: 'codex', executorId: 'codex',
     workspacePath: scope.root, commandOverride: process.execPath,

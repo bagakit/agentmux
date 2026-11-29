@@ -1,7 +1,7 @@
 import { fixtureEpoch as _reshape_fixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { describe, expect, it } from 'vitest'
-import type { AgentNativeSessionHandle } from '@agentmux/core'
+import { AgentMuxMemoryAgentSessionStore, type AgentNativeSessionHandle } from '@agentmux/core'
 import type { AgentTimelineItem, RuntimeEvent, SessionSnapshot } from '../src/shared/contracts.js'
 import { SAVED_TERMINAL_READ_STEP } from '../src/shared/contracts.js'
 import { reduceBrowserEvent } from '../src/renderer/src/lib/browser-state.js'
@@ -14,7 +14,15 @@ import {
   type FileWorkbenchState,
   reconcileWorkbenchFileProjection
 } from '../src/renderer/src/lib/file-workbench-state.js'
-import { reduceAgentMembershipSnapshot, reduceTimelineSnapshot, reduceRuntimeEvent, reduceTerminalMembershipSnapshot } from '../src/renderer/src/lib/session-state.js'
+import {
+  projectRuntimeEvent,
+  reduceAgentMembershipSnapshot,
+  reduceRuntimeEvent,
+  reduceTerminalMembershipSnapshot,
+  reduceTimelineSnapshot,
+  reduceTimelineSnapshots,
+  type SessionProjectionState
+} from '../src/renderer/src/lib/session-state.js'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import {
   addWorkbenchRegion,
@@ -31,7 +39,7 @@ import {
   reconcileWorkbenchViewClose
 } from '../src/renderer/src/lib/workbench-view-close.js'
 
-const session: SessionSnapshot = {
+const session: Extract<SessionSnapshot, { kind: 'agent' }> = {
   id: 'session-1',
   kind: 'agent',
   providerId: 'codex',
@@ -69,6 +77,18 @@ const timelineItem: AgentTimelineItem = {
   createdAt: _reshape_fixtureEpoch(0, 0, 2),
   updatedAt: _reshape_fixtureEpoch(0, 0, 2),
   title: 'Started'
+}
+
+async function committedTimeline() {
+  const store = new AgentMuxMemoryAgentSessionStore()
+  await store.compareAndSwap(null, {
+    kind: 'agent', agentSessionId: session.id, hostId: session.hostId, providerId: session.providerId,
+    executorId: session.executorId, workspacePath: session.workspacePath, run: session.control.run, retiredRuns: [],
+    hookBindingId: 'original-binding', hookToken: 'original-token', createdAt: session.createdAt, updatedAt: session.updatedAt
+  })
+  await store.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item: timelineItem })
+  const baseline = { ...await store.loadTimeline(session.id), sourceHostId: session.hostId }
+  return { store, baseline }
 }
 
 function core(event: RuntimeEvent['event']): RuntimeEvent {
@@ -441,30 +461,31 @@ describe('Renderer resource state owners', () => {
     const first = reduceRuntimeEvent(state, event('native-first', _reshape_fixtureEpoch(0, 0, 4)))
     expect(first.sessions[0]).toHaveProperty('nativeSessionId', 'native-first')
     expect(first.sessions[0]?.id).toBe(session.id)
-    expect(first.sessions[0]).not.toHaveProperty('nativeHandle')
+    expect(first.sessions[0]).toHaveProperty('nativeHandle', handle('native-first'))
     expect(reduceRuntimeEvent(first, event('native-first', _reshape_fixtureEpoch(0, 0, 4)))).toBe(first)
 
     const changed = reduceRuntimeEvent(first, event('native-second', _reshape_fixtureEpoch(0, 0, 5)))
     expect(changed.sessions[0]).toHaveProperty('nativeSessionId', 'native-second')
+    expect(changed.sessions[0]).toHaveProperty('nativeHandle', handle('native-second'))
     const stale = reduceRuntimeEvent(changed, event('native-stale', _reshape_fixtureEpoch(0, 0, 4)))
     expect(stale).toBe(changed)
     expect(stale.sessions[0]).toHaveProperty('nativeSessionId', 'native-second')
 
     const cleared = reduceRuntimeEvent(changed, core({ type: 'agent-session', session: { ...incoming, updatedAt: _reshape_fixtureEpoch(0, 0, 6) } }))
     expect(cleared.sessions[0]).not.toHaveProperty('nativeSessionId')
+    expect(cleared.sessions[0]).not.toHaveProperty('nativeHandle')
     expect(cleared.sessions[0]?.id).toBe(session.id)
     expect(cleared.sessions[0]?.control).toEqual(session.control)
     expect(cleared.tabs).toBe(state.tabs)
     expect(cleared.layouts).toBe(state.layouts)
   })
 
-  it('ignores old-Run lifecycle events but accepts committed Session Timeline revisions', () => {
+  it('ignores old-Run lifecycle events but accepts committed Session Timeline revisions', async () => {
+    const { store, baseline } = await committedTimeline()
     const tabId = `session:${session.id}`
     const state = {
       sessions: [session],
-      timelines: {
-        [session.id]: { agentSessionId: session.id, revision: 1, items: [timelineItem] }
-      },
+      timelines: { [session.id]: baseline },
       pendingAgentLaunches: {},
       tabs: {
         [tabId]: sessionTab(tabId, 'attached')
@@ -483,23 +504,20 @@ describe('Renderer resource state owners', () => {
       exitCode: 1,
       evidence: { source: 'run-process', observedAt: _reshape_fixtureEpoch(0, 0, 10), run: staleRun }
     }))
-    const afterTimeline = reduceRuntimeEvent(afterState, core({
-      type: 'agent-timeline',
-      agentSessionId: session.id,
-      revision: 2,
-      mutation: {
-        type: 'append',
-        agentSessionId: session.id,
-        item: {
-          ...timelineItem,
-          id: 'stale-run-item',
-          updatedAt: _reshape_fixtureEpoch(0, 0, 10),
-          createdAt: _reshape_fixtureEpoch(0, 0, 10),
-          title: 'Stale run'
-        }
-      },
-      evidence: { source: 'native-hook', observedAt: _reshape_fixtureEpoch(0, 0, 10), run: staleRun }
-    }))
+    const commit = await store.applyTimelineMutation({
+      type: 'append', agentSessionId: session.id,
+      item: { ...timelineItem, id: 'stale-run-item', updatedAt: _reshape_fixtureEpoch(0, 0, 10),
+        createdAt: _reshape_fixtureEpoch(0, 0, 10), title: 'Stale run' }
+    })
+    const event = {
+      type: 'agent-timeline' as const, ...commit, sourceHostId: session.hostId,
+      evidence: { source: 'native-hook' as const, observedAt: _reshape_fixtureEpoch(0, 0, 10), run: staleRun }
+    }
+    const invalid = projectRuntimeEvent(afterState, core({ ...event,
+      position: { ...commit.position, revision: baseline.stream!.positions[0]!.revision } }))
+    expect(invalid.timelineGapSessionId).toBe(session.id)
+    expect(invalid.state).toBe(afterState)
+    const afterTimeline = reduceRuntimeEvent(afterState, core(event))
     const afterRemoval = reduceRuntimeEvent(afterTimeline, core({
       type: 'run-removed',
       agentSessionId: session.id,
@@ -521,13 +539,12 @@ describe('Renderer resource state owners', () => {
     })
   })
 
-  it('owns every Runtime Event transition and fully removes Session resources', () => {
+  it('owns every Runtime Event transition and fully removes Session resources', async () => {
+    const { store, baseline } = await committedTimeline()
     const tabId = `session:${session.id}`
-    let state = {
+    let state: SessionProjectionState = {
       sessions: [session],
-      timelines: {
-        [session.id]: { agentSessionId: session.id, revision: 1, items: [timelineItem] }
-      },
+      timelines: { [session.id]: baseline },
       pendingAgentLaunches: {},
       tabs: {
         [tabId]: sessionTab(tabId, 'attached')
@@ -544,9 +561,8 @@ describe('Renderer resource state owners', () => {
     }))
     state = reduceRuntimeEvent(state, core({
       type: 'agent-timeline',
-      agentSessionId: session.id,
-      revision: 2,
-      mutation: {
+      sourceHostId: session.hostId,
+      ...await store.applyTimelineMutation({
         type: 'append',
         agentSessionId: session.id,
         item: {
@@ -560,7 +576,7 @@ describe('Renderer resource state owners', () => {
           title: 'Assistant response',
           content: 'Hello'
         }
-      },
+      }),
       evidence: { source: 'native-hook', observedAt: _reshape_fixtureEpoch(0, 0, 4), run: session.control.run }
     }))
     expect(state.sessions[0]).toMatchObject({
@@ -570,16 +586,15 @@ describe('Renderer resource state owners', () => {
     })
     state = reduceRuntimeEvent(state, core({
       type: 'agent-timeline',
-      agentSessionId: session.id,
-      revision: 3,
-      mutation: {
+      sourceHostId: session.hostId,
+      ...await store.applyTimelineMutation({
         type: 'update',
         agentSessionId: session.id,
         itemId: 'activity-2',
         updatedAt: _reshape_fixtureEpoch(0, 0, 5),
         status: 'complete',
         content: 'Hello, world'
-      },
+      }),
       evidence: { source: 'native-hook', observedAt: _reshape_fixtureEpoch(0, 0, 5), run: session.control.run }
     }))
     expect(state.timelines[session.id]).toMatchObject({ revision: 3 })
@@ -906,31 +921,41 @@ describe('运行时成员快照不拿一份空回答退役 Agent', () => {
     }
   }
 
-  const EMPTY = { sessions: [], timelines: {}, recoveryCandidates: [] }
+  const EMPTY = { sessions: [], recoveryCandidates: [] }
 
-  it('accepts only an explicit matching Timeline observation failure, never a wrong or silently missing page', () => {
+  it('keeps the original history and diagnostic across membership, missing and mismatched reads until Run replacement', () => {
     const { state } = seedAttachedAgent()
     const faulted = { ...session, timelineObservation: { run: session.control.run, code: 'READ_FAILED', message: 'Not observed' } }
-    const snapshot = { sessions: [faulted], timelines: {}, recoveryCandidates: [] }
-    expect(reduceAgentMembershipSnapshot(state, snapshot).sessions).toEqual([faulted])
-    expect(() => reduceAgentMembershipSnapshot(state, { ...snapshot, sessions: [session] })).toThrow('matching Timeline')
-    expect(() => reduceAgentMembershipSnapshot(state, { ...snapshot,
-      sessions: [{ ...faulted, timelineObservation: { ...faulted.timelineObservation, run: { runId: 'another-run' } } }] })).toThrow('matching Timeline')
-    expect(() => reduceAgentMembershipSnapshot(state, { ...snapshot,
-      timelines: { [session.id]: { agentSessionId: 'another-session', revision: 1, items: [] } } })).toThrow('matching Timeline')
+    const page = { agentSessionId: session.id, revision: 1, items: [timelineItem] }
+    const seeded = { ...state, sessions: [faulted], timelines: { [session.id]: page } }
+    const member = reduceAgentMembershipSnapshot(seeded, { sessions: [session], recoveryCandidates: [] })
+    expect(member.sessions).toEqual([faulted])
+    expect(member.timelines[session.id]).toBe(page)
+    expect(reduceTimelineSnapshots(member, [])).toBe(member)
+    const wrong = { agentSessionId: 'another-session', revision: 2, items: [] }
+    expect(reduceTimelineSnapshot(member, wrong, session.id, session.control)).toBe(member)
+
+    const replacement = { ...session, control: { ...session.control, run: { runId: 'replacement-run' } } }
+    const next = reduceAgentMembershipSnapshot(member, { sessions: [replacement], recoveryCandidates: [] })
+    expect(next.sessions).toEqual([replacement])
+    expect(next.timelines[session.id]).toBe(page)
+    expect(next.tabs).toBe(state.tabs)
+    expect(next.layouts).toBe(state.layouts)
   })
 
   it('a targeted Timeline retry clears only its original Host, Session and Run diagnostic', () => {
     const { state } = seedAttachedAgent()
-    if (session.kind !== 'agent') throw new Error('Agent fixture required')
     const faulted = { ...session, timelineObservation: { run: session.control.run, code: 'READ_FAILED', message: 'Not observed' } }
     const other = { ...faulted, id: 'session-2', control: { ...session.control, agentSessionId: 'session-2' } }
     const seeded = { ...state, sessions: [faulted, other] }
     const page = { agentSessionId: session.id, revision: 1, items: [timelineItem] }
-    for (const control of [undefined, { ...session.control, hostId: 'another-host' },
-      { ...session.control, run: { runId: 'another-run' } }, { ...session.control, agentSessionId: 'another-session' }]) {
+    for (const control of [{ ...session.control, hostId: 'another-host' }, { ...session.control, agentSessionId: 'another-session' }]) {
+      expect(reduceTimelineSnapshot(seeded, page, session.id, control)).toBe(seeded)
+    }
+    for (const control of [undefined, { ...session.control, run: { runId: 'another-run' } }]) {
       const late = reduceTimelineSnapshot(seeded, page, session.id, control)
-      expect(late.sessions).toEqual(seeded.sessions)
+      expect(late.sessions).toBe(seeded.sessions)
+      expect(late.timelines[session.id]).toEqual(page)
     }
     const recovered = reduceTimelineSnapshot(seeded, page, session.id, session.control)
     expect(recovered.sessions[0]).not.toHaveProperty('timelineObservation')
@@ -968,12 +993,7 @@ describe('运行时成员快照不拿一份空回答退役 Agent', () => {
   it('非空快照补入别的Session，不以缺席退役原Agent工作面', () => {
     const { tabId, state } = seedAttachedAgent()
     const other: SessionSnapshot = { ...session, id: 'session-2', control: { ...session.control, agentSessionId: 'session-2' } }
-    // 快照带 session 就必须带它的 timeline——这是 reducer 自己的不变量，它会对缺项抛错。
-    const snapshot = {
-      sessions: [other],
-      timelines: { 'session-2': { agentSessionId: 'session-2', revision: 1, items: [] } },
-      recoveryCandidates: []
-    }
+    const snapshot = { sessions: [other], recoveryCandidates: [] }
     const next = reduceAgentMembershipSnapshot(state, snapshot)
 
     expect(next.sessions.map((item) => item.id)).toEqual([session.id, 'session-2'])
@@ -986,7 +1006,6 @@ describe('运行时成员快照不拿一份空回答退役 Agent', () => {
     const { tabId, state } = seedAttachedAgent()
     const snapshot = {
       sessions: [],
-      timelines: {},
       recoveryCandidates: [recoveryCandidate('session-3')]
     }
     const next = reduceAgentMembershipSnapshot(state, snapshot)
@@ -1009,7 +1028,6 @@ describe('运行时成员快照不拿一份空回答退役 Agent', () => {
     const { tabId, state } = seedAttachedAgent()
     const snapshot = {
       sessions: [],
-      timelines: {},
       recoveryCandidates: [recoveryCandidate(session.id)]
     }
     const next = reduceAgentMembershipSnapshot(state, snapshot)
@@ -1041,7 +1059,6 @@ describe('运行时成员快照不拿一份空回答退役 Agent', () => {
     }
     const snapshot = {
       sessions: [],
-      timelines: {},
       recoveryCandidates: [recoveryCandidate(session.id)]
     }
     const next = reduceAgentMembershipSnapshot(seeded, snapshot)
@@ -1083,7 +1100,7 @@ describe('运行时成员快照收敛 Terminal projection', () => {
     })
   }
 
-  const empty = { sessions: [], timelines: {}, recoveryCandidates: [] }
+  const empty = { sessions: [], recoveryCandidates: [] }
 
   it('keeps Agent and Terminal projections when the snapshot is empty', () => {
     const state = {
@@ -1123,7 +1140,6 @@ describe('运行时成员快照收敛 Terminal projection', () => {
     const other = { ...session, id: 'other-agent', control: { ...session.control, agentSessionId: 'other-agent' } }
     const next = reduceTerminalMembershipSnapshot({ ...state, sessions: [...state.sessions, other] }, {
       sessions: [other],
-      timelines: { 'other-agent': { agentSessionId: 'other-agent', revision: 1, items: [] } },
       recoveryCandidates: []
     })
 
@@ -1148,7 +1164,6 @@ describe('运行时成员快照收敛 Terminal projection', () => {
     const unseen: SessionSnapshot = { ...terminal, id: 'terminal-unseen', control: { ...terminal.control, runId: 'terminal-unseen', run: { runId: 'terminal-unseen' } } }
     const next = reduceTerminalMembershipSnapshot(state, {
       sessions: [canonical, unseen],
-      timelines: {},
       recoveryCandidates: []
     })
 
