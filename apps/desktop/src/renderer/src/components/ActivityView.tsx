@@ -617,8 +617,12 @@ export function ActivityView({
     const target = Math.max(0, scrollHeight - clientHeight)
     if (el.scrollTop !== target) el.scrollTop = target
     markProgrammaticReadingScroll(el)
-    followRef.current = { ...followRef.current, lastScrollTop: el.scrollTop }
-    const geometry = { scrollTop: el.scrollTop, scrollHeight, clientHeight }
+    // The button can leave and expand the scrollport before the first scroll
+    // event arrives. Compare its clamp against the pin, not the old page.
+    const scrollTop = el.scrollTop
+    physicalScrollRef.current = { scrollTop, scrollHeight: el.scrollHeight, clientHeight }
+    followRef.current = { ...followRef.current, lastScrollTop: scrollTop }
+    const geometry = { scrollTop, scrollHeight, clientHeight }
     setAtLoadedTail(isAtReadingTail(geometry))
     return geometry
   }
