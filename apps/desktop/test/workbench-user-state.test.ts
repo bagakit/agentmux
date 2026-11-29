@@ -59,7 +59,7 @@ it('confirms the original admitted document after a SQLite reader briefly blocks
   }
 })
 
-function child(args: string[]): Promise<any> {
+function child(args: string[], loadLog?: string): Promise<any> {
   const source = pathToFileURL(resolve('apps/desktop/src/main/workbench-user-state.ts')).href
   const worker = `
     import { WorkbenchUserStateStore } from ${JSON.stringify(source)};
@@ -71,7 +71,7 @@ function child(args: string[]): Promise<any> {
   const loader = resolve('packages/core/scripts/helpers/core-source-loader.mjs')
   return new Promise((yes, no) => {
     const process = spawn(globalThis.process.execPath, ['--import', loader, '--input-type=module', '--eval', worker, '--', ...args],
-      { stdio: ['ignore', 'pipe', 'pipe'] })
+      { stdio: ['ignore', 'pipe', 'pipe'], env: loadLog ? { ...globalThis.process.env, AGENTMUX_SOURCE_LOAD_LOG: loadLog } : undefined })
     let output = '', errors = ''
     process.stdout.on('data', data => { output += data }); process.stderr.on('data', data => { errors += data })
     process.on('error', no); process.on('close', code => {
@@ -456,10 +456,20 @@ describe('Main-owned Desktop user state', () => {
   })
 
   it('reads exact original drafts, queue identities and unsaved content from a second real process', async () => {
-    const { path } = await fixture(), original = value('Original bytes survive process exit')
-    const written = await child([path, 'write', original])
+    const { root, path } = await fixture(), original = value('Original bytes survive process exit')
+    const writer = join(root, 'writer.ndjson'), reader = join(root, 'reader.ndjson')
+    const written = await child([path, 'write', original], writer)
     expect(written.result.diskDurability).toBe('confirmed')
-    const recovered = await child([path, 'read'])
+    const recovered = await child([path, 'read'], reader)
+    for (const log of [writer, reader]) {
+      const loads = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+      const loaded = loads.filter(entry => entry.kind === 'module-load').map(entry => entry.path)
+      for (const entry of ['durable-write', 'storage-recovery', 'errors', 'public-agent-fork']) {
+        expect(loaded).toContain(resolve('packages/core/src', entry + '.ts'))
+      }
+      expect(loaded).not.toContain(resolve('packages/core/src/index.ts'))
+      expect(loaded).not.toContain(resolve('packages/core/src/client.ts'))
+    }
     expect(decoded(recovered.result)).toEqual(decoded(original))
     expect(JSON.parse(recovered.result)).toMatchObject({ version: 1, state: {
       agentComposerDrafts: { 'original-region': 'Original bytes survive process exit' },
