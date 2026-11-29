@@ -3,7 +3,8 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { createRequire } from 'node:module'
 import { act, createElement, useEffect } from 'react'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { waitForConversation } from './helpers/wait-for-conversation'
 import { appendFileSync } from 'node:fs'
 import { createWorkspaceLayout, splitWorkbenchRegion, type WorkspaceLayout } from '@agentmux/layout'
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)(
@@ -70,12 +71,23 @@ async function fixture() {
   await initializeSpatialControlFixture()
   useAppStore.setState({ initialize: async () => () => {} })
   const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
+  // Register cleanup before the deferred surface can fail a fixture assertion.
+  onTestFinished(async () => {
+    try { await act(async () => root.unmount()) }
+    finally {
+      container.remove(); restorePopover()
+      useAppStore.setState(initial, true); useLauncherState.setState(initialLauncher, true)
+      window.localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+    }
+  })
   await act(async () => root.render(createElement(App)))
   expect(container.querySelector('main.main-shell')).not.toBeNull()
   await act(async () => {
     useAppStore.getState().focusRegion(reference.displayWorkspaceId, reference.tabId, reference.regionId, 'pointer', reference.groupId)
     useAppStore.getState().setMainSurface('agents')
   })
+  // The first switch requests the real Focus module. Scope controls appear with its timeline.
+  await waitForConversation(() => expect(container.querySelector('.recent-focus')).not.toBeNull())
   // This fixture isolates Current eligibility across display occurrences. Inspect all projects;
   // the selected ProjectRail resource now independently scopes the default timeline.
   const showAll = container.querySelector<HTMLButtonElement>('[aria-label="Show all timeline projects"]')
@@ -86,9 +98,7 @@ async function fixture() {
     async chooseFile() {
       // T1 reads the original common owner, not the separately scheduled Focus-local navigation writer.
       await act(async () => useAppStore.getState().focusRegion(file.displayWorkspaceId, file.tabId, file.regionId, 'pointer', file.groupId))
-    },
-    async close() { await act(async () => root.unmount()); container.remove(); restorePopover()
-      useAppStore.setState(initial, true); useLauncherState.setState(initialLauncher, true); window.localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
+    }
   }
 }
 
@@ -100,34 +110,31 @@ const timelineFacts = (f: Awaited<ReturnType<typeof fixture>>, name: string) => 
  return {current,marked}
 }
 it('exact presented Agent has a current Timeline track before switching to its File sibling',async()=>{
- const f=await fixture(); try {
+  const f = await fixture()
   const facts=timelineFacts(f,'agent-control')
   expect(facts.current?.kind).toBe('agent')
   expect(facts.marked).toEqual([f.session.id])
- } finally { await f.close() }
 })
 it('the exact File sibling must not borrow the execution MRU as Timeline current Context',async()=>{
- const f=await fixture(); try {
+  const f = await fixture()
   await f.chooseFile();const facts=timelineFacts(f,'file-sibling-counter')
   expect(facts.current?.kind).toBe('file')
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(f.session.id)
   expect(facts.marked,'File has no Agent Session; execution MRU cannot stand in for the exact displayed Region').toEqual([])
- } finally { await f.close() }
 })
 
 it('closing only the Focus presentation keeps the exact main choice and its Current track',async()=>{
- const f=await fixture();try{
+  const f = await fixture()
   const choice=useAppStore.getState().workbenchSpaceSelection
   const close=f.container.querySelector<HTMLButtonElement>('[aria-label="Close Focus workspace"]')!;expect(close).not.toBeNull()
   await act(async()=>close.click())
   expect(f.container.querySelector('.focused-tab-workspace')).toBeNull()
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(choice)
   expect(timelineFacts(f,'closed-projection').marked).toEqual([f.session.id])
- }finally{await f.close()}
 })
 
 for(const kind of ['browser','parent','unknown'] as const) it(`keeps ${kind} main selection from borrowing the execution MRU`,async()=>{
- const f=await fixture();try{
+  const f = await fixture()
   const browser=kind==='browser'?await api.browser.create('current-browser','https://example.test',f.resource.id):null
   await act(async()=>{
    const state=useAppStore.getState(),choice=state.workbenchSpaceSelection!
@@ -137,5 +144,4 @@ for(const kind of ['browser','parent','unknown'] as const) it(`keeps ${kind} mai
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(f.session.id)
   expect(timelineFacts(f,kind).marked).toEqual([])
   expect(f.container.querySelector<HTMLButtonElement>('[aria-label="Locate current Context track"]')!.disabled).toBe(true)
- }finally{await f.close()}
 })
