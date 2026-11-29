@@ -1,3 +1,5 @@
+import { SURVEY_PIN_SCOPE, surveyPinKey } from '../../../src/renderer/src/lib/survey-pins'
+import { surveyPageKey } from '../../../src/renderer/src/lib/survey-page-organization'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
@@ -65,6 +67,16 @@ export async function seedSurveyOpeningPressure(spatialPath: string, userState: 
     }
   }
   assert.ok(savedTarget)
+  document.state.surveyCollectedZones = { ...document.state.surveyCollectedZones, [sourceZone.zoneId]: true }
+  document.state.surveyOrganization = { ungrouped: [], groups: [
+    { groupId: mintObjectId(), name: 'Reference reading', zoneIds: [sourceZone.zoneId], collapsed: false }
+  ] }
+  const [pinned, earlier] = references.slice(-savedPages)
+  assert.ok(pinned && earlier)
+  const previous = new Date()
+  previous.setDate(previous.getDate() - 1)
+  document.state.surveyPageAddedAt[surveyPageKey(earlier)] = previous.getTime()
+  document.state.pinnedItems = { ...document.state.pinnedItems, [SURVEY_PIN_SCOPE]: [surveyPinKey({ kind: 'page', ...pinned })] }
   await spatial.commit({ expectedRevision: original.revision, graph })
   await userState.write(JSON.stringify(document))
   return { tabs: graph.tabs.length, regions: graph.regions.length, savedPages: references.length, entries, references, savedTarget }

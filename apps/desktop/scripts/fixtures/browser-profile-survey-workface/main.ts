@@ -34,7 +34,7 @@ import { desktopBusinessSocketPath } from '../../../src/main/desktop-host'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { WebUrlIngress } from '../../../src/main/web-url-ingress'
 import type { SystemWebUrlResult } from '../../../src/shared/system-web-url'
-import { clickSavedSurveyPage, measureSurveyOpening, scrollSurveyPage, surveyOpeningRequest } from './survey-opening-latency'
+import { clickSavedSurveyPage, measureSurveyOpening, scrollSurveyPage, surveyOpeningRequest, verifySelectedSurveyRow } from './survey-opening-latency'
 import { seedSurveyOpeningPressure, startSurveyOpeningPressure } from './survey-opening-pressure'
 
 const directory = process.env.AGENTMUX_PROFILE_SURVEY_ROOT!, source = process.env.AGENTMUX_PROFILE_SURVEY_SOURCE!, phase = process.env.AGENTMUX_PROFILE_SURVEY_PHASE!
@@ -284,9 +284,34 @@ async function run() {
    assert.ok(pressureWorkface.references.every(page => references.get(page.regionId) === page.browserId),
      'The original Renderer must restore every saved Browser reference')
    receipt.pressure.restored = { tabs: Object.keys(persisted.tabs).length, matchedSeededTabs: restored, savedPages: references.size }
+   const frame = async (name: string, theme: 'light' | 'dark', width: number, height: number, browserId: string) => {
+    window.setContentSize(width, height)
+    await contents.executeJavaScript(`profileSurveyNative.appearance(${JSON.stringify(theme)})`)
+    await contents.executeJavaScript('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    await verifySelectedSurveyRow(window, browserId)
+    await writeFile(join(directory, phase + '-survey-' + name + '.png'), (await window.capturePage()).toPNG())
+   }
+   await frame('current', 'light', 1180, 800, saved.browserId)
+   const sections = await contents.executeJavaScript(`[...document.querySelectorAll(
+     '.global-survey-surface .survey-page-list :is(.survey-pinned-items,.survey-automatic-page-group,.survey-list-group)')]
+     .map(row => row.classList.contains('survey-list-group') ? 'research' : row.querySelector('.survey-pinned-heading')?.textContent)`)
+   assert.equal(sections[0], 'Pinned')
+   assert.equal(sections[1], 'Today')
+   assert.equal(sections[2], 'research')
+   assert.ok(sections[3] && sections[3] !== 'Earlier webpages')
+   assert.equal(sections.at(-1), 'Earlier webpages')
+   window.setContentSize(880, 580)
    const target = pressureWorkface.savedTarget
    receipt.pressure.savedTarget = await measureSurveyOpening(window, surveyOpeningRequest(openSystemUrl, target.url))
    assert.equal(receipt.pressure.savedTarget.browserId, target.browserId, 'An original dormant page must reopen under its same Browser identity')
+   await frame('restored', 'dark', 880, 580, target.browserId)
+   const current = receipt.latency.pageReferences.find((row: { browserId: string }) => row.browserId === saved.browserId)
+   assert.ok(current)
+   await contents.executeJavaScript(`profileSurveyNative.selectPage(${JSON.stringify(current)})`)
+   await frame('narrow', 'dark', 880, 580, saved.browserId)
+   await contents.executeJavaScript(`document.querySelector('[aria-label="Hide Survey items"]').click()`)
+   await until(() => contents.executeJavaScript(`Boolean(document.querySelector('.survey-navigation[data-collapsed="true"]'))`), 'collapsed Survey rail')
+   await frame('rail', 'light', 880, 580, saved.browserId)
   }
   receipt.cases.push({ kind: 'survey-opening-latency', passed: true })
   receipt.businessPassed = true; receipt.passed = true; return

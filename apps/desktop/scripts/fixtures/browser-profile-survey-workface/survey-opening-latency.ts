@@ -74,6 +74,19 @@ async function typeOnOriginalPage(contents: WebContents) {
   } finally { contents.debugger.detach() }
 }
 
+/** Observe the sidebar without scrolling it or focusing the page on the test’s behalf. */
+export async function verifySelectedSurveyRow(window: BrowserWindow, browserId: string) {
+  await nativeUntil(() => window.webContents.executeJavaScript(`(() => {
+    const list = document.querySelector('.global-survey-surface .survey-page-list')
+    const selected = list?.querySelectorAll('[data-survey-page-region-id][data-selected="true"]')
+    if (selected?.length !== 1) return false
+    const row = selected[0], area = list.getBoundingClientRect(), rect = row.getBoundingClientRect()
+    return row.dataset.surveyPageBrowserId === ${JSON.stringify(browserId)}
+      && !!row.querySelector('button[aria-current="page"]') && row.checkVisibility()
+      && rect.top >= area.top - 1 && rect.bottom <= area.bottom + 1
+  })()`), 'selected original page visible in the Survey list')
+}
+
 export async function measureSurveyOpening(window: BrowserWindow, request: Request, expected?: Identity, onPixels?: () => void) {
   const elapsed = () => performance.now() - request.started
   let openingMs: number | null = null
@@ -122,6 +135,7 @@ export async function measureSurveyOpening(window: BrowserWindow, request: Reque
           }
           const identity = { browserId: shellId, contentsId: contents.id }
           if (expected) assert.deepEqual(identity, expected, 'Reuse must select the same native document')
+          await verifySelectedSurveyRow(window, shellId)
           return { url: request.url, openingMs, shellMs, nativeMs, pagePixelsMs, inputMs, receiptMs: result?.receiptMs ?? null, captureRetries, ...identity }
         }
       }
