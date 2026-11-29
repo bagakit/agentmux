@@ -3755,22 +3755,22 @@ export class RuntimeController {
   private publish(hostId: string, event: AgentMuxClientEvent, connectionWarning?: RuntimeEndpointWarning): void {
     for (const observer of this.coreEventObservers.get(event.type) ?? []) observer(hostId, event)
     const ref = 'run' in event ? event.run : ('evidence' in event ? event.evidence?.run : undefined)
-    if (ref && (event.type === 'process-state' || event.type === 'run-removed')) {
-      for (const observer of this.toolkitRunObservers.get(terminalInputKey(hostId, ref.runId)) ?? []) observer(event)
+    const runKey = ref ? terminalInputKey(hostId, ref.runId) : undefined
+    if (runKey !== undefined && (event.type === 'process-state' || event.type === 'run-removed')) {
+      for (const observer of this.toolkitRunObservers.get(runKey) ?? []) observer(event)
     } else if (event.type === 'connection-state') {
       for (const [key, observers] of this.toolkitRunObservers) {
         if (JSON.parse(key)[0] !== hostId) continue
         for (const observer of observers) observer(event)
       }
     }
-    const toolkit = ref ? this.toolkitRuns.get(terminalInputKey(hostId, ref.runId)) : undefined
-    if (toolkit && (event.type === 'terminal-output' || event.type === 'terminal-snapshot')) { toolkit(event); return }
-    if (event.type === 'terminal-output' || event.type === 'terminal-snapshot') {
+    const toolkit = runKey === undefined ? undefined : this.toolkitRuns.get(runKey)
+    if (runKey !== undefined && (event.type === 'terminal-output' || event.type === 'terminal-snapshot')) {
+      if (toolkit) { toolkit(event); return }
       const { runId } = event.run
-      const queryKey = terminalInputKey(hostId, runId)
       if (event.type === 'terminal-output') {
         const { startByte, endByte } = event.evidence.outputByteRange
-        this.observeTerminalColorOutput(hostId, runId, queryKey, event.data, startByte, endByte)
+        this.observeTerminalColorOutput(hostId, runId, runKey, event.data, startByte, endByte)
       } else {
         // Only new original tail bytes can contain unanswered queries.
         let decoder: TextDecoder | undefined
@@ -3779,7 +3779,7 @@ export class RuntimeController {
           const skip = Math.max(0, event.afterByte - chunk.startByte)
           decoder ??= new TextDecoder()
           const data = decoder.decode(chunk.dataBytes.subarray(skip), { stream: true })
-          this.observeTerminalColorOutput(hostId, runId, queryKey, data, chunk.startByte + skip, chunk.endByte)
+          this.observeTerminalColorOutput(hostId, runId, runKey, data, chunk.startByte + skip, chunk.endByte)
         }
       }
     } else if (event.type === 'agent-session') {
@@ -3795,21 +3795,20 @@ export class RuntimeController {
           pending
         )
       }
-    } else if (
+    } else if (runKey !== undefined && (
       event.type === 'run-removed' ||
       (event.type === 'process-state' && event.state !== 'running')
-    ) {
-      const queryKey = terminalInputKey(hostId, event.run.runId)
-      this.terminalColorQueryRemainders.delete(queryKey)
-      this.pendingAgentColorQueryReplies.delete(queryKey)
-      this.readyAgentColorQueryRuns.delete(queryKey)
+    )) {
+      this.terminalColorQueryRemainders.delete(runKey)
+      this.pendingAgentColorQueryReplies.delete(runKey)
+      this.readyAgentColorQueryRuns.delete(runKey)
     }
     // 资源采样要知道每个 run 的 pid，而 Core 已经在这条事件里报了它——顺手记下即可，
     // 不新建第二份 pid 台账（第二份会与 Core 漂移，且漂移时不会有任何测试变红）。
-    if (this.hosts.get(hostId)?.executionHost.kind === 'local' && event.type === 'process-state') {
+    if (event.type === 'process-state' && this.hosts.get(hostId)?.executionHost.kind === 'local') {
       if (event.state === 'running') this.resourceSampler.trackRun(event.run.runId, event.pid, hostId)
       else this.resourceSampler.forgetRun(event.run.runId)
-    } else if (this.hosts.get(hostId)?.executionHost.kind === 'local' && event.type === 'run-removed') {
+    } else if (event.type === 'run-removed' && this.hosts.get(hostId)?.executionHost.kind === 'local') {
       this.resourceSampler.forgetRun(event.run.runId)
     }
     if (toolkit) { toolkit(event); return }
@@ -3876,10 +3875,10 @@ export class RuntimeController {
         warningChange = null
       }
     }
-    const terminalRunId = terminalEventRunId(event)
-    const recipients = terminalRunId === undefined
-      ? this.clients
-      : this.terminalEventReaders.get(terminalInputKey(hostId, terminalRunId))
+    // Process events also carry a Run but must reach every client.
+    const recipients = runKey !== undefined && terminalEventRunId(event) !== undefined
+      ? this.terminalEventReaders.get(runKey)
+      : this.clients
     if (!recipients) return
     const projectedEvent = projectDesktopRuntimeEvent(event)
     if (projectedEvent.type === 'agent-session') {
