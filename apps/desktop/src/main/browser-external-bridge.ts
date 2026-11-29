@@ -1,7 +1,8 @@
 import { mintObjectId, isObjectId } from '@agentmux/core/object-id'
 import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
 import { z } from 'zod'
 import { BROWSER_PAGE_CAPABILITY_NAMES, durableWriteFile } from '@agentmux/core'
@@ -18,7 +19,11 @@ const savedSchema = grantSchema.extend({ id: storedIdentity, workspaceId: id,
   extensionId: z.string().regex(/^[a-p]{32}$/), instanceId: storedIdentity,
   status: z.enum(['ready', 'disconnected', 'revoked', 'closed', 'unavailable']), warning: z.string().max(2000).optional(),
   ledgerNavigationId: id.optional() })
-const documentSchema = z.object({ version: z.literal(1), targets: z.array(savedSchema).max(64) }).strict()
+// Bound the cost of updating one document, never the lifetime number of shares.
+const rowsPerFile = 64
+// Every active grant must fit in this same connection’s reconnect hello.
+const maxSharedTabs = 64
+const documentSchema = z.object({ version: z.literal(1), targets: z.array(savedSchema).max(rowsPerFile) }).strict()
 
 type Grant = z.infer<typeof grantSchema>
 type SavedTarget = z.infer<typeof savedSchema>
@@ -36,6 +41,11 @@ type Pairing = { workspaceId: string; expiresAt: number; extensionId?: string; i
 import { BrowserRequestFailure as ExternalBrowserRequestFailure } from '@agentmux/browser/operations'
 export { BrowserRequestFailure as ExternalBrowserRequestFailure } from '@agentmux/browser/operations'
 
+type BindingFile = { path: string; rows: ExternalBrowserBinding[] }
+function grantKey(row: Pick<SavedTarget, 'extensionId' | 'instanceId' | 'tabId' | 'grantId'>): string {
+  return [row.extensionId, row.instanceId, row.tabId, row.grantId].join(':')
+}
+
 /** A connection is transport, never a grant. Only a matching original binding can issue requests. */
 export class ExternalBrowserConnection {
   constructor(private readonly bridge: ExternalBrowserBridge, private readonly connection: Connection) {}
@@ -49,11 +59,18 @@ export class ExternalBrowserConnection {
 /** Main-owned, loopback-only bridge. It does not create tabs, browser processes, or an Agent Runtime. */
 export class ExternalBrowserBridge {
   private readonly targets = new Map<string, ExternalBrowserBinding>()
+  private readonly grants = new Map<string, ExternalBrowserBinding>()
+  private readonly files = new Map<string, BindingFile>()
+  private readonly loadedFiles = new Set<string>()
+  private readonly scheduled = new Set<BindingFile>()
+  private readonly unsaved = new Set<BindingFile>()
+  private openFile?: BindingFile
   private readonly connections = new Set<Connection>()
   private readonly pairings = new Map<string, Pairing>()
   private readonly observers = new Map<string, Set<(event: ExternalBrowserEvent) => void>>()
   private readonly availability = new Map<string, Set<() => void>>()
   private readonly readyPromise: Promise<void>
+  private refreshing?: Promise<void>
   private saveTail: Promise<void> = Promise.resolve()
   private server: Server | null = null
   private sockets: WebSocketServer | null = null
@@ -61,32 +78,68 @@ export class ExternalBrowserBridge {
   private heartbeat: ReturnType<typeof setInterval> | null = null
   private starting: Promise<void> | null = null
   private disposed = false
-  private persistenceWarning: string | undefined
   private loadMembership: AgentMuxBrowserTargetsResult['coverage'] = 'partial'
   constructor(private readonly path: string, private readonly changed: () => void = () => {},
     private readonly documentEnded: (browserId: string, navigationId: string) => void = () => {}) {
     this.readyPromise = this.load()
   }
   async ready(): Promise<void> { await this.readyPromise }
-  /** Completeness of the original load, independent of later save failures or connectivity. */
   get membershipCoverage(): AgentMuxBrowserTargetsResult['coverage'] { return this.loadMembership }
+  private remember(row: ExternalBrowserBinding, file: BindingFile): void {
+    this.targets.set(row.id, row)
+    this.grants.set(grantKey(row), row)
+    this.files.set(row.id, file)
+    file.rows.push(row)
+  }
   private async load(): Promise<void> {
+    // The original document is the first page. Never allocate into a page
+    // whose contents could not be established, even if later saves succeed.
+    const paths = [this.path]
+    let complete = true
     try {
-      const parsed = documentSchema.parse(JSON.parse(await readFile(this.path, 'utf8')))
-      for (const row of parsed.targets) this.targets.set(row.id, { ...row,
-        status: row.status === 'ready' ? 'disconnected' : row.status,
-        ...(row.status === 'ready' ? { warning: 'Client restarted. Reconnect the original shared tab; actions are not replayed.' } : {}), connection: null })
-      this.loadMembership = 'complete'
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') this.loadMembership = 'complete'
-      else this.persistenceWarning = 'Shared-tab metadata could not be read. Existing work remains; share the original tab explicitly.'
+      const folder = dirname(this.path), prefix = basename(this.path) + '.part-'
+      for (const name of await readdir(folder)) {
+        if (name.startsWith(prefix) && isObjectId(name.slice(prefix.length))) paths.push(join(folder, name))
+      }
+    } catch { complete = false }
+    for (const path of paths) {
+      if (this.loadedFiles.has(path)) continue
+      const file: BindingFile = { path, rows: [] }
+      try {
+        const { targets } = documentSchema.parse(JSON.parse(await readFile(path, 'utf8')))
+        if (targets.some(row => this.targets.has(row.id) || this.grants.has(grantKey(row))) ||
+          new Set(targets.map(row => row.id)).size !== targets.length || new Set(targets.map(grantKey)).size !== targets.length) {
+          complete = false
+          continue
+        }
+        for (const row of targets) this.remember({ ...row,
+          status: row.status === 'ready' ? 'disconnected' : row.status,
+          ...(row.status === 'ready' ? { warning: 'Client restarted. Reconnect the original shared tab; actions are not replayed.' } : {}),
+          connection: null }, file)
+      } catch (error) {
+        if (path !== this.path || (error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          complete = false
+          continue
+        }
+      }
+      this.loadedFiles.add(path)
+      if (file.rows.length < rowsPerFile) this.openFile = file
+    }
+    this.loadMembership = complete ? 'complete' : 'partial'
+  }
+  async refreshMembership(): Promise<void> {
+    await this.ready()
+    if (this.loadMembership === 'partial') {
+      this.refreshing ??= this.load().finally(() => { this.refreshing = undefined })
+      await this.refreshing
     }
   }
   async createPairing(workspaceId: string): Promise<AgentMuxExternalBrowserPairing> {
     workspaceId = id.parse(workspaceId)
-    await this.ready()
+    await this.refreshMembership()
     if (this.disposed) throw new Error('Shared-tab bridge is closed.')
     await this.start()
+    for (const file of this.unsaved) this.save(file)
     for (const [token, row] of this.pairings) if (!row.extensionId && row.expiresAt < Date.now()) this.pairings.delete(token)
     if (this.pairings.size >= 32) throw new Error('Too many pending shared-tab connections. Close unused connections before creating another.')
     const token = randomBytes(32).toString('hex')
@@ -128,7 +181,7 @@ export class ExternalBrowserBridge {
       try { message = JSON.parse(bytes.toString()) as Record<string, unknown>; if (!message || typeof message !== 'object') throw new Error() } catch { socket.close(1008); return }
       if (!connection) {
         const hello = z.object({ type: z.literal('hello'), protocol: z.literal(EXTERNAL_BROWSER_PROTOCOL),
-          token: z.string().regex(/^[a-f0-9]{64}$/), instanceId: storedIdentity, grants: z.array(grantEnvelope).max(64) }).strict().safeParse(message)
+          token: z.string().regex(/^[a-f0-9]{64}$/), instanceId: storedIdentity, grants: z.array(grantEnvelope).max(maxSharedTabs) }).strict().safeParse(message)
         if (!hello.success) { socket.close(1008); return }
         const pairing = this.pairings.get(hello.data.token)
         if (!pairing || (!pairing.extensionId && pairing.expiresAt < Date.now()) ||
@@ -157,13 +210,17 @@ export class ExternalBrowserBridge {
         const grant = grantEnvelope.safeParse({ tabId: message.tabId, grantId: message.grantId,
           navigationId: message.navigationId, url: message.url, title: message.title })
         if (!grant.success) { socket.close(1008); return }
+        if (connection.targets.size >= maxSharedTabs && !this.original(connection, message.tabId, message.grantId)) {
+          this.send(connection, { type: 'rejected', grantId: grant.data.grantId, reason: 'This connection cannot restore more shared tabs. Stop sharing one of its active tabs before sharing another.' })
+          return
+        }
         if (!isShareUrl(grant.data.url)) {
           this.send(connection, { type: 'rejected', grantId: grant.data.grantId, reason: 'This document address cannot be shared. Inspect the original tab.' })
           return
         }
         const row = this.bind(connection, grant.data, true)
         if (row) this.send(connection, { type: 'bound', tabId: row.tabId, grantId: row.grantId, bindingId: row.id })
-        else this.send(connection, { type: 'rejected', grantId: grant.data.grantId, reason: 'This target could not be shared. Remove unused bindings or explicitly share the original tab again.' })
+        else this.send(connection, { type: 'rejected', grantId: grant.data.grantId, reason: 'This tab’s grant is no longer valid for this workspace. Check the original tab and share it explicitly.' })
       } else if (message.type === 'revoked') {
         const row = this.original(connection, message.tabId, message.grantId)
         if (row && message.reason === 'closed') this.documentEnded(row.id, row.navigationId)
@@ -180,23 +237,26 @@ export class ExternalBrowserBridge {
     })
   }
   private bind(connection: Connection, grant: Grant, explicit: boolean): ExternalBrowserBinding | null {
-    let row = [...this.targets.values()].find(item => item.extensionId === connection.extensionId &&
-      item.instanceId === connection.instanceId && item.tabId === grant.tabId && item.grantId === grant.grantId)
+    let row = this.grants.get(grantKey({ ...grant, extensionId: connection.extensionId, instanceId: connection.instanceId }))
     if (!row && !explicit) return null
     if (row && row.workspaceId !== connection.workspaceId) return null
     if (row && ['revoked', 'closed'].includes(row.status)) return null
     if (!row) {
-      if (this.targets.size >= 64) return null
       let targetId: string
       do { targetId = mintObjectId() } while (this.targets.has(targetId))
       row = { ...grant, id: targetId, workspaceId: connection.workspaceId,
         extensionId: connection.extensionId, instanceId: connection.instanceId, status: 'ready', connection: null }
-      this.targets.set(row.id, row)
+      if (!this.openFile || this.openFile.rows.length === rowsPerFile) {
+        const path = this.path + '.part-' + targetId
+        this.loadedFiles.add(path)
+        this.openFile = { path, rows: [] }
+      }
+      this.remember(row, this.openFile)
     }
     Object.assign(row, grant, { status: 'ready', connection: new ExternalBrowserConnection(this, connection) })
     delete row.warning
     connection.targets.add(row.id); connection.byGrant.set(`${row.tabId}:${row.grantId}`, row)
-    void this.persist(); this.notify(row.id); return row
+    this.save(this.files.get(row.id)!); this.notify(row.id); return row
   }
   private original(connection: Connection, tabId: unknown, grantId: unknown): ExternalBrowserBinding | undefined {
     if (typeof tabId !== 'number' || typeof grantId !== 'string') return undefined
@@ -228,10 +288,14 @@ export class ExternalBrowserBridge {
   }
   private revoke(row: ExternalBrowserBinding, status: SavedTarget['status'], warning: string): void {
     row.status = status; row.warning = warning; row.connection = null
+    for (const connection of this.connections) {
+      connection.targets.delete(row.id)
+      connection.byGrant.delete(row.tabId + ':' + row.grantId)
+    }
     for (const connection of this.connections) for (const [id, pending] of connection.pending) {
       if (pending.binding === row) { clearTimeout(pending.timer); connection.pending.delete(id); pending.reject(new ExternalBrowserRequestFailure(warning, true)) }
     }
-    void this.persist(); this.notify(row.id)
+    this.save(this.files.get(row.id)!); this.notify(row.id)
   }
   request(connection: Connection, row: ExternalBrowserBinding, owner: ExternalBrowserOperationOwner,
     action: 'attach' | 'detach' | 'command', method?: string, params?: Record<string, unknown>, sessionId?: string): Promise<unknown> {
@@ -302,7 +366,7 @@ export class ExternalBrowserBridge {
       if (message.method === 'Page.frameNavigated' && row.navigationId !== message.navigationId) this.documentEnded(row.id, row.navigationId)
       row.navigationId = message.navigationId
       if (typeof message.url === 'string' && isShareUrl(message.url)) row.url = message.url
-      void this.persist(); this.changed()
+      this.save(this.files.get(row.id)!); this.changed()
     } else if (message.navigationId !== row.navigationId) return
     const event: ExternalBrowserEvent = { method: message.method, params: message.params, navigationId: message.navigationId,
       mainDocumentNavigation: message.mainDocumentNavigation === true && !message.sessionId,
@@ -319,7 +383,7 @@ export class ExternalBrowserBridge {
     const row = this.require(id)
     if (row.status !== 'ready' || row.navigationId !== navigationId) throw new Error('The original document changed before its refs could be recorded.')
     row.ledgerNavigationId = navigationId
-    void this.persist()
+    this.save(this.files.get(row.id)!)
   }
   stopSharing(id: string): void {
     const row = this.require(id)
@@ -327,7 +391,13 @@ export class ExternalBrowserBridge {
     if (connection) this.send(connection, { type: 'stop-sharing', tabId: row.tabId, grantId: row.grantId })
     this.revoke(row, 'revoked', 'Sharing of this original tab ended. Grant control explicitly before another action.')
   }
-  get warning(): string | undefined { return this.persistenceWarning }
+  get warning(): string | undefined {
+    return [
+      this.loadMembership === 'partial' && 'Some shared-tab records could not be read. Originals are kept. Repair storage and refresh Browser targets.',
+      this.unsaved.size && 'Shared-tab changes could not be saved. Original tabs remain usable. Repair storage and reconnect to save these bindings.'
+    ].filter(Boolean).join(' ') || undefined
+    return undefined
+  }
   list(): AgentMuxBrowserTarget[] {
     return [...this.targets.values()].map(row => ({ id: row.id, workspaceId: row.workspaceId, source: 'external', status: row.status,
       control: { owner: 'unknown', activeOperationId: null, revision: 0, inputIsolation: 'unsupported' },
@@ -335,7 +405,7 @@ export class ExternalBrowserBridge {
       // Preserve the advertised method subset; native dialog-kind support is not projected here.
       capabilities: BROWSER_PAGE_CAPABILITY_NAMES.filter(name => !['setViewport', 'download', 'readDownload', 'startHarCapture', 'finishHarCapture', 'acceptDialog', 'dismissDialog', 'routeRequests', 'unrouteRequests', 'setNetworkConditions', 'clearNetworkConditions'].includes(name)),
       cdpMethods: EXTERNAL_CDP_METHODS,
-      ...(row.warning || this.persistenceWarning ? { warning: row.warning ?? this.persistenceWarning! } : {}) }))
+      ...(row.warning || this.warning ? { warning: row.warning ?? this.warning! } : {}) }))
   }
   observe(id: string, listener: (event: ExternalBrowserEvent) => void): () => void {
     const set = this.observers.get(id) ?? new Set(); set.add(listener); this.observers.set(id, set)
@@ -346,13 +416,21 @@ export class ExternalBrowserBridge {
     return () => { set.delete(listener); if (!set.size) this.availability.delete(id) }
   }
   private notify(id: string): void { this.changed(); for (const listener of this.availability.get(id) ?? []) listener() }
-  private async persist(): Promise<void> {
-    const document = { version: 1, targets: [...this.targets.values()].map(({ connection, ...row }) => row) }
+  private save(file: BindingFile): void {
+    // The queued writer captures the newest rows. Mutations during I/O
+    // schedule one subsequent write of this file, never another full catalog.
+    if (this.scheduled.has(file)) return
+    this.scheduled.add(file)
     this.saveTail = this.saveTail.then(async () => {
-      try { await durableWriteFile(this.path, JSON.stringify(document)); this.persistenceWarning = undefined }
-      catch { this.persistenceWarning = 'Shared-tab metadata could not be saved. Original tabs remain usable; bindings may need an explicit share after restart.'; this.changed() }
+      this.scheduled.delete(file)
+      const document = { version: 1, targets: file.rows.map(({ connection, ...row }) => row) }
+      try {
+        await durableWriteFile(file.path, JSON.stringify(document))
+        if (this.unsaved.delete(file)) this.changed()
+      } catch {
+        if (!this.unsaved.has(file)) { this.unsaved.add(file); this.changed() }
+      }
     })
-    await this.saveTail
   }
   async dispose(): Promise<void> {
     this.disposed = true

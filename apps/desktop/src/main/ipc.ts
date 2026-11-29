@@ -949,8 +949,10 @@ export async function registerIpc(args: {
     if (workspaceId !== undefined) workspace(config, workspaceId)
     let identities: Map<number, number> | null = null
     try { identities = new Map(app.getAppMetrics().map(process => [process.pid, process.creationTime])) } catch { /* Process ownership remains unknown; catalog membership is separate. */ }
+    if (externalBridge.membershipCoverage === 'partial') await externalBridge.refreshMembership()
     const live = [...browsers.resourceTargets(identities), ...externalBridge.list()]
     const warnings: string[] = []
+    if (externalBridge.warning) warnings.push(externalBridge.warning)
     if (externalBridge.membershipCoverage === 'partial') warnings.push('Shared Browser membership is unconfirmed. Previously observed entries remain; retry discovery.')
     let coverage: import('@agentmux/core').AgentMuxBrowserTargetsResult['coverage'] = 'partial'
     let cold: import('@agentmux/core').AgentMuxBrowserTarget[] = []
