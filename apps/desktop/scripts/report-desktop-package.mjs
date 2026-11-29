@@ -1,8 +1,9 @@
+import { ctxmuxSdkArchive } from '../../../packages/core/scripts/lib/ctxmux-sdk-archive.ts'
 import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { basename, join, relative, resolve } from 'node:path'
 import { execFileSync, spawn } from 'node:child_process'
 import {
   canonicalInstallPath,
@@ -146,7 +147,7 @@ const ctxmuxRoot = join(
 )
 const nativeArtifacts = [{
   platform: 'darwin-arm64',
-  files: await Promise.all(['bin/ctxmux', 'bin/ctxmuxd', 'ctxmux-sdk-0.0.0.tgz', 'manifest.json']
+  files: await Promise.all(['bin/ctxmux', 'bin/ctxmuxd', basename(ctxmuxSdkArchive(ctxmuxRoot)), 'manifest.json']
     .map(async (name) => ({ name, bytes: (await stat(join(ctxmuxRoot, name))).size })))
 }]
 
