@@ -24,7 +24,7 @@ const sources = ['vitest.config.ts', 'vitest.setup.ts', 'test/fixture-values.mjs
   'apps/desktop/test/fixtures/focus-filter-menu.ts', 'apps/desktop/scripts/lib/fixture-values.mjs',
   'apps/desktop/scripts/verify-focus-consumer-cost.mjs', 'apps/desktop/scripts/lib/verify-renderer-source-mutations.mjs',
   ...regressions, hook, placements, heading,
-  'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx',
+  'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', 'apps/desktop/src/renderer/src/lib/use-focus-sources.tsx',
   'apps/desktop/src/renderer/src/lib/focus-collection-lanes.ts', 'apps/desktop/src/renderer/src/lib/focus-project-lanes.ts',
   'apps/desktop/src/renderer/src/lib/use-focus-card-order.ts', 'apps/desktop/src/renderer/src/lib/focus-context-identity.ts',
   'apps/desktop/src/renderer/src/lib/focus-context.ts', 'apps/desktop/src/renderer/src/lib/workbench-navigation-catalog.ts',

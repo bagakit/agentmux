@@ -16,13 +16,13 @@ const mutations: Record<string, { path: string; before: string; after: string }>
   },
   'duplicate-past': {
     path: board,
-    before: 'const pastProjects = filteredRetainedProjects.filter(item => !item.recent && !currentProjectKeys.has(item.key))',
-    after: 'const pastProjects = filteredRetainedProjects.filter(item => !item.recent)',
+    before: 'const pastProjects = filteredRetainedProjects.filter(item => !isRecentFocusProject(item, now) && !currentProjectKeys.has(item.key))',
+    after: 'const pastProjects = filteredRetainedProjects.filter(item => !isRecentFocusProject(item, now))',
   },
   'drop-current-history': {
     path: board,
-    before: 'const boardHistory = filteredRetainedProjects.filter(item => item.recent || currentProjectKeys.has(item.key))',
-    after: 'const boardHistory = filteredRetainedProjects.filter(item => item.recent)',
+    before: 'const boardHistory = filteredRetainedProjects.filter(item => isRecentFocusProject(item, now) || currentProjectKeys.has(item.key))',
+    after: 'const boardHistory = filteredRetainedProjects.filter(item => isRecentFocusProject(item, now))',
   },
   'borrow-other-host': {
     path: lanes,

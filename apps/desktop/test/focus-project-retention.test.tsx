@@ -11,7 +11,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createFocusTimeFormatters } from '../src/renderer/src/lib/focus-timeline-ruler'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { chooseFocusFilter, focusFilterOptions } from './fixtures/focus-filter-menu'
-import { deriveRetainedFocusProjects } from '../src/renderer/src/lib/focus-project-lanes'
+import { deriveRetainedFocusProjects, focusProjectMembers, retainedFocusProjectVisits } from '../src/renderer/src/lib/focus-project-lanes'
 import { historySourcesReader } from './helpers/startup-observation-api-fixture'
 import * as Avatars from '../src/renderer/src/components/AgentAvatar'
 
@@ -249,7 +249,7 @@ it('retains the latest original visit per exact Host and Session, including unna
     history('same', 'saved', 'Remote project', NOW - 1500, { hostId: 'other', name: 'Remote original name' }),
     history('terminal', 'saved', 'Saved project', NOW - 1000, { kind: 'terminal' })]
   const copy = structuredClone(entries)
-  const projects = deriveRetainedFocusProjects(entries, [], { now: NOW })
+  const projects = deriveRetainedFocusProjects(retainedFocusProjectVisits(entries, focusProjectMembers([])), { now: NOW })
   const local = projects.find(project => project.hostId === 'local')!
   expect(local.observations).toEqual([newest, undated])
   expect(local.observations[0]).toBe(newest)

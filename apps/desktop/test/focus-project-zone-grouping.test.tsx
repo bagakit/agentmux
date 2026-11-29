@@ -12,7 +12,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
-import { deriveFocusProjectLanes, deriveRetainedFocusProjects, focusProjectKey, retainedWorktreeFacts } from '../src/renderer/src/lib/focus-project-lanes'
+import { deriveFocusProjectLanes, deriveRetainedFocusProjects, focusProjectMembers, retainedFocusProjectVisits, focusProjectKey, retainedWorktreeFacts } from '../src/renderer/src/lib/focus-project-lanes'
 import { observeFocusHistoryIdentity } from '../src/renderer/src/lib/focus-history-identity'
 import { groupFocusTimeline } from '../src/renderer/src/lib/focus-history-timeline'
 import { focusTimeSegments } from '../src/renderer/src/lib/focus-time-window'
@@ -55,6 +55,12 @@ beforeEach(async () => {
   const sessions = workspaces.map(workspace => ({ ...composerSession(workspace.id), workspacePath: workspace.path }))
   vi.spyOn(api.workspaces, 'listBranches').mockImplementation(async id => ({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: workspaces.find(workspace => workspace.id === id)!.path }))
   vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+  // The live branch IDs belong to this fixture, outside the preview Timeline catalogue.
+  vi.spyOn(api.sessions, 'timeline').mockImplementation(async ({ hostId, agentSessionId }) => {
+    const original = sessions.find(session => session.id === agentSessionId && session.hostId === hostId)
+    if (!original) throw new Error('Unknown branch Timeline')
+    return { sourceHostId: original.hostId, agentSessionId: original.id, revision: 1, items: [] }
+  })
   const tabs = Object.fromEntries(workspaces.map(workspace => { const tab = createWorkbenchTab('tab-' + workspace.id,
     { kind: 'agent', phase: 'attached', regionId: 'region-' + workspace.id, workspaceId: workspace.id, sessionId: workspace.id }); return [tab.id, tab] }))
   useAppStore.setState({ config, sessions, timelines: {}, tabs, layouts: Object.fromEntries(workspaces.map(workspace =>
@@ -89,7 +95,7 @@ it('scans rootless project branches together through actual Focus filters and cu
   const group = groups.find(item => item.key === projectKey)!
   expect(group.tracks.map(track => track.sessionId)).toEqual(['branch-a', 'branch-b'])
   expect(group.tracks[0]!.segments).toHaveLength(1)
-  expect(deriveRetainedFocusProjects([entry], lanes)).toEqual([])
+  expect(deriveRetainedFocusProjects(retainedFocusProjectVisits([entry], focusProjectMembers(lanes)))).toEqual([])
   const timeline = [...container.querySelectorAll<HTMLElement>('[data-timeline-project]')].find(row => row.dataset.timelineProject === projectKey)
   expect(timeline).toBeTruthy()
   expect(state.sessions.map(session => session.control)).toEqual(controls)
@@ -284,7 +290,7 @@ it('preserves old historical project observations when a new rootless project id
   const state = useAppStore.getState(), rows = projection(), lanes = deriveFocusProjectLanes(rows, state.config)
   const prior = { sessionId: rows[0]!.id, focusedAt: Date.now() - 1000, identity: { ...observeFocusHistoryIdentity(state.sessions[0]!, state.config), project: { id: 'previously-observed-project', name: 'Previous observation' } } }
   const copy = structuredClone(prior)
-  expect(deriveRetainedFocusProjects([prior], lanes).map(project => project.projectId)).toEqual(['previously-observed-project'])
+  expect(deriveRetainedFocusProjects(retainedFocusProjectVisits([prior], focusProjectMembers(lanes))).map(project => project.projectId)).toEqual(['previously-observed-project'])
   const groups = groupFocusTimeline(rows, lanes, focusTimeSegments([prior], { start: prior.focusedAt - 1, end: Date.now() + 1 }, Date.now()))
   expect(groups.find(group => group.key === focusProjectKey('local', 'previously-observed-project'))?.tracks[0]?.segments).toHaveLength(1)
   expect(groups.find(group => group.key === projectKey)?.tracks.map(track => track.sessionId)).toEqual(['branch-a', 'branch-b'])

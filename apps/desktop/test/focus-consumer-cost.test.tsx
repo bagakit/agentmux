@@ -158,7 +158,7 @@ it.each([16, 1024])('does not reread %i Focus visits after unrelated Store updat
   expect(useAppStore.getState().agentComposerDrafts).toBe(sameDrafts)
   const timeline = { agentSessionId: id, sourceHostId: 'local', revision: 1, items: [] }
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines, [id]: timeline } })))
-  expect(projection.mock.calls.some(([, , input]) => input?.timelines?.[id] === timeline)).toBe(true)
+  expect(projection.mock.calls.some(([, input]) => input?.timelines?.[id] === timeline)).toBe(true)
 })
 
 it.each([16, 1024])('does not read any of %i distinct Focus Timeline keys for an unrelated Runtime update', async count => {
@@ -199,17 +199,50 @@ it.each([16, 1024])('does not read any of %i distinct Focus Timeline keys for an
   const saved = useAppStore.getState().timelines[related.id]
   expect(saved).toMatchObject({ agentSessionId: related.id, sourceHostId: related.hostId, revision: 1 })
   expect(reads.mock.calls.map(([id]) => id)).toEqual([related.id])
-  expect(projection.mock.calls.some(([, , input]) => input?.timelines?.[related.id] === saved)).toBe(true)
+  expect(projection.mock.calls.some(([, input]) => input?.timelines?.[related.id] === saved)).toBe(true)
+})
+
+it.each([16, 1024])('keeps %i retained visits stable when activity swaps two execution projects', async count => {
+  const state = useAppStore.getState(), now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  const history = observed.counted(Array.from({ length: count }, (_, index) => ({ sessionId: `saved-${index}`, focusedAt: now - 48 * 3_600_000 - index,
+    identity: { kind: 'agent' as const, hostId: 'local', providerId: 'codex', workspacePath: state.sessions[0]!.workspacePath,
+      name: 'Saved agent', project: { id: 'past', name: 'Past project' } } })), 'visitRows')
+  const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
+  const lanes = vi.spyOn(focusProjects, 'deriveFocusProjectLanes')
+  vi.stubGlobal('__agentmuxFocusTimelineRead', reads)
+  const sessions = (activeAt: number) => state.sessions.filter(session => session.id === 'alpha' || session.id === 'outside-board')
+    .map(session => {
+      const status = { state: 'working' as const, source: 'native-hook' as const, observedAt: now }
+      return { ...session, status, semanticStatus: { ...status, stateEnteredAt: session.id === 'alpha' ? now - 100 : activeAt } }
+    })
+  useAppStore.setState({ sessions: sessions(now - 200), agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, history } } })
+  await render()
+  const order = () => lanes.mock.results.map(result => result.value as focusProjects.FocusProjectLane[]).filter(rows => rows.length === 2).at(-1)!
+  const before = order()
+  expect(new Set(before.map(row => row.projectId)).size).toBe(2)
+  expect(before[0]!.contextRefs[0]!.id).toBe('alpha')
+  expect(reads.mock.calls.length).toBeGreaterThanOrEqual(count)
+  expect(host.querySelector('[data-recent-project]')).not.toBeNull()
+  reads.mockClear(); projection.mockClear(); observed.reset()
+  clock.mockReturnValue(now + 1)
+  await act(async () => useAppStore.setState({ sessions: sessions(now) }))
+  expect(order().map(row => row.projectId)).toEqual(before.map(row => row.projectId).reverse())
+  expect(host.querySelector('[data-recent-project]')).toBeNull()
+  expect(host.querySelector<HTMLElement>('[data-retained-project]')?.dataset.retainedProject).toBe(focusProjectKey('local', 'past'))
+  expect({ reads: reads.mock.calls.length, projections: projection.mock.calls.length, visits: observed.counts.visitRows })
+    .toEqual({ reads: 0, projections: 0, visits: 0 })
 })
 
 it.each([16, 1024])('skips a current Focus visit among %i retained visits until the original project leaves the board', async count => {
   const id = 'alpha', original = useAppStore.getState()
   const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
   vi.stubGlobal('__agentmuxFocusTimelineRead', reads)
+  const lanes = vi.spyOn(focusProjects, 'deriveFocusProjectLanes')
   const timeline = { agentSessionId: id, sourceHostId: 'local', revision: 1, items: [] }
   useAppStore.setState({ timelines: { [id]: timeline } })
   await render()
-  const current = projection.mock.calls.at(-1)![1].find(lane => lane.contextRefs.some(ref => ref.hostId === 'local' && ref.id === id))!
+  const current = lanes.mock.results.flatMap(result => result.value as focusProjects.FocusProjectLane[]).find(lane => lane.contextRefs.some(ref => ref.hostId === 'local' && ref.id === id))!
   const visit = { sessionId: id, focusedAt: 1, identity: { kind: 'agent' as const, hostId: 'local', providerId: 'codex',
     workspacePath: original.sessions.find(session => session.id === id)!.workspacePath, name: 'Task alpha', project: { id: current.projectId, name: current.name } } }
   const others = Array.from({ length: count }, (_, index) => ({ ...visit, sessionId: `past-${index}`,
@@ -240,11 +273,11 @@ it.each([16, 1024])('skips a current Focus visit among %i retained visits until 
 
   await act(async () => useAppStore.setState({ sessions: original.sessions.filter(session => session.id !== id) }))
   expect(retained()).toContain(key)
-  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]?.revision).toBe(2)
+  expect(projection.mock.calls.at(-1)![1]?.timelines?.[id]?.revision).toBe(2)
   reads.mockClear()
   await publish(3)
   expect(reads.mock.calls).toEqual([[id]])
-  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]?.revision).toBe(3)
+  expect(projection.mock.calls.at(-1)![1]?.timelines?.[id]?.revision).toBe(3)
   await act(async () => useAppStore.setState({ sessions: original.sessions }))
   expect(retained()).not.toContain(key)
   reads.mockClear()
@@ -261,14 +294,14 @@ it.each([16, 1024])('skips a current Focus visit among %i retained visits until 
   reads.mockClear()
   await publish(5)
   expect(reads.mock.calls).toEqual([[id]])
-  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]?.revision).toBe(5)
+  expect(projection.mock.calls.at(-1)![1]?.timelines?.[id]?.revision).toBe(5)
   await render(false)
   reads.mockClear(); projection.mockClear()
   await publish(6)
   expect(reads).not.toHaveBeenCalled()
   expect(projection).not.toHaveBeenCalled()
   await render()
-  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]?.revision).toBe(6)
+  expect(projection.mock.calls.at(-1)![1]?.timelines?.[id]?.revision).toBe(6)
   expect(useAppStore.getState().agentComposerDrafts).toBe(original.agentComposerDrafts)
 })
 
@@ -276,9 +309,9 @@ it('a cold Focus visit subscribes only when a saved project is readable and sees
   const id = 'original-saved', state = useAppStore.getState()
   const agent = { kind: 'agent' as const, hostId: 'local', providerId: 'codex', workspacePath: state.sessions[0]!.workspacePath, name: 'Original saved' }
   const identity = { ...agent, project: { id: 'saved', name: 'Saved' } }
-  const history = [{ sessionId: id, identity, focusedAt: 1 },
+  const history = observed.counted([{ sessionId: id, identity, focusedAt: 1 },
     { sessionId: 'without-project', identity: agent, focusedAt: 1 },
-    { sessionId: 'without-host', identity: { ...identity, hostId: '' }, focusedAt: 1 }]
+    { sessionId: 'without-host', identity: { ...identity, hostId: '' }, focusedAt: 1 }], 'visitRows')
   const reads = vi.fn(), projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
   vi.stubGlobal('__agentmuxFocusTimelineRead', reads)
   useAppStore.setState({ agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, history } } })
@@ -286,14 +319,50 @@ it('a cold Focus visit subscribes only when a saved project is readable and sees
   const timeline = { agentSessionId: id, sourceHostId: 'local', revision: 1, items: [] }
   await act(async () => useAppStore.setState({ timelines: { [id]: timeline } }))
   expect(reads).not.toHaveBeenCalled()
+  expect(observed.counts.visitRows).toBe(0)
   await render()
+  expect(observed.counts.visitRows).toBeGreaterThanOrEqual(history.length)
   expect(reads.mock.calls).toEqual([[id]])
-  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]).toBe(timeline)
+  expect(projection.mock.calls.at(-1)![1]?.timelines?.[id]).toBe(timeline)
   const next = { ...timeline, revision: 2 }
   await act(async () => useAppStore.setState({ timelines: { [id]: next } }))
-  expect(projection.mock.calls.at(-1)![2]?.timelines?.[id]).toBe(next)
+  expect(projection.mock.calls.at(-1)![1]?.timelines?.[id]).toBe(next)
   await act(async () => useAppStore.setState(state => ({ timelines: patchSessionTimelines(state.timelines, { [id]: null }) })))
-  expect(projection.mock.calls.at(-1)![2]?.timelines).toEqual({})
+  expect(projection.mock.calls.at(-1)![1]?.timelines).toEqual({})
+})
+
+it('picks up a changed hidden visit without waking for the same Session on another Host', async () => {
+  const id = 'original-saved', state = useAppStore.getState()
+  const visit = (hostId: string) => ({ sessionId: id, focusedAt: 1, identity: { kind: 'agent' as const, hostId, providerId: 'codex',
+    workspacePath: state.sessions[0]!.workspacePath, name: 'Saved agent', project: { id: 'saved', name: 'Saved' } } })
+  const update = (hostId: string) => useAppStore.setState({ agentFocus: { ...state.agentFocus,
+    execution: { ...state.agentFocus.execution, history: [visit(hostId)] } } })
+  const publish = (revision: number, sourceHostId?: string) => act(async () => useAppStore.setState(state => ({
+    timelines: patchSessionTimelines(state.timelines, { [id]: { agentSessionId: id, revision, items: [], ...(sourceHostId ? { sourceHostId } : {}) } })
+  })))
+  const projection = vi.spyOn(focusProjects, 'deriveRetainedFocusProjects')
+  const snapshot = () => projection.mock.calls.at(-1)![1]?.timelines?.[id]
+  update('local')
+  await render()
+  await publish(1, 'local')
+  expect(snapshot()?.revision).toBe(1)
+  await render(false)
+  observed.reset()
+  await act(async () => update('remote'))
+  await publish(2, 'local')
+  expect(observed.counts.renders).toBe(0)
+  await render()
+  expect(host.querySelector<HTMLElement>('[data-retained-project]')?.dataset.retainedProject).toBe(focusProjectKey('remote', 'saved'))
+  expect(snapshot()).toBeUndefined()
+  observed.reset()
+  await publish(3, 'local')
+  expect(observed.counts.renders).toBe(0)
+  await publish(4, 'remote')
+  expect(snapshot()?.revision).toBe(4)
+  await publish(5, 'local')
+  expect(snapshot()).toBeUndefined()
+  await publish(6)
+  expect(snapshot()?.revision).toBe(6)
 })
 
 it('only wakes the original Focus board for Browser names it actually displays', async () => {
