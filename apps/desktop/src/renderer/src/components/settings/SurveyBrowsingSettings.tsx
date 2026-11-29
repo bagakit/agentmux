@@ -5,6 +5,7 @@ import { useSettingDraftRecord } from './use-setting-draft'
 import { SelectionField } from '../SelectionField'
 
 const groupingOptions = [
+  { value: 'day', label: 'By day' },
   { value: 'none', label: 'List order' },
   { value: 'site', label: 'By site' },
   { value: 'time', label: 'By opening interval' }

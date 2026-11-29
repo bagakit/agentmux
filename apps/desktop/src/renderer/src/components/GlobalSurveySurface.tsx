@@ -17,10 +17,11 @@ import type { AgentMuxSpaceCatalog, AgentMuxZoneFact, TopicKnowledgeSource } fro
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import type { SurveyBrowserPreparation } from '../lib/survey-browser-creation'
 import { isSurveyPage, surveyCatalogScope, surveyPageOwner, type SurveyPageSelection } from '../lib/survey-page-references'
 import { surveyPageReuseCandidates } from '../lib/survey-page-navigation'
-import { surveyPagesBySite, surveyPagesByTime } from '../lib/survey-page-organization'
+import { localDayStart, surveyPagesByDay, surveyPagesBySite, surveyPagesByTime } from '../lib/survey-page-organization'
 import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { surveyBrowserControl, surveyInitialZoneSelection, surveySelectReference, surveySelectedBrowser, surveyZoneItems, type ResolvedSurveyZoneSelection } from '../lib/survey-workface'
@@ -81,6 +82,34 @@ const ThemeFileTextIcon = semanticIconComponent('file.text')
 const ThemeObjectLauncherIcon = semanticIconComponent('object.launcher')
 const ThemeActionCreateBrowserIcon = semanticIconComponent('action.create-browser')
 const ThemeActionOpenExternalIcon = semanticIconComponent('action.open-external')
+const surveyGroupDay = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
+function useSurveyDay(active: boolean, owner: Document) {
+  const [day, setDay] = useState(() => localDayStart(Date.now()))
+  useEffect(() => {
+    const view = owner.defaultView
+    if (!active || !view) return
+    let timer: number
+    const refresh = () => {
+      view.clearTimeout(timer)
+      const now = Date.now()
+      setDay(localDayStart(now))
+      const next = new Date(now)
+      next.setHours(24, 0, 0, 0)
+      timer = view.setTimeout(refresh, next.getTime() - now)
+    }
+    refresh()
+    view.addEventListener('focus', refresh)
+    owner.addEventListener('visibilitychange', refresh)
+    return () => {
+      view.clearTimeout(timer)
+      view.removeEventListener('focus', refresh)
+      owner.removeEventListener('visibilitychange', refresh)
+    }
+  }, [active, owner])
+  return day
+}
+
 const surveyGroupTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const ThemeActionCollectSourcesIcon = semanticIconComponent('action.collect-sources')
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
@@ -742,10 +771,14 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
   const itemTitles = new Map([...Object.keys(collected).filter(zoneId => !membership?.zonesById.has(zoneId)).map(zoneId => [zoneId, 'Retained exploration'] as const), ...[...displayedItems.values()].map(zone => [zone.zoneId, itemTitle(zone)] as const)].filter(([zoneId]) => profileReferences.zoneIds.has(zoneId)))
   const pinnedZoneIds = pinReferences.flatMap(reference => reference.kind === 'zone' && itemTitles.has(reference.zoneId) ? [reference.zoneId] : [])
   const pinnedPages = profileReferences.pages.filter(page => pinnedKeys.has(surveyPinKey({ kind: 'page', ...page })))
-  const ordinaryPages = useMemo(() => profileReferences.pages.filter(page => !pinnedKeys.has(surveyPinKey({ kind: 'page', ...page }))),
-    [profileReferences.pages, pinnedKeys])
+  const ordinaryPages = useShallow((pages: typeof profileReferences.pages) =>
+    pages.filter(page => !pinnedKeys.has(surveyPinKey({ kind: 'page', ...page }))))(profileReferences.pages)
   const { pageGrouping, groupGapMinutes } = resolveSurveyBrowsing(config?.browser.surveyBrowsing)
+  const day = useSurveyDay(visible && pageGrouping === 'day', ownerDocument)
+  const byDay = useMemo(() => pageGrouping === 'day' ? surveyPagesByDay(ordinaryPages, pageAddedAt, day) : null,
+    [pageGrouping, ordinaryPages, pageAddedAt, day])
   const automaticGroups = useMemo(() => {
+    if (byDay) return byDay.older
     if (sidebarCollapsed || pageGrouping === 'none') return null
     if (pageGrouping === 'time') return surveyPagesByTime(ordinaryPages, pageAddedAt, groupGapMinutes)
     return surveyPagesBySite(ordinaryPages, page => {
@@ -753,7 +786,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       return browser?.kind === 'browser' && browser.mode === 'normal' && !browser.capsuleId && isSystemWebUrl(browser.url)
         ? new URL(browser.url).hostname : undefined
     })
-  }, [sidebarCollapsed, pageGrouping, ordinaryPages, pageAddedAt, groupGapMinutes, tabs, catalog])
+  }, [byDay, sidebarCollapsed, pageGrouping, ordinaryPages, pageAddedAt, groupGapMinutes, tabs, catalog])
   function pageOptionsFor(page: SurveyPageSelection): SurveyItemOptionsProps {
     const surface = surveyPageOwner(tabs, page, catalog)?.surface, browser = surface?.kind === 'browser' ? surface : null
     return { ...itemOptionsFor(undefined, browser ? <span>{browser.url}</span> : <span>Original Browser unconfirmed; its exact reference is retained.</span>),
@@ -771,7 +804,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
     state={page => {
       const surface = surveyPageOwner(tabs, page, catalog)?.surface, reference = { kind: 'page' as const, ...page }
       return { browser: surface?.kind === 'browser' ? surface : null,
-        selected: !!pageSelection && samePage(pageSelection, page), pinned: pinnedKeys.has(surveyPinKey(reference)), selection: selectionFor(reference) }
+        selected: !pageOpening && !!pageSelection && samePage(pageSelection, page), pinned: pinnedKeys.has(surveyPinKey(reference)), selection: selectionFor(reference) }
     }}
     options={page => pageOptionsFor({ kind: 'page', ...page })}
     commands={{
@@ -779,12 +812,16 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       close: page => closePage({ kind: 'page', ...page }),
       context: (page, button) => { contextOrigin.current = button; setContextItem({ kind: 'page', ...page }) }
     }} /> : null
-  const ordinaryPageRows = automaticGroups === null ? pageItems(ordinaryPages, true) : automaticGroups.map(group => {
-    const title = group.site ?? (group.start !== undefined ? surveyGroupTime.format(group.start) : pageGrouping === 'time' ? 'Earlier webpages' : 'Other webpages')
-    return <section key={group.id} className="survey-automatic-page-group" aria-label={title}>
-      <h3 className="survey-pinned-heading" title={title}>{title}</h3>
-      {pageItems(group.pages, true)}
+  const groupRows = (id: string, title: string, pages: typeof ordinaryPages) =>
+    <section key={id} className="survey-automatic-page-group" aria-label={title}>
+      {!sidebarCollapsed && <h3 className="survey-pinned-heading" title={title}>{title}</h3>}
+      {pageItems(pages, true)}
     </section>
+  const todayPages = byDay?.current.length ? groupRows('today', 'Today', byDay.current) : null
+  const ordinaryPageRows = automaticGroups === null ? pageItems(ordinaryPages, true) : automaticGroups.map(group => {
+    const title = group.site ?? (group.start !== undefined ? (byDay ? surveyGroupDay : surveyGroupTime).format(group.start)
+      : pageGrouping === 'site' ? 'Other webpages' : 'Earlier webpages')
+    return groupRows(group.id, title, group.pages)
   })
   const selectionControls = selectingContent ? <div className="survey-composition-toolbar" role="group" aria-label="Select content to combine">
     {selectingContent ? <><span role="status">{selectedSources.length} selected</span><Menu.Root modal={false}>
@@ -829,7 +866,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
           {unresolvedCompositions.map(operation => <button key={operation.requestId} type="button" onClick={() => setReviewingComposition(operation.requestId)}>Review combination · {operation.sources.length} {operation.sources.every(source => source.kind === 'page') ? 'pages' : 'items'}</button>)}
           {pendingCompositions.length > unresolvedCompositions.length ? <details><summary>A saved combination record could not be read</summary><p>The original record is kept. Other content and combinations remain available.</p><pre>{JSON.stringify(pendingCompositions.filter(entry => !isSurveyCompositionRecovery(entry)), null, 2)}</pre></details> : null}
         </div> : null}
-        <SurveyItemList leading={selectionControls} pinnedZoneIds={pinnedZoneIds} pinnedPages={pageItems(pinnedPages)} trailing={ordinaryPageRows} pageOrder={{ references: pageReferences, commit(next, expected) {
+        <SurveyItemList leading={selectionControls} pinnedZoneIds={pinnedZoneIds} pinnedPages={pageItems(pinnedPages)} todayPages={todayPages} trailing={ordinaryPageRows} pageOrder={{ references: pageReferences, commit(next, expected) {
           const requestId = mintObjectId()
           void useAppStore.getState().executeControl({ schemaVersion: 5, requestId, operation: 'space.survey-list',
             collection: { pageReferences: [...next], expectedPageReferences: [...expected] } }).then(result => {

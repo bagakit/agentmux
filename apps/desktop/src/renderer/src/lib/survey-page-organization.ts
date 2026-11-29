@@ -55,3 +55,26 @@ export function surveyPagesByTime(pages: readonly Page[], times: SurveyPageTimes
   for (const page of pages) (memberships.get(page) ?? undated).pages.push(page)
   return [...groups.reverse(), ...(undated.pages.length ? [undated] : [])]
 }
+
+export function localDayStart(value: number): number {
+  const date = new Date(value)
+  return date.setHours(0, 0, 0, 0)
+}
+
+/** Calendar buckets are a view over first admission, never a second order or a visit log. */
+export function surveyPagesByDay(pages: readonly Page[], times: SurveyPageTimes, today: number) {
+  const days = new Map<number, Group>()
+  const current: Page[] = [], undated: Page[] = []
+  for (const page of pages) {
+    const added = times[surveyPageKey(page)]
+    if (added === undefined) { undated.push(page); continue }
+    const start = localDayStart(added)
+    if (start === today) { current.push(page); continue }
+    const group: Group = days.get(start) ?? { id: 'day:' + start, start, pages: [] }
+    group.pages.push(page)
+    days.set(start, group)
+  }
+  const older = [...days.values()].sort((a, b) => b.start! - a.start!)
+  if (undated.length) older.push({ id: 'undated', pages: undated })
+  return { current, older }
+}

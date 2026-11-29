@@ -43,12 +43,13 @@ function acceptsContainer(from: Target | undefined, groupId: string | null): boo
 const listPointerOptions = { activationConstraint: { distance: 5 } }
 
 /** One sensor routes list sorting and content drops to their respective original owners. */
-export function SurveyItemList({ model, titles, renderItem, visible, selectedZoneId, leading, trailing, pinnedZoneIds = [], pinnedPages, composition, pageOrder }: {
+export function SurveyItemList({ model, titles, renderItem, visible, selectedZoneId, leading, trailing, pinnedZoneIds = [], pinnedPages, todayPages, composition, pageOrder }: {
   pageOrder?: { references: readonly AgentMuxSurveyPageReference[]; commit(next: readonly AgentMuxSurveyPageReference[], expected: readonly AgentMuxSurveyPageReference[]): void }
   leading?: ReactNode
   trailing?: ReactNode
   pinnedZoneIds?: readonly string[]
   pinnedPages?: ReactNode
+  todayPages?: ReactNode
   composition?: Composition | undefined
   model: SurveyListOrganizationModel
   titles: ReadonlyMap<string, string>
@@ -174,8 +175,9 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
       void model.commit(moveSurveyListItem(baseline.editable, from.zoneId, target, index), baseline.expected)
     }
   }
-  const rows = (values: string[], groupId: string | null, enabled = visible) => <SortableContext items={ids(values).map(itemKey)} strategy={verticalListSortingStrategy}>
-    {ids(values).map((zoneId, index) => <SortableItem index={index} key={zoneId} zoneId={zoneId} groupId={groupId} title={titles.get(zoneId)!} visible={enabled} render={renderItem} />)}
+  const ungrouped = ids(model.effective.ungrouped)
+  const rows = (members: string[], groupId: string | null, enabled = visible) => <SortableContext items={members.map(itemKey)} strategy={verticalListSortingStrategy}>
+    {members.map((zoneId, index) => <SortableItem index={index} key={zoneId} zoneId={zoneId} groupId={groupId} title={titles.get(zoneId)!} visible={enabled} render={renderItem} />)}
   </SortableContext>
   return <div ref={listNode} className="survey-page-list" data-dragging={dragging || undefined}>
     <DndContext sensors={sensors} modifiers={[listSortingAxis]} onDragStart={start} onDragEnd={end} onDragCancel={() => { releasePointer(); held.current = null; setDragging(false); composition?.drop(null) }}
@@ -222,10 +224,11 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
         </SortableContext>
         {pinnedPages}
       </div> : null}
-      <Ungrouped hasGroups={model.effective.groups.length > 0} composition={composition} visible={visible}>{rows(model.effective.ungrouped, null)}</Ungrouped>
+      {todayPages}
+      <Ungrouped hasRows={ungrouped.length > 0} hasGroups={model.effective.groups.length > 0} composition={composition} visible={visible}>{rows(ungrouped, null)}</Ungrouped>
       <SortableContext items={model.effective.groups.map(group => groupKey(group.groupId))} strategy={verticalListSortingStrategy}>
         {model.effective.groups.map(group => <SurveyListGroup key={group.groupId} group={group} model={model} visible={visible} composition={composition} selected={group.zoneIds.includes(selectedZoneId ?? '')}>
-          {rows(group.zoneIds, group.groupId, visible && !group.collapsed)}
+          {rows(ids(group.zoneIds), group.groupId, visible && !group.collapsed)}
         </SurveyListGroup>)}
       </SortableContext>
       {trailing}
@@ -237,11 +240,11 @@ export function SurveyItemList({ model, titles, renderItem, visible, selectedZon
   </div>
 }
 
-function Ungrouped({ children, hasGroups, composition, visible }: { children: ReactNode; hasGroups: boolean; composition?: Composition | undefined; visible: boolean }) {
+function Ungrouped({ children, hasRows, hasGroups, composition, visible }: { children: ReactNode; hasRows: boolean; hasGroups: boolean; composition?: Composition | undefined; visible: boolean }) {
   const { active } = useDndContext()
   const { setNodeRef, isOver } = useDroppable({ id: ungroupedKey, data: { kind: 'ungrouped' } satisfies Target })
   return <div ref={setNodeRef} className="survey-list-ungrouped" data-survey-list-group="ungrouped" data-drop-over={isOver && acceptsContainer(active?.data.current as Target | undefined, null) || undefined}>
-    {hasGroups ? <CompositionDestination target={{ kind: 'list-group', groupId: null }} composition={composition} visible={visible}><span className="survey-list-label">Ungrouped</span></CompositionDestination> : null}{children}
+    {hasGroups && (hasRows || active) ? <CompositionDestination target={{ kind: 'list-group', groupId: null }} composition={composition} visible={visible}><span className="survey-list-label">Ungrouped</span></CompositionDestination> : null}{children}
   </div>
 }
 
