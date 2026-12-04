@@ -2713,3 +2713,77 @@ it.each([4, 40])('updates one visible recap without deriving %i other Source car
   expect(cards()).toHaveLength(count + 1)
   expect(cardWith(label).dataset.sessionId).toBe(card.dataset.sessionId)
 }, 30000)
+
+it.each([4, 40])('keeps an unfiltered visible recap independent of %i offscreen project positions', async count => {
+  const f = await fixture({ foreign: true, sourceOnly: true })
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const label = '真正远端的独立任务'
+  await f.settle(1)
+  await vi.waitFor(() => expect(cardWith(label).textContent).toContain(foreignRecap))
+  const first = cardWith(label), rows = first.closest<HTMLElement>('.focus-project-lanes__rows')!
+  // Keep exactly this original Session in the scrollport as other projects arrive.
+  const offscreen = (target: Element) => target.hasAttribute('data-focus-card-body')
+    && target.getAttribute('data-focus-presentation-session') !== first.dataset.sessionId
+  Object.defineProperties(rows, { clientWidth: { value: 800 }, clientHeight: { value: 500 } })
+  const observe = window.IntersectionObserver.prototype.observe
+  vi.spyOn(window.IntersectionObserver.prototype, 'observe').mockImplementation(function (this: IntersectionObserver, target) {
+    if (!offscreen(target)) observe.call(this, target)
+  })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, offscreen(this) ? 5000 : 0, 800, 500)
+  })
+  const topics = vi.spyOn(await import('../src/renderer/src/lib/scratch-topic-snapshots'), 'scratchTopicsForWorkspace')
+  const origins = vi.spyOn(await import('../src/renderer/src/lib/focus-lane-origin'), 'focusLaneOrigins')
+  await mountIndependentFocusSources(f, count)
+  const card = cardWith(label), before = sourceProjectionObservation.value!
+  expect(card.textContent).toContain(foreignRecap)
+  const projects = new Set(before.contexts.filter(row => row.access?.identity.runtimeId === f.b.owner.runtimeId).map(row => row.workspaceId))
+  const resolved = () => topics.mock.calls.flatMap(([, workspace]) => workspace && projects.has(workspace.id) ? [workspace.id] : [])
+  expect(projects.size).toBe(count)
+  expect(new Set(resolved())).toEqual(projects)
+  expect(origins).toHaveBeenCalled()
+  const slots = () => cards().map(node => node.dataset.sessionId)
+  const initial = slots()
+  expect(initial).toHaveLength(count + 1)
+  expect(rows.querySelectorAll('[data-focus-card-body="pending"]')).toHaveLength(count)
+  const [ref, notify] = watches.mock.calls[0]!, handle = await watches.mock.results[0]!.value
+  expect(handle.closed.aborted).toBe(false)
+  await appendFollowingMessages(f, 2)
+  rows.scrollTop = 17
+  await act(async () => card.focus())
+  const selection = window.getSelection()!
+  selection.selectAllChildren(card.querySelector('strong')!)
+  expect(selection.toString()).toContain(label)
+  const iterations = vi.spyOn(before.identities, Symbol.iterator)
+  topics.mockClear()
+  origins.mockClear()
+  await act(async () => notify({ ...ref, kind: 'invalidated', sourceHostId: handle.sourceHostId, source: handle.scope.sources[0]! }))
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(cardWith(label).textContent).toContain('Following message 1')
+  })
+  expect(sourceProjectionObservation.value!.identities).toBe(before.identities)
+  expect(cardWith(label)).toBe(card)
+  expect(document.activeElement).toBe(card)
+  expect(selection.toString()).toContain(label)
+  expect(rows.scrollTop).toBe(17)
+  expect(slots()).toEqual(initial)
+  expect(rows.querySelectorAll('[data-focus-card-body="pending"]')).toHaveLength(count)
+  expect({ joins: iterations.mock.calls.length, peerProjects: resolved().length, origins: origins.mock.calls.length })
+    .toEqual({ joins: 0, peerProjects: 0, origins: 0 })
+  // The same member can lose and regain its authoritative task status. Its
+  // position stays fixed while the original project priority must follow it.
+  const lanes = vi.spyOn(await import('../src/renderer/src/lib/focus-project-lanes'), 'deriveFocusProjectLanes')
+  const priority = () => lanes.mock.results.flatMap(result => result.type === 'return' ? result.value : [])
+    .filter(lane => lane.contextRefs.some(ref => ref.id === card.dataset.sessionId)).at(-1)?.orderPriority
+  const session = before.contexts.find(row => row.id === card.dataset.sessionId)!.access!.session!
+  const [, receive] = f.member.mock.calls.find(([input, , signal]) => input.target.runtimeId === f.d.owner.runtimeId && !signal?.aborted)!
+  expect(card.dataset.bucket).toBe('working')
+  await act(async () => receive({ type: 'observation-error', error: { code: 'BUSY', message: 'Original status unavailable' } }))
+  expect(cardWith(label).dataset.bucket).toBe('idle')
+  expect(priority()).toBe(4)
+  await act(async () => receive({ type: 'session', session }))
+  expect(cardWith(label).dataset.bucket).toBe('working')
+  expect(priority()).toBe(1)
+  expect(cardWith(label).textContent).toContain('Following message 1')
+}, 30000)
