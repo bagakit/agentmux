@@ -33,6 +33,7 @@ import { SOURCE_AGENT_LOCATIONS_UNSUPPORTED, spaceMountKey } from '../src/shared
 import { originalSourceGroupProjectionId, originalSourceInputOwnerKey, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from '../src/renderer/src/lib/original-space-navigation'
 import { mountedRegionKey, mountedSpaceInput } from '../src/renderer/src/lib/space-mount-view'
 import * as mountedSessions from '../src/renderer/src/lib/space-mount-sessions'
+import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from '../src/renderer/src/lib/focus-agent-directory'
 import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
@@ -1487,6 +1488,20 @@ async function openOriginalRecord() {
   return input()!
 }
 
+async function appendFollowingMessages(f: Awaited<ReturnType<typeof fixture>>, count: number) {
+  const later = Array.from({ length: count }, (_, i) => JSON.stringify({ type: 'response_item', timestamp: new Date(f.session.updatedAt + i).toISOString(),
+    payload: { type: 'message', id: 'following-' + i, role: i % 2 ? 'assistant' : 'user',
+      content: [{ type: i % 2 ? 'output_text' : 'input_text', text: 'Following message ' + i }] } }))
+  await writeFile(join(f.owner.root, 'original-native.jsonl'), later.join('\n') + '\n', { flag: 'a' })
+}
+
+function originalReadingBounds() {
+  return vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const height = this.classList.contains('activity-feed') ? 300 : 20
+    return { x: 0, y: 0, top: 0, left: 0, right: 600, bottom: height, width: 600, height, toJSON() {} }
+  })
+}
+
 it('does not pick a position for the original record while several occurrences are possible', async () => {
   const f = await fixture({ foreign: true, multiple: true })
   await f.settle(2)
@@ -1775,3 +1790,62 @@ it('the original Source history resource reads the exact original native image t
     .rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_RESOURCE_MISMATCH' })
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
+
+it('reopens only the original member observation after its transport ends, keeping the selected record and draft', async () => {
+  const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, unobservedRun: true })
+  await f.settle(2)
+  const owner = originalSourceInputOwnerKey(f.d.owner.runtimeId, SID)
+  await act(async () => {
+    useAppStore.getState().setAgentComposerDraft(owner, 'Unsent input')
+    useAppStore.getState().setViewMode(owner, 'terminal', { focus: false })
+  })
+  const row = await openOriginalRecord()
+  const ref = JSON.parse(row.dataset.conversationItemRef!)
+  await act(async () => row.click())
+  await appendFollowingMessages(f, 320)
+  const observed = () => inspectConversationConsumers({ hostId: 'local', agentSessionId: SID, records: [ref] })
+    .consumers.find(entry => entry.location.regionId === f.admitted.address.regionId)
+  const transport = vi.spyOn(f.main.routes.get(f.target.hostId)!.client, 'subscribeRpc')
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const pages = vi.spyOn(f.d.core, 'readAgentConversation')
+  const bounds = originalReadingBounds(), selection = window.getSelection()!
+  try {
+    await act(async () => document.querySelector<HTMLButtonElement>('.recent-focus__navigation button')!.click())
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(observed()).toMatchObject({ watch: { bound: true, closed: false }, inFlight: false, accepted: { membership: [{ record: ref, present: true }] } })
+      expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+    }, { timeout: 6000 })
+    const windowId = observed()!.accepted!.id
+    const frames = await Promise.allSettled(pages.mock.results.map(result => result.value))
+    const view = frames.flatMap(frame => frame.status === 'fulfilled' && frame.value.window.id === windowId ? [frame.value.window.view] : []).find(Boolean)
+    expect(view).toBeTruthy()
+    const index = transport.mock.calls.findIndex(([method, params]) => {
+      if (method !== 'space.member.watch') return false
+      const { call } = params as import('@agentmux/core/space-member').SpaceMemberParams['space.member.watch']
+      return call.method === 'runtime.conversation-watch' && call.params.reference.view === view
+    })
+    expect(index).toBeGreaterThanOrEqual(0)
+    const original = await transport.mock.results[index]!.value
+    const selected = document.querySelector<HTMLElement>('.global-session-workspace [data-message-located]')!
+    const range = document.createRange()
+    range.selectNodeContents(selected.querySelector('.log-turn__body')!)
+    selection.removeAllRanges(); selection.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+    const anchor = selection.anchorNode, text = selection.toString()
+    expect(text).toContain('原远端自己的输入')
+    const handles = () => Promise.all(watches.mock.calls.flatMap(([input], i) => input.view === view ? [watches.mock.results[i]!.value] : []))
+    expect(await handles()).toHaveLength(1)
+    await act(async () => original.dispose())
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect((await handles()).map(handle => handle.closed.aborted)).toEqual([true, false])
+      expect(observed()).toMatchObject({ watch: { bound: true, closed: false, windowId }, inFlight: false, accepted: { id: windowId } })
+    }, { timeout: 5000 })
+    expect(selected.isConnected).toBe(true)
+    expect(selection.anchorNode).toBe(anchor)
+    expect(selection.toString()).toBe(text)
+    expect(dom.draft(owner)).toBe('Unsent input')
+    expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+  } finally { selection.removeAllRanges(); bounds.mockRestore() }
+}, 20000)
