@@ -8,20 +8,44 @@ import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { journalMessage, mailboxJournal } from './helpers/mailbox-journal-fixture'
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox'
 import { MailboxRecordRow } from '../src/renderer/src/components/MailboxReading'
+import { originalInputDeliveryConfirmed } from '@agentmux/core/input-receipt-projection'
 import * as messageGrammar from '@agentmux/core/agent-message-render'
 import { useAppStore } from '../src/renderer/src/store'
-import type { AgentTimelineItem } from '@agentmux/core'
+import type { AgentSessionUserMessage, AgentTimelineItem } from '@agentmux/core'
 
 const dom = composerDOM()
 let journal: ReturnType<typeof mailboxJournal>
 beforeEach(() => { journal = mailboxJournal() })
-const system = { available: true, notices: [], unread: [], acknowledge: vi.fn() }
+const system = { scope: 'agent-1', available: true, notices: [], unread: [], acknowledge: vi.fn() }
 const panel = () => dom.container.querySelector<HTMLElement>('.composer-mailbox')!
 const longText = Array.from({ length: 80 }, (_, i) => `Original line ${i + 1}: retained exact words`).join('\n')
 const item = (id: string, content: string, createdAt = _tailFixtureEpoch(0, 0, 1)): AgentTimelineItem => ({ id, agentSessionId: 'agent-1', kind: 'user_message', source: 'user', status: 'complete', title: 'Message', content, createdAt, updatedAt: createdAt })
 function outgoingItem(id:string,text:string,createdAt=_tailFixtureEpoch(0, 0, 1)):AgentTimelineItem { return item(id,text,createdAt) }
 beforeEach(() => useAppStore.setState({ sessions: [composerSession()], noticeReadReceipts: {} }))
-async function open() { const e = new Event('toggle'); Object.defineProperty(e, 'newState', { value: 'open' }); await act(async () => panel().dispatchEvent(e)) }
+async function open() {
+  // Native opening chooses the initial folder before the visible state changes.
+  await act(async () => {
+    for (const type of ['beforetoggle', 'toggle']) {
+      const event = new Event(type)
+      Object.defineProperty(event, 'newState', { value: 'open' })
+      panel().dispatchEvent(event)
+    }
+  })
+}
+function record(key: string) {
+  const detail = panel().querySelector<HTMLElement>(`article[data-record-key="${key}"]`)
+  expect(detail, `Selected original record ${key}`).not.toBeNull()
+  return detail!
+}
+async function expand(details: HTMLDetailsElement) {
+  expect(details.open).toBe(false)
+  await act(async () => {
+    const toggled = new Promise<void>(resolve => details.addEventListener('toggle', () => resolve(), { once: true }))
+    details.querySelector('summary')!.click()
+    await toggled
+  })
+  expect(details.open).toBe(true)
+}
 async function choose(folder: string) {
   if (['inbox', 'outbox', 'collaboration'].includes(folder)) await dom.click('[id$="-agents-tab"]')
   await dom.click(`[role="tab"][id$="-${folder}-tab"]`)
@@ -42,7 +66,7 @@ it('mounts only bounded current-page prefixes, then one complete selectable orig
   expect([...panel().querySelectorAll('.composer-mailbox__preview')].map(row => row.textContent)).toEqual([longText.slice(0,240),'Second exact message'])
   expect(panel().textContent).not.toContain('Original line 80:')
   content.scrollTop = 37; await read('timeline:one')
-  expect(panel().querySelector('.log-turn__body')!.textContent).toBe(longText)
+  expect(record('timeline:one').querySelector('.log-turn__body')!.textContent).toBe(longText)
   expect(panel().querySelectorAll('.log-turn__body')).toHaveLength(1)
   expect(panel().querySelectorAll('.composer-mailbox__row')).toHaveLength(0)
   expect(document.activeElement).toBe(panel().querySelector('.composer-mailbox__back button'))
@@ -102,7 +126,7 @@ it('cancels only the selected unsent message using its original queue owner', as
 
 it('does not retain a different System occurrence and keeps a time-only update in the same detail', async () => {
   const action=vi.fn();let notice={id:'connection',cause:'one',observedAt:_tailFixtureEpoch(0, 0, 1),notice:{kind:'indeterminate' as const,notice:{step:'Original problem',mode:longText,restore:'Original recovery'}},action:{label:'Retry original',run:action}}
-  const show=()=>dom.render(<SessionMailbox system={{available:true,notices:[notice],unread:[],acknowledge:vi.fn()}} queued={[]} />)
+  const show=()=>dom.render(<SessionMailbox system={{...system,notices:[notice]}} queued={[]} />)
   await show();await open();await choose('system')
   const row=panel().querySelector<HTMLButtonElement>('[data-record-key]')!;await act(async()=>{row.focus();row.click()})
   expect(panel().querySelector('.service-window__mode')!.textContent).toBe(longText)
@@ -118,11 +142,13 @@ it('clears detail, old row focus and saved scrolling when the same record ID bel
     timeline={{ agentSessionId: 'agent-1', revision: 1, items: [item('same-id',text)] }} />)
   await show(longText);await open()
   const content = panel().querySelector<HTMLElement>('.composer-mailbox__content')!;content.scrollTop=45
-  await read('timeline:same-id');expect(panel().querySelector('.log-turn__body')!.textContent).toBe(longText)
+  await read('timeline:same-id');expect(record('timeline:same-id').querySelector('.log-turn__body')!.textContent).toBe(longText)
   control={...control,run:{runId:'a-new-run'}};await show('New Run message with the same legal source ID.')
   expect(panel().querySelector('.log-turn__body')).toBeNull();expect(content.scrollTop).toBe(0)
   expect(document.activeElement).toBe(panel().querySelector('[id$="-user-tab"]'))
-  await read('timeline:same-id');const button=panel().querySelector<HTMLButtonElement>('.composer-mailbox__back button')!
+  await read('timeline:same-id')
+  expect(record('timeline:same-id').querySelector('.log-turn__body')?.textContent).toBe('New Run message with the same legal source ID.')
+  const button=panel().querySelector<HTMLButtonElement>('.composer-mailbox__back button')!
   await act(async()=>button.focus());await back();expect(content.scrollTop).toBe(0)
   expect(panel().textContent).toContain('New Run message with the same legal source ID.')
 })
@@ -156,7 +182,7 @@ it('keeps any sending request from competing Send and preserves exact archive/mo
 
 it('keeps Notices concise and reveals the original full recovery and exact action in its own detail', async () => {
   const action=vi.fn(),restore='Reconnect using the original recovery action.'
-  await dom.render(<SessionMailbox system={{available:true,notices:[{id:'delivery',cause:'original',notice:{kind:'indeterminate',notice:{step:'Input delivery unknown',mode:longText,restore}},action:{label:'Retry exact delivery',run:action}}],unread:[],acknowledge:vi.fn()}} queued={[]} />)
+  await dom.render(<SessionMailbox system={{...system,notices:[{id:'delivery',cause:'original',notice:{kind:'indeterminate',notice:{step:'Input delivery unknown',mode:longText,restore}},action:{label:'Retry exact delivery',run:action}}]}} queued={[]} />)
   await open();await choose('system');const row=panel().querySelector<HTMLButtonElement>('.composer-mailbox__row')!
   expect(row.querySelector('.composer-mailbox__preview')!.textContent).toBe(longText.slice(0,240))
   expect(row.textContent).toContain('Input delivery unknown');expect(row.querySelector('button')).toBeNull()
@@ -168,16 +194,17 @@ it('keeps Notices concise and reveals the original full recovery and exact actio
 })
 
 it('bounds the open native surface again when the original editor and Region resize', async () => {
-  let top=220,width=320
+  let top=260,regionTop=40,width=320
   const original=HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockImplementation(function(this:HTMLElement){
-    if(this.classList.contains('composer')||this.hasAttribute('data-workbench-region-id'))return new DOMRect(0,top,width,200)
+    if(this.classList.contains('composer'))return new DOMRect(8,top,width-16,100)
+    if(this.dataset.workbenchRegionId==='original-region')return new DOMRect(0,regionTop,width,440)
     return original.call(this)
   })
   await dom.render(<section data-workbench-region-id="original-region"><div className="composer"><SessionMailbox system={system} queued={[]}
     timeline={{agentSessionId:'agent-1',revision:1,items:[item('geometry',longText)]}} /></div></section>)
   await open();expect(panel().style.maxWidth).toBe('308px');expect(panel().style.maxHeight).toBe('208px')
-  top=150;width=280;await act(async()=>window.dispatchEvent(new Event('resize')))
+  top=210;regionTop=60;width=280;await act(async()=>window.dispatchEvent(new Event('resize')))
   expect(panel().style.maxWidth).toBe('268px');expect(panel().style.maxHeight).toBe('138px')
   expect(panel().querySelectorAll('.composer-mailbox__row')).toHaveLength(1)
 })
@@ -195,10 +222,20 @@ it('renders A2A Inbox, native/captured Inputs and Pending with shared compact re
   expect(panel().querySelector('.log-turn')!.getAttribute('data-speaker-role')).toBe('unknown')
   expect(panel().querySelector('.log-turn__who')!.textContent).toBe('Author unknown')
   expect(panel().querySelector('.log-turn')!.getAttribute('data-status')).toBeNull()
-  expect(panel().textContent).toContain('Delivery not confirmed')
-  await dom.click('[aria-label="Message details"]');expect(panel().textContent).toContain('Captured input')
-  await back();await read('native:native');await dom.click('[aria-label="Message details"]')
-  expect(panel().textContent).toContain('Recorded · not a delivery receipt');expect(panel().textContent).toContain('raw-native')
+  const captured = record('timeline:unconfirmed')
+  expect(captured.textContent).not.toContain('AgentMux recorded message')
+  expect(captured.querySelector('.composer-mailbox__risk')?.textContent).toContain('Original delivery receipt is unavailable')
+  await act(async () => captured.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())
+  expect(captured.textContent).toContain('Delivery not confirmed')
+  expect(captured.textContent).toContain('AgentMux recorded message')
+  expect([...captured.querySelectorAll('dd code')].map(node => node.textContent)).toContain('unconfirmed')
+  expect(captured.querySelector('.log-turn__body')?.textContent).toBe('Original unconfirmed record')
+  await back();await read('native:native')
+  const native = record('native:native')
+  expect(native.querySelector('.log-turn__body')?.textContent).toBe('Native original words')
+  expect(native.textContent).not.toContain('raw-native')
+  await act(async () => native.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())
+  expect(native.textContent).toContain('Recorded · not a delivery receipt');expect(native.textContent).toContain('raw-native')
   await back();await read('queue:pending')
   expect(panel().querySelectorAll('.log-turn[data-compact]')).toHaveLength(1)
   expect(panel().querySelector('.log-turn')!.getAttribute('data-status')).toBeNull()
@@ -212,9 +249,10 @@ it('keeps the original target file/link/image reading capabilities in the shared
   await dom.render(<SessionMailbox system={system} queued={[]} timeline={{agentSessionId:'agent-1',revision:1,items:[item('context',original)]}}
     reading={{workspaceRoot:_hygiene_fixturePath("original/repo"),homeDir:_hygiene_fixturePath("original/home"),openWorkspaceFile:file,openHttpLink:http,readPastedImage:image}} />)
   await open();await read('timeline:context')
-  const link=panel().querySelector<HTMLButtonElement>('.md-link--file')!;expect(link).not.toBeNull()
+  const detail=record('timeline:context')
+  const link=detail.querySelector<HTMLButtonElement>('.md-link--file')!;expect(link).not.toBeNull()
   await act(async()=>link.click());expect(file).toHaveBeenCalledExactlyOnceWith('src/owned.ts',{line:7},expect.objectContaining({ctrlKey:false,metaKey:false}))
-  const web=panel().querySelector<HTMLButtonElement>('.md-link:not(.md-link--file)')!;expect(web).not.toBeNull()
+  const web=detail.querySelector<HTMLButtonElement>('.md-link:not(.md-link--file)')!;expect(web).not.toBeNull()
   await act(async()=>web.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true,clientX:11,clientY:12})))
   expect(http).toHaveBeenCalledExactlyOnceWith('https://example.test/record',{metaKey:false,ctrlKey:true,altKey:false,clientX:11,clientY:12})
   expect(image).not.toHaveBeenCalled()
@@ -250,27 +288,62 @@ it('reads native structured resources and pasted images through the shared body 
 })
 
 
-it('places actual Pending risks before a long body, keeps ordinary queue meaning in Info and uses neutral working facts', async () => {
+it('keeps one delivery disclosure after the complete Pending body and reads original diagnostics only on demand', async () => {
   const pending = {id:'risk',text:longText,status:'deferred' as const,deliverable:true}
-  const show = (overrides = {}) => dom.render(<SessionMailbox system={system} queued={[{...pending,...overrides}]} />)
+  const copy = vi.fn(async (_value: string) => true)
+  const send = vi.fn()
+  const show = (overrides = {}, readOnly = false) => dom.render(<SessionMailbox system={system} queued={[{...pending,...overrides}]}
+    onCopyQueued={copy} {...(!readOnly ? {onSendQueued:send} : {})} />)
   await show();await open();await choose('user');await read('queue:risk')
-  expect(panel().querySelector('.composer-mailbox__risk')).toBeNull()
-  await dom.click('[aria-label="Message details"]')
-  expect(panel().textContent).toContain('尚未发送。点击发送只提交这条消息')
+  const detail = record('queue:risk'), body = detail.querySelector('.log-turn__body')!
+  expect(body.textContent).toBe(longText)
+  expect(detail.querySelector('.composer-mailbox__risk')).toBeNull()
+  const cards = detail.querySelectorAll<HTMLDetailsElement>('details.message-delivery-disclosure')
+  expect(cards).toHaveLength(1)
+  const info = cards[0]!
+  expect(body.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(info.querySelector('summary')?.textContent).toContain('排队中')
+  expect(info.querySelector('.message-delivery-disclosure__body')).toBeNull()
+  const sendButton = () => detail.querySelector<HTMLButtonElement>('[aria-label="Send queued message"]')
+  expect(sendButton()?.disabled).toBe(false)
+  await expand(info)
+  expect(info.textContent).toContain('尚未发送。点击发送只提交这条消息')
+  expect(info.textContent).toContain('其他消息继续保留')
+
   const recordedReason = 'Confirmation was not observed\nOriginal diagnostic remains intact.'
   await show({error:recordedReason})
-  const risk = panel().querySelector<HTMLElement>('.message-delivery-failure')!, body = panel().querySelector('.log-turn__body')!
+  const risk = info.querySelector<HTMLElement>('.message-delivery-failure')!
   expect(risk).not.toBeNull()
-  expect(risk.textContent).toContain(recordedReason)
-  expect(risk.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(panel().querySelector('.composer-mailbox__record-facts')!.textContent).toContain(recordedReason)
-  await show({deliverable:false,error:undefined})
-  expect(panel().querySelector('.composer-mailbox__risk')!.textContent).toContain('绑定的 Run 不可用或已改变')
-  expect(panel().textContent).toContain('不会投递到其他 Run')
-  expect(panel().querySelector('[aria-label="Send queued message"]')).toBeNull()
+  expect(body.compareDocumentPosition(risk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(detail.querySelectorAll('details.message-delivery-disclosure')).toHaveLength(1)
+  expect(detail.textContent).not.toContain(recordedReason)
+  const diagnostic = risk.querySelector<HTMLDetailsElement>('details.message-delivery-failure__details')!
+  const summary = diagnostic.querySelector('pre[aria-label="诊断摘要"]')!
+  const original = diagnostic.querySelector('pre[aria-label="完整诊断原文"]')!
+  expect(summary.textContent).toBe('')
+  expect(original.textContent).toBe('')
+  await expand(diagnostic)
+  expect(summary.textContent).toContain('Confirmation was not observed')
+  expect(original.textContent).toBe('')
+  await expand(diagnostic.querySelector<HTMLDetailsElement>('details.message-delivery-failure__original')!)
+  expect(JSON.parse(original.textContent!)).toMatchObject({ error: recordedReason })
+  expect(copy).not.toHaveBeenCalled()
+  await act(async () => diagnostic.querySelector<HTMLButtonElement>('[aria-label="复制完整资料"]')!.click())
+  expect(copy).toHaveBeenCalledExactlyOnceWith(original.textContent)
+
+  await show({deliverable:false,error:undefined}, true)
+  expect(info.textContent).toContain('绑定的 Run 不可用或已改变')
+  expect(info.textContent).toContain('不会投递到其他 Run')
+  expect(info.querySelector('.message-delivery-failure')).toBeNull()
+  expect(sendButton()).toBeNull()
   await show({sending:true,status:'restoring',error:undefined})
-  expect(panel().querySelector<HTMLElement>('.composer-mailbox__risk')!.dataset.kind).toBe('working')
-  expect(panel().querySelector('.composer-mailbox__risk')!.textContent).toContain('正在提交原消息，等待投递确认')
+  expect(info.querySelector('summary')?.textContent).toContain('发送中')
+  expect(info.textContent).toContain('正在提交原消息，等待投递确认')
+  expect(info.querySelector('[role="alert"]')).toBeNull()
+  expect(sendButton()?.disabled).toBe(true)
+  await act(async () => sendButton()!.click())
+  expect(send).not.toHaveBeenCalled()
+  expect(record('queue:risk').querySelector('.log-turn__body')).toBe(body)
 })
 
 it('keeps an authored packet prefix literal in the journal list and reads its complete body through shared Copy', async () => {
@@ -313,29 +386,58 @@ it('reads actual captured and native unknown-author user messages without timeli
 })
 
 it('keeps Archived beside active Pending, preserves unknown cause and locates only the exact confirmed History', async () => {
+  const { control } = composerSession()
+  const key = {kind:'prompt',agentSessionId:control.agentSessionId,expectedRun:control.run,submissionId:'confirmed'} as const
+  const ref = {key,waitGeneration:1}
+  const inputReceipt = {key,ref,status:'admitted',persistence:'confirmed',observation:'closed',admission:null,
+    control:{ref,state:'dispatch-authorized',gateId:'original-gate',at:2}} as const
+  const history: AgentSessionUserMessage = {id:'original',rawId:'original',agentSessionId:key.agentSessionId,author:{kind:'human'},content:'Original confirmed History',
+    contentParts:[{kind:'text',text:'Original confirmed History'}],source:{kind:'captured',submissionId:'original'},
+    publicContent:'confirmed',sourceRecord:{revision:'original-version',
+      record:{hostId:control.hostId,agentSessionId:key.agentSessionId,source:{kind:'captured',recordId:'original'}}}}
   const archive=vi.fn(async()=>{}), send=vi.fn(), queued=[
     {id:'active',text:'Exact active',status:'queued' as const,deliverable:true},
     {id:'unknown',text:'Original possibly input',status:'deferred' as const,deliverable:true,archived:true as const,unconfirmed:true,errorCode:'AGENT_PROMPT_PREPARATION_FAILED',error:'Original transport cause'},
-    {id:'confirmed',text:'Original already input',status:'queued' as const,deliverable:true,archived:true as const}]
-  await dom.render(<SessionMailbox control={composerSession().control} system={system} queued={queued} onArchiveQueued={archive} onSendQueued={send}
-    timeline={{agentSessionId:'agent-1',revision:1,items:[outgoingItem('prompt:confirmed','Original confirmed History')]}} />)
+    {id:key.submissionId,text:'Original already input',status:'queued' as const,deliverable:true,archived:true as const,
+      inputOrigin:{hostId:control.hostId,key},inputReceipt,confirmed:originalInputDeliveryConfirmed(inputReceipt)}]
+  const show = (expectedRun: typeof control.run) => dom.render(<SessionMailbox control={control} system={system} queued={queued}
+    onArchiveQueued={archive} onSendQueued={send} userMessages={[{...history,inputRef:{...key,expectedRun}}]}
+    timeline={{agentSessionId:key.agentSessionId,sourceHostId:control.hostId,revision:1,
+      items:[outgoingItem('prompt:confirmed','Unrelated matching title')]}} />)
+  await show({runId:'another-run'})
   await open();await choose('user');expect(panel().querySelector('[id$="-user-tab"]')!.getAttribute('aria-label')).toBe('Inputs: 1 pending')
   expect([...panel().querySelectorAll<HTMLElement>('li[data-operation-id]')].map(row => row.dataset.operationId)).toEqual(['active','unknown','confirmed'])
   await read('queue:unknown');expect(panel().querySelector('.composer-mailbox__back')).not.toBeNull()
   expect(panel().querySelectorAll('.composer-mailbox__row')).toHaveLength(0)
-  expect(panel().querySelector('.composer-outbox__inline')!.textContent).toContain('此前是否已输入仍待核实')
-  expect(panel().querySelector('.composer-outbox__inline')!.textContent).toContain('Original transport cause')
   const unknown=panel().querySelector<HTMLElement>('li[data-operation-id="unknown"]')!
+  const disclosure = record('queue:unknown').querySelector<HTMLDetailsElement>('details.message-delivery-disclosure')!
+  expect(disclosure.querySelector('summary')?.textContent).toContain('发送结果待核实')
+  expect(disclosure.textContent).not.toContain('Original transport cause')
+  await expand(disclosure)
+  expect(disclosure.textContent).toContain('此前是否已输入仍待核实')
+  expect(disclosure.textContent).toContain('Original transport cause')
+  expect(archive).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
   expect(unknown.querySelector('[aria-label="Send queued message"]')).toBeNull()
+  expect(unknown.querySelector('[aria-label="读取原记录"]')).toBeNull()
   await act(async()=>unknown.querySelector<HTMLButtonElement>('[aria-label="恢复为待发"]')!.click())
   expect(archive).toHaveBeenCalledExactlyOnceWith('unknown','Original possibly input',false);expect(send).not.toHaveBeenCalled()
   await back();await read('queue:confirmed')
-  const confirmed=panel().querySelector<HTMLElement>('li[data-operation-id="confirmed"]')!
+  const previous = record('queue:confirmed')
+  expect(previous.querySelector('[aria-label="读取原记录"]')).toBeNull()
+  expect(previous.querySelector<HTMLButtonElement>('[aria-label="恢复为待发"]')?.disabled).toBe(true)
+  await show(control.run)
+  const confirmed=record('queue:confirmed')
   expect(confirmed.querySelector('.composer-mailbox__risk')).toBeNull()
-  expect(confirmed.textContent).toContain('输入已确认')
+  const accepted = confirmed.querySelector<HTMLDetailsElement>('details.message-delivery-disclosure')!
+  expect(accepted.querySelector('summary')?.textContent).toContain('输入已确认')
+  expect(accepted.textContent).not.toContain('原消息已接收')
+  await expand(accepted)
+  expect(accepted.textContent).toContain('原消息已接收；Agent 后续处理尚未确认')
   expect(confirmed.querySelector<HTMLButtonElement>('[aria-label="恢复为待发"]')!.disabled).toBe(true)
+  await act(async()=>confirmed.querySelector<HTMLButtonElement>('[aria-label="恢复为待发"]')!.click())
   await act(async()=>confirmed.querySelector<HTMLButtonElement>('[aria-label="读取原记录"]')!.click())
-  expect(panel().querySelector('.log-turn__body')!.textContent).toBe('Original confirmed History')
+  expect(record('timeline:original').querySelector('.log-turn__body')!.textContent).toBe('Original confirmed History')
   expect(archive).toHaveBeenCalledTimes(1);expect(send).not.toHaveBeenCalled()
 })
 
