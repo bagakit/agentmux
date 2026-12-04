@@ -297,9 +297,14 @@ export function createHostMotePresence(options: {
         const loop = reading?.status !== 'unconfirmed' && reading?.schedule ? options.schedules.inspectLoop(reading.schedule.loopId) : undefined
         if (loop && (loop.status === 'active' || moteHeartbeatFaultPause(loop)) && !dirty.has(id)) {
           try {
-            const observed = await awaitUntilCancelled(() => exact(loop.hostId).statusAgent(loop.agentSessionId), signal)
-            const ended = observed.run.state !== 'running'
-            if (ended && (loop.status === 'active' || !requiresExplicitResume(observed))) dirty.add(id)
+            const client = exact(loop.hostId)
+            const observed = await awaitUntilCancelled(() => client.observeAgentRun(loop.agentSessionId), signal)
+            // Active exits reconcile below. Only a fault pause needs Core's stop intent here.
+            // The complete observation can already name a new, running binding.
+            const detail = loop.status === 'paused' && observed.state !== 'running'
+              ? await awaitUntilCancelled(() => client.statusAgent(loop.agentSessionId), signal) : undefined
+            const ended = (detail?.run.state ?? observed.state) !== 'running'
+            if (ended && (!detail || !requiresExplicitResume(detail))) dirty.add(id)
             else if (loop.status === 'paused' && !dirty.has(id)) {
               // Only the diagnostic changes. The original pause still owns the outstanding input.
               const issue = ended ? explicitResumeIssue : pausedIssue(loop)
