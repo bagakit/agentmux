@@ -1,3 +1,4 @@
+import type { AgentMuxHostExecutorDescriptor } from '@agentmux/core/executor-contract'
 import { split } from 'shlex'
 import type { AppConfig } from '../../../shared/contracts'
 import type { ExecutorDetectionState, HostExecutorInventoryState } from '../store'
@@ -15,6 +16,13 @@ export function hostExecutorInventoryMatches(inventory: HostExecutorInventorySta
   return Boolean(inventory && sameHostConnectionConfiguration(inventory.input, host))
 }
 
+export function hostExecutorChoice(item: AgentMuxHostExecutorDescriptor): ExecutorChoice {
+  const { executorId: id, label, providerId, command, configRevision: executorRevision, source, terminalOnly, availability, cause } = item
+  return { id, label, providerId, command, source, executorRevision, ...(terminalOnly ? { terminalOnly } : {}),
+    detection: { state: availability === 'available' ? 'ready' : availability === 'missing' ? 'missing' : availability === 'check-failed' ? 'error' : 'idle',
+      ...(cause ? { cause, detail: `${cause.code}: ${cause.message}` } : {}) } }
+}
+
 /** One choice projection. Remote launch metadata always belongs to that target Host. */
 export function executorsForHost(config: AppConfig | null | undefined, hostId: string | undefined,
   detections: Record<string, ExecutorDetectionState>, inventory: HostExecutorInventoryState | undefined, source?: 'host'): ExecutorChoice[] {
@@ -24,11 +32,11 @@ export function executorsForHost(config: AppConfig | null | undefined, hostId: s
     ...(terminalOnly ? { terminalOnly } : {}),
     detection: currentExecutorDetection(detections[executorDetectionKey(host.id, id)], id, { providerId, command, env }, host) }))
   if (!hostExecutorInventoryMatches(inventory, host)) return []
-  return (inventory.result?.executors ?? []).map(item => ({ id: item.executorId, label: item.label, providerId: item.providerId,
-    command: item.command, executorRevision: item.configRevision, ...(item.terminalOnly ? { terminalOnly: item.terminalOnly } : {}), detection: {
-      state: inventory.state === 'error' ? 'error' : inventory.state === 'checking' ? 'checking'
-        : item.availability === 'available' ? 'ready' : item.availability === 'missing' ? 'missing'
-          : item.availability === 'check-failed' ? 'error' : 'idle',
+  return (inventory.result?.executors ?? []).map(item => {
+    const choice = hostExecutorChoice(item)
+    return { ...choice, detection: {
+      ...choice.detection,
+      state: inventory.state === 'error' ? 'error' : inventory.state === 'checking' ? 'checking' : choice.detection!.state,
       input: { executorId: item.executorId, providerId: item.providerId, command: item.command, host },
       ...(item.availability === 'missing' ? { result: {
         input: { executorId: item.executorId, providerId: item.providerId, command: item.command, host },
@@ -36,7 +44,8 @@ export function executorsForHost(config: AppConfig | null | undefined, hostId: s
       } } : {}),
       ...(inventory.detail || item.cause ? { detail: inventory.detail ?? `${item.cause!.code}: ${item.cause!.message}` } : {}),
       ...(inventory.observedAt === undefined ? {} : { observedAt: inventory.observedAt })
-    } }))
+    } }
+  })
 }
 
 /** One default for every new-Agent picker: the remembered choice while usable, then ready, then unconfirmed, in configured order. */
