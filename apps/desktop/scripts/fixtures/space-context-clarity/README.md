@@ -9,7 +9,10 @@ node apps/desktop/scripts/capture-space-context-clarity.mjs
 
 `--mesh-space` operates the real Space rail with controlled Mesh and original Space read replies. It captures the selected original Folder in dark mode and a denied neighboring device at the narrower light width, then removes the active route and checks the original selection after refreshing. The independent live signed-group test verifies authorization and the original Session and Run separately.
 
-The same Mesh capture includes a retained remote Folder under a configured Host.
+The first frame shows the unified [device directory](../../../../../docs/design/behavior/spaces-and-layout.md#space-设备目录)
+before any remote read. Studio Node is found only through Mesh. Studio Mac and
+the publisher Kara share a confirmed Runtime and one section. A retained remote
+Folder uses the original configured Host.
 At 240 and 180 px, compare its Open Folder button with the local one and check
 the scroll range and full path tooltip. The wider rail must fit the project name.
 See [Space machine sections](../../../../../docs/design/presentation/spaces-and-layout.md#跨设备关联项目组).
