@@ -4,7 +4,7 @@ import type { ProjectTerminalIntent } from '../../../shared/project-terminal'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
 import { launcherSourceMatches, type LauncherSourceExecution } from './launcher-source'
 import { fileNavigationSelection, useAppStore } from '../store'
-import { checkpointLauncherState, useLauncherState } from './launcher-state'
+import { checkpointLauncherState, initializeLauncherState, useLauncherState } from './launcher-state'
 import { originalSpaceResource } from './original-space-navigation'
 import { api } from './api'
 
@@ -36,6 +36,9 @@ function sameProject(input: ProjectTerminalIntent, target: SpaceMountRecord, pat
 
 export async function openLauncherTerminal(launcherId: string, target: SpaceMountRecord, path: string) {
   const navigation = fileNavigationSelection(useAppStore.getState())
+  // Read the durable request before minting an ID. An unread overlay could
+  // otherwise replace an original, already-dispatched Shell on hydration.
+  await initializeLauncherState()
   const state = useLauncherState.getState()
   const held = state.drafts[launcherId]?.projectTerminal
   if (held && !sameProject(held, target, path)) throw Error('Return to the original project to check the pending Terminal. Its request is kept.')
