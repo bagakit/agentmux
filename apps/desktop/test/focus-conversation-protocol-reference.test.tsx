@@ -97,7 +97,7 @@ beforeEach(async () => {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id))
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} unobserve() {} })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const height = this.classList.contains('activity-feed') ? 300 : 20
+    const height = this.classList.contains('activity-feed') ? 300 : this.classList.contains('recent-focus__input-list') ? 120 : 20
     return { x: 0, y: 0, top: 0, left: 0, right: 600, bottom: height, width: 600, height, toJSON() {} }
   })
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
