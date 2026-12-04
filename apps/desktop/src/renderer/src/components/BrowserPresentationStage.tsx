@@ -365,18 +365,17 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       lease.current = registered
       registrationFailed = false
       setNotice(null) // A real lease confirms this registration.
-      const writeGeometry = async (bounds: BrowserBounds | null, intentRevision: number | null = null, inputVisible?: boolean) => {
+      const writeGeometry = async (bounds: BrowserBounds | null, inputVisible?: boolean) => {
         const currentGeometry = geometry()
         const visibleInput = inputVisible ?? (currentGeometry.visible && currentGeometry.inputVisible !== false)
         await api.browser.updatePresentation(registered.leaseId, bounds ? { visible: true, bounds, ...(visibleInput === false ? { inputVisible: false } : {}) } : { visible: false })
-        if (bounds && !cancelled) {
-          void media.registered(registered, latest.current.inputSelected, true, () => !cancelled && inputCurrent(registered), intentRevision,
-            () => !cancelled && visibleCurrent(registered)).then(() => {
-            if (!cancelled) setNotice(current => current?.source === 'presentation' ? null : current)
-          }).catch(failure)
-        }
       }
-      synchronizer.current = new LatestBrowserBoundsSynchronizer((bounds, inputVisible) => writeGeometry(bounds, null, inputVisible), failure)
+      synchronizer.current = new LatestBrowserBoundsSynchronizer(writeGeometry, failure, () => {
+        void media.registered(registered, latest.current.inputSelected, true, () => !cancelled && inputCurrent(registered), null,
+          () => !cancelled && visibleCurrent(registered)).then(() => {
+          if (!cancelled) setNotice(current => current?.source === 'presentation' ? null : current)
+        }).catch(failure)
+      })
       observe() // Native geometry stays current while preview capture is pending.
       await media.registered(registered, latest.current.inputSelected, geometry().visible, () => !cancelled && inputCurrent(registered), selectionIntent.current,
         () => !cancelled && visibleCurrent(registered))

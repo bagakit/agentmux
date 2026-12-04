@@ -121,7 +121,7 @@ function sameBounds(left: BrowserBounds | null | undefined, right: BrowserBounds
 /** Owns the Renderer-to-Main geometry hot path for one native Browser surface. */
 export class LatestBrowserBoundsSynchronizer {
   private disposed = false
-  private draining = false
+  private active: { visible: boolean } | undefined
   private pending: BrowserBounds | null | undefined
   private applied: BrowserBounds | null | undefined
   private pendingInputVisible: boolean | undefined
@@ -131,7 +131,8 @@ export class LatestBrowserBoundsSynchronizer {
 
   constructor(
     private readonly apply: (bounds: BrowserBounds | null, inputVisible?: boolean) => Promise<void>,
-    private readonly onError: (error: unknown) => void
+    private readonly onError: (error: unknown) => void,
+    private readonly onVisibleApplied?: () => void
   ) {}
 
   observe(bounds: BrowserBounds | null, inputVisible?: boolean): void {
@@ -140,10 +141,17 @@ export class LatestBrowserBoundsSynchronizer {
     // 答案，只有拿到 null 之后做什么才分头处理——这一侧当作"隐藏"，main 侧抛错。
     this.pending = normalizeBrowserBounds(bounds)
     this.pendingInputVisible = inputVisible
+    // Main applies each lease update synchronously in send order. A page may
+    // already cover the window while its reply is in flight. Serialize resizes
+    // within one visibility state, never across a hide or a return.
+    if (this.active && this.active.visible !== (this.pending !== null)) {
+      this.active = undefined
+      this.applied = undefined
+    }
     void this.drain()
   }
 
-  /** Confirm the latest geometry through this same serial writer, even when unchanged. */
+  /** Confirm the latest geometry, even when unchanged or superseding an older write. */
   confirm(bounds: BrowserBounds | null, inputVisible?: boolean): Promise<void> {
     if (this.disposed) return Promise.reject(new Error('The original geometry consumer has retired.'))
     const confirmed = new Promise<void>((resolve, reject) => this.confirmations.add({ resolve, reject }))
@@ -153,14 +161,16 @@ export class LatestBrowserBoundsSynchronizer {
 
   dispose(): void {
     this.disposed = true
+    this.active = undefined
     this.pending = undefined
     for (const confirmation of [...this.confirmations, ...this.confirming]) confirmation.reject(new Error('The original geometry consumer has retired.'))
     this.confirmations.clear(); this.confirming.clear()
   }
 
   private async drain(): Promise<void> {
-    if (this.draining || this.disposed) return
-    this.draining = true
+    if (this.active || this.disposed) return
+    const writer = { visible: this.pending !== null }
+    this.active = writer
     try {
       while (!this.disposed && this.pending !== undefined) {
         const next = this.pending
@@ -171,14 +181,17 @@ export class LatestBrowserBoundsSynchronizer {
         this.confirmations.clear()
         if (!confirm && sameBounds(this.applied, next) && inputVisible === this.appliedInputVisible) continue
         await this.apply(next, inputVisible)
+        if (this.active !== writer) return
         this.applied = next
         this.appliedInputVisible = inputVisible
+        if (next) this.onVisibleApplied?.()
       }
       if (!this.disposed) {
         for (const confirmation of this.confirming) confirmation.resolve()
         this.confirming.clear()
       }
     } catch (error) {
+      if (this.active !== writer) return
       // A rejected transport may have changed the native surface before its ACK was lost.
       this.applied = undefined; this.appliedInputVisible = undefined
       // A later confirmation is not rejected by an older write that never covered it.
@@ -186,8 +199,10 @@ export class LatestBrowserBoundsSynchronizer {
       this.confirming.clear()
       if (!this.disposed) this.onError(error)
     } finally {
-      this.draining = false
-      if (!this.disposed && this.pending !== undefined) void this.drain()
+      if (this.active === writer) {
+        this.active = undefined
+        if (this.pending !== undefined) void this.drain()
+      }
     }
   }
 }
