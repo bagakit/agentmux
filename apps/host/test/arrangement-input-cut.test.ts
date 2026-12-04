@@ -17,8 +17,8 @@ import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-sto
 import { createGoalRuntime } from '../src/goal-runtime.js'
 const cleanup: Array<()=>Promise<void>>=[]
 afterEach(async()=>{vi.restoreAllMocks();for(const close of cleanup.splice(0).reverse())await close()})
-async function fixture(){
- const h=await rpcOwnerFixture(['recipient']);cleanup.push(h.close)
+async function fixture(ids = ['recipient']){
+ const h=await rpcOwnerFixture(ids);cleanup.push(h.close)
  if(process.env.ARRANGEMENT_TEST_SOURCE_LOADS)process.env.AGENTMUX_TEST_RECEIPT_SOURCE_LOADS=process.env.ARRANGEMENT_TEST_SOURCE_LOADS
  const target={hostId:'local',agentSessionId:'recipient',providerId:'codex',workspacePath:h.root}
  const runtime=createGoalRuntime({clients:h.coreClients,checkIn:async()=>{throw Error('No check-in in fixture')}})
@@ -155,15 +155,48 @@ it('public request and result codecs keep the original epoch and reject rewritte
  const receipt=await f.manager.call('schedule.create',request)
  expect(validateScheduleRpcResult('schedule.create',receipt,request)).toEqual(receipt)
  expect(()=>validateScheduleRpcResult('schedule.create',{...receipt,schedule:{...receipt.schedule,inputEpoch:'wrong'}},request)).toThrow()
- const p={target:f.target,intervalMs:60_000,prompt:'progress',operationId:'codec-progress',inputEpoch}
+ const taskSource={root:f.root,ownerId:'original-feature',readerPath:join(f.root,'reader.sh')}
+ const p={target:f.target,intervalMs:60_000,prompt:'progress',operationId:'codec-progress',inputEpoch,taskSource}
  expect(parseAgentProgressParams('agent.progress.create',p)).toEqual(p)
  const result=await f.manager.callProgress('agent.progress.create',p,{principal:{kind:'user',id:'human'}})
  expect(parseAgentProgressResult('agent.progress.create',result,p)).toEqual(result)
- expect(()=>parseAgentProgressResult('agent.progress.create',{...result,loop:{...result.loop,inputEpoch:'wrong'}},p)).toThrow()
+ const read=(loop:ContinuousProgressLoop)=>parseAgentProgressResult('agent.progress.create',{...result,loop},p)
+ const {inputEpoch:_,...missingEpoch}=result.loop
+ const {taskSource:__,...missingSource}=result.loop
+ expect(result.loop.creationRequestDigest).toBeDefined()
+ expect(()=>read({...result.loop,taskSource:{readerPath:taskSource.readerPath,ownerId:taskSource.ownerId,root:f.root}})).not.toThrow()
+ for(const loop of [missingEpoch,{...result.loop,inputEpoch:'wrong'},missingSource,{...result.loop,taskSource:{...taskSource,ownerId:'other'}}])
+  expect.soft(()=>read(loop)).toThrow(expect.objectContaining({code:'CONTROL_PROTOCOL_ERROR'}))
+})
+it('public progress creation keeps its original request after transfer to another input epoch', async () => {
+  const f = await fixture(['recipient', 'successor']), inputEpoch = await f.cut('original-cut')
+  const { createAutomationAgentOwner } = await import('../src/automation-owner.js')
+  f.manager.setAutomationAgentOwner(createAutomationAgentOwner(() => f.client))
+  const request = { target: f.target, intervalMs: 60_000, prompt: 'Original arrangement', operationId: 'transfer-progress', inputEpoch,
+    taskSource: { root: f.root, ownerId: 'original-feature', readerPath: join(f.root, 'reader.sh') } }
+  const create = (params = request) => f.manager.callProgress('agent.progress.create', params, { principal: { kind: 'user', id: 'human' } })
+  const { loop } = await create()
+  const successorEpoch = await f.cut('successor-cut')
+  expect(successorEpoch).not.toBe(inputEpoch)
+  const transfer = await f.manager.takeoverAutomation({ operationId: 'handoff', sourceSessionId: f.target.agentSessionId,
+    recipientSessionId: 'successor' }, { assertCurrent: async () => {} })
+  expect(transfer?.arrangementIds).toEqual([loop.loopId])
+  const retry = create()
+  await expect(retry).resolves.toMatchObject({ loop: { loopId: loop.loopId } })
+  const receipt = await retry
+  expect(parseAgentProgressResult('agent.progress.create', receipt, request).loop).toMatchObject({
+    loopId: loop.loopId, originalAutomationTarget: f.target, agentSessionId: 'successor', inputEpoch: successorEpoch,
+    creationRequestDigest: loop.creationRequestDigest, taskSource: request.taskSource
+  })
+  const { creationRequestDigest: _, ...unsigned } = receipt.loop
+  expect(() => parseAgentProgressResult('agent.progress.create', { ...receipt, loop: unsigned }, request))
+    .toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  await expect(create({ ...request, inputEpoch: successorEpoch })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(f.sent).toEqual([])
 })
 it.each([undefined,'earlier-cut'])('Goal preparation copies the original savedStart epoch (%s) rather than its later observation',async inputEpoch=>{
  const f=await fixture();await f.cut('later-goal-cut');await f.manager.stop()
- const goal={id:'original-goal',title:'Original goal',description:'Original work',status:'active' as const,sessionIds:['recipient'],assigneeSessionIds:['recipient'],supervisorSessionId:'recipient',alignment:{revision:1,confirmedAt:1,criteria:[{id:'proof',text:'real result'}]}}
+ const goal={id:'original-goal',title:'Original goal',description:'Original work',status:'in_progress' as const,sessionIds:['recipient'],assigneeSessionIds:['recipient'],supervisorSessionId:'recipient',alignment:{revision:1,confirmedAt:1,summary:'Original work',openQuestions:[],criteria:[{id:'proof',text:'real result'}]}}
  const manager=new ContinuousProgressLoopManager(f.store,async()=>{throw Error('No initial dispatch')},()=>100,async(_loop,tickId)=>({session:f.client.agentSession('recipient'),observation:{process:'running',semantic:'idle',readiness:'ready',stale:false},now:100,tickId,inputByte:0,inputOccupied:false}) as never,undefined,{read:async()=>goal,inspectInitial:async()=> 'unconfirmed'})
  cleanup.push(()=>manager.stop())
  const request={...f.target,goalId:goal.id,alignmentRevision:1,intervalMs:60_000,operationId:'goal-birth',prompt:goal.description,...(inputEpoch===undefined?{}:{inputEpoch})}
