@@ -149,28 +149,50 @@ it('failed and unverified input states are visible beside their original bodies 
   })
 })
 
-it('native unavailable keeps submitted original and Retry without implying native acceptance or Run control', async () => {
-  const f = await fixture([], [captured('capture-only', 'submitted original')])
-  await f.store.compareAndSwap(f.session, { ...f.session, nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'native-main' } })
+it('native unavailable keeps submitted original and retries the same source without Run control', async () => {
+  const f = await fixture([raw('recovered', 'recovered original')], [captured('capture-only', 'submitted original')])
+  const unavailable = { ...f.session, nativeHandle: { kind: 'provider' as const, providerId: 'claude', sessionId: 'native-main' } }
+  await f.store.compareAndSwap(f.session, unavailable)
   let error: Error | null = null
   try { await f.client.sessionHistoryPage('private-agent') } catch (cause) { error = cause as Error }
   expect(error).not.toBeNull()
-  const originalOwner = f.client['readSessionHistoryPage']
-  const nativeRead = vi.fn(originalOwner.bind(f.client))
-  f.client['readSessionHistoryPage'] = nativeRead
-  try { await mount(f, async node => {
+  await mount(f, async node => {
+    const retry = '.conversation-reading-retry[aria-label="Retry reading"]:not([disabled])'
+    const button = await rendered<HTMLButtonElement>(node, retry)
     expect(node.textContent).toContain(error!.message)
     expect(disclosure(node)).toBeNull()
     expect(visibleInputs(node)).toHaveLength(1)
     const receipt = node.querySelector('[data-message-id="captured:capture-only"]')!
     expect(receipt.querySelector('.log-turn__body')!.textContent).toBe('submitted original')
-    const button = [...node.querySelectorAll<HTMLButtonElement>('button')].find(n => n.textContent === 'Retry conversation records')!
-    expect(button).toBeDefined()
-    const before = nativeRead.mock.calls.length
+    const reference = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+    const consumer = () => inspectConversationConsumers(reference).consumers[0]!
+    const source = { providerId: 'claude', nativeSessionId: 'native-main' }
+    expect(consumer().accepted!.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['captured'])
+    const openings = () => vi.mocked(api.conversation.readAgentConversation).mock.calls
+      .map(([address]) => address).filter(address => !address.view && !address.cursor)
+    const before = openings().length
     await act(async () => button.click())
-    await vi.waitFor(async () => { await act(async () => { await Promise.resolve() }); expect(nativeRead.mock.calls.length).toBeGreaterThan(before) })
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(openings()[before]).toMatchObject({ ...reference, nativeSource: source })
+      const state = consumer()
+      expect(state).toMatchObject({
+        loading: false, inFlight: false, dirty: false, watch: { bound: true, binding: false, windowId: state.accepted!.id }
+      })
+    })
+    expect(node.textContent).toContain(error!.message)
+    expect(node.querySelector('[data-message-id="captured:capture-only"]')).toBe(receipt)
+    await f.store.compareAndSwap(unavailable, f.session)
+    const second = await rendered<HTMLButtonElement>(node, retry)
+    await act(async () => second.click())
+    const original = await rendered(node, '[data-native-record-id="recovered"] .log-turn__body')
+    expect(original.textContent).toBe('recovered original')
+    expect(openings().slice(before)).toEqual(Array(2).fill(expect.objectContaining({ ...reference, nativeSource: source })))
+    expect(consumer().accepted!.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')).toMatchObject({ checkpoint: { source } })
+    expect(node.textContent).not.toContain(error!.message)
+    expect(node.querySelector('[data-message-id="captured:capture-only"]')).toBe(receipt)
     f.controls.forEach(c => expect(c).not.toHaveBeenCalled())
-  }) } finally { f.client['readSessionHistoryPage'] = originalOwner }
+  })
 })
 
 it('visible captured images read immediately and hidden late bytes are discarded without hiding body', async () => {
