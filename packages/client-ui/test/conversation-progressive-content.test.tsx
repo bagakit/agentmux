@@ -133,15 +133,22 @@ it.each([true, false])('admits one visible body in reading order for following=%
 
 it('retains the exact read Text node and Range after leaving, hiding and appending', async () => {
   await render(); await near([60]); await frame()
+  const top = shell(60).getBoundingClientRect().top
   const original = shell(60).querySelector('strong')!.firstChild!
   const range = document.createRange(); range.selectNodeContents(original)
-  document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(range)
+  await act(async () => { document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(range) })
   await near([60], false); active = false; await render()
   expect(shell(60).querySelector('strong')!.firstChild).toBe(original)
   expect(document.getSelection()!.getRangeAt(0).startContainer).toBe(original)
   active = true; page = { ...page, items: [...page.items, { id: 'record-180', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'Later short reply.' }] }] }; await render()
+  // Scrolling can precede the first visibility delivery after reactivation.
+  await act(async () => host.dispatchEvent(new Event('scroll')))
+  heights.set(59, 300)
+  await act(async () => Sizes.all.at(-1)!.emit())
+  expect(shell(60).getBoundingClientRect().top).toBe(top)
   expect(shell(60).querySelector('strong')!.firstChild).toBe(original)
   expect(document.getSelection()!.getRangeAt(0).startContainer).toBe(original)
+  expect(document.getSelection()!.toString()).toBe('60')
 })
 
 it('copies the full far original before mounting and locates only the exact body', async () => {
@@ -210,7 +217,9 @@ it('keeps a later reading position when a body commits before visibility catches
 it('does no pending work while hidden and ignores disconnected observer callbacks', async () => {
   await render(); await near([60, 61])
   const old = observer()
-  active = false; await render(); await frame()
+  const viewport = vi.fn(() => host)
+  active = false; await render({ viewport, following: () => false, pinToBottom: vi.fn() }); await frame()
+  expect(viewport).not.toHaveBeenCalled()
   expect(parse).toHaveBeenCalledTimes(0)
   await act(async () => old.callback([{ target: body(60), isIntersecting: true }] as IntersectionObserverEntry[], old as unknown as IntersectionObserver))
   await frame(); expect(parse).toHaveBeenCalledTimes(0)
@@ -273,6 +282,33 @@ it('connects the original reading view before measuring any visible candidates',
   await near([60, 61])
   expect(captureAnchor).toHaveBeenCalledTimes(1)
   expect(body(0).dataset.conversationBodyPresented).toBe('false')
+})
+
+it.each([2, 48])('keeps the declared reading position without measuring %i unrelated ancestors', async depth => {
+  await act(async () => root.unmount())
+  const measure = vi.fn((height: number) => height)
+  let container = host
+  for (let i = 0; i < depth; i++) {
+    container = container.appendChild(document.createElement('div'))
+    // The outer wrapper clips overflowing content. Only the host owns scrolling.
+    Object.defineProperties(container, { clientHeight: { get: () => measure(400) }, scrollHeight: { get: () => measure(i ? 400 : 900) } })
+  }
+  root = createRoot(container)
+  page = { ...page, items: page.items.slice(0, 70) }
+  await render()
+  const original = shell(60)
+  await render()
+  expect.soft(measure.mock.calls.length).toBe(0)
+  expect(observer().options?.root === host).toBe(true)
+  await near([60]); await frame()
+  await act(async () => host.dispatchEvent(new Event('scroll')))
+  heights.set(59, 300)
+  await act(async () => Sizes.all[0]!.emit())
+  expect(shell(60)).toBe(original)
+  expect(original.getBoundingClientRect().top).toBe(0)
+  expect(host.scrollTop).toBe(6200)
+  active = false; await render()
+  expect(measure).not.toHaveBeenCalled()
 })
 
 it('measures only nearby shells during ordinary scrolling and keeps far work pending', async () => {

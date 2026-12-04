@@ -201,12 +201,12 @@ it('shares a candidate projection while rechecking the actual Range before rende
 
 it('retains the visible reading anchor without a selection when the candidate evicts it', async () => {
   const initial = frame(page(item('visible'), item('later')))
-  await draw(initial)
-  Object.defineProperties(host, { clientHeight: { configurable: true, value: 300 }, scrollHeight: { configurable: true, value: 900 } })
+  const readingGeometry = { viewport: () => host, following: () => false, pinToBottom: vi.fn() }
   host.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300)
+  await draw(initial, { readingGeometry })
   const visible = host.querySelector<HTMLElement>('[data-native-record-id="visible"]')!
   visible.getBoundingClientRect = () => new DOMRect(0, 30, 400, 120)
-  await draw(frame(page(item('later'))))
+  await draw(frame(page(item('later'))), { readingGeometry })
   expect(visible.isConnected).toBe(true); expect(host.querySelector('[data-native-record-id="visible"]')).toBe(visible)
   // Moving the reader away permits the current candidate; no automatic read is issued.
   visible.getBoundingClientRect = () => new DOMRect(0, -400, 400, 120)
@@ -241,8 +241,8 @@ it.each(['crossing', 'unknown-intersection'])('retains actual selected records f
 
 it('does no frame or geometry work for ordinary scrolling while watching selection release', async () => {
   const controller = { current: null }, released = vi.fn()
+  host.setAttribute('data-workbench-reading-scroll', '')
   await draw(frame(page(item('visible'))), { presentation: { controller, pending: false, watchSelection: true, onRelease: released } })
-  Object.defineProperties(host, { clientHeight: { configurable: true, value: 300 }, scrollHeight: { configurable: true, value: 900 } })
   const projected = vi.spyOn(sequenceModule, 'projectConversationRecordSequence')
   const viewportRect = vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 300))
   const recordRect = vi.spyOn(host.querySelector<HTMLElement>('[data-native-record-id="visible"]')!, 'getBoundingClientRect')
@@ -347,8 +347,8 @@ it('compares committed canonical revisions without hashing 300 unrelated origina
 })
 
 it('protects a visible process record even when its offscreen parent group remains mounted', async () => {
+  host.setAttribute('data-workbench-reading-scroll', '')
   await draw(frame(page(item('offscreen', 'activity'), item('visible-step', 'activity'))))
-  Object.defineProperties(host, { clientHeight: { configurable: true, value: 300 }, scrollHeight: { configurable: true, value: 900 } })
   host.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300)
   host.querySelector<HTMLElement>('.conversation-record-process')!.getBoundingClientRect = () => new DOMRect(0, -600, 400, 900)
   host.querySelector<HTMLElement>('[data-native-record-id="offscreen"]')!.getBoundingClientRect = () => new DOMRect(0, -500, 400, 100)
