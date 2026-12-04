@@ -16,7 +16,7 @@ import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystem
 import { useAgentAttentionNotifications } from '../src/renderer/src/hooks/useAgentAttentionNotifications'
 import { useConversationReactions } from '../src/renderer/src/lib/conversation-reactions'
 import { createSessionServiceNoticeSelector } from '../src/renderer/src/lib/session-service-notices'
-import { nextAgentStatusDecayDelayMs } from '../src/renderer/src/lib/agent-status-decay'
+import { nextAgentStatusDecayDelayMs, useAgentStatusDecay } from '../src/renderer/src/lib/agent-status-decay'
 import { serviceNoticeFingerprint, type ServiceNoticeItem } from '../src/renderer/src/lib/use-service-notices'
 import { replaceSessionPresentation, sessionPresentationById } from '../src/renderer/src/lib/session-presentation'
 import { createWorkbenchTab, documentKey, type WorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
@@ -546,6 +546,21 @@ it.each([1, 32, 100])('keeps global notices quiet on committed timeline and prev
   expect(bell.getAttribute('aria-label')).not.toBe(previous)
 })
 
+// Hooks publish status first. ACP and transcript updates publish the Session first.
+async function pairedNoticeStatus(source: 'acp' | 'native-hook' | 'native-transcript', state: 'working' | 'waiting' | 'error',
+  observedAt: number, revision: number) {
+  const { providerId, executorId, hostId, workspacePath, control: { run, agentSessionId } } = composerSession('unrelated')
+  const failure = state === 'error' ? { failure: { code: 'AGENT_MODEL_OVERLOADED' as const, message: 'Original request failed',
+    nativeTurnId: 'original-turn', recovery: 'Retry later.' } } : {}
+  const status = { type: 'agent-status' as const, agentSessionId, state, ...failure, evidence: { source, observedAt, run } }
+  const snapshot = { type: 'agent-session' as const, session: { kind: 'agent' as const, agentSessionId, providerId, executorId,
+    hostId, workspacePath, run, retiredRuns: [], createdAt: 1, updatedAt: observedAt,
+    semanticStatus: { state, source, observedAt, ...failure, stateEnteredAt: observedAt, currentActivityRevision: revision, evidenceRevision: revision } } }
+  for (const event of source === 'native-hook' ? [status, snapshot] : [snapshot, status]) {
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId, event }))
+  }
+}
+
 it.each([1, 32, 100])('keeps unchanged global inbox on fresh status transitions alongside %i peer notices', async count => {
   const reads = countPeerStatusReads(count, true)
   const stringify = JSON.stringify
@@ -572,7 +587,68 @@ it.each([1, 32, 100])('keeps unchanged global inbox on fresh status transitions 
     expect(useAppStore.getState().sessions.at(-1)?.status.state).toBe('waiting')
     expect(bell.getAttribute('aria-label')).toBe(label)
     expect(measured).toEqual({ commits: 0, peerReads: 0, signatureChars: 0 })
+    for (const [source, revision] of [['acp', 2], ['native-hook', 4]] as const) {
+      await pairedNoticeStatus(source, 'working', now + revision, revision - 1)
+      const baseline = reads()
+      reset(); commitCount = 0; signatureChars = 0
+      await pairedNoticeStatus(source, 'waiting', now + revision + 1, revision)
+      const paired = { commits: commitCount, peerReads: reads() - baseline, signatureChars }
+      sample('notice-paired-' + source, count, paired)
+      expect(useAppStore.getState().sessions.at(-1)).toMatchObject({
+        status: { state: 'waiting' }, semanticStatus: { source, state: 'waiting', currentActivityRevision: revision } })
+      expect(bell.getAttribute('aria-label')).toBe(label)
+      expect(paired).toEqual({ commits: 0, peerReads: 0, signatureChars: 0 })
+    }
   } finally { spy.mockRestore() }
+})
+
+it('updates the original notice from a paired Session even when its display stays disconnected', async () => {
+  fixture(1)
+  const now = Date.now(), selectSession = vi.fn()
+  useAppStore.setState({ selectSession })
+  await pairedNoticeStatus('native-transcript', 'working', now, 1)
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
+    type: 'connection-state', state: 'lost', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
+    evidence: { source: 'agentmux', observedAt: now + 1 } } }))
+  const disconnected = useAppStore.getState().sessions.at(-1)!.status
+  expect(disconnected.state).toBe('disconnected')
+  await dom.render(<GlobalSystemNotices />)
+  await toggleNotificationCenter(dom.container, 'open')
+  const key = JSON.stringify(['local', 'unrelated', 'provider-request'])
+  const row = () => currentNotificationRows(dom.container).find(item => item.dataset.noticeId === key)
+  expect(row()).toBeUndefined()
+  await pairedNoticeStatus('native-transcript', 'error', now + 2, 2)
+  expect(useAppStore.getState().sessions.at(-1)!.status).toBe(disconnected)
+  expect(row()?.dataset.unread).toBe('true')
+  await act(async () => row()!.querySelector<HTMLButtonElement>('.notification-item__action')!.click())
+  expect(selectSession).toHaveBeenCalledWith('unrelated')
+  await pairedNoticeStatus('native-transcript', 'working', now + 3, 3)
+  await toggleNotificationCenter(dom.container, 'open')
+  expect(row()).toBeUndefined()
+})
+
+it('expires a silent paired notice on the window clock without another Store event', async () => {
+  function Clock() { useAgentStatusDecay(); return null }
+  fixture(1)
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    await pairedNoticeStatus('native-hook', 'waiting', Date.now(), 1)
+    await dom.render(<><Clock /><GlobalSystemNotices /></>)
+    await toggleNotificationCenter(dom.container, 'open')
+    const key = JSON.stringify(['local', 'unrelated', 'activity-observation'])
+    const row = () => currentNotificationRows(dom.container).find(item => item.dataset.noticeId === key)
+    const advance = (ms: number) => act(async () => { vi.advanceTimersByTime(ms) })
+    await advance(1)
+    await pairedNoticeStatus('native-hook', 'working', Date.now(), 2)
+    const delay = msUntilSemanticStatusStale(useAppStore.getState().sessions.at(-1)!.status, Date.now())
+    expect(delay).toBeGreaterThan(1)
+    await advance(1)
+    await pairedNoticeStatus('native-hook', 'working', Date.now(), 3)
+    await advance(delay - 1)
+    expect(row()).toBeUndefined()
+    await advance(1)
+    expect(row()?.textContent).toContain('Activity signal expired')
+  } finally { vi.useRealTimers() }
 })
 
 it('keeps a read notice until its original cause changes, then opens the correct Session', async () => {
