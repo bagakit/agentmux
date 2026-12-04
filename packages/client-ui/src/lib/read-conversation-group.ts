@@ -1,5 +1,6 @@
 import { CONVERSATION_MAX_READ_BYTES, type ConversationProcessGroup, type ConversationRef, type ConversationItemRef, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import type { ConversationRecord } from './conversation-records.js'
+import { releaseConversationWindow } from './conversation-view-custody.js'
 import { readConversationFrame } from './read-conversation-frame.js'
 import type { ConversationViewClient } from './use-conversation-view.js'
 
@@ -22,15 +23,22 @@ export type RegisterConversationGroup = (group: AcceptedConversationGroup) => ()
 
 export function conversationGroupReader(client: ConversationViewClient, { hostId, agentSessionId }: ConversationRef): ConversationGroupReader {
   const reference = { hostId, agentSessionId }
-  let lease: string | undefined, closed = false
-  const release = (view: string) => { void client.releaseConversationView({ ...reference, view }).catch(() => {}) }
+  let lease: { id: string; token: string } | undefined, closed = false
+  const release = () => {
+    if (lease) releaseConversationWindow(client, reference, lease.token)
+  }
   async function read(input: { cursor: string } | { view: string; record: ConversationItemRef }, limit: number, signal: AbortSignal) {
     const { snapshot } = await readConversationFrame(async continuation => {
       signal.throwIfAborted()
       const page = await client.readAgentConversation({ ...reference, processDetails: 'deferred', ...(continuation ? { cursor: continuation } : input),
         limit, maxBytes: CONVERSATION_MAX_READ_BYTES }, { signal })
-      const token = page.window.view ?? page.window.replay
-      if (closed) { if (token) release(token) } else if (token) lease = token
+      // A first reply can arrive after close. A later page of the same
+      // window cannot acquire a second lease, even if its token changed.
+      const { id, view, replay } = page.window
+      if (!closed || lease?.id !== id) {
+        lease = { id, token: view ?? replay }
+        if (closed) release()
+      }
       signal.throwIfAborted()
       return page
     })
@@ -40,8 +48,8 @@ export function conversationGroupReader(client: ConversationViewClient, { hostId
     read: (cursor, signal) => read({ cursor }, 24, signal),
     locate: (view, record, signal) => read({ view, record }, 1, signal),
     close() {
+      if (!closed) release()
       closed = true
-      if (lease) { release(lease); lease = undefined }
     }
   }
 }
