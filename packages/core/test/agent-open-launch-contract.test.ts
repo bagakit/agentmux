@@ -52,6 +52,8 @@ test.each([true, false])('the public Hosted creation codec carries both notes an
   await expect(rpc.call('agent.open.describe',{expectedRuntimeId:'another-Source'})).rejects.toMatchObject({code:'RUNTIME_OWNER_MISMATCH'})
   const open = {operationId:'unassembled-open',content:{kind:'new-agent' as const,executorId:provider.id,agentMuxNote:'caller note'},destination:{spaceId:'source-space',zoneId:'source-zone',newTab:true as const},focus:false}
   await expect(rpc.call('agent.open',open)).rejects.toMatchObject({code:'AGENT_OPEN_CONTRACT_UNCONFIRMED'})
+  await expect(rpc.call('agent.open', { ...open, content: { kind: 'new-agent', executorId: provider.id, executorRevision: 'chosen' } }))
+    .rejects.toMatchObject({ code: 'AGENT_OPEN_CONTRACT_UNCONFIRMED' })
   expect(forward).not.toHaveBeenCalled();expect(start).not.toHaveBeenCalled()
   await expect(rpc.call('agent.open',{...open,content:{kind:'new-agent',executorId:provider.id,prompt:'original legacy prompt'}})).rejects.toMatchObject({code:'FIXTURE_LEGACY_FORWARD'})
   expect(forward).toHaveBeenCalledTimes(1)

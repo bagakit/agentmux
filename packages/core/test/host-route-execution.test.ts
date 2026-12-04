@@ -76,12 +76,14 @@ test('the ordinary Agent open CLI retains its exact adopted chain into the origi
   const root = await mkdtemp(join(tmpdir(), 'amux-cli-route-'))
   try {
     const file = join(root, 'original-route.json'); await writeFile(file, JSON.stringify(route))
-    const target = ['agent', 'open', '--executor', 'selected', '--agent-host', 'D-over-C', '--agent-runtime', 'D', '--agent-route', file, '--space', 'B-space', '--zone', 'B-zone', '--new-tab', '--operation-id', 'original-CID']
+    const target = ['agent', 'open', '--executor', 'selected', '--executor-revision', 'chosen', '--agent-host', 'D-over-C', '--agent-runtime', 'D', '--agent-route', file, '--space', 'B-space', '--zone', 'B-zone', '--new-tab', '--operation-id', 'original-CID']
     const invocation = await parseAgentMuxCliInvocation(target)
     const request = rpcControlRequest('agent.open', invocation.params)
     expect(request).toMatchObject({ operation: 'agent.open', requestId: 'original-CID', content: {
-      kind: 'new-agent', agentTarget: { hostId: 'D-over-C', runtimeId: 'D', adoptedRoute: route }
+      kind: 'new-agent', executorRevision: 'chosen', agentTarget: { hostId: 'D-over-C', runtimeId: 'D', adoptedRoute: route }
     } })
+    await expect(parseAgentMuxCliInvocation(['agent', 'open', '--session', 'saved', '--executor-revision', 'chosen', '--zone', 'B-zone', '--new-tab']))
+      .rejects.toThrow('--executor-revision')
     await expect(parseAgentMuxCliInvocation(['agent', 'open', '--executor', 'selected', '--agent-route', file, '--zone', 'B-zone', '--new-tab'])).rejects.toThrow('--agent-route requires')
   } finally { await rm(root, { recursive: true, force: true }) }
 })

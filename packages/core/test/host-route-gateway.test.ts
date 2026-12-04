@@ -581,13 +581,15 @@ test('an actual spatial parent binds the complete caller launch contribution and
   let retained: HostRouteExecutionAuthorization | undefined
   f.intercept.set('B',async (_method,_params,context) => {
     retained = await f.b.gateway.authorizeExecution(input,context)
+    await expect(f.b.gateway.authorizeExecution({ ...input, agent: { ...input.agent, executorRevision: 'replacement' } }, context))
+      .rejects.toMatchObject({ code: 'HOST_ROUTE_DERIVATION_MISMATCH' })
     await expect(f.b.gateway.authorizeExecution({...input,agent:{...input.agent,agentMuxNote:'changed'}},context)).rejects.toMatchObject({code:'HOST_ROUTE_DERIVATION_MISMATCH'})
     return {admitted:true}
   })
-  const request = {operationId:'launch-CID',content:{kind:'new-agent' as const,executorId:'selected',agentTarget:{hostId:'D-over-C',runtimeId:f.d.identity.runtimeId,adoptedRoute:f.route},prompt:'  task\n',...launch},destination:{spaceId:'B-space',zoneId:'B-zone',newTab:true as const},focus:false}
+  const request = {operationId:'launch-CID',content:{kind:'new-agent' as const,executorId:'selected',executorRevision:input.agent.executorRevision,agentTarget:{hostId:'D-over-C',runtimeId:f.d.identity.runtimeId,adoptedRoute:f.route},prompt:'  task\n',...launch},destination:{spaceId:'B-space',zoneId:'B-zone',newTab:true as const},focus:false}
   await routedAgentMuxRpc(a.rpc,'B',parentRoute).call('agent.open',request)
   expect(retained!.scope.kind).toBe('execution')
-  expect(retained!.parent!.statement.operation).toMatchObject({kind:'spatial',launchDigest:agentCreationIntentDigest(launch)})
+  expect(retained!.parent!.statement.operation).toMatchObject({kind:'spatial',executorRevision:input.agent.executorRevision,launchDigest:agentCreationIntentDigest(launch)})
   const child = {...input.agent,toolExecution:{bindingId:input.bindingId,resourceHostId:input.resourceHostId,resourceRuntimeId:input.resourceRuntimeId,workspacePath:input.resourceWorkspacePath}}
   const sdk = executionRouteRpc(f.b.gateway,f.route,retained!)
   await sdk.call('runtime.invoke',{...f.call.params,invocation:{method:'createHostAgentWithDelivery',args:[child]}})
