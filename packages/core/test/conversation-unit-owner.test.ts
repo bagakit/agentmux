@@ -1,10 +1,41 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
-import { consumeConversationWindowPage, parseConversationReadPageForWindow, parseConversationUnitsForPage } from '../src/conversation.js'
+import { consumeConversationWindowPage, conversationWindowSnapshotBytes, parseConversationReadPageForWindow, parseConversationUnitsForPage } from '../src/conversation.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import * as stream from '../src/conversation-stream.js'
 
 const closes: Array<() => Promise<unknown>> = []
 afterEach(async () => { try { for (const close of closes.splice(0).reverse()) await close() } finally { vi.restoreAllMocks() } })
+
+it('accounts for every UTF-8 JSON occurrence without serializing owned units or outline groups again', async () => {
+  const f = await nativeHistoryFixture('claude', '')
+  closes.push(f.close)
+  const agentSessionId = f.session.agentSessionId
+  const input = { hostId: 'local', agentSessionId, processDetails: 'outline' as const }
+  for (const kind of ['assistant_message', 'tool_call', 'tool_call'] as const) {
+    const time = kind === 'assistant_message' ? 1 : 2
+    await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+      id: crypto.randomUUID(), agentSessionId, kind, source: 'agentmux', status: 'complete', title: '工具 🪜', createdAt: time, updatedAt: time,
+      ...(kind === 'tool_call' ? { toolInput: 'tool' } : { content: '正文🧪\n"\\'.repeat(300) })
+    } })
+  }
+  const page = await settledConversationOpening(request => f.client.readAgentConversation(request), input)
+  const result = consumeConversationWindowPage(page)
+  if (result.kind !== 'complete') throw Error('Expected original outline')
+  const frame = result.snapshot
+  expect(frame.units).toHaveLength(1)
+  expect(frame.outline?.map(row => row.kind)).toEqual(['group', 'unit'])
+  const expected = Buffer.byteLength(JSON.stringify(frame))
+  const encoded = vi.spyOn(TextEncoder.prototype, 'encode')
+  expect(conversationWindowSnapshotBytes(frame)).toBe(expected)
+  const measured = encoded.mock.calls.reduce((total, [text]) => total + Buffer.byteLength(text!), 0)
+  expect(measured).toBe(Buffer.byteLength(JSON.stringify({ ...frame, units: [], outline: [] })))
+  encoded.mockRestore()
+  const copy = structuredClone(frame)
+  expect(conversationWindowSnapshotBytes(copy)).toBe(expected)
+  copy.units[0]!.event.id += '🧪'
+  expect(conversationWindowSnapshotBytes(copy)).toBe(expected + 8)
+})
 
 it('reuses only exact immutable page items and independently validates copied, raw and foreign units', async () => {
   const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'original', sessionId: 'native-main', message: { role: 'user', content: 'Original contribution' } }]))
