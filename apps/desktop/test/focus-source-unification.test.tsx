@@ -12,6 +12,7 @@ vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () =
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ session }: { session: { id: string; control: { run: { runId: string } } } }) => createElement('div', { 'data-fixture-original-terminal': session.id, 'data-native-run': session.control.run.runId }) }))
 import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
+import { MeshSpaceConnections } from '../src/main/mesh-space-connections'
 import { AgentMuxControlServer, AgentMuxError, connectAgentMuxRpc } from '@agentmux/core'
 import { CONVERSATION_MAX_WINDOW_RECORDS } from '@agentmux/core/conversation'
 import { decodeHostedValue } from '../../../packages/core/src/hosted-value'
@@ -80,7 +81,7 @@ function MainFocusFixture({ navigate, regionOnly = false }: { navigate: (id: str
 /** Real original Core/Space and scoped Unix→Main→IPC→Preload→Renderer.
  * Native process state is the existing source fixture leaf. No unified hook,
  * Context, lane, card, filter, menu or preview implementation is mocked. */
-async function fixture(options: { foreign?: boolean; unavailable?: boolean; nativeUnavailable?: boolean; metadataUnknown?: boolean; sourceOnly?: boolean; legacyNoAdmission?: boolean; multiple?: boolean; missing?: boolean; unconfirmed?: boolean; staleRun?: boolean; unobservedRun?: boolean; largeHistory?: boolean; historyImage?: boolean; originalSkills?: boolean; unmountedKind?: 'folder' | 'topic' | 'mote'; occurrence?: 'none' | 'two'; separateLocalRuntime?: boolean } = {}) {
+async function fixture(options: { pairedOnly?: boolean; foreign?: boolean; unavailable?: boolean; nativeUnavailable?: boolean; metadataUnknown?: boolean; sourceOnly?: boolean; legacyNoAdmission?: boolean; multiple?: boolean; missing?: boolean; unconfirmed?: boolean; staleRun?: boolean; unobservedRun?: boolean; largeHistory?: boolean; historyImage?: boolean; originalSkills?: boolean; unmountedKind?: 'folder' | 'topic' | 'mote'; occurrence?: 'none' | 'two'; separateLocalRuntime?: boolean } = {}) {
   // Happy DOM has no layout. This source scene shows all its cards. Deliver
   // actual intersections at the browser boundary, after the placement commits.
   const originalObserver = window.IntersectionObserver
@@ -164,6 +165,18 @@ async function fixture(options: { foreign?: boolean; unavailable?: boolean; nati
     { id: 'source-route', carrier: { forwardRpc: original.b.rpc.call.bind(original.b.rpc), subscribeRpc: original.b.rpc.subscribe.bind(original.b.rpc) } },
     { id: 'original-d-route', carrier: { forwardRpc: original.d.rpc.call.bind(original.d.rpc), subscribeRpc: original.d.rpc.subscribe.bind(original.d.rpc) } }
   ], config)
+  const usePairedDevice = () => {
+    const runtimeId = original.b.owner.runtimeId
+    const offline = async () => { throw new AgentMuxError('Original SSH unavailable', 'CONTROL_TIMEOUT') }
+    const route = main.routes.get('source-route')!
+    Object.assign(route, { config: { ...config.hosts[1], runtimeId }, client: { forwardRpc: offline, subscribeRpc: offline } })
+    const meshSpace = new MeshSpaceConnections(async () => { throw Error('No group') }, async () =>
+      connectAgentMuxRpc({ endpoint: { transport: 'unix', path: original.b.server.path } }))
+    cleanup.push(() => meshSpace.dispose())
+    Object.assign(main.runtime, { meshSpace, savedDeviceRoutes: async (id: string) =>
+      id === runtimeId ? [{ url: 'https://bound.invalid/', offer: { serverId: 'original' } }] : [] })
+  }
+  if (options.pairedOnly) usePairedDevice()
   // Preload sends cancellation without blocking the UI. Let Main finish releasing
   // each original conversation view before dismantling its private RPC carrier.
   const opened = vi.spyOn(main.runtime, 'openMountedSpaceMember')
@@ -261,7 +274,7 @@ async function fixture(options: { foreign?: boolean; unavailable?: boolean; nati
   const navigate = vi.fn()
   await dom.render(<MainFocusFixture navigate={navigate} />)
   const settle = async (count: number) => { await vi.waitFor(async () => { await act(async () => {}); expect(useAppStore.getState().mountedSpaceObservations[spaceMountKey(target.reference)]?.snapshot).toBeDefined(); const members = Object.keys(useAppStore.getState().mountedSpaceSessions[spaceMountKey(target.reference)]?.members ?? {}); if (options.unconfirmed) expect(members.length).toBeGreaterThan(0); else expect(members).toHaveLength(1); expect(cards()).toHaveLength(count) }, { timeout: 10000 }) }
-  return { ...original, owner, session, admitted, main, config, target, key: spaceMountKey(target.reference), member, navigate, settle, local, remote, sessionsRead, membershipComplete, missingRead, beginOriginalCheck, finishOriginalCheck,
+  return { ...original, owner, session, admitted, main, config, usePairedDevice, target, key: spaceMountKey(target.reference), member, navigate, settle, local, remote, sessionsRead, membershipComplete, missingRead, beginOriginalCheck, finishOriginalCheck,
     emitMetadataError: () => { for (const [listener, key] of sessionListeners) if (key === spaceMountKey(target.reference)) listener({ type: 'error', error: { code: 'ORIGINAL_METADATA_READER_UNAVAILABLE', message: 'The original metadata stream is unavailable; the independent member remains healthy.' } }) },
     emitUnknownMetadata: () => {
       const state = useAppStore.getState(), key = spaceMountKey(target.reference), snapshot = state.mountedSpaceObservations[key]!.snapshot!
@@ -292,8 +305,8 @@ async function chooseFilter(kind: 'project' | 'state' | 'type', text: string) {
   await act(async () => option!.click())
 }
 
-it.each(['mote', 'topic', 'folder'] as const)('reads a saved %s affiliation and opens the exact unmounted original through Focus', async kind => {
-  const f = await fixture({ unmountedKind: kind })
+it.each(['mote', 'topic', 'folder', 'paired-only folder'] as const)('reads a saved %s affiliation and opens the exact unmounted original through Focus', async kind => {
+  const f = await fixture(kind === 'paired-only folder' ? { unmountedKind: 'folder', pairedOnly: true } : { unmountedKind: kind })
   const title = kind === 'mote' ? 'Original Mote' : kind === 'topic' ? 'Original Topic' : 'B project'
   await vi.waitFor(() => {
     const card = cardWith('Existing remote result')
@@ -494,6 +507,30 @@ it('does not focus a late original location after the user changes Focus view', 
   await act(async () => release())
   await vi.waitFor(() => expect(returned).toBe(true))
   expect(useAppStore.getState().workbenchSpaceSelection).toBe(selection)
+  expect(useAppStore.getState().mountedSpaceInputs).toEqual({})
+})
+
+it('reopens a lost original reader over the paired device and ignores late host events', async () => {
+  const f = await fixture({ unmountedKind: 'folder' })
+  const watch = vi.mocked(api.spaceMounts.watch)
+  await vi.waitFor(() => expect(watch).toHaveBeenCalledTimes(1))
+  await watch.mock.results[0]!.value
+  const oldReader = watch.mock.calls[0]![1]
+  const primary = f.main.routes.get(f.target.hostId)!.client
+  f.usePairedDevice()
+  expect(f.main.routes.get(f.target.hostId)!.client).not.toBe(primary)
+  const subscriptions = vi.mocked(api.spaceMounts.sessions).mock.calls.length
+  await act(async () => oldReader({ type: 'error', error: { code: 'CONTROL_UNAVAILABLE', message: 'lost carrier' } }))
+  await vi.waitFor(() => expect(watch).toHaveBeenCalledTimes(2))
+  await watch.mock.results[1]!.value
+  expect(api.spaceMounts.sessions).toHaveBeenCalledTimes(subscriptions)
+  oldReader({ type: 'error', error: { code: 'CONTROL_UNAVAILABLE', message: 'stale reader error' } })
+  const before = (await f.b.spatial.read())!
+  await act(async () => { await f.b.spatial.commit({ expectedRevision: before.revision, graph: { ...before.graph,
+    spaces: before.graph.spaces.map(space => space.spaceId === f.reference.spaceId ? { ...space, name: 'Still original' } : space) } }) })
+  await vi.waitFor(() => expect(cardWith('Existing remote result').closest('.focus-project-lanes__row')?.textContent).toContain('Still original'))
+  expect(dom.container.textContent).not.toContain('stale reader error')
+  expect(watch).toHaveBeenCalledTimes(2)
   expect(useAppStore.getState().mountedSpaceInputs).toEqual({})
 })
 

@@ -16,6 +16,7 @@
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
     "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs",
     "focus-derive-recipient": "apps/desktop/test/focus-group-discussion.test.tsx",
+    "focus-original-reader": "apps/desktop/test/focus-source-unification.test.tsx",
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
     "focus-history-window": "apps/desktop/test/focus-history-search.test.tsx",
     "focus-agent-navigation": "apps/desktop/test/focus-agent-navigation.test.tsx",
@@ -287,6 +288,7 @@
       "mote-thread-split",
       "mote-check-receipt",
       "mote-profile-entry",
+      "focus-original-reader",
       "focus-consumer-cost",
       "focus-derive-recipient",
       "focus-history-window",
@@ -656,5 +658,5 @@
       "project-terminal-recovery"
     ]
   },
-  "revision": "cb1fed37276892ef825ecdccd6293ca299583427663df7d5296bd5cab5304fed"
+  "revision": "a618dc9eb74eda0c5fffab49aac6ef51a39d59267336d41cbd25c1d1992da95a"
 }
