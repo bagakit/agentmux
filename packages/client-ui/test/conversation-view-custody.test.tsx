@@ -539,6 +539,168 @@ it.each(['before reply', 'during continuation', 'after continuation commit'])('s
   } finally { entering.release(); install.release(); deliver.release(); slow.release(); delayedReceipt?.release() }
 })
 
+it.each([
+  ['captured', 'read first'], ['captured', 'watch first'], ['native', 'read first'], ['native', 'watch first'],
+  ['captured', 'late ACK'], ['native', 'late ACK'],
+  ['captured', 'late wake'], ['native', 'late wake'],
+] as const)('receives a second %s original during watch opening while its peer is slow (%s)', async (fast, order) => {
+  const { f, idle, parked } = await parkedReader(), { agentSessionId } = f.ref
+  const append = (id: string, time: number) => fast === 'native' ? f.appendNative(id) :
+    f.client['persistAndPublishTimeline']({ type: 'append', agentSessionId, item: {
+      id, agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
+      content: id, status: 'complete', createdAt: time, updatedAt: time } }, { source: 'agentmux', observedAt: time }, 'local')
+  await append('parked-original', 2)
+  const slow = gate(), subscribed = gate(), reply = gate(), binding = gate(), deliver = gate()
+  let slowReads = 0, more: boolean | undefined
+  const waitForPeer = async () => { slowReads++; await slow.promise }
+  if (fast === 'captured') {
+    const provider = f.client.providers.get('claude'), read = provider.readConversationChanges!.bind(provider)
+    vi.spyOn(provider, 'readConversationChanges').mockImplementation(async context => { await waitForPeer(); return read(context) })
+  } else {
+    const read = f.store[readCapturedProcessHistory].bind(f.store)
+    vi.spyOn(f.store, readCapturedProcessHistory).mockImplementation(async (...args) => {
+      if (args[1]?.afterSequence !== undefined) await waitForPeer()
+      return read(...args)
+    })
+  }
+  const read = f.client.readConversationChanges.bind(f.client), observe = f.client.observeConversation.bind(f.client)
+  vi.spyOn(f.client, 'observeConversation').mockImplementationOnce(async (...args) => {
+    const handle = await observe(...args)
+    subscribed.release(); await binding.promise
+    return handle
+  })
+  const samples: boolean[] = []
+  const changes = vi.spyOn(f.client, 'readConversationChanges').mockImplementation(async (...args) => {
+    if (args[0].refreshSources) samples.push(f.view().inspect().watch.bound)
+    await subscribed.promise
+    const page = await read(...args)
+    if (more === undefined) { more = page.more; await reply.promise }
+    else await deliver.promise
+    return page
+  })
+  try {
+    await f.render()
+    await until(() => slowReads > 0 && more !== undefined)
+    expect(more).toBe(true)
+    if (order === 'late wake') {
+      await act(async () => reply.release())
+      await until(() => changes.mock.calls.length >= 2)
+    }
+    const before = f.view().inspect().watch.invalidations
+    await act(async () => { await append('during-opening', 3) })
+    await until(() => f.view().inspect().watch.invalidations > before)
+    await act(async () => (order === 'watch first' ? binding : reply).release())
+    if (order === 'late ACK' || order === 'late wake') {
+      await until(() => changes.mock.calls.length >= 2)
+      expect(f.view().inspect().watch).toMatchObject({ bound: false, binding: true })
+    }
+    await act(async () => (order === 'watch first' ? reply : binding).release())
+    await until(() => f.view().inspect().watch.bound)
+    deliver.release()
+    await until(() => changes.mock.calls.length >= 2)
+    if (order === 'late wake') expect(changes.mock.calls[1]![0].refreshSources).toBe(true)
+    else expect(changes.mock.calls[1]![0].source?.kind).toBe(fast)
+    await until(() => Boolean(f.host.textContent?.includes('during-opening')))
+    expect(slowReads).toBe(1)
+    slow.release()
+    await until(idle)
+    expect(f.view().snapshot!.window.id).toBe(parked.window.id)
+    expect(f.view().error).toBeNull()
+    const reading = f.view().reading!
+    const originals = fast === 'native' ? reading.historyPage!.items : reading.captured.items
+    for (const id of ['parked-original', 'during-opening']) {
+      expect(originals.filter(item => item.id === id)).toHaveLength(1)
+      expect(f.host.textContent).toContain(id)
+    }
+    expect(samples).toEqual(order === 'late wake' ? [false, true] : [true])
+    expect(slowReads).toBeLessThanOrEqual(2)
+  } finally { slow.release(); subscribed.release(); reply.release(); binding.release(); deliver.release() }
+})
+
+it.each(['read first', 'watch first', 'notified', 'held', 'left'] as const)('closes only the parked read/watch gap before the next timer (%s)', async order => {
+  const { f, parked } = await parkedReader(), { agentSessionId } = f.ref
+  const append = (id: string, time: number) => f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id, agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
+    content: id, status: 'complete', createdAt: time, updatedAt: time } })
+  await append('While parked', 2)
+  const read = f.client.readConversationChanges.bind(f.client), observe = f.client.observeConversation.bind(f.client)
+  const reply = gate(), subscribe = gate(), binding = gate(), catchUp = gate()
+  let pageReady = false, watchReady = false
+  const changes = vi.spyOn(f.client, 'readConversationChanges').mockImplementationOnce(async (...args) => {
+    const page = await read(...args)
+    pageReady = true; await reply.promise
+    return page
+  }).mockImplementationOnce(async (...args) => { await catchUp.promise; return read(...args) })
+  const watch = vi.spyOn(f.client, 'observeConversation').mockImplementationOnce(async (...args) => {
+    await subscribe.promise
+    const handle = await observe(...args)
+    watchReady = true; await binding.promise
+    return handle
+  })
+  const source = parked.scope.sources.find(value => value.kind === 'captured')!
+  const notify = () => act(async () => {
+    for (let i = 0; i < 100; i++) watch.mock.calls[0]![1]({ ...f.ref, sourceHostId: parked.sourceHostId, source, kind: 'invalidated' })
+  })
+  try {
+    f.hold(order === 'held')
+    await f.render()
+    await until(() => pageReady && watch.mock.calls.length === 1)
+    expect(watch.mock.calls[0]![0].view).toBe(parked.window.view)
+    expect(changes.mock.calls[0]![0].checkpoint).toEqual(parked.window.checkpoint)
+    // No notification can cover a write after the page but before subscription.
+    await append('During handoff', 3)
+    subscribe.release()
+    await until(() => watchReady)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const wake = { ...f.ref, sourceHostId: parked.sourceHostId, source, kind: 'invalidated' as const }
+    for (const key of ['agentSessionId', 'hostId', 'sourceHostId']) watch.mock.calls[0]![1]({ ...wake, [key]: 'other' })
+    expect(f.view().inspect().dirty).toBe(false)
+    const watchFirst = order === 'watch first' || order === 'notified'
+    await act(async () => (watchFirst ? binding : reply).release())
+    expect(changes).toHaveBeenCalledTimes(1)
+    if (order === 'left') await f.render(false)
+    if (order === 'notified') await notify()
+    await act(async () => (watchFirst ? reply : binding).release())
+    if (order === 'notified') {
+      expect(changes).toHaveBeenCalledTimes(1)
+      await act(async () => vi.runOnlyPendingTimersAsync())
+      expect(changes.mock.calls[1]![0].source).toEqual(source)
+    }
+    if (order === 'held' || order === 'left') {
+      await act(async () => vi.runOnlyPendingTimersAsync())
+      expect(changes).toHaveBeenCalledTimes(1)
+      if (order === 'left') return
+      expect(f.view().snapshot).toBe(parked)
+      expect(f.view().held).toBe(true)
+      f.hold(false)
+      await act(async () => f.view().acceptHeld())
+    }
+    expect(changes).toHaveBeenCalledTimes(2)
+    expect(f.host.textContent).toContain('While parked')
+    expect(changes.mock.calls[1]![0].checkpoint).toEqual(f.view().snapshot!.window.checkpoint)
+    vi.useRealTimers()
+    catchUp.release()
+    await until(() => !f.view().inspect().inFlight && !f.view().inspect().dirty)
+    expect(f.view().error).toBeNull()
+    expect(f.view().reading!.captured.items.map(item => item.id)).toContain('During handoff')
+    expect(f.host.textContent).toContain('During handoff')
+    expect(f.view().snapshot!.window.id).toBe(parked.window.id)
+    changes.mockClear()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await notify()
+    expect(f.view().inspect().watch.invalidations).toBeGreaterThanOrEqual(100)
+    expect(changes).not.toHaveBeenCalled()
+    await act(async () => vi.runOnlyPendingTimersAsync())
+    expect(changes).toHaveBeenCalledTimes(1)
+    expect(changes.mock.calls[0]![0].source).toEqual(source)
+    vi.useRealTimers()
+    await until(() => !f.view().inspect().inFlight && !f.view().inspect().dirty)
+  } finally {
+    vi.useRealTimers()
+    reply.release(); subscribe.release(); binding.release(); catchUp.release()
+  }
+})
+
 it.each(['cancelling a held location', 'superseding a pending watch with a failed selection'] as const)('resumes an interrupted change on the original view after %s', async interruption => {
   const f = await fixture(); await f.render()
   await until(() => {
