@@ -8599,8 +8599,8 @@ export class AgentMuxClient {
       if (original?.admission?.inputKey && !isDeepStrictEqual(original.admission.inputKey, key)) throw new AgentMuxError('The input key names another original producer.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       if (original?.nativeSource && !finalPromptNativeResult(original.nativeResult) && nativeAckTurnId(original)) {
         try {
-          const session = await this.store.readMetadata(key.agentSessionId)
-          const result = session && promptNativeResult(original, session)
+          const session = await this.readSessionObservationMetadata(key.agentSessionId)
+          const result = session && promptNativeResult(original, this.requireLocalMetadata(key.agentSessionId, session))
           if (result && finalPromptNativeResult(result)) {
             const next = { ...original, nativeResult: result }
             await this.store.settlePromptAdmission(original, next); return next
