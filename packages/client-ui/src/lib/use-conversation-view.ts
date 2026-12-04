@@ -143,9 +143,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const inputProjection = options.inputProjection
   const retainLatest = options.retainLatest
   const [state, setState] = useState<ViewState>(empty)
-  const snapshot = state.snapshot && reference && state.snapshot.hostId === reference.hostId && state.snapshot.agentSessionId === reference.agentSessionId ? state.snapshot : null
   const custody = useMemo(createConversationViewCustody, [])
-  const frameSources = useRef(new WeakMap<ConversationWindowSnapshot, { client: ConversationViewClient; reference: ConversationRef }>())
+  const frameSources = useRef(new WeakMap<ConversationWindowSnapshot, { client: ConversationViewClient; reference: ConversationRef; key: string }>())
+  const belongsHere = (frame: ConversationWindowSnapshot | null) => frame && frameSources.current.get(frame)?.key === key
+  const snapshot = belongsHere(state.snapshot) ? state.snapshot : null
   const holdFrame = useCallback((frame: ConversationWindowSnapshot) => {
     // Complete frames are registered at assembly, before they can reach presentation.
     const source = frameSources.current.get(frame)!
@@ -214,7 +215,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       note, flush, retireFirstViewWatch, intent: 0, attempt: null as ReadAttempt | null, diagnosticWatchId: null as string | null }
     owner.current = current
     note({ phase: 'consumer-started' })
-    setState(value => value.snapshot?.hostId === reference.hostId && value.snapshot.agentSessionId === reference.agentSessionId
+    setState(value => belongsHere(value.snapshot)
       ? { ...value, ...(!sameReader ? { error: null, errorOperation: null } : {}), loading: true, operation: parked ? 'resume' : 'latest', sourceRead: null } : { ...empty(), loading: true, operation: 'latest' })
     const signal = current.controller.signal
     const alive = () => owner.current === current && !signal.aborted
@@ -733,7 +734,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           let more = false
           if (preparedLatest) {
             complete = preparedLatest
-            frameSources.current.set(complete, { client, reference: ref })
+            frameSources.current.set(complete, { client, reference: ref, key })
           }
           while (!complete) {
             let result: Awaited<ReturnType<typeof readFrame>>
@@ -771,12 +772,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
             let openingCursor = originalFrame ? reopenedEpochCursor(originalFrame, result.snapshot) : undefined
             if (readOptions.sourceSupplement || kind === 'reopen' && prior && failedOpening(prior)) {
               openingCursor = sourceOpeningCursor(result.snapshot)
-            } else if (kind === 'latest' && (prior || latestOfAcceptedSource)) {
+            } else if (kind === 'latest' && (prior || committed.current.snapshot || latestOfAcceptedSource)) {
               // Keep the displayed frame through an empty source opening. A settled empty source can replace it.
               openingCursor ??= firstContentCursor(result.snapshot)
             }
             if (openingCursor) { sourceCursor = openingCursor; continue }
-            complete = result.snapshot; frameSources.current.set(complete, { client, reference: ref })
+            complete = result.snapshot; frameSources.current.set(complete, { client, reference: ref, key })
             more = recovery === 'replay' && kind === 'changes' || 'more' in page && Boolean(page.more)
             break
           }
