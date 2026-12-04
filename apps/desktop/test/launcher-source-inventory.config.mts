@@ -25,9 +25,9 @@ export default { ...base, cacheDir: resolve(root, '.tmp/launcher-source-inventor
         if (source.split(from).length !== 2) throw Error('Missing or ambiguous launcher mutation')
         code = source.replace(from, to)
       } else if (mutation === 'expose-local-tools') {
-        const original = 'sourceUnavailable={sourceUnavailable}'
+        const original = 'projectTools={projectTools}'
         if (source.split(original).length !== 2) throw Error('Launcher tools must resolve once')
-        code = source.replace(original, 'sourceUnavailable={undefined}')
+        code = source.replace(original, 'projectTools={{ warmTerminal: true, browser: true, note: true, mote: true }}')
       } else if (mutation) {
         const from = 'sourceMode ? sourceLauncher.inventoryState !== \'ready\' :'
         if (!source.includes(from)) throw Error('Original inventory mutation anchor missing')

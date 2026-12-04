@@ -363,16 +363,10 @@ it('only a successful empty original catalogue shows no configuration and never 
 
 it('real ordinary Launcher uses selected D declarations and the complete Source request; unknown retains both names and Check never replays', async () => {
   const f = await routedLauncher(), before = useAppStore.getState()
-  expect(dom.container.querySelector('.launcher-utility')).toBeNull()
+  expect(dom.container.querySelector('.launcher-utility[data-section="terminal"]')).not.toBeNull()
+  expect(useAppStore.getState().prewarmTerminal).not.toHaveBeenCalled()
   expect(dom.container.querySelector('.launcher-mote__actions')).toBeNull()
   expect(dom.container.textContent).not.toContain('Original Source utility unavailable')
-  const compatibility = dom.container.querySelector<HTMLDetailsElement>('.launcher-compatibility')!
-  const actions = dom.container.querySelector('.launch-surface__footer')!
-  expect(compatibility).not.toBeNull()
-  expect(compatibility.open).toBe(false)
-  expect(actions.compareDocumentPosition(compatibility) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  await act(async () => compatibility.querySelector('summary')!.click())
-  expect(compatibility.textContent).toContain('checked during Launch preparation')
   expect(f.opens).toHaveLength(0)
   expect(useAppStore.getState().agentComposerDrafts['original-slot']).toBe('  original task\n')
   expect(f.methods.filter(call => call.method === 'route.executors').map(call => call.params)).toEqual([

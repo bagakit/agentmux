@@ -248,9 +248,9 @@ app.whenReady().then(async () => {
     window.setContentSize(1340, 760)
     await click('[aria-label="New work"]')
     await waitFor(first('.launcher-environment__device') + '?.textContent.includes("Studio Node")')
-    await waitFor(first('.launcher-compatibility') + ' != null')
+    await waitFor(first('.launcher-utility[data-section="terminal"]') + ' != null')
     assert.equal(await evaluate(nodes('.workspace-zones-panel') + '.length'), 0)
-    assert.equal(await evaluate(nodes('.launcher-utility') + '.length'), 0)
+    assert.equal(await evaluate(nodes('.launcher-utility[data-section="terminal"]') + '.length'), 1)
     for (const [width, theme] of [[1340, 'dark'], [1010, 'light']]) {
       window.setContentSize(width, 760)
       await evaluate('window.spaceContextFixture.theme(' + JSON.stringify(theme) + ')')
