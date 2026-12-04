@@ -135,6 +135,30 @@ it('preserves an unacknowledged Terminal through a directory mismatch and resume
   expect(launcher.useLauncherState.getState().drafts.pending).toEqual({ browser: 'kept', note: 'unsaved', projectTerminal: undefined })
 })
 
+it('reads the saved operation before minting a request and never overwrites an unread Shell', async () => {
+  const { target, intent, transport, create, run } = await fixture()
+  const rpc = vi.spyOn(api.spaceMounts, 'call').mockImplementation(transport.api.call)
+  vi.spyOn(launcher, 'checkpointLauncherState').mockResolvedValue()
+  await transport.api.call('projectTerminal', intent)
+  useAppStore.setState({ config: composerConfig, mountedSpaceInputs: {}, mountedSpaceObservations: {},
+    tabs: {}, layouts: {}, workbenchSpaceSelection: null })
+  launcher.useLauncherState.setState({ drafts: {} })
+  vi.spyOn(launcher, 'initializeLauncherState')
+    .mockRejectedValueOnce(Error('Unread Launcher'))
+    .mockImplementationOnce(async () => {
+      launcher.useLauncherState.setState({ drafts: { saved: { browser: '', note: '', projectTerminal: intent } } })
+    })
+  const open = () => openLauncherTerminal('saved', target, intent.workspacePath)
+  await expect(open()).rejects.toThrow('Unread Launcher')
+  expect(launcher.useLauncherState.getState().drafts.saved).toBeUndefined()
+  expect(rpc).not.toHaveBeenCalled()
+  await open()
+  expect(rpc.mock.calls[0]).toEqual(['projectTerminal', intent])
+  expect(create).toHaveBeenCalledOnce()
+  expect(Object.values(useAppStore.getState().tabs).some(tab =>
+    Object.values(tab.regions).some(region => region.source?.runId === run.runId))).toBe(true)
+})
+
 it('the projected Launcher opens the original shell without warming a local session or consuming the draft', async () => {
   const { intent, target, transport, create, run, b } = await fixture()
   vi.spyOn(api.spaceMounts, 'call').mockImplementation(transport.api.call)
