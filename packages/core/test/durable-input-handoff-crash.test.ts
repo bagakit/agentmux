@@ -2,6 +2,8 @@ import { once } from 'node:events'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { promptMessageId } from '../src/agent-message-identity.js'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 const cleanup: Array<() => Promise<unknown>> = []
@@ -41,7 +43,9 @@ it.each(['gate', 'effect'] as const)('real owner crash after %s preserves the or
   const inputs = async () => (await readFile(output, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error })).split('\n').filter(Boolean).map(line => JSON.parse(line).text)
   await until(inputs, list => list.length === 1, 'one original real PTY input')
   await client.rejoinAgentInputWaiting({ ref: original.ref })
-  expect(await inputs()).toEqual([text])
+  const wire = renderHumanMessage(promptMessageId(key), text)
+  expect((await client.inspectAgentPromptSubmission(key))?.admission?.intent?.prompt).toBe(wire)
+  expect(await inputs()).toEqual([wire])
   const calls = (await readFile(join(state, 'effect-calls.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
   expect(calls).toHaveLength(1)
   expect((await client.inspectAgentInput({ key }))!.ref).toEqual(original.ref)
