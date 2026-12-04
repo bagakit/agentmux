@@ -61,9 +61,10 @@ export function sourceConversationPort(surface: SpaceMountReadingSurface, agentS
       }
       try {
         const opening = await surface.call('conversationWatch', { ...(input.view ? { view: input.view } : {}) }, options?.signal)
-        readerId = opening.readerId; observations.set(readerId, listener)
-        if (options?.signal?.aborted || lifetime.aborted) dispose()
-        else { options?.signal?.addEventListener('abort', dispose, { once: true }); lifetime.addEventListener('abort', dispose, { once: true }) }
+        readerId = opening.readerId
+        options?.signal?.throwIfAborted(); lifetime.throwIfAborted()
+        observations.set(readerId, listener)
+        options?.signal?.addEventListener('abort', dispose, { once: true }); lifetime.addEventListener('abort', dispose, { once: true })
         return { ...opening, closed: closed.signal, dispose }
       } catch (cause) { dispose(); throw cause }
     }
@@ -80,6 +81,7 @@ export async function readSourceConversationRecap(port: ConversationReadApi, age
       const page = await port.readAgentConversation({ hostId: 'local', agentSessionId, background: true, limit: 3, maxBytes: 64 * 1024, processDetails: 'deferred',
         ...(cursor ? { cursor } : {}) }, { signal })
       view = page.window.view ?? page.window.replay ?? view
+      signal.throwIfAborted()
       const consumed = consumeConversationWindowPage(page, pending)
       if (consumed.kind === 'complete') {
         const opening = consumed.snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')

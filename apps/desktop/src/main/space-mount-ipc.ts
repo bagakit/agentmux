@@ -204,7 +204,7 @@ export function registerSpaceMountIpc(ports: {
     if (!surface) throw new Error('This original member view is closed. Its Session and input are retained.')
     const original = method as keyof SpaceMountMemberMethods
     const result = await surface.call(original, fields(value, memberFields[original]) as SpaceMountMemberMethods[typeof original]['input'], signal)
-    if (spaceMountMemberCallHasReceipt(original)) { originalResult = result; obtained = true }
+    if (spaceMountMemberCallHasReceipt(original, result)) { originalResult = result; obtained = true }
     return result
     }) } catch (cause) { if (obtained) return originalResult; throw cause }
   }))

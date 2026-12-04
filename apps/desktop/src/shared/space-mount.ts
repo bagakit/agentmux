@@ -123,8 +123,14 @@ export type SpaceMountSessionTarget = { hostId: string; target: import('@agentmu
 export type SpaceMountMemberRoute = { hostId: string; target: import('@agentmux/core/space-member').SpaceMemberRoute }
 export type SpaceMountMemberIdentity = { id: string; hostId: string }
 export type SpaceMountInputImageRetention = { upload: import('@agentmux/core/files').FileUploadIdentity; observation: 'confirmed' | 'unavailable'; issue?: { code?: string; message: string } }
-/** Keep an obtained effect receipt separate from the lifetime of its reply reader. */
-export function spaceMountMemberCallHasReceipt(method: string): boolean {
+/** An obtained effect or resource receipt must reach its owner even after
+ * cancellation. The reader takes custody before deciding whether to present. */
+export function spaceMountMemberCallHasReceipt(method: string, result: SpaceMountMemberMethods[keyof SpaceMountMemberMethods]['result']): boolean {
+  if (method === 'conversationWatch') return Boolean((result as SpaceMountMemberMethods['conversationWatch']['result']).readerId)
+  if (method === 'conversationRead' || method === 'conversationChanges') {
+    const page = result as SpaceMountMemberMethods['conversationRead']['result']
+    return page.update !== 'unchanged' && Boolean(page.window?.view ?? page.window?.replay)
+  }
   return method === 'write' || method === 'paste' || method === 'resize' || method === 'retainImage' || isSpaceMemberNativeWrite(method)
 }
 export type SpaceMountMemberEvent =

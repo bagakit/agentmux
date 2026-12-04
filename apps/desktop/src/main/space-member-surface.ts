@@ -214,7 +214,7 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     if (sessionOnly ? method !== 'skills' && !(SPACE_MEMBER_NATIVE_SESSION_CALLS as readonly string[]).includes(method)
       : readingOnly && !method.startsWith('conversation') && !['history', 'historyResource', 'inputMailbox', 'skills', 'inputEpoch', 'agent.progress.list', ...SPACE_MEMBER_NATIVE_MAIL_CALLS].includes(method)) throw new AgentMuxError('This original surface does not grant that purpose. Its Agent and input are retained.', 'CONTROL_PERMISSION_DENIED')
     const result = await actions[method](value, requestSignal)
-    if (!spaceMountMemberCallHasReceipt(method)) requestSignal?.throwIfAborted()
+    if (!spaceMountMemberCallHasReceipt(method, result)) requestSignal?.throwIfAborted()
     return result
   }, start: () => { if (!readingOnly) void client.connect().then(refresh).catch(report) }, dispose }
 }

@@ -15,7 +15,7 @@ export function createRendererSpaceMount(preload: SpaceMountPreloadApi): SpaceMo
       return { initial: result.initial, dispose: result.dispose, call: async (method, input, requestSignal) => {
         requestSignal?.throwIfAborted()
         const reply = await result.call(method, input, cancellation(requestSignal))
-        if (!spaceMountMemberCallHasReceipt(method)) requestSignal?.throwIfAborted()
+        if (!spaceMountMemberCallHasReceipt(method, reply)) requestSignal?.throwIfAborted()
         return reply
       } }
     } catch (error) { await result.dispose(); throw error }
