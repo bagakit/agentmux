@@ -445,10 +445,10 @@ it.each([
 ] as const)('the Source %s observation keeps its structured cause and precise presentation', async (availability, code, label) => {
   const f = await routedLauncher(undefined, true, { availability, cause: { code, message: 'Original Host cause' } })
   if (availability === 'missing') {
-    const unavailable = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.startsWith('Unavailable'))!
-    expect(unavailable).toBeDefined(); await act(async () => unavailable.click())
-    expect(dom.container.querySelector('.launcher-unavailable-agents')?.textContent).toContain(label)
-    expect(dom.container.querySelector('.launcher-unavailable-agents')?.textContent).not.toContain('Not found')
+    const selected = dom.container.querySelector('[data-executor-id="same-executor"]')!
+    expect(selected.getAttribute('aria-pressed')).toBe('true')
+    expect(selected.querySelector('[data-state="missing"]')?.getAttribute('aria-label')).toBe(label)
+    expect(dom.container.querySelector('.source-availability')?.textContent).not.toContain('Choose another Agent')
   } else {
     const selected = dom.container.querySelector<HTMLButtonElement>('[data-executor-id="same-executor"]')!
     expect(selected.disabled).toBe(false)
