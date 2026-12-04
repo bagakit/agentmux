@@ -4,12 +4,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { homedir } from 'node:os'
 import { appendFileSync } from 'node:fs'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import type { AppWindowTarget } from '@agentmux/core/control'
 import { PROMPT_REACTION_STARTERS } from '@agentmux/core/prompt-reaction'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { agentTimelineAppendPreview, applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { newNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
+import { WorkbenchRegionOwners } from '../src/renderer/src/components/WorkbenchRegionOwners'
 import { WorkbenchCloseRequests } from '../src/renderer/src/hooks/useWorkbenchTabsClose'
 import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
 import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
@@ -23,6 +25,8 @@ import { createWorkbenchTab, documentKey, type WorkbenchTab, type BrowserWorkben
 import * as tabPresentation from '../src/renderer/src/lib/workbench-tab-presentation'
 import { SurfaceMemoryBudgetProvider, type SurfaceMemoryBudgetState } from '../src/renderer/src/lib/surface-memory-budget-coordinator'
 import type { BrowserControlConfirmation } from '../src/renderer/src/lib/workbench-presentation'
+import { originalWorkbenchHost, placeWorkbenchWindow, registerWorkbenchDocument, workbenchWindowPlacement } from '../src/renderer/src/lib/workbench-window-registry'
+import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import type { BrowserSnapshot } from '../src/shared/contracts'
 import { sessionNameMetadataKey } from '../src/renderer/src/lib/session-name-metadata'
 import { api } from '../src/renderer/src/lib/api'
@@ -841,8 +845,8 @@ function ResourceContextWorkbench() {
 const resourceRegion = (id: string) => dom.container.querySelector<HTMLElement>(`[data-workbench-region-id="${id}"]`)!
 const resourceAddress = (id: string) => resourceRegion(id).querySelector<HTMLInputElement>('input[aria-label="Browser address"]')!
 const settleResources = async () => act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve() })
-function resourceContextFixture(count: number) {
-  const sessions = ['resource-affected', 'resource-unrelated'].map(id => composerSession(id))
+function resourceContextFixture(count: number, peers = 1) {
+  const sessions = ['resource-affected', 'resource-unrelated', ...Array.from({ length: peers - 1 }, (_, i) => `resource-peer-${i}`)].map(id => composerSession(id))
   const tabs: Record<string, WorkbenchTab> = Object.fromEntries(sessions.map(session => {
     const tab = createWorkbenchTab(session.id, { kind: 'agent', phase: 'attached', workspaceId: 'workspace', regionId: `region-${session.id}`, sessionId: session.id })
     return [tab.id, tab]
@@ -912,7 +916,7 @@ function resourceBrowserSnapshot(value: BrowserWorkbenchSurface): BrowserSnapsho
     error: value.error, driving: value.driving, appLinkPrompt: value.appLinkPrompt }
 }
 
-it('keeps unrelated resource-context bodies quiet while original Workbench facts and controls remain live', async () => {
+function resourceContextApi() {
   vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   const source = (reference: { agentSessionId: string }) => ({ providerId: 'codex', nativeSessionId: `source-${reference.agentSessionId}` })
@@ -928,6 +932,117 @@ it('keeps unrelated resource-context bodies quiet while original Workbench facts
   vi.spyOn(api.browser, 'cancelElementSelection').mockResolvedValue(undefined)
   const release = vi.spyOn(api.browser, 'release').mockImplementation(async (browserId, navigationId) => ({ browserId, navigationId, status: 'released', reasons: [] }))
   const restore = vi.spyOn(api.browser, 'restore').mockImplementation(async () => resourceBrowserSnapshot(currentResourceBrowser()))
+  return { release, restore }
+}
+
+it.each([1, 32])('keeps %i retained Panes and Composers quiet across another Browser Region window change', async peers => {
+  resourceContextApi()
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 60, 640, 320))
+  vi.spyOn(api.browser, 'activatePresentation').mockResolvedValue({ outcome: 'selected' })
+  const render = (windowTargets: { windowId: string; target: AppWindowTarget }[] = []) =>
+    dom.render(<WorkbenchRegionOwners><WorkspaceWorkbench workspaceId="workspace" windowTargets={windowTargets} /></WorkbenchRegionOwners>)
+  const original = resourceContextFixture(2, peers)
+  const commits = vi.spyOn(rendererPerformance, 'commit'), checks = vi.spyOn(rendererPerformance, 'check')
+  await render()
+  await act(async () => { await vi.dynamicImportSettled() })
+  const unrelated = useAppStore.getState().sessions.filter(session => session.id !== 'resource-unrelated')
+  for (const session of unrelated) await dom.click(`button[data-workbench-tab-id="${session.id}"]`)
+  await dom.click('button[data-workbench-tab-id="resource-unrelated"]')
+  await act(async () => useAppStore.getState().setViewMode('resource-unrelated', 'activity', { focus: false }))
+  await settleResources()
+  await vi.waitFor(() => expect(document.querySelector('[data-native-editor-substitute]')).not.toBeNull())
+  expect(unrelated).toHaveLength(peers)
+  for (const session of unrelated) expect(resourceRegion('region-' + session.id).querySelector('.agent-input-stack')).not.toBeNull()
+  expect(commits).toHaveBeenCalledWith('composer', false)
+  const regionId = original.browserIds[0]!, address = resourceAddress(regionId)
+  expect(address).not.toBeNull()
+  const target = { kind: 'region' as const, displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'resource-other-1', regionId }
+  // Keep happy-dom's first adoptNode from making the host document non-configurable.
+  const host = originalWorkbenchHost(target)!.host
+  Object.defineProperty(host, 'ownerDocument', { configurable: true, value: host.ownerDocument })
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  const destination = frame.contentDocument!.createElement('div')
+  destination.id = 'browser-destination'
+  frame.contentDocument!.body.append(destination)
+  const identity = { windowId: 'browser-child', documentGeneration: 'browser-document' }
+  const move = async (away: boolean, original: AppWindowTarget = target) => {
+    let moving!: Promise<void>
+    await act(() => { moving = placeWorkbenchWindow(original, away ? { destination, window: identity } : null) })
+    await act(async () => moving)
+  }
+  const stable = { fileIds: original.fileIds, browserIds: [] }
+  const saved = preserveResourceWorkface(stable)
+  let release: (() => void) | undefined
+  const observe = async (phase: string, action: () => Promise<void>) => {
+    commits.mockClear(); checks.mockClear()
+    resourceProbe.counts[phase] = {}
+    resourceProbe.phase = phase
+    try { await action(); await settleResources() } finally { resourceProbe.phase = '' }
+    const row = resourceProbe.counts[phase]!
+    const count = (kind: string) => unrelated.reduce((n, session) => n + (row[`${kind}:render:region-${session.id}`] ?? 0), 0)
+    const cost = { wrappers: count('wrapper'), bodies: count('body'), panes: count('session'),
+      paneCommits: commits.mock.calls.filter(([kind, visible]) => kind === 'sessionPane' && !visible).length,
+      composerCommits: commits.mock.calls.filter(([kind, visible]) => kind === 'composer' && !visible).length,
+      selectorChanges: checks.mock.calls.filter(([, visible, changed]) => !visible && changed).length }
+    sample('window-presentation', peers, { phase, cost })
+    expect.soft(cost, phase).toEqual({ wrappers: 0, bodies: 0, panes: 0, paneCommits: 0, composerCommits: 0, selectorChanges: 0 })
+    unchangedResourceWorkface(stable, saved)
+  }
+  try {
+    await observe('document', async () => { await act(() => { release = registerWorkbenchDocument(destination.ownerDocument, identity) }) })
+    await observe('target', () => render([{ windowId: identity.windowId, target }]))
+    await observe('move', () => move(true))
+    expect(destination.contains(address)).toBe(true)
+    expect(host.ownerDocument).toBe(destination.ownerDocument)
+    expect(workbenchWindowPlacement(target)?.window).toEqual(identity)
+    const { kind: _kind, ...location } = target
+    const presentationId = destination.querySelector('[data-native-browser-stage]')?.getAttribute('data-browser-presentation-id')
+    expect(presentationId).toBeTruthy()
+    await vi.waitFor(() => expect(api.browser.registerPresentation).toHaveBeenCalledWith(expect.objectContaining({
+      browserId: currentResourceBrowser().id, window: identity, geometry: expect.objectContaining({ visible: true }),
+      occurrence: expect.objectContaining({ location, presentationId })
+    })))
+    await observe('return', () => move(false))
+    expect(api.browser.removePresentation).toHaveBeenCalledWith(`original-${presentationId}`)
+    expect(host.ownerDocument).toBe(document)
+    expect(resourceAddress(regionId)).toBe(address)
+    await observe('close', () => render())
+    const agent = { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'resource-affected' }
+    const borrowed: AppWindowTarget = peers === 1 ? { kind: 'tab', ...agent } : { kind: 'region', ...agent, regionId: 'region-resource-affected' }
+    const agentHost = originalWorkbenchHost(borrowed)!.host
+    Object.defineProperty(agentHost, 'ownerDocument', { configurable: true, value: agentHost.ownerDocument })
+    const input = agentHost.querySelector('.agent-input-stack')!
+    const renderWindows = (browser: boolean) => render([
+      { windowId: identity.windowId, target: { ...borrowed } }, ...(browser ? [{ windowId: 'another-browser-window', target }] : [])
+    ])
+    await renderWindows(false)
+    try {
+      await move(true, borrowed)
+      expect(destination.contains(input)).toBe(true)
+      await observe('borrowed-open', () => renderWindows(true))
+      await observe('borrowed-close', () => renderWindows(false))
+      expect(workbenchWindowPlacement(borrowed)?.window).toEqual(identity)
+      expect(destination.contains(input)).toBe(true)
+    } finally {
+      if (workbenchWindowPlacement(borrowed)) await move(false, borrowed)
+    }
+    await render()
+    expect(resourceRegion('region-resource-affected').querySelector('.agent-input-stack')).toBe(input)
+    await act(async () => useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: {
+      ...resourceBrowserSnapshot(currentResourceBrowser()), url: 'https://example.test/returned', navigationId: 'returned'
+    } }))
+    expect(resourceAddress(regionId).value).toBe('https://example.test/returned')
+  } finally {
+    if (workbenchWindowPlacement(target) && originalWorkbenchHost(target)) await move(false)
+    await act(() => { release?.() })
+    frame.remove()
+  }
+})
+
+it('keeps unrelated resource-context bodies quiet while original Workbench facts and controls remain live', async () => {
+  const { release, restore } = resourceContextApi()
   for (const count of [1, 12]) {
     resourceProbe.phase = ''; originalResourceConfirmation = vi.fn()
     const original = resourceContextFixture(count)
