@@ -142,6 +142,14 @@ test('the original pane can commit after a late page or show retained content be
     operation: 'changes', attemptId: '2', clickToReadStartMs: 15, clickToFirstPageMs: 480,
     clickToAssemblyMs: 490, clickToAdmissionMs: 495, clickToCommitMs: 500, commitToVisibleMs: 50,
     overwritten: 0, rejected: 0,
+    timeline: [
+      { atMs: 15, phase: 'read-started', ...attempt },
+      { atMs: 25, phase: 'read-page', attemptId: '1' },
+      { atMs: 480, phase: 'read-page', attemptId: '2' },
+      { atMs: 490, phase: 'assembly-complete', attemptId: '2', revision: 4 },
+      { atMs: 495, phase: 'admission-accepted', attemptId: '2', revision: 4 },
+      { atMs: 500, phase: 'dom-committed', revision: 4, itemCount: 1 },
+    ],
   })
   assert.equal(parked.result.bodyAlreadyMounted, true)
   assert.equal(parked.result.paneReading, null)
@@ -156,6 +164,13 @@ test('the original pane can commit after a late page or show retained content be
     assert.equal(first.result.paneReading, null)
     object[key] = original
   }
+  reading.events.shift()
+  reading.coverage.overwritten++
+  await attachPaneReadings(control, opened, [first], authority)
+  assert.equal(first.result.paneReading.overwritten, 1)
+  assert.equal(first.result.paneReading.clickToReadStartMs, null)
+  assert.equal(first.result.paneReading.clickToFirstPageMs, 480)
+  assert.deepEqual(first.result.paneReading.timeline[0], { atMs: 25, phase: 'read-page', attemptId: '1' })
   commit.windowRevision++
   await attachPaneReadings(control, opened, [first], authority)
   assert.equal(first.result.paneReading.clickToFirstPageMs, null)
@@ -176,12 +191,32 @@ test('routes an isolated desktop publication to its own archive and never substi
   const document = { windowId: 'main', documentGeneration: 'doc' }
   const producer = { kind: 'renderer', appInstanceId: archive.appInstanceId, producerInstanceId: 'renderer',
     windowId: '3', documentGeneration: '1', buildId: null }
+  let clock = 99
   const recorder = createReadingDiagnosticRecorder({ hostId: 'local', agentSessionId: 'original', runId: 'run',
     sourceHostId: null, owner: 'renderer', ownerInstanceId: 'owner', producerBuildId: null,
     consumerId: 'reader', consumerKind: 'conversation-pane' }, {
-    now: () => 110, publish: record => archive.enqueue(readingClientIncident(record, 0), producer)
+    now: () => clock, publish: record => archive.enqueue(readingClientIncident(record, 0), producer)
   })
-  recorder.record({ phase: 'dom-committed', regionId: 'region', document, windowId: 'pane', windowRevision: 1, itemCount: 1 })
+  const record = (time, event) => { clock = time; recorder.record(event) }
+  const first = { attemptId: '1', operation: 'latest' }, next = { attemptId: '2', operation: 'changes' }
+  const frame = { windowId: 'pane', windowRevision: 1, itemCount: 1 }
+  const commit = { phase: 'dom-committed', regionId: 'region', document, ...frame }
+  record(99, { phase: 'consumer-visible' })
+  record(100, { phase: 'consumer-started' })
+  record(101, { phase: 'read-started', ...first, windowId: 'previous', windowRevision: 3,
+    sourceKind: 'native', nativeSource: { providerId: 'provider', nativeSessionId: 'private' } })
+  record(102, { phase: 'read-page', ...first, itemCount: 1 })
+  record(103, { phase: 'watch-opening', attemptId: '1', watchId: '1', ...frame })
+  record(104, { phase: 'admission-accepted', ...first, ...frame })
+  record(105, commit)
+  record(105, { ...commit, document: { ...document, documentGeneration: 'previous' } })
+  record(106, { phase: 'watch-opened', attemptId: '1', watchId: '1', ...frame })
+  record(106, { phase: 'read-deferred', operation: 'changes', reason: 'in-flight' })
+  record(107, { phase: 'read-ended', ...first })
+  record(108, { phase: 'read-started', ...next, ...frame })
+  record(109, { phase: 'admission-accepted', ...next, ...frame, windowRevision: 2 })
+  record(110, { ...commit, windowRevision: 2 })
+  record(110, { phase: 'read-ended', ...next })
   recorder.flush('release')
   await archive.flush()
   let forwarded = 0
@@ -195,6 +230,23 @@ test('routes an isolated desktop publication to its own archive and never substi
   assert.equal(forwarded, 0)
   assert.equal(summary.matched, 1, JSON.stringify(summary))
   assert.equal(visit.result.paneReading.clickToCommitMs, 10)
+  assert.equal(visit.result.paneReading.rejected, 0)
+  assert.equal(visit.result.paneReading.clickToReadStartMs, 8)
+  assert.equal(visit.result.paneReading.clickToFirstPageMs, null)
+  assert.deepEqual(visit.result.paneReading.timeline, [
+    { atMs: 0, phase: 'consumer-started' },
+    { atMs: 1, phase: 'read-started', ...first, otherWindow: true, revision: 3 },
+    { atMs: 2, phase: 'read-page', attemptId: '1', itemCount: 1 },
+    { atMs: 3, phase: 'watch-opening', attemptId: '1', watchId: '1', revision: 1 },
+    { atMs: 4, phase: 'admission-accepted', attemptId: '1', revision: 1 },
+    { atMs: 5, phase: 'dom-committed', revision: 1, itemCount: 1 },
+    { atMs: 6, phase: 'watch-opened', attemptId: '1', watchId: '1', revision: 1 },
+    { atMs: 6, phase: 'read-deferred', operation: 'changes', reason: 'in-flight' },
+    { atMs: 7, phase: 'read-ended', attemptId: '1' },
+    { atMs: 8, phase: 'read-started', ...next, revision: 1 },
+    { atMs: 9, phase: 'admission-accepted', attemptId: '2', revision: 2 },
+    { atMs: 10, phase: 'dom-committed', revision: 2, itemCount: 1 },
+  ])
   const missing = await attachPaneReadings(control, opened, [visit], () => privatePaneAuthority(join(profile, 'absent')))
   assert.equal(missing.missing, 'archive-authority')
   assert.equal(visit.result.paneReading, null)

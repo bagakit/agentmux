@@ -18,16 +18,16 @@ function readingAt(visit, records, opened, document) {
   const { clickAt, result } = visit
   const until = result.bodyMs ?? result.readableMs
   if (!Number.isInteger(result.renderer?.focus?.windowId) || !opened.regionId) return null
+  const paneCommit = event => event.phase === 'dom-committed' && event.windowId &&
+    Number.isInteger(event.windowRevision) && event.regionId === opened.regionId &&
+    event.document?.windowId === document.windowId && event.document.documentGeneration === document.documentGeneration
   const commits = []
   for (const { producer, report } of records) {
     const reading = report.reading, scope = reading?.scope
     if (scope?.owner !== 'renderer' || scope.consumerKind !== 'conversation-pane' ||
         scope.hostId !== opened.hostId || scope.agentSessionId !== opened.sessionId || scope.runId !== opened.runId ||
         producer.kind !== 'renderer' || producer.windowId !== String(result.renderer?.focus?.windowId)) continue
-    const dom = reading.events.findLast(event => event.phase === 'dom-committed' && event.windowId &&
-      Number.isInteger(event.windowRevision) &&
-      event.regionId === opened.regionId && event.document?.windowId === document.windowId &&
-      event.document.documentGeneration === document.documentGeneration &&
+    const dom = reading.events.findLast(event => paneCommit(event) &&
       event.monoMs >= clickAt && event.monoMs - clickAt <= until)
     if (dom) commits.push({ dom, reading })
   }
@@ -39,6 +39,21 @@ function readingAt(visit, records, opened, document) {
   const attempt = accepted?.attemptId && events.filter(event => event.attemptId === accepted.attemptId &&
     event.sequence < accepted.sequence)
   const offset = event => event && event.monoMs >= clickAt && event.monoMs <= dom.monoMs ? event.monoMs - clickAt : null
+  // The accepted attempt may be a follow-up. Keep this consumer's bounded ring
+  // in recorded order, including ties, without assigning causes or filling gaps.
+  const timeline = []
+  for (const event of events) {
+    if (event.sequence > dom.sequence) break
+    const atMs = offset(event)
+    if (atMs === null || (event.phase === 'dom-committed' && !paneCommit(event))) continue
+    const step = { atMs, phase: event.phase }
+    for (const key of ['attemptId', 'watchId', 'reason']) if (event[key] !== undefined) step[key] = event[key]
+    if (event.operation && (event.phase === 'read-started' || event.phase === 'read-deferred')) step.operation = event.operation
+    if (event.windowId && event.windowId !== dom.windowId) step.otherWindow = true
+    if (event.windowRevision !== undefined) step.revision = event.windowRevision
+    if (event.itemCount !== undefined && (event.phase === 'read-page' || event.phase === 'dom-committed')) step.itemCount = event.itemCount
+    timeline.push(step)
+  }
   return {
     logId: reading.logId, consumerId: reading.scope.consumerId, windowId: dom.windowId, revision: dom.windowRevision,
     itemCount: dom.itemCount, through: result.bodyMs === null ? 'preview' : 'body',
@@ -49,7 +64,7 @@ function readingAt(visit, records, opened, document) {
       event.windowId === dom.windowId && event.windowRevision === dom.windowRevision)),
     clickToAdmissionMs: offset(accepted), clickToCommitMs: offset(dom),
     commitToVisibleMs: until - (dom.monoMs - clickAt),
-    overwritten: coverage.overwritten, rejected: coverage.rejected,
+    overwritten: coverage.overwritten, rejected: coverage.rejected, timeline,
   }
 }
 
