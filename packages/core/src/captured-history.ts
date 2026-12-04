@@ -11,7 +11,7 @@ import { capturedOrderWork, capturedOrderTimes, type CapturedOrderPosition, type
 import { normalizeAgentTimelineItem } from './session-timeline.js';
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
-import type { AgentCapturedTimelinePage, AgentCapturedTimelineRead, AgentCapturedTimelineRecord, AgentCapturedTimelineStream, AgentTimelineCommit, AgentTimelineItem, AgentTimelineItemKind, AgentTimelineMutation, AgentTimelineSnapshot } from './types.js';
+import type { AgentCapturedTimelinePage, AgentCapturedTimelineRead, AgentCapturedTimelineRecord, AgentCapturedTimelineStream, AgentTimelineCommit, AgentTimelineItem, AgentTimelineItemKind, AgentTimelineMutation, AgentTimelinePreview } from './types.js';
 export { capturedOrderTimes, capturedOrderWork, readCapturedProcessHistory, readCommittedCapturedRecord,
   readCapturedHistoryOpening, readConversationDuringCapturedWrite, type CapturedConversationPage,
   type CapturedHistoryOpening, type CapturedProcessVersion } from './captured-history-contract.js'
@@ -130,9 +130,8 @@ function decode(row: Record<string, unknown>): AgentCapturedTimelineRecord {
   return body === 'null' || body === null ? { ...header, item: null, recordId: String(row.record_id) }
     : { ...header, item: normalizeAgentTimelineItem(JSON.parse(String(body))) };
 }
-function decodeHead(row: Record<string, unknown>) {
-  const record = decode(row);
-  if (record.item === null) throw new AgentMuxError('The current captured head body is unavailable. Retain its original stream.', 'INVALID_AGENT_TIMELINE');
+function requireHead(record: ConversationVersion) {
+  if (!('item' in record) || record.item === null) throw new AgentMuxError('The current captured head body is unavailable. Retain its original stream.', 'INVALID_AGENT_TIMELINE');
   return record;
 }
 
@@ -141,7 +140,7 @@ function capturedHead(db: DatabaseSync, id: string, epoch: string, recordId: str
   ON v.session_id=h.session_id AND v.epoch=h.epoch AND v.record_id=h.record_id AND v.sequence=h.latest_sequence
   WHERE h.session_id=? AND h.epoch=? AND h.record_id=?`).get(id, epoch, recordId);
   if (row === undefined) return undefined;
-  const record = decodeHead(row);
+  const record = requireHead(decode(row));
   if (record.item.id !== recordId || record.item.agentSessionId !== id)
     throw new AgentMuxError('The current captured head body disagrees with its original record identity.', 'INVALID_AGENT_TIMELINE');
   return record;
@@ -283,6 +282,11 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
     parameters = [cut, id, stream.epoch, Math.min(input.beforeFirstSequence ?? Number.MAX_SAFE_INTEGER, cut + 1),
       ...(input.recordId === undefined ? [] : [input.recordId]), limit + 1]
   }
+  return result(selectCapturedVersions(db, from, where, sql => db.prepare(sql).all(...parameters), processDetails))
+}
+
+function selectCapturedVersions(db: DatabaseSync, from: string, where: string,
+  query: (sql: string) => Record<string, unknown>[], processDetails?: 'deferred') {
   let rows: Record<string, unknown>[] | undefined
   if (processDetails === 'deferred') {
     // A current non-process kind belongs to this version only at the exact latest sequence.
@@ -292,15 +296,14 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
         OR (h.latest_sequence=v.sequence AND h.kind NOT IN ('tool_call','lifecycle')) THEN v.item_json END AS item_json`
     try {
       if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get())
-        rows = db.prepare(`SELECT ${selected},p.header_json,p.header_revision
+        rows = query(`SELECT ${selected},p.header_json,p.header_revision
           FROM ${from} LEFT JOIN captured_process_headers p ON p.session_id=v.session_id AND p.epoch=v.epoch
             AND p.sequence=v.sequence AND p.record_id=v.record_id AND p.revision=v.revision
-          WHERE ${where}`).all(...parameters)
+          WHERE ${where}`)
     } catch { /* The original selection still owns the physical cost of recovery. */ }
-    rows ??= db.prepare(`SELECT ${selected} FROM ${from} WHERE ${where}`).all(...parameters)
+    rows ??= query(`SELECT ${selected} FROM ${from} WHERE ${where}`)
   }
-  rows ??= db.prepare(`SELECT v.*,h.first_sequence FROM ${from} WHERE ${where}`).all(...parameters)
-  return result(rows)
+  return rows ?? query(`SELECT v.*,h.first_sequence FROM ${from} WHERE ${where}`)
 }
 function processVersionDecoder(db: DatabaseSync, id: string, epoch: string, remaining: number, repair?: CapturedProcessRepair) {
   return (row: Record<string, unknown>): ConversationVersion => {
@@ -380,8 +383,8 @@ export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit
 // The recent index can seek directly to one kind. A shared top-N window only
 // needs the top N heads of each of its kinds. State records are lifecycle items.
 function recentKindHeads(activity: 0 | 1, kind: AgentTimelineItemKind): string {
-  return `SELECT first_sequence,latest_sequence FROM (
-    SELECT first_sequence,latest_sequence FROM captured_record_heads INDEXED BY captured_recent
+  return `SELECT first_sequence,latest_sequence,kind FROM (
+    SELECT first_sequence,latest_sequence,kind FROM captured_record_heads INDEXED BY captured_recent
     WHERE session_id=$id AND epoch=$epoch AND activity=${activity} AND kind='${kind}'
     ORDER BY first_sequence DESC LIMIT ${MAX_TIMELINE_ITEMS_PER_WINDOW})`;
 }
@@ -392,14 +395,21 @@ const recentCapturedSql = `WITH recent AS MATERIALIZED (
   ${recentKindHeads(1, TIMELINE_ACTIVITY_STATE_KIND)}
   UNION ALL ${recentKindHeads(0, 'user_message')}
   UNION ALL SELECT * FROM (${otherRecentHeads} ORDER BY first_sequence DESC LIMIT ${MAX_TIMELINE_ITEMS_PER_WINDOW})
-)
-SELECT v.*,h.first_sequence FROM recent h CROSS JOIN captured_record_versions v
-WHERE v.session_id=$id AND v.epoch=$epoch AND v.sequence=h.latest_sequence
-ORDER BY h.first_sequence`;
+)`;
 
-export function readRecentCaptured(db: DatabaseSync, id: string): AgentTimelineSnapshot {
+export function readRecentCaptured(db: DatabaseSync, id: string, processDetails?: 'deferred', repair?: CapturedProcessRepair): AgentTimelinePreview {
   const stream = capturedStreamMetadata(db, id);
-  const rows = db.prepare(recentCapturedSql).all({ $id: id, $epoch: stream.epoch }).map(decodeHead);
-  return { agentSessionId: id, revision: stream.revision, items: rows.map(row => row.item), stream: { ...stream,
-      positions: rows.map(({ item, ...position }) => ({ id: item.id, ...position })) } };
+  const rows = selectCapturedVersions(db, 'recent h CROSS JOIN captured_record_versions v',
+    'v.session_id=$id AND v.epoch=$epoch AND v.sequence=h.latest_sequence ORDER BY h.first_sequence',
+    sql => db.prepare(`${recentCapturedSql}\n${sql}`).all({ $id: id, $epoch: stream.epoch }), processDetails)
+  // Recent windows require every selected head, including originals without a usable header.
+  const read = processDetails ? processVersionDecoder(db, id, stream.epoch, Infinity, repair) : decode
+  const positions: NonNullable<AgentTimelinePreview['stream']>['positions'] = []
+  const items = rows.map(row => {
+    const version = read(row), { firstSequence, sequence, revision } = version
+    const item = 'processHeader' in version ? version.processHeader : requireHead(version).item
+    positions.push({ id: item.kind === 'captured' ? item.item.id : item.id, firstSequence, sequence, revision })
+    return item
+  })
+  return { agentSessionId: id, revision: stream.revision, items, stream: { ...stream, positions } }
 }

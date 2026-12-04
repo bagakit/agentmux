@@ -201,6 +201,7 @@ export const AGENTMUX_HOSTED_PREPARATION = {
 
 type HostedArguments<M extends AgentMuxHostedMethod> = M extends 'hostEnvironment'
   ? [selector?: AgentMuxHostEnvironmentSelector]
+  : M extends 'sessionTimeline' ? [agentSessionId: string, options?: { processDetails: 'deferred' }]
   : M extends 'trustCreationSource' | 'trustMessageSource'
   ? [input: Parameters<AgentMuxClient[M]>[0]]
   : M extends 'writeTerminal' | 'writeTerminalBytes' ? [ref: Parameters<AgentMuxClient[M]>[0], input: Parameters<AgentMuxClient[M]>[1], observation?: Parameters<AgentMuxClient[M]>[2]]
@@ -210,7 +211,7 @@ export type AgentMuxHostedInvocation = { [M in AgentMuxHostedMethod]: {
   method: M; args: HostedArguments<M>
 } }[AgentMuxHostedMethod]
 type DelegatedMethods = { [M in AgentMuxHostedMethod]:
-  M extends 'readMessage' | 'hostEnvironment' ? AgentMuxClient[M] :
+  M extends 'readMessage' | 'hostEnvironment' | 'sessionTimeline' ? AgentMuxClient[M] :
   (...args: HostedArguments<M>) => Promise<Awaited<ReturnType<AgentMuxClient[M]>>> }
 
 /** The original Core observation contract; all opening facts belong to its one output lease. */

@@ -67,6 +67,7 @@ import type { ArchivedStartupObservation } from './agent-session-recovery/startu
 import { isPermissionOptionKind, isPromptDeliveryDegradedReason, RISK_TIERS } from './types.js'
 import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
+import { canReadCapturedProcessHeader, capturedConversationProcessHeader } from './conversation-process-detail.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
   readCapturedProcessPage, readCapturedOpening, maintainCapturedProcessHeader, repairCapturedProcessHeaders, type CapturedProcessRepair, type CapturedMaintenance } from './captured-history.js'
 import { capturedOrderWork, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readSessionObservationMetadata,
@@ -113,6 +114,7 @@ import type {
   AgentTimelineCommit,
   AgentTimelineItem,
   AgentTimelineMutation,
+  AgentTimelinePreview,
   AgentTimelineSnapshot,
   AgentTurnUsage,
   RiskTier
@@ -518,6 +520,7 @@ export type AgentMuxAgentSessionStore = {
   readInputConversationProjection(agentSessionId: string, after?: string): Promise<CapturedInputProjection>
   recordInputConversationProjection(agentSessionId: string, cut: import('./agent-input-conversation.js').AgentInputJournalCut): Promise<void>
   hasCapturedActivity(agentSessionId: string, activityId: string): Promise<boolean>
+  loadTimeline(agentSessionId: string, processDetails: 'deferred'): Promise<AgentTimelinePreview>
   loadTimeline(agentSessionId: string): Promise<AgentTimelineSnapshot>
   applyTimelineMutation(
     mutation: AgentTimelineMutation,
@@ -3004,12 +3007,15 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     return this.timelines.get(agentSessionId)?.heads.get(activityId)?.item.activityState !== undefined
   }
 
-  async loadTimeline(agentSessionId: string): Promise<AgentTimelineSnapshot> {
+  loadTimeline(agentSessionId: string, processDetails: 'deferred'): Promise<AgentTimelinePreview>
+  loadTimeline(agentSessionId: string): Promise<AgentTimelineSnapshot>
+  async loadTimeline(agentSessionId: string, processDetails?: 'deferred'): Promise<AgentTimelinePreview> {
     if (!this.timelines.has(agentSessionId) && !this.sessions.has(agentSessionId) && !this.retiredAgentSessions.some(session => session.agentSessionId === agentSessionId))
       return { agentSessionId, revision: 0, items: [] };
     const history = this.memoryCaptured(agentSessionId), all = [...history.heads.values()].sort((a, b) => a.firstSequence - b.firstSequence);
     const counts = [0, 0, 0], rows = all.reverse().filter(({ item }) => { const index = item.activityState ? 0 : item.kind === 'user_message' ? 1 : 2; counts[index] = counts[index]! + 1; return counts[index]! <= 200; }).reverse();
-    return structuredClone({ agentSessionId, revision: history.stream.revision, items: rows.map(r => r.item), stream: { ...history.stream, positions: rows.map(({ item, ...r }) => ({ id: item.id, ...r })) } });
+    const items = rows.map(({ item }) => processDetails === 'deferred' && canReadCapturedProcessHeader(item) ? capturedConversationProcessHeader(item) : item)
+    return structuredClone({ agentSessionId, revision: history.stream.revision, items, stream: { ...history.stream, positions: rows.map(({ item, ...r }) => ({ id: item.id, ...r })) } });
   }
 
   async applyTimelineMutation(mutation: AgentTimelineMutation, signal?: AbortSignal): Promise<AgentTimelineCommit> {
@@ -4999,9 +5005,13 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return prepared
   }
 
-  async loadTimeline(agentSessionId: string): Promise<AgentTimelineSnapshot> {
+  loadTimeline(agentSessionId: string, processDetails: 'deferred'): Promise<AgentTimelinePreview>
+  loadTimeline(agentSessionId: string): Promise<AgentTimelineSnapshot>
+  async loadTimeline(agentSessionId: string, processDetails?: 'deferred'): Promise<AgentTimelinePreview> {
     try {
-      const { value: snapshot, gaps } = await this.readPreparedCaptured(agentSessionId, db => readRecentCaptured(db, agentSessionId));
+      const { value: snapshot, gaps } = processDetails === 'deferred'
+        ? await this.readProcessProjection(agentSessionId, (db, repair) => readRecentCaptured(db, agentSessionId, processDetails, repair))
+        : await this.readPreparedCaptured(agentSessionId, db => readRecentCaptured(db, agentSessionId))
       snapshot.stream!.gaps.push(...gaps);
       return snapshot;
     } catch (error) {

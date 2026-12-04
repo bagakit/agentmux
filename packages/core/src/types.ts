@@ -2327,6 +2327,11 @@ export type AgentTimelineSnapshot = {
   stream?: AgentCapturedTimelineStream & { positions: Array<{ id: string; firstSequence: number; sequence: number; revision: string }> }
 }
 
+/** Same recent windows and original positions. Process headers are distinct from complete originals. */
+export type AgentTimelinePreview = Omit<AgentTimelineSnapshot, 'items'> & {
+  items: Array<AgentTimelineItem | import('./conversation-process-detail.js').CapturedConversationProcessHeader>
+}
+
 export type AgentTimelineCommit = {
   agentSessionId: string
   revision: number
