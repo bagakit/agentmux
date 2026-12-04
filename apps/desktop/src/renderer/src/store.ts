@@ -29,7 +29,7 @@ import type { FileMutationEffect, FileMutationInspectResult, FileReadIdentity } 
 import { retainFocusSourceReadings, type FocusSourceDirectoryReadings } from './lib/focus-source-model'
 import { openSourceFolderInput } from './lib/space-mount-view'
 import { observeMountedSpaceWindow, observeSourceTabProjections } from './lib/mounted-space-observation'
-import { editMountedAgentOpen, editMountedLauncherSelection, type MountedAgentOpenInput, type MountedLauncherSelection, type MountedLauncherSlot } from './lib/space-mount-launch'
+import { editMountedAgentOpen, type MountedAgentOpenInput } from './lib/space-mount-launch'
 import { editSourceCoordinatorInput, sourceCoordinatorInputKey, type SourceCoordinatorInput } from './lib/source-coordinator-input'
 import { associateCreatedSourceCoordinator } from './lib/source-coordinator-request'
 import { launcherSourceMatches, type SourceCoordinatorStart } from './lib/launcher-source'
@@ -1413,7 +1413,6 @@ export type AppState = GitReadingActions & {
   retainSpaceMountRegistration(key: string, update: (current: MountedSpaceRegistrationInput | undefined) => MountedSpaceRegistrationInput | undefined): void
   retainSpaceMountAgentOpen(key: string, update: (current: MountedAgentOpenInput | undefined) => MountedAgentOpenInput | undefined): void
   retainSourceCoordinatorInput(key: string, update: (current: SourceCoordinatorInput | undefined) => SourceCoordinatorInput | undefined): void
-  editSpaceMountLauncher(key: string, slot: MountedLauncherSlot, selection: MountedLauncherSelection): void
   editSpaceMountView(key: string, view: SpaceMountView): void
   observeSpaceMount(target: SpaceMountRecord, observation: { snapshot?: SpaceSnapshot; error?: string | undefined; reading: boolean }, position?: SourceAgentLocation['position']): void
   /** Default CLI navigation suppresses automatic caret until explicit human/keyboard navigation. */
@@ -7999,9 +7998,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   retainSourceCoordinatorInput(key, update) {
     setAuthoredWorkbench(state => ({ mountedSpaceInputs: editSourceCoordinatorInput(state.mountedSpaceInputs, key, update) }))
-  },
-  editSpaceMountLauncher(key, slot, selection) {
-    set(state => ({ mountedSpaceInputs: editMountedLauncherSelection(state.mountedSpaceInputs, key, slot, selection) }))
   },
   editSpaceMountView(key, view) {
     set(state => ({ mountedSpaceInputs: editMountedSpaceInput(state.mountedSpaceInputs, key, current => {

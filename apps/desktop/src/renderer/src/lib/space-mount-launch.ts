@@ -1,10 +1,9 @@
 import type { AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
-import { parseHostRouteAgentTarget, type HostRouteAgentTarget } from '@agentmux/core/host-route'
+import { parseHostRouteAgentTarget } from '@agentmux/core/host-route'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
-import { editMountedSpaceInput, mountedSpaceInputs, mountedSpaceInput } from './space-mount-view'
+import { mountedSpaceInputs } from './space-mount-view'
 
 export type MountedLauncherSlot = { kind: 'region'; tabId: string; regionId: string } | { kind: 'new-work'; zoneId: string; launcherId?: string }
-export type MountedLauncherSelection = { agentHostId: string; agentTarget?: HostRouteAgentTarget | undefined; executorId: string; prompt?: string }
 /** Original user intent, retained beside this Window's private view; never a source Session or phase. */
 export type MountedAgentOpenInput = { kind: 'agent-open'; target: SpaceMountRecord; slot: MountedLauncherSlot;
   request: AgentMuxRpcParams<'agent.open'> & { operationId: string }; submitted: boolean; receipt?: AgentMuxRpcResult<'agent.open'>; issue?: string
@@ -15,28 +14,7 @@ export type MountedAgentOpenInput = { kind: 'agent-open'; target: SpaceMountReco
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && !value.includes('\0')
 const unavailable = (): never => { throw Error('The original Space task arrangement is unreadable. Its input is retained; source observation remains available.') }
-export function mountedLauncherSelection(value: unknown, key: string, slot: MountedLauncherSlot): MountedLauncherSelection | undefined {
-  const entry = mountedSpaceInput(value, key)
-  if (!entry || entry.launchers === undefined) return undefined
-  if (!object(entry.launchers)) return unavailable()
-  const selected = entry.launchers[mountedLauncherSlotKey(entry.target.reference, slot)]
-  if (selected === undefined) return undefined
-  if (!object(selected) || !text(selected.agentHostId) || typeof selected.executorId !== 'string' || selected.prompt !== undefined && typeof selected.prompt !== 'string') return unavailable()
-  if (selected.agentTarget !== undefined) {
-    const target = parseHostRouteAgentTarget(selected.agentTarget)
-    if (target.hostId !== selected.agentHostId) return unavailable()
-  }
-  return selected as MountedLauncherSelection
-}
-export function editMountedLauncherSelection(value: unknown, key: string, slot: MountedLauncherSlot, selection: MountedLauncherSelection) {
-  mountedLauncherSelection(value, key, slot)
-  return editMountedSpaceInput(value, key, current => {
-    if (!current) return unavailable()
-    const id = mountedLauncherSlotKey(current.target.reference, slot)
-    return { ...current, launchers: { ...(current.launchers as Record<string, unknown> | undefined), [id]: selection } }
-  })
-}
-export const mountedLauncherSlotKey = (reference: SpaceMountRecord['reference'], slot: MountedLauncherSlot) =>
+const mountedLauncherSlotKey = (reference: SpaceMountRecord['reference'], slot: MountedLauncherSlot) =>
   JSON.stringify([reference.runtimeId, reference.spaceId, ...(slot.kind === 'region' ? ['region', slot.tabId, slot.regionId]
     : ['new-work', slot.zoneId, ...(slot.launcherId === undefined ? [] : [slot.launcherId])])])
 export const mountedAgentOpenKey = (target: SpaceMountRecord, slot: MountedLauncherSlot) => JSON.stringify(['agent-open', mountedLauncherSlotKey(target.reference, slot)])
