@@ -5700,6 +5700,8 @@ export class AgentMuxClient {
     }
     // A live Run can have newer receipts after the Runtime read. Project only the selected record.
     const stored = run.state.type === 'running' ? this.requireAgentSession(agentSessionId) : original
+    // A refresh can publish another binding between Run verification and this continuation.
+    if (stored !== original) this.assertAgentRun(stored, run)
     const session = this.projectSession(stored)
     if (run.state.type === 'running' && !session.terminalFrontend && stored.nativeActor?.frontendControl && this.providers.get(session.providerId).observeTerminalFrontend) {
       session.terminalFrontend = { run: { ...session.run }, frontendId: stored.nativeActor.actorId, source: 'managed-process',
