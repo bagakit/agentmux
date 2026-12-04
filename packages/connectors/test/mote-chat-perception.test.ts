@@ -35,6 +35,27 @@ const refused = async (f: Journey, ...args: Parameters<Journey['cliRaw']>) => {
   return result.stdout + result.stderr
 }
 
+it('keeps a settled Mote group receipt out of ordinary capture recovery across a reopen', async () => {
+  const f = await journey(0, 60_000, 'headless', false, 'grok', undefined, undefined, 'signed-room')
+  expect(await f.wire.post({ ...f.message('recovery', f.creator), roomKey: 'group/original', nativeKind: 'group', addressing: 'mention' })).toBe(202)
+  const original = await f.claimed('recovery')
+  expect(original.group?.mote).toBeDefined()
+  expect(original.group?.target?.agentSessionId).toBe(original.input!.agentSessionId)
+  const read = () => f.services.ingress!.inspect({ ingressId: original.ingressId })
+  await vi.waitFor(async () => expect(['admitted', 'terminal-confirmed', 'launch-carried']).toContain((await read()).inputReceipt?.status), { timeout: 8_000 })
+  const ref = (await read()).inputReceipt!.ref
+  const candidates = () => {
+    const { ingressIds, recordingIds = [] } = f.services.ingress!.received(original.connectionId)
+    return [...ingressIds, ...recordingIds]
+  }
+  expect(candidates()).not.toContain(original.ingressId)
+  await f.restart()
+  expect(candidates()).not.toContain(original.ingressId)
+  expect((await read()).inputReceipt!.ref).toEqual(ref)
+  expect((await read()).ingress?.input).toEqual(original.input)
+  expect(f.start).toHaveBeenCalledOnce()
+})
+
 it('routes authorized group requests into one durable Mote Thread and publishes the answer to its original room', async () => {
   const f = await journey(0, 1, 'headless', false, 'claude', undefined, undefined, 'signed-room')
   const message = (id: string, roomKey = 'group/original', actor = f.creator, addressing: 'response' | 'broadcast' | 'mention' = 'mention') =>
