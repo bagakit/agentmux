@@ -11,6 +11,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { useAppStore } from '../src/renderer/src/store'
 import * as storeModule from '../src/renderer/src/store'
+import * as launcherState from '../src/renderer/src/lib/launcher-state'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { mountedAgentOpenInput, mountedAgentOpenKey, mountedOperationKey } from '../src/renderer/src/lib/space-mount-launch'
 import { ordinarySourceLauncherRequests, projectedLaunchFailure } from '../src/renderer/src/lib/source-launcher-request'
@@ -211,6 +212,49 @@ async function routedLauncher(catalogue?: Promise<void>, explicit = true, observ
   return { route, source, command, opens, methods, localLaunch, detect, checkpoint, unsupported: () => { supported = false }, inspect: (value: typeof inspected) => { inspected = value } }
 }
 
+function submitKey(element: Element, mac: boolean) {
+  const event = new KeyboardEvent('keydown', { key: 'Enter', metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true })
+  element.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
+it.each([true, false])('submits the selected configuration only from the prompt with the platform shortcut (Mac %s)', async mac => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(mac ? 'Mac' : 'Linux')
+  const f = await routedLauncher()
+  const prompt = dom.container.querySelector('[aria-label="Original Space task draft"]')!
+  await act(async () => {
+    submitKey(button('Launch'), mac)
+    submitKey(prompt, !mac)
+  })
+  expect(f.opens).toHaveLength(0)
+  await act(async () => { expect(submitKey(prompt, mac)).toBe(true) })
+  await vi.waitFor(() => expect(f.opens).toHaveLength(1))
+  expect(f.opens[0]?.content).toMatchObject({ executorId: 'same-executor', agentTarget: f.source.agentTarget,
+    launchOptions: { 'original-unknown-option': 'retain-exact-value' } })
+  const key = mountedOperationKey(f.source.target, f.opens[0]!.operationId!)
+  expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)?.origin?.names)
+    .toEqual({ agentName: 'Agent name', tabName: 'Tab name' })
+  expect(f.localLaunch).not.toHaveBeenCalled()
+})
+
+it('clicking Terminal from the routed Launcher sends only the project device its original directory', async () => {
+  const f = await routedLauncher()
+  vi.spyOn(launcherState, 'initializeLauncherState').mockResolvedValue()
+  vi.spyOn(launcherState, 'checkpointLauncherState').mockResolvedValue()
+  const local = vi.fn()
+  useAppStore.setState({ promoteWarmTerminal: local })
+  const transport = vi.mocked(api.spaceMounts.call)
+  transport.mockClear()
+  transport.mockRejectedValueOnce(Error('Project disconnected'))
+  await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Open Terminal"]')!.click())
+  await vi.waitFor(() => expect(transport).toHaveBeenCalledWith('projectTerminal',
+    expect.objectContaining({ ...f.source.target, workspacePath: project.path })))
+  expect(local).not.toHaveBeenCalled()
+  expect(useAppStore.getState().prewarmTerminal).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentComposerDrafts['original-slot']).toBe('  original task\n')
+  expect(f.opens).toHaveLength(0)
+})
+
 it('checks only the chosen command on D and recovers after it is installed without sending anything', async () => {
   const f = await routedLauncher(undefined, true, undefined, false, { missingCommand: true })
   const notice = dom.container.querySelector('.source-availability')!
@@ -218,8 +262,10 @@ it('checks only the chosen command on D and recovers after it is installed witho
   expect(notice.textContent).toContain('runtime-D original')
   expect(button('Launch').disabled).toBe(true)
   await act(async () => button('Launch').click())
-  await act(async () => dom.container.querySelector('[aria-label="Original Space task draft"]')!.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, ctrlKey: true, bubbles: true })))
+  await act(async () => {
+    const prompt = dom.container.querySelector('[aria-label="Original Space task draft"]')!
+    submitKey(prompt, navigator.userAgent.includes('Mac'))
+  })
   expect(f.opens).toHaveLength(0)
   await symlink(process.execPath, f.command)
   await act(async () => notice.querySelector('button')!.click())

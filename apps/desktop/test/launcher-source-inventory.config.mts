@@ -6,6 +6,8 @@ import base from './vitest.mote-context.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_LAUNCHER_INVENTORY_MUTATION
 const owners = {
+  'invert-platform': ['components/NewTabSurface.tsx', 'launcherSubmitShortcut(event, isMacPlatform())', 'launcherSubmitShortcut(event, !isMacPlatform())'],
+  'equivalent-submit': ['components/NewTabSurface.tsx', 'if (!launcherSubmitShortcut(event, isMacPlatform())) return', 'const submit = launcherSubmitShortcut(event, isMacPlatform()); if (!submit) return'],
   'skip-roster': ['hooks/useSourceLauncher.ts', 'return read(undefined, controller.signal, true)', 'return read(undefined, controller.signal)'],
   'wrong-project': ['lib/source-files-discovery.ts', 'if (mount === undefined) return api.files.readDirectory', 'if (true) return api.files.readDirectory'],
   'ignore-version': ['components/NewTabSurface.tsx', 'executorRevision: selected.configRevision, agentTarget:', 'agentTarget:'],

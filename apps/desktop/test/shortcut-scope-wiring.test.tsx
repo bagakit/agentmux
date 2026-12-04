@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import ts from 'typescript'
 import { SHORTCUT_BINDINGS, SHORTCUT_SCOPES, bindingById, monacoKeybindingFor } from '../src/renderer/src/lib/shortcut-registry.js'
 import { windowShortcutHandlers, type WorkbenchShortcutStore } from '../src/renderer/src/lib/workbench-shortcuts.js'
-import { launcherKeydownLaunches } from '../src/renderer/src/lib/launcher-submit.js'
+import { launcherSubmitShortcut } from '../src/renderer/src/lib/launcher-submit.js'
 import { browserShortcutAction } from '../src/renderer/src/lib/browser-shortcuts.js'
 import { BROWSER_PAGE_SHORTCUTS } from '../src/shared/browser-page-shortcuts.js'
 import { terminalShortcutHandlers } from '../src/renderer/src/lib/terminal-shortcuts.js'
@@ -266,22 +266,10 @@ const SCOPE_INTERROGATIONS = new Map<string, (ids: readonly string[]) => void>([
   [
     'launcher',
     (ids) => {
-      // launcher 的判定是一个导出的纯函数，够得着直接调——所以就直接调，不读源码。
-      // 之前这里走的是「源码里有 `!== 'id'`」的文本判据，那是白白放弃了唯一能真跑的那个 scope。
-      expect(ids, 'launcher 目前只有一条绑定；多出来的没有被这条质询覆盖').toEqual(['launcher.submit'])
-      const ready = { hasWorkspace: true, busy: false, installedExecutorCount: 1 }
+      expect(ids).toEqual(['launcher.submit'])
       const chord = { key: 'Enter', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }
-      // 正向：就绪时那个和弦真的会启动。
-      expect(launcherKeydownLaunches(chord, true, ready), 'Cmd+Enter 在就绪状态下没有启动').toBe(true)
-      // 反向两条，各钉一个必要条件——缺了任一条，「恒 true」都能骗过上面那条。
-      expect(
-        launcherKeydownLaunches({ ...chord, metaKey: false }, true, ready),
-        '裸 Enter 也启动了——那条和弦判定没在起作用'
-      ).toBe(false)
-      expect(
-        launcherKeydownLaunches(chord, true, { ...ready, installedExecutorCount: 0 }),
-        '一个 executor 都没装还启动了——就绪判定没在起作用'
-      ).toBe(false)
+      expect(launcherSubmitShortcut(chord, true)).toBe(true)
+      expect(launcherSubmitShortcut({ ...chord, metaKey: false }, true)).toBe(false)
     }
   ],
   [
