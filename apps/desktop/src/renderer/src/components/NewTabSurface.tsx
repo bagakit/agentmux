@@ -25,7 +25,7 @@ import { useLauncherInputs } from '../lib/launcher-inputs'
 import { EMPTY_LAUNCH_OPTION_SELECTION } from '../lib/launcher-option-draft'
 import { useComposerAttachments } from '../lib/use-composer-attachments'
 import { expandSemanticReferences, parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
-import { launcherCanLaunch, launcherKeydownLaunches } from '../lib/launcher-submit'
+import { launcherCanLaunch, launcherSubmitShortcut } from '../lib/launcher-submit'
 import { resolveLauncherWorkspaceId } from '../lib/launcher-workspace'
 import { warmLauncherId, warmTerminalForLauncher, warmTerminalPreview } from '../lib/warm-terminal-preview'
 import { ComposerCompletionEditor } from '@agentmux/client-ui/components/ComposerCompletionEditor'
@@ -294,8 +294,6 @@ export function NewTabSurface({
     const choices = sourceMode ? sourceLauncher.executors : executorsForHost(config, agentWorkspace?.hostId, detections, inventory, splitExecution ? 'host' : undefined)
     return allowedExecutorIds === undefined ? choices : choices.filter(executor => allowsAgentDerivedExecutor({ allowedExecutorIds }, executor.id))
   }, [sourceMode, sourceLauncher.executors, config?.executors, config?.hosts, detections, agentWorkspace, inventory, splitExecution, allowedExecutorIds])
-  // An unconfirmed discovery check is not evidence that the configured Agent cannot work.
-  const installedExecutors = executors.filter(executor => executor.detection?.state !== 'missing')
   const detecting = sourceMode ? sourceLauncher.inventoryState === 'pending'
     : inventory?.state === 'checking' || executors.some((executor) => executor.detection?.state === 'checking')
   const savedSections = useLauncherState(state => workspace ? state.sections[workspace.id] : undefined)
@@ -430,10 +428,11 @@ export function NewTabSurface({
       return
     }
     if (moteId && (explicitSavedExecutor || moteExecutor || manualChoice?.moteId === moteId)) return
-    if (installedExecutors.some((executor) => executor.id === executorId)) return
+    // Never replace an explicit choice because a different command is available.
+    if (explicitSavedExecutor || explicitExecutorChoice || executors.some(item => item.id === executorId && item.detection?.state !== 'missing')) return
     const fallback = defaultExecutorChoice(executors, savedExecutor)
     if (fallback) setExecutorId(fallback.id)
-  }, [executorId, executors, installedExecutors, savedExecutor, moteId, explicitSavedExecutor, moteExecutor, manualChoice, splitExecution, sourceMode, agentTarget?.agentExecutor, focusProject])
+  }, [executorId, executors, explicitExecutorChoice, savedExecutor, moteId, explicitSavedExecutor, moteExecutor, manualChoice, splitExecution, sourceMode, agentTarget?.agentExecutor, focusProject])
 
   async function run<T>(kind: 'agent' | 'terminal' | 'browser' | 'note', action: () => Promise<T>): Promise<void> {
     const owner = operationKey
@@ -467,13 +466,12 @@ export function NewTabSurface({
   // 同一概念判得不一样，症状是按钮灰着而键盘照旧发车（或反过来）。
   const launchInputReady = originalInputReady || Boolean(regionId && !sourceMode && !focusProject &&
     (splitExecution ? agentTarget?.agentExecutor : explicitSavedExecutor))
-  const readiness = {
+  const canLaunchDraft = launcherCanLaunch({
     hasWorkspace: sourceMode ? Boolean(sourceExecution && (focusProject || sourceExecution.kind !== 'source-coordinator') &&
       launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && agentWorkspace && (!splitExecution || splitWorkspaceSupported)),
-    busy: !launchInputReady || busyKind !== null || executionPreparing,
-    installedExecutorCount: sourceMode ? sourceLauncher.selected ? 1 : 0 : splitExecution || focusProject ? selectedExecutor ? 1 : 0 : primaryBotUnconfirmed && !explicitExecutorChoice ? 0 : installedExecutors.length
-  }
-  const canLaunchDraft = launcherCanLaunch(readiness) && !attachments.preparingImage
+    busy: !launchInputReady || busyKind !== null || executionPreparing || attachments.preparingImage,
+    selectedExecutor
+  })
   const launchLabel = retainedSourceRequests.inputs.length ? 'Launch new task' : 'Launch'
   // 启动这一件事也只写一次：按钮的 onClick 与键盘那条路调的是同一个函数。抄两遍时任何一处漏掉
   // launchOptionSelection 或那两个名字，就变成「用鼠标点带着精调启动、用键盘发就丢掉精调」。
@@ -705,7 +703,7 @@ export function NewTabSurface({
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
           onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles} preparingImage={attachments.preparingImage}
           autoFocus={visible && presentationActive && inputRegionActive && !controlNavigation && shouldFocusLauncherPrompt} value={prompt} onValueChange={setPrompt}
-          onKeyDown={event => { if (!launcherKeydownLaunches(event, isMacPlatform(), readiness)) return; event.preventDefault(); launchFromLauncher() }}
+          onKeyDown={event => { if (!launcherSubmitShortcut(event, isMacPlatform())) return; event.preventDefault(); launchFromLauncher() }}
           placeholder="What would you like to work on?" /></div>
         <div className="composer__toolbar launcher-tools" onFocusCapture={attachments.claimScreenshotTarget}><div>
           <AgentComposerTools key={completion.scope} active={visible && presentationActive} layoutControl={false} disabled={busyKind !== null || !workspace}
