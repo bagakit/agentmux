@@ -34,6 +34,11 @@ it('the original encrypted Relay returns exact control while the complete sessio
     vi.spyOn(f.host.client, 'statusAgent').mockImplementation(async id => {
       const value = await readStatus(id); actualStatuses.push(structuredClone(value)); return value
     })
+    await expect(Reflect.apply(client!.observeAgentRun, client, ['caller', 'another'])).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+    expect(await client!.observeAgentRun('caller')).toEqual({ agentSessionId: 'caller', run: { runId: 'run-caller' }, state: 'running' })
+    expect(actualStatuses).toEqual([])
+    expect(client!.sessionObservation()).toEqual(unconfirmed)
+    expect(sessionEvents).toEqual([])
     const first = await client!.statusAgent('caller'), second = await client!.statusAgent('caller')
     expect([first, second]).toEqual(actualStatuses)
     expect(first.session.agentSessionId).toBe('caller'); expect(first.run.runId).toBe('run-caller')

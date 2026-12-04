@@ -182,14 +182,17 @@ describe('exact Core status and caller authentication across Hosts', () => {
     } finally { await h.close() }
   })
 
-  it.each(['before', 'alongside'])('rejects a Run replacement published %s its pending status reply', async timing => {
+  it.each([
+    ['before', 'statusAgent'], ['alongside', 'statusAgent'],
+    ['before', 'observeAgentRun'], ['alongside', 'observeAgentRun']
+  ] as const)('rejects a Run replacement published %s its pending status reply via %s', async (timing, method) => {
     const h = await fixture()
     try {
       const original = (await h.store.readMetadata('recipient'))!
       const replacement = { runId: 'replacement-run' }
       const entered = Promise.withResolvers<void>(), reply = Promise.withResolvers<ReturnType<typeof h.run>>()
       h.inner.kernel.status = vi.fn(() => { entered.resolve(); return reply.promise })
-      const pending = h.client.statusAgent('recipient')
+      const pending = h.client[method]('recipient')
       const rejected = expect(pending).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION_BINDING' })
       await entered.promise
       await h.store.compareAndSwap(original, { ...original, run: replacement, retiredRuns: [...original.retiredRuns, original.run],
@@ -210,6 +213,7 @@ describe('exact Core status and caller authentication across Hosts', () => {
       if (timing === 'before') release()
       await rejected
       h.inner.kernel.status = vi.fn(async (id: string) => h.run(id))
+      expect(await h.client.observeAgentRun('recipient')).toEqual({ agentSessionId: 'recipient', run: replacement, state: 'running' })
       expect(await h.client.statusAgent('recipient')).toMatchObject({ run: replacement, session: { run: replacement } })
       expect(h.inner.kernel.stop).not.toHaveBeenCalled()
     } finally { await h.close() }
@@ -290,6 +294,12 @@ describe('exact Core status and caller authentication across Hosts', () => {
         for (const client of [h.client, cold]) {
           await expect(client.statusAgent('recipient')).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_READ_UNCONFIRMED' })
         }
+        await expect(h.client.observeAgentRun('recipient')).rejects.toMatchObject({ code: 'AGENT_SESSION_STORE_READ_UNCONFIRMED' })
+        db.prepare("UPDATE sessions SET json=json_set(?, '$.hostId', 'other') WHERE id='recipient'").run(row.json!)
+        await expect(h.client.observeAgentRun('recipient')).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' })
+        db.exec("UPDATE sessions SET id='other-id' WHERE id='recipient'")
+        await expect(h.client.observeAgentRun('recipient')).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' })
+        db.exec("UPDATE sessions SET id='recipient' WHERE id='other-id'")
         expect(h.counts()).toEqual({ metadata: ['recipient', 'recipient'], catalogs: 0, inventories: 0 })
         expect(h.inner.kernel.status).not.toHaveBeenCalled()
         expect(inner.kernel.status).not.toHaveBeenCalled()

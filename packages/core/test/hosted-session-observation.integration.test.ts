@@ -26,6 +26,9 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('Hoste
       })
       try {
         for (let index = 0; index < 8; index++) {
+          expect(await client.observeAgentRun(created.agentSessionId)).toEqual({
+            agentSessionId: created.agentSessionId, run: before.session.run, state: 'running'
+          })
           const current = await client.statusAgent(created.agentSessionId)
           expect(current.session).toEqual(before.session)
           expect(current.run).toMatchObject({ runId: before.run.runId, pid: before.run.pid, state: 'running', acceptedInputBytes: acceptedBefore })
@@ -40,7 +43,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('Hoste
         expect(client.runtimeIdentity()).toEqual(native)
         console.info(JSON.stringify({ schema: 'agentmux.hosted-observation-healthy-run.v1',
           agentSessionId: created.agentSessionId, runId: before.run.runId, processId: before.run.pid,
-          sameNativeInstance: native.instanceId, statusReads: 8, creationReads: 8, sessionEvents: events.length,
+          sameNativeInstance: native.instanceId, runObservations: 8, statusReads: 8, creationReads: 8, sessionEvents: events.length,
           acceptedInputBytesBefore: acceptedBefore, acceptedInputBytesAfter: after.run.acceptedInputBytes, originalOutputRetained: true }))
       } finally { release() }
     } finally { await scope.cleanup() }
