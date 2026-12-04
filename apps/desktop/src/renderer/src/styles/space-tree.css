@@ -12,10 +12,23 @@
 .space-topics-tree, .space-section, .space-tree-entry, .project-list { display: grid; align-content: start; gap: var(--sp-1); }
 .space-topics-tree { gap: 0; }
 .space-section + .space-section, .project-list { margin-top: var(--rail-section-gap); }
-.host-folders, .mesh-space-devices, .mesh-space-folders { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.host-folders, .mesh-space-folders { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 /* Original folders share one line. Only the path takes the space left after the name. */
 .host-folders .project-rail-row[data-space-entry] .project-rail-row__identity > small { display: block; flex: 1 1 0; }
-.mesh-space-devices { display: grid; gap: var(--sp-1); margin: 0; padding: 0 0 0 var(--sp-3); list-style: none; }
+.space-devices-title, .space-device-caption { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-2); min-height: var(--rail-row-min); color: var(--text-3); font-size: var(--fs-meta); }
+.space-devices-title { margin-top: var(--rail-section-gap); }
+.space-devices-title strong { color: var(--text-2); font-weight: 560; }
+.space-devices-title .space-section-add { margin-left: auto; }
+.space-devices:not(:empty) + .space-devices-empty { display: none; }
+.space-device { display: grid; gap: var(--sp-1); margin-top: var(--rail-section-gap); }
+.space-devices-title + .space-devices .space-device:first-child, .space-device .project-list { margin-top: 0; }
+.space-device-caption strong, .device-qualifier { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mesh-saved-status, .device-qualifier { font-size: var(--fs-micro); color: var(--text-3); padding-left: var(--rail-indent); }
+.space-device > .project-list:not(:only-child) { margin-left: var(--rail-indent); }
+.space-device .space-section-label strong { font-size: var(--fs-meta); color: var(--text-2); }
+.space-device .space-section-label:hover strong { color: var(--text); }
+.mesh-space-device[data-merged="true"] .space-section-heading { padding-block: 0; min-height: 18px; }
+.mesh-space-device[data-merged="true"] .space-section-label small { font-size: var(--fs-micro); color: var(--text-3); }
 .mesh-space-device { min-width: 0; }
 .mesh-space-device .space-section-heading { border-radius: var(--radius-sm); padding-block: var(--sp-1); }
 .mesh-space-device .space-section-heading:hover { background: var(--surface-2); }
@@ -33,7 +46,6 @@ details.mesh-space-status { display: block; }
 .mesh-space-status summary { cursor: pointer; }
 .mesh-space-paths button.small-button { max-width: 100%; height: auto; }
 .mesh-space-folders { display: grid; gap: var(--sp-1); padding: 0 var(--sp-2) 0 var(--sp-4); }
-.mesh-space-subheading { padding: var(--sp-1) var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .mesh-space-status { display: grid; justify-items: start; gap: var(--sp-1); min-width: 0; padding: var(--sp-2); color: var(--text-3); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .mesh-space-paths { display: flex; flex-wrap: wrap; min-width: 0; gap: var(--sp-1); padding: 0 var(--sp-2) 0 var(--sp-4); }
 .mesh-space-paths .small-button[aria-pressed='true'] { background: color-mix(in srgb, var(--green) 14%, var(--surface-2)); color: var(--text); }

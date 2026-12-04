@@ -41,7 +41,8 @@ import { originalSpaceWorkspace } from '../lib/original-space-navigation'
 import { SpaceTopicsTree } from './SpaceTopicsTree'
 import { SpaceCreateMenu } from './SpaceCreateMenu'
 import { SpaceDisclosure, SpaceSectionHeader } from './SpaceSectionHeader'
-import { MeshSpaceNavigation } from './MeshSpaceNavigation'
+import { SpaceDeviceSection, DeviceDirectoryHeader, useSpaceMesh } from './MeshSpaceNavigation'
+import { spaceDeviceDirectory } from './space-device-directory'
 import { WorkspaceRowContextMenu } from './WorkspaceRowContextMenu'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { SidebarToggleChrome } from './TopRowChrome'
@@ -131,20 +132,29 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const rolledWorkspaces = useMemo(() => new Map([...projectNodes].map(([id, node]) => [id,
     [...node.project.workspaces, ...projectRailNodes(node.children).flatMap(child => child.project.workspaces)]
   ])), [projectNodes])
-  const shownGroups = useMemo(() => !filtering ? groups : filterProjectRail(groups, (project, group) => matchesSpaceQuery(
-    query, 'Folders', config?.hosts.find(host => host.id === group.hostId)?.label, group.label ?? undefined, group.groupPath ?? undefined,
-    project.name, project.repoPath, project.hostId,
-    ...project.workspaces.flatMap((workspace) => [workspace.name, workspace.path, workspace.branch])
-  )), [groups, filtering, query, config?.hosts])
+  const mesh = useSpaceMesh(visible)
+  const devices = useMemo(() => spaceDeviceDirectory(config?.hosts ?? [],
+    [...new Set(['local', ...projects.map(project => project.hostId)])], mesh.devices ?? [], sourceFolders.byHost),
+    [config?.hosts, projects, mesh.devices, sourceFolders.byHost])
   const folderSections = useMemo(() => {
-    const hostIds = [...new Set(['local', ...(config?.hosts.map(host => host.id) ?? []), ...projects.map(project => project.hostId)])]
-    return hostIds.map(hostId => ({ hostId, key: folderSectionKey(hostId),
+    const contexts = new Map(devices.flatMap(device => device.hostIds.map(id => [id, device.context] as const)))
+    const shownGroups = !filtering ? groups : filterProjectRail(groups, (project, group) => matchesSpaceQuery(
+      query, contexts.get(group.hostId), group.label ?? undefined, group.groupPath ?? undefined, project.name, project.repoPath,
+      ...project.workspaces.flatMap(workspace => [workspace.name, workspace.path, workspace.branch])
+    ))
+    const sections = new Map(Array.from(contexts, ([hostId, context]) => [hostId, {
+      hostId, context, key: folderSectionKey(hostId),
       label: hostIdentityProjection(hostId, config?.hosts.find(host => host.id === hostId)).label,
-      projects: projects.filter(project => project.hostId === hostId),
-      workspaces: projects.filter(project => project.hostId === hostId).flatMap(project => project.workspaces),
-      groups: shownGroups.filter(group => group.hostId === hostId)
-    }))
-  }, [config?.hosts, projects, shownGroups])
+      projects: [] as typeof projects, workspaces: [] as WorkspaceRecord[], groups: [] as ProjectRailGroup[]
+    }] as const))
+    for (const project of projects) {
+      const section = sections.get(project.hostId)!
+      section.projects.push(project)
+      section.workspaces.push(...project.workspaces)
+    }
+    for (const group of shownGroups) sections.get(group.hostId)!.groups.push(group)
+    return sections
+  }, [config?.hosts, devices, projects, groups, filtering, query])
 
   const activeWorkspace = useMemo(() => originalSpaceWorkspace(useAppStore.getState(), activeWorkspaceId, currentCoreSpatialGraph()),
     [config, activeWorkspaceId, workbenchSpaceSelection, sourceInputs])
@@ -398,6 +408,27 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     })
   }
 
+  function renderHost(hostId: string, paths: ReactNode) {
+    const section = folderSections.get(hostId)!
+    const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
+    const sourceProjectCount = sourceFolders.forHost(section.hostId, section.context).length
+    return <nav className="project-list host-folders" aria-label={`${section.label} Folders · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
+      <DeviceSectionHeader hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
+        expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
+        onOpen={() => void openDeviceHome(section.hostId)} openLabel={`Open ${section.label} home`} opening={homeReads[section.hostId]?.busy === true}
+        labelSuffix={<><span className="space-device-home-mark" aria-hidden="true">~</span>{homeReads[section.hostId]?.busy ? <span className="space-device-home-progress" role="status" aria-label={`Opening ${section.label} home`}><ThemeStatusLoadingIcon size={10} animation="spin" /></span> : null}</>}
+        createLabel={section.hostId === 'local' ? 'Open Folder' : `Open Folder on ${section.label}`} onCreate={async () => { if (section.hostId === 'local') await chooseFolder(); else setFolderHost({ hostId: section.hostId, label: section.label }) }}
+        activity={foldersCollapsed ? <DirectoryActivity workspaces={section.workspaces} visible={visible} /> : undefined} />
+      {homeReads[section.hostId]?.error ? <DeviceHomeFailure label={section.label} error={homeReads[section.hostId]!.error} onRetry={() => void openDeviceHome(section.hostId)} /> : null}
+      {paths}
+      {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} hostId={section.hostId} parentId={section.key} context={section.context} /> : null}
+      {foldersCollapsed ? null : renderProjectGroups(section.groups, section.key, 1)}
+      {section.hostId === 'local' && section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
+        <div className="workspace-list__empty"><span>Open a folder to get started.</span></div>
+      ) : null}
+    </nav>
+  }
+
   return (
     <aside className="sidebar project-rail" {...(railDensity !== 'default' ? { 'data-rail-density': railDensity } : {})}>
       <header className="project-rail-titlebar">
@@ -436,26 +467,15 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         <ProjectGroupsTree projects={projects} query={query} activeProjectId={activeProjectId}
           visible={visible}
           onCreate={() => setGroupDialog({})} onEdit={editing => setGroupDialog({ editing })} onDissolve={group => { setDissolveIssue(null); setDissolveRequest(group) }} />
-        <MeshSpaceNavigation visible={visible} query={query} retained={sourceFolders} />
-        {folderSections.map(section => {
-          const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
-          const sourceProjectCount = sourceFolders.forHost(section.hostId).length
-          return (        <nav className="project-list host-folders" aria-label={`${section.label} Folders · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
-          <DeviceSectionHeader hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
-            expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
-            onOpen={() => void openDeviceHome(section.hostId)} openLabel={`Open ${section.label} home`} opening={homeReads[section.hostId]?.busy === true}
-            labelSuffix={<><span className="space-device-home-mark" aria-hidden="true">~</span>{homeReads[section.hostId]?.busy ? <span className="space-device-home-progress" role="status" aria-label={`Opening ${section.label} home`}><ThemeStatusLoadingIcon size={10} animation="spin" /></span> : null}</>}
-            createLabel={section.hostId === 'local' ? 'Open Folder' : `Open Folder on ${section.label}`} onCreate={async () => { if (section.hostId === 'local') await chooseFolder(); else setFolderHost({ hostId: section.hostId, label: section.label }) }}
-            activity={foldersCollapsed ? <DirectoryActivity workspaces={section.workspaces} visible={visible} /> : undefined} />
-          {homeReads[section.hostId]?.error ? <DeviceHomeFailure label={section.label} error={homeReads[section.hostId]!.error} onRetry={() => void openDeviceHome(section.hostId)} /> : null}
-          {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} hostId={section.hostId} /> : null}
-          {filtering && section.groups.length === 0 && sourceProjectCount === 0 ? <p className="space-tree-empty" role="status">No matching Folders</p> : null}
-          {foldersCollapsed ? null : renderProjectGroups(section.groups, section.key, 1)}
-          {section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
-            <div className="workspace-list__empty"><span>{section.hostId === 'local' ? 'Open a folder to get started.' : 'No folders registered in this window.'}</span></div>
-          ) : null}
-        </nav>)
-        })}
+        {devices.length > 1 || mesh.hasDomains || mesh.issue ? <DeviceDirectoryHeader count={devices.length} observation={mesh} /> : null}
+        <div className="space-devices">
+          {devices.map(device => <SpaceDeviceSection key={device.key} device={device} observation={mesh}
+            retained={sourceFolders} query={query} renderHost={renderHost}
+            matches={!filtering || matchesSpaceQuery(query, device.context) ||
+              device.hostIds.some(id => folderSections.get(id)!.groups.length > 0) ||
+              [...device.hostIds, ...device.opened].some(id => sourceFolders.forHost(id, device.context).length > 0)} />)}
+        </div>
+        {filtering ? <p className="space-tree-empty space-devices-empty" role="status">No matching Folders</p> : null}
       </div>
       {folderHost ? <HostFolderDialog {...folderHost} onClose={() => setFolderHost(null)} /> : null}
       {groupDialog ? <ProjectGroupDialog projects={projects} {...groupDialog} related={associations.related}

@@ -10,10 +10,11 @@ export type MeshDomainObservation = {
 export type MeshDomainDirectory = { owner: MeshOwner; originalDomain?: string; domains: MeshDomainObservation[]; issues?: readonly string[] }
 
 /** Each read is bound to the directory owner and the exact domain it names. */
-export async function observeMeshDomains(signal: AbortSignal, separateRuntimeId?: string): Promise<MeshDomainDirectory> {
+export async function observeMeshDomains(signal: AbortSignal, separateRuntimeId?: string, scope: 'all' | 'signed' = 'all'): Promise<MeshDomainDirectory> {
   const options = { signal, ...(separateRuntimeId ? { separateRuntimeId } : {}) }
   const { owner, networks, originalDomain, issues } = await api.mesh.call('mesh.networks', {}, options)
-  const domains = await Promise.all(networks.map(async summary => {
+  signal.throwIfAborted()
+  const domains = await Promise.all(networks.filter(summary => scope === 'all' || summary.mode === 'signed').map(async summary => {
     try {
       const snapshot = await api.mesh.call('mesh.inspect', { domain: summary.domain }, { ...options, expectedOwner: owner })
       if (snapshot.owner.runtimeId !== owner.runtimeId || snapshot.owner.ownerInstanceId !== owner.ownerInstanceId || snapshot.domain !== summary.domain) {

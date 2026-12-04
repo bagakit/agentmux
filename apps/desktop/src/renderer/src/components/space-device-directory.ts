@@ -1,0 +1,64 @@
+import type { HostConfig } from '../../../shared/contracts'
+import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
+import { clusterMachines } from './settings/cluster-resource-observation'
+import type { MeshSpaceDevice } from './mesh-space-directory'
+import type { useSourceFolderNavigation } from './SourceFolderNavigation'
+
+export type SpaceDevice = {
+  key: string
+  label: string
+  hostIds: string[]
+  runtimeId?: string
+  mesh?: MeshSpaceDevice
+  opened: string[]
+  context: string
+  qualifier?: string
+}
+
+/** The same saved Host bindings as Devices. A source locator never becomes a Host. */
+export function spaceDeviceDirectory(hosts: readonly HostConfig[], hostIds: string[], observed: MeshSpaceDevice[],
+  retained: ReturnType<typeof useSourceFolderNavigation>['byHost']) {
+  const rows: SpaceDevice[] = []
+  const bound = new Map<string, SpaceDevice>()
+  const configured = new Map(hosts.map(host => [host.id, host]))
+  for (const machine of clusterMachines(hosts, [])) {
+    const row: SpaceDevice = { key: machine.id, label: machine.label, hostIds: machine.hosts.map(host => host.id),
+      opened: [], context: '' }
+    if (machine.runtimeId) {
+      row.runtimeId = machine.runtimeId
+      bound.set(machine.runtimeId, row)
+    }
+    rows.push(row)
+  }
+  for (const id of hostIds) {
+    if (!configured.has(id)) rows.push({ key: JSON.stringify(['host', id]), label: id, hostIds: [id], opened: [], context: '' })
+  }
+  function original(runtimeId: string) {
+    let row = bound.get(runtimeId)
+    if (!row) {
+      row = { key: JSON.stringify(['runtime', runtimeId]), label: 'Mesh · ' + runtimeId.slice(0, 8), runtimeId, hostIds: [], opened: [], context: '' }
+      bound.set(runtimeId, row)
+      rows.push(row)
+    }
+    return row
+  }
+  for (const mesh of observed) {
+    const row = original(mesh.runtimeId)
+    row.mesh = mesh
+    if (row.hostIds.length !== 1) row.label = mesh.label
+  }
+  for (const [source, projects] of retained) {
+    if (!source.startsWith(meshSpaceSourcePrefix)) continue
+    const fact = projects.values().next().value?.folders[0]
+    if (fact) original(fact.runtimeId).opened.push(source)
+  }
+  const counts = new Map<string, number>()
+  for (const row of rows) counts.set(row.label, (counts.get(row.label) ?? 0) + 1)
+  for (const row of rows) {
+    if (counts.get(row.label)! > 1) row.qualifier = row.hostIds[0] ?? row.runtimeId!
+    row.context = ['Folders', row.label, row.runtimeId, ...row.hostIds.flatMap(id => [id, configured.get(id)?.label]),
+      ...(row.mesh ? ['Mesh', row.mesh.label, ...row.mesh.paths.flatMap(path => [path.name, path.domain])] : [])].join(' ')
+  }
+  return rows.sort((a, b) => Number(b.hostIds.includes('local')) - Number(a.hostIds.includes('local')) ||
+    a.label.localeCompare(b.label) || a.key.localeCompare(b.key))
+}
