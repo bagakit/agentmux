@@ -1,5 +1,7 @@
+import type { AgentMuxClient } from '@agentmux/core'
+import { releaseConversationWindow } from './conversation-view-custody.js'
 import { consumeConversationWindowPage, type AgentConversationReadPage,
-  type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+  type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 
 /** Exact continuation of the other source when an opening has no body. */
 export function firstContentCursor(snapshot: ConversationWindowSnapshot | null | undefined) {
@@ -29,5 +31,34 @@ export async function readConversationFrame<Page extends AgentConversationReadPa
     if (page.nextCursor === cursor) throw new Error('The original conversation window repeated its continuation.')
     assembly = result.pending
     cursor = page.nextCursor!
+  }
+}
+
+/** One-off reads own only the transport window. Its contents can be used as
+ * soon as the frame is complete, independently of the release receipt. */
+export async function readTemporaryConversation(
+  client: Pick<AgentMuxClient, 'readAgentConversation' | 'releaseConversationView'>,
+  input: ConversationTimelineReadInput,
+  signal?: AbortSignal,
+  onOpening?: (snapshot: ConversationWindowSnapshot) => void
+) {
+  let view: string | undefined, cursor = input.cursor
+  try {
+    for (;;) {
+      const { snapshot } = await readConversationFrame(async next => {
+        signal?.throwIfAborted()
+        const page = await client.readAgentConversation(next ? { ...input, cursor: next } : input, signal ? { signal } : undefined)
+        view = page.window.view ?? page.window.replay
+        signal?.throwIfAborted()
+        return page
+      }, { cursor })
+      // A recap follows late sources. A requested record or exact version
+      // has no reason to wait for another source.
+      cursor = sourceOpeningCursor(snapshot)
+      if (!onOpening || !cursor) return snapshot
+      onOpening(snapshot)
+    }
+  } finally {
+    if (view) releaseConversationWindow(client, input, view)
   }
 }

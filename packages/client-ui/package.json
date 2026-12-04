@@ -815,6 +815,11 @@
       "browser": "./src/lib/project-rail-tree.ts",
       "import": "./dist/lib/project-rail-tree.js"
     },
+    "./read-conversation-frame": {
+      "types": "./src/lib/read-conversation-frame.ts",
+      "browser": "./src/lib/read-conversation-frame.ts",
+      "import": "./dist/lib/read-conversation-frame.js"
+    },
     "./reading-find": {
       "types": "./src/lib/reading-find.ts",
       "browser": "./src/lib/reading-find.ts",
