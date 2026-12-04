@@ -7,6 +7,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { consumeConversationWindowPage, type AgentConversationReadPage, type ConversationWindowAssembly } from '../src/conversation.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
+import { hostedTestClient } from './helpers/hosted-runtime-port.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { ConversationReaderState } from '../src/conversation-reader.js'
 import type { AgentMuxClient } from '../src/client.js'
@@ -113,6 +114,64 @@ it('releases an independent changes fragment through its replay token', async ()
   await expect(f.rpc.call('agent.conversation.release', release)).resolves.toMatchObject({ viewId: page.window.id, released: true })
   await expect(f.rpc.call('agent.conversation.release', release)).resolves.toMatchObject({ viewId: page.window.id, released: false })
   await expect(f.rpc.call('agent.conversation.changes', { ...input, cursor: page.window.replay })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  untouched(f)
+})
+
+it.each(['cancel', 'dispose during read', 'dispose during return'] as const)('ends a Hosted conversation observation before its held receipt (%s)', async mode => {
+  const f = await fixture()
+  vi.spyOn(f.client, 'connect').mockResolvedValue()
+  vi.spyOn(f.client, 'connectRuntime').mockResolvedValue()
+  vi.spyOn(f.client, 'runtimeProjection').mockResolvedValue({ hostId: 'local', subjects: [] })
+  const { sdk, dispose } = await hostedTestClient(f.client)
+  closes.push(dispose)
+  const peer = await settledConversationOpening(input => f.client.readAgentConversation(input), f.ref)
+  const read = f.client.readAgentConversation.bind(f.client), release = f.client.releaseConversationView.bind(f.client)
+  const issued = Promise.withResolvers<AgentConversationReadPage>(), reply = Promise.withResolvers<void>(), ack = Promise.withResolvers<void>()
+  // Hold delivery after the original Core has created or returned the window.
+  vi.spyOn(f.client, 'readAgentConversation').mockImplementationOnce(async (...args) => {
+    const page = await read(...args)
+    issued.resolve(page); await reply.promise
+    return page
+  })
+  const released = vi.fn()
+  const returned = vi.spyOn(f.client, 'releaseConversationView').mockImplementationOnce(async input => {
+    const receipt = await release(input)
+    released(receipt)
+    await ack.promise
+    return receipt
+  })
+  const controller = new AbortController(), cancelled = vi.fn(), closed = vi.fn()
+  const pending = sdk.readAgentConversation(f.ref, { signal: controller.signal }).catch(cancelled)
+  try {
+    const page = await issued.promise
+    expect(page.window.id).not.toBe(peer.window.id)
+    controller.abort()
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalledWith(controller.signal.reason))
+    expect(returned).not.toHaveBeenCalled()
+    if (mode !== 'dispose during read') {
+      const borrowed = await sdk.readAgentConversation({ ...f.ref, cursor: peer.window.replay })
+      expect(borrowed.window.id).toBe(peer.window.id)
+      reply.resolve()
+      await vi.waitFor(() => expect(released).toHaveBeenCalledWith(expect.objectContaining({ viewId: page.window.id, released: true })))
+      expect(returned).toHaveBeenCalledExactlyOnceWith({ ...f.ref, view: page.window.view ?? page.window.replay })
+      await expect(read({ ...f.ref, cursor: page.window.replay })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+    }
+    if (mode !== 'cancel') {
+      void sdk.dispose().then(closed)
+      await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce())
+    }
+    const resumed = await read({ ...f.ref, view: peer.window.view! })
+    expect(resumed.window.id).toBe(peer.window.id)
+    expect(resumed.items).toEqual(peer.items)
+    if (mode === 'dispose during read') {
+      reply.resolve()
+      await vi.waitFor(() => expect(released).toHaveBeenCalledWith(expect.objectContaining({ viewId: page.window.id, released: true })))
+    }
+    expect(returned).toHaveBeenCalledTimes(1)
+  } finally {
+    reply.resolve(); ack.resolve()
+    await pending
+  }
   untouched(f)
 })
 
