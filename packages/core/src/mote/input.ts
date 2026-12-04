@@ -1,3 +1,4 @@
+import { isWrittenInteractionDelivery, type WrittenInteractionDelivery } from '../interaction-delivery.js'
 import { AgentMuxError } from '../errors.js'
 import { createHash } from 'node:crypto'
 import { validateAgentPromptInputKey, type AgentPromptInputKey } from '../agent-prompt-condition.js'
@@ -77,7 +78,7 @@ export type MoteInputObservation = {
         kind: 'interaction'
         requestId: string
         responseKind: 'permission' | 'question'
-        delivery: string
+        delivery: WrittenInteractionDelivery
         nativeAdoption: 'unknown'
         nativeCompleted: boolean
         decision?: string
@@ -316,20 +317,20 @@ export function parseMoteInputObservation(value: unknown): MoteInputObservation 
         origin.kind !== 'interaction' ||
         r.status !== undefined ||
         r.records !== undefined ||
-        !['permission', 'question'].includes(String(r.responseKind)) ||
-        !['bytes-accepted', 'hook-written', 'acp-acknowledged', 'native-rpc-written'].includes(String(r.delivery)) ||
+        (r.responseKind !== 'permission' && r.responseKind !== 'question') ||
+        !isWrittenInteractionDelivery(r.delivery) ||
         r.nativeAdoption !== 'unknown' ||
         typeof r.nativeCompleted !== 'boolean' ||
         (r.decision !== undefined && r.responseKind !== 'permission')
       )
-        fail()
+        return fail()
       result.result = {
         kind: 'interaction',
         requestId: text(r.requestId),
-        responseKind: r.responseKind as 'permission' | 'question',
-        delivery: String(r.delivery),
+        responseKind: r.responseKind,
+        delivery: r.delivery,
         nativeAdoption: 'unknown',
-        nativeCompleted: r.nativeCompleted as boolean,
+        nativeCompleted: r.nativeCompleted,
         ...(r.decision === undefined ? {} : { decision: text(r.decision) })
       }
     } else fail()

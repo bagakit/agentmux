@@ -1,3 +1,4 @@
+import { isInteractionDelivery } from './interaction-delivery.js'
 import { parseExternalConversationReference, parseExternalConversationAuthority, parseExternalConversationReceipt } from './external-conversation.js'
 import { validateAgentPromptAdmissionIntent } from './agent-prompt-condition.js'
 import { AgentMuxError } from './errors.js'
@@ -191,8 +192,8 @@ export function parseIngressResult<M extends ConnectionIngressMethod>(method: M,
       if (p.interactionReceipt === null) interactionReceipt = null
       else if (p.interactionReceipt !== undefined) {
         const value = object(p.interactionReceipt, ['operationId','agentSessionId','run','delivery','nativeAdoption']), run = object(value.run, ['runId'])
-        if (!ingress.input || value.operationId !== ingress.input.operationId || value.agentSessionId !== ingress.input.agentSessionId || run.runId !== ingress.input.expectedRun.runId || !['saved','unknown','bytes-accepted','hook-written','acp-acknowledged'].includes(String(value.delivery)) || value.nativeAdoption !== 'unknown' || p.observation !== 'observed') fail()
-        interactionReceipt = { operationId: text(value.operationId), agentSessionId: text(value.agentSessionId), run: { runId: text(run.runId) }, delivery: value.delivery as NonNullable<typeof interactionReceipt>['delivery'], nativeAdoption: 'unknown' }
+        if (!ingress.input || value.operationId !== ingress.input.operationId || value.agentSessionId !== ingress.input.agentSessionId || run.runId !== ingress.input.expectedRun.runId || !isInteractionDelivery(value.delivery) || value.nativeAdoption !== 'unknown' || p.observation !== 'observed') return fail()
+        interactionReceipt = { operationId: text(value.operationId), agentSessionId: text(value.agentSessionId), run: { runId: text(run.runId) }, delivery: value.delivery, nativeAdoption: 'unknown' }
       }
       return { ingress, inputReceipt: null, observation: p.observation, ...(interactionReceipt === undefined ? {} : { interactionReceipt }) } as ConnectionIngressResultMap[M]
     }

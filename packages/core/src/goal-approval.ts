@@ -1,3 +1,4 @@
+import { isInteractionDelivery } from './interaction-delivery.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { validateAgentPromptInputKey, type AgentPromptInputKey } from './agent-prompt-condition.js'
@@ -43,9 +44,9 @@ export function goalApprovalObservation(receipt: AgentMuxInteractionOperationRec
 export function parseGoalApprovalObservation(value: unknown): GoalApprovalObservation {
   const source = rpcRecord(value, ['operationId', 'requestId', 'attribution', 'decision', 'delivery', 'nativeCompleted'])
   if (typeof source.nativeCompleted !== 'boolean' || !['approved', 'denied', 'cancelled', 'recorded'].includes(String(source.decision)) ||
-      !['saved', 'unknown', 'bytes-accepted', 'hook-written', 'acp-acknowledged'].includes(String(source.delivery)))
+      !isInteractionDelivery(source.delivery))
     throw new AgentMuxError('Original approval observation is invalid.', 'CONTROL_PROTOCOL_ERROR')
   return { operationId: rpcString(source.operationId, 'Original approval operation'), requestId: rpcString(source.requestId, 'Original permission request'),
     attribution: parseGoalApprovalAttribution(source.attribution), decision: source.decision as GoalApprovalObservation['decision'],
-    delivery: source.delivery as GoalApprovalObservation['delivery'], nativeCompleted: source.nativeCompleted }
+    delivery: source.delivery, nativeCompleted: source.nativeCompleted }
 }

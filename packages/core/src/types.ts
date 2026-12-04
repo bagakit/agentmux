@@ -1871,7 +1871,7 @@ export type AgentMuxInteractionOperationReceipt = AgentMuxInteractionOperationIn
   run: AgentMuxRunRef
   nativeHandle?: AgentNativeSessionHandle
   response: AgentMuxInteractionResponse
-  delivery: 'saved' | 'unknown' | 'bytes-accepted' | 'hook-written' | 'acp-acknowledged' | 'native-rpc-written'
+  delivery: import('./interaction-delivery.js').InteractionDelivery
   inputByteRange?: { startByte: number; endByte: number }
   nativeAdoption: 'unknown'
   nativeCompleted?: AgentMuxEvidence

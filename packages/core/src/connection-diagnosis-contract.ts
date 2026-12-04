@@ -53,7 +53,7 @@ export type ConnectionDiagnosisIntake = {
   bindingId: string | null; bindingRevision: number | null; targetConnectionId: string | null
   scope: 'current-binding' | 'other-binding' | 'group-event'; inputOperationId: string | null
   recording: { state: 'recorded' | 'unavailable' | 'refused' | 'not-started'; code?: typeof connectionDiagnosisRecordingCodes[number] } | null
-  coreStatus: AgentInputSubmissionReceipt['status'] | 'saved' | 'bytes-accepted' | 'hook-written' | 'acp-acknowledged' | null
+  coreStatus: AgentInputSubmissionReceipt['status'] | import('./interaction-delivery.js').InteractionDelivery | null
   coreObservation: 'not-started' | 'observed' | 'unavailable'; nativeAdoption: 'unknown' | null
   context?: import('./ingress-contract.js').ConnectionIngressContextObservation
   waiting: { phase: AgentInputWaitReason['phase']; reason: AgentInputWaitReason['reason']; wake: AgentInputWaitReason['wake'] } | null

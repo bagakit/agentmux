@@ -80,6 +80,7 @@ import { runAgentMessageBroadcast, type AgentMuxMessageBroadcastInput, type Agen
 import { isUnclaimedNativeInputObservation } from './prompt-preparation.js'
 import { AgentMuxMessageNotifications, automaticNotification, messageIdleBoundary } from './agent-message-notifications.js'
 import { MoteInputOwner, type AutomaticInputOpportunity } from './mote/input-owner.js'
+import { isWrittenInteractionDelivery } from './interaction-delivery.js'
 import { moteInputObservationId, moteInputMember, type MoteInputOrigin, type MoteInputInspection } from './mote/input.js';
 import type { AgentMuxMessageNotification, AgentMuxMessageNotificationStatus } from './agent-message-notification.js'
 import { isMessageNotificationInput } from './agent-message-notification.js'
@@ -8292,7 +8293,7 @@ export class AgentMuxClient {
   private async readMoteInputSource(origin: MoteInputOrigin): Promise<{input: import('./mote/input.js').MoteInputObservation['input']; key?: AgentPromptInputKey; text:string|null; confirmedQuestion?:import('./mote/input.js').MoteInputObservation['confirmedQuestion']; result?: import('./mote/input.js').MoteInputObservation['result']}> {
     if (origin.kind === 'interaction') {
       const receipt = await this.inspectAgentInteractionOperation({agentSessionId:origin.agentSessionId,operationId:origin.operationId})
-      if (!receipt || receipt.run.runId !== origin.runId || ['saved','unknown'].includes(receipt.delivery)) return {input:'unconfirmed',text:null}
+      if (!receipt || receipt.run.runId !== origin.runId || !isWrittenInteractionDelivery(receipt.delivery)) return {input:'unconfirmed',text:null}
       if(receipt.authorHuman!==true)return {input:'interaction-confirmed',text:null}
       return {input:'interaction-confirmed',text:null,result:{kind:'interaction',requestId:receipt.response.requestId,responseKind:receipt.response.kind,
         delivery:receipt.delivery,nativeAdoption:receipt.nativeAdoption,nativeCompleted:Boolean(receipt.nativeCompleted),

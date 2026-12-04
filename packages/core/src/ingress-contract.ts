@@ -118,7 +118,7 @@ export type ConnectionIngressInspection = {
   /** Safe projection of the original Core historical-question admission, not another input journal. */
   questionReceipt?: { agentSessionId: string; expectedRun: { runId: string }; operationId: string;
     source: import('./types.js').AgentSessionHistorySource; recordId: string; questionIds: string[]; outcome: 'saved' | 'unknown' | 'not-applied' | 'submitted' } | null
-  interactionReceipt?: { operationId: string; agentSessionId: string; run: { runId: string }; delivery: 'saved' | 'unknown' | 'bytes-accepted' | 'hook-written' | 'acp-acknowledged'; nativeAdoption: 'unknown' } | null
+  interactionReceipt?: Pick<import('./types.js').AgentMuxInteractionOperationReceipt, 'operationId' | 'agentSessionId' | 'run' | 'delivery' | 'nativeAdoption'> | null
   observation: 'not-started' | 'observed' | 'unavailable'
   /** Exact original source; absent once Core owns the input. */
   rejoinSource?: ConnectionIngressRejoinSource

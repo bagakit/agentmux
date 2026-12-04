@@ -1,3 +1,4 @@
+import { isInteractionDelivery } from './interaction-delivery.js'
 import { parseAgentDerivation } from './agent-child-relation.js'
 import { parseAgentInformationSnapshot } from './agent-information.js'
 import { parseAgentConfigurationSnapshot } from './agent-configuration.js'
@@ -1120,7 +1121,7 @@ export function normalizeInteractionOperationReceipt(value: unknown): AgentMuxIn
       goalApproval.inputKey.agentSessionId !== agentSessionId || goalApproval.inputKey.expectedRun.runId !== run.runId ||
       goalApproval.inputKey.submissionId !== goalApproval.dispatchOperationId)) throw new AgentMuxError('Approval attribution targets another original input.', 'INVALID_AGENT_SESSION_STORE')
   const delivery = source.delivery
-  if (!['saved', 'unknown', 'bytes-accepted', 'hook-written', 'acp-acknowledged', 'native-rpc-written'].includes(String(delivery)) ||
+  if (!isInteractionDelivery(delivery) ||
       source.nativeAdoption !== 'unknown') throw new AgentMuxError('Invalid interaction operation facts.', 'INVALID_AGENT_SESSION_STORE')
   const range = source.inputByteRange === undefined ? undefined : record(source.inputByteRange, 'interaction byte range')
   const inputByteRange = range && { startByte: timestamp(range.startByte, 'interaction start byte'), endByte: timestamp(range.endByte, 'interaction end byte') }
@@ -1136,7 +1137,7 @@ export function normalizeInteractionOperationReceipt(value: unknown): AgentMuxIn
     ...(source.moteObservationId === undefined ? {} : {moteObservationId:string(source.moteObservationId,'Mote input observation')}),
     expectedRequest, response: interactionResponse(source.response, expectedRequest),
     ...(source.externalAction === undefined ? {} : { externalAction: parseAgentExternalInteractionAuthor(source.externalAction) }),
-    delivery: delivery as AgentMuxInteractionOperationReceipt['delivery'], nativeAdoption: 'unknown',
+    delivery, nativeAdoption: 'unknown',
     ...(inputByteRange ? { inputByteRange } : {}),
     ...(source.nativeHandle === undefined ? {} : { nativeHandle: nativeHandle(source.nativeHandle) }),
     ...(nativeCompleted === undefined ? {} : { nativeCompleted }) }
