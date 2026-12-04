@@ -84,7 +84,8 @@ async function recoverClaim(f: Awaited<ReturnType<typeof receiverFixture>>, ingr
   const receivers = new ConnectionReceivers(f.connections, f.ingress)
   cleanup.push(() => receivers.close())
   await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith(ingressId, expect.any(AbortSignal)))
-  return await dispatch.mock.results[0]!.value
+  const index = dispatch.mock.calls.findIndex(([id]) => id === ingressId)
+  return await dispatch.mock.results[index]!.value
 }
 
 it.each([4, 40])('reads a claimed intake once before the receiver checks Core with %i unrelated records', async count => {
@@ -189,7 +190,11 @@ it.each(['stop', 'replacement'] as const)('does not restart the recipient after 
   expect(run).toHaveBeenCalledWith({ kind: 'terminal-run', runId: ref.key.expectedRun.runId })
   expect(result.inputReceipt).toMatchObject({ ref: change === 'replacement' ? { ...ref, waitGeneration: ref.waitGeneration + 1 } : ref,
     status: change === 'replacement' ? 'waiting' : 'stopped', admission: null })
-  expect((await f.store.readMetadata(f.session.agentSessionId))?.continuity).toBeUndefined()
+  const stored = await f.store.readMetadata(f.session.agentSessionId)
+  expect(stored).toMatchObject({ agentSessionId: f.session.agentSessionId, run: f.session.run })
+  expect(stored!.continuity).toBeUndefined()
+  expect(stored!.continuityOperations).toEqual(f.session.continuityOperations)
+  expect(await f.store.readLifecycleReservation(f.session.agentSessionId)).toBeNull()
   expect(submit).toHaveBeenCalledOnce()
   expect(f.inner.kernel.start).not.toHaveBeenCalled()
   expect(f.inner.kernel.startPrepared).not.toHaveBeenCalled()
