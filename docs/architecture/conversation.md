@@ -200,6 +200,8 @@ Provider catalog 的 `turnOutcomes.observation`／`history` 只声明对应适�
 
 Session Store 随新 claim 增加 `(Session, MID)` 到原准入位置的索引，正文仍保存在原 claim。历史页、changes 和精确记录读取都由 [`native-input-adoption`](../../packages/core/src/native-input-adoption.ts) 核对原 claim，查找范围只随本次相关的候选增长。纯文本路径使用 MID 定点查找；可用的 Provider 原生元数据沿原 InputKey 和原生准入计划核对。两条路径产生的采用证据由[共同对话协议](../specs/conversation-protocol.md#records-events-and-content-ownership)定义，客户端和 Connector 直接消费共享事件关系。
 
+所有消息发送方共用上述索引。外部渠道原件只有投递键、缺少独立文本定位时，Core 用 MID 在原消息账本的同一快照中取得收件 Session、原 Run 和派发凭据，再按实际投递键读取一次原准入。凭据须对应同一代派发和已接纳的原生输入。来源与原文核验沿共同协议。读取不补写索引、不扫描其他 Run，也不推进收件箱。
+
 读取委派原件时，应用通过 [`AgentMuxClient.readDispatch`](../../packages/core/src/client.ts) 提交原信和参与者身份。直接使用队列 SDK 时，[`DurableAgentMuxMessageQueue.readDispatch(input, reauthorize, diagnose)`](../../packages/core/src/agent-global-message-queue.ts) 要求两个独立回调。队列在回查回复前后分别用原信核验参与资格；第二次核验通过后，才把原信和已准入回复交给 `diagnose` 一次。诊断描述原参与者的身份差异，不能授权，也不推进消费游标。候选索引只提供原件位置和两端 Runtime，正文与回执仍取自原消息。
 
 ### A2A 引用通知与邮箱回执
