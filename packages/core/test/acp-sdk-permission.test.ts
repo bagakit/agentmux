@@ -36,7 +36,7 @@ it('requires a declared response channel and accepts the explicit ACP adapter co
     buildArgs: (_prompt, args) => [...args], hook: { rules: [] } })).toThrow('Permission response capability requires a native response contribution.')
 })
 
-async function fixture(deliver?: AgentMuxAcpBinding['respondPermission']) {
+async function fixture(deliver?: AgentMuxAcpBinding['respondPermission'], nativeProtocolId?: string) {
   const h = await rpcOwnerFixture([sid], { AgentMuxClient, AgentMuxFileAgentSessionStore },
     () => ({ providerId: provider.id, executorId: provider.id }), () => ({ providers: [provider] }))
   cleanups.push(h.close)
@@ -44,6 +44,7 @@ async function fixture(deliver?: AgentMuxAcpBinding['respondPermission']) {
   const events: AgentMuxClientEvent[] = [], responses: Array<{ id: string; decision: unknown }> = []
   let emit!: (event: AgentMuxAcpEvent) => void
   const binding: AgentMuxAcpBinding = { adapterId: 'original-sdk-binding', sessionId: 'original-native',
+    ...(nativeProtocolId && { nativeProtocolId }),
     onEvent(listener) { emit = listener; return () => {} },
     respondPermission: vi.fn(async (id, decision, signal) => { responses.push({ id, decision }); await deliver?.(id, decision, signal) }),
     close: vi.fn(async () => {}) }
@@ -65,10 +66,14 @@ async function fixture(deliver?: AgentMuxAcpBinding['respondPermission']) {
   return { ...h, binding, events, responses, emit, permission, input }
 }
 
-it('public SDK keeps an unanswered request, continues observations and accepts the later explicit choice', async () => {
-  const h = await fixture()
+it.each([
+  { source: 'acp', nativeProtocolId: undefined, delivery: 'acp-acknowledged' },
+  { source: 'native-rpc', nativeProtocolId: 'sdk-protocol', delivery: 'native-rpc-written' }
+])('public SDK keeps an unanswered request, continues observations and accepts the later explicit choice via $source', async ({ source, nativeProtocolId, delivery }) => {
+  const h = await fixture(undefined, nativeProtocolId)
   vi.useFakeTimers()
   const request = await h.permission('waiting')
+  expect(request.evidence).toMatchObject({ source, run: { runId }, ...(nativeProtocolId && { nativeProtocolId }) })
   await vi.advanceTimersByTimeAsync(120_000)
   expect(h.responses, 'unanswered SDK permission must remain undecided').toEqual([])
   vi.useRealTimers()
@@ -76,7 +81,9 @@ it('public SDK keeps an unanswered request, continues observations and accepts t
   h.emit({ type: 'status', state: 'working' })
   await vi.waitFor(() => expect(h.events.some(event => event.type === 'agent-session' && event.session.semanticStatus?.state === 'working')).toBe(true))
   const receipt = await h.client.respondAgentInteraction(h.input(request))
-  expect(receipt).toMatchObject({ operationId: h.input(request).operationId, delivery: 'acp-acknowledged', nativeAdoption: 'unknown' })
+  expect(receipt).toMatchObject({ operationId: h.input(request).operationId, delivery, nativeAdoption: 'unknown' })
+  expect(receipt.nativeCompleted).toBeUndefined()
+  expect(await h.client.respondAgentInteraction(h.input(request))).toEqual(receipt)
   expect(h.responses).toEqual([{ id: 'waiting', decision: { outcome: 'selected', optionId: 'allow' } }])
   expect(await h.client.inspectAgentInteractionOperation({ agentSessionId: sid, operationId: receipt.operationId })).toEqual(receipt)
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
