@@ -69,7 +69,8 @@ export function collaborationIdentityInk(width: number, zoom: number, progress: 
  * shrinks into a speck. Like the text budget, this is ink only, never layout. */
 const overviewFloor = (diameter: number) => Math.min(diameter, 12 + (diameter - 12) * 2 / 3)
 /** Old members become quiet points in the whole-world view, then reveal their original face. */
-export const collaborationDistantFaceInk = (zoom: number) => smooth(.16, .32, zoom)
+export const COLLABORATION_DISTANT_FACE_START = .16
+export const collaborationDistantFaceInk = (zoom: number) => smooth(COLLABORATION_DISTANT_FACE_START, .32, zoom)
 /** An overview glyph keeps its design screen size while its slot has room: twice the short
  * side for a compact slot, the slot plus half the outline margin on each side for a point
  * slot. All steps of a slot share that room, so their ratio holds; past it, the floor holds. */

@@ -111,8 +111,8 @@ button.mote-quick-mode__row:focus-visible { outline: 2px solid var(--focus-line)
   color: var(--text);
   overflow-wrap: anywhere;
 }
-.mote-settings__group > * + *, .mote-heartbeat[data-settings] .mote-settings__row { position: relative; }
-.mote-settings__group > * + *::before, .mote-heartbeat[data-settings] .mote-settings__row::before {
+.mote-settings__group > :where(:not(:first-child)), .mote-heartbeat[data-settings] .mote-settings__row { position: relative; }
+.mote-settings__group > :where(:not(:first-child))::before, .mote-heartbeat[data-settings] .mote-settings__row::before {
   content: "";
   position: absolute;
   inset: 0 0 auto 36px;

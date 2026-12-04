@@ -151,12 +151,12 @@
 .mote-conversation__source-title { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--text-2); font-weight: 550; transition: color var(--dur-fast, 120ms) ease; }
 .mote-conversation__source-meta { max-width: 100%; color: var(--text-3); line-height: 1.5; text-align: center; text-wrap: balance; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .mote-conversation__source[open] > summary .mote-conversation__source-chevron { transform: rotate(90deg); }
-.mote-conversation__source[open] > summary ~ * { animation: mote-conversation-reveal var(--dur-enter, 160ms) var(--ease-enter, ease-out); }
+.mote-conversation__source[open] > :not(summary) { animation: mote-conversation-reveal var(--dur-enter, 160ms) var(--ease-enter, ease-out); }
 @keyframes mote-conversation-reveal { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) {
   .mote-conversation__related-chevron, .mote-conversation__source-chevron, .mote-conversation__source-title { transition: none; }
   .mote-threads__views button, .mote-threads__views button::after { transition: none; }
-  .mote-conversation__related[open] > .mote-conversation__related-body:not([hidden]), .mote-conversation__source[open] > summary ~ * { animation: none; }
+  .mote-conversation__related[open] > .mote-conversation__related-body:not([hidden]), .mote-conversation__source[open] > :not(summary) { animation: none; }
   .mote-threads__pane > .mote-work-event__thread { animation: none; }
 }
 .mote-conversation__source > .mote-conversation__muted { margin-top: 0; }

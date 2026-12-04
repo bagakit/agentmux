@@ -321,7 +321,7 @@
 .focus-saved-task__preview-details { padding: var(--sp-4); }
 .focus-saved-task__preview-details > p { margin: 0 0 var(--sp-3); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.global-focus-surface .global-focus-main:has(> .focus-search-results) > .global-board-columns { flex-basis: 0; }
+.global-focus-surface .global-focus-main > .focus-search-results ~ .global-board-columns { flex-basis: 0; }
 .focus-active-filters { flex: none; display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 8px; border-bottom: 1px solid var(--line-soft); background: var(--surface-1); font-size: var(--fs-micro); }
 .focus-active-filters__chips { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
 .focus-active-filters__chips::-webkit-scrollbar { display: none; }

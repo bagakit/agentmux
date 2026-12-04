@@ -18,7 +18,8 @@ import { FocusContextCardBody } from './FocusContextCardBody'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { CollaborationRegionLabels } from './CollaborationRegionLabels'
 import { CollaborationMinimap } from './CollaborationMinimap'
-import { CollaborationMapGround } from './CollaborationMapGround'
+import { CollaborationMapGround, collaborationLandInk } from './CollaborationMapGround'
+import { CollaborationZoom, createCollaborationZoom, useCollaborationZoom, usePublishCollaborationZoom } from '../lib/use-collaboration-zoom'
 import { useCollaborationMotion } from '../lib/use-collaboration-motion'
 import { ExecutorIdentityContext, ResolvedAgentAvatar } from './AgentAvatar'
 import type { FocusContextIdentity } from '../lib/focus-context-identity'
@@ -50,9 +51,18 @@ const colors = { communication: 'var(--green)', creation: 'var(--text-2)', deriv
 const MapMotionContext = createContext(true)
 const TIER_LABELS = { active: 'Active', idle: 'Idle', closed: 'Closed', unknown: 'Unconfirmed' } as const
 const MapReadingProxyContext = createContext<(element: HTMLSpanElement | null) => (() => void) | undefined>(() => undefined)
+// Only a selected or keyboard-held name needs screen-sized text at every live zoom.
+function AgentReadingLabel({ label, x, y, proxy }: { label: string; x: number; y: number; proxy: boolean }) {
+  const zoom = useStore(state => state.transform[2]), register = useContext(MapReadingProxyContext)
+  return <span ref={register} className={proxy ? 'collaboration-agent__focus-proxy' : 'collaboration-agent__pin'} aria-hidden={proxy || undefined}
+    style={{ left: x, top: y - (proxy ? 8 : 6) / zoom, transform: `scale(${1 / zoom}) translate(-50%, -100%)` }}>
+    {proxy ? <><strong>{label}</strong><kbd>↓ Read</kbd></> : label}
+  </span>
+}
+
 const AgentNodeView = memo(function AgentNodeView({ data }: NodeProps<AgentNode>) {
-  const { agent, readingBox } = data, zoom = useStore(state => state.transform[2])
-  const registerReadingProxy = useContext(MapReadingProxyContext), gate = useContext(PointerRestGateContext)
+  const { agent, readingBox } = data, zoom = useCollaborationZoom()
+  const gate = useContext(PointerRestGateContext)
   const preferences = useContext(CollaborationMapPreferences)
   const lod = collaborationMapLod(zoom, preferences, readingBox.reading), overview = lod.identity === 0 || readingBox.width <= 28 && readingBox.height <= 28 && !lod.detail
   const root = useRef<HTMLDivElement>(null)
@@ -81,7 +91,7 @@ const AgentNodeView = memo(function AgentNodeView({ data }: NodeProps<AgentNode>
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) { setFocusedLayer(null); data.onPreview(false) } }}>
     <div className="collaboration-agent__body" data-selected={data.selected || undefined} style={{ left: hull.x - data.box.x, top: hull.y - data.box.y, width: hull.width, height: hull.height, borderRadius: hull.radius }}>
       <div className="collaboration-agent__identity-layer" data-map-layer="identity" inert={owner !== 'identity'} aria-hidden={owner !== 'identity'} style={{ opacity: identityOpacity, '--collaboration-mark-scale': markScale } as CSSProperties}>
-        <AgentMark data={data} label={label} tier={tier} glyph={glyph} overview={overview} identityProgress={lod.identity} markScale={markScale} identityInk={identityInk} status={lod.status} />
+        <AgentMark zoom={zoom} data={data} label={label} tier={tier} glyph={glyph} overview={overview} identityProgress={lod.identity} markScale={markScale} identityInk={identityInk} status={lod.status} />
       </div>
       {agent.context && (detail > 0 || owner === 'detail') ? <div className="collaboration-agent__detail-layer" data-map-layer="detail" data-focus-proxy={focusProxy || undefined} inert={owner !== 'detail'} aria-hidden={owner !== 'detail'} style={{ opacity: detailOpacity }}>
         <FocusContextCardBody context={agent.context} identity={data.identity} goalLinks={data.goals} disclosure={{ status: lod.status, summary: lod.summary }} selected={data.selected} onSelect={data.onSelect} onOpenWorkface={data.onOpen} />
@@ -90,9 +100,8 @@ const AgentNodeView = memo(function AgentNodeView({ data }: NodeProps<AgentNode>
         </span> : null}
       </div> : null}
     </div>
-    {data.selected && (overview || tier === 'closed' && !detail) && !focusProxy
-      ? <span ref={registerReadingProxy} className="collaboration-agent__pin" style={{ left: data.box.width / 2, top: hull.y - data.box.y - 6 / zoom, transform: `scale(${1 / zoom}) translate(-50%, -100%)` }}>{label}</span> : null}
-    {focusProxy ? <span ref={registerReadingProxy} className="collaboration-agent__focus-proxy" aria-hidden="true" style={{ left: data.box.width / 2, top: hull.y - data.box.y - 8 / zoom, transform: `scale(${1 / zoom}) translate(-50%, -100%)` }}><strong>{label}</strong><kbd>↓ Read</kbd></span> : null}
+    {focusProxy || data.selected && (overview || tier === 'closed' && !detail)
+      ? <AgentReadingLabel label={label} x={data.box.width / 2} y={hull.y - data.box.y} proxy={focusProxy} /> : null}
     {data.activity ? <ActivityMark activity={data.activity} style={{ left: hull.x - data.box.x + hull.width / 2, top: hull.y - data.box.y + hull.height / 2, width: hull.width, height: hull.height, borderRadius: hull.radius }} /> : null}
   </div>
 })
@@ -122,8 +131,8 @@ function ActivityMark({ activity, style }: { activity: NodeActivity; style: CSSP
 }
 /** One identity mark across scales: old distant points reveal the original Executor face.
  * Runnable members sit on a disc; confirmed-closed members drop it and recede. */
-function AgentMark({ data, label, tier, glyph, overview = false, identityProgress = 1, markScale = 1, identityInk, status = 0 }: { data: AgentData; label: string; tier: string; glyph: ReturnType<typeof collaborationAgentGlyph>; overview?: boolean; identityProgress?: number; markScale?: number; identityInk: ReturnType<typeof collaborationIdentityInk>; status?: number }) {
-  const context = data.agent.context, { config } = useContext(ExecutorIdentityContext), zoom = useStore(state => state.transform[2])
+function AgentMark({ zoom, data, label, tier, glyph, overview = false, identityProgress = 1, markScale = 1, identityInk, status = 0 }: { zoom: number; data: AgentData; label: string; tier: string; glyph: ReturnType<typeof collaborationAgentGlyph>; overview?: boolean; identityProgress?: number; markScale?: number; identityInk: ReturnType<typeof collaborationIdentityInk>; status?: number }) {
+  const context = data.agent.context, { config } = useContext(ExecutorIdentityContext)
   const providerId = data.agent.providerId ?? context?.providerId ?? undefined, executorId = data.agent.executorId ?? context?.executorId
   const appearance = executorId ? config?.executors[executorId]?.avatar ?? config?.appearance.agentAvatars?.[executorId] : undefined
   const preview = useAgentInformationPreview(context, true, data.identity, data.goals, () => { if (context) data.onOpen(context.id) })
@@ -141,10 +150,12 @@ function AgentMark({ data, label, tier, glyph, overview = false, identityProgres
 }
 const AreaNodeView = memo(function AreaNodeView({ data }: NodeProps<AreaNode>) {
   const empty = data.memberGeometry.length === 0
-  const overview = useStore(state => state.transform[2] < COLLABORATION_OVERVIEW_ZOOM)
+  const zoom = useCollaborationZoom(), overview = zoom < COLLABORATION_OVERVIEW_ZOOM
+  // Keep changing inherited ink local to the land, away from every Agent and route.
+  const ink = (collaborationLandInk(zoom) * 100).toFixed(2) + '%'
   const focus = useContext(CollaborationFocusRegions), recede = focus !== null && !focus.has(data.area.id)
   return <div className="collaboration-area" data-kind={data.area.kind} data-depth={data.depth} data-folded={data.folded} data-empty={empty || undefined} data-overview={overview || undefined} data-recede={recede || undefined}>
-    {!empty && !data.folded ? <svg className="collaboration-area__envelope" width={data.box.width} height={data.box.height} aria-hidden="true"><path d={data.envelope} /></svg> : null}
+    {!empty && !data.folded ? <svg className="collaboration-area__envelope" style={{ '--map-land-ink': ink } as CSSProperties} width={data.box.width} height={data.box.height} aria-hidden="true"><path d={data.envelope} /></svg> : null}
   </div>
 })
 const nodeTypes = { agent: AgentNodeView, area: AreaNodeView }
@@ -169,6 +180,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
   /** The camera is moving: a direct gesture or an animated move. Pointer entries wait for its
    * rest, and region names keep their slot. One gate, read by every hover owner on the Map. */
   const [gate] = useState(createPointerRestGate)
+  const [paintScale] = useState(createCollaborationZoom)
   const registerReadingProxy = useCallback((element: HTMLSpanElement | null) => {
     if (!element) return
     setReadingProxies(previous => previous.includes(element) ? previous : [...previous, element])
@@ -471,6 +483,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
   }, [focusAgent, relations, hierarchy])
   return <CollaborationMapPreferences.Provider value={preferences}><MapReadingProxyContext.Provider value={registerReadingProxy}><MapMotionContext.Provider value={motion.enabled}><CollaborationFocusRegions.Provider value={focusRegions}><PointerRestGateContext.Provider value={gate}><div ref={canvas} className="collaboration-canvas" data-motion={motion.enabled ? 'on' : 'off'} style={{ '--collaboration-activity-duration': `${COLLABORATION_ACTIVITY_MS}ms` } as CSSProperties} aria-label="Agent collaboration graph"
     tabIndex={0} aria-roledescription="map" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight + - Shift+1" onKeyDown={keyboardCamera}>
+    <CollaborationZoom.Provider value={paintScale}>
     <ReactFlow<GraphNode> nodes={nodes} edges={emptyEdges} nodeTypes={nodeTypes} onInit={instance => { flow.current = instance }} onPaneClick={clearSelection}
       onMoveStart={onMoveStart} onMoveEnd={onMoveEnd}
       panOnScroll panOnScrollSpeed={1} paneClickDistance={4} onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesReconnectable={false} deleteKeyCode={null} zoomOnDoubleClick={false} minZoom={.005} maxZoom={1.4} proOptions={{ hideAttribution: true }}>
@@ -478,6 +491,7 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
       {showMinimap && geometry.size > 0 ? <CollaborationMinimap geometry={geometry} areas={areaNodes} selected={selectedBox} onMove={moveMinimap} /> : null}
       <CollaborationViewport connections={allConnections} canvas={canvas} hud={hud} contextControl={contextControl} ready={ready && active && !(areaLocate && areaLocate.request === effectiveLocate && effectiveLocate.areaIds?.some(id => geometry.get(collaborationAreaNode(id))?.folded))} geometry={geometry} areas={graphAreas} agents={agents} locate={effectiveLocate} gestures={gestures} readingAnchor={readingAnchor} cameraAnimation={cameraAnimation} gate={gate} onVisibleAgents={onVisibleAgents} /><CollaborationRelations paths={paths} active={active} onSelect={selectConnection} onClear={clearSelection} /><CollaborationRegionLabels minimap={showMinimap} selectedBoxes={selectedBoxes} areas={areaNodes} geometry={geometry} active={active} selectedAgent={selection?.kind === 'agent' ? selection.id : effectiveLocate?.agentId} locatedAreas={effectiveLocate?.areaIds} hud={hud} contextControl={context ? contextControl : null} readingProxies={readingProxies} />
     </ReactFlow>
+    </CollaborationZoom.Provider>
     {context ? <button ref={contextControl} type="button" className="collaboration-map__locate" title="Locate original context" onClick={context.onLocate}><SemanticIcon name="action.locate" size={14} /><span>{context.name}</span></button> : null}
     <div ref={hud} className="collaboration-canvas__hud">{layout.issues.size ? <CollaborationLayoutNotice issues={layout.issues} onRetry={layout.retry} /> : null}<div className="collaboration-canvas__controls" aria-label="Graph viewport">
       {settings ? <IconButton type="button" aria-label="Map settings" title="Boundary and zoom levels" onClick={() => settings.open('focus', undefined, 'map')}><SemanticIcon name="object.settings" size={14} /></IconButton> : null}
@@ -498,6 +512,12 @@ export function AgentCollaborationGraph({ showLegend = true, agents, areas, rela
   </div></PointerRestGateContext.Provider></CollaborationFocusRegions.Provider></MapMotionContext.Provider></MapReadingProxyContext.Provider></CollaborationMapPreferences.Provider>
 }
 
+// One set of screen-sized arrowheads for all of the retained routes.
+function RelationMarkers({ markerId }: { markerId: string }) {
+  const zoom = useStore(state => state.transform[2])
+  return <defs>{Object.entries(colors).map(([kind, color]) => <marker key={kind} id={`${markerId}-${kind}`} viewBox="0 0 20 12" refX={19} refY={6} markerUnits="userSpaceOnUse" markerWidth={20 / zoom} markerHeight={12 / zoom} orient="auto-start-reverse" style={{ color }}><CollaborationRelationArrow kind={kind as CollaborationRelation['kind']} /></marker>)}</defs>
+}
+
 /** Only this small layer subscribes to camera bounds; xyflow owns its transform and nodes. */
 const CollaborationRelations = memo(function CollaborationRelations({ paths, active, onSelect, onClear }: { paths: readonly RelationPath[]; active: boolean; onSelect(path: RelationPath): void; onClear(): void }) {
   const index = useMemo(() => new CollaborationBoundsIndex(paths.flatMap((path, order) =>
@@ -508,7 +528,7 @@ const CollaborationRelations = memo(function CollaborationRelations({ paths, act
     const hits = index.query({ x: left, y: top, width: right - left, height: bottom - top })
     return [...new Map(hits.map(hit => [hit.order, hit.path])).entries()].sort(([a], [b]) => a - b).map(([, path]) => path)
   }, [index]), sameItems)
-  const zoom = useStore(state => state.transform[2]), preferences = useContext(CollaborationMapPreferences)
+  const zoom = useCollaborationZoom(), preferences = useContext(CollaborationMapPreferences)
   const markerId = useId().replace(/:/g, '')
   // At icon scale routes into one face clip to its small circle and their heads stack. One
   // ordinary inbound head per target and kind is drawn; the rest of that group are counted
@@ -534,7 +554,7 @@ const CollaborationRelations = memo(function CollaborationRelations({ paths, act
     return result
   }, [visible, iconScale])
   return <ViewportPortal><svg className="collaboration-connections" style={{ position: 'absolute', width: 1, height: 1, overflow: 'visible', pointerEvents: 'none' }}>
-    <defs>{Object.entries(colors).map(([kind, color]) => <marker key={kind} id={`${markerId}-${kind}`} viewBox="0 0 20 12" refX={19} refY={6} markerUnits="userSpaceOnUse" markerWidth={20 / zoom} markerHeight={12 / zoom} orient="auto-start-reverse" style={{ color }}><CollaborationRelationArrow kind={kind as CollaborationRelation['kind']} /></marker>)}</defs>
+    <RelationMarkers markerId={markerId} />
     {visible.map(path => <RelationView key={path.id} record={path} dense={dense} markerId={markerId} zoom={zoom} active={active} onSelect={onSelect} onClear={onClear} merged={heads.get(path.id) ?? 0} />)}
   </svg></ViewportPortal>
 })
@@ -599,6 +619,7 @@ const RelationView = memo(function RelationView({ record, dense, markerId, zoom,
 })
 
 function CollaborationViewport({ connections, canvas, hud, contextControl, ready, geometry, areas, agents, locate, gestures, readingAnchor, cameraAnimation, gate, onVisibleAgents }: { connections: readonly CollaborationConnection[]; canvas: RefObject<HTMLDivElement | null>; hud: RefObject<HTMLDivElement | null>; contextControl: RefObject<HTMLButtonElement | null>; ready: boolean; geometry: ReadonlyMap<string, CollaborationBox>; areas: readonly CollaborationArea[]; agents: ReadonlyMap<string, CollaborationAgent>; locate?: CollaborationLocate | undefined; gestures: { current: number }; readingAnchor: { current: string | null }; cameraAnimation: { current: object | null }; gate: PointerRestGate; onVisibleAgents?: ((ids: readonly string[]) => void) | undefined }) {
+  usePublishCollaborationZoom()
   const flow = useReactFlow(), initialized = useRef(false), applied = useRef<object | undefined>(undefined), pending = useRef<{ token: object | undefined; gesture: number }>({ token: undefined, gesture: gestures.current })
   const locatedAgent = useRef<{ id: string; width: number; height: number } | null>(null)
   const motion = useContext(MapMotionContext), preferences = useContext(CollaborationMapPreferences)

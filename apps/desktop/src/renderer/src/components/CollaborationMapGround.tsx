@@ -38,17 +38,15 @@ export const CollaborationMapGround = memo(function CollaborationMapGround() {
     const element = root.current
     if (!element) return
     let previousZoom = -1
-    const surface = element.closest<HTMLElement>('.collaboration-canvas')
     const paint = ({ transform: [x, y, zoom] }: { transform: [number, number, number] }) => {
       if (zoom !== previousZoom) {
-        surface?.style.setProperty('--map-land-ink', (collaborationLandInk(zoom) * 100).toFixed(2) + '%')
+        const { minor, major } = collaborationGroundLevels(zoom)
+        element.style.setProperty('--map-grid-minor-spacing', `${minor.screen}px`)
+        element.style.setProperty('--map-grid-major-spacing', `${major.screen}px`)
+        element.style.setProperty('--map-grid-minor-ink', String(minor.ink))
+        element.style.setProperty('--map-grid-major-ink', String(major.ink))
         previousZoom = zoom
       }
-      const { minor, major } = collaborationGroundLevels(zoom)
-      element.style.setProperty('--map-grid-minor-spacing', `${minor.screen}px`)
-      element.style.setProperty('--map-grid-major-spacing', `${major.screen}px`)
-      element.style.setProperty('--map-grid-minor-ink', String(minor.ink))
-      element.style.setProperty('--map-grid-major-ink', String(major.ink))
       element.style.backgroundPosition = `${x}px ${y}px, ${x}px ${y}px`
     }
     paint(store.getState())

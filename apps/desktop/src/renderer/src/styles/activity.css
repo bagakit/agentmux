@@ -308,7 +308,7 @@
    their own places and its caption is stationary. */
 .activity-feed[data-initial-reading] { position: relative; display: flex; flex-direction: column; }
 .activity-feed[data-initial-reading] > :not([data-initial-reading]),
-.activity-feed__empty-reading[data-loading-phase='loading'] ~ * { z-index: 1; }
+.activity-feed__empty-reading[data-loading-phase='loading'] ~ :where(.activity-feed__reading, .reading-find__floating-trigger) { z-index: 1; }
 .activity-feed__reading-header[data-initial-reading] { flex: 1; min-height: 0; grid-template-rows: auto minmax(0, 1fr); align-items: stretch; }
 .activity-feed__reading-header[data-initial-reading] > .activity-feed__reading { grid-row: 1; }
 .activity-feed__empty-reading.full-page-loading--region { color: var(--text-2); font: var(--fs-meta)/1.5 var(--font-sans); }
