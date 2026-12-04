@@ -1,3 +1,4 @@
+import { mintObjectId } from '@agentmux/core/object-id'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { SpaceMountEvent } from '../src/shared/space-mount'
@@ -220,8 +221,11 @@ it('the original member Core SDK reaches fixed trusted Main IPC and the scoped p
   const changes = await surface.call('conversationChanges', { input: { checkpoint: cut.checkpoint, view: conversation.window.view!, processDetails: 'deferred' } })
   expect(changes.window.id).toBe(conversation.window.id)
   const originalWatches = vi.spyOn(f.d.core, 'observeConversation')
-  const one = await surface.call('conversationWatch', { view: conversation.window.view! }), two = await surface.call('conversationWatch', { view: conversation.window.view! })
+  const one = await surface.call('conversationWatch', { readerId: mintObjectId(), view: conversation.window.view! })
+  const two = await surface.call('conversationWatch', { readerId: mintObjectId(), view: conversation.window.view! })
   expect(one).toMatchObject({ agentSessionId: sid }); expect(two.readerId).not.toBe(one.readerId)
+  await expect(surface.call('conversationWatch', { readerId: one.readerId })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  expect(originalWatches).toHaveBeenCalledTimes(2)
   const firstHandle = await originalWatches.mock.results[0]!.value, secondHandle = await originalWatches.mock.results[1]!.value
   await surface.call('conversationUnwatch', { readerId: one.readerId })
   await vi.waitFor(() => expect(firstHandle.closed.aborted).toBe(true))
@@ -297,8 +301,8 @@ it('releases each member conversation view once across partial frames, revisions
 it('closes independent member readers before releasing a late first conversation fragment', async () => {
   const { f, sid, surface, reference, close, release, fragment } = await memberConversationFixture()
   const watches = vi.spyOn(f.d.core, 'observeConversation')
-  const first = await surface.call('conversationWatch', {})
-  const second = await surface.call('conversationWatch', {})
+  const first = await surface.call('conversationWatch', { readerId: mintObjectId() })
+  const second = await surface.call('conversationWatch', { readerId: mintObjectId() })
   expect(first.readerId).not.toBe(second.readerId)
   expect(watches).toHaveBeenCalledTimes(2)
   const a = await watches.mock.results[0]!.value, b = await watches.mock.results[1]!.value

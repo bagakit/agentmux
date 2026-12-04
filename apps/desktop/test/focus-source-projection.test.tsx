@@ -2,13 +2,12 @@
 import { expect, it, vi } from 'vitest'
 import { act } from 'react'
 import type { SpaceSnapshot } from '@agentmux/core'
-import type { SpaceMountMemberSurface, SpaceMountRecord } from '../src/shared/space-mount'
+import type { MemberConversationEvent, SpaceMountMemberSurface, SpaceMountRecord } from '../src/shared/space-mount'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { agentContextForSession, focusNeutralGroupSummary } from '../src/renderer/src/lib/focus-context'
 import { focusMatchesState } from '../src/renderer/src/lib/focus-filters'
 import { focusSourceWorkspace, matchingFocusContext, unobservedFocusContext } from '../src/renderer/src/lib/focus-source-model'
 import { sourceConversationPort } from '../src/renderer/src/lib/focus-source-conversation'
-import type { ConversationObservation } from '@agentmux/core/conversation'
 import type { MountedSpaceRegion } from '../src/renderer/src/lib/space-mount-view'
 import { useFocusSources } from '../src/renderer/src/lib/use-focus-sources'
 import { useAppStore } from '../src/renderer/src/store'
@@ -57,25 +56,43 @@ it('the shared conversation port refuses another original target without ever se
 })
 
 it('independent source conversation readers retain separate leases through dismissal and Source closure', async () => {
-  let serial = 0
-  const call = vi.fn(async (method: string) => method === 'conversationWatch' ? { hostId: 'local', agentSessionId: 'original-sid', sourceHostId: 'local', scope: { sources: [] }, coverage: [], readerId: 'reader-' + ++serial } : undefined)
-  const surface = { call } as unknown as SpaceMountMemberSurface, listeners = new Map<string, (event: ConversationObservation) => void>(), lifetime = new AbortController()
+  const call = vi.fn(async (method: string, { readerId }: { readerId: string }) => method === 'conversationWatch' ? { hostId: 'local', agentSessionId: 'original-sid', sourceHostId: 'local', scope: { sources: [] }, coverage: [], readerId } : undefined)
+  const surface = { call } as unknown as SpaceMountMemberSurface, listeners = new Map<string, (event: MemberConversationEvent) => void>(), lifetime = new AbortController()
   const port = sourceConversationPort(surface, 'original-sid', listeners, lifetime.signal), first = vi.fn(), second = vi.fn()
   const a = await port.observeConversation({ hostId: 'local', agentSessionId: 'original-sid' }, first)
   const b = await port.observeConversation({ hostId: 'local', agentSessionId: 'original-sid' }, second)
+  const [one, two] = call.mock.calls.map(([, input]) => input.readerId)
+  expect(one).not.toBe(two)
   expect(listeners.size).toBe(2)
+  const unavailable = { hostId: 'local', agentSessionId: 'original-sid', sourceHostId: 'local', source: { kind: 'captured' }, kind: 'unavailable' } as const
+  listeners.get(two!)!(unavailable)
+  expect(second).toHaveBeenCalledWith(unavailable)
+  expect(b.closed.aborted).toBe(false)
   a.dispose()
-  expect(call).toHaveBeenCalledWith('conversationUnwatch', { readerId: 'reader-1' })
-  expect(listeners.has('reader-2')).toBe(true)
+  expect(call).toHaveBeenCalledWith('conversationUnwatch', { readerId: one })
+  expect(listeners.has(two!)).toBe(true)
   expect(b.closed.aborted).toBe(false)
   lifetime.abort()
   // Main closes the remaining reader with its surface. Never send a late
   // unwatch through a disposed surface or accidentally release the first twice.
   expect(call.mock.calls.filter(([method]) => method === 'conversationUnwatch')).toEqual([
-    ['conversationUnwatch', { readerId: 'reader-1' }]
+    ['conversationUnwatch', { readerId: one }]
   ])
   expect(listeners.size).toBe(0)
   expect(b.closed.aborted).toBe(true)
+})
+
+it('a closed original watch cannot be installed by its late opening receipt', async () => {
+  const listeners = new Map<string, (event: MemberConversationEvent) => void>()
+  const call = vi.fn(async (method: string, { readerId }: { readerId: string }) => {
+    expect(method).toBe('conversationWatch')
+    listeners.get(readerId)?.({ kind: 'closed' })
+    return { hostId: 'local', agentSessionId: 'original-sid', sourceHostId: 'local', scope: { sources: [] }, coverage: [], readerId }
+  })
+  const port = sourceConversationPort({ call } as unknown as SpaceMountMemberSurface, 'original-sid', listeners, new AbortController().signal)
+  await expect(port.observeConversation({ hostId: 'local', agentSessionId: 'original-sid' }, vi.fn())).rejects.toThrow('observation ended')
+  expect(call).toHaveBeenCalledTimes(1)
+  expect(listeners.size).toBe(0)
 })
 
 it('changing a Host configuration revokes only its old alias witness until the current owner responds', async () => {

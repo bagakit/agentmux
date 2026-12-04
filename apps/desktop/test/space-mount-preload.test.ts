@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { mintObjectId } from '@agentmux/core/object-id'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { AgentMuxPreloadApi } from '../src/shared/contracts'
 import { createRendererSpaceMount } from '../src/renderer/src/lib/space-mount-api'
@@ -98,7 +99,7 @@ test('nested bridged read and conversation calls cancel only their own original 
   const target = { hostId: 'original-carrier', target: { reference: { runtimeId: 'source', spaceId: 'original-space' }, regionId: 'original-region',
     runtimeId: 'execution', agentSessionId: 'original-agent', expectedRun: { runId: 'original-run' } } }
   const surface = await port.member(target, () => {})
-  for (const [method, input] of [['read', {}], ['conversationRead', { input: { limit: 3, maxBytes: 65536 } }], ['conversationWatch', {}]] as const) {
+  for (const [method, input] of [['read', {}], ['conversationRead', { input: { limit: 3, maxBytes: 65536 } }], ['conversationWatch', { readerId: mintObjectId() }]] as const) {
     expect(await surface.call(method, input, new AbortController().signal)).toEqual({ originalMethod: method })
   }
   const one = new AbortController(), two = new AbortController()
