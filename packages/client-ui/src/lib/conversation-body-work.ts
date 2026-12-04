@@ -2,6 +2,7 @@ import { useLayoutEffect, useState, type RefObject } from 'react'
 import { useClientUiOwnerDocument } from '../overlay-host.js'
 import { observeVisibleWork } from './use-visible-work.js'
 import { markProgrammaticReadingScroll } from './reading-scroll.js'
+import { conversationRangeIntersects, conversationSelectedRange } from './use-conversation-reading-selection.js'
 import { readingAnchorInPlace, restoreReadingOffset, selectedConversationReadingNode, type ReadingOffset } from './conversation-reading-anchor.js'
 
 /** The host owns follow intent. Layout changes apply its current choice. */
@@ -21,12 +22,10 @@ export type ConversationReadingGeometry = {
 type Body = { node: HTMLElement; primaryMessageBody: boolean; mount(): void }
 type Anchor = ReadingOffset & { node: HTMLElement; viewport: HTMLElement }
 
-export function conversationScrollParent(root: HTMLElement | null): HTMLElement | null {
-  for (let node = root?.parentElement; node; node = node.parentElement) {
-    if (node.hasAttribute('data-workbench-reading-scroll')
-      || node.clientHeight > 0 && node.scrollHeight > node.clientHeight) return node
-  }
-  return null
+/** The host owns the viewport even before its first page overflows. */
+export function conversationScrollParent(root: HTMLElement | null, geometry?: ConversationReadingGeometry): HTMLElement | null {
+  const viewport = geometry?.viewport()
+  return root && viewport?.contains(root) ? viewport : root?.parentElement?.closest<HTMLElement>('[data-workbench-reading-scroll]') ?? null
 }
 export function conversationReadingNode(node: HTMLElement): HTMLElement | null {
   return node.dataset.conversationProcessKey ? node.querySelector<HTMLElement>('.wf-card--observation > .wf-observation__header > .wf-head') : node
@@ -62,7 +61,7 @@ export class ConversationBodyWork {
 
   connect(root: HTMLElement | null, active: boolean, geometry?: ConversationReadingGeometry): void {
     this.geometry = geometry
-    const viewport = geometry?.viewport() ?? conversationScrollParent(root)
+    const viewport = active && root ? conversationScrollParent(root, geometry) : null
     if (root === this.root && root?.ownerDocument === this.owner && viewport === this.viewport && active === this.active) return
     this.disconnect()
     this.root = root; this.owner = root?.ownerDocument ?? null; this.viewport = viewport; this.active = active
@@ -90,7 +89,16 @@ export class ConversationBodyWork {
       if (content && content !== root) this.resize.observe(content)
       if (viewport) this.resize.observe(viewport)
     }
-    const scroll = () => { if (valid()) { if (!this.geometry?.captureAnchor) this.capture(); this.schedule() } }
+    const scroll = () => {
+      if (!valid()) return
+      if (!this.geometry?.captureAnchor) {
+        // A retained selection may be visible before the first observer delivery.
+        const known = this.near.size > 0 || this.anchor !== null
+        const range = known ? null : conversationSelectedRange(owner.getSelection())
+        if (known || range && conversationRangeIntersects(root, range)) this.capture()
+      }
+      this.schedule()
+    }
     const visibility = () => {
       if (!valid()) return
       if (owner.visibilityState === 'hidden') this.cancel()

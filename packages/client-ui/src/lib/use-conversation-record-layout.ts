@@ -96,7 +96,7 @@ type Protection = 'selection' | 'focus' | 'anchor' | null
 function readingNode(node: HTMLElement): HTMLElement | null {
   return conversationReadingNode(node)
 }
-function protection(root: HTMLElement | null, previous: ReadonlyMap<string, Placement>, incoming: ReadonlyMap<string, Placement>, preserveAnchor: boolean): Protection {
+function protection(root: HTMLElement | null, previous: ReadonlyMap<string, Placement>, incoming: ReadonlyMap<string, Placement>, preserveAnchor: boolean, geometry?: ConversationReadingGeometry): Protection {
   const document = root?.ownerDocument, selection = document?.defaultView?.getSelection()
   const candidate = conversationSelectedRange(selection)
   const range = root && candidate && conversationRangeIntersects(root, candidate) ? candidate : null
@@ -125,17 +125,16 @@ function protection(root: HTMLElement | null, previous: ReadonlyMap<string, Plac
     // anchor. Keep ordinary streamed appends out of the geometry path.
     for (const key of previous.keys()) {
       if (!displaced(key)) continue
-      const anchor = currentAnchorKey(root, previous)
+      const anchor = currentAnchorKey(root, previous, geometry)
       if (anchor && displaced(anchor)) return 'anchor'
       break
     }
   }
   return null
 }
-const scrollParent = conversationScrollParent
 const readingKeySelector = '[data-conversation-layout-key]'
-function currentAnchorKey(root: HTMLElement | null, placements: ReadonlyMap<string, Placement>): string | null {
-  const viewport = scrollParent(root)
+function currentAnchorKey(root: HTMLElement | null, placements: ReadonlyMap<string, Placement>, geometry?: ConversationReadingGeometry): string | null {
+  const viewport = conversationScrollParent(root, geometry)
   if (!viewport || !root) return null
   const bounds = viewport.getBoundingClientRect()
   if (bounds.height <= 0) return null
@@ -190,7 +189,7 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
   // through to the DOM, while still checking the live selection and focus.
   const admission = prepared.get(frame.records)
   const protectAnchor = preserve && !(admission?.source === sourceKey && admission.baseline === prior?.sequence && !admission.preserveAnchor)
-  const reason = prior && active && changedFrame ? protection(root.current, prior.placements, incoming, protectAnchor) : null
+  const reason = prior && active && changedFrame ? protection(root.current, prior.placements, incoming, protectAnchor, geometry) : null
   const held = reason !== null
   const accepted = held && prior ? prior : { source: sourceKey, frame, sequence, placements: incoming, intent }
   const bodyWork = useConversationBodyWork(root, active, accepted.sequence, geometry)
@@ -206,14 +205,14 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
         const projection = preparedLayout(candidate.records, accepted.sequence, key) ?? projectLayout(candidate, sourceKey, accepted.sequence, key, anchors)
         const preserveAnchor = options?.preserveAnchor !== false
         prepared.set(candidate.records, { source: sourceKey, baseline: accepted.sequence, boundary: key, positions: anchorPositions, projection, preserveAnchor })
-        pendingReason.current = protection(root.current, accepted.placements, projection.placements, preserveAnchor && !geometry?.following())
+        pendingReason.current = protection(root.current, accepted.placements, projection.placements, preserveAnchor && !geometry?.following(), geometry)
         return pendingReason.current === null
       }
     }
   })
   useEffect(() => {
     if (!active) return
-    const viewport = reason === 'anchor' || presentation?.pending && pendingReason.current === 'anchor' ? scrollParent(root.current) : null
+    const viewport = reason === 'anchor' || presentation?.pending && pendingReason.current === 'anchor' ? conversationScrollParent(root.current, geometry) : null
     if (!viewport) return
     const update = () => {
       if (held) changed(value => value + 1)
@@ -221,7 +220,7 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
     }
     viewport.addEventListener('scroll', update)
     return () => viewport.removeEventListener('scroll', update)
-  }, [held, reason, document, active, presentation?.pending, presentation?.watchSelection, presentation?.onRelease])
+  }, [held, reason, document, active, geometry, presentation?.pending, presentation?.watchSelection, presentation?.onRelease])
   useLayoutEffect(() => () => { if (presentation) presentation.controller.current = null }, [presentation?.controller])
   return { ...accepted.frame, sequence: accepted.sequence, candidatePlacements: incoming, root, bodyWork, preserve, held: held || Boolean(presentation?.pending), reason: reason ?? (presentation?.pending ? pendingReason.current : null) }
 }
