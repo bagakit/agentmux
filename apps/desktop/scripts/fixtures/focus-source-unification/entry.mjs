@@ -254,7 +254,7 @@ function originalConversationCall(member, method, request) {
  if (method === 'conversationRead') return structuredClone(page)
  if (method === 'conversationWatch') return {hostId:'local',agentSessionId:member.agentSessionId,sourceHostId:'local',scope:page.scope,coverage:page.coverage,readerId:'original-preview-reader'}
  if (method === 'conversationUnwatch') return
- if (method === 'conversationRelease') return {hostId:'local',agentSessionId:member.agentSessionId,sourceHostId:'local',viewId:request.view,released:true}
+ if (method === 'conversationRelease') return {hostId:'local',agentSessionId:member.agentSessionId,sourceHostId:'local',viewId:request.viewId,released:true}
  throw Error('Original bounded conversation preview is not configured: '+method)
 }
 api.spaceMounts.reading=async({target:member})=>{

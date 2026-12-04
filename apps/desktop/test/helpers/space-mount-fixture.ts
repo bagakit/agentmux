@@ -50,8 +50,9 @@ export async function spaceMountFixture(cleanup: Array<() => unknown | Promise<u
 
 /** Reuse this exact trusted Main/Preload/Renderer consumer with another private original Core fixture. */
 export function spaceMountTransport(cleanup: Array<() => unknown | Promise<unknown>>, configured: Array<{ id: string; carrier: { forwardRpc: AgentMuxHostedForwardRpc; subscribeRpc: AgentMuxRpcClient['subscribe'] } }>, config?: AppConfig, controller?: RuntimeController) {
-  const routes = new Map(configured.map(core => [core.id, { client: core.carrier }]))
-  const runtime = Object.assign(controller ?? Object.create(RuntimeController.prototype), { hosts: routes, hostReconfigurationReservations: new Map() }) as RuntimeController
+  const routes = new Map<string, { client: typeof configured[number]['carrier']; historyObservationDisposers?: Set<() => void | Promise<void>> }>(
+    configured.map(core => [core.id, { client: core.carrier, historyObservationDisposers: new Set() }]))
+  const runtime = Object.assign(controller ?? Object.create(RuntimeController.prototype), { hosts: routes, hostReconfigurationReservations: new Set() }) as RuntimeController
   const renderer = new EventEmitter()
   class Sender extends EventEmitter {
     id = 83
