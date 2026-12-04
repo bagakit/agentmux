@@ -12,6 +12,8 @@ import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-ser
 import { createFocusObservation } from '../src/main/focus-observation'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
+import * as sessionNames from '../src/renderer/src/lib/session-name-metadata'
 import * as metadata from '../src/renderer/src/lib/conversation-sender-details'
 import * as agentTime from '@agentmux/core/agent-time'
 import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from '../src/renderer/src/lib/focus-agent-directory'
@@ -40,9 +42,9 @@ async function withDirectoryCLI(verify: (read: ReadDirectory) => Promise<void>) 
   const renderer = { kind: 'bundled' as const, id: 'a'.repeat(64), identity: { shell: 'shell', ctxmux: 'ctxmux' } }
   const read = createFocusObservation({ renderer: () => renderer, generation: () => 1,
     execute: (request, signal) => useAppStore.getState().executeControl(request, signal) })
-  const server = new AgentMuxControlServer({ execute(request, signal) {
+  const server = new AgentMuxControlServer({ execute(request, _name, context) {
     if (request.operation !== 'focus.agents') throw Error('Expected Focus directory read')
-    return read(request, signal)
+    return read(request, context?.signal)
   } }, join(dir, 'read.sock'))
   const cli = promisify(execFile)
   await server.start()
@@ -180,4 +182,60 @@ it('keeps exact readings across independent Focus surfaces and releases departed
   expect(after.focusSourceDirectoryReadings.size).toBe(0)
   expect(mergeFocusSourceReadings(after.focusSourceDirectoryReadings, after.mountedSpaceObservations, batch(0))).toBe(after.focusSourceDirectoryReadings)
   expect(select(after).map(row => row.agentSessionId).sort()).toEqual(['agent-1', 'same'])
+})
+
+it.each([4, 40])('updates one observed Agent without reading %i unrelated local and mounted peers again', count => {
+  const at = installFocusDirectorySource(), state = useAppStore.getState()
+  const original = Object.values(state.mountedSpaceObservations)[0]!.snapshot!
+  const peers = Array.from({ length: count }, (_, i) => i)
+  const space = (spaceId: string) => {
+    const regions = peers.map(i => ({ ...original.scope.regions[1]!, regionId: 'peer-' + i, tabId: 'peer-' + i, agentSessionId: spaceId + '-peer-' + i }))
+    const tabs = regions.map(region => ({ ...original.scope.tabs[1]!, tabId: region.tabId, regionIds: [region.regionId] }))
+    return { ...original, reference: { ...original.reference, spaceId }, scope: { ...original.scope,
+      space: { ...original.scope.space!, spaceId }, bindings: original.scope.bindings.map(binding => ({ ...binding, spaceId })),
+      regions: [...original.scope.regions, ...regions], tabs: [...original.scope.tabs, ...tabs] } }
+  }
+  const first = space(original.reference.spaceId), second = space('sibling')
+  const observations = { [spaceMountKey(first.reference)]: { snapshot: first, reading: false },
+    [spaceMountKey(second.reference)]: { snapshot: second, reading: false } }
+  let peerReads = 0
+  const batch = (snapshot: typeof first) => new Map(focusSourceMembers(snapshot, undefined)
+    .filter(row => row.sid.includes('-peer-')).map(({ member, sid, runtimeId }) =>
+      [focusSourceReadingKey(snapshot, member, runtimeId!), { name: sid, get recap() { peerReads++; return sid }, lastActivityAt: null }]))
+  const readings = mergeFocusSourceReadings(new Map(), observations, new Map([[first, batch(first)], [second, batch(second)]]))
+  const workerKey = (snapshot: typeof first) => focusSourceReadingKey(snapshot, focusSourceMembers(snapshot, undefined).find(row =>
+    row.sid === 'same' && row.runtimeId === 'worker-runtime')!.member, 'worker-runtime')
+  const targetKey = workerKey(first), secondKey = workerKey(second)
+  const base = { ...state, mountedSpaceObservations: observations, focusSourceDirectoryReadings: readings,
+    sessions: [...state.sessions, ...peers.map(i => composerSession('local-peer-' + i))] }
+  const keys = vi.spyOn(sourceModel, 'focusSourceReadingKey'), names = vi.spyOn(sessionNames, 'originalSessionNameMetadata')
+  const select = createFocusAgentDirectorySelector(), initial = select(base)
+  expect(initial.filter(entry => entry.agentSessionId.includes('-peer-'))).toHaveLength(3 * count)
+  expect(keys.mock.calls.length).toBeGreaterThanOrEqual(2 * count)
+  expect(names.mock.calls.length).toBeGreaterThanOrEqual(count)
+  expect(peerReads).toBeGreaterThanOrEqual(2 * count)
+  keys.mockClear(); names.mockClear(); peerReads = 0
+  const update = (name: string, recap: string, lastActivityAt: number | null) => select({ ...base,
+    focusSourceDirectoryReadings: mergeFocusSourceReadings(readings, observations,
+      new Map([[first, new Map([[targetKey, { name, recap, lastActivityAt }]])]])) })
+  const latest = update('Review', 'Updated reply', at)
+  expect({ keys: keys.mock.calls.length, names: names.mock.calls.length, peerReads }).toEqual({ keys: 0, names: 0, peerReads: 0 })
+  expect(latest[1]).toMatchObject({ runtimeId: 'worker-runtime', agentSessionId: 'same', name: 'Review', recap: 'Updated reply', lastActivityAt: at })
+  expect(latest.filter(row => !initial.includes(row))).toEqual([latest[1]])
+  const renamed = update('zzz', 'New reply', null)
+  expect(filterFocusAgentDirectory(renamed, 'review')).toHaveLength(0)
+  expect(filterFocusAgentDirectory(renamed, 'zzz')).toEqual([renamed.at(-1)])
+  expect(renamed.at(-1)).toMatchObject({ runtimeId: 'worker-runtime', name: 'zzz', reference: latest[1]!.reference })
+  expect(renamed.find(row => row.agentSessionId === 'same' && row.hostId === 'local')).toMatchObject({ name: 'Local task', reference: null })
+  const shared = mergeFocusSourceReadings(readings, observations, new Map([
+    [first, new Map([[targetKey, { name: 'First', recap: 'Earlier location', lastActivityAt: at }]])],
+    [second, new Map([[secondKey, { name: 'Second', recap: 'Later location', lastActivityAt: at - 1 }]])]
+  ]))
+  const merged = select({ ...base, focusSourceDirectoryReadings: shared })
+  expect(merged[1]).toMatchObject({ name: 'Second', recap: 'Later location', lastActivityAt: at })
+  expect(merged.filter(entry => entry.agentSessionId === 'same')).toHaveLength(2)
+  expect(select(base)).toEqual(initial)
+  peerReads = 0
+  expect(select({ ...base, timelines: { ...state.timelines } })).toEqual(initial)
+  expect(peerReads).toBe(0)
 })
