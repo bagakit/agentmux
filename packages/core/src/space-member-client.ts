@@ -23,12 +23,14 @@ export type SpaceMemberClient = Pick<AgentMuxHostedClient, 'connect' | 'dispose'
 /** Reuse the original exact-SID Hosted client and its reader/attachment machinery.
  * The carrier cannot invoke an arbitrary remote method or change this member. */
 export type SpaceMemberReadingClient = Pick<SpaceMemberClient, 'readAgentInputEpoch' | 'dispose' | 'readAgentConversation' | 'conversationCheckpoint' | 'readConversationChanges' | 'releaseConversationView' | 'observeConversation' | 'readAgentSessionHistory' | 'sessionHistoryResource' | 'readAgentInputMailbox'>
-export function connectSpaceMember(rpc: Pick<AgentMuxRpcClient, 'call' | 'subscribe'>, value: SpaceMemberTarget): Promise<SpaceMemberClient>
-export function connectSpaceMember(rpc: Pick<AgentMuxRpcClient, 'call' | 'subscribe'>, value: SpaceMemberReadingTarget): Promise<SpaceMemberReadingClient>
-export function connectSpaceMember(rpc: Pick<AgentMuxRpcClient, 'call' | 'subscribe'>, value: SpaceMemberRoute): Promise<SpaceMemberClient | SpaceMemberReadingClient>
-export async function connectSpaceMember(rpc: Pick<AgentMuxRpcClient, 'call' | 'subscribe'>, value: SpaceMemberRoute): Promise<SpaceMemberClient> {
+type MemberRpc = Pick<AgentMuxRpcClient, 'call' | 'subscribe'> & Pick<AgentMuxHostedRpcPort, 'retainConversationReturn'>
+export function connectSpaceMember(rpc: MemberRpc, value: SpaceMemberTarget): Promise<SpaceMemberClient>
+export function connectSpaceMember(rpc: MemberRpc, value: SpaceMemberReadingTarget): Promise<SpaceMemberReadingClient>
+export function connectSpaceMember(rpc: MemberRpc, value: SpaceMemberRoute): Promise<SpaceMemberClient | SpaceMemberReadingClient>
+export async function connectSpaceMember(rpc: MemberRpc, value: SpaceMemberRoute): Promise<SpaceMemberClient> {
   const target = parseSpaceMemberRoute(value)
   const port = {
+    retainConversationReturn: rpc.retainConversationReturn,
     async call(method: string, params: unknown, options: { signal?: AbortSignal } = {}) {
       const input = parseSpaceMemberParams('space.member.call', { target, call: { method, params } })
       return await rpc.call('space.member.call', input, options)

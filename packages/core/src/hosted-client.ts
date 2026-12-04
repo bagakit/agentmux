@@ -16,6 +16,7 @@ import { parseAgentContinuityControlInput, parseAgentContinuityControlResult } f
 import { parseTerminalRecoveryInput, parseTerminalRecoveryResult } from './terminal-recovery.js'
 import { parseLifecycleDiagnosticEvent } from './lifecycle-diagnostic.js'
 import { parseConversationViewReleaseResult, parseConversationCheckpointPage, parseConversationReadPage, parseConversationChangesPage, parseConversationWatchOpening, parseConversationObservation, type ConversationRef } from './conversation.js'
+import { conversationPageRelease, opensConversationView, type ConversationTimelineReadInput, type ConversationChangesInput } from './conversation-changes.js'
 import { parseConversationSnapshotResult, type ConversationSnapshotInput, type ConversationSnapshotReleaseInput } from './conversation-snapshot.js'
 import { parseNativeConversationCheckpoint, parseNativeConversationChangesPage } from './session-history-changes.js'
 import { sanitizeInputObservationArguments } from './performance-diagnostics.js'
@@ -253,7 +254,8 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     args = sanitizeInputObservationArguments(method, args)
     if (disposed) throw new AgentMuxError('Hosted consumer is disposed.', 'CONTROL_CANCELLED')
     const scheduledInputRead = method === 'readScheduledPromptHistory' || method === 'supersededScheduledInputWasUnclaimed'
-    const sourceSignal = scheduledInputRead ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
+    const conversationRead = method === 'readAgentConversation' || method === 'readConversationChanges'
+    const sourceSignal = scheduledInputRead || conversationRead || method === 'conversationCheckpoint' ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
       : method === 'sessionHistorySources' || method === 'agentCreationAuthority' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot'
         ? (args[0] as { signal?: AbortSignal } | undefined)?.signal : undefined
     if (sourceSignal !== undefined && !isAbortSignal(sourceSignal)) throw new AgentMuxError('Source observation requires an AbortSignal.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
@@ -320,17 +322,23 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         signal = cancellation; wireArgs = [value, ...args.slice(1)]
       }
     }
-    if (method === 'sessionHistoryPage' || method === 'sessionHistoryResource' || method === 'readAgentSessionHistory' || method === 'readAgentSessionUsage' || method === 'inspectAgentSessionRecord' || method === 'deleteAgentSessionRecord' || method === 'sessionHistoryCheckpoint' || method === 'readSessionHistoryChanges' || method === 'conversationCheckpoint' || method === 'readConversationChanges' || method === 'readAgentConversation') {
+    if (method === 'sessionHistoryPage' || method === 'sessionHistoryResource' || method === 'readAgentSessionHistory' || method === 'readAgentSessionUsage' || method === 'inspectAgentSessionRecord' || method === 'deleteAgentSessionRecord' || method === 'sessionHistoryCheckpoint' || method === 'readSessionHistoryChanges' || method === 'conversationCheckpoint' || conversationRead) {
       const input = args[1] as Parameters<AgentMuxHostedClient['sessionHistoryPage']>[1]
       if (input && isAbortSignal(input.signal)) {
         const { signal: cancellation, ...value } = input
         signal = cancellation; wireArgs = [args[0], value, ...args.slice(2)]
       }
     }
-    const invocationOwner = controlOwner
-    const response = await rpc.call('runtime.invoke', { consumerId, fence: fence(),
+    const invocationOwner = controlOwner, ownerFence = fence()
+    // Cancelling the transport would discard the only receipt for a newly opened
+    // window. Borrowed reads have no such custody and remain interruptible.
+    const read = conversationRead ? { ...wireArgs[0] as ConversationTimelineReadInput | ConversationChangesInput } : undefined
+    const lifetime = observationSignal(signal)
+    const opening = read && opensConversationView(read)
+    if (opening) lifetime.throwIfAborted()
+    const pending = rpc.call('runtime.invoke', { consumerId, fence: ownerFence,
       invocation: encodeHostedValue({ method, args: wireArgs }) as AgentMuxHostedInvocation }, {
-      signal: observationSignal(signal), ...(traffic && { traffic })
+      signal: opening ? observationLifetime.signal : lifetime, ...(traffic && { traffic })
     }).catch(error => {
       // A definite owner refusal only prepares discovery for a later independent
       // intent. Never replay this invocation, or let an old refusal revoke a newer
@@ -338,6 +346,36 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       rejectControlOwner(error, invocationOwner)
       throw error
     })
+    if (read) {
+      const result = pending.then(response => {
+        const value = decodeHostedValue(response.value)
+        return method === 'readAgentConversation' ? parseConversationReadPage(value, read)
+          : parseConversationChangesPage(value, read as ConversationChangesInput)
+      })
+      if (!opening) return result
+
+      // Only a caller that loses its opening to cancellation leaves a receipt
+      // to collect. The carrier can retain that one return during replacement.
+      try { return await observeRead(result, lifetime) }
+      catch (error) {
+        if (lifetime.aborted) {
+          const returning = result.then(async page => {
+            const returned = await rpc.call('runtime.invoke', { consumerId, fence: ownerFence,
+              invocation: { method: 'releaseConversationView', args: [conversationPageRelease(page)] }
+            }, { signal: observationLifetime.signal })
+            const receipt = parseConversationViewReleaseResult(decodeHostedValue(returned.value), page)
+            if (receipt.viewId !== page.window.id || receipt.sourceHostId !== page.sourceHostId)
+              throw new AgentMuxError('The release receipt names another conversation window or source.', 'CONTROL_PROTOCOL_ERROR')
+          })
+          if (rpc.retainConversationReturn) rpc.retainConversationReturn(returning)
+          else void returning.catch(cause => emit({ type: 'agent-error', code: cause instanceof AgentMuxError ? cause.code : 'CONTROL_UNAVAILABLE',
+            message: 'The cancelled conversation window return is unconfirmed. The original Session remains available.',
+            evidence: { source: 'agentmux', observedAt: Date.now() } }))
+        }
+        throw error
+      }
+    }
+    const response = await pending
     if (method === 'connectRuntime') await connectControl(true)
     const decoded = decodeHostedValue(response.value)
     if (method === 'supersededScheduledInputWasUnclaimed' && typeof decoded !== 'boolean')
@@ -377,14 +415,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       return parseNativeConversationChangesPage(decoded, { hostId: 'local', agentSessionId: wireArgs[0] as string, checkpoint: request.checkpoint,
         ...(request.limit === undefined ? {} : { limit: request.limit }) })
     }
-    if (method === 'readAgentConversation' || method === 'conversationCheckpoint' || method === 'readConversationChanges') {
-      const input = wireArgs[0] as Parameters<AgentMuxHostedClient['readAgentConversation']>[0]
-      const readOptions = wireArgs[1] as import('./conversation-changes.js').ConversationReadOptions | undefined
-      const expected = input
-      return method === 'readAgentConversation' ? parseConversationReadPage(decoded, expected)
-        : method === 'conversationCheckpoint' ? parseConversationCheckpointPage(decoded, expected)
-        : parseConversationChangesPage(decoded, { ...expected, checkpoint: (input as import('./conversation-changes.js').ConversationChangesInput).checkpoint })
-    }
+    if (method === 'conversationCheckpoint') return parseConversationCheckpointPage(decoded, wireArgs[0] as ConversationRef)
     if (method === 'releaseConversationView') return parseConversationViewReleaseResult(decoded, wireArgs[0] as ConversationRef)
     if (method === 'listConversationSnapshots' || method === 'releaseConversationSnapshot') return parseConversationSnapshotResult(decoded, wireArgs[0] as ConversationSnapshotInput | ConversationSnapshotReleaseInput)
     if (method === 'readAgentInputResource') return parseAgentInputResourceResult(decoded, parseAgentInputResourceRead(wireArgs[0]))

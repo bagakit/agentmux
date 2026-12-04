@@ -19,7 +19,7 @@ export function createMemberConversation(target: SpaceMemberRoute, ports: Member
   const reference = { hostId: 'local', agentSessionId: target.agentSessionId }
   const rpc = ports.retainedRpc ?? ports.rpc
   const views = new Map<string, { token: string; sourceHostId: string; origin: ReturnType<typeof generation> }>()
-  const reads = new Map<Promise<unknown>, Set<string>>()
+  const reads = new Map<Promise<unknown>, Set<string> | undefined>()
   const returns = new Map<string, { id: string; result: Promise<ConversationViewReleaseResult> }>()
   let draining: Promise<void> | undefined, unregister: (() => void) | undefined
 
@@ -29,6 +29,10 @@ export function createMemberConversation(target: SpaceMemberRoute, ports: Member
     let fence: AgentMuxRuntimeFence | null | undefined
     const sdk = connectSpaceMember({
       subscribe: rpc.subscribe.bind(rpc),
+      retainConversationReturn: returning => {
+        void trackRead(returning).catch(cause => console.warn('[space-member] Late conversation view return unconfirmed',
+          target.agentSessionId, cause instanceof AgentMuxError ? cause.code : 'CONTROL_UNAVAILABLE'))
+      },
       call: async (method, params, context = {}) => {
         const call = method === 'space.member.call' && (params as SpaceMemberParams['space.member.call']).call
         if (call && call.method === 'runtime.invoke') {
@@ -40,7 +44,7 @@ export function createMemberConversation(target: SpaceMemberRoute, ports: Member
             // authority to retry during teardown or to adopt a late page.
             if (pending) {
               views.delete(pending.id)
-              for (const released of reads.values()) released.add(pending.id)
+              for (const released of reads.values()) released?.add(pending.id)
             }
             return send(method, params, { ...context, ...(fence && { runtimeFence: fence }) })
           }
@@ -100,12 +104,18 @@ export function createMemberConversation(target: SpaceMemberRoute, ports: Member
       check()
       return page
     })
+    return trackRead(result, released)
+  }
+
+  async function trackRead<T>(result: Promise<T>, released?: Set<string>) {
     reads.set(result, released)
     try { return await result } finally { reads.delete(result) }
   }
 
   async function releaseAll() {
+    // A cancelled read can hand off its late return while the first reads settle.
     await Promise.allSettled([...reads.keys(), ...Array.from(returns.values(), entry => entry.result), ...Array.from(views.keys(), release)])
+    if (reads.size) await Promise.allSettled(reads.keys())
     unregister?.()
     unregister = undefined
     draining = undefined
