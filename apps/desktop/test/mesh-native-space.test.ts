@@ -8,6 +8,9 @@ import { AgentMuxMemoryAgentSessionStore, connectAgentMuxRpc, readSpaceSnapshot 
 import { loadNativeRelayClientKeyPair } from '@agentmux/core/relay-identity'
 import { exportPublicKey } from '@agentmux/relay/e2ee'
 import { mobileWebFixture } from '../../host/test/helpers/mobile-web-fixture.js'
+import * as relay from '../../../packages/core/src/public-rpc-relay.js'
+import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture.js'
+import { MeshSpaceConnections } from '../src/main/mesh-space-connections.js'
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.js'
 import { RuntimeController } from '../src/main/runtime-controller.js'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
@@ -20,6 +23,7 @@ afterEach(async () => {
   const errors: unknown[] = []
   for (const close of cleanup.splice(0).reverse()) try { await close() } catch (cause) { errors.push(cause) }
   vi.unstubAllEnvs()
+  vi.restoreAllMocks()
   if (errors.length) throw new AggregateError(errors, 'Private native Mesh Space cleanup failed')
 })
 
@@ -31,6 +35,57 @@ async function availablePort() {
   if (!address || typeof address === 'string') throw new Error('Private gateway address unavailable.')
   return address.port
 }
+
+it('keeps Mesh conversation returns on their issuing client across a Runtime change and a foreign receipt', async () => {
+  const f = await createSpaceSessionsFixture(cleanup), agentSessionId = 'mesh-original'
+  const session = await f.d.put(agentSessionId)
+  const admission = await f.admit('D-in-B', f.d.owner.runtimeId, agentSessionId, 'mesh-original-open')
+  const hostId = meshSpaceSourceId({ runtimeId: f.b.owner.runtimeId, domain: 'mesh-original', peerId: 'a'.repeat(64),
+    serverId: 'mesh-endpoint', daemonPublicKeyB64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' })
+  const input = { hostId, target: { kind: 'conversation' as const, reference: f.reference, regionId: admission.address.regionId,
+    runtimeId: f.d.owner.runtimeId, agentSessionId, expectedAdmission: { kind: 'creation' as const, operationId: admission.requestId } } }
+  const open = vi.fn(async () => {
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.b.server.path } })
+    vi.spyOn(rpc, 'dispose')
+    return rpc
+  })
+  const mesh = new MeshSpaceConnections(open)
+  cleanup.push(() => mesh.dispose())
+  const desktop = spaceMountTransport(cleanup, [], structuredClone(DEFAULT_CONFIG))
+  Object.assign(desktop.runtime, { meshSpace: mesh })
+  const reader = await desktop.api.reading(input, () => {})
+  cleanup.push(reader.dispose)
+  const read = () => reader.call('conversationRead', { input: { limit: 1 } })
+  const first = await read()
+  const original = await open.mock.results.at(-1)!.value
+  expect(original.dispose).not.toHaveBeenCalled()
+  const release = f.d.core.releaseConversationView.bind(f.d.core)
+  const returns = vi.spyOn(f.d.core, 'releaseConversationView')
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await f.b.disconnect()
+  await f.b.reconnect()
+  await expect(read()).rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
+  const current = await read()
+  expect(original.dispose).toHaveBeenCalledOnce()
+  const currentRpc = await open.mock.results.at(-1)!.value
+  const calls = vi.spyOn(currentRpc, 'call')
+  open.mockClear()
+  await expect(reader.call('conversationRelease', { viewId: first.window.id })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
+  expect(calls).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  expect(returns).not.toHaveBeenCalled()
+  const peer = await read()
+  returns.mockImplementationOnce(async request => ({ ...await release(request), viewId: peer.window.id }))
+  await expect(reader.call('conversationRelease', { viewId: current.window.id })).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+  expect(f.d.core['conversationReadState']['views'].has(peer.window.id)).toBe(true)
+  reader.dispose()
+  await vi.waitFor(() => expect(currentRpc.dispose).toHaveBeenCalledOnce())
+  expect(open).not.toHaveBeenCalled()
+  expect(returns.mock.calls.map(([request]) => request.view)).toEqual([current.window.view, peer.window.view])
+  expect(warnings).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  expect((await f.d.core.readAgentSession(agentSessionId))?.run).toEqual(session.run)
+  await f.d.core.releaseConversationView({ hostId: 'local', agentSessionId, view: first.window.view! })
+})
 
 it('mounts the original Folder and live member through a signed Mesh device without enrolling another Host', async () => {
   const source = await headlessFixture({ cli: true }); cleanup.push(source.cleanup)
@@ -96,6 +151,51 @@ it('mounts the original Folder and live member through a signed Mesh device with
   const folders = await desktop.api.call('meshFolders', { hostId })
   const folder = folders.find(item => item.target.zoneId === saved.zoneId)!
   expect(folder).toMatchObject({ target: { hostId, reference: saved.reference, zoneId: saved.zoneId, workspaceId: saved.workspaceId }, resource: { path: remote.native.root } })
+  const sockets: WebSocket[] = []
+  const clients: relay.AgentMuxRpcRelayClient[] = []
+  const openRelay = relay.createAgentMuxRpcRelayClient
+  const factory = vi.spyOn(relay, 'createAgentMuxRpcRelayClient').mockImplementation(options => {
+    const client = openRelay({ ...options, createWebSocket(url) {
+      const socket = new WebSocket(url)
+      sockets.push(socket)
+      return socket
+    } })
+    clients.push(client)
+    return client
+  })
+  const input = { hostId, target: { reference: saved.reference, regionId, runtimeId, agentSessionId, expectedRun: run } }
+  const reader = await runtime.openMountedSpaceMember(input, DEFAULT_CONFIG, () => {}, new AbortController().signal)
+  cleanup.push(reader.dispose)
+  const read = () => reader.call('conversationRead', { input: { limit: 1 } })
+  const page = await read()
+  expect(sockets.at(-1)?.readyState).toBe(WebSocket.OPEN)
+  const opened = sockets.length
+  const peer = await read(), last = await read()
+  expect(sockets).toHaveLength(opened)
+  const receipts = await Promise.all([page, peer].map(value => reader.call('conversationRelease', { viewId: value.window.id })))
+  expect(receipts.map(value => value.viewId)).toEqual([page.window.id, peer.window.id])
+  expect(receipts.every(value => value.released)).toBe(true)
+  expect(sockets).toHaveLength(opened)
+  const client = clients.at(-1)!
+  const request = { jsonrpc: '2.0' as const, id: 'original-owner', method: 'runtime.owner.identity', params: { expectedRuntimeId: runtimeId } }
+  const response = vi.fn(), cancel = new AbortController()
+  const held = await client.open(request, response, () => {}, new AbortController().signal, false)
+  await vi.waitFor(() => expect(response).toHaveBeenCalledOnce())
+  const queued = (signal: AbortSignal) => client.open({ ...request, id: 'queued' }, vi.fn(), () => {}, signal, false, true)
+  const stopped = queued(cancel.signal)
+  cancel.abort()
+  await expect(stopped).rejects.toMatchObject({ code: 'CONTROL_CANCELLED' })
+  const interrupted = queued(new AbortController().signal)
+  for (const socket of sockets) socket.close()
+  await expect(interrupted).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  await held.dispose()
+  const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await expect(reader.call('conversationRelease', { viewId: last.window.id })).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  await reader.dispose()
+  expect(warnings).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ code: 'CONTROL_UNAVAILABLE' }))
+  warnings.mockRestore()
+  expect(sockets).toHaveLength(opened)
+  factory.mockRestore()
   const mounted = await desktop.api.watch({ hostId, reference: folder.target.reference }, () => {})
   cleanup.push(mounted.dispose)
   expect(mounted.initial).toEqual(current)
@@ -111,7 +211,7 @@ it('mounts the original Folder and live member through a signed Mesh device with
   const replay = await until(() => member.call('replay', { attachmentId: attached.attachmentId, afterByte: 0 }),
     result => Buffer.concat(result.replay.map(event => event.dataBytes)).toString('utf8').includes('remote-view-output-before-'), 'original Run bytes through the mounted member')
   expect(replay.replay.every(event => event.runId === run.runId)).toBe(true)
-  expect(linkReads.mock.calls.filter(([method]) => method === 'mesh.group.link')).toHaveLength(2)
+  expect(linkReads.mock.calls.filter(([method]) => method === 'mesh.group.link')).toHaveLength(2 + opened)
   expect((await readSpaceSnapshot(remoteRpc, saved.reference)).revision).toBe(current.revision)
   await expect(desktop.api.call('meshFolders', { hostId: meshSpaceSourceId({ ...originalSource, runtimeId: source.owner.runtimeId }) })).rejects.toMatchObject({ code: 'MESH_LINK_UNAVAILABLE' })
 
