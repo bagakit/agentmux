@@ -35,10 +35,10 @@ export function sourceMemberProgress(port: Pick<SpaceMountPort, 'member' | 'read
   }
   return { identity: JSON.stringify([member, metadata.providerId, metadata.workspacePath]), target, executionState: 'unknown',
     port: {
-      list: async (target, operationId) => (await call('agent.progress.list', { target, ...(operationId === undefined ? {} : { operationId }) })).loops,
-      create: async input => (await call('agent.progress.create', input)).loop,
-      update: async input => (await call('agent.progress.update', input)).loop,
-      action: async (target, loopId, action, expectedLoop, operationId) => (await call('agent.progress.action', { target, loopId, action, expectedLoop, operationId })).loop
+      list: (target, operationId) => call('agent.progress.list', { target, ...(operationId === undefined ? {} : { operationId }) }),
+      create: input => call('agent.progress.create', input),
+      update: input => call('agent.progress.update', input),
+      action: (target, loopId, action, expectedLoop, operationId) => call('agent.progress.action', { target, loopId, action, expectedLoop, operationId })
     },
     readInputEpoch: async () => {
       const surface = await port.reading({ ...member, target: { ...member.target, kind: 'conversation' } }, () => {})

@@ -2328,8 +2328,6 @@ export async function registerIpc(args: {
   handleWithEvent('sessions:detach', async (event, attachmentId: string) => {
     await args.runtime.detachSession(event.sender.id, attachmentId)
   })
-  const progressTargetMatches = (loop: ContinuousProgressTarget, target: ContinuousProgressTarget): boolean =>
-    loop.hostId === target.hostId && loop.agentSessionId === target.agentSessionId && loop.providerId === target.providerId && loop.workspacePath === target.workspacePath
   handleWithEvent('schedule:catalog', async () => callUserRpc('schedule.catalog', {}))
   handleWithEvent('schedule:readResult', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.result.read']) =>
     callUserRpc('schedule.result.read', input))
@@ -2361,7 +2359,7 @@ export async function registerIpc(args: {
     return callUserRpc('schedule.cancel', input)
   })
   handleWithEvent('continuousProgress:list', async (event, target: ContinuousProgressTarget, operationId?: string) => {
-    return (await callUserRpc('agent.progress.list', { target, ...(operationId === undefined ? {} : { operationId }) })).loops
+    return callUserRpc('agent.progress.list', { target, ...(operationId === undefined ? {} : { operationId }) })
   })
   handleWithEvent('continuousProgress:goals', async (event, goalId: string) => {
     return (await callUserRpc('goal.inspect', { goalId })).goalContinuations
@@ -2382,15 +2380,15 @@ export async function registerIpc(args: {
   handleWithEvent('continuousProgress:create', async (event, raw: unknown) => {
     const input = parseAgentProgressParams('agent.progress.create', raw)
     endInputBursts(input.target)
-    return (await callUserRpc('agent.progress.create', input)).loop
+    return callUserRpc('agent.progress.create', input)
   })
   handleWithEvent('continuousProgress:action', async (event, target: ContinuousProgressTarget, loopId: string, action: 'pause' | 'resume' | 'stop' | 'check', expectedLoop: import('@agentmux/core').ContinuousProgressLoop, operationId: string) => {
     endInputBursts(target)
-    return (await callUserRpc('agent.progress.action', { target, loopId, action, expectedLoop, operationId })).loop
+    return callUserRpc('agent.progress.action', { target, loopId, action, expectedLoop, operationId })
   })
   handleWithEvent('continuousProgress:update', async (event, input: import('../shared/continuous-progress').ProgressUpdateRequest): Promise<import('../shared/continuous-progress').ProgressUpdateResult> => {
     endInputBursts(input.target)
-    try { return { ok: true, loop: (await callUserRpc('agent.progress.update', input)).loop } }
+    try { return { ok: true, result: await callUserRpc('agent.progress.update', input) } }
     catch (error) {
       return { ok: false, error: { ...(error instanceof AgentMuxError ? { code: error.code } : {}), message: error instanceof Error ? error.message : String(error) } }
     }

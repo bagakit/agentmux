@@ -708,12 +708,12 @@ const api: AgentMuxPreloadApi = {
   continuousProgress: {
     goals: goalId => ipcRenderer.invoke('continuousProgress:goals', goalId),
     goalAction: (goalId, loopId, action, revision, operationId, caller) => ipcRenderer.invoke('continuousProgress:goalAction', goalId, loopId, action, revision, operationId, caller),
-    list: (target: ContinuousProgressTarget, operationId?: string) => ipcRenderer.invoke('continuousProgress:list', target, operationId),
+    list: (target, operationId) => ipcRenderer.invoke('continuousProgress:list', target, operationId),
     create: input => ipcRenderer.invoke('continuousProgress:create', input),
     update: async input => {
       const result: import('../shared/continuous-progress').ProgressUpdateResult = await ipcRenderer.invoke('continuousProgress:update', input)
       if (!result.ok) throw Object.assign(new Error(result.error.message), { code: result.error.code })
-      return result.loop
+      return result.result
     },
     action: (target: ContinuousProgressTarget, loopId: string, action: 'pause' | 'resume' | 'stop' | 'check', expectedLoop: import('@agentmux/core').ContinuousProgressLoop, operationId: string) => ipcRenderer.invoke('continuousProgress:action', target, loopId, action, expectedLoop, operationId),
     pauseForInput: (control: AgentSessionControl) => ipcRenderer.invoke('sessions:inputOccupation', control),
