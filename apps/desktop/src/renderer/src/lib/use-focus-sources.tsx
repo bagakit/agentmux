@@ -5,10 +5,10 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { nativeSubagentRefreshDelay } from './agent-observation'
 import type { AgentNameTarget, NameObservation } from '@agentmux/core/name-control'
-import type { ConversationObservation, projectConversationWindow } from '@agentmux/core/conversation'
+import type { projectConversationWindow } from '@agentmux/core/conversation'
 import type { AppConfig, HostConfig, SessionSnapshot } from '../../../shared/contracts'
 import type { SourceWorkbenchCloseDestination, SourceWorkbenchCloseMember } from '../../../shared/source-workbench-close'
-import { sourcePositionKey, spaceMountKey, type SourceAgentLocation, type SourceAgentLocations, type SpaceMountMemberSurface, type SpaceMountMemberTarget, type SpaceMountRecord } from '../../../shared/space-mount'
+import { sourcePositionKey, spaceMountKey, type MemberConversationEvent, type SourceAgentLocation, type SourceAgentLocations, type SpaceMountMemberSurface, type SpaceMountMemberTarget, type SpaceMountRecord } from '../../../shared/space-mount'
 import { api } from './api'
 import { agentDisplayName, sourceRegionProjectionReference } from './workbench-tabs'
 import { requestWorkbenchReferenceClose } from './workbench-close-request'
@@ -125,7 +125,7 @@ const MemberReader = memo(function MemberReader({ candidate, visible, publish, r
       emit({ name: observed, rename, nameIssue: undefined })
     }).catch(cause => emit({ nameIssue: String(cause instanceof Error ? cause.message : cause) }))
     if (!target) return () => controller.abort()
-    const observations = new Map<string, (event: ConversationObservation) => void>()
+    const observations = new Map<string, (event: MemberConversationEvent) => void>()
     const receive = (event: import('../../../shared/space-mount').SpaceMountMemberEvent) => {
       if (event.type === 'conversation') observations.get(event.readerId)?.(event.observation)
       else if (event.type === 'session' && !member) emit({ session: event.session, sessionIssue: undefined })

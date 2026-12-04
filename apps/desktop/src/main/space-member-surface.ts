@@ -3,7 +3,7 @@ import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continua
 import type { AgentConversationReadPage } from '@agentmux/core/conversation'
 import { connectSpaceMember, type SpaceMemberClient } from '@agentmux/core/space-member-client'
 import { projectAgentMuxRuntimeSubjects } from '@agentmux/core/runtime'
-import { mintObjectId } from '@agentmux/core/object-id'
+import { isObjectId, mintObjectId } from '@agentmux/core/object-id'
 import { isSpaceMemberNativeWrite, SPACE_MEMBER_NATIVE_SESSION_CALLS, SPACE_MEMBER_NATIVE_MAIL_CALLS, type SpaceMemberNativeCall } from '@agentmux/core/space-member'
 import { fileUploadRevision, parseFileUploadIdentity, parseFileUploadResult } from '@agentmux/core/files'
 import { spaceMountMemberCallHasReceipt } from '../shared/space-mount.js'
@@ -34,7 +34,8 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
   let closed = false, reading: Promise<SessionSnapshot> | undefined, readAgain = false
   const leases = new Set<string>()
   const views = new Map<string, string>(), conversationReference = { hostId: 'local', agentSessionId: input.target.agentSessionId }
-  const conversations = new Map<string, Awaited<ReturnType<typeof client.observeConversation>>>()
+  type Watch = { reader?: Awaited<ReturnType<typeof client.observeConversation>> }
+  const conversations = new Map<string, Watch>()
   const conversationInput = <T extends object>(value: T): T => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || 'hostId' in value || 'agentSessionId' in value) throw new AgentMuxError(
       'This fixed member reader accepts conversation options only; its original Host and Session cannot be replaced.', 'SPACE_MEMBER_TARGET_MISMATCH')
@@ -174,18 +175,33 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
       check()
       return result
     })),
-    conversationWatch: async (value, requestSignal) => {
-      const readerId = mintObjectId()
-      const opened = await client.observeConversation({ ...value, ...conversationReference }, observation => {
-        if (!closed && conversations.has(readerId)) emit({ type: 'conversation', readerId, observation })
-      }, requestSignal ? { signal: requestSignal } : {})
-      if (closed) { opened.dispose(); check() }
-      conversations.set(readerId, opened)
-      const released = () => { if (conversations.get(readerId) === opened) conversations.delete(readerId) }
-      opened.closed.addEventListener('abort', released, { once: true }); if (opened.closed.aborted) released()
-      check(); return { readerId, hostId: opened.hostId, agentSessionId: opened.agentSessionId, sourceHostId: opened.sourceHostId, scope: opened.scope, coverage: opened.coverage }
+    conversationWatch: async ({ readerId, ...input }, requestSignal) => {
+      if (!isObjectId(readerId) || conversations.has(readerId)) throw new AgentMuxError('Expected a distinct conversation reader for this member.', 'INVALID_CONTROL_REQUEST')
+      // Reserve the identity before opening. A late completion cannot take a replacement's slot.
+      const slot: Watch = {}
+      conversations.set(readerId, slot)
+      const current = () => !closed && conversations.get(readerId) === slot
+      try {
+        const opened = slot.reader = await client.observeConversation({ ...input, ...conversationReference }, observation => {
+          if (current()) emit({ type: 'conversation', readerId, observation })
+        }, requestSignal ? { signal: requestSignal } : {})
+        check()
+        if (!current()) throw new AgentMuxError('This conversation reader was released while opening.', 'CONTROL_CANCELLED')
+        const released = () => {
+          if (current()) {
+            conversations.delete(readerId)
+            emit({ type: 'conversation', readerId, observation: { kind: 'closed' } })
+          }
+        }
+        opened.closed.addEventListener('abort', released, { once: true }); if (opened.closed.aborted) released()
+        return { readerId, hostId: opened.hostId, agentSessionId: opened.agentSessionId, sourceHostId: opened.sourceHostId, scope: opened.scope, coverage: opened.coverage }
+      } catch (cause) {
+        if (current()) conversations.delete(readerId)
+        slot.reader?.dispose()
+        throw cause
+      }
     },
-    conversationUnwatch: async value => { const reader = conversations.get(value.readerId); conversations.delete(value.readerId); reader?.dispose() },
+    conversationUnwatch: async value => { const slot = conversations.get(value.readerId); conversations.delete(value.readerId); slot?.reader?.dispose() },
     attach: value => attach(value.afterByte, undefined, value.reading),
     refreshAttachment: value => attach(value.afterByte, value.attachmentId),
     replay: async value => { check(); requireLease(value.attachmentId); const result = await client.readRunReplay(originalRun(), value.afterByte, 'raw'); check(); return { replay: projectDesktopReplay(result.replay), gap: result.gap } },
@@ -197,7 +213,7 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
   }
   const close = async () => {
     closed = true
-    for (const reader of conversations.values()) reader.dispose(); conversations.clear()
+    for (const slot of conversations.values()) slot.reader?.dispose(); conversations.clear()
     signal.removeEventListener('abort', abort); unlisten(); leases.clear()
     await Promise.allSettled(viewCalls.keys())
     const retained = [...views.values()]; views.clear()

@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { RuntimeEvent, SessionSnapshot, TerminalSessionSnapshot } from '../../../shared/contracts'
-import type { SpaceMountMemberSurface, SpaceMountMemberTarget, SpaceMountReadingSurface, SpaceMountReadingTarget, SpaceMountRecord } from '../../../shared/space-mount'
+import type { MemberConversationEvent, SpaceMountMemberSurface, SpaceMountMemberTarget, SpaceMountReadingSurface, SpaceMountReadingTarget, SpaceMountRecord } from '../../../shared/space-mount'
 import { spaceMountKey } from '../../../shared/space-mount'
-import type { ConversationObservation } from '@agentmux/core/conversation'
 import { api } from '../lib/api'
 import { checkpointMountedSpaceInputs, consumeOriginalMemberInputReceipt, handoffOriginalMemberComposerInput, useAppStore } from '../store'
 import { spaceMemberTerminalSource } from '../lib/space-member-terminal'
@@ -125,7 +124,7 @@ export function SpaceMemberWorkface({
   const release = (surface: SpaceMountMemberSurface) => { void Promise.resolve(surface.dispose()).catch(cause => console.warn('[mounted-space] Member reader release unconfirmed', cause)) }
   useEffect(() => {
     if (!visible || !readingTarget) return
-    const controller = new AbortController(), conversations = new Map<string, (event: ConversationObservation) => void>()
+    const controller = new AbortController(), conversations = new Map<string, (event: MemberConversationEvent) => void>()
     let acquired: SpaceMountReadingSurface | undefined
     const issue = (cause: unknown) => { if (!controller.signal.aborted) setReadingIssue({ key: readingKey, lifetime: controller.signal, message: cause instanceof Error ? cause.message : String(cause) }) }
     void api.spaceMounts.reading(readingTarget, event => {
@@ -146,7 +145,7 @@ export function SpaceMemberWorkface({
   useEffect(() => {
     if (!visible || !target.target.expectedRun.runId) return
     const controller = new AbortController()
-    const conversations = new Map<string, (event: ConversationObservation) => void>()
+    const conversations = new Map<string, (event: MemberConversationEvent) => void>()
     let acquired: SpaceMountMemberSurface | undefined
     setReader(undefined)
     const issue = (cause: unknown, source: 'readIssue' | 'watchIssue' | 'inputIssue' = 'readIssue') => { if (!controller.signal.aborted && currentKey.current === key)

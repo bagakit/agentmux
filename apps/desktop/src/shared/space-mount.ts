@@ -133,10 +133,11 @@ export function spaceMountMemberCallHasReceipt(method: string, result: SpaceMoun
   }
   return method === 'write' || method === 'paste' || method === 'resize' || method === 'retainImage' || isSpaceMemberNativeWrite(method)
 }
+export type MemberConversationEvent = import('@agentmux/core/conversation').ConversationObservation | { kind: 'closed' }
 export type SpaceMountMemberEvent =
   | { type: 'session'; session: import('./contracts').SessionSnapshot }
   | { type: 'runtime'; event: import('./contracts').RuntimeEvent }
-  | { type: 'conversation'; readerId: string; observation: import('@agentmux/core/conversation').ConversationObservation }
+  | { type: 'conversation'; readerId: string; observation: MemberConversationEvent }
   | { type: 'observation-error'; error: { code: string; message: string } }
   | { type: 'error'; error: { code: string; message: string } }
 export type SpaceMountMemberMethods = {
@@ -152,7 +153,7 @@ export type SpaceMountMemberMethods = {
   conversationCheckpoint: { input: { input: Omit<import('@agentmux/core/conversation').ConversationCheckpointInput, 'hostId' | 'agentSessionId'> }; result: import('@agentmux/core/conversation').ConversationCheckpointPage }
   conversationChanges: { input: { input: Omit<import('@agentmux/core/conversation').ConversationChangesInput, 'hostId' | 'agentSessionId'> }; result: import('@agentmux/core/conversation').ConversationChangesPage }
   conversationRelease: { input: { view: string }; result: import('@agentmux/core/conversation').ConversationViewReleaseResult }
-  conversationWatch: { input: { view?: string }; result: import('@agentmux/core/conversation').ConversationWatchOpening & { readerId: string } }
+  conversationWatch: { input: { readerId: string; view?: string }; result: import('@agentmux/core/conversation').ConversationWatchOpening & { readerId: string } }
   conversationUnwatch: { input: { readerId: string }; result: void }
   attach: { input: { afterByte: number; reading?: import('./contracts').TerminalReadingRequest }; result: import('./contracts').TerminalAttachResult }
   refreshAttachment: { input: { attachmentId: string | null; afterByte: number }; result: import('./contracts').TerminalAttachResult }

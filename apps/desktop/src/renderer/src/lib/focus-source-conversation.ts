@@ -1,6 +1,7 @@
-import { consumeConversationWindowPage, projectConversationWindow, type ConversationObservation,
+import { consumeConversationWindowPage, projectConversationWindow,
   type ConversationWindowAssembly } from '@agentmux/core/conversation'
-import type { SpaceMountReadingSurface } from '../../../shared/space-mount'
+import { mintObjectId } from '@agentmux/core/object-id'
+import type { MemberConversationEvent, SpaceMountReadingSurface } from '../../../shared/space-mount'
 import type { ConversationReadApi } from '../../../shared/conversation-read'
 import type { ComposerInputReading } from './use-composer-input-history'
 
@@ -25,7 +26,7 @@ export function sourceComposerInputReading(surface: SpaceMountReadingSurface, po
 
 /** The common Reader's port, fixed to one original member; no observer-local fallback. */
 export function sourceConversationPort(surface: SpaceMountReadingSurface, agentSessionId: string,
-  observations: Map<string, (event: ConversationObservation) => void>, lifetime: AbortSignal): SourceConversationPort {
+  observations: Map<string, (event: MemberConversationEvent) => void>, lifetime: AbortSignal): SourceConversationPort {
   const original = (input: { hostId: string; agentSessionId: string }) => {
     if (input.hostId !== 'local' || input.agentSessionId !== agentSessionId) throw Error('This reading belongs to another original Agent. The original task and reading are retained.')
   }
@@ -48,25 +49,28 @@ export function sourceConversationPort(surface: SpaceMountReadingSurface, agentS
     observeConversation: async (input, listener, options) => {
       original(input)
       options?.signal?.throwIfAborted()
-      const closed = new AbortController()
-      let readerId: string | undefined
+      const closed = new AbortController(), readerId = mintObjectId()
+      const finish = (reason?: Error) => {
+        observations.delete(readerId)
+        options?.signal?.removeEventListener('abort', dispose); lifetime.removeEventListener('abort', dispose); closed.abort(reason)
+      }
       const dispose = () => {
         if (closed.signal.aborted) return
-        if (readerId) {
-          observations.delete(readerId)
-          // Releasing the containing surface already releases its Main-owned readers.
-          if (!lifetime.aborted) void surface.call('conversationUnwatch', { readerId }).catch(cause => console.warn('[focus-source] Conversation reader release unconfirmed', cause))
-        }
-        options?.signal?.removeEventListener('abort', dispose); lifetime.removeEventListener('abort', dispose); closed.abort()
+        finish()
+        if (!lifetime.aborted) void surface.call('conversationUnwatch', { readerId }).catch(cause => console.warn('[focus-source] Conversation reader release unconfirmed', cause))
       }
+      // Main can observe a real close before its opening receipt crosses IPC.
+      observations.set(readerId, event => {
+        if (event.kind === 'closed') finish(new Error('The original conversation observation ended.'))
+        else if (!lifetime.aborted && !options?.signal?.aborted) listener(event)
+      })
       try {
-        const opening = await surface.call('conversationWatch', { ...(input.view ? { view: input.view } : {}) }, options?.signal)
-        readerId = opening.readerId
-        options?.signal?.throwIfAborted(); lifetime.throwIfAborted()
-        observations.set(readerId, listener)
+        const opening = await surface.call('conversationWatch', { readerId, ...(input.view ? { view: input.view } : {}) }, options?.signal)
+        if (options?.signal?.aborted || lifetime.aborted) dispose()
+        options?.signal?.throwIfAborted(); lifetime.throwIfAborted(); closed.signal.throwIfAborted()
         options?.signal?.addEventListener('abort', dispose, { once: true }); lifetime.addEventListener('abort', dispose, { once: true })
         return { ...opening, closed: closed.signal, dispose }
-      } catch (cause) { dispose(); throw cause }
+      } catch (cause) { finish(); throw cause }
     }
   }
 }
