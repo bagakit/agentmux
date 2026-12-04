@@ -39,6 +39,7 @@ import * as spatialAddresses from '../src/shared/space-addresses'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
+import { createSessionProjectFileContextSelector } from '../src/renderer/src/lib/session-project-file-context'
 import { topicSpaceIconTarget } from '../src/renderer/src/lib/space-object-appearance'
 import { replaceSessionPresentation, sessionPresentationById, sessionTakeoverPresentations, uniqueSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
@@ -789,6 +790,86 @@ function hiddenCommits() {
   const { sessionPane, composer } = rendererPerformance.snapshot().consumers
   return { pane: sessionPane.hidden.commits, composer: composer.hidden.commits }
 }
+
+it.each([1, 16])('unrelated Tab and layout edits skip %i retained Panes in the same display group', async count => {
+  const sessions = Array.from({ length: count }, (_, i) => composerSession(`retained-tab-${i}`))
+  const workspace = composerConfig.workspaces[0]!
+  const spaceId = workspaceProjectId(workspace)
+  const space = { spaceId, zoneId: spatialAddresses.workspaceZoneId(spaceId, workspace.id) }
+  const tabs = Object.fromEntries(sessions.map(({ id }) => [id, createWorkbenchTab(id, {
+    kind: 'agent', phase: 'attached', regionId: `region-${id}`, workspaceId: 'workspace', sessionId: id
+  })]))
+  for (const tab of Object.values(tabs)) tab.space = { ...space }
+  const extra = createWorkbenchTab('extra', browser)
+  extra.space = { ...space }
+  const ids = Object.keys(tabs)
+  const layout = createWorkspaceLayout('group', [...ids, extra.id])
+  useAppStore.setState({ config: composerConfig, sessions, tabs: { ...tabs, [extra.id]: extra },
+    layouts: { workspace: layout }, activeWorkspaceId: 'workspace', workbenchSpaceSelection: null,
+    agentComposerDrafts: Object.fromEntries(ids.map(id => [id, `Draft ${id}`])),
+    viewModes: Object.fromEntries(ids.map(id => [id, 'terminal' as const])) })
+  const draw = (visible: boolean) => dom.render(<>{ids.map(id => <SessionPane key={id} sessionId={id} surfaceKind="agent"
+    interactiveResize={false} visible={visible} linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'group',
+      tabId: id, regionId: `region-${id}`, sessionId: id }} />)}</>)
+  await draw(true)
+  await draw(false)
+  const editors = [...dom.container.querySelectorAll<HTMLElement>('.ProseMirror')]
+  expect(editors).toHaveLength(count)
+  const before = checks()
+  await act(async () => useAppStore.setState({ tabs: { ...tabs, [extra.id]: { ...extra, name: 'Renamed' } } }))
+  const renamed = checks()
+  await act(async () => useAppStore.setState({ tabs, layouts: { workspace: createWorkspaceLayout('group', ids) } }))
+  const removed = checks()
+  await act(async () => useAppStore.setState({ tabs: { ...tabs, [extra.id]: extra }, layouts: { workspace: layout } }))
+  const added = checks()
+  console.log(JSON.stringify({ count, retainedTabChecks: renamed.pane - before.pane,
+    retainedRemovalChecks: removed.pane - renamed.pane, retainedAdditionChecks: added.pane - removed.pane }))
+  expect.soft(renamed).toEqual(before)
+  expect.soft(removed).toEqual(before)
+  expect.soft(added).toEqual(before)
+  const id = ids[0]!
+  await act(async () => useAppStore.setState({ tabs: { ...tabs, [extra.id]: extra, [id]: { ...tabs[id]!, name: 'Original renamed' } } }))
+  expect(checks().pane).toBeGreaterThan(added.pane)
+  await act(async () => useAppStore.getState().setAgentComposerDraft(id, 'Related edit'))
+  expect(editors[0]!.textContent).toBe('Related edit')
+  await draw(true)
+  expect([...dom.container.querySelectorAll('.ProseMirror')]).toEqual(editors)
+  expect(editors[0]!.getAttribute('contenteditable')).toBe('true')
+})
+
+it('keeps file links on the original resource across repeated displays, removal and conflicting Zone facts', async () => {
+  const workspace = composerConfig.workspaces[0]!
+  const other = { ...workspace, id: 'other', path: _hygiene_fixturePath('other-repo') }
+  const session = composerSession('shared-display')
+  const tab = createWorkbenchTab('shared', { kind: 'agent', phase: 'attached', regionId: 'agent',
+    workspaceId: workspace.id, sessionId: session.id })
+  const layouts = { [workspace.id]: createWorkspaceLayout('home', [tab.id]), [other.id]: createWorkspaceLayout('away', [tab.id]) }
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace, other] }, sessions: [session],
+    layouts, tabs: { [tab.id]: tab }, scratchTopicSnapshots: {}, spaceZoneBindings: {} })
+  function FileReader({ workspaceId, group }: { workspaceId: string; group: string }) {
+    const scope = useMemo(() => ({ sessionIds: [session.id], navigation: false, pane: { tabId: tab.id, regionId: 'agent' } }), [])
+    const selector = useMemo(() => createSessionProjectFileContextSelector(session.id, { workspaceId, tabGroupId: group,
+      tabId: tab.id, regionId: 'agent', sessionId: session.id }, () => null), [workspaceId, group])
+    const file = useObservedAppStore('sessionPane', false, scope, selector)
+    return <output data-display={file.placement?.displayWorkspaceId} data-zone={file.placement?.space.zoneId}>{file.workspaceRoot}</output>
+  }
+  await dom.render(<><FileReader workspaceId={workspace.id} group="home" /><FileReader workspaceId={other.id} group="away" /></>)
+  const displays = () => [...dom.container.querySelectorAll('output')].map(node => [node.dataset.display, node.textContent])
+  const both = [[workspace.id, workspace.path], [other.id, workspace.path]]
+  expect(displays()).toEqual(both)
+  const zoneId = dom.container.querySelector('output')!.dataset.zone!
+  expect(zoneId).toBeTruthy()
+  await act(async () => useAppStore.setState({ layouts: { [other.id]: layouts[other.id]! } }))
+  expect(displays()).toEqual([[undefined, ''], both[1]])
+  const conflict = createWorkbenchTab('other-tab', { ...browser, workspaceId: other.id })
+  conflict.space = { zoneId, spaceId: 'conflicting-space' }
+  await act(async () => useAppStore.setState({ tabs: { [tab.id]: tab, [conflict.id]: conflict } }))
+  expect(displays()).toEqual([[undefined, ''], [undefined, '']])
+  await act(async () => useAppStore.setState({ tabs: { [tab.id]: tab } }))
+  expect(displays()).toEqual([[undefined, ''], both[1]])
+  await act(async () => useAppStore.setState({ layouts }))
+  expect(displays()).toEqual(both)
+})
 
 it.each([1, 16])('retained configuration avoids unrelated settings commits across %i hidden workfaces', async count => {
   const { config, retained, editor, first, render } = await retainedConfigurationScene(count)
