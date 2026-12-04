@@ -13,6 +13,7 @@ import { createConnectionServices } from '../../src/connection-services.js'
 import { createRpcExternalInputAuthority } from './rpc-external-input-authority.js'
 import { createHostedIngressCorePort, createPublicationConversationPort, type ConnectionAdapter } from '@agentmux/connectors'
 import { signedRoomAdapter, type SignedRoomMessage } from '../fixtures/signed-room-adapter.js'
+import { readyTerminalConversation } from '../fixtures/ready-terminal-conversation.js'
 
 export const cleanup: Array<() => void | Promise<void>> = []
 export async function groupConversationFixture(running = false, updatePublications = false, nativeOutcome?: 'admitted' | 'unknown' | 'not-applied') {
@@ -22,12 +23,21 @@ export async function groupConversationFixture(running = false, updatePublicatio
       super({ ...options, externalConversationAuthority: { resolveConversationMessage: input => bridge.resolveConversationMessage!(input) } })
     }
   }
-  const f = await rpcOwnerFixture(['original-agent'], { AgentMuxClient: Owner, AgentMuxFileAgentSessionStore: core.AgentMuxFileAgentSessionStore }, root => ({ providerId: 'claude', executorId: 'claude', nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'group-native', transcriptPath: join(root, 'native.jsonl') } }))
+  const nativeHandle = (root: string) => ({ kind: 'provider', providerId: 'claude', sessionId: 'group-native', transcriptPath: join(root, 'native.jsonl') } as const)
+  const f = await rpcOwnerFixture(['original-agent'], { AgentMuxClient: Owner, AgentMuxFileAgentSessionStore: core.AgentMuxFileAgentSessionStore }, root => ({ providerId: 'claude', executorId: 'claude', nativeHandle: nativeHandle(root) }))
   cleanup.push(() => f.close())
   await writeFile(join(f.root, 'native.jsonl'), JSON.stringify({ type: 'user', sessionId: 'group-native', uuid: 'before-link', message: { role: 'user', content: 'Existing conversation' } }) + '\n')
   f.inner.connected = running; f.inner.kernel.isConnected = () => running
   vi.spyOn(f.client, 'connect').mockResolvedValue()
   if (running) vi.spyOn(f.client.providers.get('claude'), 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
+  if (running || nativeOutcome) f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.run(id), pid: 1234 }))
+  if (running && !nativeOutcome) {
+    await readyTerminalConversation(f, 'original-agent')
+    f.client.providers.get('claude').discoverNativeSession = async () => ({
+      handle: nativeHandle(f.root),
+      assertCurrent: async () => {}
+    })
+  }
   const nativeSend = vi.fn(async (_prompt: string, plan: core.AgentNativePromptInputPlan) => {
     const key = nativeInputCorrelationKey(plan.clientCorrelation!)!
     const admitted = await new core.AgentMuxFileAgentSessionStore(f.store.path).readPromptAdmission('original-agent', key.expectedRun, key.kind === 'message' ? key.messageId : key.submissionId)
@@ -40,7 +50,6 @@ export async function groupConversationFixture(running = false, updatePublicatio
     const actor = { protocolId: 'fixture-native-protocol', actorId: 'original-actor', lifecycleOperationId: 'original-lifecycle', token: 'a'.repeat(64), launch: { command: 'claude', args: [] } }
     const original = (await f.store.readMetadata('original-agent'))!
     await f.store.compareAndSwapMetadata(original, { ...original, nativeActor: actor }); await f.inner.registry.load('local')
-    f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.run(id), pid: 1234 }))
     f.client.providers.get('claude').prepareNativeInput = async (_context, selected) => ({
       plan: { kind: 'native-rpc', protocolId: actor.protocolId, actorId: actor.actorId, sourceId: JSON.stringify([selected.providerId, selected.nativeSessionId]), threadId: selected.nativeSessionId, operation: 'start-or-steer' },
       assertCurrent: async () => {}, send: nativeSend, dispose: async () => {}

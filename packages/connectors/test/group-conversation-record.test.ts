@@ -2,8 +2,99 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
 import { appendFile } from 'node:fs/promises'
 import * as core from '@agentmux/core'
+import { DurableIngressHost } from '../src/durable-ingress.js'
 import { cleanup, groupConversationFixture as fixture } from './helpers/group-conversation-fixture.js'
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+
+it('recovers custody while enrichment stalls and keeps the receipt when recording storage fails', async () => {
+  const f = await fixture(true, false, 'admitted'), ingress = f.services.ingress!
+  await f.rpc.call('connection.grant', { operationId: 'grant-member', bindingId: f.binding.bindingId, expectedBindingRevision: 1, grantId: 'member-grant', expectedRevision: null, actor: f.actor, capabilities: ['input'], state: 'active' })
+  const submit = vi.spyOn(f.client, 'submitAgentMessage').mockRejectedValueOnce(new core.AgentMuxError('Lost before first save', 'STALE_AGENT_SESSION'))
+  const capture = f.client.recordExternalConversationMessage.bind(f.client)
+  let accept!: () => void
+  const leading = new Promise<void>(resolve => { accept = resolve })
+  const record = vi.spyOn(f.client, 'recordExternalConversationMessage').mockImplementationOnce(async input => {
+    await leading
+    return await capture(input)
+  })
+  const { ingressId } = (await ingress.receive({ connectionId: f.config.connectionId, ...f.wire.encode(f.message({ addressing: 'response' })) }, () => {})).ingress
+  const rejected = expect(ingress.dispatch(ingressId)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  try { await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce()) }
+  finally { accept(); await rejected }
+  await vi.waitFor(() => expect(ingress.readMessage(ingressId)?.group?.recorded).toBeDefined())
+  const first = await ingress.inspect({ ingressId })
+  expect(first.ingress).toMatchObject({ state: 'claimed', group: { recorded: { ingressId }, recording: { state: 'unavailable' } } })
+  expect(first.inputReceipt).toBeNull()
+  const reopened = new DurableIngressHost(Reflect.get(ingress, 'options'))
+  cleanup.push(() => reopened.close())
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  record.mockImplementationOnce(async () => {
+    await hold
+    throw new core.AgentMuxError('Delayed record failure', 'EXTERNAL_RECORD_AUTHORITY_UNAVAILABLE')
+  })
+  f.services.database!.exec(`CREATE TEMP TRIGGER fail_record BEFORE UPDATE OF record_json ON connection_ingress_message BEGIN
+    SELECT RAISE(ABORT,'Record storage unavailable'); END`)
+  const resumed = reopened.dispatch(ingressId)
+  try {
+    await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
+    expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0])
+  } finally { release() }
+  const recovered = await resumed
+  expect(recovered.inputReceipt!.originalControlOperationId).toBe(first.ingress!.input!.operationId)
+  expect(recovered.ingress).toMatchObject({ group: { recording: { state: 'unavailable', code: 'EXTERNAL_RECORD_AUTHORITY_UNAVAILABLE' } } })
+  await vi.waitFor(() => expect(f.nativeSend).toHaveBeenCalledOnce())
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('backs off failed enrichment independently of the settled original, then repairs it once', async () => {
+  const f = await fixture(true, false, 'admitted'), ingress = f.services.ingress!
+  const grant = () => f.rpc.call('connection.grant', { operationId: 'grant-member', bindingId: f.binding.bindingId, expectedBindingRevision: 1, grantId: 'member-grant', expectedRevision: null, actor: f.actor, capabilities: ['input'], state: 'active' })
+  await grant()
+  const capture = f.client.recordExternalConversationMessage.bind(f.client)
+  const record = vi.spyOn(f.client, 'recordExternalConversationMessage').mockImplementationOnce(capture)
+    .mockRejectedValue(new core.AgentMuxError('Record owner unavailable', 'EXTERNAL_RECORD_AUTHORITY_UNAVAILABLE'))
+  const { ingressId } = (await ingress.receive({ connectionId: f.config.connectionId, ...f.wire.encode(f.message({ addressing: 'response' })) }, () => {})).ingress
+  const original = await ingress.dispatch(ingressId)
+  expect(original.ingress).toMatchObject({ state: 'claimed', group: { recorded: { ingressId }, recording: { state: 'unavailable' } } })
+  await vi.waitFor(async () => expect((await ingress.inspect({ ingressId })).inputReceipt?.status).toBe('admitted'), { timeout: 5_000 })
+  const receipt = (await ingress.inspect({ ingressId })).inputReceipt!
+  const database = f.services.database!
+  database.exec(`CREATE TEMP TABLE writes (bytes INTEGER);
+    CREATE TEMP TRIGGER count_record AFTER UPDATE OF record_json ON connection_ingress_message BEGIN
+      INSERT INTO writes VALUES(length(CAST(NEW.record_json AS BLOB)));
+    END`)
+  const changes = () => database.prepare('SELECT count(*) AS writes, coalesce(sum(bytes),0) AS bytes FROM writes').get()
+  const submit = vi.spyOn(f.client, 'submitAgentMessage'), wake = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  for (let n = 0; n < 3; n++) await ingress.dispatch(ingressId)
+  expect(changes()).toEqual({ writes: 0, bytes: 0 })
+  expect(record).toHaveBeenCalledTimes(5)
+  expect(ingress.readMessage(ingressId)?.group?.recording?.state).toBe('unavailable')
+  expect(ingress.received(f.config.connectionId)).toEqual({ ingressIds: [], nextAfterIngressId: null })
+  await f.reopen()
+  await vi.waitFor(() => expect(record).toHaveBeenCalledTimes(6))
+  await vi.waitFor(() => expect(f.services.ingress!.received(f.config.connectionId)).toEqual({ ingressIds: [], nextAfterIngressId: null }))
+  expect((await f.services.ingress!.inspect({ ingressId })).inputReceipt!.ref).toEqual(receipt.ref)
+  const poll = vi.spyOn(f.services.ingress!, 'received'), dispatch = vi.spyOn(f.services.ingress!, 'dispatch')
+  await grant()
+  await vi.waitFor(() => expect(poll).toHaveBeenCalled())
+  await new Promise(resolve => setImmediate(resolve))
+  expect(dispatch).not.toHaveBeenCalled()
+  record.mockImplementation(capture)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+  await grant() // existing receiver refresh, not an explicit message retry
+  await vi.waitFor(() => expect(f.services.ingress!.readMessage(ingressId)?.group?.recording).toBeUndefined())
+  clock.mockRestore()
+  expect(f.services.ingress!.received(f.config.connectionId)).toEqual({ ingressIds: [], nextAfterIngressId: null })
+  const recovered = await f.services.ingress!.dispatch(ingressId)
+  expect(recovered.ingress!.input).toEqual(original.ingress!.input)
+  expect(recovered.inputReceipt!.ref).toEqual(receipt.ref)
+  expect(record).toHaveBeenCalledTimes(7)
+  expect((await f.captured())[0]!.item.externalInput?.state).toBe('claimed')
+  expect(submit).not.toHaveBeenCalled(); expect(wake).not.toHaveBeenCalled()
+  expect(f.nativeSend).toHaveBeenCalledOnce()
+})
 
 it('real Main receiver and Hosted Core record ordinary group messages once without an input grant or live Run', async () => {
   const f = await fixture(), submit = vi.spyOn(f.client, 'submitAgentMessage'), before = await f.store.readMetadata('original-agent'), received = await f.receive()
@@ -14,7 +105,11 @@ it('real Main receiver and Hosted Core record ordinary group messages once witho
   expect(submit).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
   expect(await f.store.readMetadata('original-agent')).toEqual(before)
   expect((await f.cli(['connection', 'ingress', 'ls', '--connection', f.config.connectionId, '--binding', f.binding.bindingId])).ingresses).toHaveLength(1)
-  const page = await f.cli(['agent', 'conversation', 'inspect', '--host', 'local', '--session', 'original-agent'])
+  const inspect = ['agent', 'conversation', 'inspect', '--host', 'local', '--session', 'original-agent']
+  const initial = await f.cli(inspect)
+  const opening = initial.coverage.find((source: { source: { kind: string } }) => source.source.kind === 'captured')?.gaps
+    .find((gap: { code: string }) => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+  const page = opening ? await f.cli([...inspect, '--cursor', opening]) : initial
   expect(JSON.stringify(page)).toContain('Original group message')
   expect(page.items.flatMap((row: {kind:string;item:{records:unknown[]}}) => row.kind === 'item' ? row.item.records : []).find((row: {original:{kind:string}}) => row.original.kind === 'captured').original.item.externalInput).toMatchObject({ ingressId: received.ingressId, state: 'refused', code: 'INGRESS_ACTOR_NOT_AUTHORIZED' })
   const receipt = await f.cli(['agent', 'conversation', 'record', '--host', 'local', '--session', 'original-agent', '--ingress', received.ingressId])
@@ -159,7 +254,7 @@ it('a visible message and a non-input member grant never authorize Agent executi
   await f.rpc.call('connection.grant', { operationId: 'grant-member', bindingId: f.binding.bindingId, expectedBindingRevision: 1, grantId: 'member-grant', expectedRevision: null, actor: f.actor, capabilities: ['answer'], state: 'active' })
   const received = await f.receive({ addressing: 'response' })
   await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: received.ingressId })).ingress?.state).toBe('refused'))
-  expect(await f.captured()).toHaveLength(1); expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  await vi.waitFor(async () => expect(await f.captured()).toHaveLength(1)); expect(f.inner.kernel.input).not.toHaveBeenCalled()
   expect((await f.services.ingress!.inspect({ ingressId: received.ingressId })).ingress?.code).toBe('INGRESS_ACTOR_NOT_AUTHORIZED')
 })
 
@@ -182,7 +277,8 @@ it('an input grant does not turn an ordinary unaddressed group message into an A
   await f.rpc.call('connection.grant', { operationId: 'grant-member', bindingId: f.binding.bindingId, expectedBindingRevision: 1, grantId: 'member-grant', expectedRevision: null, actor: f.actor, capabilities: ['input'], state: 'active' })
   const received = await f.receive()
   await vi.waitFor(async () => expect((await f.services.ingress!.inspect({ ingressId: received.ingressId })).ingress?.state).toBe('refused'))
-  expect(await f.captured()).toHaveLength(1); expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  await vi.waitFor(async () => expect(await f.captured()).toHaveLength(1))
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
   expect((await f.services.ingress!.inspect({ ingressId: received.ingressId })).ingress?.code).toBe('INGRESS_INPUT_OUTSIDE_SCOPE')
 })
 
