@@ -539,7 +539,13 @@ export function useConversationView(client: ConversationViewClient | null, refer
       }).finally(() => {
         const settle = isCurrentView()
         if (firstViewWatch === opening) firstViewWatch = null
-        if (settle && current.dirty) schedule()
+        if (settle && current.dirty) {
+          // A write between the empty cut and watch installation has no
+          // notification. Sample that cut without waiting for the other page.
+          const emptyOpening = current.attempt?.wholeRead === 'ordinary' && current.snapshot === snapshot &&
+            firstContentCursor(snapshot) && hasObservation(snapshot, false)
+          schedule(emptyOpening ? scope.sources.find(scopeHasCut) : undefined)
+        }
       })
       return source ? qualifyFirstSource({ hostId, sourceHostId, agentSessionId, scope, view: snapshot.window.id, frontier: snapshot.window.checkpoint.frontier }, source, watch) : watch
     }
@@ -618,14 +624,20 @@ export function useConversationView(client: ConversationViewClient | null, refer
         ...(kind === 'resume' && prior?.window.view ? { view: prior.window.view } : {}),
         ...(adjacent ? { cursor: requestRelativeConversationView(adjacent) } : {}) }
       const change: ConversationChangesInput | null = kind === 'changes' && prior && !openingCursor ? {
-        ...(liveSource ? { source: liveSource } : {}),
+        // A source filter would exclude the pending first page. While
+        // empty, let Core race that page against the only accepted cut.
+        ...(liveSource && !firstContentCursor(prior) ? { source: liveSource } : {}),
         ...ref, ...representation, checkpoint: prior.window.checkpoint, view: requestRelativeConversationView(prior.window.view!), limit, maxBytes: CONVERSATION_MAX_READ_BYTES
       } : null
       if (change && !change.source && jointRefreshWindow && prior?.window.id === jointRefreshWindow &&
           change.checkpoint.frontier.cuts.length === 2) {
         attempt.wholeRead = 'refresh'
         if (firstViewWatch?.viewId === jointRefreshWindow) firstViewWatch.sampledBeforeInstall = true
-      } else if (change && !change.source) attempt.wholeRead = 'ordinary'
+      } else if (openingCursor || (change && !liveSource)) {
+        // A cursor waiting for the other first page can yield to an
+        // invalidation on an accepted cut, even when that cut was empty.
+        attempt.wholeRead = 'ordinary'
+      }
       // Full catch-up can reuse a sibling's previous coverage. Only a direct
       // read from the original cut can settle this exact pre-existing failure.
       const confirming = change?.source && current.failures.size && prior && sameObservedWindow(prior) &&
@@ -1041,6 +1053,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // the very same held page, including its unfinished opening.
           else if (current.snapshot === complete && ((!prior && kind === 'latest') || (kind === 'resume' && current.held)) &&
             unpresentedOpening(complete)) void read('changes')
+          // A notice during the empty-cut sample still needs its own read
+          // before resuming the pending opening cursor.
+          else if (liveSource && pendingLiveSources.size && !current.held && !current.historical &&
+            firstContentCursor(current.snapshot)) readQueuedChanges()
           // Give a waiting whole-window gap the next turn after a source
           // reply or a refresh that was overtaken by observer installation.
           else if ((liveSource || attempt.wholeRead === 'refresh' && jointRefreshWindow === prior?.window.id) &&
