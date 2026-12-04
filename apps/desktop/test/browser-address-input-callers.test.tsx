@@ -10,6 +10,7 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ()
 vi.mock('../src/renderer/src/components/WorkspaceWorkbench', () => ({ WorkspaceWorkbench: () => null }))
 vi.mock('../src/renderer/src/components/BrowserToolsPanel', () => ({ BrowserToolsPanel: () => null }))
 import { BrowserPane } from '../src/renderer/src/components/BrowserPane'
+import { launcherProjectTools } from '../src/renderer/src/lib/launcher-project-tools'
 import { LauncherSecondarySurfaces } from '../src/renderer/src/components/LauncherSecondarySurfaces'
 import { GlobalSurveySurface } from '../src/renderer/src/components/GlobalSurveySurface'
 import { api } from '../src/renderer/src/lib/api'
@@ -53,7 +54,9 @@ async function inspectInputContextMenu() {
   const input = container.querySelector<HTMLInputElement>('input[role="combobox"]'); expect(input).not.toBeNull()
   const readsBeforeFocus = vi.mocked(api.browser.listInputHistory).mock.calls.length
   await act(async () => { input!.focus(); input!.click() })
-  expect(api.browser.listInputHistory).toHaveBeenCalledTimes(readsBeforeFocus + 1)
+  const requests = vi.mocked(api.browser.listInputHistory).mock.calls.slice(readsBeforeFocus)
+  expect(requests.map(([, scope]) => scope)).toEqual(['saved', undefined])
+  expect(requests[0]?.[0]).toEqual(requests[1]?.[0])
   // React delegates at this root; test the original event above that boundary.
   const bubbled = vi.fn(); document.body.addEventListener('contextmenu', bubbled)
   const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
@@ -87,7 +90,7 @@ it('a late real BrowserPane navigation update preserves a newer human draft and 
 it('the actual Launcher input shares resource history and right-click without waiting for a history save', async () => {
   const create = vi.fn(async () => {}); useAppStore.setState({ createBrowser: create })
   vi.mocked(api.browser.recordInputHistory).mockRejectedValueOnce(new Error('history unavailable'))
-  await act(async () => root.render(<LauncherSecondarySurfaces workspace={workspace} tabGroupId="group" launcherRef={{ tabId: 'launcher', regionId: 'region' }} launcherId="launcher"
+  await act(async () => root.render(<LauncherSecondarySurfaces projectTools={launcherProjectTools(composerConfig.workspaces[0], composerConfig, false, undefined)} workspace={workspace} tabGroupId="group" launcherRef={{ tabId: 'launcher', regionId: 'region' }} launcherId="launcher"
     sections={{ agents: 'hidden', terminal: 'hidden', browser: 'expanded', note: 'hidden' }} onSectionChange={vi.fn()} warmPreview={{ session: null, pending: false, slotHeld: false, state: 'idle' }}
     terminalThemeId="graphite" terminalFontSize={12} visible busy={null} onRun={async (_kind, action) => { await action() }} />))
   await inspectInputContextMenu(); expect(api.browser.listInputHistory).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: workspace.id })
@@ -113,7 +116,7 @@ it('the actual compact Browser header expands its original input and only its hu
   useLauncherState.getState().setDraft('launcher', 'browser', 'kept compact draft')
   function CompactLauncher() {
     const [mode, setMode] = useState<'collapsed' | 'expanded' | 'hidden'>('collapsed')
-    return <LauncherSecondarySurfaces workspace={workspace} tabGroupId="group" launcherRef={{ tabId: 'launcher', regionId: 'region' }} launcherId="launcher"
+    return <LauncherSecondarySurfaces projectTools={launcherProjectTools(composerConfig.workspaces[0], composerConfig, false, undefined)} workspace={workspace} tabGroupId="group" launcherRef={{ tabId: 'launcher', regionId: 'region' }} launcherId="launcher"
       sections={{ agents: 'hidden', terminal: 'hidden', browser: mode, note: 'hidden' }} onSectionChange={(section, next) => { if (section === 'browser') setMode(next) }}
       warmPreview={{ session: null, pending: false, slotHeld: false, state: 'idle' }} terminalThemeId="graphite" terminalFontSize={12} visible busy={null}
       onRun={async (_kind, action) => { await action() }} />

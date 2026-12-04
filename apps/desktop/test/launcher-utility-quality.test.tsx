@@ -4,6 +4,7 @@ import { act, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div /> }))
+import { launcherProjectTools } from '../src/renderer/src/lib/launcher-project-tools'
 import { LauncherSecondarySurfaces } from '../src/renderer/src/components/LauncherSecondarySurfaces'
 import { useLauncherState, type LauncherSection, type LauncherSectionMode } from '../src/renderer/src/lib/launcher-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -16,7 +17,7 @@ const dom = composerDOM(), initialLauncher = useLauncherState.getState()
 const sectionModes: Record<LauncherSection, LauncherSectionMode> = { agents: 'expanded', terminal: 'collapsed', browser: 'expanded', note: 'expanded' }
 function Utility({ id = 'input', visible = true }: { id?: string; visible?: boolean }) {
   const [sections, setSections] = useState(sectionModes)
-  return <div data-owner={id}><LauncherSecondarySurfaces workspace={composerConfig.workspaces[0]} tabGroupId="group" launcherRef={{ tabId: 'launcher', regionId: id }} launcherId={`region:${id}`} sections={sections}
+  return <div data-owner={id}><LauncherSecondarySurfaces projectTools={launcherProjectTools(composerConfig.workspaces[0], composerConfig, false, undefined)} workspace={composerConfig.workspaces[0]} tabGroupId="group" launcherRef={{ tabId: 'launcher', regionId: id }} launcherId={`region:${id}`} sections={sections}
     onSectionChange={(section, mode) => setSections(value => ({ ...value, [section]: mode }))} warmPreview={{ session: null, pending: false, slotHeld: false, state: 'idle' }} terminalThemeId="graphite" terminalFontSize={12} visible={visible} busy={null}
     onRun={async (_kind, action) => { await action() }} /></div>
 }
