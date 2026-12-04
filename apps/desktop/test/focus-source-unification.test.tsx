@@ -1522,12 +1522,15 @@ it.each([false, true])('pauses observation without losing the original reading p
     .consumers.find(entry => entry.location.regionId === f.admitted.address.regionId)
   const calls: string[] = []
   let reader: AbortSignal | undefined
+  const opened: unknown[] = []
   vi.mocked(api.spaceMounts.reading).mockImplementation(async (...args) => {
     const surface = await f.main.api.reading(...args)
     const call = surface.call.bind(surface)
     surface.call = (method, input, signal) => {
-      if (method === 'conversationRead' && 'input' in input && 'record' in input.input && input.input.record)
+      if (method === 'conversationRead' && 'input' in input && 'record' in input.input && input.input.record) {
         reader = args[2]
+        if (!input.input.cursor) opened.push(input.input.record)
+      }
       if (reader && reader === args[2]) calls.push(method)
       return call(method, input, signal)
     }
@@ -1575,6 +1578,28 @@ it.each([false, true])('pauses observation without losing the original reading p
       expect(selection.toString()).toBe(text)
       expect(selection.anchorNode).toBe(origin)
     }
+    const previous = reader!
+    await act(async () => useAppStore.setState({ mainSurface: 'board' }))
+    const carrier = f.main.routes.get(f.target.hostId)!
+    f.main.routes.set(f.target.hostId, { ...carrier, client: { ...carrier.client } })
+    await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(previous.aborted).toBe(true)
+      const view = observed()
+      expect(view?.accepted?.id).toBeTruthy()
+      expect(view?.accepted?.id).not.toBe(windowId)
+      expect(view).toMatchObject({
+        watch: { bound: true, windowId: view!.accepted!.id }, inFlight: false,
+        accepted: { membership: [{ record: ref, present: true }] }
+      })
+    }, { timeout: 4000 })
+    expect(reader).not.toBe(previous)
+    expect(reader?.aborted).toBe(false)
+    expect(opened).toEqual([ref, ref])
+    expect(feed()).toBe(body)
+    expect(selection.toString()).toBe(text)
+    expect(selection.anchorNode).toBe(origin)
     await act(async () => { selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
     expect(located.isConnected).toBe(true)
     expect(body.textContent).toContain('原远端自己的输入')
