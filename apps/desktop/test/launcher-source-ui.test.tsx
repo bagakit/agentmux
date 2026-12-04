@@ -674,3 +674,28 @@ it('independent submissions survive multiple failures and restored private input
   expect(retained()).toHaveLength(3)
   expect(dom.draft('original-slot')).toBe('third')
 })
+
+it('does not treat a changed configuration as an optional probe failure or start a replacement by ID', async () => {
+  const f = await routedLauncher(undefined, true, undefined, false, { missingCommand: true })
+  const client = f.route.original.client
+  const read = async () => (await client.listHostExecutors({ executorId: 'same-executor' })).executors[0]!
+  const before = await read()
+  await client.configureHostExecutor({ executorId: before.executorId, expectedRevision: before.configRevision,
+    config: { providerId: before.providerId, label: 'Updated configuration', command: process.execPath, args: [], env: {}, injectAgentMuxGuide: false } })
+  const after = await read()
+  expect(after.configRevision).not.toEqual(before.configRevision)
+  await act(async () => dom.container.querySelector<HTMLButtonElement>('.source-availability button')!.click())
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('configuration changed'))
+  expect(button('Launch').disabled).toBe(true)
+  expect(f.opens).toHaveLength(0)
+  expect(dom.draft('original-slot')).toBe('  original task\n')
+  await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Refresh agents on this device"]')!.click())
+  await vi.waitFor(() => {
+    expect(dom.container.textContent).toContain(after.label)
+    expect(button('Launch').disabled).toBe(false)
+    expect(dom.container.querySelector('.source-availability')).toBeNull()
+  })
+  await act(async () => button('Launch').click())
+  await vi.waitFor(() => expect(f.opens).toHaveLength(1))
+  expect(f.opens[0]!.content).toMatchObject({ executorId: before.executorId, executorRevision: after.configRevision })
+})
