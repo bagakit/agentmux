@@ -302,6 +302,7 @@
       "conversation-side-question-storage",
       "signing-settings-consumer",
       "native-mesh-space-directory",
+      "native-mesh-space-workface",
       "conversation-side-reference",
       "attention-question-draft-storage",
       "conversation-find-history",
@@ -629,5 +630,5 @@
       "recall-card-receipts"
     ]
   },
-  "revision": "1e829305a997ae2bc8897e1a63a00886a12ea8a2154675a2e41c024774f36792"
+  "revision": "8d4c5216ce53aa6b81f770f69bac1750acc2b9003b7c1b07ab7accbcb7d42bee"
 }

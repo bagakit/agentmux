@@ -216,11 +216,14 @@ app.whenReady().then(async () => {
   await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
   await waitFor('Boolean(window.spaceContextFixture && document.querySelector(".workspace-topic-entry"))', 'Actual Category Dock ready')
   if (mode === 'mesh-space') {
-    const mesh = '[aria-label="Mesh devices"]'
-    await click(mesh + ' [data-space-nav="space:mesh-devices"]')
+    const mesh = '.space-devices'
     await waitFor(nodes(mesh + ' .mesh-space-device') + '.length === 2')
-    const studio = mesh + ' .mesh-space-device:has([data-space-nav*="studio-node-runtime"])'
-    const other = mesh + ' .mesh-space-device:has([data-space-nav*="kara-runtime"])'
+    const studio = mesh + ' [data-device-runtime="studio-node-runtime"] .mesh-space-device'
+    const other = mesh + ' [data-device-runtime="kara-runtime"] .mesh-space-device'
+    assert.equal(await evaluate(nodes(mesh + ' [data-space-device]') + '.length'), 3)
+    assert.ok(await evaluate(first('[data-folder-host="studio-ssh"] .mesh-space-device') + '?.textContent.includes("Kara")'))
+    assert.ok(await evaluate(first('[data-device-runtime="studio-node-runtime"]') + '?.textContent.includes("Studio Node")'))
+    await frame('unified-devices')
     await click(studio + ' .space-section-label')
     await waitFor(nodes('[aria-label="Spaces on Studio Node"] .project-rail-row') + '.length === 1')
     await click('[aria-label="Spaces on Studio Node"] .project-rail-row')
@@ -256,7 +259,7 @@ app.whenReady().then(async () => {
       if (theme === 'light') {
         await click(other + ' .space-section-label')
         await evaluate('window.disconnectMeshDevice()')
-        await click(mesh + ' [aria-label="Refresh Mesh devices"]')
+        await click('[aria-label="Refresh Mesh devices"]')
         await waitFor(first(studio) + '?.innerText.includes("Last reported neighbor")')
         assert.ok(await evaluate('window.readMeshSpaceSelection()?.sourceRuntimeId === "studio-node-runtime"'))
         await frame('mesh-space-no-path')

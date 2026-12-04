@@ -1,15 +1,14 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { MeshSpaceNavigation } from '../src/renderer/src/components/MeshSpaceNavigation'
-import { useSourceFolderNavigation } from '../src/renderer/src/components/SourceFolderNavigation'
+import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { meshDeviceMapId } from '../src/shared/mesh-device-link'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source'
 import { mountedSpaceTarget } from '../src/renderer/src/lib/space-mount-view'
 import { spaceMountKey } from '../src/shared/space-mount'
-import { composerDOM } from './helpers/composer-dom-fixture'
+import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
 const owner = { runtimeId: 'local-runtime', ownerInstanceId: 'local-owner' }
@@ -33,9 +32,12 @@ const snapshot = {
 
 afterEach(() => vi.restoreAllMocks())
 
-function Rail() {
-  const retained = useSourceFolderNavigation('')
-  return <MeshSpaceNavigation visible query="" retained={retained} />
+async function search(value: string) {
+  const input = dom.container.querySelector<HTMLInputElement>('[aria-label="Find Spaces"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
 }
 
 it('reads only the selected device, mounts its original Tab and preserves the current work on a failed read', async () => {
@@ -59,14 +61,13 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
     throw new Error('Opening an existing Space must not register or write anything.')
   })
   const before = useAppStore.getState().workbenchSpaceSelection
-  await dom.render(<Rail />)
+  await dom.render(<WorkspaceSidebar />)
   const click = async (label: string, container: ParentNode = dom.container) => {
     const button = [...container.querySelectorAll('button')].find(value => value.textContent?.includes(label))!
     expect(button, `Visible Space entry ${label}`).toBeDefined()
     await act(async () => button.click())
   }
-  expect(mesh).not.toHaveBeenCalled()
-  await click('Mesh devices')
+  expect(mesh).toHaveBeenCalledTimes(3)
   expect(dom.container.querySelectorAll('.mesh-space-device')).toHaveLength(1)
   expect(mount).not.toHaveBeenCalled()
   await click('Studio Node')
@@ -81,6 +82,14 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   expect(mountedSpaceTarget(state.mountedSpaceInputs, spaceMountKey(reference))).toEqual(target)
   expect(state.workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
   expect(Object.values(state.tabs)).toContainEqual(expect.objectContaining({ name: 'Retained Studio Node Tab', source: expect.objectContaining({ reference, tabId: 'held-tab' }) }))
+  expect([...dom.container.querySelectorAll('.project-rail-row')].filter(row => row.textContent?.includes(resource.name))).toHaveLength(1)
+  await search('not-in-this-network')
+  expect(dom.container.querySelector('[data-device-runtime]')).toBeNull()
+  await search('Studio project')
+  expect(dom.container.querySelector('[aria-current="page"]')?.textContent).toContain('Original project')
+  await search('')
+  expect(mesh).toHaveBeenCalledTimes(3)
+  expect(mount).toHaveBeenCalledTimes(3)
   networks = [domain]
   await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Refresh Mesh devices"]')!.click())
   expect(mount).toHaveBeenCalledTimes(3)
@@ -90,9 +99,12 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   expect(refreshed.tabs).toBe(state.tabs)
   expect(refreshed.mountedSpaceInputs).toBe(state.mountedSpaceInputs)
   await act(async () => useAppStore.setState({ workbenchSpaceSelection: before, activeWorkspaceId: 'this-mac' }))
-  await click('Mesh devices')
+  networks = []
+  await dom.click('[aria-label="Refresh Mesh devices"]')
+  expect(dom.container.querySelector('.mesh-space-device')).toBeNull()
+  expect(dom.container.textContent).toContain('Path unconfirmed')
   offline = true
-  await click('Mesh devices')
+  await dom.click('[aria-label="Refresh Mesh devices"]')
   const opened = dom.container.querySelector('[aria-label="Opened Mesh Spaces"]')!
   await click('Original project', opened)
   expect(mount).toHaveBeenCalledTimes(3)
@@ -125,13 +137,13 @@ it('keeps a signed device without a path, then refreshes that device without pro
   useAppStore.setState({ meshDeviceLinks: { draft: '', saved: [], bindings: {
     [meshDeviceMapId({ ...endpoint, serverId: route.serverId })]: { runtimeId, displayName: 'Studio Node', alias: 'studio-node' }
   } } })
-  await dom.render(<Rail />)
+  await dom.render(<WorkspaceSidebar />)
   const press = async (selector: string) => {
     const button = dom.container.querySelector<HTMLButtonElement>(selector)
     expect(button, selector).toBeTruthy()
     await act(async () => button!.click())
   }
-  await press('[data-space-nav="space:mesh-devices"]')
+  expect(mesh).toHaveBeenCalledTimes(2)
   const device = () => [...dom.container.querySelectorAll('.mesh-space-device')].find(row => row.textContent?.includes('Studio Node'))
   expect(dom.container.querySelectorAll('.mesh-space-device')).toHaveLength(33)
   expect(device()?.textContent).toContain('No path')
@@ -155,4 +167,67 @@ it('keeps a signed device without a path, then refreshes that device without pro
   expect(dom.container.textContent).toContain('Mesh observation interrupted')
   expect(mount).toHaveBeenCalledTimes(1)
   expect(mesh).toHaveBeenCalledTimes(8)
+})
+
+it('joins only pinned Host identities, keeps same-name destinations separate and discovers a Mesh-only peer without opening it', async () => {
+  const hosts = [
+    { id: 'saved', label: 'Build', runtimeId }, { id: 'unbound', label: 'Build' },
+    { id: 'other', label: 'Build', runtimeId: 'other-runtime' }
+  ].map(host => ({ ...host, kind: 'ssh' as const, hostname: 'shared.invalid' }))
+  const openHostHome = vi.fn().mockResolvedValue(undefined)
+  useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, ...hosts] }, openHostHome })
+  const extra = 'f'.repeat(64)
+  const inspect = vi.spyOn(api.mesh, 'call').mockImplementation(async method => method === 'mesh.networks'
+    ? { owner, networks: [{ domain, mode: 'signed' }, { domain: 'manual', mode: 'manual' }] } as never
+    : { owner, domain, network: { identity: { peerId: own }, membership: { members: [own, peerId, extra] },
+      records: [], routes: [route, { ...route, originPeerId: extra, path: [own, extra], endpoint: { ...endpoint, runtimeId: 'mesh-only' } }],
+      publishedNodes: [{ peerId, runtimeId, displayName: 'Published alias' }, { peerId: extra, runtimeId: 'mesh-only', displayName: 'New device' }]
+    } } as never)
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue([] as never)
+  await dom.render(<WorkspaceSidebar visible={false} />)
+  expect(inspect).not.toHaveBeenCalled()
+  await dom.render(<WorkspaceSidebar />)
+  expect(dom.container.querySelectorAll('[data-space-device]')).toHaveLength(5)
+  const saved = '[data-folder-host="saved"]'
+  expect(dom.container.querySelector(saved + ' .mesh-space-device')).toBeTruthy()
+  expect(dom.container.querySelectorAll('[data-folder-host="unbound"] .mesh-space-device, [data-folder-host="other"] .mesh-space-device')).toHaveLength(0)
+  expect(dom.container.querySelectorAll('.device-qualifier')).toHaveLength(3)
+  expect(dom.container.querySelector('[data-device-runtime="mesh-only"]')?.textContent).toContain('New device')
+  expect(dom.container.querySelector('[data-device-runtime="mesh-only"] .space-section-add')).toBeNull()
+  await search('Published alias')
+  expect(dom.container.querySelectorAll('[data-space-device]')).toHaveLength(1)
+  await dom.click(saved + ' .space-section-label')
+  expect(openHostHome).toHaveBeenCalledWith('saved')
+  await search(domain)
+  expect(dom.container.querySelectorAll('[data-space-device]')).toHaveLength(2)
+  await search('')
+  expect(inspect.mock.calls.map(([method]) => method)).toEqual(['mesh.networks', 'mesh.inspect'])
+  expect(mount).not.toHaveBeenCalled()
+  await dom.click(saved + ' .mesh-space-device .space-section-label')
+  expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([['meshFolders', { hostId }]])
+  const backup = { ...hosts[0]!, id: 'backup', label: 'Backup', runtimeId }
+  await act(async () => useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, ...hosts, backup] } }))
+  expect(dom.container.querySelectorAll('[data-space-device]')).toHaveLength(5)
+  expect(dom.container.querySelectorAll('[data-device-runtime="studio-node-runtime"] [data-folder-host]')).toHaveLength(2)
+  await dom.click('[data-folder-host="backup"] .space-section-label')
+  expect(openHostHome).toHaveBeenLastCalledWith('backup')
+  expect(mount).toHaveBeenCalledTimes(1)
+})
+
+it('releases hidden readers and ignores late discovery without touching the current workface', async () => {
+  let resolve!: (result: never) => void
+  const mesh = vi.spyOn(api.mesh, 'call').mockImplementationOnce(() => new Promise<never>(done => { resolve = done }))
+    .mockResolvedValue({ owner, networks: [] } as never)
+  const before = useAppStore.getState()
+  await dom.render(<WorkspaceSidebar />)
+  const signal = mesh.mock.calls[0]![2]!.signal!
+  expect(signal.aborted).toBe(false)
+  await dom.render(<WorkspaceSidebar visible={false} />)
+  expect(signal.aborted).toBe(true)
+  await dom.render(<WorkspaceSidebar />)
+  await act(async () => resolve({ owner, networks: [{ domain, mode: 'signed' }] } as never))
+  expect(mesh.mock.calls.map(([method]) => method)).toEqual(['mesh.networks', 'mesh.networks'])
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
+  expect(useAppStore.getState().sessions).toBe(before.sessions)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })

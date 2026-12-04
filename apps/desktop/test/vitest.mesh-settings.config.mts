@@ -49,8 +49,10 @@ const edits: Record<string, [string, string, string]> = {
   'wrong-view': ['renderer/src/components/settings/ClusterNodeSettingsPane.tsx', "if (field === 'incoming') return 'incoming'", "if (field === 'incoming') return 'mesh-configuration'"],
   'first-Host-substitution': ['renderer/src/components/SettingsNavigation.tsx', 'const localId = hostId ?? (locals.length === 1 ? locals[0]?.id : undefined)', 'const localId = hostId ?? hosts[0]?.id'],
   'focus-before-reveal': ['renderer/src/components/SettingsPanel.tsx', 'focusTarget.focus({ preventScroll: true })', 'void focusTarget'],
+  'space-host-ignores-binding': ['renderer/src/components/space-device-directory.ts', 'bound.set(machine.runtimeId, row)', 'void row'],
+  'space-device-eager-read': ['renderer/src/components/MeshSpaceNavigation.tsx', 'active && expanded && selected?.route', 'active && selected?.route'],
   'native-space-hides-unrouted': ['renderer/src/components/mesh-space-directory.ts', 'if (routed.has(id))', 'if (!detail.route || routed.has(id))'],
-  'native-space-opens-history': ['renderer/src/components/MeshSpaceNavigation.tsx', 'selected.route ? <MeshFolderList', 'true ? <MeshFolderList'],
+  'native-space-opens-history': ['renderer/src/components/MeshSpaceNavigation.tsx', 'active && expanded && selected?.route', 'active && expanded && selected'],
   'native-space-drops-projection': ['renderer/src/components/MeshSpaceNavigation.tsx', 'store.openOriginalSpaceLocation({ target, resource })', 'void resource'],
 }
 if (mutant && !edits[mutant]) throw Error('Unknown Mesh UI mutant')
@@ -89,6 +91,8 @@ const targetedIncludes: Record<string, string[]> = {
   'wrong-view': ['apps/desktop/test/settings-section-routing.test.tsx'],
   'first-Host-substitution': ['apps/desktop/test/settings-section-routing.test.tsx'],
   'focus-before-reveal': ['apps/desktop/test/settings-section-routing.test.tsx'],
+  'space-host-ignores-binding': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
+  'space-device-eager-read': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
   'native-space-hides-unrouted': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
   'native-space-opens-history': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
   'native-space-drops-projection': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
