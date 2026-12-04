@@ -2,7 +2,7 @@ import { api } from '../../../src/renderer/src/lib/api'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { meshSpaceSourceId } from '../../../src/shared/mesh-space-source'
 import { originalSourceLauncherTabId, originalSourceLauncherRegionId, originalSourceRegionProjectionId, originalSourceWorkspaceId } from '../../../src/renderer/src/lib/original-space-navigation'
-import { mountedAgentOpenKey } from '../../../src/renderer/src/lib/space-mount-launch'
+import { mountedOperationKey } from '../../../src/renderer/src/lib/space-mount-launch'
 import { openSourceFolderInput } from '../../../src/renderer/src/lib/space-mount-view'
 
 export function installMeshSpaceObservation() {
@@ -31,8 +31,8 @@ export function installMeshSpaceObservation() {
       regions: [{ regionId: 'original-studio-region', tabId: 'studio-tab', kind: 'agent', agentSessionId: 'studio-agent', runId: null, creationOperationId: 'saved-launch', execution: { hostId: 'local', cwd: resource.path } }] } }
   const gateway = 'd'.repeat(64)
   let disconnected = false, firstRead = true
-  let availability = 'available'
-  function failedLaunch(saved: boolean) {
+  let availability = 'available', partial = false
+  function failedLaunch(saved: boolean, submitted = true) {
     const target = { hostId, reference, zoneId: saved ? 'saved' : zoneId, workspaceId: saved ? 'saved-workspace' : workspaceId }
     const slot = { kind: 'region' as const, tabId: originalSourceLauncherTabId(target),
       regionId: originalSourceRegionProjectionId(target, originalSourceLauncherRegionId) }
@@ -42,9 +42,9 @@ export function installMeshSpaceObservation() {
     const receipt = { operationId, outcome: 'unknown', from: null, agent: null, resource: null,
       to: { ...destination, workspaceId: target.workspaceId, tabId: saved ? 'studio-tab' : 'attempt-tab', regionId: saved ? 'original-studio-region' : 'attempt-region' },
       issues: [{ step: 'creation', code: 'AGENT_NOT_FOUND', message: 'Studio CLI was not found on Studio Node. Check the command path on that device.' }] }
-    useAppStore.getState().retainSpaceMountAgentOpen(mountedAgentOpenKey(target, slot), () => ({ target, slot, kind: 'agent-open', submitted: true,
+    useAppStore.getState().retainSpaceMountAgentOpen(mountedOperationKey(target, operationId), () => ({ target, slot, kind: 'agent-open', submitted,
       origin: { kind: 'ordinary-launcher', launcherId: 'region:' + slot.regionId, project: { id: originalSourceWorkspaceId(target), path: resource.path, hostId },
-        names: { agentName: '', tabName: '' } }, request: { operationId, content, destination, focus: false }, receipt: receipt as never }))
+        names: { agentName: '', tabName: '' } }, request: { operationId, content, destination, focus: false }, ...(submitted ? { receipt: receipt as never } : { issue: 'Draft could not be saved.' }) }))
   }
   api.mesh.call = async (method, params) => method === 'mesh.networks' ? { owner, networks: (firstRead ? [domain] : [domain, 'studio-mesh']).map(domain => ({ domain, mode: 'signed', apply: { state: 'active' } })) } as never : {
     owner, observedAt: Date.now(), domain: 'domain' in params ? params.domain : domain, apply: { state: 'active' }, network: { identity: { peerId: own, epoch: 1 }, peers: [], circuits: [],
@@ -68,6 +68,7 @@ export function installMeshSpaceObservation() {
     if (method === 'resources') return { hostId, runtimeId: reference.runtimeId, workspaces: [{ hostId: 'local', workspaceId, path: resource.path }] } as never
     if (method === 'snapshot') return snapshot as never
     if (method === 'describe') return {source: snapshot.source, contracts: { ordinaryLaunch: { revision: 1, destination: 'source-zone-background' }, externalAssociation: null, takeover: null } } as never
+    if (method === 'executors' && partial && !input.executorId && input.checkAvailability) throw Error('Could not check the other configurations.')
     if (method === 'executors') return { runtimeId: reference.runtimeId, executors: ['Codex','Claude','Local tools','Review','Build','Release','Notes'].map((label, i) => ({
       executorId: 'agent-' + i, label, providerId: i === 1 ? 'claude' : 'codex', source: 'configured', command: 'preview',
       configRevision: 'preview-1', availability: input.checkAvailability ? availability : 'unknown',
@@ -97,5 +98,5 @@ export function installMeshSpaceObservation() {
     return { carrierCurrent: true, result: { resource: root, result: { status: 'directory-listed', complete: true, omitted: 'none', partialReason: null,
       entries: ['assets', 'src', 'README.md', 'studio.json'].map(name => ({ name, path: name, isDirectory: !name.includes('.'), isSymlink: false })) } } } as never
   }
-  Object.assign(window, { checkPreview: (next: string) => { availability = next }, failedLaunch, disconnectMeshDevice: () => { disconnected = true }, readMeshSpaceSelection: () => useAppStore.getState().workbenchSpaceSelection })
+  Object.assign(window, { partialRoster: (value: boolean) => { partial = value }, checkPreview: (next: string) => { availability = next }, failedLaunch, disconnectMeshDevice: () => { disconnected = true }, readMeshSpaceSelection: () => useAppStore.getState().workbenchSpaceSelection })
 }
