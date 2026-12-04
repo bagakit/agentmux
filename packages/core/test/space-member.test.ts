@@ -88,6 +88,37 @@ it('the actual two-Core member SDK reads, follows and releases only the original
   for (const core of [f.b, f.d]) { expect(core.inventory).not.toHaveBeenCalled(); expect(core.runs).not.toHaveBeenCalled(); expect(core.all).not.toHaveBeenCalled() }
 })
 
+it('releases only the original member window after a Run change without fetching the successor Session over RPC', async () => {
+  const f = await createSpaceSessionsFixture(cleanup)
+  const ref = { hostId: 'local', agentSessionId: 'original-member' }
+  const session = await f.d.put(ref.agentSessionId)
+  const admission = await f.admit('D-in-B', f.d.owner.runtimeId, ref.agentSessionId, 'member-view')
+  const client = await connectSpaceMember(f.b.rpc, { reference: f.reference, regionId: admission.address.regionId,
+    runtimeId: f.d.owner.runtimeId, agentSessionId: ref.agentSessionId, expectedRun: session.run })
+  cleanup.push(() => client.dispose())
+  const { window } = await client.readAgentConversation(ref)
+  const successor = await f.d.put(ref.agentSessionId, 2, 'next-run')
+  const peer = await f.d.core.readAgentConversation(ref)
+  const other = { hostId: 'local', agentSessionId: 'another-member' }
+  await f.d.put(other.agentSessionId)
+  const foreign = await f.d.core.readAgentConversation(other)
+
+  await expect(client.readAgentConversation(ref)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION_BINDING' })
+  await expect(client.conversationCheckpoint(ref)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION_BINDING' })
+  const reads = vi.spyOn(f.d.core, 'readAgentSession')
+  const release = (view: string) => client.releaseConversationView({ ...ref, view })
+  await expect(release(window.view!)).resolves.toMatchObject({ viewId: window.id, released: true })
+  await expect(release(window.view!)).resolves.toMatchObject({ viewId: window.id, released: false })
+  await expect(release(foreign.window.view!)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+  expect(reads).not.toHaveBeenCalled()
+  await expect(f.d.core.readAgentConversation({ ...ref, view: window.view! })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  for (const page of [peer, foreign]) {
+    const replay = await f.d.core.readAgentConversation({ hostId: 'local', agentSessionId: page.agentSessionId, view: page.window.view! })
+    expect(replay.window.id).toBe(page.window.id)
+  }
+  expect((await f.d.core.readAgentSession(ref.agentSessionId))?.run).toEqual(successor.run)
+})
+
 it('a managed caller cannot acquire a member control identity through the public wrapper', async () => {
   const f = await createSpaceSessionsFixture(cleanup), sid = 'managed-original'
   const session = await f.b.put(sid), admission = await f.admit('local', f.b.owner.runtimeId, sid, 'managed-member-op')
