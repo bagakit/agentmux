@@ -5690,6 +5690,21 @@ export class AgentMuxClient {
     return subject
   }
 
+  /** Observe the current binding without materializing its history or starting a Provider observer. */
+  async observeAgentRun(agentSessionId: string): Promise<{ agentSessionId: string; run: AgentMuxRunRef; state: AgentMuxRun['state'] }> {
+    this.requireConnected()
+    const known = await this.resolveRawAgentSession(agentSessionId)
+    const observed = this.requireLocalMetadata(agentSessionId, await this.readSessionObservationMetadata(agentSessionId))
+    // Only a binding change requires the registry's full adoption and prepared-resume checks.
+    // The observation omits historical operations and must never replace a stored Session.
+    const current = sameRun(observed.run, known.run)
+      ? observed : await this.registry.refresh(agentSessionId, 'stored-local')
+    const run = await this.requireCurrentAgentRun(current)
+    const published = this.requireAgentSession(agentSessionId)
+    if (published !== known) this.assertAgentRun(published, run)
+    return { agentSessionId, run: runRef(run.runId), state: run.state.type }
+  }
+
   async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource?: true; inspectTakeover?: string }): Promise<AgentMuxAgentRuntimeStatus> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
@@ -6623,7 +6638,10 @@ export class AgentMuxClient {
   private async currentStoredAgentSession(agentSessionId: string): Promise<AgentMuxStoredAgentSession> {
     // Do not mutate/reload the active registry or trust a connect-time capability cache. Session
     // persistence is read at the admission boundary; no Session write/Provider probe.
-    const session = await this.store.readMetadata(agentSessionId)
+    return this.requireLocalMetadata(agentSessionId, await this.store.readMetadata(agentSessionId))
+  }
+
+  private requireLocalMetadata(agentSessionId: string, session: AgentMuxStoredAgentSession | null) {
     if (session) assertMetadataIdentity(agentSessionId, session)
     if (!session || session.hostId !== 'local') throw new AgentMuxError('Agent Session is unknown.', 'UNKNOWN_AGENT_SESSION')
     return session

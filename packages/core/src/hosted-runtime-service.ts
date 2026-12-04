@@ -357,6 +357,10 @@ export class AgentMuxHostedRuntimeService {
       if (invocation.args.length !== 1) throw new AgentMuxError('Creation continuation accepts one original target.', 'INVALID_CONTROL_REQUEST')
       invocation.args[0] = parseCreationContinueInput(invocation.args[0])
     }
+    if (invocation.method === 'observeAgentRun') {
+      if (invocation.args.length !== 1) throw new AgentMuxError('Observe one original Agent Session.', 'INVALID_CONTROL_REQUEST')
+      rpcString(invocation.args[0], 'Original Agent Session')
+    }
     if (invocation.method === 'readAgentMessageQueuePath' && invocation.args.length !== 0)
       throw new AgentMuxError('Message namespace reading accepts no arguments.', 'INVALID_CONTROL_REQUEST')
     if (invocation.method === 'inspectTerminalCreation' || invocation.method === 'retireTerminalCreation') {
