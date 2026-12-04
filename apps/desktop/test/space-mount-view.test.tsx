@@ -8,7 +8,7 @@ import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWork
 import { HostOriginalSpaces } from '../src/renderer/src/components/settings/HostOriginalSpaces'
 import * as storeModule from '../src/renderer/src/store'
 import { acceptsMountedSnapshot, initialMountedSpaceView, mountedRegionKey, mountedSpaceInput, mountedSpaceTarget } from '../src/renderer/src/lib/space-mount-view'
-import { createWorkspaceLayout, setWorkbenchRegionSplitRatio, splitWorkbenchRegion } from '@agentmux/layout'
+import { createWorkspaceLayout, setWorkbenchRegionSplitRatio } from '@agentmux/layout'
 import { dispatchWorkbenchCommand } from '../src/renderer/src/lib/workbench-shortcuts'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { spaceMountKey, type SpaceMountRecord } from '../src/shared/space-mount'
@@ -76,10 +76,13 @@ it('the original Window Store and view consume a registered B Space through real
 })
 
 it('source observations preserve ordinary private focus, ratios and drafts through membership additions', async () => {
-  const f = await mountedFixture(), snapshot = await f.api.call('snapshot', { hostId: f.target.hostId, reference: f.target.reference })
+  const f = await mountedFixture(), base = await f.api.call('snapshot', { hostId: f.target.hostId, reference: f.target.reference })
+  const snapshot = { ...base, scope: { ...base.scope,
+    tabs: base.scope.tabs.map(tab => ({ ...tab, regionIds: [...tab.regionIds, 'retained-region'] })),
+    regions: [...base.scope.regions, { ...base.scope.regions[0]!, regionId: 'retained-region' }] } }
   useAppStore.getState().mountSpace(f.target)
   const view = initialMountedSpaceView(snapshot), original = view.tabLayouts[f.tabId]!
-  view.tabLayouts[f.tabId] = setWorkbenchRegionSplitRatio(splitWorkbenchRegion(original, original.activeRegionId, 'right', 'private-retained-region'), '', .32)
+  view.tabLayouts[f.tabId] = setWorkbenchRegionSplitRatio(original, '', .32)
   useAppStore.getState().editSpaceMountView(f.key, view)
   const draftRegionId = originalSourceRegionProjectionId(f.target, f.regionId)
   useAppStore.setState(state => ({ agentComposerDrafts: { ...state.agentComposerDrafts, [draftRegionId]: 'Retain the original B draft' } }))
@@ -433,10 +436,12 @@ it('unknown mounted creation retains its original request and later draft; remou
   await chooseSourceExecutor('b-executor', 'Original executor')
   await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Agent location"]')!.click())
   const arrangement = await vi.waitFor(() => { const value = document.querySelector<HTMLElement>('[data-source-arrangement]'); expect(value).not.toBeNull(); return value! })
-  await act(async () => arrangement.querySelector<HTMLElement>('[aria-label="Agent runs on"]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse', ctrlKey: false })))
+  const chooser = arrangement.querySelector<HTMLButtonElement>('[aria-label="Agent runs on"]')!
+  await vi.waitFor(() => expect(chooser.disabled).toBe(false))
+  await act(async () => chooser.click())
   const remoteHost = JSON.stringify(['host', f.b.id + '-original-remote'])
   const device = await vi.waitFor(() => {
-    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')).find(item => item.dataset.value === remoteHost)
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Agent runs on"] [role="option"]')).find(item => item.dataset.value === remoteHost)
     expect(option, 'The original project device inventory must offer its exact remote Agent').toBeDefined(); return option!
   })
   await act(async () => device.click())
@@ -453,7 +458,7 @@ it('unknown mounted creation retains its original request and later draft; remou
   await dom.render(<SourceWorkbench mountKey={f.key} visible />)
   expect(dom.container.textContent).toContain('Launch not confirmed')
   expect(dom.container.textContent).toContain('Original reply was not received')
-  const inspect = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Check original task')!
+  const inspect = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Check original status')!
   await act(async () => { inspect.click(); await vi.waitFor(() => expect(inspected).toHaveLength(1)) })
   expect(inspected[0]).toEqual({ hostId: f.target.hostId, reference: f.target.reference, requestId: original.operationId })
   expect(opened).toHaveLength(1)
@@ -507,7 +512,7 @@ it('a failed native checkpoint retains the exact unsent mounted task and only a 
   await act(async () => start.click())
   expect(opened).toHaveLength(0)
   expect(dom.container.textContent).toContain('Launch not confirmed')
-  expect(dom.container.textContent).toContain('This task was not sent')
+  expect(dom.container.querySelector('[aria-label="Original launch status"] [role="status"]')?.textContent).toContain('This task was not sent')
   const saved = Object.values(useAppStore.getState().mountedSpaceInputs as Record<string, unknown>).find(value => !!value && typeof value === 'object' && 'kind' in value && value.kind === 'agent-open') as import('../src/renderer/src/lib/space-mount-launch').MountedAgentOpenInput
   expect(saved.submitted).toBe(false)
   await dom.render(<SourceWorkbench mountKey={f.key} visible={false} />)
@@ -518,7 +523,11 @@ it('a failed native checkpoint retains the exact unsent mounted task and only a 
   await act(async () => send.click())
   expect(opened).toEqual([{ hostId: f.target.hostId, reference: f.target.reference, request: saved.request }])
   expect(mountedTaskDraft()).toBe('Keep this task and original operation')
-  expect(dom.container.textContent).not.toContain('This task was not sent')
+  const current = mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, mountedOperationKey(f.target, saved.request.operationId))
+  expect(current).toMatchObject({ submitted: true, receipt: { operationId: saved.request.operationId, outcome: 'unknown' } })
+  const status = dom.container.querySelector('[aria-label="Original launch status"]')!
+  expect(status.querySelector('[role="status"]')!.textContent).not.toContain('This task was not sent')
+  expect(status.querySelector('details')!.textContent).toContain('Private user-document writer unavailable')
 })
 
 it('a foreign original project defaults to its own B-realm Agent device instead of the source Core or A local', async () => {
@@ -653,7 +662,7 @@ it.each(['source','slot'] as const)('a pending original open cannot swallow an e
   await vi.waitFor(() => expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, firstKey)?.issue).toContain('First original open reply lost'))
   expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, firstKey)?.request).toBe(first.request)
   await prepare(f.target, firstSlot)
-  const check = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button')).find(x => x.textContent === 'Check original task')!
+  const check = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button')).find(x => x.textContent === 'Check original status')!
   await act(async () => check.click()); await vi.waitFor(() => expect(inspected).toHaveLength(1))
   expect(inspected[0]).toEqual({ hostId: f.target.hostId, reference: f.target.reference, requestId: first.request.operationId }); expect(requests).toHaveLength(2)
 })
