@@ -227,6 +227,14 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 ### 混合负载下的前台响应
 
+日常快测与装机验收回答不同的问题。
+
+| 要验证的行为 | 入口 | 证据 |
+| --- | --- | --- |
+| 后台 Tab 和窗口变化是否打断其他工作面 | `pnpm test:renderer-input-retention` | 固定一次改动，放大保留面板，分别检查[选择器求值](../../apps/desktop/test/retained-consumer-notifications.test.tsx)和[实际提交](../../apps/desktop/test/renderer-fanout-cost.test.tsx)。独立网页还要核对展示注册、可见区域和租约归还。 |
+| 快速切换后谁归还迟到的对话页 | `pnpm test:conversation-reading-cost` | [原始读取与路由](../../packages/core/test/vitest.conversation-route-owner.config.mts)共用签发方。取消新读取时验证原窗口归还，借用已有窗口时验证原读者继续阅读。 |
+| 真实输入、切换和阅读是否被后台负载拖慢 | [装机前台测试](../../apps/desktop/scripts/verify-terminal-product-response.mjs)的 `--foreground` 模式 | 核对实际焦点、后台进展、正文与可见回显。内存另按上文的代表工作面双场长测取证。 |
+
 按[前台交互优先](../design/behavior/shared-rules.md#前台交互优先)选择受影响的操作。在同一候选、设备和原工作面上配对测量后台空闲与繁忙两组。固定前台动作，只增加其他任务的输出、历史读取或持久写入。记录实际重叠区间、后台完成量、失败与总请求数。未形成竞争、暂停后台任务或丢弃输出的样本不能证明隔离有效。
 
 跨产品比较先配平窗口前后台状态、可见内容、终端几何、活跃任务数、输出速率与历史量，记录双方版本。在同机交替重复相同动作，以用户可见的结果为终点。分别报告静置、持续输出和交互期间的主线程长任务、慢帧及进程占用。区分单核 CPU 和整机利用率，内存注明进程范围与口径。工作量或终点不同的观察只用于定位，不能给出快慢倍数或达标结论。
