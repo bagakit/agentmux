@@ -9187,14 +9187,14 @@ export class AgentMuxClient {
     }) : continueGate || scope === 'wake-only' ? ref : await this.messageQueue.reenableInputWaiting(ref, recipientContinuation ? 'recipient-continue' : 'author-reenable')
     const previous = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
     if (previous && isDeepStrictEqual(previous.ref, ref)) previous.controller.abort()
-    const authority = this.inputCallAuthority(prompt.authority, context)
-    const waitingAuthority = recipientContinuation ? { ...authority, assertCurrent: async () => {
+    // Retaining the route replaces the RPC reader, never the recipient's live restriction.
+    const authority = this.inputCallAuthority(recipientContinuation ? { ...prompt.authority, assertCurrent: async () => {
       await recipientContinuation()
-      await authority?.assertCurrent()
-    } } : authority
+      await prompt.authority?.assertCurrent()
+    } } : prompt.authority, context)
     return await this.acceptInputWaiting(next, prompt.input, {
       ...(prompt.authorAgentSessionId ? { authorAgentSessionId: prompt.authorAgentSessionId } : {}),
-      ...(waitingAuthority ? { authority: waitingAuthority } : {}),
+      ...(authority ? { authority } : {}),
       messageContinuation: Boolean(recipientContinuation || authority?.externalAuthor || prompt.localHumanMessage),
       scheduledThreadContinuation: !caller && context?.scheduledThreadContinuation === true && context.assertCurrent !== undefined &&
         saved.intent.source.kind === 'prompt' && saved.intent.source.authorHuman === false && saved.intent.source.inputContext === undefined &&
