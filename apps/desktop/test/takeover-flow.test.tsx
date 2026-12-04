@@ -45,6 +45,7 @@ import { ipcResult, unwrapIpcResult } from '../src/shared/ipc-result'
 import type { AgentOperationFeedback as Operation } from '../src/renderer/src/lib/agent-operation'
 
 const dom = composerDOM(), cleanup: Array<() => unknown | Promise<unknown>> = []
+const transfers: string[] = []
 let f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, source: TakeoverSource
 let preferences: HostMoteQuickPreferences
 let beforeFilesWrite: (() => Promise<void>) | undefined
@@ -54,6 +55,7 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   beforeFilesWrite = undefined
+  transfers.length = 0
   f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client, spatial, configurationPath }) {
     const content = createHostContent({ configurationPath, spatial, files: new OrdinaryWorkspaceFiles({ beforeWrite: async () => { await beforeFilesWrite?.() } }),
       storage: new AgentMuxNotesStorage(join(root, 'notes-location.json'), join(root, 'notes')) })
@@ -62,7 +64,13 @@ beforeEach(async () => {
     const dialogue = createHostMoteDialogue({ main, spatial, store: new MoteDialogueStore(join(root, 'dialogue.sqlite')), clientForHost: () => client })
     preferences = new HostMoteQuickPreferences({ main, files, prepareMainSource: dialogue.prepareMainSource, recordMainSource: dialogue.recordMainSource,
       catalog: async () => coreSpatialCatalog((await spatial.read())!.graph), executors: () => readConfiguredExecutorChoices(configurationPath) })
-    return { moteDialogue: dialogue, moteQuickPreferences: preferences, ...(content.topics ? { topics: content.topics } : {}) }
+    const schedules = { async takeoverAutomation(input: import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity, advance?: { assertCurrent(): Promise<void> }) {
+      if (!advance) return null
+      await advance.assertCurrent()
+      transfers.push(input.operationId)
+      return { ...input, arrangementIds: [], sourceAgentId: 'old-owner', recipientAgentId: 'new-owner' }
+    } }
+    return { schedules: schedules as never, moteDialogue: dialogue, moteQuickPreferences: preferences, ...(content.topics ? { topics: content.topics } : {}) }
   } })
   const graph = (await f.spatial.read())!.graph
   original = { ...composerSession('presentation-source'), workspacePath: f.source.workspacePath,
@@ -1075,6 +1083,40 @@ it('retains the full request before a failed original fragment checkpoint and ad
   expect(submitted.mock.calls[0]![0].takeoverSource.coreRequest).toEqual(retained().takeoverSource.coreRequest)
   expect(api.spatial.openAgent).not.toHaveBeenCalled(); expect(f.started).toHaveLength(0)
   expect(useAppStore.getState().sessions).toEqual([original]); expect(dom.draft(original.id)).toBe('Keep the unsent original.')
+})
+it.each(['both', 'transfer', 'stop'] as const)('explains the remaining handoff actions (%s) and continues only on explicit request', async choice => {
+  const close = choice !== 'transfer', transfer = choice !== 'stop'
+  const stop = vi.spyOn(f.client, 'stopAgent')
+  const initial = await takeOverSession({ ...source, destination: destination(), handoff: {
+    ...(close ? { 'close-original': f.source.run } : {}), ...(transfer ? { 'transfer-automation': true as const } : {})
+  } }, 'codex', () => true)
+  const child = initial.agent!, operation = retained(), frozen = structuredClone(operation.takeoverSource.coreRequest)
+  expect(child.takeoverRecipient?.handoff).toBe('unconfirmed')
+  await dom.render(<AgentOperationFeedback subject={operation.subject} />)
+  const action = (name: string) => document.querySelector<HTMLButtonElement>(`[data-operation-action="${name}"]`)!
+  await act(async () => action('details').click())
+  const summary = () => document.querySelector('.agent-operation-feedback__popover .agent-operation-feedback__summary')?.textContent
+  await vi.waitFor(() => expect(summary()).toContain('新 Agent 已创建，尚未确认就绪'))
+  await f.inner.registry.update(child.agentSessionId, child.createdRun!,
+    (value: import('../../../packages/core/src/types').AgentMuxStoredAgentSession) => ({ ...value,
+      nativeHandle: { kind: 'provider', providerId: value.providerId, sessionId: 'recipient-native' } }))
+  await act(async () => action('check').click())
+  await vi.waitFor(() => expect(summary()).toContain('新 Agent 已就绪'))
+  expect(summary()?.includes('转移 Automation')).toBe(transfer)
+  expect(summary()?.includes('关闭原会话')).toBe(close)
+  expect(dom.container.textContent).toContain('待继续交接')
+  expect(stop).not.toHaveBeenCalled()
+  expect(transfers).toHaveLength(0)
+  expect(api.spatial.openAgent).toHaveBeenCalledTimes(1)
+  const button = action('continue')
+  expect(button.textContent).toBe(close ? transfer ? '继续转移并关闭原会话' : '继续关闭原会话' : '继续转移 Automation')
+  await act(async () => button.click())
+  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'), { timeout: 5000 })
+  expect(vi.mocked(api.spatial.openAgent).mock.calls.at(-1)![0]).toEqual(frozen)
+  expect(f.started).toHaveLength(1)
+  expect(transfers).toHaveLength(transfer ? 1 : 0)
+  expect(stop).toHaveBeenCalledTimes(close ? 1 : 0)
+  expect(dom.draft(original.id)).toBe('Keep the unsent original.')
 })
 it('retained continuation is available on the original operation feedback and never invents a second intent', async () => {
   vi.mocked(api.spatial.openAgent).mockRejectedValueOnce(Error('The original Core reply is unconfirmed.'))
