@@ -88,7 +88,9 @@ export class MeshSpaceConnections {
     try {
       signal.throwIfAborted()
       carrier.assertCurrent()
-      return await read(carrier, signal)
+      const result = await read(carrier, signal)
+      carrier.assertCurrent()
+      return result
     } finally { loan.release() }
   }
 

@@ -2200,7 +2200,7 @@ export class RuntimeController {
         : await observeProgressRead(connectSignal, () => this.connectedClient(route.hostId, connected === 'runtime' ? 'runtime' : undefined))
       return await operation(client)
     }
-    const carrier = this.spaceMountHost(route.hostId)
+    const carrier = await this.originalPort(route.hostId, route.target.target.reference.runtimeId, connectSignal)
     const client = await connectSpaceMember(carrier.retainedRpc, route.target.target)
     let failed = false
     try { return await operation(client) }
@@ -3151,14 +3151,16 @@ export class RuntimeController {
     return { rpc, retainedRpc, assertCurrent, isCurrent, retainReader, readingFence, viewReleasePort }
   }
   async spaceMountResources(hostId: string, signal?: AbortSignal): Promise<SpaceMountResources> {
-    const { rpc } = this.spaceMountHost(hostId)
-    const { owner } = await rpc.call('runtime.owner.identity', {}, signal ? { signal } : {})
-    // app.snapshot bounds its result without a cursor. A full page cannot prove uniqueness.
-    const limit = 100
-    const snapshot = await rpc.call('app.snapshot', { include: ['workspaces'], limit }, { ...(signal ? { signal } : {}), runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } })
-    const workspaceIssue = snapshot.unavailable.find(item => item.source === 'workspaces' || item.source === 'filesystem')?.message ??
-      (snapshot.workspaces.length >= limit ? 'The workspace list may be incomplete.' : undefined)
-    return { hostId, runtimeId: owner.runtimeId, workspaces: snapshot.workspaces, ...(workspaceIssue ? { workspaceIssue } : {}) }
+    return this.readOriginal(hostId, undefined, signal, async ({ rpc, assertCurrent }, signal) => {
+      const { owner } = await rpc.call('runtime.owner.identity', {}, signal ? { signal } : {})
+      // app.snapshot bounds its result without a cursor. A full page cannot prove uniqueness.
+      const limit = 100
+      const snapshot = await rpc.call('app.snapshot', { include: ['workspaces'], limit }, { ...(signal ? { signal } : {}), runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } })
+      const workspaceIssue = snapshot.unavailable.find(item => item.source === 'workspaces' || item.source === 'filesystem')?.message ??
+        (snapshot.workspaces.length >= limit ? 'The workspace list may be incomplete.' : undefined)
+      assertCurrent()
+      return { hostId, runtimeId: owner.runtimeId, workspaces: snapshot.workspaces, ...(workspaceIssue ? { workspaceIssue } : {}) }
+    })
   }
   async meshFolderSpaces(hostId: string, signal?: AbortSignal): Promise<OriginalFolderSpace[]> {
     const source = readMeshSpaceSource(hostId)
@@ -3183,10 +3185,11 @@ export class RuntimeController {
     const host = this.hosts.get(input.hostId)?.config
     if (!host || host.kind === 'local' || host.runtimeId !== undefined && host.runtimeId !== input.address.runtimeId)
       throw new AgentMuxError('请选择这个链接的原设备连接。', 'RUNTIME_OWNER_MISMATCH')
-    const original = this.spaceMountHost(input.hostId)
-    const result = await readLinkedMoteSource(input, host.label, original.rpc, signal)
-    original.assertCurrent()
-    return result
+    return this.readOriginal(input.hostId, input.address.runtimeId, signal, async ({ rpc, assertCurrent }, signal) => {
+      const result = await readLinkedMoteSource(input, host.label, rpc, signal)
+      assertCurrent()
+      return result
+    })
   }
   async readMountedMoteAvatar(input: SpaceMountMethods['linkedMoteAvatar']['input'], signal?: AbortSignal) {
     const { rpc, context } = await this.mountedSpaceControl(input, signal)
@@ -3196,8 +3199,9 @@ export class RuntimeController {
   /** Reach a bound Source without replacing its Host or substituting a local
    * Session. Explicit Mesh paths, local and unbound Hosts keep their own port. */
   private async readOriginal<T>(hostId: string, expected: string | undefined, signal: AbortSignal | undefined,
-    read: (carrier: ReturnType<RuntimeController['spaceMountHost']>, signal?: AbortSignal) => Promise<T>) {
-    const original = this.spaceMountHost(hostId)
+    read: (carrier: ReturnType<RuntimeController['spaceMountHost']>, signal?: AbortSignal) => Promise<T>,
+    onReplaced?: (error: AgentMuxError) => void) {
+    const original = this.spaceMountHost(hostId, onReplaced)
     const config = this.hosts.get(hostId)?.config
     const runtimeId = config?.kind === 'ssh' && config.runtimeId
     const routes = this.savedDeviceRoutes
@@ -3205,6 +3209,19 @@ export class RuntimeController {
     return selectRuntimeRead<SavedDeviceRoute | undefined, T>(undefined, () => routes(runtimeId),
       (link, attempt) => link ? this.meshSpace.readSaved({ ...link, runtimeId }, attempt, original, read)
         : read(original, attempt), signal)
+  }
+
+  /** Select a port before handing off an intent. No effect, attachment, reader
+   * token or input receipt ever enters the candidate race. */
+  private async originalPort(hostId: string, runtimeId: string, signal?: AbortSignal, onReplaced?: (error: AgentMuxError) => void) {
+    const host = this.hosts.get(hostId)
+    signal?.throwIfAborted()
+    if (!this.savedDeviceRoutes || host?.config?.kind !== 'ssh' || host.config.runtimeId !== runtimeId)
+      return this.spaceMountHost(hostId, onReplaced)
+    const owner = runtimeOwner(host.client)
+    if (owner?.runtimeId === runtimeId && owner.availability === 'connected' && host.client.remoteTransportObservation?.()?.state === 'connected')
+      return this.spaceMountHost(hostId, onReplaced)
+    return (await this.mountedSpaceControl({ hostId, expectedRuntimeId: runtimeId }, signal, onReplaced)).carrier
   }
 
   async spaceMountAgentLocations({ hostId, agentSessionIds, expectedRuntimeId, position }: SpaceMountMethods['agentLocations']['input'], signal?: AbortSignal) {
@@ -3230,17 +3247,17 @@ export class RuntimeController {
     })
   }
   async openProjectTerminal(intent: import('../shared/project-terminal.js').ProjectTerminalIntent, signal: AbortSignal) {
-    return await openProjectTerminal(this.spaceMountHost(intent.hostId), intent, signal)
+    return await openProjectTerminal(await this.originalPort(intent.hostId, intent.reference.runtimeId, signal), intent, signal)
   }
   async openProjectTerminalSurface(input: import('../shared/project-terminal.js').ProjectTerminalMember, config: AppConfig,
     listener: (event: import('../shared/space-mount.js').SpaceMountMemberEvent) => void, signal: AbortSignal) {
-    const carrier = this.spaceMountHost(input.hostId, error => listener({ type: 'error', error: { code: error.code, message: error.message } }))
+    const carrier = await this.originalPort(input.hostId, input.target.reference.runtimeId, signal, error => listener({ type: 'error', error: { code: error.code, message: error.message } }))
     return await openProjectTerminalSurface(input, { ...carrier,
       project: subject => projectSession(subject, config, undefined, () => ({})) }, listener, signal)
   }
   async openMountedSpaceMember(input: import('../shared/space-mount.js').SpaceMountMemberRoute, config: AppConfig,
     listener: (event: import('../shared/space-mount.js').SpaceMountMemberEvent) => void, signal: AbortSignal) {
-    const carrier = this.spaceMountHost(input.hostId, 'kind' in input.target && input.target.kind === 'conversation'
+    const carrier = await this.originalPort(input.hostId, input.target.reference.runtimeId, signal, 'kind' in input.target && input.target.kind === 'conversation'
       ? error => listener({ type: 'error', error: { code: error.code, message: error.message } }) : undefined)
     const workPlacement: WorkPlacementProjection = (agentHostId, binding) => ({ workPlacement: {
       agentHostId, resourceHostId: binding?.resourceRuntimeId === input.target.reference.runtimeId ? input.hostId : null } })
@@ -3265,12 +3282,8 @@ export class RuntimeController {
   }
   /** Source identity, not the observer's Workspace ID, selects every original Files request. */
   private async sourceFilesControl(target: SpaceMountSourceTarget, signal?: AbortSignal) {
-    const original = structuredClone(target), carrier = this.spaceMountHost(original.hostId)
-    const expectedRuntimeId = 'expectedRuntimeId' in original ? original.expectedRuntimeId : original.reference.runtimeId
-    const { owner } = await carrier.retainedRpc.call('runtime.owner.identity', { expectedRuntimeId }, signal ? { signal } : {})
-    if (owner.runtimeId !== expectedRuntimeId) throw new AgentMuxError('The original Source Runtime changed. No Files operation was rerouted.', 'RUNTIME_OWNER_MISMATCH')
-    carrier.assertCurrent()
-    const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+    const { hostId } = target
+    const { carrier, context: { runtimeFence: fence } } = await this.mountedSpaceControl(target, signal)
     const rpc: Pick<AgentMuxRpcClient, 'call' | 'subscribe'> = {
       call: (method, params, context = {}) => {
         if (context.runtimeFence && (context.runtimeFence.runtimeId !== fence.runtimeId || context.runtimeFence.ownerInstanceId !== fence.ownerInstanceId)) throw new AgentMuxError('Keep the original Source Runtime fence.', 'RUNTIME_OWNER_MISMATCH')
@@ -3281,7 +3294,7 @@ export class RuntimeController {
         return carrier.retainedRpc.subscribe(method, params, { ...(signal ? { signal } : {}), ...handlers, runtimeFence: fence })
       }
     }
-    return { ...carrier, rpc, target: { hostId: original.hostId, expectedRuntimeId } }
+    return { ...carrier, rpc, target: { hostId, expectedRuntimeId: fence.runtimeId } }
   }
   async resolveSourceFiles(target: SpaceMountSourceTarget, selection: SourceFilesSelection, signal?: AbortSignal) {
     const original = structuredClone(selection), source = await this.sourceFilesControl(target, signal)
@@ -3326,7 +3339,8 @@ export class RuntimeController {
   }
   async inspectFolderSpace(hostId: string, registration: import('@agentmux/core/space-folder').FolderSpaceRegistration, signal?: AbortSignal) {
     const { inspectFolderSpaceRegistration } = await import('@agentmux/core/space-folder-client')
-    return await inspectFolderSpaceRegistration(this.spaceMountHost(hostId).rpc, registration, signal ? { signal } : {})
+    return this.readOriginal(hostId, registration.runtimeId, signal, ({ rpc }, signal) =>
+      inspectFolderSpaceRegistration(rpc, registration, signal ? { signal } : {}))
   }
   async readMountedSpace(target: SpaceMountTarget, signal?: AbortSignal) {
     return this.readOriginal(target.hostId, target.reference.runtimeId, signal, async ({ rpc, assertCurrent }, signal) => {
@@ -3338,14 +3352,19 @@ export class RuntimeController {
   async applyMountedSpace(target: SpaceMountTarget, edit: import('@agentmux/core').SpaceApply, signal?: AbortSignal) {
     if (edit.reference.runtimeId !== target.reference.runtimeId || edit.reference.spaceId !== target.reference.spaceId) throw new AgentMuxError(
       'This edit belongs to another original Space. Both inputs are retained.', 'RUNTIME_OWNER_MISMATCH')
-    return await this.spaceMountHost(target.hostId).rpc.call('space.apply', edit, signal ? { signal } : {})
+    const carrier = await this.originalPort(target.hostId, target.reference.runtimeId, signal)
+    signal?.throwIfAborted()
+    return await carrier.retainedRpc.call('space.apply', edit, signal ? { signal } : {})
   }
-  private async mountedSpaceControl(target: SpaceMountSourceTarget, signal?: AbortSignal) {
-    const carrier = this.spaceMountHost(target.hostId)
+  private async mountedSpaceControl(target: SpaceMountSourceTarget, signal?: AbortSignal, onReplaced?: (error: AgentMuxError) => void) {
     const expectedRuntimeId = 'expectedRuntimeId' in target ? target.expectedRuntimeId : target.reference.runtimeId
-    const { owner } = await carrier.rpc.call('runtime.owner.identity', { expectedRuntimeId }, signal ? { signal } : {})
-    if (owner.runtimeId !== expectedRuntimeId) throw new AgentMuxError('The mounted Space belongs to another original Runtime.', 'RUNTIME_OWNER_MISMATCH')
-    return { rpc: carrier.rpc, context: { ...(signal ? { signal } : {}), runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } } }
+    return this.readOriginal(target.hostId, expectedRuntimeId, signal, async (carrier, attempt) => {
+      const { owner } = await carrier.rpc.call('runtime.owner.identity', { expectedRuntimeId }, attempt ? { signal: attempt } : {})
+      if (owner.runtimeId !== expectedRuntimeId) throw new AgentMuxError('The mounted Space belongs to another original Runtime.', 'RUNTIME_OWNER_MISMATCH')
+      carrier.assertCurrent()
+      const runtimeFence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+      return { carrier, rpc: carrier.rpc, context: { ...(signal ? { signal } : {}), runtimeFence } }
+    }, onReplaced)
   }
   /** Durable original conversation reads need a Core, independent of Region placement or Run. */
   async connectOriginalConversation(source: import('../shared/conversation-read.js').ConversationReadSource, signal?: AbortSignal): Promise<Pick<AgentMuxRpcClient, 'call' | 'subscribe'>> {
@@ -3415,21 +3434,58 @@ export class RuntimeController {
     if (target.expectedRuntimeId !== input.runtimeId) throw new AgentMuxError('This name belongs to another original Agent Runtime. Its input is retained.', 'RUNTIME_OWNER_MISMATCH')
     return await (await this.mountedNameClient(target, signal)).changeAgent(input)
   }
+  /** Stage early events privately until one complete, validated opening owns
+   * delivery. A losing or cancelled reader can only release its own resources. */
+  private async watchOriginal<E, R extends { dispose(): Promise<void> }>(target: SpaceMountTarget,
+    listener: (event: E) => void, signal: AbortSignal | undefined,
+    open: (rpc: Pick<AgentMuxRpcClient, 'subscribe'>, publish: (event: E) => void,
+      fail: (error: unknown) => void, signal?: AbortSignal) => Promise<R>, failure: (error: unknown) => NoInfer<E>) {
+    const selected = await this.readOriginal(target.hostId, target.reference.runtimeId, signal, async (port, attempt) => {
+      const early: E[] = []
+      let active = false, failed: Error | undefined
+      const deliver = (event: E) => {
+        if (attempt?.aborted) return
+        if (active) listener(event)
+        else early.push(event)
+      }
+      const fail = (error: unknown) => {
+        if (active) deliver(failure(error))
+        else failed = error instanceof Error ? error : new Error(String(error))
+      }
+      const reader = await open(port.rpc, event => {
+        try { port.assertCurrent(); deliver(event) } catch (error) { fail(error) }
+      }, fail, attempt)
+      try {
+        attempt?.throwIfAborted()
+        port.assertCurrent()
+        if (failed) throw failed
+      } catch (error) { await reader.dispose(); throw error }
+      const release = () => { void reader.dispose().catch(() => {}) }
+      attempt?.addEventListener('abort', release, { once: true })
+      return () => {
+        attempt?.removeEventListener('abort', release)
+        attempt?.throwIfAborted()
+        active = true
+        if (failed) fail(failed)
+        for (const event of early.splice(0)) deliver(event)
+        return reader
+      }
+    })
+    return selected()
+  }
+
   async watchMountedSpace(input: SpaceMountWatch, listener: (event: SpaceMountEvent) => void, signal?: AbortSignal) {
-    const { rpc, assertCurrent } = this.spaceMountHost(input.hostId)
-    const reader = await observeSpace(rpc, { reference: input.reference, ...(input.after ? { after: input.after } : {}) }, { ...(signal ? { signal } : {}),
-      onChange: snapshot => { try { assertCurrent(); listener({ type: 'snapshot', snapshot }) } catch (error) {
-        listener({ type: 'error', error: { code: error instanceof AgentMuxError ? error.code : 'SPACE_OBSERVATION_UNAVAILABLE', message: error instanceof Error ? error.message : String(error) } })
-      } }, onError: error => listener({ type: 'error', error: { code: error instanceof AgentMuxError ? error.code : 'SPACE_OBSERVATION_UNAVAILABLE', message: error.message } }) })
-    try { assertCurrent(); return reader } catch (error) { await reader.dispose(); throw error }
+    return this.watchOriginal(input, listener, signal, (rpc, publish, fail, signal) =>
+      observeSpace(rpc, { reference: input.reference, ...(input.after ? { after: input.after } : {}) }, {
+        ...(signal ? { signal } : {}), onChange: snapshot => publish({ type: 'snapshot', snapshot }), onError: fail
+      }), spaceObservationError)
   }
   async watchMountedSpaceSessions(input: SpaceMountTarget, listener: (event: import('../shared/space-mount.js').SpaceMountSessionsEvent) => void, signal?: AbortSignal) {
-    const { rpc, assertCurrent } = this.spaceMountHost(input.hostId)
     const { observeSpaceSessionStates } = await import('@agentmux/core/space-session-stream')
-    const failure = (error: unknown) => listener({ type: 'error', error: { code: error instanceof AgentMuxError ? error.code : 'SPACE_OBSERVATION_UNAVAILABLE', message: error instanceof Error ? error.message : String(error) } })
-    const reader = await observeSpaceSessionStates(rpc, { reference: input.reference }, { ...(signal ? { signal } : {}),
-      onObservation: observation => { try { assertCurrent(); listener({ type: 'observation', observation }) } catch (error) { failure(error) } }, onError: failure })
-    try { assertCurrent(); return reader } catch (error) { await reader.dispose(); throw error }
+    return this.watchOriginal(input, listener, signal, (rpc, publish, fail, signal) =>
+      observeSpaceSessionStates(rpc, { reference: input.reference }, {
+        ...(signal ? { signal } : {}), onObservation: observation => publish({ type: 'observation', observation }), onError: fail
+      }), spaceObservationError)
   }
 
   /** One trusted App intent, bound to its original configured transport and Core owner.
@@ -4010,4 +4066,9 @@ export class RuntimeController {
       console.error(`Failed to answer Terminal color query for Run ${runId}`, error)
     }
   }
+}
+
+function spaceObservationError(error: unknown) {
+  return { type: 'error' as const, error: { code: error instanceof AgentMuxError ? error.code : 'SPACE_OBSERVATION_UNAVAILABLE',
+    message: error instanceof Error ? error.message : String(error) } }
 }
