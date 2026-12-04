@@ -11,7 +11,7 @@ import { SourceCloseFeedback } from './AgentOperationFeedback'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { SpaceSourceReaders } from './SpaceSourceReaders'
 import { FocusScanActions } from './FocusScanActions'
-import { TextInput } from '@agentmux/client-ui/input'
+import { CollaborationMapSearchInput, type MapSearchOption } from './CollaborationMapSearchInput'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -654,9 +654,18 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     : addressedContext ? focusContextIdentityKey(addressedContext.hostId, addressedContext.id)
     : sourceSelection ? focusContextIdentityKey(sourceSelection.context.hostId, sourceSelection.context.id) : undefined
   const filteredIds = new Set(filtered.map(row => focusTopicContextKey(row.hostId, row.id)))
-  const mapScope = useMemo(() => mapMode && filtering ? new Set(matchedExecution.map(context => collaborationSubjectKey({
-    hostId: context.control?.hostId ?? context.hostId, agentSessionId: context.control?.agentSessionId ?? context.id
-  }))) : undefined, [mapMode, filtering, matchedExecution])
+  const { scope: mapScope, choices: mapChoices } = useMemo(() => {
+    const choices: MapSearchOption[] = []
+    if (!mapMode || !filtering) return { scope: undefined, choices }
+    const scope = new Set<string>()
+    for (const context of matchedExecution) {
+      const subject = context.control ?? { hostId: context.hostId, agentSessionId: context.id }
+      const id = collaborationSubjectKey(subject)
+      if (trimmedQuery && !scope.has(id)) choices.push({ id, name: context.name, detail: subject.hostId + ' · ' + subject.agentSessionId })
+      scope.add(id)
+    }
+    return { scope, choices }
+  }, [mapMode, filtering, trimmedQuery, matchedExecution])
   const selectMapWorkface = useCallback((context: FocusContext, reference: WorkbenchProjectionSelection) => {
     const applied = onSelectContext ? onSelectContext(context.id, reference) : storedFocusExecutionSession(context.id, reference)
     if (applied !== false) {
@@ -907,7 +916,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const moteCapped = !moteExplicitType && hasBoardLanes && sortedCoordination.length > MOTE_COORDINATION_DEFAULT_LIMIT
   const visibleCoordination = moteCapped && !moteExpanded ? sortedCoordination.slice(0, MOTE_COORDINATION_DEFAULT_LIMIT) : sortedCoordination
   const hiddenCoordinationCount = sortedCoordination.length - visibleCoordination.length
-  const contextsMatchCount = filtered.length + filteredRetainedProjects.length + sortedCoordination.length
+  const contextsMatchCount = mapMode ? mapChoices.length : filtered.length + filteredRetainedProjects.length + sortedCoordination.length
   const locationsMatchCount = (searchResult?.locations.length ?? 0) + (searchResult?.unplaced.length ?? 0)
   const historySourcesCount = searchResult?.sources.length ?? 0
   hasHistorySources.current = historySourcesCount > 0
@@ -933,10 +942,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       | { kind: 'source'; key: string; source: import('@agentmux/core').AgentSessionHistoryDescriptor }
     )[]
     if (activeSearchSegment === 'contexts') {
-      if (mapMode) return matchedExecution.map((context): FocusSearchTaskItem => {
-        const key = focusTopicContextKey(context.hostId, context.id)
-        return { kind: 'execution', key, context, scanId: key }
-      })
+      if (mapMode) return [] // The map input navigates its own visible options.
       const items: FocusSearchTaskItem[] = []
       const seen = new Set<string>()
       if (!moteCollapsed) {
@@ -967,10 +973,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       return searchResult.sources.map(source => ({ kind: 'source' as const, key: JSON.stringify([source.hostId, source.agentSessionId]), source }))
     }
     return []
-  }, [workfaceScan, trimmedQuery, historyOpen, activeSearchSegment, mapMode, matchedExecution, moteCollapsed, visibleCoordination, boardLanes, rowsByLane, compareSearchCards, searchResult, searchNames])
+  }, [workfaceScan, trimmedQuery, historyOpen, activeSearchSegment, mapMode, moteCollapsed, visibleCoordination, boardLanes, rowsByLane, compareSearchCards, searchResult, searchNames])
   const boundedSearchIndex = activeSearchIndex !== null && activeSearchIndex < navigableSearchItems.length ? activeSearchIndex : null
   const activeSearchItem = boundedSearchIndex !== null ? navigableSearchItems[boundedSearchIndex] ?? null : null
-  const activeSearchOptionId = activeSearchItem && !(mapMode && activeSearchSegment === 'contexts')
+  const activeSearchOptionId = activeSearchItem
     ? activeSearchItem.kind === 'location'
       ? `focus-search-opt-loc-${boundedSearchIndex}`
       : activeSearchItem.kind === 'source'
@@ -999,13 +1005,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     if (item.kind === 'location') { selectSearchLocation(item.location); return }
     if (item.kind === 'source') { setManualSegment('history'); historySearch.start(item.source, searchNames?.sources.get(item.key)); return }
     if (item.kind === 'mote') openMoteContext(item.id)
-    else if (mapMode) {
-      const context = item.context, agentId = collaborationSubjectKey({
-        hostId: context.control?.hostId ?? context.hostId, agentSessionId: context.control?.agentSessionId ?? context.id
-      })
-      setMapAddress(agentId)
-      setMapLocate({ agentId, token: {} })
-    } else selectTimelineContext(item.context)
+    else selectTimelineContext(item.context)
+  }
+  const locateMapChoice = (agentId: string) => {
+    setMapAddress(agentId)
+    setMapLocate({ agentId, token: {} })
   }
   // An Agent can belong to several scan groups. A search option or reveal has one presented occurrence.
   const revealScanId = agentReveal && revealedContext && !separateReveal
@@ -1112,8 +1116,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           {workfaceScan ? <FocusWorkfaceControls value={workfaceFilter} onChange={changeWorkfaceFilter} searchRef={workfaceSearchRef} /> : <>
           <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={taskSearchVisible} onClear={clearLocalFilters} onHistory={() => startHistorySearch()} historyAvailable={Boolean(trimmedQuery)}
             search={<>
-              <label className="global-board-search"><ThemeActionSearchIcon size={13} /><TextInput ref={searchRef} aria-label="Search contexts" aria-activedescendant={activeSearchOptionId} placeholder="Find agents, IDs or links" title="Filter names, activity, paths and original object IDs or links. Use ↑/↓ and Enter to open a match, or ⌘Enter to search conversation history." onKeyDown={event => {
-                if (event.nativeEvent.isComposing) return
+              <label className="global-board-search"><ThemeActionSearchIcon size={13} /><CollaborationMapSearchInput
+                inputRef={searchRef} choices={mapMode && taskSearchVisible && showingContexts && !historyOpen ? mapChoices : undefined}
+                onLocate={locateMapChoice} aria-label="Search contexts" aria-activedescendant={activeSearchOptionId} placeholder="Find agents, IDs or links" title="Filter names, activity, paths and original object IDs or links. Use ↑/↓ and Enter to open a match, or ⌘Enter to search conversation history." onKeyDown={event => {
                 if (event.key === 'ArrowDown' && trimmedQuery && !historyOpen && navigableSearchItems.length > 0) {
                   event.preventDefault()
                   setActiveSearchIndex(current => current === null ? 0 : (current + 1) % navigableSearchItems.length)

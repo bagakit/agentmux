@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
-import { InputGroup, TextInput } from '@agentmux/client-ui/input'
+import { InputGroup } from '@agentmux/client-ui/input'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import * as Menu from './HoverDropdownMenu'
+import { CollaborationMapSearchInput } from './CollaborationMapSearchInput'
 import { FocusViewSwitch } from './FocusViewSwitch'
 import { TopRowLeadingChrome } from './TopRowChrome'
 import { COLLABORATION_LABELS } from '../lib/collaboration-relation-presentation'
@@ -41,34 +42,19 @@ export function CollaborationMapToolbar({ embedded, active, agents, selectedKind
 }
 
 function MapSearch({ agents, active, onLocate }: { agents: ReadonlyMap<string, CollaborationAgent>; active: boolean; onLocate(id: string): void }) {
-  const [query, setQuery] = useState(''), [open, setOpen] = useState(false), [highlight, setHighlight] = useState(0)
-  const listId = useId(), list = useRef<HTMLDivElement>(null)
+  const [query, setQuery] = useState('')
   const matches = useMemo(() => {
     const value = query.trim().toLocaleLowerCase()
-    return value ? [...agents.values()].filter(agent => collaborationAgentName(agent).toLocaleLowerCase().includes(value) || agent.sessionId.toLocaleLowerCase().includes(value)) : []
+    return value ? [...agents.values()].flatMap(agent => {
+      const name = collaborationAgentName(agent)
+      return name.toLocaleLowerCase().includes(value) || agent.sessionId.toLocaleLowerCase().includes(value)
+        ? [{ id: agent.id, name, detail: (agent.subject?.hostId ?? agent.provenance ?? 'Host unconfirmed') + ' · ' + agent.sessionId }] : []
+    }) : []
   }, [agents, query])
-  const options = matches.slice(0, 30), index = Math.min(highlight, Math.max(0, options.length - 1)), expanded = active && open && Boolean(query.trim())
-  useEffect(() => { if (!active) setOpen(false) }, [active])
-  useEffect(() => { if (expanded) list.current?.children.item(index)?.scrollIntoView?.({ block: 'nearest' }) }, [expanded, index])
-  const locate = (id: string) => { onLocate(id); setOpen(false); setQuery('') }
-  return <InputGroup className="collaboration-map__search" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}>
+  return <InputGroup className="collaboration-map__search">
     <SemanticIcon name="action.search" size={14} />
-    <TextInput role="combobox" aria-label="Find Agent in map" aria-autocomplete="list" aria-expanded={expanded} aria-controls={listId} aria-activedescendant={expanded && options[index] ? `${listId}-${index}` : undefined}
-      placeholder="Find Agent" value={query} onFocus={() => setOpen(true)} onChange={event => { setQuery(event.target.value); setHighlight(0); setOpen(true) }}
-      onKeyDown={event => {
-        if (event.nativeEvent.isComposing) return
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false) }
-        else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault(); setOpen(true)
-          setHighlight(open ? (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % (options.length || 1) : 0)
-        } else if (event.key === 'Enter' && expanded && options[index]) { event.preventDefault(); locate(options[index].id) }
-      }} />
-    {expanded ? <div className="collaboration-map__results">
-      <div ref={list} id={listId} role="listbox" aria-label="Matching Agents">{options.map((agent, position) => <button type="button" key={agent.id} id={`${listId}-${position}`} role="option" tabIndex={-1} aria-selected={position === index}
-        onMouseDown={event => event.preventDefault()} onPointerMove={() => setHighlight(position)} onClick={() => locate(agent.id)}>
-        <span>{collaborationAgentName(agent)}</span><small>{agent.subject?.hostId ?? agent.provenance} · {agent.sessionId}</small>
-      </button>)}</div>
-      {!matches.length ? <p role="status">No matching Agent</p> : matches.length > options.length ? <p>Refine to find more Agents</p> : null}
-    </div> : null}
+    <CollaborationMapSearchInput choices={active ? matches : undefined} preselect aria-label="Find Agent in map"
+      placeholder="Find Agent" value={query} onChange={event => setQuery(event.target.value)}
+      onLocate={id => { onLocate(id); setQuery('') }} />
   </InputGroup>
 }
