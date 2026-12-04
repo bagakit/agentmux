@@ -42,11 +42,20 @@ export type ContinuousProgressCreation = {
   inputEpoch?: string
 }
 
-export function progressCreationMatches(loop: ContinuousProgressLoop, request: ContinuousProgressCreation): boolean {
-  if (isAgentSchedule(loop) || loop.taskSource?.kind === 'goal' || loop.creationOperationId !== request.operationId ||
-    !sameContinuousProgressTarget(loop.originalAutomationTarget ?? loop, request.target) || loop.prompt !== request.prompt ||
-    loop.intervalMs !== request.intervalMs || !dequal(loop.taskSource, request.taskSource))
-    return false
+/** Confirmation for the original target only. It conveys no live execution or control authority. */
+export type ProgressCreationReceipt = { target: ContinuousProgressTarget; operationId: string; requestDigest: string }
+
+export function isOriginalProgressCreation(loop: ContinuousProgressLoop, target: ContinuousProgressTarget, operationId?: string): boolean {
+  return operationId !== undefined && loop.creationOperationId === operationId && !isAgentSchedule(loop) &&
+    loop.taskSource?.kind !== 'goal' && sameContinuousProgressTarget(loop.originalAutomationTarget ?? loop, target)
+}
+
+export function progressCreationMatches(loop: ContinuousProgressLoop | ProgressCreationReceipt, request: ContinuousProgressCreation): boolean {
+  if ('requestDigest' in loop) return loop.operationId === request.operationId && sameContinuousProgressTarget(loop.target, request.target) &&
+    loop.requestDigest === continuousProgressRequestDigest(request)
+  if (!isOriginalProgressCreation(loop, request.target, request.operationId) || !dequal(loop.taskSource, request.taskSource)) return false
+  // A saved update changes the live settings. Only the original digest can confirm the pre-edit values.
+  if ((!loop.lastMutation || !loop.creationRequestDigest) && (loop.prompt !== request.prompt || loop.intervalMs !== request.intervalMs)) return false
   // After transfer the execution epoch belongs to the recipient. The digest still binds the original request.
   if (!loop.originalAutomationTarget && loop.inputEpoch !== request.inputEpoch) return false
   return loop.creationRequestDigest === undefined ? !loop.originalAutomationTarget
@@ -188,6 +197,7 @@ type ScheduleOrder = Map<string, number>
 type SchedulePosition = readonly [id: string, ordinal: number]
 
 export type ContinuousProgressScheduleScope = {
+  creationOperationId?: string
   target?: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>
   targetAgentId?: string
   directory?: Pick<ContinuousProgressTarget, 'hostId' | 'workspacePath'>
@@ -215,6 +225,7 @@ export class ContinuousProgressScheduler {
   private readonly directoryLoops = new Map<string, ScheduleOrder>()
   private readonly sourceLoops = new Map<string, ScheduleOrder>()
   private readonly targetLoops = new Map<string, ScheduleOrder>()
+  private readonly creationLoops = new Map<string, ScheduleOrder>()
   private order: ScheduleOrder = new Map()
   private readonly orderedIndexes = new WeakMap<ScheduleOrder, SchedulePosition[]>()
 
@@ -230,6 +241,7 @@ export class ContinuousProgressScheduler {
     this.moteLoops.clear()
     this.directoryLoops.clear()
     this.targetLoops.clear()
+    this.creationLoops.clear()
     this.sourceLoops.clear()
     this.scheduledLoops.clear()
     this.order = new Map()
@@ -294,7 +306,7 @@ export class ContinuousProgressScheduler {
   *scheduleCandidates(scope: ContinuousProgressScheduleScope, after: number, through: number):
     Iterable<{ ordinal: number; record: Readonly<ContinuousProgressLoop> }> {
     const mote = scope.mote
-    const indexes = mote ? [
+    const indexes = scope.creationOperationId !== undefined ? [this.creationLoops.get(scope.creationOperationId)] : mote ? [
       this.moteLoops.get(this.moteKey(mote.target)),
       ...(mote.managedSourceId ? [this.sourceLoops.get(mote.managedSourceId)] : []),
       ...(mote.directoryPaths ?? []).map(workspacePath =>
@@ -325,9 +337,8 @@ export class ContinuousProgressScheduler {
   }
 
   findCreation(operationId: string): ContinuousProgressLoop | undefined {
-    for (const loop of this.loops.values()) {
-      if (loop.creationOperationId === operationId) return structuredClone(loop)
-    }
+    const first = this.ordered(this.creationLoops.get(operationId))[0]
+    return first && this.get(first[0])
   }
 
   private moteKey({ spaceId, zoneId, expectedResource }: MotePreferencesTarget): string {
@@ -383,6 +394,7 @@ export class ContinuousProgressScheduler {
     if (loop.status === 'stopped') this.scheduledLoops.delete(loop.loopId)
     else this.scheduledLoops.add(loop.loopId)
     this.addIndex(this.targetLoops, this.targetKey(loop), loop.loopId, ordinal)
+    if (loop.creationOperationId) this.addIndex(this.creationLoops, loop.creationOperationId, loop.loopId, ordinal)
     if (loop.targetAgentId) this.addIndex(this.targetLoops, this.agentKey(loop.hostId, loop.targetAgentId), loop.loopId, ordinal)
     this.addIndex(this.directoryLoops, this.directoryKey(loop), loop.loopId, ordinal)
     if (loop.moteWork) this.addIndex(this.moteLoops, this.moteKey(loop.moteWork.mote), loop.loopId, ordinal)
@@ -395,6 +407,8 @@ export class ContinuousProgressScheduler {
       this.addPosition(this.order, loop.loopId, this.order.size)
     } else {
       const oldKey = this.targetKey(previous)
+      if (previous.creationOperationId && previous.creationOperationId !== loop.creationOperationId)
+        this.removeIndex(this.creationLoops, previous.creationOperationId, loop.loopId)
       if (oldKey !== this.targetKey(loop)) this.removeIndex(this.targetLoops, oldKey, loop.loopId)
       if (previous.targetAgentId && (previous.hostId !== loop.hostId || previous.targetAgentId !== loop.targetAgentId))
         this.removeIndex(this.targetLoops, this.agentKey(previous.hostId, previous.targetAgentId), loop.loopId)
