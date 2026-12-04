@@ -455,16 +455,49 @@ it('uses keyboard search to explicitly locate an Agent and discloses sources wit
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
   const key = async (value: string) => act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true })))
+  const choices = () => document.querySelector<HTMLElement>('[role="listbox"][aria-label="Matching Agents"]')
+  const options = () => [...choices()!.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+  const highlighted = () => {
+    const selected = options().filter(option => option.getAttribute('aria-selected') === 'true')
+    expect(selected).toHaveLength(1)
+    expect(input.getAttribute('aria-activedescendant')).toBe(selected[0]!.id)
+    return selected[0]!
+  }
+  await act(async () => input.focus())
   await query('task')
+  expect(input.getAttribute('aria-expanded')).toBe('true')
+  expect(choices()?.id).toBe(input.getAttribute('aria-controls'))
+  const candidates = options()
+  expect(candidates).toHaveLength(3)
+  const target = candidates.find(option => option.textContent?.includes('Peer task'))!
+  expect(target.textContent).toContain(peer.control.hostId + ' · ' + peer.control.agentSessionId)
+  const viewport = graph().querySelector<HTMLElement>('.react-flow__viewport')!
+  const transform = viewport.style.transform
+  const reads = vi.mocked(api.sessions.messageEvents).mock.calls.length
+  const spawns = vi.mocked(api.sessions.spawns).mock.calls.length
+  await key('ArrowDown')
+  expect(highlighted()).toBe(candidates[0])
+  await key('ArrowUp')
+  expect(highlighted()).toBe(candidates.at(-1))
+  await key('Escape')
+  expect(choices()).toBeNull()
+  expect(input.getAttribute('aria-expanded')).toBe('false')
+  expect(input.hasAttribute('aria-activedescendant')).toBe(false)
+  expect(input.value).toBe('task')
+  expect(document.activeElement).toBe(input)
+  for (let index = 0; index <= candidates.indexOf(target); index++) await key('ArrowDown')
+  expect(highlighted().textContent).toBe(target.textContent)
   expect(inspector.hidden).toBe(true)
-  await key('Escape'); expect(input.value).toBe('')
-  await query('Peer')
-  await key('ArrowDown'); await key('Enter')
+  expect(viewport.style.transform).toBe(transform)
+  expect(api.sessions.messageEvents).toHaveBeenCalledTimes(reads)
+  expect(api.sessions.spawns).toHaveBeenCalledTimes(spawns)
+  await key('Enter')
+  expect(choices()).toBeNull()
   await settleCollaborationCanvas(() => {
     expect(inspector.hidden).toBe(false)
     expect(inspector.querySelector('h3')?.textContent).toBe('Peer task')
   })
-  expect(input.value).toBe('Peer')
+  expect(input.value).toBe('task')
   const relation = reading().querySelector<HTMLButtonElement>('.collaboration-relation')!
   expect(relation.textContent).toContain('Graph task'); expect(relation.textContent).toContain('Incoming')
   expect(relation.textContent).not.toContain('Peer task')
@@ -473,6 +506,53 @@ it('uses keyboard search to explicitly locate an Agent and discloses sources wit
   expect(reading().querySelector('.collaboration-sources')).not.toBeNull()
   await click('Map sources')
   expect(reading().querySelector('.collaboration-inspector h3')!.textContent).toBe('Peer task')
+  await key('ArrowDown')
+  const isolatedOption = options().find(option => option.textContent?.includes('Isolated task'))!
+  await act(async () => isolatedOption.click())
+  await settleCollaborationCanvas(() => expect(inspector.querySelector('h3')?.textContent).toBe('Isolated task'))
+  expect(choices()).toBeNull()
+  expect(input.value).toBe('task')
+  await query('Peer')
+  await key('Enter')
+  await settleCollaborationCanvas(() => expect(inspector.querySelector('h3')?.textContent).toBe('Peer task'))
+  expect(input.value).toBe('Peer')
+  await key('Escape'); expect(input.value).toBe('')
   expect(api.sessions.readMessage).not.toHaveBeenCalled(); expect(api.sessions.dispatch).not.toHaveBeenCalled(); expect(open).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original graph draft')
+})
+
+it('keeps a bounded candidate window and reaches the last Map match without opening a reader', async () => {
+  const levels = focusMapPreset(2).map(level => ({ ...level, form: 'point' as const, information: 'identity' as const }))
+  const agents = Array.from({ length: 80 }, (_, index) => activeSession('candidate-' + index))
+  useAppStore.setState(state => ({ sessions: [...state.sessions, ...agents],
+    agentNames: { ...state.agentNames, ...Object.fromEntries(agents.map(agent => [agent.id, agent.id])) },
+    config: { ...composerConfig, focus: { recentActivityHours: 48, mapMotion: 'off', map: { boundary: 'bezier', levels } } } }))
+  await dom.render(createElement(Fixture))
+  await click('Map')
+  const input = document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+  await act(async () => {
+    input.focus()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'candidate-')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await settleCollaborationCanvas(() => expect(graph()?.querySelector('.collaboration-agent')).toBeTruthy())
+  const options = () => [...document.querySelectorAll('[aria-label="Matching Agents"] [role="option"]')]
+  // The canvas geometry fixture assigns its full 900px height to the popup too.
+  const maximumRows = Math.ceil(900 / 48) + 3 + 1 // viewport, overscan and one pinned cursor
+  expect(options().length).toBeGreaterThan(0)
+  expect(options().length).toBeLessThanOrEqual(maximumRows)
+  expect(options().some(item => item.getAttribute('aria-posinset') === '80')).toBe(false)
+  const reads = vi.mocked(api.sessions.messageEvents).mock.calls.length
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })))
+  const active = document.getElementById(input.getAttribute('aria-activedescendant')!)
+  expect(active?.getAttribute('aria-selected')).toBe('true')
+  expect(active?.getAttribute('aria-posinset')).toBe('80')
+  expect(active?.getAttribute('aria-setsize')).toBe('80')
+  expect(options().length).toBeLessThanOrEqual(maximumRows)
+  expect(api.sessions.messageEvents).toHaveBeenCalledTimes(reads)
+  expect(api.sessions.readMessage).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalled()
+  await act(async () => input.blur())
+  expect(options()).toHaveLength(0)
+  expect(input.value).toBe('candidate-')
 })
