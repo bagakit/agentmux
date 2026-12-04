@@ -109,7 +109,7 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       const known = session
       const [observed, conversation] = await Promise.allSettled([
         client && known ? client.statusAgent(agentSessionId) : Promise.resolve(null),
-        client && known && requestedPresentation !== 'status' ? client.sessionTimeline(agentSessionId) : Promise.resolve(undefined)
+        client && known && requestedPresentation !== 'status' ? client.sessionTimeline(agentSessionId, { processDetails: 'deferred' }) : Promise.resolve(undefined)
       ])
       context.signal?.throwIfAborted()
       const status = observed.status === 'fulfilled' ? observed.value : null
@@ -117,7 +117,9 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       const exact = status?.session.agentSessionId === agentSessionId && status.session.hostId === known?.hostId
         && status.session.run.runId === known?.run.runId ? status : null
       if (status && !exact) issue = 'The original Session changed during this observation. Its directory and input remain available; refresh this same Session.'
-      const timeline = conversation.status === 'fulfilled' && conversation.value?.agentSessionId === agentSessionId ? conversation.value : undefined
+      const preview = conversation.status === 'fulfilled' && conversation.value?.agentSessionId === agentSessionId ? conversation.value : undefined
+      // Keep process positions and activity evidence in this local summary only.
+      const timeline = preview && { ...preview, items: preview.items.map(item => item.kind === 'captured' ? item.item : item) }
       if (conversation.status === 'rejected') issue = [issue, message(conversation.reason)].filter(Boolean).join('\n')
       const original = exact?.session ?? known
       const resource = original ? configuration.workspaces.find(workspace => workspaceOwnsSessionPath(workspace, { ...original, hostId: hostId! })) : undefined
