@@ -22,6 +22,7 @@
   },
   "coverage": {
     "performance": [
+      "derived-creation-and-inspection",
       "exact-takeover-recipient-observation",
       "goal-read-cost",
       "topic-path-lookup",
@@ -41,5 +42,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e4c31657519837076bf21cbe53ec1e225fe7b82bc94c4acb44cc6139d1ff1638"
+  "revision": "0eccb84ba33c5b0fd468776af28c4d30c7d087caa70c5301c187270dcca4af51"
 }
