@@ -3328,7 +3328,7 @@ export class RuntimeController {
   }
   async mountedSpaceExecutors(target: SpaceMountSourceTarget, agentHostId: string, signal?: AbortSignal, executorId?: string, view?: 'outpost', checkAvailability = false) {
     const { rpc, context } = await this.mountedSpaceControl(target, signal)
-    return await rpc.call('settings.executors.discover', { hostId: agentHostId, ...(executorId === undefined ? {} : { executorId }), ...(view ? { view } : {}), refresh: checkAvailability && executorId !== undefined && !view }, context)
+    return await rpc.call('settings.executors.discover', { hostId: agentHostId, ...(executorId === undefined ? {} : { executorId }), ...(view ? { view } : {}), refresh: checkAvailability && !view }, context)
   }
   async mountedLaunchSkills(target: SpaceMountSourceTarget, selection: AgentMuxRpcParams<'skill.preview'>, signal?: AbortSignal): Promise<AgentMuxRpcResult<'skill.preview'>> {
     const { rpc, context } = await this.mountedSpaceControl(target, signal)
@@ -3340,7 +3340,7 @@ export class RuntimeController {
   }
   async mountedSpaceRouteExecutors(target: SpaceMountSourceTarget, agentTarget: import('@agentmux/core/host-route').HostRouteAgentTarget, signal?: AbortSignal, executorId?: string, view?: 'outpost', checkAvailability = false) {
     const { rpc, context } = await this.mountedSpaceControl(target, signal)
-    return await rpc.call('route.executors', { agentTarget, ...(executorId === undefined ? {} : { executorId }), ...(view ? { view } : {}), refresh: checkAvailability && executorId !== undefined && !view }, context)
+    return await rpc.call('route.executors', { agentTarget, ...(executorId === undefined ? {} : { executorId }), ...(view ? { view } : {}), refresh: checkAvailability && !view }, context)
   }
   async openMountedSpace(target: SpaceMountTarget, request: import('@agentmux/core').AgentMuxRpcParams<'agent.open'>, signal?: AbortSignal) {
     if (request.destination.spaceId !== target.reference.spaceId) throw new AgentMuxError('This creation belongs to another original Space. Keep both requests.', 'SPACE_PARENT_MISMATCH')
