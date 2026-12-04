@@ -3,7 +3,9 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { observeAgent, type ContinuousProgressLoop } from '@agentmux/core'
+import { StatementSync } from 'node:sqlite'
+import { AgentMuxFileAgentSessionStore, DEFAULT_AGENT_CONTINUITY_POLICY, observeAgent, type ContinuousProgressLoop } from '@agentmux/core'
+import { createNativeInputCorrelation, nativeInputSourceId } from '../../../packages/core/src/native-input-correlation.js'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
 import { parseAgentProgressParams, parseAgentProgressResult } from '../../../packages/core/src/agent-progress.js'
@@ -33,6 +35,57 @@ async function fixture(){
  const cut=async(operationId:string)=>{const r=await h.store.admitRecoveryInputCut({operationId,sourceSHA256:'a'.repeat(64)});if(r.state!=='admitted')throw Error('Expected qualified cut');await Reflect.get(h.client,'registry').refresh('recipient',{runId:'run-recipient'});return r.inputEpoch}
  return {...h,sessionStore:h.store,target,runtime,store,manager,sent,cut,now:(v:number)=>{now=v}}
 }
+it('schedule.inspect follows the original native ACK and turn without reading unrelated recovery history', async () => {
+  const f = await fixture(), store = f.sessionStore, id = f.target.agentSessionId
+  const { schedule } = await f.manager.call('schedule.create', { target: f.target, everyMs: 60_000,
+    prompt: 'Scheduled work', operationId: 'original-schedule' })
+  f.now(schedule.nextCheckAt)
+  await f.manager.check(schedule.nextCheckAt)
+  const inspect = async () => (await f.manager.call('schedule.inspect', { scheduleId: schedule.loopId })).input!
+  const reference = f.sent[0]!.lastInputRef!, { inputKey, futureIntent } = reference
+  expect(await inspect()).toMatchObject({ reference, status: 'unconfirmed' })
+  const definition = (await f.client.readAgentFuturePromptIntent(id, futureIntent.intentId))!
+  const original = (await store.readMetadata(id))!, { run, providerId } = original
+  const nativeHandle = { kind: 'provider', providerId, sessionId: 'original-thread' } as const
+  const plan = { kind: 'native-rpc', protocolId: 'native-test', operation: 'start-or-steer', actorId: 'original-actor',
+    threadId: nativeHandle.sessionId, sourceId: nativeInputSourceId({ providerId, nativeSessionId: nativeHandle.sessionId }),
+    clientCorrelation: createNativeInputCorrelation(inputKey) } as const
+  await store.compareAndSwapMetadata(original, { ...original, nativeHandle, promptCompletionAdmission: {
+    transport: 'native', inputKey, futureIntent, operationId: inputKey.submissionId, submissionId: inputKey.submissionId,
+    acknowledged: true, native: { plan, outcome: 'admitted', turnId: 'original-turn' },
+    intent: { run, plan, ownerInstanceId: 'original-runtime', prompt: schedule.prompt, message: definition.message }
+  } })
+  const measure = async (count: number) => {
+    const session = (await store.readMetadata(id))!
+    const history = Object.fromEntries(Array.from({ length: count }, (_, i) => {
+      const operationId = 'prior-' + i
+      return [operationId, { operationId, agentSessionId: id, previousRun: run, trigger: 'startup',
+        policy: DEFAULT_AGENT_CONTINUITY_POLICY, admittedAt: original.createdAt, observedAt: original.updatedAt, rechecks: 0,
+        kind: 'unavailable', reason: 'native-handle-unavailable', evidence: { kind: 'agent-session-store' } }] as const
+    }))
+    await store.compareAndSwapMetadata(session, { ...session, continuityOperations: history })
+    const get = vi.spyOn(StatementSync.prototype, 'get')
+    try {
+      expect(await inspect()).toMatchObject({ reference, status: 'confirmed', delivery: 'native-admitted', nativeResult: { state: 'unknown' } })
+      const rows = get.mock.results.flatMap(result => result.type === 'return' && typeof result.value?.json === 'string' &&
+        JSON.parse(result.value.json).agentSessionId === id ? [result.value.json] : [])
+      expect(rows).toHaveLength(1)
+      return Buffer.byteLength(rows[0]!)
+    } finally { get.mockRestore() }
+  }
+  const small = await measure(1), large = await measure(48)
+  const current = (await store.readMetadata(id))!
+  expect(Object.keys(current.continuityOperations!)).toHaveLength(48)
+  await store.compareAndSwapMetadata(current, { ...current, nativeTurnEnds: { run, providerId, nativeHandle,
+    turns: { 'original-turn': { observedAt: 12345, recordId: 'original-end', endReason: 'completed' } } } })
+  expect(await inspect()).toMatchObject({ reference, delivery: 'native-admitted', nativeResult: { state: 'completed', observedAt: 12345 } })
+  const reopened = new AgentMuxFileAgentSessionStore(store.path)
+  expect((await reopened.readPromptAdmission(id, run, inputKey.submissionId))?.nativeResult).toMatchObject({
+    state: 'completed', nativeTurnId: 'original-turn', recordId: 'original-end' })
+  expect((await reopened.readMetadata(id))?.continuityOperations).toEqual(current.continuityOperations)
+  expect(f.sent).toHaveLength(1)
+  expect(large).toBe(small)
+})
 it('real Host future admission keeps old activation unknown and new exact public CLI creation works through Core Store',async()=>{
  const f=await fixture(),epoch=await f.cut('first-recovery')
  const server=new AgentMuxControlServer({socketPath:join(f.root,'arrangements.sock'),coreClients:f.coreClients,schedules:f.manager,progress:{call:(m,p,c)=>f.manager.callProgress(m,p,c)}})
