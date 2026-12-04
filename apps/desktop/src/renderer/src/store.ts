@@ -15503,17 +15503,21 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original selection left the ordered consumer without a confirmed submission. No new operation was created; inspect the original queue and retry this message.')
     } catch (error) {
       const failure = describeError(error)
+      // A drain failure already passed through matchesAttempt. Only a refusal
+      // outside that path still needs a row, frozen before diagnostic IO.
+      const refused = attempt.diagnostic ? undefined : get().agentSteerQueues[sessionId]?.find(item =>
+        !item.archived && item.operationId === operationId && item.text === entry?.text &&
+        item.agentMuxNote === entry?.agentMuxNote && item.sourceChannel === entry?.sourceChannel &&
+        dequal(item.browserInput, entry?.browserInput) && dequal(item.browserRecipient, entry?.browserRecipient))
       const diagnostic = attempt.diagnostic ?? await recordMessageDeliveryFailure(attempt.seed, error, attempt.stage)
       const reason = `${failure.message}${failure.code ? ` [${failure.code}]` : ''}${failure.detail ? `\n${failure.detail}` : ''}`
       const message = `${reason}\nlogid: ${diagnostic.logId}\n${diagnostic.notice}`
-      set(state => {
+      if (refused) set(state => {
         const queue = state.agentSteerQueues[sessionId]
-        if (!queue) return state
-        return { agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: queue.map(item =>
-          !item.archived && item.operationId === operationId && item.text === entry?.text && item.agentMuxNote === entry?.agentMuxNote && item.sourceChannel === entry?.sourceChannel &&
-            JSON.stringify(item.browserInput) === JSON.stringify(entry?.browserInput) && JSON.stringify(item.browserRecipient) === JSON.stringify(entry?.browserRecipient)
-            ? { ...item, awaitingExplicitSend: true as const, error: reason, logId: diagnostic.logId,
-                ...(failure.code ? { errorCode: failure.code } : {}), status: 'deferred' as const } : item) } }
+        if (!queue?.includes(refused)) return state
+        return { agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: queue.map(item => item === refused
+          ? { ...item, awaitingExplicitSend: true as const, error: reason, logId: diagnostic.logId,
+              ...(failure.code ? { errorCode: failure.code } : {}), status: 'deferred' as const } : item) } }
       })
       // The failure is visible in the original record and action feedback. Explicit retry
       // remains available; this refusal never grants a background wake permission.
