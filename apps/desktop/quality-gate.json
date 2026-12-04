@@ -264,7 +264,11 @@
     "cli-reference-ipc": "apps/desktop/test/cli-reference-ipc.test.ts",
     "takeover-main-cost": "apps/desktop/test/takeover-flow-main.test.tsx",
     "workbench-window-fanout": "apps/desktop/test/renderer-fanout-cost.test.tsx",
-    "member-reader-release": "apps/desktop/test/space-mount.test.ts"
+    "member-reader-release": "apps/desktop/test/space-mount.test.ts",
+    "launcher-execution-target": "apps/desktop/test/launcher-source-ui.test.tsx",
+    "launcher-project-terminal": "apps/desktop/test/launcher-project-terminal.test.tsx",
+    "project-terminal-recovery": "apps/desktop/test/launcher-project-terminal.native.ts",
+    "launcher-projected-controls": "apps/desktop/scripts/fixtures/space-context-clarity/main.cjs"
   },
   "coverage": {
     "performance": [
@@ -405,7 +409,9 @@
       "recall-author-visibility",
       "recall-card-receipts",
       "takeover-main-cost",
-      "workbench-window-fanout"
+      "workbench-window-fanout",
+      "launcher-execution-target",
+      "launcher-project-terminal"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -603,7 +609,10 @@
       "recall-reading-points",
       "cli-reference-ipc",
       "workbench-window-fanout",
-      "member-reader-release"
+      "member-reader-release",
+      "launcher-execution-target",
+      "launcher-projected-controls",
+      "project-terminal-recovery"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -640,8 +649,10 @@
       "terminal-search-visibility",
       "terminal-write-attribution",
       "recall-card-receipts",
-      "member-reader-release"
+      "member-reader-release",
+      "launcher-project-terminal",
+      "project-terminal-recovery"
     ]
   },
-  "revision": "e24622cd3b54db54418a325724d9e24542feb55f660907b9bb35a29436d24c87"
+  "revision": "da58cc6299eb9c75ea18391cd41876d973c7fbf65916e0ee516ef31bae76d366"
 }
