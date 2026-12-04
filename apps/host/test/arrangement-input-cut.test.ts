@@ -12,7 +12,7 @@ import { parseAgentProgressParams, parseAgentProgressResult } from '../../../pac
 import { parseScheduleRpcParams, validateScheduleRpcResult } from '../../../packages/core/src/public-rpc-schedules.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { inspectPromptInSecondProcess } from '../../../packages/core/test/helpers/prompt-receipt-process.js'
-import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
+import { ContinuousProgressLoopManager, type LoopTickHandler } from '../src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { createGoalRuntime } from '../src/goal-runtime.js'
 const cleanup: Array<()=>Promise<void>>=[]
@@ -241,6 +241,31 @@ it('public progress creation keeps its original request after transfer to anothe
   expect(writes).not.toHaveBeenCalled()
   expect(f.sent).toEqual([])
 })
+it.each(['unavailable', 'rebound'])('original progress creation stays private when the final Agent scope is %s', async state => {
+  const f = await fixture()
+  const { createAutomationAgentOwner } = await import('../src/automation-owner.js')
+  const owner = createAutomationAgentOwner(() => f.client)
+  f.manager.setAutomationAgentOwner(owner)
+  const person = { principal: { kind: 'user' as const, id: 'human' } }
+  const target = f.target, operationId = 'original'
+  const request = { target, operationId, prompt: 'Original work', intervalMs: 60_000 }
+  await f.manager.callProgress('agent.progress.create', request, person)
+  const creationReceipt = { target, operationId, requestDigest: continuousProgressRequestDigest(request) }
+  const live = owner.readScope.bind(owner)
+  const fail = () => {
+    const scope = vi.spyOn(owner, 'readScope').mockImplementationOnce(live)
+    if (state === 'rebound') scope.mockResolvedValueOnce(undefined)
+    else scope.mockRejectedValueOnce(Error('Lost current Agent identity'))
+  }
+  const writes = vi.spyOn(f.store, 'save')
+  fail()
+  await expect.soft(f.manager.callProgress('agent.progress.list', { target, operationId }, person)).resolves.toEqual({ loops: [], creationReceipt })
+  fail()
+  await expect.soft(f.manager.callProgress('agent.progress.create', request, person)).resolves.toEqual({ creationReceipt, diskDurability: 'confirmed' })
+  fail()
+  await expect(f.manager.callProgress('agent.progress.list', { target, operationId }, { ...person, assertCurrent: async () => { throw Error('Revoked') } })).rejects.toThrow('Revoked')
+  expect(writes).not.toHaveBeenCalled()
+})
 it('progress creation serializes one operation across competing targets', async () => {
   const f = await fixture(['recipient', 'other'])
   const person = { principal: { kind: 'user' as const, id: 'human' } }
@@ -258,6 +283,70 @@ it('progress creation serializes one operation across competing targets', async 
   expect(observation).toHaveBeenCalledTimes(1)
   await expect(create('other')).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
   expect(await f.store.load()).toHaveLength(1)
+})
+it.each(['progress', 'managed'])('progress creation competes with a managed operation while %s is waiting', async waiting => {
+  const f = await fixture(['recipient', 'other'])
+  const gate = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
+  const pause = () => { entered.resolve(); return gate.promise }
+  if (waiting === 'progress') vi.spyOn(f.manager as unknown as { observe(): Promise<void> }, 'observe').mockImplementationOnce(pause)
+  const person = { principal: { kind: 'user' as const, id: 'human' } }, operationId = 'one-creation'
+  const progress = () => f.manager.callProgress('agent.progress.create', {
+    target: f.target, operationId, intervalMs: 60_000, prompt: 'Original'
+  }, person)
+  const managed = () => f.manager.call('schedule.create', {
+    target: { ...f.target, agentSessionId: 'other' }, operationId,
+    prompt: 'Managed work', everyMs: 60_000, managedSource: { sourceId: 'fixture', revision: 'one' }
+  }, { ...person, ...(waiting === 'managed' ? { assertCurrent: pause } : {}) })
+  const delayed = waiting === 'progress' ? progress : managed
+  const pending = delayed()
+  await entered.promise
+  try { await (waiting === 'progress' ? managed() : progress()) }
+  finally { gate.resolve() }
+  const conflict = { code: waiting === 'progress' ? 'CONTROL_REQUEST_CONFLICT' : 'SCHEDULE_OPERATION_CONFLICT' }
+  await expect(pending).rejects.toMatchObject(conflict)
+  await expect(delayed()).rejects.toMatchObject(conflict)
+  expect(await f.store.load()).toHaveLength(1)
+})
+it.each(['pause', 'stop'] as const)('late tick keeps the settled %s after a lost reply without repeating delivery', async action => {
+  const f = await fixture()
+  const target = f.target, person = { principal: { kind: 'user' as const, id: 'human' } }
+  const created = await f.manager.callProgress('agent.progress.create', { target, operationId: 'create', prompt: 'Original', intervalMs: 60_000 }, person)
+  if (!('loop' in created)) throw Error('Expected new progress')
+  const loopId = created.loop.loopId, operationId = 'control'
+  const release = Promise.withResolvers<void>(), sent = Promise.withResolvers<void>()
+  const deliver = vi.spyOn(f.manager as unknown as { onTick: LoopTickHandler }, 'onTick').mockImplementationOnce(async (_loop, _id, _current, _signal, mark) => {
+    mark!(); sent.resolve(); await release.promise
+    return 'sent'
+  })
+  const ticking = f.manager.checkNow(loopId)
+  await sent.promise
+  const request = { target, operationId, action, loopId, expectedLoop: f.manager.inspectLoop(loopId)! }
+  const run = () => f.manager.callProgress('agent.progress.action', request, person)
+  const read = async () => (await f.manager.callProgress('agent.progress.list', { target, operationId }, person)).loops[0]
+  const save = f.store.save.bind(f.store)
+  const writes = vi.spyOn(f.store, 'save').mockImplementationOnce(async records => { await save(records); throw Error('Lost reply') })
+  const reads = vi.spyOn(StatementSync.prototype, 'get')
+  const settled = { status: action === 'pause' ? 'paused' : 'stopped', lastMutation: { action, operationId, phase: 'settled' } }
+  try {
+    await expect(run()).rejects.toThrow('Lost reply')
+    expect(reads.mock.calls.some(args => Object.is(args[0], loopId))).toBe(false)
+    expect(await read()).toMatchObject(settled)
+    reads.mockClear()
+  } finally { release.resolve(); await ticking }
+  expect(reads.mock.calls.filter(args => Object.is(args[0], loopId))).toHaveLength(1)
+  const saved = await read()
+  expect(saved).toMatchObject({ ...settled, lastOutcome: 'sent' })
+  writes.mockClear()
+  expect((await run()).loop).toEqual(saved)
+  expect(await new ContinuousProgressLoopStore(join(f.root, 'loops.json')).load([loopId])).toEqual([saved])
+  expect(writes).not.toHaveBeenCalled()
+  if (action === 'pause') {
+    writes.mockImplementationOnce(async records => { await save(records); throw Error('Lost preparation') })
+    await expect(f.manager.callProgress('agent.progress.action', { ...request, expectedLoop: saved!, action: 'resume' }, person))
+      .rejects.toThrow('Lost preparation')
+    await expect(read()).resolves.toMatchObject({ lastMutation: { operationId, action: 'resume', phase: 'prepared', expectedRevision: saved!.revision } })
+  }
+  expect(deliver).toHaveBeenCalledTimes(1)
 })
 it.each(['pause', 'stop', 'resume', 'check'] as const)('original progress action %s keeps a saved settlement after a lost reply', async action => {
   const f = await fixture()
@@ -342,6 +431,59 @@ it('original progress lookup uses the saved action while a replacement is queued
   expect(await read('saved')).toEqual([])
   expect(await read('replacement')).toEqual([applied])
   expect(await new ContinuousProgressLoopStore(join(f.root, 'loops.json')).load([saved.loopId])).toEqual([applied])
+})
+it('original progress lookup keeps the saved action when the startup index cannot fit on disk', async () => {
+  const f = await fixture()
+  const person = { principal: { kind: 'user' as const, id: 'human' } }
+  const target = f.target, operationId = 'pause'
+  const created = await f.manager.callProgress('agent.progress.create', { target, operationId: 'creation', intervalMs: 60_000, prompt: 'Original' }, person)
+  if (!('loop' in created)) throw Error('Expected new progress')
+  const { loop } = await f.manager.callProgress('agent.progress.action', { target, loopId: created.loop.loopId,
+    expectedLoop: created.loop, action: 'pause', operationId }, person)
+  await f.manager.stop()
+  const path = join(f.root, 'loops.json')
+  const old = new DatabaseSync(path)
+  try { old.exec('DROP INDEX arrangement_mutation; VACUUM') } finally { old.close() }
+  const unexpected = async () => { throw Error('Reopening cannot drive progress') }
+  const reopen = (store = new ContinuousProgressLoopStore(path)) => {
+    const manager = new ContinuousProgressLoopManager(store, unexpected, () => 100, unexpected)
+    cleanup.push(() => manager.stop())
+    return manager
+  }
+  const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+  const exec = DatabaseSync.prototype.exec
+  const limited = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementationOnce(function (this: DatabaseSync, sql) {
+    exec.call(this, 'PRAGMA max_page_count=1')
+    exec.call(this, sql)
+  })
+  const reader = reopen()
+  const read = (manager: ContinuousProgressLoopManager) => manager.callProgress('agent.progress.list', { target, operationId }, person)
+  await expect(read(reader)).resolves.toEqual({ loops: [loop] })
+  expect(limited.mock.results[0]).toMatchObject({ type: 'throw', value: { errcode: 13 } })
+  expect(warning).toHaveBeenCalledWith(expect.stringContaining('index'), { code: 'AUTOMATION_UNCONFIRMED' })
+  expect(reader.list()).toEqual([loop])
+  await reader.stop()
+  limited.mockRestore()
+  const denied = new ContinuousProgressLoopStore(path)
+  const writer = vi.spyOn(denied as unknown as { openExistingWriter(): DatabaseSync }, 'openExistingWriter')
+  writer.mockImplementationOnce(() => { throw Object.assign(Error('Read-only mount'), { code: 'EACCES' }) })
+  const readonly = reopen(denied)
+  warning.mockClear()
+  await expect(read(readonly)).resolves.toEqual({ loops: [loop] })
+  expect(warning).toHaveBeenCalledWith(expect.stringContaining('index'), { code: 'AUTOMATION_UNCONFIRMED' })
+  await readonly.stop()
+  writer.mockImplementationOnce(() => {
+    const wrong = new DatabaseSync(':memory:')
+    wrong.exec("CREATE TABLE arrangement_owner(slot,id); INSERT INTO arrangement_owner VALUES (1,'wrong')")
+    return wrong
+  })
+  await expect(read(reopen(denied))).rejects.toThrow('original identity')
+  const next = reopen()
+  expect(await read(next)).toEqual({ loops: [loop] })
+  const db = new DatabaseSync(path, { readOnly: true })
+  try { expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='arrangement_mutation'").get()).toBeDefined() }
+  finally { db.close() }
+  expect(f.sent).toEqual([])
 })
 it.each([1, 48])('original progress lookup reads only the saved creation after reopening with %i old loops', async count => {
   const f = await fixture()
