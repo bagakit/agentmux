@@ -72,10 +72,11 @@ it('retries only the original Session Timeline from its notice and keeps the ret
   const row = [...mailbox().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Reading work history'))!
   expect(row).toBeDefined()
   await act(async () => row.click())
-  const action = [...mailbox().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Retry work history')!
-  expect(action).toBeDefined()
+  const action = mailbox().querySelector<HTMLButtonElement>('.composer-notice__action')!
+  expect(action).not.toBeNull()
+  expect(action.querySelector('span:not([aria-hidden])')?.textContent).toBe('Retry work history')
   await act(async () => action.click())
-  expect(retry).toHaveBeenCalledWith(current.control)
+  expect(retry).toHaveBeenCalledExactlyOnceWith(current.control)
   expect(useAppStore.getState().timelines[current.id]).toBe(retained)
   expect(useAppStore.getState().sessions[0]).toHaveProperty('timelineObservation', observation)
   await act(async () => complete({ ...retained, revision: 4 }))
@@ -135,7 +136,7 @@ it.each(['status', 'live'] as const)('moves Timeline observation ownership from 
 })
 
 it.each([0, 1, 9, 10, 12, 99, 100, 123])('shows %i Inbox unread separately from Notices attention, Inputs pending and Progress', async (count) => {
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([progressLoop()])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [progressLoop()] })
   useAppStore.setState({ sessions: [session()], timelines: {
     'agent-1': { agentSessionId: 'agent-1', revision: 1, items: Array.from({ length: count }, (_, i) => delivered(`count-${i}`, 'peer')) }
   }, agentSteerQueues: { 'agent-1': [
@@ -324,14 +325,36 @@ it('hover previews without reading or moving the current editor, allows crossing
   expect(methods.hide).toHaveBeenCalledTimes(2) // Closed Mailbox has no keyboard owner.
 })
 
+const progressFormSelector = 'form[aria-label="Continuous progress setup"]'
+async function startProgressForm(control: Element) {
+  const create = [...control.querySelectorAll('button')].find(button => button.textContent === 'New automation')!
+  expect(create).toBeDefined()
+  expect(create.closest('[hidden]')).toBeNull()
+  await act(async () => create.click())
+  await dom.click('[aria-label="Automation type"] input[value="progress"]')
+  const form = control.querySelector<HTMLFormElement>(progressFormSelector)!
+  expect(form).not.toBeNull()
+  expect(form.closest('[hidden]')).toBeNull()
+  return form
+}
+
+// Count real reads over one polling period, including both an open and a suspended mailbox.
+async function observeAutomation(active: boolean) {
+  const counts = () => [vi.mocked(api.continuousProgress.list).mock.calls.length, vi.mocked(api.schedule.list).mock.calls.length]
+  const before = counts()
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  const delta = counts().map((total, index) => total - before[index]!)
+  expect(delta).toEqual(active ? [1, 1] : [0, 0])
+  return delta
+}
+
 it.each(['entry', 'content'] as const)('pins the hover preview through %s interaction and keeps the Progress form and observer', async (surface) => {
-  const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
-  const observe = vi.spyOn(api.continuousProgress, 'onChanged')
+  const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   const control = mailbox().querySelector('.continuous-progress-control')!
   expect(control).not.toBeNull()
-  expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
-  expect(control.querySelector('[data-progress-details="interval"]')).toBeNull()
+  expect(control.querySelector('.calendar-schedules')).toBeNull()
+  expect(control.querySelector(progressFormSelector)).toBeNull()
   const methods = popoverMethods()
   vi.useFakeTimers()
   await pointer(trigger(), 'pointerover')
@@ -344,8 +367,9 @@ it.each(['entry', 'content'] as const)('pins the hover preview through %s intera
   }
   await folder('progress')
   expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(false)
-  const form = control.querySelector('[data-progress-details="interval"] form')!
-  expect(form).not.toBeNull()
+  const form = await startProgressForm(control)
+  expect(list).toHaveBeenCalledTimes(1)
+  expect(api.schedule.list).toHaveBeenCalledTimes(1)
   if (surface === 'content') {
     const input = form.querySelector<HTMLInputElement>('input[type="number"]')!
     await act(async () => {
@@ -362,12 +386,14 @@ it.each(['entry', 'content'] as const)('pins the hover preview through %s intera
   expect(mailbox().dataset.state).toBe('closed')
   expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
   expect(document.activeElement).toBe(trigger())
+  await observeAutomation(false)
   await pointer(trigger(), 'pointerover'); await folder('progress')
   expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(false)
-  expect(mailbox().querySelector('[data-progress-details="interval"] form')).toBe(form)
+  expect(mailbox().querySelector(progressFormSelector)).toBe(form)
   if (surface === 'content') expect(form.querySelector<HTMLInputElement>('input[type="number"]')!.value).toBe('17')
-  expect(list).toHaveBeenCalledTimes(1)
-  expect(observe).toHaveBeenCalledTimes(1)
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(api.schedule.list).toHaveBeenCalledTimes(2)
+  await observeAutomation(true)
 })
 
 it('orders mixed recorded and captured history by original time, keeping equal/missing times stable and queue order untouched', async () => {
@@ -552,6 +578,35 @@ it('shows ordered Inputs and wires retry, exact Copy and archive without sending
     expect(mailbox().querySelector('[id$="-user-tab"] .composer-mailbox__count')!.textContent).toBe('1')
 })
 
+async function expandDelivery(record: Element, selector: string) {
+  const disclosure = record.querySelector<HTMLDetailsElement>('details.' + selector)!
+  expect(disclosure, selector).not.toBeNull()
+  expect(disclosure.open).toBe(false)
+  await act(async () => {
+    const toggled = new Promise<void>(resolve => disclosure.addEventListener('toggle', () => resolve(), { once: true }))
+    disclosure.querySelector('summary')!.click()
+    await toggled
+  })
+  expect(disclosure.open).toBe(true)
+}
+
+async function readDelivery(record: Element, error?: string) {
+  expect(record.querySelector('.message-delivery-failure')).toBeNull()
+  await expandDelivery(record, 'message-delivery-disclosure')
+  if (!error) return
+  const heading = record.querySelector('.message-delivery-disclosure__title')
+  expect(heading?.textContent).toBeTruthy()
+  expect(heading!.textContent).not.toMatch(/private-helper|private-failure/)
+  const failure = record.querySelector<HTMLElement>('.message-delivery-failure')!
+  expect(failure).not.toBeNull()
+  const original = failure.querySelector('pre[aria-label="完整诊断原文"]')
+  expect(original?.textContent).toBe('')
+  await expandDelivery(failure, 'message-delivery-failure__details')
+  expect(original?.textContent).toBe('')
+  await expandDelivery(failure, 'message-delivery-failure__original')
+  expect(original?.textContent).toContain(error)
+}
+
 it.each(['queued', 'restoring'] as const)('shows exact nonempty %s, deferred, failed and old-Run facts without executing on read', async (status) => {
   const queued: AgentSteerQueueEntry[] = [
     { operationId: 'in-flight', runId: 'run-agent-1', text: 'Exact active request', status },
@@ -579,13 +634,8 @@ it.each(['queued', 'restoring'] as const)('shows exact nonempty %s, deferred, fa
     await readRecord(`queue:${queued[index]!.operationId}`)
     await dom.click('[aria-label="Message details"]')
     const detail = mailbox().querySelector<HTMLElement>(`li[data-operation-id="${queued[index]!.operationId}"]`)!
+    await readDelivery(detail, queued[index]!.error)
     expect(detail.textContent).toContain(explanations[index])
-    if (queued[index]!.error) {
-      const failure = detail.querySelector<HTMLElement>('.message-delivery-failure')!
-      expect(failure.querySelector('.message-delivery-failure__heading')!.textContent).not.toMatch(/private-helper|private-failure/)
-      expect(failure.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!.open).toBe(false)
-      expect(failure.querySelector('.message-delivery-failure__details')!.textContent).toContain(queued[index]!.error)
-    }
     if (index === 0) {
       const controls = ['Move up', 'Move down', '归档这条待发消息', 'Send queued message']
       for (const label of controls) {
@@ -593,6 +643,8 @@ it.each(['queued', 'restoring'] as const)('shows exact nonempty %s, deferred, fa
         expect(button, label).not.toBeNull(); expect(button.disabled, label).toBe(true)
       }
     }
+    expect(mailbox().querySelector('.composer-mailbox__back [aria-label="Back to Inputs"]')).not.toBeNull()
+    await backToRows()
     expect(mailbox().querySelectorAll('.composer-outbox > ol > li')).toHaveLength(4)
     expect(mailbox().querySelector('.composer-mailbox__back')).toBeNull()
   }
@@ -621,9 +673,9 @@ it('explicit mailbox Send retries the real Store with the same exact operation a
   expect(submit).not.toHaveBeenCalled()
   expect(recover).not.toHaveBeenCalled()
   const clickSend = async () => {
-    const send = [...mailbox().querySelectorAll<HTMLButtonElement>('.composer-outbox button')]
-      .find(button => button.getAttribute('aria-label') === 'Send queued message')
-    expect(send).toBeDefined()
+    const send = mailbox().querySelector<HTMLButtonElement>('li[data-operation-id="restored-intent"] [aria-label="Send queued message"]')
+    expect(send).not.toBeNull()
+    expect(send!.disabled).toBe(false)
     await act(async () => send!.click())
   }
   await clickSend()
@@ -636,8 +688,11 @@ it('explicit mailbox Send retries the real Store with the same exact operation a
   ])
   await readRecord('queue:restored-intent')
   await dom.click('[aria-label="Message details"]')
+  const detail = mailbox().querySelector('[data-record-key="queue:restored-intent"]')!
+  await readDelivery(detail, 'Provider is still preparing. Diagnostic: private-helper=93')
+  expect(submit).toHaveBeenCalledTimes(1)
   expect(mailbox().querySelector('.composer-outbox')?.textContent).toContain('Provider is still preparing.')
-  expect(mailbox().querySelector('.composer-mailbox__back')).toBeNull()
+  expect(mailbox().querySelector('.composer-mailbox__back [aria-label="Back to Inputs"]')).not.toBeNull()
   expect([...mailbox().querySelectorAll('.composer-mailbox__preview, .message-delivery-failure__heading')].map(element => element.textContent).join(' ')).not.toContain('private-helper')
   await clickSend()
   expect(submit.mock.calls.map(call => [call[0], call[1], call[2]])).toEqual([
@@ -645,6 +700,7 @@ it('explicit mailbox Send retries the real Store with the same exact operation a
     [composerSession().control, pending.text, pending.operationId]
   ])
   expect(useAppStore.getState().agentSteerQueues['agent-1']).toEqual([old])
+  expect(mailbox().querySelector('.composer-mailbox__back')).toBeNull()
   expect([...mailbox().querySelectorAll('.composer-outbox .composer-mailbox__preview')].map(row => row.textContent)).toEqual([old.text])
   expect(useAppStore.getState().agentSteerQueues['agent-1']![0]).toEqual(old)
   expect(submit).toHaveBeenCalledTimes(2) // Reading retained old work never submits it or changes its Run.
@@ -824,7 +880,7 @@ it('keeps unconfirmed initial input visible and copyable without calling it Sent
 })
 
 it('reads Automation on mailbox open and distinguishes pending, empty and failed sources', async () => {
-  let resolveLoops!: (loops: ContinuousProgressLoop[]) => void
+  let resolveLoops!: (result: Awaited<ReturnType<typeof api.continuousProgress.list>>) => void
   let resolveSchedules!: (result: Awaited<ReturnType<typeof api.schedule.list>>) => void
   const list = vi.spyOn(api.continuousProgress, 'list').mockImplementation(() => new Promise(resolve => { resolveLoops = resolve }))
   const scheduled = vi.spyOn(api.schedule, 'list').mockImplementation(() => new Promise(resolve => { resolveSchedules = resolve }))
@@ -840,7 +896,7 @@ it('reads Automation on mailbox open and distinguishes pending, empty and failed
   const target = { hostId: original.hostId, agentSessionId: original.id, providerId: original.providerId, workspacePath: original.workspacePath }
   expect(list).toHaveBeenCalledExactlyOnceWith(target)
   expect(scheduled).toHaveBeenCalledExactlyOnceWith({ target })
-  await act(async () => resolveLoops([]))
+  await act(async () => resolveLoops({ loops: [] }))
   expect(trigger().title).toContain('Automation: Checking…')
   expect(trigger().querySelector('.composer-mailbox__progress')).toBeNull()
   await act(async () => resolveSchedules({ schedules: [], executionScope: 'connected-host' }))
@@ -870,14 +926,14 @@ it('scopes an original scheduled message save to its Session from the mailbox th
   vi.mocked(api.schedule.list).mockImplementation(async query => ({
     executionScope: 'connected-host', schedules: query.target?.agentSessionId === target.agentSessionId ? [scheduled] : []
   }))
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   useAppStore.setState({ sessions: [original, other] })
   const previousDraft = useLauncherState.getState().drafts[key]
   useLauncherState.getState().setScheduleDraft(key, { pending })
   const create = vi.spyOn(api.schedule, 'create')
   try {
     await dom.render(<AgentSessionComposer sessionId={original.id} />)
-    expect(trigger().title).toContain('Automation: scheduled message save unconfirmed')
+    expect(trigger().title).toContain('Automation: Save unconfirmed')
     expect(trigger().querySelector('.composer-mailbox__progress')).toBeNull()
     expect(mailbox().querySelector('[data-automation-view="overview"]')).toBeNull()
     await toggle('open')
@@ -896,12 +952,12 @@ it('scopes an original scheduled message save to its Session from the mailbox th
     await toggle('open')
     await folder('progress')
     expect(mailbox().querySelector('[data-automation-view="overview"]:not([hidden])')?.textContent).toContain('Scheduled message save unconfirmed')
-    expect(trigger().title).toContain('Automation: scheduled message save unconfirmed')
+    expect(trigger().title).toContain('Automation: Save unconfirmed')
     expect(create).not.toHaveBeenCalled()
     expect(dom.draft()).toBe('Keep my draft')
 
     await dom.render(<AgentSessionComposer sessionId={other.id} />)
-    expect(trigger().title).not.toContain('scheduled message save unconfirmed')
+    expect(trigger().title).not.toContain('Automation: Save unconfirmed')
     await toggle('open')
     await folder('progress')
     await vi.waitFor(() => expect(api.schedule.list).toHaveBeenCalledWith({ target: { ...target, agentSessionId: other.control.agentSessionId } }))
@@ -918,10 +974,9 @@ it('scopes an original scheduled message save to its Session from the mailbox th
 })
 
 it('retains every progress field and unconfirmed composition through page, close and Composer mode changes with one observer', async () => {
-  const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
-  const observe = vi.spyOn(api.continuousProgress, 'onChanged').mockImplementation(() => vi.fn())
+  vi.useFakeTimers()
+  const list = vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   const scheduleList = vi.spyOn(api.schedule, 'list')
-  const scheduleObserve = vi.spyOn(api.schedule, 'onChanged').mockImplementation(() => vi.fn())
   const create = vi.spyOn(api.continuousProgress, 'create')
   const action = vi.spyOn(api.continuousProgress, 'action')
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
@@ -929,12 +984,12 @@ it('retains every progress field and unconfirmed composition through page, close
   const mainQueues = structuredClone(useAppStore.getState().agentSteerQueues)
   const control = mailbox().querySelector('.continuous-progress-control')!
   expect(control).not.toBeNull()
-  expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
-  expect(control.querySelector('[data-progress-details="interval"]')).toBeNull()
+  expect(control.querySelector('.calendar-schedules')).toBeNull()
+  expect(control.querySelector(progressFormSelector)).toBeNull()
   await toggle('open'); await folder('progress')
   expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(false)
-  const form = mailbox().querySelector<HTMLFormElement>('[data-progress-details="interval"] form')!
-  expect(form).not.toBeNull()
+  const form = await startProgressForm(control)
+  await act(async () => form.querySelector<HTMLElement>('[aria-label="Optional task source"] summary')!.click())
   await act(async () => form.querySelector<HTMLInputElement>('[type="checkbox"]')!.click())
   const fields = [form.querySelector<HTMLInputElement>('[type="number"]')!,
     ...['Tracker root', 'Feature ID', 'Public Tracker script'].map(label => form.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!)]
@@ -953,47 +1008,48 @@ it('retains every progress field and unconfirmed composition through page, close
     textarea.setSelectionRange(1, 4, 'forward')
   })
   const selection = [textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection]
-  function recordForm(stage: string) {
+  async function recordForm(stage: string, active = true) {
+    const [loopObservers, scheduleObservers] = await observeAutomation(active)
     if (process.env.AGENTMUX_RETAINED_TAB_SAMPLES) appendFileSync(process.env.AGENTMUX_RETAINED_TAB_SAMPLES,
       JSON.stringify({ phase: 'progress-form-retained', stage,
-        formSame: control.querySelector('[data-progress-details="interval"] form') === form, textareaSame: control.querySelector('[data-progress-details="interval"] textarea') === textarea,
+        formSame: control.querySelector(progressFormSelector) === form, textareaSame: control.querySelector(progressFormSelector + ' textarea') === textarea,
         fieldValues: fields.map(field => field.value), prompt: textarea.value,
         selection: [textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection],
-        loopLists: list.mock.calls.length, loopObservers: observe.mock.calls.length,
-        scheduleLists: scheduleList.mock.calls.length, scheduleObservers: scheduleObserve.mock.calls.length }) + '\n')
+        loopLists: list.mock.calls.length, loopObservers,
+        scheduleLists: scheduleList.mock.calls.length, scheduleObservers }) + '\n')
   }
   await folder('inbox'); await toggle('closed'); await toggle('open'); await folder('progress')
-  recordForm('page-close')
-  expect(control.querySelector('[data-progress-details="interval"] form')).toBe(form)
+  await recordForm('page-close')
+  expect(control.querySelector(progressFormSelector)).toBe(form)
   const replacement = session()
   replacement.control = { ...replacement.control, run: { runId: 'run-replacement' } }
   await act(async () => useAppStore.setState({ sessions: [replacement] }))
-  recordForm('same-target-run')
-  expect(mailbox().querySelector('[data-progress-details="interval"] form')).toBe(form)
+  await recordForm('same-target-run')
+  expect(mailbox().querySelector(progressFormSelector)).toBe(form)
   await toggle('closed')
   await dom.render(<AgentSessionComposer sessionId="agent-1" visible={false} />)
-  recordForm('hidden')
+  await recordForm('hidden', false)
   expect(mailbox().querySelector('.continuous-progress-control')).toBe(control)
   expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
-  expect(control.querySelector('[data-progress-details="interval"] form')).toBe(form)
+  expect(control.querySelector(progressFormSelector)).toBe(form)
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   await toggle('open'); await folder('progress')
   for (let index = 0; index < 3; index++) await dom.click('.composer-tool--mode')
-  recordForm('complete')
+  await recordForm('complete')
   expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(false)
-  expect(mailbox().querySelector('[data-progress-details="interval"] form')).toBe(form)
+  expect(mailbox().querySelector(progressFormSelector)).toBe(form)
   expect(form.querySelector('textarea')).toBe(textarea)
   expect(textarea.value).toBe('未确认续行候选')
   expect([textarea.selectionStart, textarea.selectionEnd, textarea.selectionDirection]).toEqual(selection)
   expect(fields.map(field => field.value)).toEqual(values)
   expect(form.querySelector<HTMLInputElement>('[type="checkbox"]')!.checked).toBe(true)
-  expect(list).toHaveBeenCalledTimes(1)
-  expect(observe).toHaveBeenCalledTimes(1)
+  // Initial open, two explicit reopens and three visible timer ticks.
+  expect(list).toHaveBeenCalledTimes(6)
+  expect(scheduleList).toHaveBeenCalledTimes(6)
   const target = { hostId: replacement.control.hostId, agentSessionId: replacement.control.agentSessionId,
     providerId: replacement.providerId, workspacePath: replacement.workspacePath }
-  expect(list).toHaveBeenCalledWith(target)
-  expect(scheduleList).toHaveBeenCalledExactlyOnceWith({ target })
-  expect(scheduleObserve).toHaveBeenCalledTimes(1)
+  for (const call of list.mock.calls) expect(call).toEqual([target])
+  for (const call of scheduleList.mock.calls) expect(call).toEqual([{ target }])
   expect(create).not.toHaveBeenCalled()
   expect(action).not.toHaveBeenCalled()
   expect(useAppStore.getState().agentComposerDrafts).toEqual(mainDrafts)
