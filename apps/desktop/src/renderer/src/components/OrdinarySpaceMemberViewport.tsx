@@ -31,6 +31,11 @@ export function OrdinarySpaceMemberViewport(props: MemberViewportProps) {
 function Viewport({ tabId, groupId, regionId, sessionId, visible, active, interactiveResize = false, children }: MemberViewportProps) {
   const occurrence = useAppStore(() => ordinaryAgentSpaceMember({ tabId, regionId, sessionId }))
   const refreshSource = useSpaceSourceReader(occurrence.kind === 'foreign' ? occurrence.source : undefined, visible)
+  const sourceGroup = useAppStore(state => {
+    const tab = state.tabs[tabId]
+    if (state.mainSurface !== 'workbench' || !tab?.source || state.activeWorkspaceId !== tab.workspaceId) return
+    return state.layouts[tab.workspaceId]?.groups.find(group => group.id === groupId && group.tabOrder.includes(tabId))?.id
+  })
   const activeRegion = useAppStore(state => state.tabs[tabId]?.layout.activeRegionId === regionId)
   const mountKey = occurrence.kind === 'foreign' ? spaceMountKey(occurrence.source.reference) : ''
   const { current, last, stale, reading, observedRun, relation, sourceError, reveal } = useAppStore(useShallow((state): Partial<MemberViewObservation> => {
@@ -67,20 +72,29 @@ function Viewport({ tabId, groupId, regionId, sessionId, visible, active, intera
   retainedCreationRecovery.current = { witness: recoveryWitness, active: recoverCreation }
   const issue = sourceError ?? (sessionState?.status === 'unknown' || sessionState?.status === 'unavailable' ? sessionState.issue.message : undefined)
   const checking = !issue && (reading === true || sessionState?.status === 'pending')
-  const runtimeRecovery = recoverSession ? (layout: 'inline' | 'surface') => layout === 'surface'
+  const newTab = () => {
+    const store = useAppStore.getState(), tab = store.tabs[tabId]
+    if (sourceGroup && tab?.source && tab.workspaceId === store.activeWorkspaceId &&
+        store.layouts[tab.workspaceId]?.groups.some(group => group.id === sourceGroup && group.tabOrder.includes(tabId))) {
+      store.openOriginalSpaceLauncher(tab.workspaceId, sourceGroup)
+    }
+  }
+  const runtimeRecovery = recoverSession ? (layout: 'inline' | 'surface', memberIssue?: string, retry?: () => void) => layout === 'surface'
     ? <FullPageLoadingSurface scope="region" visible={visible} phase={checking ? 'loading' : 'parked'} eyebrow="Session connection"
       title={checking ? 'Checking the original session' : sessionState?.status === 'missing' ? 'Original session unavailable' : 'Session connection unconfirmed'}
       description={checking ? 'Reading this session from its original device.' : sessionState?.status === 'missing'
-        ? 'The original device did not return this session. Its current state is still unknown.' : 'The original session cannot be read through this connection yet.'}
-      detail="Your workspace, original conversation and draft are kept."
-      actions={<Button type="button" variant="primary" onClick={refreshSource}>Check again</Button>}
-      details={{ summary: 'Connection details', content: <>{issue ? <p>{issue}</p> : null}{reference}</> }} />
+        ? 'The device returned this tab but could not find its session. The run status is unknown.' : 'The original session cannot be read through this connection yet.'}
+      detail="This tab and your draft are kept."
+      actions={<><Button type="button" variant="primary" onClick={retry ?? refreshSource}>Check again</Button>
+        {sourceGroup && sessionState?.status === 'missing' ? <Button type="button" className="member-new-tab" onClick={newTab}>New tab</Button> : null}</>}
+      details={{ summary: 'Connection details', content: <>{issue ? <p>{issue}</p> : null}
+        {memberIssue && memberIssue !== issue ? <p>{memberIssue}</p> : null}{reference}</> }} />
     : <ServiceWindowNotice disclosure={{ scope: recoveryWitness, id: 'session-observation', cause: issue ?? sessionState?.status ?? 'unconfirmed', visible }}
       notice={{ kind: 'indeterminate', notice: { step: checking ? 'Checking the original session' : 'Session connection unconfirmed',
         mode: issue ?? 'The original Session observation is unconfirmed. Its conversation is read through its own original source.',
         restore: 'Check the execution device, then refresh this observation. Your draft is kept.' } }}
       actions={<Button type="button" onClick={refreshSource}>Check again</Button>} />
-    : recoverCreation ? (layout: 'inline' | 'surface') => <MountedCreationRecovery target={occurrence.source} member={occurrence.presentation}
+    : recoverCreation ? (layout: 'inline' | 'surface', memberIssue?: string) => memberIssue ? null : <MountedCreationRecovery target={occurrence.source} member={occurrence.presentation}
       visible={visible} onRefresh={refreshSource} reference={reference} sessionIssue={sourceError} layout={layout} /> : undefined
   const { expectedRun: _initialRun, ...member } = occurrence.member.target
   const witness = JSON.stringify([occurrence.member.hostId, member, occurrence.creationOperationId])

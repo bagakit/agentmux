@@ -45,9 +45,12 @@
 .mesh-space-notice summary svg:first-child { color: var(--amber); }
 .mesh-space-notice details[open] summary svg:last-child { transform: rotate(90deg); }
 .mesh-space-notice details div { display: grid; gap: var(--sp-2); color: var(--text-2); line-height: 1.45; overflow-wrap: anywhere; padding: var(--sp-1) 0 var(--sp-2); }
-.mesh-space-notice button { grid-column: 2; z-index: 1; padding-inline: var(--sp-2); background: transparent; border: 0; color: var(--text-2); border-radius: var(--radius-sm); }
-.mesh-space-notice button:hover { background: var(--surface-2); color: var(--text); }
+.mesh-space-notice button { grid-column: 2; z-index: 1; }
+.mesh-space-notice button, .mesh-space-origin button { padding-inline: var(--sp-2); background: transparent; border: 0; color: var(--text-2); border-radius: var(--radius-sm); }
+.mesh-space-notice button:hover, .mesh-space-origin button:hover { background: var(--surface-2); color: var(--text); }
 details.mesh-space-status { display: block; }
+details.mesh-space-origin[open] { display: grid; gap: var(--sp-2); }
+.mesh-space-origin button { min-height: 22px; color: var(--text); font: inherit; }
 .mesh-space-status summary { cursor: pointer; }
 .mesh-space-paths button { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 20px; max-width: 100%; padding: 0 var(--sp-2); background: transparent; color: var(--text-3); font-size: var(--fs-micro); border: 0; border-radius: var(--radius-sm); overflow-wrap: anywhere; cursor: pointer; }
 .mesh-space-paths button:hover { color: var(--text); }

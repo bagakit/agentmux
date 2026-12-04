@@ -67,7 +67,7 @@ export function SpaceMemberWorkface({
   privateInput?: SpaceMountRecord | undefined
   sourceTabId?: string | undefined
   onRefreshSource?: (() => void) | undefined
-  runtimeRecovery?: ((layout: 'inline' | 'surface') => ReactNode) | undefined
+  runtimeRecovery?: ((layout: 'inline' | 'surface', memberIssue?: string, retry?: () => void) => ReactNode) | undefined
   sessionMetadata?: Pick<import('@agentmux/core/hosted').AgentMuxHostedAgentSessionSummary, 'providerId' | 'workspacePath' | 'run'> | undefined
   readingPlacement?: TerminalReadingPlacement | undefined
   reveal?: ConversationRevealIntent | undefined
@@ -244,9 +244,13 @@ export function SpaceMemberWorkface({
   const conversationIssue = readingIssue?.key === readingKey ? readingIssue.message : undefined
   const revealIssue = readingTarget ? (readingIssue?.lifetime.aborted ? undefined : conversationIssue) : target.target.expectedRun.runId
     ? observed?.readIssue ?? observed?.watchIssue : 'The original reading connection is unconfirmed. The message is kept.'
+  // When the parked page owns the same failure, keep the exact member error
+  // and retry there. A usable terminal still has its own inline service notice.
+  const recovery = mode === 'terminal' && !terminalSession && !session && runtimeRecovery && hasIssue
+    ? runtimeRecovery('surface', [...new Set([observed?.watchIssue, observed?.readIssue].filter(Boolean))].join(' · '), refresh) : null
   const revealRequest = useMemberRecordReveal(reveal, ownerKey, readingReady, readingReady ? undefined : revealIssue, conversationIdentity)
   return <LoadedConversationProseScope><div ref={surfaceRef} className="agent-surface mounted-space-agent" aria-label="Original member workface" data-agent-surface-mode={mode}>
-    {hasIssue || (session?.kind === 'agent' && !session.semanticStatus) ? <ServiceWindowNotice
+    {hasIssue && !recovery || (session?.kind === 'agent' && !session.semanticStatus) ? <ServiceWindowNotice
       disclosure={{ scope: key, id: 'member-observation', cause: JSON.stringify([observed?.watchIssue, observed?.readIssue, session?.kind === 'agent' ? session.semanticStatus?.state ?? null : null]), visible }}
       title="Agent observation unconfirmed"
       notice={{ kind: 'indeterminate', notice: {
@@ -273,7 +277,7 @@ export function SpaceMemberWorkface({
         <div className="mounted-space-agent__terminal" hidden={mode !== 'terminal'}><TerminalView session={terminalSession} sessionSource={original.source} readingPlacement={readingPlacement}
           themeId={appearance?.terminalTheme ?? 'graphite'} {...(appearance?.terminalFontSize === undefined ? {} : { fontSize: appearance.terminalFontSize })}
           interactiveResize={interactiveResize} visible={visible && mode === 'terminal'} autoFocus={active && mode === 'terminal'} /></div>
-        : mode === 'terminal' ? runtimeRecovery?.('surface') ?? <FullPageLoadingSurface scope="region" visible={visible}
+        : mode === 'terminal' ? recovery ?? runtimeRecovery?.('surface') ?? <FullPageLoadingSurface scope="region" visible={visible}
           phase={hasIssue ? 'parked' : 'loading'} title={hasIssue ? 'Terminal observation unconfirmed' : 'Reading the original terminal'}
           detail="The original Agent and draft are kept. Conversation reading has its own original source."
           actions={<Button type="button" onClick={() => void refresh()}>Refresh member observation</Button>} /> : null}

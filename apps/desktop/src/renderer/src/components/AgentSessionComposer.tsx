@@ -437,7 +437,7 @@ export function AgentSessionComposer({
   const reportError = useAppStore.getState().reportError
   // Draft editing can stay available before the original Agent is confirmed.
   const submitMode = source && !session
-    ? { canType: true, canSubmit: false, workingTurn: false, placeholder: 'Original Agent is unconfirmed. Your draft and file tools remain available.' }
+    ? { canType: true, canSubmit: false, workingTurn: false, placeholder: 'Write a draft. Sending is unavailable.' }
     : composerSubmitMode(session, disabled || readOnly)
   const completion = useComposerCandidates({ scope: JSON.stringify([draftOwner, sessionId, session?.hostId, workspace?.id, session?.kind === 'agent' ? session.providerId : null, source?.inputReading?.conversation.identity]),
     active: visible && submitMode.canType, config, resourceWorkspace: workspace, runtimeWorkspace, resourceIssue: resource.issue,

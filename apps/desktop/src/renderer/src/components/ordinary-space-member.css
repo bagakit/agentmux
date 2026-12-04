@@ -5,3 +5,4 @@
 .ordinary-space-member__reference summary { cursor: pointer; }
 .ordinary-space-member__reference dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-2) var(--sp-4); }
 .ordinary-space-member__reference dd { margin: 0; overflow-wrap: anywhere; }
+.ordinary-space-member .surface-state__actions .member-new-tab { min-height: 34px; padding-inline: var(--sp-5); }

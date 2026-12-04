@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { readWorkspaceDirectory, sourceFilesDiscoveryNamespace } from '../../lib/source-files-discovery'
 import { api } from '../../lib/api'
-import { useAppStore } from '../../store'
+import { currentCoreSpatialGraph, useAppStore } from '../../store'
+import { originalSpaceWorkspace } from '../../lib/original-space-navigation'
 import {
   createFileExplorerDirLoadScope,
   createFileExplorerDirLoadTracker
@@ -54,7 +55,7 @@ export function useWorkspaceFileTree(workspaceId: string, expanded: ReadonlySet<
   const loadScope = useMemo(() => createFileExplorerDirLoadScope(workspaceId), [workspaceId, rootPath, objectDirectory, resource?.hostId, resource?.path, source, readSources])
   cacheRef.current = dirCache
   const isCurrent = useCallback(() => {
-    const state = useAppStore.getState(), current = state.config?.workspaces.find(value => value.id === workspaceId)
+    const state = useAppStore.getState(), current = originalSpaceWorkspace(state, workspaceId, currentCoreSpatialGraph())
     return (!!objectDirectory || state.sourceFilesInputs.selections[workspaceId] === source && state.sourceFilesInputs.readSources === readSources) &&
       current?.hostId === resource?.hostId && current?.path === resource?.path
   }, [workspaceId, objectDirectory, source, readSources, resource?.hostId, resource?.path])

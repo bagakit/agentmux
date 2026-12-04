@@ -2,7 +2,7 @@ import type { AgentTimelineSnapshot } from '@agentmux/core'
 import { builtInAgentProviderLabel } from '@agentmux/core/provider-id'
 import type { AgentSessionNameMetadata, SessionSnapshot } from '../../../shared/contracts'
 import { assertUnreachableSurface } from './workbench-surface-kinds'
-import { tabDisplayTitle, titleWorkbenchSurface, type AgentNameFacts, type WorkbenchTab } from './workbench-tabs'
+import { sourceRegionProjectionReference, tabDisplayTitle, titleWorkbenchSurface, type AgentNameFacts, type WorkbenchTab } from './workbench-tabs'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 
 function tabSurfaceFallback(tab: WorkbenchTab, sessions: readonly SessionSnapshot[], metadata: Readonly<Record<string, AgentSessionNameMetadata>>, noteName?: string): string {
@@ -20,8 +20,11 @@ function tabSurfaceFallback(tab: WorkbenchTab, sessions: readonly SessionSnapsho
       return surface.title && surface.title !== 'about:blank'
         ? surface.title
         : surface.url === 'about:blank' ? 'New Tab' : surface.url
-    case 'agent':
-      return sessions.find((session) => session.id === surface.sessionId)?.label ?? metadata[surface.sessionId]?.label ?? 'Agent · name unconfirmed'
+    case 'agent': {
+      const sourceId = sourceRegionProjectionReference(surface)?.agentSessionId
+      return sessions.find((session) => session.id === surface.sessionId)?.label ?? metadata[surface.sessionId]?.label ??
+        (sourceId ? `Agent · ${sourceId}` : 'Agent · name unconfirmed')
+    }
     case 'terminal':
       return sessions.find((session) => session.id === surface.sessionId)?.label ?? 'Terminal'
     default:

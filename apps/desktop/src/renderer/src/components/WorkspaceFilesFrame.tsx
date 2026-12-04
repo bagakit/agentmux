@@ -1,3 +1,4 @@
+import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useState, type ComponentProps, type ReactNode } from 'react'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
@@ -46,7 +47,7 @@ export function WorkspaceFilesFrame({ workspace, visible, presentation, title, s
         {directoryFirst ? <strong>{title}</strong> : null}
       </button>
       <span title={contextPath ? displayPath(contextPath, workspace.hostId) : undefined}>{!directoryFirst ? <strong>{title}</strong> : null}{subtitle ? <small>{subtitle}</small> : null}</span>
-      {workspace.hostId !== 'local' ? <em><ThemeObjectHostIcon size={11} /> {workspace.hostId}</em> : null}
+      {workspace.hostId !== 'local' ? <em><ThemeObjectHostIcon size={11} /> {workspace.hostId.startsWith(meshSpaceSourcePrefix) ? 'Mesh' : workspace.hostId}</em> : null}
       <div className="workspace-tool-context__actions">{actions}<div ref={setToolbarTarget} /></div>
     </div>
   const content = <Panel key="content" defaultSize={100 - presentation.fileTreeDefaultSize} minSize={directoryFirst ? 55 : 20}>{children}</Panel>

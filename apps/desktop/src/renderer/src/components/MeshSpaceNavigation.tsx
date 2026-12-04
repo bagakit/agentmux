@@ -85,22 +85,32 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const navId = JSON.stringify(['space:device', device.key])
   const hostId = active && expanded && selected?.route ? selected.id : undefined
   const [attempt, setAttempt] = useState(0)
-  const [indexHostId, setIndexHostId] = useState<string>()
-  const bySpace = Boolean(hostId && indexHostId === hostId)
-  const [read, setRead] = useState<{ hostId: string; folders?: FolderEntry[]; error?: ReadFailure }>()
+  const [read, setRead] = useState<{ hostId: string; folders?: FolderEntry[]; error?: ReadFailure; directoryIssue?: string }>()
   useEffect(() => {
     if (!hostId) return
     const controller = new AbortController()
-    void api.spaceMounts.call(bySpace ? 'meshSpaceIndex' : 'meshFolders', { hostId }, controller.signal).then(folders => {
-      if (!controller.signal.aborted) setRead({ hostId, folders })
+    const { signal } = controller
+    const load = async () => {
+      try {
+        const folders = await api.spaceMounts.call('meshFolders', { hostId }, signal)
+        return { hostId, folders }
+      } catch (cause) {
+        // Only a rejected directory parameter warrants another scoped read.
+        if (signal.aborted || (cause as { code?: string } | null)?.code !== 'INVALID_CONTROL_REQUEST') throw cause
+        const folders = await api.spaceMounts.call('meshSpaceIndex', { hostId }, signal)
+        return { hostId, folders, directoryIssue: describeError(cause) }
+      }
+    }
+    void load().then(result => {
+      if (!signal.aborted) setRead(result)
     }, cause => {
-      if (controller.signal.aborted) return
+      if (signal.aborted) return
       const code = cause?.code
       setRead(previous => ({ ...(previous?.hostId === hostId ? previous : {}), hostId, error: { message: describeError(cause), code } }))
       if (code === 'CONTROL_UNAVAILABLE' || code === 'MESH_LINK_UNAVAILABLE') refresh()
     })
     return () => controller.abort()
-  }, [attempt, hostId, bySpace])
+  }, [attempt, hostId])
 
   const current = hostId && read?.hostId === hostId ? read : undefined
   const folders = current?.folders?.filter(({ resource }) => matchesSpaceQuery(query, context, resource.name, resource.path))
@@ -108,10 +118,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
 
   const singleHost = hostIds.length === 1
   const qualifier = device.qualifier && <small className="device-qualifier" title={device.qualifier}>{device.qualifier}</small>
-  const toggle = () => {
-    setIndexHostId(undefined)
-    setChosen(expanded ? undefined : selected?.id)
-  }
+  const toggle = () => setChosen(expanded ? undefined : selected?.id)
   const status = (path: (typeof paths)[number]) => stale || path.unconfirmed ? 'Unconfirmed' : path.route?.label ?? 'No path'
   const unconfirmed = stale || selected?.unconfirmed
   const published = selected?.name ?? mesh?.label ?? label
@@ -138,7 +145,7 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
       </div> : null}
       {selected.route ? hostId && <MeshFolderList key={hostId} hostId={hostId} deviceLabel={mesh.label} domain={selected.domain} navId={navId}
         folders={folders} empty={current?.folders?.length === 0} readError={current?.error}
-        browse={!bySpace && current?.error?.code === 'INVALID_CONTROL_REQUEST' ? () => { setRead(undefined); setIndexHostId(hostId) } : undefined}
+        directoryIssue={current?.directoryIssue}
         retry={() => { setRead(undefined); setAttempt(value => value + 1) }} retained={retained} />
         : <MeshNotice summary="Details" action={reading ? 'Checking…' : 'Check again'} busy={reading} onClick={refresh}>
           {read?.hostId === selected.id && read.error ? <span>{read.error.message}</span> : null}
@@ -195,9 +202,9 @@ function MeshNotice({ summary, action, label, busy, onClick, children }: {
   </div>
 }
 
-function MeshFolderList({ hostId, deviceLabel, domain, navId, folders, empty, readError, browse, retry, retained }: {
+function MeshFolderList({ hostId, deviceLabel, domain, navId, folders, empty, readError, directoryIssue, retry, retained }: {
   hostId: string; deviceLabel: string; domain: string; navId: string; folders: FolderEntry[] | undefined
-  empty: boolean; readError: ReadFailure | undefined; browse: (() => void) | undefined; retry(): void; retained: Retained
+  empty: boolean; readError: ReadFailure | undefined; directoryIssue: string | undefined; retry(): void; retained: Retained
 }) {
   const [error, setError] = useState<string>()
   const [selected, setSelected] = useState<FolderEntry>()
@@ -234,19 +241,24 @@ function MeshFolderList({ hostId, deviceLabel, domain, navId, folders, empty, re
   }, [selected])
 
   const opened = retained.byHost.get(hostId)
-  const available = folders?.flatMap<FolderEntry>(entry => choices?.entry === entry ? choices.folders : [entry])
+  const available = folders?.flatMap<FolderEntry>(entry => {
+    if (choices?.entry === entry) return choices.folders
+    if (!('zoneId' in entry.target) && opened?.has(spaceMountKey(entry.target.reference))) return []
+    return [entry]
+  })
     .filter(({ target }) => !('zoneId' in target) || !opened?.get(spaceMountKey(target.reference))?.folders.some(
       fact => fact.zoneId === target.zoneId && fact.resource.id === target.workspaceId))
   return <div className="mesh-space-folders" aria-label={`Spaces on ${deviceLabel}`}>
       {error || readError ? <MeshNotice summary={error ? 'Open failed' : 'Read failed'} action={error ? 'Refresh' : 'Retry'}
         label={`Refresh Spaces on ${deviceLabel}`} onClick={() => { setError(undefined); retry() }}>
-        {browse ? <span>The device rejected the directory request. Browse by Space or update AgentMux on that device.</span> : null}
         <span>{domain} · {error ?? readError?.message}</span>
       </MeshNotice> : null}
-      {browse ? <button type="button" className="project-rail-row" onClick={browse} data-space-entry
-        data-space-nav={JSON.stringify([navId, 'index'])} data-space-parent={navId}>
-        <FolderIcon size={14} aria-hidden="true" /><span className="project-rail-row__identity"><strong>Browse by Space</strong></span>
-      </button> : null}
+      {directoryIssue && !readError ? <details className="mesh-space-status mesh-space-origin">
+        <summary>Space list details</summary>
+        <div>Showing saved Spaces. This device declined the directory request.</div>
+        <div>{domain} · {directoryIssue}</div>
+        <button type="button" onClick={retry}>Refresh directory</button>
+      </details> : null}
       {!folders && !readError ? <p className="space-tree-empty" role="status">Reading original Spaces…</p> : null}
       {folders && !folders.length ? <p className="space-tree-empty">{empty ? 'No folder Spaces registered on this device.' : 'No matching folder Spaces.'}</p> : null}
       {available?.map(entry => {
