@@ -2350,3 +2350,170 @@ it.each(['authority', 'pending', 'return', 'filter', 'carrier'])('reopens the or
   for (const [target] of reading.mock.calls) expect(target).toEqual(reading.mock.calls[0]![0])
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
+
+it.each(['opening', 'established'])('retires an ended visible recap carrier without retrying a failed handshake (%s)', async phase => {
+  const f = await fixture({ foreign: true })
+  const reading = vi.mocked(api.spaceMounts.reading)
+  const error = { code: 'SPACE_OBSERVATION_UNAVAILABLE', message: 'The original connection closed.' }
+  if (phase === 'opening') reading.mockImplementationOnce(async (_input, notify) => {
+    notify({ type: 'error', error })
+    throw Object.assign(new Error(error.message), error)
+  })
+  await f.settle(2)
+  const card = () => cardWith('真正远端的独立任务')
+  const recap = () => card().querySelector('.focus-context__recap')?.textContent
+  if (phase === 'opening') {
+    await vi.waitFor(() => expect(card().getAttribute('aria-label')).toContain(error.message))
+    expect(reading).toHaveBeenCalledOnce()
+    await query('no_matching_context')
+    await query('')
+  } else {
+    await vi.waitFor(() => expect(recap()).toContain(foreignRecap))
+    await appendFollowingMessages(f, 2)
+    const [, receive] = reading.mock.calls[0]!
+    await act(async () => receive({ type: 'error', error }))
+    await vi.waitFor(() => expect(reading.mock.calls[0]![2]?.aborted).toBe(true))
+  }
+  await vi.waitFor(() => expect(recap()).toContain(phase === 'opening' ? foreignRecap : 'Following message 1'))
+  expect(reading).toHaveBeenCalledTimes(2)
+  expect(reading.mock.calls[1]![0]).toEqual(reading.mock.calls[0]![0])
+  expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+})
+
+it('opens the original visible recap port only for a real consumer while retaining Session metadata', async () => {
+  const f = await fixture({ foreign: true })
+  const reading = vi.mocked(api.spaceMounts.reading)
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const pages = vi.spyOn(f.d.core, 'readAgentConversation')
+  await query('no_matching_context')
+  await f.settle(0)
+  await vi.waitFor(() => expect(f.member).toHaveBeenCalledOnce())
+  expect(reading).not.toHaveBeenCalled()
+  expect(watches).not.toHaveBeenCalled()
+  expect(pages).not.toHaveBeenCalled()
+  // The timeline can join the same opening even while the card leaves.
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  reading.mockImplementationOnce(async (...args) => {
+    const value = await f.main.api.reading(...args)
+    await pending
+    return value
+  })
+  await query('')
+  await vi.waitFor(() => expect(reading).toHaveBeenCalledOnce())
+  const access = sourceProjectionObservation.value!.contexts.find(row => row.access?.identity.runtimeId === f.d.owner.runtimeId &&
+    row.access.identity.agentSessionId === SID)!.access!
+  const port = access.conversationPort!, ref = access.conversationReference!
+  const other = port.readAgentConversation({ ...ref, limit: 1 })
+  try { await query('no_matching_context'); expect(cards()).toHaveLength(0) } finally { release() }
+  const page = await other
+  expect(pages.mock.calls.map(([input]) => input.limit)).toEqual([1])
+  expect(watches).not.toHaveBeenCalled()
+  expect(reading).toHaveBeenCalledOnce()
+  await expect(port.returnConversationWindow({ ...ref, agentSessionId: 'other-sid', viewId: page.window.id })).rejects.toThrow('another original Agent')
+  expect(reading.mock.calls[0]![2]?.aborted).toBe(false)
+  await port.returnConversationWindow({ ...ref, viewId: page.window.id })
+  expect(f.d.core['conversationReadState']['views'].size).toBe(0)
+  await query('')
+  await vi.waitFor(() => expect(cardWith('真正远端的独立任务').querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap))
+  expect(reading).toHaveBeenCalledTimes(2)
+  expect(watches).toHaveBeenCalledOnce()
+})
+
+it('keeps the current visible recap while the next original native source is still opening', async () => {
+  const f = await fixture({ foreign: true })
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const pages = vi.spyOn(f.d.core, 'readAgentConversation')
+  const recap = () => cardWith('真正远端的独立任务').querySelector('.focus-context__recap')?.textContent
+  await f.settle(2)
+  await vi.waitFor(() => {
+    expect(recap()).toContain(foreignRecap)
+    expect(pages.mock.calls.filter(([input]) => !input.cursor).length).toBeGreaterThanOrEqual(2)
+    expect(f.d.core['conversationReadState']['views'].size).toBe(0)
+  })
+  const history = vi.mocked((f.d.core as unknown as { readSessionHistoryPage(...args: unknown[]): Promise<unknown> }).readSessionHistoryPage)
+  const read = history.getMockImplementation()!
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  history.mockImplementationOnce(async (...args) => { await pending; return read(...args) })
+  const [ref, notify] = watches.mock.calls[0]!, handle = await watches.mock.results[0]!.value
+  await appendFollowingMessages(f, 2)
+  pages.mockClear()
+  try {
+    await act(async () => notify({ ...ref, kind: 'invalidated', sourceHostId: handle.sourceHostId, source: handle.scope.sources[0]! }))
+    await vi.waitFor(() => expect(pages.mock.calls.some(([input]) => input.cursor)).toBe(true))
+    await act(async () => {})
+    expect(recap()).toContain(foreignRecap)
+  } finally { release() }
+  await vi.waitFor(() => expect(recap()).toContain('Following message 1'))
+})
+
+it('keeps the original history entry after a failed opening and retries a visible recap when the independent timeline connects', async () => {
+  const f = await fixture({ foreign: true })
+  const reading = vi.mocked(api.spaceMounts.reading)
+  const failure = new Error('Original conversation reader temporarily unavailable')
+  reading.mockRejectedValueOnce(failure)
+  await f.settle(2)
+  const card = () => cardWith('真正远端的独立任务')
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(card().getAttribute('aria-label')).toContain(failure.message)
+  })
+  const identity = card().dataset.sessionId
+  await act(async () => card().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2, clientX: 20, clientY: 20 })))
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')?.textContent).toContain('Conversation history'))
+  expect(reading).toHaveBeenCalledOnce()
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  const row = await openOriginalRecord()
+  expect(row.textContent).toContain('原远端自己的输入')
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(card().querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap)
+    expect(card().getAttribute('aria-label')).not.toContain(failure.message)
+  })
+  expect(card().dataset.sessionId).toBe(identity)
+  expect(reading).toHaveBeenCalledTimes(2)
+  expect(reading.mock.calls[1]![0]).toEqual(reading.mock.calls[0]![0])
+})
+
+it.each(['ready', 'pending', 'rejected'])('releases the last visible recap carrier and ignores retired openings (%s)', async kind => {
+  const f = await fixture({ foreign: true })
+  const reading = vi.mocked(api.spaceMounts.reading)
+  const name = '真正远端的独立任务'
+  const issue = 'The retired reading did not open'
+  const current = () => sourceProjectionObservation.value!.contexts.find(row =>
+    row.access?.identity.runtimeId === f.d.owner.runtimeId && row.access.identity.agentSessionId === SID)!
+  let resolve!: () => void
+  const pending = new Promise<void>(done => { resolve = done })
+  cleanup.push(resolve)
+  let returned = 0
+  const retired = vi.fn()
+  reading.mockImplementationOnce(async (...args) => {
+    if (kind === 'rejected') { await pending; throw Error(issue) }
+    const value = await f.main.api.reading(...args)
+    returned++
+    if (kind === 'pending') await pending
+    return { ...value, dispose: () => { retired(); return value.dispose() } }
+  })
+  await f.settle(2)
+  await vi.waitFor(() => {
+    expect(reading).toHaveBeenCalledOnce()
+    if (kind !== 'rejected') expect(returned).toBe(1)
+    if (kind === 'ready') expect(cardWith(name).querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap)
+  })
+  const original = current().access!.conversationPort
+  try {
+    await query('no_matching_context')
+    expect(cards()).toHaveLength(0)
+    await vi.waitFor(() => expect(reading.mock.calls[0]![2]?.aborted).toBe(true))
+  } finally { await act(async () => { resolve(); await reading.mock.results[0]!.value.catch(() => {}) }) }
+  if (kind !== 'rejected') await vi.waitFor(() => expect(retired).toHaveBeenCalledOnce())
+  expect(current().access?.issue ?? '').not.toContain(issue)
+  expect(current().access?.conversationPort).toBe(original)
+  await query('')
+  await vi.waitFor(() => {
+    expect(reading).toHaveBeenCalledTimes(2)
+    expect(cardWith(name).querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap)
+  })
+  expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+})
