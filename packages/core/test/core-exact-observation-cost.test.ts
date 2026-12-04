@@ -118,6 +118,102 @@ describe('exact Core status and caller authentication across Hosts', () => {
     } finally { await h.close() }
   })
 
+  it.each([1, 48])('publishes one isolated status per read with %i retained recovery records', async count => {
+    const h = await fixture()
+    try {
+      const original = (await h.store.readMetadata('recipient'))!
+      const continuityOperations: NonNullable<typeof original.continuityOperations> = {}
+      for (let index = 0; index < count; index++) {
+        const operationId = 'original-attempt-' + index
+        continuityOperations[operationId] = { operationId, agentSessionId: original.agentSessionId, trigger: 'standing-maintenance',
+          policy: { ...core.DEFAULT_AGENT_CONTINUITY_POLICY, continuationPrompt: 'Unrelated recovery body '.repeat(128) },
+          previousRun: original.run, kind: 'unavailable', reason: 'prior-attempt', admittedAt: original.createdAt,
+          observedAt: original.updatedAt, rechecks: 0, evidence: { kind: 'agent-session-store' } }
+      }
+      await h.store.compareAndSwap(original, { ...original, continuityOperations })
+      h.clear()
+      let copies = 0
+      const clone = globalThis.structuredClone
+      const track = vi.spyOn(globalThis, 'structuredClone').mockImplementation((value, options) => {
+        if (value && typeof value === 'object' && 'continuityOperations' in value && value.continuityOperations &&
+          Object.hasOwn(value.continuityOperations, 'original-attempt-0')) copies++
+        return clone(value, options)
+      })
+      const first = await h.client.statusAgent('recipient')
+      first.session.continuityOperations!['original-attempt-0']!.policy.continuationPrompt = 'caller edit'
+      first.session.run.runId = 'caller-run'
+      const second = await h.client.statusAgent('recipient')
+      track.mockRestore()
+      expect(second.session.continuityOperations).toEqual(continuityOperations)
+      expect(second.session.run).toEqual(original.run)
+      second.session.continuityOperations!['original-attempt-0']!.previousRun.runId = 'edited'
+      expect(h.client.agentSession('recipient').continuityOperations).toEqual(continuityOperations)
+      expect(h.counts()).toEqual({ metadata: ['recipient', 'recipient'], catalogs: 0, inventories: 0 })
+      // One registry copy and one public projection per read, regardless of retained recovery history.
+      expect(copies).toBe(4)
+    } finally { await h.close() }
+  })
+
+  it('isolates nested Provider and Runtime observations from status readers', async () => {
+    const h = await fixture()
+    try {
+      const source = h.client.providers.get('codex')
+      const catalog = structuredClone(source.catalog)
+      catalog.capabilities.promptExecution = { immediate: 'terminal-submit' }
+      h.client.providers.replace({ ...source, catalog })
+      const nativeService = { revision: 1, owner: { type: 'serving' }, output: { type: 'serving' }, terminalFault: null,
+        input: { phase: { type: 'open' }, unsettledCommands: 0, unsettledRequestBytes: 0, writeBlocked: false,
+          completedInputBytes: 0, currentSize: { cols: 80, rows: 24 }, activeConfirmedBytes: 0 } }
+      h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), nativeService }))
+      const first = await h.client.statusAgent('recipient')
+      first.capabilities.promptExecution!.immediate = 'interrupt-before-input'
+      first.run.nativeService!.input.currentSize!.cols = 1
+      const second = await h.client.statusAgent('recipient')
+      expect([catalog.capabilities.promptExecution.immediate, second.capabilities.promptExecution?.immediate,
+        nativeService.input.currentSize.cols, second.run.nativeService?.input.currentSize?.cols]).toEqual(['terminal-submit', 'terminal-submit', 80, 80])
+    } finally { await h.close() }
+  })
+
+  it('rejects a replaced Run while its status is in flight and follows the new binding on the next read', async () => {
+    const h = await fixture()
+    try {
+      const original = (await h.store.readMetadata('recipient'))!
+      const replacement = { runId: 'replacement-run' }
+      h.inner.kernel.status = vi.fn(async (id: string) => {
+        await h.store.compareAndSwap(original, { ...original, run: replacement, retiredRuns: [...original.retiredRuns, original.run],
+          updatedAt: original.updatedAt + 1 })
+        await h.inner.registry.refresh('recipient')
+        return h.run(id)
+      })
+      await expect(h.client.statusAgent('recipient')).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION_BINDING' })
+      h.inner.kernel.status = vi.fn(async (id: string) => h.run(id))
+      expect(await h.client.statusAgent('recipient')).toMatchObject({ run: replacement, session: { run: replacement } })
+      expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+    } finally { await h.close() }
+  })
+
+  it('keeps the latest same-Run facts across an in-flight status read and preserves the ended Run', async () => {
+    const h = await fixture()
+    try {
+      const original = (await h.store.readMetadata('recipient'))!
+      h.inner.kernel.status = vi.fn(async (id: string) => {
+        await h.store.compareAndSwap(original, { ...original, updatedAt: original.updatedAt + 1,
+          semanticStatus: { state: 'waiting', source: 'native-hook', observedAt: original.updatedAt + 1 } })
+        await h.inner.registry.refresh('recipient')
+        return h.run(id)
+      })
+      const observed = await h.client.statusAgent('recipient')
+      expect(observed.session.semanticStatus?.state).toBe('waiting')
+      expect(observed.observation.semantic).toBe('awaiting-input')
+      h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), state: { type: 'exited', code: 0, signal: null } }))
+      const ended = await h.client.statusAgent('recipient')
+      expect(ended.run).toMatchObject({ ...original.run, state: 'exited', exitCode: 0 })
+      expect(ended.observation).toMatchObject({ process: 'exited', semantic: 'unknown' })
+      expect(ended.session.semanticStatus?.state).toBe('waiting')
+      expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+    } finally { await h.close() }
+  })
+
   it('keeps the original native observer while idle status refreshes only the current binding', async () => {
     const h = await fixture()
     try {
