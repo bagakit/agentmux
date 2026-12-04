@@ -4,18 +4,18 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { updateIconSprite } from '@agentmux/client-ui/icons'
 import { GRAPHITE_THEME } from '@agentmux/client-ui/theme'
 import type { CollaborationEvidence } from '../src/renderer/src/lib/agent-collaboration'
-import type { Node, ReactFlowProps, useStoreApi } from '@xyflow/react'
+import type { ReactFlowProps, useStoreApi } from '@xyflow/react'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { installCollaborationCanvasGeometry } from './helpers/collaboration-canvas-dom'
 import { installCollaborationLayoutLoopback, settleCollaborationCanvas } from './helpers/collaboration-layout-loopback'
-import { AgentCollaborationGraph, type CollaborationSelection } from '../src/renderer/src/components/AgentCollaborationGraph'
+import { AgentCollaborationGraph, type CollaborationSelection, type GraphNode } from '../src/renderer/src/components/AgentCollaborationGraph'
 import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
 import { collaborationAgents, collaborationSubjectKey, type CollaborationAgent, type CollaborationArea, type CollaborationRelation } from '../src/renderer/src/lib/agent-collaboration'
 import { collaborationAgentNode } from '../src/renderer/src/lib/collaboration-presentation'
 import { CollaborationBoundsIndex, collaborationBoundsOverlap } from '../src/renderer/src/lib/collaboration-spatial-index'
 import * as engine from '../src/renderer/src/lib/collaboration-layout-engine'
 import type { CollaborationPulse } from '../src/renderer/src/lib/use-collaboration-reading'
-import { COLLABORATION_ACTIVITY_MS, collaborationAgentGlyph, type CollaborationRecencyStep } from '../src/renderer/src/lib/collaboration-map-presentation'
+import { COLLABORATION_ACTIVITY_MS, collaborationAgentGlyph } from '../src/renderer/src/lib/collaboration-map-presentation'
 import { collaborationVisiblePath } from '../src/renderer/src/lib/collaboration-map-geometry'
 import { agentInformationPreview } from '../src/renderer/src/lib/agent-information-preview'
 import { useAppStore } from '../src/renderer/src/store'
@@ -23,9 +23,10 @@ import { api } from '../src/renderer/src/lib/api'
 import { applyConfigEdit } from '../src/shared/config-edit'
 import { DEFAULT_MOTE_FACE } from '../src/shared/mote-avatars'
 import collaborationCSS from '../src/renderer/src/styles/collaboration.css?inline'
+import { DEFAULT_FOCUS_RECENT_ACTIVITY_HOURS } from '../src/shared/focus-preferences'
 import { focusMapPreset, type FocusMapPreferences } from '../src/shared/focus-map-preferences'
 import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
-const captured = vi.hoisted(() => ({ nodes: [] as Node[], store: null as ReturnType<typeof useStoreApi> | null, cardRenders: [] as string[], moveStart: undefined as ReactFlowProps['onMoveStart'], moveEnd: undefined as ReactFlowProps['onMoveEnd'], onCommit: undefined as (() => void) | undefined }))
+const captured = vi.hoisted(() => ({ nodes: [] as GraphNode[], store: null as ReturnType<typeof useStoreApi> | null, cardRenders: [] as string[], moveStart: undefined as ReactFlowProps['onMoveStart'], moveEnd: undefined as ReactFlowProps['onMoveEnd'], onCommit: undefined as (() => void) | undefined }))
 /** Counts the real route clipping the edge layer performs, with the real result returned. */
 const clips = vi.hoisted(() => ({ count: 0, boundsReads: 0, observed: new WeakSet<object>() }))
 vi.mock('../src/renderer/src/lib/collaboration-map-geometry', async importOriginal => {
@@ -72,6 +73,8 @@ vi.mock('@xyflow/react', async importOriginal => {
 })
 const dom = composerDOM({ agentInformation: true }), select = vi.fn(), open = vi.fn()
 const originalDispatch = engine.handleCollaborationLayoutRequest
+const defaultFocus = { recentActivityHours: DEFAULT_FOCUS_RECENT_ACTIVITY_HOURS }
+function withoutContext({ context: _context, ...catalog }: CollaborationAgent) { return catalog }
 const subject = (id: string) => collaborationSubjectKey({ hostId: 'local', agentSessionId: id })
 function scenario(count = 480) {
   const contexts = Array.from({ length: count }, (_, i) => agentContextForSession(composerSession(`canvas-${i}`), undefined, `Agent ${i}`, undefined, null))
@@ -135,8 +138,8 @@ async function loadedDetourScene() {
     if (path && pathDetour(path, candidate.source, candidate.target)) { chosen = candidate; break }
   }
   expect(chosen, 'The actual placed world must offer a real obstructed route').toBeDefined()
-  const source = captured.nodes.find(node => node.id === chosen!.source.id)!.data.agent as CollaborationAgent
-  const target = captured.nodes.find(node => node.id === chosen!.target.id)!.data.agent as CollaborationAgent
+  const source = renderedAgent(chosen!.source.id).agent
+  const target = renderedAgent(chosen!.target.id).agent
   const originalBoxes = boxes
   scene.relations = [{ id: 'original-obstructed-message', kind: 'communication', source: source.id, target: target.id, evidence: [] }]
   await dom.render(graph(scene))
@@ -158,7 +161,12 @@ function renderedBox(id: string) {
   expect(node).toBeDefined()
   return node!.data.box as engine.CollaborationLayoutBox
 }
-function nodeElement(id: string) { return [...dom.container.querySelectorAll('.react-flow__node')].find(element => element.getAttribute('data-id') === id) }
+function renderedAgent(id: string) {
+  const node = captured.nodes.find(node => node.id === id)
+  if (node?.type !== 'agent') throw Error(`Expected an Agent occurrence at ${id}`)
+  return node.data
+}
+function nodeElement(id: string) { return [...dom.container.querySelectorAll<HTMLElement>('.react-flow__node')].find(element => element.getAttribute('data-id') === id) }
 async function pointAt(id: string) {
   await focusNode(id)
   const mark = nodeElement(id)!.querySelector('.collaboration-agent')!
@@ -188,7 +196,7 @@ async function adaptiveScene(render: (scene: Scene) => ReactNode = graph) {
     { id: 'control', name: 'Unrelated control', kind: 'project', members: [subject('canvas-12')] }]
   scene.relations = Array.from({ length: 11 }, (_, index) => ({ id: 'chain-' + index, kind: 'communication', source: subject('canvas-' + index), target: subject('canvas-' + (index + 1)), evidence: [] }))
   const config = useAppStore.getState().config!
-  useAppStore.setState({ config: { ...config, focus: { ...config.focus, mapMotion: 'on' } } })
+  useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), mapMotion: 'on' } } })
   await loaded(scene, render); await revealWorld()
   const reading = collaborationAgentNode('work', subject('canvas-0')), mark = nodeElement(reading)!.querySelector<HTMLButtonElement>('.collaboration-agent__mark')!
   await act(async () => { mark.focus(); mark.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
@@ -197,7 +205,7 @@ async function adaptiveScene(render: (scene: Scene) => ReactNode = graph) {
   const farthest = [...previous.values()].filter(box => box.kind === 'agent' && box.areaId === JSON.stringify(['area', 'work']) && box.id !== reading)
     .sort((a, b) => centerDistance(b, previous.get(reading)!) - centerDistance(a, previous.get(reading)!) || a.id.localeCompare(b.id))[0]!
   const context = agentContextForSession(composerSession('adaptive-new'), undefined, 'New original member', undefined, null)
-  const fresh = [...collaborationAgents([context]).values()][0]!, farAgent = captured.nodes.find(node => node.id === farthest.id)!.data.agent as CollaborationAgent
+  const fresh = [...collaborationAgents([context]).values()][0]!, farAgent = renderedAgent(farthest.id).agent
   const strong = (id: string, target: CollaborationAgent): CollaborationRelation => ({ id, kind: 'communication', source: fresh.id, target: target.id,
     evidence: Array.from({ length: 32 }, (_, index) => ({ kind: 'communication', id: JSON.stringify(['local', id, index]), subject: fresh.subject!, incarnation: null,
       message: { messageId: id + index, senderSessionId: fresh.sessionId, recipientSessionId: target.sessionId, threadId: id, replyTo: null }, events: [] })) })
@@ -253,7 +261,7 @@ function expectAnchoredVisibleCurve(rawPath: engine.CollaborationPath, curve: Re
   const connection = requests.flatMap(request => request.type === 'route' ? request.connections : request.input.connections).find(connection => connection.id === rawPath.id)!
   expect(connection).toBeDefined()
   // Read the product's own per-node recency step; the endpoint must share it.
-  const glyphOf = (id: string) => { const data = captured.nodes.find(node => node.id === id)!.data as { agent: CollaborationAgent; step: CollaborationRecencyStep }; return collaborationAgentGlyph(data.agent, data.step) }
+  const glyphOf = (id: string) => { const data = renderedAgent(id); return collaborationAgentGlyph(data.agent, data.step) }
   const sourceGlyph = glyphOf(connection.source), targetGlyph = glyphOf(connection.target)
   const projected = curvePoints(collaborationVisiblePath(rawPath, boxes.get(connection.source)!, boxes.get(connection.target)!, 1,
     sourceGlyph.overviewRadius, targetGlyph.overviewRadius, sourceGlyph.pointRadius, targetGlyph.pointRadius))
@@ -299,7 +307,7 @@ function pathDetour(route: engine.CollaborationPath, from: engine.CollaborationL
 }
 function edgeElement(id: string) { return [...dom.container.querySelectorAll<SVGGElement>('.collaboration-connections .react-flow__edge')].find(element => element.dataset.id === id) }
 function selectedRelation(scene: Scene, source: string, target: string, kind: string) {
-  const from = captured.nodes.find(node => node.id === source)!.data.agent as CollaborationAgent, to = captured.nodes.find(node => node.id === target)!.data.agent as CollaborationAgent
+  const from = renderedAgent(source).agent, to = renderedAgent(target).agent
   return scene.relations.find(relation => relation.source === from.id && relation.target === to.id && relation.kind === kind)!
 }
 beforeEach(() => {
@@ -327,7 +335,7 @@ it('uses custom boundary and LOD for actual bodies, ports and summary leases wit
   const nodeId = collaborationAgentNode('area-0', subject('canvas-0')), box = renderedBox(nodeId)
   await viewport(-Math.min(...[...boxes.values()].map(box => box.x)) * .82 + 20, -Math.min(...[...boxes.values()].map(box => box.y)) * .82 + 20, 20000, 20000, .82)
   const camera = captured.store!.getState().transform
-  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, map: profile } } }))
+  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), map: profile } } }))
   expect(captured.store!.getState().transform).toEqual(camera)
   expect(dom.container.querySelector('.collaboration-area__envelope path')?.getAttribute('d')).not.toContain(' Q ')
   expect(nodeElement(nodeId)!.querySelector('.focus-context')).toBeNull()
@@ -341,7 +349,7 @@ it('uses custom boundary and LOD for actual bodies, ports and summary leases wit
   expectVisibleEndpoints()
   const points: FocusMapPreferences = { boundary: 'bezier', levels: focusMapPreset(2).map(level => ({ ...level, form: 'point', information: 'identity' })) }
   const currentCamera = captured.store!.getState().transform
-  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, map: points } } }))
+  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), map: points } } }))
   expect(captured.store!.getState().transform).toEqual(currentCamera)
   const mark = nodeElement(nodeId)!.querySelector<HTMLButtonElement>('.collaboration-agent__dot')!
   expect(mark).not.toBeNull()
@@ -361,7 +369,7 @@ it('opens the original Focus Map settings field from the actual Map HUD', async 
 
 it('admits only real summary-capable tiers, bootstraps original active catalog facts and keeps essential state at distant custom levels', async () => {
   const scene = scenario(4), values = [...scene.agents.values()], visible = vi.fn()
-  scene.agents = new Map(values.map((agent, index) => [agent.id, { ...agent, tier: index < 2 ? 'active' : index === 2 ? 'closed' : 'unknown', ...(index === 1 ? { context: undefined } : {}) }]))
+  scene.agents = new Map(values.map((agent, index) => [agent.id, { ...(index === 1 ? withoutContext(agent) : agent), tier: index < 2 ? 'active' : index === 2 ? 'closed' : 'unknown' }]))
   await loaded(scene)
   await dom.render(graph(scene, null, scene.relations, [], scene.agents, { ready: true, onVisibleAgents: visible }))
   await new Promise(resolve => setTimeout(resolve, 40)); await revealWorld()
@@ -369,7 +377,7 @@ it('admits only real summary-capable tiers, bootstraps original active catalog f
   expect(visible.mock.calls.at(-1)?.[0]).toEqual(values.slice(0, 2).map(agent => agent.id).sort())
   const config = useAppStore.getState().config!
   const status: FocusMapPreferences = { boundary: 'polygon', levels: focusMapPreset(2).map(level => ({ ...level, form: 'compact', information: 'status' })) }
-  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, map: status } } }))
+  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), map: status } } }))
   const id = collaborationAgentNode('area-0', values[0]!.id), box = renderedBox(id)
   await viewport(-box.x * .05 + 20, -box.y * .05 + 20, 600, 400, .05)
   const mark = nodeElement(id)!.querySelector('.collaboration-agent__dot')!
@@ -380,12 +388,13 @@ it('admits only real summary-capable tiers, bootstraps original active catalog f
 
 it('shows cumulative identity, status and summary on the actual shared card while retaining mandatory service information', async () => {
   const scene = scenario(4), first = [...scene.agents.values()][0]!, visible = vi.fn()
-  scene.agents = new Map(scene.agents).set(first.id, { ...first, tier: 'active', context: { ...first.context!, state: 'running', stateLabel: 'Working', bucket: 'working', activitySemantic: 'active', detailKind: undefined, detail: 'Retained original summary', detailIsRecap: true, recap: { text: 'Retained original summary', source: 'Last assistant message', origin: 'timeline' } } })
+  const { detailKind: _detailKind, ...context } = first.context!
+  scene.agents = new Map(scene.agents).set(first.id, { ...first, tier: 'active', context: { ...context, state: 'running', stateLabel: 'Working', bucket: 'working', activitySemantic: 'active', detail: 'Retained original summary', detailIsRecap: true, recap: { text: 'Retained original summary', source: 'Last assistant message', origin: 'timeline' } } })
   const second = [...scene.agents.values()][1]!
   scene.agents.set(second.id, { ...second, tier: 'active', context: { ...second.context!, state: 'waiting', stateLabel: 'Needs you', bucket: 'attention', detailKind: 'service', detail: 'Approval required from the original Run', detailIsRecap: false, recap: null } })
   const config = useAppStore.getState().config!, levels = focusMapPreset(2)
   levels[1] = { ...levels[1]!, information: 'identity' }
-  useAppStore.setState({ config: { ...config, focus: { ...config.focus, map: { boundary: 'bezier', levels } } } })
+  useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), map: { boundary: 'bezier', levels } } } })
   await loaded(scene)
   await dom.render(graph(scene, null, scene.relations, [], scene.agents, { ready: true, onVisibleAgents: visible }))
   await new Promise(resolve => setTimeout(resolve, 40)); await revealWorld()
@@ -402,7 +411,7 @@ it('shows cumulative identity, status and summary on the actual shared card whil
   expect(visible.mock.calls.at(-1)?.[0]).toEqual([])
   for (const information of ['status', 'summary'] as const) {
     const profile: FocusMapPreferences = { boundary: 'bezier', levels: levels.map((level, index) => index === 1 ? { ...level, information } : level) }
-    await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, map: profile } } }))
+    await act(async () => useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), map: profile } } }))
     expect(nodeElement(id)!.querySelector('.focus-context-card')).toBe(card)
     expect(card.querySelector('.focus-context')).toBe(trigger)
     expect(card.querySelector<HTMLElement>('.focus-context__state')!.style.opacity).toBe('1')
@@ -432,7 +441,7 @@ it('overview remount never replays a retained relationship highlight as a new re
 it.each(['pressed', 'released', 'touch'])('does not turn point selection into reading when metadata arrives with the pointer %s', async phase => {
   const scene = scenario(24); await loaded(scene)
   const id = subject('canvas-0'), node = collaborationAgentNode('area-0', id), box = renderedBox(node)
-  const unknown = new Map(scene.agents); unknown.set(id, { ...unknown.get(id)!, context: undefined })
+  const unknown = new Map(scene.agents); unknown.set(id, withoutContext(unknown.get(id)!))
   const request = vi.fn()
   await dom.render(graph(scene, null, scene.relations, [], unknown, { onPreviewAgent: request }))
   await viewport(-box.x * .25 + 20, -box.y * .25 + 20, 520, 300, .25)
@@ -471,7 +480,7 @@ it.each(['pressed', 'released', 'touch'])('does not turn point selection into re
 it('keeps the original point and actual focus through first metadata without replaying keyboard-only reading', async () => {
   const scene = scenario(24); await loaded(scene)
   const id = subject('canvas-0'), node = collaborationAgentNode('area-0', id), box = renderedBox(node)
-  const unknown = new Map(scene.agents); unknown.set(id, { ...unknown.get(id)!, context: undefined })
+  const unknown = new Map(scene.agents); unknown.set(id, withoutContext(unknown.get(id)!))
   await dom.render(graph(scene, null, scene.relations, [], unknown))
   await viewport(-box.x * .25 + 20, -box.y * .25 + 20, 520, 300, .25)
   const point = nodeElement(node)!.querySelector<HTMLButtonElement>('.collaboration-agent__dot')!
@@ -491,7 +500,7 @@ it('keeps the original point and actual focus through first metadata without rep
   await act(async () => point.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })))
   await act(async () => {
     const config = useAppStore.getState().config!
-    useAppStore.setState({ config: { ...config, focus: { ...config.focus, previewTrigger: 'keyboard' } } })
+    useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), previewTrigger: 'keyboard' } } })
   })
   await dom.render(graph(scene, null, scene.relations, [], unknown))
   await act(async () => point.focus())
@@ -577,7 +586,7 @@ it.each([32, 4096])('bounds xyflow node visits across eight pans with three visi
 it('fits the full world from empty space with the keyboard and reuses adopted nodes throughout whole-world zoom', async () => {
   const scene = scenario(48)
   const config = useAppStore.getState().config!
-  useAppStore.setState({ config: { ...config, focus: { recentActivityHours: 48, mapMotion: 'off' } } })
+  useAppStore.setState({ config: { ...config, focus: { ...defaultFocus, mapMotion: 'off' } } })
   await loaded(scene)
   const operations = requests.length
   await viewport(100000, 100000)
@@ -648,12 +657,12 @@ it('rebuilds only one exact offscreen Agent node for metadata without another la
   const [x, y] = captured.store!.getState().transform, before = new Map(captured.nodes.map(node => [node.id, node])), camera = captured.store!.getState().transform
   const distant = captured.nodes.find(node => node.type === 'agent' && !boxIntersects(boxes.get(node.id)!, -x, -y, 650))!
   expect(distant).toBeDefined()
-  const original = distant.data.agent as CollaborationAgent, changed = new Map(scene.agents), bodies = captured.cardRenders.length, operations = requests.length
+  const original = renderedAgent(distant.id).agent, changed = new Map(scene.agents), bodies = captured.cardRenders.length, operations = requests.length
   changed.set(original.id, { ...original, name: 'Updated distant Session', lastActivityAt: 12345 })
   await dom.render(graph(scene, null, scene.relations, [], changed))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)) })
   expect(captured.nodes.filter(node => node !== before.get(node.id)).map(node => node.id)).toEqual([distant.id])
-  expect(captured.nodes.find(node => node.id === distant.id)!.data.agent).toBe(changed.get(original.id))
+  expect(renderedAgent(distant.id).agent).toBe(changed.get(original.id))
   expect(captured.cardRenders).toHaveLength(bodies); expect(requests).toHaveLength(operations)
   expect(captured.store!.getState().transform).toBe(camera)
 })
@@ -889,7 +898,7 @@ it('joins the drawn hull of every Agent tier and clips only the inspected Agent 
     const y = Math.abs(point.y - box.y - Number.parseFloat(body.style.top) - height / 2) - height / 2 + radius
     return Math.hypot(Math.max(x, 0), Math.max(y, 0)) + Math.min(Math.max(x, y), 0) - radius
   }
-  const step = (id: string) => (captured.nodes.find(node => node.id === id)!.data as { step: string }).step
+  const step = (id: string) => renderedAgent(id).step
   const agentNodes = () => captured.nodes.filter(node => node.type === 'agent')
   expect(agentNodes().map(node => step(node.id))).toEqual(['recent', 'recent', 'today', 'today', 'older', 'older', 'recent'])
   let previousGlyphs: { avatar: number; disc: boolean; title: string }[] | undefined
@@ -982,14 +991,14 @@ it('reveals older Executor faces from distant points without changing identity, 
   }
   const config = useAppStore.getState().config!
   const compact = focusMapPreset(2).map(level => ({ ...level, form: 'compact' as const, information: 'identity' as const }))
-  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, map: { boundary: 'polygon', levels: compact } } } }))
+  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), map: { boundary: 'polygon', levels: compact } } } }))
   await viewport(100, 100, 10000, 10000, .24)
   const point = nodeElement(nodes[1]!.id)!.querySelector<HTMLElement>('.collaboration-agent__far-point')!
   expect(point.parentElement).toHaveProperty('className', 'collaboration-agent__avatar')
   expect(point.style.width).toBe(point.style.height)
   expect(Number.parseFloat(point.style.width)).toBeLessThan(Number.parseFloat(nodeElement(nodes[1]!.id)!.querySelector<HTMLElement>('.collaboration-agent__body')!.style.width))
   const levels = focusMapPreset(2).map(level => ({ ...level, form: 'point' as const, information: 'identity' as const }))
-  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, map: { boundary: 'polygon', levels } } } }))
+  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), map: { boundary: 'polygon', levels } } } }))
   await viewport(100, 100, 10000, 10000, .8)
   expect(nodes.slice(1).map(node => nodeElement(node.id)!.querySelector<HTMLElement>('.collaboration-agent__face')!.style.opacity)).toEqual(['1', '1'])
   expect(captured.nodes.map(node => node.data.box)).toEqual(original)
@@ -1098,7 +1107,7 @@ it('queries only nearby geometry while panning summary demand and original route
     const expected = [...new Set(captured.nodes.filter(node => node.type === 'agent').filter(node => {
       const box = node.data.box as engine.CollaborationLayoutBox
       return box.x < first.x - 16 + 300 && box.x + box.width > first.x - 16 && box.y < first.y + 180 && box.y + box.height > first.y
-    }).map(node => node.data.agent.id as string))].sort()
+    }).map(node => node.data.agent.id))].sort()
     expect(expected.length).toBeGreaterThan(0)
     expect(visible.mock.calls.at(-1)?.[0]).toEqual(expected)
   }
@@ -1133,7 +1142,7 @@ it('keeps an original pulse phase through selection and resumes only its elapsed
   const candidate = detour(); expect(candidate).toBeDefined()
   const { connection, x, y } = candidate!, relation = selectedRelation(scene, connection.source, connection.target, connection.kind)
   expect(relation.kind).not.toBe('creation')
-  if (relation.kind === 'creation') throw Error('The original activity stream does not emit creation pulses')
+  if (relation.kind !== 'communication' && relation.kind !== 'supervision') throw Error('Only messages and dispatches produce activity pulses')
   await viewport(-x + 4, -y + 4, 8, 8)
   const clock = vi.spyOn(Date, 'now').mockReturnValue(10000)
   const from = scene.agents.get(relation.source)!, to = scene.agents.get(relation.target)!
@@ -1310,7 +1319,7 @@ it.each(['motion-off', 'hidden', 'teardown'] as const)('does not resurrect an or
       cancelledInCommit = true
       if (intent === 'motion-off') {
         const config = useAppStore.getState().config!
-        useAppStore.setState({ config: { ...config, focus: { ...config.focus, mapMotion: 'off' } } })
+        useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), mapMotion: 'off' } } })
       } else presentation(intent)
     }
     clock.advanceNative(110)
@@ -1361,7 +1370,7 @@ it('presents real adaptive membership with one geometry clock and reclaims a del
     const freshBox = target.get(collaborationAgentNode('work', fresh.id))!
     const internal = added.areas[0]!.members.map(id => collaborationAgentNode('work', id)).filter(id => id !== reading && id !== farthest.id && id !== freshBox.id)
       .map(id => target.get(id)!).sort((a, b) => centerDistance(a, freshBox) - centerDistance(b, freshBox) || a.id.localeCompare(b.id))[0]!
-    const deletedAgent = captured.nodes.find(node => node.id === internal.id)!.data.agent as CollaborationAgent
+    const deletedAgent = renderedAgent(internal.id).agent
     const removed: Scene = { ...added, contexts: added.contexts.filter(context => context.id !== deletedAgent.sessionId),
       agents: new Map([...added.agents].filter(([id]) => id !== deletedAgent.id)), areas: added.areas.map(area => ({ ...area, members: area.members.filter(id => id !== deletedAgent.id) })),
       relations: added.relations.filter(relation => relation.source !== deletedAgent.id && relation.target !== deletedAgent.id) }
@@ -1395,7 +1404,7 @@ it.each(['motion-off', 'gesture', 'filter', 'new-structure'] as const)('lets a l
     expect(centerDistance(middle, after)).toBeGreaterThan(.5)
     if (intent === 'motion-off') {
       const config = useAppStore.getState().config!
-      await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, mapMotion: 'off' } } }))
+      await act(async () => useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), mapMotion: 'off' } } }))
       expect(renderedBox(farthest.id)).toEqual(after)
     } else if (intent === 'filter') {
       await dom.render(graph(added, null, []))
@@ -1662,7 +1671,7 @@ async function readDistantRegion(scene: Scene) {
   expect(label.element.dataset.context).toBe('true')
   expect(label.x).toBeGreaterThanOrEqual(0); expect(label.y).toBeGreaterThanOrEqual(0)
   expect(label.x + label.width).toBeLessThanOrEqual(600); expect(label.y + label.height).toBeLessThanOrEqual(400)
-  return { area, label, camera: [x, y, zoom] }
+  return { area, label, camera: [x, y, zoom] as const }
 }
 
 it('keeps a clamped region label and its Expand action visible after the original world heading folds offscreen', async () => {
@@ -1743,7 +1752,7 @@ it('retains the original empty subtree and its Expand action while its children 
   expect(captured.nodes.some(node => node.id === childId)).toBe(false)
   const folded = regionLabelBounds('empty-parent')
   expect(folded.element.textContent).toContain('0 Agents incl. subspaces')
-  expect(captured.nodes[0]!.data.childCount).toBe(1)
+  expect(captured.nodes[0]).toMatchObject({ type: 'area', data: { childCount: 1 } })
   const expand = folded.element.querySelector<HTMLButtonElement>('[aria-label="Expand Original empty parent"]')!
   expect(expand).not.toBeNull()
   await act(async () => expand.click())
@@ -1835,7 +1844,7 @@ it('reads an exact deep occurrence when its original large parent heading is cli
     { id: 'middle', name: 'Original middle terrain', kind: 'category', parentId: 'root', members: [] },
     ...scene.areas.map(area => ({ ...area, parentId: 'middle' }))]
   const config = useAppStore.getState().config!
-  useAppStore.setState({ config: { ...config, focus: { ...config.focus, mapMotion: 'off' } } })
+  useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), mapMotion: 'off' } } })
   await loaded(scene)
   await dom.render(graph(scene, null, scene.relations, [], scene.agents, { ready: true, locate: { token: {}, agentId: activeId } }))
   const targetId = collaborationAgentNode('area-3', activeId), target = renderedBox(targetId)
@@ -1865,7 +1874,7 @@ it('reads a real folded descendant summary through its large parent heading with
     { id: 'middle', name: 'Original middle', kind: 'category', parentId: 'root', members: [] },
     ...children.map(area => ({ ...area, parentId: 'middle' }))]
   const config = useAppStore.getState().config!
-  useAppStore.setState({ config: { ...config, focus: { ...config.focus, mapMotion: 'off' } } })
+  useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), mapMotion: 'off' } } })
   await loaded(scene)
   await dom.render(graph(scene, null, scene.relations, [], scene.agents, { ready: true, locate: { token: {}, agentId: subject('canvas-0') } }))
   await settleCollaborationCanvas(() => expect(captured.store!.getState().transform[2]).toBe(1))
@@ -2146,10 +2155,10 @@ it('holds name placement through an animated keyboard move and places once it re
   await viewport(x, y, 600, 400, zoom)
   const placed = regionLabelBounds('area-0')
   const config = useAppStore.getState().config!
-  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, mapMotion: 'on' } } }))
+  await act(async () => useAppStore.setState({ config: { ...config, focus: { ...(config.focus ?? defaultFocus), mapMotion: 'on' } } }))
   const panZoom = captured.store!.getState().panZoom!
-  let finish: ((value: boolean) => void) | undefined
-  vi.spyOn(panZoom, 'setViewport').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  let finish: (() => void) | undefined
+  vi.spyOn(panZoom, 'setViewport').mockImplementation(() => new Promise(resolve => { finish = () => resolve(undefined) }))
   const canvas = dom.container.querySelector<HTMLElement>('.collaboration-canvas')!
   await act(async () => { canvas.focus(); canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })) })
   expect(finish).toBeDefined(); expect(cameraMoving()).toBe(true)
@@ -2159,7 +2168,7 @@ it('holds name placement through an animated keyboard move and places once it re
     const label = regionLabelBounds('area-0'), [dx = 0] = (label.element.style.translate || '0px 0px').split(' ').map(Number.parseFloat)
     expect(label.x).toBe(placed.x); expect(label.x + dx).toBeCloseTo(placed.x + step, 6)
   }
-  await act(async () => finish!(true))
+  await act(async () => finish!())
   expect(cameraMoving()).toBe(false)
   await settleCollaborationCanvas(() => {
     const label = regionLabelBounds('area-0')
@@ -2325,11 +2334,11 @@ it('keeps every selected original relation emphasized when an explicitly folded 
 
 
 it('adopts parent-relative positions when a local resize expands the original area toward the left', async () => {
-  const initial = scenario(24), agents = new Map([...initial.agents].map(([id, agent]) => [id, { ...agent, tier: 'idle' as const }]))
+  const initial = scenario(24), agents = new Map<string, CollaborationAgent>([...initial.agents].map(([id, agent]) => [id, { ...agent, tier: 'idle' }]))
   const scene = { ...initial, agents }; await loaded(scene)
   const areaId = JSON.stringify(['area', 'area-0']), area = renderedBox(areaId)
   const members = captured.nodes.filter(node => node.type === 'agent' && node.parentId === areaId).sort((a, b) => renderedBox(a.id).x - renderedBox(b.id).x)
-  const reading = members[0]!, agent = reading.data.agent as CollaborationAgent
+  const reading = members[0]!, agent = renderedAgent(reading.id).agent
   await pointAt(reading.id)
   const changed = new Map(agents); changed.set(agent.id, { ...agent, tier: 'active' })
   await dom.render(graph(scene, null, scene.relations, [], changed))
@@ -2351,7 +2360,7 @@ it('rebuilds the real envelope when current members change inside identical encl
   vi.mocked(engine.handleCollaborationLayoutRequest).mockImplementation(async (request, publish) => {
     if (request.type === 'route') throw Error('This geometry-only scene has no connections')
     const area = request.input.areas[0]!, points = [[0, 0], [600, 0], [0, 600], [400, 400]]
-    publish({ id: request.id, type: 'boxes', retainedPaths: request.type === 'reconcile' ? [] : undefined, boxes: [
+    publish({ id: request.id, type: 'boxes', ...(request.type === 'reconcile' ? { retainedPaths: [] } : {}), boxes: [
       { id: area.id, areaId: area.id, kind: 'area', folded: false, x: -24, y: -104, width: 672, height: 752, heading: { x: 24, y: 24, width: 184, height: 40 } },
       ...request.input.nodes.map((node, index) => ({ ...node, kind: 'agent' as const, folded: false, x: points[index]![0]!, y: points[index]![1]! }))
     ] })
@@ -2782,7 +2791,7 @@ it('keeps creation category, original direction and recorded phase distinct thro
     { id: 'reverse-message', kind: 'communication', source: subject('canvas-1'), target: creator, evidence: [] },
     { id: 'dispatch', kind: 'supervision', source: creator, target: subject('canvas-1'), evidence: [] }]
   const pending = scene.agents.get(subject('canvas-2'))!
-  scene.agents.set(pending.id, { ...pending, name: 'Agent 2', context: undefined, tier: 'unknown' })
+  scene.agents.set(pending.id, { ...withoutContext(pending), name: 'Agent 2', tier: 'unknown' })
   await loaded(scene); await revealWorld()
   const originalGeometry = structuredClone([...boxes]), originalRequests = requests.length
   const edges = () => [...dom.container.querySelectorAll<SVGGElement>('.collaboration-connections .react-flow__edge')]
