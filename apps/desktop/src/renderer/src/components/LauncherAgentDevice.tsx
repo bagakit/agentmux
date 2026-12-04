@@ -18,10 +18,11 @@ const CloseIcon = semanticIconComponent('action.close')
 const NO_WORKSPACES: WorkspaceRecord[] = []
 
 /** One compact entry for every direction, editing the original unstarted Launcher only. */
-export function LauncherAgentDevice({ hosts, workspace, agentWorkspace, explicitAgentWorkspaceId, sourceExecution, disabled, active, onSelect, onPreparingChange, onEditArrangement }: {
+export function LauncherAgentDevice({ hosts, workspace, agentWorkspace, explicitAgentWorkspaceId, sourceExecution, projectDeviceName, disabled, active, onSelect, onPreparingChange, onEditArrangement }: {
   hosts: HostConfig[]; workspace: WorkspaceRecord | undefined; agentWorkspace: WorkspaceRecord | undefined
   explicitAgentWorkspaceId: string | undefined; disabled: boolean; active: boolean
   sourceExecution?: LauncherSourceExecution | undefined
+  projectDeviceName?: string | undefined
   onSelect(selection: LauncherExecutionSelection): boolean
   onPreparingChange(pending: boolean): void
   onEditArrangement?: (() => void) | undefined
@@ -61,7 +62,7 @@ export function LauncherAgentDevice({ hosts, workspace, agentWorkspace, explicit
     isScratchWorkspaceId(workspace.id) ? workReferenceHostId(hosts) : workspace.hostId)
   const target = sourceExecution?.kind === 'source-coordinator' ? sourceExecution.coordinator : sourceExecution?.agentTarget
   const agentLabel = sourceExecution?.kind === 'source-coordinator' ? workHostLabel(hosts, sourceExecution.coordinator.hostId) : target ? target.hostId === 'local' && target.runtimeId === sourceExecution?.target.reference.runtimeId
-    ? workHostLabel(hosts, workspace.hostId) : workHostLabel(hosts, target.hostId) : workHostLabel(hosts, placement.agentHostId)
+    ? projectDeviceName ? 'Same as project' : workHostLabel(hosts, workspace.hostId) : workHostLabel(hosts, target.hostId) : workHostLabel(hosts, placement.agentHostId)
   if (isScratchWorkspaceId(workspace.id)) return <span className="launcher-work-arrangement" title="This context keeps its original project and Agent. Split tools require registered project folders.">
     <ModeIcon size={12} /><span>{agentWorkModeLabel(placement.mode)}</span>{onEditArrangement ? <button className="agent-work-text-action" type="button" onClick={onEditArrangement}>Remote work</button> : null}
   </span>

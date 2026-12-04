@@ -18,6 +18,7 @@ export type SpaceMountView = {
   selection: { tabId: string; regionId: string; groupId: string } | null
 }
 export type SpaceMountResources = {
+  workspaceIssue?: string
   hostId: string; runtimeId: string; workspaces: import('@agentmux/core').AgentMuxRpcWorkspace[]
 }
 export type OriginalFolderSpace = {

@@ -1,9 +1,10 @@
-import { useOriginalFolderLabels } from '../lib/use-original-folder-labels'
+import { currentFolder, folderGroups, folderKey, readFolderDirectory } from '../lib/use-original-folder-labels'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useState, type ReactNode } from 'react'
 import { matchesSpaceQuery } from '../lib/space-tree-navigation'
 import type { SpaceDevice } from './space-device-directory'
 import { useSettingsObservationActive } from './settings/SettingsObservation'
+import { acceptsMountedSnapshot } from '../lib/space-mount-view'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { originalFolderSpaces, type OriginalFolderSpace, type OriginalFolderIndexEntry } from '../../../shared/space-mount'
 import { api } from '../lib/api'
@@ -50,12 +51,22 @@ export function useSpaceMesh(visible: boolean) {
     })
     return () => controller.abort()
   }, [active, attempt])
+  // Only publish names from the signed directory already in view. A display label is never a route.
+  useEffect(() => {
+    if (!observation) return
+    const meshSourceNames = new Map<string, string>()
+    for (const device of observation.devices) for (const path of device.paths) {
+      if (path.name) meshSourceNames.set(path.id, path.name)
+    }
+    useAppStore.setState({ meshSourceNames })
+  }, [observation])
   const issue = error ?? observation?.directory.issues?.[0] ?? observation?.directory.domains.find(item => item.issue)?.issue
   return { active, devices: observation?.devices, hasDomains: Boolean(observation?.directory.domains.length), issue, stale: Boolean(error), reading, refresh }
 }
 
 type Observation = ReturnType<typeof useSpaceMesh>
 type FolderEntry = OriginalFolderSpace | OriginalFolderIndexEntry
+const isBound = (entry: FolderEntry): entry is OriginalFolderSpace => 'zoneId' in entry.target
 type ReadFailure = { message: string; code?: string }
 type Retained = ReturnType<typeof useSourceFolderNavigation>
 
@@ -117,17 +128,79 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
   const folders = current?.folders?.filter(({ resource }) => matchesSpaceQuery(query, context, resource.name, resource.path))
   const [choices, setChoices] = useState<{ entry: FolderEntry; folders: OriginalFolderSpace[] }>()
   const entries = folders?.flatMap<FolderEntry>(entry => choices?.entry === entry ? choices.folders : [entry])
-  const labels = useOriginalFolderLabels(entries)
+  const [request, selectFolder] = useState<{ entry: FolderEntry; retained?: boolean; exact?: boolean }>()
+  const [options, setOptions] = useState<{ folders: OriginalFolderSpace[]; issue?: string | undefined }>()
+  const [openError, setOpenError] = useState<string>()
+  useEffect(() => {
+    if (!request || !active) return
+    const { entry, retained: saved } = request
+    const original = useAppStore.getState(), controller = new AbortController()
+    const { signal } = controller
+    const { reference, hostId } = entry.target
+    const current = () => {
+      const store = useAppStore.getState()
+      return !signal.aborted && store.activeWorkspaceId === original.activeWorkspaceId &&
+        store.workbenchSpaceSelection === original.workbenchSpaceSelection && store.mainSurface === original.mainSurface
+    }
+    const open = async () => {
+      setOpenError(undefined)
+      setOptions(undefined)
+      const snapshot = await api.spaceMounts.call('snapshot', { hostId, reference }, signal)
+      if (!current()) return
+      const { space, zones, bindings } = snapshot.scope
+      if (!space || !acceptsMountedSnapshot(entry.target, snapshot)) {
+        throw new Error('The original Space changed. Refresh this device’s Spaces.')
+      }
+      const bound = originalFolderSpaces(hostId, reference.runtimeId, { spaces: [space], zones, bindings })
+      const target = entry.target
+      const matches = isBound(entry) ? bound.filter(folder => folderKey(folder) === folderKey(entry)) : bound
+      if (!matches.length || 'zoneId' in target && !matches.some(f => f.target.zoneId === target.zoneId && f.target.workspaceId === target.workspaceId)) {
+        throw new Error('No matching folder is bound to this Space. Refresh this device’s Spaces.')
+      }
+      if (!('zoneId' in target)) setChoices({ entry, folders: matches })
+      if (folderGroups(matches).length > 1) return
+      const directory = !request.exact && matches.length > 1 ? await readFolderDirectory(matches[0]!.target, signal) : undefined
+      if (!current()) return
+      const folder = request.exact && 'zoneId' in target
+        ? matches.find(f => f.target.zoneId === target.zoneId && f.target.workspaceId === target.workspaceId)
+        : currentFolder(matches, directory)
+      if (!folder) {
+        setOptions({ folders: matches, issue: directory?.issue })
+        return
+      }
+      const store = useAppStore.getState()
+      store.observeSpaceMount(folder.target, { snapshot, reading: false })
+      store.openOriginalSpaceLocation(folder)
+    }
+    void open().catch(cause => {
+      if (!current()) return
+      setOpenError(describeError(cause))
+      if (saved && isBound(entry)) {
+        try { useAppStore.getState().openOriginalSpaceLocation(entry) } catch (error) { setOpenError(describeError(error)) }
+      }
+    }).finally(() => { if (!signal.aborted) selectFolder(undefined) })
+    return () => controller.abort()
+  }, [request, active])
+  useEffect(() => { if (!active) selectFolder(undefined) }, [active])
   if (!matches && !folders?.length) return null
 
   const singleHost = hostIds.length === 1
   const qualifier = device.qualifier && <small className="device-qualifier" title={device.qualifier}>{device.qualifier}</small>
-  const toggle = () => setChosen(expanded ? undefined : selected?.id)
+  const changePath = (id: string | undefined) => {
+    selectFolder(undefined)
+    setOptions(undefined)
+    setOpenError(undefined)
+    setChosen(id)
+  }
+  const toggle = () => changePath(expanded ? undefined : selected?.id)
   const status = (path: (typeof paths)[number]) => stale || path.unconfirmed ? 'Unconfirmed' : path.route?.label ?? 'No path'
   const unconfirmed = stale || selected?.unconfirmed
   const published = selected?.name ?? mesh?.label ?? label
   const originalFolders = opened.length ? <div className="mesh-space-folders" aria-label="Opened Mesh Spaces">
-    {opened.map(source => <SourceFolderNavigation key={source} navigation={retained} hostId={source} labels={hostId === source ? labels : undefined} parentId={navId} context={context} />)}
+    {opened.map(source => <SourceFolderNavigation key={source} navigation={retained} hostId={source} onOpen={folder => {
+      if (active && paths.some(path => path.id === source && path.route)) selectFolder({ entry: folder, retained: true })
+      else useAppStore.getState().openOriginalSpaceLocation(folder)
+    }} parentId={navId} context={context} />)}
   </div> : null
   const routeLabel = selected ? status(selected) : ''
   const browse = selected && mesh ? <MeshBrowseButton merged={singleHost} label={label} published={published}
@@ -145,10 +218,10 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
       {paths.length > 1 ? <div className="mesh-space-paths" role="group" aria-label={`Mesh paths to ${label}`}>
         {paths.map(path => <button key={path.id} type="button" aria-pressed={path.id === selected.id}
           title={path.domain + ' · ' + status(path)}
-          onClick={() => setChosen(path.id)}>{path.id === selected.id ? <SelectedIcon size={11} aria-hidden="true" /> : null}{path.domain}</button>)}
+          onClick={() => changePath(path.id)}>{path.id === selected.id ? <SelectedIcon size={11} aria-hidden="true" /> : null}{path.domain}</button>)}
       </div> : null}
       {selected.route ? hostId && <MeshFolderList key={hostId} hostId={hostId} deviceLabel={mesh.label} domain={selected.domain} navId={navId}
-        folders={entries} labels={labels} setChoices={setChoices} empty={current?.folders?.length === 0} readError={current?.error}
+        folders={entries} selected={request?.entry} chooseFolder={entry => selectFolder({ entry })} empty={current?.folders?.length === 0} readError={current?.error}
         directoryIssue={current?.directoryIssue}
         retry={() => { setRead(undefined); setAttempt(value => value + 1) }} retained={retained} />
         : <MeshNotice summary="Details" action={reading ? 'Checking…' : 'Check again'} busy={reading} onClick={refresh}>
@@ -164,6 +237,13 @@ export function SpaceDeviceSection({ device, observation, retained, query, match
     {singleHost ? qualifier : null}
     {meshEntry}
     {opened.length && !mesh ? <small className="mesh-saved-status">Saved Spaces · Path unconfirmed</small> : null}
+    {openError ? <MeshNotice summary="Open failed" action="Refresh" onClick={() => { setOpenError(undefined); setAttempt(n => n + 1) }}>{openError}</MeshNotice> : null}
+    {options ? <div className="original-folder-choices" aria-label="Choose workspace">
+      <span>{options.issue ?? 'Choose a workspace for this folder.'}</span>
+      {options.folders.map(folder => <button key={folder.target.zoneId} title={folder.resource.path + '\n' + folder.target.zoneId}
+        onClick={() => selectFolder({ entry: folder, exact: true })}>{folder.resource.branch || folder.resource.name} · {folder.resource.id}</button>)}
+      <button onClick={() => selectFolder({ entry: options.folders[0]! })}>Check again</button>
+    </div> : null}
     {originalFolders}
   </>
   return <div className="space-device host-folders" data-space-device={device.key} data-device-runtime={device.runtimeId}>
@@ -206,52 +286,26 @@ function MeshNotice({ summary, action, label, busy, onClick, children }: {
   </div>
 }
 
-function MeshFolderList({ hostId, deviceLabel, domain, navId, folders, labels, setChoices, empty, readError, directoryIssue, retry, retained }: {
+function MeshFolderList({ hostId, deviceLabel, domain, navId, folders, selected, chooseFolder, empty, readError, directoryIssue, retry, retained }: {
   hostId: string; deviceLabel: string; domain: string; navId: string; folders: FolderEntry[] | undefined
-  labels: ReturnType<typeof useOriginalFolderLabels>
-  setChoices(value: { entry: FolderEntry; folders: OriginalFolderSpace[] }): void
+  selected: FolderEntry | undefined; chooseFolder(folder: FolderEntry): void
   empty: boolean; readError: ReadFailure | undefined; directoryIssue: string | undefined; retry(): void; retained: Retained
 }) {
-  const [error, setError] = useState<string>()
-  const [selected, setSelected] = useState<FolderEntry>()
-  useEffect(() => {
-    if (!selected) return
-    const entry = selected.target
-    const original = useAppStore.getState()
-    const controller = new AbortController()
-    setError(undefined)
-    void api.spaceMounts.call('snapshot', { hostId: entry.hostId, reference: entry.reference }, controller.signal).then(snapshot => {
-      if (controller.signal.aborted) return
-      const { space, zones, bindings } = snapshot.scope
-      if (!space || space.spaceId !== entry.reference.spaceId || snapshot.reference.runtimeId !== entry.reference.runtimeId) {
-        throw new Error('The original Space changed. Refresh this device’s Spaces.')
-      }
-      const bound = originalFolderSpaces(hostId, entry.reference.runtimeId, { spaces: [space], zones, bindings })
-      const matches = 'zoneId' in entry
-        ? bound.filter(folder => folder.target.zoneId === entry.zoneId && folder.target.workspaceId === entry.workspaceId)
-        : bound
-      if (!matches.length) throw new Error('No matching folder is bound to this Space. Refresh this device’s Spaces.')
-      if (!('zoneId' in entry)) setChoices({ entry: selected, folders: matches })
-      if (matches.length > 1) return
-      const { target, resource } = matches[0]!
-      const store = useAppStore.getState()
-      if (store.activeWorkspaceId !== original.activeWorkspaceId || store.workbenchSpaceSelection !== original.workbenchSpaceSelection ||
-          store.mainSurface !== original.mainSurface) return
-      store.observeSpaceMount(target, { snapshot, reading: false })
-      store.openOriginalSpaceLocation({ target, resource })
-    }).catch(cause => { if (!controller.signal.aborted) setError(describeError(cause)) }).finally(() => {
-      if (!controller.signal.aborted) setSelected(undefined)
-    })
-    return () => controller.abort()
-  }, [selected])
-
   const opened = retained.byHost.get(hostId)
-  const available = folders?.filter(({ target }) => !('zoneId' in target) || !opened?.get(spaceMountKey(target.reference))?.folders.some(
-      fact => fact.zoneId === target.zoneId && fact.resource.id === target.workspaceId))
+  const seen = new Set<string>()
+  const available = folders?.filter(folder => {
+    const { target, resource } = folder
+    if (!isBound(folder)) return true
+    const key = folderKey(folder)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return !opened?.get(spaceMountKey(target.reference))?.folders.some(fact =>
+      fact.resource.path === resource.path && fact.resource.hostId === folder.resource.hostId)
+  })
   return <div className="mesh-space-folders" aria-label={`Spaces on ${deviceLabel}`}>
-      {error || readError ? <MeshNotice summary={error ? 'Open failed' : 'Read failed'} action={error ? 'Refresh' : 'Retry'}
-        label={`Refresh Spaces on ${deviceLabel}`} onClick={() => { setError(undefined); retry() }}>
-        <span>{domain} · {error ?? readError?.message}</span>
+      {readError ? <MeshNotice summary="Read failed" action="Retry"
+        label={`Refresh Spaces on ${deviceLabel}`} onClick={retry}>
+        <span>{domain} · {readError.message}</span>
       </MeshNotice> : null}
       {directoryIssue && !readError ? <details className="mesh-space-status mesh-space-origin">
         <summary>Space list details</summary>
@@ -263,12 +317,11 @@ function MeshFolderList({ hostId, deviceLabel, domain, navId, folders, labels, s
       {folders && !folders.length ? <p className="space-tree-empty">{empty ? 'No folder Spaces registered on this device.' : 'No matching folder Spaces.'}</p> : null}
       {available?.map(entry => {
         const { target, resource } = entry
-        const label = 'zoneId' in target ? labels.get(target.zoneId) : undefined
         const choose = !('zoneId' in target) && opened?.has(spaceMountKey(target.reference))
         const key = JSON.stringify([target.reference.spaceId, 'zoneId' in target ? target.zoneId : null])
         return <button key={key} type="button" data-space-entry data-space-nav={JSON.stringify([navId, key])} data-space-parent={navId}
-          className="project-rail-row" aria-busy={selected === entry || undefined} title={label?.detail ?? resource.path} onClick={() => setSelected(entry)}>
-          <FolderIcon size={14} aria-hidden="true"/><span className="project-rail-row__identity"><strong>{label ? label.text + ' · ' : null}{choose ? 'Choose workspace…' : resource.name}</strong><small>{resource.path}</small></span>
+          className="project-rail-row" aria-busy={selected === entry || undefined} title={resource.path} onClick={() => chooseFolder(entry)}>
+          <FolderIcon size={14} aria-hidden="true"/><span className="project-rail-row__identity"><strong>{choose ? 'Choose workspace…' : resource.name}</strong><small>{resource.path}</small></span>
         </button>
       })}
     </div>

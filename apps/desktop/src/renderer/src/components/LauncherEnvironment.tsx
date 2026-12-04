@@ -8,19 +8,22 @@ import { useHostConnectionHint } from './HostConnectionTooltip'
 import { HostIcon } from './HostBadge'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 
+const MeshIcon = semanticIconComponent('object.network')
 const ThemeObjectFolderIcon = semanticIconComponent('object.folder')
 
 
 /** The project and its device come from the Space entry; the start page only reads them. */
-export function LauncherEnvironment({ workspace, host, check, displayPath, executionControl }: {
+export function LauncherEnvironment({ workspace, host, check, displayPath, executionControl, projectDeviceName }: {
   workspace: WorkspaceRecord | undefined
   host: HostConfig | undefined
   check: HostCheckState | undefined
   displayPath: string
+  projectDeviceName?: string | undefined
   executionControl?: ReactNode
 }) {
   const identity = hostIdentityProjection(workspace?.hostId, host)
-  const connection = useHostConnectionHint(identity.id, identity.label)
+  const label = projectDeviceName ?? identity.label
+  const connection = useHostConnectionHint(identity.id, label)
   const path = workspace?.path && workspace.path !== displayPath ? workspace.path : displayPath
   // The home affordance belongs to the Space device entry, not to this read-only label.
   const channel = connection.detail.split('\n').filter(line => !line.startsWith('~ opens')).join('\n')
@@ -33,8 +36,8 @@ export function LauncherEnvironment({ workspace, host, check, displayPath, execu
       <div className="launcher-environment__title">
         <ThemeObjectFolderIcon size={20} /><h2 title={name}>{name}</h2>
         <span className="launcher-environment__device" tabIndex={0} data-host-id={identity.id ?? ''} data-host-kind={identity.kind}
-          aria-label={`Device: ${identity.label}`} {...tooltip.props}>
-          <HostIcon kind={identity.kind} size={12} /><span>{identity.label}</span>
+          aria-label={`Device: ${label}`} {...tooltip.props}>
+          {projectDeviceName ? <MeshIcon size={12} /> : <HostIcon kind={identity.kind} size={12} />}<span>{label}</span>
         </span>
       </div>
       <span className="launcher-environment__path" title={displayPath || undefined}>{displayPath || 'No working directory selected'}</span>

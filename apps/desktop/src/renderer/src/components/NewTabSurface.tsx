@@ -250,6 +250,7 @@ export function NewTabSurface({
     return originalSpaceWorkspace(projectScopedLauncher ? { ...state, workbenchSpaceSelection: null } : state,
       resolvedWorkspaceId, currentCoreSpatialGraph())
   }, [projectScopedLauncher, resolvedWorkspaceId, config, sourceInputs, implicitSourceObservation, rawSourceUnknown])
+  const projectDeviceName = useAppStore(state => sourceMode && workspace ? state.meshSourceNames.get(workspace.hostId) : undefined)
   const host = workspace ? config?.hosts.find((candidate) => candidate.id === workspace.hostId) : undefined
   const explicitAgentWorkspaceId = focusArrangement?.agentWorkspaceId ?? agentTarget?.agentWorkspaceId ?? undefined
   const splitExecution = explicitAgentWorkspaceId !== undefined
@@ -631,10 +632,12 @@ export function NewTabSurface({
   } }} actions={sourceMode || agentWorkspace ? <Button type="button" disabled={detecting}
     onClick={() => sourceMode ? sourceLauncher.refresh() : agentWorkspace && void checkAgents(agentWorkspace.hostId)}>{detecting ? 'Checking…' : 'Check again'}</Button> : undefined} />
 
+  const useAgentField = compact || (sourceMode && executors.filter(item => item.detection?.state !== 'missing' &&
+    (item.source !== 'provider-default' || item.detection?.state === 'ready' || item.id === displayedExecutorId)).length > 5)
   const executorPicker = allowedExecutorIds && confirmedEmptyExecutors
     ? <p role="status">No allowed Executor is configured on this Host. Review the Derived Action’s range or choose another Agent location.</p>
     : <AgentExecutorPicker executors={executors} selected={selectedExecutor?.id ?? null}
-    {...(compact ? { presentation: 'field' as const, label: 'Agent configuration', unsetLabel: 'Choose Agent' } : { presentation: 'catalog' as const })}
+    {...(useAgentField ? { presentation: 'field' as const, ...(sourceMode ? { appearance: 'compact' as const } : {}), label: 'Agent configuration', unsetLabel: 'Choose Agent' } : { presentation: 'catalog' as const })}
     active={visible && presentationActive} onSelect={chooseExecutor}
     onConfigure={usesHostInventory && agentWorkspace && settings ? () => settings.openHostExecutors
       ? settings.openHostExecutors(agentWorkspace.hostId) : settings.openHost(agentWorkspace.hostId) : undefined} />
@@ -642,8 +645,8 @@ export function NewTabSurface({
     <SurfaceState ref={surfaceRef} className="launch-surface" data-agent-section={sections.agents} data-motion-active={motionActive}
       data-density={compact ? 'compact' : 'normal'} data-short={regionHeight !== null && regionHeight < 240 || undefined}
       style={{ '--launcher-hero': `url("${launcherHero}")`, ...(regionHeight === null ? {} : { '--launcher-region-height': `${regionHeight}px` }) } as CSSProperties} body={<>
-      <LauncherEnvironment workspace={workspace} host={host} check={hostCheck} displayPath={displayPath}
-        executionControl={workspace && sections.agents === 'expanded' ? <LauncherAgentDevice key={launcherId} hosts={config?.hosts ?? []} workspace={workspace} agentWorkspace={agentWorkspace}
+      <LauncherEnvironment workspace={workspace} projectDeviceName={projectDeviceName} host={host} check={hostCheck} displayPath={displayPath}
+        executionControl={workspace && sections.agents === 'expanded' ? <LauncherAgentDevice key={launcherId} projectDeviceName={projectDeviceName} hosts={config?.hosts ?? []} workspace={workspace} agentWorkspace={agentWorkspace}
           explicitAgentWorkspaceId={explicitAgentWorkspaceId} sourceExecution={sourceExecution} disabled={busyKind !== null} active={motionActive}
           onSelect={chooseArrangement} onPreparingChange={setExecutionPreparing}
           onEditArrangement={settings ? () => settings.open('remote-execution') : undefined} /> : undefined} />
@@ -688,7 +691,7 @@ export function NewTabSurface({
       {sections.agents !== 'hidden' ? <div className="launcher-agents-head">
         {sections.agents === 'collapsed' ? <button type="button" className="launcher-agent-entry" aria-label="Expand Agents" onClick={() => setSection('agents', 'expanded')}>
           <AgentAvatar executorId={displayedExecutorId} providerId={selectedProviderId} label={selectedExecutor?.label ?? 'Choose Agent'} size={17} /><span><strong>{selectedExecutor?.label ?? 'Choose Agent'}</strong><small title={promptDisplayText}>{prompt ? promptDisplayText.split('\n')[0] : 'Start a task'}</small></span><ThemeNavigationDisclosureIcon size={14} />
-        </button> : <span className="launcher-agents-head__identity">{compact && executors.length ? executorPicker : <strong>Agent</strong>}</span>}
+        </button> : <span className="launcher-agents-head__identity">{useAgentField && executors.length ? executorPicker : <strong>Agent</strong>}</span>}
         <span className="launcher-section-actions">
           {sections.agents === 'collapsed' ? <LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} /> : null}
           <IconButton type="button" aria-label="Refresh agents on this device" title="Refresh agents on this device" disabled={!agentWorkspace || detecting} onClick={() => agentWorkspace && void checkAgents(agentWorkspace.hostId)}>{detecting ? <ThemeStatusLoadingIcon size={13} animation="spin" /> : <ThemeActionRefreshIcon size={13} />}</IconButton>
@@ -701,7 +704,7 @@ export function NewTabSurface({
         {moteId && displayedExecutorId && !executors.some(item => item.id === displayedExecutorId) ? <div className="launcher-error" role="status">Saved Agent {displayedExecutorId} is unavailable. Choose another Agent or edit this Mote’s quick mode.</div> : null}
         {emptyHostInventoryUnconfirmed ? unconfirmedConfigurations : sourceMode && confirmedEmptyExecutors
           ? <div className="agent-catalog__empty">No Agent is configured on the original Agent device. Refresh its configurations after adding an Agent there.</div>
-          : compact ? null : <div className="launcher-agent-catalog" key={agentWorkspace?.hostId ?? 'none'} data-host-id={agentWorkspace?.hostId}>{executorPicker}</div>}
+          : useAgentField ? null : <div className="launcher-agent-catalog" key={agentWorkspace?.hostId ?? 'none'} data-host-id={agentWorkspace?.hostId}>{executorPicker}</div>}
 
         <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
@@ -723,13 +726,13 @@ export function NewTabSurface({
           onSelect={(optionId, choiceId) => { if (selectedProviderId) selectOption(selectedProviderId, optionId, choiceId) }} /></div>
         <ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />
       </> : null}
-      {sections.agents === 'expanded' ? <div className="launch-surface__footer">
-        <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || Boolean(sourceUnavailable) || attachments.preparingImage && Boolean(prompt.trim())} />
+      {sections.agents === 'expanded' ? <div className="launch-surface__footer" data-source={sourceMode || undefined}>
+        {sourceMode ? null : <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
         <div className="launcher-primary-actions"><LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} />
           <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>
       </div> : null}
-      {sourceMode && !sourceSupportIssue && sections.agents === 'expanded' ? <details className="agent-work-startup launcher-compatibility"><summary>Launch compatibility</summary><p>The project device and selected Agent accept complete launch fields. Native tool qualification is unconfirmed here and checked during Launch preparation.</p></details> : null}
+      {sourceMode && !sourceSupportIssue && sections.agents === 'expanded' ? <details className="agent-work-startup launcher-compatibility"><summary>Launch compatibility</summary><p>The selected Agent accepts the launch settings. Tool availability is checked during Launch preparation.</p><p>Open Terminal, Browser, Note or Mote on the project device.</p></details> : null}
       {sourceMode ? null : emptyHostInventoryUnconfirmed && sections.agents !== 'hidden' ? sections.agents === 'expanded' ? null : unconfirmedConfigurations : (splitExecution || agentHost?.kind === 'ssh') && inventory && inventory.state !== 'ready' && sections.agents !== 'hidden' ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
         step: inventory.state === 'checking' ? 'Checking agents on this host' : 'Host Executor discovery failed', mode: `${agentHost?.label ?? agentWorkspace?.hostId}: ${inventory.detail ?? 'Current inventory is unknown.'} Previously read configurations remain selectable.`,
         restore: inventory.state === 'checking' ? 'Checking this host. Existing configurations remain selectable.'

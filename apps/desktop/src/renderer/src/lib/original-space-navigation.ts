@@ -9,7 +9,7 @@ import { createWorkbenchViewLayout, closeWorkbenchRegion, regionIds, splitWorkbe
   type WorkspaceLayout, type WorkbenchViewLayout } from '@agentmux/layout'
 import type { AppConfig, WorkspaceRecord, FileDocument } from '../../../shared/contracts'
 import type { SourceAgentLocation, SpaceMountRecord, SpaceMountView } from '../../../shared/space-mount'
-import { spaceMountKey } from '../../../shared/space-mount'
+import { originalFolderSpaces, spaceMountKey } from '../../../shared/space-mount'
 import { mountedSpaceInput, mountedSpaceInputs, mountedSpaceRegions, mountedRegionKey, acceptsMountedSnapshot, mountedSpaceTarget, editMountedSpaceInput, type MountedSpaceInput } from './space-mount-view'
 import { documentKey, sourceRegionProjectionReference, type WorkbenchTab, type WorkbenchNavigationTab, type FileWorkbenchSurface, fileDocumentKey } from './workbench-tabs'
 import type { LauncherSourceExecution } from './launcher-source'
@@ -363,6 +363,19 @@ export function hasOriginalSourceFileSurface(state: OriginalSpaceSelectionState,
   return Object.values(state.tabs ?? {}).some(tab => tab.source && Object.values(tab.regions).some(surface =>
     surface.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path))
 }
+/** The Files pane can show another exact binding without adopting its Session or changing the selected Tab. */
+export function originalFilesSibling(state: OriginalSpaceSelectionState, workspaceId: string) {
+  if (!isOriginalSourceWorkspaceProjection(workspaceId) || workspaceId === state.workbenchSpaceSelection?.workspaceId) return undefined
+  const selected = originalSourceEntryForSelection(state)
+  const snapshot = selected && state.mountedSpaceObservations?.[selected.key]?.snapshot
+  const space = snapshot?.scope.space
+  if (!selected || !snapshot || !space || !acceptsMountedSnapshot(selected.target, snapshot)) return undefined
+  const folders = originalFolderSpaces(selected.target.hostId, selected.target.reference.runtimeId, { ...snapshot.scope, spaces: [space] })
+  const active = folders.find(f => f.target.zoneId === selected.target.zoneId && f.target.workspaceId === selected.target.workspaceId)
+  return active && folders.find(f => originalSourceWorkspaceId(f.target) === workspaceId &&
+    f.resource.hostId === active.resource.hostId && f.resource.path === active.resource.path)
+}
+
 /** Presentation resource only. The original Core owns the path and every file authority. */
 export function originalSpaceWorkspace(state: OriginalSpaceSelectionState, workspaceId: string | null, graph?: AgentMuxSpatialGraph | null): WorkspaceRecord | undefined {
   if (!workspaceId) return undefined
@@ -375,6 +388,8 @@ export function originalSpaceWorkspace(state: OriginalSpaceSelectionState, works
     !originalRawSourceOccurrenceConfirmed(state, graph)) return undefined
   const selected = originalSourceEntryForSelection(state)
   if (selected) {
+    const sibling = originalFilesSibling(state, workspaceId)
+    if (sibling) return { ...sibling.resource, hostId: sibling.target.hostId, id: workspaceId, kind: sibling.resource.kind === 'worktree' ? 'worktree' : 'folder' }
     const projected = workspaceId === originalSourceWorkspaceId(selected.target)
     const rawWorkspaceId = rawSourceFileWorkspaceId(workspaceId) ?? (projected ? selected.target.workspaceId : workspaceId)
     const resource = originalSpaceResource(state, selected.target, rawWorkspaceId, graph)

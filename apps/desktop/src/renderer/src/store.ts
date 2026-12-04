@@ -35,7 +35,7 @@ import { associateCreatedSourceCoordinator } from './lib/source-coordinator-requ
 import { launcherSourceMatches, type SourceCoordinatorStart } from './lib/launcher-source'
 import { editMountedSpaceInput, editMountedRegistration, mountedSpaceInput, mountedSpaceInputs as mountedSpaceInputEntries, mountedSpaceTarget, acceptsMountedSnapshot, type MountedSpaceObservation, type MountedSpaceRegistrationInput } from './lib/space-mount-view'
 import { ordinarySpaceMember, type OrdinaryMemberReference } from './lib/ordinary-space-member'
-import { originalSourceMember, originalSourceProjectionAt, originalSpaceResource, originalSpaceWorkspace, originalSourceFileSurface, ensureOriginalSourceFilesInput, originalSourceActionUnavailable, isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, reconcileOriginalSourceProjection, originalSourceScopeFromGraph, preserveOriginalSourceProjection, originalSourceEntryForSelection, originalRawSourceOccurrenceConfirmed, originalSourceWorkspaceId, originalSourceLauncherTabId, originalSourceTabProjectionId, originalSourceRegionProjectionId, originalSourceGroupProjectionId, originalSourceLauncherRegionId, originalSourceInputOwnerKey, type OriginalSpaceLocation } from './lib/original-space-navigation'
+import { originalSourceMember, originalSourceProjectionAt, originalSpaceResource, originalSpaceWorkspace, originalFilesSibling, originalSourceFileSurface, ensureOriginalSourceFilesInput, originalSourceActionUnavailable, isOriginalSourceFileWorkspace, isOriginalSourceWorkspaceProjection, reconcileOriginalSourceProjection, originalSourceScopeFromGraph, preserveOriginalSourceProjection, originalSourceEntryForSelection, originalRawSourceOccurrenceConfirmed, originalSourceWorkspaceId, originalSourceLauncherTabId, originalSourceTabProjectionId, originalSourceRegionProjectionId, originalSourceGroupProjectionId, originalSourceLauncherRegionId, originalSourceInputOwnerKey, type OriginalSpaceLocation } from './lib/original-space-navigation'
 import { observeMountedSessions, type MountedSessionObservation, type MountedSessionUpdate } from './lib/space-mount-sessions'
 import { spaceMountKey, type SourceAgentLocation, type SpaceMountRecord, type SpaceMountView, type SpaceMountMemberTarget } from '../../shared/space-mount'
 import type { SpaceSnapshot } from '@agentmux/core'
@@ -1513,6 +1513,7 @@ export type AppState = GitReadingActions & {
   meshSettingsDrafts: unknown
   meshGatewayCode: string
   meshGatewayRuntimeId: string | null
+  meshSourceNames: ReadonlyMap<string, string>
   meshDeviceLinks: { draft: string; saved: string[]; bindings?: Record<string, import('../../shared/mesh-device-link').SavedDeviceBinding> }
   hostRouteDrafts: unknown
   tailcatConnectionDrafts: unknown
@@ -7679,6 +7680,8 @@ function sourceFilesWorkbenchOwner(): ReturnType<typeof createSourceFilesWorkben
       if (!workspace) return undefined
       const source = originalSourceEntryForSelection(state, workspaceId)
       if (source) return source.target
+      const sibling = originalFilesSibling(state, workspaceId)
+      if (sibling) return sibling.target
       const choice = state.workbenchSpaceSelection
       if (choice?.workspaceId !== workspaceId || !choice.spaceId || !choice.zoneId) return undefined
       // An ordinary Main file view can also have a spatial selection. Only the
@@ -8150,6 +8153,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   meshSettingsDrafts: {},
   meshGatewayCode: '',
   meshGatewayRuntimeId: null,
+  meshSourceNames: new Map(),
   meshDeviceLinks: { draft: '', saved: [] },
   hostRouteDrafts: {},
   tailcatConnectionDrafts: {},

@@ -91,3 +91,20 @@ details.mesh-space-origin[open] { display: grid; gap: var(--sp-2); }
 .space-device-home-reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; }
 .space-device-home-status .space-device-home-retry { flex: none; min-width: 32px; padding: 3px 5px; color: var(--text-2); }
 .space-device-home-status button:hover { color: var(--text); }
+
+.original-folder-tree { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.original-folder-choices {
+  min-width: 0; max-height: min(32vh, 240px); overflow: auto; margin: 0 var(--sp-2);
+  font-size: var(--fs-micro); color: var(--text-2); overflow-wrap: anywhere;
+}
+.original-folder-choices summary { padding: var(--sp-1) var(--sp-2); cursor: pointer; }
+.original-folder-choices button {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1);
+  width: 100%; padding: var(--sp-2); font: inherit; text-align: left; color: inherit; border: none;
+  background: transparent; border-radius: var(--radius-sm); cursor: pointer;
+}
+.original-folder-choices small { color: var(--text-3); }
+.original-folder-choices button[aria-pressed="true"] { color: var(--accent); background: var(--surface-2); }
+.original-folder-choices button:hover, .original-folder-choices summary:hover { color: var(--text); background: var(--surface-2); }
+.workspace-files-source .original-folder-choices button { padding-inline-start: 22px; align-items: center; }
+.original-folder-choices button.original-folder-refresh { justify-content: flex-start; color: var(--text-3); }

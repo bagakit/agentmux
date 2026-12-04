@@ -3147,8 +3147,12 @@ export class RuntimeController {
   async spaceMountResources(hostId: string, signal?: AbortSignal): Promise<SpaceMountResources> {
     const { rpc } = this.spaceMountHost(hostId)
     const { owner } = await rpc.call('runtime.owner.identity', {}, signal ? { signal } : {})
-    const snapshot = await rpc.call('app.snapshot', { include: ['workspaces'] }, { ...(signal ? { signal } : {}), runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } })
-    return { hostId, runtimeId: owner.runtimeId, workspaces: snapshot.workspaces }
+    // app.snapshot bounds its result without a cursor. A full page cannot prove uniqueness.
+    const limit = 100
+    const snapshot = await rpc.call('app.snapshot', { include: ['workspaces'], limit }, { ...(signal ? { signal } : {}), runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } })
+    const workspaceIssue = snapshot.unavailable.find(item => item.source === 'workspaces' || item.source === 'filesystem')?.message ??
+      (snapshot.workspaces.length >= limit ? 'The workspace list may be incomplete.' : undefined)
+    return { hostId, runtimeId: owner.runtimeId, workspaces: snapshot.workspaces, ...(workspaceIssue ? { workspaceIssue } : {}) }
   }
   async meshFolderSpaces(hostId: string, signal?: AbortSignal): Promise<OriginalFolderSpace[]> {
     const source = readMeshSpaceSource(hostId)

@@ -161,6 +161,9 @@ export function LauncherSecondarySurfaces({ workspace, tabGroupId, launcherRef, 
       </span>
     </header>
   }
+  // Source launches cannot create local utilities. Keep every existing private input and pending receipt reachable.
+  if (sourceUnavailable && !draft.browser && !draft.note && !draft.noteCreation && !warmSession && !warmPreview.creation &&
+      !inputHistoryNotice && !busy && !browserClosing) return null
   return <>
     {sourceUnavailable ? <ServiceWindowNotice title="Original Source utility unavailable" notice={{ kind: 'indeterminate', notice: {
       step: 'Original Source utility unavailable', mode: sourceUnavailable,

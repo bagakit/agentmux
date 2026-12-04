@@ -9,6 +9,7 @@ import { useAppStore } from '../store'
 import { FileExplorer } from './FileExplorer'
 import { topicContentZoneId, knownTopicContentSpaceId } from '@agentmux/host/topic-categories'
 import { topicFileDirectory } from '../lib/topic-files-address'
+import { isOriginalSourceWorkspaceProjection } from '../lib/original-space-navigation'
 import { SourceFilesAccess } from './SourceFilesAccess'
 
 const ThemeNavigationDisclosureIcon = semanticIconComponent('navigation.disclosure')
@@ -25,11 +26,11 @@ export type WorkspaceFileActions = {
 
 /** Layout only. Domain owners supply their original file scope, actions and content. */
 export function WorkspaceFilesFrame({ workspace, visible, presentation, title, subtitle, actions,
-  explorer, explorerKey = workspace.id, fileIssue, fileTopic, children, directoryFirst = false, contextPath = workspace.path, showExplorer = true }: {
+  explorer, folderDetails, explorerKey = workspace.id, fileIssue, fileTopic, children, directoryFirst = false, contextPath = workspace.path, showExplorer = true }: {
   workspace: WorkspaceRecord; visible: boolean; presentation: ContentSlotPresentation
   title: string; subtitle?: string | undefined; actions?: ReactNode
   explorer: Omit<ComponentProps<typeof FileExplorer>, 'active' | 'workspaceId' | 'toolbarTarget' | 'objectDirectory'>
-  explorerKey?: string; fileIssue?: ReactNode; fileTopic?: ScratchTopicSnapshot | undefined; children: ReactNode
+  folderDetails?: ReactNode; explorerKey?: string; fileIssue?: ReactNode; fileTopic?: ScratchTopicSnapshot | undefined; children: ReactNode
   directoryFirst?: boolean; contextPath?: string | null | undefined; showExplorer?: boolean
 }) {
   const displayPath = usePathDisplay()
@@ -51,7 +52,10 @@ export function WorkspaceFilesFrame({ workspace, visible, presentation, title, s
       <div className="workspace-tool-context__actions">{actions}<div ref={setToolbarTarget} /></div>
     </div>
   const content = <Panel key="content" defaultSize={100 - presentation.fileTreeDefaultSize} minSize={directoryFirst ? 55 : 20}>{children}</Panel>
-  const fileContent = !collapsed ? fileIssue ?? <FileExplorer {...explorer} key={explorerKey} active={visible && showExplorer} workspaceId={workspace.id} objectDirectory={directory} toolbarTarget={toolbarTarget} /> : null
+  // The original Source service owns discovery and retry. Do not start a second (observer) reader before it resolves.
+  const needsSource = useAppStore(state => isOriginalSourceWorkspaceProjection(workspace.id) &&
+    !state.sourceFilesInputs.selections[workspace.id]?.locator)
+  const fileContent = !collapsed && !needsSource ? fileIssue ?? <FileExplorer {...explorer} key={explorerKey} active={visible && showExplorer} workspaceId={workspace.id} objectDirectory={directory} toolbarTarget={toolbarTarget} /> : null
   const files = <Panel key="files" defaultSize={presentation.fileTreeDefaultSize} minSize={presentation.fileTreeMinSize}
     maxSize={directoryFirst ? 45 : undefined} className={directoryFirst ? 'workspace-topic-files' : undefined}
     style={!showExplorer ? { display: 'none' } : collapsed ? directoryFirst ? { flexGrow: 0, flexShrink: 0, flexBasis: 'var(--topic-files-header-height)' } : { display: 'none' } : undefined}
@@ -63,14 +67,15 @@ export function WorkspaceFilesFrame({ workspace, visible, presentation, title, s
     <div className="workspace-files-source">
       {fileIssue ? null : <SourceFilesAccess key={JSON.stringify([workspace.id, workspace.hostId, workspace.path, directory, objectZone])} workspace={workspace} objectDirectory={directory} objectZone={objectZone} visible={visible && showExplorer} />}
       {!directoryFirst ? context : null}
+      {folderDetails}
     </div>
-    <PanelGroup direction="vertical" className={collapsed ? 'workspace-tools-collapsed' : 'workspace-tools-split'}
+    {children == null ? <div className="original-folder-tree">{fileContent}</div> : <PanelGroup direction="vertical" className={collapsed ? 'workspace-tools-collapsed' : 'workspace-tools-split'}
       key={presentation.showTopics ? 'content-slot-topics' : 'content-slot-branches'}>
       {/* Page visibility leaves the original panel and file instance in place.
           Only the existing explicit collapse preference controls tree mounting. */}
       {directoryFirst ? content : files}
       {showExplorer && !collapsed ? <PanelResizeHandle className="workspace-tools-resize-handle" disabled={!visible} /> : null}
       {directoryFirst ? files : content}
-    </PanelGroup>
+    </PanelGroup>}
   </div>
 }
