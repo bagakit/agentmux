@@ -162,6 +162,30 @@ module.exports = async function exerciseDenseMap({win, evidence, read, until, se
   if (restoreOnly) {
     assert.equal(await read('window.taskLayoutProof.restored'), true)
     await frame('restored', 'Original Map, workface and draft in a second private Electron process')
+    const input = 'input[aria-label="Search contexts"]'
+    await click(input)
+    await win.webContents.debugger.sendCommand('Input.insertText', { text: '发布回归' })
+    await until('multiple named matches', () => read('document.querySelectorAll(".collaboration-map__results [role=option]").length > 1'))
+    await settle()
+    const before = await camera(), reads = await read('window.denseMapProof.historyReads')
+    for (let i = 0; i < 2; i++) {
+      for (const type of ['rawKeyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',
+        { type, key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 })
+    }
+    await until('the second matching Agent is visibly highlighted', () => read(`(() => {
+      const active = document.getElementById(document.querySelector('${input}').getAttribute('aria-activedescendant'))
+      return active?.ariaSelected === 'true' && active.getAttribute('aria-posinset') === '2' && active.checkVisibility({ visibilityProperty: true })
+    })()`))
+    await frame('search', 'Keyboard highlight leaves the camera, original workface and draft unchanged')
+    result.search = await read(`({
+      active: document.querySelector('.collaboration-map__results [aria-selected="true"]')?.textContent,
+      warnings: Array.from(document.querySelectorAll('.collaboration-canvas [role="status"] details p'), node => node.textContent)
+    })`)
+    assert.deepEqual(result.search.warnings, [], 'Matching Agents retain their original paths after filtering')
+    assert.deepEqual(await camera(), before)
+    assert.equal(await read('window.denseMapProof.historyReads'), reads)
+    assert.deepEqual(await focused(), original)
+    assert.deepEqual(await workface(home), face)
   } else {
     result.issues = await read(`(() => {
       const issue = document.querySelector('.collaboration-area-issues')

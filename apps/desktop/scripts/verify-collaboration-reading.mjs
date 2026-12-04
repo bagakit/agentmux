@@ -60,7 +60,8 @@ const allGroups = [
     tests: ['apps/desktop/test/collaboration-focus-product.test.tsx', 'apps/desktop/test/collaboration-product-reading.test.tsx'], minimumCases: 24,
     loadedKey: 'AGENTMUX_COLLABORATION_PRODUCT_LOADED', mutantKey: 'AGENTMUX_COLLABORATION_PRODUCT_MUTATION',
     requiredSources: ['components/GlobalFocusSurface.tsx', 'components/FocusToolbar.tsx', 'components/AgentCollaborationMap.tsx',
-      'components/AgentCollaborationGraph.tsx', 'components/FocusContextCardBody.tsx', 'components/FocusContextRow.tsx',
+      'components/AgentCollaborationGraph.tsx', 'components/CollaborationNodeFlow.tsx', 'components/CollaborationMapSearchInput.tsx',
+      'lib/focus-context-identity.ts', 'store.ts', 'components/FocusContextCardBody.tsx', 'components/FocusContextRow.tsx',
       'components/MailboxA2A.tsx', 'lib/use-collaboration-reading.ts', 'lib/agent-collaboration.ts', 'lib/collaboration-workface.ts',
       'lib/use-collaboration-layout.ts', 'lib/collaboration-layout-engine.ts'],
     requiredPackages: ['packages/client-ui/src/components/ConversationMessage.tsx', 'packages/core/src/agent-message-render.ts'],
@@ -134,6 +135,13 @@ async function run(group, label, mutation) {
   for (const input of rows) {
     assert.ok((input.path.startsWith('apps/desktop/src/') || input.path.startsWith('packages/')) && !input.path.split('/').includes('dist'),
       'Read actual checkout source, never a linked old distribution: ' + input.path)
+    // Vite supplies a URL module to the transform hook for imported binary
+    // assets. Bind the checkout bytes separately and forbid module mutation.
+    if (/\.(?:avif|png|jpg)$/u.test(input.path)) {
+      await bind(input.path)
+      assert.equal(input.effectiveSHA256, input.originalSHA256)
+      continue
+    }
     const original = await bind(input.path, input.originalSHA256)
     const edited = mutation?.path === input.path
     const expected = edited ? original.replace(mutation.before, mutation.after) : original
@@ -171,7 +179,7 @@ async function pool(jobs) {
 }
 
 try {
-  assert.equal(allGroups[0].mutations.length, 16); assert.equal(allGroups[1].mutations.length, 14); assert.equal(allGroups[2].mutations.length, 1); assert.equal(allGroups[3].mutations.length, 8)
+  assert.equal(allGroups[0].mutations.length, 17); assert.equal(allGroups[1].mutations.length, 29); assert.equal(allGroups[2].mutations.length, 1); assert.equal(allGroups[3].mutations.length, 8)
   assert.equal(allGroups[4].mutations.length, 5)
   const baseline = await pool(groups.map(group => async () => run(group, 'baseline')))
   receipt.runs.push(...baseline)
