@@ -10,6 +10,7 @@ vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 // Native terminal/PTY painting is the only product leaf replaced in this scene.
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ session }: { session: { id: string; control: { run: { runId: string } } } }) => createElement('div', { 'data-fixture-original-terminal': session.id, 'data-native-run': session.control.run.runId }) }))
+import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
 import { AgentMuxControlServer, AgentMuxError, connectAgentMuxRpc } from '@agentmux/core'
 import { decodeHostedValue } from '../../../packages/core/src/hosted-value'
@@ -1962,3 +1963,32 @@ it('reopens only the original member observation after its transport ends, keepi
     expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
   } finally { selection.removeAllRanges(); bounds.mockRestore() }
 }, 20000)
+
+it('publishes the visible recap and its next update without waiting for the original release receipt', async () => {
+  const f = await fixture({ foreign: true })
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const release = f.d.core.releaseConversationView.bind(f.d.core)
+  const held = holdSourceOpening()
+  const releases = vi.spyOn(f.d.core, 'releaseConversationView').mockImplementationOnce(async input => {
+    const result = await release(input)
+    await held.promise
+    return result
+  })
+  const recap = () => cardWith('真正远端的独立任务').querySelector('.focus-context__recap')?.textContent
+  try {
+    await f.settle(2)
+    await vi.waitFor(() => {
+      expect(releases).toHaveBeenCalled()
+      expect(recap()).toContain(foreignRecap)
+    })
+    const [ref, notify] = watches.mock.calls[0]!, handle = await watches.mock.results[0]!.value
+    await appendFollowingMessages(f, 2)
+    await act(async () => notify({ ...ref, kind: 'invalidated', sourceHostId: handle.sourceHostId, source: handle.scope.sources[0]! }))
+    await vi.waitFor(() => expect(recap()).toContain('Following message 1'))
+  } finally { held.resolve() }
+  await dom.render(null)
+  const returned = await Promise.all(releases.mock.results.map(result => result.value))
+  expect(new Set(returned.map(result => result.viewId)).size).toBe(returned.length)
+  expect(returned.every(result => result.released)).toBe(true)
+  expect(f.d.core['conversationReadState']['views'].size).toBe(0)
+})
