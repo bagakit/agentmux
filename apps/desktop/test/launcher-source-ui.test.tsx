@@ -779,3 +779,30 @@ it('checking a retired operation leaves its history intact and permits a new int
   expect(f.opens[1]!.operationId).not.toBe(original.request.operationId)
   expect(current()).toEqual(original)
 })
+
+it.each([false, true])('references only the project mount, including a changed mapping (changed=%s)', async changed => {
+  const f = await routedLauncher()
+  const { target: mount, project } = f.source
+  const carrier = { hostId: mount.hostId, reference: mount.reference }
+  const resource = { zoneId: mount.zoneId, zonePath: project.path, workspaceId: mount.workspaceId,
+    workspacePath: project.path, hostId: 'local', path: '.' }
+  const resolve = vi.spyOn(api.sourceFiles, 'resolve').mockResolvedValue({ status: 'located', locator: { mount, resource } })
+  const list = vi.spyOn(api.sourceFiles, 'call').mockResolvedValue({ carrierCurrent: true,
+    result: { resource: changed ? { ...resource, workspaceId: 'other-project' } : resource,
+      result: { status: 'directory-listed', entries: [{ name: 'guide.md', path: 'guide.md', isDirectory: false, isSymlink: false }],
+        complete: true, partialReason: null } } })
+  const local = vi.spyOn(api.files, 'readDirectory')
+  await dom.click('[aria-label="Reference files for the Agent"]')
+  await vi.waitFor(() => expect(list).toHaveBeenCalledOnce())
+  expect(resolve).toHaveBeenCalledWith(carrier, { kind: 'mount', mount }, expect.anything())
+  expect(list).toHaveBeenCalledWith(carrier, 'file.list', expect.objectContaining({
+    spaceId: mount.reference.spaceId, zoneId: mount.zoneId, path: '.', mode: 'directory',
+    expectedResource: { workspaceId: mount.workspaceId, workspacePath: project.path, hostId: 'local' } }), expect.anything())
+  const item = () => document.querySelector('[data-reference-path="guide.md"]')
+  if (changed) {
+    await vi.waitFor(() => expect(document.body.textContent).toContain('directory is unconfirmed'))
+    expect(item()).toBeNull()
+  } else await vi.waitFor(() => expect(item()).not.toBeNull())
+  expect(local).not.toHaveBeenCalled()
+  expect(f.opens).toHaveLength(0)
+})

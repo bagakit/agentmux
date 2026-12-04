@@ -6,6 +6,9 @@ import base from './vitest.mote-context.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_LAUNCHER_INVENTORY_MUTATION
 const owners = {
+  'skip-roster': ['hooks/useSourceLauncher.ts', 'return read(undefined, controller.signal, true)', 'return read(undefined, controller.signal)'],
+  'wrong-project': ['lib/source-files-discovery.ts', 'if (mount === undefined) return api.files.readDirectory', 'if (true) return api.files.readDirectory'],
+  'ignore-version': ['components/NewTabSurface.tsx', 'executorRevision: selected.configRevision, agentTarget:', 'agentTarget:'],
   'foreign-launch': ['lib/source-launcher-request.ts', 'saved.request.operationId === region.creationOperationId &&', ''],
   'skip-check': ['hooks/useSourceLauncher.ts', 'read(declaration.executorId, controller.signal, true)', 'read(declaration.executorId, controller.signal)'],
   'allow-missing': ['hooks/useSourceLauncher.ts', "selected.availability !== 'missing' && ", ''],
