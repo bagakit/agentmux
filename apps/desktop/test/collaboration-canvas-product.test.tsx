@@ -48,6 +48,15 @@ vi.mock('../src/renderer/src/components/FocusContextCardBody', async importOrigi
     return <actual.FocusContextCardBody {...props} />
   } }
 })
+// Observe the complete Worker-derived occurrence set before the real window
+// selector and xyflow render. The original store below exposes actual adoption.
+vi.mock('../src/renderer/src/components/CollaborationNodeFlow', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/components/CollaborationNodeFlow')>()
+  return { CollaborationNodeFlow: (props: ComponentProps<typeof actual.CollaborationNodeFlow>) => {
+    captured.nodes = props.nodes
+    return <actual.CollaborationNodeFlow {...props} />
+  } }
+})
 vi.mock('@xyflow/react', async importOriginal => {
   const actual = await importOriginal<typeof import('@xyflow/react')>()
   function ObserveOriginalStore() {
@@ -56,7 +65,6 @@ vi.mock('@xyflow/react', async importOriginal => {
     useLayoutEffect(() => { captured.onCommit?.() }); return null
   }
   return { ...actual, ReactFlow: ({ children, ...props }: ReactFlowProps & { children?: ReactNode }) => {
-    captured.nodes = props.nodes ?? []
     captured.moveStart = props.onMoveStart
     captured.moveEnd = props.onMoveEnd
     return <actual.ReactFlow {...props}>{children}<ObserveOriginalStore /></actual.ReactFlow>
@@ -495,15 +503,132 @@ it('keeps the original point and actual focus through first metadata without rep
 })
 
 it('the actual Graph and original xyflow mount only visible production cards from a large Worker world', async () => {
+  // Observe adoption before ResizeObserver can repair a missing handle contract.
+  const BrowserObserver = globalThis.ResizeObserver, measured: boolean[] = []
+  vi.stubGlobal('ResizeObserver', class extends BrowserObserver {
+    override observe(target: Element) {
+      if (target.classList.contains('react-flow__node-agent')) {
+        const node = captured.store!.getState().nodeLookup.get(target.getAttribute('data-id')!)
+        measured.push(Boolean(node?.internals.handleBounds))
+      }
+      super.observe(target)
+    }
+  })
   const scene = scenario(); await loaded(scene); await focusNode(collaborationAgentNode('area-0', subject('canvas-0')))
   expect(dom.container.querySelector('.focus-context[data-session-id="canvas-0"]')).not.toBeNull()
   expect(captured.nodes).toHaveLength(484)
+  expect(measured.length).toBeGreaterThan(0)
+  expect(measured).not.toContain(false)
   expect(dom.container.querySelectorAll('.collaboration-agent').length).toBeLessThan(16)
   // Count every body ever rendered, including a transient initial full mount before library measurement.
   expect(new Set(captured.cardRenders).size).toBeGreaterThan(0); expect(new Set(captured.cardRenders).size).toBeLessThan(24)
   expect([...captured.store!.getState().nodeLookup.values()].filter(node => !node.internals.handleBounds)).toHaveLength(0)
   expect(dom.container.querySelectorAll('.react-flow__handle')).toHaveLength(0)
   expect(requests.map(request => request.type)).toEqual(['arrange'])
+})
+
+it.each([32, 4096])('bounds xyflow node visits across eight pans with three visible Agents in a %i node world', async count => {
+  // Fix the Worker geometry to increase only offscreen membership. The Map and
+  // xyflow still receive original contexts, adopt nodes and render real cards.
+  vi.mocked(engine.handleCollaborationLayoutRequest).mockImplementation(async (request, publish) => {
+    if (request.type === 'route') throw Error('No routes in this scene')
+    const area = request.input.areas[0]!
+    publish({ id: request.id, type: 'boxes', boxes: [
+      { id: area.id, areaId: area.id, kind: 'area', folded: false, x: 0, y: 0, width: 64 * 300, height: 64 * 300, heading: { x: 24, y: 24, width: 184, height: 40 } },
+      ...request.input.nodes.map((node, i) => ({ ...node, kind: 'agent' as const, folded: false, x: 24 + (i % 64) * 300, y: 100 + Math.floor(i / 64) * 300 }))
+    ] })
+    publish({ id: request.id, type: 'complete' })
+  })
+  const scene = scenario(count - 1)
+  scene.relations = []
+  scene.areas = [{ id: 'fixed', name: 'Fixed viewport', kind: 'project', members: [...scene.agents.keys()] }]
+  await loaded(scene)
+  await viewport(0, 0, 900, 240)
+  expect(captured.nodes).toHaveLength(count)
+  const { nodeLookup } = captured.store!.getState(), operations = requests.length
+  let visits = 0, worldReads = 0
+  for (const node of nodeLookup.values()) {
+    const hidden = node.hidden
+    Object.defineProperty(node, 'hidden', { configurable: true, get() { visits++; return hidden } })
+  }
+  for (const node of captured.nodes.slice(4)) {
+    const data = node.data
+    Object.defineProperty(node, 'data', { configurable: true, get() { worldReads++; return data } })
+  }
+  const visible = () => [...dom.container.querySelectorAll<HTMLElement>('.focus-context')].map(card => card.dataset.sessionId)
+  const expected = ['canvas-0', 'canvas-1', 'canvas-2']
+  expect(visible()).toEqual(expected)
+  const rendered = captured.cardRenders.length
+  for (let pan = 1; pan <= 8; pan++) {
+    await viewport(-pan, 0, 900, 240)
+    expect(captured.store!.getState().transform[0]).toBe(-pan)
+    expect(visible()).toEqual(expected)
+  }
+  console.info(JSON.stringify({ totalNodes: count, pans: 8, visibleAgents: expected.length, adopted: nodeLookup.size, visits, worldReads }))
+  expect(visits).toBeLessThanOrEqual(8 * 4)
+  expect(worldReads).toBe(0)
+  expect(nodeLookup.size).toBe(4)
+  expect(captured.cardRenders).toHaveLength(rendered)
+  await viewport(-300, 0, 900, 240)
+  expect(visible()).toEqual(['canvas-1', 'canvas-2', 'canvas-3'])
+  expect(requests).toHaveLength(operations)
+})
+
+it('fits the full world from empty space with the keyboard and reuses adopted nodes throughout whole-world zoom', async () => {
+  const scene = scenario(48)
+  const config = useAppStore.getState().config!
+  useAppStore.setState({ config: { ...config, focus: { recentActivityHours: 48, mapMotion: 'off' } } })
+  await loaded(scene)
+  const operations = requests.length
+  await viewport(100000, 100000)
+  expect(dom.container.querySelectorAll('.react-flow__node')).toHaveLength(0)
+  expect(captured.store!.getState().nodeLookup.size).toBeLessThanOrEqual(4)
+  await dom.press('!', { code: 'Digit1', shiftKey: true }, dom.container.querySelector<HTMLElement>('.collaboration-canvas')!)
+  await settleCollaborationCanvas(() => expect(dom.container.querySelectorAll('.collaboration-agent')).toHaveLength(48))
+  const { transform: [x, y, zoom], width, height, nodes } = captured.store!.getState()
+  expect(zoom).toBeLessThan(1)
+  expect(nodes).toHaveLength(52)
+  for (const box of boxes.values()) {
+    expect(x + box.x * zoom).toBeGreaterThanOrEqual(0)
+    expect(y + box.y * zoom).toBeGreaterThanOrEqual(0)
+    expect(x + (box.x + box.width) * zoom).toBeLessThanOrEqual(width)
+    expect(y + (box.y + box.height) * zoom).toBeLessThanOrEqual(height)
+  }
+  for (const scale of [.95, .9, .85, .8]) {
+    await viewport(width / 2 + (x - width / 2) * scale, height / 2 + (y - height / 2) * scale, width, height, zoom * scale)
+    expect(captured.store!.getState().nodes).toBe(nodes)
+    expect(dom.container.querySelectorAll('.collaboration-agent')).toHaveLength(48)
+  }
+  expect(requests).toHaveLength(operations)
+})
+
+it('clips an expanded selection at its painted edge even after its unchanged point slot and parent leave the viewport', async () => {
+  const scene = scenario(1), id = subject('canvas-0'), occurrence = collaborationAgentNode('area-0', id)
+  scene.relations = []
+  scene.areas = scene.areas.slice(0, 1)
+  scene.agents.set(id, { ...scene.agents.get(id)!, tier: 'closed' })
+  await loaded(scene, current => graph(current, { kind: 'agent', id }))
+  const slot = renderedBox(occurrence), operations = requests.length
+  expect(slot).toMatchObject({ width: 24, height: 24 })
+  await focusNode(occurrence)
+  const card = nodeElement(occurrence)!.querySelector('.focus-context')!
+  expect(card).not.toBeNull()
+  for (const zoom of [1, .58]) {
+    const x = (slot.x + slot.width / 2) * zoom, y = (slot.y + slot.height / 2) * zoom
+    await viewport(300 - x, 200 - y, 600, 400, zoom)
+    const body = nodeElement(occurrence)!.querySelector<HTMLElement>('.collaboration-agent__body')!
+    const radius = Number.parseFloat(body.style.width) * zoom / 2
+    expect(radius).toBeGreaterThan(100)
+    for (const center of [2 - radius, 600 + radius - 2]) {
+      await viewport(center - x, 200 - y, 600, 400, zoom)
+      expect(nodeElement(occurrence)?.querySelector('.focus-context')).toBe(card)
+      expect(captured.store!.getState().nodeLookup.get(occurrence)!.internals.positionAbsolute).toMatchObject({ x: slot.x, y: slot.y })
+    }
+  }
+  await viewport(-slot.x - 200, -slot.y)
+  expect(nodeElement(occurrence)).toBeUndefined()
+  expect(renderedBox(occurrence)).toBe(slot)
+  expect(requests).toHaveLength(operations)
 })
 
 it('keeps unrelated whole node references and camera through selection and metadata-only relation updates', async () => {
@@ -2213,6 +2338,7 @@ it('adopts parent-relative positions when a local resize expands the original ar
     expect(requests).toHaveLength(2); expect(dom.container.querySelector('.collaboration-canvas__progress')).toBeNull()
     expect(renderedBox(areaId).x).toBeLessThan(area.x)
   })
+  await revealWorld()
   for (const node of captured.nodes) {
     const world = captured.store!.getState().nodeLookup.get(node.id)!.internals.positionAbsolute, expected = renderedBox(node.id)
     expect(world.x, node.id).toBeCloseTo(expected.x, 6); expect(world.y, node.id).toBeCloseTo(expected.y, 6)

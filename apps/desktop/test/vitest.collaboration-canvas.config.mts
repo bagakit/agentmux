@@ -15,7 +15,11 @@ const motion = 'the formal motion control changes only original event presentati
 const adaptive = 'presents real adaptive membership with one geometry clock and reclaims a deleted interior while preserving the reader'
 const strength = 'reuses unchanged message strength across selection, activity and new evidence'
 const denseZoom = 'holds dense overview geometry through pinch frames and settles the exact final scale'
+const flow = 'components/CollaborationNodeFlow.tsx'
 export const collaborationCanvasMutations = [
+  { file: flow, name: 'scan-entire-world', before: 'nodes={visible}', after: 'nodes={nodes} onlyRenderVisibleElements', assertion: 'bounds xyflow node visits across eight pans with three visible Agents in a 4096 node world' },
+  { file: flow, name: 'clip-expanded-slot', before: "if (node.type !== 'agent') continue", after: 'continue', assertion: 'clips an expanded selection at its painted edge even after its unchanged point slot and parent leave the viewport' },
+  { file: flow, name: 'forget-map-extents', before: 'new Map(extremes)', after: 'new Map()', assertion: 'fits the full world from empty space with the keyboard and reuses adopted nodes throughout whole-world zoom' },
   { file: 'lib/collaboration-layout-engine.ts', name: 'clip-fixed-ports', before: ', tailclip: false, headclip: false', after: '', assertion: 'keeps both original ports on a long detour after filtering a distant cluster' },
   { file: 'lib/use-collaboration-zoom.ts', name: 'reclip-every-pinch', before: 'gate.moving() && Math.max(zoom, previous)', after: 'false && Math.max(zoom, previous)', assertion: denseZoom },
   { file: 'lib/use-collaboration-zoom.ts', name: 'skip-rest-zoom', before: 'release = gate.subscribe(follow)', after: 'release = () => {}', assertion: denseZoom },
