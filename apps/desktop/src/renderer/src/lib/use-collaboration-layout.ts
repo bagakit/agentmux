@@ -71,6 +71,9 @@ export function useCollaborationLayout(input: CollaborationLayoutInput, active: 
     const failure = (message: string, key = 'layout') => setIssues(previous => new Map(previous).set(key, message))
     const needsPlacement = geometry.current.structure !== structure || geometry.current.arrange !== arrange
     const missing = latest.current.connections.filter(edge => !geometry.current.paths.has(edge.id))
+    // A topology-only update cancels the old clock without requesting new
+    // boxes. Land on the accepted geometry even when every path is cached.
+    if (!needsPlacement) settle()
     if (!needsPlacement && !missing.length) { setBusy(false); return }
     setBusy(true)
     // Combine pages arriving together, without coupling Worker jobs to source loading or live pulse timers.

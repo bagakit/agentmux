@@ -546,7 +546,9 @@ async function route(obstacles: Obstacles, connection: CollaborationLayoutConnec
     const result = render(viz, { directed: true, graphAttributes: { notranslate: true, splines: true },
       nodeAttributes: { shape: 'box', fixedsize: true, label: '', margin: 0 },
       nodes: [...selected].map(routeNode).concat([anchorNode(sourceId, sourceAnchor), anchorNode(targetId, targetAnchor)]),
-      edges: [{ tail: sourceId, head: targetId, attributes: { id: connection.id, arrowhead: 'none' } }] }, 'nop2')
+      // These points are already the ends of the fixed stems. Clipping them
+      // a second time shortens the spline, especially far from the origin.
+      edges: [{ tail: sourceId, head: targetId, attributes: { id: connection.id, arrowhead: 'none', tailclip: false, headclip: false } }] }, 'nop2')
     const origin = result.objects?.find(item => item.name === source.id), [x, y] = (origin?.pos ?? '').split(',').map(Number)
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error('Connection routing lost its original coordinate system. Existing connections are kept.')
     const dx = source.x + source.width / 2 - x!, dy = source.y + source.height / 2 - y!
