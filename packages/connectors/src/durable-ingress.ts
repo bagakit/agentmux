@@ -11,7 +11,7 @@ import { CONNECTION_INGRESS_AUTHORITY_CODES, connectionDiagnosisIntakeCodes, par
 import type { ConnectionHost } from './connection-host.js'
 import { parseChannelTranscriptQuote, parseChannelQuoteRange, parseChannelQuoteGaps, type ChannelQuoteRange, type ChannelTranscriptQuote, type AgentSessionHistorySource } from '@agentmux/core'
 import { ingressContextRevision, IngressContextPositions, unavailableChannelQuote } from './ingress-context.js'
-import type { ConnectionIngressRuntimeObservation, ConnectionIngressRejoinInput, ConnectionIngressRejoinAction, ConnectionIngressRejoinSource, ConnectionIngressRejoinContext, RoomBindingCallContext } from '@agentmux/core/connections'
+import type { ConnectionIngressInspectInput, ConnectionIngressReadContext, ConnectionIngressRuntimeObservation, ConnectionIngressRejoinInput, ConnectionIngressRejoinAction, ConnectionIngressRejoinSource, ConnectionIngressRejoinContext, RoomBindingCallContext } from '@agentmux/core/connections'
 
 /** Returned only by a Host-registered adapter after verifying the original transport proof. */
 export type VerifiedIngressMessage = {
@@ -673,7 +673,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
     if (intake.state === 'claimed' && intake.group?.recording && this.database.prepare('SELECT input_settled FROM connection_ingress_message WHERE ingress_id=?').get(ingressId)?.input_settled)
       return await this.inspect({ ingressId })
     if (intake.state !== 'received') return intake.state === 'claimed'
-      ? custodyOnly ? await this.ensureOriginalInput(intake) : await this.continueInput(ingressId, receiverSignal)
+      ? custodyOnly ? await this.ensureOriginalInput(intake) : await this.continueInput(ingressId, intake, receiverSignal)
       : await this.inspect({ ingressId })
     if (this.options.prepareInput) {
       let preparation: Awaited<ReturnType<NonNullable<DurableIngressOptions['prepareInput']>>>
@@ -882,8 +882,10 @@ export class DurableIngressHost implements ConnectionIngressPort {
     if (result.session.agentSessionId !== session.agentSessionId || result.session.hostId !== session.hostId) fail('INGRESS_TARGET_UNCONFIRMED')
     return result.session
   }
-  private async continueInput(ingressId: string, signal?: AbortSignal): Promise<ConnectionIngressInspection> {
-    const original = await this.inspect({ ingressId }), record = original.ingress, receipt = original.inputReceipt
+  private async continueInput(ingressId: string, intake: ConnectionIngressMessage, signal?: AbortSignal): Promise<ConnectionIngressInspection> {
+    // Only the first observation shares deliver's read. A wake can change the original waiting generation.
+    const input = parseIngressParams('connection.ingress.inspect', { ingressId })
+    const original = await this.inspectRecord(input, intake), record = original.ingress, receipt = original.inputReceipt
     // Only an exact original receipt grants continuation; silence or an absent reply never does.
     if (!record || record.kind === 'action' || !record.input) return original
     const delay = this.recoveryDelay.get(ingressId)
@@ -987,8 +989,12 @@ export class DurableIngressHost implements ConnectionIngressPort {
       return { ...summary, positionMessageId: null, observation: 'unavailable' }
     }
   }
-  async inspect(value: { ingressId: string }, context?: import('@agentmux/core/connections').ConnectionIngressReadContext): Promise<ConnectionIngressInspection> {
-    const input = parseIngressParams('connection.ingress.inspect', value), ingress = this.read(input.ingressId)
+  async inspect(value: ConnectionIngressInspectInput, context?: ConnectionIngressReadContext): Promise<ConnectionIngressInspection> {
+    const input = parseIngressParams('connection.ingress.inspect', value)
+    return this.inspectRecord(input, this.read(input.ingressId), context)
+  }
+  private async inspectRecord(input: ConnectionIngressInspectInput, ingress: ConnectionIngressRecord | null,
+    context?: ConnectionIngressReadContext): Promise<ConnectionIngressInspection> {
     await context?.authorize(ingress)
     const source = ingress && ingress.kind !== 'action' ? this.rejoinSource(ingress) : undefined
     const preparation = ingress && ingress.kind !== 'action' ? this.preparationObservation(ingress) : undefined
