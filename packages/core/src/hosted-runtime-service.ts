@@ -10,7 +10,7 @@ import { mintObjectId } from './object-id.js'
 import { parseTerminalRecoveryInput } from './terminal-recovery.js'
 import { parseAgentInputChangesRead } from './agent-input-changes.js'
 import { parseAgentInputMailboxRead } from './agent-input-mailbox.js'
-import { parseConversationCheckpointInput } from './conversation-changes.js'
+import { conversationPageRelease, opensConversationView, parseConversationCheckpointInput, type AgentConversationReadPage } from './conversation-changes.js'
 import { deletedAgentSessionRecord } from './agent-session-record.js'
 import { sanitizeHostedInputInvocation } from './performance-diagnostics.js'
 import type { AgentMuxControlEndpointState } from './control-endpoint-state.js'
@@ -600,6 +600,12 @@ export class AgentMuxHostedRuntimeService {
       context.signal?.throwIfAborted(); this.assertFence(p.fence)
     }
     await recordActivity('confirmed')
+    // The transport can close after Core issued the page but before dispatch
+    // hands it to the client. Only the undelivered opening belongs to us.
+    if (context.signal?.aborted && (invocation.method === 'readAgentConversation' || invocation.method === 'readConversationChanges')) {
+      if (opensConversationView(invocation.args[0])) await this.client.releaseConversationView(conversationPageRelease(value as AgentConversationReadPage))
+      context.signal.throwIfAborted()
+    }
     return { value: encodeHostedValue(invocation.method === 'readAgentMessageQueuePath' ? parseHostedMessageQueuePath(value) : (invocation.method === 'readAgentSession' || invocation.method === 'readAgentSessionForInspection')
       ? parseHostedAgentSessionRead(value, invocation.args[0]) : value) }
   }
