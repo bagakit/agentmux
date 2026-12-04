@@ -5,8 +5,10 @@ import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focus
 import { acceptsMountedSnapshot, memberSpaceInputTarget } from './space-mount-view'
 import type { FocusAgentDirectoryEntry } from './focus-agent-directory'
 
-type SourceAgent = Pick<FocusAgentDirectoryEntry, 'runtimeId' | 'hostId' | 'agentSessionId' | 'presentationSessionId' |
-  'name' | 'hostLabel' | 'projectName' | 'workspacePath' | 'providerId' | 'lastActivityAt' | 'recap'>
+export type DirectorySource = Pick<FocusAgentDirectoryEntry, 'runtimeId' | 'hostId' | 'agentSessionId' | 'presentationSessionId' |
+  'name' | 'hostLabel' | 'projectName' | 'workspacePath' | 'providerId' | 'lastActivityAt'> & {
+  locations: { space: string; key: string }[]
+}
 
 /** Resolve runtime aliases from already accepted sources without reading member content. */
 export function focusAgentSourceRoutes(state: AppState) {
@@ -49,33 +51,55 @@ export function focusAgentSourceRoutes(state: AppState) {
 /** Only read snapshots already accepted by the Desktop. The directory never opens a Source or member. */
 export function focusAgentDirectorySources(state: AppState) {
   const { snapshots, runtimeByHost } = focusAgentSourceRoutes(state)
-  const members = new Map<string, SourceAgent>()
+  const members = new Map<string, DirectorySource>()
+  const bySpace = new Map<string, Map<string, DirectorySource>>()
   const names = focusSourceHistoryNames(state.agentFocus.execution.history)
   for (const { snapshot, key } of snapshots) {
+    const locations = new Map<string, DirectorySource>()
+    bySpace.set(key, locations)
     for (const { member, sid, observed, runtimeId, identity } of focusSourceMembers(snapshot, state.mountedSpaceSessions[key])) {
-      const workspace = focusSourceWorkspace(snapshot, member, snapshot, state.config, runtimeByHost)
       const session = observed?.session
-      const reading = runtimeId ? state.focusSourceDirectoryReadings.get(key)?.get(focusSourceReadingKey(snapshot, member, runtimeId)) : undefined
-      const lastActivityAt = Math.max(reading?.lastActivityAt ?? 0, agentTaskStateTime(session?.semanticStatus) ?? 0) || null
-      const prior = members.get(identity)
-      if (prior) {
-        // All occurrences have this exact Runtime and SID. A second Space may have a newer observation.
-        if (lastActivityAt !== null && lastActivityAt > (prior.lastActivityAt ?? 0)) prior.lastActivityAt = lastActivityAt
-        prior.providerId ??= session?.providerId
-        if (reading) { prior.name = reading.name; prior.recap = reading.recap }
-        continue
+      let source = members.get(identity)
+      if (!source) {
+        const workspace = focusSourceWorkspace(snapshot, member, snapshot, state.config, runtimeByHost)
+        source = { hostId: focusSourceHostId(runtimeId ?? identity), runtimeId: runtimeId ?? null, agentSessionId: sid,
+          presentationSessionId: runtimeId ? focusSourceContextId(runtimeId, sid) : identity,
+          name: names.get(identity) ?? `Agent · ${sid}`, hostLabel: runtimeId ?? 'Execution Host unconfirmed',
+          projectName: workspace?.name ?? snapshot.scope.space?.name ?? '', workspacePath: session?.workspacePath ?? member.region.execution?.cwd ?? '',
+          providerId: undefined, lastActivityAt: null, locations: [] }
+        members.set(identity, source)
       }
-      const hostId = focusSourceHostId(runtimeId ?? identity)
-      const workspacePath = session?.workspacePath ?? member.region.execution?.cwd ?? ''
-      members.set(identity, { hostId, runtimeId: runtimeId ?? null, agentSessionId: sid,
-        presentationSessionId: runtimeId ? focusSourceContextId(runtimeId, sid) : identity,
-        name: reading?.name ?? names.get(identity) ?? `Agent · ${sid}`, hostLabel: runtimeId ?? 'Execution Host unconfirmed',
-        projectName: workspace?.name ?? snapshot.scope.space?.name ?? '', workspacePath, providerId: session?.providerId, lastActivityAt, recap: reading?.recap ?? null })
+      source.providerId ??= session?.providerId
+      source.lastActivityAt = Math.max(source.lastActivityAt ?? 0, agentTaskStateTime(session?.semanticStatus) ?? 0) || null
+      if (runtimeId) {
+        const readingKey = focusSourceReadingKey(snapshot, member, runtimeId)
+        source.locations.push({ space: key, key: readingKey })
+        locations.set(readingKey, source)
+      }
     }
+  }
+  // The reading owner shares unchanged Maps and values. Compare only references within changed Spaces.
+  function changedSources(before: AppState['focusSourceDirectoryReadings'], after: AppState['focusSourceDirectoryReadings']) {
+    const changed = new Set<DirectorySource>()
+    for (const [space, locations] of bySpace) {
+      const previous = before.get(space), next = after.get(space)
+      if (previous === next) continue
+      for (const [key, reading] of next ?? []) {
+        if (previous?.get(key) === reading) continue
+        const source = locations.get(key)
+        if (source) changed.add(source)
+      }
+      for (const key of previous?.keys() ?? []) {
+        if (next?.has(key)) continue
+        const source = locations.get(key)
+        if (source) changed.add(source)
+      }
+    }
+    return changed
   }
   const routeByRuntime = new Map<string, string | null>()
   for (const [hostId, runtimeId] of runtimeByHost) {
     routeByRuntime.set(runtimeId, routeByRuntime.has(runtimeId) ? null : hostId)
   }
-  return { members, runtimeByHost, routeByRuntime }
+  return { members, runtimeByHost, routeByRuntime, changedSources }
 }
