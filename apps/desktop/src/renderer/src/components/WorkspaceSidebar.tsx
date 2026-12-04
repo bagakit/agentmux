@@ -408,12 +408,12 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     })
   }
 
-  function renderHost(hostId: string, paths: ReactNode) {
+  function renderHost(hostId: string, paths: ReactNode, meshAction?: ReactNode) {
     const section = folderSections.get(hostId)!
     const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
     const sourceProjectCount = sourceFolders.forHost(section.hostId, section.context).length
     return <nav className="project-list host-folders" aria-label={`${section.label} Folders · ${section.hostId}`} key={section.hostId} data-folder-host={section.hostId}>
-      <DeviceSectionHeader hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
+      <DeviceSectionHeader actions={meshAction} hostId={section.hostId} label={section.label} navigationId={section.key} count={section.projects.length + sourceProjectCount} icon={section.hostId !== 'local' ? <HostBadge context="Host" compact suppressTooltip host={hostIdentityProjection(section.hostId, config?.hosts.find(host => host.id === section.hostId))} /> : <HostIcon kind="local" size={14} />}
         expanded={!foldersCollapsed} filtering={filtering} onToggle={() => toggleProjectGroup(section.key)}
         onOpen={() => void openDeviceHome(section.hostId)} openLabel={`Open ${section.label} home`} opening={homeReads[section.hostId]?.busy === true}
         labelSuffix={<><span className="space-device-home-mark" aria-hidden="true">~</span>{homeReads[section.hostId]?.busy ? <span className="space-device-home-progress" role="status" aria-label={`Opening ${section.label} home`}><ThemeStatusLoadingIcon size={10} animation="spin" /></span> : null}</>}
