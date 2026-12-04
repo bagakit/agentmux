@@ -98,6 +98,10 @@ const unfinishedMessage = `(json_extract(record_json,'$.state')='received' OR (
 const unfinishedAction = "json_extract(record_json,'$.state')='received'"
 const recoveryOperationId = (ref: import('@agentmux/core').AgentInputWaitRef) => createHash('sha256')
   .update(JSON.stringify(['connector-input', ref.key, ref.waitGeneration])).digest('hex')
+function receiverAction(receipt: import('@agentmux/core').AgentInputSubmissionReceipt) {
+  if (receipt.control.state === 'stopped-before-dispatch' || receipt.status === 'not-applied') return 'backoff'
+  return receipt.status === 'waiting' || receipt.status === 'unknown' ? 'wake' : 'settled'
+}
 function fail(code: string): never { throw new AgentMuxError('This external intake cannot use the original target or authority. Existing Agents and inputs are retained.', code) }
 function verified(value: VerifiedIngressEvent): VerifiedIngressEvent {
   const text = (v: unknown): string => { if (typeof v !== 'string' || !v.trim() || v.length > 16_384 || /[\u0000-\u001f\u007f]/u.test(v)) fail('INVALID_CONNECTION_INGRESS'); return v as string }
@@ -891,11 +895,12 @@ export class DurableIngressHost implements ConnectionIngressPort {
     const delay = this.recoveryDelay.get(ingressId)
     // Unavailable is not confirmed absence. Only an explicit Core action can
     // advance a stopped or not-applied generation; revisit it without replay.
-    if (!receipt && original.observation !== 'observed' || receipt?.control.state === 'stopped-before-dispatch' || receipt?.status === 'not-applied') {
+    const action = receipt && receiverAction(receipt)
+    if (action === 'backoff' || !receipt && original.observation !== 'observed') {
       if (!delay || delay.nextAt <= Date.now()) this.backOff(ingressId, delay)
       return original
     }
-    if (receipt && receipt.status !== 'waiting' && receipt.status !== 'unknown') return original
+    if (action === 'settled') return original
     if (delay && delay.nextAt > Date.now() || signal?.aborted) {
       // Core's stated refusal of this exact operation stays the outcome while its bounded retry waits.
       if (!receipt && delay?.refusal && !signal?.aborted) throw delay.refusal
@@ -910,10 +915,14 @@ export class DurableIngressHost implements ConnectionIngressPort {
       const client = this.options.core(record.input.hostId, record.input.author.authoritySource?.executionRuntimeId)
       if (!client) fail('INGRESS_CORE_UNAVAILABLE')
       const waiting = await client.rejoinAgentInputWaiting({ ref: receipt.ref, scope: 'wake-only' }, this.context(record))
-      if (!isDeepStrictEqual(waiting.ref, receipt.ref)) return await this.inspect({ ingressId })
-      await this.prepareRecipient(record, client, waiting.ref)
-      signal?.throwIfAborted()
-      await client.rejoinAgentInputWaiting({ ref: receipt.ref, scope: 'wake-only' }, this.context(record))
+      if (isDeepStrictEqual(waiting.ref, receipt.ref) && receiverAction(waiting) === 'wake') {
+        await this.prepareRecipient(record, client, receipt.ref)
+        signal?.throwIfAborted()
+        await client.rejoinAgentInputWaiting({ ref: receipt.ref, scope: 'wake-only' }, this.context(record))
+      }
+    } catch (error) {
+      // Stop or an explicit retry may have won during Run observation. Read its result without following it.
+      if (!(error instanceof AgentMuxError) || error.code !== 'AGENT_INPUT_WAIT_STOPPED' && error.code !== 'AGENT_INPUT_WAIT_GENERATION_STALE') throw error
     } finally {
       // Keep the original pending work while bounding repeated unavailable/not-applied attempts.
       this.backOff(ingressId, delay)
