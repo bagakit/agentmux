@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
+import { messageDeliveryDiagnostics } from '../src/renderer/src/lib/message-delivery-diagnostics'
 import { useAppStore } from '../src/renderer/src/store'
 
 const initial = useAppStore.getState()
@@ -122,10 +123,10 @@ describe('the existing queue drain publishes its actual transient phase', () => 
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
     expect(useAppStore.getState().agentSteerInFlightPhase[session.id]).toBe('preparing')
     preparation.resolve()
-    await drain
+    await expect(drain).rejects.toThrow('Preparation read unavailable')
     expect(submit).not.toHaveBeenCalled()
     expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([
-      { ...entry, execution: 'default', status: 'deferred', error: 'Preparation read unavailable' }
+      { ...entry, execution: 'default', status: 'deferred', awaitingExplicitSend: true, logId: expect.any(String), error: 'Preparation read unavailable' }
     ])
     expectReleased(session.id)
   })
@@ -144,10 +145,10 @@ describe('the existing queue drain publishes its actual transient phase', () => 
     expect(useAppStore.getState().agentSteerInFlight[session.id]).toBe(entry.operationId)
     expect(useAppStore.getState().agentSteerInFlightPhase[session.id]).toBe('submitting')
     submission.resolve()
-    await drain
+    await expect(drain).rejects.toThrow('Original input outcome is unknown')
     expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([
       { ...entry, execution: 'default', promptCondition: { expectedRun: session.control.run, afterSubmissionId: null },
-        status: 'deferred', error: 'Original input outcome is unknown' }
+        status: 'deferred', awaitingExplicitSend: true, logId: expect.any(String), error: 'Original input outcome is unknown' }
     ])
     expectReleased(session.id)
     await useAppStore.getState().flushAgentSteerQueue(session.id)
@@ -177,11 +178,13 @@ describe('the existing queue drain publishes its actual transient phase', () => 
     expect(useAppStore.getState().agentSteerInFlight[session.id]).toBe(entry.operationId)
     expect(useAppStore.getState().agentSteerInFlightPhase[session.id]).toBe('submitting')
     submission.resolve()
-    await drain
+    await expect(drain).rejects.toThrow(message)
     const retained = useAppStore.getState().agentSteerQueues[session.id]!
     expect(retained[0]).toEqual(head)
     expect(retained[1]).toEqual({ ...entry, execution: 'default', promptCondition: { expectedRun: session.control.run, afterSubmissionId: null }, status: 'deferred',
-      error: message, ...(shape === 'coded' ? { errorCode: 'AGENT_PROMPT_SUBMISSION_BUSY' } : {}) })
+      awaitingExplicitSend: true, logId: expect.any(String),
+      error: shape === 'coded' ? `${message} [AGENT_PROMPT_SUBMISSION_BUSY]` : message,
+      ...(shape === 'coded' ? { errorCode: 'AGENT_PROMPT_SUBMISSION_BUSY' } : {}) })
     expect(submit).toHaveBeenCalledTimes(1)
     expectReleased(session.id)
   })
@@ -211,7 +214,7 @@ describe('the existing queue drain publishes its actual transient phase', () => 
       operationId: original.operationId, text: original.text, errorCode: original.errorCode, error: original.error
     })
     expect(submit).not.toHaveBeenCalled()
-    preparation.resolve(); await drain
+    preparation.resolve(); await expect(drain).rejects.toThrow('A new actual submission outcome')
     expect(refresh).toHaveBeenCalledOnce()
     expect(useAppStore.getState().agentSteerQueues[session.id]![0]!.error).toBe('A new actual submission outcome')
     expectReleased(session.id)
@@ -225,7 +228,7 @@ describe('the existing queue drain publishes its actual transient phase', () => 
       control: { ...session.control, ...(replacement === 'Host' ? { hostId: 'foreign-host' } : { agentSessionId: 'foreign-session' }) } }
     vi.mocked(api.sessions.refresh).mockResolvedValue(foreign)
     const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue(undefined)
-    await send(session.id, entry.operationId)
+    await expect(send(session.id, entry.operationId)).rejects.toThrow('binding changed before message preparation')
     expect(submit).not.toHaveBeenCalled()
     expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([expect.objectContaining({
       operationId: entry.operationId, runId: entry.runId, text: entry.text, promptCondition: null
@@ -244,7 +247,7 @@ describe('the existing queue drain publishes its actual transient phase', () => 
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce())
     useAppStore.setState({ sessions: [{ ...session, ...(replacement === 'Host' ? { hostId: 'replacement-host' } : {}),
       control: { ...session.control, ...(replacement === 'Host' ? { hostId: 'replacement-host' } : { agentSessionId: 'replacement-session' }) } }] })
-    preparation.resolve(); await drain
+    preparation.resolve(); await expect(drain).rejects.toThrow('binding changed before dispatch')
     expect(submit).not.toHaveBeenCalled()
     expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([expect.objectContaining({
       operationId: entry.operationId, runId: entry.runId, text: entry.text
@@ -269,7 +272,7 @@ describe('the existing queue drain publishes its actual transient phase', () => 
     useAppStore.setState({ sessions: [{ ...session, ...(replacement === 'replacement Host' ? { hostId: 'other-host' } : {}),
       control: { ...session.control, run, ...(replacement === 'replacement Host' ? { hostId: 'other-host' } : {}) } }],
       agentSteerQueues: { [session.id]: [current] } })
-    submission.resolve(); await drain
+    submission.resolve(); await expect(drain).rejects.toThrow('Late original preparation failure')
     expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([current])
     expect(submit).toHaveBeenCalledOnce()
     expectReleased(session.id)
@@ -295,23 +298,103 @@ describe('the existing queue drain publishes its actual transient phase', () => 
     expectReleased(session.id)
   })
 
-  it('does not mark an interaction-blocked or changed-Run intent as preparing or submitting', async () => {
+  it('retains an interaction-blocked ordinary intent until explicit Send selects the new Run', async () => {
     const session = agent()
     useAppStore.setState({ sessions: [session] })
-    const entry = enqueue(session.id, 'retained-intent')
+    const queued = enqueue(session.id, 'retained-intent')
     const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue(undefined)
     useAppStore.setState({ sessions: [{ ...session, pendingInteraction: {
       id: 'private-request', agentSessionId:session.id, kind: 'permission', title: 'Pending decision',
       options: [{ id: 'allow', label: 'Allow',kind:'allow-once' }], evidence:{source:'native-hook',observedAt:1,run:session.control.run}
     } } as Extract<SessionSnapshot, { kind: 'agent' }>] })
-    await send(session.id, entry.operationId)
+    await send(session.id, queued.operationId)
     expect(submit).not.toHaveBeenCalled()
     expectReleased(session.id)
+    const replacement = { ...session.control, run: { runId: 'replacement-run' } }
+    useAppStore.setState({ sessions: [{ ...session, control: replacement }] })
+    await useAppStore.getState().flushAgentSteerQueue(session.id)
+    expect(submit).not.toHaveBeenCalled()
+    await send(session.id, queued.operationId)
+    expect(submit.mock.calls.map(call => call.slice(0, 4))).toEqual([[
+      replacement, queued.text, queued.operationId, { expectedRun: replacement.run, afterSubmissionId: null }
+    ]])
+    expect(useAppStore.getState().agentSteerQueues[session.id]).toBeUndefined()
+    expectReleased(session.id)
+  })
+
+  it('does not mark a bound changed-Run intent as preparing or submitting', async () => {
+    const session = agent()
+    useAppStore.setState({ sessions: [session] })
+    const submit = vi.spyOn(api.sessions, 'submitPrompt')
+    const entry = { ...enqueue(session.id, 'bound-intent'), promptCondition: { expectedRun: session.control.run, afterSubmissionId: null } }
+    useAppStore.setState({ agentSteerQueues: { [session.id]: [entry] } })
     useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, run: { runId: 'replacement-run' } } }] })
-    await send(session.id, entry.operationId)
+    await expect(send(session.id, entry.operationId)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
     expect(submit).not.toHaveBeenCalled()
-    expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([{ ...entry, execution: 'default' }])
+    expect(useAppStore.getState().agentSteerQueues[session.id]).toEqual([{
+      ...entry, awaitingExplicitSend: true, status: 'deferred', errorCode: 'STALE_AGENT_SESSION',
+      logId: expect.any(String), error: expect.stringContaining('replacement-run')
+    }])
     expectReleased(session.id)
+  })
+
+  it('retains the original failure for the caller when a newer intent replaces the row during diagnostic IO', async () => {
+    const session = agent()
+    useAppStore.setState({ sessions: [session] })
+    const entry = { ...enqueue(session.id, 'validation'), promptCondition: { expectedRun: session.control.run, afterSubmissionId: null } }
+    const run = { runId: 'later-run' }
+    useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, run } }], agentSteerQueues: { [session.id]: [entry] } })
+    const pending = gate()
+    const record = messageDeliveryDiagnostics.failed.bind(messageDeliveryDiagnostics)
+    const writing = vi.spyOn(messageDeliveryDiagnostics, 'failed').mockImplementationOnce(async (...args) => {
+      await pending.promise
+      return record(...args)
+    })
+    const submit = vi.spyOn(api.sessions, 'submitPrompt')
+    const refusal = send(session.id, entry.operationId)
+    await vi.waitFor(() => expect(writing).toHaveBeenCalledOnce())
+    const newer = { ...entry, runId: run.runId, promptCondition: { expectedRun: run, afterSubmissionId: null }, error: 'Keep new failure' }
+    useAppStore.setState({ agentSteerQueues: { [session.id]: [newer] } })
+    pending.resolve()
+    await expect(refusal).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION', logId: expect.any(String) })
+    expect(useAppStore.getState().agentSteerQueues[session.id]![0]).toBe(newer)
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it.each([0, 256])('writes the original failure once with %i unrelated queued messages', async size => {
+    const session = agent()
+    useAppStore.setState({ sessions: [session] })
+    const entry = enqueue(session.id, 'failure-once')
+    let unrelatedReads = 0
+    const unrelated = Array.from({ length: size }, (_, index) => ({ ...entry, operationId: `unrelated-${index}`,
+      get text() { unrelatedReads++; return 'Unrelated message' } }))
+    useAppStore.setState(state => ({ agentSteerQueues: { ...state.agentSteerQueues, other: unrelated } }))
+    unrelatedReads = 0
+    const original = new Error('Original submission was refused')
+    let preparationReads = 0
+    const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async () => {
+      // Preview serializes one complete Web Storage snapshot before dispatch.
+      // Count that separately from the failure notification under test.
+      preparationReads = unrelatedReads
+      throw original
+    })
+    const failures: string[] = []
+    const unsubscribe = useAppStore.subscribe((next, previous) => {
+      const row = next.agentSteerQueues[session.id]?.[0]
+      if (row?.logId && row !== previous.agentSteerQueues[session.id]?.[0]) failures.push(row.logId)
+    })
+    try {
+      await expect(send(session.id, entry.operationId)).rejects.toMatchObject({
+        cause: original, logId: expect.any(String)
+      })
+      const row = useAppStore.getState().agentSteerQueues[session.id]![0]!
+      expect(row).toMatchObject({ operationId: entry.operationId, error: original.message, awaitingExplicitSend: true })
+      expect(failures).toEqual([row.logId])
+      expect(useAppStore.getState().agentSteerQueues.other).toBe(unrelated)
+      expect(preparationReads).toBeLessThanOrEqual(size)
+      expect(unrelatedReads - preparationReads).toBe(0)
+      expect(submit).toHaveBeenCalledOnce()
+    } finally { unsubscribe() }
   })
 
   it('releases only the completed Session while another original drain is still submitting', async () => {
