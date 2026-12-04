@@ -9172,11 +9172,13 @@ export class AgentMuxClient {
     // A definitive refusal can be visible before the old observer releases.
     // The journal CAS, not that observer's cleanup, owns the successor.
     if (!refused && active?.active && isDeepStrictEqual(active.ref, ref)) return (await this.inspectAgentInput({ key: ref.key }))!
+    // A wake can only attach to the original generation. retainOriginalInputWait
+    // checks it after authorization without issuing an author's re-enable.
     const next = refused ? await this.retryRefusedInput(saved.control, async () => {
       await recipientContinuation?.()
       await prompt.authority?.assertCurrent()
       await context?.assertCurrent?.()
-    }) : continueGate ? ref : await this.messageQueue.reenableInputWaiting(ref, recipientContinuation ? 'recipient-continue' : 'author-reenable')
+    }) : continueGate || scope === 'wake-only' ? ref : await this.messageQueue.reenableInputWaiting(ref, recipientContinuation ? 'recipient-continue' : 'author-reenable')
     const previous = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
     if (previous && isDeepStrictEqual(previous.ref, ref)) previous.controller.abort()
     const authority = this.inputCallAuthority(prompt.authority, context)
