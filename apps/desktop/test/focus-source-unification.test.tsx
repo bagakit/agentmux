@@ -2263,3 +2263,90 @@ it.each(['reader', 'owner', 'pending', 'failed', 'overlap', 'unavailable', 'iden
   await dom.render(null)
   await vi.waitFor(async () => expect(await states()).toEqual([...prior, 'closed']))
 })
+
+it.each(['authority', 'pending', 'return', 'filter', 'carrier'])('reopens the original visible recap only on a confirmed recovery or reentry (%s)', async kind => {
+  const f = await fixture({ foreign: true })
+  const reading = vi.mocked(api.spaceMounts.reading)
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const pages = vi.spyOn(f.d.core, 'readAgentConversation')
+  const names = () => vi.mocked(api.spaceMounts.call).mock.calls.filter(([method]) => method === 'memberNameInspect').length
+  const card = () => cardWith('真正远端的独立任务')
+  const recap = () => card().querySelector('.focus-context__recap')?.textContent
+  const observed = () => Object.values(useAppStore.getState().mountedSpaceSessions[f.key]!.members)[0]?.state.status
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  cleanup.push(release)
+  if (kind !== 'carrier') reading.mockImplementationOnce(async (...args) => {
+    const reservations = Reflect.get(f.main.runtime, 'hostReconfigurationReservations') as Set<string>
+    vi.spyOn(reservations, 'has').mockReturnValueOnce(true)
+    try { return await f.main.api.reading(...args) }
+    finally { if (kind === 'pending') await pending }
+  })
+  await f.settle(2)
+  await vi.waitFor(() => { expect(observed()).toBe('observed'); expect(card()).toBeDefined() })
+  const identity = card().dataset.sessionId
+  const metadata = useAppStore.getState().mountedSpaceSessions[f.key]!
+  const restore = () => act(async () => useAppStore.setState(state => ({
+    mountedSpaceSessions: { ...state.mountedSpaceSessions, [f.key]: { ...metadata } }
+  })))
+  if (kind === 'carrier') {
+    await vi.waitFor(() => expect(recap()).toContain(foreignRecap))
+    const [target, receive] = reading.mock.calls[0]!
+    expect(target.target.kind).toBe('conversation')
+    await act(async () => receive({ type: 'observation-error', error: { code: 'RUNTIME_OWNER_MISMATCH', message: 'Temporary observation' } }))
+    await restore()
+    expect(reading).toHaveBeenCalledOnce()
+    expect(recap()).toContain(foreignRecap)
+    for (const index of [0, 1]) {
+      const [ref, notify] = watches.mock.calls[index]!
+      const handle = await watches.mock.results[index]!.value
+      const carrier = f.main.routes.get(target.hostId)!
+      f.main.routes.set(target.hostId, { ...carrier, client: { ...carrier.client } })
+      await appendFollowingMessages(f, index * 2 + 2)
+      await act(async () => notify({ ...ref, kind: 'invalidated', sourceHostId: handle.sourceHostId, source: handle.scope.sources[0]! }))
+      await vi.waitFor(async () => {
+        await act(async () => {})
+        expect(reading).toHaveBeenCalledTimes(index + 2)
+        expect(recap()).toContain('Following message ' + (index * 2 + 1))
+        expect(handle.closed.aborted).toBe(true)
+      }, { timeout: 3000 })
+    }
+    expect(watches).toHaveBeenCalledTimes(3)
+    expect(names()).toBe(1)
+  } else {
+    const denied = expect(reading.mock.results[0]!.value).rejects.toMatchObject({ code: 'RUNTIME_HOST_RECONFIGURING' })
+    if (kind !== 'pending') await denied
+    await restore()
+    expect(reading).toHaveBeenCalledOnce()
+    expect(watches).not.toHaveBeenCalled()
+    expect(pages).not.toHaveBeenCalled()
+    if (kind !== 'return' && kind !== 'filter') {
+      await act(async () => f.emitUnknownMetadata())
+      expect(observed()).toBe('unknown')
+      expect(reading).toHaveBeenCalledOnce()
+      await restore()
+      expect(names()).toBe(1)
+      if (kind === 'pending') {
+        expect(reading).toHaveBeenCalledOnce()
+        await act(async () => { release(); await denied })
+      }
+    } else if (kind === 'filter') {
+      await query('no_matching_context')
+      expect(cards()).toHaveLength(0)
+      await act(async () => f.emitUnknownMetadata())
+      await restore()
+      expect(reading).toHaveBeenCalledOnce()
+      await query('')
+    } else {
+      await act(async () => useAppStore.setState({ mainSurface: 'board' }))
+      expect(reading).toHaveBeenCalledOnce()
+      await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
+    }
+    await vi.waitFor(() => { expect(reading).toHaveBeenCalledTimes(2); expect(recap()).toContain(foreignRecap) })
+    expect(watches).toHaveBeenCalledOnce()
+    if (kind === 'authority' || kind === 'pending') expect(pages.mock.calls.filter(([input]) => !input.cursor)).toHaveLength(1)
+  }
+  expect(card().dataset.sessionId).toBe(identity)
+  for (const [target] of reading.mock.calls) expect(target).toEqual(reading.mock.calls[0]![0])
+  expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+})
