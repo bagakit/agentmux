@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as jsonc from 'jsonc-parser'
-import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
+import { holdSourceOpening, settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session'
 import { DatabaseSync } from 'node:sqlite'
 import { consumeConversationWindowPage, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
@@ -42,7 +42,7 @@ async function fixture() {
 function view(snapshot: ConversationWindowSnapshot, read: ConversationProcessDetailReader, active = true) {
   const projection = projectConversationWindow(snapshot)
   return <ConversationView sessionId={snapshot.agentSessionId} executionHostId={snapshot.hostId} active={active} records={projection.records} originalRecords={projection.originalRecords}
-    page={projection.historyPage} timeline={projection.captured} coverage={projection.coverage} readProcessDetail={read} renderProcess={props => <NativeProcessObservation {...props} />} />
+    page={projection.historyPage ?? null} timeline={projection.captured} coverage={snapshot.coverage} readProcessDetail={read} renderProcess={props => <NativeProcessObservation {...props} />} />
 }
 async function eventually(assertion: () => void) {
   let failure: unknown
@@ -109,7 +109,13 @@ it('opens a bounded captured gap in the original-version popover without moving 
     if (input.cursor === gap.continuation && ++requests === 1) return Promise.reject(new Error('原文暂时无法读取'))
     return readOriginal(input, options)
   })
-  const release = vi.spyOn(f.client, 'releaseConversationView')
+  const held = holdSourceOpening()
+  const originalRelease = f.client.releaseConversationView.bind(f.client)
+  const release = vi.spyOn(f.client, 'releaseConversationView').mockImplementationOnce(async input => {
+    const result = await originalRelease(input)
+    await held.promise
+    return result
+  })
   await render(view(frame.snapshot, (target, signal) => readConversationProcessDetail(f.client, target, signal)))
   const healthy = host.querySelector('[data-deferred-process-id="captured-tool"]')
   expect(healthy).not.toBeNull()
@@ -119,10 +125,12 @@ it('opens a bounded captured gap in the original-version popover without moving 
   await click(host, '[data-conversation-gap="AGENT_SESSION_HISTORY_BUDGET"] button')
   await eventually(() => expect(host.querySelector('[role="dialog"]')?.textContent).toContain('原文暂时无法读取'))
   await click(host, '[role="dialog"] .conversation-detail-popover__content button')
-  await eventually(() => expect(host.querySelector('[role="dialog"]')?.textContent).toContain('exact original budget payload'))
+  try {
+    await eventually(() => expect(host.querySelector('[role="dialog"]')?.textContent).toContain('exact original budget payload'))
+    expect(release).toHaveBeenCalledOnce()
+  } finally { held.resolve() }
   expect(calls.mock.calls.filter(([input]) => input.cursor === gap.continuation).map(([input]) => input.anchor)).toEqual([undefined, undefined])
   expect(release.mock.calls.map(([input]) => input.view)).not.toContain(frame.snapshot.window.view)
-  expect(release).toHaveBeenCalledTimes(1)
   expect(host.querySelector('[data-deferred-process-id="captured-tool"]')).toBe(healthy)
   await click(host, '[role="dialog"] button[aria-label="关闭原文"]')
   expect(host.querySelector('[role="dialog"]')).toBeNull()
@@ -133,7 +141,7 @@ it('locates an exact deferred step from its folded group with a visible reading 
   const read = vi.fn((anchor: ConversationProcessDetailTarget, signal: AbortSignal) => readConversationProcessDetail(f.client, anchor, signal))
   const tail = [{ key: 'reading-tail', content: <span data-test-reading-tail /> }]
   const draw = (locatedMessageKey?: string) => render(<ConversationView sessionId={f.ref.agentSessionId} executionHostId={f.ref.hostId}
-    records={projection.records} originalRecords={projection.originalRecords} page={projection.historyPage} timeline={projection.captured}
+    records={projection.records} originalRecords={projection.originalRecords} page={projection.historyPage ?? null} timeline={projection.captured}
     insertions={tail} readProcessDetail={read} {...(locatedMessageKey ? { locatedMessageKey } : {})} />)
   await draw()
   const group = host.querySelector('[data-test-reading-tail]')!.closest<HTMLElement>('[data-conversation-process-key]')!
@@ -172,7 +180,7 @@ it('opens a process-only outline and reads one page of headers, one exact body a
     if (!owner.snapshot) return <p>{owner.error?.message}</p>
     const projection = accepted = projectConversationWindow(owner.snapshot)
     return <ConversationView readingGeometry={geometry} presentation={presentation} sessionId={sid} executionHostId="local" records={projection.records} originalRecords={projection.originalRecords}
-      page={projection.historyPage} timeline={projection.captured} outline={owner.snapshot.outline} openProcessGroup={owner.openProcessGroup}
+      page={projection.historyPage ?? null} timeline={projection.captured} outline={owner.snapshot.outline} openProcessGroup={owner.openProcessGroup}
       readProcessDetail={owner.readProcessDetail} />
   }
   const headers = () => host.querySelectorAll('[data-deferred-process-id]')
@@ -241,7 +249,7 @@ it('retains the original peer and its selected text at the recorded step positio
     if (!owner.snapshot) return null
     const projection = projectConversationWindow(owner.snapshot)
     return <ConversationView sessionId={sid} executionHostId="local" records={projection.records} originalRecords={projection.originalRecords}
-      page={projection.historyPage} timeline={projection.captured} outline={owner.snapshot.outline} openProcessGroup={owner.openProcessGroup}
+      page={projection.historyPage ?? null} timeline={projection.captured} outline={owner.snapshot.outline} openProcessGroup={owner.openProcessGroup}
       readProcessDetail={owner.readProcessDetail} />
   }
   await render(<Owner />)
@@ -288,7 +296,7 @@ it('indexes nine original process groups without opening their readers and revea
     if (!snapshot) return null
     const projection = projectConversationWindow(snapshot)
     return <><input aria-label="原草稿" defaultValue="继续保留原草稿" /><ConversationView sessionId={sid} executionHostId="local"
-      records={projection.records} originalRecords={projection.originalRecords} page={projection.historyPage} timeline={projection.captured}
+      records={projection.records} originalRecords={projection.originalRecords} page={projection.historyPage ?? null} timeline={projection.captured}
       outline={snapshot.outline} groupPinned={id => id === pinned} groupTargets={targets} openProcessGroup={openProcessGroup}
       readProcessDetail={owner.readProcessDetail} /></>
   }
