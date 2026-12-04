@@ -55,7 +55,7 @@ describe('native Browser bounds synchronization', () => {
 
     sync.observe({ x: 10.2, y: 20.6, width: 800.1, height: 500.8 })
     await vi.waitFor(() => expect(apply).toHaveBeenCalledOnce())
-    expect(apply).toHaveBeenCalledWith({ x: 10, y: 21, width: 800, height: 501 })
+    expect(apply).toHaveBeenCalledWith({ x: 10, y: 21, width: 800, height: 501 }, undefined)
   })
 
   it('keeps one request in flight and collapses a resize burst to its latest value', async () => {
@@ -72,7 +72,7 @@ describe('native Browser bounds synchronization', () => {
 
     first.resolve()
     await vi.waitFor(() => expect(apply).toHaveBeenCalledTimes(2))
-    expect(apply).toHaveBeenLastCalledWith({ x: 0, y: 40, width: 800, height: 500 })
+    expect(apply).toHaveBeenLastCalledWith({ x: 0, y: 40, width: 800, height: 500 }, undefined)
   })
 
   it('turns transient zero geometry into an immediate hide without reporting an error', async () => {
@@ -81,7 +81,7 @@ describe('native Browser bounds synchronization', () => {
     const sync = new LatestBrowserBoundsSynchronizer(apply, reportError)
 
     sync.observe({ x: 0, y: 0, width: 0, height: 500 })
-    await vi.waitFor(() => expect(apply).toHaveBeenCalledWith(null))
+    await vi.waitFor(() => expect(apply).toHaveBeenCalledWith(null, undefined))
     expect(reportError).not.toHaveBeenCalled()
   })
 })
@@ -119,7 +119,7 @@ describe('接线层：壳交出去的就是共用判定的答案（#712）', () 
 
     sync.observe({ ...bounds })
     await vi.waitFor(() => expect(apply).toHaveBeenCalledOnce())
-    expect(apply).toHaveBeenCalledWith(normalizeBrowserBounds(bounds))
+    expect(apply).toHaveBeenCalledWith(normalizeBrowserBounds(bounds), undefined)
   })
 
   it('判据没有落空——这一族里至少有一个输入的答案是「窄但可用」，否则全是 null 相等', () => {
@@ -690,6 +690,33 @@ describe('原生视图给焦点框让位（#341）', () => {
   })
 })
 
+
+it('workface exit supersedes visible and hidden writes without settling a newer confirmation', async () => {
+  const opening = deferred(), hiding = deferred(), returning = deferred()
+  const apply = vi.fn().mockReturnValueOnce(opening.promise).mockReturnValueOnce(hiding.promise).mockReturnValueOnce(returning.promise)
+  const report = vi.fn(), shown = vi.fn(), confirmed = vi.fn()
+  const sync = new LatestBrowserBoundsSynchronizer(apply, report, shown)
+  const area = { x: 0, y: 20, width: 600, height: 440 }
+  sync.observe(area)
+  for (let width = 1; width < 512; width++) sync.observe({ ...area, width })
+  sync.observe(null)
+  sync.observe(null)
+  const current = sync.confirm(area, false).then(confirmed)
+  expect(apply.mock.calls).toEqual([[area, undefined], [null, undefined], [area, false]])
+  opening.resolve()
+  hiding.resolve()
+  await Promise.all([opening.promise, hiding.promise])
+  expect(shown).not.toHaveBeenCalled()
+  expect(confirmed).not.toHaveBeenCalled()
+  returning.resolve()
+  await current
+  expect(confirmed).toHaveBeenCalledOnce()
+  expect(shown).toHaveBeenCalledOnce()
+  sync.observe(area, false)
+  expect(apply).toHaveBeenCalledTimes(3)
+  expect(report).not.toHaveBeenCalled()
+  sync.dispose()
+})
 
 it('[window-return-geometry] forced same-value confirmation waits for the original writer ACK and latest observed geometry', async () => {
   const first = { x: 220, y: 74, width: 960, height: 690 }, later = { ...first, y: 104, height: 660 }

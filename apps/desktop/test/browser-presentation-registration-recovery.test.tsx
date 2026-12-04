@@ -12,7 +12,7 @@ const bridge = vi.hoisted(() => ({
 vi.mock('../src/renderer/src/lib/api', () => ({ api: { browser: bridge, ui: bridge } }))
 vi.mock('../src/renderer/src/store', async () => {
   const { create } = await import('zustand')
-  return { useAppStore: create(() => ({ noticeReadReceipts: {},  })) }
+  return { useAppStore: create(() => ({ noticeReadReceipts: {} })), currentCoreSpatialGraph: () => null }
 })
 // Consume the actual persistent disclosure; a null mock would hide the source failure.
 import { BrowserPresentationStage, useBrowserPresentationCapture } from '../src/renderer/src/components/BrowserPresentationStage'
@@ -418,5 +418,34 @@ it('reads latest geometry and input intent when document readiness crosses an up
   expect(bridge.activatePresentation.mock.calls).toEqual([['actual-lease', { kind: 'select', focus: 'preserve' }]])
   await act(async () => window.dispatchEvent(new Event('load')))
   await hostTask()
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
+})
+
+it.each(['switch', 'cover'] as const)('workface exit hides the original native lease before a late position reply (%s)', async cause => {
+  const first = deferred<void>()
+  bridge.updatePresentation.mockImplementationOnce(() => first.promise)
+  await render()
+  const stage = container.querySelector('[data-native-browser-stage]')
+  expect(stage).not.toBeNull()
+  expect(bridge.activatePresentation).toHaveBeenCalledWith('actual-lease', { kind: 'select', focus: 'preserve' })
+  expect(bridge.updatePresentation).toHaveBeenCalledTimes(1)
+
+  // The native page is already selected. Neither its opening ACK nor a queued
+  // resize can keep it above the next workface.
+  stageWidth = 720
+  await render({ presentation: { ...presentation, yieldToFocusRing: true } })
+  await render(cause === 'switch' ? { presentation: { ...presentation, visible: false } } : { blocked: true })
+  expect(bridge.updatePresentation).toHaveBeenLastCalledWith('actual-lease', { visible: false })
+  expect(bridge.removePresentation).not.toHaveBeenCalled()
+
+  stageWidth = 810
+  await render({ blocked: false, presentation })
+  expect(bridge.updatePresentation).toHaveBeenLastCalledWith('actual-lease', { visible: true,
+    bounds: { x: 10, y: 40, width: 810, height: 320 } })
+  const beforeReply = bridge.updatePresentation.mock.calls.length
+  await act(async () => cause === 'switch' ? first.resolve() : first.reject(new Error('Previous position ACK lost')))
+  expect(bridge.updatePresentation).toHaveBeenCalledTimes(beforeReply)
+  expect(container.querySelector('[data-native-browser-stage]')).toBe(stage)
+  expect(container.textContent).not.toContain('Previous position ACK lost')
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
 })
