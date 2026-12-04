@@ -920,6 +920,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const activeSearchSegment: FocusSearchSegment = !trimmedQuery
     ? 'contexts'
     : manualSegment ?? (historyOpen ? 'history' : defaultSearchSegment)
+  const showingContexts = activeSearchSegment === 'contexts'
+  const boardActive = taskScanVisible && showingContexts && documentActive
   const [activeSearchIndex, setActiveSearchIndex] = useState<number | null>(null)
   useEffect(() => { setActiveSearchIndex(null) }, [trimmedQuery, activeSearchSegment, workfaceScan, historyOpen, mapMode])
   const navigableSearchItems = useMemo(() => {
@@ -1029,7 +1031,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const selectedId = revealHere ? shownSessionId : null
     const revealRequest = revealHere ? agentReveal : null
     const sharedCards = {
-      viewport: cardViewport, scrollRef: boardRowsRef, visible: !compact && taskScanVisible && documentActive,
+      viewport: cardViewport, scrollRef: boardRowsRef, visible: !compact && boardActive,
       identities: contextIdentities, goalLinks, interactionTimes, visits: focusVisits,
       selectedKey, selectedId, activeSearchKey: searchKey, activeSearchId: activeSearchOptionId,
       creation, creationRelatedKeys: cardRelations?.relatedKeys, revealRequest, onRevealed: finishReveal,
@@ -1063,7 +1065,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           {!moteCollapsed && moteCapped && moteExpanded ? <button type="button" className="focus-coordination-results__more" onClick={() => setMoteExpanded(false)}>Show fewer</button> : null}
         </header>
         {!moteCollapsed ? <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-coordination-results__body">
-          <FocusContextCards list={list} replyLines={replyLines} contexts={visibleCoordination} topics={moteCardTopics} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={visible && documentActive}
+          <FocusContextCards list={list} replyLines={replyLines} contexts={visibleCoordination} topics={moteCardTopics} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={boardActive}
             selectedId={selectedMoteId} activeSearchKey={activeContextKey} activeSearchId={activeSearchOptionId} goalLinks={goalLinks} identities={contextIdentities} onSelect={id => openMoteContext(id)} />
           {hiddenCoordinationCount > 0 ? <div className="focus-coordination-results__footer">
             <button type="button" className="focus-coordination-results__more" data-focus-mote-expand="" onClick={() => setMoteExpanded(true)}>
@@ -1090,7 +1092,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     <FocusListActivitySource activity={listActivity} subjects={activitySubjects} enabled={visible && documentActive} />
     <section className={`global-board-surface global-focus-surface ${showWorkspace && !mapExpanded ? 'global-board-surface--session-open' : ''}`} aria-label="Focus" data-desktop-focus-view={mapMode ? undefined : 'list'} data-task-layout={taskLayout} data-focus-reply-lines={replyLines} data-focus-topic-presentation={topicPresentation} hidden={!surfaceVisible} inert={!addressingVisible} aria-hidden={!surfaceVisible} style={{ ...focusSelectionStyle(config?.focus), display: surfaceVisible ? undefined : 'none', '--focus-workspace-width': `calc(${workspaceRatio * 100}% - 6px)`, '--focus-reply-lines': replyLines, '--focus-card-track-height': `${focusCardTrackHeight(replyLines)}px` } as CSSProperties}>
     <FocusToolbar actions={<div className="focus-map-tools" hidden={!mapMode}>
-      <div ref={setMapTools} hidden={activeSearchSegment !== 'contexts'} />
+      <div ref={setMapTools} hidden={!showingContexts} />
       {showWorkspace && onMapExpandedChange ? <IconButton type="button"
         aria-label={mapExpanded ? 'Restore Focus workspace' : 'Expand map'}
         title={mapExpanded ? 'Restore Focus workspace' : 'Expand map'}
@@ -1207,19 +1209,19 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           onSelect={selectSearchLocation} /> : <p className="focus-project-lanes__empty"><span>No recorded conversation names match “{trimmedQuery}”. Search history to scan full conversation text.</span></p>}
       </div> : null}
       {!mapMode && !workfaceScan && !filtering && pmoAttention.length ? <button type="button" className="focus-pmo-attention" onClick={() => openMoteContext(pmoAttention[0]!)}><span className="focus-pmo-attention__identity"><SpaceObjectIcon kind="mote" name={moteIdentity.name} manualIcon={moteIdentity.icon} avatarWorkspaceId={moteIdentity.avatarWorkspaceId} avatarTopicId={moteIdentity.avatarTopicId} avatarObjectKey={moteIdentity.avatarObjectKey} /><span>Mote</span><strong>{moteIdentity.name}</strong><span>· {pmoAttention.length} to review</span></span><span>Open context</span></button> : null}
-      {mapTarget ? <div className="focus-addressing-map" hidden={!mapMode || Boolean(trimmedQuery) && activeSearchSegment !== 'contexts'}>
-        <AgentCollaborationMap request={mapTarget} active={addressingVisible && mapMode && (!trimmedQuery || activeSearchSegment === 'contexts')}
+      {mapTarget ? <div className="focus-addressing-map" hidden={!mapMode || !showingContexts}>
+        <AgentCollaborationMap request={mapTarget} active={addressingVisible && mapMode && showingContexts}
           addressing={{ history: catalogue, scope: mapScope, creation, tools: mapTools, reading: mapReading, selected: mapContext ? {
             hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id
           } : undefined, onSelect: setMapAddress, locate: mapLocate, onSelectWorkface: mapExpanded ? undefined : selectMapWorkface }}
           onViewInFocus={(subject, presentationSessionId) => useAppStore.getState().revealFocusAgent(subject, presentationSessionId)}
           onOpen={openMapWorkface} />
       </div> : null}
-      {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? (!mapMode && !workfaceScan && (!trimmedQuery || activeSearchSegment === 'contexts') && <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div>) : <div className="global-board-columns" aria-label="Filtered Focus contexts" hidden={mapMode || workfaceScan || (Boolean(trimmedQuery) && activeSearchSegment !== 'contexts')}>
+      {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? (!mapMode && !workfaceScan && showingContexts && <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div>) : <div className="global-board-columns" aria-label="Filtered Focus contexts" hidden={mapMode || workfaceScan || !showingContexts}>
         <FocusSavedHistory catalogue={catalogue} visible={taskScanVisible && documentActive}><div className="focus-project-board">
           <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" onClickCapture={rememberFocusCreationPlacement} data-empty={!hasBoardLanes && !leadingResults || undefined}>
             {hasBoardLanes || leadingResults ? <FocusProjectLanes interactionTimes={interactionTimes} resourceMenus onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} selection={deriveSelection} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
-              rowsOverlay={taskScanVisible && documentActive && (!trimmedQuery || activeSearchSegment === 'contexts') && (cardRelations?.edges.length || !list && selectedCreationKey && filteredIds.has(selectedCreationKey))
+              rowsOverlay={boardActive && (cardRelations?.edges.length || !list && selectedCreationKey && filteredIds.has(selectedCreationKey))
                 ? <FocusCardRelations creations={cardRelations} contexts={executionRows} selected={selectedCreationKey && filteredIds.has(selectedCreationKey) ? mapContext : undefined} list={list} runtimeByHost={sourceFacts.runtimeByHost} /> : null} /> : null}
             {filtered.length === 0 && filteredRetainedProjects.length === 0 && sortedCoordination.length === 0 ? <p className="focus-project-lanes__empty">
               <span>No contexts match these local filters.</span>
@@ -1297,7 +1299,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           </div> : <><AgentTopologySummary sessionIds={selectedSessionIds} sessions={sessions} tabs={tabs} config={config} /><SessionObservationRegions sessionIds={selectedSessionIds} contextId={`agent:${selectedId}`} /></>)}
     </aside></> : null}
     </div>
-    <div ref={setMapReading} className="focus-map-reading" hidden={!mapMode || Boolean(trimmedQuery) && activeSearchSegment !== 'contexts'} />
+    <div ref={setMapReading} className="focus-map-reading" hidden={!mapMode || !showingContexts} />
     <div className="focus-addressing-history" hidden={mapMode}><RecentFocusTimeline projectScope={timelineProjectScope} onToggleProjectScope={!filters.projects.length && timelineProject ? toggleTimelineProjects : undefined} entries={executionHistory} currentSessionId={selectedId} currentContext={currentContext} contexts={executionRows} lanes={allLanes} hierarchy={facts} onSelect={focusExecutionSession} onSelectContext={selectTimelineContext} onReveal={revealFocusRecord} historyWindowRequest={historyWindowRequest} catalogue={catalogue} visible={visible}
       sourceStatus={sourceStatus} /></div>
     {visible && requestId ? <AttentionRequestPanel sessionId={requestId} onClose={() => setRequestId(null)} onReturnFocus={() => {

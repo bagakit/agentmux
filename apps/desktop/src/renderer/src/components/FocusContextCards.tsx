@@ -1,7 +1,7 @@
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
 import { workfaceClickTiming, type WorkfaceClickTiming } from '../lib/renderer-event-clock'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
-import { Fragment, useCallback, useLayoutEffect, useReducer, useRef, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type Dispatch, type SetStateAction, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup, FocusLanePinEntry } from '../lib/focus-agent-pins'
@@ -30,33 +30,41 @@ import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListC
 const SelectedIcon = semanticIconComponent('control.checkbox-checked')
 const contextKey = (context: FocusContext) => JSON.stringify([context.hostId, context.id])
 
-type CardIntersection = { observedAt: number; enter: () => void }
+type CardState = 'pending' | 'retained' | 'active'
+type CardSlot = { key: string; node: HTMLDivElement; setState: Dispatch<SetStateAction<CardState>> }
+const leave = (state: CardState) => state === 'active' ? 'retained' : state
+type CardIntersection = { observedAt: number; slot: CardSlot }
 type ViewportObservation = { observer: IntersectionObserver; targets: Map<Element, CardIntersection> }
 
 /** A Focus surface shares the browser's observation for slots in the same scrollport. */
 export function createFocusCardViewport() {
-  const roots = new Map<HTMLElement, Map<number, ViewportObservation>>()
+  const roots = new Map<HTMLElement, ViewportObservation>()
   return {
-    observe(root: HTMLElement, margin: number, target: HTMLElement, enter: () => void) {
+    observe(root: HTMLElement, slot: CardSlot) {
       const window = root.ownerDocument.defaultView!
-      let margins = roots.get(root)
-      if (!margins) roots.set(root, margins = new Map())
-      let observation = margins.get(margin)
+      const target = slot.node
+      let observation = roots.get(root)
       if (!observation) {
         const targets = new Map<Element, CardIntersection>()
+        // Request the transition from edge contact at a zero-area root to a visible intersection.
         const observer = new window.IntersectionObserver(entries => {
-          const entered = new Set<CardIntersection>()
+          const updates = new Map<CardSlot, boolean>()
           for (const entry of entries) {
             const current = targets.get(entry.target)
             // A slot can be hidden and observed again before its old record is delivered.
-            if (entry.isIntersecting && current && entry.time >= current.observedAt) entered.add(current)
+            if (current && entry.time >= current.observedAt) {
+              const bounds = entry.rootBounds
+              updates.set(current.slot, entry.isIntersecting && (!bounds || (bounds.width > 0 && bounds.height > 0)))
+            }
           }
-          if (entered.size) flushSync(() => { for (const current of entered) current.enter() })
-        }, { root, rootMargin: `${margin}px 0px` })
-        margins.set(margin, observation = { observer, targets })
+          if (updates.size) flushSync(() => {
+            for (const [slot, active] of updates) slot.setState(active ? 'active' : leave)
+          })
+        }, { root, threshold: Number.EPSILON })
+        roots.set(root, observation = { observer, targets })
       }
       const { targets, observer } = observation
-      const current = { observedAt: window.performance.now(), enter }
+      const current = { observedAt: window.performance.now(), slot }
       targets.set(target, current)
       observer.observe(target)
       return () => {
@@ -65,21 +73,29 @@ export function createFocusCardViewport() {
         observer.unobserve(target)
         if (!targets.size) {
           observer.disconnect()
-          margins.delete(margin)
-          if (!margins.size) roots.delete(root)
+          roots.delete(root)
         }
       }
     }
   }
 }
 
-type CardSlot = { key: string; node: HTMLDivElement }
-type RegisterCardSlot = (key: string, node: HTMLDivElement) => () => void
-function FocusCardSlot({ cardKey, register, ...props }: ComponentPropsWithoutRef<'div'> & { cardKey: string; register: RegisterCardSlot }) {
+type RegisterCardSlot = (slot: CardSlot) => () => void
+
+/** The slot keeps its body, selection and drafts after leaving the viewport.
+ * Intersections update this card only, without rendering the enclosing grid. */
+function FocusCardSlot({ cardKey, register, requested, children, ...props }: Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
+  cardKey: string; register: RegisterCardSlot; requested: boolean
+  children(full: boolean, active: boolean): ReactNode
+}) {
+  const [state, setState] = useState<CardState>('pending')
   const ref = useCallback((node: HTMLDivElement | null) => {
-    if (node) return register(cardKey, node)
+    if (node) return register({ key: cardKey, node, setState })
   }, [cardKey, register])
-  return <FocusPlacementCard {...props} ref={ref} cardKey={cardKey} />
+  const full = state !== 'pending' || requested
+  return <FocusPlacementCard {...props} ref={ref} cardKey={cardKey} data-focus-card-body={full ? 'mounted' : 'pending'}>
+    {children(full, state === 'active' || requested)}
+  </FocusPlacementCard>
 }
 
 function cardScrollport(scrollRef: RefObject<HTMLDivElement | null>, element: HTMLDivElement) {
@@ -88,8 +104,6 @@ function cardScrollport(scrollRef: RefObject<HTMLDivElement | null>, element: HT
     : element.closest<HTMLDivElement>('.focus-project-lanes__rows, [data-focus-reveal-scroll]')
 }
 
-/** Slots stay in the natural CSS grid. Actual intersection controls only a
- * body's first creation; visited bodies retain their original React parent. */
 const emptyGroupChangeSlot = <span className="focus-context__group-change-slot" aria-hidden="true" />
 
 export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, interactionTimes,
@@ -127,37 +141,27 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
 }) {
   const grid = useRef<HTMLDivElement>(null)
   const cardHeight = list ? 34 : focusCardTrackHeight(replyLines), viewportMargin = cardHeight * 2
-  const visited = useRef(new Set<string>())
   const slots = useRef(new Map<string, CardSlot>())
   const added = useRef(new Set<CardSlot>())
   const watching = useRef(new Map<CardSlot, () => void>())
-  const observation = useRef<{ viewport: typeof viewport; rows: HTMLDivElement | null; margin: number; ready: boolean } | null>(null)
-  const [, render] = useReducer(value => value + 1, 0)
+  const observation = useRef<{ viewport: typeof viewport; rows: HTMLDivElement | null; ready: boolean } | null>(null)
   const unwatch = useCallback((slot: CardSlot) => {
     watching.current.get(slot)?.()
     watching.current.delete(slot)
   }, [])
-  const register = useCallback<RegisterCardSlot>((key, node) => {
-    const slot: CardSlot = { key, node }
-    slots.current.set(key, slot)
-    if (!visited.current.has(key)) added.current.add(slot)
+  const register = useCallback<RegisterCardSlot>(slot => {
+    slots.current.set(slot.key, slot)
+    added.current.add(slot)
     return () => {
       unwatch(slot)
       added.current.delete(slot)
-      slots.current.delete(key)
+      slots.current.delete(slot.key)
     }
   }, [unwatch])
   function stopObserving() {
     for (const release of watching.current.values()) release()
     watching.current.clear()
-  }
-  function mount(key: string) {
-    const slot = slots.current.get(key)
-    if (slot) {
-      unwatch(slot)
-      added.current.delete(slot)
-    }
-    visited.current.add(key)
+    for (const slot of slots.current.values()) slot.setState(leave)
   }
 
   useLayoutEffect(() => {
@@ -173,37 +177,37 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     }
     const rows = cardScrollport(scrollRef, element)
     const changedViewport = !previous || previous.rows !== rows || previous.viewport !== viewport ||
-      previous.margin !== viewportMargin || previous.ready !== layoutReady
+      previous.ready !== layoutReady
     if (!changedViewport && !added.current.size) return
     const candidates: CardSlot[] = []
     if (changedViewport) {
-      stopObserving()
+      if (previous) stopObserving()
       // The same order renders the CSS grid. It includes previously attached
       // cards after a real scrollport change, without a DOM query or sort.
       for (const context of contexts) {
         const key = contextKey(context), slot = slots.current.get(key)
-        if (slot && !visited.current.has(key)) candidates.push(slot)
+        if (slot) candidates.push(slot)
       }
     } else {
       candidates.push(...added.current)
     }
     if (!candidates.length) {
-      observation.current = { viewport, rows, margin: viewportMargin, ready: layoutReady }
+      observation.current = { viewport, rows, ready: layoutReady }
       return
     }
     const window = rows?.ownerDocument.defaultView
-    const observable = rows && rows.clientWidth > 0 && rows.clientHeight > 0 && typeof window?.IntersectionObserver !== 'undefined'
+    const canObserve = rows && typeof window?.IntersectionObserver !== 'undefined'
+    const observable = canObserve && rows.clientWidth > 0 && rows.clientHeight > 0
     // The lane owner measures real columns in this same phase. Without a
     // physical observation, the original full bodies remain usable.
     if (!layoutReady && observable && typeof window?.ResizeObserver !== 'undefined') {
       observation.current = null
       return
     }
-    observation.current = { viewport, rows, margin: viewportMargin, ready: layoutReady }
+    observation.current = { viewport, rows, ready: layoutReady }
     added.current.clear()
     const view = layoutReady && observable ? rows.getBoundingClientRect() : null
     const bounds = view ? element.getBoundingClientRect() : null
-    let changed = false
     if (!view || !bounds || (bounds.bottom >= view.top - viewportMargin && bounds.top <= view.bottom + viewportMargin
       && bounds.right >= view.left && bounds.left <= view.right)) {
       // First presentation and newly attached slots are complete before paint.
@@ -214,20 +218,16 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
         const rect = view ? slot.node.getBoundingClientRect() : null
         if (view && rect && rect.top > view.bottom + viewportMargin) break
         if (!view || !rect || (rect.bottom >= view.top - viewportMargin && rect.right >= view.left && rect.left <= view.right)) {
-          mount(slot.key)
-          changed = true
+          // Keep the initial two-row head start for DOM only. Summary readers
+          // follow the physical scrollport, including subsequent exits.
+          const active = !canObserve || Boolean(view && rect && rect.bottom >= view.top && rect.top <= view.bottom)
+          slot.setState(active ? 'active' : 'retained')
         }
       }
     }
-    if (view && rows) {
-      for (const slot of candidates) if (!visited.current.has(slot.key)) {
-        watching.current.set(slot, viewport.observe(rows, viewportMargin, slot.node, () => {
-          mount(slot.key)
-          render()
-        }))
-      }
+    if (canObserve) {
+      for (const slot of candidates) watching.current.set(slot, viewport.observe(rows, slot))
     }
-    if (changed) render()
   })
 
   const revealed = useRef<string | null>(null)
@@ -246,12 +246,15 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const dy = box.top < viewport.top ? box.top - viewport.top : box.bottom > viewport.bottom ? box.bottom - viewport.bottom : 0
     const dx = box.left < viewport.left ? box.left - viewport.left : box.right > viewport.right ? box.right - viewport.right : 0
     if (dy || dx) rows.scrollBy({ top: dy, left: dx, behavior: 'instant' })
-    mount(contextKey(target)); revealed.current = revealRequest.requestId
+    // A second reveal can overtake the scroll before any intersection.
+    // Keep the body, but let the observer own activity after acknowledgement.
+    slots.current.get(contextKey(target))?.setState(state => state === 'pending' ? 'retained' : state)
+    revealed.current = revealRequest.requestId
     onRevealed?.(revealRequest.requestId)
     desktopPresentationCommitted()
   }, [visible, layoutReady, revealRequest, contexts, pinPlacement, onRevealed, scrollRef])
   function reveal(context: FocusContext, slot: HTMLDivElement) {
-    flushSync(() => { mount(contextKey(context)); render() })
+    flushSync(() => slots.current.get(contextKey(context))?.setState('retained'))
     const button = slot.querySelector<HTMLButtonElement>('button.focus-context[data-session-id]')
     slot.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     button?.focus({ preventScroll: true })
@@ -276,8 +279,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const key = contextKey(context)
     const requested = primary && revealRequest?.pending && (context.control?.hostId ?? context.hostId) === revealRequest.hostId && (context.control?.agentSessionId ?? context.id) === revealRequest.agentSessionId &&
       (revealRequest.presentationSessionId === undefined || revealRequest.presentationSessionId === context.id)
-    const full = visited.current.has(key) || requested
-    const groupChangeSlot = change
+    const groupChangeSlot = (full: boolean) => change
       ? <span className="focus-context__group-change-slot" aria-hidden="true">
         <span key={change.order} className="focus-context__group-change" ref={marker => {
           if (marker && full && !change.presented) {
@@ -307,21 +309,22 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       : { display: 'flex', flexDirection: 'column', minHeight: `var(--focus-card-min-height, ${cardHeight}px)` } as CSSProperties
     const pinControl = pin && pinPlacement?.renderPin(pin)
     return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.kind === 'worktree' ? undefined : section.id} aria-label={`${section.kind === 'worktree' ? 'Zone' : 'Topic'} · ${section.name}`} data-focus-zone-section={section.kind === 'worktree' ? section.id : undefined}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
-    <FocusCardSlot cardKey={key} register={register} className={selected ? 'focus-context-card is-selected' : 'focus-context-card'} style={shortcut ? undefined : branchStyle}
+    <FocusCardSlot cardKey={key} register={register} requested={Boolean(requested)} className={selected ? 'focus-context-card is-selected' : 'focus-context-card'} style={shortcut ? undefined : branchStyle}
       data-focus-agent-pin={pin?.key} data-pin-mode={pin?.mode} data-search-active={isSearchActive || undefined}
       {...branchAttributes}
-      data-focus-card-body={full ? 'mounted' : 'pending'} data-focus-heat={focusContextHeat(context, visits ? focusContextVisit(context, visits) : undefined, Date.now())}
+      data-focus-heat={focusContextHeat(context, visits ? focusContextVisit(context, visits) : undefined, Date.now())}
       data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
       data-focus-presentation-session={context.id} data-focus-agent-selected={primary && selected ? 'true' : undefined}
       data-focus-creation-related={!selected && creationRelatedKeys?.has(key) || undefined}>
+      {(full, active) => <>
       {primary && context.kind === 'agent' && deriveSelection && onToggleDerive ? <label className="focus-derive-selection">
         <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={deriveSelection.has(key)} onChange={() => onToggleDerive(context)} />
         <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
       </label> : null}
-      {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
+      {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible && active} goalLinks={goals}
         menuSelection={deriveSelection && deriveSelection.size > 1 && deriveSelection.has(key) ? deriveSelection : undefined}
         identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
-        pinControl={pinControl} onUnpin={pinPlacement?.onUnpin} onSelect={select} changedGroup={changedGroup} groupChangeSlot={groupChangeSlot} />
+        pinControl={pinControl} onUnpin={pinPlacement?.onUnpin} onSelect={select} changedGroup={changedGroup} groupChangeSlot={groupChangeSlot(full)} />
         : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${shortcut ? ' focus-context--compact' : ''}${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
           data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
           data-focus-list-goal={list && Boolean(goals) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${!list && context.detailKind === 'service' ? ` · ${context.detail}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, changedGroup, createdBy, createdAgents].filter(Boolean).join(' · ') || undefined}
@@ -334,9 +337,9 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
             button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY }))
           }}>
             {shortcut ? <FocusShortcutHeading context={context} /> : list ? <FocusTaskListContent context={context} interactionAt={interactionAt} visible={false} placeholder
-              creationLabel={listCreationMark ? createdBy : undefined} groupChangeSlot={groupChangeSlot} /> : <span className="focus-context__copy">
+              creationLabel={listCreationMark ? createdBy : undefined} groupChangeSlot={groupChangeSlot(full)} /> : <span className="focus-context__copy">
                 <span className="focus-context__pending-heading"><AgentContextAvatar context={context} placeholder /><strong title={context.name}>{context.name}</strong>
-                  <span className="focus-context__scan-meta"><FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={false} />{groupChangeSlot}</span>
+                  <span className="focus-context__scan-meta"><FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={false} />{groupChangeSlot(full)}</span>
                 </span>
               </span>}
           </button>}
@@ -347,6 +350,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
         status={!list ? <FocusContextStatus context={context} /> : null}
         metadata={!list && context.kind === 'agent' ? <AgentWorkModeBadge source={context} embedded /> : null}
         actions={!list && (pinControl || createdBy || createdAgents) ? <>{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : null} /> : null}
+      </>}
     </FocusCardSlot></Fragment>
   })}</div>
 }
