@@ -13,7 +13,7 @@ import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/
 import { workbenchTabDisplayTitle } from '../src/renderer/src/lib/workbench-tab-presentation'
 import { tabRenameTargets, useWorkbenchTabRename, WorkbenchTabRenameFeedback, type TabNameTarget } from '../src/renderer/src/components/WorkbenchTabNaming'
 import { useWorkbenchNameTooltip } from '../src/renderer/src/components/WorkbenchNameTooltip'
-import { WorkbenchTabContextMenu } from '../src/renderer/src/components/WorkbenchTabContextMenu'
+import { TestWorkbenchTabMenu } from './helpers/workbench-tab-menu'
 import { ServiceWindowNotice } from '../src/renderer/src/components/ServiceWindowNotice'
 import { composerSession } from './helpers/composer-dom-fixture'
 
@@ -50,14 +50,13 @@ async function mount(targets: TabNameTarget[], save: (target: TabNameTarget, val
     const [visible, setVisible] = useState(true); setSurfaceVisible = setVisible
     latest = useWorkbenchTabRename({ targets, displayName: 'Original name', revision: () => 0, save })
     const tooltip = useWorkbenchNameTooltip('完整中文 Tab 名 · Long untruncated original work description', 'Agent and Browser', !visible || latest.rename !== null)
-    return <><WorkbenchTabContextMenu tabId={tabId} copyableAgentSessionId={sid} regionCount={1}
+    return <><TestWorkbenchTabMenu tabId={tabId} copyableAgentSessionId={sid} regionCount={1}
       canCloseOthers={false} canCloseLeft={false} canCloseRight={false} canMoveToNewGroup={false}
       writeClipboardText={async () => {}} onRenameTab={latest.begin} renameLabel={latest.label}
       onClose={() => {}} onCloseOthers={() => {}} onCloseLeft={() => {}} onCloseRight={() => {}} onMoveToNewGroup={() => {}}
-      onArrange={() => {}} moveSessionViewTargets={[]} onMoveSessionView={() => {}} displayTargets={[]} bindingPending={false}
-      onOpenChange={() => {}} onDisplayBindingChange={() => {}}>
+      onArrange={() => {}} displayTargets={[]} bindingPending={false} onDisplayBindingChange={() => {}}>
       <button data-tab-trigger {...tooltip.props}>Original name</button>
-    </WorkbenchTabContextMenu>{tooltip.content}{latest.rename ? <input ref={renameInput} aria-label={latest.rename.label} value={latest.rename.value} readOnly /> : null}
+    </TestWorkbenchTabMenu>{tooltip.content}{latest.rename ? <input ref={renameInput} aria-label={latest.rename.label} value={latest.rename.value} readOnly /> : null}
     <WorkbenchTabRenameFeedback anchor={renameInput} notice={visible ? latest.rename?.incomplete ?? null : null}>
       <ServiceWindowNotice notice={latest.rename?.incomplete ?? null} />
     </WorkbenchTabRenameFeedback></>
@@ -245,11 +244,5 @@ it('the actual sortable Tab button merges both descriptions after the sortable a
   expect(file).toContain('<ServiceWindowNotice notice={rename?.incomplete ?? null} />')
   expect(file).toContain("onBlur={() => void naming.commit('blur')}")
   expect(file).toContain('!visible || bindingMenuOpen || rename !== null || isDragging')
-  const tabs: (ts.JsxOpeningElement | ts.JsxSelfClosingElement)[] = []
-  const visitTabs = (node: ts.Node) => { if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(tree) === 'SortableWorkbenchTab') tabs.push(node); ts.forEachChild(node, visitTabs) }
-  visitTabs(tree); expect(tabs).toHaveLength(2)
-  expect(tabs.map(node => node.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText(tree) === 'visible')?.getText(tree))).toEqual(['visible={surfaceVisible}', 'visible={visible}'])
-  const focus = readFileSync(join(process.cwd(), 'apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx'), 'utf8')
-  expect(focus).toContain('const visible = hostVisible && surfaceVisible')
-  expect(focus).toContain('viewOwnership="projection" viewTargets={viewTargets} visible={visible}')
+  // workbench-chrome-cost.test.tsx exercises visibility on actual owner, projection and Focus transitions.
 })

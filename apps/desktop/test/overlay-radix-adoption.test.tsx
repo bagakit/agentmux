@@ -14,7 +14,7 @@ import { ConfirmationDialog } from '../src/renderer/src/components/ConfirmationD
 import { BranchContextMenu } from '../src/renderer/src/components/BranchContextMenu.js'
 import { TopicContextMenu } from '../src/renderer/src/components/TopicContextMenu.js'
 import { ConversationImage } from '@agentmux/client-ui/components/ConversationImage'
-import { WorkbenchTabContextMenu } from '../src/renderer/src/components/WorkbenchTabContextMenu.js'
+import { TestWorkbenchTabMenu } from './helpers/workbench-tab-menu'
 import {
   getWindowOverlayHost,
   resolveOverlayContainer,
@@ -344,7 +344,7 @@ describe('shared Modal and Radix menu behavior', () => {
 
     await act(async () => {
       root?.render(
-        <WorkbenchTabContextMenu
+        <TestWorkbenchTabMenu
           canCloseOthers={true}
           canCloseLeft={true}
           canCloseRight={true}
@@ -360,14 +360,12 @@ describe('shared Modal and Radix menu behavior', () => {
           onMoveToNewGroup={() => {}}
           regionCount={2}
           onArrange={() => {}}
-          moveSessionViewTargets={[]}
-          onMoveSessionView={() => {}}
           displayTargets={[]}
           bindingPending={false}
           onDisplayBindingChange={() => {}}
         >
           <div className="tab-trigger">Tab 1</div>
-        </WorkbenchTabContextMenu>
+        </TestWorkbenchTabMenu>
       )
     })
 

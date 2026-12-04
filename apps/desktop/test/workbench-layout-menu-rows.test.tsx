@@ -5,7 +5,7 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { PaneSplitMenu } from '../src/renderer/src/components/PaneSplitMenu'
 import { RegionContextMenu } from '../src/renderer/src/components/RegionContextMenu'
 import { AgentRegionHeader } from '../src/renderer/src/components/AgentRegionHeader'
-import { WorkbenchTabContextMenu } from '../src/renderer/src/components/WorkbenchTabContextMenu'
+import { TestWorkbenchTabMenu } from './helpers/workbench-tab-menu'
 import { workbenchSplitMenuEntries } from '../src/renderer/src/lib/workbench-tab-actions'
 import { executionHostProjection } from '../src/renderer/src/lib/region-execution-host'
 
@@ -241,13 +241,13 @@ it('the original Header More keeps hover input focus across its Dropdown Sub Por
 
 it('Tab group movement keeps its distinct action and a row-edge Left returns to the parent menu', async () => {
   const move = vi.fn(), arrange = vi.fn()
-  await render(<WorkbenchTabContextMenu tabId="original-tab" copyableAgentSessionId={null}
+  await render(<TestWorkbenchTabMenu tabId="original-tab" copyableAgentSessionId={null}
     canCloseOthers={false} canCloseLeft={false} canCloseRight={false} canMoveToNewGroup
     writeClipboardText={vi.fn()} onRenameTab={vi.fn()} onClose={vi.fn()} onCloseOthers={vi.fn()} onCloseLeft={vi.fn()} onCloseRight={vi.fn()}
-    onMoveToNewGroup={move} regionCount={2} onArrange={arrange} moveSessionViewTargets={[]}
-    onMoveSessionView={vi.fn()} displayTargets={[]} bindingPending={false} onOpenChange={vi.fn()} onDisplayBindingChange={vi.fn()}>
+    onMoveToNewGroup={move} regionCount={2} onArrange={arrange}
+    displayTargets={[]} bindingPending={false} onDisplayBindingChange={vi.fn()}>
     <button>Original Tab</button>
-  </WorkbenchTabContextMenu>)
+  </TestWorkbenchTabMenu>)
   await act(async () => container.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   const trigger = [...menu().querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Move Tab to New Group'))!
   await act(async () => trigger.focus())

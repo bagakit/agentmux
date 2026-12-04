@@ -193,7 +193,7 @@ describe('moveSessionViewToWorkspace', () => {
 // this goes red.
 describe('projection-move contract in the interaction SSOT', () => {
   const doc = readFileSync(
-    new URL('../../../docs/design/agentmux-desktop-interaction.md', import.meta.url),
+    new URL('../../../docs/design/behavior/session-recovery.md', import.meta.url),
     'utf8'
   )
 
@@ -214,7 +214,7 @@ describe('projection-move contract in the interaction SSOT', () => {
 
     // 1. A projection can be explicitly relocated to another workspace's View.
     expect(section).toContain('显式移动')
-    expect(section).toContain('另一个 Workspace')
+    expect(section).toContain('另一个 display Workspace')
 
     // 2. Core's session.workspacePath (the Agent's cwd) is untouched by the move.
     expect(section).toContain('session.workspacePath')
@@ -427,26 +427,5 @@ describe('useAppStore.moveSessionViewToWorkspace', () => {
     expect(moved).toEqual([])
   })
 
-  it('组件把这两件事都交给那一次判定，不自己再判一次', () => {
-    const source = readFileSync(
-      new URL('../src/renderer/src/components/WorkspaceWorkbench.tsx', import.meta.url),
-      'utf8'
-    )
-    const menu = readFileSync(
-      new URL('../src/renderer/src/components/WorkbenchTabContextMenu.tsx', import.meta.url),
-      'utf8'
-    )
-    const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
-
-    // 清单与动作都直接来自那一次判定的返回值，中间没有第二个条件表达式可以取反。
-    expect(code).toContain('moveSessionViewTargets={moveSessionView.targets}')
-    expect(code).toContain('onMoveSessionView={moveSessionView.onSelect}')
-    // 组件不许再自己按 surface.kind 判一次可移动性——那正是当初两处判定跑偏的入口。
-    expect(
-      code,
-      '组件又自己算了一遍目的地清单，于是它可以与 onSelect 的判定不一致'
-    ).not.toMatch(/moveSessionViewTargets\(/)
-    // 菜单渲染它收到的清单，不自己发明。
-    expect(menu).toContain('moveSessionViewTargets')
-  })
+  // workbench-chrome-cost.test.tsx 从原 Tab 打开菜单，核对最新候选、实际选择和迁移后的 Region。
 })
