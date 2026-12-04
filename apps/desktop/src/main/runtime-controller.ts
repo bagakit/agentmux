@@ -14,7 +14,7 @@ import type { OriginalFolderSpace, SpaceMountSourceTarget, SpaceMountTarget, Spa
 import type { LinkedMoteAddress } from '../shared/linked-mote.js'
 import { readLinkedMoteSource } from './linked-mote-source.js'
 import { parseMoteAvatarWriteResult } from '@agentmux/core/mote-avatar-write'
-import { SOURCE_AGENT_LOCATIONS_UNSUPPORTED, sourceAgentLocations, sourcePositionKey, type SpaceMountMethods } from '../shared/space-mount.js'
+import { originalFolderSpaces, SOURCE_AGENT_LOCATIONS_UNSUPPORTED, sourceAgentLocations, sourcePositionKey, type SpaceMountMethods } from '../shared/space-mount.js'
 import { SOURCE_FILES_METHODS, type SourceFilesMethod, type SourceFilesResult, type SourceFilesSelection } from '../shared/source-files.js'
 import { resolveSourceFiles } from './source-files.js'
 import { originalExecutionBindingId } from './execution-binding-reference'
@@ -3155,19 +3155,19 @@ export class RuntimeController {
     if (!source) throw new AgentMuxError('Choose the original Mesh device from Space.', 'INVALID_CONTROL_REQUEST')
     const { rpc } = this.meshSpace.transport(source)
     const { catalog } = await rpc.call('space.ls', { target: {}, directory: true }, signal ? { signal } : {})
-    const folders = new Map(catalog.spaces.filter(space => space.kind === 'folder').map(space => [space.spaceId, space]))
-    const zones = new Map(catalog.zones.map(zone => [zone.zoneId, zone]))
-    const result: OriginalFolderSpace[] = []
-    for (const { spaceId, zoneId } of catalog.bindings) {
-      const space = folders.get(spaceId), zone = zones.get(zoneId)
-      if (!space || !zone?.directoryPath || zone.hostId !== space.hostId) continue
-      result.push({
-        target: { hostId, reference: { runtimeId: source.runtimeId, spaceId }, zoneId, workspaceId: zone.workspaceId },
-        resource: { id: zone.workspaceId, hostId: space.hostId, path: zone.directoryPath, name: space.name, kind: zone.kind,
-          ...(zone.directoryPath === space.directoryPath ? {} : { repoPath: space.directoryPath }), ...(zone.branch ? { branch: zone.branch } : {}) }
-      })
-    }
-    return result
+    return originalFolderSpaces(hostId, source.runtimeId, catalog)
+  }
+  async meshSpaceIndex(hostId: string, signal?: AbortSignal): Promise<SpaceMountMethods['meshSpaceIndex']['result']> {
+    const source = readMeshSpaceSource(hostId)
+    if (!source) throw new AgentMuxError('Choose the original Mesh device from Space.', 'INVALID_CONTROL_REQUEST')
+    const { rpc } = this.meshSpace.transport(source)
+    const { spaces, unavailable } = await rpc.call('app.snapshot', { include: ['spaces'] }, signal ? { signal } : {})
+    const issue = unavailable.find(item => item.source === 'spaces')
+    if (issue) throw new AgentMuxError(issue.message, issue.code)
+    return spaces.filter(space => space.kind === 'folder').map(space => ({
+      target: { hostId, reference: { runtimeId: source.runtimeId, spaceId: space.spaceId } },
+      resource: { name: space.name, path: space.directoryPath }
+    }))
   }
   async readMountedMoteLink(input: LinkedMoteAddress, signal?: AbortSignal) {
     const host = this.hosts.get(input.hostId)?.config

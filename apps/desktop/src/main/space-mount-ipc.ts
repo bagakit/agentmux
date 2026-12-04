@@ -32,7 +32,7 @@ export function sourceTarget(p: Record<string, unknown>): import('../shared/spac
 export function registerSpaceMountIpc(ports: {
   handle<T extends unknown[], R>(channel: string, listener: (event: IpcMainInvokeEvent, ...values: T) => R | Promise<R>): void
   config?(): AppConfig
-  runtime: Pick<RuntimeController, 'callOriginalCore' | 'subscribeOriginalCore' | 'openMountedSpaceMember' | 'spaceMountResources' | 'readMountedMoteLink' | 'readMountedMoteAvatar' | 'spaceMountAgentLocations' | 'describeMountedSpace' | 'mountedSpaceHostChoices' | 'mountedSpaceRouteChoices' | 'mountedSpaceRouteExecutors' | 'registerFolderSpace' | 'inspectFolderSpace' | 'readMountedSpace' | 'applyMountedSpace' | 'watchMountedSpace' | 'mountedSpaceExecutors' | 'mountedLaunchSkills' | 'openMountedSpace' | 'inspectMountedSpaceRequest' | 'continueMountedSpaceExecution' | 'watchMountedSpaceSessions' | 'inspectMountedMemberName' | 'changeMountedMemberName' | 'inspectOriginalAgentName' | 'changeOriginalAgentName'> & Partial<Pick<RuntimeController, 'meshSpaceMountTransport' | 'meshFolderSpaces'>>
+  runtime: Pick<RuntimeController, 'callOriginalCore' | 'subscribeOriginalCore' | 'openMountedSpaceMember' | 'spaceMountResources' | 'readMountedMoteLink' | 'readMountedMoteAvatar' | 'spaceMountAgentLocations' | 'describeMountedSpace' | 'mountedSpaceHostChoices' | 'mountedSpaceRouteChoices' | 'mountedSpaceRouteExecutors' | 'registerFolderSpace' | 'inspectFolderSpace' | 'readMountedSpace' | 'applyMountedSpace' | 'watchMountedSpace' | 'mountedSpaceExecutors' | 'mountedLaunchSkills' | 'openMountedSpace' | 'inspectMountedSpaceRequest' | 'continueMountedSpaceExecution' | 'watchMountedSpaceSessions' | 'inspectMountedMemberName' | 'changeMountedMemberName' | 'inspectOriginalAgentName' | 'changeOriginalAgentName'> & Partial<Pick<RuntimeController, 'meshSpaceMountTransport' | 'meshFolderSpaces' | 'meshSpaceIndex'>>
 }) {
   const reads = new SessionHistoryReadOwners()
   const close = sourceWorkbenchClosePort({
@@ -68,6 +68,7 @@ export function registerSpaceMountIpc(ports: {
       catch (cause) { if (obtained) return obtained; throw cause }
     }
     return await reads.read(event.sender, token, async signal => {
+    if (method === 'meshSpaceIndex' && ports.runtime.meshSpaceIndex) { const p = fields(value, ['hostId']); return await ports.runtime.meshSpaceIndex(host(p.hostId), signal) }
     if (method === 'meshFolders' && ports.runtime.meshFolderSpaces) { const p = fields(value, ['hostId']); return await ports.runtime.meshFolderSpaces(host(p.hostId), signal) }
     if (method === 'resources') { const p = fields(value, ['hostId']); return await ports.runtime.spaceMountResources(host(p.hostId), signal) }
     if (method === 'linkedMote') {

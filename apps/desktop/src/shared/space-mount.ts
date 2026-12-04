@@ -24,6 +24,29 @@ export type OriginalFolderSpace = {
   target: SpaceMountRecord
   resource: import('@agentmux/core/space-folder').FolderSpaceResource
 }
+export type OriginalFolderIndexEntry = {
+  target: SpaceMountTarget
+  resource: Pick<OriginalFolderSpace['resource'], 'name' | 'path'>
+}
+
+/** Only bindings supplied by this original catalog or selected Space can identify a workspace. */
+export function originalFolderSpaces(hostId: string, runtimeId: string,
+  catalog: Pick<AgentMuxSpaceCatalog, 'spaces' | 'zones' | 'bindings'>): OriginalFolderSpace[] {
+  const folders = new Map(catalog.spaces.filter(space => space.kind === 'folder').map(space => [space.spaceId, space]))
+  const zones = new Map(catalog.zones.map(zone => [zone.zoneId, zone]))
+  const result: OriginalFolderSpace[] = []
+  for (const { spaceId, zoneId } of catalog.bindings) {
+    const space = folders.get(spaceId), zone = zones.get(zoneId)
+    if (!space || !zone?.directoryPath || zone.hostId !== space.hostId) continue
+    result.push({
+      target: { hostId, reference: { runtimeId, spaceId }, zoneId, workspaceId: zone.workspaceId },
+      resource: { id: zone.workspaceId, hostId: space.hostId, path: zone.directoryPath, name: space.name, kind: zone.kind,
+        ...(zone.directoryPath === space.directoryPath ? {} : { repoPath: space.directoryPath }), ...(zone.branch ? { branch: zone.branch } : {}) }
+    })
+  }
+  return result
+}
+
 export type SpaceMountHostChoices = { runtimeId: string; hosts: Array<{ hostId: string; label: string; kind: 'local' | 'ssh'; runtimeId: string | null }> }
 export type SourceAgentLocation = {
   space: AgentMuxSpaceCatalog['spaces'][number]
@@ -71,6 +94,7 @@ export function sourceAgentLocations(catalog: AgentMuxSpaceCatalog, runtimeId: s
 }
 export type SpaceMountMethods = {
   resources: { input: { hostId: string }; result: SpaceMountResources }
+  meshSpaceIndex: { input: { hostId: string }; result: OriginalFolderIndexEntry[] }
   meshFolders: { input: { hostId: string }; result: OriginalFolderSpace[] }
   linkedMote: { input: import('./linked-mote').LinkedMoteAddress; result: import('./linked-mote').LinkedMoteSource }
   linkedMoteAvatar: { input: SpaceMountTarget & { avatar: import('./linked-mote').LinkedMoteAvatarTarget }; result: import('@agentmux/core/mote-avatar-write').MoteAvatarRead['image'] }
