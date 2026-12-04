@@ -44,7 +44,11 @@ export function watchWindowFocus({ app, BrowserWindow }, owner) {
 
 // Serialized into the private Renderer. Use callback arrival on the same
 // monotonic clock as both boundaries. These are not display timestamps.
-export function startFrameWindow(terminal) {
+export function startFrameWindow(terminal, collectKeys) {
+  // Keep the same callback stream. Bound even a stalled probe and give up
+  // per-key attribution if the complete burst no longer fits.
+  const arrivals = collectKeys ? [] : null
+  let overflow = false
   const entries = []
   let observer, frame, first, previous, intervals = 0, slow = 0, longest = 0
   if (PerformanceObserver.supportedEntryTypes.includes('longtask')) {
@@ -62,6 +66,10 @@ export function startFrameWindow(terminal) {
   terminal?.element.addEventListener('wheel', onWheel, { capture: true, passive: true })
   const visit = () => {
     const now = performance.now()
+    if (arrivals) {
+      if (arrivals.length < 4096) arrivals.push(now)
+      else overflow = true
+    }
     // Only callbacks after the actual wheel and up to the first observation
     // of row zero on this same terminal can cover the scroll.
     if (scroll?.wheels && !scroll.oldest && terminal.element.isConnected) {
@@ -94,6 +102,7 @@ export function startFrameWindow(terminal) {
     const firstFrameWaitMs = first === undefined ? null : first - started
     const tailGapMs = previous === undefined ? null : end - previous
     return {
+      ...(arrivals && { keyFrames: { arrivals, overflow, origin: performance.timeOrigin } }),
       elapsedMs, firstFrameWaitMs, tailGapMs, frames: intervals, scroll,
       framesOver50Ms: intervals ? slow : null,
       maxFrameGapMs: first === undefined ? elapsedMs : Math.max(firstFrameWaitMs, longest, tailGapMs),
@@ -104,16 +113,65 @@ export function startFrameWindow(terminal) {
   return { stop, scroll }
 }
 
+// Join clocks after the entire burst. The Renderer can deliver a draw while
+// Main is still waiting for the next matching bitmap callback.
+export function correlateKeyFrames(measurement, clockBefore, clockAfter, keyFrames) {
+  measurement.keyFrameCoverage = 'clock-unconfirmed'
+  if (Number.isFinite(clockBefore.origin) && clockBefore.origin === clockAfter.origin &&
+      clockBefore.lower <= clockAfter.upper && clockAfter.lower <= clockBefore.upper) {
+    const lower = Math.min(clockBefore.lower, clockAfter.lower)
+    const upper = Math.max(clockBefore.upper, clockAfter.upper)
+    measurement.rendererClock = { before: clockBefore, after: clockAfter }
+    const { origin, arrivals, overflow } = keyFrames
+    const covered = origin === clockBefore.origin && Array.isArray(arrivals) && arrivals.length > 0 && !overflow
+    measurement.keyFrameCoverage = covered ? 'complete' : overflow ? 'overflow' : 'unavailable'
+    for (const sample of measurement.samples) {
+      if (!Number.isFinite(sample.dispatchAtMainMs)) continue
+      const sinceDispatch = timestamp => [lower, upper].map(offset => timestamp - sample.dispatchAtMainMs + offset)
+      if (Number.isFinite(sample.parsedAtRendererMs)) sample.parseMsBound = sinceDispatch(sample.parsedAtRendererMs)
+      if (Number.isFinite(sample.renderedAtRendererMs)) {
+        sample.renderMsBound = sinceDispatch(sample.renderedAtRendererMs)
+        if (Number.isFinite(sample.matchingFrameCallbackMs)) {
+          sample.renderToFrameCallbackMsBound = [
+            sample.matchingFrameCallbackMs - sample.renderMsBound[1],
+            sample.matchingFrameCallbackMs - sample.renderMsBound[0]
+          ]
+          if (!covered || sample.renderMsBound[1] < 0) continue
+          const matching = sample.dispatchAtMainMs + sample.matchingFrameCallbackMs
+          let certain = 0, possible = 0, previous, maxGap = null
+          for (const arrival of arrivals) {
+            if (arrival < sample.renderedAtRendererMs) continue
+            if (arrival + lower > matching) break
+            possible++
+            if (arrival === sample.renderedAtRendererMs || arrival + upper > matching) continue
+            if (previous !== undefined) maxGap = Math.max(maxGap ?? 0, arrival - previous)
+            previous = arrival
+            certain++
+          }
+          sample.rendererFramesBeforeMatchBound = [certain, possible]
+          sample.maxRendererFrameGapMs = maxGap
+        }
+      }
+    }
+  }
+}
+
 // Keep the operation error as the primary failure. Stop may fail independently.
-export async function measureResponse(monitor, receipt, operation, terminal) {
-  await monitor.start(terminal)
+export async function measureResponse(monitor, receipt, operation, { terminal, keyFrames } = {}) {
+  await monitor.start(terminal, Boolean(keyFrames))
   let completed = false
   try {
     const result = await operation()
     completed = true
     return result
   } finally {
-    try { receipt.renderer = await monitor.stop() }
+    try {
+      receipt.renderer = await monitor.stop()
+      if (keyFrames && receipt.renderer?.keyFrames) {
+        Object.assign(keyFrames, receipt.renderer.keyFrames)
+        delete receipt.renderer.keyFrames
+      }
+    }
     catch (error) {
       receipt.stopError = String(error)
       if (completed) throw error
@@ -134,10 +192,10 @@ export function responseWindow(main, renderer, focusEmulated) {
           focused(observed.after, observed.windowId)
       })
     },
-    async start(terminal = '') {
+    async start(terminal = 'undefined', collectKeys = false) {
       await main.evaluate(`probe.startFocusWatch(${watchWindowFocus})`)
       try {
-        await renderer.evaluate(`void (globalThis.productResponseWindow = (${startFrameWindow})(${terminal}))`)
+        await renderer.evaluate(`void (globalThis.productResponseWindow = (${startFrameWindow})(${terminal}, ${collectKeys}))`)
       } catch (error) {
         await main.evaluate('probe.stopFocusWatch()').catch(() => {})
         throw error

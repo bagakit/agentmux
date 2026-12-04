@@ -129,5 +129,5 @@ export async function measureHistoryScroll({ receipt, monitor, terminal, wheel, 
     }
     receipt.oldest = current
     await waitFor('the original oldest xterm line in a post-wheel callback', monitor.observedOldest)
-  }, terminal)
+  }, { terminal })
 }

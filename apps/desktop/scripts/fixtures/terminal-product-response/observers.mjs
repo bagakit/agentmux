@@ -95,8 +95,11 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
     }
   })().catch(cause => { error = cause; active?.complete() })
 
-  const matches = (frame, { box, bits }) => {
-    const { width, height } = frame.getSize(), pixels = frame.toBitmap()
+  const matches = (frame, { box, bits, result }) => {
+    const { width, height } = frame.getSize()
+    const start = performance.now()
+    const pixels = frame.toBitmap()
+    result.capture.bitmapMs += performance.now() - start
     const xScale = width / box.viewportWidth, yScale = height / box.viewportHeight
     const cellWidth = box.width / box.cols
     const xs = bits.map((_, index) => Math.floor((box.x + cellWidth * (2 * index + 1)) * xScale))
@@ -113,11 +116,22 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
   contents.beginFrameSubscription(false, frame => {
     const received = performance.now()
     if (!active || active.result.matchingFrameCallbackMs !== null || frame.isEmpty()) return
-    active.result.framesObserved++
-    if (matches(frame, active)) {
-      active.result.matchingFrameCallbackMs = received - active.started
-      active.complete()
-    }
+    const { result } = active, { capture } = result
+    result.framesObserved++
+    capture.firstCallbackMs ??= received - active.started
+    const gap = active.previous === undefined ? null : received - active.previous
+    active.previous = received
+    if (gap !== null) capture.maxGapMs = Math.max(capture.maxGapMs ?? 0, gap)
+    try {
+      const matched = matches(frame, active)
+      const elapsed = performance.now() - received
+      // The matching check itself runs AFTER the timestamp we report.
+      if (!matched) { capture.priorChecksMs += elapsed; return }
+      capture.matchingCheckMs = elapsed
+      capture.matchingGapMs = gap
+      result.matchingFrameCallbackMs = received - active.started
+    } catch (cause) { error = cause }
+    active.complete()
   })
   return {
     activateOnce(activate, expected) {
@@ -149,10 +163,13 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
       if (error) throw error
       if (active) throw new Error('Previous key still pending')
       const dispatchAtMainMs = performance.now()
-      const result = { dispatchAtMainMs, rawMs: null, matchingFrameCallbackMs: null, throughByte: null, framesObserved: 0 }
+      const result = { dispatchAtMainMs, rawMs: null, matchingFrameCallbackMs: null, throughByte: null, framesObserved: 0,
+        capture: { firstCallbackMs: null, maxGapMs: null, matchingGapMs: null, bitmapMs: 0, priorChecksMs: 0, matchingCheckMs: null },
+        mainTurnMs: null }
       return await new Promise((resolve, reject) => {
         const finish = () => {
           clearTimeout(timer)
+          clearImmediate(turn)
           active = undefined
           if (error) reject(error)
           else resolve(result)
@@ -161,6 +178,7 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
           started: dispatchAtMainMs,
           complete() { if (error || result.rawMs !== null && result.matchingFrameCallbackMs !== null) finish() } }
         const timer = setTimeout(finish, 700)
+        const turn = setImmediate(() => { result.mainTurnMs = performance.now() - dispatchAtMainMs })
         contents.sendInputEvent({ type: 'char', keyCode: key })
       })
     },

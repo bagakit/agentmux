@@ -3,7 +3,7 @@ import { measureResponse } from './response-window.mjs'
 import { activate } from '../settings-cli/desktop.mjs'
 
 // Runs only in the private packaged Desktop. All times use the same Renderer clock.
-function watchConversation(entry, region, key, expectedDrafts) {
+export function watchConversation(entry, region, key, expectedDrafts) {
   const visible = element => element?.checkVisibility({
     visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true
   }) && !element.closest('[hidden],[inert]')
@@ -42,6 +42,11 @@ function watchConversation(entry, region, key, expectedDrafts) {
   }
   const controller = new AbortController()
   const { signal } = controller
+  // Preserve only fixture row identities. A hidden retained row may already
+  // exist before the first click, even when no new read commits by visibility.
+  const mounted = new Set([...document.querySelectorAll(region + ' .log-turn[data-message-source-key]')]
+    .filter(row => row.textContent.includes('Background conversation record '))
+    .map(row => row.dataset.messageSourceKey))
   const initial = { readable: Object.keys(findText()).length > 0, editable: Boolean(editor()) }
   let timing
   let frame
@@ -61,6 +66,7 @@ function watchConversation(entry, region, key, expectedDrafts) {
   window.addEventListener('click', event => {
     if (!event.isTrusted) return
     if (timing) {
+      if (event.target.closest(region + ' .tiptap[contenteditable="true"]')) timing.editorClickAt ??= event.timeStamp
       const toggle = event.target.closest(region + ' .conversation-reply-observation__toggle[aria-expanded="false"]')
       if (toggle && toggle.closest('[data-captured-reply-observation]').dataset.messageSourceKey === JSON.stringify(timing.preview)) {
         timing.expandAt = event.timeStamp
@@ -78,6 +84,7 @@ function watchConversation(entry, region, key, expectedDrafts) {
           if (timing[kind]) continue
           timing[kind] = source
           timing[kind + 'At'] = performance.now()
+          if (kind === 'body') timing.bodyAlreadyMounted = mounted.has(JSON.stringify(source))
         }
       }
       if (timing.editableAt === undefined && editor()) timing.editableAt = performance.now()
@@ -103,7 +110,10 @@ function watchConversation(entry, region, key, expectedDrafts) {
   return {
     initial,
     timing: () => timing,
-    text: () => editor()?.textContent,
+    text() {
+      timing.draftCheckAt = performance.now()
+      return editor()?.textContent
+    },
     toggle() {
       tracing = true
       return observed() + ' .conversation-reply-observation__toggle[aria-expanded="false"]'
@@ -159,14 +169,26 @@ export function navigationSample(sample, sessionId, readiness) {
     assert.ok(expandAt >= previewAt && bodyAt >= expandAt, 'Explicit expansion must reveal the original body')
     assert.deepEqual(sample.body, sample.preview, 'Expansion revealed another record')
   }
+  // These intervals all use the same Renderer clock. A CDP click can spend
+  // time waiting for the prior command, focus or a usable hit target.
+  const { editableAt, draftCheckAt, editorClickAt } = sample
+  const dispatchObserved = [draftCheckAt, editorClickAt].every(Number.isFinite) &&
+    editableAt <= draftCheckAt && draftCheckAt <= editorClickAt && editorClickAt <= keyAt
   return {
     clickEventToCaptureMs: sample.clickHandledAt - clickAt,
     readableMs: first - clickAt, readableSource: previewFirst ? 'captured-preview' : 'body',
     previewMs: previewAt === undefined ? null : previewAt - clickAt, preview: sample.preview ?? null,
     bodyMs: bodyAt === undefined || expandAt !== undefined ? null : bodyAt - clickAt, body: sample.body ?? null,
+    bodyAlreadyMounted: sample.bodyAlreadyMounted ?? null,
     expansionToBodyMs: expandAt === undefined ? null : bodyAt - expandAt,
     showBodyToFrameMs: sample.showAt === undefined ? null : bodyAt - sample.showAt,
     editableMs: sample.editableAt - clickAt,
+    editableToKeyMs: keyAt - editableAt,
+    editorDispatch: dispatchObserved ? {
+      editableToDraftCheckMs: draftCheckAt - editableAt,
+      draftCheckToEditorClickMs: editorClickAt - draftCheckAt,
+      editorClickToKeyMs: keyAt - editorClickAt,
+    } : null,
     navigationClickToScriptedInputMs: draftAt - clickAt,
     keyToInputMs: inputAt - keyAt, keyToDraftFrameMs: draftAt - keyAt,
   }
@@ -213,6 +235,7 @@ export async function measureConversationNavigation({ renderer, monitor, click, 
   }
 
   let draft = ''
+  const visits = []
   async function visit(route, key, output, readiness) {
     const entry = route === 'focus' ? `button.focus-context[data-session-id="${sessionId}"]` : `button.workbench-tab[data-workbench-tab-id="${tabId}"]`
     if (route === 'focus') await click('button.surface-navigation__focus')
@@ -222,16 +245,24 @@ export async function measureConversationNavigation({ renderer, monitor, click, 
       ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(key)}, ${JSON.stringify(expectedDrafts)})).initial`)
     try {
       assert.deepEqual(initial, { readable: false, editable: false }, `${route} starts with the original conversation out of view`)
-      output[route] = {}
+      // Probe clock only. Keep command round trips separate from trusted
+      // event timestamps, including time spent in the polling helper.
+      const commands = {}
+      output[route] = { probeCommandMs: commands }
+      const timed = async (name, action) => {
+        const start = performance.now()
+        try { return await action() }
+        finally { commands[name] = performance.now() - start }
+      }
       await measureResponse(monitor, output[route], async () => {
-        await click(entry)
-        await waitFor(`${route}: original Composer editable`, () => renderer.evaluate('chatNavigation.timing()?.editableAt'))
-        assert.equal(await renderer.evaluate('chatNavigation.text()'), draft, `${route}: same draft owner`)
-        await click(region + ' .tiptap[contenteditable="true"]')
+        await timed('entryClick', () => click(entry))
+        await timed('waitEditable', () => waitFor(`${route}: original Composer editable`, () => renderer.evaluate('chatNavigation.timing()?.editableAt')))
+        assert.equal(await timed('draftCheck', () => renderer.evaluate('chatNavigation.text()')), draft, `${route}: same draft owner`)
+        await timed('editorClick', () => click(region + ' .tiptap[contenteditable="true"]'))
         const code = `Key${key.toUpperCase()}`
         const windowsVirtualKeyCode = key.toUpperCase().charCodeAt(0)
-        await renderer.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text: key })
-        await renderer.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode })
+        await timed('keyDown', () => renderer.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text: key }))
+        await timed('keyUp', () => renderer.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode }))
         await waitFor(`${route}: original conversation readable and key applied to the visible draft`, () => renderer.evaluate(
           '(() => { const s = chatNavigation.timing(); return (s?.preview || s?.body) && s.draftAt })()'))
       })
@@ -239,6 +270,7 @@ export async function measureConversationNavigation({ renderer, monitor, click, 
       const sample = await renderer.evaluate('chatNavigation.timing()')
       draft = sample.draft
       Object.assign(output[route], navigationSample(sample, sessionId, readiness))
+      visits.push({ clickAt: sample.clickAt, result: output[route] })
       // Preserve both first clicks. Measure any subsequent disclosure separately.
       if ((route === 'focus' || readiness) && !sample.body) {
         try {
@@ -263,4 +295,5 @@ export async function measureConversationNavigation({ renderer, monitor, click, 
   await visit('focus', 'c', receipt.revisit, receipt.beforeRevisit)
   await visit('space', 'd', receipt.revisit, receipt.beforeRevisit)
   verifyRevisits(receipt)
+  return visits
 }

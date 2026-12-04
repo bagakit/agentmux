@@ -10,12 +10,13 @@ import { promisify } from 'node:util'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { macosHostServiceAddress, macosHostServiceRegistration } from '../../host/dist/macos-service.js'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
-import { measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
+import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { verifyActiveReading } from './fixtures/terminal-product-response/active-reading.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
 import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyLine, hiddenReplyRecord } from './fixtures/terminal-product-response/protocol.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
 import { measureConversationNavigation, readReplySources } from './fixtures/terminal-product-response/chat-navigation.mjs'
+import { attachPaneReadings, privatePaneAuthority } from './fixtures/terminal-product-response/chat-reading.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
@@ -53,6 +54,8 @@ const receipt = {
   clocks: {
     frames: 'Renderer monotonic callback arrivals. frames counts positive intervals, framesOver50Ms excludes boundaries, maxFrameGapMs includes both boundaries.',
     latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and matching pixel capture callback',
+    capture: 'Main callbacks on nonempty bitmaps after dispatch. bitmapMs spans all toBitmap copies, included in priorChecksMs plus matchingCheckMs. matchingCheckMs starts at the reported callback. mainTurnMs measures the first setImmediate after dispatch.',
+    keyFrames: 'Existing Renderer rAF callbacks observed via CDP. Count bounds cover the period after xterm draw through matching callback across clock uncertainty. Max gap uses only pairs fully inside it. No OS presentation or compositor timestamp.',
     terminal: 'Renderer monotonic clock; xterm parsing and changed-row draw callbacks, with Main offsets observed around the sample window',
     keyboardLoad: 'Probe monotonic clock; original Run status or reader counts inside the first and last key, loopback delta writes flushed between observations',
     unmeasured: ['Desktop Raw/Renderer receipt for individual output records', 'OS presentation timestamp'] },
@@ -247,13 +250,15 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
     const { metrics } = await renderer.call('Performance.getMetrics')
     return metrics.find(metric => metric.name === 'TaskDuration').value
   }
+  const keyFrames = {}
   const { burst, busyBefore, busyAfter } = await measureResponse(monitor, measurement, async () => {
     const busyBefore = await readBusy()
     const burst = await runTerminalKeyBurst(keys, async key => {
       const byte = key.charCodeAt(0)
       try {
+        const started = performance.now()
         const observed = await main.evaluate(`probe.type(${JSON.stringify({ key, expected: markerRecord(byte), bits: markerBits(byte), box: terminal.box })})`)
-        return { key, ...observed }
+        return { key, probeRoundTripMs: performance.now() - started, ...observed }
       } catch (error) {
         return { key, error: error.message }
       }
@@ -265,37 +270,22 @@ async function runCase(label, keys, foreground, sdk, { background, reader } = {}
     }
     const busyAfter = await readBusy()
     return { burst, busyBefore, busyAfter }
-  })
+  }, { keyFrames })
   const terminalTimings = await renderer.evaluate(`productTerminalProbe.read(${JSON.stringify(keys)})`)
   measurement.samples.forEach((sample, index) => Object.assign(sample, terminalTimings[index]))
   measurement.parsedCount = terminalTimings.filter(row => Number.isFinite(row.parsedAtRendererMs)).length
   measurement.renderedCount = terminalTimings.filter(row => Number.isFinite(row.renderedAtRendererMs)).length
   const clockAfter = await main.evaluate('probe.clockBracket()')
-  if (clockBefore.origin === clockAfter.origin && clockBefore.lower <= clockAfter.upper && clockAfter.lower <= clockBefore.upper) {
-    const lower = Math.min(clockBefore.lower, clockAfter.lower)
-    const upper = Math.max(clockBefore.upper, clockAfter.upper)
-    measurement.rendererClock = { before: clockBefore, after: clockAfter }
-    for (const sample of measurement.samples) {
-      if (!Number.isFinite(sample.dispatchAtMainMs)) continue
-      const sinceDispatch = timestamp => [lower, upper].map(offset => timestamp - sample.dispatchAtMainMs + offset)
-      if (Number.isFinite(sample.parsedAtRendererMs)) sample.parseMsBound = sinceDispatch(sample.parsedAtRendererMs)
-      if (Number.isFinite(sample.renderedAtRendererMs)) {
-        sample.renderMsBound = sinceDispatch(sample.renderedAtRendererMs)
-        if (Number.isFinite(sample.matchingFrameCallbackMs)) {
-          sample.renderToFrameCallbackMsBound = [
-            sample.matchingFrameCallbackMs - sample.renderMsBound[1],
-            sample.matchingFrameCallbackMs - sample.renderMsBound[0]
-          ]
-        }
-      }
-    }
-  }
+  correlateKeyFrames(measurement, clockBefore, clockAfter, keyFrames)
   measurement.renderer.taskDurationMs = (busyAfter - busyBefore) * 1000
   const after = await sdk.status(foreground.runId)
   assert.deepEqual([after.id, after.pid, after.state.type], [before.id, before.pid, 'running'])
   measurement.appliedInputBytes = after.applied_input_bytes - before.applied_input_bytes
   measurement.ptyMs = stats(measurement.samples.map(row => row.rawMs))
   measurement.matchingFrameCallbackMs = stats(measurement.samples.map(row => row.matchingFrameCallbackMs))
+  measurement.mainTurnMs = stats(measurement.samples.map(row => row.mainTurnMs))
+  measurement.bitmapMs = stats(measurement.samples.map(row => row.capture?.bitmapMs))
+  measurement.priorChecksMs = stats(measurement.samples.map(row => row.capture?.priorChecksMs))
   measurement.requested = keys.length
   assert.equal(measurement.appliedInputBytes, keys.length)
   assert.equal(measurement.ptyMs.count, keys.length, label + ' must witness every original PTY echo')
@@ -440,6 +430,7 @@ try {
         ...(chat && { chat: { original: { id: originalChat.id, pid: originalChat.pid }, release: chat.release, readDeltas: chat.readDeltas } }) }
     })
   })
+  let visits
   if (chat) {
     await waitFor('original loopback chat settled', () => chat.observed.completed)
     phase = 'verify-private-chat'
@@ -457,13 +448,14 @@ try {
       try { return await readReplySources(history, receipt.chat) }
       finally { await history.dispose() }
     }
-    await withBackgroundOutput(background, sdk, async started => {
-      await measureConversationNavigation({ renderer, monitor, click, waitFor,
+    visits = await withBackgroundOutput(background, sdk, async started => {
+      const observed = await measureConversationNavigation({ renderer, monitor, click, waitFor,
         opened: { ...receipt.chat, leaveConversation: bringBackTerminal }, readRun: readChatRun, readSources,
         receipt: receipt.chat.navigation,
       })
       receipt.chat.backgroundPtyBytesDuringNavigation = (await sdk.status(background.runId)).latest_output_bytes - started.latest_output_bytes
       assert.ok(receipt.chat.backgroundPtyBytesDuringNavigation > 0, 'The background PTY must advance during navigation')
+      return observed
     })
     receipt.chat.originalReplyReadable = true
     await waitFor('the same foreground Terminal after chat', () => view(foreground.regionId))
@@ -519,6 +511,8 @@ try {
   })
   phase = 'hidden-protocol-and-return'
   receipt.hiddenProtocol = await verifyHiddenProtocol(sdk, foreground, background)
+  if (visits) receipt.chat.navigation.paneDiagnostics = await attachPaneReadings(control, receipt.chat, visits,
+    () => privatePaneAuthority(userData))
   if (historyFailure) {
     phase = 'background-public-history'
     throw historyFailure
@@ -535,7 +529,9 @@ try {
   if (phase === 'verify-private-chat' && receipt.chat) {
     receipt.chat.presentation = await renderer.evaluate(`(() => {
       const region = document.querySelector(${JSON.stringify('[data-workbench-tab-id="' + receipt.chat.tabId + '"]:not(button)')})
-      return { mode: region?.querySelector('.agent-surface')?.dataset.agentSurfaceMode, text: region?.innerText.slice(-1200) }
+      return { mode: region?.querySelector('.agent-surface')?.dataset.agentSurfaceMode,
+        hasFeed: Boolean(region?.querySelector('.activity-feed')),
+        hasEditor: Boolean(region?.querySelector('.tiptap[contenteditable="true"]')) }
     })()`).catch(error => ({ error: error.message }))
   }
 } finally {
