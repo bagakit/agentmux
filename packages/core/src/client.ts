@@ -4083,9 +4083,24 @@ export class AgentMuxClient {
       handle?.kind === 'provider' && handle.providerId === source.providerId && handle.sessionId === source.nativeSessionId &&
       (input.state === 'launch-carried' || input.state === 'terminal-confirmed' || input.state === 'native-admitted')
       ? { id: initialHumanMessageId(agentSessionId, input.lifecycleOperationId), wire: input.prompt, key: input.key } : undefined
-    return async (messageId: string, wire: string) => {
+    // Channel dispatch is keyed only by MID. Check each wire independently
+    // against the same physical claim within this bounded history read.
+    const dispatched = new Map<string, Promise<import('./types.js').AgentPromptSubmissionRecord | null>>()
+    const readDispatch = async (messageId: string) => {
+      const control = await this.messageQueue.readMessageDispatch(agentSessionId, messageId, signal)
+      if (!control) return null
+      const key = agentInputDeliveryKey(control)
+      const original = await this.store.readPromptAdmission(agentSessionId, key.expectedRun, agentPromptInputId(key))
+      return original?.admission?.intent?.messageId === undefined && agentInputSubmissionStatus(control, original) === 'admitted'
+        ? original : null
+    }
+    return async (messageId: string, wire: string, channel: boolean) => {
       if (launch?.id === messageId) return launch.wire === wire ? { launchInputKey: launch.key } : null
-      return await this.store.readPromptMessageClaim({ agentSessionId, source, messageId, wire }, signal)
+      const indexed = await this.store.readPromptMessageClaim({ agentSessionId, source, messageId, wire }, signal)
+      if (indexed || !channel) return indexed
+      let original = dispatched.get(messageId)
+      if (!original) dispatched.set(messageId, original = readDispatch(messageId))
+      return await original
     }
   }
 
@@ -10135,9 +10150,9 @@ export class AgentMuxClient {
     const preparedBody = messageSource?.promptWire ?? waitingSource?.promptWire ?? composed.text
     const humanPrompt = producer === 'prompt' && message.authorHuman === true && !questionReply &&
       Boolean(content.trim()) && !content.trimStart().startsWith('/')
-    const directMessage = producer === 'message' && (message.authorAgentSessionId !== undefined || message.authorHuman === true)
+    // Every message has a producer-issued MID, independent of the sender's role.
     const messageId = retainWire ? frozen.messageId
-      : humanPrompt || directMessage || questionReply ? promptMessageId(inputControl?.sourceKey ?? inputKey) : undefined
+      : humanPrompt || producer === 'message' || questionReply ? promptMessageId(inputControl?.sourceKey ?? inputKey) : undefined
     const outbound = retainWire ? frozen.prompt : humanPrompt && messageId
       ? renderHumanMessage(messageId, preparedBody) : preparedBody
     const provider = this.providers.get(session.providerId)

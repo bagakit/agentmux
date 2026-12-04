@@ -18,7 +18,18 @@ const sameInputImages = (message: AgentPromptMessageContent | undefined, actual:
 
 /** Original claim lookup only. Reading cannot settle, dispatch or rewrite an input. */
 type TextMessageClaim = AgentPromptSubmissionRecord | { launchInputKey: AgentPromptInputKey }
-type ReadTextMessageClaim = (messageId: string, wire: string) => Promise<TextMessageClaim | null>
+type ReadTextMessageClaim = (messageId: string, wire: string, channel: boolean) => Promise<TextMessageClaim | null>
+
+/** The native transport freezes both the physical input and its original source. */
+function matchesNativeCarrier(record: AgentPromptSubmissionRecord, source: AgentSessionHistorySource): boolean {
+  const claim = record.admission, original = record.nativeSource
+  if (claim?.transport !== 'native' || !original || !claim.inputKey) return false
+  const { plan } = claim.native
+  return Boolean(plan.clientCorrelation && original.actorId === plan.actorId &&
+    original.nativeHandle.providerId === source.providerId && original.nativeHandle.sessionId === source.nativeSessionId &&
+    nativeInputSourceId(source) === plan.sourceId && source.nativeSessionId === plan.threadId &&
+    isDeepStrictEqual(claim.intent?.plan, plan) && isDeepStrictEqual(nativeInputCorrelationKey(plan.clientCorrelation), claim.inputKey))
+}
 
 export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, ref: ConversationRef, source: AgentSessionHistorySource,
   readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal,
@@ -35,7 +46,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   const messageId = channelMid ?? (frame?.kind === 'content' ? frame.declaredHumanMessageId ?? frame.declaredMessageId : undefined)
   if (text !== undefined && messageId !== undefined && ref.hostId && readTextClaim) {
     let claim: TextMessageClaim | null
-    try { claim = await readTextClaim(messageId, text) }
+    try { claim = await readTextClaim(messageId, text, channelMid !== undefined) }
     catch { signal?.throwIfAborted(); claim = null }
     signal?.throwIfAborted()
     if (claim && 'launchInputKey' in claim) {
@@ -53,10 +64,13 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       ? message?.authorHuman === true && message.authorAgentSessionId === undefined && message.authorExternal === undefined
       : managedMessage && typeof message?.authorAgentSessionId === 'string' &&
         message.authorAgentSessionId === frame?.declaredAgentSessionId && message.authorHuman === undefined && message.authorExternal === undefined
+    const sameSource = intent?.messageId === undefined && channelMid !== undefined && managedMessage && claim
+      ? intent?.textInputSource === undefined && matchesNativeCarrier(claim, source)
+      : intent?.messageId === messageId && isDeepStrictEqual(intent.textInputSource, source)
     const adopted = key && key.agentSessionId === ref.agentSessionId &&
       claim?.agentSessionId === ref.agentSessionId && claim.run.runId === key.expectedRun.runId && !admission?.notApplied &&
       (admission?.transport !== 'native' || admission.native.outcome !== 'not-applied') &&
-      authorMatches && intent?.messageId === messageId && intent.prompt === text && isDeepStrictEqual(intent.textInputSource, source)
+      authorMatches && intent?.prompt === text && sameSource
     const recordedImages = native?.images ?? []
     // PTY admission records text bytes. Selected uploads remain the original
     // submission's attachments even when the Provider records only that wire.
@@ -179,11 +193,11 @@ export async function confirmNativeInputAdoptions(items: readonly AgentSessionHi
   readTextClaim?: ReadTextMessageClaim): Promise<AgentSessionHistoryItem[]> {
   const claims = new Map<string, Promise<AgentPromptSubmissionRecord | null>>()
   const textClaims = new Map<string, Map<string, Promise<TextMessageClaim | null>>>()
-  const readTextOnce: ReadTextMessageClaim | undefined = readTextClaim && ((id, wire) => {
+  const readTextOnce: ReadTextMessageClaim | undefined = readTextClaim && ((id, wire, channel) => {
     let inputs = textClaims.get(id)
     if (!inputs) textClaims.set(id, inputs = new Map())
     let reading = inputs.get(wire)
-    if (!reading) inputs.set(wire, reading = readTextClaim(id, wire))
+    if (!reading) inputs.set(wire, reading = readTextClaim(id, wire, channel))
     return reading
   })
   return await Promise.all(items.map(item => confirmNativeInputAdoption(item, ref, source, key => {
@@ -199,10 +213,9 @@ export async function inspectOriginalNativeAdoption(record: AgentPromptSubmissio
   signal: AbortSignal): Promise<AgentInputNativeAdoption> {
   const claim = record?.admission, original = record?.nativeSource
   if (claim?.transport !== 'native' || !original || !claim.intent) return { state: 'unavailable' }
-  const { nativeHandle, actorId } = original, { plan } = claim.native, { inputKey } = claim
+  const { nativeHandle } = original, { plan } = claim.native, { inputKey } = claim
   const source = { providerId: nativeHandle.providerId, nativeSessionId: nativeHandle.sessionId }
-  if (!inputKey || !plan.clientCorrelation || actorId !== plan.actorId || nativeInputSourceId(source) !== plan.sourceId || source.nativeSessionId !== plan.threadId ||
-      !isDeepStrictEqual(nativeInputCorrelationKey(plan.clientCorrelation), inputKey)) return { state: 'unconfirmed' }
+  if (!inputKey || !plan.clientCorrelation || !matchesNativeCarrier(record, source)) return { state: 'unconfirmed' }
   const { hostId, agentSessionId, history } = await descriptor()
   const provider = providerFor(source.providerId)
   if (agentSessionId !== inputKey.agentSessionId || !history || history.providerId !== source.providerId ||

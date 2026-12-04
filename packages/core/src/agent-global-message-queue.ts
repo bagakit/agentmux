@@ -1531,6 +1531,17 @@ export class DurableAgentMuxMessageQueue {
     return this.readInputSnapshot(async () => this.selectedInput(selector))
   }
 
+  /** A channel MID locates its original recipient and the exact dispatched attempt.
+   * Read both under one journal snapshot, without opening an Inbox or consuming it. */
+  async readMessageDispatch(agentSessionId: string, messageId: string, signal?: AbortSignal): Promise<AgentInputWaitControl | null> {
+    return this.readInputSnapshot(async () => {
+      const original = this.messageReference(messageId)
+      if (original?.recipient_id !== agentSessionId || typeof original.run_id !== 'string') return null
+      const entry = this.input({ kind: 'message', agentSessionId, messageId, expectedRun: { runId: original.run_id } })
+      return entry?.control.state === 'dispatch-authorized' ? entry.control : null
+    }, signal)
+  }
+
   /** Exact history projection of an already confirmed member. This read grants no durability or dispatch. */
   async readConversationInput(keyValue: AgentPromptInputKey, signal?: AbortSignal): Promise<{
     entry: AgentInputJournalEntry
