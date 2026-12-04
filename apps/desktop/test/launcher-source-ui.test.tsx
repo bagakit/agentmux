@@ -410,7 +410,9 @@ it('keeps the exact selection usable and reports an incomplete background check 
   } })
   await vi.waitFor(() => expect(dom.container.textContent).toContain('INCOMPLETE_ROSTER'))
   expect(button('Launch').disabled).toBe(false)
-  expect(dom.container.querySelector('[data-executor-id="same-executor"]')).not.toBeNull()
+  expect(dom.container.textContent).toContain('Last results kept')
+  for (const id of ['same-executor', 'choice-0', 'choice-1'])
+    expect(dom.container.querySelector(`[data-executor-id="${id}"]`)).not.toBeNull()
   fail = false
   await act(async () => button('Check again').click())
   await vi.waitFor(() => {

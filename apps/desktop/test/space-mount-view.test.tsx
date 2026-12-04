@@ -511,8 +511,7 @@ it('a failed native checkpoint retains the exact unsent mounted task and only a 
   const start = originalLaunchButton()
   await act(async () => start.click())
   expect(opened).toHaveLength(0)
-  expect(dom.container.textContent).toContain('Launch not confirmed')
-  expect(dom.container.querySelector('[aria-label="Original launch status"] [role="status"]')?.textContent).toContain('This task was not sent')
+  expect(dom.container.querySelector('.source-launch-feedback__status')?.textContent).toContain('Original task not sent')
   const saved = Object.values(useAppStore.getState().mountedSpaceInputs as Record<string, unknown>).find(value => !!value && typeof value === 'object' && 'kind' in value && value.kind === 'agent-open') as import('../src/renderer/src/lib/space-mount-launch').MountedAgentOpenInput
   expect(saved.submitted).toBe(false)
   await dom.render(<SourceWorkbench mountKey={f.key} visible={false} />)
@@ -526,7 +525,7 @@ it('a failed native checkpoint retains the exact unsent mounted task and only a 
   const current = mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, mountedOperationKey(f.target, saved.request.operationId))
   expect(current).toMatchObject({ submitted: true, receipt: { operationId: saved.request.operationId, outcome: 'unknown' } })
   const status = dom.container.querySelector('[aria-label="Original launch status"]')!
-  expect(status.querySelector('[role="status"]')!.textContent).not.toContain('This task was not sent')
+  expect(status.querySelector('.source-launch-feedback__status')!.textContent).toContain('Launch not confirmed')
   expect(status.querySelector('details')!.textContent).toContain('Private user-document writer unavailable')
 })
 
