@@ -11,12 +11,12 @@ import type { FocusContext } from './focus-context'
 
 type Snapshot = { id: string; topics?: readonly ScratchTopicSnapshot[]; branches?: WorkspaceBranchesSnapshot; error?: string }
 /** Query only represented workspaces; unchanged scopes reuse their requests across unrelated updates. */
-export function useFocusHierarchy(rows: readonly FocusContext[], config: AppConfig | null, active = true) {
+export function useFocusHierarchy(rows: readonly FocusContext[], sources: { contexts: readonly FocusContext[]; laneRevision: object }, config: AppConfig | null, active = true) {
   const [facts, setFacts] = useState<FocusHierarchyFacts>(EMPTY_FOCUS_HIERARCHY)
   const scopes = useMemo(() => {
     const scopes = new Map<string, NonNullable<AppConfig>['workspaces'][number]>()
     const roots = focusProjectRoots(config)
-    for (const row of rows) {
+    for (const row of [...rows, ...sources.contexts]) {
       const workspace = row.workspace
       const repoPath = workspace?.repoPath ?? facts.worktrees.find(item => item.hostId === row.hostId && item.path === row.workspacePath)?.repoPath
       const root = repoPath ? roots.get(JSON.stringify([row.hostId, repoPath])) : workspace
@@ -24,7 +24,7 @@ export function useFocusHierarchy(rows: readonly FocusContext[], config: AppConf
       if (scope) scopes.set(scope.id, scope)
     }
     return [...scopes.values()]
-  }, [rows, config, facts])
+  }, [rows, sources.laneRevision, config, facts])
   const scratchScope = scopes.find(scope => isScratchWorkspaceId(scope.id))
   const { topics: scratchTopics, error: scratchError } = useScratchTopics(scratchScope?.id ?? null, active)
   const revisions = useAppStore(useShallow(state => active ? scopes.map(workspace => state.workspaceFileRevisions[workspace.id] ?? 0) : []))

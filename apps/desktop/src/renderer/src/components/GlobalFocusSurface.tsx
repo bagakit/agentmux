@@ -211,7 +211,6 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const sourceFacts = useFocusSources({ visible: addressingVisible, contexts: ordinaryRows, onFocusContext: recordSourceFocus, onChooseLocation: chooseSourceLocation,
     onCloseOriginal: sourceClose.requestOriginal, ...(onSelectLocation ? { onSelectLocation } : {}) })
   const executionRows = useMemo(() => [...ordinaryRows, ...sourceFacts.contexts], [ordinaryRows, sourceFacts.contexts])
-  const laneContexts = useMemo(() => [...ordinaryLaneContexts, ...sourceFacts.contexts], [ordinaryLaneContexts, sourceFacts.contexts])
   const selectedSourceKey = useAppStore(state => {
     const choice = state.workbenchSpaceSelection, tab = choice?.tabId ? state.tabs[choice.tabId] : undefined
     return tab?.source ? spaceMountKey(tab.source.reference) : tab ? null : originalSourceEntryForSelection(state)?.key ?? null
@@ -445,7 +444,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     window.addEventListener('blur', stop)
     return () => { stop(); window.removeEventListener('pointermove', onPointerMove); window.removeEventListener('pointerup', stop); window.removeEventListener('pointercancel', stop); window.removeEventListener('blur', stop) }
   }, [workspaceVisible])
-  const { facts, errors: hierarchyErrors, completedReads: hierarchyReads, refresh: refreshHierarchy } = useFocusHierarchy(laneContexts, config, visible)
+  const { facts, errors: hierarchyErrors, completedReads: hierarchyReads, refresh: refreshHierarchy } = useFocusHierarchy(ordinaryLaneContexts, sourceFacts, config, visible)
   const taskLayout = useAppStore(state => state.focusTaskLayout)
   const list = taskLayout === 'list'
   const boardRowsRef = useRef<HTMLDivElement>(null)
@@ -459,7 +458,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const locationsKnown = useAppStore(agentRegionLocationsKnown)
   const lastIdentities = useRef<ReturnType<typeof identitySelector>>(new Map())
   const contextIdentities = useMemo(() => {
-    if (visible) lastIdentities.current = identitySelector(navigationCatalog, tabs, filterContexts, config, layouts, agentRegionExecution, locationsKnown, originalGraph)
+    // Only ordinary and coordination Sessions have local Region execution
+    // references. Source positions (including aliases) come from their owner.
+    if (visible) lastIdentities.current = identitySelector(navigationCatalog, tabs, [...ordinaryRows, ...coordinationContexts], config, layouts, agentRegionExecution, locationsKnown, originalGraph)
     if (!sourceFacts.identities.size) return lastIdentities.current
     const merged = new Map(lastIdentities.current)
     for (const [key, identity] of sourceFacts.identities) {
@@ -470,8 +471,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         locations: { status: unique.length ? 'confirmed' : identity.locations.status, occurrences: unique } })
     }
     return merged
-  }, [sourceFacts.identities, visible, identitySelector, navigationCatalog, tabs, filterContexts, config?.executors, config?.appearance.agentAvatars, config?.workspaces, layouts, locationsKnown, originalGraph])
-  const allLanes = useMemo(() => deriveFocusProjectLanes(laneContexts, config, facts, contextIdentities, Date.now(), topicSnapshots), [laneContexts, config, facts, topicSnapshots, contextIdentities])
+  }, [sourceFacts.identities, visible, identitySelector, navigationCatalog, tabs, ordinaryRows, coordinationContexts, config?.executors, config?.appearance.agentAvatars, config?.workspaces, layouts, locationsKnown, originalGraph])
+  const allLanes = useMemo(() => deriveFocusProjectLanes([...ordinaryLaneContexts, ...sourceFacts.contexts], config, facts, contextIdentities, Date.now(), topicSnapshots),
+    [ordinaryLaneContexts, sourceFacts.laneRevision, config, facts, topicSnapshots, contextIdentities])
   observedProjectLanes.current = allLanes
   const coordinationLanes = useMemo(() => deriveFocusProjectLanes(coordinationContexts, config, undefined, contextIdentities, Date.now(), topicSnapshots), [coordinationContexts, config, topicSnapshots, contextIdentities])
   const filterLanes = useMemo(() => [...allLanes, ...coordinationLanes], [allLanes, coordinationLanes])

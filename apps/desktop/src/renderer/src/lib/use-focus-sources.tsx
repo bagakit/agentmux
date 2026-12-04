@@ -21,7 +21,7 @@ import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import { acceptsMountedSnapshot, mountedRegionKey, mountedSpaceInputs, mountedSpaceTarget, type MountedSpaceObservation, type MountedSpaceRegion } from './space-mount-view'
 import type { MountedSessionObservation } from './space-mount-sessions'
 import { useSpaceSourceReader } from '../components/SpaceSourceReaders'
-import { agentContextForSession, agentContextForRecordFacts, type FocusContext } from './focus-context'
+import { agentContextForSession, agentContextForRecordFacts, sameLaneFacts, type FocusContext } from './focus-context'
 import type { FocusContextAccess } from './focus-context-access'
 import type { FocusNameEditor } from './focus-name-edit'
 import { focusContextIdentityKey, type FocusContextIdentity, type FocusContextOccurrence, type FocusSourceObject } from './focus-context-identity'
@@ -442,7 +442,7 @@ type CandidatePresentation = {
   validUntil: number; row: CandidateRow
 }
 type SourcePresentations = {
-  rows: Map<string, CandidatePresentation>; config: AppConfig | null; runtimes: ReadonlyMap<string, string>
+  rows: CandidatePresentation[]; config: AppConfig | null; runtimes: ReadonlyMap<string, string>
   layouts: AppState['layouts']; actions: CandidateActions
 }
 
@@ -707,7 +707,13 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
     if (previousLocations.current.length !== next.length || next.some((location, index) => !shallow(location, previousLocations.current[index]))) previousLocations.current = next
     return previousLocations.current
   }, [catalog, tabs])
-  const [facts, setFacts] = useState(new Map<string, ReadFact>())
+  type Member = Pick<CandidatePresentation, 'candidate' | 'ordinary' | 'matchingRows'> & { index: number; contextIndex: number }
+  const presentations = useRef<(SourcePresentations & {
+    visible: boolean; members: Map<string, Member>; identities: Map<string, FocusContextIdentity>; aliases: Map<string, FocusContextAccess>
+    contexts: FocusContext[]; laneRevision: object; refreshAt: number; historyNames: typeof historyNames; revision: number
+  }) | undefined>(undefined)
+  const pending = useRef({ revision: 0, facts: new Map<string, ReadFact>() })
+  const [revision, setRevision] = useState(0)
   const [witnesses, setWitnesses] = useState(new Map<string, { runtimeId: string; host: HostConfig | undefined }>())
   const [locationReads, setLocationReads] = useState(new Map<string, FocusSourceLocationObservation>())
   const publishLocations = useCallback((next: FocusSourceLocationObservation) => setLocationReads(previous => {
@@ -754,13 +760,21 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
     }
     return result
   }, [config?.workspaces])
-  const publish = useCallback((key: string, fact: ReadFact, sameIdentityOnly = false) => setFacts(previous => {
-    const prior = previous.get(key), same = prior?.key === fact.key
-    if (sameIdentityOnly && !same) return previous
+  // Merge consecutive receipts for this member, retaining the committed facts
+  // until React actually commits the batch (including after an interrupted render).
+  const publish = useCallback((key: string, fact: ReadFact, sameIdentityOnly = false) => {
+    const previous = presentations.current, member = previous?.members.get(key)
+    const batch = pending.current
+    const prior = batch.facts.get(key) ?? (member && previous?.rows[member.index]?.fact)
+    const same = prior?.key === fact.key
+    if (sameIdentityOnly && !same) return
     const next = same ? { ...prior, ...fact } : fact
     if (same && prior.name && fact.name && prior.name.current.nameRevision > fact.name.current.nameRevision) next.name = prior.name
-    return new Map(previous).set(key, next)
-  }), [])
+    // The inbox never becomes a React snapshot. A burst of N openings writes
+    // N entries, and an interrupted render leaves them for the next commit.
+    batch.facts.set(key, next)
+    setRevision(++batch.revision)
+  }, [])
   const refresh = useCallback((key: string) => setRefreshes(previous => new Map(previous).set(key, (previous.get(key) ?? 0) + 1)), [])
   const previousOrdinaryLocations = useRef(new Map<string, OrdinaryLocation>())
   const ordinaryLocations = useMemo(() => {
@@ -792,16 +806,15 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
   const mountedCandidates = useSourceCandidates(sources, observations, metadata, ordinaryLocations)
   const mountedSourceKeys = useMemo(() => new Set(sources.keys()), [sources])
   const candidates = useMemo(() => discoveredLocations(mountedCandidates, originalLocations, locationDemands), [mountedCandidates, originalLocations, locationDemands])
-  const runtimeHosts = [...new Set([...candidates.values()].flatMap(candidate => [
+  const runtimeHosts = useMemo(() => [...new Set([...candidates.values()].flatMap(candidate => [
     ...(ordinaryContexts.get(candidate.sid) ?? []).map(context => context.control?.hostId ?? context.hostId),
     ...candidate.locations.flatMap(location => location.member.zone?.hostId === 'local'
       ? resourceHosts.get(JSON.stringify([location.member.zone.workspaceId, location.member.zone.directoryPath])) ?? [] : [])
-  ]))].filter(hostId => !originalLocations.get(hostId)?.value).sort().join('\n')
-  const candidateKeys = [...candidates.keys()].sort().join('\n')
+  ]))].filter(hostId => !originalLocations.get(hostId)?.value).sort().join('\n'),
+    [candidates, ordinaryContexts, resourceHosts, originalLocations])
+  const candidateKeys = useMemo(() => [...candidates.keys()].sort().join('\n'), [candidates])
   useEffect(() => {
     const retained = new Set(candidates.keys())
-    setFacts(previous => [...previous.keys()].some(key => !retained.has(key))
-      ? new Map([...previous].filter(([key]) => retained.has(key))) : previous)
     const sourceKeys = new Set(sources.keys())
     for (const hostId of locationDemands.keys()) sourceKeys.add(originalLocationReaderKey(hostId))
     setRefreshes(previous => [...previous.keys()].some(key => !retained.has(key) && !sourceKeys.has(key))
@@ -818,18 +831,8 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
     }
     return () => controller.abort()
   }, [runtimeHosts, visible, config?.hosts])
-  useEffect(() => {
-    if (!visible) return
-    const now = Date.now()
-    let delay = Infinity
-    for (const fact of facts.values()) delay = Math.min(delay, sourceSessionRefreshDelay(fact.session, now))
-    if (Number.isFinite(delay)) { const timer = setTimeout(() => setClock(Date.now()), delay); return () => clearTimeout(timer) }
-  }, [facts, visible, clock])
-  const presentations = useRef<SourcePresentations | undefined>(undefined)
-  const result = useMemo(() => {
-    const directoryReadings = new Map<SpaceSnapshot, Map<string, FocusSourceDirectoryReading>>()
-    const rows: FocusContext[] = [], identities = new Map<string, FocusContextIdentity>()
-    const aliases = new Map<string, FocusContextAccess>()
+  // Reader membership follows original routes, independently of the content they publish.
+  const routes = useMemo(() => {
     const issues: FocusSourceIssue[] = [], readers: ReactNode[] = []
     for (const host of config?.hosts ?? []) {
       const sessions = locationDemands.get(host.id)
@@ -847,19 +850,53 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
         host: config?.hosts.find(host => host.id === source.hostId)?.label ?? source.hostId, hostId: source.hostId, reference: source.reference,
         message: issue, reading: Boolean(observations[key]?.reading || metadata[key]?.reading), refresh: () => refresh(key) })
     }
-    const previous = presentations.current, next = new Map<string, CandidatePresentation>()
-    const sameRoutes = previous?.runtimes === runtimes
-    const samePresentation = sameRoutes && previous.config === config && previous.actions === actions
-    const now = Date.now()
+    const previous = presentations.current
+    const members = new Map<string, Member>()
+    let contextIndex = 0
     for (const candidate of candidates.values()) {
       const matchingRows = ordinaryContexts.get(candidate.sid)
-      const fact = facts.get(candidate.key)
-      const prior = previous?.rows.get(candidate.key), sameCandidate = prior?.candidate === candidate
-      const current = sameCandidate && prior.fact === fact ? prior.current : fact && fact.key === candidateFactKey(candidate) ? fact : undefined
-      const readingCurrent = current?.readingCurrent?.(), historyName = current?.name ? undefined : historyNames.get(candidate.key)
-      const ordinary = sameCandidate && sameRoutes && shallow(prior.matchingRows, matchingRows) ? prior.ordinary
+      const member = previous?.members.get(candidate.key)
+      const prior = member && previous?.rows[member.index]
+      const ordinary = prior?.candidate === candidate && previous?.runtimes === runtimes && shallow(prior.matchingRows, matchingRows) ? prior.ordinary
         : candidate.runtimeId ? matchingFocusContext(matchingRows ?? [], runtimes, candidate.runtimeId, candidate.sid) : undefined
       if (!ordinary && !mountedCandidates.has(candidate.key)) continue
+      members.set(candidate.key, { candidate, ordinary, matchingRows, index: members.size, contextIndex })
+      if (!ordinary) {
+        contextIndex++
+        readers.push(<SessionReader key={'session:' + candidate.key} candidate={candidate} visible={visible} publish={publish} refresh={refreshes.get(candidate.key) ?? 0} />)
+        readers.push(<MemberReader key={'member:' + candidate.key} candidate={candidate} visible={visible} publish={publish} refresh={refreshes.get(candidate.key) ?? 0} />)
+      }
+    }
+    return { members, issues, readers: <Fragment>{readers}</Fragment> }
+  }, [sources, observations, metadata, candidates, mountedCandidates, mountedSourceKeys, ordinaryContexts, runtimes, refreshes, config, visible, publish, refresh, locationDemands, originalLocations, publishLocations])
+  const { presentation, refreshAt, result } = useMemo(() => {
+    const directoryReadings = new Map<SpaceSnapshot, Map<string, FocusSourceDirectoryReading>>()
+    const previous = presentations.current
+    const samePresentation = previous?.runtimes === runtimes && previous.config === config && previous.actions === actions
+    const samePositions = samePresentation && previous.members === routes.members && previous.layouts === layouts
+    const identities = samePositions ? previous.identities : new Map<string, FocusContextIdentity>()
+    const aliases = samePositions ? previous.aliases : new Map<string, FocusContextAccess>()
+    const now = Date.now()
+    const incremental = samePositions && previous.historyNames === historyNames && now < previous.refreshAt
+    // Invalidate grouping from the changed slots only. Keep no previous access
+    // handles or conversation contents alive just to describe a lane.
+    let laneRevision = incremental ? previous.laneRevision : {}
+    const rows: FocusContext[] = incremental ? previous.contexts.slice() : []
+    const next: CandidatePresentation[] = incremental ? previous.rows.slice() : []
+    let refreshAt = incremental ? previous.refreshAt : Infinity
+    // A new excerpt has a stable slot. Membership and clock changes must still
+    // reconsider all affected positions in the original display order.
+    const changes = previous?.revision === revision ? undefined : pending.current.facts
+    const keys = incremental ? changes?.keys() ?? [] : routes.members.keys()
+    for (const key of keys) {
+      const member = routes.members.get(key)
+      if (!member) continue
+      const { candidate, ordinary, matchingRows } = member
+      const before = samePositions ? member : previous?.members.get(key)
+      const prior = before && previous?.rows[before.index], sameCandidate = prior?.candidate === candidate
+      const fact = changes?.get(key) ?? prior?.fact
+      const current = sameCandidate && prior.fact === fact ? prior.current : fact && fact.key === candidateFactKey(candidate) ? fact : undefined
+      const readingCurrent = current?.readingCurrent?.(), historyName = current?.name ? undefined : historyNames.get(candidate.key)
       let row: CandidateRow, validUntil: number
       if (sameCandidate && samePresentation && prior.current === current && prior.readingCurrent === readingCurrent &&
         prior.historyName === historyName && prior.ordinary === ordinary && now < prior.validUntil &&
@@ -870,12 +907,17 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
         row = projectSourceCandidate(candidate, ordinary, current, readingCurrent, historyName, config, runtimes, layouts, actions, refresh)
         validUntil = now + sourceSessionRefreshDelay(current?.session, now)
       }
-      next.set(candidate.key, { candidate, fact, current, readingCurrent, historyName, matchingRows, ordinary, validUntil, row })
-      identities.set(row.key, row.identity)
-      if (row.alias) aliases.set(row.key, row.alias)
+      refreshAt = Math.min(refreshAt, validUntil)
+      next[member.index] = prior?.row === row && prior.fact === fact && prior.matchingRows === matchingRows ? prior
+        : { candidate, fact, current, readingCurrent, historyName, matchingRows, ordinary, validUntil, row }
+      if (!samePositions) {
+        identities.set(row.key, row.identity)
+        if (row.alias) aliases.set(row.key, row.alias)
+      }
       if (row.context) {
-        rows.push(row.context)
-        if (candidate.runtimeId && current && (current.name || current.reading || current.session)) {
+        if (incremental && (!prior?.row.context || !sameLaneFacts(prior.row.context, row.context))) laneRevision = {}
+        rows[member.contextIndex] = row.context
+        if (visible && (!previous?.visible || prior?.row !== row) && candidate.runtimeId && current && (current.name || current.reading || current.session)) {
           const { name, recap, lastActivityAt } = row.context
           const text = recap?.displayText ?? recap?.text
           const summary = { name, lastActivityAt, recap: boundedFocusAgentRecap(text) }
@@ -886,15 +928,28 @@ export function useFocusSources({ visible, contexts, onSelectLocation, onChooseL
             directoryReadings.set(snapshot, batch)
           }
         }
-        readers.push(<SessionReader key={'session:' + candidate.key} candidate={candidate} visible={visible} publish={publish} refresh={refreshes.get(candidate.key) ?? 0} />)
-        readers.push(<MemberReader key={'member:' + candidate.key} candidate={candidate} visible={visible} publish={publish} refresh={refreshes.get(candidate.key) ?? 0} />)
       }
     }
-    presentations.current = { rows: next, config, runtimes, layouts, actions }
-    return { history, directoryReadings, runtimeByHost: runtimes, contexts: rows.length ? rows : NO_SOURCE_CONTEXTS, identities: identities.size ? identities : NO_SOURCE_IDENTITIES, aliases, issues, readers: <Fragment>{readers}</Fragment> }
-  }, [sources, observations, metadata, candidates, mountedCandidates, mountedSourceKeys, ordinaryContexts, runtimes, facts, history, historyNames, refreshes, layouts, config, visible, clock, publish, refresh, actions, locationDemands, originalLocations, publishLocations])
+    const presentation = { rows: next, config, runtimes, layouts, actions, visible, members: routes.members, identities, aliases,
+      contexts: rows, laneRevision, refreshAt, historyNames, revision }
+    const result = { history, directoryReadings, runtimeByHost: runtimes, laneRevision: rows.length ? laneRevision : NO_SOURCE_CONTEXTS,
+      contexts: rows.length ? rows : NO_SOURCE_CONTEXTS,
+      identities: identities.size ? identities : NO_SOURCE_IDENTITIES, aliases, issues: routes.issues, readers: routes.readers }
+    return { presentation, refreshAt, result }
+  }, [routes, runtimes, revision, history, historyNames, layouts, config, visible, clock, refresh, actions])
+  // Only committed rows can be the baseline for the next directory contribution.
+  useLayoutEffect(() => {
+    presentations.current = presentation
+    if (pending.current.revision === presentation.revision) pending.current.facts.clear()
+  }, [presentation])
   useEffect(() => {
-    if (!visible) return
+    if (visible && Number.isFinite(refreshAt)) {
+      const timer = setTimeout(() => setClock(Date.now()), Math.max(0, refreshAt - Date.now()))
+      return () => clearTimeout(timer)
+    }
+  }, [refreshAt, visible, clock])
+  useEffect(() => {
+    if (!visible || !result.directoryReadings.size) return
     const next = result.directoryReadings
     useAppStore.setState(state => {
       const prior = state.focusSourceDirectoryReadings

@@ -1,4 +1,5 @@
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
+import { shallow } from 'zustand/shallow'
 import { type AgentConversationRecord, projectConversationSummary } from '@agentmux/core/conversation'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import type { AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
@@ -396,8 +397,11 @@ export function createWorkspaceAgentContextsSelector() {
 }
 export type FocusProjection = { contexts: FocusContext[]; laneContexts: FocusContext[]; pmoAttention: string[]; coordinationContexts: FocusContext[] }
 function sameItems<T>(a: readonly T[], b: readonly T[]): boolean { return a.length === b.length && a.every((item, index) => item === b[index]) }
-function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
-  return a.workspace === b.workspace && a.hostId === b.hostId && a.workspacePath === b.workspacePath && a.topicId === b.topicId
+export function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
+  // Source workspaces can be fresh projections of the same original resource.
+  return a.id === b.id && a.kind === b.kind && Boolean(a.access) === Boolean(b.access)
+    && (a.workspace === b.workspace || Boolean(a.access && shallow(a.workspace, b.workspace)))
+    && a.hostId === b.hostId && a.workspacePath === b.workspacePath && a.topicId === b.topicId
     && a.workspaceId === b.workspaceId && a.workspaceName === b.workspaceName && a.liveAgent === b.liveAgent && a.bucket === b.bucket && a.lastActivityAt === b.lastActivityAt
 }
 /** One per-surface cache owns execution, the compact PMO reminder and explicitly
