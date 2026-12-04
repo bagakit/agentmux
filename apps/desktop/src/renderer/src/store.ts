@@ -116,7 +116,7 @@ import { firstMoteAgentScope, establishFirstMoteAgent } from './lib/mote-primary
 import { showMoteConversation } from './lib/mote-conversation-mode'
 import { goalPmoOperation, type GoalPmoIntent, type GoalPmoReceipt } from '@agentmux/host/goal-pmo-origin'
 import { executeGlobalGoalPatrol } from './lib/goal-global-patrol'
-import { beginGoalDelegationRead, initializeGoalResponsibilityObservation, refreshKnownGoalResponsibilities } from './lib/goal-delegation-work'
+import { beginGoalDelegationRead, initializeGoalResponsibilityObservation, refreshKnownGoalResponsibilities, sameGoalOwner } from './lib/goal-delegation-work'
 import { goalCreationDraftKey, restoredGoalAgentCreationDrafts, restoredGoalAgentSelectionDrafts, type GoalAgentSelectionDraft, type GoalAgentCreationDraft } from './lib/goal-agent-selection'
 import { nodePublicationDraftRecord, nodePublicationDraftForRuntime, restoredNodePublicationDrafts, type NodePublicationDraft } from './lib/node-publication-draft'
 import { meshDraftRecord, meshDraftKey, meshDraftForRuntime, restoredMeshDrafts, type MeshSettingsDraft } from './lib/mesh-settings-draft'
@@ -2339,7 +2339,7 @@ function isGoalBusinessRequest(request: AgentMuxControlRequest): request is Extr
 }
 
 function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord, 'planState' | 'planStateIssue' | 'goalLoop' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis' | 'closeoutHandoff'>, retained?: DemandRecord): DemandRecord {
-  const sameOwner = !demand.address || !retained?.address || demand.address.runtimeId === retained.address.runtimeId && demand.address.namespace === retained.address.namespace
+  const sameOwner = sameGoalOwner(demand.address, retained?.address)
   if (retained && sameOwner && demand.updatedAt < Math.max(retained.updatedAt, retained.delegationReadCut?.goalUpdatedAt ?? 0)) return retained
   const approvalObservations = demand.approvalObservations ?? (sameOwner ? retained?.approvalObservations : undefined)
   const approvalObservationIssue = demand.approvalObservationIssue ?? (demand.approvalObservations === undefined && sameOwner ? retained?.approvalObservationIssue : undefined)
@@ -2365,10 +2365,10 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     ...(demand.activityScope === undefined ? {} : { activityScope: demand.activityScope }),
     activityLog: demand.activities.map((activity) => `${activity.kind}: ${activity.message}`),
     delegations: [...(demand.delegations ?? [])],
-    ...(retained?.delegationObservations ? { delegationObservations: retained.delegationObservations } : {}),
-    ...(retained?.delegationObservationIssue ? { delegationObservationIssue: retained.delegationObservationIssue } : {}),
-    ...(retained?.delegationReadCut ? { delegationReadCut: retained.delegationReadCut } : {}),
-    ...(retained?.responsibility ? { responsibility: retained.responsibility } : {}),
+    ...(sameOwner && retained?.delegationObservations ? { delegationObservations: retained.delegationObservations } : {}),
+    ...(sameOwner && retained?.delegationObservationIssue ? { delegationObservationIssue: retained.delegationObservationIssue } : {}),
+    ...(sameOwner && retained?.delegationReadCut ? { delegationReadCut: retained.delegationReadCut } : {}),
+    ...(sameOwner && retained?.responsibility ? { responsibility: retained.responsibility } : {}),
     ...(demand.progressUpdates ? { progressUpdates: demand.progressUpdates } : {}),
     ...(demand.patrols ? { patrols: demand.patrols } : {}),
     ...(demand.plan ? { plan: demand.plan, ...(demand.planState ? { planState: demand.planState } : {}) } : {}),
@@ -11817,7 +11817,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } }
     })
     if (!demand) throw Object.assign(new Error('The original Goal owner found no Goal with this ID.'), { code: 'GOAL_OWNER_NOT_FOUND' })
-    refreshKnownGoalResponsibilities([id], { request, previous: before?.responsibility })
+    refreshKnownGoalResponsibilities([id], request)
   },
   deleteDemand(id) {
     const capturedDrafts = get().goalEditDrafts[id]

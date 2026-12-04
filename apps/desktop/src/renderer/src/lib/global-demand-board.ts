@@ -46,7 +46,7 @@ export type DemandRecord = {
   /** Last original-owner observation; transient reading facts, never persisted Goal state. */
   delegationObservations?: NonNullable<import('@agentmux/core/goal-delegation').GoalDelegationResult['observations']>
   delegationObservationIssue?: string
-  delegationReadCut?: { goalUpdatedAt: number; request: number }
+  delegationReadCut?: { goalUpdatedAt: number; request: number; responsibilityRequest?: number }
   dispatches?: import('@agentmux/demand').DemandDispatch[]
   approvalObservations?: AgentMuxDemand['approvalObservations']
   approvalObservationIssue?: string

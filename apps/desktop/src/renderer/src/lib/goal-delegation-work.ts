@@ -14,16 +14,28 @@ const flights = new Map<string, { request: number; reread: boolean; promise: Pro
 let requestSequence = 0
 export function beginGoalDelegationRead(): number { return ++requestSequence }
 
-export function applyGoalDelegationResult(result: GoalDelegationResult, request = beginGoalDelegationRead()): void {
+export function sameGoalOwner(left: DemandRecord['address'], right: DemandRecord['address']): boolean {
+  return !left || !right || left.runtimeId === right.runtimeId && left.namespace === right.namespace
+}
+
+// Failures and operation receipts order replies, but only an applied observation
+// can cover a responsibility refresh. Keep that proof across same-version replies.
+function delegationReadCut(previous: DemandRecord['delegationReadCut'], goalUpdatedAt: number, request: number,
+  responsibility?: GoalDelegationResult['responsibility']) {
+  const responsibilityRequest = responsibility ? request : previous?.goalUpdatedAt === goalUpdatedAt ? previous.responsibilityRequest : undefined
+  return { goalUpdatedAt, request, ...(responsibilityRequest !== undefined ? { responsibilityRequest } : {}) }
+}
+
+export function applyGoalDelegationResult(result: GoalDelegationResult, request = beginGoalDelegationRead(), owner?: DemandRecord['address']): void {
   useAppStore.setState(state => {
     const original = state.demands[result.goalId]
-    if (!original) return state
+    if (!original || !sameGoalOwner(original.address, result.address ?? owner)) return state
     const retainedCut = original.delegationReadCut
     if (result.goalUpdatedAt < Math.max(original.updatedAt, retainedCut?.goalUpdatedAt ?? 0) ||
       result.goalUpdatedAt === retainedCut?.goalUpdatedAt && request < retainedCut.request) return state
     const { delegationObservationIssue, planState: _previousDerivation, planStateIssue: _previousStateIssue, ...retained } = original
     const demands = { ...state.demands, [result.goalId]: { ...retained, ...(result.goalState ? result.goalState : {}), updatedAt: Math.max(original.updatedAt, result.goalUpdatedAt), delegations: result.delegations,
-      delegationReadCut: { goalUpdatedAt: result.goalUpdatedAt, request },
+      delegationReadCut: delegationReadCut(retainedCut, result.goalUpdatedAt, request, result.responsibility),
       ...(result.observations ? { delegationObservations: result.observations } : {}),
       ...(result.observations === undefined && delegationObservationIssue ? { delegationObservationIssue } : {}),
       ...(result.dispatches ? { dispatches: result.dispatches } : {}),
@@ -44,14 +56,19 @@ export function refreshGoalDelegations(goalId: string): Promise<void> {
     do {
       flight.reread = false
       const request = beginGoalDelegationRead()
+      // A response without a plan can omit its address. Keep the source of the
+      // request so a late reply cannot populate another store's same short id.
+      const owner = useAppStore.getState().demands[goalId]?.address
       flight.request = request
-      try { applyGoalDelegationResult(await api.demands.delegation('goal.delegations', { goalId }), request) }
+      try { applyGoalDelegationResult(await api.demands.delegation('goal.delegations', { goalId }), request, owner) }
       catch (error) {
         useAppStore.setState(state => {
           const original = state.demands[goalId]
-          if (original?.delegationReadCut && request < original.delegationReadCut.request) return state
-          return original ? { demands: { ...state.demands, [goalId]: { ...original, delegationObservationIssue: presentError(error),
-            delegationReadCut: { goalUpdatedAt: Math.max(original.updatedAt, original.delegationReadCut?.goalUpdatedAt ?? 0), request } } } } : state
+          if (!original || !sameGoalOwner(original.address, owner)) return state
+          const cut = original.delegationReadCut
+          if (cut && request < cut.request) return state
+          return { demands: { ...state.demands, [goalId]: { ...original, delegationObservationIssue: presentError(error),
+            delegationReadCut: delegationReadCut(cut, Math.max(original.updatedAt, cut?.goalUpdatedAt ?? 0), request) } } }
         })
       }
     } while (flight.reread)
@@ -104,7 +121,7 @@ export function initializeGoalResponsibilityObservation(invalidated?: (goalIds: 
 }
 
 /** Startup supplies its actual original ids once; subsequent invalidations already name affected Goals. */
-export function refreshKnownGoalResponsibilities(goalIds: readonly string[], show?: { request: number; previous: DemandRecord['responsibility'] }): void {
+export function refreshKnownGoalResponsibilities(goalIds: readonly string[], showRequest?: number): void {
   const goals = useAppStore.getState().demands
   for (const id of goalIds) {
     const goal = goals[id]
@@ -113,13 +130,13 @@ export function refreshKnownGoalResponsibilities(goalIds: readonly string[], sho
       // Detail reads run independently of demand.show. Only a new full response
       // applied to this Goal version can cover the same notification.
       const pending = flights.get(id)
-      if (show && pending && pending.request > show.request) {
-        void pending.promise.then(() => refreshKnownGoalResponsibilities([id], show))
+      if (showRequest !== undefined && pending && pending.request > showRequest) {
+        void pending.promise.then(() => refreshKnownGoalResponsibilities([id], showRequest))
         continue
       }
       const cut = goal.delegationReadCut
-      if (show && cut && cut.request > show.request && cut.goalUpdatedAt === goal.updatedAt &&
-        goal.responsibility && goal.responsibility !== show.previous) continue
+      if (showRequest !== undefined && cut?.responsibilityRequest !== undefined &&
+        cut.responsibilityRequest > showRequest && cut.goalUpdatedAt === goal.updatedAt) continue
       void refreshGoalDelegations(id)
     }
   }
