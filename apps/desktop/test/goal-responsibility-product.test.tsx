@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { observeAgent } from '@agentmux/core'
 import { demandExecutionReferences, type DemandDispatch, type DemandProgressInput } from '@agentmux/demand'
 import type { GoalDelegationResult } from '@agentmux/core/goal-delegation'
-import { RuntimeController } from '../src/main/runtime-controller'
+import { createGoalRuntime, type GoalExecutionClient } from '../../host/src/goal-runtime.js'
 import { GoalDelegationWork } from '../src/renderer/src/components/GoalDelegationWork'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
 import { MoteCurrentWork } from '../src/renderer/src/components/MoteCurrentWork'
@@ -174,9 +174,7 @@ describe('responsibility production owners, compiled public CLI and mounted cons
         if (kind === 'start') {
           await f.demands.prepareDispatch('goal', { operationId, agentSessionId: 'worker-a', hostId: 'local', runId: 'worker-a-run', execution: 'finite', prompt: 'Original finite task' })
           await f.demands.recordDispatchPhase('goal', operationId, { stage: 'confirmed', receipt: { kind: 'core-prompt', itemId: `prompt:${operationId}`, createdAt: Date.now() } })
-        } else await f.action('owner', 'delegate', { goalId: 'goal', intent: { operationId, sourceMessageId: 'source-' + operationId,
-          hostId: 'local', ownerAgentSessionId: 'owner', ownerRunId: 'owner-run', workerAgentSessionId: 'worker-a', workerRunId: 'worker-a-run',
-          threadId: 'thread-' + operationId, text: 'Original delegated task', alignmentRevision: 1, criterionIds: ['AC'] } })
+        } else await f.bindDelivered('worker-a', operationId)
       }
       await f.publish()
       const snapshot = await f.capture('same-goal-ambiguity')
@@ -209,16 +207,23 @@ describe('responsibility production owners, compiled public CLI and mounted cons
     const drafts = { original: 'Keep this unsent human draft' }, selection = 'goal'
     useAppStore.setState({ demands: { goal: record((await f.demands.get('goal'))!) }, agentComposerDrafts: drafts, selectedDemandId: selection })
     expect(f.read).not.toHaveBeenCalled()
-    await f.finite(); await f.delegate('worker-a'); await f.delegate('worker-b')
-    f.statuses.set('worker-c', semantic(f.metadata.get('worker-c')!, 'done'))
-    const original = await f.delegate('worker-c')
-    await f.flushMain()
-    expect(original.result.responsibility.executions.map((row: { execution: { kind: string; operationId: string } }) => [row.execution.kind, row.execution.operationId]))
-      .toEqual([['start', 'finite-start'], ['delegation', 'delegate-worker-a'], ['delegation', 'delegate-worker-b'], ['delegation', 'delegate-worker-c']])
-    expect(f.read).not.toHaveBeenCalled()
-    // Domain notifications arrived while Renderer still had no execution. The actual
-    // business receipt adapter must now start one targeted owner read on publication.
-    await f.publish()
+    // Hold the original notification's show response until explicit publication.
+    // The app observer remains installed and later invalidations must still drain.
+    const show = vi.mocked(api.goals.execute), execute = show.getMockImplementation()!
+    const release = Promise.withResolvers<void>()
+    show.mockImplementationOnce(async request => { const result = await execute(request); await release.promise; return result })
+    try {
+      await f.finite(); await f.bindDelivered('worker-a'); await f.bindDelivered('worker-b')
+      f.statuses.set('worker-c', semantic(f.metadata.get('worker-c')!, 'done'))
+      const original = await f.bindDelivered('worker-c')
+      await f.flushMain()
+      expect(original.result.responsibility.executions.map((row: { execution: { kind: string; operationId: string } }) => [row.execution.kind, row.execution.operationId]))
+        .toEqual([['start', 'finite-start'], ['delegation', 'delegate-worker-a'], ['delegation', 'delegate-worker-b'], ['delegation', 'delegate-worker-c']])
+      expect(f.read).not.toHaveBeenCalled()
+      expect(show).toHaveBeenCalledOnce()
+      await f.publish()
+    } finally { release.resolve() }
+    await show.mock.results[0]!.value
     await vi.waitFor(() => expect(useAppStore.getState().demands.goal!.responsibility?.executions).toHaveLength(4))
     const loaded = useAppStore.getState().demands.goal!
     expect(loaded.responsibility!.executions.map(row => [row.binding, row.phase])).toEqual([
@@ -242,8 +247,8 @@ describe('responsibility production owners, compiled public CLI and mounted cons
   }, 30_000)
 
   it('prioritizes a later stalled execution in actual list and Mote compact consumers and exposes every hidden attention count', async () => {
-    const f = await fixture(); await f.finite(); await f.delegate('worker-a'); await f.delegate('worker-b')
-    f.statuses.set('worker-c', semantic(f.metadata.get('worker-c')!, 'done')); await f.delegate('worker-c'); await f.publish()
+    const f = await fixture(); await f.finite(); await f.bindDelivered('worker-a'); await f.bindDelivered('worker-b')
+    f.statuses.set('worker-c', semantic(f.metadata.get('worker-c')!, 'done')); await f.bindDelivered('worker-c'); await f.publish()
     useAppStore.setState({ selectedDemandId: null })
     await mount(createElement(GlobalBoardSurface))
     const compact = container.querySelector('.goals-row [data-goal-responsibility="goal"]')!
@@ -278,17 +283,21 @@ describe('responsibility production owners, compiled public CLI and mounted cons
     const f = await fixture(); await f.finite()
     f.statuses.set('finite-worker', semantic(f.metadata.get('finite-worker')!, 'done'))
     await f.publish()
-    const read = (await f.cli('owner', ['goal', 'delegations', '--goal', 'goal'])).result as GoalDelegationResult
+    const inspect = async () => ((await f.cli('owner', ['goal', 'delegations', '--goal', 'goal'])).result as GoalDelegationResult).responsibility!
+    const read = await inspect()
     const execution = demandExecutionReferences((await f.demands.get('goal'))!)[0]!
-    const update: DemandProgressInput = { operationId: 'worker-wait', execution, expectedScope: read.responsibility!.scope, phase: 'waiting-external',
+    const update: DemandProgressInput = { operationId: 'worker-wait', execution, expectedScope: read.scope, phase: 'waiting-external',
       summary: 'Original external review', evidence: ['external:original-review'], nextAction: 'Resume the original task after review',
       waiting: { reference: 'external:original-review', resumeWhen: 'The original reviewer answers' } }
     const declared = await f.action('finite-worker', 'progress', { goalId: 'goal', progress: update })
     expect(declared.result.progressUpdates).toHaveLength(1)
     expect(declared.result.progressUpdates[0]).toMatchObject({ author: { kind: 'agent', id: 'finite-worker' }, reportingRunId: 'finite-worker-run', managerVerified: false })
-    expect(declared.result.responsibility.executions[0]).toMatchObject({ phase: 'report-review', alert: 'manager-review', nextOwner: { kind: 'manager', agentSessionId: 'owner' } })
-    const verified = await f.action('owner', 'progress', { goalId: 'goal', progress: { ...update, operationId: 'manager-verified-wait', expectedScope: declared.result.responsibility.scope } })
-    expect(verified.result.responsibility.executions[0]).toMatchObject({ phase: 'waiting-external', alert: null, nextOwner: { kind: 'external' } })
+    expect(declared.result.responsibility).toBeUndefined()
+    const review = await inspect()
+    expect(review.executions[0]).toMatchObject({ phase: 'report-review', alert: 'manager-review', nextOwner: { kind: 'manager', agentSessionId: 'owner' } })
+    const verified = await f.action('owner', 'progress', { goalId: 'goal', progress: { ...update, operationId: 'manager-verified-wait', expectedScope: review.scope } })
+    expect(verified.result.progressUpdates.at(-1)).toMatchObject({ operationId: 'manager-verified-wait', managerVerified: true })
+    expect((await inspect()).executions[0]).toMatchObject({ phase: 'waiting-external', alert: null, nextOwner: { kind: 'external' } })
     await f.publish(); await mount(createElement(GoalDelegationWork, { demand: useAppStore.getState().demands.goal! }))
     expect(container.querySelector('[data-goal-responsibility="goal"]')!.textContent).toContain('Waiting on external conditions')
     const active = semantic(f.metadata.get('finite-worker')!, 'working'); active.session.semanticStatus!.currentActivityRevision = 8
@@ -360,13 +369,13 @@ describe('responsibility production owners, compiled public CLI and mounted cons
   })
 
   it('management lookup uses the retained exact Host owner without probing an unrelated remote status', async () => {
-    const original = { agentSessionId: 'manager', run: { runId: 'manager-run' } }
+    const original = { agentSessionId: 'manager', hostId: 'local', run: { runId: 'manager-run' } }
     const localStatus = vi.fn(async () => ({ session: original, run: original.run })), remoteStatus = vi.fn(() => new Promise(() => {}))
-    const port = { rpcClients: () => [
-      { hostId: 'local', client: { agentSession: (id: string) => id === 'manager' ? original : null, statusAgent: localStatus } },
-      { hostId: 'unrelated-remote', client: { agentSession: () => null, statusAgent: remoteStatus } }
-    ] }
-    const result = await RuntimeController.prototype.resolveGoalAgent.call(port as unknown as RuntimeController, 'manager')
+    const clients = [
+      { hostId: 'local', client: { agentSession: (id: string) => id === 'manager' ? original : null, statusAgent: localStatus } as unknown as GoalExecutionClient },
+      { hostId: 'unrelated-remote', client: { agentSession: () => null, statusAgent: remoteStatus } as unknown as GoalExecutionClient }
+    ]
+    const result = await createGoalRuntime({ clients: () => clients, checkIn: vi.fn() }).resolveGoalAgent('manager')
     expect(result).toMatchObject({ hostId: 'local', status: { session: { agentSessionId: 'manager' } } })
     expect(localStatus).toHaveBeenCalledOnce(); expect(remoteStatus).not.toHaveBeenCalled()
   })

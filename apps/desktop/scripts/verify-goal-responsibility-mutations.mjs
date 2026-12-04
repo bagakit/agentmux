@@ -42,8 +42,8 @@ const responsibilityCases = [
     changes: [['if (now < due) {', 'if (true) {']], test: unit,
     oracle: 'delays a short native idle but exposes persistent unreported responsibility' },
   { name: 'semantic-facts-cross-original-run-fence', file: shared, build: true,
-    changes: [['const exact = facts.status?.session.agentSessionId === execution.agentSessionId && facts.status.session.run.runId === execution.runId && facts.status.run.runId === execution.runId',
-      'const exact = Boolean(facts.status)']], test: product,
+    changes: [['facts.status?.session.agentSessionId === execution.agentSessionId && facts.status.session.run.runId === execution.runId && facts.status.run.runId === execution.runId',
+      'Boolean(facts.status)']], test: product,
     oracle: 'actual worker progress remains manager review until exact manager verification' },
   { name: 'worker-wait-releases-unverified-management-responsibility', file: shared, build: true,
     changes: [["if (current && !current.managerVerified && current.phase !== 'executing')", "if (current && current.managerVerified && current.phase !== 'executing')"],
@@ -59,8 +59,7 @@ const responsibilityCases = [
     changes: [['for (const id of goalIds) replace(id, after[id])', 'for (const id of Object.keys(after)) replace(id, after[id])']], test: product,
     oracle: 'an exact transient index update reads no unrelated Goal getters or record enumeration' },
   { name: 'early-event-business-publication-never-reads-new-execution', file: 'apps/desktop/src/renderer/src/store.ts',
-    changes: [["set(state => ({ demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, state.demands[id]) } }))\n    refreshKnownGoalResponsibilities([id])\n  },\n  deleteDemand(id)",
-      "set(state => ({ demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, state.demands[id]) } }))\n  },\n  deleteDemand(id)"]], test: product,
+    changes: [['refreshKnownGoalResponsibilities([id], { request, previous: before?.responsibility })', '']], test: product,
     oracle: 'reads newly published execution after an early Domain event without detail' }
 ]
 const patrolSuite = 'actual original PMO patrol CLI, Core Input and mounted business consumer '

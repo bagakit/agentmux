@@ -117,9 +117,12 @@ async function fixture(options: { patrol?: boolean; alignment?: boolean | 'empty
   const nativeInputs: Array<{ operationId: string; messageId: string; recipient: string; body: string }> = []
   // Only native transport is replaced; authentication, immutable message identity,
   // queue journal, original dispatch and Domain binding are the product owners.
-  vi.spyOn(client, 'submitAgentMessage').mockImplementation(async input => {
+  const submitMessage = client.submitAgentMessage.bind(client)
+  vi.spyOn(client, 'submitAgentMessage').mockImplementation(async (input, context) => {
+    const receipt = await submitMessage(input, context)
     nativeInputs.push({ operationId: input.envelope.operationId, messageId: input.envelope.messageId,
       recipient: input.agentSessionId, body: input.envelope.body })
+    return receipt
   })
   const configurationPath = join(directory, 'configuration.json')
   await fs.writeFile(configurationPath, JSON.stringify(config))
@@ -235,7 +238,7 @@ async function fixture(options: { patrol?: boolean; alignment?: boolean | 'empty
       if (patrolState.loseReceiptAfterSubmit) throw new AgentMuxError('The original Native input receipt was lost after Core committed it.', 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'unknown')
     }
   }
-  if (options.patrol) {
+  {
     // Original Core admission/future-intent persistence and provider Input remain
     // real. Only ctxmux transport, physical screen and native semantic events
     // are bounded test ports, never a replacement input or receipt journal.
@@ -255,6 +258,8 @@ async function fixture(options: { patrol?: boolean; alignment?: boolean | 'empty
       return { run: projection(runId), appliedByteRange: { startByte: before, endByte: after } }
     }
     vi.spyOn(boundary.screenEvidence, 'wait').mockResolvedValue(0)
+  }
+  if (options.patrol) {
     await setNativeState('owner', 'done'); await setNativeState('finite-worker', 'done')
     patrol = new GoalPatrolOwner(demands, patrolRuntime, readAsPerson, changed)
   }
@@ -296,7 +301,7 @@ async function fixture(options: { patrol?: boolean; alignment?: boolean | 'empty
     if (failure) throw failure
     return returned as Awaited<ReturnType<typeof invoke>>
   }
-  async function action(actor: string, command: 'delegate' | 'progress' | 'report' | 'collect' | 'patrol report', input: unknown) {
+  async function action(actor: string, command: 'delegate' | 'delegation bind' | 'progress' | 'report' | 'collect' | 'patrol report', input: unknown) {
     const file = join(directory, `request-${++sequence}.json`), bytes = JSON.stringify(input); await fs.writeFile(file, bytes)
     commandInputs.push({ file, sha256: createHash('sha256').update(bytes).digest('hex'), input: structuredClone(input) })
     return await cli(actor, ['goal', ...command.split(' '), '--input', file])
@@ -309,6 +314,23 @@ async function fixture(options: { patrol?: boolean; alignment?: boolean | 'empty
     return await action('owner', 'delegate', { goalId: 'goal', intent: { operationId: 'delegate-' + id, sourceMessageId: 'source-' + id,
       hostId: 'local', ownerAgentSessionId: 'owner', ownerRunId: 'owner-run', workerAgentSessionId: id, workerRunId: id + '-run', threadId: 'thread-' + id,
       text: 'Original task for ' + id, alignmentRevision: 1, criterionIds: ['AC'] } })
+  }
+  // Default delegation saves an Inbox reference. Confirmed execution requires an
+  // original body delivery, which the Goal can bind without sending it again.
+  async function bindDelivered(worker: string, originalOperation?: string) {
+    const id = originalOperation ?? worker, operationId = originalOperation ?? 'delegate-' + worker
+    const sourceMessageId = 'source-' + id, threadId = 'thread-' + id, text = 'Original task for ' + worker
+    const workerRunId = metadata.get(worker)!.run.runId
+    await cli('owner', ['agent', 'send', '--execution', 'immediate', '--to-session', worker, '--expect-run', workerRunId,
+      '--operation-id', operationId, '--message-id', sourceMessageId, '--thread', threadId, '--text', text])
+    await vi.waitFor(async () => expect(await client.readMessage({ messageId: sourceMessageId }))
+      .toMatchObject({ delivery: { state: 'delivered' }, envelope: { operationId, recipientRunId: workerRunId, body: text } }))
+    const writes = nativeWrites.length
+    const bound = await action('owner', 'delegation bind', { goalId: 'goal', intent: { operationId, sourceMessageId, hostId: 'local',
+      ownerAgentSessionId: 'owner', ownerRunId: 'owner-run', workerAgentSessionId: worker, workerRunId, threadId, text,
+      alignmentRevision: 1, criterionIds: ['AC'] } })
+    expect(nativeWrites).toHaveLength(writes)
+    return bound
   }
   const read = vi.spyOn(api.demands, 'delegation').mockImplementation(async (method, input) => {
     const response = await rpc.call(method, input)
@@ -377,7 +399,7 @@ async function fixture(options: { patrol?: boolean; alignment?: boolean | 'empty
   }
   async function proof() { return { goal: await demands.get('goal'), trace, cliReceipts, commandInputs, exchanges, snapshots, nativeInputs, attempts, nativeWrites,
     originalPmMetadata: await sessions.readMetadata('owner'), stopCalls: stop.mock.calls.length, dom: container.innerHTML } }
-  return { directory, demands, sessions, client, metadata, statuses, runStates, nativeInputs, stop, cli, action, delegate, finite, publish, emit,
+  return { directory, demands, sessions, client, metadata, statuses, runStates, nativeInputs, stop, cli, action, delegate, bindDelivered, finite, publish, emit,
     read, proof, rpc, socketPath: server.path, flushMain, patrolState, attempts, nativeWrites, setNativeState, advanceSession, restartPatrol, emitInput, flushPatrol, capture, exportJourney, projectSessions }
 }
 
