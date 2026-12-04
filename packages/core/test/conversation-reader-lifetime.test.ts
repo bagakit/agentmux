@@ -249,9 +249,9 @@ it('cancelled and failed original reads return their qualification and explicit 
   for (let i = 0; i < 17; i++) await f.client.readAgentConversation(f.ref)
   expect((await f.client.readAgentConversation({ ...f.ref, view: page.window.view! })).window.id).toBe(page.window.id)
 
-  const failed = await f.client.readAgentConversation(f.ref)
-  // A source refusal is isolated coverage; an actual wire-budget failure still
-  // exits the complete reader operation after its lifetime has been acquired.
+  // An opening receipt can fit the budget before the original body arrives.
+  const failed = await settledConversationOpening(input => f.client.readAgentConversation(input), f.ref)
+  expect(failed.items.length).toBeGreaterThan(0)
   await expect(f.client.readAgentConversation({ ...f.ref, view: failed.window.view!, maxBytes: 4096 })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUDGET' })
   for (let i = 0; i < 17; i++) await f.client.readAgentConversation(f.ref)
   expect((await f.client.readAgentConversation({ ...f.ref, view: failed.window.view! })).window.id).toBe(failed.window.id)
