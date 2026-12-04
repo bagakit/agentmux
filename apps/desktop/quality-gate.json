@@ -151,6 +151,7 @@
     "topic-directory-access": "apps/desktop/test/settings-topic-directory.test.tsx",
     "mote-native-restart": "apps/desktop/test/mote-recovery-native.test.ts",
     "browser-toolbar-native-recovery": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/toolbar-preview-case.ts",
+    "browser-workface-exit": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/workface-exit-case.ts",
     "recall-rosters": "apps/desktop/test/note-participants.test.tsx",
     "note-editor-continuity": "apps/desktop/test/note-graph-entry.test.tsx",
     "conversation-snapshot-location": "apps/desktop/test/conversation-source-roles.test.tsx",
@@ -520,6 +521,7 @@
       "borrowed-region-focus",
       "mote-native-restart",
       "browser-toolbar-native-recovery",
+      "browser-workface-exit",
       "browser-mote-overlap",
       "recall-rosters",
       "note-editor-continuity",
@@ -641,5 +643,5 @@
       "member-reader-release"
     ]
   },
-  "revision": "06294225453602d09ca2e29cd3c036eea57f36e4ca94434b023f4dffa1a9add6"
+  "revision": "e24622cd3b54db54418a325724d9e24542feb55f660907b9bb35a29436d24c87"
 }
