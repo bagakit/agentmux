@@ -162,13 +162,14 @@ it('locates an exact deferred step from its folded group with a visible reading 
   expect(group.querySelector('[data-deferred-process-id="captured-tool"] pre')).toBe(original)
   expect(read).toHaveBeenCalledTimes(1)
 })
-it('opens a process-only outline and reads one page of headers, one exact body and the next page on demand', async () => {
+it.each([false, true])('opens a process-only outline and pages the original group (close during the next page: %s)', async closeDuringRead => {
   const count = 31, sid = 'outline-session'
   const f = await nativeHistoryFixture('claude', '', { agentSessionId: sid }); closes.push(f.close)
   for (let i = 0; i < count; i++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
     id: 'original-step-' + i, agentSessionId: sid, kind: 'tool_call', status: i === 0 ? 'failed' : 'complete',
     source: 'native-hook', title: 'Step ' + i, toolOutput: 'original output ' + i, createdAt: i + 1, updatedAt: i + 1
   } })
+  const readOriginal = f.client.readAgentConversation.bind(f.client)
   const { host, render } = surface(), read = vi.spyOn(f.client, 'readAgentConversation'), release = vi.spyOn(f.client, 'releaseConversationView')
   const ref = { hostId: 'local', agentSessionId: sid }
   const presentation = { controller: { current: null as ConversationPresentationController | null }, pending: false, onRelease() {} }
@@ -214,6 +215,25 @@ it('opens a process-only outline and reads one page of headers, one exact body a
     expect(selected.toString()).toContain('original output 30')
   } finally { selected.removeAllRanges() }
   const older = [...host.querySelectorAll('button')].find(button => button.textContent === '读取更早步骤')!
+  if (closeDuringRead) {
+    const issued = holdSourceOpening(), resume = holdSourceOpening()
+    const nextPage = read.mock.results.length
+    read.mockImplementationOnce(async (input, options) => {
+      const page = await readOriginal(input, options)
+      issued.resolve()
+      await resume.promise
+      return page
+    })
+    await act(async () => older.click())
+    try {
+      await issued.promise
+      await render(null)
+    } finally { resume.resolve() }
+    const child = await read.mock.results[nextPage]!.value
+    const receipts = await Promise.all(release.mock.results.map(result => result.value))
+    expect(receipts.filter(r => r.viewId === child.window.id).map(r => r.released)).toEqual([true])
+    return
+  }
   await act(async () => older.click())
   await eventually(() => expect(headers()).toHaveLength(count))
   expect(Array.from(headers(), row => row.getAttribute('data-deferred-process-id'))).toEqual(Array.from({ length: count }, (_, i) => 'original-step-' + i))
