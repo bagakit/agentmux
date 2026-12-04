@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { homedir } from 'node:os'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { homedir, tmpdir } from 'node:os'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { appendFileSync } from 'node:fs'
 import { createWorkspaceLayout, moveTabToNewGroup } from '@agentmux/layout'
-import { conversationRevision } from '@agentmux/core/conversation'
+import { AgentMuxClient } from '../../../packages/core/src/client'
+import { AgentMuxFileAgentSessionStore } from '../../../packages/core/src/agent-session-store'
+import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { normalizeAgentTimelineItem } from '@agentmux/core/timeline'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { App } from '../src/renderer/src/App'
@@ -13,8 +17,9 @@ import type { RegionSwapMenuEntry } from '../src/renderer/src/lib/workbench-tab-
 import type { WorkbenchViewTargets } from '../src/renderer/src/lib/workbench-presentation'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
-import { agentCardConversationFixture, waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
+import { waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
 
@@ -41,7 +46,6 @@ function reset() {
     paneCommit: {}, composerCommit: {}, browser: {}, paneProps: {}, menus: {} }
 }
 const dom = composerDOM()
-let syncConversation: (sessionId: string) => Promise<void>
 const a = 'retained-agent-a', b = 'retained-agent-b'
 const browser = { id: 'retained-browser', mode: 'normal' as const, navigationId: 'original-navigation',
   profileId: 'original-profile', url: 'https://example.test/original', title: 'Original page', loading: false,
@@ -51,17 +55,18 @@ const settle = async () => act(async () => { for (let i = 0; i < 6; i++) await P
 const noNative = () => [api.browser.create, api.browser.restore, api.browser.armPresentationCapture,
   api.browser.captureScreenshot, api.browser.openDevTools]
 
-beforeEach(async () => {
+beforeEach(() => {
   expect(homedir()).toBe(process.env.AGENTMUX_RETAINED_TAB_PRIVATE_HOME)
   for (const name of ['HOME', 'CODEX_HOME', 'AGENTMUX_RUNTIME_DIR', 'AGENTMUX_STATE_DIR']) {
     expect(process.env[name]).toContain(process.env.AGENTMUX_RETAINED_TAB_PRIVATE_ROOT)
   }
   reset()
+  onTestFinished(() => { vi.unstubAllGlobals() })
   vi.spyOn(Date, 'now').mockReturnValue(_historyFixtureEpoch(0, 1, 0))
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
   Element.prototype.scrollIntoView = vi.fn()
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   const sourceFor = (reference: { agentSessionId: string }) => ({ providerId: 'codex', nativeSessionId: `original-source-${reference.agentSessionId}` })
   vi.spyOn(api.sessions, 'observeHistory').mockImplementation(async reference => ({ source: sourceFor(reference), dispose() {} }))
@@ -74,32 +79,61 @@ beforeEach(async () => {
   vi.spyOn(api.browser, 'removePresentation').mockResolvedValue(undefined)
   vi.spyOn(api.browser, 'create'); vi.spyOn(api.browser, 'restore'); vi.spyOn(api.browser, 'armPresentationCapture')
   vi.spyOn(api.browser, 'captureScreenshot'); vi.spyOn(api.browser, 'openDevTools')
-  const conversation = await agentCardConversationFixture(sourceFor)
-  syncConversation = sessionId => conversation.sync({ hostId: 'local', agentSessionId: sessionId })
 })
-afterEach(() => vi.unstubAllGlobals())
 
-function append(sessionId: string, content: string) {
+async function append(client: AgentMuxClient, sessionId: string, content: string) {
   const revision = (useAppStore.getState().timelines[sessionId]?.revision ?? 0) + 1
   const item = normalizeAgentTimelineItem({ id: `record-${sessionId}-${revision}`, agentSessionId: sessionId,
     kind: 'assistant_message', status: 'complete', source: 'native-hook', title: 'Original reading',
     content, createdAt: _historyFixtureEpoch(0, 0, 100) + revision, updatedAt: _historyFixtureEpoch(0, 0, 100) + revision })
-  useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
-    type: 'agent-timeline', agentSessionId: sessionId, sourceHostId: 'local', revision,
-    stream: { epoch: `original-${sessionId}`, sequence: revision, revision, origin: 'beginning', gaps: [] },
-    position: { id: item.id, sequence: revision, firstSequence: revision, revision: conversationRevision(item) },
-    mutation: { type: 'append', agentSessionId: sessionId, item },
-    evidence: { source: 'native-hook', observedAt: _historyFixtureEpoch(0, 0, 100) + revision, run: { runId: `run-${sessionId}` } }
-  } })
-  expect(useAppStore.getState().timelines[sessionId]!.items.at(-1)).toEqual(item)
+  await client['persistAndPublishTimeline']({ type: 'append', agentSessionId: sessionId, item },
+    { source: 'native-hook', observedAt: item.updatedAt, run: { runId: `run-${sessionId}` } }, 'local')
+  const { content: displayExcerpt, ...metadata } = item
+  expect(useAppStore.getState().timelines[sessionId]!.items.at(-1)).toEqual({ ...metadata, displayExcerpt })
   expect(useAppStore.getState().timelines[sessionId]!.stream?.sequence).toBe(revision)
 }
-function fixture(kind: 'browser' | 'agent') {
+async function fixture(kind: 'browser' | 'agent', extras: string[] = []) {
+  // Core keeps the complete records. The Renderer consumes compact events and reads
+  // the original bodies through the shared Reader over RPC, IPC and preload.
+  const root = await mkdtemp(join(tmpdir(), 'retained-reading-'))
+  const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.json'))
+  const sessions = [a, b, ...extras].map(id => composerSession(id))
+  const client = new AgentMuxClient({ store })
+  const pending: Promise<unknown>[] = []
+  const closes: Array<() => unknown | Promise<unknown>> = []
+  onTestFinished(async () => {
+    await Promise.allSettled(pending)
+    for (const close of closes.reverse()) await close()
+    await client.dispose()
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  })
+  for (const session of sessions) {
+    const { hostId, agentSessionId, run } = session.control
+    await store.compareAndSwap(null, { kind: 'agent', hostId, agentSessionId, run, retiredRuns: [],
+      providerId: session.providerId, executorId: session.executorId, workspacePath: session.workspacePath,
+      createdAt: session.createdAt, updatedAt: session.updatedAt, hookBindingId: session.id, hookToken: 'fixture-token' })
+  }
+  vi.spyOn(api.sessions, 'timeline').mockImplementation(control => {
+    expect(control.hostId).toBe('local')
+    const read = client.sessionTimeline(control.agentSessionId)
+    pending.push(read)
+    return read
+  })
+  closes.push(client.onEvent(event => {
+    if (event.type === 'agent-timeline') useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event })
+  }, { observeMessages: false }))
+  const reader = await desktopConversationReadBridge({ root, client }, closes)
+  vi.mocked(api.conversation.releaseConversationView).mockImplementation(input => {
+    const release = reader.releaseConversationView(input)
+    pending.push(release)
+    return release
+  })
+
   const tabB = createWorkbenchTab('tab-b', { kind: 'agent', phase: 'attached', workspaceId: 'workspace', regionId: 'region-b', sessionId: b })
   const tabA = createWorkbenchTab('tab-a', kind === 'browser'
     ? { ...browser, browserId: browser.id, kind: 'browser', workspaceId: 'workspace', regionId: 'region-a' }
     : { kind: 'agent', phase: 'attached', workspaceId: 'workspace', regionId: 'region-a', sessionId: a })
-  useAppStore.setState({ config: composerConfig, loading: false, sessions: [composerSession(a), composerSession(b)],
+  useAppStore.setState({ config: composerConfig, loading: false, sessions,
     tabs: { [tabB.id]: tabB, [tabA.id]: tabA }, layouts: { workspace: createWorkspaceLayout('group', [tabB.id, tabA.id]) },
     mainSurface: 'workbench', activeWorkspaceId: 'workspace', workbenchSpaceSelection: null, retainedSpatialFocus: null,
     workbenchNavigationInputPolicy: null, agentNames: { [a]: 'Original A', [b]: 'Original B' }, sessionNameMetadata: {},
@@ -108,9 +142,9 @@ function fixture(kind: 'browser' | 'agent') {
     scratchTopicSnapshots: {}, noticeReadReceipts: {}, runtimeEndpointWarnings: [], runtimeOwnershipWarnings: [],
     displacedAgentSessionIds: [], notificationEvents: [], error: null, errorNoticeContext: null,
     workbenchSaveWarning: null, nameSaveUnconfirmed: null, nameEditFailure: null, desktopNavigationNotice: null })
-  append(b, 'Original B reading')
-  if (kind === 'agent') append(a, 'Original A reading')
-  return { tabA, tabB }
+  await append(client, b, 'Original B reading')
+  if (kind === 'agent') await append(client, a, 'Original A reading')
+  return { tabA, tabB, client }
 }
 function preserveB() {
   const state = useAppStore.getState(), session = state.sessions.find(value => value.id === b)!
@@ -169,11 +203,13 @@ function initialProgressCost(extraIds: readonly string[]) {
   return extras
 }
 async function prepare(kind: 'browser' | 'agent') {
-  const original = fixture(kind)
+  const original = await fixture(kind)
   await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible />); await settle()
   expect(dom.container.querySelectorAll('.retained-workbench-region')).toHaveLength(2)
   expect(region('region-b').querySelector('.ProseMirror')!.textContent).toBe('Original B draft')
   await waitForAgentCardReading(() => expect(region('region-b').querySelector('.activity-feed')!.textContent).toContain('Original B reading'))
+  if (kind === 'browser') await waitForAgentCardReading(() =>
+    expect(region('region-a').querySelector<HTMLInputElement>('[aria-label="Browser address"]')?.value).toBe(browser.url))
   for (const field of ['paneRender', 'paneCommit', 'composerRender', 'composerCommit'] as const) expect(counts()[field][b]).toBeGreaterThan(0)
   await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
   await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible={false} />); await settle()
@@ -183,7 +219,7 @@ async function prepare(kind: 'browser' | 'agent') {
 }
 
 it('opens Automation on demand and retains its original edited form when returning to messages', async () => {
-  fixture('agent')
+  await fixture('agent')
   const createSchedule = vi.spyOn(api.schedule, 'create')
   useAppStore.setState({ initialize: vi.fn(async () => () => {}), projectRailOpen: false, toolsOpen: false })
   await dom.render(<App />); await settle()
@@ -215,11 +251,10 @@ it('opens Automation on demand and retains its original edited form when returni
 })
 
 it.each([0, 24])('switches actual App surfaces without rendering unchanged retained Tab consumers with %i additional Tabs', async extraCount => {
-  fixture('agent')
   const extraIds = Array.from({ length: extraCount }, (_, index) => `unrelated-${index}`)
+  await fixture('agent', extraIds)
   const extraTabs = extraIds.map(id => createWorkbenchTab(id, { kind: 'agent', phase: 'attached', workspaceId: 'workspace', regionId: `region-${id}`, sessionId: id }))
   useAppStore.setState(state => ({ initialize: vi.fn(async () => () => {}), projectRailOpen: false, toolsOpen: false,
-    sessions: [...state.sessions, ...extraIds.map(id => composerSession(id))],
     tabs: { ...state.tabs, ...Object.fromEntries(extraTabs.map(tab => [tab.id, tab])) },
     layouts: { workspace: createWorkspaceLayout('group', ['tab-b', 'tab-a', ...extraIds]) },
     viewModes: { ...state.viewModes, ...Object.fromEntries(extraIds.map(id => [id, 'terminal' as const])) } }))
@@ -232,7 +267,7 @@ it.each([0, 24])('switches actual App surfaces without rendering unchanged retai
   reset()
   await dom.click('button[aria-label^="Focus: show execution contexts"]'); await settle()
   expect(useAppStore.getState().mainSurface).toBe('agents')
-  expect(dom.container.querySelector('.global-focus-surface')?.hasAttribute('hidden')).toBe(false)
+  await waitForAgentCardReading(() => expect(dom.container.querySelector('.global-focus-surface')?.hasAttribute('hidden')).toBe(false))
   zeroB('app-space-to-focus'); unchangedB(original)
   for (const id of extraIds) {
     expect(counts().hosts[id] ?? 0, id).toBe(0)
@@ -257,21 +292,41 @@ it.each([0, 24])('switches actual App surfaces without rendering unchanged retai
 })
 
 it('updates the original hidden Browser without rendering or committing an unchanged retained Agent Tab', async () => {
+  const profile = { id: browser.profileId, label: 'Original profile', revision: 'original', createdAt: 1, isDefault: false, source: null }
+  vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1, folders: [], views: [],
+    profiles: [{ ...profile, id: 'default-profile', label: 'Default', isDefault: true }, profile] })
+  onTestFinished(() => browserProfiles.reset())
   const original = await prepare('browser'), before = useAppStore.getState().tabs['tab-a']
+  const address = () => region('region-a').querySelector<HTMLInputElement>('[aria-label="Browser address"]')!
+  const profileChip = () => region('region-a').querySelector<HTMLButtonElement>('[aria-label="Profile: Original profile"]')!
+  const originalAddress = address(), originalChip = profileChip()
+  expect(originalChip.title).toContain(browser.profileId)
   const next = { ...browser, navigationId: 'next-navigation', url: 'https://example.test/next', title: 'Updated original page', loading: true }
   await act(async () => useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: next })); await settle()
   expect(useAppStore.getState().tabs['tab-a']).not.toBe(before)
   expect(useAppStore.getState().tabs['tab-a']!.regions['region-a']).toMatchObject({ browserId: browser.id,
-    navigationId: next.navigationId, url: next.url, title: next.title, loading: true })
-  expect(region('region-a').querySelector<HTMLInputElement>('input')!.value).toBe(next.url)
+    profileId: browser.profileId, navigationId: next.navigationId, url: next.url, title: next.title, loading: true })
+  expect(address()).toBe(originalAddress)
+  expect(address().value).toBe(next.url)
+  expect(profileChip()).toBe(originalChip)
   expect(counts().browser[browser.id]).toBeGreaterThan(0)
   zeroB('browser-updated'); unchangedB(original.preserved)
 })
 
+async function readFreshReply(node: HTMLElement, sessionId: string, expected: string) {
+  const group = () => node.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')!
+  await waitForAgentCardReading(() => expect(group()).not.toBeNull())
+  await act(async () => group().click())
+  const reply = node.querySelector<HTMLElement>(`[data-captured-reply-observation="record-${sessionId}-2"]`)!
+  await act(async () => reply.querySelector<HTMLButtonElement>('.conversation-reply-observation__toggle')!.click())
+  await waitForAgentCardReading(() => expect(reply.querySelector('.conversation-reply-observation__body')!.textContent).toContain(expected))
+}
+
 it('admits exact Agent events without waking another hidden Tab and shows its own new message and status on reveal', async () => {
   const original = await prepare('agent')
-  await act(async () => { append(a, 'Fresh A output'); await syncConversation(a) }); await settle()
-  expect(counts().paneCommit[a]).toBeGreaterThan(0); expect(counts().composerCommit[a]).toBeGreaterThan(0)
+  await act(async () => { await append(original.client, a, 'Fresh A output') }); await settle()
+  // A hidden Session accepts its new record without rendering its reader or composer.
+  expect(counts().paneCommit[a] ?? 0).toBe(0); expect(counts().composerCommit[a] ?? 0).toBe(0)
   zeroB('agent-timeline'); unchangedB(original.preserved); reset()
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
     type: 'agent-status', agentSessionId: a, state: 'working',
@@ -281,21 +336,22 @@ it('admits exact Agent events without waking another hidden Tab and shows its ow
   expect(counts().paneCommit[a]).toBeGreaterThan(0); expect(counts().composerCommit[a]).toBeGreaterThan(0)
   zeroB('agent-status'); unchangedB(original.preserved)
   // Selection and visibility are positive controls outside the isolated cost window.
+  reset()
   await act(async () => useAppStore.setState(state => ({ mainSurface: 'workbench', layouts: { ...state.layouts,
     workspace: { ...state.layouts.workspace!, groups: state.layouts.workspace!.groups.map(group => ({ ...group, activeTabId: 'tab-a' })) } } })))
   await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible />); await settle()
-  await waitForAgentCardReading(() => expect(region('region-a').textContent).toContain('Fresh A output'))
+  await readFreshReply(region('region-a'), a, 'Fresh A output')
+  expect(counts().paneCommit[a]).toBeGreaterThan(0); expect(counts().composerCommit[a]).toBeGreaterThan(0)
   expect(region('region-a').querySelector('[aria-label="Interrupt the current turn"]')).not.toBeNull()
   await act(async () => useAppStore.setState(state => ({ layouts: { ...state.layouts,
     workspace: { ...state.layouts.workspace!, groups: state.layouts.workspace!.groups.map(group => ({ ...group, activeTabId: 'tab-b' })) } } })))
   reset()
   await act(async () => {
-    append(b, 'Fresh B output')
-    await syncConversation(b)
+    await append(original.client, b, 'Fresh B output')
     useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId: b,
       state: 'working', evidence: { source: 'native-hook', observedAt: _historyFixtureEpoch(0, 0, 111), run: { runId: `run-${b}` } } } })
   }); await settle()
-  await waitForAgentCardReading(() => expect(region('region-b').textContent).toContain('Fresh B output'))
+  await readFreshReply(region('region-b'), b, 'Fresh B output')
   expect(region('region-b').querySelector('[aria-label="Interrupt the current turn"]')).not.toBeNull()
   expect(counts().paneCommit[b]).toBeGreaterThan(0); expect(counts().composerCommit[b]).toBeGreaterThan(0)
   expect(region('region-b').querySelector('.ProseMirror')).toBe(original.preserved.editor)
@@ -304,7 +360,7 @@ it('admits exact Agent events without waking another hidden Tab and shows its ow
 })
 
 it('keeps original names, Region layout, visibility, resize and explicit target presentation live across the memo boundary', async () => {
-  const { tabB } = fixture('agent')
+  const { tabB } = await fixture('agent')
   await dom.render(<WorkspaceWorkbench workspaceId="workspace" visible />); await settle()
   const original = preserveB()
   const split = focusWorkbenchTabRegion(addWorkbenchRegion(tabB, 'region-b', 'right', { kind: 'agent', phase: 'attached',
