@@ -189,7 +189,7 @@ it('waits for the original older cursor before spending the automatic page turn'
   const read = provider.readSessionHistoryPage!.bind(provider)
   let release!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => {
+  vi.spyOn(provider as Required<Pick<typeof provider, 'readSessionHistoryPage'>>, 'readSessionHistoryPage').mockImplementationOnce(async input => {
     await held
     return read(input)
   })

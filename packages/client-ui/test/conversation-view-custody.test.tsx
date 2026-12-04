@@ -467,7 +467,7 @@ it.each(['before reply', 'during continuation', 'after continuation commit'])('s
   const peer = f.store[readCapturedProcessHistory].bind(f.store)
   const peerReads: AbortSignal[] = []
   let sampled = false
-  vi.spyOn(provider, 'observeSessionHistory').mockImplementationOnce(async context => {
+  vi.spyOn(provider as Required<Pick<typeof provider, 'observeSessionHistory'>>, 'observeSessionHistory').mockImplementationOnce(async context => {
     entering.release(); await install.promise
     return watch(context)
   })
@@ -555,7 +555,7 @@ it.each([
   const waitForPeer = async () => { slowReads++; await slow.promise }
   if (fast === 'captured') {
     const provider = f.client.providers.get('claude'), read = provider.readConversationChanges!.bind(provider)
-    vi.spyOn(provider, 'readConversationChanges').mockImplementation(async context => { await waitForPeer(); return read(context) })
+    vi.spyOn(provider as Required<Pick<typeof provider, 'readConversationChanges'>>, 'readConversationChanges').mockImplementation(async context => { await waitForPeer(); return read(context) })
   } else {
     const read = f.store[readCapturedProcessHistory].bind(f.store)
     vi.spyOn(f.store, readCapturedProcessHistory).mockImplementation(async (...args) => {
