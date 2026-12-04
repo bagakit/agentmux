@@ -94,6 +94,7 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
   // can require refreshing the remote shell environment. Do not hold that read over the draft.
   const declaration = selectedInventory?.executors.find(item => item.executorId === executorId)
   type Check = Pick<NonNullable<typeof declaration>, 'availability' | 'cause'>
+  const [changed, setChanged] = useState<typeof selectedRead>()
   const [attempt, setAttempt] = useState(0)
   const [check, setCheck] = useState<{ owner: typeof selectedRead; result?: Check; pending: boolean }>()
   useEffect(() => {
@@ -107,12 +108,17 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
       const item = value.executors.find(candidate => candidate.executorId === declaration.executorId)
       if (value.runtimeId !== execution.agentTarget.runtimeId || !item || item.configRevision !== declaration.configRevision ||
           item.providerId !== declaration.providerId) {
-        throw Error('The Agent device or configuration changed. Refresh the Agent list.')
+        if (!controller.signal.aborted) {
+          setChanged(owner)
+          setCheck({ owner, pending: false })
+        }
+        return
       }
       finish({ availability: item.availability, ...(item.cause ? { cause: item.cause } : {}) })
     }).catch(error => finish({ availability: 'check-failed', cause: { code: 'EXECUTOR_CHECK_FAILED', message: presentError(error) } }))
     return () => controller.abort()
   }, [active, selectedRead, declaration, targetScope, attempt])
+  const changedSelection = !!selectedRead && changed === selectedRead
   const checked = check && check.owner === selectedRead ? check : undefined
   const selected = useMemo(() => {
     if (!declaration || !checked?.result) return declaration
@@ -132,7 +138,8 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
   }, [inventory, selected])
   return { executors, executorId, selected, description, inventoryState, inventoryIssue, readSkills,
     checking: Boolean(active && declaration && (!checked || checked.pending)), checkAgain: () => setAttempt(n => n + 1),
-    issue: (contractError && contractError.key === sourceKey ? contractError.message : undefined) ?? (selectedError && selectedError.key === selectedScope ? selectedError.message : undefined),
-    ready: !!selected && selected.availability !== 'missing' && (reach ? description?.contracts.externalAssociation !== null : description?.contracts.ordinaryLaunch !== null) && selected.creationContract?.ordinaryLaunch === 1,
+    issue: changedSelection ? 'The selected Agent device or configuration changed. Refresh configurations to review the current choice. Your draft is kept.'
+      : (contractError && contractError.key === sourceKey ? contractError.message : undefined) ?? (selectedError && selectedError.key === selectedScope ? selectedError.message : undefined),
+    ready: !changedSelection && !!selected && selected.availability !== 'missing' && (reach ? description?.contracts.externalAssociation !== null : description?.contracts.ordinaryLaunch !== null) && selected.creationContract?.ordinaryLaunch === 1,
     refresh: () => setRefresh(value => value + 1) }
 }

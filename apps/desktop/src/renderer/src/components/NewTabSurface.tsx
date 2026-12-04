@@ -517,7 +517,7 @@ export function NewTabSurface({
     await sendSourceLauncherRequest({ kind: 'agent-open', target: source.target, ...(sourceInput.issue ? { issue: sourceInput.issue } : {}),
       slot, submitted: false, origin: { kind: 'ordinary-launcher', launcherId: slot.kind === 'region'
         ? warmLauncherId({ tabGroupId, regionId: slot.regionId }) : launcherId, project: source.project, names: { ...names } },
-      request: { operationId: crypto.randomUUID(), content: { kind: 'new-agent', executorId: selected.executorId, agentTarget: source.agentTarget,
+      request: { operationId: crypto.randomUUID(), content: { kind: 'new-agent', executorId: selected.executorId, executorRevision: selected.configRevision, agentTarget: source.agentTarget,
         ...sourceInput.fields, prompt: expandSemanticReferences(prompt), launchOptions: { ...launchOptionSelection },
         ...(note === undefined ? {} : { agentMuxNote: note }) },
         destination: { spaceId: source.target.reference.spaceId, zoneId: source.target.zoneId, newTab: true }, focus: false } })

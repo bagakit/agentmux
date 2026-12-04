@@ -169,7 +169,7 @@ export function GoalSourceCreation({ goalId, role, config, selection, onSelectio
           sourceCoordinator: { hostId: selection.coordinator.hostId, runtimeId: selection.coordinator.runtimeId,
             resourceRuntimeId: selection.target.reference.runtimeId, workingDirectory: 'device-home' } },
         association: { operationId: `goal-agent-link-${mintObjectId()}`, submitted: false } }
-        : { ...scope, ...(sourceInput?.issue ? { issue: sourceInput.issue } : {}), kind: 'goal-source-create', request: { operationId, content: { kind: 'new-agent', executorId, agentTarget: selection.agentTarget, ...sourceInput?.fields },
+        : { ...scope, ...(sourceInput?.issue ? { issue: sourceInput.issue } : {}), kind: 'goal-source-create', request: { operationId, content: { kind: 'new-agent', executorId, executorRevision, agentTarget: selection.agentTarget, ...sourceInput?.fields },
           destination: { spaceId: selection.target.reference.spaceId, zoneId: selection.target.zoneId, newTab: true }, focus: false } })
     } catch (cause) { setIssue(presentError(cause)) }
     finally { producing.current = false; onBusy(false) }
