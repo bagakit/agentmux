@@ -56,7 +56,12 @@ it('the original project PTY accepts input and preserves its bytes and placement
   const member = { hostId, target: { kind: 'terminal' as const, ...position, runId: receipt.runId } }
   const expected = await realpath(scope.env.HOME!)
   for (const attempt of ['initial', 'renewed']) {
-    const surface = await transport.api.member(member, vi.fn())
+    const live: Uint8Array[] = []
+    const surface = await transport.api.member(member, message => {
+      if (message.type !== 'runtime' || message.event.type !== 'core') return
+      const { event } = message.event
+      if (event.type === 'terminal-output' && event.run.runId === runId) live.push(event.dataBytes)
+    })
     try {
       const reader = spaceMemberTerminalSource(surface, member.target, () => () => {}).sessions
       const session = await surface.call('read', {})
@@ -68,7 +73,9 @@ it('the original project PTY accepts input and preserves its bytes and placement
         Buffer.concat((await reader.replay(view.attachmentId, 0)).replay.map(r => Buffer.from(r.dataBytes))).toString(),
       value => value.includes('terminal-' + attempt + '-response') && value.includes(expected), 'same working directory and live Shell output')
       expect(output).toContain('terminal-initial-response')
+      await vi.waitFor(() => expect(Buffer.concat(live).toString()).toContain('terminal-' + attempt + '-response'))
       await reader.detach(view.attachmentId)
+      await expect(reader.replay(view.attachmentId, 0)).rejects.toThrow('no longer attached')
     } finally { await surface.dispose() }
     if (attempt === 'initial') {
       const owner = scope.owner
