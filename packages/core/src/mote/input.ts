@@ -1,4 +1,4 @@
-import { isWrittenInteractionDelivery, type WrittenInteractionDelivery } from '../interaction-delivery.js'
+import { isWrittenInteractionDelivery, type InteractionDelivery } from '../interaction-delivery.js'
 import { AgentMuxError } from '../errors.js'
 import { createHash } from 'node:crypto'
 import { validateAgentPromptInputKey, type AgentPromptInputKey } from '../agent-prompt-condition.js'
@@ -78,7 +78,7 @@ export type MoteInputObservation = {
         kind: 'interaction'
         requestId: string
         responseKind: 'permission' | 'question'
-        delivery: WrittenInteractionDelivery
+        delivery: InteractionDelivery
         nativeAdoption: 'unknown'
         nativeCompleted: boolean
         decision?: string
