@@ -119,6 +119,32 @@ it.each([4, 40])('Hosted rejoin reads one original per owner with %i unrelated m
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
 })
 
+it('Hosted wake-only preserves a stop during external authorization until the author explicitly rejoins', async () => {
+  const f = await fixture()
+  f.inner.connected = false; f.inner.kernel.isConnected = () => false
+  const first = (await f.client.submitAgentMessage(f.message))!
+  await Reflect.get(f.inner, 'inputWaitingRecipients').get('recipient')?.pending
+  expect(await f.client.inspectAgentInput({ key: first.key })).toMatchObject({ ref: first.ref, control: { state: 'enabled' } })
+  f.inner.connected = true; f.inner.kernel.isConnected = () => true
+  const check = f.assertCurrent.getMockImplementation()!
+  let stopped: core.AgentInputWaitStopReceipt | undefined
+  f.assertCurrent.mockImplementationOnce(async (author, intent) => {
+    stopped = await f.client.stopAgentInputWaiting({ ref: first.ref, cancelOperationId: 'stop-during-authorization' })
+    await check(author, intent)
+  })
+  const wake = await f.client.rejoinAgentInputWaiting({ ref: first.ref, scope: 'wake-only' })
+  expect(stopped).toMatchObject({ ref: first.ref, outcome: 'stopped-before-dispatch' })
+  const expected = { ref: first.ref, control: { state: 'stopped-before-dispatch' } }
+  expect.soft(wake).toMatchObject(expected)
+  await Reflect.get(f.inner, 'inputWaitingRecipients').get('recipient')?.pending
+  expect.soft(await f.client.inspectAgentInput({ key: first.key })).toMatchObject(expected)
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  const resumed = await f.client.rejoinAgentInputWaiting({ ref: first.ref })
+  expect(resumed.ref).toEqual({ key: first.key, waitGeneration: first.ref.waitGeneration + 1 })
+  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  expect(f.inner.kernel.input).toHaveBeenCalledWith(f.intent.expectedRun.runId, expect.objectContaining({ data: expect.stringContaining(f.intent.body) }))
+})
+
 it('ordinary Hosted message rejoin remains usable while the connector authority port is unavailable', async () => {
   const f = await fixture(); f.setCurrent(false)
   f.inner.connected = false; f.inner.kernel.isConnected = () => false
