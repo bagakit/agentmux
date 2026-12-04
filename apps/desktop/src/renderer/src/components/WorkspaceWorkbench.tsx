@@ -88,7 +88,7 @@ import { topicSpaceIconTarget } from '../lib/space-object-appearance'
 import { MoteWorkfaceContext } from '../lib/mote-workface'
 import { resolvePaneColumnEdgeZone } from '../lib/tab-drop-zone'
 import { SplitRatioCommitter, synchronizeSplitLayout } from '../lib/split-ratio-commit'
-import { moveSessionViewMenu, regionSwapMenuEntries, tabIdsForCloseScope, workbenchSplitMenuEntries } from '../lib/workbench-tab-actions'
+import { regionSwapMenuEntries, tabIdsForCloseScope, workbenchSplitMenuEntries } from '../lib/workbench-tab-actions'
 import { revealInFileManagerLabel } from '../lib/host-platform'
 import { TopRowLeadingChrome } from './TopRowChrome'
 import {
@@ -230,14 +230,13 @@ function SortableWorkbenchTab({
   const sessionNameMetadata = useWorkbenchTabNameMetadata(tab)
   const agentNames = useWorkbenchTabRecord('agentNames', tab)
   const timelines = useWorkbenchTabRecord('timelines', tab)
-  const dirtyDocuments = useAppStore((state) => state.dirtyDocuments)
   const activateTab = useAppStore.getState().activateTab
   const renameTab = useAppStore.getState().renameTab
   const renameAgent = useAppStore.getState().renameAgent
   const moveTabToNewGroup = useAppStore.getState().moveTabToNewGroup
   const arrangeTabRegions = useAppStore.getState().arrangeTabRegions
   const config = useAppStore((state) => state.config)
-  const localHome = useAppStore((state) => state.localHome)
+  const [bindingMenuOpen, setBindingMenuOpen] = useState(false)
   const moveSessionViewToWorkspace = useAppStore.getState().moveSessionViewToWorkspace
   const reportError = useAppStore.getState().reportError
   const surface = titleWorkbenchSurface(tab)
@@ -258,34 +257,23 @@ function SortableWorkbenchTab({
   // rename, a single Agent's own name, or the multi-Agent family name.
   const noteName = useTabNoteName(tab)
   const { name: displayName, agent: titleAgent } = workbenchTabDisplayTitle(tab, sessions, agentNames, timelines, sessionNameMetadata, noteName)
-  const copyableAgentSessionId = copyableAgentSessionIdForTab(tab)
-  const source = useAppStore(state => surface.kind === 'file' ? fileViewReadSource(state, tab.id, surface) : undefined)
-  const location = surface.kind === 'file' ? fileViewActionLocation(surface, source) : undefined
+  const copyableAgentSessionId = bindingMenuOpen ? copyableAgentSessionIdForTab(tab) : null
+  const fileMenu = useAppStore(useShallow(state => bindingMenuOpen && surface.kind === 'file'
+    ? { source: fileViewReadSource(state, tab.id, surface), home: state.localHome } : null))
+  const location = fileMenu && surface.kind === 'file' ? fileViewActionLocation(surface, fileMenu.source) : undefined
   const fileHost = location && surface.kind === 'file' ? fileViewHost(location, config?.workspaces.find(item => item.id === surface.workspaceId)?.hostId) : undefined
-  const fileActions = location && (location.kind === 'source' || fileHost === 'local') ? {
+  const fileActions = fileMenu && location && (location.kind === 'source' || fileHost === 'local') ? {
     path: location.kind === 'source' ? location.source.query.path : location.path,
     absolutePath: () => fileViewAbsolutePath(useAppStore.getState(), location),
     revealLabel: revealInFileManagerLabel(),
     ...(fileHost === 'local' ? { onReveal: () => revealFileInFileManager(location, reportError) } : {}),
-    home: fileHost === 'local' ? localHome : '',
+    home: fileHost === 'local' ? fileMenu.home : '',
     copyPathsAsAbsolute: config?.copyPathsAsAbsolute
   } : undefined
-  // Only a Session projection can be moved, and only the Region actually carrying it. A file or
-  // launcher View has no Session identity to relocate, so it offers no destinations at all. The
-  // destinations and the click action come from ONE decision in the lib — see moveSessionViewMenu
-  // for the two mutations that survived when the component judged this twice on its own.
-  const moveSessionView = moveSessionViewMenu({
-    surface,
-    workspaces: config?.workspaces ?? [],
-    currentWorkspaceId: tab.workspaceId,
-    move: moveSessionViewToWorkspace
-  })
   const placed = useAppStore(state => workbenchDisplayReferenceMatches(state.layouts[workspaceId], { groupId: group.id, tabId: tab.id }))
   const unplacedGroup = projection?.entity.kind === 'zone' && group.id === workbenchZoneUnplacedGroupId(projection.entity.zoneId)
-  const dirty =
-    surface.kind === 'file'
-      ? Boolean(dirtyDocuments[fileDocumentKey(surface)])
-      : false
+  const dirtyKey = surface.kind === 'file' ? fileDocumentKey(surface) : null
+  const dirty = useAppStore(state => dirtyKey !== null && Boolean(state.dirtyDocuments[dirtyKey]))
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: tab.id,
     disabled: projection?.placementConfirmed === false || Boolean(projection && !placed),
@@ -300,32 +288,20 @@ function SortableWorkbenchTab({
   }, [visible, group.activeTabId, tab.id, switchTarget])
   const tabClose = useWorkbenchTabsClose()
   const { closing } = tabClose
-  const [displayTargets, setDisplayTargets] = useState<{
-    displayWorkspaceId: string; groupId: string; label: string; linked: boolean
-  }[]>([])
   const [bindingPending, setBindingPending] = useState(false)
-  const [bindingMenuOpen, setBindingMenuOpen] = useState(false)
-  // Inspect display metadata only when this menu opens; terminal output and unrelated tab renders
-  // do not enumerate all layouts. A binding result refreshes the same controlled facts.
-  function refreshDisplayTargets(): void {
-    const state = useAppStore.getState()
-    setDisplayTargets(Object.entries(state.layouts).flatMap(([displayWorkspaceId, layout]) => {
-      const name = state.config?.workspaces.find(workspace => workspace.id === displayWorkspaceId)?.name ?? displayWorkspaceId
+  const menuLayouts = useAppStore(state => bindingMenuOpen ? state.layouts : null)
+  const displayTargets = useMemo(() => {
+    if (!menuLayouts) return []
+    const names = new Map(config?.workspaces.map(workspace => [workspace.id, workspace.name]))
+    return Object.entries(menuLayouts).flatMap(([displayWorkspaceId, layout]) => {
+      const name = names.get(displayWorkspaceId) ?? displayWorkspaceId
+      const groups = new Map(layout.groups.map(group => [group.id, group]))
       return groupIds(layout.root).flatMap((groupId, index) => {
-        const target = layout.groups.find(group => group.id === groupId)
+        const target = groups.get(groupId)
         return target ? [{ displayWorkspaceId, groupId, label: `${name} · Group ${index + 1}`, linked: target.tabOrder.includes(tab.id) }] : []
       })
-    }))
-  }
-  useEffect(() => {
-    if (!bindingMenuOpen) return
-    refreshDisplayTargets()
-    return useAppStore.subscribe((state, previous) => {
-      if (state.layouts !== previous.layouts || state.config !== previous.config) refreshDisplayTargets()
     })
-    // This subscription exists only for the open menu and reads no Session/output facts.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bindingMenuOpen, tab.id])
+  }, [menuLayouts, config?.workspaces, tab.id])
   async function changeDisplayBinding(displayWorkspaceId: string, groupId: string, linked: boolean): Promise<void> {
     if (bindingPending) return
     setBindingPending(true)
@@ -334,13 +310,13 @@ function SortableWorkbenchTab({
     } catch (error) {
       reportError(error)
     } finally {
-      refreshDisplayTargets()
       setBindingPending(false)
     }
   }
   // Inline rename reuses the topic-row pattern: a right-click menu entry flips the tab into an input, no
   // second menu infrastructure. `rename` says which name this edit targets so one input serves both.
-  const naming = useWorkbenchTabRename({ displayName, targets: tabRenameTargets(tab, sessions, agentNames, timelines),
+  const naming = useWorkbenchTabRename({ displayName,
+    targets: bindingMenuOpen ? tabRenameTargets(tab, sessions, agentNames, timelines) : [],
     revision: target => projectedNameRevision(useAppStore.getState().nameLabels, target.kind, target.id),
     save: (target, value, revision) => {
       if (tab.source) {
@@ -373,11 +349,12 @@ function SortableWorkbenchTab({
   }
 
 
-  const tabIndex = group.tabOrder.indexOf(tab.id)
+  const tabIndex = bindingMenuOpen ? group.tabOrder.indexOf(tab.id) : -1
 
   return (
     <>
       <WorkbenchTabContextMenu
+        open={bindingMenuOpen}
         canCloseOthers={!unplacedGroup && tabIndex >= 0 && group.tabOrder.length > 1}
         canCloseLeft={!unplacedGroup && tabIndex > 0}
         canCloseRight={!unplacedGroup && tabIndex >= 0 && tabIndex < group.tabOrder.length - 1}
@@ -404,13 +381,13 @@ function SortableWorkbenchTab({
         )}
         // 重排的是**这张**被右键点中的 Tab，不是当前活动的那张——非活动 Tab 上右键时，
         // 用活动 Tab 的格数会按错的容量过滤预设（列出摆不成的档，或藏掉摆得成的档）。
-        regionCount={Object.keys(tab.regions).length}
+        regionCount={bindingMenuOpen ? Object.keys(tab.regions).length : 0}
         onArrange={(mode) => arrangeTabRegions(tab.workspaceId, tab.id, mode)}
-        moveSessionViewTargets={moveSessionView.targets}
-        onMoveSessionView={moveSessionView.onSelect}
+        sessionMove={{ surface, workspaces: config?.workspaces ?? [],
+          currentWorkspaceId: tab.workspaceId, move: moveSessionViewToWorkspace }}
         displayTargets={displayTargets}
         bindingPending={bindingPending}
-        onOpenChange={(open) => { if (open) refreshDisplayTargets(); setBindingMenuOpen(open) }}
+        onOpenChange={setBindingMenuOpen}
         onDisplayBindingChange={(displayWorkspaceId, groupId, linked) => void changeDisplayBinding(displayWorkspaceId, groupId, linked)}
       >
         <button
