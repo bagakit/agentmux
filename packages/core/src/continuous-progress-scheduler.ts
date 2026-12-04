@@ -1,3 +1,4 @@
+import { dequal } from 'dequal'
 import { AutomationClock } from '@agentmux/cadence'
 import type { MotePreferencesTarget } from './mote/preferences.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -30,6 +31,26 @@ export type AutomationAgentScope = { agentId: string; target: ContinuousProgress
 export function sameContinuousProgressTarget(left: ContinuousProgressTarget, right: ContinuousProgressTarget): boolean {
   return left.hostId === right.hostId && left.agentSessionId === right.agentSessionId &&
     left.providerId === right.providerId && left.workspacePath === right.workspacePath
+}
+
+export type ContinuousProgressCreation = {
+  target: ContinuousProgressTarget
+  intervalMs: number
+  prompt: string
+  taskSource?: Exclude<ContinuousProgressTaskSource, { kind: 'goal' }>
+  operationId: string
+  inputEpoch?: string
+}
+
+export function progressCreationMatches(loop: ContinuousProgressLoop, request: ContinuousProgressCreation): boolean {
+  if (isAgentSchedule(loop) || loop.taskSource?.kind === 'goal' || loop.creationOperationId !== request.operationId ||
+    !sameContinuousProgressTarget(loop.originalAutomationTarget ?? loop, request.target) || loop.prompt !== request.prompt ||
+    loop.intervalMs !== request.intervalMs || !dequal(loop.taskSource, request.taskSource))
+    return false
+  // After transfer the execution epoch belongs to the recipient. The digest still binds the original request.
+  if (!loop.originalAutomationTarget && loop.inputEpoch !== request.inputEpoch) return false
+  return loop.creationRequestDigest === undefined ? !loop.originalAutomationTarget
+    : loop.creationRequestDigest === continuousProgressRequestDigest(request)
 }
 
 export function matchesAutomationTarget(loop: ContinuousProgressLoop, target: ContinuousProgressTarget, scope?: AutomationAgentScope): boolean {
