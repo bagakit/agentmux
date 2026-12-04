@@ -15,8 +15,6 @@
 .launcher-environment__path { min-width: 0; display: block; overflow: hidden; padding-inline-start: calc(20px + var(--sp-4)); color: var(--text-3); font: var(--fs-meta)/1.5 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .launcher-source-contract { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2) var(--sp-4); margin-bottom: var(--sp-4); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
 .launcher-source-contract > span { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-.launch-surface .launcher-compatibility { margin-top: var(--sp-4); padding-top: 0; border-top: 0; }
-.launch-surface .launcher-compatibility > summary { color: var(--text-3); font-size: var(--fs-meta); }
 .launcher-other-agents > svg, .launcher-mote__target > svg:last-child { transition: transform var(--dur-fast) var(--ease-enter); }
 .launcher-other-agents[aria-expanded='true'] > svg, .launcher-mote__target[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
 .launcher-file-references__list { display: grid; max-height: 240px; overflow: auto; gap: var(--sp-2); }

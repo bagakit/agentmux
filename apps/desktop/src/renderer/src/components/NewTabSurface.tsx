@@ -39,6 +39,7 @@ import { ComposerFeedback, useComposerFeedback } from './ComposerFeedback'
 import { AgentLifecycleFeedback } from './AgentLifecycleFeedback'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { LauncherSecondarySurfaces } from './LauncherSecondarySurfaces'
+import { launcherProjectTools } from '../lib/launcher-project-tools'
 import { LauncherMoteAction } from './LauncherMoteAction'
 import { LauncherResumePicker } from './LauncherResumePicker'
 import { LauncherEnvironment } from './LauncherEnvironment'
@@ -178,7 +179,6 @@ export function NewTabSurface({
   let sourceExecution: ReturnType<typeof launcherSourceExecution>, sourceSelectionIssue: string | undefined
   try { sourceExecution = sourceValue === undefined ? implicitSource : launcherSourceExecution(sourceValue) } catch (cause) { sourceSelectionIssue = presentError(cause) }
   const sourceMode = sourceValue !== undefined || implicitSourceKey !== undefined || rawSourceUnknown
-  const sourceUnavailable = sourceMode ? 'Mote discussion, Terminal, Browser and Note creation through this original Source are unavailable here. No local substitute will be created.' : undefined
   const sourceLauncher = useSourceLauncher(sourceExecution, motionActive && !moteId)
   const { prompt, setPrompt, names, setName, optionsByProvider, selectOption } = useLauncherInputs(regionId, launcherId)
   const retainedSourceRequests = useMemo(() => {
@@ -274,7 +274,8 @@ export function NewTabSurface({
   // Only show a warm shell created for this exact host and working directory.
   // It remains outside the ordinary Session list until the user claims it.
   const warmKey = workspace ? warmTerminalKey(workspace.hostId, workspace.path) : null
-  const warmTerminal = useAppStore(state => sourceMode || focusProject ? null : warmTerminalForLauncher(
+  const projectTools = launcherProjectTools(workspace, config, sourceMode, sourceExecution)
+  const warmTerminal = useAppStore(state => !projectTools.warmTerminal || focusProject ? null : warmTerminalForLauncher(
     warmKey === null ? undefined : state.warmTerminals[warmKey], launcherId))
   // 「这次启动来自哪个 launcher Region」——五个动作共用的同一个实参，只在这里算一次。
   // 手抄五遍时任何一处写成 `regionId ? …`（漏掉 tabId）都会让那一个动作静默丢掉 launcher 上下文，
@@ -397,17 +398,17 @@ export function NewTabSurface({
   useEffect(() => {
     // Acquisition is idempotent for this Launcher. Retaining its original candidate
     // also keeps an unknown request from being retried by ordinary rendering.
-    if (autoWarmTerminal && !sourceUnavailable && workspace && visible && presentationActive && inputRegionActive && !controlNavigation && sections.terminal === 'expanded') {
+    if (autoWarmTerminal && projectTools.warmTerminal && workspace && visible && presentationActive && inputRegionActive && !controlNavigation && sections.terminal === 'expanded') {
       prewarmTerminal(workspace.id, launcherId)
     }
-  }, [prewarmTerminal, autoWarmTerminal, sourceUnavailable, visible, presentationActive, inputRegionActive, controlNavigation, workspace?.id, launcherId, warmSlotHeld, warmTerminal?.session?.id, warmKey, sections.terminal])
+  }, [prewarmTerminal, autoWarmTerminal, projectTools.warmTerminal, visible, presentationActive, inputRegionActive, controlNavigation, workspace?.id, launcherId, warmSlotHeld, warmTerminal?.session?.id, warmKey, sections.terminal])
 
   useEffect(() => {
-    if (!autoWarmTerminal || sourceUnavailable || !workspace || !visible || !presentationActive || sections.terminal !== 'expanded') return
+    if (!autoWarmTerminal || !projectTools.warmTerminal || !workspace || !visible || !presentationActive || sections.terminal !== 'expanded') return
     // Losing input focus leaves the visible preview intact. Only removing its
     // presentation makes this still-unused candidate available to another Launcher.
     return () => releaseWarmTerminal(workspace.id, launcherId)
-  }, [releaseWarmTerminal, autoWarmTerminal, sourceUnavailable, workspace?.id, warmKey, launcherId, visible, presentationActive, sections.terminal])
+  }, [releaseWarmTerminal, autoWarmTerminal, projectTools.warmTerminal, workspace?.id, warmKey, launcherId, visible, presentationActive, sections.terminal])
 
   useEffect(() => {
     if (sourceMode || sections.agents === 'hidden') return
@@ -435,7 +436,6 @@ export function NewTabSurface({
   }, [executorId, executors, installedExecutors, savedExecutor, moteId, explicitSavedExecutor, moteExecutor, manualChoice, splitExecution, sourceMode, agentTarget?.agentExecutor, focusProject])
 
   async function run<T>(kind: 'agent' | 'terminal' | 'browser' | 'note', action: () => Promise<T>): Promise<void> {
-    if (kind !== 'agent' && sourceUnavailable) { setError(sourceUnavailable); return }
     const owner = operationKey
     if (activeOperation.current === owner) return
     activeOperation.current = owner
@@ -722,12 +722,11 @@ export function NewTabSurface({
         <ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />
       </> : null}
       {sections.agents === 'expanded' ? <div className="launch-surface__footer" data-source={sourceMode || undefined}>
-        {sourceMode ? null : <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
+        {!projectTools.mote ? <Button type="button" disabled title="Open Mote on the project device">Mote</Button> : <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
         <div className="launcher-primary-actions"><LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} />
           <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>
       </div> : null}
-      {sourceMode && !sourceSupportIssue && sections.agents === 'expanded' ? <details className="agent-work-startup launcher-compatibility"><summary>Launch compatibility</summary><p>Provider support and permissions are checked during Launch preparation.</p><p>Open Terminal, Browser, Note or Mote on the project device.</p></details> : null}
       {sourceMode ? null : emptyHostInventoryUnconfirmed && sections.agents !== 'hidden' ? sections.agents === 'expanded' ? null : unconfirmedConfigurations : (splitExecution || agentHost?.kind === 'ssh') && inventory && inventory.state !== 'ready' && sections.agents !== 'hidden' ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
         step: inventory.state === 'checking' ? 'Checking agents on this host' : 'Host Executor discovery failed', mode: `${agentHost?.label ?? agentWorkspace?.hostId}: ${inventory.detail ?? 'Current inventory is unknown.'} Previously read configurations remain selectable.`,
         restore: inventory.state === 'checking' ? 'Checking this host. Existing configurations remain selectable.'
@@ -744,7 +743,7 @@ export function NewTabSurface({
         materializeLauncher={creationTarget || focusProject ? materializeLauncher : undefined}
         sections={sections} onSectionChange={setSection} warmPreview={warmPreview}
         terminalThemeId={terminalThemeId} terminalFontSize={terminalFontSize} visible={visible} busy={busyKind}
-        sourceUnavailable={sourceUnavailable}
+        projectTools={projectTools}
         onRun={run} />
       {sections.agents === 'hidden' ? <div className="launcher-restores"><button type="button" className="launcher-restore" aria-label="Restore Agents" onClick={() => setSection('agents', 'expanded')}><AgentAvatar executorId={executorId} label={selectedExecutor?.label ?? executorId} providerId={selectedProviderId} size={15} />Agents · {selectedExecutor?.label ?? executorId}<ThemeNavigationDownIcon size={12} /></button></div> : null}
     </>} />
