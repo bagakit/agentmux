@@ -12,6 +12,8 @@ import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { api } from '../src/renderer/src/lib/api'
+import { installFocusDirectorySource } from './helpers/focus-agent-directory-source'
+import * as sourceModel from '../src/renderer/src/lib/focus-source-model'
 import * as speakerMetadata from '../src/renderer/src/lib/conversation-sender-details'
 import { expandSemanticReferences, parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
@@ -31,7 +33,7 @@ async function choose(find: (button: HTMLButtonElement) => boolean) {
   await act(async () => options().find(find)!.click())
 }
 beforeEach(() => {
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   vi.spyOn(api.files, 'readDirectory').mockResolvedValue([{ path: 'src', name: 'src', isDirectory: true, isSymlink: false }, { path: 'notes.md', name: 'notes.md', isDirectory: false, isSymlink: false }])
   vi.spyOn(api.ui, 'listAgentSkills').mockResolvedValue([{ name: 'review', path: _historyFixturePath("original/skills/review/SKILL.md"), description: 'Original project skill', source: 'project' }])
@@ -145,7 +147,7 @@ it('Launcher consumes the same configured skill and Agent menu without starting 
   expect(editor().getText()).toContain('review')
   await text('launch @Review later', 'launch @Review'.length)
   await choose(button => button.textContent?.includes('peer-one') ?? false)
-  expect(editor().getJSON().content?.[0]?.content?.some(node => node.type === 'toolReference' && node.attrs?.reference === 'amux://agent/peer-one')).toBe(true)
+  expect(editor().getJSON().content?.[0]?.content?.some(node => node.type === 'toolReference' && 'attrs' in node && node.attrs?.reference === 'amux://agent/peer-one')).toBe(true)
   expect(create).not.toHaveBeenCalled()
 })
 
@@ -178,7 +180,8 @@ it('an open Agent menu reuses identity projection when unrelated streaming token
   const reads = project.mock.calls.length
   expect(reads).toBeGreaterThan(0)
   for (let revision = 1; revision <= 6; revision++) await act(async () => useAppStore.setState(state => ({ timelines: {
-    ...state.timelines, 'peer-two': { agentSessionId: 'peer-two', revision, items: [{ id: 'stream', agentSessionId: 'peer-two', kind: 'assistant_message', status: 'streaming', source: 'native-hook', content: `token ${revision}` }] }
+    ...state.timelines, 'peer-two': { agentSessionId: 'peer-two', revision, items: [{ id: 'stream', agentSessionId: 'peer-two', kind: 'assistant_message', status: 'streaming',
+      source: 'native-hook', title: 'Reply', createdAt: 1, updatedAt: revision, content: `token ${revision}` }] }
   } })))
   expect(options()).toHaveLength(2)
   expect(project).toHaveBeenCalledTimes(reads)
@@ -193,7 +196,8 @@ it('ranks a pinned Agent first and reads its activity and recap before inserting
   useAppStore.setState({ sessions: [composerSession(), composerSession('peer-one'), composerSession('peer-two')],
     pinnedItems: { 'focus:agents:project': ['pinned-only:' + subject] },
     timelines: { 'peer-two': { agentSessionId: 'peer-two', sourceHostId: 'local', revision: 1, items: [
-      { id: 'result', agentSessionId: 'peer-two', kind: 'assistant_message', status: 'complete', source: 'native-hook', createdAt: at, content: 'Keyboard navigation is ready for review.' }
+      { id: 'result', agentSessionId: 'peer-two', kind: 'assistant_message', status: 'complete', source: 'native-hook',
+        title: 'Reply', createdAt: at, updatedAt: at, content: 'Keyboard navigation is ready for review.' }
     ] } } })
   const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
@@ -226,4 +230,32 @@ it('keeps colliding Session IDs readable without choosing an unqualified referen
   await act(async () => options()[0]!.click())
   expect(dom.draft()).toBe('Choose @shared-id')
   expect(send).not.toHaveBeenCalled()
+})
+
+it('refreshes an open Agent reference menu from an exact mounted reading without remapping unrelated members', async () => {
+  const at = installFocusDirectorySource()
+  const snapshot = Object.values(useAppStore.getState().mountedSpaceObservations)[0]!.snapshot!
+  const target = sourceModel.focusSourceMembers(snapshot, undefined).find(row => row.runtimeId === 'worker-runtime' && row.sid === 'same')!
+  const key = sourceModel.focusSourceReadingKey(snapshot, target.member, target.runtimeId!)
+  const publish = (name: string, recap: string, lastActivityAt: number | null) => useAppStore.setState(state => ({
+    focusSourceDirectoryReadings: sourceModel.mergeFocusSourceReadings(state.focusSourceDirectoryReadings, state.mountedSpaceObservations,
+      new Map([[snapshot, new Map([[key, { name, recap, lastActivityAt }]])]]))
+  }))
+  publish('Worker', 'Original reply', null)
+  const keys = vi.spyOn(sourceModel, 'focusSourceReadingKey')
+  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+  await text('@same')
+  await wait(() => expect(options()).toHaveLength(2))
+  expect(keys.mock.calls.length).toBeGreaterThan(0)
+  keys.mockClear()
+  expect(options()[1]?.textContent).toContain('Original reply')
+  await act(async () => publish('Review remote', 'Fresh review', at))
+  await wait(() => expect(options()[0]?.textContent).toContain('Fresh review'))
+  expect(options()[1]?.textContent).toContain('Local task')
+  expect(options()[1]?.disabled).toBe(true)
+  expect(keys.mock.calls.length).toBe(0)
+  await text('@review')
+  await wait(() => expect(options()).toHaveLength(1))
+  await choose(button => button.textContent?.includes('Review remote') ?? false)
+  expect(expandSemanticReferences(dom.draft()!).trim()).toBe('amux://host/remote-worker/agent/same?runtime=worker-runtime')
 })
