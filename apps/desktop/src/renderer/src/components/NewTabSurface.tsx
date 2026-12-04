@@ -610,7 +610,7 @@ export function NewTabSurface({
   const compact = regionHeight !== null && regionHeight < 520
   const unconfirmedConfigurations = <ServiceWindowNotice disclosure={{ scope: launcherId, id: 'agent-inventory',
     cause: sourceMode ? sourceLauncher.inventoryIssue ?? sourceLauncher.inventoryState : inventory?.detail ?? inventory?.state ?? 'unconfirmed', visible: motionActive }} notice={{ kind: 'indeterminate', notice: {
-    step: 'Agent configurations are unconfirmed',
+    step: sourceMode && executors.length > 0 ? 'Some checks failed. Last results kept.' : 'Agent configurations are unconfirmed',
     mode: sourceMode ? `${sourceLauncher.inventoryIssue ?? (sourceLauncher.inventoryState === 'pending'
       ? 'Reading the original Agent device configurations.' : 'The original Agent configuration list is unconfirmed.')} Your draft and saved selection are kept.`
       : `${agentHost?.label ?? agentWorkspace?.hostId ?? 'Agent environment'}: ${inventory?.detail ?? (inventory?.state === 'checking' ? 'Reading the original Host configuration.' : 'The original Host inventory has not been confirmed.')} Your draft and saved selection are kept.`,

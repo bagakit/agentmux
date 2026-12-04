@@ -86,8 +86,9 @@ export function SourceLauncherRequest({ input, busy, onContinue, newTaskLabel, a
   const requested = input.request.content
   const failedExecutor = !report?.agent && !terminal && requested.kind === 'new-agent' &&
     cause?.code === 'AGENT_NOT_FOUND' ? requested.executorId : undefined
-  const title = failedExecutor ? 'Original Agent failed to start' : report?.outcome === 'retired' ? 'Agent retired' : report?.agent || report?.outcome === 'opened' ? 'Agent created' : 'Launch not confirmed'
-  const reason = !input.submitted && !report ? 'This task was not sent. The original input is kept.'
+  const unsent = !input.submitted && !report
+  const title = unsent ? 'Original task not sent' : failedExecutor ? 'Original Agent failed to start' : report?.outcome === 'retired' ? 'Agent retired' : report?.agent || report?.outcome === 'opened' ? 'Agent created' : 'Launch not confirmed'
+  const reason = unsent ? 'The original input is kept. Send it when you’re ready.'
     : failedExecutor ? cause?.message : issue ? 'Latest check could not be completed. The last confirmed facts are kept.' : terminal || report?.agent ? 'The original work and your newer draft are retained.'
     : report?.execution?.placement === 'unconfirmed' ? 'The original request is saved. Its place in the project is unconfirmed.'
     : typed ? `${role} ${stage} is unconfirmed.` : cause?.message ?? 'The original request is kept.'
