@@ -2126,3 +2126,140 @@ it('publishes the visible recap and its next update without waiting for the orig
   expect(returned.length).toBeGreaterThan(0)
   expect(returned.every(result => result.released)).toBe(true)
 })
+
+it.each(['reader', 'owner', 'pending', 'failed', 'overlap', 'unavailable', 'identity'])('refreshes the original visible recap without replacing its Context (%s)', async kind => {
+  const f = await fixture({ foreign: true })
+  const reading = vi.mocked(api.spaceMounts.reading)
+  reading.mockImplementation(async (...args) => {
+    const source = await f.main.api.reading(...args)
+    vi.spyOn(source, 'call')
+    return source
+  })
+  const transport = vi.spyOn(f.main.routes.get(f.target.hostId)!.client, 'subscribeRpc')
+  const observe = f.d.core.observeConversation.bind(f.d.core)
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const original = () => transport.mock.calls.flatMap(([method, params], index) => {
+    if (method !== 'space.member.watch') return []
+    const { call } = params as import('@agentmux/core/space-member').SpaceMemberParams['space.member.watch']
+    return call.method === 'runtime.conversation-watch' && !call.params.reference.view ? [transport.mock.results[index]!.value] : []
+  })
+  await f.settle(2)
+  const card = () => cardWith('真正远端的独立任务')
+  const recap = () => card().querySelector('.focus-context__recap')?.textContent
+  await vi.waitFor(() => expect(recap()).toContain(foreignRecap))
+  // A first frame can arrive before the observation handshake completes.
+  const surface: Awaited<ReturnType<typeof api.spaceMounts.reading>> = await reading.mock.results[0]!.value
+  const calls = vi.mocked(surface.call)
+  const openings = () => calls.mock.calls.flatMap(([method], i) => method === 'conversationWatch' ? [calls.mock.results[i]!.value] : [])
+  expect(openings()).toHaveLength(1)
+  await act(async () => { await openings()[0] })
+  const identity = card().dataset.sessionId
+  expect(original()).toHaveLength(1)
+  const reader = await original()[0]!
+  const handle: Awaited<ReturnType<typeof f.d.core.observeConversation>> = await watches.mock.results[0]!.value
+  expect(handle.closed.aborted).toBe(false)
+  const names = () => vi.mocked(api.spaceMounts.call).mock.calls.filter(([method]) => method === 'memberNameInspect').length
+  expect(names()).toBe(1)
+  if (kind === 'overlap') {
+    const metadata = useAppStore.getState().mountedSpaceSessions[f.key]!
+    const member = Object.values(metadata.members)[0]!
+    expect(member.state.status).toBe('observed')
+    await act(async () => f.emitUnknownMetadata())
+    expect(Object.values(useAppStore.getState().mountedSpaceSessions[f.key]!.members)[0]?.state.status).toBe('unknown')
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    watches.mockImplementationOnce(async (...args) => { await pending; return observe(...args) })
+    try {
+      await act(async () => reader.dispose())
+      await vi.waitFor(() => expect(watches).toHaveBeenCalledTimes(2))
+      await act(async () => useAppStore.setState(state => ({
+        mountedSpaceSessions: { ...state.mountedSpaceSessions, [f.key]: metadata }
+      })))
+      expect(names()).toBe(1)
+      expect(reading).toHaveBeenCalledOnce()
+      await appendFollowingMessages(f, 2)
+    } finally { release() }
+  } else if (kind === 'pending' || kind === 'unavailable' || kind === 'identity') {
+    const [ref, notify] = watches.mock.calls[0]!
+    const source = handle.scope.sources.find(s => s.kind === 'native')!
+    expect(source).toBeDefined()
+    const reference = { agentSessionId: ref.agentSessionId, hostId: ref.hostId, sourceHostId: handle.sourceHostId, source }
+    const warning = 'Current native updates are unavailable'
+    const status = () => card().getAttribute('aria-label') ?? ''
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const read = f.d.core.readAgentConversation.bind(f.d.core)
+    const pages = vi.spyOn(f.d.core, 'readAgentConversation').mockImplementationOnce(async (...args) => { await pending; return read(...args) })
+    try {
+      await act(async () => notify({ ...reference, kind: 'invalidated' }))
+      await vi.waitFor(() => expect(pages).toHaveBeenCalledOnce())
+      if (kind === 'pending') {
+        await act(async () => notify({ ...reference, kind: 'invalidated' }))
+        await query('no_matching_context')
+        expect(cards()).toHaveLength(0)
+        await act(async () => reader.dispose())
+        const request = calls.mock.calls.filter(([method]) => method === 'conversationRead').at(-1)
+        expect(request?.[2]?.aborted).toBe(true)
+      } else {
+        const code = kind === 'identity' ? 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' : 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE'
+        await act(async () => notify({ ...reference, kind: 'unavailable', code, message: warning }))
+        await vi.waitFor(() => expect(status()).toContain(warning))
+        await appendFollowingMessages(f, 2)
+      }
+    } finally { release() }
+    if (kind === 'pending') {
+      await act(async () => { await Promise.allSettled(pages.mock.results.map(result => result.value)) })
+      expect(watches).toHaveBeenCalledOnce()
+      expect(pages).toHaveBeenCalledOnce()
+      await appendFollowingMessages(f, 2)
+      await query('')
+    } else {
+      await vi.waitFor(() => expect(recap()).toContain('Following message 1'))
+      expect(status()).toContain(warning)
+      expect(watches).toHaveBeenCalledOnce()
+      const { CONVERSATION_NATIVE_OBSERVATION_RESUMED } = await import('@agentmux/core/conversation')
+      const before = pages.mock.calls.length
+      await act(async () => notify({ ...reference, kind: 'invalidated', code: CONVERSATION_NATIVE_OBSERVATION_RESUMED }))
+      await vi.waitFor(() => expect(pages.mock.calls.length).toBeGreaterThan(before))
+      if (kind === 'identity') expect(status()).toContain(warning)
+      else await vi.waitFor(() => expect(status()).not.toContain(warning))
+    }
+  } else if (kind === 'failed') {
+    watches.mockRejectedValueOnce(new Error('Original recap watch unavailable'))
+    await act(async () => reader.dispose())
+    await vi.waitFor(() => expect(watches).toHaveBeenCalledTimes(2))
+    await expect(watches.mock.results[1]!.value).rejects.toThrow('Original recap watch unavailable')
+    await expect(openings()[1]).rejects.toBeDefined()
+    expect(recap()).toContain(foreignRecap)
+    await query('no_matching_context')
+    expect(cards()).toHaveLength(0)
+    await appendFollowingMessages(f, 2)
+    await query('')
+  } else if (kind === 'owner') {
+    const status = () => Object.values(useAppStore.getState().mountedSpaceSessions[f.key]!.members)[0]?.state.status
+    await act(async () => f.owner.disconnect())
+    await vi.waitFor(() => expect(status()).toMatch(/unknown|unavailable/))
+    expect(recap()).toContain(foreignRecap)
+    await appendFollowingMessages(f, 2)
+    await act(async () => f.owner.reconnect())
+    await vi.waitFor(() => expect(status()).toBe('observed'), { timeout: 10000 })
+  } else {
+    await act(async () => reader.dispose())
+    await appendFollowingMessages(f, 2)
+  }
+  const prior = kind === 'failed' ? ['closed', 'failed'] : kind === 'unavailable' || kind === 'identity' ? [] : ['closed']
+  const states = async () => (await Promise.allSettled(watches.mock.results.map(result => result.value)))
+    .map(handle => handle.status === 'rejected' ? 'failed' : handle.value.closed.aborted ? 'closed' : 'open')
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(recap()).toContain('Following message 1')
+    expect(await states()).toEqual([...prior, 'open'])
+  }, { timeout: 5000 })
+  expect(names()).toBe(1)
+  // A new carrier is required after losing the owner or the last visible consumer.
+  expect(reading).toHaveBeenCalledTimes(['owner', 'pending', 'failed'].includes(kind) ? 2 : 1)
+  expect(card().dataset.sessionId).toBe(identity)
+  expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+  await dom.render(null)
+  await vi.waitFor(async () => expect(await states()).toEqual([...prior, 'closed']))
+})
