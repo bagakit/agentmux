@@ -36,12 +36,13 @@ async function dispatchFixture(replySuffix = '') {
     close: async () => { vi.restoreAllMocks(); db.close(); await managed.dispose(); await reader.dispose(); await server.stop(); await h.close() } }
 }
 
-async function measureDispatch(f: Awaited<ReturnType<typeof dispatchFixture>>) {
+async function measureDispatch(f: Awaited<ReturnType<typeof dispatchFixture>>, managed = false) {
   const ids: string[] = []
   const replyReads: string[] = []
   let replyBytes = 0
   let chainBytes = 0
   let returned = 0
+  let ingress = 0
   const prepare = DatabaseSync.prototype.prepare
   const queries = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
     const stmt = prepare.call(this, sql)
@@ -63,7 +64,9 @@ async function measureDispatch(f: Awaited<ReturnType<typeof dispatchFixture>>) {
           replyBytes += Buffer.byteLength(row.original)
         } else if (typeof row?.json === 'string') {
           ids.push(String(parameters[0]))
-          returned += Buffer.byteLength(row.json)
+          // The public ingress still returns a complete authenticated Session.
+          if (managed && ids.length === 1) ingress = Buffer.byteLength(row.json)
+          else returned += Buffer.byteLength(row.json)
         }
         return row
       }
@@ -71,10 +74,13 @@ async function measureDispatch(f: Awaited<ReturnType<typeof dispatchFixture>>) {
     return stmt
   })
   try {
-    const result = await f.read()
-    expect(ids.sort()).toEqual(['caller', 'recipient'])
+    const result = await (managed ? f.managedRead() : f.read())
+    if (managed) expect(ingress).toBeGreaterThan(0)
+    // Managed readers also authenticate at ingress and on both sides of the reply read.
+    expect(ids.slice(0, -2)).toEqual(managed ? ['caller', 'caller', 'caller'] : [])
+    expect(ids.slice(-2).sort()).toEqual(['caller', 'recipient'])
     expect(returned).toBeGreaterThan(0)
-    return { result, returned, replyReads, replyBytes, chainBytes }
+    return { result, returned, ingress, replyReads, replyBytes, chainBytes }
   } finally { queries.mockRestore() }
 }
 
@@ -166,12 +172,17 @@ it('reads each participant once for the full Dispatch including replies without 
       const { result, returned } = await measureDispatch(f)
       expect(result.identityDiagnostics).toEqual([])
       expect(result.replies).toEqual(first.replies)
+      const managed = await measureDispatch(f, true)
+      expect(managed.result).toEqual(result)
+      expect(managed.result.dispatch).toEqual(first.dispatch)
       const reopened = await new AgentMuxFileAgentSessionStore(f.store.path).readMetadata('caller')
       expect(Object.values(reopened!.continuityOperations!)).toEqual(operations)
-      return { source, returned }
+      return { source, returned, authorized: managed.returned, ingress: managed.ingress }
     }
     const small = await measure(4), large = await measure(512)
     expect(large.source).toBeGreaterThan(small.source * 20)
+    expect(large.ingress).toBeLessThanOrEqual(large.source)
+    expect(large.authorized).toBe(small.authorized)
     expect(large.returned).toBe(small.returned)
   } finally { await f.close() }
 })
@@ -204,24 +215,29 @@ it('diagnoses only the original participant identity while retaining malformed a
   } finally { await f.close() }
 })
 
-it('checks managed authority before the reply read and observes changes before returning the Dispatch', async () => {
+it.each([
+  ['hostId', 'UNKNOWN_AGENT_SESSION'],
+  ['agentSessionId', 'AGENT_SESSION_STORE_READ_UNCONFIRMED'],
+  ['capabilityHash', 'AGENT_CAPABILITY_INVALID']
+])('checks managed authority before reading replies and rejects a changed %s before returning the Dispatch', async (field, code) => {
   const f = await dispatchFixture()
   try {
-    const access = vi.spyOn(f.client, 'authorizeRetainedAgentCaller')
-    const entered = vi.spyOn(DurableAgentMuxMessageQueue.prototype, 'readDispatch')
     const change = vi.fn(() => {
-      f.db.prepare("UPDATE sessions SET json=json_set(json,'$.hostId','other-host') WHERE id='caller'").run()
+      f.db.prepare("UPDATE sessions SET json=json_set(json,?,'replaced') WHERE id='caller'").run('$.' + field)
     })
     const prepare = DatabaseSync.prototype.prepare
     vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
       if (sql.includes('INDEXED BY message_reply_chain')) change()
       return prepare.call(this, sql)
     })
-    await expect(f.managedRead()).rejects.toMatchObject({ code: 'UNKNOWN_AGENT_SESSION' })
+    // Start inside Core to isolate the first journal check from RPC ingress.
+    const entered = vi.spyOn(DurableAgentMuxMessageQueue.prototype, 'readDispatch')
+    await expect(f.client.readDispatch({ sourceMessageId: 'source', caller: { ...f.credentials, capability: 'invalid' } }))
+      .rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
+    expect(entered).toHaveBeenCalledOnce()
+    expect(change).not.toHaveBeenCalled()
+    await expect(f.managedRead()).rejects.toMatchObject({ code })
     expect(change).toHaveBeenCalledOnce()
-    const cut = change.mock.invocationCallOrder[0]!
-    expect(access.mock.invocationCallOrder.some(i => i > entered.mock.invocationCallOrder[0]! && i < cut)).toBe(true)
-    expect(access.mock.invocationCallOrder.some(i => i > cut)).toBe(true)
     expect(f.inner.kernel.input).not.toHaveBeenCalled()
   } finally { await f.close() }
 })
