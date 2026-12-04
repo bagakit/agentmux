@@ -140,7 +140,8 @@ async function mountedMemberFixture() {
   return { f, sid, session, admission, main, carrier, surface, sourceSurface, store, events, close, input }
 }
 
-it.each(['swap', 'commit', 'disconnected', 'restarted'])('invalidates only the original conversation reader once when its configured carrier is replaced (%s)', async mode => {
+it.each(['swap', 'commit', 'cancelled member', 'disconnected', 'restarted'])('invalidates only the original conversation reader once when its configured carrier is replaced (%s)', async mode => {
+  const replacing = mode === 'commit' || mode === 'cancelled member'
   const { f, sid, session, input, main, carrier, surface, events } = await mountedMemberFixture()
   const { hostId } = input
   const views = f.d.core['conversationReadState']['views']
@@ -174,7 +175,7 @@ it.each(['swap', 'commit', 'disconnected', 'restarted'])('invalidates only the o
   const oldCalls = vi.spyOn(host.client, 'forwardRpc')
   const warnings = vi.spyOn(console, 'warn')
   const dispose = vi.fn(async () => [...views.keys()])
-  if (mode === 'commit') {
+  if (replacing) {
     // A Run-bound member can share this carrier without granting the pure
     // reader ownership of its Terminal or independent observation.
     const full = await surface.call('conversationRead', { input: {} })
@@ -185,10 +186,16 @@ it.each(['swap', 'commit', 'disconnected', 'restarted'])('invalidates only the o
     Object.assign(carrier, { dispose })
     const late = holdSourceReply<Awaited<ReturnType<typeof raw>>>()
     original.mockImplementationOnce(async (...args) => late.hold(await raw(...args)))
-    const pending = expect(read()).rejects.toThrow()
+    const cancellation = new AbortController()
+    const pending = expect(mode === 'cancelled member'
+      ? surface.call('conversationRead', { input: {} }, cancellation.signal) : read()).rejects.toThrow()
     const issued = await late.minted
     oldCalls.mockClear()
     try {
+      if (mode === 'cancelled member') {
+        cancellation.abort()
+        await pending
+      }
       main.runtime.commit({ hosts: [{ id: hostId, client: nextCarrier as never, executionHost: {} as never, config: {} as never }],
         removedHostIds: [], reservedHostIds: [hostId], hostSignatures: new Map() })
       expect(ended(notices)).toHaveLength(1)
@@ -219,12 +226,12 @@ it.each(['swap', 'commit', 'disconnected', 'restarted'])('invalidates only the o
     expect(warnings).toHaveBeenCalledWith(expect.anything(), expect.objectContaining(mode === 'disconnected' ? { code: 'CONTROL_UNAVAILABLE' } : failure))
     await f.d.core.releaseConversationView({ hostId: 'local', agentSessionId: sid, view: page.window.view! })
   } else {
-    const count = mode === 'commit' ? 3 : 1
+    const count = replacing ? 3 : 1
     expect(oldCalls).toHaveBeenCalledTimes(count)
     for (const call of oldCalls.mock.calls) expect(call[3]).toEqual({ runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId })
     expect(release).toHaveBeenCalledTimes(count)
     expect([...views.keys()]).toEqual([peer.window.id])
-    if (mode === 'commit') {
+    if (replacing) {
       expect(dispose).toHaveBeenCalledOnce()
       await expect(dispose.mock.results[0]!.value).resolves.toEqual([peer.window.id])
     }
@@ -240,7 +247,7 @@ it.each(['swap', 'commit', 'disconnected', 'restarted'])('invalidates only the o
   await vi.waitFor(() => expect([...views.keys()]).toEqual([peer.window.id]))
   await f.d.core.releaseConversationView({ hostId: 'local', agentSessionId: sid, view: peer.window.view! })
   expect(views.size).toBe(0)
-  expect(original).toHaveBeenCalledTimes(mode === 'commit' ? 4 : 2)
+  expect(original).toHaveBeenCalledTimes(replacing ? 4 : 2)
   expect(other).not.toHaveBeenCalled()
   expect((await f.d.core.readAgentSession(sid))!.run).toEqual(session.run)
 })
@@ -394,6 +401,75 @@ it.each(['quit', 'explicit', 'lost ACK'])('releases independent member windows w
   if (mode === 'lost ACK') expect(warnings).toHaveBeenCalledWith(expect.anything(), expect.any(Error))
   expect(releases).toHaveBeenCalledTimes(mode === 'quit' ? 1 : 2)
   expect(views.size).toBe(0)
+})
+
+it.each([
+  ['new', false], ['borrowed', false], ['new', true], ['borrowed', true]
+] as const)('cancels a %s conversation window before D replies through B (close reader immediately %s)', async (mode, closing) => {
+  const { f, sid, main, input, surface, store } = await mountedMemberFixture()
+  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: { id: 'original-reply', agentSessionId: sid,
+    kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Retained result', content: 'Original D body', createdAt: 1, updatedAt: 1 } })
+  const reader = await main.api.reading(input, () => {})
+  cleanup.push(() => reader.dispose())
+  const warnings = vi.spyOn(console, 'warn')
+  const original = await reader.call('conversationRead', { input: {} })
+  const peer = await surface.call('conversationRead', { input: {} })
+  expect(original.window.id).not.toBe(peer.window.id)
+  // On close only the peer remains entitled to use its own window.
+  const borrowed = closing ? peer : original
+  const raw = f.d.core.readAgentConversation.bind(f.d.core)
+  const late = holdSourceReply<Awaited<ReturnType<typeof raw>>>()
+  vi.spyOn(f.d.core, 'readAgentConversation').mockImplementationOnce(async (...args) => late.hold(await raw(...args)))
+  const controller = new AbortController(), publish = vi.fn()
+  const port = sourceConversationPort(reader, sid, new Map(), new AbortController().signal)
+  const pending = mode === 'new'
+    ? expect(readSourceConversationRecap(port, sid, controller.signal, publish)).rejects.toThrow()
+    : reader.call('conversationRead', { input: { cursor: borrowed.window.replay } }, controller.signal).then(
+      page => expect(page.window.id).toBe(borrowed.window.id),
+      () => expect(controller.signal.aborted).toBe(true))
+  const settled = vi.fn()
+  void pending.then(settled, settled)
+  const issued = await late.minted
+  const release = f.d.core.releaseConversationView.bind(f.d.core), returned: string[] = []
+  vi.spyOn(f.d.core, 'releaseConversationView').mockImplementation(async request => {
+    const receipt = await release(request)
+    returned.push(receipt.viewId)
+    if (closing && mode === 'new' && receipt.viewId === issued.window.id) throw Error('Late window release ACK lost')
+    return receipt
+  })
+  try {
+    if (mode === 'borrowed') expect(issued.window.id).toBe(borrowed.window.id)
+    else expect([original.window.id, peer.window.id]).not.toContain(issued.window.id)
+    controller.abort()
+    if (closing) reader.dispose()
+    // The peer traverses the same two Unix RPC connections after the cancel, while D still holds the reply.
+    await expect(surface.call('conversationRead', { input: { cursor: peer.window.replay } })).resolves.toMatchObject({ window: { id: peer.window.id } })
+    if (closing) await expect(reader.call('conversationCheckpoint', { input: {} })).rejects.toThrow()
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce())
+  } finally { late.resume() }
+  await pending
+  expect(publish).not.toHaveBeenCalled()
+  async function resumeOriginal(holder: typeof reader, page: typeof original) {
+    const replay = await holder.call('conversationRead', { input: { cursor: page.window.replay } })
+    expect(replay.window.id).toBe(page.window.id)
+    expect(JSON.stringify(replay.items)).toContain('Original D body')
+    await expect(holder.call('conversationRelease', { viewId: page.window.id })).resolves.toMatchObject({ viewId: page.window.id, released: true })
+  }
+  if (!closing) await resumeOriginal(reader, original)
+  await resumeOriginal(surface, peer)
+  if (mode === 'new') {
+    await vi.waitFor(async () => {
+      const status = await raw({ hostId: 'local', agentSessionId: sid, cursor: issued.window.replay, processDetails: 'deferred' })
+        .then(() => 'still readable', error => error.code)
+      expect(status).toBe('AGENT_CONVERSATION_VIEW_EXPIRED')
+    })
+  }
+  if (closing && mode === 'new') {
+    await vi.waitFor(() => expect(warnings).toHaveBeenCalledWith('[space-member] Late conversation view return unconfirmed', sid, expect.any(String)))
+  }
+  const expected = [original.window.id, peer.window.id]
+  if (mode === 'new') expected.push(issued.window.id)
+  await vi.waitFor(() => expect([...returned].sort()).toEqual(expected.sort()))
 })
 
 it.each(['Source', 'Main', 'Renderer'])('releases the exact cancelled conversation view at the %s reply boundary without publishing its body', async boundary => {
