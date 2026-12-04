@@ -15,8 +15,12 @@ import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
 import type { AgentMuxStoredAgentSession, AgentNativeSessionHandle } from '../src/types.js'
 import { parseAgentMuxMessagePrefix } from '../src/agent-message-render.js'
+import { channelInputMessageId } from '../src/agent-message-input.js'
+import type { AgentInputJournalIntent } from '../src/agent-input-wait.js'
+import type { ConnectionIngressMessage } from '../src/ingress-contract.js'
 import { quote } from './helpers/channel-quote-fixture.js'
 import { offlineEndpoint } from './helpers/codex-offline-endpoint.js'
+import { privateCodexConfigArgs } from './helpers/private-codex-config.js'
 import * as runner from '../src/process-runner.js'
 import * as capabilities from '../src/agent-capability.js'
 import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
@@ -63,11 +67,18 @@ async function nativeFixture() {
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
   const inputs: string[] = [], endpoint = await offlineEndpoint(join(root, 'native-home'), inputs, root)
   if (endpoint) cleanups.push(async () => { for (const socket of endpoint.sockets) socket.destroy(); await new Promise<void>(resolve => endpoint.endpoint.close(() => resolve())) })
+  const config = join(root, 'native-home', 'config.toml')
+  const settings = privateCodexConfigArgs.filter(value => value !== '--config').join('\n')
+  await writeFile(config, settings + '\ncheck_for_update_on_startup=false\n' + await readFile(config, 'utf8') + '\n[tui]\nresume_cwd = "current"\n')
   const provider = new AgentProviderRegistry().get('codex')
   const entry = join(root, 'managed-entry.mjs')
   const nativeCommand = process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
+  const nativeVersion = await runner.runProcess(nativeCommand, ['--version'], { timeoutMs: 5000 })
+  expect(nativeVersion.exitCode).toBe(0)
+  const executableVersion = nativeVersion.stdout.trim()
+  expect(executableVersion).toMatch(/^codex-cli \S+$/)
+  if (process.env.AGENTMUX_TEST_CODEX_VERSION) expect(executableVersion).toBe('codex-cli ' + process.env.AGENTMUX_TEST_CODEX_VERSION)
   {
-    expect(['codex-cli 0.163.0', 'codex-cli 0.165.0', 'codex-cli 0.166.0']).toContain((await runner.runProcess(nativeCommand, ['--version'], { timeoutMs: 5000 })).stdout.trim())
     const helper = join(root, 'native-process-proof')
     expect(await runner.runProcess('cc', ['-Wall', '-Wextra', '-Werror', fileURLToPath(new URL('../native/native-socket-peer.c', import.meta.url)), '-lproc', '-o', helper], { timeoutMs: 10_000 }))
       .toMatchObject({ exitCode: 0, stderr: '' })
@@ -89,7 +100,7 @@ async function nativeFixture() {
   }
   // Override only how the test opens its native process. Discovery, identity,
   // readiness, durable queue protocol and receipts remain the original Provider.
-  const providers = [{ ...provider, planManagedHooks: () => null,
+  const providers = [{ ...provider,
     prepareManagedLaunch: async (...args: Parameters<NonNullable<typeof provider.prepareManagedLaunch>>) => {
       const prepared = await provider.prepareManagedLaunch!(...args)
       if (!prepared.nativeActor) return prepared
@@ -104,8 +115,9 @@ async function nativeFixture() {
     await activation.shutdown(); await activation.dispose()
   })
   const storePath = join(root, 'sessions.json'), store = () => new AgentMuxFileAgentSessionStore(storePath)
-  let client = new AgentMuxClient({ store: store(), providers }); await client.connect()
+  let client = new AgentMuxClient({ store: store(), providers })
   cleanups.push(() => client.dispose())
+  await client.connect()
   const session = await client.createAgent({ agentSessionId: 'original', createOperationId: 'original-create', providerId: provider.id, executorId: provider.id,
     workspacePath: root, injectAgentMuxGuide: false, commandOverride: nativeCommand, prompt: 'PRIVATE_QUEUE_INITIAL_ORIGINAL', args: ['--sandbox', 'read-only', '--ask-for-approval', 'never', '--model', 'private-queue'],
     env: { CODEX_HOME: join(root, 'native-home'), HOME: root } })
@@ -116,7 +128,7 @@ async function nativeFixture() {
     return status
   }, { timeout: 20_000, interval: 100 })
   issued.mockRestore()
-  return { root, inputs, session, initial, store, get capability() { return capability }, storePath, get client() { return client },
+  return { root, inputs, executableVersion, session, initial, store, get capability() { return capability }, storePath, get client() { return client },
     resume: async (operationId: string, throughContinuity = false) => {
       const before = await client.readAgentSession('original')
       if (!before) throw Error('Original Session missing before resume')
@@ -124,8 +136,9 @@ async function nativeFixture() {
       await vi.waitFor(async () => expect((await client.statusAgent('original')).run.state).not.toBe('running'))
       const issuing = vi.spyOn(capabilities, 'issueAgentCapability').mockImplementation(() => { capability = issue(); return capability })
       try {
+        // Both manual-actor cases resume the original Session in the private CLI's ordinary TUI.
         const options = { agentSessionId: 'original', operationId,
-          args: ['--sandbox', 'read-only', '--ask-for-approval', 'never', '--model', 'private-queue'], commandOverride: nativeCommand,
+          args: ['--sandbox', 'read-only', '--ask-for-approval', 'never', '--model', 'private-queue', ...privateCodexConfigArgs], commandOverride: nativeCommand,
           env: { CODEX_HOME: join(root, 'native-home'), HOME: root } }
         const continuity = throughContinuity ? await client.ensureAgentContinuity({ ...options, expectedRun: before.run, trigger: 'input' }) : undefined
         if (continuity && continuity.kind !== 'resumed' && continuity.kind !== 'reattachable') throw Error('Original continuity did not resume: ' + JSON.stringify(continuity))
@@ -148,6 +161,27 @@ async function nativeFixture() {
 }
 
 
+const historyText = '完整群原文 <&>\n'.repeat(4000)
+
+async function verifyRetainedQuote(path: string, env: NodeJS.ProcessEnv, record: ConnectionIngressMessage, source: AgentInputJournalIntent['source']) {
+  const claim = record.input!, wire = source.promptWire!
+  expect(Buffer.byteLength(historyText)).toBeGreaterThan(65_536)
+  expect(claim.channelQuote?.records.map(item => item.content)).toEqual([historyText])
+  expect(source).toMatchObject({ kind: 'message', messageId: claim.messageId, originalControlOperationId: claim.operationId,
+    representation: { body: 'inline', quote: 'reference' } })
+  const mid = channelInputMessageId(wire)
+  expect(mid).toBe(claim.messageId)
+  const parsed = parseAgentMuxMessagePrefix(wire)!
+  expect(parsed.body).toBe(record.body)
+  expect(parsed.declaredChannel?.externalMessageId).toBe(record.externalMessageId)
+  expect(parsed.declaredChannelQuote).toBeUndefined()
+  const reply = await runCompiledObjectCli(['--endpoint', 'unix://' + path, 'message', 'read', '--message-id', mid!], env)
+  expect(reply.code, reply.stderr).toBe(0)
+  const envelope = JSON.parse(reply.stdout).result.message.envelope
+  expect(envelope).toMatchObject({ messageId: mid, operationId: claim.operationId, sender: claim.author, body: record.body })
+  expect(envelope.channelQuote).toEqual(claim.channelQuote)
+}
+
 async function channel(h: { root: string; client: AgentMuxClient; storePath: string }, id: string, manual = false) {
   const config = { connectionId: 'original-connection', adapterId: 'sample', application: { domain: 'chat.example', appId: 'original-app' }, label: 'Team', enabled: true, credentialRef: 'original-credential' }
   const connections = new ConnectionHost({ databasePath: join(h.root, 'connections.sqlite'), secrets: { resolve: async () => 'private-credential' } })
@@ -168,9 +202,10 @@ async function channel(h: { root: string; client: AgentMuxClient; storePath: str
   const grant = { bindingId: 'original-binding', expectedBindingRevision: 1, grantId: 'original-grant', actor, capabilities: ['input' as const] }
   expect(await bindings.grant({ ...grant, operationId: 'grant', expectedRevision: null, state: 'active' }, context)).toMatchObject({ state: 'applied' })
   const ingress = new DurableIngressHost({ connections, bindings, core: hostId => hostId === 'local' ? h.client : undefined,
+    ...(manual ? { inputTarget: () => ({ kind: 'manual-actor' as const }) } : {}),
     authenticators: [{ adapterId: 'sample', verify: async (_config, raw, proof) => { if (proof !== 'private-transport-proof') throw Error('Invalid proof'); return JSON.parse(raw) },
       readHistory: async (_config, request) => ({ ...structuredClone(quote), application: config.application, externalConversationId: request.externalConversationId,
-        range: request.range, records: [{ messageId: 'previous', contentType: 'text', content: '完整群原文 <&>\n'.repeat(3000), author: { kind: 'unknown' } }] }) }] })
+        range: request.range, records: [{ messageId: 'previous', contentType: 'text', content: historyText, author: { kind: 'unknown' } }] }) }] })
   connections.ingress = ingress; cleanups.push(async () => ingress.close())
   const external = createConnectionExternalInputAuthority({ ingress: async () => ingress, executionHostId: 'local' })
   let hosted: AgentMuxHostedRuntimeService, server: AgentMuxControlServer
@@ -195,7 +230,7 @@ async function channel(h: { root: string; client: AgentMuxClient; storePath: str
     }, reopen: async (reopen: () => Promise<void>) => { await server.stop(); await hosted.dispose(); await reopen(); await start() } }
 }
 
-it.runIf(process.platform === 'darwin')('original ingress crosses Hosted and recipient compiled CLI into one actual native input, retaining the frozen author and quote after reopen', async () => {
+it.runIf(process.platform === 'darwin')('original ingress crosses Hosted and recipient compiled CLI into one actual native input and reads the frozen quote by MID after reopen', async () => {
   const h = await nativeFixture(), c = await channel(h, 'original')
   const provider = h.client.providers.get('codex')
   const pause = vi.spyOn(provider as Required<Pick<AgentProvider, 'prepareNativeInput'>>, 'prepareNativeInput').mockRejectedValue(new AgentMuxError('Private native preparation unavailable', 'PRIVATE_NATIVE_UNAVAILABLE'))
@@ -205,8 +240,6 @@ it.runIf(process.platform === 'darwin')('original ingress crosses Hosted and rec
   expect(saved.intent.source.kind).toBe('message')
   if (saved.intent.source.kind !== 'message') throw Error('Expected retained message')
   const wire = saved.intent.source.promptWire!
-  expect(Buffer.byteLength(wire)).toBeGreaterThan(65_536)
-  expect(parseAgentMuxMessagePrefix(wire)?.declaredChannelQuote?.quote).toEqual(original.claim.channelQuote)
   expect(await h.client.inspectAgentPromptSubmission(original.key)).toBeNull(); pause.mockRestore()
   const env = objectCliEnvironment(h.root, { AGENTMUX_AGENT_SESSION_ID: 'original', AGENTMUX_AGENT_CAPABILITY: h.capability })
   const args = ['--endpoint', 'unix://' + c.path, 'agent', 'input']
@@ -219,11 +252,17 @@ it.runIf(process.platform === 'darwin')('original ingress crosses Hosted and rec
   for (const result of results) expect(result.code, result.stderr).toBe(0)
   await vi.waitFor(async () => expect(await original.receipt()).toMatchObject({ status: 'admitted', ref: waiting.ref }), { timeout: 20_000 })
   await vi.waitFor(() => expect(h.inputs.filter(text => text === wire)).toHaveLength(1), { timeout: 20_000 })
-  const admission = await h.client.inspectAgentPromptSubmission(original.key)
+  const admission = await vi.waitFor(async () => {
+    await h.client.refreshAgentSession('original', h.session.run)
+    const result = await h.client.inspectAgentPromptSubmission(original.key)
+    expect(result?.nativeResult).toMatchObject({ state: 'completed', nativeSessionId: h.initial.session.nativeHandle!.sessionId })
+    return result!
+  }, { timeout: 20_000, interval: 100 })
   expect(admission?.admission).toMatchObject({ transport: 'native', acknowledged: true, intent: { prompt: wire }, inputDispatch: { ref: waiting.ref } })
   expect((await queue.inspectInput({ key: original.key }))?.intent).toEqual(saved.intent)
   await hosted.dispose(); await rpc.dispose()
   await c.reopen(h.reopen)
+  await verifyRetainedQuote(c.path, env, original.record, saved.intent.source)
   expect(await h.client.inspectAgentPromptSubmission(original.key)).toEqual(admission)
   const again = await runCompiledObjectCli([...args, 'rejoin', '--input', '-'], env, JSON.stringify({ ref: waiting.ref }))
   expect(again.code, again.stderr).toBe(0); expect(JSON.parse(again.stdout).result.status).toBe('admitted')
@@ -237,8 +276,14 @@ it.runIf(process.platform === 'darwin')('original ingress crosses Hosted and rec
   expect(await h.client.inspectAgentPromptSubmission(revoked.key)).toBeNull()
   await h.client.submitAgentPrompt({ agentSessionId: 'original', expectedRun: h.session.run, operationId: 'independent-short', prompt: 'PRIVATE_QUEUE_INDEPENDENT_LOCAL', authorHuman: true,
     execution: 'immediate', admissionIntent: { kind: 'session-conversation' } })
-  await vi.waitFor(() => expect(h.inputs.filter(text => text === 'PRIVATE_QUEUE_INDEPENDENT_LOCAL')).toHaveLength(1), { timeout: 20_000 })
-  facts.push({ case: 'actual-native-recipient', executableVersion: (await runner.runProcess(process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex', ['--version'])).stdout.trim(),
+  const localKey = { kind: 'prompt' as const, agentSessionId: 'original', expectedRun: h.session.run, submissionId: 'independent-short' }
+  const localWire = await vi.waitFor(async () => {
+    const prompt = (await h.client.inspectAgentPromptSubmission(localKey))?.admission?.intent?.prompt
+    expect(prompt && parseAgentMuxMessagePrefix(prompt)?.body).toBe('PRIVATE_QUEUE_INDEPENDENT_LOCAL')
+    return prompt!
+  }, { timeout: 20_000 })
+  await vi.waitFor(() => expect(h.inputs.filter(text => text === localWire)).toHaveLength(1), { timeout: 20_000 })
+  facts.push({ case: 'actual-native-recipient', executableVersion: h.executableVersion,
     key: original.key, ref: waiting.ref, author: original.claim.author, wireBytes: Buffer.byteLength(wire), wireSHA256: createHash('sha256').update(wire).digest('hex'),
     nativeExactInputs: h.inputs.filter(text => text === wire).length, receipt: { transport: admission?.admission?.transport, acknowledged: admission?.admission?.acknowledged, inputDispatch: admission?.admission?.inputDispatch }, reopenedReceiptEqual: true, revokedInput: { ref: held.ref, admission: null }, independentLocalInputs: 1 })
 })
@@ -270,8 +315,9 @@ it.runIf(process.platform === 'darwin')('original firstsave after real semantic 
   await vi.waitFor(() => expect(h.inputs.filter(input => input === wire)).toHaveLength(1), { timeout: 20000 })
   const again = await c.ingress.rejoin({ ingressId: original.record.ingressId, operationId: 'strict-firstsave-action', source: inspection.rejoinSource! }, { actor: { kind: 'user', id: 'original-user' } })
   expect(again.action).toEqual(action.action)
+  await verifyRetainedQuote(c.path, objectCliEnvironment(h.root, { AGENTMUX_AGENT_SESSION_ID: 'original', AGENTMUX_AGENT_CAPABILITY: h.capability }), original.record, saved.intent.source)
   expect(h.inputs.filter(input => input === wire)).toHaveLength(1)
-  facts.push({ case: 'strict-firstsave-private-source', originalKey: original.key, deliveryKey: delivered.control.deliveryKey,
+  facts.push({ case: 'strict-firstsave-private-source', executableVersion: h.executableVersion, originalKey: original.key, deliveryKey: delivered.control.deliveryKey,
     root: resumed.continuity?.operationId, privateExecutor: prior.continuityExecutors,
     nativeTarget: resumed.continuity?.nativeTarget, actualInputs: 1, wireSHA256: createHash('sha256').update(wire).digest('hex') })
 })
@@ -286,8 +332,6 @@ it.runIf(process.platform === 'darwin')('semantic continuation delivers the orig
   expect(saved.intent.admissionIntent.kind).toBe('manual-actor')
   if (saved.intent.source.kind !== 'message') throw Error('Expected original external input')
   const wire = saved.intent.source.promptWire!, oldCapability = h.capability
-  expect(Buffer.byteLength(wire)).toBeGreaterThan(65_536)
-  expect(parseAgentMuxMessagePrefix(wire)?.declaredChannelQuote?.quote).toEqual(original.claim.channelQuote)
   pause.mockRestore()
   const resumed = await h.resume('semantic-recipient-resume')
   expect(resumed.run).not.toEqual(original.key.expectedRun)
@@ -308,6 +352,7 @@ it.runIf(process.platform === 'darwin')('semantic continuation delivers the orig
   expect((await queue.inspectInput({ key: original.key }))?.intent).toEqual(saved.intent)
   expect(await queue.resolveInputOwnerKey(actualKey)).toEqual(original.key)
   await c.reopen(h.reopen)
+  await verifyRetainedQuote(c.path, env, original.record, saved.intent.source)
   for (const key of [original.key, actualKey]) {
     const read = await runCompiledObjectCli([...args, 'inspect', '--input', '-'], env, JSON.stringify({ key }))
     expect(read.code, read.stderr).toBe(0)
@@ -317,7 +362,7 @@ it.runIf(process.platform === 'darwin')('semantic continuation delivers the orig
   expect(again.code, again.stderr).toBe(0)
   expect(JSON.parse(again.stdout).result.admission).toEqual(delivered.admission)
   expect(h.inputs.filter(text => text === wire)).toHaveLength(1)
-  facts.push({ case: 'actual-semantic-recipient', executableVersion: (await runner.runProcess(process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex', ['--version'])).stdout.trim(),
+  facts.push({ case: 'actual-semantic-recipient', executableVersion: h.executableVersion,
     key: original.key, actualKey, ref: waiting.ref, continuity: resumed.continuity, author: original.claim.author,
     savedEnvironment: saved.intent.environment, wireBytes: Buffer.byteLength(wire), wireSHA256: createHash('sha256').update(wire).digest('hex'),
     nativeExactInputs: h.inputs.filter(text => text === wire).length, receipt: delivered, reopenedBothKeysEqual: true, staleCapabilityRejected: true })
