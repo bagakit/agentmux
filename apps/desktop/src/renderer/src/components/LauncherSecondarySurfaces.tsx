@@ -12,6 +12,7 @@ import { TerminalView } from './TerminalView'
 import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
 import type { WarmTerminalPreview } from '../lib/warm-terminal-preview'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
+import { openLauncherTerminal, type LauncherProjectTools } from '../lib/launcher-project-tools'
 
 const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
 const ThemeObjectBrowserIcon = semanticIconComponent('object.browser')
@@ -26,8 +27,8 @@ const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
 type UtilityKind = 'terminal' | 'browser' | 'note'
-export function LauncherSecondarySurfaces({ workspace, tabGroupId, launcherRef, launcherId, materializeLauncher, sections, onSectionChange, warmPreview, terminalThemeId, terminalFontSize, visible, busy, onRun, sourceUnavailable }: {
-  sourceUnavailable?: string | undefined
+export function LauncherSecondarySurfaces({ workspace, tabGroupId, launcherRef, launcherId, materializeLauncher, sections, onSectionChange, warmPreview, terminalThemeId, terminalFontSize, visible, busy, onRun, projectTools }: {
+  projectTools: LauncherProjectTools
   workspace: WorkspaceRecord | undefined
   tabGroupId: string
   launcherRef: { tabId: string; regionId: string } | undefined
@@ -112,16 +113,22 @@ export function LauncherSecondarySurfaces({ workspace, tabGroupId, launcherRef, 
   }, [visible, presentationActive, sections.browser, browserClosing])
   const [inputHistoryNotice, setInputHistoryNotice] = useState<string | null>(null)
   function setDraft(field: 'browser' | 'note', value: string) { writeDraft(launcherId, field, value) }
-  const disabled = Boolean(sourceUnavailable) || !workspace || busy !== null
+  const disabled = !workspace || busy !== null
+  const terminalDisabled = disabled || (!projectTools.terminal && !projectTools.warmTerminal)
+  const browserDisabled = disabled || !projectTools.browser
+  const noteDisabled = disabled || !projectTools.note
   function openTerminal() { void onRun('terminal', async () => {
+    if (!workspace || terminalDisabled) return
+    if (projectTools.terminal) return openLauncherTerminal(launcherId, projectTools.terminal, workspace.path)
     const target = materializeLauncher ? materializeLauncher() : launcherRef
     if (materializeLauncher && !target) return
     return promoteWarmTerminal(tabGroupId, target)
   }) }
   function checkWarmTerminal() {
-    if (workspace) void onRun('terminal', () => retryWarmTerminal(workspace.id, launcherId))
+    if (workspace && projectTools.warmTerminal) void onRun('terminal', () => retryWarmTerminal(workspace.id, launcherId))
   }
   function openBrowser(submittedAddress: string) { void onRun('browser', async () => {
+    if (browserDisabled) return
     const target = materializeLauncher ? materializeLauncher() : launcherRef
     if (materializeLauncher && !target) return
     return createBrowser(tabGroupId, target, submittedAddress.trim() || 'about:blank')
@@ -153,7 +160,7 @@ export function LauncherSecondarySurfaces({ workspace, tabGroupId, launcherRef, 
     return <header className="launcher-utility__head">
       <span><Icon size={14} /><strong>{labels[kind]}</strong>{kind === 'terminal' && expanded && !warmSession ? <small>{warmPending ? 'Preparing shell…' : warmPreview.state === 'unconfirmed' ? 'Check connection' : 'Open in tab'}</small> : null}</span>
       <span className="launcher-section-actions">
-        {kind !== 'browser' && !(kind === 'note' && expanded && !hasNoteDraft) ? <button type="button" className="icon-button" disabled={disabled} aria-label={kind === 'note' ? hasNoteDraft ? 'Save and open note draft' : 'Create blank note' : kind === 'terminal' && warmSession ? 'Open reusable Terminal in tab' : `Open ${labels[kind]}`}
+        {kind !== 'browser' && !(kind === 'note' && expanded && !hasNoteDraft) ? <button type="button" className="icon-button" disabled={kind === 'terminal' ? terminalDisabled : noteDisabled} aria-label={kind === 'note' ? hasNoteDraft ? 'Save and open note draft' : 'Create blank note' : kind === 'terminal' && warmSession ? 'Open reusable Terminal in tab' : `Open ${labels[kind]}`}
           title={kind === 'note' ? hasNoteDraft ? 'Save & open current draft' : 'Create blank note' : 'Open in tab'} data-agentmux-action={kind === 'terminal' ? DESKTOP_ACTIONS.claimReusableTerminal : DESKTOP_ACTIONS.createNote}
           data-agentmux-session-id={kind === 'terminal' ? warmSession?.id : undefined} onClick={actions[kind]}>{busy === kind ? <ThemeStatusLoadingIcon size={13} animation="spin" /> : kind === 'note' ? <ThemeActionCreateNoteIcon size={13} /> : <ThemeActionCreateTabIcon size={13} />}</button> : null}
         <button type="button" className="icon-button" ref={element => { if (element) sectionToggles.current[kind] = element; else delete sectionToggles.current[kind] }} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${labels[kind]}`} title={expanded ? 'Collapse' : 'Expand'} onClick={event => expanded ? changeSection(kind, 'collapsed', event.currentTarget) : onSectionChange(kind, 'expanded')}>{expanded ? <ThemeActionCollapseIcon size={13} /> : <ThemeNavigationDownIcon size={13} />}</button>
@@ -161,35 +168,30 @@ export function LauncherSecondarySurfaces({ workspace, tabGroupId, launcherRef, 
       </span>
     </header>
   }
-  // Source launches cannot create local utilities. Keep every existing private input and pending receipt reachable.
-  if (sourceUnavailable && !draft.browser && !draft.note && !draft.noteCreation && !warmSession && !warmPreview.creation &&
-      !inputHistoryNotice && !busy && !browserClosing) return null
   return <>
-    {sourceUnavailable ? <ServiceWindowNotice title="Original Source utility unavailable" notice={{ kind: 'indeterminate', notice: {
-      step: 'Original Source utility unavailable', mode: sourceUnavailable,
-      restore: 'Use the original Core controls for this utility. The current Launcher and every private draft remain available.'
-    }}} /> : null}
     <div className="launch-surface__alt">
       <div className="launch-surfaces-stack">
         {sections.terminal !== 'hidden' ? <section className="launcher-utility launch-terminal" data-section="terminal" data-mode={sections.terminal}>
           {header('terminal')}
-          {sections.terminal === 'expanded' ? !sourceUnavailable && warmSession && terminalThemeId && workspace ? <div className="launch-terminal__body"><TerminalView session={warmSession} themeId={terminalThemeId} fontSize={terminalFontSize} interactiveResize={false} visible={visible} autoFocus={false} linkOrigin={{ workspaceId: workspace.id, tabGroupId }} /></div> : <div className="launcher-terminal-pending">
+          {sections.terminal === 'expanded' ? projectTools.warmTerminal && warmSession && terminalThemeId && workspace ? <div className="launch-terminal__body"><TerminalView session={warmSession} themeId={terminalThemeId} fontSize={terminalFontSize} interactiveResize={false} visible={visible} autoFocus={false} linkOrigin={{ workspaceId: workspace.id, tabGroupId }} /></div> : <div className="launcher-terminal-pending">
             {warmPreview.creation?.issue ? <ServiceWindowNotice title="Shell connection needs checking" notice={{ kind: 'indeterminate', notice: {
               step: warmPreview.creation.issue.controlFailure.disposition === 'not_applied' ? 'Shell creation was not applied' : 'Shell creation is unconfirmed',
               mode: `${warmPreview.creation.issue.message} ${warmPreview.creation.issue.controlFailure.disposition === 'not_applied' ? 'The Host confirmed this request was not applied.' : 'The original shell may already be running.'} Host · ${warmPreview.creation.request.hostId} · ${warmPreview.creation.request.workspacePath}. Code · ${warmPreview.creation.issue.code}${warmPreview.creation.issue.detail ? ` · ${warmPreview.creation.issue.detail}` : ''}. Request · ${warmPreview.creation.request.createOperationId}.`,
               restore: 'Check the original request again, or open that same Terminal in a tab.'
-            } }} summary={{ step: 'Shell connection needs checking', mode: 'Your original request and task input are kept.', restore: 'Check again to reconnect the same shell.' }} actions={<div className="launcher-terminal-recovery-actions"><Button type="button" disabled={disabled || warmPending} onClick={checkWarmTerminal}>{warmPending ? 'Checking…' : 'Check again'}</Button><Button type="button" disabled={disabled} onClick={openTerminal}>Open Terminal</Button></div>} /> : <><span>{warmPending ? 'Preparing a reusable host shell…' : warmPreview.state === 'ready' ? 'The shell is connected. Open it in a tab while its display settings load.' : 'Open a Terminal in this project to start a shell.'}</span>
-            <Button type="button" disabled={disabled} onClick={openTerminal}>Open Terminal</Button></>}
+            } }} summary={{ step: 'Shell connection needs checking', mode: 'Your original request and task input are kept.', restore: 'Check again to reconnect the same shell.' }} actions={<div className="launcher-terminal-recovery-actions"><Button type="button" disabled={terminalDisabled || warmPending} onClick={checkWarmTerminal}>{warmPending ? 'Checking…' : 'Check again'}</Button><Button type="button" disabled={terminalDisabled} onClick={openTerminal}>Open Terminal</Button></div>} /> : <><span>{terminalDisabled && !busy ? 'Reopen the project to confirm the original Terminal directory.' : draft.projectTerminal ? 'The original Terminal request is kept. Check it to open the same shell.' : warmPending ? 'Preparing a reusable host shell…' : warmPreview.state === 'ready' ? 'The shell is connected. Open it in a tab while its display settings load.' : 'Open a Terminal in this project to start a shell.'}</span>
+            <Button type="button" disabled={terminalDisabled} onClick={openTerminal}>{draft.projectTerminal ? 'Check Terminal' : 'Open Terminal'}</Button></>}
           </div> : null}
         </section> : null}
         <div className="launch-surface-quick-grid">
           {sections.browser !== 'hidden' ? <section ref={browserRow} className="launcher-utility launcher-browser" data-section="browser" data-mode={sections.browser} data-closing={browserClosing || undefined}>
-            {sections.browser === 'expanded' || browserClosing ? <form className="launcher-browser-input" onSubmit={event => { event.preventDefault(); if (!disabled && !browserClosing) browserInput.current?.submit() }}><ThemeObjectBrowserIcon size={15} aria-label="Browser" /><span className="launcher-browser-field" inert={browserClosing}><BrowserAddressInput ref={browserInput} aria-label="Browser address or search" value={draft.browser} disabled={busy === 'browser' || browserClosing} submitDisabled={disabled || browserClosing} placeholder="Search or enter a URL" historyTarget={workspace ? { kind: 'workspace', workspaceId: workspace.id } : null} onValueChange={value => setDraft('browser', value)} onSubmit={openBrowser} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })} /></span><IconButton type="submit" disabled={disabled || browserClosing} data-agentmux-action={DESKTOP_ACTIONS.openBrowser} aria-label="Go to Browser address or search" title="Open address or search"><ThemeActionSubmitIcon size={14} /></IconButton><span className="launcher-section-actions"><IconButton type="button" aria-label="Collapse Browser" title="Collapse Browser" onClick={event => collapseBrowser(event.currentTarget)}><ThemeActionCollapseIcon size={13} /></IconButton><IconButton type="button" aria-label="Close Browser" title="Close Browser" onClick={event => { cancelBrowserClose(); changeSection('browser', 'hidden', event.currentTarget) }}><ThemeActionCloseIcon size={13} /></IconButton></span></form> : header('browser')}
+            {sections.browser === 'expanded' || browserClosing ? <form className="launcher-browser-input" onSubmit={event => { event.preventDefault(); if (!browserDisabled && !browserClosing) browserInput.current?.submit() }}><ThemeObjectBrowserIcon size={15} aria-label="Browser" /><span className="launcher-browser-field" inert={browserClosing}><BrowserAddressInput ref={browserInput} aria-label="Browser address or search" value={draft.browser} disabled={busy === 'browser' || browserClosing} submitDisabled={browserDisabled || browserClosing} placeholder="Search or enter a URL" historyTarget={projectTools.browser && workspace ? { kind: 'workspace', workspaceId: workspace.id } : null} onValueChange={value => setDraft('browser', value)} onSubmit={openBrowser} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })} /></span><IconButton type="submit" disabled={browserDisabled || browserClosing} data-agentmux-action={DESKTOP_ACTIONS.openBrowser} aria-label="Go to Browser address or search" title="Open address or search"><ThemeActionSubmitIcon size={14} /></IconButton><span className="launcher-section-actions"><IconButton type="button" aria-label="Collapse Browser" title="Collapse Browser" onClick={event => collapseBrowser(event.currentTarget)}><ThemeActionCollapseIcon size={13} /></IconButton><IconButton type="button" aria-label="Close Browser" title="Close Browser" onClick={event => { cancelBrowserClose(); changeSection('browser', 'hidden', event.currentTarget) }}><ThemeActionCloseIcon size={13} /></IconButton></span></form> : header('browser')}
+            {!projectTools.browser && sections.browser === 'expanded' ? <p className="launcher-persistence-notice" role="status">Open Browser on the project device. The address is kept here.</p> : null}
             {inputHistoryNotice ? <p className="launcher-persistence-notice" role="status">{inputHistoryNotice}</p> : null}
           </section> : null}
           {sections.note !== 'hidden' ? <section className="launcher-utility" data-section="note" data-mode={sections.note}>{header('note')}
-            {sections.note === 'expanded' ? <><div className="composer launcher-note-composer"><InlineComposer aria-label="Note draft" value={draft.note} onValueChange={value => setDraft('note', value)} disabled={false} autoFocus={false} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing && !disabled) { event.preventDefault(); openNote(draft.note) } }} placeholder="Capture a thought…" /></div><footer className="launcher-note-actions"><span>Note · {workspace?.name ?? 'Current workspace'}</span><Button type="button" disabled={disabled} onClick={actions.note}>{busy === 'note' ? 'Saving…' : hasNoteDraft ? 'Save & open note' : 'Create blank note'}</Button></footer></> : null}
-            {draft.noteCreation && !draft.noteCreation.revealed ? <div role="status" className="launcher-persistence-notice"><span>{draft.noteCreation.issue ?? 'The Note creation result is awaiting confirmation. Its original identity and draft remain retained.'}</span>{draft.noteCreation.status === 'error' ? <Button type="button" disabled={disabled} onClick={() => recoverNote(true)}>Retry same Note</Button> : draft.noteCreation.path ? <Button type="button" disabled={disabled} onClick={() => recoverNote(false)}>Check / open same Note</Button> : null}</div> : null}
+            {sections.note === 'expanded' ? <><div className="composer launcher-note-composer"><InlineComposer aria-label="Note draft" value={draft.note} onValueChange={value => setDraft('note', value)} disabled={false} autoFocus={false} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.isComposing && !noteDisabled) { event.preventDefault(); openNote(draft.note) } }} placeholder="Capture a thought…" /></div><footer className="launcher-note-actions"><span>Note · {workspace?.name ?? 'Current workspace'}</span><Button type="button" disabled={noteDisabled} onClick={actions.note}>{busy === 'note' ? 'Saving…' : hasNoteDraft ? 'Save & open note' : 'Create blank note'}</Button></footer></> : null}
+            {!projectTools.note && sections.note === 'expanded' ? <p className="launcher-persistence-notice" role="status">Save Notes on the project device. Your draft is kept here.</p> : null}
+            {draft.noteCreation && !draft.noteCreation.revealed ? <div role="status" className="launcher-persistence-notice"><span>{draft.noteCreation.issue ?? 'The Note creation result is awaiting confirmation. Its original identity and draft remain retained.'}</span>{draft.noteCreation.status === 'error' ? <Button type="button" disabled={noteDisabled} onClick={() => recoverNote(true)}>Retry same Note</Button> : draft.noteCreation.path ? <Button type="button" disabled={noteDisabled} onClick={() => recoverNote(false)}>Check / open same Note</Button> : null}</div> : null}
             {draft.noteCreation?.legacyConversion ? <details className="launcher-persistence-notice"><summary>Original Note creation before Markdown conversion</summary><code>{draft.noteCreation.legacyConversion.path}</code>
               <p>Original result: {draft.noteCreation.legacyConversion.write?.status ?? 'pending'}. Format conversion does not confirm or replay this original write.</p><pre>{draft.noteCreation.legacyConversion.content}</pre></details> : null}
           </section> : null}

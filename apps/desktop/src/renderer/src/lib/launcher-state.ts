@@ -37,6 +37,7 @@ export type LauncherDraft = { browser: string; note: string; noteCreation?: Note
   prompt?: string; focusTask?: PreparedMoteTask['focusTask']; names?: LauncherNames; optionsByProvider?: LauncherProviderOptions
   /** Exact Source selection shares this original private draft; future values remain opaque. */
   sourceExecution?: unknown
+  projectTerminal?: import('../../../shared/project-terminal').ProjectTerminalIntent | undefined
   focusProject?: {
     agentWorkspaceId?: string | null
     executorId?: string
@@ -79,6 +80,7 @@ type LauncherState = {
   setProgressDraft(launcherId: string, patch: Partial<NonNullable<LauncherDraft['progressDraft']>> | undefined): boolean
   retainProgressUpdate(launcherId: string, notDispatched?: boolean): boolean
   setAgentName(launcherId: string, field: LauncherNameField, value: string): boolean
+  setProjectTerminal(launcherId: string, value: LauncherDraft['projectTerminal']): void
   setSourceExecution(launcherId: string, value: import('./launcher-source').LauncherSourceExecution | undefined): boolean
   setFocusProject(launcherId: string, value: NonNullable<LauncherDraft['focusProject']>): boolean
   setAgentOption(launcherId: string, providerId: string, optionId: string, choiceId: string | null): boolean
@@ -111,6 +113,9 @@ export const useLauncherState = create<LauncherState>()(persist((save) => {
       reportStorageIssue('The project Launcher could not be saved. Current input remains available.')
       return false
     }
+  },
+  setProjectTerminal(launcherId, projectTerminal) {
+    set(state => ({ drafts: { ...state.drafts, [launcherId]: { ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), projectTerminal } } }))
   },
   setSourceExecution(launcherId, value) {
     try { set(state => {
