@@ -149,6 +149,7 @@ export const workspaceSources = {
     'presence-mark-corner',
     'project-monogram',
     'project-rail-tree',
+    'read-conversation-frame',
     'reading-find',
     'reading-scroll',
     'space-icon-catalog',
