@@ -250,6 +250,7 @@ it.each(['tab', 'region', 'cross-display-tab', 'cross-display-region'] as const)
     } else {
       expect(container.querySelector(`[data-native-browser-stage="${page.id}"]`)).toBe(originalStage)
       expect(container.querySelector('[aria-label="Browser address"]')).toBe(address)
+      expect([address.selectionStart, address.selectionEnd]).toEqual([3, 8])
     }
     expect(address.value).toBe('https://unsubmitted.invalid/original')
     expect(child.querySelector(`[data-native-browser-stage="${page.id}"]`)).toBeNull()
