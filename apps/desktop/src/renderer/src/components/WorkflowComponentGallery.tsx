@@ -72,7 +72,7 @@ export function WorkflowComponentGallery() {
   useEffect(() => mountThemeRuntime(), [])
   useEffect(() => { updateThemeSelection({ appAppearance: theme }) }, [theme])
   return (
-    <main className="wf-gallery">
+    <main className="wf-gallery" data-workbench-reading-scroll>
       <header className="wf-gallery__bar">
         <div className="wf-gallery__brand">Workflow 时间线组件 <span>· reusable gallery</span></div>
         <div className="wf-gallery__theme" role="group" aria-label="主题切换">

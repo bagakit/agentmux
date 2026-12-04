@@ -1,6 +1,6 @@
 /* Workflow observation surfaces. This file deliberately consumes the existing token table: the
    component family should feel native to Activity, not like an embedded reference-page theme. */
-.wf-gallery { min-height: 100%; overflow: auto; padding: var(--sp-7) var(--sp-6) var(--sp-8); background: var(--bg); color: var(--text); font-size: var(--fs-body); line-height: 1.5; }
+.wf-gallery { height: 100%; overflow: auto; padding: var(--sp-7) var(--sp-6) var(--sp-8); background: var(--bg); color: var(--text); font-size: var(--fs-body); line-height: 1.5; }
 .wf-gallery__bar, .wf-gallery__section, .wf-gallery__intro, .wf-gallery__map { width: min(880px, 100%); margin-inline: auto; }
 .wf-gallery__bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-7); }
 .wf-gallery__inspect { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); width: min(880px, 100%); margin: 0 auto var(--sp-6); color: var(--text-2); font-size: var(--fs-meta); }
