@@ -13,6 +13,7 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({
 import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
 import { AgentMuxControlServer, AgentMuxError, connectAgentMuxRpc } from '@agentmux/core'
+import { CONVERSATION_MAX_WINDOW_RECORDS } from '@agentmux/core/conversation'
 import { decodeHostedValue } from '../../../packages/core/src/hosted-value'
 import { privateEnvironment } from './helpers/workface-control-fixture'
 import type { AgentMuxAgentSessionStore } from '../../../packages/core/src/agent-session-store'
@@ -80,6 +81,19 @@ function MainFocusFixture({ navigate, regionOnly = false }: { navigate: (id: str
  * Native process state is the existing source fixture leaf. No unified hook,
  * Context, lane, card, filter, menu or preview implementation is mocked. */
 async function fixture(options: { foreign?: boolean; unavailable?: boolean; nativeUnavailable?: boolean; metadataUnknown?: boolean; sourceOnly?: boolean; legacyNoAdmission?: boolean; multiple?: boolean; missing?: boolean; unconfirmed?: boolean; staleRun?: boolean; unobservedRun?: boolean; largeHistory?: boolean; historyImage?: boolean; originalSkills?: boolean; unmountedKind?: 'folder' | 'topic' | 'mote'; occurrence?: 'none' | 'two'; separateLocalRuntime?: boolean } = {}) {
+  // Happy DOM has no layout. This source scene shows all its cards. Deliver
+  // actual intersections at the browser boundary, after the placement commits.
+  const originalObserver = window.IntersectionObserver
+  window.IntersectionObserver = class extends originalObserver {
+    constructor(private readonly notify: IntersectionObserverCallback, options?: IntersectionObserverInit) { super(notify, options) }
+    override observe(target: Element) {
+      super.observe(target)
+      if (target.hasAttribute('data-focus-card-body')) queueMicrotask(() => {
+        this.notify([{ target, isIntersecting: true, time: window.performance.now(), rootBounds: new DOMRect(0, 0, 800, 600) } as IntersectionObserverEntry], this)
+      })
+    }
+  }
+  cleanup.push(() => { window.IntersectionObserver = originalObserver })
   const privateCleanup: Array<() => unknown | Promise<unknown>> = []
   const placementPath = options.originalSkills ? await mkdtemp(join(tmpdir(), 'amx-composer-skills-')) : '/b/project'
   if (options.originalSkills) privateCleanup.push(() => rm(placementPath, { recursive: true, force: true }))
@@ -713,6 +727,67 @@ it('an existing Source-local legacy member keeps its full reader and direct orig
   expect(await f.owner.core.readAgentSession(SID)).toMatchObject({ run: f.session.run, creation: { createOperationId: 'original-source-creation' } })
 })
 
+it.each(['connected', 'rejected', 'pending'])('renews the original Run-bound visible recap after an established member connection ends (%s)', async order => {
+  const f = await fixture({ sourceOnly: true, legacyNoAdmission: true })
+  const members = vi.spyOn(f.main.runtime, 'openMountedSpaceMember')
+  const watches = vi.spyOn(f.owner.core, 'observeConversation')
+  const access = () => sourceProjectionObservation.value!.contexts.find(row =>
+    row.access?.identity.runtimeId === f.owner.owner.runtimeId && row.access.identity.agentSessionId === SID)!.access!
+  await f.settle(1)
+  await query(localName)
+  await vi.waitFor(() => expect(cardWith(localName).querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap))
+  const visible = cardWith(localName), recap = () => visible.querySelector('.focus-context__recap')?.textContent
+  const original = members.mock.calls.find(([route]) => route.target.regionId === 'original-legacy-region' && 'expectedRun' in route.target)!
+  expect(original[0].target).toMatchObject({ agentSessionId: SID, expectedRun: f.session.run })
+  expect(original[0].target).not.toHaveProperty('expectedAdmission')
+  const old = access(), watch = await watches.mock.results[0]!.value
+  expect(watch.closed.aborted).toBe(false)
+  const text = visible.querySelector('strong')!.firstChild!
+  const selection = window.getSelection()!, range = document.createRange()
+  range.selectNodeContents(text)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const metadata = useAppStore.getState().mountedSpaceSessions[f.key]!
+  const pending = holdSourceOpening(), calls = f.member.mock.calls.length
+  const issue = 'The original member is not ready yet.'
+  if (order !== 'connected') f.member.mockImplementationOnce(async () => {
+    if (order === 'pending') await pending.promise
+    throw Error(issue)
+  })
+  try {
+    await act(async () => original[2]({ type: 'error', error: {
+      code: 'SPACE_OBSERVATION_UNAVAILABLE', message: 'The original connection closed.'
+    } }))
+    await vi.waitFor(() => expect(watch.closed.aborted).toBe(true))
+    if (order !== 'connected') {
+      await vi.waitFor(() => expect(f.member).toHaveBeenCalledTimes(calls + 1))
+      if (order === 'rejected') await vi.waitFor(() => expect(access().issue).toContain(issue))
+      await act(async () => f.emitUnknownMetadata())
+      expect(recap()).toContain(foreignRecap)
+      expect(f.member).toHaveBeenCalledTimes(calls + 1)
+      await act(async () => useAppStore.setState(state => ({
+        mountedSpaceSessions: { ...state.mountedSpaceSessions, [f.key]: metadata }
+      })))
+      if (order === 'pending') expect(f.member).toHaveBeenCalledTimes(calls + 1)
+      pending.resolve()
+      await vi.waitFor(() => expect(f.member).toHaveBeenCalledTimes(calls + 2))
+      expect(f.member.mock.calls.at(-1)![0]).toEqual(f.member.mock.calls[calls]![0])
+    }
+    await expect(old.conversationPort!.readAgentConversation({ ...old.conversationReference!, limit: 1 })).rejects.toThrow()
+    const segment = (name: string) => dom.container.querySelector<HTMLButtonElement>(`[data-focus-search-segment="${name}"]`)!
+    await act(async () => segment('locations').click())
+    await appendFollowingMessages(f, 2)
+    await act(async () => segment('contexts').click())
+    await vi.waitFor(() => expect(recap()).toContain('Following message 1'))
+    expect(access().conversationPort).not.toBe(old.conversationPort)
+    expect(watches.mock.calls.length).toBeGreaterThan(1)
+    expect(cardWith(localName)).toBe(visible)
+    expect(selection.anchorNode).toBe(text)
+    expect(selection.toString()).toBe(localName)
+    expect((await f.owner.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+  } finally { pending.resolve(); selection.removeAllRanges() }
+})
+
 it('a cold unknown member reads its original name and bounded recap without a current Run or Native query', async () => {
   const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true }); await f.settle(2)
   await vi.waitFor(() => expect(cards().find(card => card.dataset.sessionId !== SID)?.querySelector('strong')?.textContent).toBe('真正远端的独立任务'))
@@ -739,10 +814,22 @@ it('the same original name and recap survive unavailable metadata and reconnect 
   expect((await f.owner.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
 
+async function originalNameReady(f: Awaited<ReturnType<typeof fixture>>) {
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    const access = sourceProjectionObservation.value?.contexts.find(row =>
+      row.access?.identity.runtimeId === f.d.owner.runtimeId && row.access.identity.agentSessionId === SID)?.access
+    expect(access?.rename).toBeDefined()
+    expect(access?.session).toBeDefined()
+  })
+}
+
 it('a late original name read cannot overwrite a newer explicit rename during refresh', async () => {
   const f = await fixture({ foreign: true }); await f.settle(2)
   await vi.waitFor(() => expect(cardWith('真正远端的独立任务').querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap))
-  // Open the real reader explicitly after the Source has published its name and recap.
+  // The transient preview freezes the selected facts at intent. A summary
+  // can be ready before the independent name owner offers its rename action.
+  await originalNameReady(f)
   const remote = cardWith('真正远端的独立任务')
   await act(async () => remote.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
   await vi.waitFor(() => expect(agentInformationPreview.get()?.context.access?.rename).toBeDefined())
@@ -796,6 +883,7 @@ it('the ordinary foreign card opens its shared Reader and name menu against its 
   const f = await fixture({ foreign: true }); await f.settle(2)
   await vi.waitFor(async () => { await act(async () => {}); const texts = cards().map(node => node.textContent); if (!texts.some(text => text?.includes('真正远端的独立任务'))) throw Error('Original task cards: '+JSON.stringify(texts)) }, { timeout: 10000 })
   await vi.waitFor(async () => { await act(async () => {}); expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap) })
+  await originalNameReady(f)
   const remote = cardWith('真正远端的独立任务'), localRead = vi.spyOn(api.sessions, 'historyPage'), localRename = vi.spyOn(api.spatial, 'renameLabel')
   await act(async () => remote.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) }); await vi.waitFor(async () => { await act(async () => {}); expect(document.querySelector('.agent-information-reader')).not.toBeNull() })
@@ -1165,6 +1253,18 @@ it.each([false, true])('the selected original workface reads its real conversati
   const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, staleRun: !unobservedRun, unobservedRun })
   await f.settle(2)
   await vi.waitFor(() => expect(cardWith('真正远端的独立任务').querySelector('.focus-context__recap')?.textContent).toContain(foreignRecap), { timeout: 10000 })
+  // The recap and the visible conversation can open in either order on return.
+  // Deliver an observation failure to the reader that requested the foreground page.
+  let foreground: Parameters<typeof api.spaceMounts.reading> | undefined
+  vi.mocked(api.spaceMounts.reading).mockImplementation(async (...args) => {
+    const reader = await f.main.api.reading(...args)
+    const call = reader.call.bind(reader)
+    reader.call = (method, input, signal) => {
+      if (method === 'conversationRead' && 'input' in input && !('background' in input.input && input.input.background)) foreground = args
+      return call(method, input, signal)
+    }
+    return reader
+  })
   const owner = originalSourceInputOwnerKey(f.d.owner.runtimeId, SID), draft = 'Original Source conversation draft remains unsent'
   const effects = [f.b, f.d].flatMap(source => (['createAgent', 'resumeAgent', 'restartAgent', 'reopenAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt'] as const).map(method => vi.spyOn(source.core, method)))
   const spatial = await f.b.spatial.read()
@@ -1232,8 +1332,9 @@ it.each([false, true])('the selected original workface reads its real conversati
   expect(useAppStore.getState().agentComposerDrafts[owner]).toBe(draft)
   // A later reader observation failure keeps already accepted original records
   // visible and gives an explicit retry, independent of Native recovery.
-  const originalReader = vi.mocked(api.spaceMounts.reading).mock.calls.filter(([target]) =>
-    target.target.runtimeId === f.d.owner.runtimeId && target.target.agentSessionId === SID).at(-1)!
+  await vi.waitFor(() => expect(foreground?.[2]?.aborted).toBe(false))
+  const originalReader = foreground!
+  expect(originalReader[0].target).toMatchObject({ runtimeId: f.d.owner.runtimeId, agentSessionId: SID })
   await act(async () => originalReader[1]({ type: 'observation-error', error: { code: 'SOURCE_OBSERVATION_UNAVAILABLE', message: 'The original reading connection is temporarily unavailable.' } }))
   expect(reading()).toBe(body)
   expect(reading()!.textContent).toContain(foreignRecap)
@@ -1726,7 +1827,8 @@ it('cancels an in-flight original reading when a later key supersedes record nav
   await act(async () => row.click())
   const message = document.querySelector('.recent-focus__message-body')!
   const before = message.textContent
-  await appendFollowingMessages(f, 160)
+  // Force an actual remote read even when multiple pages arrive before the click.
+  await appendFollowingMessages(f, CONVERSATION_MAX_WINDOW_RECORDS + 1)
   let release!: () => void, delivered!: () => void, readSignal: AbortSignal | undefined
   const pending = new Promise<void>(resolve => { release = resolve })
   const finished = new Promise<void>(resolve => { delivered = resolve })
@@ -1884,7 +1986,9 @@ it('the original Source preview reads its own image without touching the same-SI
   await act(async () => access().refresh())
   await vi.waitFor(async () => {
     await act(async () => {})
-    expect(access().conversationPort).toBeUndefined()
+    expect(access().conversationPort).not.toBe(first)
+    expect(access().issue).toContain('Reader disconnected')
+    expect(original).toHaveBeenCalledTimes(1)
     expect(body()).toBe(content)
     expect(body()?.textContent).toContain('原远端自己的输入')
     expect(body()?.querySelector('img')).toBeNull()
@@ -2010,10 +2114,15 @@ it('publishes the visible recap and its next update without waiting for the orig
     await appendFollowingMessages(f, 2)
     await act(async () => notify({ ...ref, kind: 'invalidated', sourceHostId: handle.sourceHostId, source: handle.scope.sources[0]! }))
     await vi.waitFor(() => expect(recap()).toContain('Following message 1'))
+    const reading = vi.mocked(api.spaceMounts.reading)
+    expect(reading).toHaveBeenCalledOnce()
+    await query('no_matching_context')
+    await vi.waitFor(() => expect(reading.mock.calls[0]![2]?.aborted).toBe(true))
   } finally { held.resolve() }
   await dom.render(null)
+  await vi.waitFor(() => expect(f.d.core['conversationReadState']['views'].size).toBe(0))
   const returned = await Promise.all(releases.mock.results.map(result => result.value))
   expect(new Set(returned.map(result => result.viewId)).size).toBe(returned.length)
+  expect(returned.length).toBeGreaterThan(0)
   expect(returned.every(result => result.released)).toBe(true)
-  expect(f.d.core['conversationReadState']['views'].size).toBe(0)
 })
