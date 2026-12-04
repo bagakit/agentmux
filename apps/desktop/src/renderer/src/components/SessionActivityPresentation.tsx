@@ -115,7 +115,7 @@ export function SessionActivityPresentation({ target, regionId, sourceKey, sessi
       <section ref={surfaceRef} className="agent-surface" data-agent-surface-mode="activity"
         data-session-presentation={hostId} aria-hidden={!visible} inert={!visible}>
         {header ?? <AgentRegionHeader name={name} executorLabel={executorLabel} sessionId={sessionId} sessionKind="agent" executionHost={executionHost}
-          regionId={regionId} readOnly={readOnly} onHistory={undefined} {...(target.headerPortalTargetId ? { portalTargetId: target.headerPortalTargetId } : {})} />}
+          regionId={regionId} visible={visible} readOnly={readOnly} onHistory={undefined} {...(target.headerPortalTargetId ? { portalTargetId: target.headerPortalTargetId } : {})} />}
         {takeoverSurface}
         <div className="agent-body" data-observation-surface="workflow">
           {!eligible ? recovery ?? <div role="status" className="workbench-restore-notice">Activity is retained here. Live Terminal and recovery remain in the original Session work surface.</div> : null}

@@ -38,13 +38,15 @@ function createRegionHeaderCleanup(host: HTMLDivElement | null, surface: HTMLEle
 }
 
 /** SessionPane owns identity/reading; layout and address actions arrive already bound to the Region. */
-export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind, executionHost, regionId, readOnly, onHistory, onTakeOver, onPromotion, onLearn, onDerived, onRefreshObservation, refreshing = false, portalTargetId = null, resultReview, recordDetails, nativeSession, currentConversationActions, forkAction, deriveControl }: {
+export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind, executionHost, regionId, visible = true, readOnly, onHistory, onTakeOver, onPromotion, onLearn, onDerived, onRefreshObservation, refreshing = false, portalTargetId = null, resultReview, recordDetails, nativeSession, currentConversationActions, forkAction, deriveControl }: {
   name: string
   executorLabel: string
   sessionId: string
   sessionKind: 'agent' | 'terminal'
   executionHost: RegionExecutionHost
   regionId: string | undefined
+  /** A parked Tab can still be active in its document. Observe only this visible occurrence. */
+  visible?: boolean
   readOnly: boolean
   onHistory: ((trigger?: HTMLButtonElement) => void) | undefined
   onTakeOver?: ((trigger?: HTMLButtonElement) => void) | undefined
@@ -182,7 +184,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
         agentSessionId={connectorSession.control.agentSessionId} active={active && selectedRegion} compact /> : null}
     {recordDetails}
     {resultReview}
-    {!readOnly && connectorSession?.kind === 'agent' ? <AgentConnections session={connectorSession} regionId={regionId} visible={active} /> : null}
+    {!readOnly && connectorSession?.kind === 'agent' ? <AgentConnections session={connectorSession} regionId={regionId} visible={visible} /> : null}
     {sessionKind === 'agent' && nativeSession ? <RegionCurrentDemand agentSessionId={nativeSession.control.agentSessionId} hostId={nativeSession.control.hostId} /> : null}
     <DropdownMenu.Root open={menuObservation.moreOpen ?? localMenuOpen} onOpenChange={changeMenu}>
       <DropdownMenu.Trigger ref={moreTrigger} className="agent-region-header__more"

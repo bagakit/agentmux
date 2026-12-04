@@ -1077,12 +1077,12 @@ export function SessionPane({
     fallbackLabel: recoveryCandidate?.label ?? nameMetadata?.label ?? 'Agent · name unconfirmed',
     providerLabel: connectingExecutor?.label ?? (nameMetadata ? agentProviderLabel(nameMetadata.providerId) : 'Agent') })),
     executorLabel = agentInputExecutor ?? connectingExecutor?.label ?? 'Executor unknown', origin = mailboxOrigin,
-    portalTargetId = headerPortalTargetId, displayId = null, onHistory, resultReview }: {
-    name?: string; executorLabel?: string; origin?: OpenHttpLinkOrigin; portalTargetId?: string | null
+    portalTargetId = headerPortalTargetId, displayId = null, headerVisible = visible, onHistory, resultReview }: {
+    name?: string; executorLabel?: string; origin?: OpenHttpLinkOrigin; portalTargetId?: string | null; headerVisible?: boolean
     displayId?: string | null; onHistory?: ((trigger?: HTMLButtonElement) => void) | undefined; resultReview?: ReactNode
   } = {}) =>
     <AgentRegionHeader name={name} executorLabel={surfaceKind === 'terminal' ? 'Shell' : executorLabel}
-      sessionId={sessionId} sessionKind={surfaceKind} executionHost={preSnapshotHost} deriveControl={agentControl}
+      sessionId={sessionId} sessionKind={surfaceKind} executionHost={preSnapshotHost} deriveControl={agentControl} visible={headerVisible}
       regionId={origin.regionId} readOnly={readOnly} portalTargetId={portalTargetId} onHistory={onHistory} onTakeOver={retainedHistory?.state === 'deleted' ? undefined : takeOverAt(origin, displayId)}
       onPromotion={openDerivedAt(origin, displayId)?.bind(null, 'mote-promotion')}
       onLearn={retainedHistory?.state === 'deleted' || !takeoverOriginal?.hostId ? undefined : openDerivedAt(origin, displayId)?.bind(null, 'pass-on-experience')} onDerived={retainedHistory?.state === 'deleted' ? undefined : openDerivedAt(origin, displayId)}
@@ -1096,7 +1096,7 @@ export function SessionPane({
       } : undefined} />
   const presentationHeader = (target: WorkbenchViewTarget, history = false) => {
     const displayId = workbenchSessionStageHostId(target, linkOrigin.regionId!)
-    return sessionHeader({ origin: presentationOrigin(target), portalTargetId: target.headerPortalTargetId ?? null, displayId,
+    return sessionHeader({ origin: presentationOrigin(target), portalTargetId: target.headerPortalTargetId ?? null, displayId, headerVisible: target.visible !== false,
       onHistory: history && presentationHistory?.displayId !== displayId
         ? trigger => setPresentationHistory({ displayId, trigger: trigger ?? null }) : undefined })
   }
