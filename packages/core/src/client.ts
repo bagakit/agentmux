@@ -9134,8 +9134,9 @@ export class AgentMuxClient {
     }
     const assertCurrent = async () => {
       const recipient = await this.authorizeAgentCaller(caller.capability, caller.agentSessionId)
-      if (!sameRun(recipient.run, intent.key.expectedRun) && !this.canResumeInput(intent, recipient, true)) throw new AgentMuxError(
-        'Recipient continuation requires the original Run or its confirmed semantic recovery. Retain and inspect the original input.', 'STALE_AGENT_SESSION')
+      if (!sameRun(recipient.run, intent.key.expectedRun) &&
+          (intent.admissionIntent.kind !== 'manual-actor' || !this.canResumeInput(intent, recipient, true))) throw new AgentMuxError(
+        'Recipient continuation on a recovered Run requires an original manual input and confirmed semantic recovery. Inspect the saved request with its original owner.', 'STALE_AGENT_SESSION')
     }
     await assertCurrent()
     return assertCurrent
@@ -9160,6 +9161,8 @@ export class AgentMuxClient {
     const original = await this.inputWaitingMessage(saved.intent)
     const recipientContinuation = await this.inputRecipientContinuation(saved.intent, original, caller)
     if (!recipientContinuation) await this.assertInputWaitingAuthor(original, caller)
+    if (ref.waitGeneration > saved.control.ref.waitGeneration) throw new AgentMuxError(
+      'This waiting generation has not been issued. Inspect the original input for its current reference.', 'AGENT_INPUT_WAIT_GENERATION_STALE')
     if (!isDeepStrictEqual(ref, saved.control.ref)) return (await this.inspectAgentInput({ key: ref.key }))!
     const prior = await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control))
     const refused = prior && agentInputSubmissionStatus(saved.control, prior) === 'not-applied'
