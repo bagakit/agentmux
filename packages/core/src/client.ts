@@ -6973,7 +6973,11 @@ export class AgentMuxClient {
     const sessionId = participant?.participantSessionId ?? caller?.agentSessionId
     return this.messageQueue.readDispatch({ sourceMessageId: input.sourceMessageId,
       ...(sessionId ? { callerAgentSessionId: sessionId } : {}) }, async source => {
-      if (caller) await this.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
+      // Each journal check needs a fresh durable binding, without a public Session projection.
+      if (caller) {
+        const current = this.requireLocalMetadata(caller.agentSessionId, await this.readSessionObservationMetadata(caller.agentSessionId))
+        this.resolveMessageAuthor(caller.capability, caller.agentSessionId, current)
+      }
       if (sessionId && !await this.localMessageParticipant(source, sessionId)) throw new AgentMuxError('Only an original Runtime-qualified participant can read this Dispatch.', 'DISPATCH_PARTICIPANT_MISMATCH')
     }, messages => this.dispatchIdentityDiagnostics(messages))
   }
