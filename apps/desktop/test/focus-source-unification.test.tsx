@@ -1502,6 +1502,88 @@ function originalReadingBounds() {
   })
 }
 
+it.each([false, true])('pauses observation without losing the original reading position (selection %s)', async withSelection => {
+  const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, unobservedRun: true })
+  await f.settle(2)
+  const owner = originalSourceInputOwnerKey(f.d.owner.runtimeId, SID)
+  await act(async () => {
+    useAppStore.getState().setAgentComposerDraft(owner, 'Unsent input')
+    useAppStore.getState().setViewMode(owner, 'terminal', { focus: false })
+  })
+  const row = await openOriginalRecord()
+  const ref = JSON.parse(row.dataset.conversationItemRef!)
+  await act(async () => row.click())
+  await appendFollowingMessages(f, 320)
+  const feed = () => dom.container.querySelector<HTMLElement>('.global-session-workspace .activity-feed')!
+  const selection = window.getSelection()!
+  const box = originalReadingBounds()
+  const observed = () => inspectConversationConsumers({ hostId: 'local', agentSessionId: SID, records: [ref] })
+    .consumers.find(entry => entry.location.regionId === f.admitted.address.regionId)
+  const calls: string[] = []
+  let reader: AbortSignal | undefined
+  vi.mocked(api.spaceMounts.reading).mockImplementation(async (...args) => {
+    const surface = await f.main.api.reading(...args)
+    const call = surface.call.bind(surface)
+    surface.call = (method, input, signal) => {
+      if (method === 'conversationRead' && 'input' in input && 'record' in input.input && input.input.record)
+        reader = args[2]
+      if (reader && reader === args[2]) calls.push(method)
+      return call(method, input, signal)
+    }
+    return surface
+  })
+  try {
+    await act(async () => document.querySelector<HTMLButtonElement>('.recent-focus__navigation button')!.click())
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(feed()?.querySelector('[data-message-located]')).toBeTruthy()
+      expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+    }, { timeout: 6000 })
+    const body = feed(), located = body.querySelector<HTMLElement>('[data-message-located]')!
+    expect(JSON.parse(located.dataset.conversationItemRef!)).toEqual(ref)
+    expect(located.textContent).toContain('原远端自己的输入')
+    ;(document.activeElement as HTMLElement)?.blur()
+    selection.removeAllRanges()
+    if (withSelection) {
+      const range = document.createRange()
+      range.selectNodeContents(located.querySelector('.log-turn__body')!)
+      selection.addRange(range)
+      document.dispatchEvent(new Event('selectionchange'))
+    }
+    const text = selection.toString(), origin = selection.anchorNode
+    if (withSelection) expect(text).toContain('原远端自己的输入')
+    const windowId = observed()?.accepted?.id
+    expect(windowId).toBeTruthy()
+    for (let turn = 0; turn < 3; turn++) {
+      calls.length = 0
+      await act(async () => useAppStore.setState({ mainSurface: 'board' }))
+      expect(reader?.aborted).toBe(false)
+      expect(calls).toEqual(['conversationUnwatch'])
+      expect(observed()).toMatchObject({ watch: { bound: false }, inFlight: false, accepted: { id: windowId } })
+      await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
+      await vi.waitFor(async () => {
+        await act(async () => {})
+        expect(observed()).toMatchObject({
+          watch: { bound: true, windowId }, inFlight: false,
+          accepted: { id: windowId, membership: [{ record: ref, present: true }] }
+        })
+      }, { timeout: 4000 })
+      expect(calls).not.toContain('conversationRead')
+      expect(feed()).toBe(body)
+      expect(located.isConnected).toBe(true)
+      expect(selection.toString()).toBe(text)
+      expect(selection.anchorNode).toBe(origin)
+    }
+    await act(async () => { selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
+    expect(located.isConnected).toBe(true)
+    expect(body.textContent).toContain('原远端自己的输入')
+    expect(dom.draft(owner)).toBe('Unsent input')
+    expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+    await dom.render(null)
+    expect(reader?.aborted).toBe(true)
+  } finally { box.mockRestore(); selection.removeAllRanges() }
+}, 20000)
+
 it('does not pick a position for the original record while several occurrences are possible', async () => {
   const f = await fixture({ foreign: true, multiple: true })
   await f.settle(2)
@@ -1523,6 +1605,10 @@ it('reconnects original reading after the previous reader was released without r
   const owner = originalSourceInputOwnerKey(f.d.owner.runtimeId, SID)
   const stale: string[] = [], active: string[] = []
   let release!: () => void, held = false, acquisitions = 0, disposed = 0
+  let foreground: AbortSignal | undefined
+  const releases = vi.spyOn(f.d.core, 'releaseConversationView')
+  const observed = () => inspectConversationConsumers({ hostId: 'local', agentSessionId: SID, records: [] })
+    .consumers.find(entry => entry.location.regionId === f.admitted.address.regionId)
   const pending = new Promise<void>(resolve => { release = resolve })
   cleanup.push(release)
   vi.mocked(api.spaceMounts.reading).mockImplementation(async (...args) => {
@@ -1532,10 +1618,9 @@ it('reconnects original reading after the previous reader was released without r
     const signal = args[2]
     signal?.addEventListener('abort', () => { disposed++ }, { once: true })
     surface.call = (method, input, signalForRead) => {
-      if (method === 'conversationRead' || method === 'conversationWatch' || method === 'conversationChanges') {
-        if (signal?.aborted) stale.push(method)
-        else active.push(method)
-      }
+      if (method === 'conversationRead' && 'input' in input && 'processDetails' in input.input && input.input.processDetails === 'outline') foreground = signal
+      if (signal?.aborted) stale.push(method)
+      else if (signal && foreground === signal) active.push(method)
       return call(method, input, signalForRead)
     }
     return surface
@@ -1548,9 +1633,37 @@ it('reconnects original reading after the previous reader was released without r
   const feed = () => dom.container.querySelector<HTMLElement>('.global-session-workspace .activity-feed')
   await vi.waitFor(async () => { await act(async () => {}); expect(feed()?.textContent).toContain(foreignRecap) })
   const body = feed()!
+  // The latest page can still contain a selection. Stop observing until the user returns.
+  const selection = window.getSelection()!
+  const range = document.createRange()
+  const selected = [...body.querySelectorAll<HTMLElement>('.log-turn__body')].find(node => node.textContent?.includes(foreignRecap))!
+  expect(selected).toBeTruthy()
+  range.selectNodeContents(selected)
+  await act(async () => { selection.removeAllRanges(); selection.addRange(range); document.dispatchEvent(new Event('selectionchange')) })
+  expect(selection.toString()).toContain(foreignRecap)
+  expect(foreground?.aborted).toBe(false)
+  const beforePark = disposed
+  const originalView = observed()?.accepted?.id
+  expect(originalView).toBeTruthy()
+  const released = () => releases.mock.settledResults.filter(result => result.type === 'fulfilled' && result.value.viewId === originalView)
+  active.length = 0
+  try {
+    await act(async () => useAppStore.setState({ mainSurface: 'board' }))
+    expect(disposed).toBe(beforePark)
+    await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
+    await vi.waitFor(async () => { await act(async () => {}); expect(active).toContain('conversationWatch') })
+    expect(active).not.toContain('conversationRead')
+    expect(feed()).toBe(body)
+    expect(selection.anchorNode).toBe(selected)
+    expect(selection.toString()).toContain(foreignRecap)
+  } finally {
+    await act(async () => { selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
+  }
   const prior = disposed
+  expect(released()).toHaveLength(0)
   await act(async () => useAppStore.setState({ mainSurface: 'board' }))
   expect(disposed).toBeGreaterThan(prior)
+  await vi.waitFor(() => expect(released()).toHaveLength(1))
   active.length = 0
   held = true
   await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
@@ -1560,12 +1673,18 @@ it('reconnects original reading after the previous reader was released without r
   expect(body.textContent).toContain(foreignRecap)
   expect(active).toEqual([])
   await act(async () => release())
-  await vi.waitFor(async () => { await act(async () => {}); expect(active).toContain('conversationWatch') })
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(active).toContain('conversationWatch')
+    expect(observed()).toMatchObject({ watch: { bound: true, closed: false } })
+    expect(observed()?.accepted?.id).not.toBe(originalView)
+  })
   expect(stale).toEqual([])
   expect(feed()).toBe(body)
   expect(body.textContent).toContain(foreignRecap)
   expect(dom.draft(owner)).toBe('Unsent work')
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+  expect(released()).toHaveLength(1)
 })
 
 it('cancels an in-flight original reading when a later key supersedes record navigation', async () => {
@@ -1581,10 +1700,7 @@ it('cancels an in-flight original reading when a later key supersedes record nav
   await act(async () => row.click())
   const message = document.querySelector('.recent-focus__message-body')!
   const before = message.textContent
-  const later = Array.from({ length: 160 }, (_, i) => JSON.stringify({ type: 'response_item', timestamp: new Date(f.session.updatedAt + i).toISOString(),
-    payload: { type: 'message', id: 'following-' + i, role: i % 2 ? 'assistant' : 'user',
-      content: [{ type: i % 2 ? 'output_text' : 'input_text', text: 'Following message ' + i }] } }))
-  await writeFile(join(f.owner.root, 'original-native.jsonl'), later.join('\n') + '\n', { flag: 'a' })
+  await appendFollowingMessages(f, 160)
   let release!: () => void, delivered!: () => void, readSignal: AbortSignal | undefined
   const pending = new Promise<void>(resolve => { release = resolve })
   const finished = new Promise<void>(resolve => { delivered = resolve })
@@ -1695,10 +1811,7 @@ it.each([false, true])('returns the original Source preview to its exact record 
   const body = document.querySelector('.recent-focus__message-body')
   expect(body?.textContent).toContain('原远端自己的输入')
   const back = Array.from(body!.closest('[role="dialog"]')!.querySelectorAll('button')).find(button => button.textContent === 'Return to Context')!
-  const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const height = this.classList.contains('activity-feed') ? 300 : 20
-    return { x: 0, y: 0, top: 0, left: 0, right: 600, bottom: height, width: 600, height, toJSON() {} }
-  })
+  const box = originalReadingBounds()
   try {
     await act(async () => back.click())
     expect(f.navigate).not.toHaveBeenCalled()
