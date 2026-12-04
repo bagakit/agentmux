@@ -66,6 +66,9 @@ export function SessionActivityPresentation({ target, regionId, sourceKey, sessi
   const noteRef = useRef<ConversationAnnotationNoteHandle>(null)
   const historyActions = useRef({ onCloseHistory, selectRegion })
   historyActions.current = { onCloseHistory, selectRegion }
+  // A foreground status update must not republish the same placement to the parked editor.
+  const stageReference = useMemo(() => ({ ...reference, regionId }), [reference, regionId])
+  const selectStage = useCallback(() => historyActions.current.selectRegion(), [])
   const closeHistory = useCallback(() => {
     const document = surfaceRef.current?.ownerDocument
     const closingFocus = document?.activeElement
@@ -106,8 +109,8 @@ export function SessionActivityPresentation({ target, regionId, sourceKey, sessi
   const content = presented.current.content && <ActivityView {...presented.current.content}
     activitySemantic={activity?.activitySemantic ?? 'unknown'} revealRequest={activity?.revealRequest ?? null} />
   return <StableWorkbenchView kind="region" homeId={`${hostId}:parked`} targetId={hostId}
-    active={target.active} visible={visible} surface={target.surface} moteInputIntent={target.moteInputIntent} moteContextKey={target.moteContextKey} retainedRegionId={regionId} reference={{ ...reference, regionId }}
-    onSelectRegion={() => selectRegion()}>
+    active={target.active} visible={visible} surface={target.surface} moteInputIntent={target.moteInputIntent} moteContextKey={target.moteContextKey} retainedRegionId={regionId} reference={stageReference}
+    onSelectRegion={selectStage}>
     {renderFrame(<LoadedConversationProseScope><ConversationProcessSurface><SessionRegionHost arrangement="columns" className="workbench-session-region-host">
       <section ref={surfaceRef} className="agent-surface" data-agent-surface-mode="activity"
         data-session-presentation={hostId} aria-hidden={!visible} inert={!visible}>
