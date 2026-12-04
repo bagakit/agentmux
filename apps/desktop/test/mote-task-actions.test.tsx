@@ -15,6 +15,7 @@ import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingClose } fro
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 
 const dom = composerDOM()
@@ -163,14 +164,45 @@ it('queued and unknown receipts survive a portal closing, including a later queu
   } finally { await dom.render(null); host.remove() }
 })
 
+it('a fresh Focus handoff to an ended Main uses the original thread with its selection intact', async () => {
+  const focusTask = { scope: { kind: 'selection' as const },
+    selection: { kind: 'members' as const, references: [{ hostId: 'local', contextId: 'original-member' }] } }
+  const items = [{ id: 'organize', label: 'Organize', createTask: async () => ({ prompt: 'Review this task.', focusTask }) }]
+  useAppStore.setState(state => ({ sendQueuedAgentSteer, sessions: state.sessions.map(session =>
+    session.id === 'main-ui' && session.kind === 'agent' ? { ...session, processState: 'exited' as const } : session) }))
+  await initializeSpatialControlFixture([leader, other])
+  const thread = vi.spyOn(api.moteDialogue, 'submitInput').mockResolvedValue({ input: null, route: null, record: null })
+  const recover = vi.spyOn(api.sessions, 'recover')
+  await dom.render(<MoteTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
+  await click('Organize')
+  await vi.waitFor(() => expect(thread).toHaveBeenCalledExactlyOnceWith({ target: moteConnectionTarget(scope, {}),
+    thread: { operationId: queue()[0]!.operationId, prompt: 'Review this task.', focusTask } }))
+  await click('Organize')
+  expect(thread).toHaveBeenCalledOnce()
+  expect(recover).not.toHaveBeenCalled()
+})
+
 it('a missing native resume target reports the exact retained Focus task and opens its original conversation', async () => {
   const reason = 'This Agent Session has no verified Provider handle for native resume.'
   const focusTask = { scope: { kind: 'project' as const, hostId: 'local', projectSpaceId: 'original-project' },
     selection: { kind: 'members' as const, references: [{ hostId: 'local', contextId: 'original-member' }] } }
   const items = [{ id: 'organize', label: 'Organize', createTask: async () => ({ prompt: 'Organize the original group.', focusTask }) }]
-  useAppStore.setState(state => ({ sendQueuedAgentSteer, sessions: state.sessions.map(session =>
+  // A fresh Main question now belongs to the thread. Only a previously bound
+  // recovery intent still goes through the original Session recovery owner.
+  useAppStore.setState(state => ({ sessions: state.sessions.map(session =>
     session.id === 'main-ui' && session.kind === 'agent' ? { ...session, processState: 'exited' as const } : session) }))
+  await initializeSpatialControlFixture([leader, other])
+  const control = useAppStore.getState().sessions.find(session => session.id === 'main-ui')!.control
+  if (control.kind !== 'agent') throw new Error('Expected the original Main')
+  useAppStore.setState({ sendQueuedAgentSteer(sessionId, operationId) {
+    useAppStore.setState(state => ({ agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: queue().map(entry => ({
+      ...entry, resumeInputIntent: { control, input: { submissionId: operationId, prompt: entry.text, authorHuman: true,
+        sourceChannel: 'message-tool' as const, ...(entry.agentMuxNote ? { agentMuxNote: entry.agentMuxNote } : {}) } }
+    })) } }))
+    return sendQueuedAgentSteer(sessionId, operationId)
+  } })
   const recover = vi.spyOn(api.sessions, 'recover').mockImplementation(async (control, _path, operationId, request) => {
+    if (!operationId) throw new Error('Expected original task operation')
     expect(control).toMatchObject({ kind: 'agent', hostId: reference.hostId, agentSessionId: reference.sessionId })
     expect(request?.focusTask).toEqual(focusTask)
     const input = request!.input!, evidence = { kind: 'run-ended' as const, state: 'exited' as const, observedAt: 2 }
@@ -178,11 +210,12 @@ it('a missing native resume target reports the exact retained Focus task and ope
     return { ...unavailable, continuity: { ...unavailable, operationId, trigger: 'input', policy: DEFAULT_AGENT_CONTINUITY_POLICY, admittedAt: 1, observedAt: 2, rechecks: 0,
       launchInput: { input, prompt: input.prompt, digest: 'original-content', message: { userContent: input.prompt, authorHuman: true, sourceChannel: 'message-tool' },
         delivery: 'launch', lifecycleOperationId: operationId, state: 'prepared' } },
-      inputFailure: { code: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED', message: reason } }
+      inputFailure: { name: 'AgentMuxError', code: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED', message: reason } } as const
   })
   await dom.render(<MoteTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
   await click('Organize')
-  await vi.waitFor(() => expect(dom.container.textContent).toContain('Task kept in the original conversation. It was not sent.'))
+  await act(async () => { await vi.waitFor(() => expect(queue()[0]?.errorCode).toBe('AGENT_NATIVE_IDENTITY_UNCONFIRMED')) })
+  expect(dom.container.textContent).toContain('Task kept in the original conversation. It was not sent.')
   expect(dom.container.textContent).toContain(reason)
   expect(queue()).toMatchObject([{ operationId: recover.mock.calls[0]![2], text: 'Organize the original group.', focusTask,
     awaitingExplicitSend: true, errorCode: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED' }])
@@ -211,19 +244,21 @@ it('a missing Main keeps the exact Mote draft and does not replay it when the Ma
 })
 
 it('prepared New Agent tasks reopen the original caller receipt and do not prepare a second Launcher', async () => {
-  const items = actions(), onTask = vi.fn(), onOpen = vi.fn()
-  await dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: 'project', onTask, onOpen }} />)
+  const items = actions(), onOpen = vi.fn()
+  const onTask = vi.fn((prompt: string) => ({ kind: 'prepared' as const, open: () => onOpen(prompt) }))
+  await dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: 'project', onTask }} />)
   await choose('New Agent'); await click('Organize'); await click('Analyze'); await click('Organize')
   expect(onTask).toHaveBeenCalledTimes(2); expect(onOpen).toHaveBeenCalledExactlyOnceWith(onTask.mock.calls[0]![0])
   expect(onOpen.mock.calls[0]![0]).not.toBe(onTask.mock.calls[1]![0])
   expect(dom.container.textContent).toContain('Task prepared in the original Launcher')
 })
 
-it('an unknown New Agent preparation preserves its prompt and opens its original receipt without repeating preparation', async () => {
-  const items = actions(), onTask = vi.fn().mockRejectedValue(new Error('Original Launcher preparation unconfirmed')), onOpen = vi.fn()
-  await dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: 'project', onTask, onOpen }} />)
+it('an unknown New Agent preparation keeps its prompt without inventing an open receipt or repeating preparation', async () => {
+  const items = actions(), onTask = vi.fn(() => { throw new Error('Original Launcher preparation unconfirmed') })
+  await dom.render(<MoteTaskAction scopeKey="group" actions={items} orientation="vertical" newAgent={{ key: 'project', onTask }} />)
   await choose('New Agent'); await click('Learn'); await click('Learn')
-  expect(onTask).toHaveBeenCalledOnce(); expect(onOpen).toHaveBeenCalledExactlyOnceWith(onTask.mock.calls[0]![0])
+  expect(onTask).toHaveBeenCalledOnce()
+  expect(dom.container.querySelector<HTMLButtonElement>('[data-mote-task-action-id="Learn"]')!.disabled).toBe(true)
   expect(dom.container.textContent).toContain('Original Launcher preparation unconfirmed')
   expect(dom.container.textContent).toContain('Learn:')
   expect(api.moteDialogue.read).not.toHaveBeenCalled(); expect(queue()).toEqual([])

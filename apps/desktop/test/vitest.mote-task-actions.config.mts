@@ -6,7 +6,7 @@ import base from './vitest.focus-project-appearance.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
   'shared-action-receipt': ['components/MoteTaskAction.tsx', 'JSON.stringify([ownerKey, action.id])', 'JSON.stringify([ownerKey])'],
-  'late-mote-admission': ['components/MoteTaskAction.tsx', 'rootPath }, create, current, failure =>', 'rootPath }, create, () => true, failure =>'],
+  'late-mote-admission': ['components/MoteTaskAction.tsx', 'rootPath }, create, current, rejected', 'rootPath }, create, () => true, rejected'],
   'drop-recovery-reason': ['lib/mote-task-handoff.ts', 'reason: suffix && message.endsWith(suffix) ? message.slice(0, -suffix.length) : message', "reason: ''"],
   'late-new-agent': ['components/MoteTaskAction.tsx', 'if (!current()) return', 'if (false) return'],
   'detached-chooser': ['components/MoteTaskAction.tsx', '{...(portalContainer ? { menuContainer: portalContainer } : {})}', ''],

@@ -5,6 +5,9 @@ import { resolve, relative } from 'node:path'
 import base from './vitest.focus-project-appearance.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
+  'switch-existing-agent': ['renderer/src/lib/mote-task-handoff.ts', 'session.control.agentSessionId !== reference.sessionId', 'false'],
+  'native-answer': ['renderer/src/store.ts', 'if (options?.focusTask && !options.moteMain)', 'if (false)'],
+  'scan-closed-picker': ['renderer/src/components/FocusTaskAgentField.tsx', 'open ? state.sessions : null', 'state.sessions'],
   'no-task': ['renderer/src/lib/focus-group-task.ts', "if (kind !== 'learn') return getAmuxProtocolTemplate('focus-task', kind)", "if (kind !== 'learn') return 'Read the original Focus selection.'"],
   'wrong-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId)', 'openFocusGroupAgentLauncher(useAppStore.getState().config!.workspaces.find(p => p.id === useAppStore.getState().activeWorkspaceId)!, prompt, current, focusTask, executorId)'],
   'include-unselected': ['renderer/src/components/FocusGroupDiscussion.tsx', 'selection?.size ? lane.contextRefs.filter(reference => selection.has(focusContextIdentityKey(reference.hostId, reference.id))) : lane.contextRefs', 'lane.contextRefs'],

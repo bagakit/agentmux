@@ -15,6 +15,7 @@
     "browser-release-routing": "apps/desktop/test/browser-resource-release-routing.test.ts",
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
     "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs",
+    "focus-derive-recipient": "apps/desktop/test/focus-group-discussion.test.tsx",
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
     "focus-history-window": "apps/desktop/test/focus-history-search.test.tsx",
     "focus-agent-navigation": "apps/desktop/test/focus-agent-navigation.test.tsx",
@@ -281,6 +282,7 @@
       "mote-check-receipt",
       "mote-profile-entry",
       "focus-consumer-cost",
+      "focus-derive-recipient",
       "focus-history-window",
       "focus-agent-navigation",
       "focus-fork-receipt",
@@ -422,6 +424,7 @@
       "focus-agent-navigation",
       "focus-relation-terminal-capture",
       "focus-task-and-resume-presentation",
+      "focus-derive-recipient",
       "focus-resume-cards-and-list-capture",
       "focus-ticket-reading",
       "mote-quick-settings",
@@ -638,5 +641,5 @@
       "member-reader-release"
     ]
   },
-  "revision": "c79ffbf3ade4885729e3bc718ec2f34d4b33121cb1a0d9b8f7e53f21ed30a207"
+  "revision": "06294225453602d09ca2e29cd3c036eea57f36e4ca94434b023f4dffa1a9add6"
 }

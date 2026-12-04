@@ -30,6 +30,7 @@ import { requestPmoTeamsTopicFloatingClose } from '../src/renderer/src/lib/pmo-t
 
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
 vi.mock('../src/renderer/src/components/RecentFocusTimeline', () => ({ RecentFocusTimeline: () => null }))
+const sendQueuedAgentSteer = useAppStore.getState().sendQueuedAgentSteer
 const dom = composerDOM(), project = composerConfig.workspaces[0]!
 const other = { ...project, id: 'other-project', name: 'Other project', path: project.path + '/other' }
 const mote = { ...moteTopic(PMO_TEAMS_TOPIC_ID, 'Troubleshooting partner', true), kind: 'mote' as const }
@@ -122,10 +123,10 @@ it('opens a project preview on demand and returns to the same action without del
   expect(useAppStore.getState().agentSteerQueues).toEqual({})
 })
 
-async function chooseNewAgent() {
+async function chooseRecipient(label = '新 Agent') {
   const chooser = document.querySelector<HTMLElement>('[aria-label^="Choose recipient:"]')!
   await act(async () => chooser.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('新 Agent'))
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes(label))
   expect(item).toBeDefined(); await act(async () => item!.click())
 }
 
@@ -147,7 +148,7 @@ it('routes checked cards to the full cross-project Derive selection and keeps th
   expect(document.querySelector('[aria-label="Derive from 2 selected Agents"]')).toBeTruthy()
   expect(document.querySelector('[data-agent-session-id="first"][role="menu"]')).toBeNull()
   await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
-  expect(document.activeElement).toBe(first)
+  await vi.waitFor(() => expect(document.activeElement).toBe(first))
   await openMenu('second')
   expect(document.querySelector('[aria-label="Derive from 2 selected Agents"]')).toBeNull()
   expect(document.querySelector('[role="menu"]')?.textContent).toContain('Task second')
@@ -245,7 +246,7 @@ it('uses only checked sources in the opened project and delivers one applicable 
 
 it('New Agent prepares the exact non-active project Launcher with its own prompt and starts no Run', async () => {
   const before = useAppStore.getState(), launch = vi.spyOn(before, 'launchAgent')
-  await showGroup(); await chooseNewAgent()
+  await showGroup(); await chooseRecipient()
   const destination = document.querySelector('[aria-label="Launcher destination"]')
   expect(destination?.textContent).toContain(project.name)
   expect(destination?.textContent).toContain(project.path)
@@ -279,7 +280,7 @@ it('carries a derived Executor range with the original Focus task through Launch
     sourceCount: 'multiple' as const, allowedExecutorIds: ['codex'], executorId: 'codex' }
   await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, agentDerivedActions: { actions: [action] } } })))
   await showGroup()
-  await chooseNewAgent()
+  await chooseRecipient()
   await click('[data-mote-task-action-id="custom:restricted-review"]')
   const state = useAppStore.getState()
   const tab = Object.values(state.tabs).find(value => Object.values(value.regions).some(region => region.kind === 'launcher' &&
@@ -296,7 +297,7 @@ it('carries a derived Executor range with the original Focus task through Launch
 
 it('keeps the reference while editing and detaches it when replacing the Launcher draft', async () => {
   const before = useAppStore.getState()
-  await showGroup(); await chooseNewAgent()
+  await showGroup(); await chooseRecipient()
   await click('[data-mote-task-action-id="learn"]')
   const state = useAppStore.getState()
   const launcher = Object.values(state.tabs).find(tab => !before.tabs[tab.id])!
@@ -329,17 +330,17 @@ it('equal task bodies from different group scopes reopen their own original prep
   const first = lanes.find(lane => lane.projectId === project.id)!, second = lanes.find(lane => lane.projectId === other.id)!
   const host = document.createElement('div'); document.body.append(host)
   const render = async (lane: typeof first) => dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
-  await render(first); await chooseNewAgent(); await click('[data-mote-task-action-id="analyze"]')
+  await render(first); await chooseRecipient(); await click('[data-mote-task-action-id="analyze"]')
   const afterFirst = useAppStore.getState(), firstTab = Object.values(afterFirst.tabs).find(tab => !state.tabs[tab.id])!
   const firstPrompt = afterFirst.agentComposerDrafts[firstTab.layout.activeRegionId]
   expect(firstPrompt).toBe(getAmuxProtocolTemplate('focus-task', 'analyze'))
   expect(firstPrompt).toContain('哪种结果会让你换一个建议')
-  await render(second); await chooseNewAgent(); await click('[data-mote-task-action-id="analyze"]')
+  await render(second); await chooseRecipient(); await click('[data-mote-task-action-id="analyze"]')
   const afterSecond = useAppStore.getState(), secondTab = Object.values(afterSecond.tabs).find(tab => !afterFirst.tabs[tab.id])!
   expect(afterSecond.agentComposerDrafts[secondTab.layout.activeRegionId]).toBe(firstPrompt)
   expect(firstTab.workspaceId).toBe(project.id); expect(secondTab.workspaceId).toBe(other.id)
   const tabs = afterSecond.tabs
-  await render(first); await chooseNewAgent(); await click('[data-mote-task-action-id="analyze"]')
+  await render(first); await chooseRecipient(); await click('[data-mote-task-action-id="analyze"]')
   const reopened = useAppStore.getState()
   expect(reopened.tabs).toEqual(tabs)
   expect(reopened.activeWorkspaceId).toBe(project.id)
@@ -359,7 +360,7 @@ it('different actions with identical instructions in one group reopen their own 
   const lane = deriveFocusProjectLanes(contexts, config).find(lane => lane.projectId === project.id)!
   const host = document.createElement('div'); document.body.append(host)
   await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
-  await chooseNewAgent(); await click('[data-mote-task-action-id="custom:compare"]')
+  await chooseRecipient(); await click('[data-mote-task-action-id="custom:compare"]')
   const afterCompare = useAppStore.getState(), comparison = Object.values(afterCompare.tabs).find(tab => !before.tabs[tab.id])!
   await click('[data-mote-task-action-id="custom:audit"]')
   const afterAudit = useAppStore.getState(), audit = Object.values(afterAudit.tabs).find(tab => !afterCompare.tabs[tab.id])!
@@ -392,7 +393,7 @@ it('a Collection requires an explicit project and keeps New Agent selected after
   const collection = { ...lane, id: 'original-collection', projectId: '', name: 'Original Collection', collection: { categories: [], topics: [lane], confirmed: false } }
   const host = document.createElement('div'); document.body.append(host)
   await dom.render(<FocusGroupDiscussion lane={collection} contexts={contexts} active container={host} />)
-  await chooseNewAgent()
+  await chooseRecipient()
   expect(document.querySelector('[aria-label="Project for new Agent"]')?.textContent).toContain('Choose a project')
   await chooseField(document.querySelector<HTMLButtonElement>('[aria-label="Project for new Agent"]')!, focusGroupProjectKey(remote))
   expect(document.querySelector('[aria-label="Project for new Agent"]')?.textContent).toContain('Audit Remote')
@@ -433,7 +434,6 @@ it('task generation follows the canonical project Space identity across presenta
   expect(focusGroupTaskScopeKey(changed, workspaces)).not.toBe(original)
 })
 
-
 it('actual group membership changes supersede a pending consultation before original Main admission', async () => {
   let finish!: (page: MoteDialoguePage) => void
   vi.mocked(api.moteDialogue.read).mockImplementationOnce(input => new Promise(resolve => { finish = resolve }))
@@ -473,7 +473,7 @@ it('keeps the original Launcher target when its project directory changes while 
   const lane = deriveFocusProjectLanes(contexts, before.config).find(lane => lane.projectId === project.id)!
   const host = document.createElement('div'); document.body.append(host)
   await dom.render(<FocusGroupDiscussion lane={lane} contexts={contexts} active container={host} />)
-  await chooseNewAgent()
+  await chooseRecipient()
   const relocated = { ...project, path: project.path + '/later-config' }
   await act(async () => useAppStore.setState({ config: { ...before.config!, workspaces: before.config!.workspaces.map(workspace =>
     workspace.id === project.id ? relocated : workspace) } }))
@@ -524,4 +524,130 @@ it('a visited Derive menu skips the board directory when closed, and reads it on
   await render(true)
   expect(reads).toHaveBeenCalledTimes(2)
   host.remove()
+})
+
+const existingField = () => document.querySelector<HTMLButtonElement>('.focus-task-agent button[aria-label="Existing Agent"]')!
+it('sends a Focus task to the exact existing Agent through the conversation input owner, once', async () => {
+  const before = useAppStore.getState(), target = { ...composerSession('recipient'), label: 'Review', workspacePath: other.path }
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_control, _prompt, submissionId) => {
+    const key = { kind: 'prompt' as const, agentSessionId: target.id, expectedRun: target.control.run, submissionId }
+    const ref = { key, waitGeneration: 1 }
+    return { key, ref, persistence: 'confirmed', status: 'waiting', observation: 'rejoin-needed', admission: null,
+      control: { ref, state: 'enabled', at: 1, waiting: { phase: 'session', reason: 'native-session-starting', wake: 'session-restored' } } } as const
+  })
+  useAppStore.setState({ sessions: [...before.sessions, target], sendQueuedAgentSteer,
+    agentComposerDrafts: { ...before.agentComposerDrafts, recipient: 'Keep this draft' } })
+  await showGroup()
+  await chooseRecipient('已有 Agent')
+  expect(existingField()).toBeTruthy()
+  expect(document.querySelector<HTMLButtonElement>('[data-mote-task-action-id="learn"]')!.disabled).toBe(true)
+  await act(async () => existingField().click())
+  const options = [...document.querySelectorAll<HTMLElement>('.selection-field__menu [role=option]')]
+  expect(options.map(option => option.textContent).join()).not.toMatch(/core-first|core-second/)
+  const option = options.find(option => option.textContent?.includes('recipient'))
+  expect(option?.textContent).toContain('Review')
+  expect(document.querySelector('input[aria-label="Find existing agent"]')).toBeTruthy()
+  await act(async () => option!.click())
+  expect(useAppStore.getState().agentSteerQueues).toEqual({})
+  expect(useLauncherState.getState().moteTopicId).toBe(mote.id)
+  await click('[data-mote-task-action-id="learn"]')
+  const state = useAppStore.getState(), entry = state.agentSteerQueues.recipient![0]!
+  expect(entry.moteMain).toBeUndefined()
+  expect(entry.text).toBe(focusGroupTaskPrompt('learn', 'new-agent'))
+  expect(parseFocusHandoffNote(entry.agentMuxNote!)).toEqual(entry.focusTask)
+  expect(entry.focusTask!.selection).toEqual({ kind: 'members', references: [
+    { hostId: 'local', contextId: 'first' }, { hostId: 'local', contextId: 'second' }
+  ] })
+  expect(state.agentComposerDrafts.recipient).toBe('Keep this draft')
+  expect(api.moteDialogue.read).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+  expect(useAppStore.getState().agentSteerQueues.recipient![0]!.inputReceipt?.status).toBe('waiting')
+  expect(submit.mock.calls[0]!.slice(0, 7)).toEqual([target.control, entry.text, entry.operationId,
+    { expectedRun: target.control.run, admissionIntent: { kind: 'session-conversation' } },
+    { execution: 'immediate', focusTask: entry.focusTask }, true, entry.agentMuxNote])
+  await click('[data-mote-task-action-id="learn"]')
+  expect(submit).toHaveBeenCalledOnce()
+  expect(useAppStore.getState().agentSteerQueues.recipient).toHaveLength(1)
+})
+
+it('keeps the task and refuses a same-name replacement in the selected presentation', async () => {
+  await showGroup()
+  await chooseRecipient('已有 Agent')
+  await chooseField(existingField(), JSON.stringify(['local', 'core-other']))
+  const state = useAppStore.getState()
+  await act(async () => useAppStore.setState({ sessions: state.sessions.map(session => session.id === 'other' && session.kind === 'agent'
+    ? { ...session, control: { ...session.control, agentSessionId: 'another' } } : session) }))
+  await click('[data-mote-task-action-id="analyze"]')
+  expect(document.querySelector('.mote-task-action__result')?.textContent).toContain('任务未发送')
+  expect(document.querySelector('.mote-task-details pre')?.textContent).toBe(focusGroupTaskPrompt('analyze', 'existing-agent'))
+  expect(useAppStore.getState().agentSteerQueues).toEqual({})
+  await chooseField(existingField(), JSON.stringify(['local', 'another']))
+  await click('[data-mote-task-action-id="analyze"]')
+  expect(useAppStore.getState().agentSteerQueues.other?.[0]?.directInputControl?.agentSessionId).toBe('another')
+})
+
+it('keeps the checked cross-project scope when choosing an existing Agent by Host and SID', async () => {
+  const before = useAppStore.getState()
+  const remote = { ...composerSession('remote'), label: 'Task second', hostId: 'remote-host',
+    control: { ...composerSession('remote').control, hostId: 'remote-host', agentSessionId: 'core-second' } }
+  useAppStore.setState({ sessions: [...before.sessions, remote] })
+  await dom.render(<GlobalFocusSurface />)
+  await click('[aria-label="Select Task first for Derive"]')
+  await click('[aria-label="Select Task other for Derive"]')
+  const card = document.querySelector<HTMLElement>('button.focus-context[data-session-id="first"]')!
+  await act(async () => card.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
+  await chooseRecipient('已有 Agent')
+  await chooseField(existingField(), JSON.stringify(['remote-host', 'core-second']))
+  await click('[data-mote-task-action-id="organize"]')
+  const queues = useAppStore.getState().agentSteerQueues
+  expect(Object.keys(queues)).toEqual(['remote'])
+  expect(queues.remote![0]!.directInputControl).toEqual(remote.control)
+  expect(queues.remote![0]!.focusTask).toEqual({ scope: { kind: 'selection' }, selection: { kind: 'members',
+    references: [{ hostId: 'local', contextId: 'first' }, { hostId: 'local', contextId: 'other' }] } })
+})
+
+it.each([1, 1000])('reads candidate labels only inside the picker with %i unrelated Agents', async count => {
+  let reads = 0
+  const before = useAppStore.getState()
+  const extra = Array.from({ length: count }, (_, index) => ({
+    ...composerSession('neighbor-' + index), workspacePath: other.path, get label() { reads++; return 'Neighbor' }
+  }))
+  useAppStore.setState({ sessions: [...before.sessions, ...extra] })
+  const references = [{ hostId: 'local', contextId: 'first' }]
+  const host = document.createElement('div')
+  document.body.append(host)
+  try {
+    await dom.render(<FocusGroupDiscussion references={references} active container={host} />)
+    reads = 0
+    await chooseRecipient('已有 Agent')
+    expect(reads).toBe(0)
+    await chooseField(existingField(), JSON.stringify(['local', 'core-other']))
+    expect(reads).toBeGreaterThanOrEqual(count)
+    reads = 0
+    await act(async () => useAppStore.setState({ agentNames: { other: 'Updated target name' } }))
+    expect(existingField().textContent).toContain('Updated target name')
+    expect(reads).toBe(0)
+    expect(useAppStore.getState().agentSteerQueues).toEqual({})
+  } finally { host.remove() }
+})
+
+it('reopens the same queued handoff after the menu remounts without resending or changing a draft', async () => {
+  const before = useAppStore.getState()
+  const target = { ...composerSession('reopen'), workspacePath: other.path }
+  useAppStore.setState({ sessions: [...before.sessions, target] })
+  const handoff = async () => {
+    await showGroup()
+    await chooseRecipient('已有 Agent')
+    await chooseField(existingField(), JSON.stringify(['local', target.id]))
+    await click('[data-mote-task-action-id="organize"]')
+  }
+  await handoff()
+  const original = useAppStore.getState().agentSteerQueues.reopen!
+  expect(original).toHaveLength(1)
+  await dom.render(null)
+  requestPmoTeamsTopicFloatingClose()
+  await handoff()
+  expect(useAppStore.getState().agentSteerQueues.reopen).toBe(original)
+  expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
+  expect(before.sendQueuedAgentSteer).toHaveBeenCalledOnce()
 })
