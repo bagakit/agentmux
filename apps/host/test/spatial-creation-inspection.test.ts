@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { nonSessionCreation } from './helpers/non-session-creation.js'
 import { createMoteConversationStartFixture } from './helpers/mote-conversation-start-fixture.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { assertControlResultTarget, rpcControlRequest } from '../../../packages/core/src/rpc-business-codec.js'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state.js'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
@@ -141,3 +143,53 @@ it('projects the same direct parent on authenticated CUI creation and a personâ€
   await expect(f.rpc.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: derived.agent!.agentSessionId } })).resolves.toMatchObject({
     parent: derived.agent!.parent })
 }, 45000)
+
+it.each(['project', 'selected'] as const)('checks the %s Executor revision before reserving the workface, preserving admitted retries', async kind => {
+  const f = await fixture()
+  const { client, root } = f.h
+  const configurationPath = join(root, 'configuration.json')
+  const inventory = await client.listHostExecutors({ executorId: 'saved' })
+  const { runtimeId } = inventory
+  const executorRevision = inventory.executors[0]!.configRevision
+  const spatialAgentControl = createHostSpatialAgentControl({ spatial: f.spatial, configurationPath,
+    runtime: () => ({ client, ownerIdentity: () => ({ runtimeId }), executionHost: async () => ({ client, runtimeId }) }) as never })
+  const server = new AgentMuxControlServer({ ...f.options, spatialAgentControl, socketPath: join(root, 'chosen.sock') })
+  await server.start()
+  cleanup.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanup.push(() => rpc.dispose())
+  const { spaceId, zoneId } = f.target
+  const target = kind === 'selected' ? { agentTarget: { hostId: 'local', runtimeId } } : {}
+  const operationId = 'original-open'
+  const request = { operationId, content: { kind: 'new-agent' as const, executorId: 'saved', executorRevision, ...target },
+    destination: { spaceId, zoneId, newTab: true as const }, focus: false }
+  const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'open', '--executor', 'saved',
+    '--executor-revision', executorRevision, ...(kind === 'selected' ? ['--agent-host', 'local', '--agent-runtime', runtimeId] : []),
+    '--space', spaceId, '--zone', zoneId, '--new-tab', '--operation-id', operationId], objectCliEnvironment(root))
+  const opened = JSON.parse(cli.stdout).result as import('@agentmux/core').AgentMuxRpcResult<'agent.open'>
+  expect(opened?.agent, cli.stderr + cli.stdout).toMatchObject({ executorId: 'saved', executorRevision })
+  expect(f.h.started).toHaveLength(1)
+
+  const original = rpcControlRequest('agent.open', request)
+  const report = { ...opened, operation: 'agent.open' as const, requestId: operationId }
+  assertControlResultTarget(original, report)
+  expect(() => assertControlResultTarget(original, { ...report, agent: { ...opened.agent!, executorRevision: 'replacement' } }))
+    .toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+
+  const config = JSON.parse(await readFile(configurationPath, 'utf8'))
+  config.executors.saved.args = ['--changed']
+  await writeFile(configurationPath, JSON.stringify(config))
+  const changed = (await client.listHostExecutors({ executorId: 'saved' })).executors[0]!.configRevision
+  expect(changed).not.toBe(executorRevision)
+  const before = (await f.spatial.read())!.graph.tabs
+  const list = vi.spyOn(client, 'listHostExecutors')
+  await expect(rpc.call('agent.open', request)).resolves.toMatchObject({ agent: { agentSessionId: opened.agent!.agentSessionId, executorRevision } })
+  expect(list).not.toHaveBeenCalled()
+  await expect(rpc.call('agent.open', { ...request, content: { ...request.content, executorRevision: changed } }))
+    .rejects.toMatchObject({ code: 'SPACE_REQUEST_CONFLICT' })
+  await expect(rpc.call('agent.open', { ...request, operationId: 'stale-open' }))
+    .rejects.toMatchObject({ code: 'EXECUTOR_REVISION_CONFLICT' })
+  expect(list).toHaveBeenCalledExactlyOnceWith({ executorId: 'saved', refresh: false })
+  expect((await f.spatial.read())!.graph.tabs).toEqual(before)
+  expect(f.h.started).toHaveLength(1)
+})
