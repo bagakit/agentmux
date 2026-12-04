@@ -4,15 +4,27 @@ import { relative, resolve } from 'node:path'
 import base from './vitest.mote-context.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..')
-const owner = 'apps/desktop/src/renderer/src/components/NewTabSurface.tsx'
 const mutation = process.env.AGENTMUX_LAUNCHER_INVENTORY_MUTATION
-if (mutation && !['unknown-as-empty', 'expose-local-tools'].includes(mutation)) throw Error('Unknown Launcher inventory mutation')
+const owners = {
+  'foreign-launch': ['lib/source-launcher-request.ts', 'saved.request.operationId === region.creationOperationId &&', ''],
+  'skip-check': ['hooks/useSourceLauncher.ts', 'read(declaration.executorId, controller.signal, true)', 'read(declaration.executorId, controller.signal)'],
+  'allow-missing': ['hooks/useSourceLauncher.ts', "selected.availability !== 'missing' && ", ''],
+  'hide-command': ['components/SourceLauncherRequest.tsx', "cause?.code === 'AGENT_NOT_FOUND'", 'false'],
+  'trap-other-agent': ['components/NewTabSurface.tsx', 'const alternate = originalFailed &&', 'const alternate = false && originalFailed &&']
+} as const
+const replacement = mutation && Object.hasOwn(owners, mutation) ? owners[mutation as keyof typeof owners] : undefined
+const owner = 'apps/desktop/src/renderer/src/' + (replacement?.[0] ?? 'components/NewTabSurface.tsx')
+if (mutation && !replacement && !['unknown-as-empty', 'expose-local-tools'].includes(mutation)) throw Error('Unknown Launcher inventory mutation')
 export default { ...base, cacheDir: resolve(root, '.tmp/launcher-source-inventory'),
   plugins: [...base.plugins ?? [], { name: 'launcher-original-inventory-proof', enforce: 'pre' as const,
     transform(source: string, id: string) {
       if (relative(root, id.split('?')[0]!) !== owner) return
       let code = source
-      if (mutation === 'expose-local-tools') {
+      if (replacement) {
+        const [, from, to] = replacement
+        if (source.split(from).length !== 2) throw Error('Missing or ambiguous launcher mutation')
+        code = source.replace(from, to)
+      } else if (mutation === 'expose-local-tools') {
         const original = 'sourceUnavailable={sourceUnavailable}'
         if (source.split(original).length !== 2) throw Error('Launcher tools must resolve once')
         code = source.replace(original, 'sourceUnavailable={undefined}')

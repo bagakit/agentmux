@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { symlink } from 'node:fs/promises'
+import { join } from 'node:path'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div data-original-warm-terminal /> }))
@@ -11,7 +13,9 @@ import { useAppStore } from '../src/renderer/src/store'
 import * as storeModule from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { mountedAgentOpenInput, mountedAgentOpenKey } from '../src/renderer/src/lib/space-mount-launch'
-import { mountedRegistrationKey } from '../src/renderer/src/lib/space-mount-view'
+import { projectedLaunchFailure } from '../src/renderer/src/lib/source-launcher-request'
+import { originalSourceLauncherRegionId, originalSourceLauncherTabId, originalSourceRegionProjectionId } from '../src/renderer/src/lib/original-space-navigation'
+import { mountedRegistrationKey, type MountedSpaceRegion } from '../src/renderer/src/lib/space-mount-view'
 import { api } from '../src/renderer/src/lib/api'
 import { spaceMountFixture, spaceMountTransport } from './helpers/space-mount-fixture'
 import { createHostRouteInventoryFixture } from '../../../packages/core/test/helpers/host-route-inventory-fixture'
@@ -124,8 +128,16 @@ it('applies the project device for a retained Folder registration with multiple 
 })
 
 async function routedLauncher(catalogue?: Promise<void>, explicit = true, observation?: { availability: 'missing' | 'check-failed'; cause: { code: string; message: string } }, withoutConfiguration = false,
-  options: { afterMount?(): Promise<void>; waitForSelection?: boolean; emptyInventory?: boolean } = {}) {
+  options: { afterMount?(): Promise<void>; waitForSelection?: boolean; emptyInventory?: boolean; missingCommand?: boolean; check?: (id: string | undefined) => Promise<void>; launchFailure?: boolean } = {}) {
   const route = await createHostRouteInventoryFixture(cleanup as Array<() => Promise<void>>)
+  const command = join(route.original.root, 'launcher-command')
+  if (!withoutConfiguration) {
+    const initial = (await route.original.client.listHostExecutors({ executorId: 'same-executor' })).executors[0]!
+    if (!options.missingCommand) await symlink(process.execPath, command)
+    await route.original.client.configureHostExecutor({ executorId: 'same-executor', expectedRevision: initial.configRevision,
+      config: { providerId: initial.providerId, label: initial.label, command, args: [], env: {}, injectAgentMuxGuide: false } })
+    route.inventory.mockClear()
+  }
   if (withoutConfiguration) {
     const registered = (await route.original.client.listHostExecutors()).executors.find(item => item.executorId === 'same-executor')!
     await route.original.client.removeHostExecutor({ executorId: registered.executorId, expectedRegistrationRevision: registered.registrationRevision! })
@@ -145,10 +157,18 @@ async function routedLauncher(catalogue?: Promise<void>, explicit = true, observ
     if (method === 'agent.open') {
       const request = params as AgentMuxRpcParams<'agent.open'>; if (!request.operationId) throw Error('The original request must carry its operation.'); opens.push(request)
       return { operationId: request.operationId, outcome: 'unknown', from: null, to: null, agent: null, resource: null,
-        save: { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false, diskDurability: 'unconfirmed', reason: null }, issues: [] }
+        save: { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false, diskDurability: 'unconfirmed', reason: null }, issues: options.launchFailure
+          ? [{ step: 'creation', code: 'AGENT_NOT_FOUND', message: 'The original command could not be started.' },
+            { step: 'observation', code: 'AGENT_CREATION_UNKNOWN', message: 'There is no confirmed Session.' }] : [] }
     }
     if (method === 'space.inspect') { const input = params as AgentMuxRpcParams<'space.inspect'>; if (!('operationId' in input.target)) throw Error('Only the original operation is inspected.'); return { request: inspected ? { known: true, operationId: input.target.operationId, report: inspected } : { known: false, operationId: input.target.operationId } } }
     if (method === 'route.executors' && !(params as AgentMuxRpcParams<'route.executors'>).executorId) await catalogue
+    if (method === 'route.executors' && options.check && (params as AgentMuxRpcParams<'route.executors'>).refresh) {
+      // Delay delivery only after the real Host has checked the command.
+      const result = await route.rpc.call('route.executors', params as AgentMuxRpcParams<'route.executors'>, context)
+      await options.check((params as AgentMuxRpcParams<'route.executors'>).executorId)
+      return result
+    }
     if (method === 'route.executors' && options.emptyInventory) {
       const reply = await route.rpc.call('route.executors', params as AgentMuxRpcParams<'route.executors'>, context)
       return { ...reply, inventory: { ...reply.inventory, executors: [] } }
@@ -173,9 +193,120 @@ async function routedLauncher(catalogue?: Promise<void>, explicit = true, observ
   await dom.render(<NewTabSurface tabId={tab.id} regionId="original-slot" tabGroupId="group" />)
   await options.afterMount?.()
   if (withoutConfiguration) await vi.waitFor(() => expect(dom.container.textContent).toContain('Other Executors'))
-  if (options.waitForSelection !== false) await vi.waitFor(async () => { await act(async () => {}); expect(button('Launch').disabled).toBe(withoutConfiguration) })
-  return { route, source, opens, methods, localLaunch, detect, checkpoint, unsupported: () => { supported = false }, inspect: (value: typeof inspected) => { inspected = value } }
+  if (options.waitForSelection !== false) await vi.waitFor(async () => {
+    await act(async () => {})
+    const missing = observation?.availability === 'missing' || options.missingCommand === true
+    expect(button('Launch').disabled).toBe(withoutConfiguration || missing)
+    if (missing) expect(dom.container.querySelector('.source-availability[data-missing]')).not.toBeNull()
+    if (!withoutConfiguration && !options.check) {
+      expect(methods.some(m => m.method === 'route.executors' && (m.params as { refresh?: boolean }).refresh)).toBe(true)
+      expect(dom.container.querySelector('.source-availability')?.textContent ?? '').not.toContain('Checking ')
+    }
+  }, { timeout: 5000 })
+  return { route, source, command, opens, methods, localLaunch, detect, checkpoint, unsupported: () => { supported = false }, inspect: (value: typeof inspected) => { inspected = value } }
 }
+
+it('checks only the chosen command on D and recovers after it is installed without sending anything', async () => {
+  const f = await routedLauncher(undefined, true, undefined, false, { missingCommand: true })
+  const notice = dom.container.querySelector('.source-availability')!
+  expect(notice.textContent).toContain('couldn’t find the command')
+  expect(notice.textContent).toContain('runtime-D original')
+  expect(button('Launch').disabled).toBe(true)
+  await act(async () => button('Launch').click())
+  await act(async () => dom.container.querySelector('[aria-label="Original Space task draft"]')!.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, ctrlKey: true, bubbles: true })))
+  expect(f.opens).toHaveLength(0)
+  await symlink(process.execPath, f.command)
+  await act(async () => notice.querySelector('button')!.click())
+  await vi.waitFor(() => expect(button('Launch').disabled).toBe(false))
+  expect(dom.container.querySelector('.source-availability')).toBeNull()
+  expect(f.route.inventory.mock.calls.filter(([i]) => i?.refresh).map(([i]) => i?.executorId)).toEqual(['same-executor', 'same-executor'])
+  expect(f.route.inventory.mock.calls.filter(([i]) => !i?.executorId)).toHaveLength(1)
+  expect(f.opens).toHaveLength(0)
+  expect(f.route.native).not.toHaveBeenCalled()
+  expect(dom.draft('original-slot')).toBe('  original task\n')
+})
+
+it('a failed optional command probe keeps launch and original error details separate from connection status', async () => {
+  const f = await routedLauncher(undefined, true, undefined, false, { check: async () => { throw Error('PROBE_TIMEOUT') }, launchFailure: true })
+  await vi.waitFor(() => expect(dom.container.querySelector('.source-availability')?.textContent).toContain('PROBE_TIMEOUT'))
+  await act(async () => button('Launch').click())
+  await vi.waitFor(() => expect(dom.container.querySelector('.source-launch-feedback__status')?.textContent).toContain('Original Agent failed to start'))
+  expect(dom.container.querySelector('.source-launch-feedback__status')?.textContent).toContain('original command')
+  expect(dom.container.querySelector('[aria-label="Source observation issues"]')?.textContent).toContain('AGENT_CREATION_UNKNOWN')
+  await act(async () => button('Check original status').click())
+  await vi.waitFor(() => expect(f.methods.some(item => item.method === 'space.inspect')).toBe(true))
+  expect(f.opens).toHaveLength(1)
+  expect(dom.draft('original-slot')).toBe('  original task\n')
+  const original = f.opens[0]!
+  expect(dom.container.textContent).toContain('is still selected. Choose another Agent')
+  await act(async () => {
+    useAppStore.getState().setAgentComposerDraft('original-slot', 'A different task')
+    useLauncherState.getState().setSourceExecution('region:original-slot', { ...f.source, executorId: 'codex' })
+  })
+  await vi.waitFor(() => expect(button('Launch new task').disabled).toBe(false))
+  expect(dom.container.textContent).toContain('and the draft below.')
+  await act(async () => button('Launch new task').click())
+  await vi.waitFor(() => expect(f.opens).toHaveLength(2))
+  expect(f.opens[1]!.operationId).not.toEqual(original.operationId)
+  expect(f.opens[1]!.content).toMatchObject({ executorId: 'codex', prompt: 'A different task' })
+  const oldSlot = mountedAgentOpenKey(f.source.target, { kind: 'region', tabId: 'original-tab', regionId: 'original-slot' })
+  expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, oldSlot)?.request).toEqual(original)
+  await act(async () => button('Continue original task').click())
+  await vi.waitFor(() => expect(f.opens).toHaveLength(3))
+  expect(f.opens[2]).toEqual(original)
+  expect(dom.draft('original-slot')).toBe('A different task')
+})
+
+it.each([0, 1000])('only the exact failed Tab can read a launch failure among %i unrelated requests', count => {
+  const reference = { runtimeId: 'source', spaceId: 'space' }, operationId = 'rejected'
+  const target = { hostId: 'host', reference, workspaceId: 'workspace', zoneId: 'zone' }
+  const regionId = originalSourceRegionProjectionId(target, originalSourceLauncherRegionId)
+  const tab = { tabId: 'tab', name: null, zoneId: target.zoneId, workspaceId: target.workspaceId, regionIds: ['region'] }
+  const member: MountedSpaceRegion = { key: 'member', reference, tab, zone: undefined, region: {
+    regionId: 'region', tabId: tab.tabId, kind: 'agent', runId: null, agentSessionId: 'reserved', creationOperationId: operationId,
+    execution: { hostId: 'local', cwd: '/project' } } }
+  const failure = { step: 'creation', code: 'AGENT_NOT_FOUND', message: 'Earlier command unavailable' }
+  for (const slot of [{ kind: 'region', tabId: originalSourceLauncherTabId(target), regionId },
+    { kind: 'new-work', zoneId: target.zoneId, launcherId: 'region:' + regionId }] as const) {
+    const key = mountedAgentOpenKey(target, slot), reads: string[] = []
+    const destination = { spaceId: reference.spaceId, zoneId: target.zoneId, newTab: true }
+    const request = { operationId, content: { kind: 'new-agent', executorId: 'original' }, destination, focus: false }
+    const receipt = { operationId, outcome: 'unknown', agent: null, issues: [failure],
+      to: { ...destination, workspaceId: target.workspaceId, tabId: tab.tabId, regionId: member.region.regionId } }
+    const data = { ...Object.fromEntries(Array.from({ length: count }, (_, index) => [index, { request }])),
+      [key]: { kind: 'agent-open', target, slot, request, submitted: true, receipt } }
+    const inputs = new Proxy(data, { get(object, property, receiver) {
+      reads.push(String(property))
+      return Reflect.get(object, property, receiver)
+    }, ownKeys() { throw Error('Do not enumerate unrelated private drafts') } })
+    expect(projectedLaunchFailure(inputs, target, member)).toEqual(failure)
+    expect(reads).toHaveLength(slot.kind === 'region' ? 1 : 2)
+    expect(projectedLaunchFailure(inputs, { ...target, hostId: 'other' }, member)).toBeUndefined()
+    expect(projectedLaunchFailure(inputs, target, { ...member, reference: { ...reference, runtimeId: 'other' } })).toBeUndefined()
+    expect(projectedLaunchFailure(inputs, target, { ...member, region: { ...member.region, creationOperationId: 'other' } })).toBeUndefined()
+    expect(projectedLaunchFailure(inputs, target, { ...member, region: { ...member.region, runId: 'live' } })).toBeUndefined()
+    receipt.to.regionId = 'neighbor'
+    expect(projectedLaunchFailure(inputs, target, member)).toBeUndefined()
+  }
+})
+
+it('a late check from a different selection cannot suppress the current configuration', async () => {
+  let release!: () => void, calls = 0
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const f = await routedLauncher(undefined, true, undefined, false,
+    { check: async () => { if (++calls === 1) await pending; else throw Error('UNVERIFIED_NEW_COMMAND') } })
+  await vi.waitFor(() => expect(calls).toBe(1), { timeout: 5000 })
+  await act(async () => {
+    useLauncherState.getState().setSourceExecution('region:original-slot', { ...f.source, executorId: 'codex' })
+  })
+  await vi.waitFor(() => expect(dom.container.querySelector('.source-availability')?.textContent).toContain('UNVERIFIED_NEW_COMMAND'))
+  await act(async () => { release(); await pending })
+  await vi.waitFor(() => expect(f.route.inventory.mock.calls.some(([i]) => i?.refresh && i.executorId === 'same-executor')).toBe(true))
+  expect(dom.container.querySelector('.source-availability')?.textContent).toContain('UNVERIFIED_NEW_COMMAND')
+  expect(button('Launch').disabled).toBe(false)
+  expect(f.opens).toHaveLength(0)
+})
 
 it('an unread original catalogue never claims that the Agent device has no configuration', async () => {
   let release!: () => void
@@ -235,7 +366,8 @@ it('real ordinary Launcher uses selected D declarations and the complete Source 
   expect(f.opens).toHaveLength(0)
   expect(useAppStore.getState().agentComposerDrafts['original-slot']).toBe('  original task\n')
   expect(f.methods.filter(call => call.method === 'route.executors').map(call => call.params)).toEqual([
-    { agentTarget: f.source.agentTarget, refresh: false }, { agentTarget: f.source.agentTarget, executorId: 'same-executor', refresh: false } ])
+    { agentTarget: f.source.agentTarget, refresh: false }, { agentTarget: f.source.agentTarget, executorId: 'same-executor', refresh: false },
+    { agentTarget: f.source.agentTarget, executorId: 'same-executor', refresh: true } ])
   expect(f.detect).not.toHaveBeenCalled(); expect(f.route.native).not.toHaveBeenCalled(); expect(f.route.creation).not.toHaveBeenCalled()
   await act(async () => button('Launch').click()); await vi.waitFor(() => expect(f.opens).toHaveLength(1))
   const key = mountedAgentOpenKey(f.source.target, { kind: 'region', tabId: 'original-tab', regionId: 'original-slot' })
@@ -274,10 +406,13 @@ it('the Launcher requests Skills from the same adopted execution target as the s
 })
 
 it('the actual target configuration leads unchecked Provider defaults, which remain explicitly selectable through the same Source route', async () => {
-  const f = await routedLauncher(undefined, false)
+  const f = await routedLauncher(undefined, false, undefined, false, { check: async id => {
+    if (id === 'codex') throw Error('Optional observation unavailable')
+  } })
+  await vi.waitFor(() => expect(dom.container.querySelector('.source-availability')).toBeNull())
   const selected = dom.container.querySelector('[data-executor-id="same-executor"]')!
   expect(selected.getAttribute('aria-pressed')).toBe('true')
-  expect(selected.querySelector('.agent-pick__unconfirmed')?.getAttribute('aria-label')).toBe('Not checked')
+  expect(selected.querySelector('.agent-pick__unconfirmed')).toBeNull()
   expect(dom.container.querySelector('[data-executor-id="codex"]')).toBeNull()
   expect(dom.container.textContent).not.toContain('No Executor is configured')
   const otherTypes = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.startsWith('Other Executors'))!
@@ -396,7 +531,7 @@ it('a known unsupported Source is explained before a new Launch and leaves the o
   f.unsupported()
   await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Refresh agents on this device"]')!.click())
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.textContent).toContain('Update AgentMux Core') })
-  await vi.waitFor(() => expect(f.route.inventory).toHaveBeenCalledTimes(4))
+  await vi.waitFor(() => expect(f.route.inventory).toHaveBeenCalledTimes(6))
   await dom.click('[aria-label="Launch options"]')
   await vi.waitFor(() => expect(document.querySelector('.launch-refine__panel')?.textContent).toContain(f.route.original.client.catalog().find(provider => provider.id === 'claude')!.launchOptions[0]!.label))
   expect(button('Launch').disabled).toBe(true); expect(f.opens).toHaveLength(0)

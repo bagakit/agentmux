@@ -113,7 +113,7 @@ try {
   for (const frame of actual.frames) receipt.frames.push({ ...frame, sha256: hash(await readFile(resolve(evidence, frame.file))) })
   assert.equal(actual.passed, true, JSON.stringify(actual.failure))
   assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.process.exitSignal, null); assert.equal(receipt.process.timedOut, false)
-  assert.equal(receipt.frames.length, meshSpace ? 12 : draftOnly ? 13 : detailsOnly ? 4 : knowledgeOnly ? 12 : 18)
+  assert.equal(receipt.frames.length, meshSpace ? 18 : draftOnly ? 13 : detailsOnly ? 4 : knowledgeOnly ? 12 : 18)
   for (const url of actual.loaded) if (/\.(js|css)$/.test(new URL(url).pathname)) assert.ok(receipt.outputs[new URL(url).pathname.slice(1)], 'Loaded bundle was not bound')
   assert.ok(actual.loaded.some(url => url.endsWith('.js'))); assert.ok(actual.loaded.some(url => url.endsWith('.css')))
   for (const file of products) receipt.sourceAfter[file] = hash(await readFile(resolve(root, file)))
