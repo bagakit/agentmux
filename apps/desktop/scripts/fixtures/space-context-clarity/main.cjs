@@ -276,6 +276,11 @@ app.whenReady().then(async () => {
     await waitFor(first('.source-launch-feedback__status') + '?.textContent.includes("Original Agent failed to start")')
     await settle()
     await frame('mesh-command-receipt')
+    // A long original receipt can push the project tools below the fold.
+    const terminal = '.launcher-utility[data-section="terminal"] [aria-label="Open Terminal"]'
+    assert.equal(await evaluate(first(terminal) + '.disabled'), false)
+    actual.operations.push({ kind: 'project-terminal-hit', target: await point(terminal) })
+    await point('.source-launch-feedback__status')
     await click('.workspace-files-source .original-folder-choices summary')
     await frame('mesh-same-path')
     await click('.workspace-files-source [data-zone-id="saved"]')
