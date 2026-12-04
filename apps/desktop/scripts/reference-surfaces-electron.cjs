@@ -72,6 +72,11 @@ app.whenReady().then(async () => {
           assert.equal(await read(() => document.documentElement.scrollWidth === innerWidth),true)
           assert.equal(await read(() => { const r=document.querySelector('.wf-gallery__examples').getBoundingClientRect();return r.width<=innerWidth&&r.left>=0&&r.right<=innerWidth }),true)
           assert.equal(await read(() => document.querySelector('.wf-gallery__examples').contains(document.querySelector('.observation-gallery'))),true)
+          assert.equal(await read(() => {
+            const viewport = document.querySelector('.wf-gallery__examples').closest('[data-workbench-reading-scroll]')
+            viewport.scrollTop = 60
+            return viewport.scrollTop === 60 && viewport.clientHeight <= innerHeight
+          }), true, 'The reading viewport itself scrolls through the long gallery')
           assert.equal(await read(() => document.contains(window.referenceCardButton) && window.referenceCardButton.getAttribute('aria-expanded') === window.referenceExpanded),true)
           await read(() => { document.querySelector('.wf-gallery').scrollTop=0;document.querySelector('[aria-label="Preview width"]').focus({preventScroll:true}) })
           await frame(`${slice}-${mode}-${width}.png`)
