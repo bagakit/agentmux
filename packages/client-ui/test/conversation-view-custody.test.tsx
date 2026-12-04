@@ -101,18 +101,18 @@ it('releases replaced accepted windows even when their exact observers never bou
   const first = f.view().snapshot!, body = f.host.querySelector('.log-turn__body')
   expect(body?.textContent).toContain('Original readable body')
   const originalRead = f.client.readAgentConversation.bind(f.client), waiting = gate()
-  let opening: string | undefined, continuing = false
-  vi.spyOn(f.client, 'readAgentConversation').mockImplementation(async (input, options) => {
-    if (opening && input.cursor === opening) { continuing = true; await waiting.promise }
+  // Either source can finish first. Hold the replacement itself, including a single-page reply.
+  let replacing = false
+  vi.spyOn(f.client, 'readAgentConversation').mockImplementationOnce(async (input, options) => {
     const page = await originalRead(input, options)
-    if (!input.cursor && !page.window.itemCount) opening = page.coverage.flatMap(row => row.gaps)
-      .find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+    replacing = true
+    await waiting.promise
     return page
   })
   let replacement!: Promise<void>
   try {
     await act(async () => { replacement = f.view().refresh(); await Promise.resolve() })
-    await until(() => continuing)
+    await until(() => replacing)
     expect(f.view().snapshot!.window.id).toBe(first.window.id)
     expect(f.host.querySelector('.log-turn__body')).toBe(body)
   } finally { waiting.release(); await act(async () => { await replacement }) }
