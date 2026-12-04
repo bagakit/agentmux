@@ -32,7 +32,8 @@ it('two access routes preserve one original configured project by exact resource
   const snapshot = { scope: { space: { kind: 'folder', name: 'Original project', directoryPath: resource.path } } } as SpaceSnapshot
   expect(focusSourceWorkspace(target, member, snapshot, composerConfig, new Map([['local', 'runtime-b']]))).toBe(resource)
   expect(focusSourceWorkspace(target, member, snapshot, composerConfig, new Map([['local', 'runtime-a']]))?.hostId).toBe(JSON.stringify(['source-host', 'runtime-b', 'local']))
-  expect(focusSourceWorkspace({ ...target, hostId: 'local' }, member, snapshot, composerConfig)).not.toBe(resource)
+  const local = { ...target, hostId: 'local' }
+  expect(focusSourceWorkspace(local, member, snapshot, composerConfig)).not.toBe(resource)
   const changed = { ...member, zone: { ...member.zone!, directoryPath: resource.path + '/different-resource' } }
   expect(focusSourceWorkspace(target, changed, snapshot, composerConfig, new Map([['local', 'runtime-b']]))).not.toBe(resource)
 })
@@ -112,7 +113,7 @@ it('changing a Host configuration revokes only its old alias witness until the c
     if (method !== 'resources') throw Error('Unexpected Source request')
     witness(input)
     if (witness.mock.calls.length === 1) return { hostId: 'local', runtimeId: 'runtime-b', workspaces: [] } as never
-    return await new Promise(resolve => { answer = resolve }) as never
+    return await new Promise<{ hostId: string; runtimeId: string; workspaces: [] }>(resolve => { answer = resolve }) as never
   })
   const member = vi.spyOn(api.spaceMounts, 'member')
   useAppStore.getState().mountSpace(target, false)

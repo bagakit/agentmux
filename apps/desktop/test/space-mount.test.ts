@@ -128,7 +128,7 @@ async function mountedMemberFixture() {
   const opened = vi.spyOn(main.runtime, 'openMountedSpaceMember')
   const surface = await main.api.member({ hostId: 'original-b-carrier', target: { reference: f.reference, regionId: admission.address.regionId,
     runtimeId: f.d.owner.runtimeId, agentSessionId: sid, expectedRun: session.run } }, event => events.push(event))
-  const sourceSurface = await opened.mock.results[0]!.value
+  const sourceSurface: import('../src/shared/space-mount').SpaceMountMemberSurface = await opened.mock.results[0]!.value
   const close = async () => { surface.dispose(); await sourceSurface.dispose() }
   cleanup.push(close)
   const store = (f.d.core as unknown as { store: import('../../../packages/core/src/agent-session-store').AgentMuxMemoryAgentSessionStore }).store
