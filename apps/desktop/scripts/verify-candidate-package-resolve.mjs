@@ -80,9 +80,22 @@ test('workspace membership and manifest names select app packages independently 
   assert.throws(() => candidateResolve(root, '@agentmux/app-owner/capability'), /Expected one declared candidate package/u)
 }))
 
-test('one proof reads each declaration once and the next proof observes a changed export', async () => fixture(async ({ root, pkg }) => {
+test('source verification loads the assembled headless terminal with its matching parser', async () => {
+  const entry = candidateAlias(root, { source: true, browser: true }).customResolver('@agentmux/terminal-semantics/headless')
+  const { Terminal } = await import(pathToFileURL(entry).href)
+  const term = new Terminal({ cols: 8, rows: 2 })
+  try {
+    await new Promise(resolve => term.write('screen', resolve))
+    assert.equal(term.buffer.active.getLine(0).translateToString(true), 'screen')
+  } finally { term.dispose() }
+})
+
+for (const [name, open] of [
+  ['candidate', createCandidateResolver],
+  ['Vite alias', (directory, options) => candidateAlias(directory, options).customResolver]
+]) test(`${name} reads each declaration once and the next proof observes a changed export`, async () => fixture(async ({ root, pkg }) => {
   const reads = []
-  const resolve = createCandidateResolver(root, { browser: true, onManifest: file => reads.push(file) })
+  const resolve = open(root, { browser: true, onManifest: file => reads.push(file) })
   for (let i = 0; i < 12; i++) {
     assert.equal(resolve('@agentmux/new-owner/exact'), path.join(pkg, 'src/chosen.js'))
     assert.equal(resolve('@agentmux/new-owner/capability'), path.join(pkg, 'src/capability.ts'))
@@ -92,7 +105,7 @@ test('one proof reads each declaration once and the next proof observes a change
   const manifest = JSON.parse(await readFile(file, 'utf8'))
   manifest.exports['./exact'].browser = './src/capability.ts'
   await writeFile(file, JSON.stringify(manifest))
-  const next = createCandidateResolver(root, { browser: true })
+  const next = open(root, { browser: true })
   assert.equal(next('@agentmux/new-owner/exact'), path.join(pkg, 'src/capability.ts'))
 }))
 
