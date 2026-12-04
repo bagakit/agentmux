@@ -792,7 +792,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       onReload={() => void read()} onUpdated={summary => { ++observing.current; setGroup(summary); onChanged?.(summary); void read() }}
       onPerspective={selectView} renderMoteAvatar={renderMoteAvatar} renderMemberPresence={renderMemberPresence} /> : null}
     {issue ? <Notice tone="warning" density="compact" messageRole="status" actions={<Button onClick={() => void read()}>重读</Button>}>{issue}</Notice> : null}
-    {moteId && !membersOpen ? <div key={moteId} className="mote-group__original-thread" id={timelineId} role="tabpanel" tabIndex={0}
+    {moteId && !membersOpen ? <div key={moteId} className="mote-group__original-thread" data-workbench-reading-scroll id={timelineId} role="tabpanel" tabIndex={0}
       aria-label={member ? `${member.name} 的群内会话` : '成员群内会话'}>
       {originalThread != null && member?.thread && group ? <MoteGroupThreadIdentity thread={member.thread} members={group.members} {...(renderMoteAvatar ? { renderAvatar: renderMoteAvatar } : {})}>
         {originalThread}

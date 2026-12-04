@@ -804,7 +804,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
       <section className="mobile-goal-panel" hidden={!workspaceVisible || !current.goal}>
         {memberSelection && current.goal && <p role="status">原成员的目标安排能力尚未确认，原对话和草稿保持不变。</p>}<MobileGoalWork loadWhen={!memberSelection && workspaceVisible && current.goal} onLoadReturn={returnToConversation} client={memberSelection ? null : client} agentSessionId={workface.selectedSessionId} connected={connected} visible={exposed && workspaceVisible && current.goal} />
       </section>
-      <section className="mobile-mote-threads-panel" hidden={!threadsVisible}
+      <section className="mobile-mote-threads-panel" data-workbench-reading-scroll hidden={!threadsVisible}
         {...(moteContext === 'main' ? { id: `${moteTabsId}-threads`, role: 'tabpanel', 'aria-labelledby': `${moteTabsId}-threads-tab` } : {})}>
         {teamSpaceId && <button type="button" className="mobile-text-button mobile-mote-groups-entry" onClick={event => openGroups(teamSpaceId, event.currentTarget)}>
           <ThemeObjectConversationIcon size={18} />群聊
@@ -835,7 +835,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           memberName={reference => { const member = team?.members.find(member => member.hostId === reference.hostId && member.sessionId === reference.sessionId); return member && member.name !== member.sessionId ? member.name : undefined }}
           onConfigure={() => openProfile(objectIdentity)} onBound={() => { teamReading.refresh(); moteDialogue.refresh() }}
           onOpenMain={reference => openMainAgent(reference.sessionId, objectIdentity, reference.hostId)} onOpenPeriod={source => { navigationRevision.current++; setMoteHistory(source) }} />}
-        {historyVisible && moteHistory && <section className="mobile-mote-period-view" aria-label="主对话历史"><button type="button" onClick={() => setMoteHistory(null)}>返回本次对话</button>
+        {historyVisible && moteHistory && <section className="mobile-mote-period-view" data-workbench-reading-scroll aria-label="主对话历史"><button type="button" onClick={() => setMoteHistory(null)}>返回本次对话</button>
           <ClientUiProvider platform={platform}><MotePeriodConversation source={moteHistory} client={client} visible={exposed && conversationVisible}
             name={moteTitle} onOpenOriginal={() => {
               let original

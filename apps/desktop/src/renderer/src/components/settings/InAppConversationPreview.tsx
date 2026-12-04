@@ -51,7 +51,7 @@ export function InAppConversationPreview({ level, showReceipts, confirmedReceipt
   return <figure className="inapp-reading-preview" data-inapp-preview={kind}>
     <figcaption><span><SemanticIcon name="action.preview" size={14} />Preview</span><span>Illustrative conversation</span></figcaption>
     {kind === 'receipts' ? <SurfaceModeSwitch value={phase} options={[{ value: 'pending', label: 'Before confirmation' }, { value: 'confirmed', label: 'After confirmation' }]} onChange={setPhase} active={active} ariaLabel="Send receipt example" /> : null}
-    <div className="inapp-reading-preview__body"><ClientUiProvider platform={platform}>
+    <div className="inapp-reading-preview__body" data-workbench-reading-scroll><ClientUiProvider platform={platform}>
       <ConversationView key={kind === 'receipts' ? phase : kind} sessionId={sessionId} executionHostId={hostId} page={value.page} records={value.records} originalRecords={value.originalRecords} coverage={value.timeline.coverage} active={active} detailsOnlyMetadata sourceLabelsInDetails coverageSummary="Example sources"
         describeSpeaker={speaker => ({ name: speaker.role === 'human' ? 'You' : 'Agent' })}
         renderProcess={process => <NativeProcessObservation {...process} compact />} />

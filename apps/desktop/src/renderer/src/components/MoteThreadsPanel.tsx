@@ -151,7 +151,7 @@ export function MoteThreadsPanel({ scope, active, onSelect, onOpenDiscussion, on
         requested={requestedEvent && handson !== undefined ? { ...requestedEvent, operationId: handson } : undefined} />
     </div> : handsonPage && !dialogue.target ? <><MoteThreadHeading /><p role="status" className="mote-conversation__issue">项目会话来源暂未确认。已创建的 Agent 仍可从原项目打开。</p></> : null}
     {view === 'work' ? <MoteThreadHeading /> : null}
-    <MoteWorkThreads page={work?.page ?? null} issue={work?.issue ?? requestedIssue} loading={work?.loading ?? false} visible={active && view === 'work'} readWork={readWork} requestedEvent={workEvent} view={workThreadsView} onViewChange={onViewChange} showViews={false}
+    <MoteWorkThreads page={work?.page ?? null} issue={work?.issue ?? requestedIssue} loading={work?.loading ?? false} visible={active && view === 'work'} readWork={readWork} requestedEvent={workEvent} view={workThreadsView} onViewChange={onViewChange} showViews={false} scrollsWork
       listPresentation={{
         event: ({ title, detail, time, expanded }) => <FocusListLine identity={<SemanticIcon name="object.link" size={16} />}
           mark={<SemanticIcon name={expanded ? 'navigation.down' : 'navigation.forward'} size={13} />} title={title}

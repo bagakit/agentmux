@@ -159,7 +159,7 @@ function WorkEventCard({ event, read, visible, memberName, onOpen, expanded, onE
  * Master-detail: one toolbar row (status tabs, search, refresh), a dense list, and the selected thread as a flat document.
  * Narrow containers show the list, then the selected thread full width with a back control. Grouping by day is a list option, not a mode. */
 export type MoteThreadView = 'work' | 'private' | 'group' | 'members'
-export function MoteWorkThreads({ page, issue, loading, visible, readWork, memberName, onRefresh, onOlder, onOpenWork, members, privateChats, groupThreads, requestedEvent, renderEventActions, listPresentation, view: controlledView, onViewChange, showViews = true }: {
+export function MoteWorkThreads({ page, issue, loading, visible, readWork, memberName, onRefresh, onOlder, onOpenWork, members, privateChats, groupThreads, requestedEvent, renderEventActions, listPresentation, view: controlledView, onViewChange, showViews = true, scrollsWork }: {
   page: MoteDialoguePage | null; issue: string | null; loading: boolean; visible: boolean; readWork: MoteWorkReader
   memberName?: ((source: Work) => string) | undefined; onRefresh(): void; onOlder?(): void; onOpenWork(source: Work): void
   /** The host's original member directory, shown as a peer tab instead of a second block under the list. */
@@ -170,6 +170,8 @@ export function MoteWorkThreads({ page, issue, loading, visible, readWork, membe
   requestedEvent?: { eventId: string; token: string } | undefined
   renderEventActions?: ((event: MoteWorkEvent) => ReactNode) | undefined
   listPresentation?: WorkListPresentation | undefined
+  /** The work section itself scrolls when the host gives it a bounded height. */
+  scrollsWork?: boolean
   /** Desktop places these same views in its persistent header; other hosts retain local navigation. */
   view?: MoteThreadView | undefined; onViewChange?: ((view: MoteThreadView) => void) | undefined; showViews?: boolean
 }) {
@@ -239,7 +241,8 @@ export function MoteWorkThreads({ page, issue, loading, visible, readWork, membe
     setExpanded(previous => { const next = new Set(previous); if (next.has(id)) { next.delete(id); if (selected === id) setSelected(null) } else { next.add(id); setSelected(id) } return next })
   }
   let previousDay = ''
-  return <section ref={viewport.ref} className="mote-conversation mote-threads" data-mote-threads={identity || undefined} data-view={view} data-detail={shownOpen ? 'open' : undefined}>
+  return <section ref={viewport.ref} className="mote-conversation mote-threads" data-workbench-reading-scroll={scrollsWork && view === 'work' || undefined}
+    data-mote-threads={identity || undefined} data-view={view} data-detail={shownOpen ? 'open' : undefined}>
     <header className="mote-threads__toolbar" hidden={!localTabs && view !== 'work'}>
       {localTabs ? <Tabs className="mote-threads__views" aria-label="Threads 内容" options={tabs} value={view} onValueChange={setView} /> : null}
       <div className="mote-threads__filters" role="group" aria-label="按回报记录筛选" hidden={view !== 'work'}>{([

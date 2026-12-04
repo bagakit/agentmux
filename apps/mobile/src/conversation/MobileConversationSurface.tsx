@@ -714,7 +714,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         })}
       </details>}
       <div className="mobile-conversation__reader">
-      <div ref={feed} className="mobile-conversation__reading" onTouchStart={gesture.onTouchStart} onTouchMove={gesture.onTouchMove}
+      <div ref={feed} className="mobile-conversation__reading" data-workbench-reading-scroll onTouchStart={gesture.onTouchStart} onTouchMove={gesture.onTouchMove}
         onWheel={gesture.onWheel} onClick={event => revealMessageActions(event.currentTarget, event.target)} onFocusCapture={event => retainFocusedMessageActions(event.currentTarget, event.target)} onScroll={event => {
         const node = event.currentTarget
         const { geometry, origin } = observeReadingScroll(node, physicalScroll)
