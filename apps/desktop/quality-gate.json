@@ -259,7 +259,9 @@
     "recall-card-receipts": "apps/desktop/test/recall-knowledge-cards.test.tsx",
     "recall-reading-points": "apps/desktop/test/conversation-landmarks.test.tsx",
     "cli-reference-ipc": "apps/desktop/test/cli-reference-ipc.test.ts",
-    "takeover-main-cost": "apps/desktop/test/takeover-flow-main.test.tsx"
+    "takeover-main-cost": "apps/desktop/test/takeover-flow-main.test.tsx",
+    "workbench-window-fanout": "apps/desktop/test/renderer-fanout-cost.test.tsx",
+    "member-reader-release": "apps/desktop/test/space-mount.test.ts"
   },
   "coverage": {
     "performance": [
@@ -398,7 +400,8 @@
       "terminal-write-attribution",
       "recall-author-visibility",
       "recall-card-receipts",
-      "takeover-main-cost"
+      "takeover-main-cost",
+      "workbench-window-fanout"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -591,7 +594,9 @@
       "recall-author-visibility",
       "recall-card-receipts",
       "recall-reading-points",
-      "cli-reference-ipc"
+      "cli-reference-ipc",
+      "workbench-window-fanout",
+      "member-reader-release"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -627,8 +632,9 @@
       "mounted-input-release",
       "terminal-search-visibility",
       "terminal-write-attribution",
-      "recall-card-receipts"
+      "recall-card-receipts",
+      "member-reader-release"
     ]
   },
-  "revision": "8d4c5216ce53aa6b81f770f69bac1750acc2b9003b7c1b07ab7accbcb7d42bee"
+  "revision": "54988eb721012bb7411b1d28dceb84cd2744aac93e9452988c18bbe8d9458c15"
 }

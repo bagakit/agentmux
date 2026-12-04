@@ -6,12 +6,14 @@
     "native-continuity": "packages/connectors/scripts/verify-native-continuity.mjs",
     "group-refusal-source": "packages/connectors/test/mote-chat-diagnosis.integration.test.ts",
     "publication-read-priority": "packages/connectors/test/core-conversation-port.test.ts",
-    "slack-channel": "packages/connectors/test/slack-channel.test.ts"
+    "slack-channel": "packages/connectors/test/slack-channel.test.ts",
+    "ingress-custody": "packages/connectors/test/ingress-custody-recovery-consumer.test.ts"
   },
   "coverage": {
     "performance": [
       "delivery-scope-seek",
-      "telegram-publication"
+      "telegram-publication",
+      "ingress-custody"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -23,5 +25,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "68ecbcf85f73169de80f21099a761e50d9b7a26b41e92b6daf4c67b2886eaa50"
+  "revision": "bf7b73c34057de1ba9736e540db724894d98a3a81dd98ad9206f9c28ba262de7"
 }

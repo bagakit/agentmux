@@ -101,7 +101,8 @@
     "original-input-retry": "packages/core/test/controlled-input-retry.test.ts",
     "original-input-retry-restart": "packages/core/test/controlled-input-retry-restart.test.ts",
     "cli-leaf-help": "packages/core/test/cli-leaf-help-disambiguation.test.ts",
-    "system-context-history": "packages/core/test/message-system-context.integration.test.ts"
+    "system-context-history": "packages/core/test/message-system-context.integration.test.ts",
+    "route-window-ownership": "packages/core/test/conversation-route-owner.test.ts"
   },
   "coverage": {
     "performance": [
@@ -156,7 +157,8 @@
       "signalled-run-recovery",
       "input-claim-read-cost",
       "acp-directory-cost",
-      "original-input-retry"
+      "original-input-retry",
+      "route-window-ownership"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -234,8 +236,9 @@
       "exact-name-history",
       "cli-help-navigation",
       "semantic-owner-survival",
-      "passive-hook-load"
+      "passive-hook-load",
+      "route-window-ownership"
     ]
   },
-  "revision": "38044b8b22ae3dafa756e0b1621438852337b3aced1c67ad144537bc91c6270f"
+  "revision": "e201c9c711019593c623a4761976aa3deddcf71ce3f4b7d86d031d7c36b946dc"
 }
