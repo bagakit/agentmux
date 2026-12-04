@@ -1,12 +1,24 @@
 import type { AgentMuxClient } from '@agentmux/core'
-import type { ConversationRef, ConversationReadWindow } from '@agentmux/core/conversation'
+import type { ConversationRef, ConversationReadWindow, ConversationViewReleaseResult } from '@agentmux/core/conversation'
 
-type ViewClient = Pick<AgentMuxClient, 'releaseConversationView'>
+/** A direct client owns a Core reference. A remote reading surface already
+ * owns the matching reference and takes back just the window it issued. */
+export type ConversationWindowOwner = Pick<AgentMuxClient, 'releaseConversationView'> | {
+  returnConversationWindow(input: ConversationRef & { viewId: string }): Promise<ConversationViewReleaseResult>
+}
+
+export type ConversationWindowLease = { id: string; token: string }
+export function conversationWindowLease(window: Pick<ConversationReadWindow, 'id' | 'view' | 'replay'>): ConversationWindowLease {
+  return { id: window.id, token: window.view ?? window.replay }
+}
 
 /** Start the handoff immediately. An uncertain receipt cannot roll back a
  * completed read or authorize another release of the same original. */
-export function releaseConversationWindow(client: ViewClient, { hostId, agentSessionId }: ConversationRef, view: string) {
-  void client.releaseConversationView({ hostId, agentSessionId, view }).catch(cause => {
+export function releaseConversationWindow(client: ConversationWindowOwner, { hostId, agentSessionId }: ConversationRef, lease: ConversationWindowLease) {
+  const release = 'returnConversationWindow' in client
+    ? client.returnConversationWindow({ hostId, agentSessionId, viewId: lease.id })
+    : client.releaseConversationView({ hostId, agentSessionId, view: lease.token })
+  void release.catch(cause => {
     console.warn('[conversation] Reading window release unconfirmed', cause)
   })
 }
@@ -14,11 +26,12 @@ export function releaseConversationWindow(client: ViewClient, { hostId, agentSes
 /** Only resource custody: displayed frames, retained intent and an unfinished read
  * can independently hold the same Core view. Observers own no frame lease. */
 export function createConversationViewCustody() {
-  const clients = new Map<ViewClient, Map<string, { token: string; count: number }>>()
-  return (client: ViewClient, reference: ConversationRef, window: Pick<ConversationReadWindow, 'id' | 'view' | 'replay'>) => {
-    const views = clients.get(client) ?? new Map<string, { token: string; count: number }>()
+  type HeldWindow = ConversationWindowLease & { count: number }
+  const clients = new Map<ConversationWindowOwner, Map<string, HeldWindow>>()
+  return (client: ConversationWindowOwner, reference: ConversationRef, window: Pick<ConversationReadWindow, 'id' | 'view' | 'replay'>) => {
+    const views = clients.get(client) ?? new Map<string, HeldWindow>()
     clients.set(client, views)
-    const view = views.get(window.id) ?? { token: window.view ?? window.replay, count: 0 }
+    const view = views.get(window.id) ?? { ...conversationWindowLease(window), count: 0 }
     views.set(window.id, view); view.count++
     let released = false
     return () => {
@@ -27,7 +40,7 @@ export function createConversationViewCustody() {
       if (--view.count) return
       views.delete(window.id)
       if (!views.size) clients.delete(client)
-      releaseConversationWindow(client, reference, view.token)
+      releaseConversationWindow(client, reference, view)
     }
   }
 }

@@ -1,7 +1,7 @@
 import { conversationGroupReader, type OpenConversationGroup } from './read-conversation-group.js'
 import { firstContentCursor, readConversationFrame, sourceOpeningCursor } from './read-conversation-frame.js'
 import { conversationDirectionCursor } from './use-conversation-read-ahead.js'
-import { createConversationViewCustody } from './conversation-view-custody.js'
+import { createConversationViewCustody, type ConversationWindowOwner } from './conversation-view-custody.js'
 import { prepareConversationLatest, reopenedEpochCursor, sameConversationReadingScope, sameLocatedRecordSource } from './conversation-latest-preparation.js'
 import { readConversationProcessDetail, type ConversationProcessDetailReader } from './read-conversation-process-detail.js'
 import { conversationOriginalAt, projectConversationWindowReading } from './conversation-records.js'
@@ -16,7 +16,7 @@ import type { ReadingDiagnosticReason } from '@agentmux/core/reading-diagnostic'
 import { createReadingDiagnosticRecorder } from '@agentmux/core/reading-diagnostic-recorder'
 import { conversationDiagnosticFrame, conversationDiagnosticSource, type ConversationDiagnosticEvent, type ConversationViewDiagnostics } from './conversation-reading-diagnostics.js'
 
-export type ConversationViewClient = Pick<AgentMuxClient, 'readAgentConversation' | 'readConversationChanges' | 'observeConversation' | 'releaseConversationView'>
+export type ConversationViewClient = Pick<AgentMuxClient, 'readAgentConversation' | 'readConversationChanges' | 'observeConversation'> & ConversationWindowOwner
 export type { OpenConversationGroup } from './read-conversation-group.js'
 export type ConversationViewOperation = 'latest' | 'older' | 'newer' | 'changes' | 'resume' | 'reopen'
 export type { ConversationProcessDetailReader } from './read-conversation-process-detail.js'

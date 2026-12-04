@@ -1,5 +1,5 @@
 import type { AgentMuxClient } from '@agentmux/core'
-import { releaseConversationWindow } from './conversation-view-custody.js'
+import { conversationWindowLease, releaseConversationWindow, type ConversationWindowLease, type ConversationWindowOwner } from './conversation-view-custody.js'
 import { consumeConversationWindowPage, type AgentConversationReadPage,
   type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 
@@ -37,18 +37,18 @@ export async function readConversationFrame<Page extends AgentConversationReadPa
 /** One-off reads own only the transport window. Its contents can be used as
  * soon as the frame is complete, independently of the release receipt. */
 export async function readTemporaryConversation(
-  client: Pick<AgentMuxClient, 'readAgentConversation' | 'releaseConversationView'>,
+  client: Pick<AgentMuxClient, 'readAgentConversation'> & ConversationWindowOwner,
   input: ConversationTimelineReadInput,
   signal?: AbortSignal,
   onOpening?: (snapshot: ConversationWindowSnapshot) => void
 ) {
-  let view: string | undefined, cursor = input.cursor
+  let lease: ConversationWindowLease | undefined, cursor = input.cursor
   try {
     for (;;) {
       const { snapshot } = await readConversationFrame(async next => {
         signal?.throwIfAborted()
         const page = await client.readAgentConversation(next ? { ...input, cursor: next } : input, signal ? { signal } : undefined)
-        view = page.window.view ?? page.window.replay
+        lease = conversationWindowLease(page.window)
         signal?.throwIfAborted()
         return page
       }, { cursor })
@@ -59,6 +59,6 @@ export async function readTemporaryConversation(
       onOpening(snapshot)
     }
   } finally {
-    if (view) releaseConversationWindow(client, input, view)
+    if (lease) releaseConversationWindow(client, input, lease)
   }
 }
