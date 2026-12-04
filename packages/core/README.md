@@ -220,7 +220,9 @@ try {
 
 首句用 `creation.initialInputKey` 查询。它保留原 Session、原 Run 和提交 ID，即使当前 Run 已更换也不要改写。创建回执为 `unknown` 时，仍可能查到 `launch-carried`，表示 Runtime 启动时携带了首句。传输确认、Provider 采用和任务完成分别以各自的回执为准。缺少 key 或查不到记录时，首句投递仍未知。
 
-创建确认后，用 `statusAgent(session.agentSessionId)` 查看原 Session 与 Provider handle。也可以把已确认的原生标识传给 `resolveAgentSession({ kind: 'provider-native', providerId, sessionId })` 查找同一 Agent。
+只需知道原作业是否仍在运行时，调用 `observeAgentRun(session.agentSessionId)`。它核对当前绑定，返回原 Session ID、Run 引用和进程状态。绑定无法确认时保留原作业，稍后重查。进程仍在运行不能证明输入已被采用。
+
+需要原 Session、Provider handle 或交互状态时，调用 `statusAgent(session.agentSessionId)`。也可以把已确认的原生标识传给 `resolveAgentSession({ kind: 'provider-native', providerId, sessionId })` 查找同一 Agent。
 
 声明了初始化控制的受管启动，先确认原生对象再连接终端，初始输入在启动前持久保存，并通过同一个输入 owner 提交。`terminalFrontend.initialization` 分别报告准备、创建、就绪、失败和未知。后台进程仍在运行不等于这些步骤成功。公开 Session 保留初始输入的回执与意图摘要。
 
