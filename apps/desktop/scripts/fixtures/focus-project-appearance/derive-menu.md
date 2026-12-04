@@ -14,3 +14,11 @@ node apps/desktop/scripts/capture-focus-project-appearance.mjs --evidence .tmp/d
 - In narrow and short viewports, move through the list without replacing it. Use the right arrow or the touch preview button to read in place. Check that Back and Escape restore the original trigger. Prepare the edited task in the original Launcher and verify its source reference.
 
 The receipt binds the actual Renderer and product CSS. The fixture uses controlled Runtime data and isolates PTY painting, so the proof covers presentation, navigation and the Renderer call path. Native Provider execution and the installed App require their own evidence.
+
+For the [Focus recipient chooser](../../../../../docs/design/behavior/focus-context.md#项目组讨论与建议), run the fixed project scene.
+
+```sh
+AGENTMUX_FOCUS_FIXED_TARGET_ONLY=1 node apps/desktop/scripts/capture-focus-project-appearance.mjs --group-discussion --evidence .tmp/derive-recipients
+```
+
+Choose 已有 Agent, search by Session ID, select a result and check its Host and ID. Reopen the picker in a narrow viewport with reduced motion, dismiss it with Escape and switch to 新 Agent. The original drafts, queues and Runs must remain unchanged throughout selection.
