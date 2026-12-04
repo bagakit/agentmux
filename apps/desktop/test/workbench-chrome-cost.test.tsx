@@ -789,6 +789,36 @@ it('withdraws the original Tab tooltip when Focus takes over its content', async
   expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
 })
 
+it('cancels a pending touch menu when the workbench leaves, even across an immediate return', async () => {
+  const { active: { id }, drafts } = scene(4)
+  const render = (visible: boolean) => dom.render(<WorkspaceWorkbench workspaceId={id} visible={visible} />)
+  await render(true)
+  const selector = `button[data-workbench-tab-id="tab-${id}"]`
+  const trigger = dom.container.querySelector<HTMLButtonElement>(selector)!
+  const control = useAppStore.getState().sessions.find(session => session.id === id)!.control
+  const press = () => act(() => {
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, cancelable: true, isPrimary: false }))
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    press()
+    await render(false)
+    await render(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(dom.container.querySelector(selector)).toBe(trigger)
+    expect(useAppStore.getState().sessions.find(session => session.id === id)!.control).toBe(control)
+    expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+    expect(trigger.dataset.state).toBe('closed')
+    expect(document.querySelector('.tab-context-menu')).toBeNull()
+    expect(document.body.style.pointerEvents).not.toBe('none')
+
+    // The same gesture on the active original must still open the real menu.
+    press()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(document.querySelector('.tab-context-menu')).not.toBeNull()
+  } finally { vi.useRealTimers() }
+})
+
 it('dismisses the keyboard Tab menu when Focus takes over the same terminal', async () => {
   const { active: { id }, drafts, sessions } = scene(4)
   await dom.render(<App />)
