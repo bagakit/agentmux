@@ -5,7 +5,7 @@ import { relative, resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_USER_STORAGE_MUTATION
 const queueMutations: Record<string, [string, string]> = {
-  'encode-cold-queue': ['JSON.stringify({ ...replacement, inputQueueDelta })', 'JSON.stringify({ ...replacement, state: submitted.state, inputQueueDelta })'],
+  'encode-cold-queue': ['state: wireState, inputQueueDelta:', 'state: submitted.state, inputQueueDelta:'],
   'drop-uncertain-queue': ['clearing ? new Map() : uncertainInputs)', 'new Map())'],
   'forget-archived-baseline': ['confirmedQueues = withoutArchivedInputs(queues, evictions)', 'confirmedQueues = queues']
 }
