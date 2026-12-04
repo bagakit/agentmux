@@ -9,7 +9,7 @@ import { agentWorkPlacement, workReferenceHostId } from '../lib/agent-work-mode'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { subscribeWorkbenchWindows, useWorkbenchWindowRevision, workbenchWindowPlacement, useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
 import { openWorkbenchWindow } from '../lib/workbench-windows'
-import { useWorkbenchDocument, useWorkbenchWindowChrome, useWorkbenchWindowTitle } from '../lib/workbench-document'
+import { useWorkbenchDocument, useWorkbenchWindowDocument, useWorkbenchWindowChrome, useWorkbenchWindowTitle } from '../lib/workbench-document'
 import { useAgentConnectorMenu } from '../lib/use-agent-connector-menu'
 import { TextInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -790,6 +790,7 @@ function WorkbenchRegionContent({
   const swapRegions = useAppStore.getState().swapRegions
   const promoteRegionToTab = useAppStore.getState().promoteRegionToTab
   const reportError = useAppStore.getState().reportError
+  const windowDocument = useWorkbenchWindowDocument()
   const chrome = useWorkbenchWindowChrome()
   const leading = chrome?.target.kind === 'region' ? chrome.target.regionId === node.regionId
     : chrome?.target.kind === 'tab' && chrome.target.tabId === tab.id && swapTargets[0]?.regionId === node.regionId
@@ -959,14 +960,19 @@ function WorkbenchRegionContent({
     </section>
     </RegionContextMenu>
   }
+  // Return clears the window chrome before the host moves back to Main.
+  // Keep the original Browser stage on its physical document through that commit.
+  const nativeWindowTarget = surface.kind !== 'browser' ? undefined
+    : chrome?.target ?? windowTargets.find(({ windowId, target }) =>
+      (owner === document || windowId === windowDocument?.windowId) &&
+      (target?.kind === 'tab' || target?.kind === 'region' && target.regionId === surface.regionId))?.target
   return <>{leading && chrome?.target.kind === 'tab' ? <SpatialTabWindowTitle tab={tab} /> : null}
     {leading && chrome?.target.kind === 'region' ? <SpatialRegionWindowTitle title={swapTargets.find(row => row.regionId === node.regionId)?.label ?? null} /> : null}
     {connector.dialog}{renderFrame(
       <SessionRegionHost arrangement="columns" className="workbench-session-region-host">
         <SurfaceContent
           surface={surface}
-          nativeWindowTarget={surface.kind !== 'browser' ? undefined : owner !== document ? chrome?.target
-            : windowTargets.find(({ target }) => target?.kind === 'tab' || target?.kind === 'region' && target.regionId === surface.regionId)?.target}
+          nativeWindowTarget={nativeWindowTarget}
           tabId={tab.id}
           groupId={groupId}
           surfaceVisible={surfaceVisible}
