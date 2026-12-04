@@ -22,7 +22,7 @@ beforeEach(() => {
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'notifyInputOccupation').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'refresh').mockImplementation(async control => {
-    const session = useAppStore.getState().sessions.find(item => item.id === control.agentSessionId)
+    const session = useAppStore.getState().sessions.find(item => control.kind === 'agent' && item.id === control.agentSessionId)
     if (!session) throw new Error('Private Session is missing')
     return session
   })
@@ -201,7 +201,12 @@ describe('explicit Session admission', () => {
       promptCarrierWaiting('s', 'original-run', operationId!))
     await useAppStore.getState().sendQueuedAgentSteer('s', entry.operationId)
 
-    expect(inspect).toHaveBeenCalledWith(original.control, expect.objectContaining({ submissionId: 'original-op' }))
+    // Initial local intake checks the key atomically at Core. An observer read cannot gate it.
+    expect(inspect).not.toHaveBeenCalled()
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().agentSteerQueues.s).toEqual([expect.objectContaining({
+      operationId: 'original-op', directInputControl: original.control, inputReceipt: promptCarrierWaiting('s', 'original-run', 'original-op')
+    })])
     expect(submit.mock.calls[0]?.slice(0, 4)).toEqual([original.control, 'original route', 'original-op', entry.directInputBinding])
   })
 

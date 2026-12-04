@@ -5,8 +5,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
-import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
+import { checkpointMountedSpaceInputs, useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
@@ -18,7 +19,7 @@ beforeAll(async () => { disposeBootstrap = await useAppStore.getState().initiali
 afterAll(() => disposeBootstrap?.())
 beforeEach(() => {
   vi.spyOn(api.sessions, 'refresh').mockImplementation(async control => {
-    const session = useAppStore.getState().sessions.find(item => item.id === control.agentSessionId)
+    const session = useAppStore.getState().sessions.find(item => control.kind === 'agent' && item.id === control.agentSessionId)
     if (!session) throw new Error('Private Session is missing')
     return session
   })
@@ -28,14 +29,16 @@ const inputGates: Array<() => void> = []
 beforeEach(() => useAppStore.setState({ agentSteerInFlight: {}, noticeReadReceipts: {},
   timelines: { [sessionId]: { agentSessionId: sessionId, revision: 0, items: [] } } }))
 afterEach(async () => {
-  for (const release of inputGates.splice(0)) release()
-  await useAppStore.getState().flushAgentSteerQueue(sessionId)
+  await act(async () => {
+    for (const release of inputGates.splice(0)) release()
+    if (useAppStore.getState().agentSteerInFlight[sessionId]) await useAppStore.getState().flushAgentSteerQueue(sessionId)
+  })
   dispose?.(); dispose = undefined; vi.useRealTimers()
 })
 const queue = () => useAppStore.getState().agentSteerQueues[sessionId]!
 const texts = () => queue().map(entry => entry.text)
 const rows = () => [...dom.container.querySelectorAll<HTMLLIElement>('.composer-outbox li')]
-const rowTexts = () => rows().map(row => row.querySelector('span')?.textContent)
+const rowTexts = () => rows().map(row => row.querySelector('.composer-mailbox__preview')?.textContent)
 function pending(id: string, overrides: Partial<AgentSteerQueueEntry> = {}): AgentSteerQueueEntry {
   return { operationId: id, runId: `run-${sessionId}`, text: id, status: 'queued', promptCondition: null, ...overrides }
 }
@@ -49,20 +52,25 @@ async function openOutbox() {
   await dom.render(<AgentSessionComposer sessionId={sessionId} />)
   const mailbox = dom.container.querySelector('.composer-mailbox')!
   expect(mailbox).not.toBeNull()
-  const event = new Event('toggle')
-  Object.defineProperty(event, 'newState', { value: 'open' })
-  await act(async () => mailbox.dispatchEvent(event))
-  await dom.click('[role="tab"][id$="-outbox-tab"]')
+  await act(async () => {
+    for (const type of ['beforetoggle', 'toggle']) {
+      const event = new Event(type)
+      Object.defineProperty(event, 'newState', { value: 'open' })
+      mailbox.dispatchEvent(event)
+    }
+  })
+  const inputs = '[role="tab"][id$="-user-tab"]'
+  await dom.click(inputs)
+  expect(mailbox.querySelector(inputs)?.getAttribute('aria-selected')).toBe('true')
 }
 async function moveButton(text: string, direction: 'up' | 'down', activate = false) {
-  const row = rows().find(value => value.querySelector('span')?.textContent === text)
+  const row = rows().find(value => value.querySelector('.composer-mailbox__preview')?.textContent === text)
   expect(row, `Missing actual pending message ${text}`).toBeDefined()
   const open = row!.querySelector<HTMLButtonElement>('.composer-mailbox__row')
   expect(open).not.toBeNull()
   await act(async () => open!.click())
-  const button = [...dom.container.querySelectorAll<HTMLButtonElement>('.composer-outbox__actions button')]
-    .find(value => value.textContent === `Move ${direction}`)
-  expect(button, `Missing actual Move ${direction} action`).toBeDefined()
+  const button = dom.container.querySelector<HTMLButtonElement>(`.composer-outbox__actions button[aria-label="Move ${direction}"]`)
+  expect(button, `Missing actual Move ${direction} action`).not.toBeNull()
   const observed = { disabled: button!.disabled }
   if (activate) await act(async () => button!.click())
   const back = dom.container.querySelector<HTMLButtonElement>('.composer-mailbox__back button')
@@ -77,15 +85,17 @@ async function initialize(processState: 'running' | 'exited' = 'running') {
   const session = { ...composerSession(), processState }
   const tab = createWorkbenchTab('queue-tab', { regionId: 'queue-region', kind: 'agent', phase: 'attached',
     workspaceId: 'workspace', sessionId })
-  useAppStore.setState({ loading: true, restoredWorkbench: { tabs: { [tab.id]: tab },
-    layouts: { workspace: createWorkspaceLayout('queue-group', [tab.id]) } } })
+  useAppStore.setState({ loading: true })
+  const graph = desktopSpatialGraph({ ...useAppStore.getState(), sessions: [session], tabs: { [tab.id]: tab },
+    layouts: { workspace: createWorkspaceLayout('queue-group', [tab.id]) } }, [])
+  vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph })
   vi.spyOn(api.config, 'get').mockResolvedValue(composerConfig)
-  vi.spyOn(api.providers, 'list').mockResolvedValue([])
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], recoveryCandidates: [] })
   dispose = await useAppStore.getState().initialize()
   expect(useAppStore.getState().loading).toBe(false)
-  expect(useAppStore.getState().tabs['queue-tab']).toBeDefined()
+  expect(useAppStore.getState().tabs['queue-tab']).toMatchObject(tab)
+  await vi.waitFor(() => expect(useAppStore.getState().sessions).toContainEqual(expect.objectContaining({ id: sessionId, processState })))
 }
 
 it('records the actual first accepted time and creates no intent for refused admission', () => {
@@ -166,9 +176,19 @@ it('lets the real consumer read edited tails after acknowledgement without movin
   useAppStore.getState().moveAgentSteer(sessionId, admitted[0]!.operationId, 'down')
   useAppStore.getState().moveAgentSteer(sessionId, admitted[2]!.operationId, 'up')
   expect(texts()).toEqual(['head', 'last', 'second'])
-  await act(async () => { held.resolve(); await drain })
-  expect(submit.mock.calls.map(call => [call[1], call[2]])).toEqual([
-    ['head', admitted[0]!.operationId], ['last', admitted[2]!.operationId], ['second', admitted[1]!.operationId]
+  // Both tails are explicitly selected, in the old order, while the head owns delivery.
+  await act(async () => {
+    const second = useAppStore.getState().sendQueuedAgentSteer(sessionId, admitted[1]!.operationId)
+    const last = useAppStore.getState().sendQueuedAgentSteer(sessionId, admitted[2]!.operationId)
+    expect(submit).toHaveBeenCalledOnce()
+    held.resolve()
+    await drain
+    expect(await Promise.all([second, last])).toEqual(['submitted', 'submitted'])
+  })
+  expect(submit.mock.calls.map(([target, text, operation]) => [target, text, operation])).toEqual([
+    [composerSession().control, 'head', admitted[0]!.operationId],
+    [composerSession().control, 'last', admitted[2]!.operationId],
+    [composerSession().control, 'second', admitted[1]!.operationId]
   ])
   expect(useAppStore.getState().agentSteerQueues[sessionId]).toBeUndefined()
 })
@@ -194,6 +214,13 @@ it('fences the in-flight identity at any array position and leaves invalid moves
   await move('last', 'up')
   expect(queue()).toEqual([old, { ...head, promptCondition: { expectedRun: { runId: `run-${sessionId}` }, afterSubmissionId: null } }, last, tail])
   await act(async () => { held.resolve(); await drain })
+  expect(submit.mock.calls.map(call => call[1])).toEqual(['head'])
+  expect(queue()).toEqual([old, last, tail])
+  await act(async () => {
+    for (const entry of [last, tail]) {
+      await expect(useAppStore.getState().sendQueuedAgentSteer(sessionId, entry.operationId)).resolves.toBe('submitted')
+    }
+  })
   expect(submit.mock.calls.map(call => call[1])).toEqual(['head', 'last', 'tail'])
   expect(queue()).toEqual([old])
 })
@@ -216,10 +243,10 @@ it('reconciles actual completed neighbors before a real DOM move and never resur
 })
 
 it('reordering retained historical intent neither grants execution nor changes its Run binding or failure', async () => {
-  const old = pending('old', { runId: 'previous-run', status: 'deferred', error: 'Unknown delivery', errorCode: 'AGENT_EXECUTION_NOT_REQUESTED' })
-  const unbound = pending('unbound', { status: 'restoring', error: 'Queued before restart', errorCode: 'AGENT_EXECUTION_NOT_REQUESTED' })
+  const old = pending('old', { runId: 'previous-run', status: 'deferred', error: 'Unknown delivery', errorCode: 'AGENT_EXECUTION_NOT_REQUESTED', awaitingExplicitSend: true })
+  const unbound = pending('unbound', { status: 'restoring', error: 'Queued before restart', errorCode: 'AGENT_EXECUTION_NOT_REQUESTED', awaitingExplicitSend: true })
   delete unbound.runId
-  const current = pending('current', { enqueuedAt: clock, status: 'deferred', error: 'Queued before restart', errorCode: 'AGENT_EXECUTION_NOT_REQUESTED' })
+  const current = pending('current', { enqueuedAt: clock, status: 'deferred', error: 'Queued before restart', errorCode: 'AGENT_EXECUTION_NOT_REQUESTED', awaitingExplicitSend: true })
   useAppStore.setState({ agentSteerQueues: { [sessionId]: [old, unbound, current] } })
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue()
   const recover = vi.spyOn(api.sessions, 'recover')
@@ -242,9 +269,11 @@ it('retains the first time when an actual refusal is retried at a later clock', 
   const admitted = queue()[0]!
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValueOnce(new Error('busy')).mockRejectedValueOnce(new Error('busy again'))
   await useAppStore.getState().flushAgentSteerQueue(sessionId)
+  expect(queue()[0]).toMatchObject({ ...admitted, promptCondition: { expectedRun: composerSession().control.run, afterSubmissionId: null },
+    status: 'deferred', awaitingExplicitSend: true, logId: expect.any(String), error: 'busy' })
   now.mockReturnValue(clock + 180_000)
-  await useAppStore.getState().sendQueuedAgentSteer(sessionId, admitted.operationId)
-  expect(queue()).toEqual([{ ...admitted, promptCondition: { expectedRun: { runId: `run-${sessionId}` }, afterSubmissionId: null }, status: 'deferred', error: 'busy again' }])
+  await expect(useAppStore.getState().sendQueuedAgentSteer(sessionId, admitted.operationId)).rejects.toThrow('busy again')
+  expect(queue()).toEqual([{ ...admitted, promptCondition: { expectedRun: { runId: `run-${sessionId}` }, afterSubmissionId: null }, status: 'deferred', awaitingExplicitSend: true, logId: expect.any(String), error: 'busy again' }])
   expect(submit.mock.calls.map(call => call[2])).toEqual([admitted.operationId, admitted.operationId])
   expect(queue()[0]!.enqueuedAt).toBe(clock)
 })
@@ -258,14 +287,18 @@ it('preserves first admission time through real restoration, once-only binding a
   const revived = { ...composerSession(), control: { ...composerSession().control, run: { runId: 'revived-run' } } }
   const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'resumed', session: revived })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue()
-  vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error('busy after restoration'))
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error('busy after restoration'))
   now.mockReturnValue(clock + 180_000)
   await useAppStore.getState().flushAgentSteerQueue(sessionId)
-  expect(queue()).toEqual([{ ...admitted, promptCondition: { expectedRun: { runId: 'revived-run' }, afterSubmissionId: null }, runId: 'revived-run', status: 'deferred', error: 'busy after restoration' }])
-  expect(recover).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentSessionId: sessionId }), _hygiene_fixturePath("repo"), admitted.operationId)
+  expect(queue()).toEqual([{ ...admitted, promptCondition: { expectedRun: { runId: 'revived-run' }, afterSubmissionId: null }, runId: 'revived-run', status: 'deferred', awaitingExplicitSend: true, logId: expect.any(String), error: 'busy after restoration' }])
+  expect(recover).toHaveBeenCalledExactlyOnceWith(composerSession().control, _hygiene_fixturePath("repo"), admitted.operationId, { trigger: 'input' })
+  expect(submit.mock.calls.map(([target, text, operation, condition]) => [target, text, operation, condition]))
+    .toEqual([[revived.control, admitted.text, admitted.operationId, { expectedRun: revived.control.run, afterSubmissionId: null }]])
 })
 
 it('writes moved order and recorded or unknown time through the existing persistence owner and hydration', async () => {
+  // Drain the real writer before changing clocks. No prior timeout can own this sample.
+  await checkpointMountedSpaceInputs()
   vi.useFakeTimers()
   window.localStorage.removeItem('agentmux-workbench-v1')
   await initialize()
@@ -284,7 +317,10 @@ it('writes moved order and recorded or unknown time through the existing persist
   expect(durable.state.agentSteerQueues[sessionId]).toEqual([first, last, old])
   expect(durable.version).toBe(1)
   useAppStore.setState({ agentSteerQueues: {} })
+  expect(useAppStore.getState().agentSteerQueues[sessionId]).toBeUndefined()
   await useAppStore.persist.rehydrate()
   expect(queue()).toEqual([first, last, old])
+  expect(queue()[0]).not.toBe(first)
   expect(queue()[2]!.enqueuedAt).toBeUndefined()
+  await checkpointMountedSpaceInputs()
 })
