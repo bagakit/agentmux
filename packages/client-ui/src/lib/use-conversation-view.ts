@@ -37,7 +37,7 @@ type LiveSource = NonNullable<ConversationChangesInput['source']>
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'> & { latestOfAcceptedSource?: true; liveSource?: LiveSource }
 type ReadIntent = { kind: Operation; selection?: Selection | undefined; recoverObservation?: boolean; directional?: boolean | undefined }
 type BackfillOptions = { background?: boolean; onDeferred?(): void }
-type ViewReadOptions = ConversationReadOptions & BackfillOptions & { explicit?: boolean; directional?: boolean; yieldLiveSource?: true; refreshSources?: true; reactivating?: true; progress?: ConversationReadProgress; sourceSupplement?: {
+type ViewReadOptions = ConversationReadOptions & BackfillOptions & { explicit?: boolean; directional?: boolean; yieldLiveSource?: true; reactivating?: true; progress?: ConversationReadProgress; sourceSupplement?: {
   capturedKey: string; discovery?: { source: CurrentSourceObservation; recoverNativeCut: boolean; transfer(): void }
 } }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
@@ -45,7 +45,7 @@ type PendingFrame = { snapshot: ConversationWindowSnapshot; historical: boolean;
   admission?: { accept(): void; cancel(): void } }
 type PreparedObservation = { install(): void; dispose(): void }
 type CurrentSourceObservation = { ready: Promise<ConversationObservationHandle | undefined>; intent: number; detachFromRead(): void; dispose(): void }
-type ReadAttempt = { id: string; operation: Operation; background: boolean; explicit: boolean; superseded: boolean; error: Error | null; liveSource?: LiveSource; refreshSources?: true;
+type ReadAttempt = { id: string; operation: Operation; background: boolean; explicit: boolean; superseded: boolean; error: Error | null; liveSource?: LiveSource; wholeRead?: 'ordinary' | 'refresh';
   localProgress?: { operation: Operation; sourceRead: ConversationSourceRead | null; loading: true } }
 type ObservationFailure = { error: Error; reobserved?: true }
 type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: ConversationWindowSnapshot; historical: boolean; pending: PendingFrame | null; failures?: Map<string, ObservationFailure>; releaseView(): void }
@@ -200,7 +200,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const flush = (trigger: 'progress' | 'held' | 'failure' | 'recovered' | 'release') => recorder?.flush(trigger)
     let attempts = 0, watches = 0, sampledInvalidations = 0
     let sourceNotice: Error | null = null
-    let firstViewWatch: { viewId: string; controller: AbortController } | null = null
+    let firstViewWatch: { viewId: string; controller: AbortController; sampledBeforeInstall?: true } | null = null
     const retireFirstViewWatch = (replacementViewId: string) => {
       if (firstViewWatch && firstViewWatch.viewId !== replacementViewId) firstViewWatch.controller.abort()
     }
@@ -209,6 +209,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     if (!sameReader) sourceRetry.current = { client, key, kind: 'latest', selection: {} }
     const pendingLiveSources = new Map<string, LiveSource>()
     let pendingCatchUp = false
+    let jointRefreshWindow: string | undefined
     const current = { key, controller: new AbortController(), snapshot: parked?.snapshot ?? null as ConversationWindowSnapshot | null,
       request: null as AbortController | null, handle: null as ConversationObservationHandle | null, observed: null as ObservedConversation | null, inFlight: null as Promise<void> | null,
       timer: null as ReturnType<typeof setTimeout> | null, retryTimer: null as ReturnType<typeof setTimeout> | null, retryDelay: 100,
@@ -246,6 +247,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const retirePriorDemand = () => {
       pendingLiveSources.clear()
       pendingCatchUp = false
+      jointRefreshWindow = undefined
     }
     const reportObservationError = (observationError: Error | null) => setState(value => ({ ...value, observationError: observationError ?? sourceNotice }))
     let publishedDeferral: { reason: ReadingDiagnosticReason; operation: Operation; attemptId: string | null; watchId: string | null; windowId: string | undefined; revision: number | undefined } | null = null
@@ -272,12 +274,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
       // Notification order says nothing about which physical read will finish.
       let liveSource: LiveSource | undefined
       let confirmation: LiveSource | undefined
-      const takeover: ViewReadOptions | undefined = overlap && current.attempt === overlap ? { yieldLiveSource: true } : undefined
+      // A first page can arrive while the coalescing timer is pending.
+      const takeover: ViewReadOptions | undefined = overlap?.wholeRead === 'ordinary' && current.attempt === overlap ? { yieldLiveSource: true } : undefined
       for (const [key, source] of pendingLiveSources) {
         if (!scopeHasCut(source)) pendingLiveSources.delete(key)
         else if (current.failures.get(key)?.reobserved) confirmation ??= source
         else if (liveSource) {
-          void read('changes', {}, false, { ...takeover, refreshSources: true })
+          jointRefreshWindow = current.snapshot?.window.id
+          void read('changes', {}, false, takeover)
           return
         } else liveSource = source
       }
@@ -287,26 +291,21 @@ export function useConversationView(client: ConversationViewClient | null, refer
     }
     const schedule = (source?: LiveSource) => {
       if (!alive()) return
+      const changed = source && scopeHasCut(source) ? source : undefined
+      if (source) queueChanges(changed)
       let overlap: ReadAttempt | undefined
-      if (source && scopeHasCut(source)) {
-        const sourceKey = conversationSourceKey(source)
-        queueChanges(source)
-        const attempt = current.attempt
-        // A joint refresh already samples both cuts. Replacing it on every
-        // wake can discard every receipt while a busy provider is writing.
-        if (current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&
-            !attempt.refreshSources &&
-            (!attempt.liveSource || conversationSourceKey(attempt.liveSource) !== sourceKey)) {
-          if (attempt.liveSource) {
-            queueChanges(attempt.liveSource)
-            void read('changes', { liveSource: source }, false, { yieldLiveSource: true })
-            return
-          }
-          // The whole-window read may already have advanced Core. Give its
-          // receipt the notification's normal coalescing interval to arrive.
-          overlap = attempt
+      const attempt = current.attempt
+      if (current.inFlight && attempt?.operation === 'changes' && !attempt.explicit && !current.held && !current.historical) {
+        if (changed && attempt.liveSource && conversationSourceKey(attempt.liveSource) !== conversationSourceKey(changed)) {
+          queueChanges(attempt.liveSource)
+          void read('changes', { liveSource: changed }, false, { yieldLiveSource: true })
+          return
         }
-      } else if (source) queueChanges()
+        // Both a notification and an installed watch can need a fresh cut
+        // while an old batch waits for its peer. Never preempt a joint refresh.
+        if (attempt.wholeRead === 'ordinary' && (changed || jointRefreshWindow && jointRefreshWindow === current.snapshot?.window.id))
+          overlap = attempt
+      }
       if (canYieldBackfill()) { void read('changes'); return }
       const reason = current.inFlight && !overlap ? 'in-flight' : current.timer ? 'coalesced' : current.held ? 'held' : current.historical && !latest ? 'historical' : null
       if (reason) { deferred('changes', reason); return }
@@ -401,6 +400,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
                 void openFirstViewWatch(current.snapshot, attemptId, undefined, true)
               setState(value => ({ ...value, newerAvailable: current.historical || current.held || value.newerAvailable }))
               schedule(observation.source)
+            } else if (!deferInstallation && isCurrent() && frame.windowId === current.snapshot?.window.id &&
+                observation.hostId === ref.hostId && observation.agentSessionId === ref.agentSessionId &&
+                observation.sourceHostId === frame.sourceHostId && scopeHasCut(observation.source)) {
+              // The displayed view owns this source even before watch ACK. A
+              // continuation may already be waiting on the other source.
+              schedule(observation.source)
             }
           }
         }, { signal: openingController.signal })
@@ -478,7 +483,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
             reconnect()
           }
         }, { once: true })
-        // The same physical-page checkpoint closes the read→watch interval.
+        // A refresh issued before physical subscription can miss a write
+        // even when its reply arrives after installation. Only this binding
+        // owns that gap; later pages are ordinary continuations.
+        if (firstViewWatch?.controller.signal === requestSignal && firstViewWatch.sampledBeforeInstall)
+          jointRefreshWindow = snapshot.window.id
         queueChanges()
       } }
       if (deferInstallation) return prepared
@@ -571,7 +580,6 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const requestController = new AbortController(), requestSignal = requestController.signal
       current.request = requestController
       const attempt: ReadAttempt = { id: String(++attempts), operation: kind, background: kind === 'older' && readOptions.background === true, explicit: readOptions.explicit === true, superseded: false, error: null,
-        ...(readOptions.refreshSources ? { refreshSources: true } : {}),
         ...(selection.liveSource ? { liveSource: selection.liveSource } : {}) }
       current.attempt = attempt
       publishedDeferral = null
@@ -613,6 +621,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
         ...(liveSource ? { source: liveSource } : {}),
         ...ref, ...representation, checkpoint: prior.window.checkpoint, view: requestRelativeConversationView(prior.window.view!), limit, maxBytes: CONVERSATION_MAX_READ_BYTES
       } : null
+      if (change && !change.source && jointRefreshWindow && prior?.window.id === jointRefreshWindow &&
+          change.checkpoint.frontier.cuts.length === 2) {
+        attempt.wholeRead = 'refresh'
+        if (firstViewWatch?.viewId === jointRefreshWindow) firstViewWatch.sampledBeforeInstall = true
+      } else if (change && !change.source) attempt.wholeRead = 'ordinary'
       // Full catch-up can reuse a sibling's previous coverage. Only a direct
       // read from the original cut can settle this exact pre-existing failure.
       const confirming = change?.source && current.failures.size && prior && sameObservedWindow(prior) &&
@@ -649,7 +662,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       // retryable, but cannot use its own wake as an automatic retry.
       if (change || openingCursor) {
         if (liveSource) pendingLiveSources.delete(conversationSourceKey(liveSource))
-        else if (change && readOptions.refreshSources) retirePriorDemand()
+        else if (change && attempt.wholeRead === 'refresh') retirePriorDemand()
         else pendingCatchUp = false
       }
       if (kind === 'changes' || kind === 'latest' || kind === 'reopen') sampledInvalidations = current.invalidations
@@ -719,12 +732,13 @@ export function useConversationView(client: ConversationViewClient | null, refer
           }
           const readFrame = () => readConversationFrame(async cursor => {
             const options = { signal: requestSignal }
+            if (attempt.wholeRead === 'ordinary' && (cursor || recovery)) delete attempt.wholeRead
             // Earlier can adopt a backfill between pages. Keep the in-flight page and use the current intent for each continuation.
             const scheduling = (kind === 'older' ? attempt.background : readOptions.background) ? { background: true as const } : {}
             const page = recovery === 'replay' ? await client.readAgentConversation({ ...ref, ...scheduling, view: replayView!, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
               ...representation, ...(cursor ? { cursor } : {}) }, options)
               : change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } :
-                readOptions.refreshSources ? { refreshSources: true } : {}) }, options)
+                attempt.wholeRead === 'refresh' ? { refreshSources: true } : {}) }, options)
               : await client.readAgentConversation({ ...request, ...scheduling, ...(cursor ? { cursor, limit } : {}) }, options)
             if (page.update !== 'unchanged') {
               const nextLease = custody(client, ref, page.window)
@@ -941,6 +955,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
             }
             return next
           })
+          // The remaining batch can contain only the slow source. Replaying
+          // a newer frame restores the base but never samples the live cuts.
+          if (more && (readOptions.reactivating || recovery === 'replay' && attempt.wholeRead === 'refresh'))
+            jointRefreshWindow = complete.window.id
           // An opening returns a frozen first page. Once admitted, close the
           // gap on the same watch, or let the next binding do so at install.
           if (more || openingCursor && hasObservation(complete, false)) queueChanges(liveSource)
@@ -1023,9 +1041,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // the very same held page, including its unfinished opening.
           else if (current.snapshot === complete && ((!prior && kind === 'latest') || (kind === 'resume' && current.held)) &&
             unpresentedOpening(complete)) void read('changes')
-          // A busy source cannot keep winning over a gap already owed to the
-          // entire window. Give that gap the next turn after a source reply.
-          else if (liveSource && pendingCatchUp && !current.historical && !current.held) void read('changes')
+          // Give a waiting whole-window gap the next turn after a source
+          // reply or a refresh that was overtaken by observer installation.
+          else if ((liveSource || attempt.wholeRead === 'refresh' && jointRefreshWindow === prior?.window.id) &&
+              pendingCatchUp && !current.historical && !current.held) void read('changes')
           else if (current.dirty) schedule()
         }
       })()
@@ -1043,8 +1062,15 @@ export function useConversationView(client: ConversationViewClient | null, refer
     else if (parked?.snapshot.window.view && !current.historical && !current.held) {
       // The accepted cut is already readable. A fresh delta and observation can
       // start independently. The watch still closes any gap after this read.
-      void read('changes', {}, false, { reactivating: true })
-      void openFirstViewWatch(parked.snapshot, String(attempts), undefined)
+      const delta = read('changes', {}, false, { reactivating: true })
+      const attempt = current.attempt, request = current.request
+      const watch = openFirstViewWatch(parked.snapshot, String(attempts), undefined)
+      // Whichever finishes last, this installed watch owes one read from the
+      // accepted cut. Leave queued source notifications and newer requests alone.
+      void Promise.all([delta, watch]).then(() => {
+        if (alive() && attempt && !attempt.error && current.request === request && pendingCatchUp && !pendingLiveSources.size &&
+            !current.held && !current.historical && hasObservation(parked.snapshot, false)) void read('changes')
+      })
     } else if (!parked && snapshot && frameSources.current.get(snapshot)?.client !== client && options.readingPosition) {
       // The mounted surface keeps the old frame until admission. Its view and
       // navigation cursors belong exclusively to the previous reader.
