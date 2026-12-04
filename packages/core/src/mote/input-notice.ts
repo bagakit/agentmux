@@ -1,3 +1,4 @@
+import { isWrittenInteractionDelivery } from '../interaction-delivery.js'
 import { getAmuxProtocolTemplate } from '../amux-protocol.js'
 import { parseAgentInputMoteSource, type AgentInputMoteSource } from './input-source.js'
 import { validateAgentPromptInputKey } from '../agent-prompt-condition.js'
@@ -61,7 +62,7 @@ export function parseMoteInputNotice(wire: string): MoteInputNotice | null {
       if (result.kind === 'native-turn' && ['completed', 'interrupted', 'failed'].some(status => status === result.status))
         notice.result = { kind: result.kind, status: result.status as 'completed' | 'interrupted' | 'failed' }
       else if (result.kind === 'interaction' && text(result.requestId) && ['permission', 'question'].some(kind => kind === result.responseKind)
-        && text(result.delivery) && result.nativeAdoption === 'unknown' && typeof result.nativeCompleted === 'boolean'
+        && isWrittenInteractionDelivery(result.delivery) && result.nativeAdoption === 'unknown' && typeof result.nativeCompleted === 'boolean'
         && (result.decision === undefined || text(result.decision)))
         notice.result = { kind: result.kind, requestId: result.requestId, responseKind: result.responseKind as 'permission' | 'question',
           delivery: result.delivery, nativeAdoption: 'unknown', nativeCompleted: result.nativeCompleted,
