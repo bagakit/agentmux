@@ -10,6 +10,8 @@ import { spaceMemberTerminalSource } from '../lib/space-member-terminal'
 import { AgentSessionComposer } from './AgentSessionComposer'
 import { TerminalView } from './TerminalView'
 import { ActivityView } from './ActivityView'
+import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
+import type { ConversationRevealIntent, ConversationRevealRequest } from '../lib/mailbox-message-navigation'
 import { LoadedConversationProseScope } from '../lib/loaded-conversation-prose'
 import { sourceComposerInputReading, sourceConversationPort } from '../lib/focus-source-conversation'
 import { sessionStatusLabel, storedSessionViewMode, structuredSessionViewMode } from '../lib/session-presentation'
@@ -23,9 +25,41 @@ import { ConversationReadingFeedback } from './ConversationReadingFeedback'
 import { sourceMemberProgress, sourceMemberImageRetention, sourceMemberMail } from '../lib/source-member-tools'
 import { attachTerminalReading, terminalRegionReadPosition, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 
+function useMemberRecordReveal(intent: ConversationRevealIntent | undefined, ownerKey: string,
+  ready: boolean, issue: string | undefined, identity: string) {
+  const generation = useRef(0)
+  const [request, setRequest] = useState<ConversationRevealRequest | null>(null)
+  useEffect(() => {
+    if (!intent || !intent.isCurrent()) return
+    const record = intent.itemRef
+    const sourceKey = conversationMessageSourceKey(record.agentSessionId, record.source)
+    if (!sourceKey || !ready && issue) {
+      intent.complete({ kind: 'unavailable', message: issue ?? 'The original record reference is unconfirmed.', itemRef: record })
+      return
+    }
+    if (!ready) return
+    const controller = new AbortController()
+    const isCurrent = () => !controller.signal.aborted && intent.isCurrent()
+    setRequest({ generation: ++generation.current, record, signal: controller.signal, sourceKey, isCurrent,
+      present: () => {
+        if (!isCurrent()) return false
+        useAppStore.getState().setViewMode(ownerKey, 'activity', { focus: false })
+        return true
+      },
+      complete: (located, error) => intent.complete(located ? { kind: 'located' } :
+        { kind: 'unavailable', message: error ?? 'The original record could not be located. The message is kept.' }) })
+    return () => {
+      controller.abort()
+      intent.complete({ kind: 'cancelled' })
+      setRequest(null)
+    }
+  }, [intent, ready, issue, identity, ownerKey])
+  return request
+}
+
 /** One exact member reader. Full Session facts stay here, never in the observer's Session map. */
 export function SpaceMemberWorkface({
-  target, visible, active, interactiveResize = false, privateInput, sourceTabId, onRefreshSource, runtimeRecovery, sessionMetadata, readingPlacement
+  target, visible, active, interactiveResize = false, privateInput, sourceTabId, onRefreshSource, runtimeRecovery, sessionMetadata, readingPlacement, reveal
 }: {
   target: SpaceMountMemberTarget
   visible: boolean
@@ -37,6 +71,7 @@ export function SpaceMemberWorkface({
   runtimeRecovery?: ((layout: 'inline' | 'surface') => ReactNode) | undefined
   sessionMetadata?: Pick<import('@agentmux/core/hosted').AgentMuxHostedAgentSessionSummary, 'providerId' | 'workspacePath' | 'run'> | undefined
   readingPlacement?: TerminalReadingPlacement | undefined
+  reveal?: ConversationRevealIntent | undefined
 }) {
   const key = JSON.stringify(target)
   const ownerKey = originalSourceInputOwnerKey(target.target.runtimeId, target.target.agentSessionId)
@@ -69,7 +104,7 @@ export function SpaceMemberWorkface({
   const [attempt, setAttempt] = useState(0)
   const [reader, setReader] = useState<{ key: string; lifetime: AbortSignal; surface: SpaceMountMemberSurface; source: ReturnType<typeof spaceMemberTerminalSource>; terminal?: TerminalSessionSnapshot; conversation: ReturnType<typeof sourceConversationPort> }>()
   const [conversationReader, setConversationReader] = useState<{ key: string; lifetime: AbortSignal; surface: SpaceMountReadingSurface; conversation: ReturnType<typeof sourceConversationPort> }>()
-  const [readingIssue, setReadingIssue] = useState<{ key: string; message: string }>()
+  const [readingIssue, setReadingIssue] = useState<{ key: string; lifetime: AbortSignal; message: string }>()
   const [readingAttempt, retryReading] = useState(0)
   const listeners = useMemo(() => new Set<(event: RuntimeEvent) => void>(), [key])
   const subscribe = useMemo(() => (listener:(event:RuntimeEvent)=>void) => { listeners.add(listener); return () => { listeners.delete(listener) } },[listeners])
@@ -92,7 +127,7 @@ export function SpaceMemberWorkface({
     if (!visible || !readingTarget) return
     const controller = new AbortController(), conversations = new Map<string, (event: ConversationObservation) => void>()
     let acquired: SpaceMountReadingSurface | undefined
-    const issue = (cause: unknown) => { if (!controller.signal.aborted) setReadingIssue({ key: readingKey, message: cause instanceof Error ? cause.message : String(cause) }) }
+    const issue = (cause: unknown) => { if (!controller.signal.aborted) setReadingIssue({ key: readingKey, lifetime: controller.signal, message: cause instanceof Error ? cause.message : String(cause) }) }
     void api.spaceMounts.reading(readingTarget, event => {
       if (controller.signal.aborted) return
       if (event.type === 'conversation') conversations.get(event.readerId)?.(event.observation)
@@ -194,6 +229,9 @@ export function SpaceMemberWorkface({
     ? sourceMemberImageRetention(api.spaceMounts, target, original?.surface) : undefined,
     [readingKey, sessionMetadata?.run.runId, target.target.expectedRun.runId, original?.surface])
   const conversationIssue = readingIssue?.key === readingKey ? readingIssue.message : undefined
+  const revealIssue = readingTarget ? (readingIssue?.lifetime.aborted ? undefined : conversationIssue) : target.target.expectedRun.runId
+    ? observed?.readIssue ?? observed?.watchIssue : 'The original reading connection is unconfirmed. The message is kept.'
+  const revealRequest = useMemberRecordReveal(reveal, ownerKey, readingReady, readingReady ? undefined : revealIssue, conversationIdentity)
   return <LoadedConversationProseScope><div ref={surfaceRef} className="agent-surface mounted-space-agent" aria-label="Original member workface" data-agent-surface-mode={mode}>
     {hasIssue || (session?.kind === 'agent' && !session.semanticStatus) ? <ServiceWindowNotice
       disclosure={{ scope: key, id: 'member-observation', cause: JSON.stringify([observed?.watchIssue, observed?.readIssue, session?.kind === 'agent' ? session.semanticStatus?.state ?? null : null]), visible }}
@@ -226,11 +264,11 @@ export function SpaceMemberWorkface({
           phase={hasIssue ? 'parked' : 'loading'} title={hasIssue ? 'Terminal observation unconfirmed' : 'Reading the original terminal'}
           detail="The original Agent and draft are kept. Conversation reading has its own original source."
           actions={<Button type="button" onClick={() => void refresh()}>Refresh member observation</Button>} /> : null}
-      {activityOpened.current ? <div className="mounted-space-agent__terminal" hidden={mode !== 'activity'} inert={mode !== 'activity'}>
-        {conversation ? <ActivityView sessionId={target.target.agentSessionId} executionHostId={originalReading?.surface.initial.hostId ?? original?.surface.initial.hostId ?? ownerKey} inspectLoadedProse
+      {activityOpened.current || revealRequest ? <div className="mounted-space-agent__terminal" hidden={mode !== 'activity'} inert={mode !== 'activity'}>
+        {conversation ? <ActivityView revealRequest={revealRequest} readHistoryResource={conversation.resource} sessionId={target.target.agentSessionId} executionHostId={originalReading?.surface.initial.hostId ?? original?.surface.initial.hostId ?? ownerKey} inspectLoadedProse
           capability={session?.kind === 'agent' ? activityCapability(session) : undefined}
           conversationReading={{ reference: { hostId: 'local', agentSessionId: target.target.agentSessionId }, identity: conversationIdentity, port: conversation,
-            enabled: readingReady && mode === 'activity', readCaptured: true,
+            enabled: readingReady && (mode === 'activity' || !!revealRequest), readCaptured: true,
             consumer: { regionId: target.target.regionId, visible, activityShown: mode === 'activity', viewMode: mode } }} />
           : conversationIssue ? <div className="activity-feed__overlay"><ConversationReadingFeedback phase="interrupted" scope={readingKey} hasContent={false} visible={visible && mode === 'activity'}
             issues={[{ id: 'original-conversation', kind: 'read', label: 'Original conversation source', reasons: [conversationIssue], loading: false,

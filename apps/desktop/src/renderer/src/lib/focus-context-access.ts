@@ -22,6 +22,7 @@ export type FocusContextAccess = {
   timeline?: AgentTimelineSnapshot
   nameRevision?: number
   issue?: string
+  reveal?: import('./mailbox-message-navigation').RevealConversationItem
   select(location?: FocusContextAccess['locations'][number]): void
   open(location?: FocusContextAccess['locations'][number]): void
   close?(location?: FocusContextAccess['locations'][number]): void

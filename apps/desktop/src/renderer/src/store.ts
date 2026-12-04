@@ -2195,7 +2195,7 @@ function confirmedFocusReference(state: Pick<AppState, 'tabs' | 'layouts'>, sess
 
 /** Occupy one existing reading surface until the requested record is shown or superseded. */
 function requestConversationReveal(frozenRef: ConversationItemRef, routeHostId: string, presentationSessionId: string,
-  reference: WorkbenchProjectionSelection, ownsPresentation: (current: AppState) => boolean) {
+  reference: WorkbenchProjectionSelection, ownsPresentation: (current: AppState) => boolean, originalRuntimeId?: string) {
   const get = useAppStore.getState, set = useAppStore.setState
   const { mainSurface } = get(), frozenLocation = { ...reference }
   const selected = (current: AppState) => sameWorkbenchProjectionSelection(mainRegionReference(current.workbenchSpaceSelection), frozenLocation) &&
@@ -2208,6 +2208,7 @@ function requestConversationReveal(frozenRef: ConversationItemRef, routeHostId: 
     const changedIntent = () => intent.complete({ kind: 'cancelled' })
     const intent: ConversationRevealIntent = {
       itemRef: frozenRef, routeHostId, presentationSessionId, reference: frozenLocation, claimed: false,
+      ...(originalRuntimeId ? { originalRuntimeId } : {}),
       isCurrent: () => {
         const current = get()
         return !finished && current.conversationRevealIntent === intent && current.mainSurface === mainSurface && selected(current)
@@ -2227,6 +2228,28 @@ function requestConversationReveal(frozenRef: ConversationItemRef, routeHostId: 
   })
 }
 
+/** A Desktop route identifies the Space. Only the original Runtime can identify the record. */
+export function revealSelectedSourceRecord(itemRef: ConversationItemRef, runtimeId: string,
+  location: { source: SpaceMountRecord; tabId: string; regionId: string }, reference: WorkbenchProjectionSelection,
+  select: () => boolean) {
+  const state = useAppStore.getState()
+  const surface = state.tabs[reference.tabId]?.regions[reference.regionId]
+  const unavailable = (): MailboxMessageNavigationResult => ({ kind: 'unavailable', itemRef,
+    message: 'The original Session has no confirmed reading surface. The message remains readable.' })
+  if (surface?.kind !== 'agent') return unavailable()
+  const { sessionId } = surface, { tabId, regionId, source } = location
+  const space = spaceMountKey(source.reference), { hostId } = source
+  const owns = () => {
+    const member = ordinaryAgentSpaceMember({ tabId: reference.tabId, regionId: reference.regionId, sessionId })
+    return member.kind === 'foreign' && member.source.hostId === hostId && spaceMountKey(member.source.reference) === space &&
+      member.presentation.tab.tabId === tabId && member.presentation.region.regionId === regionId &&
+      member.metadataMember.runtimeId === runtimeId && member.metadataMember.agentSessionId === itemRef.agentSessionId
+  }
+  if (!owns()) return unavailable()
+  state.conversationRevealIntent?.complete({ kind: 'cancelled' })
+  if (!select()) return unavailable()
+  return requestConversationReveal({ ...itemRef, source: { ...itemRef.source } }, hostId, sessionId, reference, owns, runtimeId)
+}
 // In-flight filesystem reads share the original snapshot owner. No identity registry is stored.
 const scratchTopicReads = new Map<string, { scope: string; promise: Promise<void> }>()
 

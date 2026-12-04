@@ -1,6 +1,7 @@
 import { useRef, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
+import type { ConversationRevealIntent } from '../lib/mailbox-message-navigation'
 import { ordinaryAgentSpaceMember, useAppStore } from '../store'
 import { spaceMountKey } from '../../../shared/space-mount'
 import { SpaceMemberWorkface } from './MountedSpaceAgent'
@@ -16,25 +17,30 @@ import { ServiceWindowNotice } from './ServiceWindowNotice'
 import './mounted-space.css'
 import './ordinary-space-member.css'
 
-type MemberViewObservation = ReturnType<typeof ordinaryMemberObservation> & { sourceError: string | undefined }
+type MemberViewObservation = ReturnType<typeof ordinaryMemberObservation> & { sourceError: string | undefined; reveal?: ConversationRevealIntent }
+
+type MemberViewportProps = {
+  tabId: string; groupId?: string | undefined; regionId: string; sessionId: string | null
+  visible: boolean; active: boolean; interactiveResize?: boolean; children: ReactNode
+}
 
 /** An ordinary private Region keeps its layout; only its exact foreign IO source differs. */
-export function OrdinarySpaceMemberViewport(props: {
-  tabId: string; regionId: string; sessionId: string | null; visible: boolean; active: boolean; interactiveResize?: boolean; children: ReactNode
-}) {
+export function OrdinarySpaceMemberViewport(props: MemberViewportProps) {
   return <SpaceSourceReaders><Viewport {...props} /></SpaceSourceReaders>
 }
-function Viewport({ tabId, regionId, sessionId, visible, active, interactiveResize = false, children }: {
-  tabId: string; regionId: string; sessionId: string | null; visible: boolean; active: boolean; interactiveResize?: boolean; children: ReactNode
-}) {
+function Viewport({ tabId, groupId, regionId, sessionId, visible, active, interactiveResize = false, children }: MemberViewportProps) {
   const occurrence = useAppStore(() => ordinaryAgentSpaceMember({ tabId, regionId, sessionId }))
   const refreshSource = useSpaceSourceReader(occurrence.kind === 'foreign' ? occurrence.source : undefined, visible)
   const activeRegion = useAppStore(state => state.tabs[tabId]?.layout.activeRegionId === regionId)
   const mountKey = occurrence.kind === 'foreign' ? spaceMountKey(occurrence.source.reference) : ''
-  const { current, last, stale, reading, observedRun, relation, sourceError } = useAppStore(useShallow((state): Partial<MemberViewObservation> => {
+  const { current, last, stale, reading, observedRun, relation, sourceError, reveal } = useAppStore(useShallow((state): Partial<MemberViewObservation> => {
     if (occurrence.kind !== 'foreign') return {}
     const observation = state.mountedSpaceSessions[mountKey], source = state.mountedSpaceObservations[mountKey]
-    return { ...ordinaryMemberObservation(occurrence, source?.snapshot, observation), sourceError: observation?.error ?? source?.error }
+    const intent = visible && state.conversationRevealIntent
+    const reveal = intent && intent.originalRuntimeId === occurrence.member.target.runtimeId && intent.presentationSessionId === sessionId &&
+      intent.reference.tabId === tabId && intent.reference.regionId === regionId && intent.reference.groupId === groupId
+    return { ...ordinaryMemberObservation(occurrence, source?.snapshot, observation), sourceError: observation?.error ?? source?.error,
+      ...(reveal ? { reveal: intent } : {}) }
   }))
   const retainedRun = useRef<{ witness: string; runId: string } | undefined>(undefined)
   const retainedCreationRecovery = useRef<{ witness: string; active: boolean } | undefined>(undefined)
@@ -86,7 +92,7 @@ function Viewport({ tabId, regionId, sessionId, visible, active, interactiveResi
     <header className="ordinary-space-member__header"><MountedExecutionRelation member={occurrence.presentation} target={occurrence.source} occurrence={relation} />
     <details className="ordinary-space-member__reference"><summary>Original Agent</summary>{reference}
       {sourceProjection ? <OriginalSourceMemberMetadata current={current} last={last} stale={stale} error={sourceError} /> : null}</details></header>
-    <SpaceMemberWorkface key={witness} target={currentTarget} privateInput={occurrence.source} sourceTabId={occurrence.presentation.tab.tabId} onRefreshSource={refreshSource} runtimeRecovery={runtimeRecovery}
+    <SpaceMemberWorkface key={witness} reveal={reveal} target={currentTarget} privateInput={occurrence.source} sourceTabId={occurrence.presentation.tab.tabId} onRefreshSource={refreshSource} runtimeRecovery={runtimeRecovery}
       readingPlacement={sessionId ? { tabId, regionId, workbenchSessionId: sessionId, runtimeId: member.runtimeId } : undefined}
       sessionMetadata={confirmedSession ? { providerId: confirmedSession.session.providerId, workspacePath: confirmedSession.session.workspacePath, run: confirmedSession.session.run } : undefined}
       visible={visible} active={active && activeRegion} interactiveResize={interactiveResize} />

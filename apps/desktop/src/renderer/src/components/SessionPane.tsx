@@ -639,7 +639,7 @@ export function SessionPane({
     active: visible })
   const incomingReveal = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => {
     const intent = state.conversationRevealIntent
-    return intent?.presentationSessionId === sessionId && intent.reference.regionId === linkOrigin.regionId &&
+    return !intent?.originalRuntimeId && intent?.presentationSessionId === sessionId && intent.reference.regionId === linkOrigin.regionId &&
       intent.routeHostId === agentControl?.hostId &&
       intent.itemRef.agentSessionId === agentControl.agentSessionId ? intent : null
   })

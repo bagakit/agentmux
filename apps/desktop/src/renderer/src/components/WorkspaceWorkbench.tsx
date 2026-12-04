@@ -602,7 +602,7 @@ const SurfaceContentBody = memo(function SurfaceContentBody({
         }}
       />
     )
-    return surface.kind === 'agent' ? <OrdinarySpaceMemberViewport tabId={tabId} regionId={surface.regionId} sessionId={surface.sessionId}
+    return surface.kind === 'agent' ? <OrdinarySpaceMemberViewport tabId={tabId} groupId={groupId} regionId={surface.regionId} sessionId={surface.sessionId}
       visible={surfaceVisible} active={surfaceVisible} interactiveResize={interactiveResize}>{original}</OrdinarySpaceMemberViewport> : original
   }
   if (surface.kind === 'git') {

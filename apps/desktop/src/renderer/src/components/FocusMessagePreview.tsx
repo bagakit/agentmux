@@ -78,10 +78,10 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
   const focusIntent = useRef(autoFocus); focusIntent.current = autoFocus
   const [navigationFeedback, setNavigationFeedback] = useState<{ kind: 'pending' | 'unavailable'; message: string } | null>(null)
   const revealGeneration = useRef(0)
-  const inspectedMessage = useRef(message?.id)
-  inspectedMessage.current = message?.id
-  useEffect(() => () => { ++revealGeneration.current }, [])
-  useEffect(() => { setNavigationFeedback(null) }, [message?.id])
+  useLayoutEffect(() => {
+    setNavigationFeedback(null)
+    return () => { ++revealGeneration.current }
+  }, [message, originalSource, recipient?.access?.identity.runtimeId])
   const insidePointer = useRef<PointerEvent | null>(null)
   const speaker = message?.speaker
   const reply = message?.kind === 'assistant-message'
@@ -179,16 +179,25 @@ export function FocusMessagePreview({ headerRef, initialBounds, active = true, a
   }
   const reveal = async () => {
     if (!message) return
-    const generation = ++revealGeneration.current, messageId = message.id
+    const generation = ++revealGeneration.current
     const itemRef = conversationItemRef(message)
     if (!itemRef) { setNavigationFeedback({ kind: 'unavailable', message: 'Original Host is unknown. The recorded content remains readable.' }); return }
-    if (!onReveal) { navigate(recipient); return }
-    returnFocus.current = false
+    if (!onReveal) {
+      if (originalSource) setNavigationFeedback({ kind: 'unavailable', message: 'The original reading location is unavailable. The message is kept.' })
+      else navigate(recipient)
+      return
+    }
     setNavigationFeedback({ kind: 'pending', message: 'Locating original record…' })
-    const result = await onReveal(itemRef, message.executionHostId)
-    if (generation !== revealGeneration.current || inspectedMessage.current !== messageId) return
-    if (result.kind === 'located') onClose()
-    else setNavigationFeedback(result.kind === 'unavailable' ? { kind: 'unavailable', message: result.message } : null)
+    try {
+      const result = await onReveal(itemRef, message.executionHostId)
+      if (generation !== revealGeneration.current) return
+      if (result.kind === 'located') {
+        returnFocus.current = false
+        onClose()
+      } else setNavigationFeedback(result.kind === 'unavailable' ? { kind: 'unavailable', message: result.message } : null)
+    } catch (cause) {
+      if (generation === revealGeneration.current) setNavigationFeedback({ kind: 'unavailable', message: cause instanceof Error ? cause.message : String(cause) })
+    }
   }
   return <WindowOverlayPortal layer={interactive ? 'popover' : 'tooltip'}><div ref={element} id={previewId} tabIndex={interactive ? -1 : undefined} className="recent-focus__message-preview" data-interactive={interactive} data-state="open"
     data-record-list={reader && reader.messages.length > 1 ? '' : undefined}

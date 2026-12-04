@@ -13,8 +13,10 @@ import { api } from './api'
 import { agentDisplayName, sourceRegionProjectionReference } from './workbench-tabs'
 import { requestWorkbenchReferenceClose } from './workbench-close-request'
 import { requestDesktopFocusWorkfaceReveal } from './desktop-presentation'
-import { agentRegionLocationBindings, confirmedOriginalRawLocations, ordinaryAgentSpaceMember, useAppStore, type AppState } from '../store'
-import { workbenchSelectionCatalog } from './desktop-focus-navigation'
+import type { RevealConversationItem } from './mailbox-message-navigation'
+import { agentRegionLocationBindings, confirmedOriginalRawLocations, ordinaryAgentSpaceMember, revealSelectedSourceRecord, useAppStore, type AppState } from '../store'
+import { sameWorkbenchProjectionSelection } from './workbench-projection'
+import { mainRegionReference, workbenchSelectionCatalog } from './desktop-focus-navigation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import { acceptsMountedSnapshot, mountedRegionKey, mountedSpaceInputs, mountedSpaceTarget, type MountedSpaceObservation, type MountedSpaceRegion } from './space-mount-view'
 import type { MountedSessionObservation } from './space-mount-sessions'
@@ -162,6 +164,17 @@ const MemberReader = memo(function MemberReader({ candidate, visible, publish, r
   }, [address, key, visible, refresh, publish])
   return null
 })
+
+function sourceDisplayReference(location: Location, layouts: AppState['layouts']): WorkbenchProjectionSelection | undefined {
+  if (location.reference) return location.reference
+  const { source, originalPosition } = location
+  const displayWorkspaceId = originalSourceWorkspaceId(source)
+  const tabId = originalSourceTabProjectionId(source, location.tabId)
+  const regionId = originalSourceRegionProjectionId(source, location.regionId)
+  const expected = originalPosition && originalSourceGroupProjectionId(source, originalSourceDisplayGroup(originalPosition))
+  const groups = layouts[displayWorkspaceId]?.groups.filter(group => (!expected || group.id === expected) && group.tabOrder.includes(tabId))
+  return groups?.length === 1 ? { displayWorkspaceId, groupId: groups[0]!.id, tabId, regionId } : undefined
+}
 
 function openSourceLocation(location: Location, surface: 'agents' | 'workbench', onSelectLocation?: (reference: WorkbenchProjectionSelection) => boolean | void) {
   if (location.reference) {
@@ -408,6 +421,10 @@ function sourceSessionRefreshDelay(session: SessionSnapshot | undefined, now: nu
   return Math.min(semantic || Infinity, nativeSubagentRefreshDelay(session, now) || Infinity)
 }
 
+function availableSourceLocations(candidate: Candidate) {
+  return candidate.locations.filter(location => !location.original || location.originalPosition)
+}
+
 function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | undefined, current: ReadFact | undefined,
   readingCurrent: boolean | undefined, historyName: string | undefined, config: AppConfig | null, runtimes: ReadonlyMap<string, string>, layouts: AppState['layouts'],
   { onSelectLocation, onChooseLocation, onFocusContext, onCloseOriginal, navigation }: CandidateActions, refresh: (key: string) => void): CandidateRow {
@@ -424,7 +441,7 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
       })
     }
     // Resolve a local display occurrence when available, otherwise ask the original owner.
-    const availableLocations = candidate.locations.filter(location => !location.original || location.originalPosition)
+    const availableLocations = availableSourceLocations(candidate)
     const locations = surface !== 'close' ? availableLocations : availableLocations.flatMap(location => {
       if (location.reference) return [location]
       const state = useAppStore.getState()
@@ -514,11 +531,9 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
     resource ? [[JSON.stringify([resource.hostId, resource.id, resource.path]), resource] as const] : [])).values()]
   const occurrences: FocusContextOccurrence[] = locations.flatMap(({ location, resource }) => {
     const member = location.member
-    const displayWorkspaceId = location.reference?.displayWorkspaceId ?? originalSourceWorkspaceId(location.source)
-    const displayTabId = location.reference?.tabId ?? originalSourceTabProjectionId(location.source, location.tabId)
-    const displayRegionId = location.reference?.regionId ?? originalSourceRegionProjectionId(location.source, location.regionId)
-    const group = location.reference?.groupId ?? layouts[displayWorkspaceId]?.groups.find(group => group.tabOrder.includes(displayTabId))?.id
-    if (!group) return []
+    const reference = sourceDisplayReference(location, layouts)
+    if (!reference) return []
+    const { displayWorkspaceId, tabId: displayTabId, regionId: displayRegionId, groupId: group } = reference
     return [{ source: { spaceId: location.source.reference.spaceId, zoneId: member.tab.zoneId, workspaceId: member.tab.workspaceId,
       hostId: resource?.hostId ?? null, ...(resource ? { resource } : {}) },
       display: { workspaceId: displayWorkspaceId, hostId: resource?.hostId ?? null,
@@ -543,7 +558,7 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
     close: (location?: FocusContextAccess['locations'][number]) => navigate('close', location) }
   if (ordinary) {
     focusedContext = ordinary
-    const positions = candidate.locations.filter(location => !location.original || location.originalPosition)
+    const positions = availableSourceLocations(candidate)
     return { key: focusContextIdentityKey(ordinary.hostId, ordinary.id), identity,
       ...(positions.length ? { alias: { identity: { runtimeId: candidate.runtimeId ?? null, agentSessionId: candidate.sid }, locations: positions, ...actions } } : {}) }
   }
@@ -575,7 +590,25 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
     }
   }
   const executionRouteHostId = confirmedRoutes.size === 1 ? confirmedRoutes.values().next().value : undefined
-  const access: FocusContextAccess = { identity: { runtimeId: candidate.runtimeId ?? null, agentSessionId: candidate.sid },
+  const reveal: RevealConversationItem = async itemRef => {
+    const state = useAppStore.getState(), held = mainRegionReference(state.workbenchSpaceSelection)
+    const positions = availableSourceLocations(candidate)
+    const choices = positions.flatMap(location => {
+      const reference = sourceDisplayReference(location, state.layouts)
+      return reference && (positions.length === 1 || held && sameWorkbenchProjectionSelection(reference, held)) ? [{ location, reference }] : []
+    })
+    if (!candidate.runtimeId || candidate.sid !== itemRef.agentSessionId || choices.length !== 1) return {
+      kind: 'unavailable', itemRef, message: 'Choose one confirmed original position to locate this message. The recorded content is kept.'
+    }
+    const { location, reference } = choices[0]!
+    ++navigation.current
+    return revealSelectedSourceRecord(itemRef, candidate.runtimeId, location, reference, () => {
+      const selected = openSourceLocation({ ...location, reference }, 'agents', onSelectLocation)
+      if (selected && !location.reference && focusedContext) onFocusContext?.(focusedContext)
+      return selected
+    })
+  }
+  const access: FocusContextAccess = { reveal, identity: { runtimeId: candidate.runtimeId ?? null, agentSessionId: candidate.sid },
     locations: candidate.locations, ...(session ? { session } : {}),
     ...(current?.session ? { retainedSession: current.session } : {}),
     observation: session ? 'current' : current?.session?.kind === 'agent' && candidate.target &&

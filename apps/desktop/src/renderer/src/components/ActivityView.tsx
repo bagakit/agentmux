@@ -892,6 +892,8 @@ export const ActivityView = memo(function ActivityView({
     if (!revealRequest.isCurrent()) { revealRequest.complete(false); return }
     const reading = readingWindow.inspect()
     if (conversationReading && (reading.loading || reading.inFlight || reading.watch.binding || reading.held || !reading.snapshot && !reading.error)) return
+    // A mounted Reader speaks in its original Host namespace, independently of the display route.
+    const readerHostId = conversationReading?.reference.hostId ?? executionHostId
     const target = revealRequest.record, source = target.source
     const sourceChanged = ['AGENT_SESSION_HISTORY_SOURCE_CHANGED', 'native-source-changed'].includes(
       (reading.error as (Error & { code?: string }) | null)?.code ?? '')
@@ -913,10 +915,10 @@ export const ActivityView = memo(function ActivityView({
     const acceptedTargetAvailable = (current: typeof reading) => current.snapshot === snapshot &&
       current.error === current.sourceError && current.errorOperation === null &&
       (present || withinOutline) &&
-      snapshot !== null && snapshot.hostId === executionHostId && snapshot.agentSessionId === target.agentSessionId && snapshot.sourceHostId === target.hostId &&
+      snapshot !== null && snapshot.hostId === readerHostId && snapshot.agentSessionId === target.agentSessionId && snapshot.sourceHostId === target.hostId &&
       targetCoverage.length === 1 && (targetCoverage[0]!.current === 'complete-through-cut' || targetCoverage[0]!.current === 'partial')
     if (reading.error && !acceptedTargetAvailable(reading)) { revealRequest.complete(false, `读取对话失败：${reading.error.message}`); return }
-    if (!snapshot || snapshot.hostId !== executionHostId || snapshot.agentSessionId !== target.agentSessionId ||
+    if (!snapshot || snapshot.hostId !== readerHostId || snapshot.agentSessionId !== target.agentSessionId ||
       snapshot.sourceHostId !== target.hostId) {
       revealRequest.complete(false, '记录关系未确认，无法定位。'); return
     }
@@ -968,7 +970,7 @@ export const ActivityView = memo(function ActivityView({
     })
     return () => cancelAnimationFrame(frame)
   }, [revealRequest, feedEl, originalConversationRecords, nativeHistoryPage, readingEnabled, executionHostId,
-    Boolean(conversationReading), conversationReading?.consumer?.activityShown,
+    conversationReading?.reference.hostId, conversationReading?.consumer?.activityShown,
     readingWindow.snapshot, readingWindow.settledReads, readingWindow.loading, readingWindow.held, readingWindow.error])
 
   const locateRef = useRef<{ frame: number | null; source: readonly ConversationRecord[]; enabled: boolean }>({ frame: null, source: rulerParent, enabled: readingEnabled })
