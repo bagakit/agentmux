@@ -253,6 +253,7 @@
     "terminal-write-attribution": "apps/desktop/test/renderer-performance-event-coverage.test.tsx",
     "capsule-runtime-recovery": "apps/desktop/test/capsule-runtime-recovery.test.tsx",
     "runtime-preflight": "apps/desktop/test/package-ui-runtime-preflight.test.ts",
+    "desktop-delivery-retry-logid": "apps/desktop/test/message-delivery-retry-logid.integration.test.tsx",
     "composer-original-input-retry": "apps/desktop/test/workbench-input-archive.test.tsx",
     "survey-page-location": "apps/desktop/test/survey-browser-preferences.test.tsx",
     "recall-author-visibility": "apps/desktop/test/note-file-surface.test.tsx",
@@ -590,6 +591,7 @@
       "host-executor-probe",
       "terminal-write-attribution",
       "capsule-runtime-recovery",
+      "desktop-delivery-retry-logid",
       "composer-original-input-retry",
       "recall-author-visibility",
       "recall-card-receipts",
@@ -636,5 +638,5 @@
       "member-reader-release"
     ]
   },
-  "revision": "f85fe8a3a02cb81e04328aca79a4e71273ee52b96b40bc2bae4c74bd3824e9af"
+  "revision": "4910f08c7c4369906dd93eef3ea65a570803907c3a26e561487bd6f4c04876e7"
 }

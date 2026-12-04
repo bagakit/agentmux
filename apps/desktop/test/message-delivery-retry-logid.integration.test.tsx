@@ -53,6 +53,12 @@ async function showMailbox(op = originalOp) {
   expect(row(op)).not.toBeNull()
   expect(row(op).querySelector('.composer-outbox__inline')).not.toBeNull()
 }
+async function openMailboxDiagnostic() {
+  await expand(row().querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!)
+  const diagnostic = row().querySelector('.message-delivery-failure')!
+  await expand(diagnostic.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!)
+  return diagnostic
+}
 async function showRecordedInputs(op = originalOp) {
   const panel = dom.container.querySelector<HTMLElement>('.composer-mailbox')!
   await act(async () => {
@@ -156,22 +162,21 @@ it('copies the exact original native reason through mounted Outbox, with separat
   useAppStore.setState({ agentSteerQueues: { [sid]: [entry(originalOp, { inputReceipt, error: 'Old transport stopped' })] } })
   const before = structuredClone(original()), draft = dom.draft()
   await dom.render(<AgentSessionComposer sessionId={sid} />); await showMailbox()
-  await expand(row().querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!)
-  const diagnostic = row().querySelector('.message-delivery-failure')!
-  await expand(diagnostic.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!)
+  const diagnostic = await openMailboxDiagnostic()
   await click(action(diagnostic, '复制诊断摘要'))
-  expect(diagnostic.querySelector('[data-copy-state="failed"]')).not.toBeNull()
+  expect(diagnostic.querySelector('[role="status"][data-copy-kind="summary"][data-copy-state="failed"]')).not.toBeNull()
   await click(action(diagnostic, '复制诊断摘要'))
   const brief = copy.mock.calls[1]![0]
   for (const value of [JSON.stringify(key), '等待代次: 7', 'original-connection-absent', '"truncated":true']) expect(brief).toContain(value)
   expect(brief).not.toContain('RECEIVED_NATIVE_STACK')
-  expect(diagnostic.querySelector('[data-copy-state="copied"]')!.textContent).toBe('诊断摘要已复制')
+  expect(diagnostic.querySelector('[role="status"][data-copy-kind="summary"][data-copy-state="copied"]')!.textContent).toBe('诊断摘要已复制')
   await click(action(diagnostic, '复制完整资料'))
   const full = JSON.parse(copy.mock.calls[2]![0])
   expect(full.inputReceipt).toEqual(inputReceipt)
   expect(full.error).toEqual({ sourceRef: 'inputReceipt.control.waiting.observation.failure' })
   expect(full.inputReceipt.control.waiting.observation.failure).toEqual(failure)
-  expect(diagnostic.querySelector('[data-full-copy-state="copied"]')!.textContent).toBe('完整资料已复制')
+  expect(diagnostic.querySelectorAll('[role="status"][data-copy-kind]')).toHaveLength(1)
+  expect(diagnostic.querySelector('[role="status"][data-copy-kind="full"][data-copy-state="copied"]')!.textContent).toBe('完整资料已复制')
   expect(original()).toEqual(before); expect(dom.draft()).toBe(draft); expect(submit).not.toHaveBeenCalled()
 })
 afterEach(async () => {
@@ -209,7 +214,7 @@ it.each(['digest', 'quota', 'listener'] as const)('settles the original Desktop 
     expect(action(card(), '立即发送这条待发消息').disabled).toBe(false)
     expect(submit).toHaveBeenCalledOnce()
     await showMailbox()
-    if (fault === 'quota') expect(row().textContent).toContain('ENOSPC')
+    if (fault === 'quota') expect((await openMailboxDiagnostic()).textContent).toContain('ENOSPC')
     await click(action(row(), 'Send queued message immediately'))
     await settled(() => expect(queue().find(item => item.operationId === originalOp)).toBeUndefined())
     expect(submit).toHaveBeenCalledTimes(2)
@@ -228,6 +233,7 @@ it('shows failure reason once with one live diagnostic status after both Core an
   const firstId = original().logId!
   await act(async () => { await reportMessageDeliveryDiagnostics() })
   await showMailbox()
+  await openMailboxDiagnostic()
   expect(original().error).toBe('Actual preparation refusal [AGENT_PROMPT_PREPARATION_FAILED]\noriginal preparation stage')
   expect(row().querySelectorAll('.delivery-log')).toHaveLength(1)
   expect(row().querySelector('.delivery-log')?.textContent?.split(firstId).length).toBe(2)
@@ -280,7 +286,8 @@ it('retries through the actual card then Mailbox with one original request, pres
   expect(original()).toMatchObject(entry())
   expect(action(card(), '立即发送这条待发消息').disabled).toBe(false)
   await showMailbox()
-  expect(row().textContent).toContain('first actual preparation failure')
+  const diagnostic = await openMailboxDiagnostic()
+  expect(diagnostic.textContent).toContain('first actual preparation failure')
   expect(row().textContent).toContain(firstId)
   await click(action(row(), 'Send queued message immediately'))
   await settled(() => expect(original().logId).not.toBe(firstId))
@@ -333,8 +340,7 @@ it('keeps only the actual in-flight message busy, and a second explicit choice n
 })
 
 it.each(['card', 'mailbox'] as const)('sends a never-dispatched old-Run message through the current same Session from %s', async surface => {
-  const reaction = { code: 'continue', replySource: { kind: 'captured' as const, agentSessionId: sid, recordId: 'original-record' } }
-  const stale = entry(originalOp, { runId: 'old-run', promptCondition: null, enqueuedAt: _reshape_fixtureEpoch(0, 0, 100), reaction })
+  const stale = entry(originalOp, { runId: 'old-run', promptCondition: null, enqueuedAt: _reshape_fixtureEpoch(0, 0, 100) })
   const neighbor = entry('neighbor')
   const draft = 'Keep the separate current composer draft'
   useAppStore.setState({ agentSteerQueues: { [sid]: [neighbor, stale] }, agentComposerDrafts: { [sid]: draft } })
@@ -350,9 +356,27 @@ it.each(['card', 'mailbox'] as const)('sends a never-dispatched old-Run message 
     composerSession().control, body, originalOp, { expectedRun: composerSession().control.run, afterSubmissionId: null }
   ])
   expect(dispatched).toMatchObject({ operationId: originalOp, text: body, runId: 'run-agent-1', enqueuedAt: _reshape_fixtureEpoch(0, 0, 100),
-    reaction, execution: 'immediate', sourceChannel: 'message-tool' })
+    execution: 'immediate', sourceChannel: 'message-tool' })
   expect(queue()).toEqual([neighbor])
   expect(useAppStore.getState().agentComposerDrafts[sid]).toBe(draft)
+})
+
+it.each(['card', 'mailbox'] as const)('retains a never-dispatched quick reply on its original Run after Send from %s', async surface => {
+  const reaction = { code: 'continue', replySource: { kind: 'captured' as const, agentSessionId: sid, recordId: 'original-record' } }
+  const stale = entry(originalOp, { runId: 'old-run', promptCondition: null, enqueuedAt: _reshape_fixtureEpoch(0, 0, 100), reaction })
+  const neighbor = entry('neighbor'), draft = 'Keep the separate current composer draft'
+  useAppStore.setState({ agentSteerQueues: { [sid]: structuredClone([neighbor, stale]) }, agentComposerDrafts: { [sid]: draft } })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue()
+  await dom.render(<AgentSessionComposer sessionId={sid} />)
+  if (surface === 'mailbox') await showMailbox()
+  await click(action(surface === 'card' ? card() : row(), surface === 'card' ? '立即发送这条待发消息' : 'Send queued message immediately'))
+  await settled(() => expect(original().errorCode).toBe('STALE_AGENT_SESSION'))
+  expect(queue()).toEqual([neighbor, expect.objectContaining(stale)])
+  expect(messageDeliveryDiagnostics.get(original().logId!)?.record).toMatchObject({
+    operationId: originalOp, stage: 'queue-validation', error: { code: 'STALE_AGENT_SESSION' } })
+  expect(useAppStore.getState().agentComposerDrafts[sid]).toBe(draft)
+  expect(api.sessions.inspectInput).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
 })
 
 it('keeps an old-Run never-dispatched selection paused on background wake until the user chooses Send', async () => {
@@ -467,7 +491,7 @@ it('checks an observed handoff without rejoining until Core confirms the origina
   await click(action(card(), '立即发送这条待发消息'))
   await settled(() => expect(original().inputReceipt).toMatchObject({ persistence: 'observed', status: 'unknown' }))
   expect(rejoin).not.toHaveBeenCalled()
-  expect(card().textContent).toContain('保存未确认')
+  expect(action(card(), '已读到原输入 · 保存未确认，投递详情').getAttribute('aria-expanded')).toBe('false')
   await act(async () => useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, run: { runId: 'replacement-run' } } }] }))
   vi.mocked(api.sessions.inspectInput).mockResolvedValue({ ...readOnly, status: 'terminal-confirmed' })
   await act(async () => {
@@ -493,7 +517,7 @@ it('shows actual copy failure before success and keeps an old unknown operation 
   expect(original().execution).toBe('immediate')
   await showMailbox()
   expect(row().textContent).toContain('发送结果待核实')
-  expect(row().textContent).toContain('此前是否已输入仍待核实')
+  expect((await openMailboxDiagnostic()).textContent).toContain('此前是否已输入仍待核实')
   const logId = original().logId!
   await click(action(row(), '复制 logid'))
   expect(action(row(), '复制失败，重试')).toBeDefined()
@@ -540,7 +564,12 @@ it('preserves the draft and all original queue records when admission refuses tw
   await settled(() => expect(api.sessions.recordDeliveryFailure).toHaveBeenCalledTimes(1))
   const firstRecord = (api.sessions.recordDeliveryFailure as ReturnType<typeof vi.fn>).mock.calls[0]![0] as DeliveryAttempt
   expect(firstRecord.stage).toBe('queue-admission')
-  expect(document.querySelector('.composer-feedback .message-delivery-failure pre')?.textContent).toContain(firstRecord.logId)
+  const summary = async () => {
+    const failure = document.querySelector('.composer-feedback .message-delivery-failure')!
+    await expand(failure.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!)
+    return failure.querySelector('pre[aria-label="诊断摘要"]')!.textContent
+  }
+  expect(await summary()).toContain(firstRecord.logId)
   expect(queue()).toEqual(full)
   expect(dom.draft()).toBe('New intent cannot displace the original full queue')
   expect(submit).not.toHaveBeenCalled()
@@ -549,6 +578,7 @@ it('preserves the draft and all original queue records when admission refuses tw
   const secondRecord = (api.sessions.recordDeliveryFailure as ReturnType<typeof vi.fn>).mock.calls[1]![0] as DeliveryAttempt
   expect(secondRecord.logId).not.toBe(firstRecord.logId)
   expect(secondRecord.stage).toBe('queue-admission')
+  expect(await summary()).toContain(secondRecord.logId)
   expect(inspectReported(firstRecord.logId).record).toEqual(firstRecord)
   expect(inspectReported(secondRecord.logId).record).toEqual(secondRecord)
   expect(queue()).toEqual(full)
@@ -558,8 +588,10 @@ it('preserves the draft and all original queue records when admission refuses tw
 
 it('keeps the captured Core control usable when a synchronous subscriber removes the presentation, retaining each failure log', async () => {
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValueOnce(refusal('restored same entry refused again'))
+  // This is a distinct user intent. The real per-Session double-submit guard survives remounts.
+  const text = body + '\nCaptured control'
   const savedSession = structuredClone(useAppStore.getState().sessions[0]!)
-  useAppStore.setState({ agentSteerQueues: {}, agentComposerDrafts: { [sid]: body } })
+  useAppStore.setState({ agentSteerQueues: {}, agentComposerDrafts: { [sid]: text } })
   await dom.render(<AgentSessionComposer sessionId={sid} />)
   let removed = false
   const unsubscribe = useAppStore.subscribe(state => {
@@ -574,7 +606,7 @@ it('keeps the captured Core control usable when a synchronous subscriber removes
   } finally { unsubscribe() }
   const first = structuredClone(queue()[0]!), firstRecord = messageDeliveryDiagnostics.get(first.logId!)!.record
   expect(removed).toBe(true)
-  expect(first.text).toBe(body)
+  expect(first.text).toBe(text)
   expect(firstRecord).toMatchObject({ operationId: first.operationId, stage: 'core-submit', error: { code: 'AGENT_PROMPT_PREPARATION_FAILED' } })
   expect(submit).toHaveBeenCalledOnce()
   await act(async () => useAppStore.setState({ sessions: [savedSession] }))
@@ -582,7 +614,7 @@ it('keeps the captured Core control usable when a synchronous subscriber removes
   await click(action(card(first.operationId), '立即发送这条待发消息'))
   await settled(() => expect(queue()[0]!.logId).not.toBe(first.logId))
   expect(queue()[0]!.operationId).toBe(first.operationId)
-  expect(queue()[0]!.text).toBe(body)
+  expect(queue()[0]!.text).toBe(text)
   expect(submit).toHaveBeenCalledTimes(2)
   expect(submit.mock.calls[0]![2]).toBe(first.operationId)
   expect(submit.mock.calls[1]![2]).toBe(first.operationId)
@@ -623,7 +655,7 @@ it('keeps current-terminal manual input on the original Core key and rejoins fro
    return { ...receipt!, ref: next, observation: 'owned', control: { ref: next, state: 'enabled', at: _reshape_fixtureEpoch(0, 0, 2) } }
  })
  await dom.render(<AgentSessionComposer sessionId={sid} />)
- await click(action(dom.container, 'Send'))
+ await click(action(dom.container, 'Send to terminal'))
  await settled(() => expect(submit).toHaveBeenCalledOnce())
  const first = structuredClone(queue()[0]!)
  expect(first.directInputBinding).toEqual({ expectedRun: condition.expectedRun, admissionIntent: { kind: 'manual-actor' } })
