@@ -456,6 +456,34 @@ async function semanticControlled(captureNative = true) {
   return { ...h, resume, settled, nativeHandle }
 }
 
+it('retained input authority rechecks the recipient capability without depending on the original RPC reader', async () => {
+  const h = await semanticControlled(), saved = await h.save('retained-recipient'), ref = saved.control.ref
+  const replacement = capabilities.issueAgentCapability()
+  const accepted = { assertCurrent: vi.fn(async () => {}), release: vi.fn() }
+  let closed = false
+  const context = {
+    ...h.context,
+    assertCurrent: async () => { if (closed) throw Error('Original RPC reader closed') },
+    retainAcceptedInputAuthority: async () => {
+      const recipient = (await h.store.readMetadata('recipient'))!
+      await h.store.compareAndSwapMetadata(recipient, { ...recipient, capabilityHash: capabilities.hashAgentCapability(replacement) })
+      closed = true
+      return accepted
+    }
+  }
+  await h.client.rejoinAgentInputWaiting({ ref, caller: h.caller }, context)
+  await h.settled()
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+  expect(await h.inspect(saved)).toMatchObject({ ref, admission: null, control: { state: 'enabled',
+    waiting: { phase: 'authorization', wake: 'explicit-rejoin', failure: { code: 'AGENT_CAPABILITY_INVALID' } } } })
+  closed = false
+  await h.client.rejoinAgentInputWaiting({ ref, caller: { ...h.caller, capability: replacement } }, context)
+  await h.settled()
+  expect(accepted.assertCurrent).toHaveBeenCalled()
+  expect(h.inner.kernel.input).toHaveBeenCalledOnce()
+  expect(await h.inspect(saved)).toMatchObject({ ref, status: 'terminal-confirmed' })
+})
+
 it('semantic continuation refuses same native identity without an unambiguous Core recovery receipt and mismatched saved environments', async () => {
   const h = await semanticControlled(), saved = await h.save('target-boundary')
   const original = (await h.store.readMetadata('recipient'))!
