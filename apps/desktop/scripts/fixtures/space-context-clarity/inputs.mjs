@@ -6,7 +6,7 @@ export const products = [
 
 export const fixtures = ['entry.tsx', 'host.css', 'index.html', 'main.cjs', 'knowledge-draft.cjs', 'inputs.mjs', 'mesh-space.ts', 'README.md']
 
-export const meshSpaceProducts = ['lib/workbench-tab-presentation.ts', 'components/AgentSessionComposer.tsx', 'components/ordinary-space-member.css', 'components/ProjectFilesTool.tsx', 'components/WorkspaceFilesFrame.tsx', 'components/file-tree/useWorkspaceFileTree.ts', 'components/OrdinarySpaceMemberViewport.tsx', 'components/MountedSpaceAgent.tsx', 'components/MeshSpaceNavigation.tsx', 'components/mesh-space-directory.ts', 'components/space-device-directory.ts', 'components/settings/mesh-domain-observation.ts', 'components/settings/mesh-topology.ts', 'components/WorkspaceSidebar.tsx', 'components/SourceFolderNavigation.tsx', 'styles/space-tree.css'].map(file => 'apps/desktop/src/renderer/src/' + file)
+export const meshSpaceProducts = ['lib/use-original-folder-labels.ts', 'lib/workbench-tab-presentation.ts', 'components/AgentSessionComposer.tsx', 'components/ordinary-space-member.css', 'components/ProjectFilesTool.tsx', 'components/WorkspaceFilesFrame.tsx', 'components/file-tree/useWorkspaceFileTree.ts', 'components/OrdinarySpaceMemberViewport.tsx', 'components/MountedSpaceAgent.tsx', 'components/MeshSpaceNavigation.tsx', 'components/mesh-space-directory.ts', 'components/space-device-directory.ts', 'components/settings/mesh-domain-observation.ts', 'components/settings/mesh-topology.ts', 'components/WorkspaceSidebar.tsx', 'components/SourceFolderNavigation.tsx', 'styles/space-tree.css'].map(file => 'apps/desktop/src/renderer/src/' + file)
 
 export const draftProducts = [
   ...products.slice(0, 2),

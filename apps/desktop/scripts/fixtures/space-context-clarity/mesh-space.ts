@@ -22,8 +22,9 @@ export function installMeshSpaceObservation() {
   const resource = { id: workspaceId, hostId: 'local', path: '/workspace/example/projects/studio', name: 'Studio workspace' }
   const snapshot = { reference, source: { runtimeId: reference.runtimeId, ownerInstanceId: 'original-owner' }, revision: 4,
     scope: { space: { spaceId: reference.spaceId, name: resource.name, kind: 'folder', hostId: 'local', directoryPath: resource.path, projectId: null },
-      zones: [{ zoneId, workspaceId, kind: 'directory', hostId: 'local', directoryPath: resource.path, branch: null }],
-      bindings: [{ spaceId: reference.spaceId, zoneId }],
+      zones: [{ zoneId: 'saved', workspaceId: 'saved-workspace', kind: 'directory', hostId: 'local', directoryPath: resource.path, branch: null },
+        { zoneId, workspaceId, kind: 'directory', hostId: 'local', directoryPath: resource.path, branch: null }],
+      bindings: [{ spaceId: reference.spaceId, zoneId: 'saved' }, { spaceId: reference.spaceId, zoneId }],
       tabs: [{ tabId: 'studio-tab', zoneId, workspaceId, regionIds: ['original-studio-region'] }],
       regions: [{ regionId: 'original-studio-region', tabId: 'studio-tab', kind: 'agent', agentSessionId: 'studio-agent', runId: 'studio-run', execution: { hostId: 'local', cwd: resource.path } }] } }
   const gateway = 'd'.repeat(64)
@@ -47,6 +48,7 @@ export function installMeshSpaceObservation() {
     if (method === 'meshFolders' && input.hostId === hostId) throw Object.assign(new Error('Directory parameter not recognized.'), { code: 'INVALID_CONTROL_REQUEST' })
     if (method === 'meshSpaceIndex' && input.hostId === hostId) return [{ target: { hostId, reference }, resource: { name: resource.name, path: resource.path } }] as never
     if (method === 'meshFolders') throw new Error('Kara has not approved this Mac for device access.')
+    if (method === 'resources') return { hostId, runtimeId: reference.runtimeId, workspaces: [{ hostId: 'local', workspaceId, path: resource.path }] } as never
     if (method === 'snapshot') return snapshot as never
     throw new Error('Live operation is outside the visual capture: ' + method)
   }

@@ -370,3 +370,33 @@ it('keeps Files on the selected original binding after a relay retry and a rejec
   expect(Object.values(after.tabs)).toContainEqual(expect.objectContaining({ name: 'Side project', workspaceId: after.activeWorkspaceId }))
   expect(after.layouts[state.activeWorkspaceId!]).toEqual(state.layouts[state.activeWorkspaceId!])
 })
+
+it('distinguishes a listed Workspace from a saved binding at the same path without substituting either one', async () => {
+  observeSelectedMesh(() => true)
+  const retained = useAppStore.getState().workbenchSpaceSelection
+  const mounts = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'meshFolders') throw Object.assign(new Error('Directory field not accepted'), { code: 'INVALID_CONTROL_REQUEST' })
+    if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { name: resource.name, path: resource.path } }] as never
+    if (method === 'resources') return { hostId, runtimeId, workspaces: [{ hostId: 'local', workspaceId, path: resource.path }] } as never
+    if (method === 'snapshot') return { ...snapshot, scope: { ...snapshot.scope,
+      bindings: [{ spaceId: reference.spaceId, zoneId: 'saved' }, ...snapshot.scope.bindings],
+      zones: [{ ...snapshot.scope.zones[0], zoneId: 'saved', workspaceId: 'old' }, ...snapshot.scope.zones] } } as never
+    throw Error(method)
+  })
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-space-device .space-section-label')
+  const row = '.mesh-space-device .project-rail-row'
+  expect(mounts.mock.calls.map(([m]) => m)).toEqual(['meshFolders', 'meshSpaceIndex'])
+  await dom.click(row)
+  expect([...dom.container.querySelectorAll(row)].map(node => node.querySelector('strong')?.textContent))
+    .toEqual(['Saved · ' + resource.name, 'Listed · ' + resource.name])
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(retained)
+  expect(mounts.mock.calls.filter(([m]) => m === 'resources')).toHaveLength(1)
+  await dom.click(row + '[title^="Saved binding"]')
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ zoneId: 'saved', sourceRuntimeId: runtimeId })
+  await dom.click(row + '[title^="Listed by"]')
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ zoneId, sourceRuntimeId: runtimeId })
+  expect(dom.container.querySelector('[aria-label="Opened Mesh Spaces"] [aria-current="page"] strong')?.textContent)
+    .toBe('Listed · ' + resource.name)
+  expect(mounts.mock.calls.filter(([m]) => m === 'resources')).toHaveLength(1)
+})
