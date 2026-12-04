@@ -67,8 +67,8 @@ export function SpaceMemberWorkface({
   const activityOpened = useRef(false)
   if (mode === 'activity') activityOpened.current = true
   const [attempt, setAttempt] = useState(0)
-  const [reader, setReader] = useState<{ key: string; surface: SpaceMountMemberSurface; source: ReturnType<typeof spaceMemberTerminalSource>; terminal?: TerminalSessionSnapshot; conversation: ReturnType<typeof sourceConversationPort> }>()
-  const [conversationReader, setConversationReader] = useState<{ key: string; surface: SpaceMountReadingSurface; port: ReturnType<typeof sourceConversationPort> }>()
+  const [reader, setReader] = useState<{ key: string; lifetime: AbortSignal; surface: SpaceMountMemberSurface; source: ReturnType<typeof spaceMemberTerminalSource>; terminal?: TerminalSessionSnapshot; conversation: ReturnType<typeof sourceConversationPort> }>()
+  const [conversationReader, setConversationReader] = useState<{ key: string; lifetime: AbortSignal; surface: SpaceMountReadingSurface; conversation: ReturnType<typeof sourceConversationPort> }>()
   const [readingIssue, setReadingIssue] = useState<{ key: string; message: string }>()
   const [readingAttempt, retryReading] = useState(0)
   const listeners = useMemo(() => new Set<(event: RuntimeEvent) => void>(), [key])
@@ -100,7 +100,7 @@ export function SpaceMemberWorkface({
     }, controller.signal).then(surface => {
       if (controller.signal.aborted) { void surface.dispose(); return }
       acquired = surface
-      setConversationReader({ key: readingKey, surface, port: sourceConversationPort(surface, readingTarget.target.agentSessionId, conversations, controller.signal) })
+      setConversationReader({ key: readingKey, lifetime: controller.signal, surface, conversation: sourceConversationPort(surface, readingTarget.target.agentSessionId, conversations, controller.signal) })
       setReadingIssue(previous => previous?.key === readingKey ? undefined : previous)
     }).catch(issue)
     return () => {
@@ -155,7 +155,7 @@ export function SpaceMemberWorkface({
         surface.call('attach', { afterByte: 0, ...(request ? { reading: request } : {}) }), () => controller.signal.aborted) : undefined
       if (controller.signal.aborted || currentKey.current !== key) return
       const source = spaceMemberTerminalSource(surface, target.target, subscribe, attached)
-      setReader({ key, surface, source, conversation, ...(attached ? { terminal: attached.session } : {}) })
+      setReader({ key, lifetime: controller.signal, surface, source, conversation, ...(attached ? { terminal: attached.session } : {}) })
     }).catch(issue)
     return () => { controller.abort(); if (acquired) release(acquired) }
   }, [key, visible, listeners, attempt, subscribe, terminalRequested, readingPlacement?.regionId, readingPlacement?.runtimeId])
@@ -179,14 +179,17 @@ export function SpaceMemberWorkface({
   const hasIssue = observed?.watchIssue || observed?.readIssue
   const terminalSession = original?.terminal ? session ?? original.terminal : undefined
   const originalReading = conversationReader?.key === readingKey ? conversationReader : undefined
-  // Legacy full members retain their original reader; they do not acquire a
-  // conversation-only grant by inventing a missing C/L.
-  const conversation = readingTarget ? originalReading?.port : original?.conversation
+  // Keep the accepted frame mounted across a presentation change. Only the
+  // current acquisition can start a watch, an input read or a new reveal.
+  const source = readingTarget ? originalReading : original
+  const conversation = source?.conversation
+  const readingReady = visible && !!source && !source.lifetime.aborted
   const conversationIdentity = readingTarget ? readingKey : key
-  const inputReading = useMemo(() => originalReading
-    ? sourceComposerInputReading(originalReading.surface, originalReading.port, target.target.agentSessionId, readingKey)
-    : original ? sourceComposerInputReading(original.surface, original.conversation, target.target.agentSessionId, key) : undefined,
-  [originalReading, originalReading ? undefined : original])
+  const inputSource = originalReading && !originalReading.lifetime.aborted ? originalReading
+    : original && !original.lifetime.aborted ? original : undefined
+  const inputReading = useMemo(() => inputSource
+    ? sourceComposerInputReading(inputSource.surface, inputSource.conversation, target.target.agentSessionId, inputSource.key)
+    : undefined, [inputSource, target.target.agentSessionId])
   const retainImage = useMemo(() => readingTarget && sessionMetadata?.run.runId && sessionMetadata.run.runId === target.target.expectedRun.runId
     ? sourceMemberImageRetention(api.spaceMounts, target, original?.surface) : undefined,
     [readingKey, sessionMetadata?.run.runId, target.target.expectedRun.runId, original?.surface])
@@ -227,7 +230,7 @@ export function SpaceMemberWorkface({
         {conversation ? <ActivityView sessionId={target.target.agentSessionId} executionHostId={originalReading?.surface.initial.hostId ?? original?.surface.initial.hostId ?? ownerKey} inspectLoadedProse
           capability={session?.kind === 'agent' ? activityCapability(session) : undefined}
           conversationReading={{ reference: { hostId: 'local', agentSessionId: target.target.agentSessionId }, identity: conversationIdentity, port: conversation,
-            enabled: visible && mode === 'activity', readCaptured: true,
+            enabled: readingReady && mode === 'activity', readCaptured: true,
             consumer: { regionId: target.target.regionId, visible, activityShown: mode === 'activity', viewMode: mode } }} />
           : conversationIssue ? <div className="activity-feed__overlay"><ConversationReadingFeedback phase="interrupted" scope={readingKey} hasContent={false} visible={visible && mode === 'activity'}
             issues={[{ id: 'original-conversation', kind: 'read', label: 'Original conversation source', reasons: [conversationIssue], loading: false,
