@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import type { AgentMuxMessageNotification } from '../src/agent-message-notification.js'
+import { moteInputNoticeWire, parseMoteInputNotice } from '../src/mote/input-notice.js'
+import type { WrittenInteractionDelivery } from '../src/interaction-delivery.js'
 import { MoteInputOwner, type AutomaticInputOpportunity } from '../src/mote/input-owner.js'
 import { moteInputObservationId, type MoteInputObservation } from '../src/mote/input.js'
 
@@ -25,7 +27,7 @@ async function settle(owner: MoteInputOwner): Promise<void> {
   throw new Error('The original opportunity reconciliation did not settle.')
 }
 
-async function fixture(firstOutcome: 'not-applied' | 'unconfirmed') {
+async function fixture(firstOutcome: 'not-applied' | 'unconfirmed', delivery: WrittenInteractionDelivery = 'hook-written') {
   const root = await mkdtemp(join(tmpdir(), 'mote-opportunity-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   const queue = new DurableAgentMuxMessageQueue(join(root, 'messages.jsonl'))
@@ -41,7 +43,7 @@ async function fixture(firstOutcome: 'not-applied' | 'unconfirmed') {
     kind: 'interaction' as const,
     requestId: 'original-permission',
     responseKind: 'permission' as const,
-    delivery: 'hook-written',
+    delivery,
     nativeAdoption: 'unknown' as const,
     nativeCompleted: false,
     decision: 'allow-once'
@@ -135,6 +137,20 @@ async function fixture(firstOutcome: 'not-applied' | 'unconfirmed') {
     setAutomatic: (value: typeof automatic) => { automatic = value }
   }
 }
+
+it('reads only written interaction stages in a result notice while keeping adoption unconfirmed', async () => {
+  const f = await fixture('unconfirmed', 'native-rpc-written')
+  const observation = await f.queue.readMoteInputObservation(f.id)
+  const wire = moteInputNoticeWire(observation!, 'result')
+  expect(parseMoteInputNotice(wire)?.result).toMatchObject({
+    delivery: 'native-rpc-written', nativeAdoption: 'unknown', nativeCompleted: false
+  })
+  const changed = JSON.parse(wire)
+  for (const delivery of ['saved', 'unknown', 'admitted', ['native-rpc-written']]) {
+    changed.result.delivery = delivery
+    expect(parseMoteInputNotice(JSON.stringify(changed))).toBeNull()
+  }
+})
 
 it('a recovered Run is a new opportunity even with the same native idle evidence and input byte', async () => {
   const f = await fixture('not-applied')
