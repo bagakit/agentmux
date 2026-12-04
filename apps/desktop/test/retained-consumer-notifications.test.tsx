@@ -15,6 +15,7 @@ import { AgentLifecycleFeedback } from '../src/renderer/src/components/AgentLife
 import { TerminalServiceNotices } from '../src/renderer/src/components/TerminalServiceNotices'
 import { ComposerResubmitGuard, RESUBMIT_WINDOW_MS } from '../src/renderer/src/lib/composer-resubmit-guard'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
+import { useWorkbenchBrowserPresentation, workbenchSessionStageHostId } from '../src/renderer/src/lib/workbench-presentation'
 import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
 import { currentNotificationRows, expandNotificationGroups, toggleNotificationCenter } from './helpers/notification-center'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
@@ -1859,6 +1860,77 @@ it('a retained Pane preserves the original first recovery observation and refres
   expect(dom.container.querySelector('.agent-surface')).toBe(surface)
   expect(dom.draft(session.id)).toBe('Original retained input')
   expect(controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0])
+})
+
+it.each([1, 6])('a projected Composer keeps %i parked editors quiet during foreground progress', async count => {
+  const session = composerSession('projected-progress')
+  const { id, hostId, providerId, executorId, workspacePath, createdAt, control } = session
+  const regionId = 'original-region'
+  const targets = Array.from({ length: count }, (_, index) => ({
+    hostId: `secondary-${index}`, active: false, visible: true, surface: 'focus' as const,
+    reference: { displayWorkspaceId: 'workspace', groupId: `group-${index}`, tabId: 'original-tab', regionId }
+  }))
+  useAppStore.setState({ sessions: [session], timelines: {}, viewModes: { [id]: 'activity' },
+    agentComposerDrafts: { [id]: 'Keep original draft' } })
+  const start = Date.now()
+  const publish = (event: AgentMuxClientEvent) => act(async () => useAppStore.getState().applyEvent({
+    type: 'core', hostId, event: structuredClone(projectDesktopRuntimeEvent(event))
+  }))
+  const full = (revision: number) => publish({ type: 'agent-session', session: {
+    kind: 'agent', agentSessionId: id, hostId, providerId, executorId, workspacePath,
+    createdAt, updatedAt: start + revision, run: control.run, retiredRuns: [],
+    semanticStatus: { state: 'working', source: 'native-hook', observedAt: start + revision, stateEnteredAt: start,
+      currentActivityRevision: revision, evidenceRevision: revision, nativeTurnId: 'first', detail: `Observation ${revision}` }
+  } })
+  await full(1)
+  const select = vi.fn()
+  function ProjectedSelection() {
+    const { onSelectRegion } = useWorkbenchBrowserPresentation()
+    return <button data-select-projection onClick={() => onSelectRegion?.(regionId)} />
+  }
+  const render = (onSelect: typeof select) => dom.render(<>
+    {targets.map(target => <div key={target.hostId} id={workbenchSessionStageHostId(target, regionId)} />)}
+    <SessionPane sessionId={id} surfaceKind="agent" interactiveResize={false} visible
+      linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'group', tabId: 'original-tab', regionId }}
+      presentations={targets} onPresentationSelected={onSelect} renderPresentationFrame={content => <><ProjectedSelection />{content}</>} />
+  </>)
+  await render(select)
+  const editors = Array.from(dom.container.querySelectorAll<HTMLElement>('.ProseMirror'))
+  expect(editors).toHaveLength(count + 1)
+  await act(async () => useAppStore.getState().setViewMode(id, 'terminal', { focus: false }))
+  expect(dom.container.querySelectorAll('.agent-input-stack[hidden] [data-agent-composer]')).toHaveLength(count)
+  const current = dom.container.querySelector<HTMLElement>('.agent-input-stack[data-input-surface="terminal"] .ProseMirror')!
+  const range = document.createRange(), original = current.querySelector('p')!.firstChild!
+  range.setStart(original, 1); range.setEnd(original, 4)
+  const selection = window.getSelection()!
+  selection.removeAllRanges(); selection.addRange(range)
+  expect(selection.toString()).toBe('eep')
+  let hits = 0
+  vi.stubGlobal('__agentmuxRetainedListener', (action: string, kind: string, scope: { liveSessionDisplay: boolean }) => {
+    if (kind === 'composer' && action === 'notify' && scope.liveSessionDisplay === false) hits++
+  })
+  const before = rendererPerformance.snapshot().consumers
+  await publish({ type: 'agent-status', agentSessionId: id, state: 'working', detail: 'Observation 2',
+    evidence: { source: 'native-hook', observedAt: start + 2, run: control.run } })
+  await full(2)
+  const after = rendererPerformance.snapshot().consumers
+  expect(hits).toBe(0)
+  expect(after.sessionPane.visible.commits).toBeGreaterThan(before.sessionPane.visible.commits)
+  expect(after.composer.hidden).toEqual(before.composer.hidden)
+  expect(selection.toString()).toBe('eep')
+  expect(selection.anchorNode).toBe(original)
+  expect(dom.container.querySelector('[data-pty-paint]')?.getAttribute('data-pane-detail')).toBe('Observation 2')
+  await act(async () => useAppStore.getState().setAgentComposerDraft(id, 'Edited in the foreground'))
+  expect(hits).toBeGreaterThan(0)
+  expect(editors.every(node => node.isConnected && node.textContent === 'Edited in the foreground')).toBe(true)
+  await act(async () => useAppStore.getState().setViewMode(id, 'activity', { focus: false }))
+  expect(editors.every(node => node.isConnected && node.textContent === 'Edited in the foreground')).toBe(true)
+  expect(useAppStore.getState().sessions[0]?.control).toBe(control)
+  const latest = vi.fn()
+  await render(latest)
+  await dom.click('[data-select-projection]')
+  expect(latest).toHaveBeenCalledExactlyOnceWith(targets[0])
+  expect(select).not.toHaveBeenCalled()
 })
 
 it('a retained Composer skips hidden timeline metadata while its Pane keeps live input facts', async () => {

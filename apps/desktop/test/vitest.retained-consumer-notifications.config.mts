@@ -8,6 +8,8 @@ import base from '../../../vitest.config'
 const root = resolve(import.meta.dirname, '../../..')
 
 const configurationInverses = {
+  'republish-stage': ['components/SessionActivityPresentation.tsx', 'reference={stageReference}', 'reference={{ ...reference, regionId }}'],
+  'stale-stage-selection': ['components/SessionActivityPresentation.tsx', 'onSelectRegion={selectStage}', 'onSelectRegion={useCallback(selectRegion, [])}'],
   'broadcast-active-file': ['lib/use-observed-app-store.ts', "composer: ['config',", "composer: ['lastActiveFileByWorkspace', 'config',"],
   'republish-cleared-warning': ['store.ts', 'warnings?.length === retained.length ? warnings : retained', 'retained'],
   'broadcast-endpoint': ['lib/use-observed-app-store.ts', "sessionPane: ['config',", "sessionPane: ['runtimeEndpointWarnings', 'config',"],
