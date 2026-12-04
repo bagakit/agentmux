@@ -7,7 +7,7 @@ const cancellation = (signal?: AbortSignal) => signal ? { onAbort: (cancel: () =
   signal.addEventListener('abort', cancel, { once: true }); return () => signal.removeEventListener('abort', cancel)
 } } : undefined
 export function createRendererSpaceMount(preload: SpaceMountPreloadApi): SpaceMountPort {
-  const member = async (input: SpaceMountMemberRoute, listener: Parameters<SpaceMountPort['member']>[1], signal?: AbortSignal): Promise<SpaceMountMemberSurface> => {
+  const member = async (input: SpaceMountMemberRoute | import('../../../shared/project-terminal').ProjectTerminalMember, listener: Parameters<SpaceMountPort['member']>[1], signal?: AbortSignal): Promise<SpaceMountMemberSurface> => {
     signal?.throwIfAborted()
     const result = unwrapSessionInputOperationResult(await preload.member(input, listener, cancellation(signal)))
     try {
@@ -26,7 +26,7 @@ export function createRendererSpaceMount(preload: SpaceMountPreloadApi): SpaceMo
     call: async (method, input, signal) => {
       signal?.throwIfAborted()
       const result = await preload.call(method, input, cancellation(signal))
-      if (method !== 'register' && method !== 'close') signal?.throwIfAborted() // Preserve obtained original effect receipts.
+      if (method !== 'projectTerminal' && method !== 'register' && method !== 'close') signal?.throwIfAborted() // Preserve obtained original effect receipts.
       return unwrapSessionInputOperationResult(result)
     },
     sessions: async (input, listener, signal) => {

@@ -1,3 +1,5 @@
+import { openProjectTerminal } from './project-terminal.js'
+import { openProjectTerminalSurface } from './project-terminal-surface.js'
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
 import { MeshSpaceConnections, openNativeMeshSpaceConnection, readMeshSpaceSource } from './mesh-space-connections.js'
 import type { AgentMuxAgentSession } from '@agentmux/core'
@@ -3207,6 +3209,14 @@ export class RuntimeController {
     const observation = sourceAgentLocations(result.catalog, owner.runtimeId, agentSessionIds)
     if (position) observation.locations = observation.locations.filter(entry => entry.position && sourcePositionKey(entry.position) === sourcePositionKey(position))
     return observation
+  }
+  async openProjectTerminal(intent: import('../shared/project-terminal.js').ProjectTerminalIntent, signal: AbortSignal) {
+    return await openProjectTerminal(this.spaceMountHost(intent.hostId).rpc, intent, signal)
+  }
+  async openProjectTerminalSurface(input: import('../shared/project-terminal.js').ProjectTerminalMember, config: AppConfig,
+    listener: (event: import('../shared/space-mount.js').SpaceMountMemberEvent) => void, signal: AbortSignal) {
+    return await openProjectTerminalSurface(input, { ...this.spaceMountHost(input.hostId),
+      project: subject => projectSession(subject, config, () => { throw new Error('Expected a raw Terminal.') }, () => ({})) }, listener, signal)
   }
   async openMountedSpaceMember(input: import('../shared/space-mount.js').SpaceMountMemberRoute, config: AppConfig,
     listener: (event: import('../shared/space-mount.js').SpaceMountMemberEvent) => void, signal: AbortSignal) {

@@ -94,6 +94,7 @@ export function sourceAgentLocations(catalog: AgentMuxSpaceCatalog, runtimeId: s
   return { runtimeId, locations }
 }
 export type SpaceMountMethods = {
+  projectTerminal: { input: import('./project-terminal.js').ProjectTerminalIntent; result: { operationId: string; runId: string } }
   resources: { input: { hostId: string }; result: SpaceMountResources }
   meshSpaceIndex: { input: { hostId: string }; result: OriginalFolderIndexEntry[] }
   meshFolders: { input: { hostId: string }; result: OriginalFolderSpace[] }
@@ -124,7 +125,7 @@ export type SpaceMountWatch = SpaceMountTarget & { after?: SpaceWatch['after'] }
 export type SpaceMountEvent = { type: 'snapshot'; snapshot: SpaceSnapshot } | { type: 'error'; error: { code: string; message: string } }
 export type SpaceMountSessionsEvent = { type: 'observation'; observation: SpaceSessionsObservation } | { type: 'error'; error: { code: string; message: string } }
 export type SpaceMountPort = {
-  member(input: SpaceMountMemberTarget | SpaceMountSessionTarget, listener: (event: SpaceMountMemberEvent) => void, signal?: AbortSignal): Promise<SpaceMountMemberSurface>
+  member(input: SpaceMountMemberTarget | SpaceMountSessionTarget | import('./project-terminal.js').ProjectTerminalMember, listener: (event: SpaceMountMemberEvent) => void, signal?: AbortSignal): Promise<SpaceMountMemberSurface>
   reading(input: SpaceMountReadingTarget, listener: (event: SpaceMountMemberEvent) => void, signal?: AbortSignal): Promise<SpaceMountReadingSurface>
   call<M extends keyof SpaceMountMethods>(method: M, input: SpaceMountMethods[M]['input'], signal?: AbortSignal): Promise<SpaceMountMethods[M]['result']>
   watch(input: SpaceMountWatch, listener: (event: SpaceMountEvent) => void, signal?: AbortSignal): Promise<{ initial: SpaceSnapshot; dispose(): void }>
@@ -133,7 +134,7 @@ export type SpaceMountPort = {
 export const SPACE_MOUNT_EVENT = 'spaceMounts:event'
 export const SPACE_MOUNT_SESSIONS_EVENT = 'spaceMounts:sessionsEvent'
 export type SpaceMountPreloadApi = {
-  member(input: SpaceMountMemberRoute, listener: (event: SpaceMountMemberEvent) => void, context?: { onAbort?: (cancel: () => void) => () => void }): Promise<import('./contracts').SessionInputOperationResult<SpaceMountPreloadMemberSurface>>
+  member(input: SpaceMountMemberRoute | import('./project-terminal.js').ProjectTerminalMember, listener: (event: SpaceMountMemberEvent) => void, context?: { onAbort?: (cancel: () => void) => () => void }): Promise<import('./contracts').SessionInputOperationResult<SpaceMountPreloadMemberSurface>>
   call<M extends keyof SpaceMountMethods>(method: M, input: SpaceMountMethods[M]['input'], context?: { onAbort?: (cancel: () => void) => () => void }): Promise<import('./contracts').SessionInputOperationResult<SpaceMountMethods[M]['result']>>
   watch(input: SpaceMountWatch, listener: (event: SpaceMountEvent) => void, context?: { onAbort?: (cancel: () => void) => () => void }): Promise<import('./contracts').SessionInputOperationResult<{ initial: SpaceSnapshot; dispose(): void }>>
   sessions(input: SpaceMountTarget, listener: (event: SpaceMountSessionsEvent) => void, context?: { onAbort?: (cancel: () => void) => () => void }): Promise<import('./contracts').SessionInputOperationResult<{ initial: SpaceSessionsOpening; dispose(): void }>>

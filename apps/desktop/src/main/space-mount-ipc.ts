@@ -32,7 +32,7 @@ export function sourceTarget(p: Record<string, unknown>): import('../shared/spac
 export function registerSpaceMountIpc(ports: {
   handle<T extends unknown[], R>(channel: string, listener: (event: IpcMainInvokeEvent, ...values: T) => R | Promise<R>): void
   config?(): AppConfig
-  runtime: Pick<RuntimeController, 'callOriginalCore' | 'subscribeOriginalCore' | 'openMountedSpaceMember' | 'spaceMountResources' | 'readMountedMoteLink' | 'readMountedMoteAvatar' | 'spaceMountAgentLocations' | 'describeMountedSpace' | 'mountedSpaceHostChoices' | 'mountedSpaceRouteChoices' | 'mountedSpaceRouteExecutors' | 'registerFolderSpace' | 'inspectFolderSpace' | 'readMountedSpace' | 'applyMountedSpace' | 'watchMountedSpace' | 'mountedSpaceExecutors' | 'mountedLaunchSkills' | 'openMountedSpace' | 'inspectMountedSpaceRequest' | 'continueMountedSpaceExecution' | 'watchMountedSpaceSessions' | 'inspectMountedMemberName' | 'changeMountedMemberName' | 'inspectOriginalAgentName' | 'changeOriginalAgentName'> & Partial<Pick<RuntimeController, 'meshSpaceMountTransport' | 'meshFolderSpaces' | 'meshSpaceIndex'>>
+  runtime: Pick<RuntimeController, 'callOriginalCore' | 'subscribeOriginalCore' | 'openProjectTerminal' | 'openProjectTerminalSurface' | 'openMountedSpaceMember' | 'spaceMountResources' | 'readMountedMoteLink' | 'readMountedMoteAvatar' | 'spaceMountAgentLocations' | 'describeMountedSpace' | 'mountedSpaceHostChoices' | 'mountedSpaceRouteChoices' | 'mountedSpaceRouteExecutors' | 'registerFolderSpace' | 'inspectFolderSpace' | 'readMountedSpace' | 'applyMountedSpace' | 'watchMountedSpace' | 'mountedSpaceExecutors' | 'mountedLaunchSkills' | 'openMountedSpace' | 'inspectMountedSpaceRequest' | 'continueMountedSpaceExecution' | 'watchMountedSpaceSessions' | 'inspectMountedMemberName' | 'changeMountedMemberName' | 'inspectOriginalAgentName' | 'changeOriginalAgentName'> & Partial<Pick<RuntimeController, 'meshSpaceMountTransport' | 'meshFolderSpaces' | 'meshSpaceIndex'>>
 }) {
   const reads = new SessionHistoryReadOwners()
   const close = sourceWorkbenchClosePort({
@@ -60,6 +60,14 @@ export function registerSpaceMountIpc(ports: {
         if (p.method === 'space.close.apply' || p.method === 'space.close.inspect') return obtained = await close.call({ ...destination, method: p.method, request: parseSpaceCloseParams(p.method, p.request) } as import('../shared/source-workbench-close').SourceWorkbenchCloseCall, context)
         throw new Error('Choose an original workface close operation.')
       }) } catch (cause) { if (obtained) return obtained; throw cause }
+    }
+    if (method === 'projectTerminal') {
+      const p = fields(value, ['hostId', 'reference', 'zoneId', 'workspaceId', 'workspacePath', 'tabId', 'regionId', 'operationId'])
+      const intent = { hostId: host(p.hostId), reference: parseSpaceAuthorityRef(p.reference), zoneId: host(p.zoneId),
+        workspaceId: host(p.workspaceId), workspacePath: host(p.workspacePath), tabId: host(p.tabId), regionId: host(p.regionId), operationId: host(p.operationId) }
+      let obtained: Awaited<ReturnType<RuntimeController['openProjectTerminal']>> | undefined
+      try { return await reads.read(event.sender, token, async signal => obtained = await ports.runtime.openProjectTerminal(intent, signal)) }
+      catch (cause) { if (obtained) return obtained; throw cause }
     }
     if (method === 'register') {
       const p = fields(value, ['hostId', 'registration']), originalHost = host(p.hostId), packet = structuredClone(parseFolderSpaceRegisterInput(p.registration))
@@ -176,7 +184,12 @@ export function registerSpaceMountIpc(ports: {
   ports.handle('spaceMounts:member', (event, token: string, value: unknown) => reader(event, token, SPACE_MOUNT_MEMBER_EVENT, async (signal, listener) => {
     const p = fields(value, ['hostId', 'target'])
     if (!ports.config) throw new Error('The original App configuration owner is unavailable for this member presentation.')
-    const surface = await ports.runtime.openMountedSpaceMember({ hostId: host(p.hostId), target: parseSpaceMemberRoute(p.target) }, ports.config(), listener, signal)
+    const shell = p.target && typeof p.target === 'object' && 'kind' in p.target && p.target.kind === 'terminal'
+      ? fields(p.target, ['kind', 'reference', 'zoneId', 'workspaceId', 'tabId', 'regionId', 'runId']) : undefined
+    const surface = shell ? await ports.runtime.openProjectTerminalSurface({ hostId: host(p.hostId),
+      target: { kind: 'terminal', reference: parseSpaceAuthorityRef(shell.reference), zoneId: host(shell.zoneId), workspaceId: host(shell.workspaceId),
+        tabId: host(shell.tabId), regionId: host(shell.regionId), runId: host(shell.runId) } }, ports.config(), listener, signal)
+      : await ports.runtime.openMountedSpaceMember({ hostId: host(p.hostId), target: parseSpaceMemberRoute(p.target) }, ports.config(), listener, signal)
     const key = `${event.sender.id}:${token}`; members.set(key, surface); surface.start()
     return { initial: surface.initial, dispose: async () => { if (members.get(key) === surface) members.delete(key); await surface.dispose() } }
   }))
