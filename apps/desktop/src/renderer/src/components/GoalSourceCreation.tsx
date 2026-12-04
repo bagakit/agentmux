@@ -200,7 +200,7 @@ export function GoalSourceCreation({ goalId, role, config, selection, onSelectio
         <AgentExecutorPicker presentation="field" label="New Goal Agent configuration" unsetLabel="Choose Agent"
           selected={launcher.executorId ?? null} disabled={disabled} executors={launcher.executors}
           onSelect={executorId => { if (selection) onSelection({ ...selection, executorId }) }} />
-        {launcher.selected && !launcher.issue ? <SourceAvailability executor={launcher.selected} checking={launcher.checking}
+        {launcher.selected && !launcher.issue ? <SourceAvailability executor={launcher.selected} checking={launcher.checking} alternatives={launcher.hasAlternative}
           device={selection?.kind === 'source-coordinator' ? selection.coordinator.hostId : selection?.agentTarget.hostId} onCheck={launcher.checkAgain} /> : null}
         <Button type="button" disabled={disabled} onClick={launcher.refresh}>Refresh configurations</Button>
         <Button type="button" variant="primary" disabled={disabled || !launcher.ready} onClick={create}>Create Agent</Button>

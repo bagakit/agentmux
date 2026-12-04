@@ -699,7 +699,7 @@ export function NewTabSurface({
           : useAgentField ? null : <div className="launcher-agent-catalog" key={agentWorkspace?.hostId ?? 'none'} data-host-id={agentWorkspace?.hostId}>{executorPicker}</div>}
 
         {checkedExecutor && !sourceSupportIssue ? <SourceAvailability executor={checkedExecutor} device={deviceName}
-          checking={sourceLauncher.checking} onCheck={sourceLauncher.checkAgain} /> : null}
+          checking={sourceLauncher.checking} alternatives={sourceLauncher.hasAlternative} onCheck={sourceLauncher.checkAgain} /> : null}
         <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
@@ -720,8 +720,11 @@ export function NewTabSurface({
           onSelect={(optionId, choiceId) => { if (selectedProviderId) selectOption(selectedProviderId, optionId, choiceId) }} /></div>
         <ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />
       </> : null}
-      {sections.agents === 'expanded' ? <div className="launch-surface__footer" data-source={sourceMode || undefined}>
-        {!projectTools.mote ? <Button type="button" disabled title="Open Mote on the project device">Mote</Button> : <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
+      {sections.agents === 'expanded' ? <div className="launch-surface__footer">
+        {!projectTools.mote ? <div className="launcher-mote launcher-mote--unavailable">
+          <button className="launcher-mote__create" type="button" disabled>Mote</button>
+          <small>Open on the project device</small>
+        </div> : <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
         <div className="launcher-primary-actions"><LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} />
           <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>

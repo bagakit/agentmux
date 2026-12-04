@@ -78,7 +78,10 @@
 .launcher-tools > div { min-width: 0; display: inline-flex; align-items: center; gap: var(--sp-2); }
 .launcher-tools > div:first-child { padding: var(--sp-2); margin: calc(-1 * var(--sp-2)); }
 .launch-surface__footer { min-height: 36px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: var(--sp-4) var(--sp-5); margin-top: var(--sp-6); }
-.launch-surface__footer[data-source] { justify-content: flex-end; }
+.launcher-mote--unavailable { min-height: 36px; display: flex; align-items: center; gap: var(--sp-3); color: var(--text-3); }
+.launcher-mote--unavailable .launcher-mote__create { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); }
+.launcher-mote--unavailable small { font-size: var(--fs-meta); }
+.agent-pick__unconfirmed[data-state='missing'] { color: var(--warning); }
 .launcher-primary-actions { flex: none; display: inline-flex; align-items: center; gap: var(--sp-3); }
 .launch-surface .launcher-resume-trigger { min-height: 36px; padding-inline: var(--sp-5); background: var(--surface-1); border-color: var(--line-soft); color: var(--text-2); }
 .launch-surface .launcher-launch-button { min-height: 36px; min-width: 100px; justify-content: center; padding: var(--sp-3) var(--sp-6); border: 1px solid transparent; border-radius: var(--radius); background: var(--green); box-shadow: var(--hl); font-weight: 650; }

@@ -97,9 +97,11 @@ export function AgentExecutorPicker(props: ExecutorPickerProps) {
   // Only an authoritative missing command excludes a configured Agent.
   const available = executors.filter(item => item.detection?.state !== 'missing')
     .sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred) || Number(b.detection?.state === 'ready') - Number(a.detection?.state === 'ready'))
-  const unavailable = executors.filter(item => item.detection?.state === 'missing')
+  const missingChoice = executors.find(item => item.id === selected && item.detection?.state === 'missing')
+  const unavailable = executors.filter(item => item.detection?.state === 'missing' && item.id !== selected)
   const otherTypes = available.filter(item => item.source === 'provider-default' && item.detection?.state !== 'ready' && item.id !== selected)
   const visible = available.filter(item => !otherTypes.includes(item) || showDefaults)
+  if (missingChoice) visible.unshift(missingChoice)
   return <div className="agent-catalog-wrapper">
     <div ref={catalogRef} className="agent-catalog" aria-label="Executors"
       data-overflow-before={scroll.before} data-overflow-after={scroll.after}>
@@ -115,7 +117,7 @@ export function AgentExecutorPicker(props: ExecutorPickerProps) {
         {executor.id === preferred ? <span className="agent-pick__default" role="img" aria-label="Default Executor for this action" title="Default Executor for this action" /> : null}
         {executor.detection?.state !== 'ready' ? <span className="agent-pick__unconfirmed" data-state={executor.detection?.state ?? 'idle'} aria-label={executorDetectionLabel(executor.detection)}>
           {executor.detection?.state === 'checking' ? <ThemeStatusLoadingIcon size={10} animation={active ? 'spin' : undefined} />
-            : executor.detection?.state === 'error' ? <ThemeStatusWarningIcon size={10} /> : <ThemeStatusUnknownIcon size={10} />}
+            : executor.detection?.state === 'error' || executor.detection?.state === 'missing' ? <ThemeStatusWarningIcon size={10} /> : <ThemeStatusUnknownIcon size={10} />}
         </span> : null}
         {executor.id === selected ? <ThemeStatusSelectedIcon size={12} className="agent-pick__check" /> : null}
       </button>)}
@@ -130,7 +132,7 @@ export function AgentExecutorPicker(props: ExecutorPickerProps) {
       </button> : null}
       {!executors.length ? <div className="agent-catalog__empty">No Executor is configured.
         {settings || props.onConfigure ? <Button type="button" onClick={() => props.onConfigure ? props.onConfigure() : settings?.open('agents')}>Configure an Executor</Button> : ' Add one in Settings to launch here.'}
-      </div> : !available.length ? <div className="agent-catalog__empty">Configured executables are unavailable on this host. Check their configuration and unavailable details, then refresh.</div> : null}
+      </div> : !available.length && !missingChoice ? <div className="agent-catalog__empty">Configured executables are unavailable on this host. Check their configuration and unavailable details, then refresh.</div> : null}
     </div>
     {showUnavailable ? <div className="launcher-unavailable-agents">{unavailable.map(executor => <span key={executor.id} title={executor.detection?.detail}>
       <span inert aria-hidden="true"><AgentAvatar executorId={executor.id} label={executor.label} providerId={executor.providerId} size={14} /></span>

@@ -182,7 +182,9 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
     if (selected && !choices.some(item => item.executorId === selected.executorId)) roster.push(hostExecutorChoice(selected))
     return roster
   }, [choices, selected])
-  return { executors, executorId, selected, description, inventoryState, inventoryIssue, readSkills,
+  const hasAlternative = executors.some(item => item.id !== executorId && item.detection?.state !== 'missing' &&
+    (item.source !== 'provider-default' || item.detection?.state === 'ready'))
+  return { executors, executorId, selected, description, inventoryState, inventoryIssue, readSkills, hasAlternative,
     checking: Boolean(active && declaration && (!checked || checked.pending)), checkAgain: () => setAttempt(n => n + 1),
     issue: changedSelection ? 'The selected Agent device or configuration changed. Refresh configurations to review the current choice. Your draft is kept.'
       : selectedInventory && !declaration ? 'This configuration is no longer registered on the selected Agent device. Refresh or choose another configuration.'
