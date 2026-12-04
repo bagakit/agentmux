@@ -3,7 +3,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { readCapturedProcessHistory } from '../../core/src/captured-history.js'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session.js'
 import { AgentMuxClient } from '../../core/src/client.js'
 import { isolateCoreFixtureEnvironment } from '../../../apps/desktop/test/helpers/isolate-core-environment.js'
@@ -38,7 +39,13 @@ async function fixture(count = 4, suffix = '') {
   const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: count }, (_, i) => ({ type: 'assistant',
     uuid: 'original-' + i, sessionId: 'native-main', message: { role: 'assistant', content: 'Original readable body ' + i + '.' + suffix } }))))
   cleanups.push(f.close)
-  cleanups.push(async () => { expect(await readFile(f.path)).toEqual(f.before.native); expect(f.controls.flatMap(control => control.mock.calls)).toEqual([]) })
+  let expectedNative = f.before.native
+  const appendNative = async (id: string) => {
+    const entry = jsonl([{ type: 'assistant', uuid: id, sessionId: 'native-main', message: { role: 'assistant', content: id } }])
+    await appendFile(f.path, entry)
+    expectedNative = Buffer.concat([expectedNative, Buffer.from(entry)])
+  }
+  cleanups.push(async () => { expect(await readFile(f.path)).toEqual(expectedNative); expect(f.controls.flatMap(control => control.mock.calls)).toEqual([]) })
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
   let disposed = false, view!: ReturnType<typeof useConversationView>, hold = false
   const released: string[] = [], release = f.client.releaseConversationView.bind(f.client)
@@ -66,7 +73,7 @@ async function fixture(count = 4, suffix = '') {
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
   const replay = (snapshot: NonNullable<typeof view.snapshot>) => f.client.readAgentConversation({ ...ref, view: snapshot.window.view!,
     ...(snapshot.processDetails ? { processDetails: snapshot.processDetails } : {}) })
-  return { ...f, host, ref, render, replaceClient, dispose, released, replay, view: () => view, hold: (value: boolean) => { hold = value } }
+  return { ...f, host, ref, appendNative, render, replaceClient, dispose, released, replay, view: () => view, hold: (value: boolean) => { hold = value } }
 }
 
 it('reopens the selected original on a replacement reader and continues with its own watch and cursor', async () => {
@@ -342,6 +349,107 @@ it('cancels a held exact-record candidate without releasing its original rollbac
   expect(f.view().snapshot!.window.id).toBe(first.window.id); expect(f.host.querySelector('.log-turn__body')).toBe(body)
   expect((await f.replay(first)).window.id).toBe(first.window.id)
   await expect(f.replay(candidate)).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+})
+
+async function parkedReader() {
+  const f = await fixture()
+  const idle = () => {
+    const state = f.view().inspect()
+    return state.snapshot?.window.checkpoint.frontier.cuts.length === 2 && state.watch.bound && !state.watch.binding &&
+      !state.loading && !state.inFlight && !state.dirty
+  }
+  await f.render()
+  await until(idle)
+  const parked = f.view().snapshot!
+  await f.render(false)
+  return { f, idle, parked }
+}
+
+it('does not resample a completed parked batch on a quiet view', async () => {
+  const { f, idle } = await parkedReader()
+  const changes = vi.spyOn(f.client, 'readConversationChanges')
+  await f.render()
+  await until(idle)
+  expect(await changes.mock.results[0]!.value).toMatchObject({ more: false })
+  expect(changes.mock.calls.map(([input]) => input.refreshSources)).toEqual([undefined, undefined])
+})
+
+it('coalesces both live cuts into one joint sample after reactivation', async () => {
+  const { f, idle, parked } = await parkedReader()
+  const watch = vi.spyOn(f.client, 'observeConversation')
+  await f.render()
+  await until(idle)
+  const changes = vi.spyOn(f.client, 'readConversationChanges')
+  const notify = watch.mock.calls[0]![1]
+  await act(async () => {
+    for (let i = 0; i < 100; i++) for (const source of parked.scope.sources) {
+      notify({ ...f.ref, sourceHostId: parked.sourceHostId, source, kind: 'invalidated' })
+    }
+  })
+  await until(idle)
+  expect(changes.mock.calls[0]![0]).toMatchObject({ checkpoint: parked.window.checkpoint, refreshSources: true })
+  expect(changes.mock.calls.filter(([input]) => input.refreshSources)).toHaveLength(1)
+})
+
+it('finishes a fragmented changes response when its first page beats the pending notification timer', async () => {
+  const { f, idle, parked } = await parkedReader(), { agentSessionId } = f.ref
+  await f.render()
+  await until(idle)
+  const content = 'Fragmented response. '.repeat(4000)
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id: 'fragmented', agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
+    content, status: 'complete', createdAt: 2, updatedAt: 2 } })
+  const first = gate(), rest = gate(), read = f.client.readConversationChanges.bind(f.client)
+  let continuation: string | null | undefined
+  const changes = vi.spyOn(f.client, 'readConversationChanges').mockImplementation(async (input, options) => {
+    if (input.cursor) await rest.promise
+    const page = await read({ ...input, maxBytes: 32 * 1024 }, options)
+    if (continuation === undefined) { continuation = page.nextCursor; await first.promise }
+    return page
+  })
+  try {
+    await act(async () => { void f.view().changes() })
+    await until(() => continuation !== undefined)
+    expect(continuation).toBeTruthy()
+    const before = f.view().inspect().watch.invalidations
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await act(async () => {
+      await f.client['persistAndPublishTimeline']({ type: 'append', agentSessionId, item: {
+        id: 'during-transfer', agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
+        content: 'Received during transfer.', status: 'complete', createdAt: 3, updatedAt: 3 } },
+        { source: 'agentmux', observedAt: 3 }, 'local')
+      expect(f.view().inspect().watch.invalidations).toBe(before + 1)
+      first.release()
+    })
+    expect(changes.mock.calls[1]![0].cursor).toBe(continuation)
+    await act(async () => vi.runOnlyPendingTimersAsync())
+    expect(changes).toHaveBeenCalledTimes(2)
+    expect(changes.mock.calls[1]![1]?.signal?.aborted).toBe(false)
+    vi.useRealTimers()
+    rest.release()
+    await until(idle)
+    const inputs = changes.mock.calls.map(([input]) => input)
+    const pages = await Promise.all(changes.mock.results.map(result => result.value))
+    const end = pages.findIndex(page => page.window.complete)
+    expect(end).toBeGreaterThan(0)
+    expect(inputs.slice(1, end + 1).map(input => input.cursor)).toEqual(pages.slice(0, end).map(page => page.nextCursor))
+    // The notification is first after assembly. A slower peer can still
+    // require one whole-window continuation, as reported by the final page.
+    const source = parked.scope.sources.find(source => source.kind === 'captured')
+    expect(source).toBeDefined()
+    const tail = inputs.slice(end + 1)
+    expect(tail.map(input => input.source)).toEqual(pages[end]!.more ? [source, undefined] : [source])
+    for (const [index, input] of tail.entries()) {
+      expect(input.cursor).toBeUndefined()
+      expect(input.refreshSources).toBeUndefined()
+      expect(input.checkpoint).toEqual(pages[end + index]!.window.checkpoint)
+    }
+    expect(pages[end + 1]!.window.revision).toBeGreaterThan(pages[end]!.window.revision)
+    expect(f.view().snapshot!.window.id).toBe(parked.window.id)
+    expect(f.view().reading!.captured.items.map(item => [item.id, item.content])).toEqual([
+      ['fragmented', content], ['during-transfer', 'Received during transfer.']])
+    expect(f.host.textContent).toContain('Received during transfer.')
+  } finally { vi.useRealTimers(); first.release(); rest.release() }
 })
 
 it.each(['cancelling a held location', 'superseding a pending watch with a failed selection'] as const)('resumes an interrupted change on the original view after %s', async interruption => {
