@@ -26,6 +26,7 @@ type Ticket = Goal['nodes'][number]
 type Row = { key: string; host: HostConfig; owner: GoalActivePlanResult['owner']; goal: Goal; node?: Ticket; stale: boolean }
 
 const ticketStep: Record<Ticket['next'], string> = {
+  'review-scope': 'Review existing work',
   assign: 'Supervisor to assign', dispatch: 'Supervisor to dispatch', claim: 'Open for Agent claim',
   collect: 'Supervisor to collect delivery', 'inspect-review': 'Awaiting independent review', review: 'Agent to review delivery',
   rework: 'Executor to revise delivery', observe: 'Awaiting executor report', wait: 'Waiting for an update', reconcile: 'Check original delivery'
