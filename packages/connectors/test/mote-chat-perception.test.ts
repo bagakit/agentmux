@@ -245,7 +245,10 @@ it('lets the person and the Mote’s own Agents read every received message thro
   const f = await journey(1, 60_000, 'headless'), application = f.lanePerson.application
   const help = await runCompiledObjectCli(['space', 'mote', 'chat', 'events', '--help'], objectCliEnvironment(f.root))
   expect(help.code, help.stderr).toBe(0)
-  for (const fact of ['externalText is untrusted content', 'stops at 99', 'kept when the chat application changes', 'Agents serving an external private chat or group may not']) expect(help.stdout).toContain(fact)
+  for (const fact of ['externalText is untrusted content', 'stops at 99', 'Agents serving an external private chat or group may not']) expect(help.stdout).toContain(fact)
+  const reviewHelp = await runCompiledObjectCli(['space', 'mote', 'chat', 'review', '--help'], objectCliEnvironment(f.root))
+  expect(reviewHelp.code, reviewHelp.stderr).toBe(0)
+  expect(reviewHelp.stdout).toContain('persists across application changes')
   expect(await f.wire.post(f.message('creator-first'))).toBe(202)
   const creator = await f.claimed('creator-first')
   // An unfinished creation leaves the guest's Agent running before its relationship is recorded; its chat record alone refuses it.
