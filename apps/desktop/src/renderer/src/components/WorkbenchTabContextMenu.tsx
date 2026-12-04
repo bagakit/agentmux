@@ -1,6 +1,6 @@
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useRef, type ReactNode, type Ref, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type Ref, type RefObject } from 'react'
 import { opensContextMenuFromKeyboard } from '../lib/context-menu-key'
 import type { AgentMuxArrangeMode } from '@agentmux/core/control'
 import {
@@ -174,20 +174,26 @@ type TabMenuProps = {
   sessionMove?: Parameters<typeof moveSessionViewMenu>[0]
   displayTargets: readonly { displayWorkspaceId: string; groupId: string; label: string; linked: boolean }[]
   bindingPending: boolean
+  hidden?: boolean
   open: boolean
   onOpenChange(open: boolean): void
   onDisplayBindingChange(displayWorkspaceId: string, groupId: string, linked: boolean): void
 }
 
+type KeyboardOpening = { node: HTMLElement }
+
 export function WorkbenchTabContextMenu(props: TabMenuProps) {
-  const keyboardTrigger = useRef<HTMLElement | null>(null)
+  const keyboardTrigger = useRef<KeyboardOpening | null>(null)
+  useLayoutEffect(() => {
+    if (props.hidden) keyboardTrigger.current = null
+  }, [props.hidden])
   return (
     <ContextMenu.Root open={props.open} onOpenChange={props.onOpenChange}>
       <ContextMenu.Trigger asChild onKeyDown={event => {
         if (event.target !== event.currentTarget || !opensContextMenuFromKeyboard(event)) return
         event.preventDefault()
         const node = event.currentTarget
-        keyboardTrigger.current = node
+        keyboardTrigger.current = { node }
         const rect = node.getBoundingClientRect()
         node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
           button: 2, clientX: rect.left, clientY: rect.bottom }))
@@ -202,8 +208,11 @@ export function WorkbenchTabContextMenu(props: TabMenuProps) {
 // Radix mounts the portal child only for this menu's lifetime. Pass its
 // presence ref through to the original content, including during dismissal.
 function TabMenuContent({ menu, ref, keyboardTrigger }: {
-  menu: TabMenuProps; ref?: Ref<HTMLDivElement>; keyboardTrigger: RefObject<HTMLElement | null>
+  menu: TabMenuProps; ref?: Ref<HTMLDivElement>; keyboardTrigger: RefObject<KeyboardOpening | null>
 }) {
+  // Radix defers close autofocus. A new menu can already own the same Tab.
+  const opening = useRef<KeyboardOpening | null>(null)
+  useLayoutEffect(() => { opening.current = keyboardTrigger.current }, [keyboardTrigger])
   const {
     canCloseOthers,
     canCloseLeft,
@@ -243,7 +252,8 @@ function TabMenuContent({ menu, ref, keyboardTrigger }: {
       collisionPadding={8}
       onCloseAutoFocus={event => {
         event.preventDefault()
-        const node = keyboardTrigger.current
+        if (opening.current !== keyboardTrigger.current) return
+        const node = keyboardTrigger.current?.node
         keyboardTrigger.current = null
         // Never pull focus back from the rename editor or a newly selected workface.
         if (node?.isConnected && node.ownerDocument.activeElement === node.ownerDocument.body) {

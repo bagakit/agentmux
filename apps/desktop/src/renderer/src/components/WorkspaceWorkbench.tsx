@@ -195,7 +195,7 @@ function DragPreview({ tab }: { tab: WorkbenchTab }) {
 // Keep the scroll container and its original tab buttons mounted. While the
 // workface is hidden, its content owners still update independently of its strip.
 const WorkbenchTabNavigation = memo(function WorkbenchTabNavigation({
-  visible, workspaceId, tabs, group, tabIds, trailingAction, conversationChrome
+  visible, workspaceId, tabs, group, tabIds, trailingAction
 }: {
   visible: boolean
   workspaceId: string
@@ -203,10 +203,9 @@ const WorkbenchTabNavigation = memo(function WorkbenchTabNavigation({
   group: TabGroup
   tabIds: string[]
   trailingAction: ReactNode
-  conversationChrome: boolean
 }) {
   return <SortableContext items={tabIds} strategy={horizontalListSortingStrategy}>
-    <WorkbenchTabStrip visible={visible && !conversationChrome} activeTabId={group.activeTabId} tabIds={tabIds} trailingAction={trailingAction}>
+    <WorkbenchTabStrip visible={visible} activeTabId={group.activeTabId} tabIds={tabIds} trailingAction={trailingAction}>
       {tabs.map(tab => <SortableWorkbenchTab key={tab.id} tab={tab} group={group} workspaceId={workspaceId} visible={visible} />)}
     </WorkbenchTabStrip>
   </SortableContext>
@@ -236,7 +235,9 @@ function SortableWorkbenchTab({
   const moveTabToNewGroup = useAppStore.getState().moveTabToNewGroup
   const arrangeTabRegions = useAppStore.getState().arrangeTabRegions
   const config = useAppStore((state) => state.config)
-  const [bindingMenuOpen, setBindingMenuOpen] = useState(false)
+  const [menuRequested, setBindingMenuOpen] = useState(false)
+  const bindingMenuOpen = visible && menuRequested
+  if (!visible && menuRequested) setBindingMenuOpen(false)
   const moveSessionViewToWorkspace = useAppStore.getState().moveSessionViewToWorkspace
   const reportError = useAppStore.getState().reportError
   const surface = titleWorkbenchSurface(tab)
@@ -354,6 +355,7 @@ function SortableWorkbenchTab({
   return (
     <>
       <WorkbenchTabContextMenu
+        hidden={!visible}
         open={bindingMenuOpen}
         canCloseOthers={!unplacedGroup && tabIndex >= 0 && group.tabOrder.length > 1}
         canCloseLeft={!unplacedGroup && tabIndex > 0}
@@ -1223,7 +1225,7 @@ function PaneGroup({
     title={mote ? 'New discussion' : 'New tab'} aria-label={mote ? 'New discussion' : 'New Tab'}>
     <ThemeActionCreateTabIcon size={13} />
   </button>
-  const tabNavigation = <WorkbenchTabNavigation visible={surfaceVisible} conversationChrome={Boolean(conversationChrome)}
+  const tabNavigation = <WorkbenchTabNavigation visible={surfaceVisible && !conversationChrome}
     workspaceId={workspaceId} tabs={tabs} group={group} tabIds={orderedTabIds}
     trailingAction={mote && !showEmptySpace ? createTabAction : undefined} />
 
