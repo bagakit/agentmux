@@ -207,7 +207,7 @@ import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, 
 import { finalPromptNativeResult, nativeAckTurnId, promptNativeResult, queuedPromptNativeResult } from './prompt-native-result.js'
 import { transitionAgentSemanticStatus, activityEvidenceSupersedes, nextActivityEvidenceRevision } from './agent-semantic-state.js'
 import { agentEvidenceStale, observeAgent, currentAgentSemanticStatus, isAgentActivityStatusSource } from './agent-status-freshness.js';
-import { runDisplayState } from './agent-run-status.js'
+import { runDisplayState, runExitFacts } from './agent-run-status.js'
 import { AgentScreenEvidenceStore } from './screen-evidence.js'
 import {
   AgentPromptSubmissionCoordinator,
@@ -5699,18 +5699,37 @@ export class AgentMuxClient {
   }
 
   /** Observe the current binding without materializing its history or starting a Provider observer. */
-  async observeAgentRun(agentSessionId: string): Promise<{ agentSessionId: string; run: AgentMuxRunRef; state: AgentMuxRun['state'] }> {
+  async observeAgentRun(agentSessionId: string): Promise<Pick<AgentMuxRun, 'state' | 'exitCode' | 'exitSignal' | 'exitReason'> & {
+    agentSessionId: string; run: AgentMuxRunRef; continuityCancelled?: true
+  }> {
     this.requireConnected()
     const known = await this.resolveRawAgentSession(agentSessionId)
-    const observed = this.requireLocalMetadata(agentSessionId, await this.readSessionObservationMetadata(agentSessionId))
+    const readBinding = async () => this.requireLocalMetadata(agentSessionId, await this.readSessionObservationMetadata(agentSessionId))
+    const observed = await readBinding()
     // Only a binding change requires the registry's full adoption and prepared-resume checks.
     // The observation omits historical operations and must never replace a stored Session.
-    const current = sameRun(observed.run, known.run)
+    let current = sameRun(observed.run, known.run)
       ? observed : await this.registry.refresh(agentSessionId, 'stored-local')
-    const run = await this.requireCurrentAgentRun(current)
+    let run = await this.requireCurrentAgentRun(current)
+    if (run.state.type !== 'running') {
+      // A cancellation or a replacement can commit while the exit observation is in flight.
+      const confirmed = await readBinding()
+      if (sameRun(confirmed.run, current.run)) current = confirmed
+      else {
+        // Follow one replacement. A second change leaves the exit unconfirmed until the next observation.
+        current = await this.registry.refresh(agentSessionId, 'stored-local')
+        run = await this.requireCurrentAgentRun(current)
+        if (run.state.type !== 'running') current = await readBinding()
+      }
+      this.assertAgentRun(current, run)
+    }
     const published = this.requireAgentSession(agentSessionId)
     if (published !== known) this.assertAgentRun(published, run)
-    return { agentSessionId, run: runRef(run.runId), state: run.state.type }
+    const result = { agentSessionId, run: runRef(run.runId), state: run.state.type }
+    if (run.state.type === 'running') return result
+    const supervision = current.continuity?.supervision
+    return { ...result, ...(run.state.type === 'exited' ? runExitFacts(this.projectRun(run, current)) : {}),
+      ...(supervision?.cancellation || supervision?.phase === 'cancelled' ? { continuityCancelled: true } : {}) }
   }
 
   async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource?: true; inspectTakeover?: string }): Promise<AgentMuxAgentRuntimeStatus> {
