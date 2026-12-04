@@ -53,12 +53,15 @@ Phone access needs the durable file Session Store. The Host keeps the device reg
 
 ## Connectors
 
-Credentials are stored through the protected Unix SDK call or `--secret-stdin`, never as command arguments or in logs, and the Runtime fence and person/device authorization apply:
+For an existing bot, start with `amux connection credential discover` on the Host that will run the connector. With the user's explicit delegation, a managed Agent can [enroll a bot with a supported token](credential-storage.md#enrolling-an-existing-bot). Only an authenticated person or device can administer individual credentials or select a Host identity.
+
+To store a credential separately, the person or device supplies its exact value on protected stdin. Keep it out of arguments and logs. If the reply is lost, inspect the same operation on that Host.
 
 ```sh
 amux --endpoint unix:/abs/runtime/control.sock connection credential store \
   --operation-id original-credential --secret-stdin
-amux --endpoint unix:/abs/runtime/control.sock connection ls
+amux --endpoint unix:/abs/runtime/control.sock connection credential inspect \
+  --operation-id original-credential
 ```
 
 Configuration, metadata, bindings, grants, intake and delivery use the methods in the [Connection protocol](../../docs/specs/connection-protocol.md). Starting the Host does not convert unsupported stored credentials ([Host credential storage](credential-storage.md)), move bindings or qualify a remote deployment.
