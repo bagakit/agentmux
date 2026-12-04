@@ -2,7 +2,7 @@ import { isPriorRunObservation, readContinuityRequest } from './startup-observat
 import { resumeResolutionRequest, resumeResolutionDigest } from '../agent-prepared-resume.js'
 import type { RecoveryCheck } from '@agentmux/resurge'
 import { sameAutomaticInputSource } from '../automatic-input-source.js'
-import type { AgentSessionRunLifecycle } from './lifecycle.js'
+import { MessageInputBeforeStart, type AgentSessionRunLifecycle } from './lifecycle.js'
 import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
 import { completedRecoveryOnRun, isAutomaticStartupBackend, recoveryAttemptId, startupBackgroundReceipt, startupStartDependency, startupStartFeedback, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
@@ -645,6 +645,19 @@ export async function performAgentContinuity(
       kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun }, reason, evidence,
       ...(nextActionAt === undefined ? {} : { nextActionAt }) })
   const pending = (...args: Parameters<typeof pendingResult>) => record(pendingResult(...args))
+  if (prior?.reason === 'input-before-start' && prior.messageInput) {
+    // A stopped or superseded wait and a settled launch claim remain readable under their original recovery.
+    const held = () => ({ ...pendingResult('input-before-start', prior.evidence as AgentMuxAgentContinuityRunEvidence), continuity: structuredClone(prior) })
+    if (!input.messageInputRef) return held()
+    try {
+      const original = await ports.input.prepareContinuityMessage(prior.messageInput.ref, prior.messageInput.lifecycleOperationId)
+      if (original.plan) return held()
+    } catch (error) {
+      if (error instanceof AgentMuxError && ['AGENT_INPUT_WAIT_STOPPED', 'AGENT_INPUT_WAIT_GENERATION_STALE'].includes(error.code)) return held()
+      throw error
+    }
+    clearFailure()
+  }
   const parkIdlePredecessor = (kind: 'expired' | 'ineligible' | 'unverified', evidence: AgentMuxAgentContinuityRunEvidence) => {
     // This backend has not attempted a Start. Only preflight facts belong to the discarded preparation.
     if (isAutomaticStartupBackend(receipt) && !receipt.intentOperationId) {
@@ -1114,6 +1127,10 @@ export async function performAgentContinuity(
         evidence: { kind: 'provider-native', providerId: decision.nativeHandle.providerId,
           nativeSessionId: decision.nativeHandle.sessionId, previousRun: decision.evidence } }, receipt.reason)
     } catch (error) {
+      if (error instanceof MessageInputBeforeStart) {
+        recordFailure(error.failure)
+        return pending('input-before-start', evidence)
+      }
       if (error instanceof AgentMuxError && error.code === 'HOOK_INGRESS_BUSY') return record({ kind: 'conflict', agentSessionId: input.agentSessionId,
         previousRun: { ...input.expectedRun }, reason: 'lifecycle-busy', evidence: { kind: 'hook-ingress-owner' } })
       const known = await recordKnownSupervisedStart(error)

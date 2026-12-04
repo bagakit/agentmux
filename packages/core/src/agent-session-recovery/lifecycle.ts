@@ -43,6 +43,11 @@ function retainedRunEnd(session: AgentMuxStoredAgentSession | undefined): Extrac
   }
 }
 
+/** Only the message claim immediately before Runtime Start can establish this outcome. */
+export class MessageInputBeforeStart extends Error {
+  constructor(readonly failure: AgentMuxError) { super(failure.message, { cause: failure }) }
+}
+
 /** Executes original lifecycle reservations; shares the supervisor's single Session serializer. */
 export class AgentSessionRunLifecycle {
   private readonly executingRestarts = new Set<string>()
@@ -664,10 +669,9 @@ export class AgentSessionRunLifecycle {
       if (continuity?.messageInput?.plan) {
         try { await this.ports.input.claimContinuityMessage(continuity.messageInput, continuity.messageInput.plan) }
         catch (error) {
-          if (!(error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied')) {
-            preserveUnconfirmedRun = true
-            await this.settleContinuityMessageInput(continuity, { outcome: 'unknown' })
-          }
+          if (error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied') throw new MessageInputBeforeStart(error)
+          preserveUnconfirmedRun = true
+          await this.settleContinuityMessageInput(continuity, { outcome: 'unknown' })
           throw error
         }
       }
