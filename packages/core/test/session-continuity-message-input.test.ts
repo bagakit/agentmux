@@ -180,6 +180,55 @@ it('keeps an unresolved Start and the original input unknown without replay', as
   } finally { await h.close() }
 })
 
+it.each(['stop', 'new generation'] as const)('does not let message recovery advance a wait after %s', async action => {
+  const h = await fixture()
+  try {
+    const stopped = await h.client.stopAgentInputWaiting({ ref: h.saved.ref, cancelOperationId: 'stop-pending-message' })
+    expect(stopped.outcome).toBe('stopped-before-dispatch')
+    if (action === 'new generation') {
+      const next = await h.client.rejoinAgentInputWaiting({ ref: h.saved.ref }, h.context)
+      expect(next.ref.waitGeneration).toBe(h.saved.ref.waitGeneration + 1)
+      await settleWaiting(h.core)
+    }
+    const before = await h.client.inspectAgentInput({ key: h.saved.key })
+    await expect(h.client.ensureAgentContinuity(h.request, h.context)).rejects.toMatchObject({
+      code: action === 'stop' ? 'AGENT_INPUT_WAIT_STOPPED' : 'AGENT_INPUT_WAIT_GENERATION_STALE'
+    })
+    await settleWaiting(h.core)
+    expect((await h.client.inspectAgentInput({ key: h.saved.key }))?.control).toEqual(before?.control)
+    expect(h.op()).toBeUndefined()
+    expect(await h.store.readLifecycleReservation('recipient')).toBeNull()
+    expect(h.core.kernel.start).not.toHaveBeenCalled()
+    expect(h.core.kernel.input).not.toHaveBeenCalled()
+  } finally { await h.close() }
+})
+
+it('can reconcile an admitted empty recovery after stop without reviving its message', async () => {
+  const h = await fixture({ postLaunch: true })
+  try {
+    const status = h.core.kernel.status
+    h.core.kernel.status = vi.fn(async () => { throw new AgentMuxError('Observation unavailable', 'FIXTURE_UNCONFIRMED') })
+    await h.client.ensureAgentContinuity(h.request, h.context)
+    await settleWaiting(h.core)
+    const pending = (await h.store.readMetadata('recipient'))!.continuityOperations![h.request.operationId]!
+    expect(pending).toMatchObject({ kind: 'pending', reason: 'runtime-unverified', messageInput: { ref: h.saved.ref } })
+    expect(h.started).toHaveLength(0)
+    await h.client.stopAgentInputWaiting({ ref: h.saved.ref, cancelOperationId: 'stop-before-recheck' })
+    h.core.kernel.status = status
+    await expect(h.client.ensureAgentContinuity({ ...h.request, operationId: 'different-recovery' }, h.context))
+      .rejects.toMatchObject({ code: 'AGENT_INPUT_WAIT_STOPPED' })
+    expect(h.started).toHaveLength(0)
+    expect((await h.client.ensureAgentContinuity(h.request, h.context)).kind).toBe('resumed')
+    await settleWaiting(h.core)
+    expect(h.op()!.admittedAt).toEqual(pending.admittedAt)
+    expect(h.started).toHaveLength(1)
+    expect(h.started[0].args).not.toContain(pending.messageInput!.prompt)
+    expect(await h.client.inspectAgentInput({ key: h.saved.key })).toMatchObject({ ref: h.saved.ref, status: 'stopped', admission: null })
+    expect(h.core.kernel.input).not.toHaveBeenCalled()
+    expect(h.nativeSend).not.toHaveBeenCalled()
+  } finally { await h.close() }
+})
+
 it.each(['stop', 'revoke'] as const)('does not Start when the original input %s wins after recipe preparation', async action => {
   const h = await fixture()
   try {
@@ -285,6 +334,8 @@ it('retains the Runtime refusal under the old key and requires a new recovery op
   try {
     await h.client.ensureAgentContinuity(h.request, h.context)
     expect(await h.client.inspectAgentInput({ key: h.saved.key })).toMatchObject({ status: 'not-applied', admission: { admission: { launch: { outcome: 'not-applied' } } } })
+    await h.client.ensureAgentContinuity(h.request, h.context)
+    expect(await h.client.inspectAgentInput({ key: h.saved.key })).toMatchObject({ ref: h.saved.ref, status: 'not-applied' })
     const retry = await h.client.rejoinAgentInputWaiting({ ref: h.saved.ref }, h.context)
     expect(retry.ref.waitGeneration).toBeGreaterThan(h.saved.ref.waitGeneration)
     await expect(h.client.ensureAgentContinuity({ ...h.request, messageInputRef: retry.ref }, h.context)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
