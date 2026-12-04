@@ -60,8 +60,8 @@ export async function inputCorrelationCore(providerId: 'codex' | 'traex' = 'code
 
 // Live bytes enter a physical channel. Keep the SDK, Hosted codec, Core
 // admission and ordering real, with only the native channel under test control.
-export async function liveInputCore() {
-  const f = await inputCorrelationCore()
+export async function liveInputCore(providerId: 'codex' | 'traex' = 'codex') {
+  const f = await inputCorrelationCore(providerId)
   let cursor = 0
   const received: Array<{ runId: string; data: AgentMuxRunInputData; startByte: number; ownerInstanceId: string | null }> = []
   const waitWritable = vi.fn(async (_bytes: number, signal?: AbortSignal) => { signal?.throwIfAborted() })

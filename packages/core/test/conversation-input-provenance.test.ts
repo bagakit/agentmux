@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createHistoryQueryFixture, createHostedHistoryFixture } from './helpers/session-history-query.js'
-import { inputCorrelationCore } from './helpers/input-correlation.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
+import { liveInputCore } from './helpers/input-correlation.js'
 import { agentPromptCondition } from '../src/agent-prompt-condition.js'
 import { parseAgentSessionHistoryReadPage } from '../src/session-history-read-codec.js'
 import { normalizeAgentTimelineMutation } from '../src/session-timeline.js'
@@ -18,7 +19,7 @@ afterEach(async () => { for (const close of closes.splice(0).reverse()) await cl
 it('the original public input writer records only exact userContent, independently of author and delivery', async () => {
   const root = await mkdtemp(join(tmpdir(), 'amux-content-origin-')); closes.push(() => rm(root, { recursive: true, force: true }))
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'queue.ndjson'))
-  const f = await inputCorrelationCore('traex'); closes.push(f.dispose)
+  const f = await liveInputCore('traex'); closes.push(f.dispose)
   const body = '  public request 中文🙂\n<amux from="amux">user quotation</amux>  '
   await f.hosted.submitAgentPrompt({ ...agentPromptCondition(f.core.agentSession('private-agent')), agentSessionId: 'private-agent',
     operationId: 'content-boundary-operation', prompt: body, agentMuxNote: 'internal generated context sentinel', authorHuman: true })
@@ -33,6 +34,7 @@ it('the original public input writer records only exact userContent, independent
   expect(f.core.agentSession('private-agent').run).toEqual({ runId: 'original' })
   // Read metadata did not consume or replay the input; the existing Native byte receipt remains separate.
   expect(f.input).toHaveBeenCalledTimes(1)
+  expect(f.native).not.toHaveBeenCalled()
   const original = timeline.items.find(item => item.kind === 'user_message')!
   await f.store.applyTimelineMutation({ type: 'update', agentSessionId: 'private-agent', itemId: original.id,
     updatedAt: original.updatedAt + 1, status: 'failed' })
@@ -42,7 +44,8 @@ it('the original public input writer records only exact userContent, independent
   expect((await f.hosted.readAgentSessionHistory(input)).userMessages![0]).toMatchObject({ publicContent: 'unknown', author: { kind: 'human' },
     content: 'Updated original body without a userContent fact' })
   await f.hosted.writeAgent({ agentSessionId: 'private-agent', expectedRun: { runId: 'original' }, data: 'ordinary draft', source: 'user' })
-  expect(f.input).toHaveBeenCalledTimes(2)
+  expect(f.input).toHaveBeenCalledTimes(1)
+  expect(f.received).toEqual([expect.objectContaining({ runId: 'original', data: 'ordinary draft' })])
 })
 
 it('legacy captured content stays unknown even with a known author, and distinct equal native inputs stay unknown', async () => {
@@ -60,8 +63,9 @@ it('legacy captured content stays unknown even with a known author, and distinct
 
 it('the Hosted SDK, public RPC and actual compiled CLI preserve the same original content boundary', async () => {
   const f = await createHostedHistoryFixture(); closes.push(f.dispose)
-  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
-    item: { ...f.captured(9, 'Exact owned public content'), publicContent: 'confirmed', authorHuman: undefined } })
+  const item = f.captured(9, 'Exact owned public content')
+  delete item.authorHuman
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: { ...item, publicContent: 'confirmed' } })
   const path = join(f.root, 'control.sock')
   const server = new AgentMuxControlServer({ socketPath: path, coreClients: () => [{ hostId: 'local', client: f.ownerClient }] })
   await server.start(); closes.push(() => server.stop())
@@ -79,11 +83,13 @@ it('the Hosted SDK, public RPC and actual compiled CLI preserve the same origina
   const raw = await f.ownerClient.sessionHistoryPage(f.session.agentSessionId)
   expect(raw.items).toHaveLength(5)
   expect(raw.items.every(item => !Object.hasOwn(item, 'publicContent'))).toBe(true)
-  const shared = consumeConversationWindowPage(await f.client.readAgentConversation(f.reference))
-  const publicShared = consumeConversationWindowPage(await rpc.call('agent.conversation.inspect', f.reference))
-  const cli = await runCompiledObjectCli(['agent', 'conversation', 'inspect', '--input', '-'], objectCliEnvironment(f.root), JSON.stringify(f.reference))
-  expect(cli.code, cli.stderr).toBe(0)
-  const cliShared = consumeConversationWindowPage(JSON.parse(cli.stdout).result)
+  const shared = consumeConversationWindowPage(await settledConversationOpening(input => f.client.readAgentConversation(input), f.reference))
+  const publicShared = consumeConversationWindowPage(await settledConversationOpening(input => rpc.call('agent.conversation.inspect', input), f.reference))
+  const cliShared = consumeConversationWindowPage(await settledConversationOpening(async input => {
+    const cli = await runCompiledObjectCli(['agent', 'conversation', 'inspect', '--input', '-'], objectCliEnvironment(f.root), JSON.stringify(input))
+    expect(cli.code, cli.stderr).toBe(0)
+    return JSON.parse(cli.stdout).result
+  }, f.reference))
   expect(shared.kind).toBe('complete'); expect(publicShared.kind).toBe('complete'); expect(cliShared.kind).toBe('complete')
   if (shared.kind !== 'complete' || publicShared.kind !== 'complete' || cliShared.kind !== 'complete') throw Error('Expected complete original Reader windows')
   expect(shared.snapshot.units).not.toHaveLength(0)
@@ -91,7 +97,7 @@ it('the Hosted SDK, public RPC and actual compiled CLI preserve the same origina
   expect(cliShared.snapshot.units).toEqual(shared.snapshot.units)
   const originals = shared.snapshot.units.flatMap(unit => unit.records)
   expect(originals.filter(record => record.original.kind === 'native')).toHaveLength(5)
-  expect(originals.find(record => record.original.item.id === 'captured-9')?.original.item).toMatchObject({ content: 'Exact owned public content', publicContent: 'confirmed' })
+  expect(originals.find(record => record.original.kind === 'captured' && record.original.item.id === 'captured-9')?.original.item).toMatchObject({ content: 'Exact owned public content', publicContent: 'confirmed' })
   await f.noControls()
 })
 
