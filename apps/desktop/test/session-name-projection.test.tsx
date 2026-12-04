@@ -6,7 +6,7 @@ import type { AgentTimelineItem } from '@agentmux/core'
 import type { AgentSessionNameMetadata } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
 import { createFocusAgentDirectorySelector } from '../src/renderer/src/lib/focus-agent-directory'
-import { agentContextForConversation, createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
+import { agentContextForRecordFacts, createFocusProjectionSelector, focusRecordFacts } from '../src/renderer/src/lib/focus-context'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
 import { workbenchTabDisplayName } from '../src/renderer/src/lib/workbench-tab-presentation'
 import { useWorkbenchRegionLabels, useWorkbenchTabNameMetadata, useWorkbenchTabRecord, useWorkbenchTabSessions } from '../src/renderer/src/lib/workbench-session-subscriptions'
@@ -102,8 +102,8 @@ it.each(['private', 'unconfirmed'] as const)('keeps the explicitly %s first inpu
     await act(async () => root.render(<FocusNavigationPreview />))
     expect(container.querySelector(`[data-preview-session="${original.id}"] strong`)?.textContent).toBe(original.label)
     expect(createFocusAgentDirectorySelector()(useAppStore.getState())).toMatchObject([{ name: original.label }])
-    expect(agentContextForConversation(original, captured, undefined, undefined, null).name).toBe(original.label)
-    expect(agentContextForConversation(original, native, undefined, undefined, null).name).toBe(original.label)
+    expect(agentContextForRecordFacts(original, focusRecordFacts(captured), undefined, undefined, null).name).toBe(original.label)
+    expect(agentContextForRecordFacts(original, focusRecordFacts(native), undefined, undefined, null).name).toBe(original.label)
   } finally {
     await act(async () => root.unmount())
     container.remove(); useAppStore.setState(initial, true); vi.unstubAllGlobals()
