@@ -5,7 +5,7 @@ import type { MemberConversationEvent, SpaceMountReadingSurface } from '../../..
 import type { ConversationReadApi } from '../../../shared/conversation-read'
 import type { ComposerInputReading } from './use-composer-input-history'
 
-export type SourceConversationPort = ConversationReadApi & Pick<ComposerInputReading, 'resource'>
+export type SourceConversationPort = Extract<ConversationReadApi, { returnConversationWindow: unknown }> & Pick<ComposerInputReading, 'resource'>
 
 /** The same original surface feeds the common input reader, without a configured-Host fallback. */
 export function sourceComposerInputReading(surface: SpaceMountReadingSurface, port: SourceConversationPort, agentSessionId: string, identity: string): ComposerInputReading {
@@ -25,7 +25,7 @@ export function sourceComposerInputReading(surface: SpaceMountReadingSurface, po
 }
 
 /** The common Reader's port, fixed to one original member; no observer-local fallback. */
-export function sourceConversationPort(surface: SpaceMountReadingSurface, agentSessionId: string,
+export function sourceConversationPort(surface: Pick<SpaceMountReadingSurface, 'call'>, agentSessionId: string,
   observations: Map<string, (event: MemberConversationEvent) => void>, lifetime: AbortSignal): SourceConversationPort {
   const original = (input: { hostId: string; agentSessionId: string }) => {
     if (input.hostId !== 'local' || input.agentSessionId !== agentSessionId) throw Error('This reading belongs to another original Agent. The original task and reading are retained.')
@@ -42,11 +42,10 @@ export function sourceConversationPort(surface: SpaceMountReadingSurface, agentS
       const { hostId: _host, agentSessionId: _sid, ...selection } = input
       return surface.call('conversationChanges', { input: selection }, options?.signal)
     },
-    releaseConversationView: async input => {
+    returnConversationWindow: async input => {
       original(input)
       // Closing the surface transfers its remaining views to Main for release.
-      lifetime.throwIfAborted()
-      return surface.call('conversationRelease', { view: input.view })
+      if (!lifetime.aborted) await surface.call('conversationRelease', { viewId: input.viewId })
     },
     observeConversation: async (input, listener, options) => {
       original(input)

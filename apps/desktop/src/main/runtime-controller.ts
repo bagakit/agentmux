@@ -113,7 +113,7 @@ type RuntimeHost = {
   client: AgentMuxClient
   config: HostConfig
   unsubscribe: () => void
-  historyObservationDisposers: Set<() => void>
+  historyObservationDisposers: Set<() => void | Promise<void>>
   activeOperations: number
   operationRevision: number
 }
@@ -416,13 +416,18 @@ function projectSession(
   }
 }
 
-async function disposePrepared(hosts: readonly PreparedRuntimeHost[]): Promise<void> {
-  const results = await Promise.allSettled(hosts.flatMap((host) => [
-    host.client.dispose(),
+async function disposePrepared(hosts: readonly (PreparedRuntimeHost & { readers?: Promise<unknown> })[]): Promise<void> {
+  const results = await Promise.allSettled(hosts.flatMap(host => [
+    host.readers ? host.readers.then(() => host.client.dispose()) : host.client.dispose(),
     host.executionHost.dispose()
   ]))
   const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : [])
   if (errors.length > 0) throw new AggregateError(errors, 'Failed to dispose prepared Runtime hosts.')
+}
+
+function retireReaders(host: RuntimeHost) {
+  const pending = Array.from(host.historyObservationDisposers, release => release()).filter(Boolean)
+  return pending.length ? Promise.allSettled(pending) : undefined
 }
 
 /** A scheduler may abandon this read without stopping the retained Session or its Run. */
@@ -747,9 +752,9 @@ export class RuntimeController {
         if ('runtimeOwnerIdentity' in prepared.client) this.connectEndpointInBackground(prepared.id, prepared.client)
       }
       for (const [id, host] of retired) {
-        for (const release of host.historyObservationDisposers) release()
+        const readers = retireReaders(host)
         host.unsubscribe()
-        void disposePrepared([{ id, executionHost: host.executionHost, client: host.client, config: host.config }]).catch((error) => {
+        void disposePrepared([{ id, ...host, ...(readers ? { readers } : {}) }]).catch((error) => {
           console.error(`Failed to dispose retired Runtime host ${id}`, error)
         })
       }
@@ -2813,7 +2818,9 @@ export class RuntimeController {
       // cleanup fails, the window can report the failure and retry/recover against still-live
       // owners; clearing the maps first used to leave the reservation set behind and every later
       // attach was rejected as "Host is being reconfigured" forever.
-      for (const [, host] of hosts) for (const release of host.historyObservationDisposers) release()
+      // Unlike background replacement, quit cancels the client's outstanding
+      // RPC observations. A remote release receipt must not hold the GUI open.
+      for (const [, host] of hosts) void retireReaders(host)
       await this.meshSpace.dispose()
       await disposePrepared(hosts.map(([id, host]) => ({ id, ...host })))
       this.hosts.clear()
@@ -3085,14 +3092,29 @@ export class RuntimeController {
   }
 
   /** Borrow the selected carrier, retaining the source Runtime and original inner namespace. */
-  private spaceMountHost(hostId: string) {
+  private spaceMountHost(hostId: string, onReplaced?: (error: AgentMuxError) => void) {
     const mesh = this.meshSpaceMountTransport(hostId)
     if (mesh) return mesh
-    if (!this.hosts.has(hostId)) throw new AgentMuxError('The original Space Host is not configured. Its mount and input are retained.', 'UNKNOWN_HOST')
+    const host = this.hosts.get(hostId)
+    if (!host) throw new AgentMuxError('The original Space Host is not configured. Its mount and input are retained.', 'UNKNOWN_HOST')
     const client = this.configuredClient(hostId)
-    const assertCurrent = () => {
-      if (this.hosts.get(hostId)?.client !== client || this.hostReconfigurationReservations.has(hostId)) throw new AgentMuxError(
-        'The configured Space carrier changed. Keep the original mount and reread its exact Runtime.', 'RUNTIME_OWNER_MISMATCH')
+    const replaced = () => this.hosts.get(hostId)?.client !== client
+    const isCurrent = () => !replaced() && !this.hostReconfigurationReservations.has(hostId)
+    const changed = () => {
+      const error = new AgentMuxError('The configured Space carrier changed. Keep the original mount and reread its exact Runtime.', 'RUNTIME_OWNER_MISMATCH')
+      // A reservation can end with the same client. Only an actual swap retires its reader.
+      if (onReplaced && replaced()) { const notify = onReplaced; onReplaced = undefined; notify(error) }
+      return error
+    }
+    const assertCurrent = () => { if (!isCurrent()) throw changed() }
+    const disposers = host.historyObservationDisposers
+    const retainReader = (dispose: () => Promise<void>) => {
+      if (replaced()) throw changed()
+      const retire = async () => {
+        try { if (onReplaced && replaced()) changed() } finally { await dispose() }
+      }
+      disposers.add(retire)
+      return () => disposers.delete(retire)
     }
     const rpc: Pick<AgentMuxRpcClient, 'call' | 'subscribe'> = {
       call: async (method, params, context = {}) => { assertCurrent(); const result = await callOriginalDesktopHost(client, method, params, context.signal ? { signal: context.signal } : {}, context.runtimeFence); assertCurrent(); return result },
@@ -3105,12 +3127,22 @@ export class RuntimeController {
         assertCurrent()
         return await callOriginalDesktopHost(client, method, params, context, context.runtimeFence)
       },
-      subscribe: async (method, params, handlers) => {
-        assertCurrent()
-        return await subscribeOriginalDesktopHost(client, method, params, handlers, handlers.runtimeFence)
-      }
+      subscribe: rpc.subscribe
     }
-    return { rpc, retainedRpc, assertCurrent, isCurrent: () => this.hosts.get(hostId)?.client === client && !this.hostReconfigurationReservations.has(hostId) }
+    const readingFence = () => {
+      const owner = runtimeOwner(client)
+      return owner?.availability === 'connected' ? { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } : undefined
+    }
+    // Cleanup may outlive a configuration swap, but never dial a known
+    // disconnected carrier or cross its original Runtime instance.
+    const viewReleasePort = (fence: import('@agentmux/core').AgentMuxRuntimeFence | undefined): AgentMuxRpcClient['call'] => {
+      const current = readingFence(), transport = client.remoteTransportObservation?.()
+      if (transport && transport.state !== 'connected') throw new AgentMuxError(
+        'The original carrier is disconnected. Its window release is unconfirmed.', 'CONTROL_UNAVAILABLE')
+      if ('runtimeOwnerIdentity' in client && (!fence || current?.runtimeId !== fence.runtimeId || current.ownerInstanceId !== fence.ownerInstanceId)) throw changed()
+      return (method, params, context = {}) => callOriginalDesktopHost(client, method, params, context, fence)
+    }
+    return { rpc, retainedRpc, assertCurrent, isCurrent, retainReader, readingFence, viewReleasePort }
   }
   async spaceMountResources(hostId: string, signal?: AbortSignal): Promise<SpaceMountResources> {
     const { rpc } = this.spaceMountHost(hostId)
@@ -3174,7 +3206,8 @@ export class RuntimeController {
   }
   async openMountedSpaceMember(input: import('../shared/space-mount.js').SpaceMountMemberRoute, config: AppConfig,
     listener: (event: import('../shared/space-mount.js').SpaceMountMemberEvent) => void, signal: AbortSignal) {
-    const carrier = this.spaceMountHost(input.hostId)
+    const carrier = this.spaceMountHost(input.hostId, 'kind' in input.target && input.target.kind === 'conversation'
+      ? error => listener({ type: 'error', error: { code: error.code, message: error.message } }) : undefined)
     const workPlacement: WorkPlacementProjection = (agentHostId, binding) => ({ workPlacement: {
       agentHostId, resourceHostId: binding?.resourceRuntimeId === input.target.reference.runtimeId ? input.hostId : null } })
     return await createSpaceMemberSurface(input, { ...carrier,

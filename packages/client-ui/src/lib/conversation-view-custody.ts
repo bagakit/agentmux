@@ -1,10 +1,11 @@
 import type { AgentMuxClient } from '@agentmux/core'
-import type { ConversationRef, ConversationReadWindow, ConversationViewReleaseResult } from '@agentmux/core/conversation'
+import type { ConversationRef, ConversationReadWindow } from '@agentmux/core/conversation'
 
 /** A direct client owns a Core reference. A remote reading surface already
  * owns the matching reference and takes back just the window it issued. */
 export type ConversationWindowOwner = Pick<AgentMuxClient, 'releaseConversationView'> | {
-  returnConversationWindow(input: ConversationRef & { viewId: string }): Promise<ConversationViewReleaseResult>
+  /** The enclosing surface takes custody on close and owns the final receipt. */
+  returnConversationWindow(input: ConversationRef & { viewId: string }): Promise<void>
 }
 
 export type ConversationWindowLease = { id: string; token: string }

@@ -131,7 +131,8 @@ export function spaceMountMemberCallHasReceipt(method: string, result: SpaceMoun
     const page = result as SpaceMountMemberMethods['conversationRead']['result']
     return page.update !== 'unchanged' && Boolean(page.window?.view ?? page.window?.replay)
   }
-  return method === 'write' || method === 'paste' || method === 'resize' || method === 'retainImage' || isSpaceMemberNativeWrite(method)
+  return method === 'conversationRelease' || method === 'write' || method === 'paste' || method === 'resize' ||
+    method === 'retainImage' || isSpaceMemberNativeWrite(method)
 }
 export type MemberConversationEvent = import('@agentmux/core/conversation').ConversationObservation | { kind: 'closed' }
 export type SpaceMountMemberEvent =
@@ -152,7 +153,7 @@ export type SpaceMountMemberMethods = {
   conversationRead: { input: { input: Omit<import('@agentmux/core/conversation').ConversationTimelineReadInput, 'hostId' | 'agentSessionId'> }; result: import('@agentmux/core/conversation').AgentConversationReadPage }
   conversationCheckpoint: { input: { input: Omit<import('@agentmux/core/conversation').ConversationCheckpointInput, 'hostId' | 'agentSessionId'> }; result: import('@agentmux/core/conversation').ConversationCheckpointPage }
   conversationChanges: { input: { input: Omit<import('@agentmux/core/conversation').ConversationChangesInput, 'hostId' | 'agentSessionId'> }; result: import('@agentmux/core/conversation').ConversationChangesPage }
-  conversationRelease: { input: { view: string }; result: import('@agentmux/core/conversation').ConversationViewReleaseResult }
+  conversationRelease: { input: { viewId: string }; result: import('@agentmux/core/conversation').ConversationViewReleaseResult }
   conversationWatch: { input: { readerId: string; view?: string }; result: import('@agentmux/core/conversation').ConversationWatchOpening & { readerId: string } }
   conversationUnwatch: { input: { readerId: string }; result: void }
   attach: { input: { afterByte: number; reading?: import('./contracts').TerminalReadingRequest }; result: import('./contracts').TerminalAttachResult }

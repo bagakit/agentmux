@@ -1,28 +1,26 @@
 import { AgentMuxError, type AgentMuxRuntimeSubject, type AgentCapabilities } from '@agentmux/core'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
-import type { AgentConversationReadPage } from '@agentmux/core/conversation'
-import { connectSpaceMember, type SpaceMemberClient } from '@agentmux/core/space-member-client'
+import { createMemberConversation, type MemberReadingTransport } from './space-member-conversation'
 import { projectAgentMuxRuntimeSubjects } from '@agentmux/core/runtime'
 import { isObjectId, mintObjectId } from '@agentmux/core/object-id'
 import { isSpaceMemberNativeWrite, SPACE_MEMBER_NATIVE_SESSION_CALLS, SPACE_MEMBER_NATIVE_MAIL_CALLS, type SpaceMemberNativeCall } from '@agentmux/core/space-member'
 import { fileUploadRevision, parseFileUploadIdentity, parseFileUploadResult } from '@agentmux/core/files'
 import { spaceMountMemberCallHasReceipt } from '../shared/space-mount.js'
-import type { AgentMuxRpcClient } from '@agentmux/core'
 import { projectDesktopReplay, projectDesktopRuntimeEvent } from './session-continuity-display'
 import type { SessionSnapshot, TerminalSessionSnapshot } from '../shared/contracts.js'
 import type { SpaceMountMemberRoute, SpaceMountMemberSurface, SpaceMountMemberEvent, SpaceMountMemberMethods } from '../shared/space-mount.js'
 
 type Actions = { [M in keyof SpaceMountMemberMethods]: (input: SpaceMountMemberMethods[M]['input'], signal?: AbortSignal) => Promise<SpaceMountMemberMethods[M]['result']> }
 /** A sender-owned original SDK reader, not another Session or attachment owner. */
-export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, ports: {
-  rpc: Pick<AgentMuxRpcClient, 'call' | 'subscribe'>; assertCurrent(): void
-  retainedRpc?: Pick<AgentMuxRpcClient, 'call' | 'subscribe'>
+export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, ports: MemberReadingTransport & {
   project(subject: AgentMuxRuntimeSubject, capabilities: AgentCapabilities): SessionSnapshot
   projectTerminal(subject: AgentMuxRuntimeSubject): TerminalSessionSnapshot
 }, emit: (event: SpaceMountMemberEvent) => void, signal: AbortSignal): Promise<SpaceMountMemberSurface & { start(): void }> {
-  // Reads still check this view after awaiting. An obtained effect ACK belongs
-  // to its original operation even when this carrier changes before adoption.
-  const client = await connectSpaceMember(ports.retainedRpc ?? ports.rpc, input.target) as SpaceMemberClient
+  let closed = false, unregister: (() => void) | undefined
+  const check = () => { signal.throwIfAborted(); ports.assertCurrent(); if (closed) throw new AgentMuxError('This original member view closed. Its Agent remains available.', 'CONTROL_CANCELLED') }
+  const conversation = createMemberConversation(input.target, ports, check)
+  const client = await conversation.initial
+  const conversationReference = conversation.reference
   const readingOnly = !('expectedRun' in input.target)
   const sessionOnly = 'kind' in input.target && input.target.kind === 'session'
   const originalRun = () => {
@@ -31,31 +29,14 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
   }
   const initial = { id: JSON.stringify(['space-member', input.hostId, input.target]),
     hostId: JSON.stringify(['space-member', input.hostId, input.target.reference, input.target.runtimeId]) }
-  let closed = false, reading: Promise<SessionSnapshot> | undefined, readAgain = false
+  let reading: Promise<SessionSnapshot> | undefined, readAgain = false
   const leases = new Set<string>()
-  const views = new Map<string, string>(), conversationReference = { hostId: 'local', agentSessionId: input.target.agentSessionId }
   type Watch = { reader?: Awaited<ReturnType<typeof client.observeConversation>> }
   const conversations = new Map<string, Watch>()
   const conversationInput = <T extends object>(value: T): T => {
     if (!value || typeof value !== 'object' || Array.isArray(value) || 'hostId' in value || 'agentSessionId' in value) throw new AgentMuxError(
       'This fixed member reader accepts conversation options only; its original Host and Session cannot be replaced.', 'SPACE_MEMBER_TARGET_MISMATCH')
     return value
-  }
-  const check = () => { signal.throwIfAborted(); ports.assertCurrent(); if (closed) throw new AgentMuxError('This original member view closed. Its Agent remains available.', 'CONTROL_CANCELLED') }
-  // A replay token and every accepted revision release the same original window.
-  const viewCalls = new Map<Promise<unknown>, Set<string> | undefined>()
-  const trackViewCall = <T>(task: Promise<T>, releasedDuringRead?: Set<string>): Promise<T> => {
-    viewCalls.set(task, releasedDuringRead)
-    return task.finally(() => { viewCalls.delete(task) })
-  }
-  const readPage = <T extends AgentConversationReadPage>(task: Promise<T>) => {
-    const releasedDuringRead = new Set<string>()
-    return trackViewCall(task.then(page => {
-      const { id, view, replay } = page.window
-      if (!releasedDuringRead.has(id)) views.set(id, view ?? replay)
-      check()
-      return page
-    }), releasedDuringRead)
   }
   const project = <T extends TerminalSessionSnapshot>(projected: T): T => {
     if (projected.kind !== 'agent' || projected.control.agentSessionId !== input.target.agentSessionId || projected.control.run.runId !== originalRun().runId) throw new AgentMuxError('This member now refers to another Run. The original input is retained.', 'STALE_AGENT_SESSION_BINDING')
@@ -161,20 +142,15 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
       if (page.agentSessionId !== input.target.agentSessionId) throw new AgentMuxError('This input journal belongs to another original Agent.', 'SPACE_MEMBER_TARGET_MISMATCH')
       return page
     },
-    conversationRead: (value, requestSignal) => readPage(client.readAgentConversation(
+    conversationRead: (value, requestSignal) => conversation.readPage(reader => reader.readAgentConversation(
       { ...conversationInput(value.input), ...conversationReference }, requestSignal ? { signal: requestSignal } : {})),
     conversationCheckpoint: async (value, requestSignal) => {
       const page = await client.conversationCheckpoint({ ...conversationInput(value.input), ...conversationReference }, requestSignal ? { signal: requestSignal } : {})
       check(); return page
     },
-    conversationChanges: (value, requestSignal) => readPage(client.readConversationChanges(
+    conversationChanges: (value, requestSignal) => conversation.readPage(reader => reader.readConversationChanges(
       { ...conversationInput(value.input), ...conversationReference }, requestSignal ? { signal: requestSignal } : {})),
-    conversationRelease: value => trackViewCall(client.releaseConversationView({ ...conversationReference, view: value.view }).then(result => {
-      views.delete(result.viewId)
-      for (const releasedDuringRead of viewCalls.values()) releasedDuringRead?.add(result.viewId)
-      check()
-      return result
-    })),
+    conversationRelease: ({ viewId }) => conversation.release(viewId),
     conversationWatch: async ({ readerId, ...input }, requestSignal) => {
       if (!isObjectId(readerId) || conversations.has(readerId)) throw new AgentMuxError('Expected a distinct conversation reader for this member.', 'INVALID_CONTROL_REQUEST')
       // Reserve the identity before opening. A late completion cannot take a replacement's slot.
@@ -215,16 +191,16 @@ export async function createSpaceMemberSurface(input: SpaceMountMemberRoute, por
     closed = true
     for (const slot of conversations.values()) slot.reader?.dispose(); conversations.clear()
     signal.removeEventListener('abort', abort); unlisten(); leases.clear()
-    await Promise.allSettled(viewCalls.keys())
-    const retained = [...views.values()]; views.clear()
-    const releases = await Promise.allSettled(retained.map(view => client.releaseConversationView({ ...conversationReference, view })))
-    for (const release of releases) if (release.status === 'rejected') console.warn('[space-member] Conversation view release unconfirmed', release.reason)
-    await client.dispose()
+    try { await conversation.close() } finally { unregister?.(); await client.dispose() }
   }
   let closing: Promise<void> | undefined
   const dispose = () => closing ??= close()
   const abort = () => { void dispose().catch(report) }; signal.addEventListener('abort', abort, { once: true })
   if (signal.aborted) { await dispose(); signal.throwIfAborted() }
+  if (readingOnly && !sessionOnly) {
+    try { unregister = ports.retainReader?.(dispose) }
+    catch (cause) { await dispose(); throw cause }
+  }
   return { initial, call: async (method, value, requestSignal) => {
     requestSignal?.throwIfAborted(); check()
     if (sessionOnly ? method !== 'skills' && !(SPACE_MEMBER_NATIVE_SESSION_CALLS as readonly string[]).includes(method)
