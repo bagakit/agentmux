@@ -692,6 +692,7 @@ export function NewTabSurface({
 
       {sections.agents === 'expanded' ? <>
         {moteId && displayedExecutorId && !executors.some(item => item.id === displayedExecutorId) ? <div className="launcher-error" role="status">Saved Agent {displayedExecutorId} is unavailable. Choose another Agent or edit this Mote’s quick mode.</div> : null}
+        {sourceMode && sourceLauncher.inventoryIssue && !emptyHostInventoryUnconfirmed ? unconfirmedConfigurations : null}
         {emptyHostInventoryUnconfirmed ? unconfirmedConfigurations : sourceMode && confirmedEmptyExecutors
           ? <div className="agent-catalog__empty">No Agent is configured on the original Agent device. Refresh its configurations after adding an Agent there.</div>
           : useAgentField ? null : <div className="launcher-agent-catalog" key={agentWorkspace?.hostId ?? 'none'} data-host-id={agentWorkspace?.hostId}>{executorPicker}</div>}
