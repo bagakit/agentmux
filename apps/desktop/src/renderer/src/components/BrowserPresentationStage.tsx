@@ -329,42 +329,41 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
   const returnContextKey = JSON.stringify(presentation.occurrence.returnContext ?? null)
   useLayoutEffect(() => {
     let cancelled = false
-    let registering = false, registrationFailed = false
-    let attemptedNavigationId: string | null = null
+    let registering = false
+    let failedRegistration: { navigationId: string; stageHostId: string } | null = null
     const failure = (error: unknown, source: 'registration' | 'presentation' = 'presentation') => {
       if (!cancelled) setNotice({ source, message: error instanceof Error ? error.message : String(error) })
     }
     const retry = (explicit = false) => {
       if (cancelled || registering || lease.current) return
-      if (!explicit && registrationFailed && attemptedNavigationId === latest.current.navigationId) return
+      if (!explicit && failedRegistration?.navigationId === latest.current.navigationId &&
+        failedRegistration.stageHostId === latest.current.presentation.stageHostId) return
       void mount().catch(failure)
     }
     const mount = async () => {
       if (cancelled || registering || lease.current || !geometry().visible) return
       registering = true
-      registrationFailed = false
+      failedRegistration = null
       setRegistrationPending(true)
-      const attemptNavigationId = latest.current.navigationId
-      attemptedNavigationId = attemptNavigationId
+      const { navigationId, presentation: { stageHostId } } = latest.current
       let registered: BrowserPresentationLease
       try {
         registered = await api.browser.registerPresentation({ ...(windowDocument ? { window: windowDocument } : {}), browserId,
           occurrence: knowledgeSurface ? { ...presentation.occurrence, surface: knowledgeSurface } : presentation.occurrence, geometry: geometry() })
       } catch (error) {
-        registrationFailed = true
+        failedRegistration = { navigationId, stageHostId }
         if (cancelled) removed.current?.()
         else failure(error, 'registration')
         return
       } finally {
         registering = false
         if (!cancelled) setRegistrationPending(false)
-        // A newer navigation can recover a failed registration. A successful
+        // A new navigation or host can recover a failed registration. A successful
         // request already owns this occurrence, even before we publish its lease.
-        if (registrationFailed && !cancelled && attemptNavigationId !== latest.current.navigationId) retry()
+        if (failedRegistration && !cancelled) retry()
       }
       if (cancelled) { try { await api.browser.removePresentation(registered.leaseId) } finally { removed.current?.() }; return }
       lease.current = registered
-      registrationFailed = false
       setNotice(null) // A real lease confirms this registration.
       const writeGeometry = async (bounds: BrowserBounds | null, inputVisible?: boolean) => {
         const currentGeometry = geometry()
@@ -392,10 +391,10 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       else if (!registering) removed.current?.() }
   }, [browserId, windowDocument?.windowId, windowDocument?.documentGeneration, presentation.occurrence.presentationId, occurrenceLocationKey, returnContextKey, knowledgeSurface, geometry, observe, inputCurrent, media.registered, media.ensureCapture])
   useLayoutEffect(() => { registrationRetry.current?.() }, [navigationId])
-  useLayoutEffect(() => {
-    observe()
-    if (presentation.visible && !blocked) registrationRetry.current?.(true)
-  }, [presentation.visible, presentation.yieldToFocusRing, presentation.stageHostId, blocked, observe])
+  useLayoutEffect(observe, [presentation.visible, presentation.yieldToFocusRing, presentation.stageHostId, blocked, observe])
+  // Returning to a workface can restore its connection. Ring and overlay
+  // changes only refresh geometry, without replaying a failed registration.
+  useLayoutEffect(() => { if (presentation.visible) registrationRetry.current?.(true) }, [presentation.visible])
   useLayoutEffect(() => {
     const current = lease.current
     if (!inputSelected || !current) return
