@@ -1,3 +1,4 @@
+import { dequal } from 'dequal'
 import { optionalInputEpoch } from './agent-prompt-condition.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
@@ -22,10 +23,13 @@ export const isAgentProgressMethod = (value: string): value is AgentProgressMeth
 const id = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && !/[\0\r\n]/u.test(v)
 export function progressCreationMatches(loop: ContinuousProgressLoop, request: AgentProgressParams['agent.progress.create']): boolean {
   if (isAgentSchedule(loop) || loop.taskSource?.kind === 'goal' || loop.creationOperationId !== request.operationId ||
-    !sameContinuousProgressTarget(loop.originalAutomationTarget ?? loop, request.target) || loop.prompt !== request.prompt || loop.intervalMs !== request.intervalMs)
+    !sameContinuousProgressTarget(loop.originalAutomationTarget ?? loop, request.target) || loop.prompt !== request.prompt ||
+    loop.intervalMs !== request.intervalMs || !dequal(loop.taskSource, request.taskSource))
     return false
-  if (loop.creationRequestDigest !== undefined) return loop.creationRequestDigest === continuousProgressRequestDigest(request)
-  return !loop.originalAutomationTarget && loop.inputEpoch === request.inputEpoch && JSON.stringify(loop.taskSource) === JSON.stringify(request.taskSource)
+  // After transfer the execution epoch belongs to the recipient. The digest still binds the original request.
+  if (!loop.originalAutomationTarget && loop.inputEpoch !== request.inputEpoch) return false
+  return loop.creationRequestDigest === undefined ? !loop.originalAutomationTarget
+    : loop.creationRequestDigest === continuousProgressRequestDigest(request)
 }
 export function parseAgentProgressParams<M extends AgentProgressMethod>(method: M, input: unknown): AgentProgressParams[M] {
   const p = rpcRecord(input, method === 'agent.progress.list' ? ['target','operationId'] : method === 'agent.progress.create' ? ['inputEpoch','target','intervalMs','prompt','taskSource','operationId'] : method === 'agent.progress.update' ? ['target','loopId','expectedLoop','intervalMs','prompt','operationId'] : ['target','loopId','action','expectedLoop','operationId'])
