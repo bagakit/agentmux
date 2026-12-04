@@ -22,6 +22,7 @@
     "independent-live-conversation": "packages/core/test/conversation-source-isolation.test.ts",
     "conversation-opening-under-load": "packages/core/test/conversation-independent-opening.test.ts",
     "signing-owner-continuity": "packages/core/test/agent-signing-recovery.test.ts",
+    "original-runtime-access": "apps/desktop/test/runtime-access.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "cold-startup-predecessor-recheck": "packages/core/test/startup-recovery-start-capacity.test.ts",
     "revision-explanation-cli": "apps/host/test/goal-plan-revision-product.test.ts",
@@ -121,6 +122,7 @@
       "mesh-domain-independent-reads",
       "independent-live-conversation",
       "conversation-opening-under-load",
+      "original-runtime-access",
       "native-mesh-space-directory",
       "cold-startup-predecessor-recheck",
       "reconnect-observation",
@@ -242,5 +244,5 @@
       "route-window-ownership"
     ]
   },
-  "revision": "3e99a0b344e5c3a160b6c960ebe8eec4259c0a62e4ed91329f32eb1975400df9"
+  "revision": "3e7abaf70040ae6102e7a9b6eb9b964153ba85da53a3d614ae1c93bc4a70ca38"
 }

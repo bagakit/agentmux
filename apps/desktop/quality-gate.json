@@ -82,6 +82,7 @@
     "conversation-side-question-storage": "apps/desktop/test/workbench-user-state.test.ts",
     "conversation-side-question-preload": "apps/desktop/test/startup-connection-ipc.test.ts",
     "signing-settings-consumer": "apps/desktop/test/agent-signing-recovery-settings.test.tsx",
+    "original-runtime-access": "apps/desktop/test/runtime-access.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "native-mesh-space-workface": "apps/desktop/test/mesh-native-space-ui.test.tsx",
     "remote-folder-rail": "apps/desktop/scripts/capture-space-context-clarity.mjs",
@@ -311,6 +312,7 @@
       "conversation-side-question",
       "conversation-side-question-storage",
       "signing-settings-consumer",
+      "original-runtime-access",
       "native-mesh-space-directory",
       "native-mesh-space-workface",
       "conversation-side-reference",
@@ -654,5 +656,5 @@
       "project-terminal-recovery"
     ]
   },
-  "revision": "62d4aead70e834f35361ec16a1d98552132f9a047a35932e1edeeae02ec6486b"
+  "revision": "54f167705c2f51d9d487eee7dd760e5e9d0862bfe35bd0861d350fe36b58fccc"
 }
