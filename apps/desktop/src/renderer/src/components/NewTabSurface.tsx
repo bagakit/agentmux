@@ -60,8 +60,8 @@ import { launcherSourceExecution, launcherSourceMatches } from '../lib/launcher-
 import { useSourceLauncher } from '../hooks/useSourceLauncher'
 import { SourceAvailability } from './SourceAvailability'
 import { SourceLauncherRequest } from './SourceLauncherRequest'
-import { mountedAgentOpenInput, mountedAgentOpenKey, type MountedAgentOpenInput } from '../lib/space-mount-launch'
-import { ordinarySourceLauncherRequests, originalCommandFailure, sendSourceLauncherRequest } from '../lib/source-launcher-request'
+import { mountedAgentOpenKey, type MountedAgentOpenInput } from '../lib/space-mount-launch'
+import { ordinarySourceLauncherRequests, sendSourceLauncherRequest } from '../lib/source-launcher-request'
 import { newSourceAgentInput } from '../lib/new-source-agent-input'
 import { SourceCoordinatorRequests } from './SourceCoordinatorRequests'
 import { focusLauncherId, type FocusLauncherTarget } from '../lib/focus-project-launcher'
@@ -181,7 +181,6 @@ export function NewTabSurface({
   const sourceUnavailable = sourceMode ? 'Mote discussion, Terminal, Browser and Note creation through this original Source are unavailable here. No local substitute will be created.' : undefined
   const sourceLauncher = useSourceLauncher(sourceExecution, motionActive && !moteId)
   const { prompt, setPrompt, names, setName, optionsByProvider, selectOption } = useLauncherInputs(regionId, launcherId)
-  const sourceBusy = useRef(new Map<string, symbol>())
   const retainedSourceRequests = useMemo(() => {
     try { return { inputs: ordinarySourceLauncherRequests(sourceInputs, launcherId), issue: undefined } }
     catch (cause) { return { inputs: [], issue: presentError(cause) } }
@@ -191,19 +190,8 @@ export function NewTabSurface({
   const [optionsExpanded, setOptionsExpanded] = useState(false)
   const [fileReferencesScope, setFileReferencesScope] = useState<string | null>(null)
   useEffect(() => { if (!motionActive) setOptionsExpanded(false) }, [motionActive])
-  const regionSlot = tabId && regionId ? { kind: 'region' as const, tabId, regionId }
+  const sourceSlot = tabId && regionId ? { kind: 'region' as const, tabId, regionId }
     : focusProject && sourceExecution ? { kind: 'new-work' as const, zoneId: sourceExecution.target.zoneId, launcherId } : undefined
-  // Launch new task uses the selection shown in the picker. Continue always
-  // uses the frozen original slot, executor and operation ID.
-  const originalFailed = regionSlot?.kind === 'region' && sourceExecution && !sourceExecution.kind
-    ? retainedSourceRequests.inputs.find(input => input.slot.kind === 'region' &&
-      input.target.hostId === sourceExecution.target.hostId && input.target.workspaceId === sourceExecution.target.workspaceId &&
-      input.target.zoneId === sourceExecution.target.zoneId &&
-      mountedAgentOpenKey(input.target, input.slot) === mountedAgentOpenKey(sourceExecution.target, regionSlot) &&
-      originalCommandFailure(input)) : undefined
-  const alternate = originalFailed && originalFailed.request.content.kind === 'new-agent' && sourceLauncher.selected &&
-    originalFailed.request.content.executorId !== sourceLauncher.selected.executorId
-  const sourceSlot = alternate ? { kind: 'new-work' as const, zoneId: originalFailed.target.zoneId, launcherId } : regionSlot
   const operationKey = sourceMode && sourceExecution && sourceSlot ? mountedAgentOpenKey(sourceExecution.target, sourceSlot) : launcherId
   const [busy, setBusy] = useState<{ kind: 'agent' | 'terminal' | 'browser' | 'note'; key: string } | null>(null)
   const activeOperation = useRef<string | null>(null)
@@ -477,15 +465,12 @@ export function NewTabSurface({
 
   // 「现在能不能启动」判一次，主按钮的 disabled 与 Cmd/Ctrl+Enter 那条路共用它。手抄两份时两条路会对
   // 同一概念判得不一样，症状是按钮灰着而键盘照旧发车（或反过来）。
-  let sourceOriginal: MountedAgentOpenInput | undefined
-  try { if (sourceExecution && sourceSlot) sourceOriginal = mountedAgentOpenInput(sourceInputs, mountedAgentOpenKey(sourceExecution.target, sourceSlot)) }
-  catch (cause) { sourceSelectionIssue = presentError(cause) }
   const launchInputReady = originalInputReady || Boolean(regionId && !sourceMode && !focusProject &&
     (splitExecution ? agentTarget?.agentExecutor : explicitSavedExecutor))
   const readiness = {
     hasWorkspace: sourceMode ? Boolean(sourceExecution && (focusProject || sourceExecution.kind !== 'source-coordinator') &&
       launcherSourceMatches(sourceExecution, workspace) && sourceLauncher.ready && !sourceSelectionIssue) : Boolean(workspace && agentWorkspace && (!splitExecution || splitWorkspaceSupported)),
-    busy: !launchInputReady || busyKind !== null || executionPreparing || !!sourceOriginal,
+    busy: !launchInputReady || busyKind !== null || executionPreparing,
     installedExecutorCount: sourceMode ? sourceLauncher.selected ? 1 : 0 : splitExecution || focusProject ? selectedExecutor ? 1 : 0 : primaryBotUnconfirmed && !explicitExecutorChoice ? 0 : installedExecutors.length
   }
   const canLaunchDraft = launcherCanLaunch(readiness) && !attachments.preparingImage
@@ -515,36 +500,27 @@ export function NewTabSurface({
     })
   }
 
-  async function launchAtSource(slot: MountedAgentOpenInput['slot'] | undefined, original?: MountedAgentOpenInput) {
-    if (!slot) throw Error('The original Source launch destination is unavailable. Your draft is kept.')
-    if (!original && (!sourceExecution || !launcherSourceMatches(sourceExecution, workspace))) throw Error('The original Source project changed. Its draft and request are retained.')
-    const source = sourceExecution
-    if (!original && !source) throw Error('The original Source target is unavailable. Your draft is retained.')
-    if (!original && source?.kind === 'source-coordinator' && slot.kind === 'region') {
-      const selected = sourceLauncher.selected
-      if (!selected || selected.executorId !== displayedExecutorId) throw Error('The selected original Coordinator declaration is unconfirmed. Your input is retained.')
+  async function launchAtSource(slot: MountedAgentOpenInput['slot'] | undefined) {
+    if (!slot || !sourceExecution || !launcherSourceMatches(sourceExecution, workspace)) {
+      throw Error('The original project or launch destination changed. Your draft is kept.')
+    }
+    const source = sourceExecution, selected = sourceLauncher.selected
+    if (!selected || selected.executorId !== displayedExecutorId) throw Error('Review the selected Agent configuration. Your input is retained.')
+    if (source.kind === 'source-coordinator') {
+      if (slot.kind !== 'region') throw Error('Choose the original Coordinator work area. Your draft is kept.')
       return await useAppStore.getState().launchAgent(selected.executorId, expandSemanticReferences(prompt), tabGroupId, slot,
         { ...launchOptionSelection }, { ...names }, undefined, undefined, { selection: source, executor: selected },
         focusProject ? { launcherId, prompt, names, optionsByProvider } : undefined)
     }
-    const sourceOwned = source && source.kind !== 'source-coordinator' ? source : undefined
-    const key = mountedAgentOpenKey(original?.target ?? source!.target, slot), token = Symbol(key)
-    if (sourceBusy.current.has(key)) return
-    sourceBusy.current.set(key, token)
-    try {
-      const noteRegion = slot.kind === 'region' ? slot.regionId : alternate ? regionId : undefined
-      const note = noteRegion ? useAppStore.getState().agentComposerNotes[noteRegion] : undefined
-      const sourceInput = original ? undefined : await newSourceAgentInput(sourceOwned!.target, sourceOwned!.agentTarget)
-      const input: MountedAgentOpenInput = original ?? { kind: 'agent-open', target: source!.target, ...(sourceInput?.issue ? { issue: sourceInput.issue } : {}),
-        slot, submitted: false, origin: { kind: 'ordinary-launcher', launcherId: slot.kind === 'region'
-          ? warmLauncherId({ tabGroupId, regionId: slot.regionId }) : launcherId, project: source!.project, names: { ...names } },
-        request: { operationId: crypto.randomUUID(), content: { kind: 'new-agent', executorId: displayedExecutorId, agentTarget: sourceOwned!.agentTarget, ...sourceInput?.fields,
-          prompt: expandSemanticReferences(prompt), launchOptions: { ...launchOptionSelection },
-          ...(note === undefined ? {} : { agentMuxNote: note }) },
-          destination: { spaceId: source!.target.reference.spaceId, zoneId: source!.target.zoneId, newTab: true }, focus: false } }
-      await sendSourceLauncherRequest(input, !!original?.submitted)
-    }
-    finally { if (sourceBusy.current.get(key) === token) sourceBusy.current.delete(key) }
+    const note = slot.kind === 'region' ? useAppStore.getState().agentComposerNotes[slot.regionId] : undefined
+    const sourceInput = await newSourceAgentInput(source.target, source.agentTarget)
+    await sendSourceLauncherRequest({ kind: 'agent-open', target: source.target, ...(sourceInput.issue ? { issue: sourceInput.issue } : {}),
+      slot, submitted: false, origin: { kind: 'ordinary-launcher', launcherId: slot.kind === 'region'
+        ? warmLauncherId({ tabGroupId, regionId: slot.regionId }) : launcherId, project: source.project, names: { ...names } },
+      request: { operationId: crypto.randomUUID(), content: { kind: 'new-agent', executorId: selected.executorId, agentTarget: source.agentTarget,
+        ...sourceInput.fields, prompt: expandSemanticReferences(prompt), launchOptions: { ...launchOptionSelection },
+        ...(note === undefined ? {} : { agentMuxNote: note }) },
+        destination: { spaceId: source.target.reference.spaceId, zoneId: source.target.zoneId, newTab: true }, focus: false } })
   }
 
   function assertFocusProject() {
@@ -675,8 +651,8 @@ export function NewTabSurface({
         actions={<><Button type="button" disabled={detecting} onClick={sourceLauncher.refresh}>Check Source</Button>
           {settings && workspace ? <Button type="button" onClick={() => settings.openHost(workspace.hostId)}>Project device settings</Button> : null}</>} /> : null}
       {retainedSourceRequests.inputs.map(input => <SourceLauncherRequest key={`${mountedAgentOpenKey(input.target, input.slot)}:${input.request.operationId}`} input={input} busy={busyKind !== null} active={motionActive && !moteId}
-        selection={input === originalFailed && checkedExecutor ? { label: checkedExecutor.label, same: !alternate, canLaunch: canLaunchDraft } : undefined}
-        onContinue={original => { void run('agent', () => launchAtSource(original.slot, original)) }} />)}
+        newTaskLabel={canLaunchDraft ? checkedExecutor?.label : undefined}
+        onContinue={original => { void run('agent', () => sendSourceLauncherRequest(original, original.submitted)) }} />)}
       {retainedSourceRequests.issue ? <p role="status">{retainedSourceRequests.issue}</p> : null}
       <SourceCoordinatorRequests active={motionActive && !moteId} origin={{ launcherId }} />
       {splitExecution && !splitWorkspaceSupported ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
@@ -724,7 +700,7 @@ export function NewTabSurface({
           : useAgentField ? null : <div className="launcher-agent-catalog" key={agentWorkspace?.hostId ?? 'none'} data-host-id={agentWorkspace?.hostId}>{executorPicker}</div>}
 
         {checkedExecutor && !sourceSupportIssue ? <SourceAvailability executor={checkedExecutor} device={deviceName}
-          checking={sourceLauncher.checking} originalHeld={!!sourceOriginal} onCheck={sourceLauncher.checkAgain} /> : null}
+          checking={sourceLauncher.checking} onCheck={sourceLauncher.checkAgain} /> : null}
         <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}

@@ -11,11 +11,11 @@ import { sourceLaunchDiagnostics } from './source-launch-diagnostics'
 import './SourceLauncherRequest.css'
 
 /** Historical request receipts and fresh original-owner reads remain separate. */
-export function SourceLauncherRequest({ input, busy, onContinue, selection, active = true }: {
+export function SourceLauncherRequest({ input, busy, onContinue, newTaskLabel, active = true }: {
   input: MountedAgentOpenInput
   busy: boolean
   active?: boolean
-  selection?: { label: string; same: boolean; canLaunch: boolean } | undefined
+  newTaskLabel?: string | undefined
   onContinue(input: MountedAgentOpenInput): void
 }) {
   const key = JSON.stringify([input.target.hostId, input.target.reference, input.slot])
@@ -104,8 +104,7 @@ export function SourceLauncherRequest({ input, busy, onContinue, selection, acti
       {terminal ? <Button type="button" onClick={() => void check()}>Check original status</Button> : null}
     </div>
     {failedExecutor ? <p className="source-launch-feedback__action-note">Continue uses the original Agent and saved input.
-      {selection?.same ? ` ${selection.label} is still selected. Choose another Agent for a new task.`
-        : selection?.canLaunch ? ` Launch new task uses ${selection.label} and the draft below.` : null}</p>
+      {newTaskLabel ? ` Launch new task uses ${newTaskLabel} and the draft below.` : null}</p>
       : !terminal ? <p className="source-launch-feedback__action-note">Checking is read-only. {input.submitted ? 'Continuing can send the saved original input.' : 'Sending starts the saved original task.'}</p> : null}
     <details className="source-launch-feedback__details">
       <summary>Diagnosis details</summary>

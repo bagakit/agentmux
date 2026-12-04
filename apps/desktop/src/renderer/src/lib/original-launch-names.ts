@@ -5,7 +5,7 @@ import type { SpaceMountTarget } from '../../../shared/space-mount'
 import { api } from './api'
 import { checkpointMountedSpaceInputs, useAppStore } from '../store'
 import { sourceCoordinatorInput, sourceCoordinatorInputKey, type SourceCoordinatorInput } from './source-coordinator-input'
-import { mountedAgentOpenInput, mountedAgentOpenKey, type MountedAgentOpenInput } from './space-mount-launch'
+import { mountedAgentOpenInput, retainedOperationKey, type MountedAgentOpenInput } from './space-mount-launch'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
 export type LaunchNameRole = 'agent' | 'tab'
@@ -23,7 +23,7 @@ const roles: LaunchNameRole[] = ['agent', 'tab']
 function currentOwner(owner: LaunchNameOwner) {
   const value = useAppStore.getState().mountedSpaceInputs
   return owner.kind === 'reach' ? sourceCoordinatorInput(value, sourceCoordinatorInputKey(owner.input.request))
-    : mountedAgentOpenInput(value, mountedAgentOpenKey(owner.input.target, owner.input.slot))
+    : mountedAgentOpenInput(value, retainedOperationKey(value, owner.input))
 }
 function editName(owner: LaunchNameOwner, role: LaunchNameRole, update: (input: OriginalLaunchNameInput | undefined) => OriginalLaunchNameInput) {
   const apply = (entry: SourceCoordinatorInput | MountedAgentOpenInput | undefined) => {
@@ -35,7 +35,7 @@ function editName(owner: LaunchNameOwner, role: LaunchNameRole, update: (input: 
   }
   const store = useAppStore.getState()
   if (owner.kind === 'reach') store.retainSourceCoordinatorInput(sourceCoordinatorInputKey(owner.input.request), entry => apply(entry) as SourceCoordinatorInput | undefined)
-  else store.retainSpaceMountAgentOpen(mountedAgentOpenKey(owner.input.target, owner.input.slot), entry => apply(entry) as MountedAgentOpenInput | undefined)
+  else store.retainSpaceMountAgentOpen(retainedOperationKey(useAppStore.getState().mountedSpaceInputs, owner.input), entry => apply(entry) as MountedAgentOpenInput | undefined)
 }
 /** Only original producer facts locate a name. This is not a permission or Run check. */
 export function launchNameAddress(owner: LaunchNameOwner, role: LaunchNameRole, report = owner.observation): LaunchNameAddress | undefined {

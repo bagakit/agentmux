@@ -41,6 +41,21 @@ export const mountedLauncherSlotKey = (reference: SpaceMountRecord['reference'],
     : ['new-work', slot.zoneId, ...(slot.launcherId === undefined ? [] : [slot.launcherId])])])
 export const mountedAgentOpenKey = (target: SpaceMountRecord, slot: MountedLauncherSlot) => JSON.stringify(['agent-open', mountedLauncherSlotKey(target.reference, slot)])
 
+/** New work belongs to one operation. A retained input keeps its original storage address across restarts. */
+export const mountedOperationKey = (target: SpaceMountRecord, operationId: string) =>
+  JSON.stringify(['agent-open', target.reference.runtimeId, target.reference.spaceId, operationId])
+
+export function retainedOperationKey(value: unknown, input: MountedAgentOpenInput) {
+  const entries = mountedSpaceInputs(value), key = mountedOperationKey(input.target, input.request.operationId)
+  if (entries[key] !== undefined) return key
+  const slotKey = mountedAgentOpenKey(input.target, input.slot), previous = entries[slotKey]
+  return object(previous) && previous.request === input.request ? slotKey : key
+}
+
+function matchesAddress(input: MountedAgentOpenInput, key: string) {
+  return mountedOperationKey(input.target, input.request.operationId) === key || mountedAgentOpenKey(input.target, input.slot) === key
+}
+
 export function mountedAgentOpenInput(value: unknown, key: string): MountedAgentOpenInput | undefined {
   const entry = mountedSpaceInputs(value)[key]
   if (entry === undefined) return undefined
@@ -61,11 +76,11 @@ export function mountedAgentOpenInput(value: unknown, key: string): MountedAgent
     !object(entry.origin.project) || ![entry.origin.project.id, entry.origin.project.hostId, entry.origin.project.path].every(text) ||
     !object(entry.origin.names) || typeof entry.origin.names.agentName !== 'string' || typeof entry.origin.names.tabName !== 'string')) return unavailable()
   const result = entry as MountedAgentOpenInput
-  return mountedAgentOpenKey(result.target, result.slot) === key ? result : unavailable()
+  return matchesAddress(result, key) ? result : unavailable()
 }
 export function editMountedAgentOpen(value: unknown, key: string, update: (current: MountedAgentOpenInput | undefined) => MountedAgentOpenInput | undefined) {
   const entries = mountedSpaceInputs(value), current = mountedAgentOpenInput(value, key), next = update(current)
-  if (next && mountedAgentOpenKey(next.target, next.slot) !== key) return unavailable()
+  if (next && !matchesAddress(next, key)) return unavailable()
   if (next === current) return entries
   const result = { ...entries }
   if (next) result[key] = next

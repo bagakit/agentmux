@@ -4,13 +4,13 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { useAppStore } from '../store'
 import { sourceCoordinatorInputKey } from '../lib/source-coordinator-input'
-import { mountedAgentOpenKey } from '../lib/space-mount-launch'
+import { retainedOperationKey } from '../lib/space-mount-launch'
 import { applyOriginalLaunchNames, launchNameAddress, newestNameObservation, originalLaunchName, readLaunchName, sendLaunchName,
   type LaunchNameOwner, type LaunchNameRole } from '../lib/original-launch-names'
 
 /** Two original private name intentions; current labels come only from their owners. */
 export function OriginalLaunchNames({ owner, active = true }: { owner: LaunchNameOwner; active?: boolean }) {
-  const key = owner.kind === 'reach' ? sourceCoordinatorInputKey(owner.input.request) : mountedAgentOpenKey(owner.input.target, owner.input.slot)
+  const key = owner.kind === 'reach' ? sourceCoordinatorInputKey(owner.input.request) : retainedOperationKey(useAppStore.getState().mountedSpaceInputs, owner.input)
   const operationId = owner.kind === 'reach' ? owner.input.request.createOperationId : owner.input.request.operationId
   useAppStore(state => state.mountedSpaceInputs && typeof state.mountedSpaceInputs === 'object' ? (state.mountedSpaceInputs as Record<string, unknown>)[key] : undefined)
   if (!active) return null

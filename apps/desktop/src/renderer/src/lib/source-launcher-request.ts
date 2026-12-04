@@ -1,6 +1,6 @@
 import { api } from './api'
 import { checkpointMountedSpaceInputs, fileNavigationSelection, useAppStore } from '../store'
-import { mountedAgentOpenInput, mountedAgentOpenKey, type MountedAgentOpenInput } from './space-mount-launch'
+import { mountedAgentOpenInput, mountedAgentOpenKey, mountedOperationKey, retainedOperationKey, type MountedAgentOpenInput } from './space-mount-launch'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { acceptsMountedSnapshot, mountedSpaceInputs, type MountedSpaceRegion } from './space-mount-view'
 import { applyOriginalLaunchNames } from './original-launch-names'
@@ -27,8 +27,8 @@ export function originalCommandFailure(input: MountedAgentOpenInput) {
   return receipt.issues.find(item => item.step === 'creation' && item.code === 'AGENT_NOT_FOUND')
 }
 
-// Only the initiating window owns the failure detail. Read the two possible slots
-// by address, then verify the request and its destination before presenting anything.
+// Resolve by operation without enumerating drafts. Also check the original addresses
+// of retained inputs written before launch requests had their own storage key.
 export function projectedLaunchFailure(value: unknown, source: MountedAgentOpenInput['target'], member: MountedSpaceRegion) {
   const { region, tab } = member
   if (!region.creationOperationId || region.runId || region.tabId !== tab.tabId ||
@@ -37,8 +37,8 @@ export function projectedLaunchFailure(value: unknown, source: MountedAgentOpenI
     regionId: originalSourceRegionProjectionId(source, originalSourceLauncherRegionId) }
   try {
     const alternate = { kind: 'new-work' as const, zoneId: source.zoneId, launcherId: warmLauncherId({ tabGroupId: '', regionId: slot.regionId }) }
-    for (const origin of [slot, alternate]) {
-      const saved = mountedAgentOpenInput(value, mountedAgentOpenKey(source, origin))
+    for (const key of [mountedOperationKey(source, region.creationOperationId), mountedAgentOpenKey(source, slot), mountedAgentOpenKey(source, alternate)]) {
+      const saved = mountedAgentOpenInput(value, key)
       const to = saved?.receipt?.to
       if (saved && saved.target.hostId === source.hostId && saved.target.workspaceId === source.workspaceId &&
           saved.target.zoneId === source.zoneId && saved.request.operationId === region.creationOperationId &&
@@ -52,10 +52,10 @@ export function projectedLaunchFailure(value: unknown, source: MountedAgentOpenI
 
 /** Same original Space admission owner as mounted work, with a private ordinary-slot origin. */
 export async function sendSourceLauncherRequest(input: MountedAgentOpenInput, continueOriginal = false) {
-  const key = mountedAgentOpenKey(input.target, input.slot), store = useAppStore.getState()
+  const store = useAppStore.getState(), key = retainedOperationKey(store.mountedSpaceInputs, input)
   if (input.submitted && !continueOriginal) throw Error('Check this original request before explicitly continuing it. It has not been sent again.')
   const before = mountedAgentOpenInput(store.mountedSpaceInputs, key)
-  if (before && before.request !== input.request) throw Error('Another original request occupies this Launcher. Its complete input is retained.')
+  if (before && before.request !== input.request) throw Error('This operation already has a different request. Its complete input is retained.')
   let dispatched = false
   store.retainSpaceMountAgentOpen(key, current => {
     if (current && current.request !== input.request) return current
