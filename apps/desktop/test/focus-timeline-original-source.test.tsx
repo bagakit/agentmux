@@ -287,6 +287,8 @@ function connectLocalReader(client: AgentMuxClient) {
 it('describes a pinned reply and a same-ID list row through their own Runtime, including after its presentation leaves', async () => {
   const h = await fixture(1, 1, 'native-', 'assistant')
   const port = recordedPort(h.client)
+  let finishLocal!: (value: { kind: 'located' }) => void
+  const onReveal = vi.fn(() => new Promise<{ kind: 'located' }>(resolve => { finishLocal = resolve }))
   const local = retainedFocusContext(retained, 'Local subject')
   const remote: FocusContext = { ...local, id: 'mounted', hostId: 'carrier', name: 'Mounted subject',
     access: { identity: { runtimeId: 'original-runtime', agentSessionId: retained.agentSessionId },
@@ -297,7 +299,7 @@ it('describes a pinned reply and a same-ID list row through their own Runtime, i
     agentNames: { [retained.agentSessionId]: 'Local author only' } })
   connectLocalReader(h.client)
   const render = (contexts: FocusContext[]) => dom.render(createElement(RecentFocusTimeline, {
-    contexts, entries: [], currentSessionId: local.id, currentContext: local, onSelect: vi.fn(), catalogue: catalogue([])
+    contexts, entries: [], currentSessionId: local.id, currentContext: local, onSelect: vi.fn(), onReveal, catalogue: catalogue([])
   }))
   await render([local, remote])
   await showSources()
@@ -314,6 +316,9 @@ it('describes a pinned reply and a same-ID list row through their own Runtime, i
   await act(async () => row()!.click())
   expect(caption()).toContain('Local subject')
   const id = row()!.dataset.conversationRecordId
+  const back = () => [...document.querySelectorAll<HTMLButtonElement>('.recent-focus__navigation button')].find(b => b.textContent === 'Return to Context')!
+  await act(async () => back().click())
+  expect(onReveal).toHaveBeenCalledTimes(1)
   await choose(2)
   expect(port.readAgentConversation).toHaveBeenCalled()
   expect(row()!.dataset.conversationRecordId).toBe(id)
@@ -323,6 +328,11 @@ it('describes a pinned reply and a same-ID list row through their own Runtime, i
   await act(async () => row()!.click())
   expect(row()!.getAttribute('aria-pressed')).toBe('true')
   expect(caption()).toContain('Unavailable')
+  await act(async () => finishLocal({ kind: 'located' }))
+  expect(caption()).toContain('Unavailable')
+  await act(async () => back().click())
+  expect(onReveal).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('.recent-focus__navigation')?.textContent).toContain('original reading location')
   await choose(1)
   expect(row()!.getAttribute('aria-label')).toContain('Local author only')
   expect(row()!.getAttribute('aria-pressed')).toBe('false')

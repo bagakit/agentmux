@@ -1470,6 +1470,38 @@ it('the original Source input history is consumable by the actual public member 
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
 
+async function openOriginalRecord() {
+  const list = () => document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
+  const open = dom.container.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')
+  expect(open).not.toBeNull()
+  await act(async () => open!.click())
+  const index = () => Array.from(list().options).findIndex(option => option.textContent?.includes('真正远端的独立任务'))
+  await vi.waitFor(async () => { await act(async () => {}); expect(index()).toBeGreaterThan(0) })
+  await act(async () => {
+    list().selectedIndex = index()
+    list().dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  const input = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-list button'))
+    .find(button => button.textContent?.includes('原远端自己的输入'))
+  await vi.waitFor(async () => { await act(async () => {}); expect(input()).toBeDefined() })
+  return input()!
+}
+
+it('does not pick a position for the original record while several occurrences are possible', async () => {
+  const f = await fixture({ foreign: true, multiple: true })
+  await f.settle(2)
+  const row = await openOriginalRecord()
+  await act(async () => row.click())
+  const before = document.querySelector('.recent-focus__message-body')!
+  const back = Array.from(before.closest('[role="dialog"]')!.querySelectorAll('button')).find(button => button.textContent === 'Return to Context')!
+  await act(async () => back.click())
+  expect(document.querySelector('.recent-focus__navigation')?.textContent).toContain('Choose one confirmed original position')
+  expect(document.querySelector('.recent-focus__message-body')).toBe(before)
+  expect(useAppStore.getState().workbenchSpaceSelection).toBeNull()
+  expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+  expect(f.navigate).not.toHaveBeenCalled()
+})
+
 it('reconnects original reading after the previous reader was released without reusing its closed port', async () => {
   const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, unobservedRun: true })
   await vi.waitFor(async () => { await act(async () => {}); expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap) }, { timeout: 10000 })
@@ -1521,28 +1553,165 @@ it('reconnects original reading after the previous reader was released without r
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
 
+it('cancels an in-flight original reading when a later key supersedes record navigation', async () => {
+  const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, unobservedRun: true })
+  await f.settle(2)
+  const owner = originalSourceInputOwnerKey(f.d.owner.runtimeId, SID)
+  await act(async () => {
+    useAppStore.getState().setAgentComposerDraft(owner, 'Unsent input')
+    useAppStore.getState().setViewMode(owner, 'terminal', { focus: false })
+  })
+  const row = await openOriginalRecord()
+  const ref = JSON.parse(row.dataset.conversationItemRef!)
+  await act(async () => row.click())
+  const message = document.querySelector('.recent-focus__message-body')!
+  const before = message.textContent
+  const later = Array.from({ length: 160 }, (_, i) => JSON.stringify({ type: 'response_item', timestamp: new Date(f.session.updatedAt + i).toISOString(),
+    payload: { type: 'message', id: 'following-' + i, role: i % 2 ? 'assistant' : 'user',
+      content: [{ type: i % 2 ? 'output_text' : 'input_text', text: 'Following message ' + i }] } }))
+  await writeFile(join(f.owner.root, 'original-native.jsonl'), later.join('\n') + '\n', { flag: 'a' })
+  let release!: () => void, delivered!: () => void, readSignal: AbortSignal | undefined
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const finished = new Promise<void>(resolve => { delivered = resolve })
+  cleanup.push(release)
+  const seen: unknown[] = []
+  vi.mocked(api.spaceMounts.reading).mockImplementation(async (...args) => {
+    const surface = await f.main.api.reading(...args)
+    const call = surface.call.bind(surface)
+    surface.call = (method, input, signal) => {
+      const result = call(method, input, signal)
+      if (method !== 'conversationRead' || !('input' in input) || !('record' in input.input) || !input.input.record) return result
+      seen.push(input.input.record)
+      return result.then(async value => {
+        readSignal = signal
+        await pending
+        delivered()
+        return value
+      })
+    }
+    return surface
+  })
+  await act(async () => document.querySelector<HTMLButtonElement>('.recent-focus__navigation button')!.click())
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(readSignal, document.querySelector('.recent-focus__navigation')?.textContent ?? 'Missing original record read').toBeDefined()
+  }, { timeout: 10000 })
+  expect(seen).toEqual([ref])
+  expect(readSignal!.aborted).toBe(false)
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })) })
+  expect(readSignal!.aborted).toBe(true)
+  await act(async () => { release(); await finished })
+  expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+  expect(useAppStore.getState().viewModes[owner]).toBe('terminal')
+  expect(document.querySelector('.recent-focus__message-body')).toBe(message)
+  expect(message.textContent).toBe(before)
+  expect(dom.container.querySelector('[data-message-located]')).toBeNull()
+  expect(dom.draft(owner)).toBe('Unsent input')
+  expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+})
+
+it.each(['cancelled', 'offline'])('keeps the original preview and input when the destination reader is %s', async reason => {
+  const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, unobservedRun: true })
+  await f.settle(2)
+  const owner = originalSourceInputOwnerKey(f.d.owner.runtimeId, SID)
+  await act(async () => {
+    useAppStore.getState().setAgentComposerDraft(owner, 'Unsent work')
+    useAppStore.getState().setViewMode(owner, 'terminal', { focus: false })
+  })
+  const row = await openOriginalRecord()
+  await act(async () => row.click())
+  const body = document.querySelector('.recent-focus__message-body')!
+  const text = body.textContent
+  let release!: () => void, acquired = 0
+  const pending = new Promise<void>(resolve => { release = resolve })
+  cleanup.push(release)
+  const reads = vi.mocked(api.spaceMounts.reading).mockClear().mockImplementation(async (...args) => {
+    if (reason === 'offline') throw Error('Original reader unavailable')
+    const surface = await f.main.api.reading(...args)
+    acquired++
+    await pending
+    return surface
+  })
+  const back = document.querySelector<HTMLButtonElement>('.recent-focus__navigation button')!
+  expect(back.textContent).toBe('Return to Context')
+  await act(async () => back.click())
+  if (reason === 'cancelled') {
+    await vi.waitFor(() => expect(acquired).toBeGreaterThan(0))
+    expect(useAppStore.getState().conversationRevealIntent?.originalRuntimeId).toBe(f.d.owner.runtimeId)
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })) })
+    expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+    await act(async () => release())
+  } else {
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(document.querySelector('.recent-focus__navigation')?.textContent).toContain('Original reader unavailable')
+    })
+  }
+  expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+  expect(useAppStore.getState().viewModes[owner]).toBe('terminal')
+  expect(document.querySelector('.recent-focus__message-body')).toBe(body)
+  expect(body.textContent).toBe(text)
+  expect(new Set(reads.mock.calls.map(([input]) => input.target.regionId))).toEqual(new Set([f.admitted.address.regionId]))
+  expect(dom.container.querySelector('[data-message-located]')).toBeNull()
+  expect(dom.draft(owner)).toBe('Unsent work')
+  expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+})
+
+it.each([false, true])('returns the original Source preview to its exact record without relying on a live Run (other location %s)', async multiple => {
+  const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, unobservedRun: true, multiple })
+  await f.settle(2)
+  const owner = originalSourceInputOwnerKey(f.d.owner.runtimeId, SID)
+  await act(async () => {
+    useAppStore.getState().setAgentComposerDraft(owner, 'Original unsent work')
+    useAppStore.getState().setViewMode(owner, 'terminal', { focus: false })
+  })
+  if (multiple) {
+    const card = cards().find(card => card.dataset.sessionId !== SID)!
+    await act(async () => card.click())
+    const choices = Array.from(dom.container.querySelectorAll<HTMLButtonElement>('.focus-location-choice'))
+    expect(choices).toHaveLength(2)
+    await act(async () => choices.find(choice => !choice.textContent?.includes('another-original-position'))!.click())
+    expect(useAppStore.getState().workbenchSpaceSelection?.regionId).toBe(originalSourceRegionProjectionId(f.target, f.admitted.address.regionId))
+  }
+  const input = await openOriginalRecord()
+  const reference = JSON.parse(input.dataset.conversationItemRef!)
+  expect(reference).toMatchObject({ agentSessionId: SID, source: { kind: 'native' } })
+  await act(async () => input.click())
+  const body = document.querySelector('.recent-focus__message-body')
+  expect(body?.textContent).toContain('原远端自己的输入')
+  const back = Array.from(body!.closest('[role="dialog"]')!.querySelectorAll('button')).find(button => button.textContent === 'Return to Context')!
+  const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const height = this.classList.contains('activity-feed') ? 300 : 20
+    return { x: 0, y: 0, top: 0, left: 0, right: 600, bottom: height, width: 600, height, toJSON() {} }
+  })
+  try {
+    await act(async () => back.click())
+    expect(f.navigate).not.toHaveBeenCalled()
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      const target = dom.container.querySelector<HTMLElement>('.global-session-workspace [aria-label="Original member workface"] .activity-feed [data-message-located]')
+      expect(target, document.querySelector('.recent-focus__navigation')?.textContent ?? 'No matching original record').not.toBeNull()
+      expect(JSON.parse(target!.dataset.conversationItemRef!)).toEqual(reference)
+      expect(target!.textContent).toContain('原远端自己的输入')
+      expect(body!.isConnected).toBe(false)
+    })
+    expect(useAppStore.getState().conversationRevealIntent).toBeNull()
+    expect(useAppStore.getState().viewModes[owner]).toBe('activity')
+    expect(dom.draft(owner)).toBe('Original unsent work')
+    expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+  } finally { box.mockRestore() }
+})
+
 it('the original Source preview reads its own image without touching the same-SID local Session', async () => {
   const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, historyImage: true, unobservedRun: true })
   await f.settle(2)
   const original = vi.spyOn(f.d.core, 'sessionHistoryResource')
   const local = vi.spyOn(api.sessions, 'historyResource').mockRejectedValue(new Error('Unexpected direct resource'))
   const pasted = vi.spyOn(api.ui, 'readPastedImage').mockResolvedValue(null)
-  const list = () => document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
-  const open = dom.container.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')
-  expect(open).not.toBeNull()
-  await act(async () => open!.click())
-  const index = () => Array.from(list().options).findIndex(option => option.textContent?.includes('真正远端的独立任务'))
-  await vi.waitFor(async () => { await act(async () => {}); expect(index()).toBeGreaterThan(0) })
-  await act(async () => {
-    list().selectedIndex = index()
-    list().dispatchEvent(new Event('change', { bubbles: true }))
-  })
-  const input = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-list button'))
-    .find(button => button.textContent?.includes('原远端自己的输入'))
-  await vi.waitFor(async () => { await act(async () => {}); expect(input()).toBeDefined() })
+  const input = await openOriginalRecord()
   expect(local).not.toHaveBeenCalled()
   expect(original).not.toHaveBeenCalled()
-  await act(async () => input()!.click())
+  await act(async () => input.click())
   const body = () => document.querySelector('.recent-focus__message-body')
   expect(body()?.textContent).toContain('原远端自己的输入')
   expect(local).not.toHaveBeenCalled()
