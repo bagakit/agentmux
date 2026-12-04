@@ -7,9 +7,9 @@ import { useWorkbenchTabsClose } from '../hooks/useWorkbenchTabsClose'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { agentWorkPlacement, workReferenceHostId } from '../lib/agent-work-mode'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
-import { useWorkbenchWindowRevision, workbenchWindowPlacement, useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
+import { subscribeWorkbenchWindows, useWorkbenchWindowRevision, workbenchWindowPlacement, useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
 import { openWorkbenchWindow } from '../lib/workbench-windows'
-import { useWorkbenchDocument, useWorkbenchWindowDocument, useWorkbenchWindowChrome, useWorkbenchWindowTitle } from '../lib/workbench-document'
+import { useWorkbenchDocument, useWorkbenchWindowChrome, useWorkbenchWindowTitle } from '../lib/workbench-document'
 import { useAgentConnectorMenu } from '../lib/use-agent-connector-menu'
 import { TextInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -41,7 +41,7 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { createPortal } from 'react-dom'
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { effectiveSessionViewMode, sessionPresentationById } from '../lib/session-presentation'
 import { useWorkbenchActivityPresentation, useWorkbenchRegionLabels, useWorkbenchTabRecord, useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
@@ -169,8 +169,6 @@ const tabPointerOptions = { activationConstraint: { distance: 5 } }
 const EMPTY_VIEW_TARGETS: readonly WorkbenchViewTarget[] = []
 type WorkbenchWindowTarget = Pick<AppWindowDescriptor, 'windowId' | 'target'>
 const EMPTY_WINDOW_TARGETS: readonly WorkbenchWindowTarget[] = []
-// Presentation requests keep exact original hosts alive; they never invent a DOM destination.
-const WorkbenchWindowTargetsContext = createContext(EMPTY_WINDOW_TARGETS)
 
 function useTabNoteName(tab: WorkbenchTab) {
   const surface = titleWorkbenchSurface(tab)
@@ -483,6 +481,7 @@ function SortableWorkbenchTab({
 
 type SurfaceContentProps = {
   surface: WorkbenchSurface
+  nativeWindowTarget: AppWindowDescriptor['target'] | undefined
   tabId: string
   groupId: string | undefined
   surfaceVisible: boolean
@@ -517,14 +516,9 @@ function SurfaceContent({ surface, ...props }: SurfaceContentProps) {
   const browserPresentation = useWorkbenchBrowserPresentation()
   const browserTargets = useContext(WorkbenchBrowserTargetsContext)
   const independentDocument = useWorkbenchDocument() !== document
-  const windowDocument = useWorkbenchWindowDocument()
-  const windows = useContext(WorkbenchWindowTargetsContext)
-  const documentWindow = independentDocument ? windows.find(window => window.windowId === windowDocument?.windowId)?.target : undefined
-  const nativeWindowTarget = independentDocument ? documentWindow : windows.find(({ target }) => target && target.kind !== 'surface' &&
-    target.tabId === props.tabId && (target.kind === 'tab' || target.regionId === surface.regionId))?.target
   return <SurfaceContentBody {...props} surface={surface} monacoReleased={monacoReleased}
     browserReleased={browserReleased} browserPresentation={browserPresentation} browserTargets={browserTargets}
-    independentDocument={independentDocument} nativeWindowTarget={nativeWindowTarget} />
+    independentDocument={independentDocument} />
 }
 
 // Shared resource notifications can change another Region's facts. Keep their lightweight
@@ -556,7 +550,6 @@ const SurfaceContentBody = memo(function SurfaceContentBody({
   browserPresentation: ReturnType<typeof useWorkbenchBrowserPresentation>
   browserTargets: readonly WorkbenchViewTarget[]
   independentDocument: boolean
-  nativeWindowTarget: AppWindowDescriptor['target'] | undefined
 }) {
   if (surface.kind === 'launcher' && surface.sourceUnavailable) return <SurfaceState title={`Original ${surface.sourceUnavailable.kind} Region unavailable`}
     description={surface.sourceUnavailable.issue} />
@@ -672,6 +665,7 @@ type RegionSwapTargets = Parameters<typeof regionSwapMenuEntries>[0]['regions']
 
 const WorkbenchRegionTree = memo(function WorkbenchRegionTree(props: {
   tab: WorkbenchTab
+  windowTargets: readonly WorkbenchWindowTarget[]
   groupId: string | undefined
   surfaceVisible: boolean
   nativeSurfacesVisible: boolean
@@ -726,17 +720,14 @@ function WorkbenchRegionSlot({ regionId }: { regionId: string }) {
   return <WorkbenchSlot id={`${parent.tabHostId}:region:${regionId}`} className="workbench-region-slot" />
 }
 function WorkbenchRegionLeaf({ regionTarget, ...props }: WorkbenchRegionLeafProps) {
-  useWorkbenchWindowRevision()
-  const windowTargets = useContext(WorkbenchWindowTargetsContext)
-  const windowTarget = windowTargets.find(({ target }) => target?.kind === 'region' &&
-    target.tabId === props.tab.id && target.regionId === props.node.regionId)?.target ?? undefined
+  const windowTarget = props.windowTargets.find(({ target }) => target?.kind === 'region' && target.regionId === props.node.regionId)?.target ?? undefined
   const independentDocument = useWorkbenchDocument() !== document
   const parent = useWorkbenchBrowserPresentation()
   const target = confirmedRegionTarget(regionTarget, props.tab.id, props.node.regionId)
   const destination = target ?? parent
   const homeId = `${parent.tabHostId}:region:${props.node.regionId}`
-  const detached = workbenchWindowPlacement(windowTarget ?? (parent.reference
-    ? { kind: 'region', displayWorkspaceId: parent.reference.displayWorkspaceId, groupId: parent.reference.groupId, tabId: props.tab.id, regionId: props.node.regionId } : null))
+  const detached = useSyncExternalStore(subscribeWorkbenchWindows, () => workbenchWindowPlacement(windowTarget ?? (parent.reference
+    ? { kind: 'region', displayWorkspaceId: parent.reference.displayWorkspaceId, groupId: parent.reference.groupId, tabId: props.tab.id, regionId: props.node.regionId } : null)))
   const visible = Boolean(detached) || independentDocument || (target ? target.visible !== false : props.surfaceVisible)
   return <StableWorkbenchView kind="region" nativeRegionId={props.node.regionId} homeId={homeId} targetId={target?.hostId ?? null} active={target?.active ?? parent.active}
       visible={visible}
@@ -766,6 +757,7 @@ function SpatialTabWindowTitle({ tab }: { tab: WorkbenchTab }) {
 function WorkbenchRegionContent({
   node,
   tab,
+  windowTargets,
   swapTargets,
   groupId,
   surfaceVisible,
@@ -776,6 +768,7 @@ function WorkbenchRegionContent({
 }: {
   node: Extract<WorkbenchRegionLayoutNode, { type: 'leaf' }>
   tab: WorkbenchTab
+  windowTargets: readonly WorkbenchWindowTarget[]
   swapTargets: RegionSwapTargets
   groupId: string | undefined
   surfaceVisible: boolean
@@ -784,7 +777,8 @@ function WorkbenchRegionContent({
   headerPortalTargetId: string | null
   primaryPresentationHostId?: string | undefined
 }) {
-  const documentVisible = useWorkbenchDocumentVisibility(useWorkbenchDocument())
+  const owner = useWorkbenchDocument()
+  const documentVisible = useWorkbenchDocumentVisibility(owner)
   surfaceVisible = surfaceVisible && documentVisible
   nativeSurfacesVisible = nativeSurfacesVisible && documentVisible
   const browserPresentation = useWorkbenchBrowserPresentation()
@@ -971,6 +965,8 @@ function WorkbenchRegionContent({
       <SessionRegionHost arrangement="columns" className="workbench-session-region-host">
         <SurfaceContent
           surface={surface}
+          nativeWindowTarget={surface.kind !== 'browser' ? undefined : owner !== document ? chrome?.target
+            : windowTargets.find(({ target }) => target?.kind === 'tab' || target?.kind === 'region' && target.regionId === surface.regionId)?.target}
           tabId={tab.id}
           groupId={groupId}
           surfaceVisible={surfaceVisible}
@@ -1670,6 +1666,7 @@ function RetainedWorkbenchTab({ workspaceId, tabs, layout, original, targetTabId
 type WorkbenchContentHostProps = {
   workspaceId: string
   tab: WorkbenchTab
+  windowTargets: readonly WorkbenchWindowTarget[]
   targets: readonly WorkbenchViewTarget[]
   homeId: string
   targetId: string | null
@@ -1699,11 +1696,10 @@ export function WorkbenchSecondaryView({ target, children }: { target: Workbench
     retainedRegionId={target.reference!.regionId} reference={target.reference} projection={target.projection} returnSelection={target.returnSelection}>{children}</StableWorkbenchView>
 }
 
-const WorkbenchContentHost = memo(function WorkbenchContentHost({ workspaceId, tab, targets, homeId, targetId,
+const WorkbenchContentHost = memo(function WorkbenchContentHost({ workspaceId, tab, targets, windowTargets, homeId, targetId,
   tabProjection, regionTarget, tabDetached, reference, retainedRegionId, groupId, tabVisible,
   nativeSurfacesVisible, interactiveResize, showBorrowedNotice, missingPlacement, onBrowserControlConfirmation
 }: WorkbenchContentHostProps) {
-  const windowTargets = useContext(WorkbenchWindowTargetsContext)
   const primaryHostId = targetId ?? homeId
   // While the whole Tab is in its window, this Region projection carries the
   // window notice. Native stage and input routing stay with the original Tab.
@@ -1747,6 +1743,7 @@ const WorkbenchContentHost = memo(function WorkbenchContentHost({ workspaceId, t
               mode: 'The original Tab and Regions remain available. Group placement is not confirmed.',
               restore: 'Choose its original location in Space to restore placement-dependent actions.' } }} /> : null}
           <WorkbenchRegionTree
+            windowTargets={windowTargets}
             tab={tab} groupId={groupId} regionTarget={windowNoticeProjection ? undefined : regionTarget}
             headerPortalTargetId={null}
             surfaceVisible={tabVisible}
@@ -1758,7 +1755,9 @@ const WorkbenchContentHost = memo(function WorkbenchContentHost({ workspaceId, t
 }, (previous, next) => {
   const keys = Object.keys(next) as (keyof WorkbenchContentHostProps)[]
   return keys.length === Object.keys(previous).length && keys.every(key => Object.hasOwn(previous, key) &&
-    (key === 'reference' && previous.reference && next.reference
+    (key === 'windowTargets' && previous.windowTargets !== next.windowTargets
+      ? JSON.stringify(previous.windowTargets) === JSON.stringify(next.windowTargets)
+      : key === 'reference' && previous.reference && next.reference
       ? sameWorkbenchProjectionSelection(previous.reference, next.reference) : Object.is(previous[key], next[key])))
 })
 
@@ -1818,6 +1817,17 @@ export function WorkspaceWorkbench({
   projectionHeader?: ReactNode
 }) {
   useWorkbenchWindowRevision()
+  const windowsByTab = useMemo(() => {
+    const byTab = new Map<string, WorkbenchWindowTarget[]>()
+    for (const window of windowTargets) {
+      const target = window.target
+      if (!target || target.kind === 'surface') continue
+      const group = byTab.get(target.tabId)
+      if (group) group.push(window)
+      else byTab.set(target.tabId, [window])
+    }
+    return byTab
+  }, [windowTargets])
   const moteContext = useContext(MoteWorkfaceContext)
   const visible = requestedVisible && moteContext?.bodyVisible !== false
   const source = useAppStore(state => originalSourceEntryForSelection(state, workspaceId))
@@ -2287,11 +2297,12 @@ export function WorkspaceWorkbench({
         const primaryReference = targetId === null ? homeReferences.get(tab.id) : tabProjection?.reference
         const retainedHere = primaryReference && retainedSpatialFocus?.tabId === tab.id &&
           primaryReference.displayWorkspaceId === retainedSpatialFocus.displayWorkspaceId && primaryReference.groupId === retainedSpatialFocus.groupId
-        const windowTarget = windowTargets.find(({ target }) => target?.kind === 'tab' && target.tabId === tab.id)?.target ?? undefined
+        const tabWindows = windowsByTab.get(tab.id) ?? EMPTY_WINDOW_TARGETS
+        const windowTarget = tabWindows.find(({ target }) => target?.kind === 'tab')?.target ?? undefined
         const detached = workbenchWindowPlacement(windowTarget ?? (primaryReference
           ? { kind: 'tab', displayWorkspaceId: primaryReference.displayWorkspaceId, groupId: primaryReference.groupId, tabId: tab.id } : null))
         const tabVisible = Boolean(detached) || (targetId !== null && (tabProjection?.surface ? tabProjection.visible === true : true)) || (targetId === null && visible && projectedGroup?.activeTabId === tab.id)
-        return <WorkbenchContentHost key={tab.id} workspaceId={workspaceId} tab={tab} targets={targets}
+        return <WorkbenchContentHost key={tab.id} workspaceId={workspaceId} tab={tab} targets={targets} windowTargets={tabWindows}
           homeId={homeId} targetId={targetId} tabProjection={tabProjection} regionTarget={nativeRegionTarget}
           tabDetached={Boolean(detached)} reference={primaryReference ?? undefined}
           retainedRegionId={retainedHere && (targetId === null || tabProjection?.surface === 'space')
@@ -2308,5 +2319,5 @@ export function WorkspaceWorkbench({
     </DndContext>
     </WorkbenchProjectionContext.Provider>
   )
-  return <WorkbenchWindowTargetsContext.Provider value={windowTargets}><SpaceSourceReaders>{workbench}</SpaceSourceReaders></WorkbenchWindowTargetsContext.Provider>
+  return <SpaceSourceReaders>{workbench}</SpaceSourceReaders>
 }
