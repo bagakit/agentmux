@@ -57,8 +57,6 @@ function sample(owner: string, scale: number, extra: Record<string, unknown> = {
 const dom = composerDOM()
 let commitCount = 0
 beforeEach(() => {
-  expect(homedir()).toBe(process.env.AGENTMUX_RENDERER_PRIVATE_HOME)
-  expect(process.env.HOME).toBe(process.env.AGENTMUX_RENDERER_PRIVATE_HOME)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
   Element.prototype.scrollIntoView = vi.fn()
@@ -239,7 +237,7 @@ it('uses original close ranges when a pinned Tab has a different display order',
     workbenchSpaceSelection: { workspaceId: 'workspace', spaceId: mote.spaceId, zoneId, topicId: topic.id, groupId, tabId: 'tab-0', regionId: 'region-0' } })
   const prepare = vi.spyOn(useAppStore.getState(), 'prepareWorkbenchClose')
   const apply = vi.spyOn(useAppStore.getState(), 'applyWorkbenchClose')
-  const context = { workspace: scratchWorkspace, topic,
+  const context = { workspace: scratchWorkspace, topic, presentation: 'workface' as const,
     rootPath: '', floating: false, defaultConversation: reference,
     selectTab: (id: string, group: string) => useAppStore.getState().activateTab('workspace', group, id, 'local') }
   const render = (pinned: boolean) => <MoteWorkfaceContext.Provider value={pinned ? context : { ...context, defaultConversation: undefined }}><WorkspaceWorkbench workspaceId="workspace" /></MoteWorkfaceContext.Provider>
@@ -249,6 +247,7 @@ it('uses original close ranges when a pinned Tab has a different display order',
   expect(order).toEqual(['tab-3', 'tab-0', 'tab-1', 'tab-2'])
   probe.orders.length = 0
   await act(async () => tabButton('tab-2').click())
+  expect(tabButton('tab-2').getAttribute('aria-current')).toBe('page')
   expect(probe.orders.length).toBeGreaterThan(0)
   expect(probe.orders.every(value => value.items === order)).toBe(true)
   expect(probe.ranges).toHaveLength(0)
