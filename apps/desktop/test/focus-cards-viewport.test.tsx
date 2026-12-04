@@ -63,9 +63,9 @@ afterEach(async () => {
   container.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
   useAppStore.setState(baseline, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
-function Scene({ order = contexts, visible = true, layoutReady = true, other, otherVisible = true, outerScroll = false, reveal, onRevealed }: {
+function Scene({ order = contexts, visible = true, layoutReady = true, other, otherVisible = true, outerScroll = false, replyLines = 2, reveal, onRevealed }: {
   order?: readonly FocusContext[]; visible?: boolean; layoutReady?: boolean
-  other?: readonly FocusContext[]; otherVisible?: boolean; outerScroll?: boolean
+  other?: readonly FocusContext[]; otherVisible?: boolean; outerScroll?: boolean; replyLines?: 1 | 2 | 3
   reveal?: FocusAgentReveal; onRevealed?: (id: string) => void
 }) {
   const inner = useRef<HTMLDivElement>(null), outer = useRef<HTMLDivElement>(null)
@@ -74,7 +74,7 @@ function Scene({ order = contexts, visible = true, layoutReady = true, other, ot
   // Keep the same surface owner that original cards consume for focus/menu.
   const presentation = useMemo(() => ({ active: visible, retainedRegionId: null }), [visible])
   return <WorkbenchPresentationContext.Provider value={presentation}><div ref={outer} className="test-outer-scroll"><div ref={inner} className="test-scroll focus-project-lanes__rows">
-    <FocusContextCards contexts={order} viewport={cardViewport} scrollRef={scrollRef} visible={visible} layoutReady={layoutReady}
+    <FocusContextCards contexts={order} replyLines={replyLines} viewport={cardViewport} scrollRef={scrollRef} visible={visible} layoutReady={layoutReady}
       revealRequest={reveal} onRevealed={onRevealed} selectedId={null} goalLinks={noLinks} identities={noIdentities} onSelect={select} />
     {other ? <FocusContextCards contexts={other} viewport={cardViewport} scrollRef={scrollRef} visible={visible && otherVisible}
       layoutReady={layoutReady} selectedId={null} goalLinks={noLinks} identities={noIdentities} onSelect={select} /> : null}
@@ -91,7 +91,7 @@ const intersect = () => {
   for (const observer of observers) {
     const entries = [...observer.targets].map(target => {
       const rect = target.getBoundingClientRect()
-      return intersection(target, rect.bottom >= -104 && rect.top <= viewport + 104)
+      return intersection(target, rect.bottom >= 0 && rect.top <= viewport)
     })
     observer.callback(entries, {} as IntersectionObserver)
   }
@@ -120,10 +120,127 @@ it('mounts only real initial viewport bodies before paint while preserving all 2
   })
   const pending = slots().find(slot => slot.dataset.focusCardBody === 'pending')!, original = pending.querySelector<HTMLButtonElement>('button')!
   expect(original.getAttribute('aria-label')).toContain('Original Agent')
-  await act(async () => original.click()); expect(select).toHaveBeenLastCalledWith(original.dataset.sessionId)
+  await act(async () => original.click()); expect(select).toHaveBeenLastCalledWith(original.dataset.sessionId, expect.objectContaining({ start: expect.any(Number) }))
   await scrollTo(2200)
   expect(full().length).toBeGreaterThan(30); expect(full().length).toBeLessThan(80)
   for (const key of ['sessions', 'tabs', 'layouts', 'agentComposerDrafts', 'timelines'] as const) expect(useAppStore.getState()[key]).toBe(before[key])
+})
+
+it.each([24, 240])('limits summary readers and render work to the changing screen after visiting %i cards', async size => {
+  viewport = 105 // Two rows of three cards. The initial mount also prepares nearby DOM.
+  const count = 6, active = new Map<string, AbortSignal>(), reads: string[] = []
+  contexts = contexts.slice(0, size).map(context => ({ ...context, access: {
+    identity: { runtimeId: 'viewport-source', agentSessionId: context.id },
+    locations: [], select, open: select, refresh: vi.fn(),
+    readConversation(signal: AbortSignal) {
+      reads.push(context.id)
+      active.set(context.id, signal)
+      signal.addEventListener('abort', () => active.delete(context.id), { once: true })
+    }
+  } }))
+  const gridReads = vi.spyOn(noLinks, 'get'), bodyReads = vi.spyOn(noIdentities, 'get')
+  await render()
+  const nodes = slots(), owner = observers[0]!, first = button(contexts[0]!.id)
+  const page = (from: number) => nodes.slice(from, from + count)
+  const ids = (from: number) => contexts.slice(from, from + count).map(context => context.id)
+  expect(gridReads).toHaveBeenCalledTimes(size)
+  expect(bodyReads.mock.calls.length).toBeGreaterThan(count)
+  expect(reads).toEqual(ids(0))
+  expect(observers).toHaveLength(1)
+  expect(owner.targets.size).toBe(size)
+  const geometry = [slotGeometryReads.length, groupGeometryReads.length, viewportGeometryReads.length]
+  let previous = 0
+  async function visit(from: number) {
+    const leaving = page(previous), entering = page(from)
+    const released = [...active.values()]
+    gridReads.mockClear(); bodyReads.mockClear()
+    await act(async () => {
+      const scroll = container.querySelector<HTMLElement>('.test-scroll')!
+      scroll.scrollTop = from / count * 108
+      scroll.dispatchEvent(new Event('scroll'))
+      owner.callback([...leaving.map(node => intersection(node, false)), ...entering.map(node => intersection(node))], {} as IntersectionObserver)
+      expect(entering.every(node => node.querySelector('.focus-context__identity'))).toBe(true)
+    })
+    expect(released).toHaveLength(count)
+    expect(released.every(signal => signal.aborted)).toBe(true)
+    expect([...active.keys()]).toEqual(ids(from))
+    expect(gridReads).not.toHaveBeenCalled()
+    expect(bodyReads).toHaveBeenCalledTimes(2 * count)
+    expect([slotGeometryReads.length, groupGeometryReads.length, viewportGeometryReads.length]).toEqual(geometry)
+    previous = from
+  }
+  for (let from = count; from < size; from += count) await visit(from)
+  expect(full()).toHaveLength(size)
+  expect(reads).toHaveLength(size)
+  await visit(0)
+  expect(button(contexts[0]!.id)).toBe(first)
+  expect(reads.slice(size)).toEqual(ids(0))
+  expect(observed).toHaveLength(size)
+  expect(unobserved).toHaveLength(0)
+  await render({ visible: false })
+  expect(active.size).toBe(0)
+  expect(owner.targets.size).toBe(0)
+  container.querySelector<HTMLElement>('.test-scroll')!.scrollTop = (size / count - 1) * 108
+  await render()
+  expect([...active.keys()]).toEqual(ids(size - count))
+  expect(reads).toHaveLength(size + 2 * count)
+  expect(button(contexts[0]!.id)).toBe(first)
+})
+
+it.each(['interrupted', 'unobserved'] as const)('retains the deferred local excerpt of an %s Agent only for its exact owner', async reason => {
+  const original = composerSession('held-local'), id = original.id
+  const session: typeof original = { ...original, processState: reason === 'interrupted' ? 'interrupted' : 'running',
+    ...(reason === 'unobserved' ? { runUnobserved: true } : {}), nativeSessionId: 'held-native',
+    currentActivity: { state: 'idle', source: 'native-hook', run: original.control.run, nativeSessionId: 'held-native',
+      nativeTurnId: 'held-turn', sourceId: 'held-source', sequence: 1, hookReceiptId: 'held-receipt', observedAt: Date.now() } }
+  const contents = vi.fn((text: string) => text)
+  function timeline(text: string, revision: number) {
+    return { [id]: { agentSessionId: id, revision, items: [
+      { id: 'held-reply', agentSessionId: id, kind: 'assistant_message' as const, title: 'Reply', status: 'complete' as const,
+        source: 'native-hook' as const, get content() { return contents(text) }, createdAt: 1, updatedAt: revision }
+    ] } }
+  }
+  useAppStore.setState({ sessions: [session], timelines: timeline('Original **reply**\n\nSecond line', 1) })
+  const projection = createFocusProjectionSelector()
+  contexts = projection(useAppStore.getState(), true, 'metadata').contexts
+  expect(contexts).toHaveLength(1)
+  const context = contexts[0]!
+  expect(context.recap).toBeUndefined()
+  await render()
+  const card = button(id), excerpt = () => card.querySelector('.focus-context__recap')
+  expect(excerpt()?.textContent).toContain('Original reply')
+  const strong = excerpt()?.querySelector('strong')
+  expect(strong?.textContent).toBe('reply')
+  expect(contents).toHaveBeenCalled()
+  await scrollTo(1000)
+  expect(excerpt()?.querySelector('strong')).toBe(strong)
+  contents.mockClear()
+  await act(async () => useAppStore.setState({ timelines: timeline('New reply while away', 2) }))
+  expect(contents).not.toHaveBeenCalled()
+  expect(excerpt()?.textContent).toContain('Original reply')
+  await scrollTo(0)
+  expect(excerpt()?.textContent).toContain('New reply while away')
+  expect(contents).toHaveBeenCalled()
+  await scrollTo(1000)
+  expect(excerpt()?.textContent).toContain('New reply while away')
+  const replacement = reason === 'interrupted'
+    ? { ...context, control: { ...session.control, agentSessionId: 'different-original' } }
+    : { ...context, runId: 'different-run', control: { ...session.control, run: { runId: 'different-run' } } }
+  await render({ order: [replacement] })
+  expect(button(id)).toBe(card)
+  expect(excerpt()).toBeNull()
+  await scrollTo(0)
+  expect(excerpt()).toBeNull()
+})
+
+it('keeps the original observer and skips synchronous remeasurement when reply lines change', async () => {
+  await render()
+  const reads = [slotGeometryReads.length, groupGeometryReads.length, viewportGeometryReads.length]
+  await render({ replyLines: 3 })
+  expect(observers).toHaveLength(1)
+  expect(observed).toHaveLength(contexts.length)
+  expect(unobserved).toHaveLength(0)
+  expect([slotGeometryReads.length, groupGeometryReads.length, viewportGeometryReads.length]).toEqual(reads)
 })
 
 it('does not instantiate a distant one-row group until its actual scrollport intersection', async () => {
@@ -138,7 +255,7 @@ it('does not instantiate a distant one-row group until its actual scrollport int
 
 it.each([18, 279])('keeps viewport observation through live facts and sorting (%i slots)', async size => {
   contexts = contexts.slice(0, size)
-  viewport = 145
+  viewport = 200
   await render()
   const target = contexts[0]!, original = button(target.id)
   expect(slots()).toHaveLength(size)
@@ -175,10 +292,11 @@ it.each([18, 279])('keeps viewport observation through live facts and sorting (%
 
 it('lets the original intersection owner reveal slots after a visited card changes height', async () => {
   const target = contexts[1]!
-  tall.add(target.id); await render()
+  // The change must expose cards beyond the initial two-track DOM buffer.
+  tall.add(target.id); tall.add(contexts[3]!.id); await render()
   const original = button(target.id), count = observers.length
   const before = full().length
-  tall.delete(target.id)
+  tall.clear()
   await render({ order: contexts.map(context => ({ ...context })) })
   await act(async () => intersect())
   const visible = slots().filter(slot => { const rect = slot.getBoundingClientRect(); return rect.bottom > 0 && rect.top < viewport })
@@ -229,7 +347,7 @@ it('reveals a displaced later grid through IO even though its own dimensions and
   contexts = contexts.slice(0, 1); start = 1800; await render()
   expect(full()).toHaveLength(0)
   const observer = observers.find(observer => observer.targets.size)!
-  expect(observer.options.root).toBe(container.querySelector('.test-scroll')); expect(observer.options.rootMargin).toBe('104px 0px')
+  expect(observer.options.root).toBe(container.querySelector('.test-scroll')); expect(observer.options.rootMargin ?? '0px').toBe('0px')
   // A preceding lane shrinks while a following lane grows by the same amount.
   // There is no render/resize/scroll event here, only the browser's intersection.
   start = 100; await act(async () => intersect())
@@ -320,7 +438,29 @@ it('measures only the exact requested card and scrollport for an explicit offscr
   expect(slotGeometryReads.slice(reads.slot)).toEqual([requested])
   expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: expect.any(Number), left: 0, behavior: 'instant' })
   expect(onRevealed).toHaveBeenCalledExactlyOnceWith('requested-agent')
-  expect(owner.targets.has(requested)).toBe(false)
+  expect(owner.targets.has(requested), 'A revealed card must still observe its eventual exit').toBe(true)
+})
+
+it('keeps an overtaken reveal mounted without retaining a reader until the next intersection', async () => {
+  const readConversation = vi.fn<(consumer: AbortSignal) => void>()
+  const last = contexts.at(-1)!
+  const target: FocusContext = { ...last, access: {
+    identity: { runtimeId: 'viewport-source', agentSessionId: last.id },
+    locations: [], select, open: select, refresh: vi.fn(), readConversation
+  } }
+  contexts = [...contexts.slice(0, 24), target]
+  await render()
+  const owner = observers[0]!, node = slots().at(-1)!
+  await render({ reveal: { requestId: 'overtaken', hostId: target.hostId, agentSessionId: target.id, pending: true } })
+  const original = button(target.id)
+  expect(readConversation).toHaveBeenCalledTimes(1)
+  await render()
+  expect(readConversation.mock.calls[0]![0].aborted).toBe(true)
+  await act(async () => owner.callback([intersection(node), intersection(node, false)], {} as IntersectionObserver))
+  expect(readConversation).toHaveBeenCalledTimes(1)
+  await act(async () => owner.callback([intersection(node)], {} as IntersectionObserver))
+  expect(readConversation).toHaveBeenCalledTimes(2)
+  expect(button(target.id)).toBe(original)
 })
 
 it('keeps ordinary pointer activation on the exact placeholder without replacing its mousedown focus target', async () => {
@@ -333,7 +473,7 @@ it('keeps ordinary pointer activation on the exact placeholder without replacing
     expect(original.isConnected).toBe(true)
     original.dispatchEvent(new MouseEvent('mouseup', { button: 0, bubbles: true })); original.click()
   })
-  expect(select).toHaveBeenCalledExactlyOnceWith(original.dataset.sessionId)
+  expect(select).toHaveBeenCalledExactlyOnceWith(original.dataset.sessionId, expect.objectContaining({ start: expect.any(Number) }))
 })
 
 it('retains visited card DOM and the same rename draft through scroll, columns, sorting and hide/reveal', async () => {
@@ -342,8 +482,11 @@ it('retains visited card DOM and the same rename draft through scroll, columns, 
   await act(async () => rename.click()); await settle()
   const input = container.querySelector<HTMLInputElement>('.focus-context__rename')!
   expect(input).not.toBeNull(); expect(document.activeElement).toBe(input)
+  input.setSelectionRange(1, 4)
   await scrollTo(2600)
   expect(container.querySelector('.focus-context__rename')).toBe(input)
+  expect(document.activeElement).toBe(input)
+  expect([input.selectionStart, input.selectionEnd]).toEqual([1, 4])
   columns = 2; await render({ order: [...contexts].reverse() })
   expect(container.querySelector('.focus-context__rename')).toBe(input); expect(document.activeElement).toBe(input)
   await render({ order: [...contexts].reverse(), visible: false }); await render({ order: [...contexts].reverse() })
@@ -373,6 +516,48 @@ it.each(['focus', 'contextmenu'] as const)('upgrades a never-seen exact slot on 
 
 it('keeps the original usable bodies when actual viewport dimensions are unavailable', async () => {
   viewport = 0; await render({ layoutReady: false }); expect(full()).toHaveLength(279)
+})
+
+it.each([24, 240])('uses the original scrollport after it grows from zero height (%i cards)', async size => {
+  viewport = 0
+  const readers = new Set<string>()
+  contexts = contexts.slice(0, size).map(context => ({ ...context, access: {
+    identity: { runtimeId: 'viewport-source', agentSessionId: context.id },
+    locations: [], select, open: select, refresh: vi.fn(),
+    readConversation(signal: AbortSignal) {
+      readers.add(context.id)
+      signal.addEventListener('abort', () => readers.delete(context.id), { once: true })
+    }
+  } }))
+  await render()
+  expect(realBodies()).toHaveLength(size)
+  const first = button(contexts[0]!.id), last = button(contexts.at(-1)!.id)
+  await act(async () => { first.focus(); first.click() })
+  expect(select).toHaveBeenCalledExactlyOnceWith(contexts[0]!.id, expect.anything())
+  const scrollport = first.closest<HTMLElement>('.test-scroll')!
+  const geometry = [slotGeometryReads.length, groupGeometryReads.length, viewportGeometryReads.length]
+  expect(observers).toHaveLength(1)
+  const owner = observers[0]!
+  expect(owner.options.root).toBe(scrollport)
+  expect(owner.options.threshold).toBeGreaterThan(0)
+  const nodes = [...owner.targets]
+  await act(async () => {
+    owner.callback([{ ...intersection(nodes[0]!), rootBounds: new DOMRect(0, 0, 600, 0) }], {} as IntersectionObserver)
+  })
+  expect(readers.size).toBe(0)
+  viewport = 105
+  // Resizing the same node does not require a React commit or a scroll event.
+  await act(async () => {
+    owner.callback(nodes.map((node, index) => ({ ...intersection(node, index < 6), rootBounds: new DOMRect(0, 0, 600, viewport) })), {} as IntersectionObserver)
+  })
+  expect([...readers]).toEqual(contexts.slice(0, 6).map(context => context.id))
+  expect(observers).toHaveLength(1)
+  expect(observed).toHaveLength(size)
+  expect(unobserved).toHaveLength(0)
+  expect(button(contexts[0]!.id)).toBe(first)
+  expect(button(contexts.at(-1)!.id)).toBe(last)
+  expect(document.activeElement).toBe(first)
+  expect([slotGeometryReads.length, groupGeometryReads.length, viewportGeometryReads.length]).toEqual(geometry)
 })
 
 it('creates the first body tree only after the original column owner has resolved its real layout', async () => {
@@ -406,4 +591,7 @@ it('rebinds pending slots when the original layout becomes ready again', async (
 it('keeps every original usable body when IntersectionObserver is unavailable', async () => {
   vi.stubGlobal('IntersectionObserver', undefined)
   await render({ layoutReady: false }); expect(realBodies()).toHaveLength(279)
+  const target = contexts.at(-1)!
+  await act(async () => button(target.id).click())
+  expect(select).toHaveBeenCalledExactlyOnceWith(target.id, expect.anything())
 })

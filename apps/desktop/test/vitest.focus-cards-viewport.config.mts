@@ -10,16 +10,31 @@ export default defineConfig({
   ...source, cacheDir: resolve(source.root!, '.tmp/focus-cards-viewport-vitest-cache'),
   plugins: [{ name: 'actual-focus-card-body-source', enforce: 'pre', transform(original, id) {
     const path = relative(source.root!, id.split('?')[0]!)
-    if (!['apps/desktop/src/renderer/src/components/FocusContextCards.tsx', 'apps/desktop/src/renderer/src/components/FocusContextRow.tsx'].includes(path)) return
+    if (!['apps/desktop/src/renderer/src/components/FocusContextCards.tsx', 'apps/desktop/src/renderer/src/components/FocusContextCardBody.tsx', 'apps/desktop/src/renderer/src/components/FocusContextRow.tsx'].includes(path)) return
     let code = original
     const mutant = process.env.AGENTMUX_FOCUS_CARDS_MUTANT
-    if (path.endsWith('/FocusContextCards.tsx') && mutant) {
+    if (mutant && path.endsWith(mutant.startsWith('body-') ? '/FocusContextCardBody.tsx' : '/FocusContextCards.tsx')) {
       const inverses: Record<string, [string, string]> = {
-        eager: ['const full = visited.current.has(key) || requested', 'const full = true'],
-        'forget-visited': ['        observation.current = null', '        observation.current = null; visited.current.clear()'],
+        'body-drop-held': ['!observing && held.current?.owner === owner', 'false'],
+        'body-reuse-owner': ['!observing && held.current?.owner === owner', '!observing && held.current'],
+        'body-offscreen-read': ['const observing = active && deferred', 'const observing = deferred'],
+        'rebuild-margin': ['previous.ready !== layoutReady', 'previous.ready !== layoutReady || replyLines !== 2'],
+        eager: ["const full = state !== 'pending' || requested", 'const full = true'],
+        'forget-visited': ['for (const slot of slots.current.values()) slot.setState(leave)', "for (const slot of slots.current.values()) slot.setState('pending')"],
+        'all-readers': ['summaryActive={visible && active}', 'summaryActive={visible}'],
+        'ignore-exits': ['if (current && entry.time >= current.observedAt)', 'if (entry.isIntersecting && current && entry.time >= current.observedAt)'],
+        'render-grid': [
+          'const register = useCallback<RegisterCardSlot>(slot => {',
+          `const [, redraw] = useState(0)
+          const register = useCallback<RegisterCardSlot>(original => {
+            const slot: CardSlot = { ...original, setState(action) {
+              original.setState(action)
+              if (action === leave) redraw(value => value + 1)
+            } }`
+        ],
         'no-initial-scan': ['for (const slot of candidates) {', 'for (const slot of [] as CardSlot[]) {'],
         'queued-hidden': ['if (!visible) {\n      if (previous) {\n        stopObserving()', 'if (!visible) {\n      if (previous) {'],
-        'queued-rejoin': ['entry.isIntersecting && current && entry.time >= current.observedAt', 'entry.isIntersecting && current'],
+        'queued-rejoin': ['current && entry.time >= current.observedAt', 'current'],
         'pointer-focus-replace': ['onMouseDown={event => { if (event.button === 0) event.preventDefault() }}', ''],
         'initial-columns': ["if (!layoutReady && observable && typeof window?.ResizeObserver !== 'undefined') {\n      observation.current = null\n      return\n    }", ''],
         'forget-deferred-viewport': ['      observation.current = null\n      return', '      return'],
@@ -37,10 +52,7 @@ export default defineConfig({
           `if (!changedViewport && !added.current.size) {
             if (rows) for (const slot of [...watching.current.keys()]) {
               unwatch(slot)
-              watching.current.set(slot, viewport.observe(rows, viewportMargin, slot.node, () => {
-                mount(slot.key)
-                render()
-              }))
+              watching.current.set(slot, viewport.observe(rows, slot))
             }
             return
           }`
