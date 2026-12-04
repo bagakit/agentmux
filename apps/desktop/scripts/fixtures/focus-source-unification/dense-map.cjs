@@ -1,6 +1,63 @@
 const assert = require('node:assert/strict')
 const { mode, taskLayoutControls } = require('./task-layout-controls.cjs')
 
+// Runs in the production renderer. Pace input by rAF and sample the actual viewport transform.
+// Keep elapsed times as diagnostics. The assertions below cover motion, work and final position.
+async function cameraFrames(kind, drag, travel) {
+  const canvas = document.querySelector('.collaboration-canvas')
+  const pane = canvas.querySelector('.react-flow__pane'), viewport = canvas.querySelector('.react-flow__viewport')
+  const rect = canvas.getBoundingClientRect(), svg = canvas.querySelector('.collaboration-minimap svg')
+  const next = () => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now())))
+  const intervals = [], positions = new Set(), zooms = []
+  const history = window.denseMapProof.historyReads
+  let mutations = 0, mounted = 0, removed = 0, pinError = 0, pinFrames = 0
+  const observer = new MutationObserver(changes => {
+    for (const change of changes) {
+      if (change.type === 'attributes') mutations++
+      else { mounted += change.addedNodes.length; removed += change.removedNodes.length }
+    }
+  })
+  observer.observe(viewport, { subtree:true, childList:true, attributes:true, attributeFilter:['style','d'] })
+  // Two pinch samples per display frame. Normalize the platform wheel unit for the long sweep.
+  const steps = 24, rate = navigator.userAgent.includes('Mac') ? .02 : .002
+  const delta = travel ? Math.log2(travel.from / travel.to) / (2 * steps * rate) : 0
+  let previous = await next()
+  for (let i = 0; i < steps; i++) {
+    const sign = i < steps / 2 ? -1 : 1
+    if (drag) {
+      svg.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerId:drag.id, buttons:1,
+        clientX:drag.x + Math.min(i+1, steps-1-i) * .5, clientY:drag.y, isPrimary:true}))
+    } else {
+      for (let j = 0; j < 2; j++) pane.dispatchEvent(new WheelEvent('wheel', {
+        bubbles:true, cancelable:true, view:window, clientX:travel?.x ?? rect.left + rect.width/2, clientY:travel?.y ?? rect.top + rect.height/2,
+        ctrlKey:kind === 'zoom', deltaY:travel ? delta : kind === 'zoom' ? sign * 1.8 : 0, deltaX:kind === 'pan' ? sign * 3 : 0,
+      }))
+    }
+    const now = await next()
+    positions.add(viewport.style.transform)
+    const z = new DOMMatrix(viewport.style.transform).a
+    zooms.push(z)
+    const pin = canvas.querySelector('.collaboration-agent__pin')
+    if (pin) {
+      pinFrames++
+      const scale = pin.attributeStyleMap.get('transform')[0].x.value
+      pinError = Math.max(pinError, Math.abs(z * scale - 1))
+    }
+    intervals.push(now - previous)
+    previous = now
+  }
+  const during = { mutations, mounted, removed }
+  if (!drag) {
+    while (canvas.hasAttribute('data-camera-moving') && performance.now()-previous < 4000) await next()
+    await next()
+  }
+  observer.disconnect()
+  const sorted = intervals.slice().sort((a,b) => a-b)
+  return { intervals, zooms, median:(sorted[11]+sorted[12])/2, p95:sorted[22], worst:sorted[23], positions:positions.size,
+    ...during, pinFrames, pinError, settledMutations:mutations-during.mutations, releaseMs:drag ? null : performance.now()-previous,
+    historyReads:window.denseMapProof.historyReads-history, moving:canvas.hasAttribute('data-camera-moving') }
+}
+
 module.exports = async function exerciseDenseMap({win, evidence, read, until, settle, click, capture, result, restoreOnly}) {
   result.boundary = 'Production Focus, map, browser layout Worker and workbench persistence. Native observations, creation history and PTY paint use private fixture inputs.'
   const views = taskLayoutControls({read, until, click})
@@ -18,6 +75,18 @@ module.exports = async function exerciseDenseMap({win, evidence, read, until, se
     const {a:zoom,e:x,f:y} = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')).transform)
     return { zoom, x, y }
   })()`)
+  const probe = async (label, kind, drag, travel) => {
+    const before = await camera()
+    const args = JSON.stringify([kind, drag, travel])
+    const stats = await read('(' + cameraFrames.toString() + ')(...' + args + ')')
+    result.cameraFrames ??= {}
+    result.cameraFrames[label] = stats
+    assert.ok(stats.positions >= 8 && !stats.historyReads && (drag || !stats.moving), JSON.stringify(stats))
+    const after = await camera()
+    if (travel) assert.ok(Math.abs(after.zoom - travel.to) < .0001, JSON.stringify({label,before,after}))
+    else assert.ok(Math.abs(before.zoom - after.zoom) < .0001 && Math.hypot(before.x-after.x, before.y-after.y) < 1,
+      JSON.stringify({label,before,after}))
+  }
   const frame = async (name, label) => {
     await settle()
     await views.checked('map')
@@ -102,6 +171,9 @@ module.exports = async function exerciseDenseMap({win, evidence, read, until, se
     assert.ok(result.issues.folded && result.issues.groups.length === 1 && result.issues.groups[0].length === 8, 'Eight unconfirmed areas share one collapsed explanation')
     await frame('split', 'Original workface beside the selected Agent and its relationships')
     await checkCard(home)
+    await probe('splitZoom', 'zoom')
+    await probe('splitPan', 'pan')
+    await checkCard(home)
     const peer = await activate('active')
     await until('the clicked Agent owns the right pane', async () => (await focused())?.regionId === 'region-' + peer && (await workface(peer))?.tab === 'tab-' + peer)
     await frame('switched', 'A direct click changes the right pane and keeps the map in place')
@@ -139,6 +211,35 @@ module.exports = async function exerciseDenseMap({win, evidence, read, until, se
       const canvas = document.querySelector('.collaboration-canvas')
       return window.denseMapProof.inside(${JSON.stringify(overview)}, canvas.clientWidth, canvas.clientHeight)
     })()`), 'Overview fits every original Agent center inside the canvas')
+    await probe('overviewZoom', 'zoom')
+    const pinch = result.cameraFrames.overviewZoom
+    assert.ok(pinch.pinFrames === pinch.intervals.length && pinch.pinError < .001, 'Pinned name keeps its screen size throughout the pinch')
+    assert.ok(pinch.mutations < job.agents * pinch.intervals.length, 'A distant pinch must not rewrite the whole world per frame')
+    await probe('overviewPan', 'pan')
+    const pivot = await read(`(() => {
+      const box = document.querySelector('.collaboration-agent__body[data-selected]').getBoundingClientRect()
+      return { x:box.left+box.width/2, y:box.top+box.height/2 }
+    })()`)
+    // Capture an actual moving overview separately so screenshot work does not affect timings.
+    const pinchBy = factor => read(`(() => {
+      const deltaY = -Math.log2(${factor}) / (navigator.userAgent.includes('Mac') ? .02 : .002)
+      document.querySelector('.react-flow__pane').dispatchEvent(new WheelEvent('wheel', {
+        bubbles:true, cancelable:true, view:window, clientX:${pivot.x}, clientY:${pivot.y}, ctrlKey:true, deltaY
+      }))
+    })()`)
+    await pinchBy(1.35)
+    await settle()
+    assert.ok(await read('document.querySelector(".collaboration-canvas").hasAttribute("data-camera-moving")'))
+    const pinchImage = await win.webContents.capturePage()
+    await require('node:fs/promises').writeFile(require('node:path').join(evidence,'dense-pinch.png'), pinchImage.toPNG())
+    result.frames.push({file:'dense-pinch.png', label:'Live overview pinch centered on the selected name', viewport:await read('innerWidth'), camera:await camera()})
+    await pinchBy(1/1.35)
+    await until('pinch rest', () => read('!document.querySelector(".collaboration-canvas").hasAttribute("data-camera-moving")'))
+    await probe('toCard', 'zoom', null, {...pivot, from:overview.zoom, to:.85})
+    await checkCard(closed, false)
+    await probe('toWorld', 'zoom', null, {...pivot, from:.85, to:overview.zoom})
+    const returned = await camera()
+    assert.ok(Math.hypot(returned.x-overview.x,returned.y-overview.y) < 1 && await selected() === closed)
     await click('[aria-label="Zoom in"]')
     await settle()
     assert.ok((await camera()).zoom > overview.zoom)
@@ -170,10 +271,15 @@ module.exports = async function exerciseDenseMap({win, evidence, read, until, se
       return {x:rect.x + rect.width/2, y:rect.y + rect.height/2}
     })()`)
     const from = await camera()
+    await read('document.addEventListener("pointerdown", e => { window.denseMapProof.dragId = e.pointerId }, {capture:true, once:true})')
     await mouse('mousePressed', start)
+    await probe('minimap', 'minimap', {...start, id:await read('window.denseMapProof.dragId')})
     await mouse('mouseMoved', {x:start.x + 4, y:start.y})
+    const released = await read('performance.now()')
     await mouse('mouseReleased', {x:start.x + 4, y:start.y})
     await settle()
+    result.cameraFrames.minimap.releaseMs = await read('performance.now()') - released
+    assert.equal(await read('document.querySelector(".collaboration-canvas").hasAttribute("data-camera-moving")'), false)
     const dragged = await camera()
     assert.ok(dragged.x < from.x && dragged.zoom === from.zoom, 'Dragging the minimap viewport pans the original map to the right')
     const point = await read(`(() => {

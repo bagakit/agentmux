@@ -14,11 +14,15 @@ const metadata = 'rebuilds only one exact offscreen Agent node for metadata with
 const motion = 'the formal motion control changes only original event presentation and resumes its elapsed phase'
 const adaptive = 'presents real adaptive membership with one geometry clock and reclaims a deleted interior while preserving the reader'
 const strength = 'reuses unchanged message strength across selection, activity and new evidence'
+const denseZoom = 'holds dense overview geometry through pinch frames and settles the exact final scale'
 export const collaborationCanvasMutations = [
+  { file: 'lib/use-collaboration-zoom.ts', name: 'reclip-every-pinch', before: 'gate.moving() && Math.max(zoom, previous)', after: 'false && Math.max(zoom, previous)', assertion: denseZoom },
+  { file: 'lib/use-collaboration-zoom.ts', name: 'skip-rest-zoom', before: 'release = gate.subscribe(follow)', after: 'release = () => {}', assertion: denseZoom },
+  { file: graph, name: 'scale-pin-with-dots', before: 'zoom = useStore(state => state.transform[2]), register', after: 'zoom = useCollaborationZoom(), register', assertion: denseZoom },
   { file: graph, name: 'hold-superseded-gesture', before: "if (!event) { gate.end('gesture'); return }", after: 'if (!event) return', assertion: 'keeps a new gesture moving when the deferred end of the previous gesture arrives' },
   { file: 'components/CollaborationMinimap.tsx', name: 'reflow-minimap', before: "gate.begin('minimap')", after: 'void gate', assertion: 'defers region placement during a 260 Agent minimap drag and releases only its own pointer' },
   { file: graph, name: 'ignore-selection-reader', before: 'hasBody ? { ...box, reading: true } : box', after: 'box', assertion: 'joins the drawn hull of every Agent tier and clips only the inspected Agent routes to its reading card' },
-  { file: 'components/CollaborationMapGround.tsx', name: 'land-stays-opaque', before: 'collaborationLandInk(zoom) * 100', after: '100', assertion: 'navigates a large world without changing selection or reissuing layout and fades nested terrain on zoom' },
+  { file: graph, name: 'land-stays-opaque', before: 'collaborationLandInk(zoom) * 100', after: '100', assertion: 'navigates a large world without changing selection or reissuing layout and fades nested terrain on zoom' },
   { file: 'components/CollaborationMinimap.tsx', name: 'stale-mini-camera', before: 'return store.subscribe(paint)', after: 'return', assertion: 'navigates a large world without changing selection or reissuing layout and fades nested terrain on zoom' },
   { file: 'lib/collaboration-map-lod.ts', name: 'overlap-far-marks', before: 'smooth(.032, .05, zoom)', after: '1', assertion: 'keeps extreme world fit legible without stacking full portraits over dense regions' },
   { file: camera, name: 'skip-neighborhood', before: 'if (locate.neighborhood)', after: 'if (false)', assertion: 'frames direct peers only for implicit entry and stops at a fully readable level' },
