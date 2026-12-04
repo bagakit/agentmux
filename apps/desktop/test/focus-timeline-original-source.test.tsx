@@ -10,6 +10,7 @@ import type { ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import * as conversationView from '@agentmux/client-ui/use-conversation-view'
 import { agent } from './helpers/workface-control-fixture'
 import { composerDOM } from './helpers/composer-dom-fixture'
+import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { createFocusReadingBudget, EMPTY_READING_WINDOW, FOCUS_READING_BYTES, type FocusReadingWindow } from '../src/renderer/src/lib/focus-reading-budget'
 import { retainedFocusContext } from '../src/renderer/src/lib/focus-context'
@@ -23,8 +24,10 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
 afterEach(async () => { await dom.render(null); for (const close of cleanup.splice(0).reverse()) await close() })
+afterEach(() => vi.unstubAllEnvs())
 async function fixture(count: number, records = 1, nativePrefix = 'native-', role: 'user' | 'assistant' = 'user', suffix = '') {
   const directory = await mkdtemp(join(tmpdir(), 'focus-original-port-'))
+  isolateCoreFixtureEnvironment(directory)
   cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
   for (let index = 0; index < count; index++) {
@@ -40,7 +43,7 @@ async function fixture(count: number, records = 1, nativePrefix = 'native-', rol
   const client = new AgentMuxClient({ store })
   cleanup.push(() => client.dispose())
   const wait = async (check: () => void) => { for (let i = 0; i < 120; i++) { await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) }); try { check(); return } catch (error) { if (i === 119) throw error } } }
-  return { client, root: { render: (node: React.ReactNode) => dom.render(node) }, get element() { return dom.container }, wait,
+  return { client, store, root: { render: (node: React.ReactNode) => dom.render(node) }, get element() { return dom.container }, wait,
     markers: () => Array.from(dom.container.querySelectorAll<HTMLElement>('[data-message-id]')) }
 }
 
@@ -163,6 +166,117 @@ function catalogue(sources: readonly AgentSessionHistoryDescriptor[]) {
 }
 const selector = () => document.querySelector<HTMLSelectElement>('[aria-label="Conversation records Context"]')!
 const showSources = () => act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="View conversation records"]')!.click())
+
+function mountedArchive(port: ReturnType<typeof recordedPort>, index: number): FocusContext {
+  const reference = { hostId: retained.hostId, agentSessionId: `archived-${index}` }
+  return { ...retainedFocusContext({ ...retained, ...reference }), id: `mounted-${index}`, hostId: 'carrier',
+    access: { identity: { runtimeId: `runtime-${index}`, agentSessionId: reference.agentSessionId },
+      locations: [], select() {}, open() {}, refresh() {}, conversationReference: reference, conversationPort: port } }
+}
+
+const earlierButton = () => [...document.querySelectorAll<HTMLButtonElement>('.recent-focus__input-actions button')]
+  .find(button => button.textContent === 'Read earlier records')!
+
+it('waits for the original older cursor before spending the automatic page turn', async () => {
+  const h = await fixture(1, 240), port = recordedPort(h.client), context = mountedArchive(port, 0)
+  const { agentSessionId } = retained
+  await h.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id: 'captured-first', agentSessionId, kind: 'assistant_message', source: 'agentmux',
+    title: 'Reply', content: 'Captured first', status: 'complete', createdAt: 1, updatedAt: 1
+  } })
+  const provider = h.client.providers.get('claude')
+  const read = provider.readSessionHistoryPage!.bind(provider)
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async input => {
+    await held
+    return read(input)
+  })
+  try {
+    await dom.render(createElement(RecentFocusTimeline, {
+      contexts: [context], entries: [], currentContext: context, currentSessionId: context.id, onSelect: vi.fn(), catalogue: catalogue([])
+    }))
+    await showSources()
+    await h.wait(() => expect(recordTotal()).toBe(1))
+    const first = await port.readAgentConversation.mock.results[0]!.value
+    expect(first.window.navigation.older).toBeFalsy()
+    release()
+    await h.wait(() => expect(recordTotal()).toBe(201))
+    const reads = port.readAgentConversation.mock
+    const pages: AgentConversationReadPage[] = await Promise.all(reads.results.map(result => result.value))
+    const changes: AgentConversationReadPage[] = await Promise.all(port.readConversationChanges.mock.results.map(result => result.value))
+    expect(changes.some(page => page.window.itemCount === 101 && page.window.navigation.older)).toBe(true)
+    expect(pages.at(-1)!.window.itemCount).toBe(201)
+    expect(pages.every(page => page.window.id === first.window.id)).toBe(true)
+  } finally {
+    release()
+  }
+})
+
+it('keeps the parked archive on its original page until an explicit earlier read', async () => {
+  const h = await fixture(2, 240)
+  const ports = [0, 1].map(i => recordedPort(h.client, `archived-${i}`))
+  const contexts = ports.map(mountedArchive)
+  const render = (i: number) => dom.render(createElement(RecentFocusTimeline, {
+    contexts, entries: [], currentContext: contexts[i], currentSessionId: contexts[i]!.id, onSelect: vi.fn(), catalogue: catalogue([])
+  }))
+  const timeline = () => h.element.querySelector('.recent-focus')!
+  await render(0)
+  await h.wait(() => expect(timeline().getAttribute('data-native-record-count')).toBe('200'))
+  const reads = ports[0]!.readAgentConversation.mock
+  const first = await reads.results.at(-1)!.value
+  expect(first.window.itemCount).toBe(200)
+  expect(first.window.navigation.older).toBeTruthy()
+  await render(1)
+  await h.wait(() => expect(timeline().getAttribute('data-native-record-count')).toBe('400'))
+  const before = reads.calls.length
+  await render(0)
+  await showSources()
+  await h.wait(() => expect(earlierButton()?.disabled).toBe(false))
+  expect(recordTotal()).toBe(200)
+  // The public reader can resume its own view. Resuming must not turn a page.
+  for (const [request] of reads.calls.slice(before)) {
+    expect(request.view).toBe(first.window.view)
+    expect(request.cursor).toBeUndefined()
+  }
+  const resumed = reads.calls.length
+  await act(async () => earlierButton().click())
+  await h.wait(() => expect(recordTotal()).toBe(240))
+  expect(reads.calls).toHaveLength(resumed + 1)
+  expect(reads.calls.at(-1)![0].cursor).toBeTruthy()
+  expect((await reads.results.at(-1)!.value).window.id).toBe(first.window.id)
+})
+
+it('turns exactly one page per explicit read after choosing another live source and returning', async () => {
+  const h = await fixture(2, 240)
+  const contexts = [0, 1].map(i => {
+    const id = `archived-${i}`, context = mountedArchive(recordedPort(h.client, id), i)
+    const original = agent(id), hostId = retained.hostId
+    const session = { ...original, hostId, control: { ...original.control, hostId } }
+    return { ...context, access: { ...context.access!, session } }
+  })
+  await dom.render(createElement(RecentFocusTimeline, { entries: [], contexts, currentContext: contexts[0],
+    currentSessionId: contexts[0]!.id, catalogue: catalogue([]), onSelect: vi.fn() }))
+  await showSources()
+  async function settled(total: number) {
+    await h.wait(() => {
+      expect(recordTotal()).toBe(total)
+      expect(earlierButton()?.disabled).toBe(false)
+    })
+  }
+  await settled(100)
+  await act(async () => earlierButton().click())
+  await settled(200)
+  for (const i of [1, 0]) {
+    await act(async () => {
+      selector().selectedIndex = i + 1
+      selector().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settled(i ? 100 : 200)
+  }
+  await act(async () => earlierButton().click())
+  await h.wait(() => expect(recordTotal()).toBe(240))
+})
 
 it('reserves an unconfirmed mounted address without borrowing the local archive', async () => {
   const observe = vi.spyOn(api.conversation, 'observeConversation').mockRejectedValue(Error('Wrong local target'))
