@@ -16,6 +16,7 @@ import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { workbenchRegionProjectionSlotId, type WorkbenchProjection } from '../src/renderer/src/lib/workbench-projection'
 import type { BrowserPresentationGeometry, BrowserPresentationOccurrence } from '../src/shared/contracts'
+import type { AppWindowTarget } from '@agentmux/core/control'
 import type { WorkbenchWindowDocument } from '../src/shared/workbench-windows'
 
 it('shows the original window in both Space and the selected Focus slot', async () => {
@@ -131,7 +132,7 @@ it.each(['tab', 'region', 'cross-display-tab', 'cross-display-region'] as const)
   const crossDisplay = kind.startsWith('cross-display')
   const reference = { displayWorkspaceId: crossDisplay ? 'window-display' : workspace.id, groupId: layout.groups[0]!.id, tabId: tab.id, regionId: tab.layout.activeRegionId }
   const windowKind = kind.endsWith('region') ? 'region' : 'tab'
-  const target = windowKind === 'tab' ? { kind: windowKind, displayWorkspaceId: reference.displayWorkspaceId, groupId: reference.groupId, tabId: reference.tabId } : { kind: windowKind, ...reference, regionId: surface.regionId }
+  const target: AppWindowTarget = windowKind === 'tab' ? { kind: windowKind, displayWorkspaceId: reference.displayWorkspaceId, groupId: reference.groupId, tabId: reference.tabId } : { kind: windowKind, ...reference, regionId: surface.regionId }
   const held = new Map<string, { occurrence: BrowserPresentationOccurrence; geometry: BrowserPresentationGeometry; window?: WorkbenchWindowDocument }>()
   let lease = 0
   const register = vi.spyOn(api.browser, 'registerPresentation').mockImplementation(async request => { const leaseId = 'window-lease-' + ++lease; held.set(leaseId, request); return { leaseId } })
