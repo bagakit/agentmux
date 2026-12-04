@@ -42,6 +42,19 @@ it('encloses complete member corners and the exact heading without a rectangular
   expect(path).not.toMatch(/NaN|Infinity/)
 })
 
+it('keeps both original ports on a long detour after filtering a distant cluster', async () => {
+  const from = member('from', 12000.51, 9000), to = member('to', 10500.51, 9000)
+  const blocker = member('blocker', (from.x + to.x) / 2, from.y)
+  const routes = await routeCollaborationLayout([from, blocker, to], [
+    { id: 'edge', kind: 'creation', source: from.id, target: to.id }
+  ])
+  expect(routes).toHaveLength(1)
+  const route = routes[0]!
+  expect(route.points[0]?.x).toBe(from.x)
+  expect(route.points.at(-1)?.x).toBe(to.x + to.width)
+  expect(route.points.some(point => point.y < blocker.y || point.y > blocker.y + blocker.height)).toBe(true)
+})
+
 it('joins visible overview points to the original directed route without moving its obstacle detour', () => {
   const source = member('from', 0, 0), target = member('to', 500, 200)
   const points = [{ x: 250, y: 20 }, { x: 310, y: 20 }, { x: 420, y: 240 }, { x: 500, y: 240 }]

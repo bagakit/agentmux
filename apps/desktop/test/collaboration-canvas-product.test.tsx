@@ -1261,7 +1261,7 @@ it('presents real adaptive membership with one geometry clock and reclaims a del
   } finally { signature.mockRestore(); clock.restore() }
 })
 
-it.each(['motion-off', 'gesture', 'new-structure'] as const)('lets a later %s supersede the original finite geometry transition without another reading intent', async intent => {
+it.each(['motion-off', 'gesture', 'filter', 'new-structure'] as const)('lets a later %s supersede the original finite geometry transition without another reading intent', async intent => {
   const { added, previous, target, reading, farthest, mark, camera } = await adaptiveScene(), clock = presentationClock()
   const gestureCamera = [camera[0] + 23, camera[1] + 17, 1] as const
   try {
@@ -1271,6 +1271,9 @@ it.each(['motion-off', 'gesture', 'new-structure'] as const)('lets a later %s su
     if (intent === 'motion-off') {
       const config = useAppStore.getState().config!
       await act(async () => useAppStore.setState({ config: { ...config, focus: { ...config.focus, mapMotion: 'off' } } }))
+      expect(renderedBox(farthest.id)).toEqual(after)
+    } else if (intent === 'filter') {
+      await dom.render(graph(added, null, []))
       expect(renderedBox(farthest.id)).toEqual(after)
     } else if (intent === 'gesture') {
       await act(async () => captured.moveStart!(new MouseEvent('mousedown'), { x: gestureCamera[0], y: gestureCamera[1], zoom: gestureCamera[2] }))
