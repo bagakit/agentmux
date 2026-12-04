@@ -10574,11 +10574,13 @@ export class AgentMuxClient {
 
   /** A Goal reads only the original Core approvals for its known input recipients. */
   async listAgentGoalApprovals(agentSessionId: string, goalId: string) {
-    const active = await this.store.readMetadata(agentSessionId)
+    const active = await this.readSessionObservationMetadata(agentSessionId)
     const retired = active ? null : await this.store.readRetiredAgentSession(agentSessionId)
-    if (!active && !retired) throw new AgentMuxError('The original approval Session is unavailable.', 'UNKNOWN_AGENT_SESSION')
-    const receipts = active?.interactionOperations ?? (retired?.recordDeletion ? undefined : retired?.interactionOperations) ?? {}
-    return Object.values(receipts).flatMap(receipt => {
+    const session = active ?? retired
+    if (!session) throw new AgentMuxError('The original approval Session is unavailable.', 'UNKNOWN_AGENT_SESSION')
+    assertMetadataIdentity(agentSessionId, session)
+    const receipts = retired?.recordDeletion ? undefined : session.interactionOperations
+    return Object.values(receipts ?? {}).flatMap(receipt => {
       const view = receipt.goalApproval?.goalId === goalId ? goalApprovalObservation(receipt) : undefined
       return view ? [view] : []
     })

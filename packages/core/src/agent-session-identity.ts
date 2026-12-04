@@ -7,7 +7,7 @@ import { agentHasActiveSubagents, subagentScopeMatches } from './agent-subagent-
 import { canonicalHookLifecycleEvent } from './agent-hook-event.js'
 import type { AgentHookReceipt, AgentMuxAgentSession, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentNativeSessionHandle } from './types.js'
 
-export function assertMetadataIdentity(agentSessionId: string, session: AgentMuxStoredAgentSession): void {
+export function assertMetadataIdentity(agentSessionId: string, session: Pick<AgentMuxStoredAgentSession, 'agentSessionId'>): void {
   if (session.agentSessionId !== agentSessionId) throw new AgentMuxError(
     'The original Session metadata belongs to another identity. Existing Runs are retained.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
 }
