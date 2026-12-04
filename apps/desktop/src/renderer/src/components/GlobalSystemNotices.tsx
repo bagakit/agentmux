@@ -3,6 +3,7 @@ import { getModalOverlayContainer, ModalAttachmentDismissal } from '@agentmux/cl
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { autoUpdate, computePosition, offset, shift, size } from '@floating-ui/dom'
+import { dequal } from 'dequal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { ACTIVITY_RETENTION_LIMIT, notificationEventIdentity, projectNotifications, useAppStore, type NotificationEvent, type NotificationEventObject } from '../store'
 import { useReadReceipts, useServiceNotices, type ServiceNoticeItem, serviceNoticeFingerprint } from '../lib/use-service-notices'
@@ -11,6 +12,8 @@ import { classifyServiceNotice, serviceNoticeToRender, serviceNoticeAriaLive } f
 import { NotificationGroup } from './NotificationGroup'
 import { groupNotifications, notificationCategories, notificationTimestamp, type NotificationCategory, type NotificationFilter, type NotificationSection, type NotificationSubject } from '../lib/notification-center'
 import { createSessionServiceNoticeSelector } from '../lib/session-service-notices'
+import { agentStatusRefreshAt } from '../lib/agent-status-decay'
+import { observeAgentSession } from '../lib/agent-observation'
 import { sessionPresentationReplacementPosition } from '../lib/session-presentation'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { runEndedByRuntimeRestart, sessionExitPresentation } from '../lib/session-recovery-banner'
@@ -98,28 +101,58 @@ function useBellPopoverPosition(open: boolean, document: ReturnType<typeof useWo
   }, [open, document])
 }
 
-/** Captured replies advance updatedAt without changing a notice or its subject.
- * A clock-expiry clone with identical fields must still refresh activity notices. */
-function createNoticeSessionsSelector() {
+/** A display-clock clone with identical fields still refreshes. Ended Run actions
+ * and timestamps consume status directly, outside the service notices. */
+function onlyNoticeClockOrStatusChanged(before: SessionSnapshot, current: SessionSnapshot): boolean {
+  const statusChanged = before.status !== current.status
+  if (!statusChanged && before.updatedAt === current.updatedAt) return false
+  if (statusChanged && runEndedByRuntimeRestart(current)) return false
+  const keys = Object.keys(before) as (keyof SessionSnapshot)[]
+  return keys.length === Object.keys(current).length && keys.every(key => key === 'updatedAt' || key === 'status' ||
+    Object.hasOwn(current, key) && Object.is(before[key], current[key]))
+}
+
+function createNoticeSessionsSelector(project: (session: SessionSnapshot, observed?: ReturnType<typeof observeAgentSession>) => ServiceNoticeItem[]) {
   let previous: WeakRef<SessionSnapshot[]> | undefined
-  let presented: SessionSnapshot[] | undefined
-  return ({ sessions }: { sessions: SessionSnapshot[] }) => {
+  let presented: { sessions: SessionSnapshot[] } | undefined
+  let rows: ServiceNoticeItem[][] | undefined
+  let projectedAt = 0, refreshAt = Infinity
+
+  // The clock and the row share one Core observation, including its child roster.
+  function read(session: SessionSnapshot, now: number) {
+    if (session.kind !== 'agent') return project(session)
+    const observed = observeAgentSession(session, now)
+    refreshAt = Math.min(refreshAt, agentStatusRefreshAt(session, now, observed))
+    return project(session, observed)
+  }
+
+  function select({ sessions }: { sessions: SessionSnapshot[] }) {
     const before = previous?.deref()
-    if (presented && before === sessions) return presented
+    const now = Date.now()
+    const fresh = projectedAt <= now && now < refreshAt
+    if (presented && before === sessions && (!rows || fresh)) return presented
     previous = new WeakRef(sessions)
-    if (presented && before) {
+    if (presented && rows && before && fresh) {
       const slot = sessionPresentationReplacementPosition(before, sessions)
-      if (slot !== undefined) {
-        const old = before[slot]!, current = sessions[slot]!
-        if (old.updatedAt !== current.updatedAt) {
-          const keys = Object.keys(old) as (keyof SessionSnapshot)[]
-          if (keys.length === Object.keys(current).length && keys.every(key => key === 'updatedAt' ||
-            Object.hasOwn(current, key) && Object.is(old[key], current[key]))) return presented
-        }
+      if (slot !== undefined && onlyNoticeClockOrStatusChanged(before[slot]!, sessions[slot]!)) {
+        const current = sessions[slot]!
+        if (before[slot]!.status === current.status) return presented
+        if (dequal(rows[slot], read(current, now))) return presented
       }
     }
-    return presented = sessions
+    rows = undefined
+    return presented = { sessions }
   }
+
+  // Collect the full inbox only on render, never once per batched Store publication.
+  function collect(snapshot: { sessions: SessionSnapshot[] }) {
+    if (snapshot !== presented) return snapshot.sessions.map(session => project(session))
+    projectedAt = Date.now()
+    refreshAt = Infinity
+    return rows = snapshot.sessions.map(session => read(session, projectedAt))
+  }
+
+  return { select, collect }
 }
 
 /** One window-level inbox. Reading a service notice never changes its owner's current facts. */
@@ -145,7 +178,6 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
   const inventories = useAppStore(state => state.hostExecutorInventories)
   const detectExecutors = useAppStore(state => state.detectExecutors)
   const settings = useContext(SettingsNavigation)
-  const sessions = useAppStore(useMemo(createNoticeSessionsSelector, []))
   const tabs = useAppStore((state) => state.tabs)
   const displacedIds = useAppStore((state) => state.displacedAgentSessionIds)
   const loading = useAppStore((state) => state.loading)
@@ -154,6 +186,25 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
   const sessionNoticeViews = useMemo(() => new WeakMap<ServiceNoticeItem, ServiceNoticeItem>(), [selectSession])
   const queues = useAppStore((state) => state.agentSteerQueues)
   const sending = useAppStore((state) => state.agentSteerInFlight)
+  const noticeSessions = useMemo(() => {
+    const unobservedHosts = new Set<string>(), disconnectedHosts = new Set<string>()
+    for (const warning of endpointWarnings ?? []) {
+      if (warning.observationOrigin !== undefined) unobservedHosts.add(warning.hostId)
+      if (warning.scope !== 'observation' && warning.availability !== 'connected') disconnectedHosts.add(warning.hostId)
+    }
+    return createNoticeSessionsSelector((session, observed) => {
+      const items = sessionServiceNotices(session, queues[session.id], sending[session.id],
+        runServiceProjection.read(session), !unobservedHosts.has(session.control.hostId), observed)
+      const disconnected = disconnectedHosts.has(session.hostId)
+      const dormant = dormantByRecoveryPolicy(session)
+      // The original work surface keeps notices and Resume for Sessions waiting under recovery policy.
+      return !disconnected && !dormant ? items : items.filter(item =>
+        (!disconnected || item.id !== 'connection') && (!dormant || DORMANT_AGENT_INPUT_NOTICES.has(item.id)))
+    })
+  }, [queues, sending, endpointWarnings, runServiceVersion, sessionServiceNotices])
+  const presentation = useAppStore(noticeSessions.select)
+  const { sessions } = presentation
+  const noticeRows = useMemo(() => noticeSessions.collect(presentation), [presentation, noticeSessions])
   const workbenchSaveWarning = useAppStore(state => state.workbenchSaveWarning)
   const retryWorkbenchSave = useAppStore(state => state.retryWorkbenchSave)
   const workbenchSaveWarningOwner = useAppStore(state => state.workbenchSaveWarningOwner)
@@ -249,29 +300,20 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
   const displacedKnown = !loading && displacedIds.every((sessionId) => sessions.some((session) => session.id === sessionId))
   const displacedInbox = useServiceNotices('global:displaced-agents', displaced, displacedKnown)
   const { sessionNotices, sessionOwners } = useMemo(() => {
-    const unobservedHosts = new Set<string>(), disconnectedHosts = new Set<string>()
-    for (const warning of endpointWarnings ?? []) {
-      if (warning.observationOrigin !== undefined) unobservedHosts.add(warning.hostId)
-      if (warning.scope !== 'observation' && warning.availability !== 'connected') disconnectedHosts.add(warning.hostId)
-    }
     const sessionOwners = new Map<string, (typeof sessions)[number]>()
-    const sessionNotices = sessions.flatMap(session => sessionServiceNotices(session, queues[session.id], sending[session.id],
-      runServiceProjection.read(session), !unobservedHosts.has(session.control.hostId))
-      .filter(item => item.id !== 'connection' || !disconnectedHosts.has(session.hostId))
-      // The original work surface keeps notices and Resume for Sessions waiting under recovery policy.
-      .filter(item => DORMANT_AGENT_INPUT_NOTICES.has(item.id) || !dormantByRecoveryPolicy(session))
-      .map(item => {
-        let view = sessionNoticeViews.get(item)
-        if (!view) {
-          view = { ...item, id: JSON.stringify([session.hostId, session.id, item.id]),
-            action: openSessionAction(session.label, session.id, selectSession) }
-          sessionNoticeViews.set(item, view)
-        }
-        sessionOwners.set(view.id, session)
-        return view
-      }))
+    const sessionNotices = noticeRows.flatMap((items, index) => items.map(item => {
+      const session = sessions[index]!
+      let view = sessionNoticeViews.get(item)
+      if (!view) {
+        view = { ...item, id: JSON.stringify([session.hostId, session.id, item.id]),
+          action: openSessionAction(session.label, session.id, selectSession) }
+        sessionNoticeViews.set(item, view)
+      }
+      sessionOwners.set(view.id, session)
+      return view
+    }))
     return { sessionNotices, sessionOwners }
-  }, [sessions, queues, sending, endpointWarnings, runServiceVersion, sessionServiceNotices, sessionNoticeViews, selectSession])
+  }, [sessions, noticeRows, sessionNoticeViews, selectSession])
   const sessionInbox = useServiceNotices('global:sessions', sessionNotices, !loading)
   const endedSessions = useMemo(() => sessions.filter((session): session is Extract<typeof sessions[number], { kind: 'agent' }> =>
     session.kind === 'agent' && runEndedByRuntimeRestart(session) && !dormantByRecoveryPolicy(session)), [sessions])

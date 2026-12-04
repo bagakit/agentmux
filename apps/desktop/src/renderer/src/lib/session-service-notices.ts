@@ -14,15 +14,15 @@ const NO_QUEUE: readonly AgentSteerQueueEntry[] = Object.freeze([])
 /** Presentation only: reuse an unchanged object's projection, never its input authority. */
 export function createSessionServiceNoticeSelector(): typeof sessionServiceNotices {
   const cache = new WeakMap<SessionSnapshot, { facts: readonly unknown[]; notices: ServiceNoticeItem[] }>()
-  return (session, queue = NO_QUEUE, sendingId, nativeService = session?.nativeService, observationAvailable = true) => {
+  return (session, queue = NO_QUEUE, sendingId, nativeService = session?.nativeService, observationAvailable = true, observed) => {
     if (!session) return sessionServiceNotices(session, queue, sendingId, nativeService, observationAvailable)
     // The original observation owner also depends on time. Crossing its freshness
     // boundary must invalidate a retained projection even without a new Session.
-    const reason = session.kind === 'agent' ? observeAgentSession(session, Date.now()).reason : undefined
-    const facts = [queue, sendingId, nativeService, observationAvailable, reason]
+    const observation = observed ?? (session.kind === 'agent' ? observeAgentSession(session, Date.now()) : undefined)
+    const facts = [queue, sendingId, nativeService, observationAvailable, observation?.reason]
     const known = cache.get(session)
     if (known && facts.every((fact, index) => fact === known.facts[index])) return known.notices
-    const notices = sessionServiceNotices(session, queue, sendingId, nativeService, observationAvailable)
+    const notices = sessionServiceNotices(session, queue, sendingId, nativeService, observationAvailable, observation)
     cache.set(session, { facts, notices })
     return notices
   }
@@ -31,7 +31,7 @@ export function createSessionServiceNoticeSelector(): typeof sessionServiceNotic
 /** Both inboxes project the same current owners; reading a notice never settles its cause. */
 export function sessionServiceNotices(session: SessionSnapshot | undefined, queue: readonly AgentSteerQueueEntry[] = [], sendingId?: string,
   nativeService = session?.nativeService,
-  observationAvailable = true): ServiceNoticeItem[] {
+  observationAvailable = true, observed?: ReturnType<typeof observeAgentSession>): ServiceNoticeItem[] {
   const notices: ServiceNoticeItem[] = []
   if (session) {
     const notice = serviceNoticeToRender(classifyServiceNotice(nativeSessionServiceOutcome(session, nativeService, observationAvailable), observationAvailable))
@@ -81,7 +81,7 @@ export function sessionServiceNotices(session: SessionSnapshot | undefined, queu
     } }
   })
   const identity = [session.hostId, session.id, session.control.run.runId]
-  const activityObservation = observeAgentSession(session, Date.now())
+  const activityObservation = observed ?? observeAgentSession(session, Date.now())
   const activityAvailable = observationAvailable && session.status.state !== 'disconnected'
   const activity = activityObservationPresentation(activityObservation, activityAvailable)
   if (activity) notices.push({ id: 'activity-observation', occurrence: JSON.stringify(identity),

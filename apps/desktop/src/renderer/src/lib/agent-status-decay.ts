@@ -99,16 +99,27 @@ export function decayStaleAgentStatuses(sessions: readonly SessionSnapshot[], no
   return refreshSessions(sessions, now)
 }
 
+function subjectRefreshDelay(subject: DecaySubject, now: number, observation = observeAgent(subject, now)) {
+  // A Run may already display neutral process state while its retained working
+  // evidence will still change the explanation from unconfirmed to stale.
+  const retained = observation.reason && subject.retainedStatus && msUntilSemanticStatusStale(subject.retainedStatus, now)
+  const children = subject.observeChildren ? workingSubagentRefreshDelay(subject.subagentSessions, now) : 0
+  return Math.min(msUntilSemanticStatusStale(subject.status, now) || Infinity, retained || Infinity,
+    agentActivityRemainingMs(observation, now) || Infinity, children || Infinity)
+}
+
+/** The window clock and a reader waiting for that clock share the same deadline. */
+export function agentStatusRefreshAt(session: AgentSnapshot, now: number, observation: ReturnType<typeof observeAgent>): number {
+  return now + subjectRefreshDelay(decaySubject(session), now, observation)
+}
+
 function planExpiry(subjects: readonly DecaySubject[], now: number) {
   let delay = Infinity
   const refreshAt = new Map<DecaySubject, number>()
   for (const subject of subjects) {
-    const status = msUntilSemanticStatusStale(subject.status, now)
-    const activity = agentActivityRemainingMs(observeAgent(subject, now), now)
-    const children = subject.observeChildren ? workingSubagentRefreshDelay(subject.subagentSessions, now) : 0
-    const refresh = Math.min(activity || Infinity, children || Infinity)
+    const refresh = subjectRefreshDelay(subject, now)
     if (refresh < Infinity) refreshAt.set(subject, now + refresh)
-    delay = Math.min(delay, status || Infinity, refresh)
+    delay = Math.min(delay, refresh)
   }
   return { delay: delay < Infinity ? Math.max(1, delay) : null, refreshAt }
 }
