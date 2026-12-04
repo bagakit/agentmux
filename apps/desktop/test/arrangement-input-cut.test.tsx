@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { continuousProgressRequestDigest } from '@agentmux/core/continuous-progress-scheduler'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { useScheduleOperation } from '../src/renderer/src/lib/schedule-controller'
@@ -36,10 +37,22 @@ it('retained pre-epoch calendar request is never freshened after reload',async()
  await dom.render(<Form/>);await act(async()=>{await operation.perform(request)})
  expect(reader).not.toHaveBeenCalled();expect(saved).toHaveBeenCalledExactlyOnceWith(request.params)
 })
-it.each(['current',undefined])('first progress UI gesture passes the frozen %s through original create IPC arguments',async epoch=>{
+it.each([
+ { epoch: 'current', receipt: 'original' },
+ { epoch: undefined, receipt: 'original' },
+ { epoch: 'current', receipt: 'transferred' },
+ { epoch: 'current', receipt: 'other request' }
+])('first progress UI gesture with $epoch checks the $receipt creation receipt',async ({ epoch, receipt })=>{
  vi.spyOn(api.continuousProgress,'list').mockResolvedValue([])
  const reader=vi.spyOn(api.sessions,'readInputEpoch').mockImplementation(async()=>{if(epoch===undefined)throw Error('unconfirmed');return epoch})
- const created=vi.spyOn(api.continuousProgress,'create').mockImplementation(async(t,intervalMs,prompt,_source,inputEpoch)=>({...t,intervalMs,prompt,...(inputEpoch===undefined?{}:{inputEpoch}),loopId:'new-progress',status:'active',nextCheckAt:1}))
+ const created = vi.spyOn(api.continuousProgress, 'create').mockImplementation(async input => ({
+   ...input.target, intervalMs: input.intervalMs, prompt: input.prompt, creationOperationId: input.operationId,
+   loopId: 'new-progress', status: 'active', nextCheckAt: 1,
+   creationRequestDigest: continuousProgressRequestDigest(receipt === 'other request' ? { ...input, inputEpoch: 'other' } : input),
+   ...(receipt === 'transferred'
+     ? { originalAutomationTarget: input.target, agentSessionId: 'successor', inputEpoch: 'successor-cut' }
+     : input.inputEpoch === undefined ? {} : { inputEpoch: input.inputEpoch })
+ }))
  await dom.render(<ContinuousProgressControl session={composerSession('recipient')} />)
  await vi.waitFor(()=>expect(api.continuousProgress.list).toHaveBeenCalled())
  await act(async()=>[...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent==='New automation')!.click())
@@ -50,7 +63,12 @@ it.each(['current',undefined])('first progress UI gesture passes the frozen %s t
  expect(button).toBeDefined();await act(async()=>button.click())
  await vi.waitFor(()=>expect(created).toHaveBeenCalledTimes(1))
  expect(reader).toHaveBeenCalledExactlyOnceWith('local')
- expect(created.mock.calls[0]![4]).toBe(epoch);expect(created.mock.calls[0]![2]).toBe('new explicit progress')
+ const [creation] = created.mock.calls[0]!
+ expect(creation.inputEpoch).toBe(epoch)
+ expect(creation.prompt).toBe('new explicit progress')
+ const pending = Object.values(useLauncherState.getState().drafts).flatMap(draft => draft.progressRequest ? [draft.progressRequest.input] : [])
+ expect(pending).toEqual(receipt === 'other request' ? [creation] : [])
+ expect(created).toHaveBeenCalledTimes(1)
 })
 
 it('a new schedule freezes its exact namespace before the original business request is first persisted', async () => {
