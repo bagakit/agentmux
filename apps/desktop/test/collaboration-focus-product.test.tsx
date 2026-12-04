@@ -8,8 +8,10 @@ import { installCollaborationCanvasGeometry } from './helpers/collaboration-canv
 import { installCollaborationLayoutLoopback, settleCollaborationCanvas } from './helpers/collaboration-layout-loopback'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { executionFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
+import { executionFocusPresentation, mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { focusMapPreset } from '../src/shared/focus-map-preferences'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -17,7 +19,11 @@ vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () =
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 
 const executionBindings = vi.hoisted(() => new Map<string, { hostId: string }>())
-vi.mock('../src/renderer/src/store', async importOriginal => ({ ...await importOriginal<typeof import('../src/renderer/src/store')>(), agentRegionExecution: (ref: { tabId: string; regionId: string }) => executionBindings.get(JSON.stringify([ref.tabId, ref.regionId])) ?? null }))
+vi.mock('../src/renderer/src/store', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/store')>()
+  return { ...actual, agentRegionExecution: (ref: Parameters<typeof actual.agentRegionExecution>[0]) =>
+    executionBindings.size ? executionBindings.get(JSON.stringify([ref.tabId, ref.regionId])) ?? null : actual.agentRegionExecution(ref) }
+})
 const activeSession = (id: string) => ({ ...composerSession(id), status: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now() } })
 const dom = composerDOM({ agentInformation: true }), workspace = composerConfig.workspaces[0]!, session = activeSession('graph-agent'), peer = activeSession('graph-peer'), isolated = activeSession('graph-isolated')
 const ref = { displayWorkspaceId: workspace.id, groupId: 'graph-group', tabId: 'graph-tab', regionId: 'graph-region' }
@@ -25,7 +31,9 @@ const peerRef = { ...ref, tabId: 'graph-peer-tab', regionId: 'graph-peer-region'
 const envelope = { messageId: 'graph-message', senderSessionId: session.control.agentSessionId, recipientSessionId: peer.control.agentSessionId, threadId: 'graph-thread', replyTo: null }
 function Fixture() {
   const state = useAppStore()
-  const presentation = executionFocusPresentation(state.agentFocus.execution, state.tabs, spatialCatalog(state, []), () => {})
+  const catalog = spatialCatalog(state, [])
+  const presentation = state.workbenchSpaceSelection ? mainFocusPresentation(state.workbenchSpaceSelection, state.tabs, catalog, () => {})
+    : executionFocusPresentation(state.agentFocus.execution, state.tabs, catalog, () => {})
   const [expanded, setExpanded] = useState(false)
   return <GlobalFocusSurface mapExpanded={expanded} onMapExpandedChange={setExpanded} visible={state.mainSurface === 'agents'} presentation={presentation} onSelectContext={open} />
 }
@@ -99,6 +107,47 @@ it('locates the exact Focus Agent in the shared map and keeps the complete world
   expect(graph().hidden).toBe(true)
   expect(useAppStore.getState()).toMatchObject({ focusView: 'list', mainSurface: 'agents' })
   expect(useAppStore.getState().agentComposerDrafts[session.id]).toBe('Original graph draft')
+})
+
+async function restoredPeer(kind: 'agent' | 'terminal') {
+  const alias = { ...peer, id: 'restored-peer' }
+  const tab = createWorkbenchTab(peerRef.tabId, { kind, phase: 'attached', regionId: peerRef.regionId, workspaceId: workspace.id, sessionId: alias.id })
+  useAppStore.setState(state => ({ sessions: [session, alias], tabs: { ...state.tabs, [tab.id]: tab }, agentNames: { ...state.agentNames, [alias.id]: 'Restored peer' } }))
+  executionBindings.clear()
+  const original = desktopSpatialGraph(useAppStore.getState(), [])
+  vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: original })
+  await initializeSpatialControlFixture()
+  return alias
+}
+
+it.each(['agent', 'terminal'] as const)('selects the original %s occurrence by presentation alias and verified control', async kind => {
+  const alias = await restoredPeer(kind)
+  await dom.render(createElement(Fixture))
+  await click('Locate Agent in map')
+  await settleCollaborationCanvas(() => expect(mapCard(alias.id)).toBeTruthy())
+  const drafts = useAppStore.getState().agentComposerDrafts
+  await act(async () => mapCard(alias.id)!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith(alias.id, peerRef)
+  expect(displayedTab()).toBe(peerRef.tabId)
+  expect(useAppStore.getState()).toMatchObject({ focusView: 'map', agentFocus: { execution: { sessionId: alias.id, reference: peerRef } },
+    workbenchSpaceSelection: { tabId: peerRef.tabId, regionId: peerRef.regionId } })
+  await act(async () => useAppStore.getState().locateSpaceInCollaborationMap())
+  expect(useAppStore.getState().collaborationMapTarget).toMatchObject({ kind: 'focus', subject: { hostId: alias.hostId, agentSessionId: peer.control.agentSessionId } })
+  expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+})
+
+it('keeps the current workface when a Terminal belongs to a different Run', async () => {
+  const alias = await restoredPeer('terminal')
+  const replacement = { ...alias, control: { ...alias.control, run: { runId: 'replacement-run' } } }
+  useAppStore.setState({ sessions: [session, replacement] })
+  await dom.render(createElement(Fixture))
+  await click('Locate Agent in map')
+  await settleCollaborationCanvas(() => expect(mapCard(alias.id)).toBeTruthy())
+  await act(async () => mapCard(alias.id)!.click())
+  expect(open).not.toHaveBeenCalled()
+  expect(displayedTab()).toBe(ref.tabId)
+  expect(reading().querySelector('[aria-label="Original workface locations"]')).toBeTruthy()
+  expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(session.id)
 })
 
 it('selects a compact mark before its card exists and reads only that Agent without clearing the filter', async () => {

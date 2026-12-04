@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 import shared from '../scripts/fixtures/agent-information-card/vitest.owning.config.mts'
 export const collaborationProductMutations = [
+  { name: 'map-assumes-canonical-display', file: 'lib/collaboration-workface.ts', before: 'surface.sessionId !== context.id', after: 'surface.sessionId !== context.control.agentSessionId', assertion: 'selects the original agent occurrence by presentation alias and verified control' },
+  { name: 'map-ignores-terminal-run', file: 'lib/focus-context-identity.ts', before: 'expectedRunId: control.run.runId', after: "expectedRunId: 'wrong-run'", assertion: 'selects the original terminal occurrence by presentation alias and verified control' },
   { name: 'projected-activity-scope', file: 'components/AgentCollaborationMap.tsx', before: 'new Set([...agents.values()].flatMap(agent => agent.subject ?', after: 'new Set([...catalog.agents.values()].flatMap(agent => agent.subject ?', assertion: 'shows live activity between original referenced Agents outside the catalogue without extending history demand' },
   { name: 'keyboard-locate', file: 'components/GlobalFocusSurface.tsx', before: 'setMapLocate({ agentId, token: {} })', after: 'void agentId', assertion: 'uses keyboard search to explicitly locate an Agent and discloses sources without losing the selection' },
   { name: 'collapse-right-on-map', file: 'components/GlobalFocusSurface.tsx', before: 'aria-label="Focus workspace" hidden={mapExpanded} inert={mapExpanded}', after: 'aria-label="Focus workspace" hidden={mapMode} inert={mapMode}', assertion: 'switches Cards, List and Map in one addressing control and restores the same workface' },
