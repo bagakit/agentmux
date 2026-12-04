@@ -13,7 +13,7 @@ const mutations: Record<string, { path: string; replacements: [string, string][]
   'author-gates-saved-read': { path: 'packages/core/dist/client.js', replacements: [["if (retained && admissionIntent.kind !== 'exact-condition') {", "if (false && retained && admissionIntent.kind !== 'exact-condition') {"]] },
   'borrow-current-environment': { path: 'packages/core/dist/client.js', replacements: [['if (!sameRun(recipient.run, expectedRun) && !recovered)', 'if (false)']] },
   'action-source-cas-lost': { path: 'packages/connectors/dist/durable-ingress.js', replacements: [['if (prior) {', 'if (false) {']] },
-  'wake-retries-not-applied': { path: 'packages/core/dist/client.js', replacements: [["if (input.scope === 'wake-only' && (refused || saved.control.state === 'stopped-before-dispatch'))", "if (false)"]] },
+  'wake-retries-not-applied': { path: 'packages/core/dist/client.js', replacements: [["(refused || saved.control.state === 'stopped-before-dispatch')", "saved.control.state === 'stopped-before-dispatch'"]] },
   'adopt-current-ref': { path: 'packages/connectors/dist/durable-ingress.js', replacements: [['inputRef: { key: inspection.inputReceipt.key, waitGeneration: 1 }', 'inputRef: inspection.inputReceipt.ref']] },
   'public-source-replaced': { path: 'packages/core/dist/public-rpc-service.js', replacements: [["owner.ingress.rejoin(parseConnectionParams(method, params),", "owner.ingress.rejoin({ ...parseConnectionParams(method, params), source: (await owner.ingress.inspect({ ingressId: params.ingressId })).rejoinSource },"]] },
   'deny-managed-recipient': { path: 'packages/core/dist/public-rpc-service.js', replacements: [["if (caller && method === 'connection.ingress.rejoin') {", 'if (false) {']] },

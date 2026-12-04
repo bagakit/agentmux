@@ -15,8 +15,8 @@ export default defineConfig({ root, cacheDir: resolve(root, '.local/channel-curr
     if (path === 'packages/core/src/client.ts' && mutation === 'recipient-denied') replace('if (!recipientContinuation) await this.assertInputWaitingAuthor(original, caller)', 'await this.assertInputWaitingAuthor(original, caller)')
     if (path === 'packages/core/src/agent-global-message-queue.ts' && mutation === 'recipient-reenables-stopped') replace("if (mode === 'recipient-continue') throw", 'if (false) throw')
     if (path === 'packages/core/src/client.ts' && mutation === 'recipient-adopts-generation') {
-      replace("if (isDeepStrictEqual(saved.control.ref, ref) && saved.control.state === 'enabled'", "if (saved.control.state === 'enabled'")
-      replace('context = { ref, input, producer,', 'context = { ref: saved.control.ref, input, producer,')
+      replace('if (isDeepStrictEqual(saved.control.ref, ref) && (saved.control.state', 'if ((saved.control.state')
+      replace('context: InputWaitingContext = { ref, input,', 'context: InputWaitingContext = { ref: saved.control.ref, input,')
     }
     const sha = (value: string) => createHash('sha256').update(value).digest('hex')
     if (process.env.AGENTMUX_TEST_RECIPIENT_LOADED) appendFileSync(process.env.AGENTMUX_TEST_RECIPIENT_LOADED, JSON.stringify({ path, originalSHA256: sha(original), sha256: sha(served), ...(served === original ? {} : { mutation }) }) + '\n')

@@ -6,12 +6,12 @@ import base from './vitest.input-mailbox.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.AGENTMUX_INPUT_RETRY_MUTATION
 const edits: Record<string, { path: string; before: string; after: string }> = {
-  'deny-recipient-retry': { path: 'packages/core/src/client.ts', before: "if ((prior || saved.control.state === 'dispatch-authorized') && !refused)", after: "if ((prior || saved.control.state === 'dispatch-authorized') && (!refused || recipientContinuation))" },
+  'deny-recipient-retry': { path: 'packages/core/src/client.ts', before: '&& !continueGate) && !refused)', after: '&& !continueGate) && (!refused || recipientContinuation))' },
   'retry-unknown': { path: 'packages/core/src/client.ts', before: "const refused = prior && agentInputSubmissionStatus(saved.control, prior) === 'not-applied'", after: "const refused = prior && agentInputSubmissionStatus(saved.control, prior) !== 'waiting'" },
   'skip-predecessor-cas': { path: 'packages/core/src/agent-global-message-queue.ts', before: 'if (!await confirmNotApplied(previousKey, previousGateId))', after: 'if (false)' },
   'reuse-transport-identity': { path: 'packages/core/src/client.ts', before: 'operationId: agentPromptInputId(deliveryKey), expectedRun: deliveryKey.expectedRun', after: 'operationId: agentPromptInputId(key), expectedRun: deliveryKey.expectedRun' },
-  'skip-authority': { path: 'packages/core/src/client.ts', before: "if (envelope.sender.kind === 'external') authority = await this.externalMessageAuthority(envelope, context, intent.admissionIntent)", after: "if (envelope.sender.kind === 'external') authority = { externalAuthor: envelope.sender, assertCurrent: async () => {} }" },
-  'deny-external-resume': { path: 'packages/core/src/client.ts', before: 'Boolean(recipientContinuation || authority?.externalAuthor)', after: 'Boolean(recipientContinuation)' }
+  'skip-authority': { path: 'packages/core/src/client.ts', before: 'authority = await this.externalMessageAuthority(envelope, context, intent.admissionIntent)', after: 'authority = { externalAuthor: envelope.sender, assertCurrent: async () => {} }' },
+  'deny-external-resume': { path: 'packages/core/src/client.ts', before: 'recipientContinuation || authority?.externalAuthor', after: 'recipientContinuation' }
 }
 if (mutation && !edits[mutation]) throw new Error('Unknown controlled input retry mutation: ' + mutation)
 export default defineConfig({ ...base, cacheDir: resolve(root, '.cache/controlled-input-retry', mutation ?? 'positive'),
