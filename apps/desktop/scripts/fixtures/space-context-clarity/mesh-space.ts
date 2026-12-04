@@ -24,8 +24,8 @@ export function installMeshSpaceObservation() {
     scope: { space: { spaceId: reference.spaceId, name: resource.name, kind: 'folder', hostId: 'local', directoryPath: resource.path, projectId: null },
       zones: [{ zoneId, workspaceId, kind: 'directory', hostId: 'local', directoryPath: resource.path, branch: null }],
       bindings: [{ spaceId: reference.spaceId, zoneId }],
-      tabs: [{ tabId: 'studio-tab', zoneId, workspaceId, name: 'Original Studio Tab', regionIds: ['original-studio-launcher'] }],
-      regions: [{ regionId: 'original-studio-launcher', tabId: 'studio-tab', kind: 'launcher', agentSessionId: null, runId: null }] } }
+      tabs: [{ tabId: 'studio-tab', zoneId, workspaceId, regionIds: ['original-studio-region'] }],
+      regions: [{ regionId: 'original-studio-region', tabId: 'studio-tab', kind: 'agent', agentSessionId: 'studio-agent', runId: 'studio-run', execution: { hostId: 'local', cwd: resource.path } }] } }
   const gateway = 'd'.repeat(64)
   let disconnected = false, firstRead = true
   api.mesh.call = async (method, params) => method === 'mesh.networks' ? { owner, networks: (firstRead ? [domain] : [domain, 'studio-mesh']).map(domain => ({ domain, mode: 'signed', apply: { state: 'active' } })) } as never : {
@@ -51,6 +51,24 @@ export function installMeshSpaceObservation() {
     throw new Error('Live operation is outside the visual capture: ' + method)
   }
   api.spaceMounts.watch = async () => ({ initial: snapshot as never, dispose() {} })
-  api.spaceMounts.sessions = async () => ({ initial: { reference, source: snapshot.source, revision: snapshot.revision }, dispose() {} })
+  api.spaceMounts.sessions = async (_, listener) => {
+    const initial = { reference, source: snapshot.source, revision: snapshot.revision }
+    listener({ type: 'observation', observation: { ...initial, type: 'member',
+      member: { hostId: 'local', runtimeId: reference.runtimeId, agentSessionId: 'studio-agent' },
+      state: { status: 'missing', authority: snapshot.source } } } as never)
+    return { initial, dispose() {} }
+  }
+  api.spaceMounts.member = async () => { throw new Error('Session was not returned by the original owner.') }
+  const root = { workspaceId, workspacePath: resource.path, hostId: 'local', zoneId, zonePath: resource.path, path: '.' }
+  const resolve = api.sourceFiles.resolve
+  api.sourceFiles.resolve = async (target, selection) => target.hostId === hostId
+    ? { status: 'located', locator: { mount: { hostId, reference, zoneId, workspaceId }, resource: root } } as never
+    : resolve(target, selection)
+  api.sourceFiles.watch = async () => ({ initial: {}, start: async () => {}, dispose() {} }) as never
+  api.sourceFiles.call = async (_, method) => {
+    if (method !== 'file.list') throw Error('This capture only lists original entries.')
+    return { carrierCurrent: true, result: { resource: root, result: { status: 'directory-listed', complete: true, omitted: 'none', partialReason: null,
+      entries: ['assets', 'src', 'README.md', 'studio.json'].map(name => ({ name, path: name, isDirectory: !name.includes('.'), isSymlink: false })) } } } as never
+  }
   Object.assign(window, { disconnectMeshDevice: () => { disconnected = true }, readMeshSpaceSelection: () => useAppStore.getState().workbenchSpaceSelection })
 }

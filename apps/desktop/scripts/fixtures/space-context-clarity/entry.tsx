@@ -6,6 +6,7 @@ import { parseTopicParams, parseTopicResult, sameTopicKnowledgeResource, type To
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { SurfaceToolDock } from '../../../src/renderer/src/components/SurfaceToolDock'
 import { WorkspaceSidebar } from '../../../src/renderer/src/components/WorkspaceSidebar'
+import { useWorkspaceResource } from '../../../src/renderer/src/hooks/useWorkspaceResource'
 import { WorkspaceWorkbench } from '../../../src/renderer/src/components/WorkspaceWorkbench'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { WindowOverlayHost } from '../../../src/renderer/src/components/WindowOverlayHost'
@@ -223,8 +224,11 @@ if (location.search === '?mesh-space') installMeshSpaceObservation()
 function Scene() {
   const workspace = useAppStore(state => state.config?.workspaces.find(value => value.id === state.activeWorkspaceId))
   const mountedWorkspaceId = useAppStore(state => state.workbenchSpaceSelection?.sourceRuntimeId ? state.activeWorkspaceId : null)
-  return <DesktopClientUiProvider><div className="capture-host"><WorkspaceSidebar /><div className="capture-dock">{location.search === '?mesh-space' && mountedWorkspaceId
-    ? <WorkspaceWorkbench workspaceId={mountedWorkspaceId} visible /> : <SurfaceToolDock workspace={workspace} />}</div></div><WindowOverlayHost /></DesktopClientUiProvider>
+  const mounted = useWorkspaceResource(mountedWorkspaceId)
+  return <DesktopClientUiProvider><div className="capture-host">
+<WorkspaceSidebar /><div className="capture-dock">{location.search === '?mesh-space' && mountedWorkspaceId
+    ? <div style={{ display: 'grid', gridTemplateColumns: '264px minmax(0, 1fr)', height: '100%' }}>
+      <SurfaceToolDock workspace={mounted} /><div style={{ minWidth: 0 }}><WorkspaceWorkbench workspaceId={mountedWorkspaceId} visible /></div></div> : <SurfaceToolDock workspace={workspace} />}</div></div><WindowOverlayHost /></DesktopClientUiProvider>
 }
 createRoot(document.getElementById('root')!).render(<Scene />)
 Object.assign(window, { spaceContextFixture: {

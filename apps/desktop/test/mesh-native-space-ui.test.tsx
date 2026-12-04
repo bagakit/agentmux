@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { installFileTreeGeometry } from './helpers/file-tree-geometry'
+import { ProjectFilesTool } from '../src/renderer/src/components/ProjectFilesTool'
+import { originalSpaceWorkspace } from '../src/renderer/src/lib/original-space-navigation'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -273,7 +276,7 @@ it('rechecks topology once after a lost relay and reopens only the original path
   expect(dom.container.textContent).toContain('No folder Spaces')
 })
 
-it('offers an explicit Space index on directory rejection and resolves only confirmed bindings of the selected Space', async () => {
+it('loads the Space index on directory rejection and resolves only confirmed bindings of the selected Space', async () => {
   const mesh = observeSelectedMesh(() => true)
   const before = useAppStore.getState().workbenchSpaceSelection
   let bindings = false
@@ -290,9 +293,9 @@ it('offers an explicit Space index on directory rejection and resolves only conf
   await dom.render(<WorkspaceSidebar />)
   await dom.click('.mesh-space-device .space-section-label')
   expect(dom.container.textContent).toContain('Directory field not accepted')
-  expect(mount).toHaveBeenCalledTimes(1)
+  expect(dom.container.textContent).not.toContain('Read failed')
+  expect(dom.container.querySelector('.mesh-space-folders .mesh-space-status summary')?.textContent).toBe('Space list details')
   const folder = '.mesh-space-folders .project-rail-row'
-  await dom.click(folder)
   expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([['meshFolders', { hostId }], ['meshSpaceIndex', { hostId }]])
   expect(dom.container.querySelector(folder)?.textContent).toContain(resource.name)
   await dom.click(folder)
@@ -316,4 +319,54 @@ it('never treats a permission denial or an error string as a rejected directory 
   expect(dom.container.textContent).toContain('INVALID_CONTROL_REQUEST')
   expect(mount).toHaveBeenCalledTimes(1)
   expect(mesh).toHaveBeenCalledTimes(2)
+})
+
+it('keeps Files on the selected original binding after a relay retry and a rejected catalogue parameter', async () => {
+  observeSelectedMesh(() => true)
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockRejectedValueOnce(Object.assign(new Error('Connection closed'), { code: 'CONTROL_UNAVAILABLE' }))
+    .mockImplementation(async method => {
+      if (method === 'meshFolders') throw Object.assign(new Error('Unsupported directory'), { code: 'INVALID_CONTROL_REQUEST' })
+      if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { name: resource.name, path: resource.path } }] as never
+      if (method === 'snapshot') return { ...snapshot, scope: { ...snapshot.scope,
+        zones: [...snapshot.scope.zones, { ...snapshot.scope.zones[0], zoneId: 'side-zone', workspaceId: 'side-project', directoryPath: '/side' }],
+        bindings: [...snapshot.scope.bindings, { spaceId: reference.spaceId, zoneId: 'side-zone' }],
+        tabs: [...snapshot.scope.tabs, { tabId: 'side-tab', zoneId: 'side-zone', workspaceId: 'side-project', name: 'Side project', regionIds: ['side-region'] }],
+        regions: [...snapshot.scope.regions, { tabId: 'side-tab', regionId: 'side-region', kind: 'launcher', agentSessionId: null, runId: null }]
+      } } as never
+      throw Error(method)
+    })
+  const current = { hostId, reference, workspaceId, zoneId }
+  const directory = { hostId: 'local', workspaceId, zoneId, workspacePath: resource.path, zonePath: resource.path, path: '.' }
+  installFileTreeGeometry()
+  vi.spyOn(api.sourceFiles, 'watch').mockResolvedValue({ initial: {}, start: async () => {}, dispose: () => {} } as never)
+  const resolve = vi.spyOn(api.sourceFiles, 'resolve').mockResolvedValue({ status: 'located', locator: { mount: current, resource: directory } } as never)
+  const files = vi.spyOn(api.sourceFiles, 'call').mockImplementation(async (source, method) => {
+    if (method !== 'file.list') throw Error(method)
+    return { carrierCurrent: true, result: { resource: directory, result: { status: 'directory-listed', complete: true, omitted: 'none', partialReason: null,
+      entries: [{ name: 'from-original.md', path: 'from-original.md', isDirectory: false, isSymlink: false }] } } } as never
+  })
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-space-device .space-section-label')
+  await dom.click('.mesh-space-notice button')
+  expect(mount.mock.calls.map(([method]) => method)).toEqual(['meshFolders', 'meshFolders', 'meshSpaceIndex'])
+  expect(dom.container.textContent).not.toContain('Read failed')
+  await dom.click('.mesh-space-folders .project-rail-row')
+  await dom.click('.mesh-space-folders .project-rail-row[title="/workspace/example/work"]')
+  const state = useAppStore.getState()
+  const workspace = originalSpaceWorkspace(state, state.activeWorkspaceId)!
+  expect(workspace.hostId).toBe(hostId)
+  await dom.render(<ProjectFilesTool workspace={workspace} visible actions={null} />)
+  expect(dom.container.textContent).not.toContain('Selected directory is unconfirmed')
+  expect(dom.container.textContent).not.toContain(hostId)
+  expect(dom.container.querySelector('[data-zone-id="original-zone"]')?.getAttribute('aria-pressed')).toBe('true')
+  expect(resolve.mock.calls[0]?.[0]).toEqual({ hostId, reference })
+  await vi.waitFor(() => expect(files).toHaveBeenCalled())
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('from-original.md'))
+  expect(files.mock.calls[0]?.slice(0, 2)).toEqual([{ hostId, reference }, 'file.list'])
+  expect(files.mock.calls[0]?.[2]).toMatchObject({ zoneId, expectedResource: { workspaceId, workspacePath: resource.path } })
+  await dom.click('[data-zone-id="side-zone"]')
+  const after = useAppStore.getState()
+  expect(after.workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, zoneId: 'side-zone' })
+  expect(Object.values(after.tabs)).toContainEqual(expect.objectContaining({ name: 'Side project', workspaceId: after.activeWorkspaceId }))
+  expect(after.layouts[state.activeWorkspaceId!]).toEqual(state.layouts[state.activeWorkspaceId!])
 })
