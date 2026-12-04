@@ -452,6 +452,93 @@ it('finishes a fragmented changes response when its first page beats the pending
   } finally { vi.useRealTimers(); first.release(); rest.release() }
 })
 
+it.each(['before reply', 'during continuation', 'after continuation commit'])('samples the installation gap when the physical subscription opens %s', async order => {
+  const { f, idle, parked } = await parkedReader()
+  await f.appendNative('parked-original')
+  const delayedReceipt = order === 'after continuation commit' ? gate() : null
+  if (delayedReceipt) {
+    const { agentSessionId } = f.ref
+    await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+      id: 'committed', agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
+      content: 'Already committed.', status: 'complete', createdAt: 2, updatedAt: 2 } })
+  }
+  const entering = gate(), install = gate(), deliver = gate(), slow = gate()
+  const provider = f.client.providers.get('claude'), watch = provider.observeSessionHistory!.bind(provider)
+  const peer = f.store[readCapturedProcessHistory].bind(f.store)
+  const peerReads: AbortSignal[] = []
+  let sampled = false
+  vi.spyOn(provider, 'observeSessionHistory').mockImplementationOnce(async context => {
+    entering.release(); await install.promise
+    return watch(context)
+  })
+  vi.spyOn(f.store, readCapturedProcessHistory).mockImplementation(async (...args) => {
+    if (args[1]?.afterSequence !== undefined) { peerReads.push(args[3]!); await slow.promise }
+    return peer(...args)
+  })
+  const read = f.client.readConversationChanges.bind(f.client)
+  const replay = vi.spyOn(f.client, 'readAgentConversation')
+  let committed: Awaited<ReturnType<typeof read>> | undefined
+  const changes = vi.spyOn(f.client, 'readConversationChanges').mockImplementation(async (...args) => {
+    await entering.promise
+    const page = await read(...args)
+    if (args[0].refreshSources && !sampled) { sampled = true; await deliver.promise }
+    else if (delayedReceipt && sampled && !committed) { committed = page; await delayedReceipt.promise }
+    return page
+  })
+  try {
+    await f.render()
+    await until(() => sampled)
+    expect(f.view().inspect().watch.bound).toBe(false)
+    expect(f.host.textContent).toContain('parked-original')
+    if (order !== 'before reply') {
+      deliver.release()
+      await until(() => changes.mock.calls.length >= 3)
+      if (delayedReceipt) {
+        slow.release()
+        await until(() => Boolean(committed))
+        expect(committed!.window.revision).toBeGreaterThan(f.view().snapshot!.window.revision)
+      }
+      expect(f.view().inspect().inFlight).toBe(true)
+      expect(changes.mock.calls[2]![1]?.signal?.aborted).toBe(false)
+    }
+    await f.appendNative('before-subscription')
+    install.release()
+    await until(() => f.view().inspect().watch.bound)
+    if (order === 'before reply') expect(changes).toHaveBeenCalledTimes(2)
+    deliver.release()
+    if (delayedReceipt) {
+      await until(idle)
+      expect(f.host.textContent).toContain('Already committed.')
+      expect(f.host.textContent).toContain('before-subscription')
+      await expect(changes.mock.results[3]!.value).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+      expect(changes.mock.calls[4]![0]).toMatchObject({ checkpoint: committed!.window.checkpoint, refreshSources: true })
+      await act(async () => { delayedReceipt.release(); await changes.mock.results[2]!.value })
+    } else {
+      await until(() => Boolean(f.host.textContent?.includes('before-subscription')))
+      expect(peerReads.filter(signal => !signal.aborted)).toHaveLength(1)
+    }
+    if (order !== 'before reply') expect(changes.mock.calls[2]![1]?.signal?.aborted).toBe(true)
+    slow.release()
+    await until(idle)
+    expect(f.view().inspect().watch.invalidations).toBe(0)
+    expect(f.view().snapshot!.window.id).toBe(parked.window.id)
+    expect(f.view().reading!.historyPage!.items.map(item => item.id)).toContain('before-subscription')
+    expect(f.host.textContent).toContain('before-subscription')
+    expect(f.view().error).toBeNull()
+    expect(replay).toHaveBeenCalledTimes(delayedReceipt ? 1 : 0)
+    expect(peerReads).toHaveLength(2)
+    const refreshes = changes.mock.calls.map(([input]) => input.refreshSources)
+    if (delayedReceipt) {
+      expect(f.view().reading!.captured.items.map(item => item.id)).toEqual(['committed'])
+      const refreshed = await changes.mock.results[4]!.value
+      expect(refreshes).toEqual([undefined, true, undefined, true, true, ...(refreshed.more ? [undefined] : [])])
+    } else {
+      expect(refreshes).toEqual(order === 'before reply' ?
+        [undefined, true, true, undefined] : [undefined, true, undefined, true, undefined])
+    }
+  } finally { entering.release(); install.release(); deliver.release(); slow.release(); delayedReceipt?.release() }
+})
+
 it.each(['cancelling a held location', 'superseding a pending watch with a failed selection'] as const)('resumes an interrupted change on the original view after %s', async interruption => {
   const f = await fixture(); await f.render()
   await until(() => {
