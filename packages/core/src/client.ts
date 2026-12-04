@@ -8808,7 +8808,7 @@ export class AgentMuxClient {
     return await this.withSessionRecordRead(saved.intent.key.agentSessionId, async () => {
       if (caller) {
         if (caller.agentSessionId === saved.intent.key.agentSessionId) await this.authorizeAgentCaller(caller.capability, caller.agentSessionId)
-        else await this.assertInputWaitingAuthor(saved.intent, caller)
+        else await this.assertInputWaitingAuthor(await this.inputWaitingMessage(saved.intent), caller)
       }
       const receipt = await this.readInputAdmission(saved, persistence, restorationHeld)
       if ('key' in selector && selector.inspectNativeAdoption === true &&
@@ -9068,13 +9068,18 @@ export class AgentMuxClient {
       evidence: { source: 'agentmux', observedAt: Date.now(), run: key.expectedRun } })
   }
 
-  private async assertInputWaitingAuthor(intent: AgentInputJournalIntent, caller?: { agentSessionId: string; capability: string }): Promise<void> {
-    if (intent.source.kind === 'prompt') {
+  private async inputWaitingMessage(intent: AgentInputJournalIntent): Promise<DurableAgentMuxMessage | undefined> {
+    if (intent.source.kind === 'prompt') return
+    const original = await this.messageQueue.readByOperationId(intent.source.originalControlOperationId)
+    if (!original || original.envelope.messageId !== intent.source.messageId) throw new AgentMuxError('Original input author is unconfirmed.', 'AGENT_INPUT_NOT_FOUND')
+    return original
+  }
+
+  private async assertInputWaitingAuthor(original: DurableAgentMuxMessage | undefined, caller?: { agentSessionId: string; capability: string }): Promise<void> {
+    if (!original) {
       if (caller) throw new AgentMuxError('An Agent cannot take ownership of a local prompt producer.', 'MESSAGE_SENDER_MISMATCH')
       return
     }
-    const original = await this.messageQueue.readByOperationId(intent.source.originalControlOperationId)
-    if (!original || original.envelope.messageId !== intent.source.messageId) throw new AgentMuxError('Original input author is unconfirmed.', 'AGENT_INPUT_NOT_FOUND')
     const sender = original.envelope.sender
     if (sender.kind === 'human') {
       if (caller) throw new AgentMuxError('An Agent cannot acquire the local original input author.', 'MESSAGE_SENDER_MISMATCH')
@@ -9095,11 +9100,12 @@ export class AgentMuxClient {
   }
 
   async stopAgentInputWaiting(input: { ref: AgentInputWaitRef; cancelOperationId: string; caller?: { agentSessionId: string; capability: string } }): Promise<AgentInputWaitStopReceipt> {
+    const caller = input.caller && { ...input.caller }
     const ref = validateAgentInputWaitRef(input.ref), saved = await this.messageQueue.inspectInput({ key: ref.key })
     if (!saved) throw new AgentMuxError('The original input has no controlled waiting contract.', 'AGENT_INPUT_NOT_FOUND')
     // A trusted local SDK/Host may stop observation without impersonating its
     // Agent author. Managed callers still prove the original author capability.
-    if (input.caller) await this.assertInputWaitingAuthor(saved.intent, input.caller)
+    if (caller) await this.assertInputWaitingAuthor(await this.inputWaitingMessage(saved.intent), caller)
     const admission = await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control))
     const status = agentInputSubmissionStatus(saved.control, admission)
     const settled = status === 'admitted' || status === 'terminal-confirmed' || status === 'launch-carried' || status === 'not-applied'
@@ -9115,9 +9121,8 @@ export class AgentMuxClient {
   }
 
   /** Continue an original external request as its recipient, never as its author. */
-  private async inputRecipientContinuation(intent: AgentInputJournalIntent, caller?: { agentSessionId: string; capability: string }): Promise<(() => Promise<void>) | undefined> {
+  private async inputRecipientContinuation(intent: AgentInputJournalIntent, original: DurableAgentMuxMessage | undefined, caller?: { agentSessionId: string; capability: string }): Promise<(() => Promise<void>) | undefined> {
     if (!caller || intent.source.kind !== 'message' || caller.agentSessionId !== intent.key.agentSessionId) return undefined
-    const original = await this.messageQueue.readByOperationId(intent.source.originalControlOperationId)
     if (original?.envelope.sender.kind !== 'external') return undefined
     const envelope = original.envelope
     if (intent.key.kind !== 'message' || envelope.messageId !== intent.key.messageId || envelope.messageId !== intent.source.messageId ||
@@ -9144,21 +9149,25 @@ export class AgentMuxClient {
 
   async rejoinAgentInputWaiting(input: { ref: AgentInputWaitRef; scope?: 'wake-only'; caller?: { agentSessionId: string; capability: string } }, context?: AgentInputCallContext): Promise<AgentInputSubmissionReceipt> {
     context?.requestSignal?.throwIfAborted()
-    if (input.scope !== undefined && input.scope !== 'wake-only') throw new AgentMuxError('Unknown original input continuation scope.', 'INVALID_AGENT_INPUT_CONTROL')
+    const { scope } = input
+    if (scope !== undefined && scope !== 'wake-only') throw new AgentMuxError('Unknown original input continuation scope.', 'INVALID_AGENT_INPUT_CONTROL')
+    const caller = input.caller && { ...input.caller }
     const ref = validateAgentInputWaitRef(input.ref), saved = await this.messageQueue.inspectInput({ key: ref.key })
     if (!saved) throw new AgentMuxError('The original input has no controlled waiting contract.', 'AGENT_INPUT_NOT_FOUND')
-    const recipientContinuation = await this.inputRecipientContinuation(saved.intent, input.caller)
-    if (!recipientContinuation) await this.assertInputWaitingAuthor(saved.intent, input.caller)
+    const original = await this.inputWaitingMessage(saved.intent)
+    const recipientContinuation = await this.inputRecipientContinuation(saved.intent, original, caller)
+    if (!recipientContinuation) await this.assertInputWaitingAuthor(original, caller)
     if (!isDeepStrictEqual(ref, saved.control.ref)) return (await this.inspectAgentInput({ key: ref.key }))!
     const prior = await this.inspectAgentPromptSubmission(agentInputDeliveryKey(saved.control))
     const refused = prior && agentInputSubmissionStatus(saved.control, prior) === 'not-applied'
-    if (input.scope === 'wake-only' && (refused || saved.control.state === 'stopped-before-dispatch')) return (await this.inspectAgentInput({ key: ref.key }))!
+    if (scope === 'wake-only' && (refused || saved.control.state === 'stopped-before-dispatch')) return (await this.inspectAgentInput({ key: ref.key }))!
     const continueGate = !prior && saved.control.state === 'dispatch-authorized' && saved.control.handoff !== undefined
     if ((prior || saved.control.state === 'dispatch-authorized' && !continueGate) && !refused) {
       if (prior?.admission?.transport === 'launch' && prior.admission.launch.outcome === 'launch-carried') await this.recordLaunchMessageDelivery(prior.admission.inputKey!)
       return (await this.inspectAgentInput({ key: ref.key }))!
     }
-    const prompt = await this.inputWaitingPrompt(saved.intent, input.caller, context)
+    // Reuse only the immutable message. Rejoin must acquire fresh authority even for the same author.
+    const prompt = await this.inputWaitingPrompt(saved.intent, original, caller, context)
     const active = this.inputWaitingContexts.get(agentInputJournalKey(ref.key))
     // A definitive refusal can be visible before the old observer releases.
     // The journal CAS, not that observer's cleanup, owns the successor.
@@ -9179,15 +9188,16 @@ export class AgentMuxClient {
       ...(prompt.authorAgentSessionId ? { authorAgentSessionId: prompt.authorAgentSessionId } : {}),
       ...(waitingAuthority ? { authority: waitingAuthority } : {}),
       messageContinuation: Boolean(recipientContinuation || authority?.externalAuthor || prompt.localHumanMessage),
-      scheduledThreadContinuation: !input.caller && context?.scheduledThreadContinuation === true && context.assertCurrent !== undefined &&
+      scheduledThreadContinuation: !caller && context?.scheduledThreadContinuation === true && context.assertCurrent !== undefined &&
         saved.intent.source.kind === 'prompt' && saved.intent.source.authorHuman === false && saved.intent.source.inputContext === undefined &&
         saved.intent.admissionIntent.kind === 'session-conversation',
       continueGate
     })
   }
 
-  private async inputWaitingPrompt(intent: AgentInputJournalIntent, caller?: { agentSessionId: string; capability: string }, context?: AgentInputCallContext,
-    prepared?: { message: AgentMuxMessageReceipt; authority?: import('./prompt-submission.js').AgentPromptInputAuthority }): Promise<{
+  private async inputWaitingPrompt(intent: AgentInputJournalIntent, original?: DurableAgentMuxMessage,
+    caller?: { agentSessionId: string; capability: string }, context?: AgentInputCallContext,
+    authority?: import('./prompt-submission.js').AgentPromptInputAuthority): Promise<{
     input: AgentMuxAgentPromptInput; authorAgentSessionId?: string; authority?: import('./prompt-submission.js').AgentPromptInputAuthority; localHumanMessage?: true
   }> {
     const source = intent.source
@@ -9197,17 +9207,15 @@ export class AgentMuxClient {
         operationId: agentPromptInputId(intent.key), ...optionalInputEpoch(intent.admissionIntent.inputEpoch), admissionIntent: (() => { const { expectedRun: _run, inputEpoch: _epoch, ...target } = intent.admissionIntent; return target })(), execution: 'immediate' },
         ...((inputContextSource || inputImages !== undefined || authorProfile !== undefined) ? { authority: { ...(inputContextSource ? { inputContextSource } : {}), ...(inputContextCaptureProof ? { inputContextCaptureProof } : {}), ...(inputImages === undefined ? {} : { inputImages }), ...(authorProfile === undefined ? {} : { authorProfile }), assertCurrent: async () => {} } } : {}) }
     }
-    const original = prepared?.message ?? await this.messageQueue.readByOperationId(source.originalControlOperationId)
     if (!original) throw new AgentMuxError('Original message input is unknown.', 'AGENT_INPUT_NOT_FOUND')
     const envelope = original.envelope
-    let authority = prepared?.authority
-    if (!prepared && envelope.sender.kind === 'agent-session') {
+    if (!authority && envelope.sender.kind === 'agent-session') {
       if (!caller) throw new AgentMuxError('The original Agent author needs its current capability.', 'AGENT_CAPABILITY_INVALID')
       const author = { capability: caller.capability, callerAgentSessionId: caller.agentSessionId, senderAgentSessionId: envelope.sender.agentSessionId,
         senderSessionId: envelope.senderSessionId, senderRunId: envelope.senderRunId, recipientSessionId: envelope.recipientSessionId, recipientRunId: envelope.recipientRunId }
       authority = await this.messageInputAuthority(author)
     }
-    if (!prepared && envelope.sender.kind === 'external') authority = await this.externalMessageAuthority(envelope, context, intent.admissionIntent)
+    if (!authority && envelope.sender.kind === 'external') authority = await this.externalMessageAuthority(envelope, context, intent.admissionIntent)
     return { input: { agentSessionId: intent.key.agentSessionId, expectedRun: intent.key.expectedRun, operationId: agentPromptInputId(intent.key), ...optionalInputEpoch(intent.admissionIntent.inputEpoch),
       prompt: source.representation === undefined && envelope.channelQuote ? source.promptWire! : renderAgentMuxMessageEnvelope(envelope), admissionIntent: (() => { const { expectedRun: _run, inputEpoch: _epoch, ...target } = intent.admissionIntent; return target })(), execution: 'immediate',
       ...(original.sourceChannel ? { sourceChannel: original.sourceChannel } : {}), ...(original.sourceDevice ? { sourceDevice: original.sourceDevice } : {}) },
@@ -10499,7 +10507,7 @@ export class AgentMuxClient {
       const original = await read(() => this.messageQueue.append({ ...envelope, sourceChannel, ...(sourceDevice ? { sourceDevice } : {}), admissionIntent, execution: 'immediate' },
         { ...(context?.requestSignal ? { requestSignal: context.requestSignal } : {}) }))
       if (!original.input) throw new AgentMuxError('The retained message has no original controlled input contract. Inspect its original claim; it cannot be submitted again.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
-      await this.assertInputWaitingAuthor(original.input.intent, input.caller)
+      await this.assertInputWaitingAuthor(await this.inputWaitingMessage(original.input.intent), input.caller)
       context?.onMessageReceipt?.(original)
       const receipt = await this.readInputAdmission(original.input, 'confirmed', false, false)
       // An explicit resubmission may wake its current enabled generation. A lost
@@ -10567,8 +10575,7 @@ export class AgentMuxClient {
       'The caller condition conflicts with the original saved message condition.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     if (queued.input) {
       if (admissionIntent.kind === 'exact-condition') throw new AgentMuxError('The caller condition cannot replace the original controlled manual input.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-      const original = await this.inputWaitingPrompt(queued.input.intent, input.caller, context,
-        { message: queued, ...(authority ? { authority } : {}) })
+      const original = await this.inputWaitingPrompt(queued.input.intent, queued, input.caller, context, authority)
       const receipt = await this.acceptInputWaiting(waitingRef(queued.input), original.input, {
         ...(original.authorAgentSessionId ? { authorAgentSessionId: original.authorAgentSessionId } : {}),
         ...(authority ? { authority } : {}), messageContinuation: Boolean(authority?.externalAuthor || original.localHumanMessage),
