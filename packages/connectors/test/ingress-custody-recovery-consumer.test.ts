@@ -4,9 +4,9 @@ import { once } from 'node:events'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import * as core from '../../core/dist/index.js'
 import { DurableAgentMuxMessageQueue } from '../../core/dist/agent-global-message-queue.js'
-import { DurableIngressHost } from '../dist/index.js'
+import { ConnectionReceivers, DurableIngressHost } from '../dist/index.js'
 import { ingressFixture } from './fixtures/ingress.js'
-import { context } from './fixtures/room-binding.js'
+import { config, context } from './fixtures/room-binding.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
 import { headlessFixture, until } from '../../core/test/helpers/headless-runtime-fixture.js'
 import { hostedTestOwner } from '../../core/test/helpers/hosted-runtime-port.js'
@@ -69,6 +69,60 @@ it('does not route a retained message without an input intent through legacy dir
   await expect(f.client.submitAgentMessage(...first.original)).rejects.toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
   expect((await f.ingress.inspect({ ingressId: first.request.ingressId })).inputReceipt).toBeNull()
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it.each([4, 40])('reads a claimed intake once before the receiver checks Core with %i unrelated records', async count => {
+  const f = await ingressFixture(false, config, undefined, { adapters: [{ adapterId: config.adapterId,
+    ingress: { adapterId: config.adapterId, verify: vi.fn() }, transport: { start: vi.fn() }, test: vi.fn() }] })
+  cleanup.push(f.close)
+  for (let i = 0; i < count; i++) await f.receive({ eventId: 'event-' + i, messageId: 'message-' + i, unsupportedContent: true })
+  const { ingress } = await f.receive({ body: 'Retained request '.repeat(512) })
+  const { ingressId } = ingress, original = await f.ingress.dispatch(ingressId)
+  expect(original.inputReceipt?.status).toBe('waiting')
+  const inspect = f.client.inspectAgentInput.bind(f.client), observations = vi.spyOn(f.client, 'inspectAgentInput')
+  const denied = Error('Missing read authority')
+  await expect(f.ingress.inspect({ ingressId }, { authorize: async () => { throw denied } })).rejects.toBe(denied)
+  expect(observations).not.toHaveBeenCalled()
+  const database = f.connections.database, prepare = database.prepare.bind(database)
+  const raw = prepare('SELECT record_json FROM connection_ingress_message WHERE ingress_id=?').get(ingressId)!
+  const bytes = Buffer.byteLength(String(raw.record_json))
+  const reads: number[] = []
+  vi.spyOn(database, 'prepare').mockImplementation(sql => {
+    const statement = prepare(sql)
+    const get = statement.get.bind(statement), all = statement.all.bind(statement)
+    const measure = (row: Record<string, unknown> | undefined) => {
+      if (typeof row?.record_json === 'string') reads.push(Buffer.byteLength(row.record_json))
+    }
+    vi.spyOn(statement, 'get').mockImplementation((...args) => {
+      const row = get(...args)
+      measure(row)
+      return row
+    })
+    vi.spyOn(statement, 'all').mockImplementation((...args) => {
+      const rows = all(...args)
+      rows.forEach(measure)
+      return rows
+    })
+    return statement
+  })
+  const dispatch = vi.spyOn(f.ingress, 'dispatch'), submit = vi.spyOn(f.client, 'submitAgentMessage')
+  let firstReads: number[] = []
+  observations.mockImplementationOnce(async (...args) => {
+    firstReads = reads.slice()
+    const waiting = await inspect(...args)
+    await f.client.stopAgentInputWaiting({ ref: original.inputReceipt!.ref, cancelOperationId: 'stop-during-observation' })
+    return waiting
+  })
+  const receivers = new ConnectionReceivers(f.connections, f.ingress)
+  cleanup.push(() => receivers.close())
+  await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith(ingressId, expect.any(AbortSignal)))
+  const result = await dispatch.mock.results[0]!.value
+  expect(result.inputReceipt).toMatchObject({ ref: original.inputReceipt!.ref, control: { state: 'stopped-before-dispatch' } })
+  expect(result.ingress!.input).toEqual(original.ingress!.input)
+  expect(submit).not.toHaveBeenCalled()
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  expect(firstReads).toEqual([bytes])
+  expect(reads.length).toBeGreaterThan(firstReads.length)
 })
 
 it('backs off unavailable receipt reads without starving the next page or blocking direct inspection', async () => {
