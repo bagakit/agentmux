@@ -15,7 +15,7 @@ export async function initializeSpatialControlFixture(topics: ScratchTopicSnapsh
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(topics)
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({
-    sessions: arranged.sessions, timelines: arranged.timelines, recoveryCandidates: []
+    sessions: arranged.sessions, recoveryCandidates: []
   })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
   const dispose = await useAppStore.getState().initialize()
