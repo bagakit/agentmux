@@ -2,6 +2,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { SpaceMountEvent } from '../src/shared/space-mount'
 import { spaceMountFixture } from './helpers/space-mount-fixture'
+import { readSourceConversationRecap, sourceConversationPort } from '../src/renderer/src/lib/focus-source-conversation'
 vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks() })
@@ -130,8 +131,75 @@ async function mountedMemberFixture() {
   const close = async () => { surface.dispose(); await sourceSurface.dispose() }
   cleanup.push(close)
   const store = (f.d.core as unknown as { store: import('../../../packages/core/src/agent-session-store').AgentMuxMemoryAgentSessionStore }).store
-  return { f, sid, session, main, carrier, surface, store, events, close }
+  return { f, sid, session, main, carrier, surface, sourceSurface, store, events, close }
 }
+
+it.each(['Source', 'Main', 'Renderer'])('releases the exact cancelled conversation view at the %s reply boundary without publishing its body', async boundary => {
+  const { f, sid, main, carrier, surface, sourceSurface, store, close } = await mountedMemberFixture()
+  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: { id: 'original-reply', agentSessionId: sid,
+    kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Retained result', content: 'Original body', createdAt: 1, updatedAt: 1 } })
+  const release = vi.spyOn(f.d.core, 'releaseConversationView')
+  const peer = await surface.call('conversationRead', { input: {} })
+  const read = vi.spyOn(f.d.core, 'readAgentConversation')
+  const controller = new AbortController(), lifetime = new AbortController()
+  const port = sourceConversationPort(surface, sid, new Map(), lifetime.signal)
+  if (boundary === 'Source') {
+    const forward = carrier.forwardRpc
+    carrier.forwardRpc = async (method, params, context) => {
+      const result = await forward(method, params, context)
+      if (method === 'space.member.call') controller.abort()
+      return result
+    }
+  } else if (boundary === 'Main') {
+    const owner = sourceSurface.call.bind(sourceSurface)
+    sourceSurface.call = async (method, input, signal) => {
+      const result = await owner(method, input, signal)
+      if (method === 'conversationRead') controller.abort()
+      return result
+    }
+  } else {
+    const invoke = main.handlers.get('spaceMounts:memberCall')!
+    main.handlers.set('spaceMounts:memberCall', async (event, ...args) => {
+      const result = await invoke(event, ...args)
+      if (args[2] === 'conversationRead') controller.abort()
+      return result
+    })
+  }
+  const publish = vi.fn()
+  await expect(readSourceConversationRecap(port, sid, controller.signal, publish)).rejects.toThrow()
+  expect(read).toHaveBeenCalledOnce()
+  const issued = (await read.mock.results[0]!.value).window.id
+  expect(issued).not.toBe(peer.window.id)
+  expect(publish).not.toHaveBeenCalled()
+  await expect(Promise.all(release.mock.results.map(result => result.value))).resolves.toEqual([
+    expect.objectContaining({ agentSessionId: sid, viewId: issued, released: true })
+  ])
+  await expect(surface.call('conversationRelease', { view: peer.window.view! })).resolves.toMatchObject({ viewId: peer.window.id, released: true })
+  await close()
+  expect(release).toHaveBeenCalledTimes(2)
+})
+
+it('closes a cancelled conversation watch whose Main reply was already sent while a peer stays live', async () => {
+  const { f, sid, main, surface, close } = await mountedMemberFixture()
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const controller = new AbortController(), lifetime = new AbortController()
+  const port = sourceConversationPort(surface, sid, new Map(), lifetime.signal)
+  const reference = { hostId: 'local', agentSessionId: sid }
+  const peer = await port.observeConversation(reference, () => {})
+  const invoke = main.handlers.get('spaceMounts:memberCall')!
+  main.handlers.set('spaceMounts:memberCall', async (event, ...args) => {
+    const result = await invoke(event, ...args)
+    if (args[2] === 'conversationWatch') controller.abort()
+    return result
+  })
+  await expect(port.observeConversation(reference, () => {}, { signal: controller.signal })).rejects.toThrow()
+  const [original, cancelled] = await Promise.all(watches.mock.results.map(result => result.value))
+  await vi.waitFor(() => expect(cancelled.closed.aborted).toBe(true))
+  expect(original.closed.aborted).toBe(false)
+  peer.dispose()
+  await vi.waitFor(() => expect(original.closed.aborted).toBe(true))
+  await close()
+})
 
 it('the original member Core SDK reaches fixed trusted Main IPC and the scoped presenter without putting a foreign SID in A', async () => {
   const { f, sid, session, main, carrier, surface, store, events } = await mountedMemberFixture()

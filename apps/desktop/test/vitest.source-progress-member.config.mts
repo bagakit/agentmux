@@ -6,9 +6,9 @@ import assert from 'node:assert/strict'
 import source from './vitest.mote-context.config.mts'
 const mutations: Record<string, [string, string, string]> = {
   'core-ack-authority': ['packages/core/src/space-member-runtime.ts', 'if (!isSpaceMemberNativeWrite(method)) await assertCurrent()', 'await assertCurrent()'],
-  'surface-ack-cancel': ['apps/desktop/src/main/space-member-surface.ts', 'if (!spaceMountMemberCallHasReceipt(method)) requestSignal?.throwIfAborted()', 'requestSignal?.throwIfAborted()'],
-  'main-ack-tail': ['apps/desktop/src/main/space-mount-ipc.ts', 'if (spaceMountMemberCallHasReceipt(original)) obtained = result', 'if (false) obtained = result'],
-  'renderer-ack-tail': ['apps/desktop/src/renderer/src/lib/space-mount-api.ts', 'if (!spaceMountMemberCallHasReceipt(method)) requestSignal?.throwIfAborted()', 'requestSignal?.throwIfAborted()'],
+  'surface-ack-cancel': ['apps/desktop/src/main/space-member-surface.ts', 'if (!spaceMountMemberCallHasReceipt(method, result)) requestSignal?.throwIfAborted()', 'requestSignal?.throwIfAborted()'],
+  'main-ack-tail': ['apps/desktop/src/main/space-mount-ipc.ts', 'if (spaceMountMemberCallHasReceipt(original, result))', 'if (false)'],
+  'renderer-ack-tail': ['apps/desktop/src/renderer/src/lib/space-mount-api.ts', 'if (!spaceMountMemberCallHasReceipt(method, reply)) requestSignal?.throwIfAborted()', 'requestSignal?.throwIfAborted()'],
   'carrier-ack-tail': ['apps/desktop/src/main/space-member-surface.ts', 'const rpc = isSpaceMemberNativeWrite(method) ? ports.retainedRpc ?? ports.rpc : ports.rpc', 'const rpc = ports.rpc'],
   'drop-original-progress': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'originalProgress={!readOnly ? source?.originalProgress : undefined}', 'originalProgress={undefined}'],
   'drop-original-image': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'retainImage: source.retainImage ?? originalImageRetentionUnavailable', 'retainImage: originalImageRetentionUnavailable'],

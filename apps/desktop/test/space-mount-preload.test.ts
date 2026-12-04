@@ -4,7 +4,6 @@ import type { AgentMuxPreloadApi } from '../src/shared/contracts'
 import { createRendererSpaceMount } from '../src/renderer/src/lib/space-mount-api'
 import { spaceMountFixture } from './helpers/space-mount-fixture'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
-import { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { createPreloadSpaceMount } from '../src/preload/space-mount'
@@ -63,7 +62,6 @@ test('the full preload entry releases only its original source reader and keeps 
 
 test('a cancellable original member read crosses the public preload and actual Core without replacing its Session or source graph', async () => {
   const original = await createSpaceSessionsFixture(cleanup), sid = 'startup-original-member'
-  original.d.core.providers.register(new AgentProviderRegistry().get('codex'))
   const session = await original.d.put(sid), admission = await original.admit('D-in-B', original.d.owner.runtimeId, sid, 'startup-original-creation')
   const f = spaceMountTransport(cleanup, [{ id: 'original-source', carrier: {
     forwardRpc: original.b.rpc.call.bind(original.b.rpc), subscribeRpc: original.b.rpc.subscribe.bind(original.b.rpc)
