@@ -244,3 +244,76 @@ it('releases hidden readers and ignores late discovery without touching the curr
   expect(useAppStore.getState().sessions).toBe(before.sessions)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })
+
+function observeSelectedMesh(hasPath: () => boolean) {
+  return vi.spyOn(api.mesh, 'call').mockImplementation(async method => method === 'mesh.networks'
+    ? { owner, networks: [{ domain, mode: 'signed' }] } as never
+    : { owner, domain, observedAt: Date.now(), network: { identity: { peerId: own }, membership: { members: [peerId, own] },
+      routes: hasPath() ? [route] : [], publishedNodes: [{ peerId, runtimeId, displayName: 'Office' }],
+      records: [{ originPeerId: peerId, neighbors: [], advertisedIngress: [], publishers: [{ serverId: route.serverId, endpoint }] }]
+    } } as never)
+}
+
+it('rechecks topology once after a lost relay and reopens only the original path on explicit retry', async () => {
+  let path = true
+  const mesh = observeSelectedMesh(() => path)
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockImplementationOnce(async () => {
+    path = false
+    throw Object.assign(new Error('Original transport interrupted'), { code: 'CONTROL_UNAVAILABLE' })
+  }).mockResolvedValue([] as never)
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-space-device .space-section-label')
+  expect(mesh).toHaveBeenCalledTimes(4)
+  expect(dom.container.textContent).toContain('No path')
+  expect(dom.container.textContent).toContain('Original transport interrupted')
+  expect(mount).toHaveBeenCalledTimes(1)
+  path = true
+  await dom.click('.mesh-space-notice button')
+  expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual(Array(2).fill(['meshFolders', { hostId }]))
+  expect(dom.container.textContent).toContain('No folder Spaces')
+})
+
+it('offers an explicit Space index on directory rejection and resolves only confirmed bindings of the selected Space', async () => {
+  const mesh = observeSelectedMesh(() => true)
+  const before = useAppStore.getState().workbenchSpaceSelection
+  let bindings = false
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input) => {
+    if (method === 'meshFolders') throw Object.assign(new Error('Directory field not accepted'), { code: 'INVALID_CONTROL_REQUEST' })
+    if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { name: resource.name, path: resource.path } }] as never
+    if (method === 'snapshot') {
+      expect(input).toEqual({ hostId, reference })
+      return { ...snapshot, scope: { ...snapshot.scope, bindings: bindings ? [...snapshot.scope.bindings, { spaceId: reference.spaceId, zoneId: 'second-zone' }] : [],
+        zones: [...snapshot.scope.zones, { ...snapshot.scope.zones[0], zoneId: 'second-zone', workspaceId: 'second-ws', directoryPath: '/second' }] } } as never
+    }
+    throw new Error('Unexpected operation')
+  })
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-space-device .space-section-label')
+  expect(dom.container.textContent).toContain('Directory field not accepted')
+  expect(mount).toHaveBeenCalledTimes(1)
+  const folder = '.mesh-space-folders .project-rail-row'
+  await dom.click(folder)
+  expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([['meshFolders', { hostId }], ['meshSpaceIndex', { hostId }]])
+  expect(dom.container.querySelector(folder)?.textContent).toContain(resource.name)
+  await dom.click(folder)
+  expect(dom.container.textContent).toContain('No matching folder is bound')
+  bindings = true
+  await dom.click(folder)
+  expect(dom.container.querySelectorAll(folder)).toHaveLength(2)
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
+  await dom.click(folder + '[title="/second"]')
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId: 'second-zone' })
+  expect(mount).toHaveBeenCalledTimes(5)
+  expect(mesh).toHaveBeenCalledTimes(2)
+})
+
+it('never treats a permission denial or an error string as a rejected directory parameter', async () => {
+  const mesh = observeSelectedMesh(() => true)
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockRejectedValue(Object.assign(new Error('INVALID_CONTROL_REQUEST'), { code: 'CONTROL_PERMISSION_DENIED' }))
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-space-device .space-section-label')
+  expect(dom.container.textContent).not.toContain('Browse by Space')
+  expect(dom.container.textContent).toContain('INVALID_CONTROL_REQUEST')
+  expect(mount).toHaveBeenCalledTimes(1)
+  expect(mesh).toHaveBeenCalledTimes(2)
+})

@@ -149,6 +149,10 @@ it('mounts the original Folder and live member through a signed Mesh device with
   const carrier = { forwardRpc: localRpc.call.bind(localRpc), subscribeRpc: localRpc.subscribe.bind(localRpc), dispose: async () => {} }
   const desktop = spaceMountTransport(cleanup, [{ id: 'local', carrier }], structuredClone(DEFAULT_CONFIG), runtime)
   const folders = await desktop.api.call('meshFolders', { hostId })
+  const index = await desktop.api.call('meshSpaceIndex', { hostId })
+  expect(index.find(item => item.target.reference.spaceId === saved.reference.spaceId)).toEqual({
+    target: { hostId, reference: saved.reference }, resource: { name: current.scope.space!.name, path: current.scope.space!.directoryPath }
+  })
   const folder = folders.find(item => item.target.zoneId === saved.zoneId)!
   expect(folder).toMatchObject({ target: { hostId, reference: saved.reference, zoneId: saved.zoneId, workspaceId: saved.workspaceId }, resource: { path: remote.native.root } })
   const sockets: WebSocket[] = []
@@ -211,7 +215,7 @@ it('mounts the original Folder and live member through a signed Mesh device with
   const replay = await until(() => member.call('replay', { attachmentId: attached.attachmentId, afterByte: 0 }),
     result => Buffer.concat(result.replay.map(event => event.dataBytes)).toString('utf8').includes('remote-view-output-before-'), 'original Run bytes through the mounted member')
   expect(replay.replay.every(event => event.runId === run.runId)).toBe(true)
-  expect(linkReads.mock.calls.filter(([method]) => method === 'mesh.group.link')).toHaveLength(2 + opened)
+  expect(linkReads.mock.calls.filter(([method]) => method === 'mesh.group.link')).toHaveLength(3 + opened)
   expect((await readSpaceSnapshot(remoteRpc, saved.reference)).revision).toBe(current.revision)
   await expect(desktop.api.call('meshFolders', { hostId: meshSpaceSourceId({ ...originalSource, runtimeId: source.owner.runtimeId }) })).rejects.toMatchObject({ code: 'MESH_LINK_UNAVAILABLE' })
 

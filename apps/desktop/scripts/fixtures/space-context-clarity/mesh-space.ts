@@ -44,7 +44,8 @@ export function installMeshSpaceObservation() {
       firstRead = false
       throw new Error('Relay disconnected (4001); original Sessions retained.')
     }
-    if (method === 'meshFolders' && input.hostId === hostId) return [{ target: { hostId, reference, zoneId, workspaceId }, resource }] as never
+    if (method === 'meshFolders' && input.hostId === hostId) throw Object.assign(new Error('Directory parameter not recognized.'), { code: 'INVALID_CONTROL_REQUEST' })
+    if (method === 'meshSpaceIndex' && input.hostId === hostId) return [{ target: { hostId, reference }, resource: { name: resource.name, path: resource.path } }] as never
     if (method === 'meshFolders') throw new Error('Kara has not approved this Mac for device access.')
     if (method === 'snapshot') return snapshot as never
     throw new Error('Live operation is outside the visual capture: ' + method)
