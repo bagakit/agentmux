@@ -101,15 +101,25 @@ function useBellPopoverPosition(open: boolean, document: ReturnType<typeof useWo
   }, [open, document])
 }
 
-/** A display-clock clone with identical fields still refreshes. Ended Run actions
- * and timestamps consume status directly, outside the service notices. */
-function onlyNoticeClockOrStatusChanged(before: SessionSnapshot, current: SessionSnapshot): boolean {
-  const statusChanged = before.status !== current.status
-  if (!statusChanged && before.updatedAt === current.updatedAt) return false
-  if (statusChanged && runEndedByRuntimeRestart(current)) return false
-  const keys = Object.keys(before) as (keyof SessionSnapshot)[]
-  return keys.length === Object.keys(current).length && keys.every(key => key === 'updatedAt' || key === 'status' ||
-    Object.hasOwn(current, key) && Object.is(before[key], current[key]))
+/** A Session snapshot and a status event can arrive in either order. The retained
+ * semantic fact can change a notice even while the display stays disconnected. */
+function noticeSessionChange(before: SessionSnapshot, current: SessionSnapshot) {
+  let change: 'clock' | 'status' | undefined
+  for (const key of Object.keys(before)) {
+    const field = key as keyof SessionSnapshot
+    if (Object.hasOwn(current, key) && Object.is(before[field], current[field])) continue
+    if (key === 'status' || key === 'semanticStatus') change = 'status'
+    else if (key === 'updatedAt' || key === 'agentSessionUpdatedAt') change ??= 'clock'
+    else return
+  }
+  for (const key of Object.keys(current)) {
+    if (Object.hasOwn(before, key)) continue
+    if (key !== 'semanticStatus') return
+    change = 'status'
+  }
+  // Identical clock-expiry clones and ended Run actions still need a full refresh.
+  if (change === 'status' && runEndedByRuntimeRestart(current)) return
+  return change
 }
 
 function createNoticeSessionsSelector(project: (session: SessionSnapshot, observed?: ReturnType<typeof observeAgentSession>) => ServiceNoticeItem[]) {
@@ -134,10 +144,10 @@ function createNoticeSessionsSelector(project: (session: SessionSnapshot, observ
     previous = new WeakRef(sessions)
     if (presented && rows && before && fresh) {
       const slot = sessionPresentationReplacementPosition(before, sessions)
-      if (slot !== undefined && onlyNoticeClockOrStatusChanged(before[slot]!, sessions[slot]!)) {
+      if (slot !== undefined) {
         const current = sessions[slot]!
-        if (before[slot]!.status === current.status) return presented
-        if (dequal(rows[slot], read(current, now))) return presented
+        const change = noticeSessionChange(before[slot]!, current)
+        if (change === 'clock' || change === 'status' && dequal(rows[slot], read(current, now))) return presented
       }
     }
     rows = undefined
