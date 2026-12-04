@@ -9,7 +9,7 @@ import { tabDisplayName, type WorkbenchNavigationTabs } from './workbench-tabs'
 
 export const focusContextIdentityKey = (hostId: string, sessionId: string) => JSON.stringify([hostId, sessionId])
 type RegionReference = { tabId: string; regionId: string; agentSessionId: string; expectedRunId?: string }
-type ExecutionFor = (reference: RegionReference) => { hostId: string } | null
+export type FocusRegionExecution = (reference: RegionReference) => { hostId: string } | null
 type Cached<T> = { dependencies: readonly unknown[]; value: T }
 type Position = { tabId: string; regionIds: Set<string>; locationLabel?: string }
 export type FocusContextOccurrence = {
@@ -67,12 +67,19 @@ function boundFolderResources(graph: AgentMuxSpatialGraph | null | undefined): M
   return resources
 }
 
+/** Agent Regions carry the canonical SID. A Terminal can only prove the exact Run. */
+export function matchesFocusRegion(candidate: Pick<FocusContext, 'id' | 'hostId' | 'kind' | 'control'>,
+  reference: Pick<RegionReference, 'tabId' | 'regionId'>, executionFor: FocusRegionExecution): boolean {
+  const { control } = candidate
+  return candidate.kind === 'agent' && (!control || control.hostId === candidate.hostId) &&
+    executionFor({ tabId: reference.tabId, regionId: reference.regionId, agentSessionId: control?.agentSessionId ?? candidate.id,
+      ...(control ? { expectedRunId: control.run.runId } : {}) })?.hostId === candidate.hostId
+}
+
 /** Presentation IDs locate candidates; only the original execution owner qualifies one. */
 export function focusContextAtRegion(candidates: readonly FocusContext[], reference: Pick<RegionReference, 'tabId' | 'regionId'>,
-  executionFor: ExecutionFor): FocusContext | null {
-  const matches = candidates.filter(candidate => candidate.kind === 'agent' && executionFor({ ...reference,
-    agentSessionId: candidate.control?.agentSessionId ?? candidate.id,
-    ...(candidate.control ? { expectedRunId: candidate.control.run.runId } : {}) })?.hostId === candidate.hostId)
+  executionFor: FocusRegionExecution): FocusContext | null {
+  const matches = candidates.filter(candidate => matchesFocusRegion(candidate, reference, executionFor))
   return matches.length === 1 ? matches[0]! : null
 }
 
@@ -90,7 +97,7 @@ export function createFocusContextIdentitySelector() {
     subjectsByRegion: Map<string, string>; unconfirmed: Set<string>; resources: ReturnType<typeof boundFolderResources> } | undefined
   return (catalog: AgentMuxSpaceCatalog, tabs: WorkbenchNavigationTabs,
     contexts: readonly FocusContext[], config: AppConfig | null, layouts: Readonly<Record<string, WorkspaceLayout>>,
-    executionFor: ExecutionFor, locationsKnown = false, originalGraph?: AgentMuxSpatialGraph | null): ReadonlyMap<string, FocusContextIdentity> => {
+    executionFor: FocusRegionExecution, locationsKnown = false, originalGraph?: AgentMuxSpatialGraph | null): ReadonlyMap<string, FocusContextIdentity> => {
     const executors = config?.executors, retainedAvatars = config?.appearance.agentAvatars
     const contextsByKey = new Map(contexts.map(context => [focusContextIdentityKey(context.hostId, context.id), context]))
     const signature = contexts.map(context => JSON.stringify([context.hostId, context.id, context.control?.agentSessionId, context.control?.run.runId])).sort().join('\n')

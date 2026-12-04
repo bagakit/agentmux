@@ -183,6 +183,7 @@ import type { FileOpenPlacement, FileOpenResult, ConfirmedExistingFileSpace } fr
 import type { EditorRegionMode } from './lib/file-region-presentation'
 import { effectiveFileRegionMode } from './lib/file-region-presentation'
 import { fileSourceEditorWasRequested, prepareFileSurface } from './lib/file-surface-loading'
+import { matchesFocusRegion } from './lib/focus-context-identity'
 import { executionFocusLocation, FOCUS_WORKBENCH_PRESENTATION_ID } from './lib/focus-tab-projection'
 import { workbenchProjectionMatches, sameWorkbenchProjectionSelection, type WorkbenchProjection } from './lib/workbench-projection'
 import { projectWorkspaces, workspaceProjectId } from './lib/workspace-projects'
@@ -7409,11 +7410,17 @@ function collaborationMapSpaceTarget(state: AppState, neighborhood = false): Col
   const workspaceId = state.activeWorkspaceId ?? ''
   const choice = workspaceId ? workbenchObjectLayout(state, workspaceId).choice : null
   const region = choice?.tabId && choice.regionId ? state.tabs[choice.tabId]?.regions[choice.regionId] : undefined
-  const execution = choice?.tabId && region?.kind === 'agent'
-    ? agentRegionExecution({ tabId: choice.tabId, regionId: region.regionId, agentSessionId: region.sessionId }) : null
-  if (region?.kind === 'agent' && execution) {
-    const session = state.sessions.find(value => value.kind === 'agent' && value.id === region.sessionId && value.control.hostId === execution.hostId)
-    return { kind: 'focus', ...(neighborhood ? { neighborhood: true } : {}), subject: { hostId: execution.hostId, agentSessionId: region.sessionId }, name: state.agentNames[region.sessionId] ?? session?.label ?? region.sessionId }
+  if (choice?.tabId && region && isSessionSurface(region)) {
+    const reference = { tabId: choice.tabId, regionId: region.regionId }
+    const session = uniqueSessionPresentation(state.sessions, region.sessionId)
+    const agent = session?.kind === 'agent' && matchesFocusRegion(session, reference, agentRegionExecution) ? session : null
+    // A retained Agent Region can still locate its canonical subject without a live snapshot.
+    const retained = session === undefined && region.kind === 'agent'
+      ? agentRegionNameReference({ ...reference, agentSessionId: region.sessionId }) : undefined
+    const subject = agent?.control ?? retained
+    if (subject?.agentSessionId) return { kind: 'focus', ...(neighborhood ? { neighborhood: true } : {}),
+      subject: { hostId: subject.hostId, agentSessionId: subject.agentSessionId },
+      name: state.agentNames[region.sessionId] ?? agent?.label ?? region.sessionId }
   }
   return { kind: 'space', workspaceId, choice }
 }
@@ -11652,7 +11659,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     const result = executionFocusLocation(agentFocus.execution, state.tabs, catalog,
       original?.control.kind === 'agent' ? original.control.agentSessionId : original?.id ?? id)
-    const target = result.reference
+    // Terminal locations intentionally have no Agent SID in the catalog.
+    // Keep the explicit display occurrence only for its verified original Run.
+    const terminal = reference && state.tabs[reference.tabId]?.regions[reference.regionId]?.kind === 'terminal' &&
+      original?.kind === 'agent' && matchesFocusRegion(original, reference, agentRegionExecution)
+    const target = terminal ? reference : result.reference
     if (target && get().selectMainRegion(target, state.workbenchSpaceSelection)) {
       const currentFocus = get().agentFocus
       if (!sameWorkbenchProjectionSelection(currentFocus.execution.reference ?? null, target)) {
