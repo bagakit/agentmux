@@ -258,6 +258,24 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
 }
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
+const outlineUnitOverhead = bytes({ kind: 'unit', unit: null }) - bytes(null)
+
+/** UTF-8 JSON size of the assembled snapshot, not the (possibly relative) wire page. */
+export function conversationWindowSnapshotBytes(snapshot: ConversationWindowSnapshot): number {
+  if (!acceptedSnapshots.has(snapshot)) return bytes(snapshot)
+  const { units, outline } = snapshot
+  // Empty arrays include both brackets. Count each occurrence, including a
+  // visible unit's second occurrence in the outline, without encoding its body.
+  let size = bytes({ ...snapshot, units: [], outline: outline ? [] : undefined })
+  size += Math.max(0, units.length - 1) + Math.max(0, (outline?.length ?? 0) - 1)
+  for (const unit of units) size += unitSizes.get(unit) ?? bytes(unit)
+  for (const row of outline ?? []) {
+    size += row.kind === 'unit' ? outlineUnitOverhead + (unitSizes.get(row.unit) ?? bytes(row.unit))
+      : unitSizes.get(row) ?? bytes(row)
+  }
+  return size
+}
+
 const bad = (message = 'Conversation data changed scope, version or shape.', code = 'CONTROL_PROTOCOL_ERROR'): never => { throw new AgentMuxError(message, code) }
 function text(value: unknown, maximum = 16_384): string {
   if (typeof value !== 'string' || !value || /[\0\r\n]/u.test(value) || new TextEncoder().encode(value).length > maximum) return bad()
