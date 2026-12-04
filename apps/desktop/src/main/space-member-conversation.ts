@@ -9,6 +9,7 @@ export type MemberReadingTransport = {
   assertCurrent(): void
   retainReader?(dispose: () => Promise<void>): () => void
   readingFence?(): AgentMuxRuntimeFence | undefined
+  acquireReadingFence?(signal?: AbortSignal): Promise<AgentMuxRuntimeFence>
   viewReleasePort?(fence: AgentMuxRuntimeFence | undefined): AgentMuxRpcClient['call']
 }
 
@@ -17,7 +18,7 @@ export type MemberReadingTransport = {
 export function createMemberConversation(target: SpaceMemberRoute, ports: MemberReadingTransport, check: () => void) {
   const reference = { hostId: 'local', agentSessionId: target.agentSessionId }
   const rpc = ports.retainedRpc ?? ports.rpc
-  const views = new Map<string, { token: string; sourceHostId: string; reader: SpaceMemberClient }>()
+  const views = new Map<string, { token: string; sourceHostId: string; origin: ReturnType<typeof generation> }>()
   const reads = new Map<Promise<unknown>, Set<string>>()
   const returns = new Map<string, { id: string; result: Promise<ConversationViewReleaseResult> }>()
   let draining: Promise<void> | undefined, unregister: (() => void) | undefined
@@ -44,7 +45,8 @@ export function createMemberConversation(target: SpaceMemberRoute, ports: Member
             return send(method, params, { ...context, ...(fence && { runtimeFence: fence }) })
           }
           if (op.method === 'readAgentConversation' || op.method === 'readConversationChanges') {
-            if (fence === undefined) fence = ports.readingFence?.() ?? null
+            if (fence === undefined) fence = ports.acquireReadingFence
+              ? await ports.acquireReadingFence(context.signal) : ports.readingFence?.() ?? null
             if (fence) context = { ...context, runtimeFence: fence }
           }
         }
@@ -53,6 +55,7 @@ export function createMemberConversation(target: SpaceMemberRoute, ports: Member
     }, target) as Promise<SpaceMemberClient>
     return { sdk, replaced() {
       const now = ports.readingFence?.()
+      if (ports.acquireReadingFence) return fence !== undefined && fence !== now
       return fence !== undefined && now && (now.runtimeId !== fence?.runtimeId || now.ownerInstanceId !== fence.ownerInstanceId)
     } }
   }
@@ -65,7 +68,12 @@ export function createMemberConversation(target: SpaceMemberRoute, ports: Member
     const pending = returns.get(view.token)
     if (pending) return pending.result
     const result = Promise.resolve().then(async () => {
-      const receipt = await view.reader.releaseConversationView({ ...reference, view: view.token })
+      const reader = await view.origin.sdk
+      // A rejected Hosted owner would otherwise trigger discovery on the new
+      // device before the original SDK even invokes releaseConversationView.
+      if (ports.acquireReadingFence && view.origin.replaced()) throw new AgentMuxError(
+        'The original Mesh reader changed. Its window release is unconfirmed.', 'RUNTIME_OWNER_MISMATCH')
+      const receipt = await reader.releaseConversationView({ ...reference, view: view.token })
       if (receipt.viewId !== id || receipt.sourceHostId !== view.sourceHostId)
         throw new AgentMuxError('The original reading window release is unconfirmed. Its receipt names another window or source.', 'CONTROL_PROTOCOL_ERROR')
       return receipt
@@ -86,7 +94,7 @@ export function createMemberConversation(target: SpaceMemberRoute, ports: Member
       const { id, view, replay } = page.window
       const held = views.get(id)
       if (!released.has(id) && (!held || origin === current && !returns.has(held.token))) {
-        views.set(id, { token: view ?? replay, sourceHostId: page.sourceHostId, reader })
+        views.set(id, { token: view ?? replay, sourceHostId: page.sourceHostId, origin })
         if (draining) await release(id)
       }
       check()

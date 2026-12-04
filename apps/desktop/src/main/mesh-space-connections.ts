@@ -1,4 +1,4 @@
-import { AgentMuxError, connectAgentMuxRpc, type AgentMuxRpcCallContext, type AgentMuxRpcClient, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult } from '@agentmux/core'
+import { AgentMuxError, connectAgentMuxRpc, type AgentMuxRpcCallContext, type AgentMuxRpcClient, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type AgentMuxRuntimeFence } from '@agentmux/core'
 import { observeRead } from '@agentmux/core/observation-read'
 import { loadNativeRelayClientKeyPair } from '@agentmux/core/relay-identity'
 import { parseMeshNetworkParams } from '@agentmux/core/mesh-network'
@@ -10,7 +10,7 @@ type OpenConnection = (source: MeshSpaceSource, signal: AbortSignal) => Promise<
 type Connection = {
   readers: number
   controller: AbortController
-  opening: Promise<{ client: AgentMuxRpcClient; owner: Owner }>
+  opening: Promise<{ client: AgentMuxRpcClient; fence: AgentMuxRuntimeFence }>
 }
 
 export function readMeshSpaceSource(id: string): MeshSpaceSource | undefined {
@@ -49,7 +49,7 @@ export class MeshSpaceConnections {
         try {
           const { owner } = await client.call('runtime.owner.identity', { expectedRuntimeId: source.runtimeId }, { signal: controller.signal })
           if (owner.runtimeId !== source.runtimeId) throw mismatch()
-          return { client, owner }
+          return { client, fence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } }
         } catch (cause) { await client.dispose(); throw cause }
       })
       entry = { readers: 0, controller, opening }
@@ -68,7 +68,9 @@ export class MeshSpaceConnections {
         console.warn('Could not release the original Mesh Space reader.', error)
       })
     }
-    try { return { ...await observeRead(original.opening, signal), release } }
+    const current = () => this.entries.get(key) === original
+    const retire = () => { if (current()) this.entries.delete(key) }
+    try { return { ...await observeRead(original.opening, signal), release, current, retire } }
     catch (cause) { release(); throw cause }
   }
 
@@ -82,6 +84,33 @@ export class MeshSpaceConnections {
       assertCurrent()
       if (options.runtimeFence && options.runtimeFence.runtimeId !== source.runtimeId) throw mismatch()
     }
+    // A mounted reader shares the existing device client, including its one
+    // idle Relay channel. Its original fence object also identifies the loan.
+    let reader: Awaited<ReturnType<MeshSpaceConnections['borrow']>> | undefined
+    const retainReader = () => () => { reader?.release(); reader = undefined }
+    const readingFence = () => reader?.current() ? reader.fence : undefined
+    const acquireReadingFence = async (signal?: AbortSignal) => {
+      assertCurrent()
+      if (reader?.current()) return reader.fence
+      const loan = await this.borrow(source, signal)
+      if (!loan.current()) { loan.release(); throw mismatch() }
+      reader?.release()
+      reader = loan
+      return loan.fence
+    }
+    const readingPort = (fence: AgentMuxRuntimeFence | undefined, returning: boolean): AgentMuxRpcClient['call'] => {
+      assertCurrent()
+      const original = reader
+      if (!original?.current() || original.fence !== fence) throw mismatch()
+      return async (method, params, options) => {
+        try { return await original.client.call(method, params, { ...options, runtimeFence: fence, relayReuseOnly: returning }) }
+        catch (cause) {
+          if (cause instanceof AgentMuxError && cause.code === 'RUNTIME_OWNER_CHANGED') original.retire()
+          throw cause
+        }
+      }
+    }
+    const viewReleasePort = (fence?: AgentMuxRuntimeFence) => readingPort(fence, true)
     const rpc: Rpc = {
       call: async (method, params, options = {}) => {
         validate(options)
@@ -90,19 +119,20 @@ export class MeshSpaceConnections {
           const requested = params as { expectedRuntimeId?: string }
           if (requested.expectedRuntimeId && requested.expectedRuntimeId !== source.runtimeId) throw mismatch()
         }
-        const { client, owner, release } = await this.borrow(source, options.signal)
+        if (reader && options.runtimeFence === reader.fence) return readingPort(reader.fence, false)(method, params, options)
+        const { client, fence, release } = await this.borrow(source, options.signal)
         try {
           if (method === 'runtime.owner.identity') return await client.call(method, { expectedRuntimeId: source.runtimeId } as typeof params, options)
-          const runtimeFence = options.runtimeFence ?? { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+          const runtimeFence = options.runtimeFence ?? fence
           return await client.call(method, params, { ...options, runtimeFence })
         } finally { release() }
       },
       subscribe: async (method, params, handlers) => {
         validate(handlers)
         if (handlers.credentials || handlers.forwarding) throw new AgentMuxError('This Mesh connection uses the original device authorization.', 'CONTROL_PERMISSION_DENIED')
-        const { client, owner, release } = await this.borrow(source, handlers.signal)
+        const { client, fence, release } = await this.borrow(source, handlers.signal)
         try {
-          const runtimeFence = handlers.runtimeFence ?? { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+          const runtimeFence = handlers.runtimeFence ?? fence
           const subscription = await client.subscribe(method, params, { ...handlers, runtimeFence, onEnd: error => {
             release()
             handlers.onEnd?.(error)
@@ -119,7 +149,7 @@ export class MeshSpaceConnections {
         ...(context.caller ? { credentials: context.caller } : {}), ...(context.forwarding ? { forwarding: context.forwarding } : {})
       }), subscribe: rpc.subscribe
     }
-    return { rpc, retainedRpc, assertCurrent, isCurrent }
+    return { rpc, retainedRpc, assertCurrent, isCurrent, retainReader, readingFence, acquireReadingFence, viewReleasePort }
   }
 
   async dispose() {
