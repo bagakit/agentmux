@@ -4,6 +4,7 @@ const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => awa
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../../scripts/lib/fixture-values.mjs"))
 import { testAppDocumentSources } from "./app-document-fixture"
 import { testWorkbenchUserState } from './workbench-user-state-fixture'
+import { composerDraftFields } from '../../src/shared/workbench-user-state'
 import { injectedContextCore } from './injected-context-core'
 import { startDirectGoal, retryDirectGoal, directGoalRequest } from '../../src/renderer/src/lib/goals-direct-pmo'
 import { useLauncherState } from '../../src/renderer/src/lib/launcher-state'
@@ -225,8 +226,11 @@ beforeEach(async () => {
     return handler!({ sender: bridge.sender, senderFrame: bridge.sender.mainFrame } as IpcMainInvokeEvent, ...values)
   })
   window.localStorage.clear()
+  // This Renderer outlives each private database. Reusing a confirmed draft
+  // map would send a row patch to a new database with no original section.
+  const drafts = Object.fromEntries(composerDraftFields.map(field => [field, {}]))
   useAppStore.setState({ ...initial, loading: true, restoredWorkbench: null, tabs: {}, layouts: {}, sessions: [],
-    config: null, agentComposerDrafts: {}, agentSteerQueues: {}, agentSteerInFlight: {} }, true)
+    config: null, ...drafts, agentSteerQueues: {}, agentSteerInFlight: {} }, true)
   const before = await runtime.snapshot(config); expect(before.sessions, JSON.stringify(before.runtimeEndpointWarnings)).toHaveLength(1)
   disposeStore = await useAppStore.getState().initialize()
   snapshot = useAppStore.getState().sessions.find(s => s.id === session.agentSessionId) as typeof snapshot
@@ -235,11 +239,17 @@ beforeEach(async () => {
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
   await act(async () => root.render(<AgentSessionComposer sessionId={session.agentSessionId} />))
 })
-afterEach(async () => {
-  await act(async () => root?.unmount()); container?.remove()
-  await prepareRendererUpdate()
-  window.dispatchEvent(new Event('pagehide'))
-  await api.ui.requestStorageFlush()
+afterEach(async ({ onTestFinished }) => {
+  try {
+    await act(async () => root?.unmount())
+    await prepareRendererUpdate()
+    window.dispatchEvent(new Event('pagehide'))
+    await api.ui.requestStorageFlush()
+  } catch (error) {
+    // Throwing here would also skip the private database fixture's afterEach.
+    onTestFinished(() => { throw error })
+  }
+  container?.remove()
   disposeStore?.(); disposeStore = undefined
   useAppStore.setState(initial, true)
   const cleanup = await Promise.allSettled([hostGoals?.dispose(), hostService?.dispose(), disposeIpc?.(), runtime?.dispose()])
