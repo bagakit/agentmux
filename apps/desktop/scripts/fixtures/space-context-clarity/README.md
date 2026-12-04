@@ -9,6 +9,11 @@ node apps/desktop/scripts/capture-space-context-clarity.mjs
 
 `--mesh-space` operates the real Space rail with controlled Mesh and original Space read replies. It captures the selected original Folder in dark mode and a denied neighboring device at the narrower light width, then removes the active route and checks the original selection after refreshing. The independent live signed-group test verifies authorization and the original Session and Run separately.
 
+The same Mesh capture includes a retained remote Folder under a configured Host.
+At 240 and 180 px, compare its Open Folder button with the local one and check
+the scroll range and full path tooltip. The wider rail must fit the project name.
+See [Space machine sections](../../../../../docs/design/presentation/spaces-and-layout.md#跨设备关联项目组).
+
 `--knowledge-only` captures the 12 Knowledge scenes against the two stable
 Knowledge product inputs while the independent shared-frame slice is still
 under development. It still mounts the actual Dock/Sidebar and records all
