@@ -96,7 +96,7 @@ async function fixture(options: { providerId?: 'grok' | 'gemini'; postLaunch?: b
     messageInputRef: saved.ref, policy: { recheckMaxAttempts: 0 } }
   const op = () => h.client.agentSession('recipient').continuityOperations?.[request.operationId]
   return { ...h, core, provider, previousRun, newRun, started, currentRun, saved, context, request, op, nativeSend, nativePrepare,
-    revoke: () => { authorized = false }, acceptStart: () => { failedStart = false } }
+    revoke: () => { authorized = false }, grant: () => { authorized = true }, acceptStart: () => { failedStart = false } }
 }
 
 async function settleWaiting(core: any) {
@@ -172,7 +172,8 @@ it('keeps an unresolved Start and the original input unknown without replay', as
   const h = await fixture({ lostStart: true, noRun: true })
   try {
     await h.client.ensureAgentContinuity(h.request, h.context)
-    await h.client.ensureAgentContinuity(h.request)
+    expect(await h.client.ensureAgentContinuity(h.request)).toMatchObject({ kind: 'pending', reason: 'operation-unconfirmed' })
+    expect(await h.store.readLifecycleReservation('recipient')).not.toBeNull()
     expect(await h.client.inspectAgentInput({ key: h.saved.key })).toMatchObject({ status: 'unknown', key: h.saved.key,
       admission: { admission: { launch: { outcome: 'unknown' } } } })
     expect(h.started).toHaveLength(1); expect(h.core.kernel.input).not.toHaveBeenCalled()
@@ -229,21 +230,63 @@ it('can reconcile an admitted empty recovery after stop without reviving its mes
   } finally { await h.close() }
 })
 
-it.each(['stop', 'revoke'] as const)('does not Start when the original input %s wins after recipe preparation', async action => {
+it.each(['stop', 'replacement', 'revoke'] as const)('does not Start when the original input %s wins after recipe preparation', async action => {
   const h = await fixture()
+  let reopened: AgentMuxClient | undefined
   try {
     const probe = h.core.probePreparedAgent.getMockImplementation()
     h.core.probePreparedAgent.mockImplementationOnce(async (...args: unknown[]) => {
-      if (action === 'stop') await h.client.stopAgentInputWaiting({ ref: h.saved.ref, cancelOperationId: 'stop-before-start' })
-      else h.revoke()
+      if (action === 'revoke') h.revoke()
+      else {
+        await h.client.stopAgentInputWaiting({ ref: h.saved.ref, cancelOperationId: 'stop-before-start' })
+        if (action === 'replacement') await h.client.rejoinAgentInputWaiting({ ref: h.saved.ref }, h.context)
+      }
       return await probe(...args)
     })
-    await h.client.ensureAgentContinuity(h.request, h.context)
+    const first = await h.client.ensureAgentContinuity(h.request, h.context)
+    await settleWaiting(h.core)
+    const errorCode = action === 'stop' ? 'AGENT_INPUT_WAIT_STOPPED' : action === 'replacement' ? 'AGENT_INPUT_WAIT_GENERATION_STALE' : 'EXTERNAL_AUTHORITY_REVOKED'
+    const prevented = { kind: 'pending', reason: 'input-before-start', errorCode, messageInput: { ref: h.saved.ref } }
+    expect(first).toMatchObject({ kind: 'pending', reason: 'input-before-start', continuity: prevented })
+    const saved = (await h.store.readMetadata('recipient'))!.continuityOperations![h.request.operationId]!
+    expect(saved).toMatchObject(prevented)
+    expect(saved.nextActionAt).toBeUndefined()
     const original = await h.client.inspectAgentInput({ key: h.saved.key })
     expect(original?.status).toBe(action === 'stop' ? 'stopped' : 'waiting')
+    expect(original?.ref.waitGeneration).toBe(action === 'replacement' ? 2 : 1)
     expect(original?.admission).toBeNull(); expect(h.core.kernel.start).not.toHaveBeenCalled(); expect(h.core.kernel.input).not.toHaveBeenCalled()
     expect(await h.store.readLifecycleReservation('recipient')).toBeNull()
-  } finally { await h.close() }
+    if (action === 'revoke') {
+      await h.client.dispose()
+      reopened = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(h.store.path) })
+      const core = reopened as any
+      await core.registry.load('local')
+      core.connected = true
+      for (const name of ['isConnected', 'status', 'identity', 'list', 'inspectCreation', 'creationRuntimeIdentity', 'launchIdentity',
+        'prepareStart', 'startPrepared', 'start', 'inspectPreparedStart', 'input']) core.kernel[name] = h.core.kernel[name]
+      core.probePreparedAgent = h.core.probePreparedAgent
+      core.ensureTerminalHandshakeOrDegrade = h.core.ensureTerminalHandshakeOrDegrade
+      core.hookServer.isRunning = h.core.hookServer.isRunning
+      core.hookServer.createBinding = h.core.hookServer.createBinding
+      await expect(reopened.ensureAgentContinuity(h.request, h.context)).rejects.toMatchObject({ code: errorCode })
+      expect(h.core.kernel.startPrepared).not.toHaveBeenCalled()
+      expect(reopened.agentSession('recipient').continuityOperations![h.request.operationId]).toEqual(saved)
+      h.grant()
+      expect(await reopened.ensureAgentContinuity(h.request, h.context)).toMatchObject({ kind: 'resumed' })
+      const resumed = reopened.agentSession('recipient').continuityOperations![h.request.operationId]!
+      expect(resumed.admittedAt).toBe(saved.admittedAt)
+      expect(resumed.errorCode).toBeUndefined()
+      expect(await reopened.inspectAgentInput({ key: h.saved.key })).toMatchObject({ ref: h.saved.ref, status: 'launch-carried' })
+      expect(h.started).toHaveLength(1)
+      expect(h.started[0].args).toContain(saved.messageInput!.prompt)
+    } else {
+      expect(await h.client.ensureAgentContinuity(h.request, h.context)).toMatchObject({ continuity: prevented })
+      expect((await h.store.readMetadata('recipient'))!.continuityOperations![h.request.operationId]).toEqual(saved)
+      expect((await h.client.inspectAgentInput({ key: h.saved.key }))?.control).toEqual(original!.control)
+      expect(h.core.kernel.startPrepared).not.toHaveBeenCalled()
+    }
+    expect(h.core.kernel.input).not.toHaveBeenCalled()
+  } finally { await reopened?.dispose(); await h.close() }
 })
 
 it('settles the durable claim not-applied when its original author is revoked before Start', async () => {
@@ -255,7 +298,10 @@ it('settles the durable claim not-applied when its original author is revoked be
       await recordAccepted(...args)
       h.revoke()
     })
-    await h.client.ensureAgentContinuity(h.request, h.context)
+    const prevented = { kind: 'pending', reason: 'input-before-start', continuity: { errorCode: 'AGENT_PROMPT_INPUT_NOT_APPLIED' } }
+    expect(await h.client.ensureAgentContinuity(h.request, h.context)).toMatchObject(prevented)
+    h.grant()
+    expect(await h.client.ensureAgentContinuity(h.request, h.context)).toMatchObject(prevented)
     expect(await h.client.inspectAgentInput({ key: h.saved.key })).toMatchObject({ key: h.saved.key, status: 'not-applied',
       admission: { run: h.previousRun, admission: { transport: 'launch', notApplied: true, launch: { outcome: 'not-applied' } } } })
     expect(h.client.agentSession('recipient').run).toEqual(h.previousRun); expect(h.op()?.newRun).toBeUndefined()
@@ -295,7 +341,7 @@ it.each(['catalog', 'managed'] as const)('continues the original session-convers
 })
 
 it.each([undefined, 'original-selected-turn'])('empty resumes explicit native input and preserves its original turn target %s', async expectedTurnId => {
-  const h = await fixture({ intent: 'native-conversation', nativeDelivery: true, expectedTurnId })
+  const h = await fixture({ intent: 'native-conversation', nativeDelivery: true, ...(expectedTurnId ? { expectedTurnId } : {}) })
   try {
     expect((await h.client.ensureAgentContinuity(h.request, h.context)).kind).toBe('resumed')
     const recipe = h.op()!.messageInput!
