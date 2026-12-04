@@ -1,3 +1,4 @@
+import type { ReadingAnchor } from './conversation-reading-anchor.js'
 import { parseAgentMuxMessagePrefix, type AgentMuxMessagePrefix, type AmuxTriggerKind } from '@agentmux/core/agent-message-render'
 import type { AgentConversationRecord, AgentTimelineItem } from '@agentmux/core'
 import type { ConversationProjectionInput, ConversationSourceRecord } from '@agentmux/core/conversation'
@@ -98,6 +99,28 @@ export function projectConversationWindowReading(snapshot: ConversationWindowSna
 export function projectConversationWindow(snapshot: ConversationWindowSnapshot) {
   const original = windowProjection(snapshot)
   return original.presentation ??= describeConversationWindow(original.reading)
+}
+
+export function capturedSegmentKey(recordId: string): string {
+  return JSON.stringify(['item', recordId])
+}
+
+// Layout selects a position. Only the committed Core frame supplies a portable reference.
+export function conversationOriginalAt(snapshot: ConversationWindowSnapshot, anchor: ReadingAnchor) {
+  if (anchor.kind === 'record' || anchor.kind === 'segment') {
+    for (const unit of snapshot.units) for (const { reference } of unit.records) {
+      const source = reference?.source
+      if (anchor.kind === 'record' ? source?.kind === 'native' && source.recordId === anchor.id
+        : source?.kind === 'captured' && capturedSegmentKey(source.recordId) === anchor.id) return reference
+    }
+    return
+  }
+  const id = anchor.kind === 'group' ? anchor.member : anchor.id
+  if (!id) return
+  const row = projectConversationWindow(snapshot).records.find(record => record.id === id || record.presentationKey === id)
+  if (!row) return
+  return (row.deferred?.records ?? row.records)?.find(({ reference }) =>
+    reference?.source.kind === row.source.kind && reference.source.recordId === row.source.recordId)?.reference
 }
 
 /** Add client presentation to the exact Core reading already accepted by its owner. */

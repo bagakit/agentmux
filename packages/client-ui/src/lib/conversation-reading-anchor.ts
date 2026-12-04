@@ -4,8 +4,11 @@ import { conversationSelectedRange } from './use-conversation-reading-selection.
 export { conversationSelectedRange }
 
 export type ReadingOffset = { offset: number; placedOffset?: number }
-type ReadingAnchor = ReadingOffset & ({ kind: 'record' | 'segment' | 'layout'; id: string }
+export type ReadingAnchor = ReadingOffset & ({ kind: 'record' | 'segment' | 'layout'; id: string }
   | { kind: 'group'; id: string; member?: string })
+
+/** Only following the tail authorizes a fresh latest read. A protected row can be temporarily unmeasurable. */
+export type ConversationReadingPosition = ReadingAnchor | 'tail' | null
 
 function processMembers(group: HTMLElement): readonly ConversationProcessMember[] {
   return JSON.parse(group.dataset.conversationProcessMembers ?? '[]')

@@ -2,9 +2,10 @@ import { conversationGroupReader, type OpenConversationGroup } from './read-conv
 import { firstContentCursor, readConversationFrame, sourceOpeningCursor } from './read-conversation-frame.js'
 import { conversationDirectionCursor } from './use-conversation-read-ahead.js'
 import { createConversationViewCustody } from './conversation-view-custody.js'
-import { prepareConversationLatest, reopenedEpochCursor, sameConversationReadingScope } from './conversation-latest-preparation.js'
+import { prepareConversationLatest, reopenedEpochCursor, sameConversationReadingScope, sameLocatedRecordSource } from './conversation-latest-preparation.js'
 import { readConversationProcessDetail, type ConversationProcessDetailReader } from './read-conversation-process-detail.js'
-import { projectConversationWindowReading } from './conversation-records.js'
+import { conversationOriginalAt, projectConversationWindowReading } from './conversation-records.js'
+import type { ConversationReadingPosition } from './conversation-reading-anchor.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { conversationOpeningRefinesScope, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, CONVERSATION_NATIVE_OBSERVATION_RESUMED, CONVERSATION_SOURCE_OPENING_READY, CONVERSATION_BACKGROUND_DEFERRED,
@@ -51,6 +52,7 @@ type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: Co
 type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; settledReads: number; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: { kind: Operation; retry?: ReadIntent | null } | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
 const empty = (): ViewState => ({ snapshot: null, loading: false, settledReads: 0, operation: null, sourceRead: null, error: null, errorOperation: null, sourceError: null, observationError: null, held: false, historical: false, newerAvailable: false })
 const errorOf = (error: unknown) => error instanceof Error ? error : new Error(String(error))
+const missingOriginal = () => Object.assign(new Error('This reader could not confirm the requested original record. The displayed window is retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
 
 function pageCursor(snapshot: ConversationWindowSnapshot | null, direction: 'older' | 'newer', directional?: boolean) {
   return directional ? conversationDirectionCursor(snapshot, direction) : snapshot?.window.navigation[direction]
@@ -136,6 +138,7 @@ function wouldLoseReadRecords(prior: ConversationWindowSnapshot, next: Conversat
  * complete accepted frames and transport assembly; Core owns source pages/joins. */
 export function useConversationView(client: ConversationViewClient | null, reference: ConversationRef | undefined, active: boolean,
   options: { identity?: string; initialRecord?: ConversationTimelineReadInput['record']; processDetails?: 'outline'; limit?: number; inputProjection?: ConversationTimelineReadInput['inputProjection']; retainLatest?: true; diagnostics?: ConversationViewDiagnostics; heldReason?(): ReadingDiagnosticReason;
+    readingPosition?(): ConversationReadingPosition
     beforeCommit?(snapshot: ConversationWindowSnapshot, operation: Operation, displayed: ConversationWindowSnapshot | null, replayingHeldIntent: boolean): boolean } = {}) {
   const key = reference ? JSON.stringify([reference.hostId, reference.agentSessionId, options.identity]) : ''
   const initialRecord = options.initialRecord
@@ -552,7 +555,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (!continuation) current.pending?.admission?.cancel()
       const direction = kind === 'older' || kind === 'newer' ? kind : undefined
       const adjacent = direction && pageCursor(current.snapshot, direction, readOptions.directional)
-      if ((kind !== 'latest' && !current.snapshot) || (direction && !adjacent)) return Promise.resolve()
+      if ((kind !== 'latest' && !selection.record && !current.snapshot) || (direction && !adjacent)) return Promise.resolve()
       if (kind !== 'changes' && kind !== 'resume' && !readOptions.background && !readOptions.sourceSupplement?.discovery) current.intent++
       // An explicit navigation replaces only the related read, never its Run or
       // accepted frame. A late superseded reply cannot bind or commit a window.
@@ -587,7 +590,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const preparedLatest = kind === 'latest' && latestOfAcceptedSource && prior ? latest?.get(prior) : undefined
       const openingCursor = kind === 'changes' && !liveSource ? unpresentedOpening(prior) : undefined
       const retainedLatest = latestOfAcceptedSource && latest ? prior?.window.navigation.latest : undefined
-      const originalFrame = latestOfAcceptedSource ? committed.current.snapshot : kind === 'reopen' ? prior : null
+      const locatedFrame = kind === 'reopen' && selection.record ? committed.current.snapshot : null
+      const originalFrame = latestOfAcceptedSource ? committed.current.snapshot : kind === 'reopen' && !selection.record ? prior : null
       const originalNative = (originalFrame ?? prior)?.scope.sources.find(source => source.kind === 'native')
       // This consumer assembles a complete bounded frame before committing it.
       // Use the existing wire budget instead of fragmenting it into CLI-sized pages.
@@ -600,7 +604,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const request: ConversationTimelineReadInput = { ...ref, ...representation, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
         ...((kind === 'latest' || kind === 'reopen') && inputProjection && !selection.record && !selection.anchor ? { inputProjection } : {}),
         ...((kind === 'latest' || kind === 'reopen') && retainLatest && !retainedLatest && !selection.record && !selection.anchor ? { retainLatest } : {}),
-        ...wireSelection, ...(retainedLatest ? { cursor: retainedLatest } : (kind === 'reopen' || latestOfAcceptedSource) && originalNative?.kind === 'native'
+        ...wireSelection, ...(retainedLatest ? { cursor: retainedLatest } : !selection.record && (kind === 'reopen' || latestOfAcceptedSource) && originalNative?.kind === 'native'
           ? { nativeSource: { providerId: originalNative.providerId, nativeSessionId: originalNative.nativeSessionId } } : {}),
         ...(openingCursor ? { cursor: openingCursor } : {}),
         ...(kind === 'resume' && prior?.window.view ? { view: prior.window.view } : {}),
@@ -790,12 +794,13 @@ export function useConversationView(client: ConversationViewClient | null, refer
           }
           if (supplement?.discovery?.recoverNativeCut && !complete.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native')) return
           if (selection.record && !complete.units.some(unit => unit.records.some(record => record.id === conversationRecordId(selection.record!))))
-            throw Object.assign(new Error('The requested original record is absent from this complete location window. The displayed window is retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
+            throw missingOriginal()
           note({ phase: 'assembly-complete', attemptId: attempt.id, operation: kind, ...conversationDiagnosticFrame(complete) })
           // Returning to the displayed source may bind an unknown captured
           // epoch, but cannot replace a confirmed one, even on a fresh view.
           const sameView = kind !== 'latest' && kind !== 'reopen' && base
-          if (originalFrame && !sameConversationReadingScope(originalFrame, complete, true) ||
+          if (locatedFrame && selection.record && !sameLocatedRecordSource(locatedFrame, complete, selection.record) ||
+              originalFrame && !sameConversationReadingScope(originalFrame, complete, true) ||
               sameView && (complete.window.id !== sameView.window.id || !continuesOriginalScope(sameView, complete, kind === 'changes' || recovery === 'replay')))
             throw Object.assign(new Error('The original conversation scope changed. Its displayed frame and position are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           if (sameView && (complete.window.revision < sameView.window.revision || recovery === 'continue' && complete.window.revision === sameView.window.revision))
@@ -813,7 +818,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           const cancellable = Boolean((selection.record || supplement) && readOptions.signal)
           // Rebuilding the same current source already passed scope and coverage checks.
           // Its new view can use the first-page handoff and catch up from this cut.
-          const publishBeforeWatch = kind === 'reopen' && !priorHistorical ||
+          const publishBeforeWatch = kind === 'reopen' && !selection.record && !priorHistorical ||
             kind === 'latest' && (!prior || latestOfAcceptedSource || Boolean(supplement)) && !selection.record && !request.anchor && !continuation ||
             Boolean(openingCursor && firstViewWatch?.viewId !== complete.window.id)
           const presentedView = !cancellable && committed.current.snapshot?.window.id === complete.window.id
@@ -1040,6 +1045,16 @@ export function useConversationView(client: ConversationViewClient | null, refer
       // start independently. The watch still closes any gap after this read.
       void read('changes', {}, false, { reactivating: true })
       void openFirstViewWatch(parked.snapshot, String(attempts), undefined)
+    } else if (!parked && snapshot && frameSources.current.get(snapshot)?.client !== client && options.readingPosition) {
+      // The mounted surface keeps the old frame until admission. Its view and
+      // navigation cursors belong exclusively to the previous reader.
+      const position = options.readingPosition()
+      if (position === 'tail') void read('latest')
+      else {
+        const record = position && conversationOriginalAt(snapshot, position)
+        if (record) void read('reopen', { record })
+        else setState(value => ({ ...value, loading: false, error: missingOriginal(), errorOperation: { kind: 'reopen', retry: null } }))
+      }
     } else {
       if (!parked && initialRecord) void read('latest', { record: initialRecord })
       else void read(parked ? 'resume' : 'latest')

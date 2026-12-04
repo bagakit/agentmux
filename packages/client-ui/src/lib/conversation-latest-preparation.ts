@@ -3,17 +3,30 @@ import { CONVERSATION_MAX_READ_BYTES, conversationSourceKey, requestRelativeConv
 import { firstContentCursor, readConversationFrame } from './read-conversation-frame.js'
 import type { ConversationViewClient } from './use-conversation-view.js'
 
+function sameConversationOwner(original: ConversationWindowSnapshot, candidate: ConversationWindowSnapshot) {
+  return original.hostId === candidate.hostId && original.sourceHostId === candidate.sourceHostId &&
+    original.agentSessionId === candidate.agentSessionId
+}
+
+// A location read verifies record membership separately. Only captured IDs omit their source epoch.
+export function sameLocatedRecordSource(original: ConversationWindowSnapshot, candidate: ConversationWindowSnapshot,
+  record: NonNullable<ConversationTimelineReadInput['record']>): boolean {
+  if (!sameConversationOwner(original, candidate)) return false
+  if (record.source.kind === 'native') return true
+  const captured = original.scope.sources.find(source => source.kind === 'captured')
+  return !!captured && candidate.scope.sources.some(source => source.kind === 'captured' && source.epoch === captured.epoch)
+}
+
 export function sameConversationReadingScope(original: ConversationWindowSnapshot, candidate: ConversationWindowSnapshot,
   allowUnboundCaptured = false): boolean {
-  return original.hostId === candidate.hostId && original.sourceHostId === candidate.sourceHostId &&
-    original.agentSessionId === candidate.agentSessionId && original.scope.sources.length === candidate.scope.sources.length &&
+  return sameConversationOwner(original, candidate) && original.scope.sources.length === candidate.scope.sources.length &&
     original.scope.sources.every(source => candidate.scope.sources.some(next => conversationSourceKey(next) === conversationSourceKey(source) ||
       allowUnboundCaptured && source.kind === 'captured' && source.epoch === undefined && next.kind === 'captured'))
 }
 
 // A readable native head may still need its original captured epoch verified.
 export function reopenedEpochCursor(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot): string | undefined {
-  if (prior.hostId !== next.hostId || prior.sourceHostId !== next.sourceHostId || prior.agentSessionId !== next.agentSessionId) return
+  if (!sameConversationOwner(prior, next)) return
   const originalNative = prior.scope.sources.find(source => source.kind === 'native')
   if (!originalNative || !next.scope.sources.some(source => conversationSourceKey(source) === conversationSourceKey(originalNative)) ||
       !prior.scope.sources.some(source => source.kind === 'captured' && source.epoch)) return
