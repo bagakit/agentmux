@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { SpaceMountRecord } from '../../../shared/space-mount'
+import { observeSpaceSource } from './space-source-reader'
+import type { SpaceMountRecord, SpaceMountEvent, SpaceMountSessionsEvent } from '../../../shared/space-mount'
 import { api } from './api'
 import { useAppStore } from '../store'
 import { useWorkbenchDocument } from './workbench-document'
@@ -41,38 +42,21 @@ export function useMountedSpaceReader(target: SpaceMountRecord | undefined, acti
     }
     observe(target, { reading: true })
     observeSessions(target, { begin: true })
-    let disposeSpace: (() => void) | undefined, disposeSessions: (() => void) | undefined
-    void api.spaceMounts.watch({ hostId: target.hostId, reference: target.reference }, event => {
-      if (controller.signal.aborted) return
-      if (event.type === 'snapshot') {
-        failed.delete('space')
-        spaceGeneration = generation
-        observe(target, { snapshot: event.snapshot, reading: false, error: undefined })
-      } else fail('space', event.error.message)
-    }, controller.signal).then(reply => {
-      if (controller.signal.aborted || failed.has('space')) { reply.dispose(); return }
-      disposeSpace = reply.dispose
+    const { signal } = controller
+    const source = { hostId: target.hostId, reference: target.reference }
+    const snapshot = (snapshot: Extract<SpaceMountEvent, { type: 'snapshot' }>['snapshot']) => {
       failed.delete('space')
       spaceGeneration = generation
-      observe(target, { snapshot: reply.initial, reading: false, error: undefined })
-    }).catch(error => fail('space', error))
-    void api.spaceMounts.sessions({ hostId: target.hostId, reference: target.reference }, event => {
-      if (controller.signal.aborted) return
-      try {
-        if (event.type === 'observation') {
-          observeSessions(target, { observation: event.observation })
-          failed.delete('sessions')
-          sessionsGeneration = generation
-        } else fail('sessions', event.error.message)
-      } catch (cause) { fail('sessions', cause) }
-    }, controller.signal).then(reply => {
-      if (controller.signal.aborted || failed.has('sessions')) { reply.dispose(); return }
-      disposeSessions = reply.dispose
-      observeSessions(target, { opening: reply.initial })
-      failed.delete('sessions')
-      sessionsGeneration = generation
-    }).catch(cause => fail('sessions', cause))
-    return () => { controller.abort(); unsubscribe(); disposeSpace?.(); disposeSessions?.() }
+      observe(target, { snapshot, reading: false, error: undefined })
+    }
+    observeSpaceSource(signal, (publish: (event: SpaceMountEvent) => void) => api.spaceMounts.watch(source, publish, signal),
+      snapshot, event => snapshot(event.snapshot), error => fail('space', error))
+    const observed = () => { failed.delete('sessions'); sessionsGeneration = generation }
+    observeSpaceSource(signal, (publish: (event: SpaceMountSessionsEvent) => void) => api.spaceMounts.sessions(source, publish, signal),
+      opening => { observeSessions(target, { opening }); observed() },
+      event => { observeSessions(target, { observation: event.observation }); observed() },
+      error => fail('sessions', error))
+    return () => { controller.abort(); unsubscribe() }
   }, [id, active, foreground, refresh])
   return () => setRefresh(value => value + 1)
 }

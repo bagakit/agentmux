@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import type { SpaceSnapshot } from '@agentmux/core'
 import type { HostConfig } from '../../../shared/contracts'
 import { SOURCE_AGENT_LOCATIONS_UNSUPPORTED, spaceMountKey, type SourceAgentLocation, type SourceAgentLocations } from '../../../shared/space-mount'
+import { observeSpaceSource } from './space-source-reader'
+import type { SpaceMountEvent } from '../../../shared/space-mount'
 import { api } from './api'
 
 export type FocusSourceLocationObservation = {
@@ -36,7 +38,7 @@ export function useFocusSourceLocations(host: HostConfig, sessionIds: readonly s
   useEffect(() => {
     if (!visible || !key.length) return
     const controller = new AbortController()
-    let failed = false, recovered = false, reopening = false
+    let failed = false, recovered = false, reopening = false, confirmed = false
     const reopen = () => {
       if (reopening || controller.signal.aborted) return
       reopening = true
@@ -45,8 +47,11 @@ export function useFocusSourceLocations(host: HostConfig, sessionIds: readonly s
     const unsubscribe = api.sessions.onEvent(({ hostId, event }) => {
       if (hostId !== host.id || controller.signal.aborted) return
       if (event.type === 'connection-state' && event.observationOrigin.boundary === 'consumer-core' && event.state !== 'restored') {
+        // A Host event is scoped to one carrier. Only the original location
+        // read and its own stream can invalidate an adopted result.
         failed = true
         recovered = false
+        if (confirmed) return
         publish({ host, issue: { message: event.diagnostic?.message ?? 'The original Source connection is unconfirmed.' } })
         return
       }
@@ -58,7 +63,7 @@ export function useFocusSourceLocations(host: HostConfig, sessionIds: readonly s
     const expectedRuntimeId = host.kind === 'ssh' ? host.runtimeId : undefined
     publish({ host, reading: true })
     void api.spaceMounts.call('agentLocations', { hostId: host.id, agentSessionIds: key, ...(expectedRuntimeId ? { expectedRuntimeId } : {}) }, controller.signal).then(value => {
-      if (!controller.signal.aborted) publish({ host, value })
+      if (!controller.signal.aborted) { confirmed = true; failed = false; publish({ host, value }) }
     }, cause => {
       if (controller.signal.aborted) return
       failed = true
@@ -76,25 +81,23 @@ export function useFocusSourceLocations(host: HostConfig, sessionIds: readonly s
   useEffect(() => {
     if (!visible || !watched || !observation) return
     const [runtimeId, spaceIds] = JSON.parse(watched) as [string, string[]], wanted = new Set(key)
-    const controller = new AbortController(), disposals = new Set<() => void>()
+    const controller = new AbortController()
     for (const spaceId of spaceIds) {
       const known = observation.locations.filter(location => location.space.spaceId === spaceId && location.region.agentSessionId && wanted.has(location.region.agentSessionId))
       let signature = sourceMembership(known[0]?.space ?? null, known)
-      const reportFailure = (message: string) => { if (!controller.signal.aborted) publish({ host, issue: { message } }) }
-      void api.spaceMounts.watch({ hostId: host.id, reference: { runtimeId, spaceId } }, event => {
-        if (controller.signal.aborted) return
-        if (event.type === 'error') { reportFailure(event.error.message); return }
-        const snapshot = event.snapshot
+      const changed = (snapshot: SpaceSnapshot) => {
         if (snapshot.reference.runtimeId !== runtimeId || snapshot.reference.spaceId !== spaceId) return
         const next = sourceMembership(snapshot.scope.space, relevantMembers(snapshot, wanted))
         if (signature === next) return
         signature = next
         setRefresh(value => value + 1)
-      }, controller.signal).then(reply => {
-        if (controller.signal.aborted) reply.dispose()
-        else disposals.add(reply.dispose)
-      }).catch(cause => reportFailure(cause instanceof Error ? cause.message : String(cause)))
+      }
+      const { signal } = controller
+      observeSpaceSource(signal, (publish: (event: SpaceMountEvent) => void) =>
+        api.spaceMounts.watch({ hostId: host.id, reference: { runtimeId, spaceId } }, publish, signal),
+        (initial, renewed) => { if (renewed) changed(initial) }, event => changed(event.snapshot),
+        reason => publish({ host, issue: { message: reason instanceof Error ? reason.message : String(reason) } }))
     }
-    return () => { controller.abort(); for (const dispose of disposals) dispose() }
+    return () => controller.abort()
   }, [host, watched, key, visible, revision, publish])
 }
