@@ -5692,22 +5692,22 @@ export class AgentMuxClient {
   async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource?: true; inspectTakeover?: string }): Promise<AgentMuxAgentRuntimeStatus> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
-    let session: AgentMuxAgentSession = this.projectSession(await this.registry.refresh(agentSessionId, 'stored-local'))
-    const run = await this.requireCurrentAgentRun(session)
-    if (run.state.type === 'running') {
-      // Exact physical facts are already confirmed. The existing native observer owns
-      // its cancellation, transcript receipts and scoped unavailable diagnostic.
-      if (options?.inspectTakeover === undefined) void this.ensureNativeStatusObservation(session).catch(error => this.publishNativeStatusFailure(session, error))
-      const stored = this.requireAgentSession(agentSessionId)
-      session = this.projectSession(stored)
-      if (!session.terminalFrontend && stored.nativeActor?.frontendControl && this.providers.get(session.providerId).observeTerminalFrontend) {
-        session.terminalFrontend = { run: { ...session.run }, frontendId: stored.nativeActor.actorId, source: 'managed-process',
-          state: 'unknown', backendState: 'unknown', observedAt: Date.now(), message: 'The original frontend observation is pending.' }
-      }
+    const original = await this.registry.refresh(agentSessionId, 'stored-local')
+    const run = await this.requireCurrentAgentRun(original)
+    if (run.state.type === 'running' && options?.inspectTakeover === undefined) {
+      // The existing native observer owns cancellation, transcript receipts and scoped diagnostics.
+      void this.ensureNativeStatusObservation(original).catch(error => this.publishNativeStatusFailure(original, error))
+    }
+    // A live Run can have newer receipts after the Runtime read. Project only the selected record.
+    const stored = run.state.type === 'running' ? this.requireAgentSession(agentSessionId) : original
+    const session = this.projectSession(stored)
+    if (run.state.type === 'running' && !session.terminalFrontend && stored.nativeActor?.frontendControl && this.providers.get(session.providerId).observeTerminalFrontend) {
+      session.terminalFrontend = { run: { ...session.run }, frontendId: stored.nativeActor.actorId, source: 'managed-process',
+        state: 'unknown', backendState: 'unknown', observedAt: Date.now(), message: 'The original frontend observation is pending.' }
     }
     const projectedRun = this.projectRun(run, session)
     const provider = this.providers.get(session.providerId)
-    const capabilities = { ...provider.catalog.capabilities }
+    const capabilities = structuredClone(provider.catalog.capabilities)
     if (session.structuredPromptInput && this.acp.hasBinding(session.agentSessionId, session.run)) {
       capabilities.timeline = 'streaming'
       if (provider.catalog.structuredSession) capabilities.permission = provider.catalog.structuredSession.permission
@@ -5740,8 +5740,8 @@ export class AgentMuxClient {
     return {
       ...(nativeRecoverySourceUnavailable ? { nativeRecoverySourceUnavailable: true as const } : {}),
       ...(takeoverRecipient ? { takeoverRecipient } : {}),
-      session: structuredClone(session),
-      run: projectedRun,
+      session,
+      run: structuredClone(projectedRun),
       capabilities,
       observation,
       ...(interactionResponseUnavailableReason ? { interactionResponseUnavailableReason } : {})
