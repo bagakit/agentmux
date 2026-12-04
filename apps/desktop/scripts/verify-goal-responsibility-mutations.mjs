@@ -59,7 +59,7 @@ const responsibilityCases = [
     changes: [['for (const id of goalIds) replace(id, after[id])', 'for (const id of Object.keys(after)) replace(id, after[id])']], test: product,
     oracle: 'an exact transient index update reads no unrelated Goal getters or record enumeration' },
   { name: 'early-event-business-publication-never-reads-new-execution', file: 'apps/desktop/src/renderer/src/store.ts',
-    changes: [['refreshKnownGoalResponsibilities([id], { request, previous: before?.responsibility })', '']], test: product,
+    changes: [['refreshKnownGoalResponsibilities([id], request)', '']], test: product,
     oracle: 'reads newly published execution after an early Domain event without detail' }
 ]
 const patrolSuite = 'actual original PMO patrol CLI, Core Input and mounted business consumer '
