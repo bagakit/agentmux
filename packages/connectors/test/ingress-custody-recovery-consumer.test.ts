@@ -71,6 +71,25 @@ it('does not route a retained message without an input intent through legacy dir
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
+it('backs off unavailable receipt reads without starving the next page or blocking direct inspection', async () => {
+  const f = await fixture(), { ingress } = await f.receive()
+  const original = await f.ingress.dispatch(ingress.ingressId)
+  expect(original.inputReceipt?.status).toBe('waiting')
+  const next = await f.receive({ eventId: 'next-event', messageId: 'next-message' })
+  const submit = vi.spyOn(f.client, 'submitAgentMessage'), wake = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  vi.spyOn(f.client, 'inspectAgentInput').mockRejectedValueOnce(new Error('Temporary observation gap'))
+  expect((await f.ingress.dispatch(ingress.ingressId)).observation).toBe('unavailable')
+  const page = f.ingress.received(ingress.connectionId, undefined, 1)
+  expect(page).toEqual({ ingressIds: [], nextAfterIngressId: ingress.ingressId })
+  expect(f.ingress.received(ingress.connectionId, page.nextAfterIngressId!, 1).ingressIds).toEqual([next.ingress.ingressId])
+  const read = await f.ingress.inspect({ ingressId: ingress.ingressId })
+  expect(read.inputReceipt?.ref).toEqual(original.inputReceipt!.ref)
+  expect(read.ingress!.input).toEqual(original.ingress!.input)
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+  expect(f.ingress.received(ingress.connectionId, undefined, 1).ingressIds).toEqual([ingress.ingressId])
+  expect(submit).not.toHaveBeenCalled(); expect(wake).not.toHaveBeenCalled()
+})
+
 it('wake-only preserves a later not-applied result and leaves a deliberate retry with the Core owner', async () => {
   const f = await fixture(true), first = await beforeFirstsave(f)
   f.inner.kernel.input.mockRejectedValue(new core.AgentMuxError('Accurate whole-input refusal', 'CTXMUX_input_cursor_mismatch', 'not_applied', { disposition: 'not_applied', confirmedInputBytes: 0 }))

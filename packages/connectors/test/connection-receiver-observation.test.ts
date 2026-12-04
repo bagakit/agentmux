@@ -52,6 +52,46 @@ async function fixture() {
   return { ...f, sdk, ingress, receivers, dispatch, rpc: client, current, list, cli, receive, available: () => { available = true } }
 }
 
+it('does not recheck a stated refusal until due, then recovers the exact claim once', async () => {
+  const f = await fixture()
+  f.available()
+  const inspect = vi.spyOn(f.client, 'inspectAgentInput')
+  const capture = vi.spyOn(f.client, 'recordExternalConversationMessage').mockRejectedValue(new core.AgentMuxError('Capture unavailable', 'EXTERNAL_RECORD_UNAVAILABLE'))
+  const start = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+  const submit = vi.spyOn(f.client, 'submitAgentMessage').mockImplementationOnce(async () => {
+    clock.mockReturnValue(start + 3_000)
+    throw new core.AgentMuxError('Original Core refusal', 'STALE_AGENT_SESSION')
+  })
+  const original = await f.receive('stated-refusal')
+  await vi.waitFor(async () => expect((await f.current()).observation.intake.reason).toBe('check-failed'))
+  const poll = vi.spyOn(f.ingress, 'received')
+  const reads = inspect.mock.calls.length
+  expect(reads).toBeGreaterThan(0)
+  for (let n = 1; n <= 4; n++) {
+    f.receivers.refresh()
+    await vi.waitFor(() => expect(poll).toHaveBeenCalledTimes(n))
+    await new Promise(resolve => setImmediate(resolve))
+    await Promise.allSettled(f.dispatch.mock.results.map(result => result.value))
+  }
+  expect(inspect).toHaveBeenCalledTimes(reads)
+  expect((await f.current()).observation.intake.reason).toBe('check-failed')
+  expect(submit).toHaveBeenCalledOnce()
+  expect(capture).toHaveBeenCalledOnce()
+  clock.mockReturnValue(start + 6_000)
+  f.receivers.refresh()
+  await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(2))
+  expect(inspect).toHaveBeenCalledTimes(reads)
+  expect((await f.current()).observation.intake.reason).toBe('check-failed')
+  clock.mockReturnValue(start + 9_000)
+  f.receivers.refresh()
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
+  clock.mockRestore()
+  expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0])
+  await vi.waitFor(async () => expect((await f.current()).observation.intake.state).toBe('ready'))
+  expect((await f.ingress.inspect({ ingressId: original.ingressId })).inputReceipt?.originalControlOperationId).toBe(submit.mock.calls[0]![0].envelope.operationId)
+  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+})
+
 it('keeps actual SDK authentication and transport while original Core dispatch is unavailable, then recovers that same intake', async () => {
   const f = await fixture(), original = await f.receive('first-message')
   expect(f.sdk.ack()).toEqual([{ code: 200 }])
