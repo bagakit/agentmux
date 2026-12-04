@@ -83,6 +83,7 @@
     "signing-settings-consumer": "apps/desktop/test/agent-signing-recovery-settings.test.tsx",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "native-mesh-space-workface": "apps/desktop/test/mesh-native-space-ui.test.tsx",
+    "remote-folder-rail": "apps/desktop/scripts/capture-space-context-clarity.mjs",
     "revision-explanation-reading": "apps/desktop/test/goal-supervisor-rail.test.tsx",
     "conversation-side-reference": "apps/desktop/scripts/fixtures/conversation-side-reference/verify.mjs",
     "attention-question-draft": "apps/desktop/test/attention-request-panel.test.tsx",
@@ -461,6 +462,7 @@
       "conversation-side-question-preload",
       "signing-settings-consumer",
       "native-mesh-space-workface",
+      "remote-folder-rail",
       "revision-explanation-reading",
       "conversation-side-reference",
       "attention-question-draft",
@@ -627,5 +629,5 @@
       "recall-card-receipts"
     ]
   },
-  "revision": "17696e1083b8492cf2e9e344079b98f739f4d8c6e3bda5055ca668d0db0be346"
+  "revision": "1e829305a997ae2bc8897e1a63a00886a12ea8a2154675a2e41c024774f36792"
 }

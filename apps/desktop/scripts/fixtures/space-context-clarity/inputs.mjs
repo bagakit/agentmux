@@ -6,7 +6,7 @@ export const products = [
 
 export const fixtures = ['entry.tsx', 'host.css', 'index.html', 'main.cjs', 'knowledge-draft.cjs', 'inputs.mjs', 'mesh-space.ts', 'README.md']
 
-export const meshSpaceProducts = ['components/MeshSpaceNavigation.tsx', 'components/mesh-space-directory.ts', 'components/settings/mesh-topology.ts', 'components/WorkspaceSidebar.tsx', 'styles/space-tree.css'].map(file => 'apps/desktop/src/renderer/src/' + file)
+export const meshSpaceProducts = ['components/MeshSpaceNavigation.tsx', 'components/mesh-space-directory.ts', 'components/settings/mesh-topology.ts', 'components/WorkspaceSidebar.tsx', 'components/SourceFolderNavigation.tsx', 'styles/space-tree.css'].map(file => 'apps/desktop/src/renderer/src/' + file)
 
 export const draftProducts = [
   ...products.slice(0, 2),

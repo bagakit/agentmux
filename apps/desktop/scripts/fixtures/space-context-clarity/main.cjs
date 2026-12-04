@@ -219,7 +219,9 @@ app.whenReady().then(async () => {
     const mesh = '[aria-label="Mesh devices"]'
     await click(mesh + ' [data-space-nav="space:mesh-devices"]')
     await waitFor(nodes(mesh + ' .mesh-space-device') + '.length === 2')
-    await click(mesh + ' .mesh-space-device:first-child .space-section-label')
+    const studio = mesh + ' .mesh-space-device:has([data-space-nav*="studio-node-runtime"])'
+    const other = mesh + ' .mesh-space-device:has([data-space-nav*="kara-runtime"])'
+    await click(studio + ' .space-section-label')
     await waitFor(nodes('[aria-label="Spaces on Studio Node"] .project-rail-row') + '.length === 1')
     await click('[aria-label="Spaces on Studio Node"] .project-rail-row')
     await waitFor('window.readMeshSpaceSelection()?.sourceRuntimeId === "studio-node-runtime"')
@@ -228,8 +230,23 @@ app.whenReady().then(async () => {
       window.setContentSize(theme === 'dark' ? 890 : 620, 760)
       await evaluate(`document.querySelector('.capture-host').style.gridTemplateColumns = '${rail}px minmax(0, 1fr)'`)
       await evaluate('window.spaceContextFixture.theme(' + JSON.stringify(theme) + ')')
+      await settle()
+      const remote = '[data-folder-host="studio-ssh"]'
+      const bounds = await evaluate(`(() => {
+        const row = document.querySelector('${remote} .project-rail-row')
+        const name = row.querySelector('strong'), path = row.querySelector('small')
+        const add = host => document.querySelector(host + ' .space-section-add').getBoundingClientRect().right
+        return { name: name.textContent, nameWidth: name.clientWidth, fullWidth: name.scrollWidth,
+          path: path.textContent, title: row.title, add: add('${remote}'), local: add('[data-folder-host="local"]') }
+      })()`)
+      assert.equal(bounds.name, 'dev-environment-wiki')
+      assert.ok(bounds.path.endsWith('/' + bounds.name) && bounds.title.includes(bounds.path))
+      assert.equal(bounds.add, bounds.local, 'Long remote path must not displace the device action')
+      assert.ok(bounds.nameWidth > 0)
+      if (theme === 'dark') assert.equal(bounds.nameWidth, bounds.fullWidth, 'Show the name before the path')
+      await point(remote + ' .space-section-add')
       if (theme === 'light') {
-        await click(mesh + ' .mesh-space-device:last-child .space-section-label')
+        await click(other + ' .space-section-label')
         await waitFor(first('[aria-label="Spaces on Kara"] [role="status"]') + '?.textContent.includes("has not approved")')
       }
       const railBounds = await evaluate(`(() => { const tree = document.querySelector('.space-tree'); return { left: tree.scrollLeft, width: tree.clientWidth, scrollWidth: tree.scrollWidth }; })()`)
@@ -237,10 +254,10 @@ app.whenReady().then(async () => {
       assert.ok(railBounds.scrollWidth <= railBounds.width, 'Space rail fits without horizontal scrolling: ' + JSON.stringify(railBounds))
       await frame('mesh-space-' + theme)
       if (theme === 'light') {
-        await click(mesh + ' .mesh-space-device:last-child .space-section-label')
+        await click(other + ' .space-section-label')
         await evaluate('window.disconnectMeshDevice()')
         await click(mesh + ' [aria-label="Refresh Mesh devices"]')
-        await waitFor(first(mesh + ' .mesh-space-device:first-child') + '?.innerText.includes("Last reported neighbor")')
+        await waitFor(first(studio) + '?.innerText.includes("Last reported neighbor")')
         assert.ok(await evaluate('window.readMeshSpaceSelection()?.sourceRuntimeId === "studio-node-runtime"'))
         await frame('mesh-space-no-path')
       }

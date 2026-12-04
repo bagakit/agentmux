@@ -1,8 +1,17 @@
 import { api } from '../../../src/renderer/src/lib/api'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { meshSpaceSourceId } from '../../../src/shared/mesh-space-source'
+import { openSourceFolderInput } from '../../../src/renderer/src/lib/space-mount-view'
 
 export function installMeshSpaceObservation() {
+  const remote = { id: 'studio-ssh', kind: 'ssh' as const, label: 'Studio Mac', hostname: 'studio.invalid' }
+  const project = 'dev-environment-wiki'
+  useAppStore.setState(({ config, mountedSpaceInputs }) => ({
+    config: { ...config!, hosts: [...config!.hosts, remote] },
+    mountedSpaceInputs: openSourceFolderInput(mountedSpaceInputs, {
+      hostId: remote.id, reference: { runtimeId: 'mac-runtime', spaceId: 'docs' }, zoneId: 'docs-zone', workspaceId: 'docs-workspace'
+    }, { id: 'docs-workspace', hostId: 'local', name: project, path: '/Volumes/projects/engineering/developer-tools/documentation/' + project })
+  }))
   const domain = 'sample-mesh'
   const peerId = 'a'.repeat(64), own = 'b'.repeat(64), other = 'c'.repeat(64)
   const owner = { runtimeId: 'observer-runtime', ownerInstanceId: 'observer-owner' }
