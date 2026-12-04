@@ -3211,12 +3211,13 @@ export class RuntimeController {
     return observation
   }
   async openProjectTerminal(intent: import('../shared/project-terminal.js').ProjectTerminalIntent, signal: AbortSignal) {
-    return await openProjectTerminal(this.spaceMountHost(intent.hostId).rpc, intent, signal)
+    return await openProjectTerminal(this.spaceMountHost(intent.hostId), intent, signal)
   }
   async openProjectTerminalSurface(input: import('../shared/project-terminal.js').ProjectTerminalMember, config: AppConfig,
     listener: (event: import('../shared/space-mount.js').SpaceMountMemberEvent) => void, signal: AbortSignal) {
-    return await openProjectTerminalSurface(input, { ...this.spaceMountHost(input.hostId),
-      project: subject => projectSession(subject, config, () => { throw new Error('Expected a raw Terminal.') }, () => ({})) }, listener, signal)
+    const carrier = this.spaceMountHost(input.hostId, error => listener({ type: 'error', error: { code: error.code, message: error.message } }))
+    return await openProjectTerminalSurface(input, { ...carrier,
+      project: subject => projectSession(subject, config, undefined, () => ({})) }, listener, signal)
   }
   async openMountedSpaceMember(input: import('../shared/space-mount.js').SpaceMountMemberRoute, config: AppConfig,
     listener: (event: import('../shared/space-mount.js').SpaceMountMemberEvent) => void, signal: AbortSignal) {

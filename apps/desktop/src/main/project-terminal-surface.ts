@@ -1,4 +1,4 @@
-import { AgentMuxError, readSpaceSnapshot, type AgentMuxRpcClient, type AgentMuxRuntimeSubject } from '@agentmux/core'
+import { AgentMuxError, type AgentMuxRuntimeSubject } from '@agentmux/core'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { projectAgentMuxRuntimeSubjects } from '@agentmux/core/runtime'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
@@ -6,18 +6,18 @@ import type { SessionSnapshot } from '../shared/contracts.js'
 import type { ProjectTerminalMember } from '../shared/project-terminal.js'
 import type { SpaceMountMemberEvent, SpaceMountMemberMethods, SpaceMountMemberSurface } from '../shared/space-mount.js'
 import { projectDesktopReplay, projectDesktopRuntimeEvent } from './session-continuity-display.js'
-import { projectTerminalClient, terminalMember } from './project-terminal.js'
+import type { MemberReadingTransport } from './space-member-conversation.js'
+import { projectTerminalConnection } from './project-terminal.js'
 
 type Controls = Pick<SpaceMountMemberMethods, 'read' | 'attach' | 'refreshAttachment' | 'detach' | 'replay' | 'resize' | 'write' | 'paste'>
 
 /** An exact raw Run reader uses the same sender lease and Terminal view as Agent
  * members. It has no Agent privileges or observer-local Session identity. */
 export async function openProjectTerminalSurface({ hostId, target }: ProjectTerminalMember,
-  ports: { rpc: Pick<AgentMuxRpcClient, 'call' | 'subscribe'>; assertCurrent(): void; project(subject: AgentMuxRuntimeSubject): SessionSnapshot },
+  ports: MemberReadingTransport & { project(subject: AgentMuxRuntimeSubject): SessionSnapshot },
   emit: (event: SpaceMountMemberEvent) => void, signal: AbortSignal): Promise<SpaceMountMemberSurface & { start(): void }> {
-  const snapshot = await readSpaceSnapshot(ports.rpc, target.reference, { signal })
-  const { path, runId } = terminalMember(snapshot, target)!
-  const client = await projectTerminalClient(ports.rpc, target.reference.runtimeId)
+  const { member, client, dispose } = await projectTerminalConnection(ports, target, signal)
+  const { path, runId } = member!
   const initial = { id: JSON.stringify(['space-terminal', target.reference.runtimeId, runId]),
     hostId: JSON.stringify(['space-terminal', hostId, target.reference.runtimeId]) }
   const run = { runId }, leases = new Set<string>()
@@ -71,7 +71,7 @@ export async function openProjectTerminalSurface({ hostId, target }: ProjectTerm
     paste: async value => { await client.writeTerminalBytes(run, value.terminalData, value.observation) }
   }
   const listen = client.onEvent(event => {
-    if (signal.aborted) return
+    if (signal.aborted || 'run' in event && event.run?.runId !== runId) return
     emit({ type: 'runtime', event: { type: 'core', hostId: initial.hostId, event: projectDesktopRuntimeEvent(event) } })
   }, { observeMessages: false })
   return {
@@ -81,6 +81,6 @@ export async function openProjectTerminalSurface({ hostId, target }: ProjectTerm
       if (!Object.hasOwn(actions, method)) throw new AgentMuxError('This view controls only its original Terminal.', 'CONTROL_PERMISSION_DENIED')
       return await actions[method as keyof Controls](input as never) as SpaceMountMemberMethods[typeof method]['result']
     },
-    async dispose() { listen(); leases.clear(); await client.dispose() }
+    async dispose() { listen(); leases.clear(); await dispose() }
   }
 }
