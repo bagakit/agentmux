@@ -122,8 +122,17 @@ export function SpaceMemberWorkface({
     })
   }, [key, sourceTabId, visible, savedInput])
   const release = (surface: SpaceMountMemberSurface) => { void Promise.resolve(surface.dispose()).catch(cause => console.warn('[mounted-space] Member reader release unconfirmed', cause)) }
+  // A displayed page may need the original Core view even while its observer is stopped.
+  // Terminal attachments and Runtime events remain bound to visibility below.
+  const readingPosition = useRef<(() => boolean) | null>(null)
+  const releaseReading = useRef<(() => void) | null>(null)
+  useEffect(() => () => releaseReading.current?.(), [readingKey, readingAttempt])
   useEffect(() => {
-    if (!visible || !readingTarget) return
+    if (!visible) {
+      if (!readingPosition.current?.()) releaseReading.current?.()
+      return
+    }
+    if (!readingTarget || releaseReading.current) return
     const controller = new AbortController(), conversations = new Map<string, (event: MemberConversationEvent) => void>()
     let acquired: SpaceMountReadingSurface | undefined
     const issue = (cause: unknown) => { if (!controller.signal.aborted) setReadingIssue({ key: readingKey, lifetime: controller.signal, message: cause instanceof Error ? cause.message : String(cause) }) }
@@ -137,7 +146,8 @@ export function SpaceMemberWorkface({
       setConversationReader({ key: readingKey, lifetime: controller.signal, surface, conversation: sourceConversationPort(surface, readingTarget.target.agentSessionId, conversations, controller.signal) })
       setReadingIssue(previous => previous?.key === readingKey ? undefined : previous)
     }).catch(issue)
-    return () => {
+    releaseReading.current = () => {
+      releaseReading.current = null
       controller.abort()
       void Promise.resolve(acquired?.dispose()).catch(cause => console.warn('[mounted-space] Conversation reader release unconfirmed', cause))
     }
@@ -264,7 +274,7 @@ export function SpaceMemberWorkface({
           detail="The original Agent and draft are kept. Conversation reading has its own original source."
           actions={<Button type="button" onClick={() => void refresh()}>Refresh member observation</Button>} /> : null}
       {activityOpened.current || revealRequest ? <div className="mounted-space-agent__terminal" hidden={mode !== 'activity'} inert={mode !== 'activity'}>
-        {conversation ? <ActivityView revealRequest={revealRequest} readHistoryResource={conversation.resource} sessionId={target.target.agentSessionId} executionHostId={originalReading?.surface.initial.hostId ?? original?.surface.initial.hostId ?? ownerKey} inspectLoadedProse
+        {conversation ? <ActivityView readingPositionRef={readingPosition} revealRequest={revealRequest} readHistoryResource={conversation.resource} sessionId={target.target.agentSessionId} executionHostId={originalReading?.surface.initial.hostId ?? original?.surface.initial.hostId ?? ownerKey} inspectLoadedProse
           capability={session?.kind === 'agent' ? activityCapability(session) : undefined}
           conversationReading={{ reference: { hostId: 'local', agentSessionId: target.target.agentSessionId }, identity: conversationIdentity, port: conversation,
             enabled: readingReady && (mode === 'activity' || !!revealRequest), readCaptured: true,

@@ -17,7 +17,7 @@ import { ReadingFind, type ReadingPassage } from '@agentmux/client-ui/components
 import { useConversationTraceDisclosure } from '@agentmux/client-ui/conversation-trace-disclosure'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type ComponentProps, type KeyboardEvent, type RefObject, type WheelEvent } from 'react'
+import { memo, useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type ComponentProps, type KeyboardEvent, type RefObject, type WheelEvent } from 'react'
 import { inspectLoadedConversationProse, LoadedConversationProseContext, type LoadedConversationProse } from '../lib/loaded-conversation-prose'
 import type { AgentDisplayState, AgentSessionHistoryPage } from '@agentmux/core'
 import type { AgentObservation } from '@agentmux/core/agent-status'
@@ -181,6 +181,7 @@ export const ActivityView = memo(function ActivityView({
   nativeHistoryPage: recentNativePage,
   nativeContextItems,
   onReadingSpeakers,
+  readingPositionRef,
   conversationReading,
   readingNotice,
   compactUnavailable,
@@ -210,6 +211,7 @@ export const ActivityView = memo(function ActivityView({
   nativeContextItems?: AgentSessionHistoryPage['items']
   onReadingSpeakers?: (owner: string, ids: readonly string[] | null) => void
   conversationReading?: ConversationReading
+  readingPositionRef?: RefObject<(() => boolean) | null>
   readingNotice?: ReactNode
   compactUnavailable?: boolean
   readingAction?: ReactNode
@@ -334,6 +336,10 @@ export const ActivityView = memo(function ActivityView({
   }, [sessionId, conversationReading?.identity, conversationReading?.reference.hostId])
   const nativeHistoryPage = readingWindow.page
   const hasAcceptedFrame = Boolean(conversationReading && readingWindow.snapshot)
+  const retainedPage = readingWindow.historical || readingWindow.held
+  // Sample only when the parent hides this reader. Scrolling never wakes the workface.
+  useImperativeHandle(readingPositionRef, () => () => hasAcceptedFrame && (retainedPage || !followLayout()),
+    [hasAcceptedFrame, retainedPage, feedEl])
   const speakerOwner = useId()
   const readingSpeakers = useMemo(() => agentSessionIdsOfUserMessages(readingWindow.projection?.inputs ?? []), [readingWindow.projection])
   const traceDisclosure = useConversationTraceDisclosure(JSON.stringify([executionHostId, sessionId, conversationReading?.identity,
