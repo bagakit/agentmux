@@ -34,6 +34,13 @@ async function until(condition: () => boolean) {
   for (let i = 0; i < 200 && !condition(); i++) await act(async () => { await new Promise(done => setTimeout(done, 5)) })
   expect(condition()).toBe(true)
 }
+function pauseNativeOpening(client: AgentMuxClient, wait: Promise<void>) {
+  const provider = client.providers.get('claude'), native = provider.readSessionHistoryPage!.bind(provider)
+  return vi.spyOn(provider as { readSessionHistoryPage: typeof native }, 'readSessionHistoryPage').mockImplementationOnce(async context => {
+    await wait
+    return native(context)
+  })
+}
 async function fixture(reconnect = false) {
   const rows = [{ type: 'assistant', uuid: 'first-original', sessionId: 'native-main',
     message: { role: 'assistant', content: 'Original first accepted body.' } }]
@@ -53,19 +60,19 @@ async function fixture(reconnect = false) {
   cleanups.push(async () => { await act(async () => root.unmount()); host.remove() })
   let view!: ReturnType<typeof useConversationView>
   const admissions: string[] = []
-  function Consumer({ client, active }: { client: AgentMuxClient; active: boolean }) {
+  function Consumer({ client, active, identity }: { client: AgentMuxClient; active: boolean; identity: string | undefined }) {
     // The shorter replacement page would displace the focused earlier message.
     view = useConversationView(client, { hostId: 'local', agentSessionId: f.session.agentSessionId }, active,
-      { limit: client === f.client ? 100 : 1, beforeCommit: (snapshot, operation) => {
+      { ...(identity ? { identity } : {}), limit: client === f.client ? 100 : 1, beforeCommit: (snapshot, operation) => {
         admissions.push(operation)
         return controller.current?.canPresent(projectConversationWindow(snapshot)) !== false
       } })
     const reading = view.snapshot && projectConversationWindow(view.snapshot)
     return <ClientUiProvider platform={platform}>{reading ? <ConversationView active={active} sessionId={f.session.agentSessionId} executionHostId="local"
       presentation={{ controller, pending: view.held, onRelease: view.acceptHeld }}
-      page={reading.historyPage} timeline={reading.captured} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</ClientUiProvider>
+      page={reading.historyPage ?? null} timeline={reading.captured} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</ClientUiProvider>
   }
-  return { ...f, host, next, view: () => view, admissions, render: (client = f.client, active = true) => act(async () => root.render(<Consumer client={client} active={active} />)) }
+  return { ...f, host, next, view: () => view, admissions, render: (client = f.client, active = true, identity?: string) => act(async () => root.render(<Consumer client={client} active={active} identity={identity} />)) }
 }
 
 it.each([false, true])('finishes the new native opening behind a focused original when captured content arrives first (parked=%s)', async parked => {
@@ -82,11 +89,7 @@ it.each([false, true])('finishes the new native opening behind a focused origina
   const action = previous.querySelector<HTMLButtonElement>('.conversation-actions-trigger')!
   await act(async () => action.focus())
   expect(document.activeElement).toBe(action)
-  const provider = f.next.providers.get('claude'), native = provider.readSessionHistoryPage!.bind(provider)
-  const held = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(async context => {
-    await wait.promise
-    return native(context)
-  })
+  const held = pauseNativeOpening(f.next, wait.promise)
   const reads = vi.spyOn(f.next, 'readAgentConversation')
   try {
     await f.render(f.next)
@@ -131,6 +134,36 @@ it.each([false, true])('finishes the new native opening behind a focused origina
     expect(f.host.textContent).toContain('Original first accepted body.')
     expect(f.host.textContent).toContain('Captured original.')
   } finally { wait.release() }
+})
+
+it('keeps the accepted body while an empty first frame on a replacement connection is still opening', async () => {
+  const f = await fixture(true), wait = gate()
+  await f.render()
+  await until(() => Boolean(f.host.textContent?.includes('Original first accepted body.')))
+  const displayed = f.view().snapshot!
+  const opening = pauseNativeOpening(f.next, wait.promise)
+  const reads = vi.spyOn(f.next, 'readAgentConversation')
+  try {
+    await f.render(f.next)
+    await until(() => opening.mock.calls.length > 0 && reads.mock.settledResults[0]?.type === 'fulfilled')
+    const first: Awaited<ReturnType<typeof f.next.readAgentConversation>> = await reads.mock.results[0]!.value
+    expect(first.window.itemCount).toBe(0)
+    expect(first.window.id).not.toBe(displayed.window.id)
+    expect(f.view().snapshot).toBe(displayed)
+    expect(f.host.textContent).toContain('Original first accepted body.')
+    wait.release()
+    await until(() => f.view().snapshot?.window.id === first.window.id && !f.view().loading)
+    expect(f.host.textContent).toContain('Original first accepted body.')
+  } finally { wait.release() }
+})
+
+it('does not carry the body to another reading identity with the same Session label', async () => {
+  const f = await fixture()
+  await f.render()
+  await until(() => Boolean(f.host.textContent?.includes('Original first accepted body.')))
+  await f.render(f.client, false, 'another-original')
+  expect(f.view().snapshot).toBeNull()
+  expect(f.host.textContent).not.toContain('Original first accepted body.')
 })
 
 it('publishes its first accepted latest body while the exact original view observer is still pending', async () => {
