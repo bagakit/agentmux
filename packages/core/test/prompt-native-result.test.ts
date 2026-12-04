@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
+import { rewriteStoreRow } from './helpers/session-store-rows.js'
+import { DEFAULT_AGENT_CONTINUITY_POLICY } from '../src/agent-session-recovery/continuity-contract.js'
 import { createNativeInputCorrelation, nativeInputSourceId } from '../src/native-input-correlation.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
 import type { AgentProviderSessionStatusObservationContext } from '../src/agent-provider.js'
@@ -14,6 +16,7 @@ import { appendFile } from 'node:fs/promises'
 import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import { SESSION_HISTORY_MAX_PAGE_BYTES } from '../src/session-history.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { readSessionObservationMetadata } from '../src/captured-history-contract.js'
 
 const closes: (() => Promise<unknown>)[] = []
 const evidence = async (record: Record<string, unknown>) => { if (process.env.PROMPT_NATIVE_RESULT_CASES) await appendFile(process.env.PROMPT_NATIVE_RESULT_CASES, JSON.stringify(record) + '\n') }
@@ -79,12 +82,14 @@ it.each([1, 256])('inspects the original queue receipt without loading a Session
   expect(Object.keys((await h.store.readMetadata(id))!.nativeTurnEnds!.turns)).toHaveLength(count)
   expect(reads[0]).toBeGreaterThan(0)
   reads.length = 0
+  const observe = vi.spyOn(h.store, readSessionObservationMetadata)
   for (let i = 0; i < 3; i++) {
     const result = await h.rpc.call('agent.input.inspect', { key: h.key })
     expect(result.record).toMatchObject({ admission: { inputKey: h.key, native: { queuedSubmissionId: 'original-queue-item' } },
       nativeSource: { actorId: h.plan.actorId }, nativeResult: { state: 'unknown' } })
   }
   expect(reads).toEqual([])
+  expect(observe).not.toHaveBeenCalled()
 })
 const nativeUser = (h: Awaited<ReturnType<typeof fixture>>, id = 'canonical-native-user', text = 'Original private input') => ({ timestamp: new Date(1_000).toISOString(), type: 'event_msg', payload: {
   type: 'item_completed', thread_id: h.source.nativeSessionId, turn_id: 'consumed-native-turn',
@@ -149,6 +154,27 @@ it.each(['run', 'source'] as const)('the original direct ACK cannot borrow anoth
     nativeTurnEnds: { ...original.nativeTurnEnds!, run, nativeHandle: handle } })
   expect((await h.client.inspectAgentPromptSubmission(h.key))?.nativeResult?.state).toBe('unknown')
 })
+it.each(['agentSessionId', 'hostId'] as const)('an archived native ACK cannot borrow a turn end from another %s', async field => {
+  const h = await fixture(); await h.emit('completed')
+  const { agentSessionId, expectedRun, submissionId } = h.key
+  const original = (await h.store.readMetadata(agentSessionId))!
+  const { promptCompletionAdmission: _, ...metadata } = original
+  await h.store.compareAndSwapMetadata(original, { ...metadata, continuityOperations: { prior: {
+    operationId: 'prior', agentSessionId, previousRun: expectedRun, trigger: 'startup', policy: DEFAULT_AGENT_CONTINUITY_POLICY,
+    admittedAt: original.createdAt, observedAt: original.updatedAt, rechecks: 0, kind: 'unavailable',
+    reason: 'native-handle-unavailable', evidence: { kind: 'agent-session-store' }
+  } } })
+  const reopen = () => new AgentMuxFileAgentSessionStore(h.store.path).readPromptAdmission(agentSessionId, expectedRun, submissionId)
+  const archived = await reopen()
+  expect(archived).toMatchObject({ admission: { inputKey: h.key, acknowledged: true }, nativeResult: { state: 'unknown' } })
+  rewriteStoreRow(h.store.path, 'sessions', agentSessionId, row => { row[field] = 'peer' })
+  expect(await h.client.inspectAgentPromptSubmission(h.key)).toEqual(archived)
+  expect(await reopen()).toEqual(archived)
+  rewriteStoreRow(h.store.path, 'sessions', agentSessionId, row => { row[field] = original[field] })
+  const settled = await h.client.inspectAgentPromptSubmission(h.key)
+  expect(settled?.nativeResult).toMatchObject({ state: 'completed', nativeTurnId: 'original-turn' })
+  expect(await reopen()).toEqual(settled)
+})
 it('a later input cannot overwrite or refresh a qualified original native result', async () => {
   const h = await fixture(); await h.emit('completed')
   const before = (await h.client.inspectAgentPromptSubmission(h.key))!.nativeResult
@@ -164,14 +190,17 @@ it('an archive settlement failure keeps the original result unknown and input re
 })
 it('an optional native observation failure cannot hide an already readable original input', async () => {
   const h = await fixture(); await h.emit('completed')
-  vi.spyOn(h.store, 'readMetadata').mockRejectedValue(new Error('Only native observation metadata unavailable'))
+  const observe = vi.spyOn(h.store, readSessionObservationMetadata).mockRejectedValue(new Error('Only native observation metadata unavailable'))
   await expect(h.client.inspectAgentPromptSubmission(h.key)).resolves.toMatchObject({ agentSessionId: 'recipient', nativeResult: { state: 'unknown' } })
+  expect(observe).toHaveBeenCalledWith(h.key.agentSessionId)
 })
 it('unsupported PTY input inspection needs no current native observation read', async () => {
   const h = await fixture('pty')
   const metadata = vi.spyOn(h.store, 'readMetadata').mockRejectedValue(new Error('A PTY receipt has no native outcome to qualify'))
+  const observe = vi.spyOn(h.store, readSessionObservationMetadata)
   await expect(h.client.inspectAgentPromptSubmission(h.key)).resolves.toMatchObject({ nativeResult: { state: 'unsupported' } })
   expect(metadata).not.toHaveBeenCalled()
+  expect(observe).not.toHaveBeenCalled()
 })
 it('the source CLI and strict public codec consume the same original native result', async () => {
   const h = await fixture(); await h.emit('completed')
