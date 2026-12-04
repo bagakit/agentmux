@@ -195,7 +195,10 @@ For a direct target, settings executors discover --host HOST --executor EXECUTOR
 --refresh false reads only that selected Executor without checking an executable. The
 route.executors JSON selector uses the same executorId and original target owner.
 The selected target's Executor inventory may include its Provider's safe launchOptions
-and actual creationContract. Missing declarations stay unconfirmed. Executable availability
+and actual creationContract. For a new background Agent in an existing Zone, pass its
+configRevision as --executor-revision REV. A changed configuration requires a fresh
+choice and a new operation. Keep the original revision on retries.
+Missing declarations stay unconfirmed. Executable availability
 does not establish native routing qualification. For new work, agent open accepts
 --launch-options FILE|- (option/choice IDs), --agentmux-note TEXT and --cols/--rows.
 Core preserves the caller's prompt and note independently from Source business context;
