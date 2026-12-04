@@ -9,13 +9,16 @@ import { useScratchTopics } from '../hooks/useScratchTopics'
 import { scratchMoteTopics } from '../lib/scratch-topic-snapshots'
 import { initializeLauncherState, useLauncherInputReady, useLauncherState } from '../lib/launcher-state'
 import { useAppStore } from '../store'
-import { handoffMoteTask, type MoteTaskDelivery, type MoteTaskDeliveryIssue } from '../lib/mote-task-handoff'
+import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
+import { FocusTaskAgentField } from './FocusTaskAgentField'
+import { handoffAgentTask, handoffMoteTask, type TaskAgentTarget, type MoteTaskDelivery, type MoteTaskDeliveryIssue } from '../lib/mote-task-handoff'
 import { requestAgentConversationFloatingOpen, requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { MoteActionChooser } from './MoteActionChooser'
 import { DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel } from './DerivePanel'
 import { prepareMoteTask, type MoteTaskPacket, type PreparedMoteTask } from '../lib/mote-task-packet'
 
 export type MoteTaskRecipient = { kind: 'mote'; topicId: string } | { kind: 'new-agent'; targetKey: string }
+  | { kind: 'existing-agent'; target: TaskAgentTarget | null }
 export type MoteTaskActionItem = {
   id: string; label: string; description?: string; icon?: SemanticIconId; executorId?: string | undefined; allowedExecutorIds?: string[] | undefined
   previewPrompt?(recipient: MoteTaskRecipient): string
@@ -28,6 +31,7 @@ type TaskResult = PreparedMoteTask & { state: 'queued' | 'not-queued' | 'retaine
 type RecordedTaskResult = TaskResult & { actionLabel: string }
 const hasRetainedTask = (result: TaskResult | undefined) => Boolean(result && (result.state !== 'not-queued' || result.draftSaved))
 type TaskProps = { scopeKey: string; active?: boolean; orientation?: 'horizontal' | 'vertical'
+  existingAgentSources?: readonly AgentMuxFocusContextReference[] | undefined
   newAgent?: NewAgentTarget; portalContainer?: HTMLElement | null; sourceCount?: number; sourceChanged?: boolean } & (
   { actions: readonly MoteTaskActionItem[]; preview?: never; createTask?: never }
   | { actions?: never; preview: string; createTask(): Promise<string> })
@@ -42,7 +46,7 @@ function RetainedTaskDetails({ task, label }: { task: PreparedMoteTask & { code?
 }
 
 /** One chooser and handoff owner; changing presentation never changes Main input ownership. */
-export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizontal', newAgent, portalContainer, sourceCount, sourceChanged, ...input }: TaskProps) {
+export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizontal', newAgent, existingAgentSources, portalContainer, sourceCount, sourceChanged, ...input }: TaskProps) {
   const topicId = useLauncherState(state => state.moteTopicId ?? PMO_TEAMS_TOPIC_ID)
   const inputReady = useLauncherInputReady()
   const inputIssue = useLauncherState(state => inputReady ? null : state.persistenceIssue)
@@ -50,13 +54,16 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   const { topics, error } = useScratchTopics(SCRATCH_WORKSPACE_ID, active)
   const workspace = useAppStore(state => state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID))
   const legacy = input.actions === undefined
-  // New-Agent choice belongs only to this discussion; the saved Mote choice stays intact.
-  const [agentChoice, setAgentChoice] = useState<string | null>(null)
-  const agentKey = newAgent ? scopeKey : null
-  const recipient: MoteTaskRecipient = newAgent && agentChoice === agentKey
-    ? { kind: 'new-agent', targetKey: newAgent.key } : { kind: 'mote', topicId }
-  const recipientReady = recipient.kind === 'new-agent' || inputReady
-  const ownerKey = JSON.stringify([scopeKey, workspace?.id, workspace?.hostId, workspace?.path, recipient])
+  // Agent destinations are local to this discussion and never replace the saved Mote.
+  const [agentChoice, setAgentChoice] = useState<{ scopeKey: string; kind: 'new-agent' } |
+    { scopeKey: string; kind: 'existing-agent'; target: TaskAgentTarget | null } | null>(null)
+  const choice = agentChoice?.scopeKey === scopeKey ? agentChoice : null
+  const recipient: MoteTaskRecipient = choice?.kind === 'existing-agent'
+    ? { kind: choice.kind, target: choice.target }
+    : newAgent && choice ? { kind: 'new-agent', targetKey: newAgent.key } : { kind: 'mote', topicId }
+  const recipientReady = recipient.kind === 'existing-agent' ? !!recipient.target : recipient.kind === 'new-agent' || inputReady
+  const ownerKey = recipient.kind === 'existing-agent' ? JSON.stringify([scopeKey, recipient])
+    : JSON.stringify([scopeKey, workspace?.id, workspace?.hostId, workspace?.path, recipient])
   // Existing inline help may finish its authorized handoff while hidden. A detached menu
   // has no current submission intent; already admitted queue receipts are still retained.
   const permitted = portalContainer === undefined && legacy || active && portalContainer !== null
@@ -84,12 +91,13 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
     setEditing(key)
   }
   const open = (target: MoteTaskRecipient, task?: TaskResult) => {
-    if (target.kind === 'mote') {
+    if (target.kind === 'existing-agent') {
+      if (target.target) requestAgentConversationFloatingOpen(target.target.sessionId, target.target.hostId)
+    } else if (target.kind === 'mote') {
       const reference = task?.delivery?.reference
-      if (reference) requestAgentConversationFloatingOpen(reference.sessionId, reference.hostId, undefined, reference)
+      if (reference && 'displayWorkspaceId' in reference) requestAgentConversationFloatingOpen(reference.sessionId, reference.hostId, undefined, reference)
       else requestPmoTeamsTopicFloatingOpen({ targetTopicId: target.topicId })
-    }
-    else task?.openPrepared?.()
+    } else task?.openPrepared?.()
   }
   async function handoff(action: MoteTaskActionItem, invoker: HTMLElement, editedPrompt?: string) {
     if (!recipientReady || inFlight.current) return
@@ -123,6 +131,18 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
           : { state: 'not-queued', ...task, detail: preparation.detail })
         return
       }
+      const rejected = (failure: MoteTaskDeliveryIssue) => {
+        deliveryIssue = failure
+        remember({ ...task, ...failure })
+      }
+      if (capturedRecipient.kind === 'existing-agent') {
+        await create()
+        if (!current() || !capturedRecipient.target) return
+        const reply = handoffAgentTask(capturedRecipient.target, task, rejected)
+        if (reply.state !== 'superseded') remember(deliveryIssue ? { ...task, ...deliveryIssue } : { ...reply, state: reply.state })
+        if (mayNavigate() && reply.state === 'queued') open(capturedRecipient)
+        return
+      }
       const topic = topics?.find(item => item.id === capturedRecipient.topicId)
       const rootPath = workspace && topic ? scratchTopicLogicalPath(workspace, topic) : null
       if (!workspace || !topic || rootPath === null) {
@@ -130,10 +150,7 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
         if (mayNavigate()) open(capturedRecipient)
         return
       }
-      const reply = await handoffMoteTask({ workspace, topic, rootPath }, create, current, failure => {
-        deliveryIssue = failure
-        remember({ ...task, ...failure })
-      })
+      const reply = await handoffMoteTask({ workspace, topic, rootPath }, create, current, rejected)
       if (!live.current || reply.state === 'superseded') return
       remember(deliveryIssue && reply.state === 'queued' ? { ...task, ...deliveryIssue } : { ...reply, state: reply.state })
       if (mayNavigate() && reply.state !== 'retained' && reply.state !== 'unconfirmed') open(capturedRecipient)
@@ -148,8 +165,10 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   if (portalContainer === null) return null
   const motes = scratchMoteTopics(topics)
   const chooser = <MoteActionChooser active={active} motes={motes} topicId={topicId} pending={busy} {...(portalContainer ? { menuContainer: portalContainer } : {})}
+    existingAgent={existingAgentSources ? { selected: recipient.kind === 'existing-agent',
+      onSelect: () => setAgentChoice({ scopeKey, kind: 'existing-agent', target: recipient.kind === 'existing-agent' ? recipient.target : null }) } : undefined}
     onSelect={id => { setAgentChoice(null); selectMote(id) }} newAgent={newAgent ? { kind: 'new-agent', key: newAgent.key,
-      ...(newAgent.label !== undefined ? { label: newAgent.label } : {}), selected: recipient.kind === 'new-agent', onSelect: () => setAgentChoice(agentKey) } : undefined} />
+      ...(newAgent.label !== undefined ? { label: newAgent.label } : {}), selected: recipient.kind === 'new-agent', onSelect: () => setAgentChoice({ scopeKey, kind: 'new-agent' }) } : undefined} />
   function actionButton(action: MoteTaskActionItem) {
     const key = resultKey(action), original = ownedResults?.[action.id]
     const retainedAgent = recipient.kind === 'new-agent' && hasRetainedTask(original)
@@ -188,7 +207,7 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
 
     const key = resultKey(action)
     const original = ownedResults?.[action.id]
-    const editable = !hasRetainedTask(original)
+    const editable = !hasRetainedTask(original) && (recipient.kind !== 'existing-agent' || recipientReady)
     const prompt = editable ? useLauncherState.getState().drafts[`focus-task-prompt:${key}`]?.prompt : original?.prompt
     return <div className="mote-task-prompt" data-prompt-preview={action.id}>
       <DeriveInstruction tabIndex={-1} role="region" aria-label={`Instruction · ${action.label}`} className="mote-task-prompt__body" data-derive-preview-focus="">{prompt ?? action.previewPrompt?.(recipient) ?? action.description}</DeriveInstruction>
@@ -203,16 +222,20 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
         <span>{sourceCount === 1 ? '1 Agent' : `${sourceCount ?? 0} Agents`}</span><span aria-hidden="true">→</span>{chooser}
       </div>
       {recipient.kind === 'new-agent' ? newAgent?.details : null}
+      {recipient.kind === 'existing-agent' && existingAgentSources ? <FocusTaskAgentField sources={existingAgentSources}
+        container={portalContainer} target={recipient.target} busy={busy}
+        onSelect={target => setAgentChoice({ scopeKey, kind: 'existing-agent', target })} /> : null}
       {actions.length ? <DerivePanel lockedPreviewId={editorAction?.id}
         entries={actions.map(action => ({ id: action.id, label: action.label, control: actionButton(action), preview: () => previewAction(action) }))} />
         : <p role="status">{sourceChanged ? 'The original selection changed. Reopen Derive to choose the sources.' : 'No selected Agents in this group.'}</p>}</>
       : <div className="launcher-mote__actions">{actions.map(actionButton)}{chooser}</div>}
-    {!recipientReady ? <p role="status">{inputIssue ?? 'Reading saved Mote choice…'} {inputIssue ? <Button type="button" onClick={() => void initializeLauncherState().catch(() => {})}>Retry saved input</Button> : null}</p> : null}
+    {recipient.kind === 'mote' && !recipientReady ? <p role="status">{inputIssue ?? 'Reading saved Mote choice…'} {inputIssue ? <Button type="button" onClick={() => void initializeLauncherState().catch(() => {})}>Retry saved input</Button> : null}</p> : null}
     {!legacy && busy ? <p role="status">Preparing task…</p> : null}
     {Object.entries(ownedResults ?? {}).map(([actionId, original]) => <div className="mote-task-action__result" key={actionId}>
-      <div role="status"><p className={original.reason ? 'mote-task-action__delivery-status' : undefined}>{original.state === 'queued' ? 'Task queued. Open Mote to follow up.' : original.detail}</p>
+      <div role="status"><p className={original.reason ? 'mote-task-action__delivery-status' : undefined}>{original.state === 'queued'
+        ? recipient.kind === 'existing-agent' ? 'Task queued.' : 'Task queued. Open Mote to follow up.' : original.detail}</p>
         {original.reason ? <p>{original.reason}</p> : null}</div>
-      {original.delivery && (original.state === 'unconfirmed' || original.state === 'retained') ? <Button type="button" onClick={() => open(recipient, original)}>Open original conversation</Button> : null}
+      {original.delivery && (recipient.kind === 'existing-agent' || original.state === 'unconfirmed' || original.state === 'retained') ? <Button type="button" onClick={() => open(recipient, original)}>Open original conversation</Button> : null}
       {recipient.kind === 'mote' && original.state === 'not-queued' && !original.draftSaved ? <Button type="button" onClick={() => open(recipient)}>Open selected Mote</Button> : null}
       {original.openPrepared && !actions.some(action => action.id === actionId) ? <Button type="button" onClick={() => open(recipient, original)}>Open original Launcher</Button> : null}
       {!legacy ? <RetainedTaskDetails task={original} label={original.actionLabel} /> : null}

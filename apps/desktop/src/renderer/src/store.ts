@@ -1151,6 +1151,9 @@ function manualComposerBinding(sessionId: string, text: string, origin?: 'manual
   // Browser tasks address the conversation, even when a click dispatches them
   // immediately. They must not answer native trust/login or question screens.
   if (recipient) return { expectedRun: { ...recipient.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'session-conversation' } }
+  // A Derive task is a new conversation message, never a reply to a pending native question.
+  if (options?.focusTask && !options.moteMain) return { expectedRun: { ...session.control.run },
+    ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'session-conversation' } }
   if (session.pendingInteraction) return interactionNativeComposerBinding(session)
   if (session.structuredPromptInput) return { expectedRun: { ...session.control.run },
     ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'session-conversation' } }
@@ -15401,7 +15404,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (session?.kind === 'agent' && !session.pendingInteraction && entry?.freshComposerIntent && !entry.mainThread && !entry.resumeInputIntent &&
         !entry.directInputBinding && !entry.inputIntakeStarted && entry.promptCondition === null &&
         !entry.reaction && !entry.goalContinuation && !entry.goalPmo && !entry.goalDispatch) {
-      const binding = manualComposerBinding(sessionId, entry.text, 'manual', { ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.execution === undefined ? {} : { execution: entry.execution }), ...(entry.browserInput ? { browserInput: entry.browserInput } : {}), ...(entry.browserRecipient ? { browserRecipient: entry.browserRecipient } : {}), ...(entry.inputImages ? { inputImages: entry.inputImages } : {}) })
+      const binding = manualComposerBinding(sessionId, entry.text, 'manual', { focusTask: entry.focusTask, ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.execution === undefined ? {} : { execution: entry.execution }), ...(entry.browserInput ? { browserInput: entry.browserInput } : {}), ...(entry.browserRecipient ? { browserRecipient: entry.browserRecipient } : {}), ...(entry.inputImages ? { inputImages: entry.inputImages } : {}) })
       if (binding) {
         entry = { ...entry, directInputBinding: binding, directInputControl: structuredClone(entry.browserRecipient ?? entry.browserInput?.control ?? session.control), runId: binding.expectedRun.runId, execution: 'immediate' }
         const selected = entry

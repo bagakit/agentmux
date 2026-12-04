@@ -66,6 +66,7 @@ export function FocusGroupDiscussion({ active, container, ...input }: {
     return { prompt, focusTask: source.reference }
   }
   return <MoteTaskAction scopeKey={scopeKey} orientation="vertical" active={active && !sourceChanged} portalContainer={container} sourceCount={sourceCount} sourceChanged={sourceChanged}
+    existingAgentSources={!(source.reference instanceof Error) && source.reference.selection.kind === 'members' ? source.reference.selection.references : undefined}
     actions={!active || sourceCount === 0 || sourceChanged ? [] : [...FOCUS_GROUP_TASKS.map(action => ({ ...action,
       previewPrompt: (recipient: MoteTaskRecipient) => focusGroupTaskPrompt(action.id, recipient.kind),
       createTask: async (recipient: MoteTaskRecipient) => packet(focusGroupTaskPrompt(action.id, recipient.kind)) })),

@@ -43,3 +43,5 @@
 .mote-task-details pre { max-block-size: min(15rem, 38dvh); margin-block: var(--sp-2); padding: var(--sp-3);
   overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
   color: var(--text); background: var(--surface-0); white-space: pre-wrap; overflow-wrap: anywhere; }
+.focus-task-agent { display: grid; gap: var(--sp-1); min-width: 0; padding: var(--sp-1) var(--sp-4); }
+.focus-task-agent small { color: var(--text-3); overflow-wrap: anywhere; }

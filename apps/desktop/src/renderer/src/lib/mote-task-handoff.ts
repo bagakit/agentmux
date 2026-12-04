@@ -2,13 +2,15 @@ import { moteConnectionTarget } from './mote-connection-default'
 import { moteEntryDraftKey } from './mote-entry-hold'
 import type { MoteWorkfaceScope } from './mote-workface'
 import { useLauncherState } from './launcher-state'
-import { originalMoteRecoveryNotSent, useAppStore } from '../store'
+import { uniqueSessionPresentation } from './session-presentation'
+import { originalMoteRecoveryNotSent, useAppStore, type MoteMainInputSelection } from '../store'
 import { describeError } from '@agentmux/client-ui/error-presentation'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import { api } from './api'
 import { prepareMoteTask, type MoteTaskPacket, type PreparedMoteTask } from './mote-task-packet'
 
-export type MoteTaskDelivery = { operationId: string; reference: MoteDefaultConversation }
+export type TaskAgentTarget = { hostId: string; sessionId: string; presentationSessionId: string }
+export type MoteTaskDelivery = { operationId: string; reference: MoteDefaultConversation | TaskAgentTarget }
 export type MoteTaskDeliveryIssue = { state: 'retained' | 'unconfirmed'; detail: string; reason: string; code?: string; delivery?: MoteTaskDelivery }
 export type MoteTaskHandoff = PreparedMoteTask & ({ state: 'queued' | 'not-queued' | 'superseded'; detail?: string; draftSaved?: boolean; delivery?: MoteTaskDelivery } | MoteTaskDeliveryIssue)
 
@@ -52,9 +54,26 @@ export async function handoffMoteTask(scope: MoteWorkfaceScope, createTask: () =
   }
   const sessionId = sessions[0]!.id
   const moteMain = { target, expectedRoleRevision: page.main.roleRevision }
+  return queueTask(sessionId, reference, task, onRejected, moteMain)
+}
+
+export function handoffAgentTask(reference: TaskAgentTarget, task: PreparedMoteTask,
+  onRejected: (issue: MoteTaskDeliveryIssue) => void): MoteTaskHandoff {
+  const session = uniqueSessionPresentation(useAppStore.getState().sessions, reference.presentationSessionId)
+  if (session?.kind !== 'agent' || session.hostId !== reference.hostId || session.control.hostId !== reference.hostId ||
+    session.control.agentSessionId !== reference.sessionId) {
+    return { ...task, state: 'not-queued', detail: '无法确认原 Agent，任务未发送。请重新选择会话。' }
+  }
+  return queueTask(session.id, reference, task, onRejected)
+}
+
+function queueTask(sessionId: string, reference: MoteTaskDelivery['reference'], task: PreparedMoteTask,
+  onRejected: (issue: MoteTaskDeliveryIssue) => void, moteMain?: MoteMainInputSelection): MoteTaskHandoff {
+  const state = useAppStore.getState()
   // Re-enter the one unfinished packet for this exact role and selection after
   // the Focus menu remounts. Text alone never identifies a queued task.
   const retained = task.focusTask && state.agentSteerQueues[sessionId]?.find(item => !item.archived && item.text === task.prompt &&
+    (moteMain || !item.directInputControl || item.directInputControl.hostId === reference.hostId && item.directInputControl.agentSessionId === reference.sessionId) &&
     JSON.stringify(item.focusTask) === JSON.stringify(task.focusTask) && JSON.stringify(item.moteMain) === JSON.stringify(moteMain))
   if (retained) {
     const delivery = { operationId: retained.operationId, reference }
@@ -63,6 +82,6 @@ export async function handoffMoteTask(scope: MoteWorkfaceScope, createTask: () =
   let delivery: MoteTaskDelivery | undefined
   const queued = state.send(sessionId, task.prompt, cause => onRejected(deliveryIssue(sessionId, cause, delivery)), 'manual', undefined, { moteMain,
     ...(task.focusTask ? { focusTask: task.focusTask } : {}), onAdmitted: operationId => { delivery = { operationId, reference } } })
-  if (!queued) throw new Error('This task could not be queued. Your drafts are kept; open Mote to check before retrying.')
+  if (!queued) return { state: 'not-queued', ...task, detail: 'This task could not be queued. Your drafts are kept. Check the original conversation before retrying.' }
   return { state: 'queued', ...task, ...(delivery ? { delivery } : {}) }
 }

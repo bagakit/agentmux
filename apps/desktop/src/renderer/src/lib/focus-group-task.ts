@@ -16,7 +16,7 @@ export function focusGroupTaskScopeKey(lane: FocusScanLane, resources: readonly 
     lane.contextRefs.map(ref => [ref.hostId, ref.id]).sort()])
 }
 
-export function focusGroupTaskPrompt(kind: FocusGroupTaskKind, recipient: 'mote' | 'new-agent'): string {
+export function focusGroupTaskPrompt(kind: FocusGroupTaskKind, recipient: 'mote' | 'new-agent' | 'existing-agent'): string {
   if (kind !== 'learn') return getAmuxProtocolTemplate('focus-task', kind)
   const perspective = getAmuxProtocolTemplate('focus-task', recipient === 'mote' ? 'mote-perspective' : 'project-perspective')
   return renderAmuxProtocol('focus-task', 'learn', { perspective })
