@@ -1,6 +1,7 @@
 import { fixtureEpoch as reshapeFixtureEpoch } from './helpers/fixture-values.js'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import type { AgentMuxRpcCorePort } from '../src/public-rpc-service.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -132,6 +133,7 @@ describe('exact Core status and caller authentication across Hosts', () => {
       }
       await h.store.compareAndSwap(original, { ...original, continuityOperations })
       h.clear()
+      const resolve = vi.spyOn(h.inner.registry as AgentMuxAgentSessionRegistry, 'resolve')
       let copies = 0
       const clone = globalThis.structuredClone
       const track = vi.spyOn(globalThis, 'structuredClone').mockImplementation((value, options) => {
@@ -151,6 +153,9 @@ describe('exact Core status and caller authentication across Hosts', () => {
       expect(h.counts()).toEqual({ metadata: ['recipient', 'recipient'], catalogs: 0, inventories: 0 })
       // One registry copy and one public projection per read, regardless of retained recovery history.
       expect(copies).toBe(4)
+      expect(resolve.mock.calls.map(([lookup]) => lookup)).toEqual([
+        { kind: 'run', run: original.run }, { kind: 'run', run: original.run }
+      ])
     } finally { await h.close() }
   })
 
@@ -174,18 +179,33 @@ describe('exact Core status and caller authentication across Hosts', () => {
     } finally { await h.close() }
   })
 
-  it('rejects a replaced Run while its status is in flight and follows the new binding on the next read', async () => {
+  it.each(['before', 'alongside'])('rejects a Run replacement published %s its pending status reply', async timing => {
     const h = await fixture()
     try {
       const original = (await h.store.readMetadata('recipient'))!
       const replacement = { runId: 'replacement-run' }
-      h.inner.kernel.status = vi.fn(async (id: string) => {
-        await h.store.compareAndSwap(original, { ...original, run: replacement, retiredRuns: [...original.retiredRuns, original.run],
-          updatedAt: original.updatedAt + 1 })
-        await h.inner.registry.refresh('recipient')
-        return h.run(id)
-      })
-      await expect(h.client.statusAgent('recipient')).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION_BINDING' })
+      const entered = Promise.withResolvers<void>(), reply = Promise.withResolvers<ReturnType<typeof h.run>>()
+      h.inner.kernel.status = vi.fn(() => { entered.resolve(); return reply.promise })
+      const pending = h.client.statusAgent('recipient')
+      const rejected = expect(pending).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION_BINDING' })
+      await entered.promise
+      await h.store.compareAndSwap(original, { ...original, run: replacement, retiredRuns: [...original.retiredRuns, original.run],
+        updatedAt: original.updatedAt + 1 })
+      const registry = h.inner.registry as AgentMuxAgentSessionRegistry
+      const release = () => reply.resolve(h.run(original.run.runId))
+      if (timing === 'alongside') {
+        // Settle the old Runtime response and the replacement metadata together. The real refresh
+        // can publish its new binding between the original Run check and the public projection.
+        const read = registry.readStartedResume.bind(registry)
+        vi.spyOn(registry, 'readStartedResume').mockImplementationOnce(row => {
+          const current = read(row)
+          void current.then(release, reply.reject)
+          return current
+        })
+      }
+      await registry.refresh('recipient')
+      if (timing === 'before') release()
+      await rejected
       h.inner.kernel.status = vi.fn(async (id: string) => h.run(id))
       expect(await h.client.statusAgent('recipient')).toMatchObject({ run: replacement, session: { run: replacement } })
       expect(h.inner.kernel.stop).not.toHaveBeenCalled()
