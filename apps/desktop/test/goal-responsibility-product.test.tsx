@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { fixtureEpoch as _newTailFixtureEpoch } from "../../../test/fixture-values.mjs"
+import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import './helpers/goal-responsibility-product'
 import { fixture, semantic, record, mount, settle, evidence, container } from './helpers/goal-responsibility-product'
 import { act, createElement } from 'react'
@@ -14,7 +15,7 @@ import { MoteCurrentWork } from '../src/renderer/src/components/MoteCurrentWork'
 import { RegionCurrentDemand } from '../src/renderer/src/components/RegionCurrentDemand'
 import { api } from '../src/renderer/src/lib/api'
 import { currentDemandIndex, currentDemandKey, updateCurrentDemandIndex } from '../src/renderer/src/lib/goal-current-work'
-import { applyGoalDelegationResult } from '../src/renderer/src/lib/goal-delegation-work'
+import { applyGoalDelegationResult, refreshGoalDelegations } from '../src/renderer/src/lib/goal-delegation-work'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
 import { moteGoalContext } from '../src/renderer/src/lib/mote-goals'
 import { useAppStore } from '../src/renderer/src/store'
@@ -22,6 +23,148 @@ import { PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName } from '@agentmux/host/mo
 import { moteTopics, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
 
 describe('responsibility production owners, compiled public CLI and mounted consumers', () => {
+  it('reads one original response per changed Goal with active details, inactive details and after reopening', async () => {
+    const f = await fixture()
+    await f.finite(); await f.publish()
+    const worker = 'finite-worker', original = useAppStore.getState().demands.goal!
+    for (const [active, state, expected] of [[true, 'error', 'blocked'], [false, 'done', 'stalled'], [true, 'working', 'executing']] as const) {
+      useAppStore.setState({ mainSurface: active ? 'board' : 'agents', selectedDemandId: 'goal' })
+      await mount(createElement(GoalDelegationWork, { demand: original, active }))
+      const show = vi.mocked(api.goals.execute), execute = show.getMockImplementation()!
+      show.mockClear(); f.read.mockClear()
+      // Let the detail receive its reply before demand.show publishes the same Goal again.
+      const gate = Promise.withResolvers<void>()
+      show.mockImplementationOnce(async request => { const value = await execute(request); await gate.promise; return value })
+      f.statuses.set(worker, semantic(f.metadata.get(worker)!, state))
+      await act(async () => {
+        try {
+          f.emit(worker); await f.flushMain()
+          await vi.waitFor(() => expect(show).toHaveBeenCalledOnce())
+          expect(show.mock.calls[0]![0]).toMatchObject({ operation: 'demand.show', demandId: 'goal', ...(active ? {} : { activity: 'latest' }) })
+          if (active) await vi.waitFor(() => expect(useAppStore.getState().demands.goal?.responsibility?.executions[0]?.phase).toBe(expected))
+        } finally { gate.resolve() }
+        await show.mock.results[0]!.value
+        await vi.waitFor(() => expect(useAppStore.getState().demands.goal?.responsibility?.executions[0]?.phase).toBe(expected))
+      })
+      await settle()
+      expect(f.read.mock.calls).toEqual([['goal.delegations', { goalId: 'goal' }]])
+      expect(useAppStore.getState().demands.goal?.startObservations?.[0]).toMatchObject({
+        operationId: 'finite-start', input: { state: 'confirmed' }, originalRun: { runId: 'finite-worker-run' } })
+    }
+    await act(async () => refreshGoalDelegations('goal'))
+    expect(f.read).toHaveBeenCalledTimes(2)
+    expect(f.nativeInputs).toEqual([]); expect(f.stop).not.toHaveBeenCalled()
+  })
+
+  it('reuses a pending detail reply when the original Goal version remains current', async () => {
+    const f = await fixture()
+    await f.finite(); await f.publish()
+    await mount(createElement(GoalDelegationWork, { demand: useAppStore.getState().demands.goal! }))
+    const show = vi.mocked(api.goals.execute), read = f.read.getMockImplementation()!
+    const release = Promise.withResolvers<void>()
+    show.mockClear(); f.read.mockClear()
+    f.read.mockImplementationOnce(async (method, input) => {
+      const result = await read(method, input)
+      await release.promise
+      return result
+    })
+    await act(async () => {
+      try {
+        f.statuses.set('finite-worker', semantic(f.metadata.get('finite-worker')!, 'error')); f.emit('finite-worker')
+        await f.flushMain(); await vi.waitFor(() => expect(show).toHaveBeenCalledOnce())
+        await show.mock.results[0]!.value
+      } finally { release.resolve() }
+      await vi.waitFor(() => expect(useAppStore.getState().demands.goal?.responsibility?.executions[0]?.phase).toBe('blocked'))
+    })
+    expect(f.read).toHaveBeenCalledOnce()
+  })
+
+  it.each(['absent', 'older'] as const)('rereads after an early detail response when the stored Goal is %s', async state => {
+    const f = await fixture()
+    await f.finite(); await f.publish()
+    const goal = useAppStore.getState().demands.goal!
+    await mount(createElement(GoalDelegationWork, { demand: goal }))
+    const show = vi.mocked(api.goals.execute), execute = show.getMockImplementation()!
+    const previous = await f.rpc.call('goal.delegations', { goalId: 'goal' })
+    show.mockClear(); f.read.mockClear()
+    const gate = Promise.withResolvers<void>()
+    show.mockImplementationOnce(async request => { const value = await execute(request); await gate.promise; return value })
+    await act(async () => {
+      try {
+        if (state === 'absent') useAppStore.setState({ demands: {} })
+        else f.read.mockResolvedValueOnce(previous)
+        await f.demands.update('goal', { title: 'Revised original Goal' })
+        await vi.waitFor(() => expect(f.read).toHaveBeenCalledOnce())
+        await f.read.mock.results[0]!.value
+      } finally { gate.resolve() }
+      await vi.waitFor(() => {
+        const current = useAppStore.getState().demands.goal!
+        expect(current.title).toBe('Revised original Goal')
+        expect(current.delegationReadCut?.goalUpdatedAt).toBe(current.updatedAt)
+        expect(current.startObservations?.[0]?.operationId).toBe('finite-start')
+      })
+    })
+    expect(f.read).toHaveBeenCalledTimes(2)
+  })
+
+  it('takes one fresh cut for a later status while the first original response is pending', async () => {
+    const f = await fixture()
+    await f.finite(); await f.publish()
+    await mount(createElement(GoalDelegationWork, { demand: useAppStore.getState().demands.goal! }))
+    const worker = 'finite-worker', original = f.metadata.get(worker)!
+    const show = vi.mocked(api.goals.execute), read = f.read.getMockImplementation()!
+    const captured = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    show.mockClear(); f.read.mockClear()
+    f.read.mockImplementationOnce(async (method, input) => {
+      const result = await read(method, input)
+      captured.resolve(); await release.promise
+      return result
+    })
+    await act(async () => {
+      try {
+        f.statuses.set(worker, semantic(original, 'error')); f.emit(worker)
+        await f.flushMain(); await captured.promise
+        f.statuses.set(worker, semantic(original, 'done')); f.emit(worker)
+        await f.flushMain(); await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2))
+        await Promise.all(show.mock.results.map(item => item.value))
+        expect(f.read).toHaveBeenCalledOnce()
+      } finally { release.resolve() }
+      await vi.waitFor(() => expect(useAppStore.getState().demands.goal?.responsibility?.executions[0]?.phase).toBe('stalled'))
+    })
+    expect(f.read).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[data-goal-responsibility="goal"]')?.textContent).toContain('Execution stalled')
+  })
+
+  it('keeps another Goal readable while one original response is held', async () => {
+    const f = await fixture()
+    await f.finite(); await f.publish()
+    await seedStoredDemand(f.demands, { id: 'other', title: 'Separate task', status: 'in_progress', assigneeSessionIds: ['worker-a'] })
+    await f.demands.prepareDispatch('other', { operationId: 'other-start', agentSessionId: 'worker-a', hostId: 'local',
+      runId: 'worker-a-run', execution: 'finite', prompt: 'Separate task' })
+    await f.demands.recordDispatchPhase('other', 'other-start', { stage: 'confirmed', receipt: { kind: 'core-prompt', itemId: 'prompt:other-start', createdAt: Date.now() } })
+    const other = () => useAppStore.getState().demands.other?.responsibility?.executions[0]
+    await f.flushMain(); await vi.waitFor(() => expect(other()?.phase).toBe('executing'))
+    await refreshGoalDelegations('other')
+    await mount(createElement(GoalDelegationWork, { demand: useAppStore.getState().demands.goal! }))
+    const read = f.read.getMockImplementation()!, release = Promise.withResolvers<void>()
+    f.read.mockClear()
+    f.read.mockImplementationOnce(async (method, input) => {
+      const result = await read(method, input)
+      await release.promise
+      return result
+    })
+    await act(async () => {
+      try {
+        f.statuses.set('finite-worker', semantic(f.metadata.get('finite-worker')!, 'error')); f.emit('finite-worker')
+        await f.flushMain(); await vi.waitFor(() => expect(f.read).toHaveBeenCalledOnce())
+        f.statuses.set('worker-a', semantic(f.metadata.get('worker-a')!, 'done')); f.emit('worker-a')
+        await f.flushMain(); await vi.waitFor(() => expect(other()).toMatchObject({ phase: 'stalled', execution: { operationId: 'other-start' } }))
+      } finally { release.resolve() }
+      await vi.waitFor(() => expect(useAppStore.getState().demands.goal?.responsibility?.executions[0]?.phase).toBe('blocked'))
+    })
+    expect(f.read.mock.calls.map(([, input]) => input.goalId)).toEqual(['goal', 'other'])
+  })
+
   it('retains same-Goal execution ambiguity in real Region and board consumers for starts, delegations and mixed sources', async () => {
     for (const kinds of [['delegation', 'delegation'], ['start', 'start'], ['start', 'delegation']] as const) {
       const f = await fixture({ patrol: true }), operations: string[] = []
