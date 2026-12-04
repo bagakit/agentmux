@@ -31,6 +31,13 @@ it('Core reads the exact three recent windows through bounded SQLite head partit
     } finally { db.close() }
 
     const queryPlan: string[] = []
+    function expectIndexedRecentWindow() {
+      expect(queryPlan).toContainEqual(expect.stringMatching(/SEARCH v USING INDEX .*\(session_id=\? AND epoch=\? AND sequence=\?\)/))
+      const headSearches = queryPlan.filter(line => line.startsWith('SEARCH captured_record_heads') || line.startsWith('SEARCH h '))
+      expect(headSearches.length).toBeGreaterThanOrEqual(3)
+      for (const line of headSearches) expect(line).toContain('captured_recent (session_id=? AND epoch=? AND activity=? AND kind=?)')
+      queryPlan.length = 0
+    }
     const prepare = DatabaseSync.prototype.prepare
     const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
       const result = prepare.call(this, sql)
@@ -53,10 +60,15 @@ it('Core reads the exact three recent windows through bounded SQLite head partit
       expect(snapshot.stream?.positions?.find(position => position.id === updated.id)).toMatchObject({
         firstSequence: history.length - 1, sequence: history.length + 1
       })
-      expect(queryPlan).toContainEqual(expect.stringMatching(/SEARCH v USING INDEX .*\(session_id=\? AND epoch=\? AND sequence=\?\)/))
-      const headSearches = queryPlan.filter(line => line.startsWith('SEARCH captured_record_heads') || line.startsWith('SEARCH h '))
-      expect(headSearches.length).toBeGreaterThanOrEqual(3)
-      for (const line of headSearches) expect(line).toContain('captured_recent (session_id=? AND epoch=? AND activity=? AND kind=?)')
+      expectIndexedRecentWindow()
+      const preview = await client.sessionTimeline(agentSessionId, { processDetails: 'deferred' })
+      expect(preview.stream).toEqual(snapshot.stream)
+      expect(preview.items).toEqual(expected.map(item => {
+        if (item.kind !== 'tool_call' && item.kind !== 'lifecycle') return item
+        const { toolInput, toolOutput, ...header } = item
+        return { kind: 'captured', item: header, fields: item.kind === 'tool_call' ? ['toolInput', 'toolOutput'] : [] }
+      }))
+      expectIndexedRecentWindow()
     } finally { spy.mockRestore() }
   } finally {
     await client.dispose()

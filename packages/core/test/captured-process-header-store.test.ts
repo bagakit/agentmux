@@ -35,7 +35,7 @@ function traceOriginalReads() {
   const prepare = DatabaseSync.prototype.prepare
   vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
     const stmt = prepare.call(this, sql)
-    if (sql.startsWith('SELECT') && /FROM captured_(?:record|process)/.test(sql)) {
+    if (/^(?:SELECT|WITH)\b/.test(sql) && /FROM captured_(?:record|process)/.test(sql)) {
       for (const method of ['all', 'get'] as const) {
         const run = stmt[method].bind(stmt)
         Object.defineProperty(stmt, method, { value: (...args: []) => {
@@ -80,6 +80,15 @@ it('opens and seeks eligible process versions without reading their overflow pag
   const full = cost(f.path, trace.splice(0))
   expect(full.pageMisses).toBeGreaterThan(initial.pageMisses + 20)
 
+  const recent = await f.store.loadTimeline(f.id, 'deferred')
+  expect(recent.items).toMatchObject([{ kind: 'captured', item: { id: f.step.id } }, { kind: 'captured', item: { id: 'second-step' } }])
+  const preview = cost(f.path, trace.splice(0))
+  const timeline = await f.store.loadTimeline(f.id)
+  expect(timeline.stream).toEqual(recent.stream)
+  expect(timeline.items.map(item => item.toolOutput)).toEqual([f.step.toolOutput, f.step.toolOutput])
+  const recentFull = cost(f.path, trace.splice(0))
+  expect(preview.pageMisses).toBeLessThan(recentFull.pageMisses)
+
   f.db.exec('BEGIN')
   for (let i = 0; i < 800; i++) {
     commitCapturedMutation(f.db, { type: 'append', agentSessionId: f.id, item: { ...f.message, id: 'later-' + i, content: 'later' } })
@@ -91,7 +100,7 @@ it('opens and seeks eligible process versions without reading their overflow pag
   const later = cost(f.path, trace.splice(0))
   expect(later.vmSteps).toBeLessThan(initial.vmSteps + 50)
   expect(later.pageMisses).toBeLessThan(initial.pageMisses + 8)
-  console.info('Captured physical cut', JSON.stringify({ initial, full, after800: later }))
+  console.info('Captured physical cut', JSON.stringify({ initial, full, preview, recentFull, after800: later }))
 })
 
 it('keeps mixed reads and older writers faithful to the exact original version, including retirement and damaged or missing projections', async () => {
@@ -125,6 +134,11 @@ it('keeps mixed reads and older writers faithful to the exact original version, 
   f.db.exec('DROP TABLE captured_process_headers')
   expect((await state()).records).toMatchObject([{ processHeader: { item: { id: f.state.id, activityState: f.state.activityState } } }])
   expect(f.db.prepare('SELECT record_id FROM captured_process_headers').all()).toEqual([{record_id: f.state.id}])
+  const recent = await f.store.loadTimeline(f.id, 'deferred')
+  expect(recent.items).toMatchObject([{ kind: 'captured', item: { id: f.step.id, updatedAt: f.step.updatedAt + 1 } },
+    f.message, { kind: 'captured', item: { activityState: f.state.activityState } }])
+  expect(f.db.prepare('SELECT sequence FROM captured_process_headers WHERE record_id=?').get(f.step.id))
+    .toEqual({ sequence: recent.stream!.positions[0]!.sequence })
 })
 
 it('publishes headers only for committed originals and keeps a derived failure isolated', async () => {
