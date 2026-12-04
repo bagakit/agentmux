@@ -2,6 +2,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
+import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
+import { MeshSpaceConnections } from '../src/main/mesh-space-connections'
+import { meshSpaceSourceId } from '../src/shared/mesh-space-source'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
@@ -70,6 +73,36 @@ it('opens in an empty project, keeps the original admission across reconnect, an
   expect(b.inventory).not.toHaveBeenCalled()
   expect(b.runs).not.toHaveBeenCalled()
   expect(b.all).not.toHaveBeenCalled()
+})
+
+it('borrows one selected Mesh connection for creation and returns the reader when the view closes', async () => {
+  const { intent, b, create, run } = await fixture()
+  const hostId = meshSpaceSourceId({ runtimeId: intent.reference.runtimeId, domain: 'private-test', peerId: 'a'.repeat(64),
+    serverId: 'private-project', daemonPublicKeyB64: Buffer.alloc(32).toString('base64') })
+  const open = vi.fn(async () => {
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: b.server.path } })
+    vi.spyOn(rpc, 'dispose')
+    return rpc
+  })
+  const meshSpace = new MeshSpaceConnections(open)
+  cleanup.push(() => meshSpace.dispose())
+  const desktop = spaceMountTransport(cleanup, [], composerConfig)
+  Object.assign(desktop.runtime, { meshSpace })
+  const receipt = await desktop.api.call('projectTerminal', { ...intent, hostId })
+  expect(receipt.runId).toBe(run.runId)
+  expect(create).toHaveBeenCalledOnce()
+  expect(open).toHaveBeenCalledOnce()
+  const first = await open.mock.results[0]!.value
+  await vi.waitFor(() => expect(first.dispose).toHaveBeenCalledOnce())
+  const { reference, workspaceId, zoneId, tabId, regionId } = intent
+  const surface = await desktop.api.member({ hostId, target: { kind: 'terminal', reference, workspaceId, zoneId,
+    tabId, regionId, runId: run.runId } }, vi.fn())
+  try {
+    expect((await surface.call('read', {})).control).toMatchObject({ kind: 'terminal', runId: run.runId })
+    expect(open).toHaveBeenCalledTimes(2)
+  } finally { await surface.dispose() }
+  const second = await open.mock.results[1]!.value
+  await vi.waitFor(() => expect(second.dispose).toHaveBeenCalledOnce())
 })
 
 it('does not create a shell when the project directory changed under the same workspace ID', async () => {
