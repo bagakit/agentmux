@@ -8,12 +8,13 @@ import { tmpdir } from 'node:os'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentConversationReadPage, type AgentSessionHistoryDescriptor } from '@agentmux/core'
 import type { ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import * as conversationView from '@agentmux/client-ui/use-conversation-view'
+import * as conversationRecords from '@agentmux/client-ui/conversation-records'
 import { agent } from './helpers/workface-control-fixture'
-import { composerDOM } from './helpers/composer-dom-fixture'
+import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { isolateCoreFixtureEnvironment } from './helpers/isolate-core-environment'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
 import { createFocusReadingBudget, EMPTY_READING_WINDOW, FOCUS_READING_BYTES, type FocusReadingWindow } from '../src/renderer/src/lib/focus-reading-budget'
-import { retainedFocusContext } from '../src/renderer/src/lib/focus-context'
+import { createFocusProjectionSelector, retainedFocusContext } from '../src/renderer/src/lib/focus-context'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import type { FocusContext } from '../src/renderer/src/lib/focus-context'
@@ -276,6 +277,48 @@ it('turns exactly one page per explicit read after choosing another live source 
   }
   await act(async () => earlierButton().click())
   await h.wait(() => expect(recordTotal()).toBe(240))
+})
+
+it.each([4, 40])('updates one timeline observation without rereading %i other records or work identities', async count => {
+  const h = await fixture(1, count)
+  const archive = mountedArchive(recordedPort(h.client), 0)
+  let workReads = 0, messageReads = 0
+  const describe = conversationRecords.describeConversationWindow
+  vi.spyOn(conversationRecords, 'describeConversationWindow').mockImplementation(reading => {
+    const projection = describe(reading)
+    return { ...projection, records: projection.records.map(record => new Proxy(record, {
+      get(target, key, receiver) {
+        if (key === 'id' || key === 'recordedAt') messageReads++
+        return Reflect.get(target, key, receiver)
+      }
+    })) }
+  })
+  const sessions = Array.from({ length: count + 1 }, (_, i) => composerSession('peer-' + i))
+  const start = Date.now() - 1000
+  const timeline = (session: typeof sessions[number], revision = 1) => ({
+    agentSessionId: session.id, revision, items: [{
+      get id() { if (session !== sessions[0]) workReads++; return session.id + '-item' },
+      agentSessionId: session.id, kind: 'lifecycle', source: 'native-hook', status: 'complete',
+      get createdAt() { if (session !== sessions[0]) workReads++; return start + revision },
+      updatedAt: start + revision, title: 'Step' + '!'.repeat(revision),
+      activityState: { run: session.control.run, state: 'working', stateEnteredAt: start + revision }
+    } as const]
+  })
+  const timelines = Object.fromEntries(sessions.map(session => [session.id, timeline(session)]))
+  useAppStore.setState({ loading: false, sessions, timelines, agentNames: {} })
+  const contexts = [...createFocusProjectionSelector()(useAppStore.getState()).contexts, archive]
+  await dom.render(createElement(RecentFocusTimeline, { entries: [], contexts, currentContext: archive,
+    currentSessionId: archive.id, catalogue: catalogue([]), onSelect: vi.fn() }))
+  const surface = h.element.querySelector('.recent-focus')!
+  await h.wait(() => expect(surface.getAttribute('data-native-record-count')).toBe(String(count)))
+  expect(surface.getAttribute('data-work-record-count')).toBe(String(count + 1))
+  expect(workReads).toBeGreaterThanOrEqual(count)
+  expect(messageReads).toBeGreaterThanOrEqual(count)
+  const bytes = Number(surface.getAttribute('data-read-bytes'))
+  messageReads = workReads = 0
+  await act(async () => useAppStore.setState({ timelines: { ...timelines, 'peer-0': timeline(sessions[0]!, 2) } }))
+  expect(Number(surface.getAttribute('data-read-bytes'))).toBe(bytes + 1)
+  expect({ workReads, messageReads }).toEqual({ workReads: 0, messageReads: 0 })
 })
 
 it('reserves an unconfirmed mounted address without borrowing the local archive', async () => {
