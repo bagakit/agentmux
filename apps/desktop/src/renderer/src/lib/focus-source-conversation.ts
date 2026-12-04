@@ -42,10 +42,11 @@ export function sourceConversationPort(surface: Pick<SpaceMountReadingSurface, '
       const { hostId: _host, agentSessionId: _sid, ...selection } = input
       return surface.call('conversationChanges', { input: selection }, options?.signal)
     },
-    returnConversationWindow: async input => {
+    returnConversationWindow: input => {
       original(input)
       // Closing the surface transfers its remaining views to Main for release.
-      if (!lifetime.aborted) await surface.call('conversationRelease', { viewId: input.viewId })
+      if (lifetime.aborted) return Promise.resolve()
+      return surface.call('conversationRelease', { viewId: input.viewId }).then(() => {})
     },
     observeConversation: async (input, listener, options) => {
       original(input)
