@@ -140,6 +140,197 @@ async function mountedMemberFixture() {
   return { f, sid, session, admission, main, carrier, surface, sourceSurface, store, events, close, input }
 }
 
+it.each(['swap', 'commit', 'disconnected', 'restarted'])('invalidates only the original conversation reader once when its configured carrier is replaced (%s)', async mode => {
+  const { f, sid, session, input, main, carrier, surface, events } = await mountedMemberFixture()
+  const { hostId } = input
+  const views = f.d.core['conversationReadState']['views']
+  const nextCarrier = { ...carrier, onEvent: () => () => {} }
+  const owner = { ...f.b.owner }
+  Object.assign(carrier, { runtimeOwnerIdentity: () => ({ ...owner }) })
+  const peer = await f.d.core.readAgentConversation({ hostId: 'local', agentSessionId: sid })
+  const release = vi.spyOn(f.d.core, 'releaseConversationView')
+  const notices: import('../src/shared/space-mount').SpaceMountMemberEvent[] = []
+  const reader = await main.api.reading(input, event => notices.push(event))
+  cleanup.push(() => reader.dispose())
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const other = vi.spyOn(f.b.core, 'readAgentConversation')
+  const raw = f.d.core.readAgentConversation.bind(f.d.core)
+  const original = vi.spyOn(f.d.core, 'readAgentConversation')
+  const read = () => reader.call('conversationRead', { input: { limit: 1 } })
+  const failure = { code: 'RUNTIME_OWNER_MISMATCH' }
+  const ended = (items: typeof notices) => items.filter(event => event.type === 'error')
+  // A temporary configuration reservation rejects a call without replacing its client.
+  const reservations = Reflect.get(main.runtime, 'hostReconfigurationReservations') as Set<string>
+  vi.spyOn(reservations, 'has').mockReturnValueOnce(true)
+  await expect(read()).rejects.toMatchObject(failure)
+  expect(ended(notices)).toEqual([])
+  const page = await read()
+  expect([...views.keys()]).toEqual([peer.window.id, page.window.id])
+  await expect(reader.call('conversationWatch', { readerId: mintObjectId(), view: page.window.view! })).resolves.toMatchObject({ agentSessionId: sid })
+  const watch = await watches.mock.results[0]!.value
+  expect(watch.closed.aborted).toBe(false)
+  const host = main.routes.get(hostId)!
+  const freshCalls = vi.spyOn(nextCarrier, 'forwardRpc')
+  const oldCalls = vi.spyOn(host.client, 'forwardRpc')
+  const warnings = vi.spyOn(console, 'warn')
+  const dispose = vi.fn(async () => [...views.keys()])
+  if (mode === 'commit') {
+    // A Run-bound member can share this carrier without granting the pure
+    // reader ownership of its Terminal or independent observation.
+    const full = await surface.call('conversationRead', { input: {} })
+    await surface.call('conversationWatch', { readerId: mintObjectId() })
+    const independent = await watches.mock.results[1]!.value
+    const executionHost = { dispose: vi.fn(async () => {}) }
+    Object.assign(host, { unsubscribe: () => {}, executionHost })
+    Object.assign(carrier, { dispose })
+    const late = holdSourceReply<Awaited<ReturnType<typeof raw>>>()
+    original.mockImplementationOnce(async (...args) => late.hold(await raw(...args)))
+    const pending = expect(read()).rejects.toThrow()
+    const issued = await late.minted
+    oldCalls.mockClear()
+    try {
+      main.runtime.commit({ hosts: [{ id: hostId, client: nextCarrier as never, executionHost: {} as never, config: {} as never }],
+        removedHostIds: [], reservedHostIds: [hostId], hostSignatures: new Map() })
+      expect(ended(notices)).toHaveLength(1)
+      expect(executionHost.dispose).toHaveBeenCalledOnce()
+      await vi.waitFor(() => expect(watch.closed.aborted).toBe(true))
+      await vi.waitFor(() => expect([...views.keys()]).toEqual([peer.window.id, issued.window.id]))
+      expect(views.has(full.window.id)).toBe(false)
+      expect(independent.closed.aborted).toBe(false)
+      expect(dispose).not.toHaveBeenCalled()
+      expect(views.has(issued.window.id)).toBe(true)
+    } finally { late.resume(); await pending }
+  } else {
+    if (mode === 'restarted') owner.ownerInstanceId = mintObjectId()
+    if (mode === 'disconnected') Object.assign(carrier, { remoteTransportObservation: () => ({ state: 'disconnected' }) })
+    main.routes.set(hostId, { client: nextCarrier, historyObservationDisposers: new Set() })
+  }
+  const stale = await Promise.allSettled([read(), reader.call('conversationWatch', { readerId: mintObjectId() }),
+    reader.call('conversationRelease', { viewId: peer.window.id })])
+  expect(stale.map(result => result.status)).toEqual(['rejected', 'rejected', 'rejected'])
+  expect(ended(notices)).toEqual([expect.objectContaining({ error: expect.objectContaining(failure) })])
+  await vi.waitFor(() => expect(watch.closed.aborted).toBe(true))
+  await vi.waitFor(() => expect(host.historyObservationDisposers?.size).toBe(0))
+  expect(freshCalls).not.toHaveBeenCalled()
+  if (mode === 'disconnected' || mode === 'restarted') {
+    expect(oldCalls).not.toHaveBeenCalled()
+    expect(release).not.toHaveBeenCalled()
+    expect([...views.keys()]).toEqual([peer.window.id, page.window.id])
+    expect(warnings).toHaveBeenCalledWith(expect.anything(), expect.objectContaining(mode === 'disconnected' ? { code: 'CONTROL_UNAVAILABLE' } : failure))
+    await f.d.core.releaseConversationView({ hostId: 'local', agentSessionId: sid, view: page.window.view! })
+  } else {
+    const count = mode === 'commit' ? 3 : 1
+    expect(oldCalls).toHaveBeenCalledTimes(count)
+    for (const call of oldCalls.mock.calls) expect(call[3]).toEqual({ runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId })
+    expect(release).toHaveBeenCalledTimes(count)
+    expect([...views.keys()]).toEqual([peer.window.id])
+    if (mode === 'commit') {
+      expect(dispose).toHaveBeenCalledOnce()
+      await expect(dispose.mock.results[0]!.value).resolves.toEqual([peer.window.id])
+    }
+  }
+  await expect(surface.call('read', {})).rejects.toMatchObject(failure)
+  expect(ended(events)).toEqual([])
+  const next = await main.api.reading(input, () => {})
+  cleanup.push(() => next.dispose())
+  const resumed = await next.call('conversationRead', { input: { limit: 1 } })
+  expect(resumed.agentSessionId).toBe(sid)
+  expect([...views.keys()]).toEqual([peer.window.id, resumed.window.id])
+  next.dispose()
+  await vi.waitFor(() => expect([...views.keys()]).toEqual([peer.window.id]))
+  await f.d.core.releaseConversationView({ hostId: 'local', agentSessionId: sid, view: peer.window.view! })
+  expect(views.size).toBe(0)
+  expect(original).toHaveBeenCalledTimes(mode === 'commit' ? 4 : 2)
+  expect(other).not.toHaveBeenCalled()
+  expect((await f.d.core.readAgentSession(sid))!.run).toEqual(session.run)
+})
+
+it.each([false, true])('keeps each original window on the carrier generation that read it (prior page %s)', async prior => {
+  const { f, sid, main, input, carrier } = await mountedMemberFixture()
+  const host = main.routes.get(input.hostId)!
+  Object.assign(carrier, { runtimeOwnerIdentity: () => ({ ...f.b.owner }) })
+  const reader = await main.api.reading(input, () => {})
+  const read = () => reader.call('conversationRead', { input: { limit: 1 } })
+  const previous = prior ? await read() : undefined
+  const continuing = prior ? await read() : undefined
+  const views = f.d.core['conversationReadState']['views']
+  const old = f.b.owner.ownerInstanceId
+  await f.b.disconnect()
+  await f.b.reconnect()
+  expect(f.b.owner.ownerInstanceId).not.toBe(old)
+  const forwarded = vi.spyOn(host.client, 'forwardRpc')
+  const page = await read()
+  if (continuing) {
+    // Returning any page uses the latest reference for this exact window,
+    // including a new receipt for the same window after reconnection.
+    const releases = vi.spyOn(f.d.core, 'releaseConversationView')
+    for (const original of [page, continuing]) {
+      const { view, checkpoint, id } = original.window
+      const revision = await reader.call('conversationChanges', { input: { view: view!, checkpoint } })
+      expect(revision.window.id).toBe(id)
+      expect(revision.window.view).not.toBe(view)
+      await expect(reader.call('conversationRelease', { viewId: id })).resolves.toMatchObject({ viewId: id, released: true })
+      expect(releases).toHaveBeenLastCalledWith(expect.objectContaining({ view: revision.window.view }))
+    }
+  }
+  const warnings = vi.spyOn(console, 'warn')
+  reader.dispose()
+  await vi.waitFor(() => expect(host.historyObservationDisposers?.size).toBe(0))
+  expect(views.has(page.window.id)).toBe(false)
+  // The independent full member may refresh its Session on the same carrier.
+  const invocations = forwarded.mock.calls.flatMap(([method, params, , fence]) => {
+    if (method !== 'space.member.call') return []
+    const { call, target } = params as import('@agentmux/core/space-member').SpaceMemberParams['space.member.call']
+    return 'kind' in target && target.kind === 'conversation' && call.method === 'runtime.invoke'
+      ? [[call.params.invocation.method, fence]] : []
+  })
+  const changed = ['readConversationChanges', 'releaseConversationView']
+  const expected = ['readAgentConversation', ...(prior ? [...changed, ...changed] : ['releaseConversationView'])]
+  expect(invocations).toEqual(expected.map(method => [method, { runtimeId: f.b.owner.runtimeId, ownerInstanceId: f.b.owner.ownerInstanceId }]))
+  if (previous) {
+    expect(views.has(previous.window.id)).toBe(true)
+    expect(warnings).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ code: 'RUNTIME_OWNER_MISMATCH' }))
+    await f.d.core.releaseConversationView({ hostId: 'local', agentSessionId: sid, view: previous.window.view! })
+  }
+  expect(views.size).toBe(0)
+})
+
+it('rejects an original reader whose carrier retired during the opening', async () => {
+  const { main, input, carrier } = await mountedMemberFixture()
+  const host = main.routes.get(input.hostId)!
+  const dispose = vi.fn(async () => {})
+  Object.assign(carrier, { dispose })
+  Object.assign(host, { unsubscribe() {}, executionHost: { dispose: async () => {} } })
+  const listener = vi.fn()
+  const opening = main.runtime.openMountedSpaceMember(input, {} as never, listener, new AbortController().signal)
+  main.runtime.commit({ hosts: [], removedHostIds: [input.hostId], reservedHostIds: [input.hostId], hostSignatures: new Map() })
+  await expect(opening).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
+  expect(dispose).toHaveBeenCalledOnce()
+  expect(host.historyObservationDisposers?.size).toBe(0)
+  expect(listener).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])('does not reconnect a known disconnected original carrier to close a reader (restored %s)', async restored => {
+  const { f, sid, main, input, carrier } = await mountedMemberFixture()
+  Object.assign(carrier, { runtimeOwnerIdentity: () => ({ ...f.b.owner }) })
+  const reader = await main.api.reading(input, () => {})
+  const page = await reader.call('conversationRead', { input: { limit: 1 } })
+  let connected = false
+  Object.assign(carrier, { remoteTransportObservation: () => ({ state: connected ? 'connected' : 'disconnected' }) })
+  const requests = vi.spyOn(carrier, 'forwardRpc'), warnings = vi.spyOn(console, 'warn')
+  if (restored) {
+    await expect(reader.call('conversationRelease', { viewId: page.window.id })).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    expect(requests).not.toHaveBeenCalled()
+    connected = true
+  }
+  reader.dispose()
+  await vi.waitFor(() => expect(main.routes.get(input.hostId)?.historyObservationDisposers?.size).toBe(0))
+  expect(requests).toHaveBeenCalledTimes(restored ? 1 : 0)
+  expect(f.d.core['conversationReadState']['views'].has(page.window.id)).toBe(!restored)
+  expect(warnings).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ code: 'CONTROL_UNAVAILABLE' }))
+  if (!restored) await f.d.core.releaseConversationView({ hostId: 'local', agentSessionId: sid, view: page.window.view! })
+})
+
 it.each(['viewId', 'sourceHostId'] as const)('only accepts its issued reading window and the matching release %s', async key => {
   const { f, main, input, surface, close } = await mountedMemberFixture()
   const peer = await main.api.reading(input, () => {})
