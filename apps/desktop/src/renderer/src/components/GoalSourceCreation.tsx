@@ -15,7 +15,8 @@ import { goalSourceReference } from '../lib/goal-source-reference'
 import type { LauncherSourceExecution } from '../lib/launcher-source'
 import { useSourceLauncher } from '../hooks/useSourceLauncher'
 import { SourceAgentTargetSetup } from './SourceAgentTargetSetup'
-import { SelectionField } from './SelectionField'
+import { AgentExecutorPicker } from './AgentExecutorPicker'
+import { SourceAvailability } from './SourceAvailability'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
 import { newSourceAgentInput } from '../lib/new-source-agent-input'
 
@@ -196,12 +197,14 @@ export function GoalSourceCreation({ goalId, role, config, selection, onSelectio
             : `Agent target · ${selection?.agentTarget.hostId ?? 'Unconfirmed'}${selection?.agentTarget.adoptedRoute ? ` · ${selection.agentTarget.adoptedRoute.hops.length} hops` : ''} · Runtime ${compactReferenceId(selection?.agentTarget.runtimeId ?? '')}`}</span>
         <details className="goal-team__identity-details"><summary>Project and Agent references</summary><code>{JSON.stringify(selection)}</code></details>
         <Button type="button" disabled={disabled} onClick={() => setEditing(true)}>Edit project and Agent device</Button></div>
-        <SelectionField label="New Goal Agent configuration" value={launcher.executorId ?? ''} disabled={disabled}
-          options={launcher.executors.map(value => ({ value: value.id, label: value.label, description: value.providerId }))}
-          onValueChange={executorId => { if (selection) onSelection({ ...selection, executorId }) }} />
+        <AgentExecutorPicker presentation="field" label="New Goal Agent configuration" unsetLabel="Choose Agent"
+          selected={launcher.executorId ?? null} disabled={disabled} executors={launcher.executors}
+          onSelect={executorId => { if (selection) onSelection({ ...selection, executorId }) }} />
+        {launcher.selected && !launcher.issue ? <SourceAvailability executor={launcher.selected} checking={launcher.checking}
+          device={selection?.kind === 'source-coordinator' ? selection.coordinator.hostId : selection?.agentTarget.hostId} onCheck={launcher.checkAgain} /> : null}
         <Button type="button" disabled={disabled} onClick={launcher.refresh}>Refresh configurations</Button>
         <Button type="button" variant="primary" disabled={disabled || !launcher.ready} onClick={create}>Create Agent</Button>
-        {launcher.issue ? <p className="goals-service" role="status">{launcher.issue}</p> : null}</>}
+        {launcher.issue || launcher.inventoryIssue ? <p className="goals-service" role="status">{launcher.issue ?? launcher.inventoryIssue}</p> : null}</>}
     {raw === undefined || draft ? <p className="goals-caption">Creation sends no task. Save this Agent’s relationship separately.</p> : null}
     {issue ? <p className="goals-service" role="status">{issue}</p> : null}
   </div>

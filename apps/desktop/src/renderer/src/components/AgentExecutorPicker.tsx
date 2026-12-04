@@ -34,9 +34,10 @@ type ExecutorPickerProps = {
 
 function executorOption(executor: PickerExecutor, compact: boolean) {
   const provider = agentProviderLabel(executor.providerId)
-  const description = compact ? [provider !== executor.label ? provider : null,
+  const label = compact ? [provider !== executor.label ? provider : null,
     executor.detection ? executorDetectionLabel(executor.detection) : null].filter(Boolean).join(' · ')
     : `${provider} · ${executorDetectionLabel(executor.detection)}`
+  const description = executor.source === 'provider-default' ? `Provider default · ${label}` : label
   return { value: executor.id, label: executor.label, description,
     icon: <AgentAvatar executorId={executor.id} label={executor.label} providerId={executor.providerId} size={18} /> }
 }
@@ -77,7 +78,10 @@ export function AgentExecutorPicker(props: ExecutorPickerProps) {
     return () => { observer.disconnect(); catalog.removeEventListener('scroll', measure) }
   }, [active, executors, showUnavailable, showDefaults, props.presentation])
   if (props.presentation === 'field') {
-    const choices = preferred ? [...executors].sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred)) : executors
+    const choices = [...executors].sort((a, b) =>
+      Number(b.id === preferred) - Number(a.id === preferred) ||
+      Number(a.source === 'provider-default') - Number(b.source === 'provider-default') ||
+      Number(a.detection?.state === 'missing') - Number(b.detection?.state === 'missing'))
     const { id, label, unsetLabel, appearance, placeholder, menuBoundary, describedBy } = props
     return <SelectionField id={id} label={label} describedBy={describedBy} value={selected ?? (unsetLabel ? '' : null)}
       {...(placeholder !== undefined ? { placeholder } : {})}

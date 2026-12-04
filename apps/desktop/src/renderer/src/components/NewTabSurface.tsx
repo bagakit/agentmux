@@ -621,15 +621,14 @@ export function NewTabSurface({
   } }} actions={sourceMode || agentWorkspace ? <Button type="button" disabled={detecting}
     onClick={() => sourceMode ? sourceLauncher.refresh() : agentWorkspace && void checkAgents(agentWorkspace.hostId)}>{detecting ? 'Checking…' : 'Check again'}</Button> : undefined} />
 
-  const useAgentField = compact || (sourceMode && executors.filter(item => item.detection?.state !== 'missing' &&
-    (item.source !== 'provider-default' || item.detection?.state === 'ready' || item.id === displayedExecutorId)).length > 5)
+  const useAgentField = compact
   const deviceName = sourceExecution?.kind === 'source-coordinator' ? config?.hosts.find(h => h.id === sourceExecution.coordinator.hostId)?.label
-    : sourceExecution && sourceExecution.agentTarget.runtimeId === sourceExecution.target.reference.runtimeId ? projectDeviceName ?? host?.label : undefined
+    : sourceExecution && sourceExecution.agentTarget.runtimeId === sourceExecution.target.reference.runtimeId ? projectDeviceName ?? host?.label : sourceExecution?.agentTarget.hostId
   const checkedExecutor = sourceMode ? sourceLauncher.selected : undefined
   const executorPicker = allowedExecutorIds && confirmedEmptyExecutors
     ? <p role="status">No allowed Executor is configured on this Host. Review the Derived Action’s range or choose another Agent location.</p>
     : <AgentExecutorPicker executors={executors} selected={selectedExecutor?.id ?? null}
-    {...(useAgentField ? { presentation: 'field' as const, ...(sourceMode ? { appearance: 'compact' as const } : {}), label: 'Agent configuration', unsetLabel: 'Choose Agent' } : { presentation: 'catalog' as const })}
+    {...(useAgentField ? { presentation: 'field' as const, appearance: 'compact' as const, label: 'Agent configuration', unsetLabel: 'Choose Agent' } : { presentation: 'catalog' as const })}
     active={visible && presentationActive} onSelect={chooseExecutor}
     onConfigure={usesHostInventory && agentWorkspace && settings ? () => settings.openHostExecutors
       ? settings.openHostExecutors(agentWorkspace.hostId) : settings.openHost(agentWorkspace.hostId) : undefined} />
