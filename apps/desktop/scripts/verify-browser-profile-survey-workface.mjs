@@ -23,7 +23,9 @@ const mutationCases = { 'settings-layout': {
     before: 'const observing = active && managementOpen', after: 'const observing = active' }
 }, 'workface-exit': {
   'block-hide-on-position': { file: 'apps/desktop/src/renderer/src/lib/browser-bounds-sync.ts',
-    before: 'if (this.active && this.active.visible !== (this.pending !== null))', after: 'if (false)' }
+    before: 'if (this.active && this.active.visible !== (this.pending !== null))', after: 'if (false)' },
+  'omit-stage-focus-ring': { file: 'apps/desktop/src/renderer/src/components/BrowserPresentationStage.tsx',
+    before: 'focusRingYieldOf(region!, facts.presentation.yieldToFocusRing)', after: '0' }
 }, 'survey-browsing': {
   'skip-page-reuse': { file: 'apps/desktop/src/renderer/src/lib/survey-page-navigation.ts',
     before: 'if (!state.surveyPageReferences.length', after: 'if (true || !state.surveyPageReferences.length' },

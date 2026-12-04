@@ -6,7 +6,7 @@ import { WebContentsView, type BrowserWindow } from 'electron'
 export async function workfaceExitCase({ window, directory, workspaceId, pageUrl, result, cli, click, evaluate, until, holdSurveyReply, receipt }: {
   window: BrowserWindow; directory: string; workspaceId: string; pageUrl: string
   result(args: string[]): Promise<any>; click(selector: string): Promise<void>; evaluate(expression: string): Promise<any>
-  cli(args: string[], code: string, actor: string): Promise<any>
+  cli(args: string[], code: string, actor?: string): Promise<any>
   until<T>(read: () => Promise<T> | T, label: string, budget?: number): Promise<T>
   holdSurveyReply(channel: 'browser:updatePresentation'): { arrived: Promise<void>; release(): void }
   receipt: any
@@ -82,6 +82,31 @@ export async function workfaceExitCase({ window, directory, workspaceId, pageUrl
     receipt.exit.returned = page.webContents.id
     await capture('returned')
     await writeFile(join(directory, 'first-native.png'), (await page.webContents.capturePage()).toPNG())
+    // Compare the actual WorkspaceWorkbench focus ring with the native child.
+    // A Stage-only test cannot catch a missing focus prop at the parent.
+    const measure = async (focused: boolean) => {
+      const dom = await evaluate(`(() => {
+        const stage = [...document.querySelectorAll('[data-native-browser-stage]')].find(node =>
+          node.dataset.nativeBrowserStage === ${JSON.stringify(browserId)} && node.checkVisibility())
+        const region = stage?.closest('[data-workbench-region-id]')
+        if (!region) return null
+        const { x, y, width, height } = stage.getBoundingClientRect()
+        return { active: region.classList.contains('workbench-region--active'),
+          ring: parseFloat(getComputedStyle(region).getPropertyValue('--region-focus-ring-width')), x, y, width, height }
+      })()`)
+      if (!dom || dom.active !== focused || !(dom.ring > 0) || !page.getVisible()) return null
+      const actual = page.getBounds(), inset = focused ? dom.ring : 0
+      const expected = { x: dom.x + inset, y: dom.y, width: dom.width - 2 * inset, height: dom.height - inset }
+      const scale = contents.getZoomFactor()
+      receipt.exit[focused ? 'focused' : 'unfocused'] = { dom, actual, scale }
+      return (['x', 'y', 'width', 'height'] as const).every(key => actual[key] === Math.round(expected[key] * scale))
+    }
+    await until(() => measure(false), 'unfocused page fills the original stage')
+    const focus = await cli(['space', 'focus', '--region', opened.region.regionId, '--input', 'target'], '')
+    assert.equal(focus.value.ok, true)
+    assert.equal(focus.value.result.navigation.selection.space.regionId, opened.region.regionId)
+    await until(() => measure(true), 'focused page clears the native ring without moving the toolbar edge')
+    assert.equal(page.webContents.id, id)
     receipt.cases.push({ kind: 'workface-exit', passed: true })
   } finally { held.release() }
 }

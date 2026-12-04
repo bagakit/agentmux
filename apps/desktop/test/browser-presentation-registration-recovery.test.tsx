@@ -438,6 +438,27 @@ it('reads latest geometry and input intent when document readiness crosses an up
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
 })
 
+it.each([2, 5])('follows the actual Region focus ring (%ipx) on the same native page without a hide', async inset => {
+  container.className = 'workbench-region'
+  container.style.setProperty('--region-focus-ring-width', inset + 'px')
+  // The toolbar occupies the top of the Region. Only the other three edges
+  // meet the page, so a blanket inset on the stage would leave a gap.
+  container.getBoundingClientRect = () => new DOMRect(10, 10, 640, 350)
+  const full = { x: 10, y: 40, width: 640, height: 320 }
+  const clear = { x: 10 + inset, y: 40, width: 640 - 2 * inset, height: 320 - inset }
+  await render()
+  const original = container.querySelector('[data-native-browser-stage]')
+  expect(original).not.toBeNull()
+  await render({ presentation: { ...presentation, yieldToFocusRing: true } })
+  await render({ presentation })
+  expect(bridge.updatePresentation.mock.calls).toEqual([full, clear, full].map(bounds =>
+    ['actual-lease', { visible: true, bounds }]))
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
+  expect(bridge.activatePresentation).toHaveBeenCalledTimes(1)
+  expect(bridge.removePresentation).not.toHaveBeenCalled()
+  expect(container.querySelector('[data-native-browser-stage]')).toBe(original)
+})
+
 it.each(['switch', 'cover'] as const)('workface exit hides the original native lease before a late position reply (%s)', async cause => {
   const first = deferred<void>()
   bridge.updatePresentation.mockImplementationOnce(() => first.promise)
