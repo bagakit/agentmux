@@ -8,6 +8,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { AgentMuxError, type AgentMuxHeadlessRuntime } from '@agentmux/core'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
 import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from '../../../packages/core/src/runtime-owner-protocol'
+import { goalExecutionRows } from '../src/renderer/src/components/GoalExecutionTimeline'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { openHostGoalTransport } from './helpers/host-goal-transport'
@@ -69,7 +70,10 @@ it('a late Goal write receipt never republishes an older Goal over a newer owner
   } finally { release() }
 })
 
-it('reads approvals only for confirmed original inputs and retains the last approval through an unavailable source', async () => {
+it.each([
+  { delivery: 'acp-acknowledged', evidence: { source: 'acp', acpAdapterId: 'adapter', acpSessionId: 'private' } },
+  { delivery: 'native-rpc-written', evidence: { source: 'native-rpc', nativeProtocolId: 'protocol', nativeActorId: 'private-actor', nativeSessionId: 'private-session' } }
+] as const)('reads $delivery approvals only for confirmed original inputs and retains the last approval through an unavailable source', async ({ delivery, evidence }) => {
   const root = await mkdtemp(join(tmpdir(), 'approval-'))
   onTestFinished(async () => { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }) })
   const goalId = 'goal', runtimeId = 'original', agentSessionId = 'worker', run = { runId: 'original-run' }
@@ -77,13 +81,13 @@ it('reads approvals only for confirmed original inputs and retains the last appr
   const selection = { goalId, dispatchOperationId: inputKey.submissionId }
   const attribution = { ...selection, kind: 'explicit-goal-selection' as const, inputKey, actor: { kind: 'user' as const, id: 'author' }, at: 3 }
   const expectedRequest = { kind: 'permission' as const, id: 'request', agentSessionId, title: 'Read result',
-    options: [{ id: 'accept', kind: 'allow-once' as const, label: 'Allow once' }], evidence: { source: 'acp' as const, acpAdapterId: 'adapter', acpSessionId: 'private', run, observedAt: 2 } }
+    options: [{ id: 'accept', kind: 'allow-once' as const, label: 'Allow once' }], evidence: { ...evidence, run, observedAt: 2 } }
   const response = { kind: 'permission' as const, requestId: expectedRequest.id, decision: { outcome: 'selected' as const, optionId: 'accept' } }
   const core = await injectedContextCore(root, {
     kind: 'agent', agentSessionId, hostId: 'local', providerId: 'codex', executorId: 'codex', workspacePath: root,
     capabilityHash: 'private', hookBindingId: 'private', hookToken: 'private', run, retiredRuns: [], createdAt: 1, updatedAt: 3,
     interactionOperations: { answer: { operationId: 'answer', agentSessionId, run, expectedRequest, response,
-      goalApproval: attribution, authorHuman: true, delivery: 'acp-acknowledged', nativeAdoption: 'unknown' } }
+      goalApproval: attribution, authorHuman: true, delivery, nativeAdoption: 'unknown' } }
   })
   onTestFinished(() => core.dispose())
   const read = vi.spyOn(core.core, 'listAgentGoalApprovals')
@@ -113,8 +117,12 @@ it('reads approvals only for confirmed original inputs and retains the last appr
   const confirmed = await refresh()
   expect(read.mock.calls).toEqual([[agentSessionId, goalId]])
   expect(confirmed.approvalObservations).toEqual([{ operationId: 'answer', attribution, requestId: expectedRequest.id,
-    decision: 'approved', delivery: 'acp-acknowledged', nativeCompleted: false }])
+    decision: 'approved', delivery, nativeCompleted: false }])
   expect(confirmed.approvalObservationIssue).toBeUndefined()
+  const linked = goalExecutionRows(confirmed).flatMap(row => row.events.filter(event => event.approval)
+    .map(event => ({ start: row.original, approval: event.approval })))
+  expect(linked).toEqual([{ start: { kind: 'start', operationId: inputKey.submissionId }, approval: confirmed.approvalObservations![0] }])
+  expect(respond).not.toHaveBeenCalled()
 
   ownerIdentity.mockImplementation(() => { throw new AgentMuxError('Original identity unavailable', 'CONTROL_UNAVAILABLE') })
   await host.demands.update(goalId, { title: 'New title' })
@@ -143,7 +151,7 @@ it('reads approvals only for confirmed original inputs and retains the last appr
     .rejects.toMatchObject({ code: 'GOAL_APPROVAL_SOURCE_UNCONFIRMED' })
   expect(respond).not.toHaveBeenCalled()
   await expect(host.hostGoals.approval(answer, attribution.actor, {})).resolves.toMatchObject({
-    operationId: 'answer', delivery: 'acp-acknowledged', goalApproval: attribution })
+    operationId: 'answer', delivery, goalApproval: attribution })
   expect(respond).toHaveBeenCalledTimes(1)
   expect(core.writes).toEqual([])
 })
