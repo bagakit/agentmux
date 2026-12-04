@@ -63,7 +63,8 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       objectReads.set(key, read)
       return read
     }
-    const bySession = new Map<string, { hostId: string | null; agentSessionId: string; regions: typeof catalog.regions }>()
+    type Subject = { hostId: string | null; agentSessionId: string; regions: typeof catalog.regions; local?: AgentMuxAgentSession }
+    const bySession = new Map<string, Subject>()
     const namedHosts = new Map<string, Set<string | null>>()
     if (Object.keys(names).length) for (const region of graph.regions) {
       const id = region.agentSessionId
@@ -75,7 +76,7 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
     const placed = (hostId: string | null, agentSessionId: string) => {
       const key = JSON.stringify([hostId, agentSessionId]), original = bySession.get(key)
       if (original) return original
-      const subject = { hostId, agentSessionId, regions: [] as typeof catalog.regions }
+      const subject: Subject = { hostId, agentSessionId, regions: [] }
       bySession.set(key, subject)
       namedHosts.get(agentSessionId)?.add(hostId)
       return subject
@@ -89,16 +90,17 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       if (local.length === 1) try {
         const inventory = await local[0]!.client.readAgentSessions()
         context.signal?.throwIfAborted()
-        for (const session of inventory) if (session.hostId === 'local') placed('local', session.agentSessionId)
+        // Keep the inventoried binding for this read. statusAgent must still confirm that same Run.
+        for (const session of inventory) if (session.hostId === 'local') placed('local', session.agentSessionId).local = session
       } catch (error) { configurationIssue = [configurationIssue, message(error)].filter(Boolean).join('\n') }
     }
-    const agentPresentation = await Promise.all([...bySession.values()].map(async ({ hostId, agentSessionId, regions }) => {
+    const agentPresentation = await Promise.all([...bySession.values()].map(async ({ hostId, agentSessionId, regions, local }) => {
       context.signal?.throwIfAborted()
       const routes = hostId === null ? [] : clients.filter(route => route.hostId === hostId)
       const client = routes.length === 1 ? routes[0]!.client : undefined
       let session: AgentMuxAgentSession | null = null, issue: string | undefined
       try {
-        if (client) session = await client.readAgentSession(agentSessionId)
+        if (client) session = local ?? await client.readAgentSession(agentSessionId)
         if (!client || !session || session.agentSessionId !== agentSessionId || session.hostId !== 'local' && session.hostId !== hostId) {
           session = null; issue = 'The original execution Host observation is unconfirmed. Original positions and Session identity are retained; reconnect its exact Host.'
         }
