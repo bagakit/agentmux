@@ -358,8 +358,9 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       } finally {
         registering = false
         if (!cancelled) setRegistrationPending(false)
-        // Creation can finish while the original failed request is still pending.
-        if (!cancelled && attemptNavigationId !== latest.current.navigationId) retry()
+        // A newer navigation can recover a failed registration. A successful
+        // request already owns this occurrence, even before we publish its lease.
+        if (registrationFailed && !cancelled && attemptNavigationId !== latest.current.navigationId) retry()
       }
       if (cancelled) { try { await api.browser.removePresentation(registered.leaseId) } finally { removed.current?.() }; return }
       lease.current = registered
