@@ -29,8 +29,8 @@ export type FocusContextAccess = {
   isCurrent?(): boolean
   refresh(): void
   rename?: FocusNameEditor
-  /** A bounded reading request, supplied only by the original conversation owner. */
-  readConversation?(): Promise<void>
+  /** Observe the bounded original recap for the lifetime of this card body. */
+  readConversation?(consumer: AbortSignal): void
   conversationPort?: SourceConversationPort
   conversationReference?: SessionHistoryReference
 }

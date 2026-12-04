@@ -5,7 +5,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { msUntilSemanticStatusStale } from '@agentmux/core/agent-status'
 import { nativeSubagentRefreshDelay } from './agent-observation'
 import type { AgentNameTarget, NameObservation } from '@agentmux/core/name-control'
-import type { projectConversationWindow } from '@agentmux/core/conversation'
+import { createFocusRecapObservation, type SourceRecap } from './focus-recap-observation'
 import type { AppConfig, HostConfig, SessionSnapshot } from '../../../shared/contracts'
 import type { SourceWorkbenchCloseDestination, SourceWorkbenchCloseMember } from '../../../shared/source-workbench-close'
 import { sourcePositionKey, spaceMountKey, type MemberConversationEvent, type SourceAgentLocation, type SourceAgentLocations, type SpaceMountMemberSurface, type SpaceMountMemberTarget, type SpaceMountRecord } from '../../../shared/space-mount'
@@ -21,18 +21,19 @@ import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import { acceptsMountedSnapshot, mountedRegionKey, mountedSpaceInputs, mountedSpaceTarget, type MountedSpaceObservation, type MountedSpaceRegion } from './space-mount-view'
 import type { MountedSessionObservation } from './space-mount-sessions'
 import { useSpaceSourceReader } from '../components/SpaceSourceReaders'
-import { agentContextForSession, agentContextForConversation, focusRecordFacts, type FocusContext } from './focus-context'
+import { agentContextForSession, agentContextForRecordFacts, type FocusContext } from './focus-context'
 import type { FocusContextAccess } from './focus-context-access'
 import type { FocusNameEditor } from './focus-name-edit'
 import { focusContextIdentityKey, type FocusContextIdentity, type FocusContextOccurrence, type FocusSourceObject } from './focus-context-identity'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import { focusSourceContextId, focusSourceHistoryNames, focusSourceHostId, focusSourceKey, focusSourceMembers, boundedFocusAgentRecap, focusSourceReadingKey, mergeFocusSourceReadings, retainedFocusSnapshot, type FocusSourceDirectoryReading, focusSourceWorkspace, matchingFocusContext, unobservedFocusContext } from './focus-source-model'
-import { readSourceConversationRecap, sourceConversationPort, type SourceConversationPort } from './focus-source-conversation'
+import { focusReadingConnection } from './focus-reading-connection'
+import { sourceConversationPort, type SourceConversationPort } from './focus-source-conversation'
 import { originalSpaceResource, originalSourceDisplayGroup, originalSourceGroupProjectionId, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from './original-space-navigation'
 import { originalLocationReaderKey, useFocusSourceLocations, type FocusSourceLocationObservation } from './focus-source-locations'
 
 type Location = FocusContextAccess['locations'][number] & { member: MountedSpaceRegion; snapshot?: SpaceSnapshot; original?: SourceAgentLocation; sourceIssue?: string }
-type Candidate = { key: string; runtimeId?: string; sid: string; locations: Location[]; target?: SpaceMountMemberTarget; authorityKey?: string; readingTarget?: import('../../../shared/space-mount').SpaceMountReadingTarget; directName?: { hostId: string; target: Pick<AgentNameTarget, 'runtimeId' | 'agentSessionId'>; changeTarget?: AgentNameTarget }; issue?: string }
+type Candidate = { key: string; runtimeId?: string; sid: string; locations: Location[]; target?: SpaceMountMemberTarget; authorityKey?: string; observedOwner?: string | null; readingTarget?: import('../../../shared/space-mount').SpaceMountReadingTarget; directName?: { hostId: string; target: Pick<AgentNameTarget, 'runtimeId' | 'agentSessionId'>; changeTarget?: AgentNameTarget }; issue?: string }
 function matchesLocation(location: Location, requested: FocusContextAccess['locations'][number]) {
   return JSON.stringify([location.source, location.tabId, location.regionId]) === JSON.stringify([requested.source, requested.tabId, requested.regionId]) &&
     (!requested.reference || JSON.stringify(location.reference) === JSON.stringify(requested.reference)) &&
@@ -42,9 +43,9 @@ const sourceFactKey = (target: NonNullable<Candidate['readingTarget']>) => JSON.
 const candidateFactKey = (candidate: Candidate) => candidate.readingTarget ? sourceFactKey(candidate.readingTarget) : candidate.directName ? JSON.stringify([candidate.runtimeId, candidate.sid, candidate.directName.target.runtimeId]) : candidate.target ? JSON.stringify([candidate.runtimeId, candidate.sid, candidate.target.target.reference, candidate.target.target.regionId]) : undefined
 type SourceChoice = { locations: FocusContextAccess['locations']; choose(location: FocusContextAccess['locations'][number]): void }
 export type FocusSourceIssue = { key: string; label: string; host: string; hostId: string; reference?: SpaceMountRecord['reference']; message: string; upgradeRuntimeId?: string; reading: boolean; refresh(): void }
-type ReadFact = { key: string; session?: SessionSnapshot; name?: NameObservation;
-  conversationPort?: SourceConversationPort; readConversation?: () => Promise<void>; reading?: ReturnType<typeof projectConversationWindow>;
-  rename?: FocusNameEditor | undefined; nameSaveIssue?: string | undefined; sessionIssue?: string | undefined; nameIssue?: string | undefined; readingIssue?: string | undefined; readingCurrent?: () => boolean }
+type ReadFact = SourceRecap & { key: string; session?: SessionSnapshot; name?: NameObservation;
+  conversationPort?: SourceConversationPort | undefined; readConversation?: FocusContextAccess['readConversation'];
+  rename?: FocusNameEditor | undefined; nameSaveIssue?: string | undefined; sessionIssue?: string | undefined; nameIssue?: string | undefined; readingCurrent?: () => boolean }
 
 const NO_SOURCE_CONTEXTS: FocusContext[] = []
 const NO_SOURCE_IDENTITIES = new Map<string, FocusContextIdentity>()
@@ -94,7 +95,7 @@ const MemberReader = memo(function MemberReader({ candidate, visible, publish, r
   const address = JSON.stringify([target, direct]), key = candidateFactKey(candidate)
   useEffect(() => {
     if ((!target && !direct) || !key || !visible) return
-    const controller = new AbortController(); let surface: import('../../../shared/space-mount').SpaceMountReadingSurface | undefined
+    const controller = new AbortController()
     const emit = (fact: Partial<ReadFact>) => { if (!controller.signal.aborted) publish(candidate.key, { key: key!, ...fact }) }
     const member = candidate.readingTarget?.target
     const name = member && { object: 'agent' as const, target: { reference: member.reference, regionId: member.regionId, runtimeId: member.runtimeId, agentSessionId: member.agentSessionId, expectedAdmission: member.expectedAdmission } }
@@ -124,44 +125,78 @@ const MemberReader = memo(function MemberReader({ candidate, visible, publish, r
       }
       emit({ name: observed, rename, nameIssue: undefined })
     }).catch(cause => emit({ nameIssue: String(cause instanceof Error ? cause.message : cause) }))
-    if (!target) return () => controller.abort()
+    return () => controller.abort()
+  }, [address, key, visible, refresh, publish])
+
+  // The same owner can recover a failed opening or retire a specific carrier.
+  // Neither changes the independent name inspection.
+  const [portAttempt, setPortAttempt] = useState(0)
+  const wake = useRef<((owner: string | null) => void) | undefined>(undefined)
+  useEffect(() => { if (candidate.observedOwner !== undefined) wake.current?.(candidate.observedOwner) }, [candidate.observedOwner])
+  useEffect(() => {
+    if (!target || !key || !visible) return
+    const controller = new AbortController(); let surface: SpaceMountMemberSurface | undefined
+    const emit = (fact: Partial<ReadFact>) => { if (!controller.signal.aborted) publish(candidate.key, { key, ...fact }) }
+    const member = candidate.readingTarget?.target
+    let connection: ReturnType<typeof focusReadingConnection> | undefined
+    let originalOwner = candidate.authorityKey ?? candidate.observedOwner, currentOwner = originalOwner
+    let observation: ReturnType<typeof createFocusRecapObservation> | undefined
+    let opening: Promise<SpaceMountMemberSurface> | undefined
+    wake.current = owner => {
+      // The first ordinary metadata reply is not a recovery. A null owner
+      // records an explicit observation gap even before the first confirmation.
+      const first = originalOwner === undefined
+      originalOwner ??= owner
+      if (first || owner) currentOwner = owner
+      if (owner && (!first || surface || connection?.connected())) {
+        // A Run-bound reader has no observation until its member opens.
+        // Recover only a rejected opening, even if its reply is still in flight.
+        if (opening && !surface) void opening.catch(replacePort)
+        else observation?.onOwnerResumed()
+      }
+    }
+    const replacePort = () => {
+      if (controller.signal.aborted) return
+      controller.abort()
+      setPortAttempt(attempt => attempt + 1)
+    }
     const observations = new Map<string, (event: MemberConversationEvent) => void>()
-    const receive = (event: import('../../../shared/space-mount').SpaceMountMemberEvent) => {
+    const receive = (event: import('../../../shared/space-mount').SpaceMountMemberEvent, established: boolean) => {
       if (event.type === 'conversation') observations.get(event.readerId)?.(event.observation)
       else if (event.type === 'session' && !member) emit({ session: event.session, sessionIssue: undefined })
-      else if (event.type === 'error' || event.type === 'observation-error') emit(member ? { readingIssue: event.error.message } : { sessionIssue: event.error.message })
+      else if (event.type === 'error' || event.type === 'observation-error') {
+        emit(member ? { readingIssue: event.error.message } : { sessionIssue: event.error.message })
+        // Preload closes both kinds of established transport on error. A
+        // failed opening already rejects and must not start a retry loop.
+        if (established && event.type === 'error') replacePort()
+      }
     }
-    const opening = candidate.readingTarget ? api.spaceMounts.reading(candidate.readingTarget, receive, controller.signal) : api.spaceMounts.member(candidate.target!, receive, controller.signal)
-    void opening.then(async value => {
-      if (controller.signal.aborted) { await value.dispose(); return }; surface = value
-      const port = sourceConversationPort(value, candidate.sid, observations, controller.signal)
-      let pending: Promise<void> | undefined, watched = false, epoch = 0, attemptedEpoch = -1
-      const readConversation = (): Promise<void> => {
-        if (!watched) {
-          watched = true
-          void port.observeConversation({ hostId: 'local', agentSessionId: candidate.sid }, event => {
-            if (event.kind === 'unavailable') emit({ readingIssue: event.message ?? 'Conversation updates are unavailable.' })
-            else { epoch++; void readConversation() }
-          }, { signal: controller.signal }).then(() => { if (!controller.signal.aborted) { epoch++; void readConversation() } })
-            .catch(cause => emit({ readingIssue: String(cause instanceof Error ? cause.message : cause) }))
+    const publishConversation = (port: SourceConversationPort) => {
+      observation = createFocusRecapObservation({
+        agentSessionId: candidate.sid, port, lifetime: controller.signal, retain: connection?.retain, publish: emit,
+        checkOwner() {
+          if (currentOwner === originalOwner) return true
+          replacePort()
+          return false
         }
-        if (pending) return pending
-        if (attemptedEpoch === epoch) return Promise.resolve()
-        const requested = epoch; attemptedEpoch = requested
-        const publish = (reading: Awaited<ReturnType<typeof readSourceConversationRecap>>) => emit({ reading, readingIssue: undefined })
-        pending = readSourceConversationRecap(port, candidate.sid, controller.signal, publish).then(publish)
-          .catch(cause => emit({ readingIssue: String(cause instanceof Error ? cause.message : cause) }))
-          .finally(() => { pending = undefined; if (!controller.signal.aborted && requested !== epoch) void readConversation() })
-        return pending
-      }
-      emit({ conversationPort: port, readConversation, readingCurrent: () => !controller.signal.aborted })
-      if (!member) {
-        try { emit({ session: await (value as SpaceMountMemberSurface).call('read', {}, controller.signal), sessionIssue: undefined }) }
-        catch (cause) { emit({ sessionIssue: String(cause instanceof Error ? cause.message : cause) }) }
-      }
-    }).catch(cause => emit({ readingIssue: String(cause instanceof Error ? cause.message : cause) }))
-    return () => { controller.abort(); void Promise.resolve(surface?.dispose()).catch(() => {}) }
-  }, [address, key, visible, refresh, publish])
+      })
+      emit({ conversationPort: port, readConversation: observation.readConversation, readingCurrent: () => !controller.signal.aborted })
+    }
+    if (candidate.readingTarget) {
+      connection = focusReadingConnection(candidate.readingTarget, controller.signal, receive, () => observation?.onConnected())
+      publishConversation(connection.port)
+    } else {
+      // Without a durable reading admission the Run-bound member also owns metadata.
+      opening = api.spaceMounts.member(candidate.target!, event => receive(event, !!surface), controller.signal)
+      void opening.then(async value => {
+        if (controller.signal.aborted) { await value.dispose(); return }
+        surface = value
+        publishConversation(sourceConversationPort(value, candidate.sid, observations, controller.signal))
+        emit({ session: await value.call('read', {}, controller.signal), sessionIssue: undefined })
+      }).catch(cause => emit({ sessionIssue: String(cause instanceof Error ? cause.message : cause) }))
+    }
+    return () => { wake.current = undefined; controller.abort(); void Promise.resolve(surface?.dispose()).catch(() => {}) }
+  }, [address, key, visible, refresh, publish, portAttempt])
   return null
 })
 
@@ -239,6 +274,8 @@ function appendCandidate(candidate: Candidate, contribution: Candidate) {
   if (!candidate.readingTarget && contribution.readingTarget) candidate.readingTarget = contribution.readingTarget
   if (!candidate.directName && contribution.directName) candidate.directName = contribution.directName
   if (contribution.authorityKey !== undefined) candidate.authorityKey = contribution.authorityKey
+  if (contribution.observedOwner) candidate.observedOwner = contribution.observedOwner
+  else if (contribution.observedOwner === null) candidate.observedOwner ??= null
   if (contribution.issue !== undefined) candidate.issue = contribution.issue
 }
 
@@ -272,6 +309,8 @@ function snapshotCandidates(target: SpaceMountRecord, observation: MountedSpaceO
       contribution.directName = { hostId: target.hostId, target: { runtimeId, agentSessionId: sid },
         ...(createOperationId ? { changeTarget: { runtimeId, agentSessionId: sid, createOperationId } } : {}) }
     }
+    if (current?.status === 'observed' && observed) contribution.observedOwner = observed.authority.ownerInstanceId
+    else if (current?.status === 'unknown' || current?.status === 'unavailable') contribution.observedOwner = null
     if (observed) contribution.authorityKey = observed.authority.ownerInstanceId
     const issue = observation?.error ?? metadata?.error ?? (current?.status === 'unavailable' || current?.status === 'unknown' ? current.issue.message : undefined)
     if (issue) contribution.issue = issue
@@ -562,10 +601,10 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
     return { key: focusContextIdentityKey(ordinary.hostId, ordinary.id), identity,
       ...(positions.length ? { alias: { identity: { runtimeId: candidate.runtimeId ?? null, agentSessionId: candidate.sid }, locations: positions, ...actions } } : {}) }
   }
-  const issue = [current?.sessionIssue, current?.nameIssue, current?.nameSaveIssue, current?.readingIssue, candidate.issue].filter(Boolean).join(' · ') || undefined
+  const issue = [...new Set([current?.sessionIssue, current?.nameIssue, current?.nameSaveIssue, current?.readingIssue, current?.watchIssue, candidate.issue].filter(Boolean))].join(' · ') || undefined
   const session = !current?.sessionIssue && candidate.target && current?.session?.kind === 'agent' && current.session.control.run.runId === candidate.target.target.expectedRun.runId ? current.session : undefined
   // The observed Session branch already derives the conversation facts once.
-  const reading = !session && current?.reading ? focusRecordFacts(current.reading.records) : undefined
+  const reading = current?.reading
   // A current name reply, including an explicit clear, supersedes visit-time display facts.
   const userName = current?.name ? current.name.current.override ?? undefined : historyName
   const originalHosts = candidate.locations.map(location => location.member.region.execution?.hostId
@@ -618,10 +657,11 @@ function projectSourceCandidate(candidate: Candidate, ordinary: FocusContext | u
     ...(current?.name ? { nameRevision: current.name.current.nameRevision } : {}),
     ...(current?.rename ? { rename: current.rename } : {}),
     isCurrent: () => Boolean(session && candidate.target && session.control.run.runId === candidate.target.target.expectedRun.runId),
-    ...(readingCurrent && current?.conversationPort ? { conversationPort: current.conversationPort, conversationReference: { hostId: 'local', agentSessionId: candidate.sid }, ...(current.readConversation ? { readConversation: current.readConversation } : {}) } : {}),
+    ...(readingCurrent && current?.readConversation ? { readConversation: current.readConversation } : {}),
+    ...(readingCurrent && current?.conversationPort ? { conversationPort: current.conversationPort, conversationReference: { hostId: 'local', agentSessionId: candidate.sid } } : {}),
     ...(issue ? { issue } : {}), ...actions }
   let context = session ? current?.reading
-    ? agentContextForConversation(session, current.reading.records, userName, workspace, null)
+    ? agentContextForRecordFacts(session, current.reading, userName, workspace, null)
     : agentContextForSession(session, undefined, userName, workspace, null)
     : { ...unobservedFocusContext(candidate.runtimeId ?? '', candidate.sid, workspace,
       agentDisplayName({ userName, firstPrompt: reading?.firstPrompt,

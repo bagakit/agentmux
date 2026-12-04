@@ -214,7 +214,7 @@ function focusConversationFacts(timeline: AgentTimelineSnapshot | undefined, pre
 export function focusTimelineReadingFacts(timeline: AgentTimelineSnapshot | undefined): Pick<FocusConversationFacts, 'firstPrompt' | 'recap'> {
   return focusConversationFacts(timeline)
 }
-type FocusRecordFacts = Pick<FocusConversationFacts, 'recap' | 'latest' | 'firstPrompt'>
+export type FocusRecordFacts = Pick<FocusConversationFacts, 'recap' | 'latest' | 'firstPrompt'>
 const conversationFactsByRecords = new WeakMap<object, { latestId: string | undefined; facts: FocusRecordFacts }>()
 /** Original records from either public reading path share one summary/result rule. */
 export function focusRecordFacts(records: readonly Pick<AgentConversationRecord, 'role' | 'author' | 'content' | 'kind' | 'rawId' | 'original'>[], latestId?: string): FocusRecordFacts {
@@ -237,8 +237,8 @@ export function focusRecordFacts(records: readonly Pick<AgentConversationRecord,
   conversationFactsByRecords.set(records, { latestId, facts })
   return facts
 }
-export function agentContextForConversation(session: SessionSnapshot, records: readonly AgentConversationRecord[], userName: string | undefined, workspace: WorkspaceRecord | undefined, topicId: string | null): FocusContext {
-  const conversation: FocusConversationFacts = { ...focusTimelineStamp(undefined), ...focusRecordFacts(records) }
+export function agentContextForRecordFacts(session: SessionSnapshot, facts: FocusRecordFacts, userName: string | undefined, workspace: WorkspaceRecord | undefined, topicId: string | null): FocusContext {
+  const conversation: FocusConversationFacts = { ...focusTimelineStamp(undefined), ...facts }
   return agentContextWithConversation(session, undefined, userName, workspace, topicId, conversation)
 }
 /** Reject a confirmed different owner of this display slot. Missing ownership is inconclusive. */
