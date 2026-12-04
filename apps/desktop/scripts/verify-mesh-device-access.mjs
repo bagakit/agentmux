@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -15,6 +15,7 @@ import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-st
 import { createWorkspaceLayout, createWorkbenchViewLayout } from '../../../packages/core/src/spatial-layout.ts'
 import { loadMobileSnapshot } from '../../host/src/mobile-assets.ts'
 
+const replayText = output => Buffer.concat(output.replay.map(event => event.dataBytes)).toString('utf8')
 const root = resolve(import.meta.dirname, '../../..')
 const mobile = join(root, 'apps/mobile')
 const mobileRequire = createRequire(join(mobile, 'package.json'))
@@ -105,6 +106,7 @@ try {
         return { contents: source.replace(anchor, replacement), loader: 'ts', resolveDir: dirname(path) }
       })
     } }] : [] })
+  await copyFile(join(root, 'packages/terminal-semantics/dist/xterm-headless.cjs'), join(work, 'main/xterm-headless.cjs'))
   assert(!mutant || mutated, 'The actual opening path must load the mutation')
 
   await build({ entryPoints: [join(root, 'apps/desktop/src/preload/remote-view.ts')], bundle: true, platform: 'node', format: 'cjs',
@@ -175,6 +177,9 @@ try {
   }
   const recording = join(device.native.env.HOME, '.codex/sessions', 'rollout-' + device.session.agentSessionId + '.jsonl')
   await until(() => readFile(recording, 'utf8'), bytes => bytes.includes('task_complete'), 'Original Provider finished its initial turn')
+  const submittedRecords = () => until(async () => (await readFile(recording, 'utf8')).trim().split('\n').map(JSON.parse).filter(row =>
+      row.type === 'response_item' && row.payload.role === 'user' && row.payload.content.some(item => item.text?.includes('Mesh private round trip'))),
+    rows => rows.length > 0, 'Native Provider record for the authored task')
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   const probe = spawn(desktopRequire(join(dirname(desktopRequire.resolve('electron/package.json')), 'index.js')), [join(root, 'apps/desktop/test/fixtures/mesh-device-workspace.cjs'), work, url, device.native.socketPath, JSON.stringify(device.info.offer), device.native.env.AGENTMUX_STATE_DIRECTORY],
@@ -205,7 +210,7 @@ try {
     const approvedWorkface = { approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId }
     if (signedRoute) {
       const before = await device.client.readRunReplay(device.session.run, 0, 'raw')
-      const marker = before.replay.map(event => event.data).join('').match(/codex-[\w:-]+/u)?.[0]
+      const marker = replayText(before).match(/codex-[\w:-]+/u)?.[0]
       assert.ok(marker, 'the original Native PTY has a marker before the signed route opens')
       probe.send({ ...approvedWorkface, signedRoute, run: device.session.run, marker })
       return
@@ -278,9 +283,14 @@ try {
     const submission = once(probe, 'message')
     probe.send(approvedWorkface)
     assert.equal((await submission)[0].submitted, true)
-    const replay = await until(async () => (await device.client.readRunReplay(device.session.run, 0, 'raw')).replay.map(event => event.data).join(''),
-      bytes => bytes.includes('codex-submit:Mesh private round trip:accepted'), 'Original PTY accepted the request')
-    assert.equal(replay.split('codex-submit:Mesh private round trip:accepted').length - 1, 1)
+    // Match the exact authored packet (including its message ID) to the test
+    // Provider's PTY receipt. The PTY translates line endings to CRLF.
+    const [record] = await submittedRecords()
+    const packet = record.payload.content.find(item => item.text?.includes('Mesh private round trip')).text
+    const accepted = 'codex-submit:' + packet + ':accepted'
+    const replay = await until(async () => replayText(await device.client.readRunReplay(device.session.run, 0, 'raw')).replaceAll('\r\n', '\n'),
+      bytes => bytes.includes(accepted), 'Original PTY accepted the request')
+    assert.equal(replay.split(accepted).length - 1, 1)
     const pause = once(probe, 'message')
     probe.send({ submitted: true })
     assert.deepEqual((await pause)[0], { pauseGateway: true })
@@ -302,7 +312,7 @@ try {
             cursorRequests: cursors.trim().split('\n').filter(Boolean).map(JSON.parse),
             nativeOutput: output.run.latestOutputBytes,
             gap: output.gap,
-            nativeOutputAfterCut: output.replay.some(event => event.data.includes('remote-view-output-after-')),
+            nativeOutputAfterCut: replayText(output).includes('remote-view-output-after-'),
           }))
         } catch (cause) { console.error('Original terminal diagnostic unavailable:', cause.message) }
       }
@@ -341,9 +351,7 @@ try {
   }
   if (needsNativeRoundTrip) {
     console.log('Electron verified conversation, terminal and draft continuity')
-    const submitted = await until(async () => (await readFile(recording, 'utf8')).trim().split('\n').map(JSON.parse).filter(row =>
-      row.type === 'response_item' && row.payload.role === 'user' && row.payload.content.some(item => item.text?.includes('Mesh private round trip'))),
-    rows => rows.length > 0, 'Native Provider record for the authored task')
+    const submitted = await submittedRecords()
     assert.equal(submitted.length, 1, 'Exactly one input reached the original Provider process')
     const inspection = await source.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: device.session.agentSessionId } })
     assert.equal(inspection.status.run.runId, device.session.run.runId)

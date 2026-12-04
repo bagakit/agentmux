@@ -193,7 +193,7 @@ const button = (label: string, root: ParentNode = document) => [...root.querySel
   .find(node => node.textContent?.trim() === label || node.getAttribute('aria-label') === label)!
 
 async function exposeGroup(group: MoteGroupSummary, transport: Awaited<ReturnType<typeof twoSources>>['transport'], b: Awaited<ReturnType<typeof twoSources>>['b']) {
-  const app = createMoteApp(); cleanup.push(() => app.dispose())
+  const app = createMoteApp({ readAgentConversations: true }); cleanup.push(() => app.dispose())
   const source = await transport.api.call('linkedMote', { hostId: b.id, address: b.link.address })
   const config = useAppStore.getState().config!
   useAppStore.setState({ config: { ...config, hosts: [...config.hosts, b.host] }, hostTransports: {
@@ -299,7 +299,7 @@ it('reads linked Group Threads at their original Runtime', async () => {
   const wrongSource = reader.atSource({ hostId: a.id, expectedRuntimeId: b.link.target.runtimeId })
   await expect(wrongSource.readAgentConversation({ hostId: 'local', agentSessionId: sharedThread })).rejects.toThrow('Another Runtime')
   expect(a.readConversation).not.toHaveBeenCalled()
-  const initialReadingIssue = thread.querySelector('.mote-conversation__issue')?.textContent
+  const initialReadingIssue = thread.querySelector('.activity-feed__reading-service')?.textContent
   const originalCarrier = transport.routes.get(b.id)!
   transport.routes.delete(b.id)
   const appended = 'A new captured message from peer-b during loss of its Desktop carrier'
@@ -307,7 +307,7 @@ it('reads linked Group Threads at their original Runtime', async () => {
   expect(thread.textContent).not.toContain(appended)
   await moteClick(button('重读原对话', thread))
   await vi.waitFor(() => {
-    expect(thread.querySelector('.mote-conversation__issue')?.textContent).toContain('The original Space Host is not configured')
+    expect(thread.querySelector('.activity-feed__reading-service')?.textContent).toContain('The original Space Host is not configured')
     expect(button('重读原对话', thread).disabled).toBe(false)
   })
   expect(thread.textContent).toContain('Original Group Thread on peer-b')
@@ -325,7 +325,7 @@ it('reads linked Group Threads at their original Runtime', async () => {
   ]))
   expect(a.readConversation).not.toHaveBeenCalled()
   await vi.waitFor(() => expect(thread.textContent).toContain(appended))
-  expect(thread.querySelector('.mote-conversation__issue')?.textContent).toBe(initialReadingIssue)
+  expect(thread.querySelector('.activity-feed__reading-service')?.textContent).toBe(initialReadingIssue)
   expect(thread.textContent).toContain('Original Group Thread on peer-b')
   const coverageRows = [...thread.querySelectorAll<HTMLElement>('[data-coverage-source]')]
   const nativeLabel = coverageRows.find(row => row.dataset.coverageSource === JSON.stringify({ kind: 'native-unavailable', providerId: 'codex' }))

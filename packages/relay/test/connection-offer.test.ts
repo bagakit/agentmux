@@ -57,10 +57,12 @@ describe('the compact phone connection link', () => {
         expect(() => parseConnectionOfferUrl(page + damaged)).toThrow('Invalid connection link.')
       }
     }
-    // Every other first byte stays outside this format, even when its first character is A.
-    for (const format of Array.from({ length: 256 }, (_, value) => value).filter(value => value !== 2 && value !== 3 && !(value >= 4 && value <= 7))) {
+    // A scoped origin adds bit 0x08 to either endpoint encoding. A damaged
+    // explicit offer must never be mistaken for an absent offer.
+    const explicit = new Set([2, 3, 4, 5, 6, 7, 10, 11])
+    for (let format = 0; format < 256; format++) {
       const fragment = Buffer.from([format, ...new Uint8Array(50)]).toString('base64url')
-      expect(hasConnectionOffer('http://10.0.0.2:8443/#' + fragment), String(format)).toBe(false)
+      expect(hasConnectionOffer('http://10.0.0.2:8443/#' + fragment), String(format)).toBe(explicit.has(format))
     }
   })
 
