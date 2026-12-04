@@ -13,7 +13,7 @@ import { rpcRecord } from './rpc-data.js'
 import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, isCapturedProcessDetailGap, withinConversationGapBudget, conversationInputAdoptionEdges,
   type CapturedPageRank, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
 import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationFrontier, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseRoutedConversationPage,
-  CONVERSATION_BACKGROUND_DEFERRED, CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, originalRelativeConversationView, requestRelativeConversationView,
+  CONVERSATION_BACKGROUND_DEFERRED, CONVERSATION_OPEN_PREFIX, CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, opensConversationView, originalRelativeConversationView, requestRelativeConversationView,
   CONVERSATION_DEFAULT_READ_BYTES, CONVERSATION_MAX_READ_BYTES, CONVERSATION_MAX_UNIT_BYTES, CONVERSATION_MAX_WINDOW_RECORDS, type ConversationTimelineReadInput, type ConversationChangesInput, type ConversationFrontier,
   type ConversationCheckpoint, type ConversationCheckpointPage, type AgentConversationReadPage, type ConversationChangesPage, type ConversationUnit, type ConversationViewReleaseResult,
   type ConversationBaseRange, type ConversationRelativeUpdate, type ConversationUnitEntry, type ConversationVersionedAnchor, type ConversationReadWindow } from './conversation-changes.js'
@@ -225,7 +225,10 @@ function indexFrozenCapturedPage(view: ReadingView, { epoch, sequence, members, 
   members.forEach((first, offset) => index.byFirst.set(first, ranks[offset]!))
 }
 const fail = (message: string, code = 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'): never => { throw new AgentMuxError(message, code) }
-function encode(value: Cursor, marker = ''): string {
+function cursorPrefix(body: string) {
+  return body.startsWith(CONVERSATION_OPEN_PREFIX) ? CONVERSATION_OPEN_PREFIX : conversationViewUpdatePrefix(body) ?? ''
+}
+function encode(value: Cursor, marker = value.viewId ? '' : CONVERSATION_OPEN_PREFIX): string {
   const body = marker + Buffer.from(JSON.stringify(value)).toString('base64url')
   return body + '.' + createHmac('sha256', key).update(body).digest('base64url')
 }
@@ -234,7 +237,7 @@ function decode(cursor: string, expected: ConversationRef, mode?: Cursor['mode']
     const [body, signature, extra] = cursor.split('.'); if (!body || !signature || extra) throw Error()
     const digest = createHmac('sha256', key).update(body).digest(), actual = Buffer.from(signature, 'base64url')
     if (digest.length !== actual.length || !timingSafeEqual(digest, actual)) throw Error()
-    const encoded = body.slice(conversationViewUpdatePrefix(body)?.length ?? 0)
+    const encoded = body.slice(cursorPrefix(body).length)
     const value = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Cursor
     if (value.version !== 1 || mode !== undefined && value.mode !== mode || value.hostId !== expected.hostId || value.agentSessionId !== expected.agentSessionId) throw Error()
     return value
@@ -2231,9 +2234,9 @@ export async function readConversationChanges(input: ConversationChangesInput, p
   return await read(parseConversationChangesInput(input), port, 'changes') as ConversationChangesPage
 }
 
-type RouteCursor = { version: 'conversation-route.v1'; routeHostId: string; agentSessionId: string; sourceHostId: string; cursor: string; opensGroup?: true; opensDetail?: true }
+type RouteCursor = { version: 'conversation-route.v1'; routeHostId: string; agentSessionId: string; sourceHostId: string; cursor: string }
 function routeCursor(value: RouteCursor): string {
-  const body = (conversationViewUpdatePrefix(value.cursor) ?? '') + Buffer.from(JSON.stringify(value)).toString('base64url')
+  const body = cursorPrefix(value.cursor) + Buffer.from(JSON.stringify(value)).toString('base64url')
   return body + '.' + createHmac('sha256', key).update('conversation-route\0').update(body).digest('base64url')
 }
 function originalRouteCursor(cursor: string, input: ConversationRef): RouteCursor {
@@ -2241,8 +2244,8 @@ function originalRouteCursor(cursor: string, input: ConversationRef): RouteCurso
     const [body, signature, extra] = cursor.split('.'); if (!body || !signature || extra) throw Error()
     const expected = createHmac('sha256', key).update('conversation-route\0').update(body).digest(), actual = Buffer.from(signature, 'base64url')
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw Error()
-    const encoded = body.slice(conversationViewUpdatePrefix(body)?.length ?? 0)
-    const p = rpcRecord(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')), ['version', 'routeHostId', 'agentSessionId', 'sourceHostId', 'cursor', 'opensGroup', 'opensDetail'])
+    const encoded = body.slice(cursorPrefix(body).length)
+    const p = rpcRecord(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')), ['version', 'routeHostId', 'agentSessionId', 'sourceHostId', 'cursor'])
     if (p.version !== 'conversation-route.v1' || p.routeHostId !== input.hostId || p.agentSessionId !== input.agentSessionId ||
       typeof p.sourceHostId !== 'string' || !p.sourceHostId || typeof p.cursor !== 'string' || !p.cursor) throw Error()
     return p as RouteCursor
@@ -2250,7 +2253,7 @@ function originalRouteCursor(cursor: string, input: ConversationRef): RouteCurso
 }
 /** The selected route owner unwraps only its own envelope. Original source bytes,
  * frontier refs, anchors and opaque source cursors are never relabelled. */
-export function forwardConversationInput<T extends ConversationTimelineReadInput | ConversationChangesInput>(input: T): { input: T; sourceHostId?: string; opensGroup?: true; opensDetail?: true } {
+export function forwardConversationInput<T extends ConversationTimelineReadInput | ConversationChangesInput>(input: T): { input: T; sourceHostId?: string } {
   const unwrap = (token: string) => {
     const relative = originalRelativeConversationView(token)
     const position = originalRouteCursor(relative ?? token, input)
@@ -2265,26 +2268,26 @@ export function forwardConversationInput<T extends ConversationTimelineReadInput
   return { input: { ...input, hostId: 'local', ...(continuation ? { cursor: continuation.cursor } : {}), ...(view ? { view: view.cursor } : {}),
     ...('checkpoint' in input ? { checkpoint: { ...input.checkpoint, hostId: 'local' }, ...(input.through?{through:{...input.through,hostId:'local'}}:{}), ...(input.recover?{recover:{...input.recover,hostId:'local'}}:{}) } : {}),
     ...('anchor' in input && input.anchor ? { anchor: { ...input.anchor, frontier: { ...input.anchor.frontier, hostId: 'local' } } } : {}) },
-    ...(sourceHostId ? { sourceHostId } : {}), ...(continuation?.opensGroup ? { opensGroup: true } : {}), ...(continuation?.opensDetail ? { opensDetail: true } : {}) }
+    ...(sourceHostId ? { sourceHostId } : {}) }
 }
 export function forwardConversationPage<T extends AgentConversationReadPage>(page: T, input: ConversationTimelineReadInput, expectedSourceHostId?: string): T {
   if (page.hostId !== 'local' || page.agentSessionId !== input.agentSessionId || expectedSourceHostId !== undefined && expectedSourceHostId !== page.sourceHostId) return fail('The selected original route returned another conversation source.')
-  const wrap = (cursor: string, opens?: 'group' | 'detail') => {
+  const wrap = (cursor: string) => {
     const relative = originalRelativeConversationView(cursor)
     const wrapped = routeCursor({ version: 'conversation-route.v1', routeHostId: input.hostId, agentSessionId: input.agentSessionId,
-      sourceHostId: page.sourceHostId, cursor: relative ?? cursor, ...(opens === 'group' ? { opensGroup: true } : opens === 'detail' ? { opensDetail: true } : {}) })
+      sourceHostId: page.sourceHostId, cursor: relative ?? cursor })
     return relative ? requestRelativeConversationView(wrapped) : wrapped
   }
   return { ...page, ...(page.items.some(entry => entry.kind === 'group' || entry.kind === 'fragment' && entry.groupRead) ? {
-    items: page.items.map(entry => entry.kind === 'group' ? { ...entry, group: { ...entry.group, read: wrap(entry.group.read, 'group') } }
-      : entry.kind === 'fragment' && entry.groupRead ? { ...entry, groupRead: wrap(entry.groupRead, 'group') } : entry)
+    items: page.items.map(entry => entry.kind === 'group' ? { ...entry, group: { ...entry.group, read: wrap(entry.group.read) } }
+      : entry.kind === 'fragment' && entry.groupRead ? { ...entry, groupRead: wrap(entry.groupRead) } : entry)
   } : {}), hostId: input.hostId, budgetBytes: input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES,
     nextCursor: page.nextCursor === null ? null : wrap(page.nextCursor),
     window: { ...page.window, ...(page.window.anchor ? { anchor: { ...page.window.anchor, frontier: { ...page.window.anchor.frontier, hostId: input.hostId } } } : {}), view: page.window.view === null ? null : wrap(page.window.view), replay: wrap(page.window.replay), navigation: { older: page.window.navigation.older ? wrap(page.window.navigation.older) : null, newer: page.window.navigation.newer ? wrap(page.window.navigation.newer) : null,
         ...(page.window.navigation.latest ? { latest: wrap(page.window.navigation.latest) } : {}),
         ...(page.window.navigation.available ? { available: { older: page.window.navigation.available.older ? wrap(page.window.navigation.available.older) : null,
           newer: page.window.navigation.available.newer ? wrap(page.window.navigation.available.newer) : null } } : {}) }, checkpoint: { ...page.window.checkpoint, hostId: input.hostId } },
-    coverage: page.coverage.map(source => ({ ...source, gaps: source.gaps.map(gap => gap.continuation ? { ...gap, continuation: wrap(gap.continuation, isCapturedProcessDetailGap(gap) ? 'detail' : undefined) } : gap) })),
+    coverage: page.coverage.map(source => ({ ...source, gaps: source.gaps.map(gap => gap.continuation ? { ...gap, continuation: wrap(gap.continuation) } : gap) })),
     ...('checkpoint' in page ? { checkpoint: { ...(page as unknown as ConversationChangesPage).checkpoint, hostId: input.hostId } } : {}) }
 }
 /** The same original read is reduced to fit its exact final route envelope. No
@@ -2293,7 +2296,7 @@ export async function readRoutedConversation<I extends ConversationTimelineReadI
   readOriginal: (request: I) => Promise<T>, releaseOriginal: (view: string) => Promise<ConversationViewReleaseResult>, signal?: AbortSignal): Promise<T> {
   const forwarded = forwardConversationInput(input)
   const locatesGroup = 'record' in input && input.record !== undefined && input.view !== undefined
-  const opensView = locatesGroup || forwarded.opensGroup || forwarded.opensDetail || !input.cursor && !input.view
+  const opensView = opensConversationView(forwarded.input)
   const budget = input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES
   let sourceBudget = budget, replay: string | undefined, unreturnedView: string | undefined
   try {

@@ -24,11 +24,18 @@ export const CONVERSATION_MAX_UNIT_BYTES = 32 * 1024 * 1024
 export const CONVERSATION_MAX_WINDOW_RECORDS = 1200
 export const CONVERSATION_VIEW_UPDATE_PREFIX = 'conversation-view-updates-v1:'
 export const CONVERSATION_VIEW_RANGE_PREFIX = 'conversation-view-updates-v2:'
+export const CONVERSATION_OPEN_PREFIX = 'conversation-open:'
 const RELATIVE_VIEW_PREFIX = 'relative:'
 /** Only the published transport marker is inspected. The signed body stays opaque. */
 export function conversationViewUpdatePrefix(token: string | null | undefined) {
   if (token?.startsWith(CONVERSATION_VIEW_RANGE_PREFIX)) return CONVERSATION_VIEW_RANGE_PREFIX
   if (token?.startsWith(CONVERSATION_VIEW_UPDATE_PREFIX)) return CONVERSATION_VIEW_UPDATE_PREFIX
+}
+/** An initial request or signed child/retry cursor creates a separate window.
+ * An exact location inside an outline opens a child even with its parent view. */
+export function opensConversationView(input: ConversationTimelineReadInput | ConversationChangesInput): boolean {
+  return input.view !== undefined ? 'record' in input && input.record !== undefined
+    : input.cursor === undefined || input.cursor.startsWith(CONVERSATION_OPEN_PREFIX)
 }
 export function conversationViewSupportsUpdates(view: string | null | undefined): boolean {
   return conversationViewUpdatePrefix(view) !== undefined
@@ -431,6 +438,9 @@ export function parseConversationWatchInput(value: unknown): ConversationWatchIn
     return bad('A qualified watch inherits its original view input projection.', 'INVALID_CONTROL_REQUEST')
   return { ...parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId }), ...(p.view === undefined ? {} : { view: text(p.view, 131_072) }),
     ...(p.inputProjection === 'committed' ? { inputProjection: p.inputProjection } : {}) }
+}
+export function conversationPageRelease({ hostId, agentSessionId, window }: AgentConversationReadPage): ConversationViewReleaseInput {
+  return { hostId, agentSessionId, view: window.view ?? window.replay }
 }
 export function parseConversationViewReleaseInput(value: unknown): ConversationViewReleaseInput {
   const p = rpcRecord(value, ['hostId', 'agentSessionId', 'view'])
