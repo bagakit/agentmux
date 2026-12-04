@@ -4,6 +4,7 @@ import { readFile, writeFile, mkdir, mkdtemp, rm, access, realpath } from 'node:
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
+import { StatementSync } from 'node:sqlite'
 import * as core from '@agentmux/core'
 import { createWorkspaceLayout, createWorkbenchViewLayout } from '../../../packages/core/src/spatial-layout.js'
 import { DEFAULT_MOTE_PRESENCE, effectiveMoteQuickSave, moteQuickBaseline } from '@agentmux/core/mote-preferences'
@@ -240,7 +241,7 @@ it('an unavailable original source is reobserved without a page open, file rewri
 })
 it('an active original main without an output Attachment is observed by the existing scheduler before its next heartbeat',async()=>{
   const f=await managedFixture(), original=await f.f.client.statusAgent('main')
-  vi.spyOn(f.f.client,'statusAgent').mockResolvedValue({...original,run:{...original.run,state:'exited',exitCode:1}})
+  f.f.inner.kernel.status=vi.fn(async (id:string)=>({...f.f.run(id),state:{type:'exited',code:1,signal:null}}))
   const recover=vi.spyOn(f.f.client,'ensureAgentContinuity').mockResolvedValue({kind:'reattachable'} as any)
   await f.manager.check(100001)
   expect(recover).toHaveBeenCalledOnce()
@@ -268,10 +269,82 @@ it('the original scheduler defers busy input, preserves claimed unknown across r
   expect(f.loop().pendingCompletion).toEqual(claimed);expect(f.loop().status).toBe('paused');expect(f.loop().everyMs).toBe(120000)
   await f.restart();expect(f.loop().pendingCompletion).toEqual(claimed);expect(f.sent).toHaveLength(1);expect(f.loop().status).toBe('paused')
 })
-async function faultPausedMain() {
+async function idleMain() {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   cleanup.push(async () => { vi.useRealTimers() })
-  const f = await managedFixture()
+  return managedFixture()
+}
+it.each(['active', 'paused'])('keeps %s idle Main probes independent of maintenance history without dropping the original records', async state => {
+  const pause = state === 'paused' ? await faultPausedMain() : undefined
+  const h = pause?.f ?? await idleMain(), { client, store, inner, run } = h.f
+  const loop = h.loop(), id = loop.agentSessionId
+  expect(loop.status).toBe(state)
+  const intent = await client.readAgentFuturePromptIntent(id, loop.futureIntentId!)
+  expect(intent).toMatchObject({ active: true, operationId: loop.creationOperationId })
+  const status = vi.fn(async (runId: string) => run(runId))
+  inner.kernel.status = status
+  let second = 1
+  const tick = pause?.tick ?? ((seconds: number) => h.manager.check(h.at(100000 + seconds * 1000)))
+  const measure = async (count: number) => {
+    const original = (await store.readMetadata(id))!
+    const history = Object.fromEntries(Array.from({ length: count }, (_, i) => {
+      const operationId = 'prior-' + i
+      return [operationId, { operationId, agentSessionId: id, previousRun: original.run, trigger: 'standing-maintenance',
+        standingIntent: { ...loop.managedSource!, intentId: loop.futureIntentId!, operationId: loop.creationOperationId! },
+        policy: { ...core.DEFAULT_AGENT_CONTINUITY_POLICY, continuationPrompt: 'Unrelated recovery body '.repeat(128) },
+        kind: 'unavailable', reason: 'native-handle-unavailable', admittedAt: original.createdAt, observedAt: original.updatedAt,
+        rechecks: 0, evidence: { kind: 'agent-session-store' } }] as const
+    }))
+    await store.compareAndSwapMetadata(original, { ...original, continuityOperations: history })
+    // Warm the live registry too. Avoiding SQLite while copying cached history is still expensive.
+    expect((await client.statusAgent(id)).session.continuityOperations).toEqual(history)
+    status.mockClear()
+    const get = vi.spyOn(StatementSync.prototype, 'get'), all = vi.spyOn(StatementSync.prototype, 'all')
+    const clone = vi.spyOn(globalThis, 'structuredClone')
+    try {
+      await tick(++second)
+      await tick(++second)
+      expect(status.mock.calls).toEqual([[original.run.runId], [original.run.runId]])
+      const rows = [...get.mock.results, ...all.mock.results].flatMap(result =>
+        result.type === 'return' && result.value ? [result.value] : [])
+      expect(rows.length).toBeGreaterThan(0)
+      const copies = clone.mock.calls.filter(([value]) => value && typeof value === 'object' &&
+        'continuityOperations' in value && value.continuityOperations && Object.hasOwn(value.continuityOperations, 'prior-0'))
+      return { bytes: Buffer.byteLength(JSON.stringify(rows)), copies: copies.length }
+    } finally {
+      get.mockRestore(); all.mockRestore(); clone.mockRestore()
+      const reopened = new core.AgentMuxFileAgentSessionStore(store.path)
+      expect((await reopened.readMetadata(id))?.continuityOperations).toEqual(history)
+      expect(await reopened.readFuturePromptIntent(id, loop.futureIntentId!)).toEqual(intent)
+    }
+  }
+  const small = await measure(1), large = await measure(48)
+  expect(h.loop()).toEqual(loop)
+  expect(h.sent).toHaveLength(pause ? 1 : 0)
+  expect(inner.kernel.stop).not.toHaveBeenCalled()
+  expect.soft(small.copies).toBe(0)
+  expect(large).toEqual({ bytes: small.bytes, copies: 0 })
+})
+
+it('observes a replaced Main Run from durable maintenance history before probing the Runtime', async () => {
+  const h = await idleMain(), { client, store, inner, run } = h.f
+  const original = (await store.readMetadata('main'))!, replacement = { runId: 'replacement-run' }
+  await store.compareAndSwapMetadata(original, { ...original, run: replacement,
+    retiredRuns: [...original.retiredRuns, original.run], updatedAt: original.updatedAt + 1 })
+  expect(client.agentSession('main').run).toEqual(original.run)
+  const status = vi.fn(async (runId: string) => run(runId))
+  inner.kernel.status = status
+  const recover = vi.spyOn(client, 'ensureAgentContinuity')
+  await h.manager.check(h.at(101000))
+  expect(status.mock.calls).toEqual([[replacement.runId]])
+  expect(h.presence.read(h.target)).toMatchObject({ status: 'active', issue: null })
+  expect(recover).not.toHaveBeenCalled()
+  expect(h.sent).toEqual([])
+  expect(inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+async function faultPausedMain() {
+  const f = await idleMain()
   f.outcome('unknown')
   const due = f.advance(), tick = (seconds: number) => f.manager.check(f.at(due + seconds * 1000))
   await f.manager.check(due)
@@ -314,20 +387,26 @@ it('a fault pause observes a later silent Main interruption without releasing or
 })
 it('a fault pause reports a silent user stop on the original Main without touching its held input or configuration', async () => {
   const { f, held, tick, recover, reads } = await faultPausedMain()
-  const observation = await f.f.client.statusAgent('main')
+  const run = f.f.client.agentSession('main').run
   const paused = f.presence.read(f.target)
   const roleReads = vi.spyOn(f.main, 'readCurrentMoteMain')
-  const status = vi.spyOn(f.f.client, 'statusAgent').mockResolvedValue({
-    ...observation, run: { ...observation.run, state: 'exited', exitReason: 'user-stopped' }
+  const status = vi.fn(async (id: string) => f.f.run(id))
+  f.f.inner.kernel.status = status
+  status.mockImplementation(async id => ({ ...f.f.run(id), state: { type: 'exited', code: 1, signal: null } }))
+  // Only Core knows the original stop intent. The Runtime reports the same exit as a failed Run.
+  const full = f.f.client.statusAgent.bind(f.f.client)
+  vi.spyOn(f.f.client, 'statusAgent').mockImplementation(async id => {
+    const value = await full(id)
+    return value.run.state === 'exited' ? { ...value, run: { ...value.run, exitReason: 'user-stopped' as const } } : value
   })
   await tick(2)
   expect(f.presence.read(f.target)).toMatchObject({ status: 'paused', schedule: held,
     issue: 'The original Agent exited normally or was cancelled. Resume the original arrangement explicitly.' })
   await tick(3)
-  status.mockResolvedValue(observation)
+  status.mockImplementation(async id => f.f.run(id))
   await tick(4)
   expect(f.presence.read(f.target)).toEqual(paused)
-  expect(status.mock.calls).toEqual([['main'], ['main'], ['main']])
+  expect(status.mock.calls.every(([id]) => id === run.runId)).toBe(true)
   expect(roleReads).not.toHaveBeenCalled()
   expect(reads).not.toHaveBeenCalled()
   expect(recover).not.toHaveBeenCalled()
@@ -336,15 +415,34 @@ it('a fault pause reports a silent user stop on the original Main without touchi
   expect(f.sent).toHaveLength(1)
   expect(f.f.rawInput).not.toHaveBeenCalled()
 })
-it('a fault pause backs off unknown Run observations and respects later explicit stops without rereading files', async () => {
+it('a fault pause checks the current Run when a silent exit races a maintenance history rebind', async () => {
   const { f, held, tick, recover, reads } = await faultPausedMain()
-  const observation = await f.f.client.statusAgent('main')
-  const status = vi.spyOn(f.f.client, 'statusAgent').mockRejectedValue(new Error('Original Run unavailable'))
+  const { store, run, inner } = f.f
+  const original = (await store.readMetadata('main'))!, replacement = { runId: 'replacement-run' }
+  const paused = f.presence.read(f.target)
+  const status = vi.fn(async (id: string) => run(id)).mockImplementationOnce(async id => {
+    await store.compareAndSwapMetadata(original, { ...original, run: replacement,
+      retiredRuns: [...original.retiredRuns, original.run], updatedAt: original.updatedAt + 1 })
+    return { ...run(id), state: { type: 'exited', code: 0, signal: null } }
+  })
+  inner.kernel.status = status
+  await tick(2)
+  expect(status.mock.calls).toEqual([[original.run.runId], [replacement.runId]])
+  expect(f.presence.read(f.target)).toEqual(paused)
+  expect(reads).not.toHaveBeenCalled()
+  expect(recover).not.toHaveBeenCalled()
+  expect(f.loop()).toEqual(held)
+  expect(f.sent).toHaveLength(1)
+})
+it('a fault pause backs off unknown Run observations and respects a later normal exit without rereading files', async () => {
+  const { f, held, tick, recover, reads } = await faultPausedMain()
+  const status = vi.fn(async (id: string) => f.f.run(id)).mockRejectedValue(new Error('Original Run unavailable'))
+  f.f.inner.kernel.status = status
   await tick(2); await tick(3); await tick(4)
   expect(status).toHaveBeenCalledTimes(3)
   expect(reads).toHaveBeenCalledTimes(2)
   expect(f.presence.read(f.target)).toMatchObject({ status: 'unconfirmed', schedule: held })
-  status.mockResolvedValue({ ...observation, run: { ...observation.run, state: 'exited', exitReason: 'user-stopped' } })
+  status.mockImplementation(async id => ({ ...f.f.run(id), state: { type: 'exited', code: 0, signal: null } }))
   await tick(5)
   expect(f.presence.read(f.target)).toMatchObject({ status: 'paused', schedule: held })
   reads.mockClear()
@@ -359,8 +457,8 @@ it.each(['pause', 'cancel'] as const)('a fault pause yields to a later user %s b
   await f.manager.call(action === 'pause' ? 'schedule.pause' : 'schedule.cancel',
     { scheduleId: held.loopId, expectedRevision: held.revision!, operationId: 'user-' + action })
   await tick(2)
-  const status = vi.spyOn(f.f.client, 'statusAgent')
-  f.f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.f.run(id), state: { type: 'interrupted', reason: 'daemon_restart' } }))
+  const status = vi.fn(async (id: string) => ({ ...f.f.run(id), state: { type: 'interrupted', reason: 'daemon_restart' } }))
+  f.f.inner.kernel.status = status
   reads.mockClear()
   await tick(3); await tick(4)
   expect(f.loop().status).toBe(action === 'pause' ? 'paused' : 'stopped')
@@ -400,7 +498,8 @@ it('storage recovery admits the original interrupted Main while a heartbeat inpu
       definitionOperationId: held.creationOperationId, managedSource: held.managedSource } })
   expect(held).toEqual({ ...prepared, status: 'paused', pause: held.pause, lastOutcome: 'unknown', lastDecision: expect.stringContaining('ENOSPC') })
   diskFull = false
-  vi.spyOn(f.f.client, 'statusAgent').mockResolvedValueOnce({ ...original, run: { ...original.run, state: 'interrupted' } })
+  f.f.inner.kernel.status = vi.fn(async (id: string) => f.f.run(id))
+    .mockImplementationOnce(async id => ({ ...f.f.run(id), state: { type: 'interrupted', reason: 'daemon_restart' } }))
   const recover = vi.spyOn(f.f.client, 'ensureAgentContinuity').mockResolvedValue({ kind: 'resumed' } as any)
   const reopenedAt = f.at(held.nextCheckAt + 1000)
   await f.restart()
@@ -473,20 +572,20 @@ it.each(['timer', 'change'])('an idle main retries unavailable Runtime observati
 })
 it('a held maintenance read does not prevent the next scheduler tick',async()=>{
   const f=await managedFixture(), due=f.loop().nextCheckAt
-  const original=await f.f.client.statusAgent('main'), held:Array<()=>void>=[]
-  const status=vi.spyOn(f.f.client,'statusAgent').mockImplementation(()=>new Promise(resolve=>{held.push(()=>resolve(original))}))
+  const held=Promise.withResolvers<void>()
+  const status=vi.fn(async (id:string)=>{await held.promise;return f.f.run(id)})
+  f.f.inner.kernel.status=status
   const checking=f.manager.check(f.at(due))
   let second:Promise<void>|undefined
   try {
-    await vi.waitFor(()=>expect(f.sent).toHaveLength(1))
-    expect(held.length).toBeGreaterThan(0)
+    await vi.waitFor(()=>{expect(f.sent).toHaveLength(1);expect(status).toHaveBeenCalledOnce()})
     const originalSession=f.f.client.agentSession('main')
     const added=await f.manager.call('schedule.create',{target:{hostId:'local',agentSessionId:'main',providerId:originalSession.providerId,workspacePath:originalSession.workspacePath},everyMs:60000,prompt:'Another original arrangement',operationId:'other-maintenance-independent'})
     second=f.manager.check(f.at(added.schedule.nextCheckAt))
     await vi.waitFor(()=>expect(f.sent.some(value=>value.loop.loopId===added.schedule.loopId)).toBe(true),{timeout:1000,interval:10})
     expect(status).toHaveBeenCalledOnce()
   } finally {
-    status.mockResolvedValue(original);for(const release of held)release();await checking;await second
+    held.resolve();await checking;await second
   }
 })
 it('a maintenance rejection reaches its caller after due work and does not pause the arrangement',async()=>{
@@ -631,19 +730,20 @@ it('a held main observation cannot hold another Mote on the current or later mai
   vi.spyOn(f.main,'assertCurrent').mockResolvedValue(undefined)
   const readFile=f.files.read.bind(f.files)
   vi.spyOn(f.files,'read').mockImplementation(async(input:any)=>{const value=await readFile(input);return {...value,resource:{...value.resource,zoneId:input.zoneId}}})
-  const original=await f.f.client.statusAgent('main'),read=f.f.client.statusAgent.bind(f.f.client)
+  const main=f.f.client.agentSession('main').run.runId,other=f.f.client.agentSession('other').run.runId
   const entered=Promise.withResolvers<void>(),release=Promise.withResolvers<void>()
-  const status=vi.spyOn(f.f.client,'statusAgent').mockImplementation(async sid=>{if(sid==='main'){entered.resolve();await release.promise;return original}return read(sid)})
+  const status=vi.fn(async (id:string)=>{if(id===main){entered.resolve();await release.promise}return f.f.run(id)})
+  f.f.inner.kernel.status=status
   f.presence.invalidate(second)
   const checking=f.manager.check(100001);await entered.promise
   try {
     await vi.waitFor(()=>expect(f.presence.read(second),JSON.stringify(f.presence.read(second))).toMatchObject({status:'active',schedule:{agentSessionId:'other'}}))
-    const previous=status.mock.calls.filter(([sid])=>sid==='other').length
+    const previous=status.mock.calls.filter(([id])=>id===other).length
     let nextCheck = 100002
     await vi.waitFor(async () => {
       await f.manager.check(nextCheck++)
-      expect(status.mock.calls.filter(([sid])=>sid==='other').length).toBeGreaterThan(previous)
-      expect(status.mock.calls.filter(([sid])=>sid==='main')).toHaveLength(1)
+      expect(status.mock.calls.filter(([id])=>id===other).length).toBeGreaterThan(previous)
+      expect(status.mock.calls.filter(([id])=>id===main)).toHaveLength(1)
     })
   } finally {release.resolve();await checking}
 })
