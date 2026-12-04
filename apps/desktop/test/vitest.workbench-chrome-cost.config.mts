@@ -7,6 +7,10 @@ const chromeGate = 'surfaceVisible && !conversationChrome && <TopRowLeadingChrom
 const surfaceEntries = { Focus: 'GlobalFocusSurface', Recall: 'GlobalRecallSurface', Survey: 'GlobalSurveySurface', Goals: 'GlobalBoardSurface' } as const
 const goalsLoader = "const loadGoals = () => import('./components/GlobalBoardSurface').then(module => module.GlobalBoardSurface)"
 const mutations = {
+  'retain-hidden-tab-menu': ['/components/WorkspaceWorkbench.tsx', 'const bindingMenuOpen = visible && menuRequested\n  if (!visible && menuRequested) setBindingMenuOpen(false)', 'const bindingMenuOpen = menuRequested'],
+  'retain-conversation-tab-menu': ['/components/WorkspaceWorkbench.tsx', '<WorkbenchTabNavigation visible={surfaceVisible && !conversationChrome}', '<WorkbenchTabNavigation visible={surfaceVisible}'],
+  'focus-hidden-tab': ['/components/WorkbenchTabContextMenu.tsx', 'if (props.hidden) keyboardTrigger.current = null', ''],
+  'consume-next-tab-focus': ['/components/WorkbenchTabContextMenu.tsx', 'if (opening.current !== keyboardTrigger.current) return', ''],
   'uncontrolled-tab-menu': ['/components/WorkspaceWorkbench.tsx', 'open={bindingMenuOpen}', ''],
   'eager-tab-menu': ['/components/WorkbenchTabContextMenu.tsx', '<TabMenuContent menu={props} keyboardTrigger={keyboardTrigger} />', '{TabMenuContent({ menu: props, keyboardTrigger })}'],
   'wrong-tab-destination': ['/components/WorkbenchTabContextMenu.tsx', 'moveSessionView.onSelect(target.workspaceId)', 'moveSessionView.onSelect(sessionMove.currentWorkspaceId)'],

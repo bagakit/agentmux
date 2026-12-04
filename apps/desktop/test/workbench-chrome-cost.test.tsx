@@ -599,8 +599,15 @@ it('only observes window controls in the original workface of a Mote conversatio
   expect(header.hidden).toBe(false)
   expect(header.querySelector(chromeSelector)).not.toBeNull()
   expect(originalTerminal).not.toBeNull()
+  const trigger = header.querySelector<HTMLButtonElement>('button.workbench-tab')!
+  await act(async () => { trigger.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })) })
+  const menu = document.querySelector('.tab-context-menu')!
+  expect(menu).not.toBeNull()
+  expect(document.body.style.pointerEvents).toBe('none')
   await render('conversation')
   expect(header.hidden).toBe(true)
+  expect.soft(menu.isConnected).toBe(false)
+  expect.soft(document.body.style.pointerEvents).not.toBe('none')
   expect.soft(header.querySelector(chromeSelector)).toBeNull()
   checks = 0
   await act(async () => useAppStore.setState({ agentNames: { unrelated: 'Other Agent' } }))
@@ -608,6 +615,8 @@ it('only observes window controls in the original workface of a Mote conversatio
   expect(terminal(active.id)).toBe(originalTerminal)
   await render('workface')
   expect(header.hidden).toBe(false)
+  expect(header.querySelector('button.workbench-tab')).toBe(trigger)
+  expect(trigger.dataset.state).toBe('closed')
   expect(header.querySelector('[data-project-rail-toggle]')).not.toBeNull()
   expect(terminal(active.id)).toBe(originalTerminal)
 })
@@ -778,4 +787,64 @@ it('withdraws the original Tab tooltip when Focus takes over its content', async
   expect(trigger.isConnected).toBe(true)
   expect(tooltip.isConnected).toBe(false)
   expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+})
+
+it('dismisses the keyboard Tab menu when Focus takes over the same terminal', async () => {
+  const { active: { id }, drafts, sessions } = scene(4)
+  await dom.render(<App />)
+  const selector = `button[data-workbench-tab-id="tab-${id}"]`
+  const trigger = dom.container.querySelector<HTMLButtonElement>(selector)!
+  const original = terminal(id)
+  expect(original).not.toBeNull()
+  await act(async () => trigger.focus())
+  await dom.press('F10', { shiftKey: true }, trigger)
+  const menu = document.querySelector('.tab-context-menu')!
+  expect(menu).not.toBeNull()
+  expect(document.body.style.pointerEvents).toBe('none')
+  const focus = vi.spyOn(trigger, 'focus')
+  await act(async () => {
+    useAppStore.getState().focusRegion(id, 'tab-' + id, 'region-' + id, 'pointer', 'group-' + id)
+    useAppStore.getState().setMainSurface('agents')
+  })
+  await act(async () => { await vi.dynamicImportSettled() })
+  expect(dom.container.querySelector('.focused-tab-workspace')?.contains(original)).toBe(true)
+  expect(trigger.isConnected).toBe(true)
+  expect.soft(menu.isConnected).toBe(false)
+  expect.soft(document.body.style.pointerEvents).not.toBe('none')
+  const target = region('region-' + id)
+  expect(target.contains(original)).toBe(true)
+  await act(async () => target.focus())
+  expect.soft(document.activeElement === target).toBe(true)
+  expect(focus).not.toHaveBeenCalled()
+  await act(async () => useAppStore.getState().setMainSurface('workbench'))
+  expect(trigger.dataset.state).toBe('closed')
+  expect(dom.container.querySelector(selector)).toBe(trigger)
+  expect(terminal(id)).toBe(original)
+  expect(useAppStore.getState().sessions.find(session => session.id === id)?.control).toEqual(sessions[0]!.control)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+})
+
+it('keeps the next keyboard opening when the previous Tab menu closes late', async () => {
+  const { active: { id } } = scene(4)
+  await dom.render(<App />)
+  const trigger = dom.container.querySelector<HTMLButtonElement>(`button[data-workbench-tab-id="tab-${id}"]`)!
+  await act(async () => trigger.focus())
+  await dom.press('F10', { shiftKey: true }, trigger)
+  const first = document.querySelector('.tab-context-menu')!
+  expect(first).not.toBeNull()
+  // Commit each navigation before Radix runs the first menu's deferred close autofocus.
+  act(() => useAppStore.getState().setMainSurface('agents'))
+  expect(first.isConnected).toBe(false)
+  act(() => useAppStore.getState().setMainSurface('workbench'))
+  act(() => {
+    trigger.focus()
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }))
+  })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  const second = document.querySelector<HTMLElement>('.tab-context-menu')!
+  expect(second).not.toBeNull()
+  expect(second.contains(document.activeElement)).toBe(true)
+  await dom.press('Escape', {}, second)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(document.activeElement === trigger).toBe(true)
 })
