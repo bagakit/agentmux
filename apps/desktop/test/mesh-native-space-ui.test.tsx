@@ -11,7 +11,7 @@ import { meshDeviceMapId } from '../src/shared/mesh-device-link'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source'
 import { mountedSpaceTarget } from '../src/renderer/src/lib/space-mount-view'
 import { spaceMountKey } from '../src/shared/space-mount'
-import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
 const owner = { runtimeId: 'local-runtime', ownerInstanceId: 'local-owner' }
@@ -371,32 +371,96 @@ it('keeps Files on the selected original binding after a relay retry and a rejec
   expect(after.layouts[state.activeWorkspaceId!]).toEqual(state.layouts[state.activeWorkspaceId!])
 })
 
-it('distinguishes a listed Workspace from a saved binding at the same path without substituting either one', async () => {
+const previous = { target: { hostId, reference, workspaceId: 'old', zoneId: 'saved' }, resource: { ...resource, id: 'old' } }
+const live = { target: { hostId, reference, workspaceId, zoneId }, resource }
+const twins = { ...snapshot, scope: { ...snapshot.scope,
+  bindings: [{ spaceId: reference.spaceId, zoneId: 'saved' }, ...snapshot.scope.bindings],
+  zones: [{ ...snapshot.scope.zones[0], zoneId: 'saved', workspaceId: 'old' }, ...snapshot.scope.zones],
+  tabs: snapshot.scope.tabs.map(tab => ({ ...tab, zoneId: 'saved', workspaceId: 'old' })) } }
+const listed = { hostId: 'local', workspaceId, path: resource.path }
+
+function observeTwins(index: boolean, inventory: () => unknown) {
   observeSelectedMesh(() => true)
-  const retained = useAppStore.getState().workbenchSpaceSelection
-  const mounts = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
-    if (method === 'meshFolders') throw Object.assign(new Error('Directory field not accepted'), { code: 'INVALID_CONTROL_REQUEST' })
+  return vi.spyOn(api.spaceMounts, 'call').mockImplementation(async method => {
+    if (method === 'meshFolders') {
+      if (index) throw Object.assign(new Error('Directory field not accepted'), { code: 'INVALID_CONTROL_REQUEST' })
+      return [previous, live] as never
+    }
     if (method === 'meshSpaceIndex') return [{ target: { hostId, reference }, resource: { name: resource.name, path: resource.path } }] as never
-    if (method === 'resources') return { hostId, runtimeId, workspaces: [{ hostId: 'local', workspaceId, path: resource.path }] } as never
-    if (method === 'snapshot') return { ...snapshot, scope: { ...snapshot.scope,
-      bindings: [{ spaceId: reference.spaceId, zoneId: 'saved' }, ...snapshot.scope.bindings],
-      zones: [{ ...snapshot.scope.zones[0], zoneId: 'saved', workspaceId: 'old' }, ...snapshot.scope.zones] } } as never
+    if (method === 'resources') return inventory() as never
+    if (method === 'snapshot') return twins as never
     throw Error(method)
   })
+}
+
+it.each([true, false])('enters one verified current folder and keeps old Tabs independent (index %s)', async index => {
+  const mounts = observeTwins(index, () => ({ hostId, runtimeId, workspaces: [listed] }))
   await dom.render(<WorkspaceSidebar />)
   await dom.click('.mesh-space-device .space-section-label')
   const row = '.mesh-space-device .project-rail-row'
-  expect(mounts.mock.calls.map(([m]) => m)).toEqual(['meshFolders', 'meshSpaceIndex'])
+  expect(dom.container.querySelectorAll(row)).toHaveLength(1)
+  expect(mounts.mock.calls.filter(([m]) => m === 'resources')).toHaveLength(0)
   await dom.click(row)
-  expect([...dom.container.querySelectorAll(row)].map(node => node.querySelector('strong')?.textContent))
-    .toEqual(['Saved · ' + resource.name, 'Listed · ' + resource.name])
-  expect(useAppStore.getState().workbenchSpaceSelection).toBe(retained)
+  const state = useAppStore.getState()
+  expect(state.workbenchSpaceSelection).toMatchObject({ zoneId, sourceRuntimeId: runtimeId })
   expect(mounts.mock.calls.filter(([m]) => m === 'resources')).toHaveLength(1)
-  await dom.click(row + '[title^="Saved binding"]')
-  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ zoneId: 'saved', sourceRuntimeId: runtimeId })
-  await dom.click(row + '[title^="Listed by"]')
-  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ zoneId, sourceRuntimeId: runtimeId })
-  expect(dom.container.querySelector('[aria-label="Opened Mesh Spaces"] [aria-current="page"] strong')?.textContent)
-    .toBe('Listed · ' + resource.name)
-  expect(mounts.mock.calls.filter(([m]) => m === 'resources')).toHaveLength(1)
+  expect(dom.container.querySelectorAll('[data-device-runtime] .project-rail-row')).toHaveLength(1)
+  expect(dom.container.querySelector('[aria-label="Opened Mesh Spaces"] [aria-current="page"] strong')?.textContent).toBe(resource.name)
+  const directory = { ...listed, zoneId, workspacePath: resource.path, zonePath: resource.path, path: '.' }
+  installFileTreeGeometry()
+  vi.spyOn(api.sourceFiles, 'watch').mockResolvedValue({ initial: {}, start: async () => {}, dispose: () => {} } as never)
+  vi.spyOn(api.sourceFiles, 'resolve').mockImplementation(async (_, input) => {
+    const mount = input.kind === 'mount' ? input.mount : input.registration
+    return mount?.workspaceId === workspaceId ? { status: 'located', locator: { mount, resource: directory } } as never
+      : { status: 'unconfirmed', issue: { code: 'SPACE_RESOURCE_CHANGED', message: 'Unavailable previous workspace' } } as never
+  })
+  const files = vi.spyOn(api.sourceFiles, 'call').mockImplementation(async (_, method, query) => {
+    expect(method).toBe('file.list')
+    expect(query).toMatchObject({ zoneId, expectedResource: { workspaceId } })
+    return { carrierCurrent: true, result: { resource: directory, result: { status: 'directory-listed', complete: true,
+      entries: [{ name: 'from-device.md', path: 'from-device.md', isDirectory: false, isSymlink: false }] } } } as never
+  })
+  const observer = vi.spyOn(api.files,'readDirectory').mockRejectedValue(Error('wrong machine'))
+  function Files() {
+    const active = useAppStore(x => x.activeWorkspaceId)
+    const ws = originalSpaceWorkspace(useAppStore.getState(), active)!
+    return <ProjectFilesTool workspace={ws} visible actions={null} />
+  }
+  await dom.render(<Files />)
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('from-device.md'))
+  expect(dom.container.querySelector('.workspace-zones-panel')).toBeNull()
+  expect(dom.container.querySelector('.workspace-tools-resize-handle')).toBeNull()
+  await dom.click('.original-folder-choices summary')
+  await dom.click('[data-zone-id="saved"]')
+  await vi.waitFor(() => expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe('saved'))
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('from-device.md'))
+  expect(dom.container.textContent).not.toContain('Could not read workspace')
+  expect(dom.container.textContent).not.toContain('Folder access needs checking')
+  expect(files).toHaveBeenCalled()
+  expect(observer).not.toHaveBeenCalled()
+  expect(Object.values(useAppStore.getState().tabs)).toContainEqual(expect.objectContaining({ source: expect.objectContaining({ tabId: 'held-tab', zoneId: 'saved' }) }))
+  const count = mounts.mock.calls.length
+  await act(async () => useAppStore.setState({ sessions: Array.from({length: 300}, (_, i) => composerSession('unrelated-'+i)) }))
+  expect(mounts.mock.calls).toHaveLength(count)
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('[aria-label="Opened Mesh Spaces"] .project-rail-row')
+  await vi.waitFor(() => expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe(zoneId))
+  expect(useAppStore.getState().agentComposerDrafts['agent-1']).toBe('Keep my draft')
+})
+
+it.each(['unavailable','wrong device','multiple','none','partial'])('keeps exact choices without guessing when the device list is %s', async kind => {
+  observeTwins(false, () => {
+    if (kind === 'unavailable') throw Error('Device list unavailable')
+    if (kind === 'partial') return { hostId, runtimeId, workspaces: [listed], workspaceIssue: 'Incomplete list' }
+    return { hostId, runtimeId: kind === 'wrong device' ? 'other' : runtimeId,
+      workspaces: kind === 'multiple' ? [listed, { ...listed, workspaceId: 'old' }] : kind === 'none' ? [] : [listed] }
+  })
+  const before = useAppStore.getState().workbenchSpaceSelection
+  await dom.render(<WorkspaceSidebar />)
+  await dom.click('.mesh-space-device .space-section-label')
+  await dom.click('.mesh-space-device .project-rail-row')
+  expect(useAppStore.getState().workbenchSpaceSelection).toBe(before)
+  expect(dom.container.querySelectorAll('.original-folder-choices button')).toHaveLength(3)
+  await dom.click('.original-folder-choices button')
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({zoneId:'saved', sourceRuntimeId:runtimeId})
 })

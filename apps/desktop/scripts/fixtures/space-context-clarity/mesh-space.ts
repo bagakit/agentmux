@@ -25,7 +25,7 @@ export function installMeshSpaceObservation() {
       zones: [{ zoneId: 'saved', workspaceId: 'saved-workspace', kind: 'directory', hostId: 'local', directoryPath: resource.path, branch: null },
         { zoneId, workspaceId, kind: 'directory', hostId: 'local', directoryPath: resource.path, branch: null }],
       bindings: [{ spaceId: reference.spaceId, zoneId: 'saved' }, { spaceId: reference.spaceId, zoneId }],
-      tabs: [{ tabId: 'studio-tab', zoneId, workspaceId, regionIds: ['original-studio-region'] }],
+      tabs: [{ tabId: 'studio-tab', zoneId: 'saved', workspaceId: 'saved-workspace', regionIds: ['original-studio-region'] }],
       regions: [{ regionId: 'original-studio-region', tabId: 'studio-tab', kind: 'agent', agentSessionId: 'studio-agent', runId: 'studio-run', execution: { hostId: 'local', cwd: resource.path } }] } }
   const gateway = 'd'.repeat(64)
   let disconnected = false, firstRead = true
@@ -50,6 +50,11 @@ export function installMeshSpaceObservation() {
     if (method === 'meshFolders') throw new Error('Kara has not approved this Mac for device access.')
     if (method === 'resources') return { hostId, runtimeId: reference.runtimeId, workspaces: [{ hostId: 'local', workspaceId, path: resource.path }] } as never
     if (method === 'snapshot') return snapshot as never
+    if (method === 'describe') return {source: snapshot.source, contracts: { ordinaryLaunch: { revision: 1, destination: 'source-zone-background' }, externalAssociation: null, takeover: null } } as never
+    if (method === 'executors') return { runtimeId: reference.runtimeId, executors: ['Codex','Claude','Local tools','Review','Build','Release','Notes'].map((label, i) => ({
+      executorId: 'agent-' + i, label, providerId: i === 1 ? 'claude' : 'codex', source: 'configured', command: 'preview',
+      configRevision: 'preview-1', availability: 'unchecked', creationContract: {ordinaryLaunch: 1}, launchOptions: []
+    })) } as never
     throw new Error('Live operation is outside the visual capture: ' + method)
   }
   api.spaceMounts.watch = async () => ({ initial: snapshot as never, dispose() {} })
@@ -63,7 +68,9 @@ export function installMeshSpaceObservation() {
   api.spaceMounts.member = async () => { throw new Error('Session was not returned by the original owner.') }
   const root = { workspaceId, workspacePath: resource.path, hostId: 'local', zoneId, zonePath: resource.path, path: '.' }
   const resolve = api.sourceFiles.resolve
-  api.sourceFiles.resolve = async (target, selection) => target.hostId === hostId
+  api.sourceFiles.resolve = async (target, selection) => (selection.kind === 'mount' ? selection.mount : selection.registration)?.zoneId === 'saved'
+    ? { status: 'unconfirmed', issue: { code: 'SPACE_RESOURCE_CHANGED', message: 'Workspace no longer listed.' } } as never
+    : target.hostId === hostId
     ? { status: 'located', locator: { mount: { hostId, reference, zoneId, workspaceId }, resource: root } } as never
     : resolve(target, selection)
   api.sourceFiles.watch = async () => ({ initial: {}, start: async () => {}, dispose() {} }) as never

@@ -222,6 +222,9 @@ it('only a successful empty original catalogue shows no configuration and never 
 
 it('real ordinary Launcher uses selected D declarations and the complete Source request; unknown retains both names and Check never replays', async () => {
   const f = await routedLauncher(), before = useAppStore.getState()
+  expect(dom.container.querySelector('.launcher-utility')).toBeNull()
+  expect(dom.container.querySelector('.launcher-mote__actions')).toBeNull()
+  expect(dom.container.textContent).not.toContain('Original Source utility unavailable')
   const compatibility = dom.container.querySelector<HTMLDetailsElement>('.launcher-compatibility')!
   const actions = dom.container.querySelector('.launch-surface__footer')!
   expect(compatibility).not.toBeNull()
