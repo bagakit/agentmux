@@ -220,7 +220,7 @@ try {
 
 首句用 `creation.initialInputKey` 查询。它保留原 Session、原 Run 和提交 ID，即使当前 Run 已更换也不要改写。创建回执为 `unknown` 时，仍可能查到 `launch-carried`，表示 Runtime 启动时携带了首句。传输确认、Provider 采用和任务完成分别以各自的回执为准。缺少 key 或查不到记录时，首句投递仍未知。
 
-只需知道原作业是否仍在运行时，调用 `observeAgentRun(session.agentSessionId)`。它核对当前绑定，返回原 Session ID、Run 引用和进程状态。绑定无法确认时保留原作业，稍后重查。进程仍在运行不能证明输入已被采用。
+只需知道原作业是否仍在运行时，调用 `observeAgentRun(session.agentSessionId)`。它核对当前绑定，返回原 Session ID、Run 引用和进程状态。若进程已不在运行，Core 复核原绑定后返回可确认的退出事实与当前恢复安排的取消标记。连续换绑时保留原作业，稍后重查。退出码要结合信号和退出原因判断。进程仍在运行也不能证明输入已被采用。
 
 需要原 Session、Provider handle 或交互状态时，调用 `statusAgent(session.agentSessionId)`。也可以把已确认的原生标识传给 `resolveAgentSession({ kind: 'provider-native', providerId, sessionId })` 查找同一 Agent。
 
@@ -283,7 +283,9 @@ Provider / ACP 的语义状态和待处理的 Permission / Question 也是 Core 
 
 ### Timeline 与浏览器侧子路径
 
-`client.sessionTimeline(agentSessionId)` 返回 `{ agentSessionId, revision, items }`。精确读取由 Store 的 `readHistorySource(agentSessionId)` 核对该 Session 的 active / retired 来源与 reopen 关联，不枚举无关 Session；`sessionHistorySources()` 只用于目录发现。Timeline 事件也带 revision，Core 总是先保存再发布事件。revision 由 Store 唯一持有，只有内容真的变化才加一；完全相同的重试不改文件，也不再发事件。消费者先读 snapshot，再按 revision 接事件；遇到断号就重新读 snapshot，不要自己补缺。流式更新提交当前完整内容，不提交字符串 delta。
+用 `client.sessionTimeline(agentSessionId)` 读取最近窗口的完整记录。列表只需要消息、顺序和活动状态时，传入第二个参数 `{ processDetails: 'deferred' }`。可延迟的工具与生命周期记录以 `kind: 'captured'` 的摘要返回，`item` 保留展示字段，`fields` 列出延迟的正文。两种读取沿用同一版本和原记录位置。需要原文时按原记录读取，不能把缺少的字段当作空内容。
+
+精确读取由 Store 的 `readHistorySource(agentSessionId)` 核对该 Session 的 active / retired 来源与 reopen 关联，不枚举无关 Session；`sessionHistorySources()` 只用于目录发现。Timeline 事件也带 revision，Core 总是先保存再发布事件。revision 由 Store 唯一持有，只有内容真的变化才加一；完全相同的重试不改文件，也不再发事件。消费者先读 snapshot，再按 revision 接事件；遇到断号就重新读 snapshot，不要自己补缺。流式更新提交当前完整内容，不提交字符串 delta。
 
 浏览器侧只需要 View 投影和焦点解析时，从 `@agentmux/core/runtime` 导入；只需要合并 Timeline snapshot 与已提交 revision 时，从 `@agentmux/core/timeline` 导入；结构化回答的可用性判断从 `@agentmux/core/agent-interaction-state` 导入。这些子路径都不会加载 Agent Client、Hook Server、File Store 或 ctxmux Adapter 等仅限 Node 的模块。
 
