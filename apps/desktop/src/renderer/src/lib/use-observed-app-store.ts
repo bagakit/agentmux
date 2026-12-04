@@ -1,4 +1,5 @@
 import { readGoalDiscussionBinding, visitChangedGoalDiscussionSessions } from '@agentmux/host/goal-discussion-bindings'
+import { groupIds } from '@agentmux/layout'
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
 import { configValuesEqual } from '../../../shared/config-edit'
@@ -8,9 +9,12 @@ import { directReceiptEdit } from './notification-read-identity'
 import { rendererPerformance } from './renderer-performance'
 import { agentSessionPresentationIndex, onlyAgentDisplayChanged, sessionPresentationById, sessionPresentationReplacementOwner, sessionPresentationSettings } from './session-presentation'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
+import type { WorkbenchNavigationTab } from './workbench-tabs'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
 import { sessionNameMetadataKey } from './session-name-metadata'
 import { changedTimelineIds } from './session-timeline-patch'
+import { referencedTabZoneId } from './space-agent-control'
+import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
 
 type MeasuredConsumerKind = 'composer' | 'sessionPane'
 type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation' | 'noticeReceipts' | 'terminal' | 'lifecycle'
@@ -20,7 +24,7 @@ type State = ReturnType<typeof useAppStore.getState>
 const sharedFacts = {
   composer: ['config', 'scratchTopicSnapshots', 'providerCatalogsByHost'],
   sessionPane: ['config', 'workbenchSaveWarning', 'scratchTopicSnapshots', 'providerCatalogsByHost',
-    'localHome', 'layouts', 'spaceZoneBindings', 'spatialRequests', 'topicCategories', 'projectGroups'],
+    'localHome', 'spaceZoneBindings', 'spatialRequests', 'topicCategories', 'projectGroups'],
   reactions: ['config'],
   avatar: [],
   workbenchTab: ['layouts', 'config', 'scratchTopicSnapshots'],
@@ -48,7 +52,7 @@ const sessionFactsByKind = {
 } as const satisfies Record<ConsumerKind, readonly (typeof sessionFacts[number])[]>
 type ConsumerFacts<K extends ConsumerKind> = Pick<State,
   typeof sharedFacts[K][number] | typeof sessionFactsByKind[K][number] | 'sessions' | 'recoveryCandidates' |
-  (K extends 'sessionPane' ? 'tabs' | 'demands' | 'sessionNameMetadata' | 'conversationRevealIntent' | 'regionDerivedActionRequest' |
+  (K extends 'sessionPane' ? 'tabs' | 'layouts' | 'demands' | 'sessionNameMetadata' | 'conversationRevealIntent' | 'regionDerivedActionRequest' |
     'runtimeEndpointWarnings' | typeof navigationFacts[number] :
     K extends 'composer' ? 'lastActiveFileByWorkspace' :
     K extends 'workbenchTab' ? 'tabs' | 'sessionNameMetadata' :
@@ -98,12 +102,14 @@ export function hasLocalNativeWarning(state: Pick<State, 'runtimeEndpointWarning
     warning => warning.observationOrigin?.boundary === 'core-ctxmux')
 }
 type Listener = () => void
-const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener>; goalKey?: string | undefined }>()
+const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener>; goalKey?: string | undefined; zoneId?: string | undefined }>()
 // One group per shared reader. Only primary visible Panes consume navigation.
 const sharedReaders = new Map<ConsumerKind | 'navigation', Set<RetainedConsumerScope>>()
 const scopesBySession = new Map<string, Set<RetainedConsumerScope>>()
 const goalReaders = new Map<string, Set<RetainedConsumerScope>>()
 const panesByRegion = new Map<string, Set<RetainedConsumerScope>>()
+const panesByTab = new Map<string, Set<RetainedConsumerScope>>()
+const panesByZone = new Map<string, Set<RetainedConsumerScope>>()
 const activeFileReaders = new Map<string, Set<RetainedConsumerScope>>()
 const terminalsByHost = new Map<string, Set<RetainedConsumerScope>>()
 const terminalsByRegion = new Map<string, Set<RetainedConsumerScope>>()
@@ -167,6 +173,42 @@ function topicDirectoriesChanged(previous: State['scratchTopicSnapshots'], curre
 function changedKeys<T>(before: Record<string, T>, after: Record<string, T>, visit: (key: string) => void) {
   for (const key of Object.keys(after)) if (before[key] !== after[key]) visit(key)
   for (const key of Object.keys(before)) if (!Object.hasOwn(after, key)) visit(key)
+}
+
+function routePaneZone(scope: RetainedConsumerScope, state?: State) {
+  const entry = listenersByScope.get(scope)!
+  const tab = scope.pane?.tabId && state?.tabs[scope.pane.tabId]
+  const workspace = tab && tab.topicId && !tab.space ? state?.config?.workspaces.find(item => item.id === tab.workspaceId) : undefined
+  const zoneId = tab && state ? referencedTabZoneId(state, tab,
+    workspace ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace) ?? [] : []) ?? undefined : undefined
+  if (entry.zoneId === zoneId) return
+  if (entry.zoneId !== undefined) removeScope(panesByZone, entry.zoneId, scope)
+  entry.zoneId = zoneId
+  if (zoneId !== undefined) indexScope(panesByZone, zoneId, scope)
+}
+
+// A file reference follows group membership, not tab order, size, focus or MRU.
+function changedLayoutTabs(before: State['layouts'], after: State['layouts'], visit: (id: string) => void) {
+  const members = (layout?: State['layouts'][string]) => {
+    const active = new Set(layout && groupIds(layout.root))
+    return new Map(layout?.groups.filter(group => active.has(group.id)).map(group => [group.id, group.tabOrder]))
+  }
+  changedKeys(before, after, workspace => {
+    const prior = members(before[workspace]), next = members(after[workspace])
+    for (const group of new Set([...prior.keys(), ...next.keys()])) {
+      const left = prior.get(group), right = next.get(group)
+      if (left === right) continue
+      const dropped = new Set(left)
+      for (const id of right ?? []) if (!dropped.delete(id)) visit(id)
+      for (const id of dropped) visit(id)
+    }
+  })
+}
+
+// Multiple Tabs can make the same declaration. A projection does not supply
+// a local resource, but its address still participates in zoneContext.
+function zoneClaim(tab: WorkbenchNavigationTab) {
+  return JSON.stringify([tab.space!.zoneId, tab.workspaceId, tab.space!.spaceId, Boolean(tab.source)])
 }
 
 function notify(current: State, previous: State): void {
@@ -266,7 +308,38 @@ function notify(current: State, previous: State): void {
   // Shared capabilities/configuration remain live when hidden. Only visible primary
   // Pane autofocus reads navigation facts; Composer and hidden Pane do not.
   const navigationChanged = navigationFacts.some(key => current[key] !== previous[key])
-  const tabsChanged = current.tabs !== previous.tabs && workbenchNavigationTabs(current.tabs) !== workbenchNavigationTabs(previous.tabs)
+  const beforeTabs = current.tabs !== previous.tabs ? workbenchNavigationTabs(previous.tabs) : undefined
+  const afterTabs = beforeTabs && workbenchNavigationTabs(current.tabs)
+  const tabsChanged = beforeTabs !== afterTabs
+  if (panesByTab.size && current.layouts !== previous.layouts) {
+    changedLayoutTabs(previous.layouts, current.layouts, id => {
+      for (const scope of panesByTab.get(id) ?? []) changed.add(scope)
+    })
+  }
+  if (panesByTab.size && beforeTabs && afterTabs && tabsChanged) {
+    const removed = new Map<string, string>(), added = new Map<string, string>()
+    changedKeys(beforeTabs, afterTabs, id => {
+      for (const scope of panesByTab.get(id) ?? []) { routePaneZone(scope, current); changed.add(scope) }
+      // Another Tab can introduce or remove a conflict for the same resource.
+      const prior = beforeTabs[id], next = afterTabs[id]
+      if (prior?.space && panesByZone.has(prior.space.zoneId)) removed.set(zoneClaim(prior), prior.space.zoneId)
+      if (next?.space && panesByZone.has(next.space.zoneId)) added.set(zoneClaim(next), next.space.zoneId)
+    })
+    // Exclude claims that moved, or still occur on an unchanged Tab. Look
+    // for survivors once per structural publication, never once per reader.
+    for (const key of removed.keys()) if (added.delete(key)) removed.delete(key)
+    const affected = new Set([...removed.values(), ...added.values()])
+    if (affected.size) for (const id in afterTabs) {
+      const tab = afterTabs[id]!
+      if (tab !== beforeTabs[id] || !tab.space || !affected.has(tab.space.zoneId)) continue
+      const key = zoneClaim(tab)
+      removed.delete(key)
+      added.delete(key)
+      if (!removed.size && !added.size) break
+    }
+    for (const zoneId of new Set([...removed.values(), ...added.values()]))
+      for (const scope of panesByZone.get(zoneId) ?? []) changed.add(scope)
+  }
   const configuration = changedConfiguration(previous.config, current.config)
   // These readers consume the published directory, never its in-flight indicator.
   const directoryChanged = topicDirectoriesChanged(previous.scratchTopicSnapshots, current.scratchTopicSnapshots)
@@ -274,9 +347,13 @@ function notify(current: State, previous: State): void {
     const kind = group === 'navigation' ? 'sessionPane' : group
     const sharedChanged = sharedFacts[kind].some(key => key === 'scratchTopicSnapshots' ? directoryChanged :
       key === 'config' ? configuration?.[kind] : current[key] !== previous[key])
-    if (!sharedChanged && !(tabsChanged && (kind === 'sessionPane' || kind === 'workbenchTab')) &&
+    if (!sharedChanged && !(tabsChanged && kind === 'workbenchTab') &&
       !(navigationChanged && group === 'navigation')) continue
     for (const scope of readers) changed.add(scope)
+  }
+  if (configuration?.sessionPane || directoryChanged || current.spaceZoneBindings !== previous.spaceZoneBindings ||
+      current.topicCategories !== previous.topicCategories) {
+    for (const scope of changed) if (scope.pane?.tabId) routePaneZone(scope, current)
   }
   if (current.sessions !== previous.sessions) {
     const owner = sessionPresentationReplacementOwner(previous.sessions, current.sessions)
@@ -413,6 +490,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
     if (shared) indexScope(sharedReaders, group, scope)
     if (scope.activeFile?.visible) indexScope(activeFileReaders, scope.activeFile.workspaceId, scope)
     if (scope.pane?.regionId !== undefined) indexScope(panesByRegion, scope.pane.regionId, scope)
+    if (scope.pane?.tabId) { indexScope(panesByTab, scope.pane.tabId, scope); routePaneZone(scope, useAppStore.getState()) }
     if (scope.terminal) indexScope(terminalsByHost, scope.terminal.hostId, scope)
     if (scope.terminal?.regionId !== undefined) indexScope(terminalsByRegion, scope.terminal.regionId, scope)
     for (const id of scope.sessionIds) {
@@ -428,6 +506,7 @@ function subscribeScope(kind: ConsumerKind, scope: RetainedConsumerScope, listen
   return () => {
     listeners!.delete(listener)
     if (listeners!.size === 0) {
+      if (scope.pane?.tabId) { removeScope(panesByTab, scope.pane.tabId, scope); routePaneZone(scope) }
       if (listenersByScope.get(scope)?.goalKey !== undefined) routeGoalReader(scope, undefined)
       listenersByScope.delete(scope)
       if (shared) removeScope(sharedReaders, group, scope)

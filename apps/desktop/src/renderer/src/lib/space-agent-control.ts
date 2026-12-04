@@ -159,6 +159,21 @@ export function spatialAgentLocations(catalog: AgentMuxSpaceCatalog, sessionId: 
   return catalog.locations.filter(location => ids.has(location.regionId))
 }
 
+/** Subscribe to the original Zone even while conflicting resources prevent its resolution. */
+export function referencedTabZoneId(state: Pick<SpatialReadFacts, 'config' | 'spaceZoneBindings' | 'topicCategories'>,
+  tab: WorkbenchNavigationTabs[string], topics: readonly ScratchTopicSnapshot[]) {
+  if (tab.space) return tab.space.zoneId
+  const workspace = state.config?.workspaces.find(workspace => workspace.id === tab.workspaceId)
+  if (!workspace) return null
+  if (tab.topicId) {
+    const topic = topics.find(topic => topic.id === tab.topicId)
+    return topic && !(tab.topicPreparation && topic.readError)
+      ? topicSpatialAddress(state.config, topic, state.spaceZoneBindings, state.topicCategories)?.zoneId ?? null : null
+  }
+  return tab.workspaceId === SCRATCH_WORKSPACE_ID ? homeZoneId(directoryIdentity(workspace.hostId, workspace.path))
+    : workspaceZoneId(directoryIdentity(workspace.hostId, workspace.repoPath ?? workspace.path), workspace.id)
+}
+
 /** Keep the original source directory when projecting a single known Tab. */
 export function spatialCatalog(state: SpatialReadFacts, topics: readonly ScratchTopicSnapshot[],
   { sources = readSpatialSources(state, topics), onlyTabId, index }: {
@@ -183,14 +198,7 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
   const selectedTab = onlyTabId === undefined ? undefined : state.tabs[onlyTabId]
   const projectedTabs = onlyTabId === undefined ? Object.values(state.tabs) : selectedTab ? [selectedTab] : []
   for (const tab of projectedTabs) {
-    const workspace = state.config?.workspaces.find(workspace => workspace.id === tab.workspaceId)
-    const topic = !tab.space && tab.topicId ? topics.find(topic => topic.id === tab.topicId) : undefined
-    const source = topic && !(tab.topicPreparation && topic.readError)
-      ? topicSpatialAddress(state.config, topic, state.spaceZoneBindings, state.topicCategories) : undefined
-    const referencedZoneId = tab.space?.zoneId ?? (workspace ? tab.topicId
-      ? source?.zoneId ?? null
-      : tab.workspaceId === SCRATCH_WORKSPACE_ID ? homeZoneId(directoryIdentity(workspace.hostId, workspace.path))
-        : workspaceZoneId(directoryIdentity(workspace.hostId, workspace.repoPath ?? workspace.path), workspace.id) : null)
+    const referencedZoneId = referencedTabZoneId(state, tab, topics)
     const resolvedZone = referencedZoneId === null ? undefined : zonesById.get(referencedZoneId)
     const zoneId = resolvedZone?.workspaceId === tab.workspaceId ? referencedZoneId : null
     const contextIssue = zoneId === null ? 'The original Zone membership is unknown or contradicts its resource Workspace; the Tab identity is retained.' : undefined
