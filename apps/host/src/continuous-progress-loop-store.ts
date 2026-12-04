@@ -18,8 +18,11 @@ import { validateContinuousProgressTaskSource } from './continuous-progress-task
 // Host reading the same authoritative path cannot resume from an obsolete JSON copy.
 const FILE = 'continuous-progress-loops.json'
 const sqliteHeader = Buffer.from('SQLite format 3\0')
+const mutationId = "json_extract(body, '$.lastMutation.operationId')"
+const mutationIndex = `CREATE INDEX IF NOT EXISTS arrangement_mutation ON arrangements (${mutationId}) WHERE ${mutationId} IS NOT NULL`
 const schema = `CREATE TABLE arrangement_owner (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL);
   CREATE TABLE arrangements (position INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);
+  ${mutationIndex};
   CREATE TABLE occurrence_edits (operation_id TEXT PRIMARY KEY, body TEXT NOT NULL)`
 const upsert = 'INSERT INTO arrangements (id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body'
 type SavedLoop = { id: string; body: string }
@@ -193,20 +196,37 @@ export class ContinuousProgressLoopStore {
     } finally { await file.close() }
   }
 
-  /** A live scope supplies IDs for durable lookups; startup reads the whole original store. */
-  async load(loopIds?: readonly string[]): Promise<ContinuousProgressLoop[]> {
-    if (loopIds?.length === 0) return []
+  private openExistingWriter(): DatabaseSync {
+    const exact = pathToFileURL(this.path)
+    exact.searchParams.set('mode', 'rw')
+    return new DatabaseSync(exact.href)
+  }
+
+  /** Only creation IDs are immutable. Find actions in the saved rows, including during a pending write. */
+  async load(loopIds?: readonly string[], operationId?: string): Promise<ContinuousProgressLoop[]> {
+    if (loopIds?.length === 0 && !operationId) return []
     const identity = await this.readIdentity()
     const original = await this.readOriginal()
     if (original !== 'sqlite') {
       if (identity !== null) throw new Error('The original arrangement database is missing or was replaced. Its recovery materials are retained.')
       const loops = original ? originalLoops(original) : []
       this.observeLegacy(original)
-      return loopIds ? loops.filter(loop => loopIds.includes(loop.loopId)) : loops
+      return loopIds ? loops.filter(loop => loopIds?.includes(loop.loopId) || operationId && loop.lastMutation?.operationId === operationId) : loops
     }
     const db = new DatabaseSync(this.path, { readOnly: true })
     try {
       this.verifyDatabase(db, identity)
+      if (this.writer && !loopIds && !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='arrangement_mutation'").get()) {
+        const writer = this.openExistingWriter()
+        try {
+          this.verifyDatabase(writer, identity)
+          writer.exec(mutationIndex)
+        } finally { writer.close() }
+      }
+      if (loopIds && operationId) {
+        const saved = db.prepare(`SELECT id FROM arrangements WHERE ${mutationId}=?`).all(operationId)
+        loopIds = [...new Set([...loopIds, ...saved.map(row => String(row.id))])]
+      }
       const lookup = db.prepare(loopIds ? 'SELECT id, body FROM arrangements WHERE id=?' : 'SELECT id, body FROM arrangements ORDER BY position')
       const rows = loopIds ? loopIds.flatMap(id => {
         const row = lookup.get(id)
@@ -252,9 +272,7 @@ export class ContinuousProgressLoopStore {
         return
       }
     }
-    const exact = pathToFileURL(this.path)
-    exact.searchParams.set('mode', 'rw')
-    const db = new DatabaseSync(exact.href)
+    const db = this.openExistingWriter()
     try {
       const identity = this.verifyDatabase(db, known)
       // A complete database can be visible after an interrupted rename. The
