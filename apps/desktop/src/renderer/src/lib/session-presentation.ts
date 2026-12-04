@@ -124,6 +124,13 @@ function sameWorkingDisplay(before: AgentStatus, after: AgentStatus, retainedTur
     shallow(workingDisplayFacts(before, retainedTurn), workingDisplayFacts(after, retainedTurn))
 }
 
+// The Store retains each Hook receipt. Compare the rest of the original
+// activity here, then let Core resolve evidence ordering and freshness below.
+function activityTurnFacts({ observedAt, evidenceRevision, sequence, hookReceiptId, run, ...facts }:
+  NonNullable<AgentSessionSnapshot['currentActivity']>) {
+  return { ...facts, runId: run.runId }
+}
+
 function usageFieldCount(session: AgentSessionSnapshot): number {
   return Number(Object.hasOwn(session, 'turnUsage')) + Number(Object.hasOwn(session, 'contextWindowUsage'))
 }
@@ -155,17 +162,30 @@ export function onlyAgentDisplayChanged(previous: SessionSnapshot | undefined, n
   if (previous.nativeBinding !== next.nativeBinding && (!retainedTurn || !previous.nativeBinding || !next.nativeBinding ||
     previous.nativeBinding.source !== next.nativeBinding.source ||
     previous.nativeBinding.run.runId !== next.control.run.runId || next.nativeBinding.run.runId !== next.control.run.runId)) return false
+  const activityChanged = previous.currentActivity !== next.currentActivity || previous.mainSessionActivity !== next.mainSessionActivity
+  if (activityChanged) {
+    const handle = next.nativeHandle
+    if (!retainedTurn || handle?.kind !== 'provider' || handle.providerId !== next.providerId) return false
+    for (const key of ['currentActivity', 'mainSessionActivity'] as const) {
+      const prior = previous[key], current = next[key]
+      if (!prior && !current) continue
+      if (!prior || !current || current.state !== 'active' || current.nativeTurnId !== retainedTurn ||
+        current.run.runId !== next.control.run.runId || current.nativeSessionId !== handle.sessionId ||
+        !shallow(activityTurnFacts(prior), activityTurnFacts(current))) return false
+    }
+  }
   const keys = Object.keys(previous) as (keyof AgentSessionSnapshot)[]
   // Removing usage must not mask a newly added control or other live field.
   if (keys.length - usageFieldCount(previous) !== Object.keys(next).length - usageFieldCount(next) || !keys.every(key =>
     key === 'updatedAt' || key === 'agentSessionUpdatedAt' || key === 'status' || key === 'semanticStatus' ||
     key === 'turnUsage' || key === 'contextWindowUsage' || key === 'nativeBinding' ||
+    key === 'currentActivity' || key === 'mainSessionActivity' ||
     Object.hasOwn(next, key) && Object.is(previous[key], next[key]))) return false
-  if (previous.status === next.status && before === after) return true
+  if (!activityChanged && previous.status === next.status && before === after) return true
   // Activity notices also include the time of the last known observation.
   const now = Date.now()
   const from = mainObservation(previous, now), to = mainObservation(next, now)
-  if ((previous.status.source !== next.status.source || before?.source !== after?.source) &&
+  if ((activityChanged || previous.status.source !== next.status.source || before?.source !== after?.source) &&
     (to.semantic !== 'active' || to.mainSession?.semantic !== 'active')) return false
   // Unconfirmed children can make an idle main's aggregate activity unknown.
   if (next.nativeSubagents && to.semantic === 'idle') return false
