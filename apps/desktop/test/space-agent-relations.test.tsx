@@ -168,21 +168,14 @@ describe('Space derivation groups through the actual Dock and ordering owner', (
     expect(ids()).not.toContain('retired')
     await closed(); expect(ids()).toContain('retired'); expect(button('Resume Agent retired')).toBeDefined()
   })
-  it('retries failed relationship reads from the Agent list service notice while retaining the same live list', async () => {
+  it('lets Refresh recover failed relationship reads while retaining the same live list', async () => {
     vi.mocked(api.sessions.messageEvents).mockRejectedValue(new Error('Relationship source unavailable'))
     await render()
     expect(ids()).toEqual(['root', 'child', 'grandchild', 'unrelated'])
     expect(dom.container.textContent).toContain('Communication proximity is partially observed')
     const before = vi.mocked(api.sessions.messageEvents).mock.calls.length
     vi.mocked(api.sessions.messageEvents).mockImplementation(async subject => page(subject.agentSessionId))
-    const trigger = button('View service notice: Agent list service')
-    await act(async () => trigger.click())
-    const notice = document.getElementById(trigger.getAttribute('popovertarget')!)!
-    expect(notice.id).toBe(trigger.getAttribute('aria-controls'))
-    // happy-dom does not dispatch the native popover event on button clicks.
-    await act(async () => notice.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' })))
-    expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    await act(async () => [...notice.querySelectorAll('button')].find(node => node.textContent === 'Retry communication')!.click())
+    await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Refresh')!.click())
     expect(api.sessions.messageEvents).toHaveBeenCalledTimes(before + 4)
     expect(dom.container.textContent).not.toContain('Communication proximity is partially observed')
     expect(ids()).toEqual(['root', 'child', 'grandchild', 'unrelated'])
