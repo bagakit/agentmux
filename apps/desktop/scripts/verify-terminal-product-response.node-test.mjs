@@ -3,15 +3,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
+import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
+import { installFrameProbe } from './fixtures/terminal-product-response/observers.mjs'
 import { measureHistoryScroll } from './fixtures/terminal-product-response/active-reading.mjs'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
-import { measureConversationNavigation, navigationSample, readReplySources, verifyRevisits } from './fixtures/terminal-product-response/chat-navigation.mjs'
+import { measureConversationNavigation, navigationSample, readReplySources, verifyRevisits, watchConversation } from './fixtures/terminal-product-response/chat-navigation.mjs'
+import { attachPaneReadings, privatePaneAuthority } from './fixtures/terminal-product-response/chat-reading.mjs'
 import { contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
 
@@ -38,6 +40,165 @@ test('preserves preview, original body, disclosure and keyboard timings independ
   assert.throws(() => navigationSample({ ...navigation, draftAt: undefined }, 'original'), /draft observations/)
   assert.throws(() => navigationSample({ ...navigation, inputAt: 120 }, 'original'), /in order/)
   assert.throws(() => navigationSample(navigation, 'other'), /another Session/)
+})
+
+test('the Renderer associates retained text and trusted editor clicks with the original row and Region', () => {
+  for (const previous of [native, captured]) {
+    let frame, now = 100, visible = false
+    const clicks = []
+    const box = { x: 0, y: 0, width: 8, height: 8 }
+    const row = { checkVisibility: () => visible, contains: () => true, getBoundingClientRect: () => box,
+      textContent: 'Background conversation record 2.', dataset: { messageSourceKey: JSON.stringify(previous) },
+      closest: selector => selector === '.log-turn[data-message-source-key]' ? row : null }
+    const context = { AbortController, performance: { now: () => now }, NodeFilter: { SHOW_TEXT: 4 },
+      window: { addEventListener(type, handler) { if (type === 'click') clicks.push(handler) } },
+      Range: class { setStart() {} setEnd() {} getClientRects() { return [box] } },
+      requestAnimationFrame(callback) { frame = callback }, cancelAnimationFrame() {},
+      document: { querySelectorAll: () => [row], elementFromPoint: () => row,
+        createTreeWalker() {
+          const nodes = [{ parentElement: row, data: row.textContent }]
+          return { nextNode: () => nodes.shift() }
+        } },
+    }
+    const observer = runInNewContext(`(${watchConversation})('entry', '#region', 'a', ['a'])`, context)
+    const click = (selector, isTrusted = true) => clicks.forEach(handler => handler({ timeStamp: now,
+      isTrusted, target: { closest: actual => actual === selector } }))
+    click('entry')
+    visible = true
+    row.dataset.messageSourceKey = JSON.stringify(native)
+    now = 123
+    frame()
+    assert.equal(observer.timing().bodyAlreadyMounted, previous === native)
+    assert.equal(observer.timing().bodyAt, 123)
+    now = 135
+    observer.text()
+    const selector = '#region .tiptap[contenteditable="true"]'
+    click(selector, false)
+    click('#elsewhere .tiptap[contenteditable="true"]')
+    assert.equal(observer.timing().editorClickAt, undefined)
+    now = 140
+    click(selector)
+    assert.equal(observer.timing().draftCheckAt, 135)
+    assert.equal(observer.timing().editorClickAt, 140)
+    observer.dispose()
+  }
+})
+
+test('a delayed scripted editor click does not inflate trusted key latency', () => {
+  const sample = { ...navigation, draftCheckAt: 155, editorClickAt: 601, keyAt: 615, inputAt: 620, draftAt: 625 }
+  const result = navigationSample(sample, 'original')
+  assert.deepEqual(result.editorDispatch, { editableToDraftCheckMs: 40, draftCheckToEditorClickMs: 446, editorClickToKeyMs: 14 })
+  assert.equal(result.editableToKeyMs, 500)
+  assert.equal(result.keyToDraftFrameMs, 10)
+  for (const editorClickAt of [undefined, 120, 620]) {
+    assert.equal(navigationSample({ ...sample, editorClickAt }, 'original').editorDispatch, null)
+  }
+})
+
+test('the original pane can commit after a late page or show retained content before any new commit', async () => {
+  const opened = { hostId: 'local', sessionId: 'original', runId: 'run', regionId: 'region' }
+  const document = { windowId: 'main', documentGeneration: 'doc', target: null }
+  const scope = { hostId: 'local', agentSessionId: 'original', runId: 'run', consumerId: 'one',
+    owner: 'renderer', consumerKind: 'conversation-pane' }
+  const frame = { windowId: 'reading', windowRevision: 4 }
+  const attempt = { attemptId: '2', operation: 'changes' }
+  const reading = { logId: 'log', scope, trigger: 'release', coverage: { overwritten: 0, rejected: 0 }, events: [
+    { phase: 'read-started', ...attempt, monoMs: 115, sequence: 1 },
+    { phase: 'read-page', attemptId: '1', monoMs: 125, sequence: 2 },
+    { phase: 'read-page', ...attempt, monoMs: 580, sequence: 3 },
+    { phase: 'assembly-complete', ...attempt, ...frame, monoMs: 590, sequence: 4 },
+    { phase: 'admission-accepted', ...attempt, ...frame, monoMs: 595, sequence: 5 },
+    { phase: 'dom-committed', regionId: 'region', document, ...frame, monoMs: 600, sequence: 6, itemCount: 1 },
+  ] }
+  const producer = { kind: 'renderer', windowId: '3' }
+  const ref = { logId: 'log', authority: { kind: 'client-incident-archive', id: 'archive' } }
+  const authority = async () => ref.authority
+  const coverage = { startup: 'ready', pendingWrites: 0, dropped: 0, invalid: 0, writeFailures: 0 }
+  const calls = []
+  const control = { async call(method, input) {
+    calls.push([method, input])
+    if (method === 'app.window.ls') return { windows: [document] }
+    const data = input.target.recent ? { kind: 'client-incident-page', coverage, items: [
+      { recordRef: ref, attemptId: 'one' }, { recordRef: { ...ref, logId: 'old' }, attemptId: 'one' },
+    ] } : { kind: 'client-incident', authority: ref.authority, logId: 'log', producer, report: { reading } }
+    return { reads: [{ data, completeness: 'complete', authorityStatus: 'verified', readAuthority: ref.authority }] }
+  } }
+  function visit(clickAt, bodyMs, bodyAlreadyMounted) {
+    const result = navigationSample({ ...navigation, clickAt, clickHandledAt: clickAt, editableAt: clickAt + 5,
+      keyAt: clickAt + 10, inputAt: clickAt + 12, draftAt: clickAt + 16, preview: undefined, previewAt: undefined,
+      body: native, bodyAt: clickAt + bodyMs, bodyAlreadyMounted }, 'original')
+    result.renderer = { focus: { windowId: 3 } }
+    return { clickAt, result }
+  }
+  const first = visit(100, 550, false), parked = visit(700, 24, true)
+  assert.deepEqual(await attachPaneReadings(control, opened, [first, parked], authority),
+    { available: true, truncated: false, requested: 1, received: 1, matched: 1, archiveId: ref.authority.id, coverage })
+  assert.deepEqual(calls.map(([method]) => method), ['app.window.ls', 'system.diagnostics.inspect', 'system.diagnostics.inspect'])
+  assert.deepEqual(calls[1][1].target.authority, ref.authority)
+  assert.deepEqual(calls[1][1].target.recent, { agentSessionId: 'original', runId: 'run', kind: 'conversation-reading-progress', limit: 16 })
+  assert.deepEqual(calls[2][1], { target: { ...ref, hostId: 'local', domain: 'client.incident' }, includeRaw: false, includeRelated: false })
+  assert.deepEqual(first.result.paneReading, {
+    logId: 'log', consumerId: 'one', windowId: 'reading', revision: 4, itemCount: 1, through: 'body',
+    operation: 'changes', attemptId: '2', clickToReadStartMs: 15, clickToFirstPageMs: 480,
+    clickToAssemblyMs: 490, clickToAdmissionMs: 495, clickToCommitMs: 500, commitToVisibleMs: 50,
+    overwritten: 0, rejected: 0,
+  })
+  assert.equal(parked.result.bodyAlreadyMounted, true)
+  assert.equal(parked.result.paneReading, null)
+  assert.equal(parked.result.bodyMs, 24)
+  const commit = reading.events.at(-1)
+  for (const [object, key, value] of [[commit, 'regionId', 'other'], [commit, 'document', { ...document, documentGeneration: 'old' }],
+    [scope, 'runId', 'other'], [scope, 'agentSessionId', 'other'], [scope, 'consumerKind', 'focus-preview'],
+    [producer, 'windowId', '4'], [commit, 'monoMs', 660]]) {
+    const original = object[key]
+    object[key] = value
+    assert.equal((await attachPaneReadings(control, opened, [first], authority)).matched, 0, key)
+    assert.equal(first.result.paneReading, null)
+    object[key] = original
+  }
+  commit.windowRevision++
+  await attachPaneReadings(control, opened, [first], authority)
+  assert.equal(first.result.paneReading.clickToFirstPageMs, null)
+  assert.equal((await attachPaneReadings({ call() { throw Error('unavailable') } }, opened, [first], authority)).available, false)
+  assert.equal(first.result.paneReading, null)
+  assert.equal(first.result.bodyMs, 550)
+})
+
+test('routes an isolated desktop publication to its own archive and never substitutes mobile evidence', async t => {
+  const { ClientIncidentArchive } = await import('@agentmux/host/client-incident-archive')
+  const { AgentMuxRpcService } = await import('@agentmux/core')
+  const { createReadingDiagnosticRecorder } = await import('@agentmux/core/reading-diagnostic-recorder')
+  const { readingClientIncident } = await import('../src/renderer/src/lib/reading-client-incident.ts')
+  const profile = await realpath(await mkdtemp(join(tmpdir(), 'pane-reader-')))
+  t.after(() => rm(profile, { recursive: true, force: true }))
+  const archive = new ClientIncidentArchive(join(profile, 'client-incidents'))
+  const opened = { hostId: 'local', sessionId: 'original', runId: 'run', regionId: 'region' }
+  const document = { windowId: 'main', documentGeneration: 'doc' }
+  const producer = { kind: 'renderer', appInstanceId: archive.appInstanceId, producerInstanceId: 'renderer',
+    windowId: '3', documentGeneration: '1', buildId: null }
+  const recorder = createReadingDiagnosticRecorder({ hostId: 'local', agentSessionId: 'original', runId: 'run',
+    sourceHostId: null, owner: 'renderer', ownerInstanceId: 'owner', producerBuildId: null,
+    consumerId: 'reader', consumerKind: 'conversation-pane' }, {
+    now: () => 110, publish: record => archive.enqueue(readingClientIncident(record, 0), producer)
+  })
+  recorder.record({ phase: 'dom-committed', regionId: 'region', document, windowId: 'pane', windowRevision: 1, itemCount: 1 })
+  recorder.flush('release')
+  await archive.flush()
+  let forwarded = 0
+  const service = new AgentMuxRpcService({ clientIncidents: () => archive, coreClients: () => [],
+    callOriginalCore() { forwarded++; throw new Error('Unqualified read forwarded to mobile domain') } })
+  t.after(() => service.dispose())
+  const control = { call: (method, params) => method === 'app.window.ls'
+    ? { windows: [{ ...document, target: null }] } : service.call(method, params) }
+  const visit = { clickAt: 100, result: { bodyMs: 30, renderer: { focus: { windowId: 3 } } } }
+  const summary = await attachPaneReadings(control, opened, [visit], () => privatePaneAuthority(profile))
+  assert.equal(forwarded, 0)
+  assert.equal(summary.matched, 1, JSON.stringify(summary))
+  assert.equal(visit.result.paneReading.clickToCommitMs, 10)
+  const missing = await attachPaneReadings(control, opened, [visit], () => privatePaneAuthority(join(profile, 'absent')))
+  assert.equal(missing.missing, 'archive-authority')
+  assert.equal(visit.result.paneReading, null)
+  assert.equal(forwarded, 0)
 })
 
 test('only the same original assistant records can certify an already available reply', async () => {
@@ -122,7 +283,12 @@ for (const arrival of ['metrics stop', 'waiting for the toggle', 'an intervening
       await assert.rejects(run, arrival === 'a missed click' ? /No trusted click/ : /before any pointer event/)
       assert.equal(receipt.focus.mouse[0].type, 'pointerdown')
     } else {
-      await run
+      const visits = await run
+      assert.deepEqual(visits.map(item => item.result), [receipt.space, receipt.focus, receipt.revisit.focus, receipt.revisit.space])
+      for (const { result } of visits) {
+        assert.deepEqual(Object.keys(result.probeCommandMs), ['entryClick', 'waitEditable', 'draftCheck', 'editorClick', 'keyDown', 'keyUp'])
+        assert.ok(Object.values(result.probeCommandMs).every(value => value >= 0))
+      }
       const expanded = arrival === 'explicit expansion'
       assert.deepEqual([receipt.focus.previewMs, receipt.focus.bodyMs, receipt.focus.expansionToBodyMs],
         expanded ? [50, null, 30] : [50, 70, null])
@@ -344,7 +510,7 @@ function responseHarness({ emulated = false, active = true, focusedId = 7, conte
   }
   const context = {
     terminal: { element, buffer: { active: buffer } },
-    performance: { now: () => now }, PerformanceObserver: { supportedEntryTypes: [] },
+    performance: { now: () => now, timeOrigin: 1000 }, PerformanceObserver: { supportedEntryTypes: [] },
     requestAnimationFrame(callback) { visit = callback; return 1 },
     cancelAnimationFrame() { visit = undefined },
   }
@@ -359,6 +525,69 @@ function responseHarness({ emulated = false, active = true, focusedId = 7, conte
     wait(ms) { now += ms },
   }
 }
+
+test('the original capture callback separates prior scans, bitmap copies, Main turn and matching receipt', async () => {
+  let now = 100, callback, turn
+  const echo = Promise.withResolvers(), received = Promise.withResolvers()
+  class CtxmuxClient {
+    status() { return { latest_output_bytes: 0 } }
+    attach() { return { snapshot: { replay: { truncated: false, chunks: [] } },
+      async *events() { yield await echo.promise; received.resolve() }, close() {} } }
+  }
+  const webContents = { getURL: () => 'file:///out/renderer/index.html',
+    beginFrameSubscription(_, read) { callback = read }, endFrameSubscription() {},
+    sendInputEvent({ keyCode }) {
+      assert.equal(keyCode, 'a')
+      echo.resolve({ type: 'output', chunk: { start_byte: 0, end_byte: 1, data: Buffer.from(keyCode) } })
+    } }
+  const electron = { BrowserWindow: { getAllWindows: () => [{ webContents }] } }
+  const probe = await runInNewContext(`(${installFrameProbe})({payload: 'test', sdkPath: 'sdk'})`, {
+    process: { getBuiltinModule: () => ({ createRequire: () => id => id === 'electron' ? electron : { CtxmuxClient } }) },
+    Buffer, performance: { now: () => now }, setTimeout, clearTimeout, setImmediate(fn) { turn = fn }, clearImmediate() {},
+  })
+  const pending = probe.type({ key: 'a', expected: 'a', bits: [1],
+    box: { x: 0, y: 0, width: 4, height: 4, cols: 4, viewportWidth: 4, viewportHeight: 4 } })
+  now = 102; turn()
+  await received.promise
+  const bitmap = (at, fill, cost) => {
+    now = at
+    callback({ isEmpty: () => false, getSize() { now++; return { width: 4, height: 4 } },
+      toBitmap() { now += cost; return Buffer.alloc(64, fill) } })
+  }
+  bitmap(104, 0, 3); bitmap(112, 0, 2); bitmap(180, 255, 7)
+  const sample = structuredClone(await pending)
+  assert.deepEqual([sample.rawMs, sample.framesObserved, sample.matchingFrameCallbackMs, sample.mainTurnMs], [2, 3, 80, 2])
+  assert.deepEqual(sample.capture, { firstCallbackMs: 4, matchingGapMs: 68, maxGapMs: 68,
+    bitmapMs: 12, priorChecksMs: 7, matchingCheckMs: 8 })
+  probe.dispose()
+})
+
+test('joins only the same key draw and callback, allowing ambiguous clocks, missing pixels and dropped frames', async () => {
+  const h = responseHarness(), keyFrames = {}, receipt = {}
+  await measureResponse(h.monitor, receipt, async () => {
+    for (const ms of [5, 10, 15, 35, 5, 5, 10]) h.frame(ms)
+  }, { keyFrames })
+  assert.equal(receipt.renderer.keyFrames, undefined)
+  const clock = { origin: 1000, lower: 9, upper: 11 }
+  const sample = { dispatchAtMainMs: 110, renderedAtRendererMs: 115, matchingFrameCallbackMs: 70 }
+  const second = { dispatchAtMainMs: 181, renderedAtRendererMs: 174, matchingFrameCallbackMs: 18 }
+  const measurement = { samples: [{ ...sample }, second, { ...sample, matchingFrameCallbackMs: null }] }
+  correlateKeyFrames(measurement, clock, clock, keyFrames)
+  const [first, next, missing] = measurement.samples
+  assert.deepEqual(first.renderToFrameCallbackMsBound, [54, 56])
+  assert.deepEqual(first.rendererFramesBeforeMatchBound, [2, 4])
+  assert.equal(first.maxRendererFrameGapMs, 35)
+  assert.deepEqual(next.rendererFramesBeforeMatchBound, [2, 2])
+  assert.equal(next.maxRendererFrameGapMs, 10)
+  assert.equal(missing.rendererFramesBeforeMatchBound, undefined)
+  for (const [end, frames] of [[{ ...clock, origin: 2 }, keyFrames], [{ ...clock, lower: 15, upper: 18 }, keyFrames],
+    [clock, { ...keyFrames, origin: 2 }], [clock, { ...keyFrames, overflow: true }], [clock, {}]]) {
+    const result = { samples: [{ ...sample }] }
+    correlateKeyFrames(result, clock, end, frames)
+    assert.notEqual(result.keyFrameCoverage, 'complete')
+    assert.equal(result.samples[0].rendererFramesBeforeMatchBound, undefined)
+  }
+})
 
 test('counts interior intervals while retaining longer first and last waits on independent windows', async () => {
   const h = responseHarness()
