@@ -8098,10 +8098,10 @@ export class AgentMuxClient {
       if (input.input || input.trigger !== 'input' || ref.key.kind !== 'message' ||
           ref.key.agentSessionId !== input.agentSessionId || !sameRun(ref.key.expectedRun, input.expectedRun)) throw new AgentMuxError(
         'Recovery must address this exact original message and Session Run.', 'INVALID_AGENT_CONTINUITY')
-      // Rejoin through the original input owner so a persisted identity never
-      // becomes authority. Already claimed inputs remain observation-only.
-      const resumed = await this.rejoinAgentInputWaiting({ ref }, context)
-      input = { ...input, messageInputRef: resumed.ref }
+      // Recovery can observe an existing operation or wake its original input.
+      // A newer generation belongs to a separate, explicit author decision.
+      input = { ...input, messageInputRef: ref }
+      await this.rejoinAgentInputWaiting({ ref, scope: 'wake-only' }, context)
     }
     return await this.recovery.ensureAgentContinuity(input, context)
   }
@@ -8110,9 +8110,12 @@ export class AgentMuxClient {
   private async prepareContinuityMessage(ref: AgentInputWaitRef, lifecycleOperationId: string): Promise<AgentMuxContinuityMessageInput> {
     ref = validateAgentInputWaitRef(ref)
     const saved = await this.messageQueue.inspectInput({ key: ref.key })
-    if (!saved || ref.key.kind !== 'message' || saved.intent.source.kind !== 'message' ||
-        !isDeepStrictEqual(saved.control.ref, ref)) throw new AgentMuxError(
-      'Recovery requires the exact original saved message and waiting generation.', 'AGENT_INPUT_READ_UNCONFIRMED')
+    if (!saved || ref.key.kind !== 'message' || saved.intent.source.kind !== 'message') throw new AgentMuxError(
+      'Recovery requires the original saved message.', 'AGENT_INPUT_READ_UNCONFIRMED')
+    if (!isDeepStrictEqual(saved.control.ref, ref)) throw new AgentMuxError(
+      'The original waiting generation changed before Start.', 'AGENT_INPUT_WAIT_GENERATION_STALE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+    if (saved.control.state === 'stopped-before-dispatch') throw new AgentMuxError(
+      'The original input was stopped before Start.', 'AGENT_INPUT_WAIT_STOPPED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
     const admissionIntent = saved.intent.admissionIntent
     if (admissionIntent.kind === 'native-conversation' && (saved.intent.environment.nativeHandle?.kind !== 'provider' ||
         admissionIntent.source.providerId !== saved.intent.environment.nativeHandle.providerId ||
