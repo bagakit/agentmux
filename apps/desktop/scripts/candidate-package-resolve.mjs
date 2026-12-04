@@ -53,7 +53,8 @@ function resolveExport(root, owners, specifier, { browser, source, types }) {
   let target = typeof entry === 'string' ? entry : types && entry?.types || (browser || name === 'client-ui') && entry?.browser || entry?.import
   assert.equal(typeof target, 'string', 'Missing declared candidate export: ' + specifier)
   if (wildcard !== undefined) target = target.replace('*', wildcard)
-  if (source && target.startsWith('./dist/')) {
+  // The headless entry and its generated sibling parser are a single build artifact.
+  if (source && target.startsWith('./dist/') && specifier !== '@agentmux/terminal-semantics/headless') {
     const implementation = target.replace(/^\.\/dist\/(?:src\/)?/u, './src/').replace(/(?:\.d\.ts|\.js)$/u, '.ts')
     // Generated-only exports retain the manifest's exact artifact in this checkout.
     if (existsSync(path.join(directory, implementation))) target = implementation
@@ -66,7 +67,7 @@ function resolveExport(root, owners, specifier, { browser, source, types }) {
 /** Vite's CSS importer uses aliases, independently of user resolveId plugins. */
 export function candidateAlias(root, options) {
   return { find: /^@agentmux\//u, replacement: '@agentmux/',
-    customResolver: specifier => candidateResolve(root, specifier, options) }
+    customResolver: createCandidateResolver(root, options) }
 }
 
 /** Ordinary dependencies may be shared; first-party source belongs to this checkout. */
