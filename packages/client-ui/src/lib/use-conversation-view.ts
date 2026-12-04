@@ -94,6 +94,13 @@ function sourceReadError(snapshot: ConversationWindowSnapshot): Error | null {
   return Object.assign(new Error(`${message} Existing messages remain available.`), { code: 'AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE' })
 }
 
+// Changes carry forward an unavailable opening, but can only retry a source
+// whose original checkpoint is part of the accepted frontier.
+function failedOpening(snapshot: ConversationWindowSnapshot): boolean {
+  const failed = snapshot.coverage.filter(({ source, current }) => current === 'unavailable' && source.kind !== 'native-unavailable')
+  return failed.length > 0 && failed.every(({ source }) => !conversationFrontierHasSource(snapshot.window.checkpoint.frontier, source))
+}
+
 function sourceIdentityFailed(error: Error | undefined): boolean {
   const code = (error as { code?: string } | undefined)?.code
   return code === 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' || code === 'AGENT_SESSION_HISTORY_REWRITTEN'
@@ -762,7 +769,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             }
             // A source can open across complete frames. Wire fragments have already been consumed.
             let openingCursor = originalFrame ? reopenedEpochCursor(originalFrame, result.snapshot) : undefined
-            if (readOptions.sourceSupplement) {
+            if (readOptions.sourceSupplement || kind === 'reopen' && prior && failedOpening(prior)) {
               openingCursor = sourceOpeningCursor(result.snapshot)
             } else if (kind === 'latest' && (prior || latestOfAcceptedSource)) {
               // Keep the displayed frame through an empty source opening. A settled empty source can replace it.
@@ -900,8 +907,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // Retry needs the original window cursor. Directional reading would
           // skip the failed source and stop at the readable peer's EOF.
           if (sourceError && !(readOptions.directional && prior?.window.navigation.available) && kind !== 'resume' && (!liveSource || complete.coverage.some(coverage =>
-            conversationSourceKey(coverage.source) === conversationSourceKey(liveSource) && coverage.current === 'unavailable')))
-            sourceRetry.current = { client, key, kind, selection }
+            conversationSourceKey(coverage.source) === conversationSourceKey(liveSource) && coverage.current === 'unavailable'))) {
+            // Reopen only the original current scope. Keep page cursors and
+            // source-specific changes retries on their own operation.
+            sourceRetry.current = !direction && !liveSource && !current.historical && !selection.record && !selection.anchor && failedOpening(complete)
+              ? { client, key, kind: 'reopen' } : { client, key, kind, selection }
+          }
           setState(value => {
             const next = { ...value, held: current.held,
               ...(current.held ? {} : { snapshot: complete, historical: frame.historical, sourceError }),
