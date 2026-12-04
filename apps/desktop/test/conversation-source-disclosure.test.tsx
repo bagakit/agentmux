@@ -12,7 +12,7 @@ import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-m
 import { api } from '../src/renderer/src/lib/api'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
-import { activityReadingProps } from './helpers/activity-reading-props'
+import { activityReadingProps, ReadingRulerResizeObserver } from './helpers/activity-reading-props'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import type { ComponentProps } from 'react'
 import type { PastedImage } from '@agentmux/client-ui/pasted-images'
@@ -24,7 +24,7 @@ const platform: ClientUiPlatform = { copyText: async text => { copies.push(text)
   renderProjectLabel: () => null, renderIcon: () => null }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true,
   IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-  ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } })
+  ResizeObserver: ReadingRulerResizeObserver })
 const fixtures: Awaited<ReturnType<typeof nativeHistoryFixture>>[] = []
 afterEach(async () => { await Promise.all(fixtures.splice(0).map(f => f.close())); copies.length = 0; vi.restoreAllMocks() })
 const raw = (uuid: string, content: string) => ({ sessionId: 'native-main', uuid, type: 'user', message: { role: 'user', content }, timestamp: _hygiene_fixtureIso(24257387486) })
@@ -72,19 +72,28 @@ async function mount(f: Awaited<ReturnType<typeof fixture>>,
 }
 const disclosure = (node: HTMLElement) => node.querySelector<HTMLDetailsElement>('.activity-feed__observations')!
 const visibleInputs = (node: HTMLElement) => [...node.querySelectorAll<HTMLElement>('.log-turn[data-speaker-role="human"]')]
-  .filter(n => !n.closest('details:not([open])'))
-async function openSubmission(node: ParentNode, id: string) {
-  const target = node.querySelector<HTMLDetailsElement>(`[data-submission-id="${id}"] .message-disclosure`)
-  expect(target).not.toBeNull()
-  if (!target!.open) await act(async () => { target!.open = true; target!.dispatchEvent(new Event('toggle')) })
-  return target!.querySelector<HTMLElement>('.log-turn')!
+  .filter(n => !n.closest('details:not([open]), [hidden], [inert]'))
+async function rendered<T extends HTMLElement = HTMLElement>(node: ParentNode, selector: string) {
+  return vi.waitFor(async () => {
+    await act(async () => {})
+    const target = node.querySelector<T>(selector)
+    expect(target, selector).not.toBeNull()
+    return target!
+  })
+}
+async function openStep(node: ParentNode, id: string) {
+  const selector = `[data-deferred-process-id="${id}"] > button`
+  expect(node.querySelector(selector)).toBeNull()
+  await act(async () => node.querySelector<HTMLButtonElement>('.wf-head')!.click())
+  const step = await rendered<HTMLButtonElement>(node, selector)
+  expect(step.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => step.click())
 }
 async function openReply(node: ParentNode, id: string) {
-  const target = node.querySelector<HTMLElement>(`[data-captured-reply-observation="${id}"]`)
-  expect(target).not.toBeNull()
-  const toggle = target!.querySelector<HTMLButtonElement>('[aria-expanded]')!
+  const target = await rendered(node, `[data-captured-reply-observation="${id}"]`)
+  const toggle = target.querySelector<HTMLButtonElement>('[aria-expanded]')!
   if (toggle.getAttribute('aria-expanded') === 'false') await act(async () => toggle.click())
-  return target!.querySelector<HTMLElement>('.log-turn')!
+  return target.querySelector<HTMLElement>('.log-turn')!
 }
 
 it('native and distinct captured bodies retain their exact original sources and local full-body Copy', async () => {
@@ -92,8 +101,7 @@ it('native and distinct captured bodies retain their exact original sources and 
   const f = await fixture([raw('native-launch', body)], [captured('capture-launch', body)])
   await mount(f, async node => {
     expect(disclosure(node)).toBeNull()
-    expect(node.querySelector('[data-submission-id="capture-launch"]')?.textContent).toContain(body)
-    await openSubmission(node, 'capture-launch')
+    await rendered(node, '[data-native-record-id="native-launch"] .log-turn__body')
     expect(f.timeline.items[0]!.createdAt).toBeLessThan(f.page.items[0]!.startedAt!)
     expect(visibleInputs(node).map(n => n.dataset.messageId)).toEqual(['captured:capture-launch', 'native:claude:native-main:native-launch'])
     const receipt = node.querySelector<HTMLElement>('[data-message-id="captured:capture-launch"]')!
@@ -115,6 +123,7 @@ it('same-body native IDs and terminal-only speech stay visible; page-outside inp
   expect(messages.every(m => m.author.kind === 'unknown' && m.source.kind === 'native')).toBe(true)
   await mount(f, async node => {
     expect(disclosure(node)).toBeNull()
+    await rendered(node, '[data-native-record-id="native-2"] .log-turn__body')
     expect(visibleInputs(node).map(n => n.dataset.messageId).sort()).toEqual(['native:claude:native-main:native-1', 'native:claude:native-main:native-2'])
     expect(visibleInputs(node).every(n => n.dataset.messageBubble === 'true')).toBe(true)
     expect(visibleInputs(node).map(n => n.querySelector('.log-turn__body')!.textContent)).toEqual(['same input', 'same input'])
@@ -128,13 +137,13 @@ it('failed and unverified input states are visible beside their original bodies 
   await f.publish(device)
   await mount(f, async node => {
     expect(disclosure(node)).toBeNull()
-    await openSubmission(node, 'failed'); await openSubmission(node, 'pending')
+    await rendered(node, '[data-native-record-id="native"] .log-turn__body')
     const system = node.querySelector<HTMLElement>('[data-message-id="device-operation:filtered"]')!
     expect(system).not.toBeNull(); expect(system.dataset.speakerRole).toBe('system')
     expect(system.querySelector('.log-turn__system-toggle')).toBeNull()
     expect(system.querySelector('.log-turn__event-reading .log-turn__body')?.textContent).toBe(device.content)
     expect((await f.store.loadTimeline('private-agent')).items.find(item => item.id === device.id)).toEqual(device)
-    expect(visibleInputs(node)).toHaveLength(3)
+    expect(visibleInputs(node).map(n => n.querySelector('.log-turn__body')?.textContent)).toEqual(['failed submission', 'pending submission', 'old native body'])
     expect(node.querySelector('[data-message-id="captured:failed"]')!.textContent).toContain('Failed')
     expect(node.querySelector('[data-message-id="captured:pending"]')!.textContent).toContain('Unverified')
   })
@@ -166,12 +175,19 @@ it('native unavailable keeps submitted original and Retry without implying nativ
 
 it('visible captured images read immediately and hidden late bytes are discarded without hiding body', async () => {
   const path = _hygiene_fixturePath("controlled/.agentmux/pasted/native.png"), next = _hygiene_fixturePath("controlled/.agentmux/pasted/new.png")
-  const f = await fixture([raw('native-image', path)], [captured('capture-image', path)])
+  const f = await fixture([raw('native-image', path)], [
+    { ...captured('capture-image', 'Image description\n'.repeat(16) + path), authorHuman: true }
+  ])
   const image: PastedImage = { dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=' }
   const pending: Array<(value: PastedImage | null) => void> = []
   const reader = vi.fn((_path: string) => new Promise<PastedImage | null>(resolve => pending.push(resolve)))
   await mount(f, async (node, update) => {
-    const capturedRow = await openSubmission(node, 'capture-image')
+    const capturedRow = await rendered(node, '[data-message-id="captured:capture-image"]')
+    const details = capturedRow.querySelector<HTMLDetailsElement>('.message-disclosure')!
+    expect(details.open).toBe(false)
+    await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+    expect(details.querySelector('.message-disclosure__body:not([hidden]) .log-turn__body')).not.toBeNull()
+    await rendered(node, '[data-native-record-id="native-image"] .log-turn')
     for (const owner of [node.querySelector('[data-native-record-id="native-image"]')!, capturedRow]) {
       const reveal = owner.querySelector<HTMLButtonElement>('.conversation-progressive-body__placeholder button')
       if (reveal) await act(async () => reveal.click())
@@ -190,55 +206,55 @@ it('visible captured images read immediately and hidden late bytes are discarded
     expect(node.querySelector('[data-message-id="captured:capture-image"]')).toBe(capturedNode)
     expect(capturedNode.querySelector('.log-turn__body')).toBe(body)
     await update({ conversationReading: { reference: { hostId: 'local', agentSessionId: 'private-agent' }, identity: 'same-source', enabled: true, opened: true } })
-    const nextRow = await openSubmission(node, 'new-image')
+    const nextRow = await rendered(node, '[data-message-id="captured:new-image"]')
     const reveal = nextRow.querySelector<HTMLButtonElement>('.conversation-progressive-body__placeholder button')
     if (reveal) await act(async () => reveal.click())
     expect(reader.mock.calls.slice(2)).toEqual([[path], [path], [next]])
     await act(async () => { pending.slice(2).forEach(resolve => resolve(image)); await Promise.resolve() })
     expect(native.querySelector('img')?.getAttribute('src')).toBe(image.dataUrl)
     expect(capturedNode.querySelector('img')?.getAttribute('src')).toBe(image.dataUrl)
-    expect(capturedNode.closest('details')?.open).toBe(true)
-    expect(capturedNode.closest('details:not([open])')).toBeNull()
+    expect(details.open).toBe(true)
+    expect(capturedNode.querySelector('img')?.closest('details')).toBe(details)
   }, { readPastedImage: reader })
 })
 
 it('exact captured reveal and ruler target the visible body, preserving original native nodes and Range', async () => {
-  const f = await fixture([raw('native', 'native selected body')], [captured('capture', 'submitted copy')])
+  const submission = 'submitted copy\n'.repeat(16) + 'original ending'
+  const f = await fixture([raw('native', 'native selected body')], [{ ...captured('capture', submission), authorHuman: true }])
   await mount(f, async (node, update) => {
-    const native = node.querySelector('[data-message-id="native:claude:native-main:native"]')!
+    const native = await rendered(node, '[data-message-id="native:claude:native-main:native"]')
     const body = native.querySelector('.log-turn__body')!, text = body.querySelector('p')!.firstChild!
     const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, 6)
     const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
-    const target = node.querySelector<HTMLElement>('[data-submission-id="capture"]')!
+    const target = await rendered(node, '[data-message-id="captured:capture"]')
     expect(target.querySelector('.message-disclosure')?.hasAttribute('open')).toBe(false)
-    let frameId = 0
-    const frames = new Map<number, FrameRequestCallback>()
-    const frame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(cb => {
-      const id = ++frameId; frames.set(id, cb); return id
-    })
-    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id) })
-    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 400, height: 100, top: 0, bottom: 100, left: 0, right: 400, toJSON() {} })
     const complete = vi.fn(), present = vi.fn(() => true)
     try {
       await update({ revealRequest: { generation: 1, signal: new AbortController().signal, record: { hostId: f.timeline.sourceHostId!, agentSessionId: f.timeline.agentSessionId, source: { kind: 'captured', recordId: 'capture' } }, sourceKey: target.dataset.messageSourceKey!, isCurrent: () => true, present, complete } })
-      await act(async () => {
-        const callbacks = [...frames.values()]; frames.clear()
-        callbacks.forEach(callback => callback(1))
-      })
+      await vi.waitFor(() => expect(complete).toHaveBeenCalledWith(true, undefined))
       expect(disclosure(node)).toBeNull()
-      expect(complete).toHaveBeenCalledWith(true, undefined)
       expect(present).not.toHaveBeenCalled()
-      expect(document.activeElement).toBe(target.querySelector('.log-turn'))
+      expect(document.activeElement).toBe(target)
+      expect(target.querySelector('.message-disclosure[open] .log-turn__body')?.textContent).toContain('original ending')
       expect(node.querySelector('[data-message-id="native:claude:native-main:native"]')).toBe(native)
       expect(native.querySelector('.log-turn__body')).toBe(body)
       expect(range.startContainer).toBe(text); expect(range.toString()).toBe('native')
       await update({ revealRequest: null })
       const slider = node.querySelector<HTMLElement>('[role="slider"]')!
-      await act(async () => slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })))
+      await act(async () => { slider.focus(); slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
+      expect(slider.getAttribute('aria-valuenow')).toBe('2')
+      scroll.mockClear()
+      await act(async () => { slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })) })
+      await vi.waitFor(() => expect(scroll.mock.contexts.some(owner => owner instanceof HTMLElement &&
+        (owner === target.closest('.activity-log__segment') || target.contains(owner)))).toBe(true))
+      expect(document.activeElement).toBe(slider)
+      expect(slider.getAttribute('aria-valuenow')).toBe('1')
       expect(disclosure(node)).toBeNull()
       expect(native.querySelector('.log-turn__body')).toBe(body)
-    } finally { frame.mockRestore(); selection.removeAllRanges() }
+      expect(range.startContainer).toBe(text); expect(range.toString()).toBe('native')
+    } finally { selection.removeAllRanges() }
   })
 })
 
@@ -342,8 +358,8 @@ it('Hook replies stay readable beside native history and original tool input/out
     const head = process.querySelector('.wf-head')!
     expect(head.getAttribute('title')).toContain(' – ')
     expect(head.getAttribute('aria-description')).toBe(head.getAttribute('title'))
-    await act(async () => (process.querySelector('.wf-head') as HTMLButtonElement).click())
-    await act(async () => (process.querySelector('[data-observation-step-id="step-a"]') as HTMLButtonElement).click())
+    await openStep(process, 'step-a')
+    await rendered(process, '[aria-label="Copy tool output"]')
     const payloads = [...process.querySelectorAll('pre')].map(p => p.textContent)
     expect(payloads).toEqual([input, output])
     await act(async () => { (process.querySelector('[aria-label="Copy tool output"]') as HTMLButtonElement).click(); await Promise.resolve() })
@@ -368,8 +384,8 @@ it('edit previews retain the complete raw input and shared exact Copy instead of
   expect(JSON.parse(input)).toEqual(originalInput)
   const f = await fixture([], [item])
   await mount(f, async node => {
-    await act(async () => node.querySelector<HTMLButtonElement>('.wf-head')!.click())
-    await act(async () => (node.querySelector(`[data-observation-step-id="${item.id}"]`) as HTMLButtonElement).click())
+    await openStep(node, item.id)
+    await rendered(node, '.log-diff')
     expect(node.querySelector('.log-diff')!.textContent).toContain('const n = 1')
     expect(node.querySelector('.log-diff')!.textContent).toContain('const n = 2')
     const original = [...node.querySelectorAll('details')].find(d => d.querySelector('summary')?.textContent === 'Original tool input')!
@@ -391,18 +407,21 @@ it('keeps distinct native supplement and captured raw-ID collisions in separate 
   expect(messages.filter(message => message.source.kind === 'native').map(message => message.rawId)).toEqual(['native-1', 'native-2'])
   await mount(f, async (node, update) => {
     await openReply(node, rawId)
+    await rendered(node, '[data-native-record-id="native-2"] .log-turn__body')
     const log = node.querySelector('.conversation-native-thread')!
     const cards = [...log.querySelectorAll<HTMLElement>('.log-turn')]
     expect(cards).toHaveLength(3)
     expect(cards.every(card => Boolean(card.dataset.messageSourceKey))).toBe(true)
     expect(new Set(cards.map(card => card.dataset.messageSourceKey)).size).toBe(3)
-    const sourceShells = () => [...log.children].filter(node => node.matches('[data-native-record-id]') || node.querySelector('.activity-log__segment'))
-    const layoutKeys = () => sourceShells().map(node => node.getAttribute('data-conversation-layout-key'))
+    const layoutKeys = () => [...log.querySelectorAll('[data-native-record-id], .activity-log__segment')]
+      .map(node => node.closest<HTMLElement>('[data-conversation-layout-key]')?.dataset.conversationLayoutKey)
     expect(layoutKeys().every(Boolean)).toBe(true); expect(new Set(layoutKeys()).size).toBe(3)
     const originalBodies = cards.map(card => card.querySelector('.log-turn__body')!)
     expect(originalBodies.map(n => n.textContent).sort()).toEqual(['current native input', 'independent Hook answer', 'original native input'])
     await f.publish({ ...captured('another-answer', 'another original answer'), kind: 'assistant_message', source: 'native-hook' })
     await update()
+    const appended = await openReply(node, 'another-answer')
+    expect(appended.querySelector('.log-turn__body')?.textContent).toBe('another original answer')
     expect(originalBodies.every(n => n.isConnected)).toBe(true)
     expect(originalBodies.map(n => n.textContent).sort()).toEqual(['current native input', 'independent Hook answer', 'original native input'])
     expect(new Set(layoutKeys()).size).toBe(4)
