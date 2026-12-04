@@ -5,11 +5,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session.js'
+import { AgentMuxClient } from '../../core/src/client.js'
 import { isolateCoreFixtureEnvironment } from '../../../apps/desktop/test/helpers/isolate-core-environment.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
 import { requestRelativeConversationView } from '@agentmux/core/conversation'
 import { ConversationView } from '../src/components/ConversationView.js'
 import { useConversationView } from '../src/lib/use-conversation-view.js'
+import { conversationReadingAnchor } from '../src/lib/conversation-reading-anchor.js'
 
 const cleanups: Array<() => unknown | Promise<unknown>> = []
 const platform: ClientUiPlatform = { copyText: async () => true, overlayContainer: () => document.body,
@@ -43,20 +45,183 @@ async function fixture(count = 4, suffix = '') {
   vi.spyOn(f.client, 'releaseConversationView').mockImplementation(async input => {
     const result = await release(input); released.push(result.viewId); return result
   })
-  function Consumer({ active }: { active: boolean }) {
-    view = useConversationView(f.client, { hostId: 'local', agentSessionId: f.session.agentSessionId }, active,
-      { beforeCommit: () => !hold })
+  function Consumer({ active, client, hostId, options }: { active: boolean; client: AgentMuxClient; hostId: string; options?: Parameters<typeof useConversationView>[3] }) {
+    view = useConversationView(client, { hostId, agentSessionId: f.session.agentSessionId }, active,
+      { beforeCommit: () => !hold, ...options })
     const reading = view.reading
     return <ClientUiProvider platform={platform}>{reading ? <ConversationView sessionId={f.session.agentSessionId} executionHostId="local"
-      page={reading.historyPage} timeline={reading.timeline} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</ClientUiProvider>
+      page={reading.historyPage ?? null} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</ClientUiProvider>
   }
-  const render = (active = true) => act(async () => root.render(<Consumer active={active} />))
+  const render = (active = true, client = f.client, options?: Parameters<typeof useConversationView>[3], hostId = 'local') =>
+    act(async () => root.render(<Consumer active={active} client={client} options={options} hostId={hostId} />))
+  const replacements: AgentMuxClient[] = []
+  cleanups.push(async () => { for (const client of replacements) await client.dispose() })
+  const replaceClient = () => {
+    const client = f.createClient(() => new AgentMuxClient({ store: f.store }))
+    replacements.push(client)
+    return client
+  }
   const dispose = async () => { if (!disposed) { disposed = true; await act(async () => root.unmount()); host.remove() } }
   cleanups.push(dispose)
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
-  const replay = (snapshot: NonNullable<typeof view.snapshot>) => f.client.readAgentConversation({ ...ref, view: snapshot.window.view!, processDetails: snapshot.processDetails })
-  return { ...f, host, ref, render, dispose, released, replay, view: () => view, hold: (value: boolean) => { hold = value } }
+  const replay = (snapshot: NonNullable<typeof view.snapshot>) => f.client.readAgentConversation({ ...ref, view: snapshot.window.view!,
+    ...(snapshot.processDetails ? { processDetails: snapshot.processDetails } : {}) })
+  return { ...f, host, ref, render, replaceClient, dispose, released, replay, view: () => view, hold: (value: boolean) => { hold = value } }
 }
+
+it('reopens the selected original on a replacement reader and continues with its own watch and cursor', async () => {
+  // The Core location reader opens 100 records at a time. Leave a real earlier page to request.
+  const f = await fixture(103), next = f.replaceClient()
+  const options = { limit: 3, readingPosition: () => conversationReadingAnchor(f.host) }
+  await f.render(true, f.client, options)
+  await until(() => Boolean(f.view().snapshot && !f.view().loading && !f.view().inspect().dirty))
+  const tail = f.view().snapshot!
+  await act(async () => { await f.view().earlier(3) })
+  const prior = f.view().snapshot!
+  const row = f.host.querySelector<HTMLElement>('[data-native-record-id]')!
+  const target = prior.units.flatMap(unit => unit.records).find(record => record.reference?.source.recordId === row.dataset.nativeRecordId)!.reference!
+  expect(tail.units.some(unit => unit.records.some(record => record.reference?.source.recordId === target.source.recordId))).toBe(false)
+  const bounds = new DOMRect(0, 0, 300, 80)
+  vi.spyOn(f.host, 'getBoundingClientRect').mockReturnValue(bounds)
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(bounds)
+  const text = row.querySelector('p')!.firstChild!
+  const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, 8)
+  await act(async () => getSelection()!.addRange(range))
+  await f.render(false, f.client, options)
+  const read = vi.spyOn(next, 'readAgentConversation')
+  const replacement = { ...options, initialRecord: tail.units[0]!.records[0]!.reference! }
+  await f.render(false, next, replacement)
+  expect(read).not.toHaveBeenCalled()
+  f.hold(true)
+  await f.render(true, next, replacement)
+  await until(() => f.view().held && !f.view().loading)
+  expect(read.mock.calls[0]![0]).toEqual({ ...f.ref, limit: 3, maxBytes: expect.any(Number), record: target })
+  expect(f.view().snapshot).toBe(prior)
+  const reopened = f.view().inspect().pending!
+  expect(reopened.window.id).not.toBe(prior.window.id)
+  expect(f.view().inspect().watch).toMatchObject({ bound: true, closed: false, windowId: reopened.window.id })
+  f.hold(false)
+  await act(async () => f.view().acceptHeld())
+  expect(f.view().snapshot).toBe(reopened)
+  expect(getSelection()!.toString()).toBe('Original')
+  expect(text.isConnected).toBe(true)
+  await act(async () => getSelection()!.removeAllRanges())
+  expect(reopened.window.navigation.older).toBeTruthy()
+  read.mockClear()
+  await act(async () => { await f.view().earlier(3) })
+  expect(read.mock.calls[0]![0].cursor).toBe(requestRelativeConversationView(reopened.window.navigation.older!))
+  expect(f.view().snapshot!.window.revision).toBeGreaterThan(reopened.window.revision)
+})
+
+it.each(['tail', 'different identity', 'different Host'])('opens latest on a replacement reader for the %s without borrowing a previous position', async scenario => {
+  const f = await fixture(), next = f.replaceClient()
+  await f.render()
+  await until(() => Boolean(f.view().snapshot && !f.view().loading && !f.view().inspect().dirty))
+  const prior = f.view().snapshot!
+  await f.render(false)
+  const readingPosition = vi.fn(() => scenario === 'tail' ? 'tail' as const : { kind: 'record' as const, id: prior.units[0]!.records[0]!.reference!.source.recordId, offset: 0 })
+  const read = vi.spyOn(next, 'readAgentConversation')
+  const hostId = scenario === 'different Host' ? 'other' : f.ref.hostId
+  if (hostId !== f.ref.hostId) read.mockRejectedValue(new Error('Other Host unavailable'))
+  await f.render(true, next, { readingPosition, ...(scenario === 'different identity' ? { identity: 'other' } : {}) }, hostId)
+  await until(() => read.mock.calls.length > 0 && !f.view().loading)
+  expect(read.mock.calls[0]![0]).toEqual({ ...f.ref, hostId, processDetails: 'deferred', limit: 100, maxBytes: expect.any(Number) })
+  expect(readingPosition).toHaveBeenCalledTimes(scenario === 'tail' ? 1 : 0)
+  if (hostId !== f.ref.hostId) {
+    expect(f.view().snapshot).toBeNull()
+    expect(f.host.textContent).not.toContain('Original readable body')
+  } else {
+    await until(() => f.view().inspect().watch.bound)
+    expect(f.view().inspect().watch).toMatchObject({ closed: false, windowId: f.view().snapshot!.window.id })
+  }
+})
+
+it.each(['layout', 'segment', 'different native source'] as const)('reopens the captured original with a colliding native ID (%s)', async scenario => {
+  const f = await fixture(), next = f.replaceClient(), agentSessionId = f.ref.agentSessionId
+  await f.client['persistAndPublishTimeline']({ type: 'append', agentSessionId, item: {
+    id: 'original-0', agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Captured reply',
+    content: 'Original captured reply', status: 'complete', createdAt: 2, updatedAt: 2
+  } }, { source: 'agentmux', observedAt: 2 }, 'local')
+  await f.render()
+  await until(() => Boolean(f.host.textContent?.includes('Original captured reply') && !f.view().loading))
+  const rows = f.view().reading!.records.filter(row => row.rawId === 'original-0')
+  expect(rows).toHaveLength(2)
+  const captured = rows.find(row => row.source.kind === 'captured')!
+  await f.render(false)
+  if (scenario === 'different native source') {
+    const replacement = { kind: 'provider' as const, providerId: 'claude', sessionId: 'new-native', transcriptPath: join(f.root, 'new.jsonl') }
+    await writeFile(replacement.transcriptPath, '')
+    const metadata = (await f.store.readMetadata(agentSessionId))!
+    await f.store.compareAndSwapMetadata(metadata, { ...metadata, nativeHandle: replacement, updatedAt: metadata.updatedAt + 1 })
+  }
+  const read = vi.spyOn(next, 'readAgentConversation')
+  await f.render(true, next, { readingPosition: () => scenario === 'segment'
+    ? { kind: 'segment', id: JSON.stringify(['item', captured.rawId]), offset: 0 }
+    : { kind: 'layout', id: captured.id, offset: 0 } })
+  await until(() => f.view().inspect().watch.bound && !f.view().loading)
+  expect(read.mock.calls[0]![0].record).toEqual({ ...f.ref, source: { kind: 'captured', recordId: 'original-0' } })
+  expect(f.host.textContent).toContain('Original captured reply')
+})
+
+async function independentHistories() {
+  const first = await fixture(), other = await fixture()
+  expect(other.ref).toEqual(first.ref)
+  for (const f of [first, other]) {
+    const agentSessionId = f.ref.agentSessionId
+    await f.client['persistAndPublishTimeline']({ type: 'append', agentSessionId, item: {
+      id: 'same-record', agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Reply',
+      content: f === first ? 'First original' : 'Different history', status: 'complete', createdAt: 2, updatedAt: 2
+    } }, { source: 'agentmux', observedAt: 2 }, 'local')
+  }
+  await first.render()
+  await until(() => Boolean(first.host.textContent?.includes('First original') && first.view().inspect().watch.bound && !first.view().loading))
+  return { first, other }
+}
+
+it('rejects a replacement reader with another captured epoch even if it can locate the same record ID', async () => {
+  const { first, other } = await independentHistories()
+  const prior = first.view().snapshot!, row = first.view().reading!.records.find(record => record.source.kind === 'captured')!
+  await first.render(false)
+  await first.render(true, other.client, { readingPosition: () => ({ kind: 'layout', id: row.id, offset: 0 }) })
+  await until(() => Boolean(first.view().error || first.view().snapshot !== prior))
+  expect(first.view().snapshot).toBe(prior)
+  expect(first.host.textContent).toContain('First original')
+  expect(first.host.textContent).not.toContain('Different history')
+  expect(first.view().error).toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+  await first.dispose()
+})
+
+it('keeps the same native record readable when an independent captured epoch changes', async () => {
+  const { first, other } = await independentHistories()
+  const prior = first.view().snapshot!
+  await first.render(false)
+  const read = vi.spyOn(other.client, 'readAgentConversation')
+  await first.render(true, other.client, { readingPosition: () => ({ kind: 'record', id: 'original-0', offset: 0 }) })
+  await until(() => first.view().inspect().watch.bound && !first.view().loading)
+  const epoch = (snapshot: typeof prior) => snapshot.scope.sources.find(source => source.kind === 'captured')?.epoch
+  expect(epoch(prior)).toBeTruthy()
+  expect(epoch(first.view().snapshot!)).not.toEqual(epoch(prior))
+  expect(read.mock.calls[0]![0].record).toMatchObject({ ...first.ref, source: { kind: 'native', recordId: 'original-0' } })
+  expect(first.host.textContent).toContain('Original readable body 0')
+  await first.dispose()
+})
+
+it.each(['missing', 'unmeasurable'])('retains the accepted frame when the protected anchor is %s until explicit Current', async reason => {
+  const f = await fixture(), next = f.replaceClient()
+  await f.render()
+  await until(() => Boolean(f.view().snapshot && !f.view().loading && !f.view().inspect().dirty))
+  const prior = f.view().snapshot!, body = f.host.querySelector('.log-turn__body')
+  await f.render(false)
+  const read = vi.spyOn(next, 'readAgentConversation')
+  await f.render(true, next, { readingPosition: () => reason === 'missing' ? { kind: 'record', id: 'outside-original-frame', offset: 0 } : null })
+  expect(read).not.toHaveBeenCalled()
+  expect(f.view().snapshot).toBe(prior)
+  expect(f.host.querySelector('.log-turn__body')).toBe(body)
+  expect(f.view().error?.message).toContain('The displayed window is retained.')
+  await act(async () => { await f.view().returnToLatest() })
+  expect(f.view().snapshot!.window.id).not.toBe(prior.window.id)
+  expect(f.view().error).toBeNull()
+})
 
 it('retains previously read native records while the original captured checkpoint advances independently', async () => {
   const f = await fixture()
@@ -64,8 +229,10 @@ it('retains previously read native records while the original captured checkpoin
   await until(() => Boolean(f.view().snapshot && !f.view().loading && f.host.textContent?.includes('Original readable body 0.')))
   const original = f.view().snapshot!
   const provider = f.client.providers.get('claude')
-  vi.spyOn(provider, 'readSessionHistoryPage').mockRejectedValue(new Error('Original native page unavailable'))
-  vi.spyOn(provider, 'readConversationChanges').mockRejectedValue(new Error('Original native changes unavailable'))
+  f.client.providers.replace({ ...provider,
+    readSessionHistoryPage: async () => { throw new Error('Original native page unavailable') },
+    readConversationChanges: async () => { throw new Error('Original native changes unavailable') }
+  })
   await act(async () => { await f.view().refresh() })
   expect(f.view().snapshot!.window.id).toBe(original.window.id)
   expect(f.view().error?.message).toContain('Original native page unavailable')
