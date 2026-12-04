@@ -116,7 +116,7 @@ import { firstMoteAgentScope, establishFirstMoteAgent } from './lib/mote-primary
 import { showMoteConversation } from './lib/mote-conversation-mode'
 import { goalPmoOperation, type GoalPmoIntent, type GoalPmoReceipt } from '@agentmux/host/goal-pmo-origin'
 import { executeGlobalGoalPatrol } from './lib/goal-global-patrol'
-import { initializeGoalResponsibilityObservation, refreshKnownGoalResponsibilities } from './lib/goal-delegation-work'
+import { beginGoalDelegationRead, initializeGoalResponsibilityObservation, refreshKnownGoalResponsibilities } from './lib/goal-delegation-work'
 import { goalCreationDraftKey, restoredGoalAgentCreationDrafts, restoredGoalAgentSelectionDrafts, type GoalAgentSelectionDraft, type GoalAgentCreationDraft } from './lib/goal-agent-selection'
 import { nodePublicationDraftRecord, nodePublicationDraftForRuntime, restoredNodePublicationDrafts, type NodePublicationDraft } from './lib/node-publication-draft'
 import { meshDraftRecord, meshDraftKey, meshDraftForRuntime, restoredMeshDrafts, type MeshSettingsDraft } from './lib/mesh-settings-draft'
@@ -2353,6 +2353,7 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     ...(demand.goalLoop ? { goalLoop: demand.goalLoop } : {}),
     ...(retained?.patrolObservations ? { patrolObservations: retained.patrolObservations } : {}),
     dispatches: [...(demand.dispatches ?? [])],
+    ...(sameOwner && retained?.updatedAt === demand.updatedAt && retained.startObservations ? { startObservations: retained.startObservations } : {}),
     ...(approvalObservations ? { approvalObservations } : {}),
     ...(approvalObservationIssue ? { approvalObservationIssue } : {}),
     activities: demand.activities,
@@ -11777,7 +11778,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     refreshKnownGoalResponsibilities([id])
   },
   async refreshDemand(id, activity) {
-    const before = get().demands[id]
+    const before = get().demands[id], request = beginGoalDelegationRead()
     const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.show', requestId: mintObjectId(), demandId: id,
       ...(activity ? { activity } : {}) })
     if (result.operation !== 'demand.show') throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original Goal read returned another operation. Its saved view is retained.')
@@ -11793,7 +11794,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } }
     })
     if (!demand) throw Object.assign(new Error('The original Goal owner found no Goal with this ID.'), { code: 'GOAL_OWNER_NOT_FOUND' })
-    refreshKnownGoalResponsibilities([id])
+    refreshKnownGoalResponsibilities([id], { request, previous: before?.responsibility })
   },
   deleteDemand(id) {
     const capturedDrafts = get().goalEditDrafts[id]

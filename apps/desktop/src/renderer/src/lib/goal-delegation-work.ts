@@ -10,7 +10,7 @@ import { createGoalDelegationEvents } from './goal-delegation-events'
 import { updateCurrentDemandIndex } from './goal-current-work'
 
 const observe = createGoalDelegationEvents({ sessions: listener => api.sessions.onEvent(listener), demands: listener => api.demands.onChanged(listener) })
-const flights = new Map<string, { reread: boolean; promise: Promise<void> }>()
+const flights = new Map<string, { request: number; reread: boolean; promise: Promise<void> }>()
 let requestSequence = 0
 export function beginGoalDelegationRead(): number { return ++requestSequence }
 
@@ -39,11 +39,12 @@ export function applyGoalDelegationResult(result: GoalDelegationResult, request 
 export function refreshGoalDelegations(goalId: string): Promise<void> {
   const current = flights.get(goalId)
   if (current) { current.reread = true; return current.promise }
-  const flight = { reread: false, promise: Promise.resolve() }
+  const flight = { request: 0, reread: false, promise: Promise.resolve() }
   flight.promise = Promise.resolve().then(async () => {
     do {
       flight.reread = false
       const request = beginGoalDelegationRead()
+      flight.request = request
       try { applyGoalDelegationResult(await api.demands.delegation('goal.delegations', { goalId }), request) }
       catch (error) {
         useAppStore.setState(state => {
@@ -103,12 +104,23 @@ export function initializeGoalResponsibilityObservation(invalidated?: (goalIds: 
 }
 
 /** Startup supplies its actual original ids once; subsequent invalidations already name affected Goals. */
-export function refreshKnownGoalResponsibilities(goalIds: readonly string[]): void {
+export function refreshKnownGoalResponsibilities(goalIds: readonly string[], show?: { request: number; previous: DemandRecord['responsibility'] }): void {
   const goals = useAppStore.getState().demands
   for (const id of goalIds) {
     const goal = goals[id]
     if (goal && goal.status !== 'done' && goal.status !== 'cancelled' &&
-      (goal.delegations?.length || goal.dispatches?.some(item => item.execution === 'finite') || currentGoalConfirmationNotice(goal)))
+      (goal.delegations?.length || goal.dispatches?.some(item => item.execution === 'finite') || currentGoalConfirmationNotice(goal))) {
+      // Detail reads run independently of demand.show. Only a new full response
+      // applied to this Goal version can cover the same notification.
+      const pending = flights.get(id)
+      if (show && pending && pending.request > show.request) {
+        void pending.promise.then(() => refreshKnownGoalResponsibilities([id], show))
+        continue
+      }
+      const cut = goal.delegationReadCut
+      if (show && cut && cut.request > show.request && cut.goalUpdatedAt === goal.updatedAt &&
+        goal.responsibility && goal.responsibility !== show.previous) continue
       void refreshGoalDelegations(id)
+    }
   }
 }
