@@ -81,7 +81,15 @@ export interface AgentMuxRpcClient {
     options: AgentMuxRpcSubscriptionOptions<M>): Promise<AgentMuxRpcSubscription>
   dispose(): Promise<void>
 }
-export type AgentMuxRpcCallOptions = { signal?: AbortSignal; credentials?: AgentMuxRpcCredentials; runtimeFence?: AgentMuxRuntimeFence; forwarding?: RpcForwardingSource; traffic?: AgentMuxHostedRpcTraffic }
+export type AgentMuxRpcCallOptions = {
+  signal?: AbortSignal
+  credentials?: AgentMuxRpcCredentials
+  runtimeFence?: AgentMuxRuntimeFence
+  forwarding?: RpcForwardingSource
+  traffic?: AgentMuxHostedRpcTraffic
+  /** Local cleanup may use this client's connected finite Relay channels but must never dial. */
+  relayReuseOnly?: boolean
+}
 /** The original CLI caller claim and capability travel together; absence never repairs a partial claim. */
 export function agentMuxRpcEnvironmentCredentials(env: Readonly<Record<string, string | undefined>> = process.env): AgentMuxRpcCredentials | undefined {
   const agentSessionId = env.AGENTMUX_AGENT_SESSION_ID, capability = env.AGENTMUX_AGENT_CAPABILITY
@@ -545,7 +553,7 @@ class RpcClient implements AgentMuxRpcClient {
           } else if (route.endpoint.transport === 'relay' && !(options.forwarding ?? this.forwarding)) {
             route.relay ??= createAgentMuxRpcRelayClient({ offer: route.endpoint.offer, ...(this.relayKeyPair ? { keyPair: this.relayKeyPair } : {}) })
             armDeadline()
-            opening = route.relay.open(payload, receive, end, controller.signal, Boolean(handlers))
+            opening = route.relay.open(payload, receive, end, controller.signal, Boolean(handlers), options.relayReuseOnly)
           } else {
             if (route.endpoint.transport === 'unix') {
               // Forwarded requests use separate authenticated channels. Only

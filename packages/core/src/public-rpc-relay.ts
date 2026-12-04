@@ -9,7 +9,7 @@ export type AgentMuxRpcRelayOptions = { offer: ConnectionOffer; keyPair?: KeyPai
 export type AgentMuxRpcRelayReader = { dispose(): Promise<void>; readStreamingOwner?(runtimeId: string, signal: AbortSignal): Promise<unknown> }
 export type AgentMuxRpcRelayClient = {
   open(request: JSONRPCRequest, onFrame: (frame: unknown) => void, onEnd: (error?: Error) => void,
-    signal: AbortSignal, stream: boolean): Promise<AgentMuxRpcRelayReader>
+    signal: AbortSignal, stream: boolean, reuseOnly?: boolean): Promise<AgentMuxRpcRelayReader>
   dispose(): void
 }
 type Lease = {
@@ -29,13 +29,27 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
   const offer = parseConnectionOffer(options.offer)
   const carriers = new Set<Carrier>()
   let idle: Carrier | undefined, disposed = false
+  // Cleanup can share a busy finite channel after its exact reply. A stream,
+  // an opening socket or a newly dialled connection cannot serve as one.
+  const waiting = new Set<() => void>()
+  let busyFinite = 0
+  const wake = () => {
+    if (idle) waiting.values().next().value?.()
+    else if (disposed || !busyFinite) for (const resume of waiting) resume()
+  }
+  const detach = (carrier: Carrier) => {
+    const lease = carrier.lease
+    if (lease?.sent && !lease.stream) busyFinite--
+    delete carrier.lease
+    return lease
+  }
   const close = (carrier: Carrier, error?: Error) => {
     if (carrier.closed) return
     carrier.closed = true
     carriers.delete(carrier)
     if (idle === carrier) idle = undefined
-    const lease = carrier.lease
-    delete carrier.lease
+    const lease = detach(carrier)
+    wake()
     lease?.probe?.settle?.(undefined, error ?? cancelled())
     lease?.signal.removeEventListener('abort', lease.abort)
     carrier.channel?.close(1000, 'Reader released')
@@ -52,6 +66,7 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
       if (carrier.closed || !carrier.ready || !carrier.channel || !lease || lease.sent) return
       if (lease.signal.aborted) { close(carrier, cancelled()); return }
       lease.sent = true
+      if (!lease.stream) busyFinite++
       void carrier.channel.send(lease.encoded).catch(error => close(carrier, failure(error)))
     } }
     carriers.add(carrier)
@@ -122,10 +137,19 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
     return carrier
   }
   return {
-    async open(request, onFrame, onEnd, signal, stream) {
+    async open(request, onFrame, onEnd, signal, stream, reuseOnly) {
       if (disposed || signal.aborted) throw cancelled()
       const frame = encodeRpcFrame(request)
       const encoded = request.method === 'file.upload' ? frame.bytes : frame.text
+      while (reuseOnly && (stream || idle?.socket.readyState !== WebSocket.OPEN)) {
+        if (stream || !busyFinite) throw new AgentMuxError('The original Relay connection is unavailable. Cleanup is unconfirmed.', 'CONTROL_UNAVAILABLE')
+        await new Promise<void>(resolve => {
+          const resume = () => { waiting.delete(resume); signal.removeEventListener('abort', resume); resolve() }
+          waiting.add(resume)
+          signal.addEventListener('abort', resume, { once: true })
+        })
+        if (disposed || signal.aborted) { wake(); throw cancelled() }
+      }
       const carrier = !stream && idle ? idle : createCarrier()
       if (idle === carrier) idle = undefined
       const lease: Lease = { request, encoded, onFrame, onEnd, signal, stream, responseSeen: false, complete: false, sent: false, released: false,
@@ -168,8 +192,8 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
           signal.removeEventListener('abort', lease.abort)
           if (carrier.lease !== lease) return
           lease.probe?.settle?.(undefined, cancelled())
-          delete carrier.lease
-          if (!disposed && !stream && lease.complete && !carrier.closed && carrier.ready && carrier.socket.readyState === WebSocket.OPEN && !idle) idle = carrier
+          detach(carrier)
+          if (!disposed && !stream && lease.complete && !carrier.closed && carrier.ready && carrier.socket.readyState === WebSocket.OPEN && !idle) { idle = carrier; wake() }
           else close(carrier)
         }
       }
