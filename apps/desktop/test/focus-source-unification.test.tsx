@@ -1470,6 +1470,57 @@ it('the original Source input history is consumable by the actual public member 
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
 
+it('reconnects original reading after the previous reader was released without reusing its closed port', async () => {
+  const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, unobservedRun: true })
+  await vi.waitFor(async () => { await act(async () => {}); expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap) }, { timeout: 10000 })
+  const owner = originalSourceInputOwnerKey(f.d.owner.runtimeId, SID)
+  const stale: string[] = [], active: string[] = []
+  let release!: () => void, held = false, acquisitions = 0, disposed = 0
+  const pending = new Promise<void>(resolve => { release = resolve })
+  cleanup.push(release)
+  vi.mocked(api.spaceMounts.reading).mockImplementation(async (...args) => {
+    const surface = await f.main.api.reading(...args)
+    if (held) { acquisitions++; await pending }
+    const call = surface.call.bind(surface)
+    const signal = args[2]
+    signal?.addEventListener('abort', () => { disposed++ }, { once: true })
+    surface.call = (method, input, signalForRead) => {
+      if (method === 'conversationRead' || method === 'conversationWatch' || method === 'conversationChanges') {
+        if (signal?.aborted) stale.push(method)
+        else active.push(method)
+      }
+      return call(method, input, signalForRead)
+    }
+    return surface
+  })
+  await act(async () => {
+    useAppStore.getState().setAgentComposerDraft(owner, 'Unsent work')
+    useAppStore.getState().setViewMode(owner, 'activity', { focus: false })
+    cardWith('真正远端的独立任务').click()
+  })
+  const feed = () => dom.container.querySelector<HTMLElement>('.global-session-workspace .activity-feed')
+  await vi.waitFor(async () => { await act(async () => {}); expect(feed()?.textContent).toContain(foreignRecap) })
+  const body = feed()!
+  const prior = disposed
+  await act(async () => useAppStore.setState({ mainSurface: 'board' }))
+  expect(disposed).toBeGreaterThan(prior)
+  active.length = 0
+  held = true
+  await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
+  await vi.waitFor(async () => { await act(async () => {}); expect(acquisitions).toBeGreaterThan(0) })
+  expect(stale).toEqual([])
+  expect(feed()).toBe(body)
+  expect(body.textContent).toContain(foreignRecap)
+  expect(active).toEqual([])
+  await act(async () => release())
+  await vi.waitFor(async () => { await act(async () => {}); expect(active).toContain('conversationWatch') })
+  expect(stale).toEqual([])
+  expect(feed()).toBe(body)
+  expect(body.textContent).toContain(foreignRecap)
+  expect(dom.draft(owner)).toBe('Unsent work')
+  expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+})
+
 it('the original Source preview reads its own image without touching the same-SID local Session', async () => {
   const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, historyImage: true, unobservedRun: true })
   await f.settle(2)
