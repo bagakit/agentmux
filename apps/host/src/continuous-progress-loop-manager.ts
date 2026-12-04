@@ -1646,30 +1646,30 @@ export class ContinuousProgressLoopManager {
       const creationReceipt = (loop: ContinuousProgressLoop, operationId: string) =>
         canCreate && loop.creationRequestDigest && isOriginalProgressCreation(loop, target, operationId)
           ? { target, operationId, requestDigest: loop.creationRequestDigest } : undefined
-      let scope: import('@agentmux/core').AutomationAgentScope | undefined
-      try { scope = await this.automationAgents?.readScope(target) }
-      catch (error) {
-        // Live Agent scope cannot establish or erase a saved creation. Never expose the live record here.
-        if (!canCreate || !input.operationId || method !== 'agent.progress.list' && method !== 'agent.progress.create') throw error
-        const original = this.scheduler.findCreation(input.operationId)
-        if (!original || !creationReceipt(original, input.operationId)) throw error
-        const [saved] = await this.store.load([original.loopId])
-        context.signal?.throwIfAborted()
-        await context.assertCurrent?.()
-        const receipt = saved && creationReceipt(saved, input.operationId)
-        if (!receipt) throw error
-        if (method === 'agent.progress.list') return { loops: [], creationReceipt: receipt }
-        if (!progressCreationMatches(saved, input as import('@agentmux/core').AgentProgressParams['agent.progress.create'])) throw error
-        return { creationReceipt: receipt, diskDurability: 'confirmed' as const }
+      // If only live Agent lookup fails, an authorized original request can still confirm its creation.
+      // The failure must never qualify current controls, including after an earlier successful observation.
+      let unavailable: { error: unknown } | undefined
+      const readScope = async (expectedAgentId?: string) => {
+        try {
+          const current = await this.automationAgents?.readScope(target)
+          if (expectedAgentId && current?.agentId !== expectedAgentId)
+            throw new AgentMuxError('This Session no longer represents the Agent whose progress is being changed.', 'AGENT_IDENTITY_UNCONFIRMED')
+          return current
+        } catch (error) {
+          if (!canCreate || !input.operationId || method !== 'agent.progress.list' && method !== 'agent.progress.create') throw error
+          const original = this.scheduler.findCreation(input.operationId)
+          if (!original || !creationReceipt(original, input.operationId)) throw error
+          unavailable = { error }
+        }
       }
+      const scope = await readScope()
       const resultScope = scope ? { agentScope: scope } : {}
-      const matches = (loop: ContinuousProgressLoop) => !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' &&
+      const matches = (loop: ContinuousProgressLoop) => !unavailable && !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' &&
         matchesAutomationTarget(loop, target, scope)
       const assertCurrentScope = async () => {
         context.signal?.throwIfAborted()
         await context.assertCurrent?.()
-        if (scope && (await this.automationAgents?.readScope(target))?.agentId !== scope.agentId)
-          throw new AgentMuxError('This Session no longer represents the Agent whose progress is being changed.', 'AGENT_IDENTITY_UNCONFIRMED')
+        if (scope) await readScope(scope.agentId)
       }
       if (method === 'agent.progress.list') {
         const { operationId } = input as import('@agentmux/core').AgentProgressParams['agent.progress.list']
@@ -1684,9 +1684,10 @@ export class ContinuousProgressLoopManager {
         }
         const records = await this.store.load(ids, operationId)
         await assertCurrentScope()
-        const loops = records.filter(loop => current(loop) && (loop.creationOperationId === operationId || loop.lastMutation?.operationId === operationId))
+        const loops = unavailable ? [] : records.filter(loop => current(loop) && (loop.creationOperationId === operationId || loop.lastMutation?.operationId === operationId))
         const original = records.find(loop => !current(loop) && isOriginalProgressCreation(loop, target, operationId))
         const receipt = original && creationReceipt(original, operationId)
+        if (unavailable && !receipt) throw unavailable.error
         return { loops, ...(receipt && !loops.length ? {} : resultScope), ...(receipt ? { creationReceipt: receipt } : {}) }
       }
       await assertCurrentScope()
@@ -1713,6 +1714,7 @@ export class ContinuousProgressLoopManager {
       if (method === 'agent.progress.create') return this.activation(this.targetKey(target), async assertCurrent => {
         const p = input as import('@agentmux/core').AgentProgressParams['agent.progress.create']
         const original = this.scheduler.findCreation(p.operationId)
+        if (unavailable && !original) throw unavailable.error
         if (original) {
           if (!progressCreationMatches(original, p)) throw new AgentMuxError('The original progress creation belongs to another exact intent.', 'CONTROL_REQUEST_CONFLICT')
           if (!matches(original) || original.originalAutomationTarget || original.lastMutation || this.unconfirmedArrangementWrites.get(original.loopId)?.kind === 'transfer') {
@@ -1960,7 +1962,8 @@ export class ContinuousProgressLoopManager {
     const original = this.require(loopId)
     const safeToWait = original.status === 'active' && (original.moteWork || original.threadSpace || !original.pendingCompletion &&
       (original.managedSource || isAgentSchedule(original) && original.lastOutcome !== 'unknown'))
-    const status = safeToWait ? 'active' : (original.moteWork || original.threadSpace || original.taskSource?.kind === 'goal') && original.status === 'stopped' ? 'stopped' : 'paused'
+    const status = safeToWait ? 'active' : original.status === 'stopped' &&
+      (original.moteWork || original.threadSpace || original.taskSource?.kind === 'goal' || original.lastMutation?.action === 'stop') ? 'stopped' : 'paused'
     if (status === 'paused' && original.status === 'active') this.pauseWithReason(loopId, 'persistence-unconfirmed')
     this.patch(loopId, { status, lastDecision: `Loop persistence is unconfirmed. Manual input remains available. ${error instanceof Error ? error.message : String(error)}` })
     for (const listener of this.listeners) listener(this.require(loopId))

@@ -25,7 +25,7 @@ const schema = `CREATE TABLE arrangement_owner (slot INTEGER PRIMARY KEY CHECK(s
   ${mutationIndex};
   CREATE TABLE occurrence_edits (operation_id TEXT PRIMARY KEY, body TEXT NOT NULL)`
 const upsert = 'INSERT INTO arrangements (id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body'
-type SavedLoop = { id: string; body: string }
+type SavedLoop = { id: string; body: string; prepared: boolean }
 type ObservedSource = { digest: string | null; candidate?: string } | { database: string }
 const fileLocks = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
 const sourceConflict = () => new AgentMuxError('The original arrangement source changed. Keep the saved records and review the original storage.', 'SCHEDULE_STORAGE_SOURCE_CHANGED')
@@ -62,7 +62,22 @@ function transaction(db: DatabaseSync, write: () => void) {
 
 function writeLoops(db: DatabaseSync, records: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[] = []) {
   const put = db.prepare(upsert)
-  for (const { id, body } of records) put.run(id, body)
+  for (const { id, body, prepared } of records) {
+    // A late tick can carry a prepared snapshot after the settlement committed but lost its reply.
+    // Preserve only that exact receipt, alongside the tick's new outcome, in the same transaction.
+    if (prepared) {
+      const saved = db.prepare("SELECT json_extract(body, '$.lastMutation') AS mutation FROM arrangements WHERE id=?").get(id)
+      if (saved?.mutation) {
+        const mutation = JSON.parse(String(saved.mutation))
+        const next = JSON.parse(body)
+        if (isDeepStrictEqual(mutation, { ...next.lastMutation, phase: 'settled' })) {
+          put.run(id, JSON.stringify({ ...next, lastMutation: mutation }))
+          continue
+        }
+      }
+    }
+    put.run(id, body)
+  }
   if (edits.length) {
     const insert = db.prepare('INSERT INTO occurrence_edits VALUES (?, ?) ON CONFLICT(operation_id) DO NOTHING')
     for (const edit of edits) {
@@ -106,7 +121,9 @@ function verifyIdentity(db: DatabaseSync, expected: string | null): string {
 }
 
 function saveLoop(loop: ContinuousProgressLoop): SavedLoop {
-  return { id: loop.loopId, body: JSON.stringify(loop) }
+  const mutation = loop.lastMutation
+  return { id: loop.loopId, body: JSON.stringify(loop),
+    prepared: mutation?.action !== 'update' && mutation?.phase === 'prepared' && !!mutation.requestDigest }
 }
 
 /** The saved receipt qualifies a replay, including when a concurrent writer won the insert. */
@@ -217,10 +234,12 @@ export class ContinuousProgressLoopStore {
     try {
       this.verifyDatabase(db, identity)
       if (this.writer && !loopIds && !db.prepare("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='arrangement_mutation'").get()) {
-        const writer = this.openExistingWriter()
-        try {
+        const warn = (error: unknown) => process.emitWarning('The arrangement operation index is unavailable. Saved records remain readable. The Host will retry the index on restart. ' + String(error), { code: 'AUTOMATION_UNCONFIRMED' })
+        let writer: DatabaseSync | undefined
+        try { writer = this.openExistingWriter() } catch (error) { warn(error) }
+        if (writer) try {
           this.verifyDatabase(writer, identity)
-          writer.exec(mutationIndex)
+          try { writer.exec(mutationIndex) } catch (error) { warn(error) }
         } finally { writer.close() }
       }
       if (loopIds && operationId) {
