@@ -3,7 +3,7 @@ import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { desktopConversationDiagnostics } from '../lib/conversation-diagnostic-options'
-import { FOCUS_READING_BYTES as MAX_WINDOW_BYTES } from '../lib/focus-reading-budget'
+import { createFocusReadingBudget, EMPTY_READING_WINDOW, type FocusReadingWindow } from '../lib/focus-reading-budget'
 import { TextInput } from '@agentmux/client-ui/input'
 import { TIMELINE_MARKER_HEIGHT, TIMELINE_MARKER_SIZE } from '../lib/timeline-marker-layout'
 import { conversationItemRef, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
@@ -12,7 +12,7 @@ import { usePathDisplay } from '../hooks/usePathDisplay'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { describeConversationWindow, projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
-import { EMPTY_FOCUS_WORK_ITEMS, MAX_FOCUS_WORK_RECORDS, clipFocusWorkInterval, createFocusWorkSelector, mergeFocusWorkItems, projectFocusWorkHistory, type FocusWorkFacts, type FocusWorkInterval } from '../lib/focus-work-history'
+import { EMPTY_FOCUS_WORK_ITEMS, clipFocusWorkInterval, createFocusWorkSelector, mergeFocusWorkItems, projectFocusWorkHistory, type FocusWorkFacts, type FocusWorkInterval } from '../lib/focus-work-history'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentSessionHistoryPage, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentSessionControl, SessionHistoryReference } from '../../../shared/contracts'
@@ -159,9 +159,7 @@ type NativeWindow = {
   earlier?(): Promise<unknown>; newer?(): Promise<unknown>; refresh?(): Promise<void>
 }
 const EMPTY_NATIVE_WINDOW: NativeWindow = { scope: '', reference: undefined, page: null, timeline: undefined, messages: [], work: null, loading: false, error: null, capturedError: null, rotated: false, read: false }
-const EMPTY_READING_PARTITIONS: ReadonlyMap<string, NativeWindow> = new Map()
-type ReadingWindow = { partitions: ReadonlyMap<string, NativeWindow>; trimmed: boolean; nativeCount: number; capturedCount: number; workCount: number; sourceCount: number; readerCount: number; bytes: number }
-const EMPTY_READING_WINDOW: ReadingWindow = { partitions: EMPTY_READING_PARTITIONS, trimmed: false, nativeCount: 0, capturedCount: 0, workCount: 0, sourceCount: 0, readerCount: 0, bytes: 0 }
+type ReadingWindow = FocusReadingWindow<NativeWindow>
 
 /** Each admitted Context keeps one original public view. Inactive leaves park it without reads. */
 const FocusInputSource = memo(function FocusInputSource({ reference, port, runtimeId, presentationReference, scope, active, historical, pinned, onChange }: {
@@ -212,47 +210,11 @@ function useFocusInputWindow(control: SessionHistoryReference | undefined, port:
   const pin = useRef(pinnedScope); pin.current = pinnedScope
   const selected = useRef(scope); selected.current = scope
   const active = useRef(enabled); active.current = enabled
-  const sizes = useRef(new WeakMap<object, number>())
+  const [admitPartition] = useState(createFocusReadingBudget)
   const admit = useCallback((next: NativeWindow) => {
-    const partitions = new Map(windowRef.current.partitions)
-    // A reconnect can replace the port and Run together. Retire the prior
-    // reader by its original address, independently of transport lifetime.
-    if (next.port && next.reference && !partitions.has(next.scope)) {
-      for (const [key, part] of partitions) {
-        if (part.port && part.runtimeId === next.runtimeId && part.reference?.hostId === next.reference.hostId &&
-          part.reference.agentSessionId === next.reference.agentSessionId) partitions.delete(key)
-      }
-    }
-    partitions.delete(next.scope); partitions.set(next.scope, next)
-    const size = (object: object) => {
-      let bytes = sizes.current.get(object)
-      if (bytes === undefined) { bytes = new TextEncoder().encode(JSON.stringify(object)).byteLength; sizes.current.set(object, bytes) }
-      return bytes
-    }
-    const totals = () => {
-      let nativeCount = 0, capturedCount = 0, workCount = 0, bytes = 0, sourceCount = 0, readerCount = 0
-      for (const part of partitions.values()) {
-        if (part.reference && !part.work) readerCount++
-        if (part.frame) {
-          sourceCount++; bytes += size(part.frame)
-          for (const unit of part.frame.units) for (const record of unit.records) record.original.kind === 'native' ? nativeCount++ : capturedCount++
-        }
-        for (const item of part.work?.items ?? []) { workCount++; bytes += size(item); const identity = part.work?.identities?.get(item.id); if (identity) bytes += size(identity) }
-      }
-      return { nativeCount, capturedCount, workCount, bytes, sourceCount, readerCount }
-    }
-    let trimmed = windowRef.current.trimmed, count = totals()
-    const protectedFrame = (part: NativeWindow) => part.scope === selected.current || part.scope === pin.current
-    // An original frame is indivisible. Release older unselected frames first;
-    // the current frame obeys the backend's original record/body bound.
-    for (const [key, part] of partitions) {
-      if (count.bytes <= MAX_WINDOW_BYTES && count.readerCount <= 16 && count.workCount <= MAX_FOCUS_WORK_RECORDS) break
-      if (protectedFrame(part)) continue
-      partitions.delete(key); trimmed = true; count = totals()
-    }
-    const result = { partitions, trimmed, ...count }
+    const result = admitPartition(windowRef.current, next, selected.current, pin.current)
     windowRef.current = result; setWindow(result)
-  }, [])
+  }, [admitPartition])
   useEffect(() => {
     if (!enabled || !control || !port || windowRef.current.partitions.has(scope)) return
     admit({ ...EMPTY_NATIVE_WINDOW, reference: control, port, runtimeId, presentationReference, scope })
