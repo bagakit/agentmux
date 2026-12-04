@@ -1,3 +1,7 @@
+// @vitest-environment happy-dom
+import { resolve } from 'node:path'
+import { registerScreenshotShortcut } from '../src/main/screenshot-shortcut.js'
+import { SCREENSHOT_SHORTCUTS, screenshotShortcutAccelerator } from '../src/shared/screenshot-shortcut.js'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
@@ -191,6 +195,22 @@ const SCOPE_INTERROGATIONS = new Map<string, (ids: readonly string[]) => void>([
     }
   ],
   [
+    'system',
+    ids => {
+      const callbacks = new Map<string, () => void>()
+      const request = vi.fn()
+      const shortcuts = registerScreenshotShortcut({ platform: 'darwin', request,
+        shortcuts: { register(key, callback) { callbacks.set(key, callback); return true }, unregister(key) { callbacks.delete(key) } } })
+      expect(ids).toEqual(SCREENSHOT_SHORTCUTS.map(item => item.id))
+      for (const binding of SCREENSHOT_SHORTCUTS) {
+        callbacks.get(screenshotShortcutAccelerator(binding.chord))!()
+        expect(request).toHaveBeenLastCalledWith(binding.background, expect.anything())
+      }
+      shortcuts.dispose()
+      expect(callbacks.size).toBe(0)
+    }
+  ],
+  [
     'window',
     (ids) => {
       // 壳查一张 `Record<id, () => boolean>`，所以直接向那份 map 要 handler。
@@ -358,7 +378,7 @@ describe('每个 scope 的壳都真的把匹配出的 id 变成动作', () => {
     // 实参必须就是 `terminalKeyEventHandler(...)` 这一次调用本身，不是一个内联的箭头函数、
     // 也不是别处的变量。判定与吞键的每一行都在 lib 里，于是每一行都在测试射程内。
     const relative = 'components/TerminalView.tsx'
-    const text = readFileSync(new URL(`../src/renderer/src/${relative}`, import.meta.url), 'utf8')
+    const text = readFileSync(resolve(__dirname, '../src/renderer/src', relative), 'utf8')
     const source = ts.createSourceFile(relative, text, ts.ScriptTarget.Latest, true)
 
     /** 从 terminal-shortcuts 模块具名 import 进来的名字。 */
