@@ -175,6 +175,20 @@ it('does not poll or retry the same failed identity on unrelated rerenders', asy
   expect(bridge.activatePresentation).not.toHaveBeenCalled()
 })
 
+it('workface exit keeps a failed registration recoverable at a new host without retrying focus ring changes', async () => {
+  bridge.registerPresentation.mockRejectedValueOnce(new Error('Original stage unavailable'))
+  await render()
+  await render({ presentation: { ...presentation, yieldToFocusRing: true } })
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
+  expect(container.textContent).toContain('Original stage unavailable')
+  await render({ blocked: true, presentation: { ...presentation, stageHostId: 'other-stage-host' } })
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
+  await render({ blocked: false })
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(2)
+  expect(bridge.activatePresentation).toHaveBeenCalledExactlyOnceWith('actual-lease', { kind: 'select', focus: 'preserve' })
+  expect(container.textContent).not.toContain('Original stage unavailable')
+})
+
 it('allows an explicit connection retry without reopening the page or taking focus', async () => {
   bridge.registerPresentation.mockRejectedValueOnce(new Error('Unknown browser: browser-one'))
   await render()
@@ -219,9 +233,9 @@ it('does not clear a failure from a separate input authority when registration s
   expect(container.querySelector('.browser-presentation-notice .service-disclosure__actions > .small-button')?.textContent).toBe('Retry preview')
 })
 
-it('delays initial input ownership until the existing registered Stage has actual positive geometry', async () => {
+it('leaves a covered cold page unregistered until the Stage has actual positive geometry', async () => {
   await render({ blocked: true })
-  expect(bridge.registerPresentation.mock.calls[0]![0].geometry).toEqual({ visible: false })
+  expect(bridge.registerPresentation).not.toHaveBeenCalled()
   expect(bridge.activatePresentation).not.toHaveBeenCalled()
   expect(bridge.armPresentationCapture).not.toHaveBeenCalled()
   await render({ blocked: false, navigationId: 'first-visible-navigation' })
@@ -310,7 +324,7 @@ it('retries only the current live preview on an explicit action and clears failu
   await act(async () => retry.click())
   expect(capture).toHaveBeenCalledTimes(2)
   expect(bridge.armPresentationCapture).toHaveBeenCalledTimes(2)
-  expect(bridge.ackPresentationCapture.mock.calls.map(([, receipt]) => receipt.outcome)).toEqual(['failed', 'ready'])
+  expect(bridge.ackPresentationCapture.mock.calls.map(([, receipt]) => receipt.outcome)).toEqual(['failed', 'ready', 'presented'])
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
   expect(bridge.activatePresentation).toHaveBeenCalledTimes(1)
   expect(container.querySelector('[role="status"]')).toBeNull()
@@ -377,7 +391,7 @@ it('stops only its acquired stream when ready acknowledgement completes after ow
 it('registers the original presentation while unrelated document resources are still loading', async () => {
   vi.spyOn(document, 'readyState', 'get').mockReturnValue('loading')
   await render({ navigationId: 'same-original-navigation' }, false)
-  expect(bridge.registerPresentation).toHaveBeenCalledTimes(0)
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
   expect(container.querySelector('[data-original-content]')).not.toBeNull()
   await hostTask()
   expect(document.readyState).toBe('loading')
@@ -386,19 +400,21 @@ it('registers the original presentation while unrelated document resources are s
   expect(props.navigationId).toBe('same-original-navigation')
 })
 
-it('also yields one task for a completed hidden document without waiting for a frame', async () => {
+it('measures a connected Stage without waiting for a frame in a background document', async () => {
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
   await render({ navigationId: 'warm-original-navigation' }, false)
-  expect(bridge.registerPresentation).toHaveBeenCalledTimes(0)
+  expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
   await hostTask()
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
   expect(bridge.armPresentationCapture).toHaveBeenCalledTimes(1)
 })
 
 it('cancels the scheduled host attachment task on Stage unmount', async () => {
+  stageWidth = 0
   await render({}, false)
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(0)
   await act(async () => root.unmount())
+  stageWidth = 640
   root = createRoot(container)
   expect(vi.getTimerCount()).toBe(0)
   await hostTask()
@@ -408,6 +424,7 @@ it('cancels the scheduled host attachment task on Stage unmount', async () => {
 
 it('reads latest geometry and input intent when document readiness crosses an update', async () => {
   vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive')
+  stageWidth = 0
   await render({ inputSelected: false, navigationId: 'same-original-navigation' }, false)
   stageWidth = 440
   await render({ inputSelected: true }, false)
