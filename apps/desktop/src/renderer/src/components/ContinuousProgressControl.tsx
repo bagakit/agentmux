@@ -2,7 +2,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { continuousProgressRequestDigest, isAgentSchedule, type ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
+import { continuousProgressRequestDigest, isAgentSchedule, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { ContinuousProgressPanel } from './ContinuousProgressPanel'
@@ -21,11 +21,9 @@ export type ContinuousProgressSession = Pick<Extract<SessionSnapshot, { kind: 'a
   status: Pick<SessionSnapshot['status'], 'state'>
 }
 function recordedProgressRequest(request: ProgressRequest, loop: ContinuousProgressLoop | undefined): boolean {
-  if (!loop || ['hostId', 'agentSessionId', 'providerId', 'workspacePath'].some(key =>
-    loop[key as keyof typeof request.input.target] !== request.input.target[key as keyof typeof request.input.target])) return false
-  return request.kind === 'create' ? loop.creationOperationId === request.input.operationId && loop.intervalMs === request.input.intervalMs &&
-    loop.prompt === request.input.prompt && loop.inputEpoch === request.input.inputEpoch && JSON.stringify(loop.taskSource) === JSON.stringify(request.input.taskSource)
-    : loop.loopId === request.input.loopId && loop.lastMutation?.operationId === request.input.operationId && loop.lastMutation.action === request.input.action &&
+  if (!loop) return false
+  if (request.kind === 'create') return progressCreationMatches(loop, request.input)
+  return sameContinuousProgressTarget(loop, request.input.target) && loop.loopId === request.input.loopId && loop.lastMutation?.operationId === request.input.operationId && loop.lastMutation.action === request.input.action &&
       loop.lastMutation.expectedRevision === (request.input.expectedLoop.revision ?? 0) && loop.lastMutation.requestDigest === continuousProgressRequestDigest(request.input) && loop.lastMutation.phase === 'settled'
 }
 
@@ -194,13 +192,14 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     }
     const result = await run(() => request.kind === 'create' ? progressApi.create(request.input) : progressApi.action(request.input.target,
       request.input.loopId, request.input.action, request.input.expectedLoop, request.input.operationId))
-    if (result && recordedProgressRequest(request, result)) {
+    const confirmed = recordedProgressRequest(request, result)
+    if (confirmed) {
       useLauncherState.getState().clearProgressRequest(draftKey, request.input.operationId)
       try { await checkpointLauncherState() }
       catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
     }
     else if (result && current.current === captured) setSaveNotice('The original action is recorded but its result remains unconfirmed. Check its original operation; no action was repeated.')
-    return result && recordedProgressRequest(request, result) ? result : undefined
+    return confirmed ? result : undefined
   }
   async function returnToEditing() {
     const request = useLauncherState.getState().drafts[draftKey]?.progressRequest
@@ -221,8 +220,7 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
       if (current.current !== captured || useLauncherState.getState().drafts[draftKey]?.progressRequest?.input.operationId !== request.input.operationId) return
       const found = records.find(value => request.kind === 'create' ? value.creationOperationId === request.input.operationId : value.loopId === request.input.loopId)
       const currentLoop = latest.find(value => request.kind === 'create' ? value.creationOperationId === request.input.operationId : value.loopId === request.input.loopId)
-      const sameTarget = currentLoop && ['hostId', 'agentSessionId', 'providerId', 'workspacePath'].every(key =>
-        currentLoop[key as keyof typeof target] === request.input.target[key as keyof typeof target])
+      const sameTarget = currentLoop && sameContinuousProgressTarget(currentLoop, request.input.target)
       const confirmed = recordedProgressRequest(request, found)
       updates.current++; setLoops(latest.filter(value => !isAgentSchedule(value))); setObservedTarget(target)
       if (confirmed) {
