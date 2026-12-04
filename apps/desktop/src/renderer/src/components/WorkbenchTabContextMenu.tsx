@@ -189,7 +189,7 @@ export function WorkbenchTabContextMenu(props: TabMenuProps) {
   }, [props.hidden])
   return (
     <ContextMenu.Root open={props.open} onOpenChange={props.onOpenChange}>
-      <ContextMenu.Trigger asChild onKeyDown={event => {
+      <ContextMenu.Trigger asChild disabled={props.hidden} onKeyDown={event => {
         if (event.target !== event.currentTarget || !opensContextMenuFromKeyboard(event)) return
         event.preventDefault()
         const node = event.currentTarget
