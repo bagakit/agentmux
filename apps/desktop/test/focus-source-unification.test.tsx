@@ -2517,3 +2517,74 @@ it.each(['ready', 'pending', 'rejected'])('releases the last visible recap carri
   })
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
+
+it.each([['locations', 2], ['locations', 320], ['history', 320]] as const)('pauses only the hidden recap on the %s search segment (%i messages)', async (segment, count) => {
+  const f = await fixture({ foreign: true })
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const reading = vi.mocked(api.spaceMounts.reading)
+  reading.mockImplementation(async (...args) => {
+    const surface = await f.main.api.reading(...args)
+    vi.spyOn(surface, 'call')
+    return surface
+  })
+  await f.settle(2)
+  const name = '真正远端的独立任务'
+  const card = () => cardWith(name)
+  const summary = () => card().querySelector('.focus-context__recap')?.textContent
+  await vi.waitFor(() => expect(summary()).toContain(foreignRecap))
+  const surface: Awaited<ReturnType<typeof api.spaceMounts.reading>> = await reading.mock.results[0]!.value
+  const calls = vi.mocked(surface.call)
+  const reads = () => calls.mock.calls.filter(([method]) => method === 'conversationRead').length
+  const observations = () => calls.mock.calls.filter(([method]) => method === 'conversationWatch').length
+  expect(observations()).toBe(1)
+  const first = await watches.mock.results[0]!.value
+  const owner = originalSourceInputOwnerKey(f.d.owner.runtimeId, SID)
+  await act(async () => {
+    useAppStore.getState().setAgentComposerDraft(owner, 'Unsent input')
+    useAppStore.getState().setViewMode(owner, 'activity', { focus: false })
+    card().click()
+  })
+  const feed = () => dom.container.querySelector<HTMLElement>('.global-session-workspace .activity-feed')
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(feed()?.textContent).toContain(foreignRecap)
+  }, { timeout: 6000 })
+  await query(name)
+  const select = (tab: string) => act(async () => dom.container.querySelector<HTMLButtonElement>('[data-focus-search-segment="' + tab + '"]')!.click())
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(summary()).toContain(foreignRecap)
+  })
+  const original = card(), body = feed()!
+  const board = original.closest<HTMLElement>('.global-board-columns')!
+  expect(board.hidden).toBe(false)
+  // Activity also opens observations on the same original. Compare the settled
+  // count and use its live feed as the receipt that the new messages arrived.
+  const initial = observations()
+  expect(first.closed.aborted).toBe(false)
+  expect(reads()).toBeGreaterThan(0)
+  await select(segment)
+  expect(board.hidden).toBe(true)
+  expect(card()).toBe(original)
+  await vi.waitFor(() => expect(first.closed.aborted).toBe(true))
+  const before = reads()
+  await appendFollowingMessages(f, count)
+  const latest = 'Following message ' + (count - 1)
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(feed()?.textContent).toContain(latest)
+  }, { timeout: 6000 })
+  expect(reads()).toBe(before)
+  expect(observations()).toBe(initial)
+  await select('contexts')
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(summary()).toContain(latest)
+    expect(observations()).toBe(initial + 1)
+  }, { timeout: 6000 })
+  expect(board.hidden).toBe(false)
+  expect(card().dataset.sessionId).toBe(original.dataset.sessionId)
+  expect(feed()).toBe(body)
+  expect(dom.draft(owner)).toBe('Unsent input')
+  expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
+}, 20000)
