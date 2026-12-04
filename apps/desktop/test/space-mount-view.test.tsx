@@ -13,7 +13,7 @@ import { dispatchWorkbenchCommand } from '../src/renderer/src/lib/workbench-shor
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { spaceMountKey, type SpaceMountRecord } from '../src/shared/space-mount'
 import { originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from '../src/renderer/src/lib/original-space-navigation'
-import { mountedAgentOpenInput, mountedAgentOpenKey, type MountedAgentOpenInput } from '../src/renderer/src/lib/space-mount-launch'
+import { mountedAgentOpenInput, mountedAgentOpenKey, mountedOperationKey, type MountedAgentOpenInput } from '../src/renderer/src/lib/space-mount-launch'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { spaceMountFixture } from './helpers/space-mount-fixture'
@@ -642,11 +642,11 @@ it.each(['source','slot'] as const)('a pending original open cannot swallow an e
     const button = originalLaunchButton(); expect(button.disabled, dom.container.textContent ?? '').toBe(false)
     await act(async () => button.click())
   }
-  const firstProjectedSlot = await prepare(f.target, firstSlot); await start(); await vi.waitFor(() => expect(requests).toHaveLength(1))
-  const first = requests[0]!, firstKey = mountedAgentOpenKey(f.target, firstProjectedSlot)
+  await prepare(f.target, firstSlot); await start(); await vi.waitFor(() => expect(requests).toHaveLength(1))
+  const first = requests[0]!, firstKey = mountedOperationKey(f.target, first.request.operationId!)
   expect(first.request.content).toMatchObject({ prompt: 'Second exact task' })
-  const secondProjectedSlot = await prepare(secondTarget, secondSlot); await start(); await vi.waitFor(() => expect(requests).toHaveLength(2))
-  expect(mountedAgentOpenKey(secondTarget, secondProjectedSlot)).not.toBe(firstKey)
+  await prepare(secondTarget, secondSlot); await start(); await vi.waitFor(() => expect(requests).toHaveLength(2))
+  expect(mountedOperationKey(secondTarget, requests[1]!.request.operationId!)).not.toBe(firstKey)
   expect(requests[1]).toMatchObject({ hostId: secondTarget.hostId, reference: secondTarget.reference, request: { destination: { spaceId: secondTarget.reference.spaceId, zoneId: secondTarget.zoneId } } })
   expect(requests[1]!.request.operationId).not.toBe(first.request.operationId)
   await act(async () => failOriginal(Error('First original open reply lost')))

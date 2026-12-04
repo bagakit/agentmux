@@ -12,8 +12,8 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { useAppStore } from '../src/renderer/src/store'
 import * as storeModule from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
-import { mountedAgentOpenInput, mountedAgentOpenKey } from '../src/renderer/src/lib/space-mount-launch'
-import { projectedLaunchFailure } from '../src/renderer/src/lib/source-launcher-request'
+import { mountedAgentOpenInput, mountedAgentOpenKey, mountedOperationKey } from '../src/renderer/src/lib/space-mount-launch'
+import { ordinarySourceLauncherRequests, projectedLaunchFailure } from '../src/renderer/src/lib/source-launcher-request'
 import { originalSourceLauncherRegionId, originalSourceLauncherTabId, originalSourceRegionProjectionId } from '../src/renderer/src/lib/original-space-navigation'
 import { mountedRegistrationKey, type MountedSpaceRegion } from '../src/renderer/src/lib/space-mount-view'
 import { api } from '../src/renderer/src/lib/api'
@@ -239,7 +239,7 @@ it('a failed optional command probe keeps launch and original error details sepa
   expect(f.opens).toHaveLength(1)
   expect(dom.draft('original-slot')).toBe('  original task\n')
   const original = f.opens[0]!
-  expect(dom.container.textContent).toContain('is still selected. Choose another Agent')
+  expect(dom.container.textContent).toContain('Launch new task uses runtime-D original')
   await act(async () => {
     useAppStore.getState().setAgentComposerDraft('original-slot', 'A different task')
     useLauncherState.getState().setSourceExecution('region:original-slot', { ...f.source, executorId: 'codex' })
@@ -250,7 +250,7 @@ it('a failed optional command probe keeps launch and original error details sepa
   await vi.waitFor(() => expect(f.opens).toHaveLength(2))
   expect(f.opens[1]!.operationId).not.toEqual(original.operationId)
   expect(f.opens[1]!.content).toMatchObject({ executorId: 'codex', prompt: 'A different task' })
-  const oldSlot = mountedAgentOpenKey(f.source.target, { kind: 'region', tabId: 'original-tab', regionId: 'original-slot' })
+  const oldSlot = mountedOperationKey(f.source.target, f.opens[0]!.operationId!)
   expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, oldSlot)?.request).toEqual(original)
   await act(async () => button('Continue original task').click())
   await vi.waitFor(() => expect(f.opens).toHaveLength(3))
@@ -281,7 +281,17 @@ it.each([0, 1000])('only the exact failed Tab can read a launch failure among %i
       return Reflect.get(object, property, receiver)
     }, ownKeys() { throw Error('Do not enumerate unrelated private drafts') } })
     expect(projectedLaunchFailure(inputs, target, member)).toEqual(failure)
-    expect(reads).toHaveLength(slot.kind === 'region' ? 1 : 2)
+    expect(reads).toHaveLength(slot.kind === 'region' ? 2 : 3)
+    const addressed = mountedOperationKey(target, operationId)
+    const original = data[key]
+    const exact = new Proxy({ [addressed]: original }, {
+      get(object, property, receiver) {
+        expect(property).toBe(addressed)
+        return Reflect.get(object, property, receiver)
+      },
+      ownKeys() { throw Error('History lookups must remain targeted') }
+    })
+    expect(projectedLaunchFailure(exact, target, member)).toEqual(failure)
     expect(projectedLaunchFailure(inputs, { ...target, hostId: 'other' }, member)).toBeUndefined()
     expect(projectedLaunchFailure(inputs, target, { ...member, reference: { ...reference, runtimeId: 'other' } })).toBeUndefined()
     expect(projectedLaunchFailure(inputs, target, { ...member, region: { ...member.region, creationOperationId: 'other' } })).toBeUndefined()
@@ -370,7 +380,7 @@ it('real ordinary Launcher uses selected D declarations and the complete Source 
     { agentTarget: f.source.agentTarget, executorId: 'same-executor', refresh: true } ])
   expect(f.detect).not.toHaveBeenCalled(); expect(f.route.native).not.toHaveBeenCalled(); expect(f.route.creation).not.toHaveBeenCalled()
   await act(async () => button('Launch').click()); await vi.waitFor(() => expect(f.opens).toHaveLength(1))
-  const key = mountedAgentOpenKey(f.source.target, { kind: 'region', tabId: 'original-tab', regionId: 'original-slot' })
+  const key = mountedOperationKey(f.source.target, f.opens[0]!.operationId!)
   const retained = mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)!
   expect(retained.request).toEqual(f.opens[0]); expect(retained.origin?.names).toEqual({ agentName: 'Agent name', tabName: 'Tab name' })
   expect(f.opens[0]).toMatchObject({ content: { kind: 'new-agent', executorId: 'same-executor', agentTarget: f.source.agentTarget,
@@ -382,7 +392,7 @@ it('real ordinary Launcher uses selected D declarations and the complete Source 
   const status = dom.container.querySelector('[aria-label="Original launch status"]')!
   expect(status.querySelector('.source-launch-feedback__actions button')?.textContent).toBe('Check original status')
   expect(status.textContent).toContain('Continuing can send the saved original input.')
-  expect(button('Launch new task').disabled).toBe(true)
+  expect(button('Launch new task').disabled).toBe(false)
   await act(async () => button('Check original status').click())
   await vi.waitFor(() => expect(f.methods.some(call => call.method === 'space.inspect')).toBe(true)); expect(f.opens).toHaveLength(1)
   f.unsupported()
@@ -500,7 +510,12 @@ it('a failed original private checkpoint retains the complete unsent Source requ
   const f = await routedLauncher()
   f.checkpoint.mockRejectedValueOnce(Error('Private original user document was not acknowledged.'))
   await act(async () => button('Launch').click())
-  const key = mountedAgentOpenKey(f.source.target, { kind: 'region', tabId: 'original-tab', regionId: 'original-slot' })
+  const pending = await vi.waitFor(() => {
+    const [input] = ordinarySourceLauncherRequests(useAppStore.getState().mountedSpaceInputs, 'region:original-slot')
+    expect(input).toBeDefined()
+    return input!
+  })
+  const key = mountedOperationKey(f.source.target, pending.request.operationId)
   await vi.waitFor(() => expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)?.submitted).toBe(false))
   const original = mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)!
   expect(original.issue).toContain('not sent')
@@ -542,7 +557,12 @@ it('a known unsupported Source is explained before a new Launch and leaves the o
 it('checking the same original Source operation updates the visible outcome while its old unknown receipt and draft remain retained', async () => {
   const f = await routedLauncher()
   await act(async () => button('Launch').click()); await vi.waitFor(() => expect(f.opens).toHaveLength(1))
-  const key = mountedAgentOpenKey(f.source.target, { kind: 'region', tabId: 'original-tab', regionId: 'original-slot' })
+  const pending = await vi.waitFor(() => {
+    const [input] = ordinarySourceLauncherRequests(useAppStore.getState().mountedSpaceInputs, 'region:original-slot')
+    expect(input).toBeDefined()
+    return input!
+  })
+  const key = mountedOperationKey(f.source.target, pending.request.operationId)
   await vi.waitFor(() => expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)?.receipt).toBeDefined())
   const original = mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)!
   f.inspect({ ...original.receipt!, outcome: 'opened' })
@@ -629,4 +649,28 @@ it.each([0, 256])('checks only the selected Outpost from Quick with %i unrelated
   expect(button('Open in Launcher').disabled).toBe(false)
   expect(reads.mock.calls.map(([method]) => method)).not.toContain('register')
   expect(route.creation).not.toHaveBeenCalled()
+})
+
+it('independent submissions survive multiple failures and restored private input without replaying another request', async () => {
+  const f = await routedLauncher(undefined, true, undefined, false, { launchFailure: true })
+  const retained = () => ordinarySourceLauncherRequests(useAppStore.getState().mountedSpaceInputs, 'region:original-slot')
+  for (const draft of ['first', 'second', 'third']) {
+    await act(async () => useAppStore.getState().setAgentComposerDraft('original-slot', draft))
+    const before = f.opens.length, launch = button(before ? 'Launch new task' : 'Launch')
+    expect(launch.disabled).toBe(false)
+    await act(async () => { launch.click(); launch.click() })
+    await vi.waitFor(() => expect(retained()[before]?.receipt?.issues[0]?.code).toBe('AGENT_NOT_FOUND'))
+    expect(f.opens).toHaveLength(before + 1)
+    expect(f.opens[before]!.content).toMatchObject({ prompt: draft })
+  }
+  expect(new Set(f.opens.map(r => r.operationId)).size).toBe(3)
+  const serialized = JSON.stringify(useAppStore.getState().mountedSpaceInputs)
+  await act(async () => useAppStore.setState({ mountedSpaceInputs: JSON.parse(serialized) }))
+  expect(retained().map(item => item.request)).toEqual(f.opens)
+  const second = dom.container.querySelectorAll('.source-launch-feedback')[1]!
+  await act(async () => Array.from(second.querySelectorAll('button')).find(item => item.textContent === 'Continue original task')!.click())
+  await vi.waitFor(() => expect(f.opens).toHaveLength(4))
+  expect(f.opens[3]).toEqual(f.opens[1])
+  expect(retained()).toHaveLength(3)
+  expect(dom.draft('original-slot')).toBe('third')
 })

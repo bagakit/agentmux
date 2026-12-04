@@ -23,7 +23,7 @@ import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
-import { mountedAgentOpenInput, mountedAgentOpenKey } from '../src/renderer/src/lib/space-mount-launch'
+import { ordinarySourceLauncherRequests } from '../src/renderer/src/lib/source-launcher-request'
 import { api } from '../src/renderer/src/lib/api'
 import * as storeModule from '../src/renderer/src/store'
 import { useAppStore } from '../src/renderer/src/store'
@@ -96,6 +96,9 @@ test('a saved source route reaches original Host admission from the real Launche
     spatialAgentControl: createHostSpatialAgentControl({ configurationPath: join(root, 'unused-executor-config.json'), spatial, runtime: () => runtime }),
     hostedRuntime: () => ({ call: async () => ({ owner }), assertFence: () => {}, subscribe: async () => { throw Error('No general Host subscription is needed.') } }) as never
   })
+  const [configured] = (await route.original.client.listHostExecutors({ executorId: 'same-executor' })).executors
+  await route.original.client.configureHostExecutor({ executorId: configured!.executorId, expectedRevision: configured!.configRevision,
+    config: { label: configured!.label, providerId: configured!.providerId, command: process.execPath, args: [], env: {}, injectAgentMuxGuide: false } })
   const before = await route.b.rpc.call('route.inspect', {})
   const saved = await route.b.rpc.call('route.configure', { expectedRevision: before.revision, operationId: 'save-source-launch-route', configuration: {
     routes: [{ id: 'collision', route: route.route }], grants: [route.grant('source-viewer', route.a.identity, route.b.identity,
@@ -119,7 +122,8 @@ test('a saved source route reaches original Host admission from the real Launche
   })
   const originalProject = { ...project, kind: 'folder' as const, hostId: target.hostId }
   const tab = createWorkbenchTab('ordinary-source-route-launcher', { kind: 'launcher', regionId: 'ordinary-source-route-region', workspaceId: project.id })
-  const slot = { kind: 'region' as const, tabId: tab.id, regionId: 'ordinary-source-route-region' }, key = mountedAgentOpenKey(target, slot)
+  const slot = { kind: 'region' as const, tabId: tab.id, regionId: 'ordinary-source-route-region' }
+  const readSubmission = () => ordinarySourceLauncherRequests(useAppStore.getState().mountedSpaceInputs, 'region:' + slot.regionId)[0]
   const checkpoint = vi.spyOn(storeModule, 'checkpointMountedSpaceInputs').mockResolvedValue(undefined)
   useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, { id: target.hostId, kind: 'ssh', hostname: 'private-source.invalid', label: 'Project B' }], workspaces: [originalProject] },
     mountedSpaceInputs: {}, mountedSpaceObservations: {}, tabs: { [tab.id]: tab }, layouts: { [project.id]: createWorkspaceLayout('original-route-group', [tab.id]) }, activeWorkspaceId: project.id,
@@ -140,7 +144,7 @@ test('a saved source route reaches original Host admission from the real Launche
   await act(async () => routeOption.click())
   await act(async () => Array.from(arrangement.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Apply')!.click())
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelector('[aria-label="Agent location"]')?.textContent, document.body.textContent ?? '').toContain('collision') })
-  checkpoint.mockImplementation(async () => { expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)?.submitted).toBe(true) })
+  checkpoint.mockImplementation(async () => { expect(readSubmission()?.submitted).toBe(true) })
   await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelector('[data-executor-id="same-executor"]')?.textContent).toContain('runtime-D original') })
   await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-executor-id="same-executor"]')!.click())
   const prompt = dom.container.querySelector<HTMLElement & { editor: Editor }>('.launcher-composer .tiptap')!
@@ -149,8 +153,8 @@ test('a saved source route reaches original Host admission from the real Launche
   await vi.waitFor(async () => { await act(async () => {}); expect(start.disabled, dom.container.textContent ?? '').toBe(false) })
   await act(async () => start.click())
   await vi.waitFor(() => expect(bindings.create, dom.container.textContent ?? '').toHaveBeenCalledOnce())
-  await vi.waitFor(() => expect(mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)?.receipt?.outcome).toBe('partial'))
-  const original = mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, key)!
+  await vi.waitFor(() => expect(readSubmission()?.receipt?.outcome).toBe('partial'))
+  const original = readSubmission()!
   const state = (await spatial.read())!, admitted = spatialAgentOpenRecord(state.graph, original.request.operationId!)!
   expect(admitted).toMatchObject({ agentSessionId: 'original-target-session', requestId: original.request.operationId,
     placement: { runtimeId: owner.runtimeId, hostId: 'local', workspacePath: '/source/project', workspaceId: project.id },

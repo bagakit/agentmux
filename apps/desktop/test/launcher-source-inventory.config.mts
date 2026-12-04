@@ -10,7 +10,7 @@ const owners = {
   'skip-check': ['hooks/useSourceLauncher.ts', 'read(declaration.executorId, controller.signal, true)', 'read(declaration.executorId, controller.signal)'],
   'allow-missing': ['hooks/useSourceLauncher.ts', "selected.availability !== 'missing' && ", ''],
   'hide-command': ['components/SourceLauncherRequest.tsx', "cause?.code === 'AGENT_NOT_FOUND'", 'false'],
-  'trap-other-agent': ['components/NewTabSurface.tsx', 'const alternate = originalFailed &&', 'const alternate = false && originalFailed &&']
+  'trap-other-agent': ['lib/space-mount-launch.ts', 'return object(previous) && previous.request === input.request ? slotKey : key', 'return slotKey']
 } as const
 const replacement = mutation && Object.hasOwn(owners, mutation) ? owners[mutation as keyof typeof owners] : undefined
 const owner = 'apps/desktop/src/renderer/src/' + (replacement?.[0] ?? 'components/NewTabSurface.tsx')

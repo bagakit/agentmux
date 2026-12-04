@@ -13,7 +13,7 @@ import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
-import { mountedAgentOpenInput, mountedAgentOpenKey, type MountedAgentOpenInput } from '../src/renderer/src/lib/space-mount-launch'
+import { mountedAgentOpenInput, mountedAgentOpenKey, retainedOperationKey, type MountedAgentOpenInput } from '../src/renderer/src/lib/space-mount-launch'
 import { sourceCoordinatorInput, sourceCoordinatorInputKey, type SourceCoordinatorInput } from '../src/renderer/src/lib/source-coordinator-input'
 import { applyOriginalLaunchNames, originalLaunchName, type LaunchNameOwner } from '../src/renderer/src/lib/original-launch-names'
 import { sendSourceLauncherRequest } from '../src/renderer/src/lib/source-launcher-request'
@@ -52,7 +52,7 @@ async function fixture() {
   return { ...f, ...transport, sameLocal, session, admitted, source, input, report, call, native, subject }
 }
 function sourceOwner(input: MountedAgentOpenInput): LaunchNameOwner { return { kind: 'source', input } }
-function retained(f: Awaited<ReturnType<typeof fixture>>) { return mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, mountedAgentOpenKey(f.input.target, f.input.slot))! }
+function retained(f: Awaited<ReturnType<typeof fixture>>) { return mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, retainedOperationKey(useAppStore.getState().mountedSpaceInputs, f.input))! }
 async function renderNames(owner: LaunchNameOwner) {
   const container = document.createElement('div'); document.body.append(container); const root = createClientUiRoot(container)
   await act(async () => root.render(createElement(OriginalLaunchNames, { owner })))

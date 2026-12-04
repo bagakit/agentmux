@@ -15,7 +15,7 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { sendSourceLauncherRequest } from '../src/renderer/src/lib/source-launcher-request'
-import { mountedAgentOpenKey, mountedAgentOpenInput, type MountedAgentOpenInput } from '../src/renderer/src/lib/space-mount-launch'
+import { mountedOperationKey, mountedAgentOpenInput, type MountedAgentOpenInput } from '../src/renderer/src/lib/space-mount-launch'
 import { sourceCoordinatorInputKey, sourceCoordinatorInput, type SourceCoordinatorInput } from '../src/renderer/src/lib/source-coordinator-input'
 import { originalLaunchName, type LaunchNameOwner } from '../src/renderer/src/lib/original-launch-names'
 import { SourceLauncherRequest } from '../src/renderer/src/components/SourceLauncherRequest'
@@ -60,7 +60,7 @@ it('after a lost Source C reply, readonly Check provides the exact locator for e
     return await f.api.call(method, input, signal)
   })
   await expect(sendSourceLauncherRequest(original)).rejects.toThrow('reply lost')
-  const get = () => mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, mountedAgentOpenKey(original.target, original.slot))!, pending = get(), draft = useAppStore.getState().launcherNameDrafts
+  const get = () => mountedAgentOpenInput(useAppStore.getState().mountedSpaceInputs, mountedOperationKey(original.target, original.request.operationId))!, pending = get(), draft = useAppStore.getState().launcherNameDrafts
   const continuation = vi.fn(), container = await mount(createElement(SourceLauncherRequest, { input: pending, busy: false, active: true, onContinue: continuation }))
   await act(async () => button(container, 'Check original status')!.click())
   await vi.waitFor(() => expect(container.querySelector('.source-launch-feedback__status strong')?.textContent).toBe('Agent created'))
