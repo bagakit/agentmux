@@ -267,7 +267,9 @@ it('manages ordinary Progress by its Agent before the successor runs a tick', as
     const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: f.root }
     const current = { ...target, agentSessionId: 'successor' }
     const create = { target, intervalMs: 60_000, prompt: 'Original instructions', operationId: 'start-an-agent-loop' }
-    const { loop } = await rpc.call('agent.progress.create', create)
+    const created = await rpc.call('agent.progress.create', create)
+    if (!('loop' in created)) throw Error('Expected a new loop')
+    const { loop } = created
     const agentId = loop.targetAgentId!
     const successor = (await f.store.readMetadata('successor'))!
     const creationOperationId = 'progress-agent-successor'

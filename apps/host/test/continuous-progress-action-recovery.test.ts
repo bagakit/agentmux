@@ -4,9 +4,14 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { type AgentMuxRpcCallContext, type ContinuousProgressLoop, observeAgent } from '@agentmux/core'
+import { type AgentProgressResults, type AgentMuxRpcCallContext, type ContinuousProgressLoop, observeAgent } from '@agentmux/core'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
+
+function newLoop(result: AgentProgressResults['agent.progress.create']) {
+  if (!('loop' in result)) throw Error('Expected the new progress loop')
+  return result.loop
+}
 
 const writeFailure = vi.hoisted(() => ({ path: '', phase: undefined as 'before-replace' | 'after-replace' | undefined }))
 vi.mock('node:fs/promises', async actual => {
@@ -130,9 +135,11 @@ it('stored creation evidence cannot replace the current live state after a later
   const manager = new ContinuousProgressLoopManager(store, async () => 'skipped', () => 100, async () => ({ inputOccupied: false }) as never)
   cleanup.push(() => manager.stop()); await manager.start()
   const target = { hostId: 'local', agentSessionId: 'original-agent', providerId: 'fixture', workspacePath: root }
-  const created = await manager.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Keep original work', operationId: 'original-create-operation' }, person)
+  const created = newLoop(await manager.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Keep original work', operationId: 'original-create-operation' }, person))
   const save = vi.spyOn(store, 'save').mockRejectedValue(new Error('Private pause save failure'))
-  await expect(manager.callProgress('agent.progress.action', { target, loopId: created.loop.loopId, expectedLoop: created.loop, action: 'pause', operationId: 'original-pause-operation' }, person)).rejects.toThrow('Private pause save failure')
+  const pause = () => manager.callProgress('agent.progress.action', { target, loopId: created.loopId, expectedLoop: created, action: 'pause', operationId: 'original-pause-operation' }, person)
+  await expect(pause()).rejects.toThrow('Private pause save failure')
+  await expect(pause()).rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
   const stored = await manager.callProgress('agent.progress.list', { target, operationId: 'original-create-operation' }, person)
   const live = await manager.callProgress('agent.progress.list', { target }, person)
   expect(stored.loops[0]).toMatchObject({ status: 'active', creationOperationId: 'original-create-operation' })
@@ -148,8 +155,8 @@ it.each(['pause', 'stop'] as const)('the original %s action commits its state an
   const manager = new ContinuousProgressLoopManager(store, async () => 'skipped', () => 100, async () => ({ inputOccupied: false }) as never)
   cleanup.push(() => manager.stop()); await manager.start()
   const target = { hostId: 'local', agentSessionId: 'original-agent', providerId: 'fixture', workspacePath: root }
-  const created = await manager.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Keep original work', operationId: 'original-create-operation' }, person)
-  const save = vi.spyOn(store, 'save'), request = { target, loopId: created.loop.loopId, expectedLoop: created.loop, action, operationId: 'original-state-operation' }
+  const created = newLoop(await manager.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Keep original work', operationId: 'original-create-operation' }, person))
+  const save = vi.spyOn(store, 'save'), request = { target, loopId: created.loopId, expectedLoop: created, action, operationId: 'original-state-operation' }
   await manager.callProgress('agent.progress.action', request, person)
   expect(save).toHaveBeenCalledTimes(1)
   expect(save.mock.calls[0]![0][0]).toMatchObject({ status: action === 'pause' ? 'paused' : 'stopped', lastMutation: { operationId: request.operationId, action, phase: 'settled' } })
@@ -202,9 +209,9 @@ it('an action identity includes its exact loop and expected revision rather than
     cleanup.push(() => manager.stop()); return manager
   }
   const writer = create(), target = { hostId: 'local', agentSessionId: 'original-agent', providerId: 'fixture', workspacePath: root }
-  const first = (await writer.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Original work', operationId: 'first-create' }, person)).loop
+  const first = newLoop(await writer.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Original work', operationId: 'first-create' }, person))
   const otherTarget = { ...target, agentSessionId: 'other-original-agent' }
-  const other = (await writer.callProgress('agent.progress.create', { target: otherTarget, intervalMs: 60_000, prompt: 'Other explicit work', operationId: 'second-create' }, person)).loop
+  const other = newLoop(await writer.callProgress('agent.progress.create', { target: otherTarget, intervalMs: 60_000, prompt: 'Other explicit work', operationId: 'second-create' }, person))
   const original = { target, loopId: first.loopId, expectedLoop: first, action: 'pause' as const, operationId: 'original-X' }
   await writer.callProgress('agent.progress.action', original, person)
   await writer.callProgress('agent.progress.action', { target, loopId: first.loopId, expectedLoop: writer.list(target)[0]!, action: 'resume', operationId: 'later-Y' }, person)
@@ -250,7 +257,7 @@ it('an update identity includes the expected revision and keeps old full request
   const manager = new ContinuousProgressLoopManager(store, async () => 'skipped', () => 100, async () => ({ inputOccupied: false }) as never)
   cleanup.push(() => manager.stop())
   const target = { hostId: 'local', agentSessionId: 'original-agent', providerId: 'fixture', workspacePath: root }
-  const original = (await manager.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Original work', operationId: 'create' }, person)).loop
+  const original = newLoop(await manager.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Original work', operationId: 'create' }, person))
   const first = { target, loopId: original.loopId, expectedLoop: original, intervalMs: 60_000, prompt: 'First value', operationId: 'update-X' }
   const one = await manager.callProgress('agent.progress.update', first, person)
   await expect(manager.callProgress('agent.progress.update', { ...first, prompt: 'Different payload for the same full identity' }, person)).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })

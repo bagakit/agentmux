@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { readFile } from "node:fs/promises"
+import type { AgentProgressResults } from "../src/agent-progress.js"
+import { ContinuousProgressLoopStore } from "../../../apps/host/src/continuous-progress-loop-store.js"
 import { join } from "node:path"
 import type { SpaceMemberRoute } from "../src/space-member.js"
 import { createSpaceMemberProgressFixture } from "./helpers/space-member-progress-fixture.js"
@@ -16,14 +17,15 @@ it.each([false, true])('the explicit original Session progress uses its durable 
   const call = async (method: 'agent.progress.create' | 'agent.progress.action' | 'agent.progress.list', params: object, target = selected.target) =>
     await f.rpc.call('space.member.call', { target: target as unknown as SpaceMemberRoute, call: { method, params } } as never)
   const input = { target: selected.inputTarget, intervalMs: 60_000, prompt: 'Original explicit progress', operationId: 'original-explicit-progress' }
-  const created = await call('agent.progress.create', input) as { loop: { loopId: string }; diskDurability: string }
+  const created = await call('agent.progress.create', input) as AgentProgressResults['agent.progress.create']
+  if (!('loop' in created)) throw Error('Expected the new progress loop')
   expect(created).toMatchObject({ diskDurability: 'confirmed', loop: { agentSessionId: 'recipient', workspacePath: selected.owner.root, status: 'active', creationOperationId: input.operationId } })
   const original = (await selected.owner.store.readMetadata('recipient'))!
   await selected.owner.store.compareAndSwap(original, { ...original, run: { runId: 'later-original-run' }, updatedAt: original.updatedAt + 1 })
   await selected.owner.inner.registry.refresh('recipient', { runId: 'later-original-run' })
   const paused = await call('agent.progress.action', { target: selected.inputTarget, loopId: created.loop.loopId, expectedLoop: created.loop, action: 'pause', operationId: 'pause-original-progress' })
   expect(paused).toMatchObject({ diskDurability: 'confirmed', loop: { status: 'paused', loopId: created.loop.loopId } })
-  expect(JSON.parse(await readFile(join(selected.owner.root, 'loops.json'), 'utf8'))).toMatchObject([{ status: 'paused', loopId: created.loop.loopId }])
+  expect(await new ContinuousProgressLoopStore(join(selected.owner.root, 'loops.json')).load([created.loop.loopId])).toMatchObject([{ status: 'paused', loopId: created.loop.loopId }])
   expect(f.tick).not.toHaveBeenCalled()
   expect(selected.owner.inner.kernel.input).not.toHaveBeenCalled(); expect(selected.owner.inner.kernel.stop).not.toHaveBeenCalled()
 })
