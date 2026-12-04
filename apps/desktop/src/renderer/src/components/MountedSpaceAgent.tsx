@@ -139,7 +139,11 @@ export function SpaceMemberWorkface({
     void api.spaceMounts.reading(readingTarget, event => {
       if (controller.signal.aborted) return
       if (event.type === 'conversation') conversations.get(event.readerId)?.(event.observation)
-      else if (event.type === 'error' || event.type === 'observation-error') issue(event.error.message)
+      else if (event.type === 'error' && event.error.code === 'RUNTIME_OWNER_MISMATCH') {
+        // Main retired this exact carrier. Keep the frame and reacquire the same admission when visible.
+        releaseReading.current?.()
+        retryReading(value => value + 1)
+      } else if (event.type === 'error' || event.type === 'observation-error') issue(event.error.message)
     }, controller.signal).then(surface => {
       if (controller.signal.aborted) { void surface.dispose(); return }
       acquired = surface
