@@ -81,7 +81,8 @@ type ContextPreparation = {
   range: ChannelQuoteRange; gaps: ChannelTranscriptQuote['gaps']; quote?: ChannelTranscriptQuote
 }
 type IngressRejoinRecord = { actor: RoomBindingCallContext['actor']; action: ConnectionIngressRejoinAction; preparationRevision?: number }
-type IngressWork = { promise?: Promise<ConnectionIngressInspection>; observer?: {
+type RetryDelay = { failures: number; nextAt: number; refusal?: AgentMuxError }
+type IngressWork = { capture?: Promise<ConnectionIngressMessage>; promise?: Promise<ConnectionIngressInspection>; observer?: {
   observationId: string; abort: AbortController; snapshot?: () => ChannelTranscriptQuote
 } }
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -89,7 +90,12 @@ const intakeRows = 'SELECT sequence,connection_id,ingress_id,record_json FROM co
 const unroutedGroup = `json_extract(record_json,'$.conversationKind')='group' AND json_extract(record_json,'$.state')='refused'
   AND json_extract(record_json,'$.code')='INGRESS_BINDING_UNAVAILABLE'
   AND json_extract(record_json,'$.group.target') IS NULL AND json_extract(record_json,'$.group.mote') IS NULL`
-const unfinishedIntake = "(json_extract(record_json,'$.state')='received' OR (COALESCE(json_extract(record_json,'$.code'),'')!='INGRESS_CONTENT_UNSUPPORTED' AND json_extract(record_json,'$.group.target.agentSessionId') IS NOT NULL AND json_extract(record_json,'$.group.recorded') IS NULL AND COALESCE(json_extract(record_json,'$.group.recording.state'),'')!='refused'))"
+const unfinishedMessage = `(json_extract(record_json,'$.state')='received' OR (
+  json_extract(record_json,'$.group.target.agentSessionId') IS NOT NULL AND json_extract(record_json,'$.group.mote') IS NULL
+  AND COALESCE(json_extract(record_json,'$.code'),'')!='INGRESS_CONTENT_UNSUPPORTED'
+  AND (json_extract(record_json,'$.group.recording.state')='unavailable' OR
+    (json_extract(record_json,'$.group.recorded') IS NULL AND json_extract(record_json,'$.group.recording.state') IS NULL))))`
+const unfinishedAction = "json_extract(record_json,'$.state')='received'"
 const recoveryOperationId = (ref: import('@agentmux/core').AgentInputWaitRef) => createHash('sha256')
   .update(JSON.stringify(['connector-input', ref.key, ref.waitGeneration])).digest('hex')
 function fail(code: string): never { throw new AgentMuxError('This external intake cannot use the original target or authority. Existing Agents and inputs are retained.', code) }
@@ -126,7 +132,10 @@ export class DurableIngressHost implements ConnectionIngressPort {
   private readonly database
   private readonly authenticators: Map<string, IngressAuthenticator>
   private readonly pending = new Map<string, IngressWork>()
-  private readonly recoveryDelay = new Map<string, { failures: number; nextAt: number; refusal?: AgentMuxError }>()
+  private readonly recoveryDelay = new Map<string, RetryDelay>()
+  private readonly recording = new Map<string, Promise<ConnectionIngressMessage>>()
+  private indexedRecovery = false
+  private readonly recordingDelay = new Map<string, RetryDelay>()
   private contextPositions: IngressContextPositions | undefined
   private readonly historyAbort = new AbortController()
   constructor(private readonly options: DurableIngressOptions) {
@@ -159,8 +168,15 @@ export class DurableIngressHost implements ConnectionIngressPort {
       }
       this.database.exec(`CREATE UNIQUE INDEX IF NOT EXISTS connection_ingress_action_sequence ON connection_ingress_event(intake_sequence) WHERE record_json IS NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS connection_ingress_action_identity ON connection_ingress_event(ingress_id) WHERE record_json IS NOT NULL; CREATE INDEX IF NOT EXISTS connection_ingress_action_connection ON connection_ingress_event(connection_id,intake_sequence) WHERE record_json IS NOT NULL; CREATE INDEX IF NOT EXISTS connection_ingress_message_connection ON connection_ingress_message(connection_id,sequence); CREATE INDEX IF NOT EXISTS connection_ingress_message_audience ON connection_ingress_message(domain,app_id,json_extract(record_json,'$.externalConversationId'),sequence); CREATE INDEX IF NOT EXISTS connection_ingress_event_audience ON connection_ingress_event(domain,app_id,json_extract(record_json,'$.externalConversationId'),intake_sequence) WHERE record_json IS NOT NULL;`)
       this.database.exec("CREATE INDEX IF NOT EXISTS connection_ingress_action_input_operation ON connection_ingress_event(json_extract(record_json,'$.input.operationId')) WHERE record_json IS NOT NULL AND json_extract(record_json,'$.input.operationId') IS NOT NULL")
-      this.database.exec(`CREATE INDEX IF NOT EXISTS connection_ingress_unfinished_message ON connection_ingress_message(connection_id,sequence) WHERE ${unfinishedIntake}; CREATE INDEX IF NOT EXISTS connection_ingress_unfinished_action ON connection_ingress_event(connection_id,intake_sequence) WHERE record_json IS NOT NULL AND ${unfinishedIntake};`)
     })
+    // Derived partial indexes only. A failed rebuild must leave the prior storage and live intake usable.
+    try {
+      this.transaction(() => this.database.exec(`
+        CREATE INDEX IF NOT EXISTS connection_ingress_pending_group_or_message ON connection_ingress_message(connection_id,sequence) WHERE ${unfinishedMessage};
+        CREATE INDEX IF NOT EXISTS connection_ingress_unfinished_action ON connection_ingress_event(connection_id,intake_sequence) WHERE record_json IS NOT NULL AND ${unfinishedAction};
+        DROP INDEX IF EXISTS connection_ingress_unfinished_message;`))
+      this.indexedRecovery = true
+    } catch { /* Keep the same cursor but bound the physical page before testing eligibility. */ }
     try { this.contextPositions = new IngressContextPositions(this.database) }
     catch { /* Each original preparation exposes this metadata observation gap. */ }
   }
@@ -320,6 +336,28 @@ export class DurableIngressHost implements ConnectionIngressPort {
       return { message, authority: ['INGRESS_SERVICE_UNCONFIRMED', 'INGRESS_STORAGE_UNCONFIRMED'].includes(code) ? 'unavailable' : 'refused', code }
     }
   }
+  // The original capture remains valid, but it cannot certify metadata from a
+  // later claim/refusal. Persist that gap with the transition, before awaiting Core.
+  private finishIntake(record: ConnectionIngressMessage) {
+    const group = record.group
+    return this.write(group?.recorded && !group.recording
+      ? { ...record, group: { ...group, recording: { state: 'unavailable' as const, code: 'EXTERNAL_RECORD_UNAVAILABLE' } } }
+      : record)
+  }
+  private recordingFailure(record: ConnectionIngressMessage, error: unknown) {
+    const code = error instanceof AgentMuxError ? error.code : 'EXTERNAL_RECORD_UNAVAILABLE'
+    const state = !record.group?.recorded && code === 'INGRESS_BINDING_UNAVAILABLE' ? 'refused' as const : 'unavailable' as const
+    const recording = { state, code }
+    if (state === 'unavailable') this.backOff(record.ingressId, this.recordingDelay.get(record.ingressId), this.recordingDelay)
+    else this.recordingDelay.delete(record.ingressId)
+    if (isDeepStrictEqual(record.group?.recording, recording)) return record
+    return this.transaction(() => {
+      const current = this.read(record.ingressId)
+      if (!current || current.kind === 'action' || !current.group || !equal(current.group.target, record.group?.target)) fail('INGRESS_EVENT_CONFLICT')
+      if (!isDeepStrictEqual(current.group.recorded, record.group?.recorded) || isDeepStrictEqual(current.group.recording, recording)) return current
+      return this.write({ ...current, group: { ...current.group, recording } })
+    })
+  }
   private async recordGroup(record: ConnectionIngressMessage): Promise<ConnectionIngressMessage> {
     const target = record.group?.target
     if (!target) return record
@@ -333,8 +371,35 @@ export class DurableIngressHost implements ConnectionIngressPort {
       if (!current || current.kind === 'action' || !current.group || !equal(current.group.target, target)) fail('INGRESS_AUTHORITY_REVISED')
       if (!current.group.recording && isDeepStrictEqual(current.group.recorded, receipt)) return current
       const { recording: _recording, ...group } = current.group
-      return this.write({ ...current, group: { ...group, recorded: receipt } })
+      const updated = { ...current, group: { ...group, recorded: receipt } }
+      // The claim can advance while the original capture is in flight.
+      return current.state === record.state && current.code === record.code ? this.write(updated) : this.finishIntake(updated)
     })
+  }
+  private captureGroup(record: ConnectionIngressMessage) {
+    const active = this.recording.get(record.ingressId)
+    if (active) return active
+    const task = this.recordGroup(record).then(updated => {
+      this.recordingDelay.delete(record.ingressId)
+      return updated
+    }, error => {
+      try { return this.recordingFailure(record, error) }
+      catch {
+        const recording = { state: 'unavailable' as const, code: error instanceof AgentMuxError ? error.code : 'EXTERNAL_RECORD_UNAVAILABLE' }
+        return { ...record, group: { ...record.group!, recording } }
+      }
+    }).finally(() => this.recording.delete(record.ingressId))
+    this.recording.set(record.ingressId, task)
+    return task
+  }
+  /** The receiver may owe only a recording, even during an independent input backoff. */
+  repairRecording(ingressId: string): void {
+    const record = this.readMessage(ingressId)
+    if (record?.group?.target && !record.group.mote && record.group.recording?.state !== 'refused' &&
+      (!record.group.recorded || record.group.recording) && record.code !== 'INGRESS_CONTENT_UNSUPPORTED') void this.captureGroup(record)
+  }
+  inputRecoveryDue(ingressId: string): boolean {
+    return (this.recoveryDelay.get(ingressId)?.nextAt ?? 0) <= Date.now()
   }
   private binding(record: ConnectionIngressMessage): RoomBinding | null {
     if (record.conversationKind === 'group') return record.group?.target ? this.options.bindings.readExact(record.group.target.bindingId, record.group.target.bindingRevision) : null
@@ -567,25 +632,31 @@ export class DurableIngressHost implements ConnectionIngressPort {
     }
     if (active) return await active.promise!
     const entry: IngressWork = {}
-    const work = this.deliver(ingressId, receiverSignal, custodyOnly, entry).then(async result => {
-      try {
-        const record = this.read(ingressId)
-        if (record && record.kind !== 'action' && record.group?.recorded) await this.recordGroup(record)
-      } catch (error) {
-        const recording = { state: 'unavailable' as const, code: error instanceof AgentMuxError ? error.code : 'EXTERNAL_RECORD_UNAVAILABLE' }
-        try {
-          this.transaction(() => {
-            const current = this.read(ingressId)
-            if (current && current.kind !== 'action' && current.group) this.write({ ...current, group: { ...current.group, recording } })
-          })
-        } catch { /* The returned original inspection retains this failed observation when storage cannot. */ }
-        if (result.ingress && result.ingress.kind !== 'action' && result.ingress.group) return { ...result, ingress: { ...result.ingress, group: { ...result.ingress.group, recording } } }
-      }
-      return result
-    }).finally(() => { if (this.pending.get(ingressId) === entry) this.pending.delete(ingressId) })
+    // Only input work belongs to pending. Even a hung capture must not hold
+    // the next custody or wake attempt behind an unrelated observation.
+    const work = this.deliver(ingressId, receiverSignal, custodyOnly, entry)
+      .finally(() => { if (this.pending.get(ingressId) === entry) this.pending.delete(ingressId) })
     entry.promise = work
     this.pending.set(ingressId, entry)
-    return await work
+    const result = await work, record = result.ingress
+    if (!record || record.kind === 'action' || !record.group?.target || record.group.mote ||
+      record.code === 'INGRESS_CONTENT_UNSUPPORTED' || record.group.recording?.state === 'refused') return result
+    const complete = async () => {
+      let current = record
+      if (entry.capture) {
+        const initial = await entry.capture
+        if (!initial.group?.recorded) return { ...record, group: initial.group! }
+        current = this.readMessage(ingressId) ?? record
+      }
+      if (current.group?.recorded && !current.group.recording ||
+        receiverSignal && (this.recordingDelay.get(ingressId)?.nextAt ?? 0) > Date.now()) return current
+      return await this.captureGroup(current)
+    }
+    if (custodyOnly || receiverSignal) {
+      void complete().catch(() => { /* The original durable work remains pending. */ })
+      return result
+    }
+    return { ...result, ingress: await complete() }
   }
   private async deliver(ingressId: string, receiverSignal?: AbortSignal, custodyOnly = false, work?: IngressWork): Promise<ConnectionIngressInspection> {
     let intake = this.read(ingressId)
@@ -597,17 +668,10 @@ export class DurableIngressHost implements ConnectionIngressPort {
       try { const original = this.authorize(intake); this.options.queryReceived(original.binding, intake) }
       catch { /* This optional feedback cannot decide or block original input; deliver records its own authority result below. */ }
     }
-    if (intake.conversationKind === 'group' && intake.code !== 'INGRESS_CONTENT_UNSUPPORTED' && intake.group?.target && !intake.group.mote && !intake.group.recorded && intake.group.recording?.state !== 'refused') {
-      try { intake = await this.recordGroup(intake) }
-      catch (error) {
-        const code = error instanceof AgentMuxError ? error.code : 'EXTERNAL_RECORD_UNAVAILABLE'
-        intake = this.transaction(() => {
-          const current = this.read(ingressId)!
-          if (current.kind === 'action' || !current.group) fail('INGRESS_EVENT_CONFLICT')
-          return this.write({ ...current, group: { ...current.group, recording: { state: code === 'INGRESS_BINDING_UNAVAILABLE' ? 'refused' : 'unavailable', code } } })
-        })
-      }
-    }
+    if (work && intake.state === 'received' && intake.group?.target && !intake.group.mote && !intake.group.recorded &&
+      !intake.group.recording && intake.code !== 'INGRESS_CONTENT_UNSUPPORTED') work.capture = this.captureGroup(intake)
+    if (intake.state === 'claimed' && intake.group?.recording && this.database.prepare('SELECT input_settled FROM connection_ingress_message WHERE ingress_id=?').get(ingressId)?.input_settled)
+      return await this.inspect({ ingressId })
     if (intake.state !== 'received') return intake.state === 'claimed'
       ? custodyOnly ? await this.ensureOriginalInput(intake) : await this.continueInput(ingressId, receiverSignal)
       : await this.inspect({ ingressId })
@@ -634,7 +698,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
         throw error
       }
       if (preparation.state === 'refused') {
-        this.transaction(() => { const current = this.read(ingressId)!; if (current.kind !== 'action' && current.state === 'received') this.write({ ...current, state: 'refused', code: preparation.code }) })
+        this.transaction(() => { const current = this.read(ingressId)!; if (current.kind !== 'action' && current.state === 'received') this.finishIntake({ ...current, state: 'refused', code: preparation.code }) })
         return await this.inspect({ ingressId })
       }
       intake = this.transaction(() => {
@@ -669,7 +733,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
     catch (error) {
       if (error instanceof AgentMuxError && ['INGRESS_SERVICE_DISABLED', 'INGRESS_SERVICE_UNCONFIRMED'].includes(error.code)) return await this.inspect({ ingressId })
       if (!(error instanceof AgentMuxError) || error.code === 'INGRESS_STORAGE_UNCONFIRMED') throw error
-      this.transaction(() => { const current = this.read(ingressId)!; if (current.kind !== 'action' && current.state === 'received') this.write({ ...current, state: 'refused', code: error.code }) })
+      this.transaction(() => { const current = this.read(ingressId)!; if (current.kind !== 'action' && current.state === 'received') this.finishIntake({ ...current, state: 'refused', code: error.code }) })
       return await this.inspect({ ingressId })
     }
     this.options.queryReceived?.(original.binding, record)
@@ -709,7 +773,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
       const target = this.newInputTarget(current, original.binding)
       const frozen = { hostId: original.binding.executionHostId, agentSessionId: original.binding.agentSessionId, expectedRun: expectedRun!, operationId: mintObjectId(), messageId: mintObjectId(), createdAt: Date.now(), author: original.author, channelProfile, ...(channelQuote ? { channelQuote, ...(contextSource ? { contextSource } : {}), ...(contextObservation ? { contextObservation } : {}) } : {}), admissionIntent: { ...target, expectedRun } }
       this.authorize(current, frozen)
-      const next = this.write({ ...current, state: 'claimed', input: frozen })
+      const next = this.finishIntake({ ...current, state: 'claimed', input: frozen })
       this.contextPositions?.claimed(next)
       const preparation = this.readPreparation(ingressId)
       if (preparation?.quote) {
@@ -821,12 +885,15 @@ export class DurableIngressHost implements ConnectionIngressPort {
   private async continueInput(ingressId: string, signal?: AbortSignal): Promise<ConnectionIngressInspection> {
     const original = await this.inspect({ ingressId }), record = original.ingress, receipt = original.inputReceipt
     // Only an exact original receipt grants continuation; silence or an absent reply never does.
-    if (!record || record.kind === 'action' || !record.input || receipt?.control.state === 'stopped-before-dispatch') return original
-    // An unavailable observation is not Core's confirmed absence; it stays unknown and never re-ensures.
-    if (!receipt && original.observation !== 'observed') return original
-    // A scan/ensure is not an explicit successor or reenable action.
-    if (receipt && receipt.status !== 'waiting' && receipt.status !== 'unknown') return original
+    if (!record || record.kind === 'action' || !record.input) return original
     const delay = this.recoveryDelay.get(ingressId)
+    // Unavailable is not confirmed absence. Only an explicit Core action can
+    // advance a stopped or not-applied generation; revisit it without replay.
+    if (!receipt && original.observation !== 'observed' || receipt?.control.state === 'stopped-before-dispatch' || receipt?.status === 'not-applied') {
+      if (!delay || delay.nextAt <= Date.now()) this.backOff(ingressId, delay)
+      return original
+    }
+    if (receipt && receipt.status !== 'waiting' && receipt.status !== 'unknown') return original
     if (delay && delay.nextAt > Date.now() || signal?.aborted) {
       // Core's stated refusal of this exact operation stays the outcome while its bounded retry waits.
       if (!receipt && delay?.refusal && !signal?.aborted) throw delay.refusal
@@ -851,9 +918,9 @@ export class DurableIngressHost implements ConnectionIngressPort {
     }
     return await this.inspect({ ingressId })
   }
-  private backOff(ingressId: string, delay: { failures: number } | undefined): { failures: number; nextAt: number; refusal?: AgentMuxError } {
+  private backOff(ingressId: string, delay: RetryDelay | undefined, retries = this.recoveryDelay): RetryDelay {
     const failures = Math.min((delay?.failures ?? 0) + 1, 5), next = { failures, nextAt: Date.now() + Math.min(60_000, 5_000 * 2 ** (failures - 1)) }
-    this.recoveryDelay.set(ingressId, next)
+    retries.set(ingressId, next)
     return next
   }
   private async dispatchAction(original: ConnectionIngressAction): Promise<ConnectionIngressInspection> {
@@ -1228,21 +1295,44 @@ export class DurableIngressHost implements ConnectionIngressPort {
     })
   }
   /** Private recovery reader: unfinished observation or unclaimed input, bounded to this connection. */
-  received(connectionId: string, afterIngressId?: string, limit = 25): { ingressIds: string[]; nextAfterIngressId: string | null } {
+  received(connectionId: string, afterIngressId?: string, limit = 25): { ingressIds: string[]; recordingIds?: string[]; nextAfterIngressId: string | null } {
     return this.safe(() => {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) fail('INVALID_CONNECTION_INGRESS')
       const after = afterIngressId ? this.database.prepare(`SELECT sequence FROM (${intakeRows}) WHERE connection_id=? AND ingress_id=?`).get(connectionId, afterIngressId) : undefined
       if (afterIngressId && !after) fail('INGRESS_CURSOR_MISMATCH')
-      const rows = this.database.prepare(`SELECT ingress_id,sequence FROM (${intakeRows}) WHERE connection_id=? AND ${unfinishedIntake} AND sequence>? ORDER BY sequence LIMIT ?`)
+      // Without the partial index, project eligibility only on a bounded range
+      // of the connection index. Never filter an unbounded history before LIMIT.
+      const rows = this.database.prepare(`SELECT ingress_id,sequence,received,eligible FROM (
+        SELECT ingress_id,sequence,connection_id,json_extract(record_json,'$.state')='received' AS received,
+          ${this.indexedRecovery ? '1' : 'CASE WHEN ' + unfinishedMessage + ' THEN 1 ELSE 0 END'} AS eligible FROM connection_ingress_message ${this.indexedRecovery ? 'WHERE ' + unfinishedMessage : ''}
+        UNION ALL SELECT ingress_id,intake_sequence AS sequence,connection_id,${this.indexedRecovery ? '1' : unfinishedAction},0 FROM connection_ingress_event
+          WHERE record_json IS NOT NULL ${this.indexedRecovery ? 'AND ' + unfinishedAction : ''}
+      ) WHERE connection_id=? AND sequence>? ORDER BY sequence LIMIT ?`)
         .all(connectionId, Number(after?.sequence ?? 0), limit + 1)
       const claimed = this.database.prepare("SELECT ingress_id,sequence FROM connection_ingress_message WHERE connection_id=? AND input_settled=0 AND json_extract(record_json,'$.state')='claimed' AND sequence>? ORDER BY sequence LIMIT ?")
         .all(connectionId, Number(after?.sequence ?? 0), limit + 1)
-      const candidates = [...rows.map(row => ({ ingressId: String(row.ingress_id), sequence: Number(row.sequence) })),
-        ...claimed.map(row => ({ ingressId: String(row.ingress_id), sequence: Number(row.sequence) })),
-        ...this.permissions.recoveryCandidates(connectionId, Number(after?.sequence ?? 0), limit + 1)]
-      const ordered = [...new Map(candidates.map(row => [row.ingressId, row])).values()].sort((a, b) => a.sequence - b.sequence)
-      const ingressIds = ordered.slice(0, limit).map(row => row.ingressId)
-      return { ingressIds, nextAfterIngressId: ordered.length > ingressIds.length ? ingressIds.at(-1)! : null }
+      // Cursor over all candidates, even when a whole page is sleeping. Recording
+      // and delivery have independent deadlines and either can wake the original.
+      const candidates = new Map<string, number>(), input = new Set<string>(), recording = new Set<string>()
+      for (const row of rows) {
+        const id = String(row.ingress_id)
+        candidates.set(id, Number(row.sequence))
+        if (row.received) input.add(id)
+        else if (row.eligible && !this.recording.has(id) && (this.recordingDelay.get(id)?.nextAt ?? 0) <= Date.now()) recording.add(id)
+      }
+      for (const row of claimed) {
+        const id = String(row.ingress_id)
+        candidates.set(id, Number(row.sequence))
+        if (this.inputRecoveryDue(id)) input.add(id)
+      }
+      for (const row of this.permissions.recoveryCandidates(connectionId, Number(after?.sequence ?? 0), limit + 1)) {
+        candidates.set(row.ingressId, row.sequence)
+        input.add(row.ingressId)
+      }
+      const page = [...candidates].sort((a, b) => a[1] - b[1]).slice(0, limit).map(([id]) => id)
+      const ingressIds = page.filter(id => input.has(id))
+      const recordingIds = page.filter(id => recording.has(id))
+      return { ingressIds, ...(recordingIds.length ? { recordingIds } : {}), nextAfterIngressId: candidates.size > page.length ? page.at(-1)! : null }
     })
   }
 }

@@ -98,6 +98,7 @@ export class ConnectionReceivers {
           else delete lane.after
           delete lane.recoveryFailed
           for (const id of page.ingressIds) retry.add(id)
+          for (const id of page.recordingIds ?? []) this.ingress.repairRecording(id)
         } catch { lane.recoveryFailed = true }
         // A previously failed original may have been claimed elsewhere. Recheck it without
         // replaying a claimed input; keep an iterator so earlier failures cannot starve later ones.
@@ -105,7 +106,7 @@ export class ConnectionReceivers {
         for (let n = 0; n < RECOVERY_BATCH; n++) {
           const next = rechecks.next()
           if (next.done) { delete lane.rechecks; break }
-          retry.add(next.value)
+          if (this.ingress.inputRecoveryDue(next.value)) retry.add(next.value)
         }
         for (const id of retry) this.defer(lane, id)
       }
