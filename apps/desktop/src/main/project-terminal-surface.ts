@@ -14,7 +14,7 @@ type Controls = Pick<SpaceMountMemberMethods, 'read' | 'attach' | 'refreshAttach
 /** An exact raw Run reader uses the same sender lease and Terminal view as Agent
  * members. It has no Agent privileges or observer-local Session identity. */
 export async function openProjectTerminalSurface({ hostId, target }: ProjectTerminalMember,
-  ports: MemberReadingTransport & { project(subject: AgentMuxRuntimeSubject): SessionSnapshot },
+  ports: MemberReadingTransport & { project(subject: Extract<AgentMuxRuntimeSubject, { kind: 'terminal' }>): Extract<SessionSnapshot, { kind: 'terminal' }> },
   emit: (event: SpaceMountMemberEvent) => void, signal: AbortSignal): Promise<SpaceMountMemberSurface & { start(): void }> {
   const { member, client, dispose } = await projectTerminalConnection(ports, target, signal)
   const { path, runId } = member!

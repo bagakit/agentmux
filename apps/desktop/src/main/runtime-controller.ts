@@ -276,6 +276,8 @@ function providerCapabilitiesFrom(
 
 type WorkPlacementProjection = (agentHostId: string, binding: import('@agentmux/core').AgentMuxAgentSession['toolExecution']) => { workPlacement?: AgentWorkPlacement }
 
+function projectSession(subject: Extract<AgentMuxRuntimeSubject, { kind: 'terminal' }>, config: AppConfig,
+  capabilitiesFor: undefined, workPlacementFor: WorkPlacementProjection): Extract<SessionSnapshot, { kind: 'terminal' }>
 function projectSession(subject: AgentMuxRuntimeSubject, config: AppConfig,
   capabilitiesFor: (providerId: AgentProviderId) => AgentCapabilities, workPlacementFor: WorkPlacementProjection): SessionSnapshot
 function projectSession(subject: AgentMuxRuntimeSubject, config: AppConfig,
