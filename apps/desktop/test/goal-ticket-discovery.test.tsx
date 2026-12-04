@@ -25,8 +25,8 @@ function pendingRead<T>() {
   return { promise, resolve }
 }
 
-function active(owner: typeof local, title: string): GoalActivePlanResult {
-  return { owner, view: 'manage', goals: [{ goalId, goalUpdatedAt: 4, title: 'Deliver ' + owner.namespace, projectId: 'workspace', projectName: 'Project', done: 1, total: 2, nodes: [{ nodeId, title, state: 'ready', next: 'claim', unknown: [], predecessors: [] }] }] }
+function active(owner: typeof local, title: string, next: 'claim' | 'review-scope' = 'claim'): GoalActivePlanResult {
+  return { owner, view: 'manage', goals: [{ goalId, goalUpdatedAt: 4, title: 'Deliver ' + owner.namespace, projectId: 'workspace', projectName: 'Project', done: 1, total: 2, nodes: [{ nodeId, title, state: 'ready', next, unknown: [], predecessors: [] }] }] }
 }
 function plan(owner: typeof local): GoalDelegationResult {
   return { address: formatGoalAddress(goalId, owner.runtimeId, owner.namespace), goalId, goalUpdatedAt: 4, diskDurability: 'confirmed', delegations: [],
@@ -55,9 +55,10 @@ it('Ticket discovery keeps a slow source independent and reads namesakes from th
   const old = pendingRead<GoalDelegationResult>()
   const { read, open } = await mount(['build', 'alias', 'studio'], async (method, { hostId }) => {
     if (method === 'goal.plan') return hostId === 'build' ? old.promise : plan(other)
-    return !hostId ? active(local, 'Local') : hostId === 'studio' ? slow.promise : active(remote, 'Remote')
+    return !hostId ? active(local, 'Local', 'review-scope') : hostId === 'studio' ? slow.promise : active(remote, 'Remote')
   })
   expect(row('local')?.textContent).toContain('Local')
+  expect(row('local')?.textContent).toContain('Review existing work')
   expect(row('build')?.textContent).toContain('Remote')
   expect(row('alias')).toBeNull()
   expect(dom.container.querySelector('[data-ticket-source="studio"]')?.textContent).toContain('Reading')
