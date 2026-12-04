@@ -907,14 +907,14 @@ export const ActivityView = memo(function ActivityView({
     const targetCoverage = snapshot?.coverage.filter(coverage => coverage.source.kind === source.kind &&
       (source.kind === 'captured' || coverage.source.kind === 'native' &&
         coverage.source.providerId === source.providerId && coverage.source.nativeSessionId === source.nativeSessionId)) ?? []
-    // Another source's service failure cannot take away an accepted healthy target.
-    // An actual read failure, unknown coverage or changed target still refuses this request.
+    // A partial cut can contain the exact record. Another source's failure
+    // stays visible without vetoing a location in the accepted frame.
     const withinOutline = !revealRequest.inputId && snapshot?.outline?.some(row => row.kind === 'group' && row.group.sources.includes(source.kind))
     const acceptedTargetAvailable = (current: typeof reading) => current.snapshot === snapshot &&
       current.error === current.sourceError && current.errorOperation === null &&
       (present || withinOutline) &&
       snapshot !== null && snapshot.hostId === executionHostId && snapshot.agentSessionId === target.agentSessionId && snapshot.sourceHostId === target.hostId &&
-      targetCoverage.length === 1 && (targetCoverage[0]!.current === 'complete-through-cut' || withinOutline && targetCoverage[0]!.current === 'partial')
+      targetCoverage.length === 1 && (targetCoverage[0]!.current === 'complete-through-cut' || targetCoverage[0]!.current === 'partial')
     if (reading.error && !acceptedTargetAvailable(reading)) { revealRequest.complete(false, `读取对话失败：${reading.error.message}`); return }
     if (!snapshot || snapshot.hostId !== executionHostId || snapshot.agentSessionId !== target.agentSessionId ||
       snapshot.sourceHostId !== target.hostId) {
