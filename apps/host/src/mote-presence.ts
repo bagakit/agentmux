@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { watch, type FSWatcher } from 'node:fs'
 import { dirname, basename } from 'node:path'
-import { AgentMuxError, type AgentMuxAgentRuntimeStatus, type AgentMuxSpatialStateStore, type AgentMuxSpatialGraph } from '@agentmux/core'
+import { AgentMuxError, type AgentMuxSpatialStateStore, type AgentMuxSpatialGraph } from '@agentmux/core'
 import { DEFAULT_MOTE_PRESENCE, motePresenceSourceId, type MotePreferencesTarget, type MotePresenceReading, type MoteQuickPreferencesSaveParams, type MoteQuickPreferencesSaveResult } from '@agentmux/core/mote-preferences'
 import type { ConnectionEnrollmentCallContext } from '@agentmux/core/connections'
 import { MOTE_SUPERVISION_GUIDANCE, moteHeartbeatFaultPause, type MoteMainReader, type MoteMainSnapshot } from '@agentmux/core/mote-dialogue'
@@ -23,8 +23,9 @@ import { homeZoneId } from './mote-model.js'
 import { createMoteMainObservation, moteTargetKey } from './mote-main-observation.js'
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const requiresExplicitResume = ({ run, session }: AgentMuxAgentRuntimeStatus) =>
-  run.exitCode === 0 || run.exitReason === 'user-stopped' || Boolean(session.continuity?.supervision?.cancellation)
+const requiresExplicitResume = (run: Awaited<ReturnType<GoalExecutionClient['observeAgentRun']>>) =>
+  run.continuityCancelled || run.exitReason === 'user-stopped' ||
+  run.exitCode === 0 && run.exitSignal === undefined && run.exitReason !== 'crashed'
 const explicitResumeIssue = 'The original Agent exited normally or was cancelled. Resume the original arrangement explicitly.'
 const pausedIssue = (loop: ContinuousProgressLoop) => loop.lastDecision ?? 'Original automatic maintenance is paused. Resume that exact arrangement explicitly.'
 const heartbeat = getAmuxProtocolTemplate('official-schedules', 'mote-heartbeat')
@@ -239,11 +240,11 @@ export function createHostMotePresence(options: {
         ? 'The original automatic arrangement was stopped. Inspect its retained record and explicitly configure any future automatic work.'
         : pausedIssue(loop) })
       if (loop.status !== 'active' && !moteHeartbeatFaultPause(loop)) return
-      const observed = await read(() => client.statusAgent(original.agentSessionId))
+      const observed = await read(() => client.observeAgentRun(original.agentSessionId))
       assertExecutionCurrent()
-      if (observed.run.state === 'running') return
+      if (observed.state === 'running') return
       if (requiresExplicitResume(observed)) {
-        if (loop.status === 'active') loop = (await options.schedules.call('schedule.pause', { scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'mote-ended-' + digest([loop.loopId, observed.session.run]) }, undefined, 'execution-ended')).schedule
+        if (loop.status === 'active') loop = (await options.schedules.call('schedule.pause', { scheduleId: loop.loopId, expectedRevision: loop.revision!, operationId: 'mote-ended-' + digest([loop.loopId, observed.run]) }, undefined, 'execution-ended')).schedule
         readings.set(id, { status: 'paused', schedule: loop, issue: explicitResumeIssue }); return
       }
       await read(() => options.main.assertCurrent(main)); assertOpen()
@@ -254,8 +255,8 @@ export function createHostMotePresence(options: {
       if (source.action === 'pause' || !currentLoop || currentLoop.revision !== loop.revision || currentLoop.futureIntentId !== loop.futureIntentId ||
           currentLoop.status !== 'active' && !moteHeartbeatFaultPause(currentLoop)) return
       assertExecutionCurrent()
-      const operationId = 'mote-maintain-' + digest([sourceId, main.roleRevision, observed.session.run])
-      const recovered = await awaitUntilCancelled(() => { assertExecutionCurrent(); return client.ensureAgentContinuity({ agentSessionId: original.agentSessionId, expectedRun: observed.session.run, operationId, trigger: 'standing-maintenance', standingIntent: { ...loop!.managedSource!, intentId: loop!.futureIntentId!, operationId: loop!.currentDefinition?.operationId ?? loop!.creationOperationId! }, policy: { continuationEnabled: false, reminderMode: 'off' } }) }, signal)
+      const operationId = 'mote-maintain-' + digest([sourceId, main.roleRevision, observed.run])
+      const recovered = await awaitUntilCancelled(() => { assertExecutionCurrent(); return client.ensureAgentContinuity({ agentSessionId: original.agentSessionId, expectedRun: observed.run, operationId, trigger: 'standing-maintenance', standingIntent: { ...loop!.managedSource!, intentId: loop!.futureIntentId!, operationId: loop!.currentDefinition?.operationId ?? loop!.creationOperationId! }, policy: { continuationEnabled: false, reminderMode: 'off' } }) }, signal)
       if (recovered.kind !== 'resumed' && recovered.kind !== 'reattachable') throw new Error(`Original maintenance recovery is ${recovered.kind}; inspect ${operationId}.`)
     } catch (error) { if (!targetIsObserved()) return; readings.set(id, { status: 'unconfirmed', schedule: readings.get(id)?.schedule ?? null, issue: String(error) }) }
   }
@@ -297,14 +298,9 @@ export function createHostMotePresence(options: {
         const loop = reading?.status !== 'unconfirmed' && reading?.schedule ? options.schedules.inspectLoop(reading.schedule.loopId) : undefined
         if (loop && (loop.status === 'active' || moteHeartbeatFaultPause(loop)) && !dirty.has(id)) {
           try {
-            const client = exact(loop.hostId)
-            const observed = await awaitUntilCancelled(() => client.observeAgentRun(loop.agentSessionId), signal)
-            // Active exits reconcile below. Only a fault pause needs Core's stop intent here.
-            // The complete observation can already name a new, running binding.
-            const detail = loop.status === 'paused' && observed.state !== 'running'
-              ? await awaitUntilCancelled(() => client.statusAgent(loop.agentSessionId), signal) : undefined
-            const ended = (detail?.run.state ?? observed.state) !== 'running'
-            if (ended && (!detail || !requiresExplicitResume(detail))) dirty.add(id)
+            const observed = await awaitUntilCancelled(() => exact(loop.hostId).observeAgentRun(loop.agentSessionId), signal)
+            const ended = observed.state !== 'running'
+            if (ended && (loop.status === 'active' || !requiresExplicitResume(observed))) dirty.add(id)
             else if (loop.status === 'paused' && !dirty.has(id)) {
               // Only the diagnostic changes. The original pause still owns the outstanding input.
               const issue = ended ? explicitResumeIssue : pausedIssue(loop)
