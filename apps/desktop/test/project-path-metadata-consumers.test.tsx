@@ -56,7 +56,7 @@ async function key(node: HTMLElement, key: string) { await act(async () => node.
 beforeEach(() => {
   vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
   vi.spyOn(api.sessions, 'historyPage').mockResolvedValue({ agentSessionId: 'reader', source: { providerId: 'codex', nativeSessionId: 'native-reader' }, items: [], nextCursor: null })
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
 })
 
 describe('typed project metadata consumers preserve canonical identities', () => {

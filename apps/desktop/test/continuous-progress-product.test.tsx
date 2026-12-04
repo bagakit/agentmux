@@ -231,7 +231,11 @@ it('reads the original Goal Loop as a read-only automation in the Supervisor con
   open.mockRestore()
   expect((await manager.listGoals(goalId)).map(value => value.loopId)).toEqual([loop.loopId])
 }, 20_000)
-async function create() { return await api.continuousProgress.create({ target: target(), intervalMs: 60_000, prompt: 'continue the assigned work', operationId: 'direct-create-' + mintObjectId() }) }
+async function create() {
+  const created = await api.continuousProgress.create({ target: target(), intervalMs: 60_000, prompt: 'continue the assigned work', operationId: 'direct-create-' + mintObjectId() })
+  if (!('loop' in created)) throw Error('Expected a new loop')
+  return created.loop
+}
 async function showProgressForm() {
   const edit = container.querySelector<HTMLButtonElement>('[aria-label="Edit continuous progress"]')
   if (edit) await act(async () => edit.click())
@@ -581,7 +585,7 @@ it('resumes from the Composer and reports a busy check without sending or replac
 
 it('saves an existing paused configuration through Composer, preload, IPC and the original Host without recreating or resuming it', async () => {
   const original = await create()
-  const paused = await api.continuousProgress.action(target(), original.loopId, 'pause', original, 'pause-before-configuration-edit')
+  const { loop: paused } = await api.continuousProgress.action(target(), original.loopId, 'pause', original, 'pause-before-configuration-edit')
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
   await showProgressForm()
   await vi.waitFor(() => expect(container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!.value).toBe(original.prompt))
@@ -666,7 +670,7 @@ it('saved defaults reach both original Composer creation routes and durable task
 })
 it('keeps an unconfirmed continuation composition through an independent loop notification and submits only the final text', async () => {
   const existing = await create()
-  const stopped = await api.continuousProgress.action(target(), existing.loopId, 'stop', existing, 'stop-original-composition-loop')
+  await api.continuousProgress.action(target(), existing.loopId, 'stop', existing, 'stop-original-composition-loop')
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
   await showProgressForm()
   await vi.waitFor(() => expect(container.querySelector('form[aria-label="Continuous progress setup"]')).not.toBeNull())

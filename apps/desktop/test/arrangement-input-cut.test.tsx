@@ -43,16 +43,15 @@ it.each([
  { epoch: 'current', receipt: 'transferred' },
  { epoch: 'current', receipt: 'other request' }
 ])('first progress UI gesture with $epoch checks the $receipt creation receipt',async ({ epoch, receipt })=>{
- vi.spyOn(api.continuousProgress,'list').mockResolvedValue([])
+ const list = vi.spyOn(api.continuousProgress,'list').mockResolvedValue({ loops: [] })
  const reader=vi.spyOn(api.sessions,'readInputEpoch').mockImplementation(async()=>{if(epoch===undefined)throw Error('unconfirmed');return epoch})
- const created = vi.spyOn(api.continuousProgress, 'create').mockImplementation(async input => ({
+ const created = vi.spyOn(api.continuousProgress, 'create').mockImplementation(async input => receipt === 'transferred'
+   ? { diskDurability: 'confirmed', creationReceipt: { target: input.target, operationId: input.operationId, requestDigest: continuousProgressRequestDigest(input) } } : ({ diskDurability: 'confirmed', loop: {
    ...input.target, intervalMs: input.intervalMs, prompt: input.prompt, creationOperationId: input.operationId,
    loopId: 'new-progress', status: 'active', nextCheckAt: 1,
    creationRequestDigest: continuousProgressRequestDigest(receipt === 'other request' ? { ...input, inputEpoch: 'other' } : input),
-   ...(receipt === 'transferred'
-     ? { originalAutomationTarget: input.target, agentSessionId: 'successor', inputEpoch: 'successor-cut' }
-     : input.inputEpoch === undefined ? {} : { inputEpoch: input.inputEpoch })
- }))
+   ...(input.inputEpoch === undefined ? {} : { inputEpoch: input.inputEpoch })
+ } }))
  await dom.render(<ContinuousProgressControl session={composerSession('recipient')} />)
  await vi.waitFor(()=>expect(api.continuousProgress.list).toHaveBeenCalled())
  await act(async()=>[...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent==='New automation')!.click())
@@ -66,8 +65,24 @@ it.each([
  const [creation] = created.mock.calls[0]!
  expect(creation.inputEpoch).toBe(epoch)
  expect(creation.prompt).toBe('new explicit progress')
- const pending = Object.values(useLauncherState.getState().drafts).flatMap(draft => draft.progressRequest ? [draft.progressRequest.input] : [])
- expect(pending).toEqual(receipt === 'other request' ? [creation] : [])
+ const pending = () => Object.values(useLauncherState.getState().drafts).flatMap(draft => draft.progressRequest ? [draft.progressRequest.input] : [])
+ expect(pending()).toEqual(receipt === 'other request' ? [creation] : [])
+ const pause = () => dom.container.querySelector('[aria-label="Pause continuous progress"]')
+ if (receipt === 'original') expect(pause()).not.toBeNull()
+ else expect.soft(pause()).toBeNull()
+ if (receipt === 'transferred') expect(dom.container.textContent).toContain('Current control of this automation is unconfirmed.')
+ if (receipt === 'other request') {
+   let rejectLatest!: (error: Error) => void
+   const latest = new Promise<never>((_, reject) => { rejectLatest = reject })
+   list.mockImplementation(async (_target, operationId) => operationId === creation.operationId
+     ? { loops: [], creationReceipt: { target: creation.target, operationId, requestDigest: continuousProgressRequestDigest(creation) } } : latest)
+   const check = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Check original request')!
+   await act(async () => check.click())
+   expect.soft(pending()).toEqual([])
+   await act(async () => rejectLatest(new Error('Latest unavailable')))
+   expect(pending()).toEqual([])
+   expect(pause()).toBeNull()
+ }
  expect(created).toHaveBeenCalledTimes(1)
 })
 

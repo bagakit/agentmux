@@ -72,11 +72,37 @@ it('the common progress adapter reads the original epoch and creates through its
   const f = await createSourceNativeMemberFixture(cleanup), original = sourceMemberProgress(f.main.api, { hostId: 'original-progress-source', target: f.selected.target },
     { providerId: f.selected.inputTarget.providerId, workspacePath: f.selected.inputTarget.workspacePath })
   const epoch = await original.readInputEpoch()
-  const loop = await original.port.create({ target: original.target, intervalMs: 60_000, prompt: 'Original adapter future input', operationId: 'original-adapter-progress', ...(epoch ? { inputEpoch: epoch } : {}) })
+  const created = await original.port.create({ target: original.target, intervalMs: 60_000, prompt: 'Original adapter future input', operationId: 'original-adapter-progress', ...(epoch ? { inputEpoch: epoch } : {}) })
+  if (!('loop' in created)) throw Error('Expected a new member progress loop')
+  const { loop } = created
   expect(loop).toMatchObject({ creationOperationId: 'original-adapter-progress', workspacePath: f.selected.owner.root })
-  expect(await original.port.list(original.target)).toEqual([loop])
-  expect(await original.port.list(original.target, 'original-adapter-progress')).toEqual([loop])
-  expect(await original.port.list(original.target, 'not-the-original-operation')).toEqual([])
+  expect((await original.port.list(original.target)).loops).toEqual([loop])
+  expect((await original.port.list(original.target, 'original-adapter-progress')).loops).toEqual([loop])
+  expect((await original.port.list(original.target, 'not-the-original-operation')).loops).toEqual([])
   expect(f.calls).toContain('agent.progress.create')
   expect(f.selected.owner.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('a fixed member recovers only its original creation after another Session edits the progress', async () => {
+  const f = await createSourceNativeMemberFixture(cleanup)
+  const { createAutomationAgentOwner } = await import('../../host/src/automation-owner')
+  const { continuousProgressRequestDigest } = await import('@agentmux/core/continuous-progress-scheduler')
+  const { owner, progress, inputTarget } = f.selected
+  progress.setAutomationAgentOwner(createAutomationAgentOwner(() => owner.client))
+  const member = sourceMemberProgress(f.main.api, { hostId: 'original-progress-source', target: f.selected.target }, {
+    providerId: inputTarget.providerId, workspacePath: inputTarget.workspacePath })
+  const request = { target: member.target, intervalMs: 60_000, prompt: 'Original work', operationId: 'member-creation' }
+  await member.port.create(request)
+  await progress.takeoverAutomation({ operationId: 'member-transfer', sourceSessionId: 'recipient',
+    recipientSessionId: 'caller' }, { assertCurrent: async () => {} })
+  const [moved] = progress.list()
+  expect(moved).toMatchObject({ agentSessionId: 'caller' })
+  await progress.callProgress('agent.progress.update', { target: { ...inputTarget, agentSessionId: 'caller' },
+    expectedLoop: moved!, loopId: moved!.loopId, intervalMs: 180_000, prompt: 'Private successor instructions',
+    operationId: 'private-edit' }, { principal: { kind: 'user', id: 'current' } })
+  const original = { target: request.target, operationId: request.operationId, requestDigest: continuousProgressRequestDigest(request) }
+  expect((await member.port.list(member.target)).loops).toEqual([])
+  expect(await member.port.list(member.target, request.operationId)).toEqual({ loops: [], creationReceipt: original })
+  expect(await member.port.create(request)).toEqual({ creationReceipt: original, diskDurability: 'confirmed' })
+  expect(f.tick).not.toHaveBeenCalled()
 })

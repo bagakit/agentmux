@@ -11,6 +11,7 @@ import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { continuousProgressRequestDigest, type ContinuousProgressLoop } from '@agentmux/core'
 
 const dom = composerDOM()
+const confirmed = (loop: ContinuousProgressLoop) => ({ loop, diskDurability: 'confirmed' as const })
 beforeEach(() => {
   useLauncherState.setState({ drafts: {}, persistenceIssue: null })
   vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
@@ -23,7 +24,7 @@ const saved = (status: ContinuousProgressLoop['status'] = 'active'): ContinuousP
   taskSource: { root: _hygiene_fixturePath("tracker/root"), ownerId: 'f-current', readerPath: _hygiene_fixturePath("tracker/feature-tracker.sh") }
 })
 async function mount(loop: ContinuousProgressLoop) {
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([loop])
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [loop] })
   await dom.render(<ContinuousProgressControl session={composerSession()} />)
   await vi.waitFor(() => expect(dom.container.querySelector('[data-progress-state]')?.getAttribute('data-progress-state')).not.toBe('unconfirmed'))
 }
@@ -48,7 +49,7 @@ async function showProgressEditor() {
 describe('continuous progress panel', () => {
   it('keeps the same composing continuation field when a late read finds an existing loop', async () => {
     let resolve!: (loops: ContinuousProgressLoop[]) => void
-    vi.spyOn(api.continuousProgress, 'list').mockReturnValue(new Promise(done => { resolve = done }))
+    vi.spyOn(api.continuousProgress, 'list').mockReturnValue(new Promise(done => { resolve = loops => done({ loops }) }))
     await dom.render(<ContinuousProgressControl session={composerSession()} targetName="Original task agent" />)
     expect(dom.container.querySelector('.automation-target')!.textContent).toContain('Original task agent')
     expect(dom.container.querySelector('[data-progress-details="target"]')!.textContent).toContain(target.agentSessionId)
@@ -83,7 +84,7 @@ describe('continuous progress panel', () => {
 
   it.each(['active', 'paused'] as const)('edits and saves the original %s loop without a second creation or state action', async status => {
     const original = saved(status), updated = { ...original, intervalMs: 3_600_000, prompt: '检查最新成果', revision: 1 }
-    const update = vi.spyOn(api.continuousProgress, 'update').mockResolvedValue(updated)
+    const update = vi.spyOn(api.continuousProgress, 'update').mockResolvedValue(confirmed(updated))
     const create = vi.spyOn(api.continuousProgress, 'create'), action = vi.spyOn(api.continuousProgress, 'action')
     await mount(original)
     await showProgressEditor()
@@ -106,7 +107,7 @@ describe('continuous progress panel', () => {
     const original = saved('paused')
     await mount(original)
     const updated = { ...original, prompt: 'Confirmed update', revision: 1 }
-    vi.spyOn(api.continuousProgress, 'update').mockResolvedValue(updated)
+    vi.spyOn(api.continuousProgress, 'update').mockResolvedValue(confirmed(updated))
     await edit('textarea', updated.prompt); await submit()
     const editor = dom.container.querySelector<HTMLElement>('[data-automation-view="editor"]')!
     expect(editor.hidden).toBe(false)
@@ -133,7 +134,7 @@ describe('continuous progress panel', () => {
     expect(update).toHaveBeenCalledTimes(1)
     expect(dom.container.textContent).toContain('Previous save is unconfirmed')
     expect(dom.container.textContent).toContain('Save reply lost')
-    update.mockResolvedValueOnce({ ...saved(), prompt: request.prompt, revision: 1 })
+    update.mockResolvedValueOnce(confirmed({ ...saved(), prompt: request.prompt, revision: 1 }))
     await submit()
     expect(update).toHaveBeenLastCalledWith(request)
     expect(dom.container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!.value).toBe('A newer unsaved draft')
@@ -145,12 +146,12 @@ describe('continuous progress panel', () => {
     const update = vi.spyOn(api.continuousProgress, 'update').mockRejectedValueOnce(Object.assign(new Error('Original configuration changed'), { code: 'CONTROL_REQUEST_CONFLICT' }))
     await edit('textarea', 'My retained update'); await submit()
     const latest = { ...saved(), prompt: 'Someone else changed it', revision: 2 }
-    vi.mocked(api.continuousProgress.list).mockResolvedValue([latest])
+    vi.mocked(api.continuousProgress.list).mockResolvedValue({ loops: [latest] })
     const review = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Review latest settings')!
     await act(async () => review.click())
     expect(dom.container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!.value).toBe('My retained update')
     expect(dom.container.querySelector('.continuous-progress-control__prompt')!.textContent).toBe(latest.prompt)
-    update.mockResolvedValueOnce({ ...latest, prompt: 'My retained update', revision: 3 })
+    update.mockResolvedValueOnce(confirmed({ ...latest, prompt: 'My retained update', revision: 3 }))
     await submit()
     expect(update.mock.calls[1]![0].expectedLoop).toEqual(latest)
     expect(update.mock.calls[1]![0].operationId).not.toBe(update.mock.calls[0]![0].operationId)
@@ -177,7 +178,7 @@ describe('continuous progress panel', () => {
     expect(dom.container.querySelector<HTMLButtonElement>('form[aria-label="Continuous progress setup"] button[type="button"]')?.textContent).toBe('Review latest settings')
     let release!: (loops: ContinuousProgressLoop[]) => void
     const reading = new Promise<ContinuousProgressLoop[]>(done => { release = done })
-    vi.mocked(api.continuousProgress.list).mockImplementation(async (_target, operationId) => operationId === request.input.operationId ? reading : [original])
+    vi.mocked(api.continuousProgress.list).mockImplementation(async (_target, operationId) => ({ loops: operationId === request.input.operationId ? await reading : [original] }))
     await act(async () => inspect.click())
     expect([...notice.querySelectorAll<HTMLButtonElement>('button')].every(button => button.disabled)).toBe(true)
     await act(async () => release([original]))
@@ -196,12 +197,12 @@ describe('continuous progress panel', () => {
     await submit()
     await edit('textarea', 'My next explicit change')
     const latest = { ...saved(), prompt: 'Another client updated', revision: 4 }
-    vi.mocked(api.continuousProgress.list).mockResolvedValue([latest])
+    vi.mocked(api.continuousProgress.list).mockResolvedValue({ loops: [latest] })
     await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Review latest settings')!.click())
     expect(dom.container.textContent).toContain(original.operationId)
     expect(dom.container.textContent).toContain('The previous save remains unconfirmed below.')
     expect(dom.container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!.value).toBe('My next explicit change')
-    update.mockResolvedValueOnce({ ...latest, prompt: 'My next explicit change', revision: 5 })
+    update.mockResolvedValueOnce(confirmed({ ...latest, prompt: 'My next explicit change', revision: 5 }))
     await submit()
     expect(update.mock.calls[2]![0].expectedLoop).toEqual(latest)
     expect(update.mock.calls[2]![0].operationId).not.toBe(original.operationId)
@@ -215,14 +216,14 @@ describe('continuous progress panel', () => {
     const request = structuredClone(update.mock.calls[0]![0])
     await edit('textarea', 'New unsaved draft'); await edit('input[type="number"]', '60')
     await dom.render(<div />)
-    vi.mocked(api.continuousProgress.list).mockResolvedValue([])
+    vi.mocked(api.continuousProgress.list).mockResolvedValue({ loops: [] })
     const other = composerSession(); other.control = { ...other.control, agentSessionId: 'another-agent' }
     await dom.render(<ContinuousProgressControl session={other} />)
     expect(dom.container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!.value).not.toBe('New unsaved draft')
     await mount(saved())
     expect(dom.container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!.value).toBe('New unsaved draft')
     expect(dom.container.querySelector<HTMLInputElement>('form[aria-label="Continuous progress setup"] input[type="number"]')!.value).toBe('60')
-    update.mockResolvedValueOnce({ ...saved(), prompt: request.prompt, revision: 1 })
+    update.mockResolvedValueOnce(confirmed({ ...saved(), prompt: request.prompt, revision: 1 }))
     await submit()
     expect(update).toHaveBeenLastCalledWith(request)
     expect(dom.container.querySelector<HTMLTextAreaElement>('form[aria-label="Continuous progress setup"] textarea')!.value).toBe('New unsaved draft')
@@ -243,7 +244,7 @@ describe('continuous progress panel', () => {
     expect(dom.container.querySelector<HTMLButtonElement>('form[aria-label="Continuous progress setup"] button[type="submit"]')!.disabled).toBe(false)
     remember.mockRestore()
     await edit('textarea', 'The next explicit value')
-    update.mockResolvedValueOnce({ ...saved(), prompt: 'The next explicit value', revision: 1 })
+    update.mockResolvedValueOnce(confirmed({ ...saved(), prompt: 'The next explicit value', revision: 1 }))
     await submit()
     expect(update.mock.calls[0]![0].prompt).toBe('The next explicit value')
   })
@@ -259,7 +260,7 @@ describe('continuous progress panel', () => {
   })
 
   it('creates a minute schedule for this Agent and keeps its draft while changing the automation type', async () => {
-    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
     const create = vi.spyOn(api.schedule, 'create').mockRejectedValue(new Error('Original receipt unconfirmed'))
     await dom.render(<ContinuousProgressControl session={composerSession()} />)
     await openNewAutomation()
@@ -310,7 +311,7 @@ describe('continuous progress panel', () => {
   })
 
   it('keeps an invalid fractional interval editable without creating an unknown operation', async () => {
-    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [] })
     const create = vi.spyOn(api.schedule, 'create')
     await dom.render(<ContinuousProgressControl session={composerSession()} />)
     await openNewAutomation()
@@ -366,7 +367,7 @@ describe('continuous progress panel', () => {
 
   it('puts unconfirmed ahead of the last known active loop and makes no next-check promise', async () => {
     const loop = { ...saved(), lastOutcome: 'unknown' as const }
-    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([loop])
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [loop] })
     await dom.render(<ContinuousProgressControl session={composerSession()} />)
     await vi.waitFor(() => expect(dom.container.querySelector('[data-progress-details="configuration"]')).not.toBeNull())
     expect(dom.container.querySelector('[data-progress-details="interval"] > summary')!.textContent).toContain('Continuous progress Unconfirmed')
@@ -377,7 +378,7 @@ describe('continuous progress panel', () => {
 
   it('keeps native details toggles within Progress rather than reopening the shared mailbox', async () => {
     const ownerToggle = vi.fn()
-    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([saved()])
+    vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [saved()] })
     await dom.render(<div onToggle={ownerToggle}><ContinuousProgressControl session={composerSession()} /></div>)
     await vi.waitFor(() => expect(dom.container.querySelector('[data-progress-details="configuration"]')).not.toBeNull())
     const details = [...dom.container.querySelectorAll<HTMLDetailsElement>('[data-progress-details], [aria-label="Optional task source"]')]
@@ -396,7 +397,7 @@ describe('continuous progress panel', () => {
   it('calls the original target, loop and action once and retains the busy/error boundary', async () => {
     await mount(saved())
     let finish!: (loop: ContinuousProgressLoop) => void
-    const action = vi.spyOn(api.continuousProgress, 'action').mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const action = vi.spyOn(api.continuousProgress, 'action').mockImplementationOnce(() => new Promise(resolve => { finish = loop => resolve(confirmed(loop)) }))
     const pause = dom.container.querySelector<HTMLButtonElement>('[aria-label="Pause continuous progress"]')!
     await act(async () => pause.click())
     await vi.waitFor(() => expect(action).toHaveBeenCalledExactlyOnceWith(target, 'original-loop', 'pause', saved(), expect.any(String)))
@@ -411,7 +412,7 @@ describe('continuous progress panel', () => {
     expect(dom.container.querySelector('[aria-label="Check continuous progress now"]')).toBeNull()
     expect(dom.container.querySelector('[aria-label="Resume and check continuous progress"]')!.textContent).toBe('Resume and check')
     let resumed!: ContinuousProgressLoop
-    action.mockImplementationOnce(async (...call) => resumed = receipt(saved(), call))
+    action.mockImplementationOnce(async (...call) => confirmed(resumed = receipt(saved(), call)))
     await dom.click('[aria-label="Resume and check continuous progress"]')
     await vi.waitFor(() => expect(action).toHaveBeenLastCalledWith(target, 'original-loop', 'resume', paused, expect.any(String)))
     await vi.waitFor(() => expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Check continuous progress now"]')!.disabled).toBe(false))
@@ -427,11 +428,11 @@ describe('continuous progress panel', () => {
     expect(dom.container.querySelector('.continuous-progress-panel [role="status"]')!.textContent).toContain('Original action failure reason')
     // A missing original receipt stays unknown; explicitly return to the exact
     // known loop before an independent stop, retaining the original request.
-    vi.mocked(api.continuousProgress.list).mockImplementation(async (_target, operationId) => operationId ? [] : [resumed])
+    vi.mocked(api.continuousProgress.list).mockImplementation(async (_target, operationId) => ({ loops: operationId ? [] : [resumed] }))
     await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to original loop')!.click())
     await vi.waitFor(() => expect(Object.values(useLauncherState.getState().drafts).some(draft => draft.progressRequest)).toBe(false))
     expect(Object.values(useLauncherState.getState().drafts).flatMap(draft => draft.unconfirmedProgressRequests ?? [])).toHaveLength(1)
-    action.mockImplementationOnce(async (...call) => receipt(saved('stopped'), call))
+    action.mockImplementationOnce(async (...call) => confirmed(receipt(saved('stopped'), call)))
     await dom.click('[aria-label="Stop continuous progress"]')
     await vi.waitFor(() => expect(action).toHaveBeenCalledTimes(4))
     expect(action.mock.calls.map(call => call.slice(0, 3))).toEqual([[target, 'original-loop', 'pause'], [target, 'original-loop', 'resume'], [target, 'original-loop', 'check'], [target, 'original-loop', 'stop']])
@@ -441,7 +442,7 @@ describe('continuous progress panel', () => {
   it('shows a pending check and its skipped outcome without treating completion as delivery', async () => {
     await mount(saved())
     let finish!: (loop: ContinuousProgressLoop) => void
-    const action = vi.spyOn(api.continuousProgress, 'action').mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const action = vi.spyOn(api.continuousProgress, 'action').mockImplementationOnce(() => new Promise(resolve => { finish = loop => resolve(confirmed(loop)) }))
     await dom.click('[aria-label="Check continuous progress now"]')
     await vi.waitFor(() => expect(action).toHaveBeenCalledOnce())
     expect(dom.container.querySelector('.continuous-progress-panel')!.getAttribute('aria-busy')).toBe('true')

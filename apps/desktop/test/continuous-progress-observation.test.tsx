@@ -7,7 +7,7 @@ import { composerConfig, composerSession } from './helpers/composer-dom-fixture.
 import { ContinuousProgressControl } from '../src/renderer/src/components/ContinuousProgressControl.js'
 import { useAppStore } from '../src/renderer/src/store.js'
 import { api } from '../src/renderer/src/lib/api.js'
-import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
+import { continuousProgressRequestDigest, type ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 
 const initial = useAppStore.getState(), original = composerSession()
 const session = { ...original, control: { ...original.control, agentSessionId: 'observed-agent' } }
@@ -19,8 +19,8 @@ beforeEach(() => {
   vi.useFakeTimers(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   hidden = false; vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden)
   useAppStore.setState(initial, true); useAppStore.setState({ config: structuredClone(composerConfig) })
-  vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [] })
-  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([active])
+  vi.spyOn(api.schedule, 'list').mockResolvedValue({ schedules: [], executionScope: 'connected-host' })
+  vi.spyOn(api.continuousProgress, 'list').mockResolvedValue({ loops: [active] })
   container = document.createElement('div'); document.body.append(container); root = createClientUiRoot(container)
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.useRealTimers(); useAppStore.setState(initial, true) })
@@ -47,21 +47,24 @@ it('only the visible Session reads periodically, retains hidden state and refres
 it('one target read stays in flight and its late snapshot cannot overwrite the actual action receipt or a reopened consumer', async () => {
   await render(true)
   let complete!: (value: ContinuousProgressLoop[]) => void
-  vi.mocked(api.continuousProgress.list).mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+  vi.mocked(api.continuousProgress.list).mockImplementationOnce(() => new Promise(resolve => { complete = loops => resolve({ loops }) }))
   await advance(5000); await advance(15_000)
   expect(api.continuousProgress.list).toHaveBeenCalledTimes(2)
   const paused = { ...active, status: 'paused' as const }
-  vi.spyOn(api.continuousProgress, 'action').mockResolvedValue(paused)
+  vi.spyOn(api.continuousProgress, 'action').mockImplementation(async (target, loopId, action, expectedLoop, operationId) => ({
+    loop: { ...paused, revision: 1, lastMutation: { operationId, action, expectedRevision: 0, phase: 'settled',
+      requestDigest: continuousProgressRequestDigest({ target, loopId, action, expectedLoop, operationId }) } }, diskDurability: 'confirmed'
+  }))
   await act(async () => (container.querySelector('[aria-label="Pause continuous progress"]') as HTMLButtonElement).click())
   expect(container.querySelector('[data-progress-state]')?.getAttribute('data-progress-state')).toBe('paused')
   let finishNext!: (value: ContinuousProgressLoop[]) => void
-  vi.mocked(api.continuousProgress.list).mockImplementationOnce(() => new Promise(resolve => { finishNext = resolve }))
+  vi.mocked(api.continuousProgress.list).mockImplementationOnce(() => new Promise(resolve => { finishNext = loops => resolve({ loops }) }))
   await act(async () => complete([active]))
   expect(api.continuousProgress.list).toHaveBeenCalledTimes(3)
   expect(container.querySelector('[data-progress-state]')?.getAttribute('data-progress-state')).toBe('paused')
   await render(false); await render(true)
   expect(api.continuousProgress.list).toHaveBeenCalledTimes(3)
-  vi.mocked(api.continuousProgress.list).mockResolvedValue([paused])
+  vi.mocked(api.continuousProgress.list).mockResolvedValue({ loops: [paused] })
   await act(async () => finishNext([active]))
   expect(api.continuousProgress.list).toHaveBeenCalledTimes(4)
   expect(container.querySelector('[data-progress-state]')?.getAttribute('data-progress-state')).toBe('paused')
