@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FocusCreationConnections, FocusCreationMarks, rememberFocusCreationPlacement } from '../src/renderer/src/components/FocusCreationConnections'
 import { FocusPlacementCard } from '../src/renderer/src/components/FocusPlacementCard'
+import { focusAgentCreations, focusSelectedCreations } from '../src/renderer/src/lib/focus-agent-creations'
+import { focusContextIdentityKey } from '../src/renderer/src/lib/focus-context-identity'
+import { unobservedFocusContext } from '../src/renderer/src/lib/focus-source-model'
 import { FocusPlacementScope } from '../src/renderer/src/lib/use-focus-context-placements'
 
 const edges = [{ from: 'creator', to: 'child', creator: 'Creator', child: 'Child' }]
@@ -217,4 +220,81 @@ it('remeasures the same bounded geometry while an unrelated retained lane grows 
   await act(async () => publishIntersections())
   await ring(210)
   expect(await readOnScroll()).toBe(small)
+})
+
+function sourceContext(runtimeId: string, agentSessionId: string, name: string) {
+  return unobservedFocusContext(runtimeId, agentSessionId, undefined, name, undefined, {
+    identity: { runtimeId, agentSessionId }, observation: 'unconfirmed', locations: [], select() {}, open() {}, refresh() {}
+  })
+}
+
+const creationSources: Parameters<typeof focusAgentCreations>[0] = [{
+  hostId: 'child-host', agentSessionId: 'child', state: 'active',
+  history: { executorId: 'executor', workspacePath: '/project', creation: {
+    createOperationId: 'create-child', initialPrompt: 'confirmed',
+    createdBy: { owner: { kind: 'runtime', runtimeId: 'parent-runtime' }, agentSessionId: 'creator', run: { runId: 'author-run' } }
+  } }
+}]
+const routes = new Map([['child-host', 'child-runtime']])
+
+it.each([4, 40])('indexes only the creation endpoints when one recap changes among %i unrelated Sources', async count => {
+  const parent = sourceContext('parent-runtime', 'creator', 'Original')
+  const child = sourceContext('child-runtime', 'child', 'Result')
+  const from = focusContextIdentityKey(parent.hostId, parent.id), to = focusContextIdentityKey(child.hostId, child.id)
+  const peers = Array.from({ length: count }, (_, i) => i % 4 < 2
+    ? sourceContext('peer-' + i, i % 2 ? 'child' : 'creator', 'Other')
+    : sourceContext(i % 2 ? 'child-runtime' : 'parent-runtime', 'peer-' + i, 'Other'))
+  const project = () => focusAgentCreations(creationSources, [parent, ...peers, child], [], routes)
+  // happy-dom cannot parse nested JSON in the escaped CSS selector. Verify
+  // the exact endpoints before using this board's physical placement IDs.
+  const renderEdge = (relations: typeof edges) => {
+    expect(relations.map(({ from, to }) => [from, to])).toEqual([[from, to]])
+    return act(async () => root.render(<Board relations={relations.map(edge => ({ ...edge, from: 'creator', to: 'child' }))} />))
+  }
+  const initial = focusSelectedCreations(project(), from).edges
+  expect(initial).toEqual([{ from, to, creator: 'Original', child: 'Result' }])
+  await renderEdge(initial)
+  await selectCard(210)
+  await ring(210)
+  const edge = host.querySelector('.focus-creation-edge')
+  peers[0] = { ...peers[0]!, recap: { text: 'Fresh reply', source: 'Last assistant message', origin: 'native' } }
+  const writes = vi.spyOn(Map.prototype, 'set')
+  let current: ReturnType<typeof project>
+  let indexed: unknown[]
+  try {
+    current = project()
+    indexed = writes.mock.calls.map(([, value]) => value)
+  } finally { writes.mockRestore() }
+  expect(indexed).toContain(parent)
+  expect(indexed).toContain(child)
+  expect(peers.filter(peer => indexed.includes(peer))).toHaveLength(0)
+  const relations = focusSelectedCreations(current, to).edges
+  expect(relations).toEqual(initial)
+  await renderEdge(relations)
+  await ring(210)
+  expect(host.querySelector('.focus-creation-edge')).toBe(edge)
+  const renamed = { ...parent, name: 'Reconnected' }
+  const updated = focusAgentCreations(creationSources, [child, ...peers, renamed], [], routes)
+  expect(updated.parents.get(to)?.creatorContext).toBe(renamed)
+  await renderEdge(focusSelectedCreations(updated, to).edges)
+  await vi.waitFor(() => expect(host.querySelector('.focus-creation-edge')?.getAttribute('aria-label')).toBe('Reconnected created Result'))
+})
+
+it('keeps missing and ambiguous creation endpoints unresolved until the exact original returns', () => {
+  const parent = sourceContext('parent-runtime', 'creator', 'Original')
+  const child = sourceContext('child-runtime', 'child', 'Result')
+  const wrong = sourceContext('other-runtime', 'creator', 'Other')
+  const key = focusContextIdentityKey(child.hostId, child.id)
+  const resolve = (...contexts: typeof parent[]) => focusAgentCreations(creationSources, contexts, [], routes)
+  expect(resolve(child, wrong).parents.get(key)?.creator).toBeNull()
+  expect(resolve(child, parent, { ...parent, id: 'other-position' }).parents.get(key)?.creator).toBeNull()
+  expect(resolve(parent, child, { ...child, id: 'other-child' }).parents.size).toBe(0)
+  expect(resolve(parent, child, wrong, parent).parents.get(key)?.creatorContext).toBe(parent)
+  // A direct Host match remains authoritative even when a routed alias exists.
+  const { access: _source, ...unrouted } = child
+  const direct = { ...unrouted, id: 'child', hostId: 'child-host' }
+  const exact = resolve(parent, direct, child)
+  expect(exact.parents.size).toBe(1)
+  expect(exact.parents.get(focusContextIdentityKey(direct.hostId, direct.id))?.child).toBe(direct)
+  expect(resolve(parent, direct, { ...direct }, child).parents.size).toBe(0)
 })
