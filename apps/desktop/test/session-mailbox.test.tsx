@@ -119,7 +119,7 @@ it.each(['status', 'live'] as const)('moves Timeline observation ownership from 
 
     // A new failed B observation is separate from A's request still in flight.
     useAppStore.setState(state => reduceAgentMembershipSnapshot(state, {
-      sessions: [{ ...second, timelineObservation: secondFailure }], timelines: {}, recoveryCandidates: []
+      sessions: [{ ...second, timelineObservation: secondFailure }], recoveryCandidates: []
     }))
     completeA({ ...retained, revision: 4 })
     await pendingA
@@ -408,7 +408,7 @@ it('orders mixed recorded and captured history by original time, keeping equal/m
   let userMessages = [native('missing-a'), native('native-new', _reshape_fixtureEpoch(0, 0, 40)), native('native-tie', _reshape_fixtureEpoch(0, 0, 30)), native('missing-b')]
   const queued = [{ id: 'q-a', text: 'First intention', status: 'queued' as const, deliverable: false, enqueuedAt: _reshape_fixtureEpoch(0, 0, 999) },
     { id: 'q-b', text: 'Second intention', status: 'queued' as const, deliverable: false, enqueuedAt: _reshape_fixtureEpoch(0, 0, 1) }]
-  const system = { available: true, notices: [], unread: [], acknowledge: vi.fn() }
+  const system = { scope: 'agent-1', available: true, notices: [], unread: [], acknowledge: vi.fn() }
   const render = () => dom.render(<SessionMailbox system={system} queued={queued}
     timeline={{ agentSessionId: 'agent-1', revision: 1, items }} userMessages={userMessages} />)
   await render(); await toggle('open'); await folder('user')
@@ -537,7 +537,7 @@ it('remains accessible in every mode with input disabled and scopes read receipt
   expect(unread()).toBe('true')
   expect(journal.list).toHaveBeenCalledWith({ hostId: 'local', agentSessionId: 'other' }, { direction: 'incoming', limit: 25 })
   const delivery = sessionServiceNotices(session()).find(item => item.id === 'delivery')!
-  expect(useAppStore.getState().noticeReadReceipts['global:sessions'][delivery.readKey!]).toBe(serviceNoticeFingerprint(delivery))
+  expect(useAppStore.getState().noticeReadReceipts['global:sessions']?.[delivery.readKey!]).toBe(serviceNoticeFingerprint(delivery))
 })
 
 it('shows ordered Inputs and wires retry, exact Copy and archive without sending on read', async () => {
@@ -726,14 +726,15 @@ it('retains receipts through empty startup snapshots but alerts for a new Run', 
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   await toggle('open')
   const delivery = sessionServiceNotices(session()).find(item => item.id === 'delivery')!
-  const receipt = useAppStore.getState().noticeReadReceipts['global:sessions'][delivery.readKey!]
+  const receipt = useAppStore.getState().noticeReadReceipts['global:sessions']?.[delivery.readKey!]
+  expect(receipt).toBeDefined()
   expect(receipt).toBe(serviceNoticeFingerprint(delivery))
   await dom.render(null)
   await act(async () => useAppStore.setState({ sessions: [] }))
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
   await toggle('open'); await folder('system')
   expect(mailbox().textContent).toContain('Waiting for Session status')
-  expect(useAppStore.getState().noticeReadReceipts['global:sessions'][delivery.readKey!]).toBe(receipt)
+  expect(useAppStore.getState().noticeReadReceipts['global:sessions']?.[delivery.readKey!]).toBe(receipt)
   await act(async () => useAppStore.setState({ sessions: [session()] }))
   expect(unread()).toBe('false')
   await toggle('closed') // Observe the next Run without acknowledging an open System folder.

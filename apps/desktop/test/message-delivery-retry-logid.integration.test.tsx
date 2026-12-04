@@ -691,7 +691,8 @@ function terminalReceipt(submissionId: string): AgentInputSubmissionReceipt {
 }
 function waitingReceipt(receipt: AgentInputSubmissionReceipt): AgentInputSubmissionReceipt {
   return { ...receipt, admission: null, status: 'waiting', observation: 'owned', control: { ref: receipt.ref, state: 'enabled', at: _liveTailFixtureEpoch(0, 0, 1),
-    waiting: { phase: 'service', reason: 'runtime-unavailable', wake: 'runtime-restored' } } }
+    waiting: { phase: 'service', reason: 'observation-failed', wake: 'session-restored',
+      failure: { name: 'Error', message: 'Current target unavailable' }, observation: { phase: 'current-target' } } } }
 }
 
 it('uses the current manual terminal without a Native catalog gate and settles its bytes before a late first-save reply', async () => {
@@ -708,7 +709,7 @@ it('uses the current manual terminal without a Native catalog gate and settles i
   await settled(() => expect(submit).toHaveBeenCalledOnce())
   const op = queue()[0]!.operationId
   expect(submit.mock.calls[0]![3]).toEqual({ expectedRun: condition.expectedRun, admissionIntent: { kind: 'manual-actor' } })
-  const publish = (value: AgentInputSubmissionReceipt) => useAppStore.getState().applyEvent({ hostId: 'local', event: { type: 'agent-input', receipt: value } })
+  const publish = (value: AgentInputSubmissionReceipt) => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-input', receipt: value } })
   await act(async () => publish(receipt!))
   expect(queue()[0]).toMatchObject({ operationId: op, archived: true, inputReceipt: receipt })
   await act(async () => useAppStore.getState().setAgentComposerDraft(sid, 'Independent neighbor draft'))
@@ -727,7 +728,11 @@ it('uses the current manual terminal without a Native catalog gate and settles i
   await act(async () => publish({ ...receipt!, status: 'unknown', observation: 'rejoin-needed' }))
   expect(queue()[0]!.inputReceipt).toEqual(receipt)
   const conflict = structuredClone(receipt!)
-  conflict.admission!.admission!.endByte++
+  const acknowledged = conflict.admission?.admission
+  if (!acknowledged || typeof acknowledged.endByte !== 'number' || !Number.isFinite(acknowledged.endByte)) {
+    throw new Error('Expected the original terminal acknowledgement to have a finite byte offset')
+  }
+  acknowledged.endByte++
   await act(async () => publish(conflict))
   expect(queue()[0]!.inputReceipt).toEqual(receipt)
   expect(useAppStore.getState().error).toContain('conflict')
@@ -778,7 +783,7 @@ it('retains a confirmed original gate when a contradictory higher generation arr
  const session=composerSession(),receipt=terminalReceipt(originalOp)
  useAppStore.setState({sessions:[session],agentSteerQueues:{[sid]:[entry(originalOp,{promptCondition:null,archived:true,directInputBinding:{expectedRun:session.control.run,admissionIntent:{kind:'manual-actor'}},directInputControl:session.control,inputReceipt:receipt})]}})
  const late=waitingReceipt(receipt),ref={...late.ref,waitGeneration:2}
- await act(async()=>useAppStore.getState().applyEvent({hostId:'local',event:{type:'agent-input',receipt:{...late,ref,control:{...late.control,ref}}}}))
+ await act(async()=>useAppStore.getState().applyEvent({type:'core',hostId:'local',event:{type:'agent-input',receipt:{...late,ref,control:{...late.control,ref}}}}))
  expect(original().inputReceipt).toEqual(receipt)
  expect(useAppStore.getState().error).toContain('later waiting generation conflicts')
 })

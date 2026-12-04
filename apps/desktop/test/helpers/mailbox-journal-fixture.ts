@@ -35,8 +35,12 @@ export function mailboxJournal() {
       ...(query.replyTo === undefined ? {} : { replyTo: query.replyTo }),
       messages: selected.map(item => journalMetadata(item.record)), nextBeforeSequence: matching.length > selected.length ? selected.at(-1)!.record.sequence : null }
   })
-  const read = vi.spyOn(api.sessions, 'readMessage').mockImplementation(async (reference, messageId) => ({ hostId: reference.hostId,
-    message: originals.find(item => item.hostId === reference.hostId && item.record.envelope.messageId === messageId)?.record ?? null }))
+  const read = vi.spyOn(api.sessions, 'readMessage').mockImplementation(async (reference, messageId) => {
+    const original = originals.find(({ hostId, record: { envelope } }) =>
+      hostId === reference.hostId && envelope.messageId === messageId &&
+      (envelope.senderSessionId === reference.agentSessionId || envelope.recipientSessionId === reference.agentSessionId))
+    return { hostId: reference.hostId, message: original ? { ...original.record, inputOrigin: null } : null }
+  })
   vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => {
     listeners.add(listener)
     queueMicrotask(() => { if (listeners.has(listener)) listener({ type: 'core', hostId: 'local', event: { type: 'agent-message-observation', state: 'available' } }) })
