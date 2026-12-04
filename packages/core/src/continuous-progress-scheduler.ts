@@ -404,6 +404,9 @@ export class ContinuousProgressScheduler {
   private setLoop(loop: ContinuousProgressLoop): void {
     const previous = this.loops.get(loop.loopId)
     if (!previous) {
+      // Independent producers can pass their earlier checks before another creation is inserted.
+      if (loop.creationOperationId && this.creationLoops.has(loop.creationOperationId))
+        throw new AgentMuxError('This operation already identifies another arrangement.', isAgentSchedule(loop) ? 'SCHEDULE_OPERATION_CONFLICT' : 'CONTROL_REQUEST_CONFLICT')
       this.addPosition(this.order, loop.loopId, this.order.size)
     } else {
       const oldKey = this.targetKey(previous)
