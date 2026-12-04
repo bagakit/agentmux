@@ -175,20 +175,29 @@ const FocusInputSource = memo(function FocusInputSource({ reference, port, runti
   const messages = useMemo(() => projection?.records.filter(record => record.role !== 'process') ?? EMPTY_LATEST_INPUTS.messages, [projection])
   previous.current = messages
   useEffect(() => { view.acceptHeld() }, [pinned, view.acceptHeld])
-  const requestedEarlier = useRef<ConversationReadApi | null>(null)
+  // A parked reader still owns its page turn. Only a new original window
+  // gets another automatic request, even if it opens on the same connection.
+  const requestedEarlier = useRef<{ port: ConversationReadApi; windowId: string } | null>(null)
+  const windowId = view.snapshot?.window.id, readEarlier = view.earlier
+  const earlier = useCallback(() => {
+    // A click always turns its own page. Entering history in the same action
+    // must not also schedule the automatic turn.
+    if (windowId) requestedEarlier.current = { port, windowId }
+    return readEarlier()
+  }, [port, windowId, readEarlier])
   useEffect(() => {
-    if (!historical) { requestedEarlier.current = null; return }
-    if (!active || requestedEarlier.current === port || !view.snapshot || view.loading || view.held) return
+    if (!historical || !active || !windowId || !view.hasMore || view.loading || view.held) return
+    if (requestedEarlier.current?.port === port && requestedEarlier.current.windowId === windowId) return
     // During reconnection the displayed frame may still belong to the old
     // connection. Only the reader that accepted this view can turn its page.
     let current = true
     void view.settle().then(result => {
       if (!current || result?.snapshot !== view.snapshot) return
-      requestedEarlier.current = port
-      if (view.hasMore) void view.earlier()
+      requestedEarlier.current = { port, windowId }
+      void readEarlier()
     })
     return () => { current = false }
-  }, [port, active, historical, view.snapshot, view.loading, view.held, view.hasMore, view.settle, view.earlier])
+  }, [port, active, historical, windowId, view.snapshot, view.loading, view.held, view.hasMore, view.settle, readEarlier])
   useLayoutEffect(() => {
     onChange({ ...EMPTY_NATIVE_WINDOW, reference, port, runtimeId, presentationReference, scope, frame: view.snapshot ?? undefined,
       page: projection?.historyPage ?? null, timeline: projection?.captured, messages,
@@ -196,10 +205,10 @@ const FocusInputSource = memo(function FocusInputSource({ reference, port, runti
       capturedError: view.observationError ? presentError(view.observationError) : view.held ? 'The pinned original frame is retained. Close its preview to accept newer records.' : null,
       rotated: Boolean(view.snapshot?.window.outside.older || view.snapshot?.window.outside.newer), read: !!view.snapshot,
       capturedCursor: view.snapshot?.window.navigation.older ?? (view.snapshot ? null : undefined),
-      earlier: view.earlier, newer: view.newer, refresh: view.refresh,
+      earlier, newer: view.newer, refresh: view.refresh,
       latest: { messages, loading: view.loading, error: view.error, observationError: view.observationError,
         windowFrozen: view.historical, windowIncomplete: Boolean(view.snapshot?.window.outside.older), refresh: view.refresh } })
-  }, [reference, port, runtimeId, presentationReference, scope, projection, messages, view.snapshot, view.loading, view.error, view.observationError, view.historical, view.held, onChange])
+  }, [reference, port, runtimeId, presentationReference, scope, projection, messages, view.snapshot, view.loading, view.error, view.observationError, view.historical, view.held, earlier, onChange])
   return null
 })
 
