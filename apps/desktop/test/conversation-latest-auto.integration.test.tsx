@@ -855,6 +855,139 @@ it('shows the native opening before a blocked saved delta and follows more to an
  } finally { opening.resolve(); delta.resolve() }
 })
 
+it('finishes the active empty-cut probe under repeated same-source notifications', async () => {
+ expectedTranscript = Buffer.from('')
+ await writeFile(transcript, expectedTranscript)
+ const captured = store[readCapturedHistoryOpening].bind(store)
+ const ready = Promise.withResolvers<void>(), delta = Promise.withResolvers<void>()
+ vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+  await ready.promise
+  return captured(...args)
+ })
+ const provider = nativeReader(), read = provider.readConversationChanges.bind(provider)
+ let probes = 0
+ vi.spyOn(provider, 'readConversationChanges').mockImplementation(async input => {
+  // Freeze the empty result before the writes. A queued notice must
+  // still sample the same cut again after this reply arrives.
+  const result = await read(input)
+  if (!input.tail) { probes++; await delta.promise }
+  return result
+ })
+ try {
+  await mountReading()
+  await waitReading(() => expect(probes).toBe(1), 3500)
+  const first = sample()!.accepted!
+  expect(first.recordCount).toBe(0)
+  const changes = vi.mocked(api.conversation.readConversationChanges)
+  const pending = changes.mock.calls[0]![1]!.signal!
+  for (let i = 0; i < 3; i++) {
+   await appendFile(transcript, JSON.stringify(record(61 + i)) + '\n')
+   expectedTranscript = await readFile(transcript)
+   await act(async () => observation?.({ agentSessionId: sid, source: { providerId: 'claude', nativeSessionId: native }, kind: 'invalidated' }))
+   await act(async () => { await new Promise(resolve => setTimeout(resolve, 90)) })
+   expect(pending.aborted).toBe(false)
+  }
+  expect(probes).toBe(1)
+  await act(async () => delta.resolve())
+  await waitReading(() => expect(ids()).toEqual(['original-61', 'original-62', 'original-63']), 3500)
+  expect(sample()?.accepted?.id).toBe(first.id)
+  await act(async () => ready.resolve())
+  await waitReading(() => expect(sample()).toMatchObject({ dirty: false, inFlight: false, accepted: { id: first.id, recordCount: 3 } }))
+ } finally { ready.resolve(); delta.resolve() }
+})
+
+it('admits the saved opening while the empty native cut is still being sampled', async () => {
+ expectedTranscript = Buffer.from('')
+ await writeFile(transcript, expectedTranscript)
+ await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+  id: 'saved-first', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+  title: 'Saved reply', content: 'Visible before the native delta', createdAt: 1, updatedAt: 1
+ } })
+ originalStore = await readFile(store.path)
+ const captured = store[readCapturedHistoryOpening].bind(store)
+ const ready = Promise.withResolvers<void>(), delta = Promise.withResolvers<void>()
+ vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+  await ready.promise
+  return captured(...args)
+ })
+ const provider = nativeReader(), read = provider.readConversationChanges.bind(provider)
+ let sampling = false
+ vi.spyOn(provider, 'readConversationChanges').mockImplementation(async input => {
+  if (!input.tail) { sampling = true; await delta.promise }
+  return read(input)
+ })
+ try {
+  await mountReading()
+  await waitReading(() => expect(sampling).toBe(true), 3500)
+  const first = sample()!.accepted!
+  expect(first.recordCount).toBe(0)
+  await act(async () => ready.resolve())
+  const saved = () => container.querySelector('[data-captured-reply-observation="saved-first"]')
+  await waitReading(() => expect(saved()).not.toBeNull(), 3500)
+  await act(async () => delta.resolve())
+  await waitReading(() => expect(sample()).toMatchObject({ dirty: false, inFlight: false, accepted: { id: first.id, recordCount: 1 } }))
+  expect(saved()).not.toBeNull()
+ } finally { ready.resolve(); delta.resolve() }
+})
+
+it.each([
+ { count: 0, notify: false }, { count: 0, notify: true }, { count: 60, notify: true }
+])('shows a first append before the saved opening returns ($count native records, notice: $notify)', async ({ count, notify }) => {
+ if (!count) { expectedTranscript = Buffer.from(''); await writeFile(transcript, expectedTranscript) }
+ await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+  id: 'late-saved', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+  title: 'Saved reply', content: 'Saved before opening', createdAt: 1, updatedAt: 1
+ } })
+ originalStore = await readFile(store.path)
+ const captured = store[readCapturedHistoryOpening].bind(store)
+ const ready = Promise.withResolvers<void>()
+ const openings = vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+  await ready.promise
+  return captured(...args)
+ })
+ const changes = vi.spyOn(nativeReader(), 'readConversationChanges')
+ const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
+ const install = Promise.withResolvers<void>()
+ observe.mockImplementation(async (input, receive, options) => {
+  if (!input.view) return original(input, receive, options)
+  if (!notify) await install.promise
+  const handle = await original(input, receive, options)
+  if (notify) await install.promise
+  return handle
+ })
+ try {
+  await mountReading()
+  await waitReading(() => expect(sample()?.watch.binding).toBe(true))
+  const first = sample()!.accepted!
+  expect(first.recordCount).toBe(count)
+  const cut = first.checkpoint.frontier.cuts.find(source => source.kind === 'native')!
+  if (notify) {
+   await waitReading(() => expect(observation).toBeTruthy())
+   await publish(61, 1)
+   await waitReading(() => expect(sample()?.watch.invalidations).toBe(1))
+  } else {
+   await appendFile(transcript, JSON.stringify(record(61)) + '\n')
+   expectedTranscript = await readFile(transcript)
+   await act(async () => install.resolve())
+  }
+  const reply = () => container.querySelector('[data-native-record-id="original-61"]')
+  await waitReading(() => expect(reply()?.textContent ?? '').toContain('Original reply 61'), 3500)
+  const displayed = reply()
+  expect(sample()?.watch.invalidations).toBe(notify ? 1 : 0)
+  expect(changes.mock.calls.filter(([input]) => !input.tail && input.after === cut.checkpoint.cursor)).toHaveLength(1)
+  expect(sample()?.accepted?.id).toBe(first.id)
+  await act(async () => { install.resolve(); ready.resolve() })
+  await waitReading(() => {
+   expect(sample()).toMatchObject({ dirty: false, inFlight: false, accepted: { id: first.id, recordCount: count + 2 } })
+   expect(container.querySelectorAll('[data-captured-reply-observation="late-saved"]')).toHaveLength(1)
+  })
+  expect(reply()).toBe(displayed)
+  expect(ids().filter(id => id === 'original-61')).toHaveLength(1)
+  expect(openings).toHaveBeenCalledTimes(1)
+  expect(consumerRequests.filter(input => !input.view && !input.cursor)).toHaveLength(1)
+ } finally { install.resolve(); ready.resolve() }
+})
+
 it.each([true, false])('makes first visible content independent of the view watch when captured opens last (native first empty: %s)', async nativeEmpty => {
  if (nativeEmpty) { expectedTranscript = Buffer.from(''); await writeFile(transcript, expectedTranscript) }
  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
