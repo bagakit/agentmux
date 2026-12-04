@@ -361,7 +361,8 @@ export function NewTabSurface({
   const draftOptions = selectedProviderId ? optionsByProvider[selectedProviderId] ?? EMPTY_LAUNCH_OPTION_SELECTION : EMPTY_LAUNCH_OPTION_SELECTION
   const executionRuntimeId = usesHostInventory ? inventory?.result?.runtimeId : undefined
   const executorRevision = selectedExecutor?.executorRevision
-  const resourceScope = JSON.stringify([launcherId, workspace?.id, workspace?.hostId, workspace?.path])
+  const projectMount = !sourceMode ? undefined : sourceExecution && launcherSourceMatches(sourceExecution, workspace) ? sourceExecution.target : null
+  const resourceScope = JSON.stringify([launcherId, workspace?.id, workspace?.hostId, workspace?.path, projectMount])
   const toolsScope = JSON.stringify([resourceScope, selectedProviderId,
     displayedExecutorId, executorRevision, executionRuntimeId, sourceExecution])
   useEffect(() => { setFileReferencesScope(null) }, [resourceScope, motionActive])
@@ -375,10 +376,9 @@ export function NewTabSurface({
       ...(executionRuntimeId ? { expectedRuntimeId: executionRuntimeId } : {}) })
   }, [agentWorkspace, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceLauncher.readSkills])
   const completion = useComposerCandidates({ scope: toolsScope, active: motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: workspace, runtimeWorkspace: agentWorkspace,
-    originalSkills: readLaunchSkills,
+    originalSkills: readLaunchSkills, projectMount,
     providerId: selectedProviderId, commands: sourceMode ? undefined : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands, insertion: insertionRef })
-  const onCompletionQuery = useCallback((query: Parameters<typeof completion.onCompletionQuery>[0]) =>
-    completion.onCompletionQuery(sourceMode && query?.kind !== 'skill' ? null : query), [completion.onCompletionQuery, sourceMode])
+  const onCompletionQuery = completion.onCompletionQuery
   const launchOptions = useMemo(
     () => sourceMode ? sourceLauncher.selected?.launchOptions ?? [] : executorLaunchOptions(
       providerCatalog?.find((entry) => entry.id === selectedProviderId)?.launchOptions ?? [], terminalOnly),
@@ -460,7 +460,7 @@ export function NewTabSurface({
 
   const dialogDocument = useWorkbenchWindowDocument() ?? undefined
   const attachments = useComposerAttachments({ scope: toolsScope, hostId: workspace?.hostId, workspacePath: workspace?.path,
-    disabled: false, insertion: insertionRef, feedback, document: dialogDocument, shortcutActive: visible && presentationActive && sections.agents === 'expanded',
+    ...(projectMount === null ? { fileResource: null } : {}), disabled: false, insertion: insertionRef, feedback, document: dialogDocument, shortcutActive: visible && presentationActive && sections.agents === 'expanded',
     onRemoteFiles: () => setFileReferencesScope(resourceScope) })
 
   // 「现在能不能启动」判一次，主按钮的 disabled 与 Cmd/Ctrl+Enter 那条路共用它。手抄两份时两条路会对
@@ -737,7 +737,7 @@ export function NewTabSurface({
       } }} actions={<Button type="button" disabled={inventory.state === 'checking'}
         onClick={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }}>{inventory.state === 'checking' ? 'Checking…' : 'Check again'}</Button>} /> : sections.agents !== 'hidden' ? <LauncherAvailabilityNotice executor={selectedExecutor}
         checking={selectedExecutor?.detection?.state === 'checking'} retrying={retryingAvailability} onCheck={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }} /> : null}
-      {fileReferencesScope === resourceScope && workspace && motionActive ? <ComposerFileReferences key={resourceScope} workspace={workspace} hostLabel={host?.label}
+      {fileReferencesScope === resourceScope && workspace && motionActive ? <ComposerFileReferences key={resourceScope} workspace={workspace} mount={projectMount} hostLabel={projectDeviceName ?? host?.label}
         onSelect={path => { void attachments.referencePaths([path]) }} onClose={() => setFileReferencesScope(null)} /> : null}
       {regionId ? <AgentLifecycleFeedback owner={{ regionId }} visible={visible} busy={busyKind !== null} retry={launchFromLauncher} /> : null}
       {error ? <div className="surface-inline-error" role="alert">{error}</div> : null}

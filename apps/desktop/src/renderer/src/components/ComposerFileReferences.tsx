@@ -2,7 +2,8 @@ import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useState } from 'react'
 import type { WorkspaceDirectoryEntry, WorkspaceRecord } from '../../../shared/contracts'
-import { api } from '../lib/api'
+import { readComposerDirectory } from '../lib/source-files-discovery'
+import type { SpaceMountRecord } from '../../../shared/space-mount'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
@@ -15,14 +16,15 @@ const ThemeObjectFileIcon = semanticIconComponent('object.file')
 
 
 /** Reads this selected Workspace's existing file owner; no local picker or attachment transfer. */
-export function ComposerFileReferences({ workspace, hostLabel, onSelect, onClose }: {
+export function ComposerFileReferences({ workspace, mount, hostLabel, onSelect, onClose }: {
   workspace: WorkspaceRecord
+  mount?: SpaceMountRecord | null | undefined
   hostLabel?: string | undefined
   onSelect(path: string): void
   onClose(): void
 }) {
   const [directory, setDirectory] = useState('')
-  const resourceKey = JSON.stringify([workspace.id, workspace.hostId, workspace.path, directory])
+  const resourceKey = JSON.stringify([workspace.id, workspace.hostId, workspace.path, mount, directory])
   const [observation, setObservation] = useState<{
     resourceKey: string; entries: WorkspaceDirectoryEntry[] | null; issue: string | null; loading: boolean
   } | null>(null)
@@ -33,17 +35,17 @@ export function ComposerFileReferences({ workspace, hostLabel, onSelect, onClose
   const [revision, setRevision] = useState(0)
   const fullPath = (relativePath: string) => relativePath ? `${workspace.path.replace(/\/+$/, '')}/${relativePath}` : workspace.path
   useEffect(() => {
-    let current = true
+    const controller = new AbortController()
     setObservation(previous => ({ resourceKey,
       entries: previous?.resourceKey === resourceKey ? previous.entries : null, issue: null, loading: true }))
-    void api.files.readDirectory(workspace.id, directory).then(value => {
-      if (current) setObservation({ resourceKey, entries: value, issue: null, loading: false })
+    void readComposerDirectory(workspace, directory, mount, controller.signal).then(value => {
+      if (!controller.signal.aborted) setObservation({ resourceKey, entries: value, issue: null, loading: false })
     }, error => {
-      if (current) setObservation(previous => ({ resourceKey,
+      if (!controller.signal.aborted) setObservation(previous => ({ resourceKey,
         entries: previous?.resourceKey === resourceKey ? previous.entries : null,
         issue: presentError(error), loading: false }))
     })
-    return () => { current = false }
+    return () => controller.abort()
   }, [workspace.id, directory, resourceKey, revision])
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}>

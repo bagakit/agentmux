@@ -14,6 +14,8 @@ import { ConversationMessageAvatar } from '../components/ConversationMessageAvat
 import { SemanticIcon } from '../components/semantic-icons'
 import { useAppStore } from '../store'
 import { api } from './api'
+import { readComposerDirectory } from './source-files-discovery'
+import type { SpaceMountRecord } from '../../../shared/space-mount'
 import { createFocusAgentDirectorySelector, filterFocusAgentDirectory } from './focus-agent-directory'
 import { formatRelativeAge } from './relative-age'
 
@@ -33,10 +35,11 @@ export function skillComposerSuggestion(skill: AgentSkill): ComposerSuggestion {
 }
 
 /** Data from existing owners, read only for the actual open completion or explicit tool action. */
-export function useComposerCandidates({ scope: callerScope, active, config, resourceWorkspace, runtimeWorkspace, resourceIssue, providerId, sessionId, sessionHostId, originalSkills, commands = EMPTY, insertion }: {
+export function useComposerCandidates({ scope: callerScope, active, config, resourceWorkspace, runtimeWorkspace, resourceIssue, projectMount, providerId, sessionId, sessionHostId, originalSkills, commands = EMPTY, insertion }: {
   scope: string; active: boolean; config: Pick<AppConfig, 'composerShortcuts' | 'messageToolCompletion'> | null
   resourceWorkspace: WorkspaceRecord | undefined; runtimeWorkspace: WorkspaceRecord | undefined
   resourceIssue?: string | undefined
+  projectMount?: SpaceMountRecord | null | undefined
   providerId?: string | undefined; sessionId?: string | undefined; sessionHostId?: string | undefined
   originalSkills?: (() => Promise<AgentSkill[]>) | undefined
   commands: readonly { text: string; description: string }[] | undefined
@@ -74,17 +77,17 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
   }, [kind, loadSkills, revision])
   // Path completion reads just the named directory. It does not recursively walk the project.
   const directory = kind === 'reference' && query?.query.includes('/') ? query.query.slice(0, query.query.lastIndexOf('/')) : ''
-  const fileScope = JSON.stringify([scope, workspace?.id, directory])
+  const fileScope = JSON.stringify([scope, workspace?.id, projectMount, directory])
   useEffect(() => {
     if (kind !== 'reference' || !workspace) return
-    let retained = true
+    const controller = new AbortController()
     setFiles(previous => ({ scope: fileScope, value: previous?.scope === fileScope ? previous.value : [], loading: true, error: null }))
-    void api.files.readDirectory(workspace.id, directory).then(value => {
-      if (retained) setFiles({ scope: fileScope, value, loading: false, error: null })
+    void readComposerDirectory(workspace, directory, projectMount, controller.signal).then(value => {
+      if (!controller.signal.aborted) setFiles({ scope: fileScope, value, loading: false, error: null })
     }, error => {
-      if (retained) setFiles(previous => ({ scope: fileScope, value: previous?.scope === fileScope ? previous.value : [], loading: false, error: presentError(error) }))
+      if (!controller.signal.aborted) setFiles(previous => ({ scope: fileScope, value: previous?.scope === fileScope ? previous.value : [], loading: false, error: presentError(error) }))
     })
-    return () => { retained = false }
+    return () => controller.abort()
   }, [kind, workspace?.id, fileScope, directory, revision])
   useEffect(() => () => { skillGeneration.current++ }, [scope])
 

@@ -5,6 +5,7 @@ import { sourceFilesQuery, sourceFilesMappingMatches } from '../../../shared/sou
 import { sourceFilesWorkspaceMatches } from './source-files-workbench'
 import type { SourceFilesInput, SourceFilesInputs } from './source-files-workbench'
 import { originalSpaceWorkspace } from './original-space-navigation'
+import type { SpaceMountRecord } from '../../../shared/space-mount'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 
 type State = Pick<AppState, 'config' | 'sourceFilesInputs' | 'documents' | 'mountedSpaceInputs' | 'mountedSpaceObservations' | 'activeWorkspaceId' | 'workbenchSpaceSelection'>
@@ -44,15 +45,45 @@ export async function listWorkspaceFileNames(workspaceId: string, get: () => Sta
   if (hasOriginalSource(get(), workspaceId)) throw sourceUnavailable()
   return legacy
 }
+function directoryChildren(result: FileDirectoryListing, path: string) {
+  return result.entries.map(entry => ({ ...entry, path: path ? path + '/' + entry.name : entry.name }))
+}
+
 export async function readWorkspaceDirectory(workspaceId: string, path: string, get: () => State): Promise<Pick<FileDirectoryListing, 'entries' | 'complete'>> {
   const result = await sourceListing(workspaceId, path, 'directory', get)
   if (result) {
     if (result.status !== 'directory-listed') throw sourceUnavailable()
     // Public children are Source Workspace-relative; this projection uses the exact
     // original queried display directory, never a guessed Host/Zone/root mapping.
-    return { ...result, entries: result.entries.map(entry => ({ ...entry, path: path ? path + '/' + entry.name : entry.name })) }
+    return { ...result, entries: directoryChildren(result, path) }
   }
   const entries = await api.files.readDirectory(workspaceId, path)
   if (hasOriginalSource(get(), workspaceId)) throw sourceUnavailable()
   return { entries, complete: true }
+}
+
+/** Both file picker and completion resolve the project, independently of the Agent's device. */
+export async function readComposerDirectory(workspace: WorkspaceRecord, path: string,
+  mount?: SpaceMountRecord | null, signal?: AbortSignal) {
+  if (mount === undefined) return api.files.readDirectory(workspace.id, path)
+  if (!mount || mount.hostId !== workspace.hostId) throw sourceUnavailable()
+  const target = { hostId: mount.hostId, reference: mount.reference }
+  const resolved = await api.sourceFiles.resolve(target, { kind: 'mount', mount }, signal)
+  if (resolved.status === 'unconfirmed') throw new Error(resolved.issue.message)
+  if (resolved.status !== 'located') throw sourceUnavailable()
+  const { locator } = resolved, { resource } = locator
+  if (locator.mount.hostId !== mount.hostId || locator.mount.reference.runtimeId !== mount.reference.runtimeId ||
+      locator.mount.reference.spaceId !== mount.reference.spaceId || locator.mount.zoneId !== mount.zoneId ||
+      locator.mount.workspaceId !== mount.workspaceId || resource.workspaceId !== mount.workspaceId ||
+      resource.zoneId !== mount.zoneId || resource.workspacePath !== workspace.path) throw sourceUnavailable()
+  signal?.throwIfAborted()
+  const listing = await api.sourceFiles.call(target, 'file.list', {
+    ...sourceFilesQuery(locator, path), spaceId: mount.reference.spaceId, mode: 'directory'
+  }, signal)
+  if (!listing.carrierCurrent || !listing.result.resource ||
+      !sourceFilesMappingMatches(locator, listing.result.resource, path)) throw sourceUnavailable()
+  const result = listing.result.result
+  if (result.status === 'unknown') throw new Error(result.message)
+  if (result.status !== 'directory-listed') throw sourceUnavailable()
+  return directoryChildren(result, path)
 }
