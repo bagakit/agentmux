@@ -1,5 +1,10 @@
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
+import { channelInputMessageId } from '../src/agent-message-input.js'
+import { consumeConversationWindowPage, projectConversationWindow } from '../src/conversation.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { originalInputCanRejoin, projectInputReceipt } from '../src/input-receipt-projection.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxError } from '../src/errors.js'
@@ -21,12 +26,13 @@ const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 /** Real file Store, original journal, hosted external authority and public RPC; only Runtime I/O is controlled. */
-async function fixture(plan: 'single' | 'render' | 'native' = 'single', neighbors = 0) {
+async function fixture(plan: 'single' | 'render' | 'native' | 'queue' = 'single', neighbors = 0) {
   const h = await rpcOwnerFixture(['recipient', ...Array.from({ length: neighbors }, (_, i) => 'other-' + i)]); cleanup.push(h.close)
-  const nativeHandle = { kind: 'provider' as const, providerId: 'codex', sessionId: 'original-native' }
+  const usesNative = plan === 'native' || plan === 'queue'
+  const nativeHandle = { kind: 'provider' as const, providerId: 'codex', sessionId: 'original-native', transcriptPath: join(h.root, 'original.jsonl') }
   const old = (await h.store.readMetadata('recipient'))!
   const nativeActor = { protocolId: 'fixture-native-protocol', actorId: 'original-actor', lifecycleOperationId: 'original-native-launch', token: 'a'.repeat(64), launch: { command: 'codex', args: [] } }
-  await h.store.compareAndSwap(old, { ...old, nativeHandle, ...(plan === 'native' ? { nativeActor } : {}) })
+  await h.store.compareAndSwap(old, { ...old, nativeHandle, ...(usesNative ? { nativeActor } : {}) })
   let client = h.client, activeRun = old.run.runId, mode: 'refuse' | 'unknown' | 'accept' | 'partial' = 'refuse', authorized = true, expireAfterCheck = false
   const baseInput = h.inner.kernel.input as (id: string, input: { operationId: string; expectedByte: number; data: string }) => Promise<unknown>
   const writes = vi.fn(async (id: string, operation: { operationId: string; expectedByte: number; data: string }) => {
@@ -36,18 +42,18 @@ async function fixture(plan: 'single' | 'render' | 'native' = 'single', neighbor
     return result
   })
   const nativeWrites = vi.fn<AgentProviderPreparedNativeInput['send']>(async () => mode === 'refuse'
-    ? { outcome: 'not-applied', errorCode: -32600 } : { outcome: 'admitted', turnId: 'original-native-turn' })
+    ? { outcome: 'not-applied', errorCode: -32600 } : plan === 'queue' ? { outcome: 'admitted', queuedSubmissionId: 'queued-native' } : { outcome: 'admitted', turnId: 'original-native-turn' })
   const install = async () => {
     const inner = client as unknown as typeof h.inner
     await inner.registry.load('local'); inner.connected = true
     inner.kernel.isConnected = () => true; inner.kernel.identity = () => ({ daemonInstanceId: 'fixture-runtime', protocolVersion: 1, buildIdentity: 'fixture' })
-    inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), ...(plan === 'native' ? { pid: 1234 } : {}) })); inner.kernel.input = writes; inner.kernel.stop = vi.fn(async () => ({ disposition: 'graceful' as const }))
+    inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), ...(usesNative ? { pid: 1234 } : {}) })); inner.kernel.input = writes; inner.kernel.stop = vi.fn(async () => ({ disposition: 'graceful' as const }))
     if (plan === 'single') vi.spyOn(client.providers.get('codex'), 'planPromptInput').mockImplementation(text => ({ kind: 'single-phase', data: text + '\r' }))
-    if (plan === 'native') client.providers.get('codex').prepareNativeInput = async (context, selected) => {
+    if (usesNative) client.providers.get('codex').prepareNativeInput = async (context, selected) => {
       expect(context.nativeActor).toEqual(nativeActor)
       expect(selected).toMatchObject({ providerId: 'codex', nativeSessionId: nativeHandle.sessionId })
       return { plan: { kind: 'native-rpc', protocolId: nativeActor.protocolId, actorId: nativeActor.actorId,
-        sourceId: JSON.stringify(['codex', nativeHandle.sessionId]), threadId: nativeHandle.sessionId, operation: 'start-or-steer' },
+        sourceId: JSON.stringify(['codex', nativeHandle.sessionId]), threadId: nativeHandle.sessionId, operation: plan === 'queue' ? 'queue-idle' : 'start-or-steer' },
         assertCurrent: async () => {}, send: nativeWrites, dispose: () => {} }
     }
   }
@@ -78,7 +84,7 @@ async function fixture(plan: 'single' | 'render' | 'native' = 'single', neighbor
   const key = { kind: 'message' as const, agentSessionId: 'recipient', expectedRun: old.run, messageId: 'original-message' }
   const read = async () => (await rpc.call('agent.input.inspect', { key })).input!
   const submit = async () => {
-    await peer.submitAgentMessage({ agentSessionId: 'recipient', execution: 'immediate', admissionIntent: plan === 'native'
+    await peer.submitAgentMessage({ agentSessionId: 'recipient', execution: 'immediate', admissionIntent: plan === 'queue' ? { kind: 'session-conversation', expectedRun: old.run } : plan === 'native'
       ? { kind: 'native-conversation', expectedRun: old.run, source: { providerId: 'codex', nativeSessionId: nativeHandle.sessionId } }
       : { kind: 'manual-actor', expectedRun: old.run }, envelope: {
       schema: 'agentmux.a2a.v1', operationId: 'original-operation', messageId: key.messageId, sender: author, recipient: { kind: 'agent-session', agentSessionId: 'recipient' },
@@ -128,6 +134,63 @@ async function fixture(plan: 'single' | 'render' | 'native' = 'single', neighbor
     advanceCursor: () => baseInput(activeRun, { operationId: 'independent-terminal-input', expectedByte: h.run(activeRun).acceptedInputBytes!, data: 'intervening input' }),
     cli: (ref: AgentInputSubmissionReceipt['ref']) => runCompiledObjectCli(['--endpoint', 'unix:' + server.path, 'agent', 'input', 'rejoin', '--input', '-'], objectCliEnvironment(h.root), JSON.stringify({ ref })) }
 }
+
+it.each([['indexed', 0], ['journal', 0], ['journal', 32], ['conflicting-source', 32], ['terminal', 0]] as const)(
+  'verifies the hosted connector echo via %s with %i unrelated Sessions after reopen', async (locator, others) => {
+  const terminal = locator === 'terminal', retained = locator === 'journal' || locator === 'conflicting-source'
+  const h = await fixture(terminal ? 'single' : 'queue', others)
+  h.setMode('accept')
+  const receipt = await h.submit()
+  expect(receipt.status).toBe(terminal ? 'terminal-confirmed' : 'admitted')
+  const record = await h.client.inspectAgentPromptSubmission(h.key)
+  const intent = record!.admission!.intent!, wire = intent.prompt
+  expect(channelInputMessageId(wire)).toBe(h.key.messageId)
+  const source = { providerId: 'codex', nativeSessionId: 'original-native' }
+  const query = { agentSessionId: h.key.agentSessionId, source, messageId: h.key.messageId, wire }
+  if (retained) {
+    await h.resumeFacts()
+    // Recreate the original persisted shape on the fixture's private disk. Keep the
+    // dispatched input, frozen native actor, correlation and queue receipt intact.
+    const db = new DatabaseSync(h.store.path)
+    try {
+      db.prepare('DELETE FROM prompt_message_locations WHERE session_id=? AND message_id=?').run(h.key.agentSessionId, h.key.messageId)
+      const remove = locator === 'journal' ? "json_remove(json, '$.admission.intent.messageId', '$.admission.intent.textInputSource')"
+        : "json_set(json_remove(json, '$.admission.intent.messageId'), '$.admission.intent.textInputSource.nativeSessionId', 'another-thread')"
+      expect(db.prepare(`UPDATE prompt_admissions SET json=${remove} WHERE session_id=? AND run_id=? AND record_id=?`)
+        .run(h.key.agentSessionId, h.key.expectedRun.runId, JSON.stringify(['submission', h.key.messageId])).changes).toBe(1)
+    } finally { db.close() }
+    expect(await h.store.readPromptMessageClaim(query)).toBeNull()
+  } else {
+    expect(intent).toMatchObject({ messageId: h.key.messageId, textInputSource: source })
+    expect(await h.store.readPromptMessageClaim(query)).toEqual(record)
+  }
+  const native = (id: string, text: string) => ({ type: 'event_msg', payload: {
+    type: 'item_completed', thread_id: source.nativeSessionId, turn_id: 'original-native-turn',
+    item: { type: 'UserMessage', id, content: [{ type: 'text', text }] }
+  } })
+  await writeFile(join(h.root, 'original.jsonl'), [{ type: 'session_meta', payload: { id: source.nativeSessionId, cwd: h.root, history_mode: 'paginated' } },
+    native('original-observation', wire), native('altered-observation', wire + ' changed')].map(row => JSON.stringify(row) + '\n').join(''))
+  await h.reopen()
+  const directory = vi.spyOn(h.store, 'readSessionDirectory'), reads = vi.spyOn(h.store, 'readPromptAdmission')
+  const writes = vi.spyOn(h.store, 'compareAndSwapMetadata')
+  const ref = { agentSessionId: h.key.agentSessionId, hostId: 'local' }
+  const part = consumeConversationWindowPage(await settledConversationOpening(input => h.rpc.call('agent.conversation.inspect', input), ref))
+  if (part.kind !== 'complete') throw Error('Expected a complete connector window')
+  const inputs = projectConversationWindow(part.snapshot).inputs
+  if (locator === 'conflicting-source') {
+    expect(inputs.map(input => input.records.length)).toEqual([1, 1, 1])
+  } else {
+    expect(inputs.map(input => input.records.length).sort()).toEqual([1, 2])
+    expect(inputs.find(input => input.records.length === 2)).toMatchObject({ author: { kind: 'external', externalMessageId: 'platform-message' } })
+    expect(inputs.find(input => input.records.length === 1)?.author).toEqual({ kind: 'unknown' })
+  }
+  expect(directory).not.toHaveBeenCalled()
+  expect(writes).not.toHaveBeenCalled()
+  if (retained) expect(reads).toHaveBeenCalledTimes(2)
+  for (const [id, run, op] of reads.mock.calls) expect([id, run, op]).toEqual([h.key.agentSessionId, h.key.expectedRun, h.key.messageId])
+  expect(h.nativeWrites).toHaveBeenCalledTimes(terminal ? 0 : 1)
+  expect(h.writes).toHaveBeenCalledTimes(terminal ? 1 : 0)
+})
 
 async function manualInput(h: Awaited<ReturnType<typeof fixture>>, submissionId = 'manual-original') {
   const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: h.old.run, submissionId }
