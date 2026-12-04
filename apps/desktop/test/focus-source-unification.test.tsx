@@ -2588,3 +2588,128 @@ it.each([['locations', 2], ['locations', 320], ['history', 320]] as const)('paus
   expect(dom.draft(owner)).toBe('Unsent input')
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 }, 20000)
+
+async function mountIndependentFocusSources(f: Awaited<ReturnType<typeof fixture>>, count: number) {
+  const others: Array<typeof f.target> = []
+  const registry = Reflect.get(f.b.core, 'registry') as import('../../../packages/core/src/agent-session-registry').AgentMuxAgentSessionRegistry
+  for (let index = 0; index < count; index++) {
+    const id = 'independent-' + index, path = '/' + id, sid = index === 0 ? SID : id
+    const folder = await f.b.spatial.registerFolder({ id, path, name: id, hostId: 'local' })
+    const session = await f.b.put(sid, 1, undefined, path)
+    const requestId = 'creation-' + sid
+    await registry.put({ ...session, creation: { createOperationId: requestId, initialPrompt: 'unknown' } }, session.run)
+    await f.b.spatial.admitAgentOpen({ request: { schemaVersion: 5, requestId, operation: 'agent.open',
+      content: { kind: 'new-agent', executorId: 'test-executor' }, focus: false,
+      destination: { spaceId: folder.spaceId, zoneId: folder.zoneId, newTab: true } },
+      agentSessionId: sid, execution: { hostId: 'local', runtimeId: f.b.owner.runtimeId,
+        executorRevision: 'original-executor-revision', workspacePath: path, workspaceId: id }, regionResource: {} })
+    others.push({ ...f.target, reference: { ...f.target.reference, spaceId: folder.spaceId }, zoneId: folder.zoneId, workspaceId: id })
+  }
+  // Isolate unsolicited Native events from the independent Runtime. Each card still
+  // receives its own real Session read, with just one conversation changing.
+  const member = f.member.getMockImplementation()!
+  f.member.mockImplementation((input, receive, signal) => member(input, event => {
+    if (input.target.runtimeId !== f.b.owner.runtimeId || event.type !== 'session') receive(event)
+  }, signal))
+  await act(async () => { for (const target of others) useAppStore.getState().mountSpace(target, false) })
+  const current = () => sourceProjectionObservation.value!
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(current().contexts).toHaveLength(count + 1)
+    expect(current().contexts.every(row => row.access?.session && row.access.rename)).toBe(true)
+  }, { timeout: 10000 })
+  return others
+}
+
+it.each([4, 40])('updates one visible recap without deriving %i other Source cards again', async count => {
+  const f = await fixture({ foreign: true, sourceOnly: true })
+  const watches = vi.spyOn(f.d.core, 'observeConversation')
+  const label = '真正远端的独立任务'
+  await f.settle(1)
+  await vi.waitFor(() => expect(cardWith(label).textContent).toContain(foreignRecap))
+  await query(label)
+  await mountIndependentFocusSources(f, count)
+  const current = () => sourceProjectionObservation.value!
+  expect(cards()).toHaveLength(1)
+  const select = createFocusAgentDirectorySelector()
+  const directory = () => select(useAppStore.getState())
+  const independent = () => directory().filter(entry => entry.runtimeId === f.b.owner.runtimeId)
+  const initialOrder = independent().map(entry => entry.agentSessionId)
+  expect(initialOrder).toHaveLength(count)
+  expect(filterFocusAgentDirectory(directory(), label)).toMatchObject([{ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, recap: foreignRecap }])
+  const card = cardWith(label), before = current()
+  const [ref, notify] = watches.mock.calls[0]!, handle = await watches.mock.results[0]!.value
+  expect(handle.closed.aborted).toBe(false)
+  await appendFollowingMessages(f, 2)
+  const keys = vi.spyOn(sourceModel, 'focusSourceReadingKey')
+  const deadlines = vi.spyOn(await import('../src/renderer/src/lib/agent-observation'), 'nativeSubagentRefreshDelay')
+  const merged = vi.spyOn(sourceModel, 'mergeFocusSourceReadings')
+  // Count work on the actual Runtime-qualified keys, including the same SID in a different Runtime.
+  const peers = new Set(initialOrder.map(sid => sourceModel.focusSourceKey(f.b.owner.runtimeId, sid)))
+  const subject = sourceModel.focusSourceKey(f.d.owner.runtimeId, SID)
+  expect(peers.size).toBe(count)
+  const writes = vi.spyOn(Map.prototype, 'set')
+  const reads = vi.spyOn(Map.prototype, 'get')
+  let peerWrites = 0, peerReads = 0
+  const latest = 'Following message 1'
+  try {
+    await act(async () => notify({ ...ref, kind: 'invalidated', sourceHostId: handle.sourceHostId, source: handle.scope.sources[0]! }))
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(cardWith(label).textContent).toContain(latest)
+    })
+    expect(filterFocusAgentDirectory(directory(), label)).toMatchObject([{ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, recap: latest }])
+    peerWrites = writes.mock.calls.filter(([key]) => peers.has(key)).length
+    peerReads = reads.mock.calls.filter(([key]) => peers.has(key)).length
+    expect(reads.mock.calls.some(([key]) => key === subject)).toBe(true)
+  } finally { reads.mockRestore(); writes.mockRestore() }
+  expect(cardWith(label)).toBe(card)
+  expect(before.contexts.find(row => row.id === card.dataset.sessionId)?.recap?.text).toContain(foreignRecap)
+  expect(current().contexts.map(row => row.id)).toEqual(before.contexts.map(row => row.id))
+  const costs = {
+    peerWrites, peerReads,
+    replaced: before.contexts.filter(row => row.id !== card.dataset.sessionId && !current().contexts.includes(row)).map(row => row.id),
+    unrelatedKeys: keys.mock.calls.filter(([snapshot]) => snapshot.reference.spaceId !== f.reference.spaceId).length,
+    unrelatedTimers: deadlines.mock.calls.filter(([session]) => session.control.run.runId !== f.session.run.runId).length,
+    publishedSpaces: [...new Set(merged.mock.calls.flatMap(([, , batch]) => [...batch.keys()].map(snapshot => snapshot.reference.spaceId)))]
+  }
+  expect(costs).toEqual({ peerWrites: 0, peerReads: 0, replaced: [], unrelatedKeys: 0, unrelatedTimers: 0, publishedSpaces: [f.reference.spaceId] })
+  expect(current().readers === before.readers).toBe(true)
+  expect(current().identities).toBe(before.identities)
+  expect(current().aliases).toBe(before.aliases)
+  expect(independent().map(entry => entry.agentSessionId)).toEqual(initialOrder)
+  await query(latest)
+  expect(cards().map(node => node.dataset.sessionId)).toEqual([card.dataset.sessionId])
+  await query(foreignRecap)
+  expect(cards()).toHaveLength(0)
+  const last = independent().at(-1)!
+  const access = current().contexts.find(row => row.id === last.presentationSessionId)!.access!
+  const renamed = '000 Renamed original task'
+  await act(async () => { expect((await access.rename!.save(renamed, access.nameRevision!)).applied).toBe(true) })
+  expect(independent().map(entry => entry.agentSessionId)).toEqual([last.agentSessionId, ...initialOrder.slice(0, -1)])
+  await query(renamed)
+  expect(cards().map(node => node.dataset.sessionId)).toEqual([last.presentationSessionId])
+  // A later urgent receipt cannot drop the preceding update for another member.
+  const { startTransition } = await import('react')
+  const members = f.member.mock.calls.filter(([input, , signal]) => input.target.runtimeId === f.b.owner.runtimeId && !signal?.aborted)
+  expect(members).toHaveLength(count)
+  const issue = (index: number) => 'Member unavailable ' + index
+  const notifyMember = (index: number) => members[index]![1]({ type: 'observation-error', error: { code: 'BUSY', message: issue(index) } })
+  await act(async () => {
+    startTransition(() => notifyMember(0))
+    await Promise.resolve()
+    const batch = vi.spyOn(Map.prototype, 'set')
+    try {
+      for (let i = 1; i < members.length; i++) notifyMember(i)
+      // Synchronous receipts may carry the earlier batch forward once.
+      expect(batch.mock.calls.filter(([key]) => peers.has(key)).length).toBeLessThanOrEqual(count)
+    } finally { batch.mockRestore() }
+  })
+  for (const [index, [{ target }]] of members.entries()) {
+    const row = current().contexts.find(row => row.access?.identity.runtimeId === f.b.owner.runtimeId && row.access.identity.agentSessionId === target.agentSessionId)
+    expect(row?.access?.issue).toContain(issue(index))
+  }
+  await query('')
+  expect(cards()).toHaveLength(count + 1)
+  expect(cardWith(label).dataset.sessionId).toBe(card.dataset.sessionId)
+}, 30000)
