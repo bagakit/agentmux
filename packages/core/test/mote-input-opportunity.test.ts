@@ -7,7 +7,7 @@ import type { AgentMuxMessageNotification } from '../src/agent-message-notificat
 import { moteInputNoticeWire, parseMoteInputNotice } from '../src/mote/input-notice.js'
 import type { WrittenInteractionDelivery } from '../src/interaction-delivery.js'
 import { MoteInputOwner, type AutomaticInputOpportunity } from '../src/mote/input-owner.js'
-import { moteInputObservationId, type MoteInputObservation } from '../src/mote/input.js'
+import { moteInputObservationId, parseMoteInputObservation, type MoteInputObservation } from '../src/mote/input.js'
 
 // Opportunity-policy proof only: the production owner, journal and codecs are real.
 // The source and native admission ports are finite fixtures, not a live Provider/E2E.
@@ -138,7 +138,7 @@ async function fixture(firstOutcome: 'not-applied' | 'unconfirmed', delivery: Wr
   }
 }
 
-it('reads only written interaction stages in a result notice while keeping adoption unconfirmed', async () => {
+it('distinguishes a readable delivery notice from a confirmed interaction result', async () => {
   const f = await fixture('unconfirmed', 'native-rpc-written')
   const observation = await f.queue.readMoteInputObservation(f.id)
   const wire = moteInputNoticeWire(observation!, 'result')
@@ -146,7 +146,12 @@ it('reads only written interaction stages in a result notice while keeping adopt
     delivery: 'native-rpc-written', nativeAdoption: 'unknown', nativeCompleted: false
   })
   const changed = JSON.parse(wire)
-  for (const delivery of ['saved', 'unknown', 'admitted', ['native-rpc-written']]) {
+  for (const delivery of ['saved', 'unknown']) {
+    changed.result.delivery = delivery
+    expect(parseMoteInputNotice(JSON.stringify(changed))?.result).toMatchObject({ delivery, nativeAdoption: 'unknown' })
+    expect(() => parseMoteInputObservation({ ...observation, result: changed.result })).toThrow()
+  }
+  for (const delivery of ['admitted', ['native-rpc-written']]) {
     changed.result.delivery = delivery
     expect(parseMoteInputNotice(JSON.stringify(changed))).toBeNull()
   }
