@@ -16,11 +16,14 @@ const { build } = browserSourceBuild(createRequire(join(root, 'packages/core/pac
 const { build: viteBuild } = require('vite')
 const args = process.argv.slice(2), outputIndex = args.indexOf('--output'), caseIndex = args.indexOf('--case'), mutationIndex = args.indexOf('--mutation')
 const selectedCase = caseIndex < 0 ? 'complete' : args[caseIndex + 1]
-assert.ok(['admission', 'profile-switch', 'settings', 'complete', 'surface-windows', 'context-menu', 'address-selection', 'toolbar-preview', 'survey-browsing', 'survey-opening-latency', 'survey-drag', 'settings-layout'].includes(selectedCase), 'Choose an exact Browser workface case')
+assert.ok(['admission', 'profile-switch', 'settings', 'complete', 'surface-windows', 'context-menu', 'address-selection', 'toolbar-preview', 'survey-browsing', 'survey-opening-latency', 'workface-exit', 'survey-drag', 'settings-layout'].includes(selectedCase), 'Choose an exact Browser workface case')
 const mutation = mutationIndex < 0 ? null : args[mutationIndex + 1]
 const mutationCases = { 'settings-layout': {
   'eager-browser-management': { file: 'apps/desktop/src/renderer/src/components/settings/BrowserSettingsPane.tsx',
     before: 'const observing = active && managementOpen', after: 'const observing = active' }
+}, 'workface-exit': {
+  'block-hide-on-position': { file: 'apps/desktop/src/renderer/src/lib/browser-bounds-sync.ts',
+    before: 'if (this.active && this.active.visible !== (this.pending !== null))', after: 'if (false)' }
 }, 'survey-browsing': {
   'skip-page-reuse': { file: 'apps/desktop/src/renderer/src/lib/survey-page-navigation.ts',
     before: 'if (!state.surveyPageReferences.length', after: 'if (true || !state.surveyPageReferences.length' },
@@ -304,6 +307,8 @@ try {
     for (const reference of first.latency.pageReferences)
       assert.ok(restart.latency.pageReferences.some(page => page.regionId === reference.regionId && page.browserId === reference.browserId),
         'The restarted workbench retains original Browser and Region identities')
+  } else if (selectedCase === 'workface-exit') {
+    assert.ok(first.cases.some(item => item.kind === 'workface-exit' && item.passed))
   } else if (selectedCase === 'address-selection') {
     assert.ok(first.cases.some(item => item.kind === 'address-selection-exact-navigation' && item.passed))
   } else if (selectedCase === 'context-menu') {
@@ -342,6 +347,6 @@ try {
   receipt.originRequests = origins.requests
   await save()
   await origins.close()
-  if (['surface-windows', 'context-menu', 'profile-switch', 'address-selection', 'toolbar-preview', 'survey-browsing', 'survey-opening-latency', 'survey-drag', 'settings-layout'].includes(selectedCase)) await rm(directory, { recursive: true, force: true })
+  if (['surface-windows', 'context-menu', 'profile-switch', 'address-selection', 'toolbar-preview', 'survey-browsing', 'survey-opening-latency', 'workface-exit', 'survey-drag', 'settings-layout'].includes(selectedCase)) await rm(directory, { recursive: true, force: true })
 }
 // Receipts and screenshots remain in the original evidence directory.

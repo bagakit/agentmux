@@ -14,6 +14,7 @@ import { toolbarPreviewCase } from './toolbar-preview-case'
 import { cliFollow } from './cli-follow'
 import { browserProfilePartition } from '../../../src/main/browser-profile-store'
 import { settingsCase } from './settings-case'
+import { workfaceExitCase } from './workface-exit-case'
 import { surveyBrowsingCase } from './survey-browsing-case'
 import { surveyDragCase } from './survey-drag-case'
 import { settingsLayoutCase } from './settings-layout-case'
@@ -95,7 +96,7 @@ async function run() {
  const store = new AgentMuxFileAgentSessionStore(join(directory,'sessions.json'))
  const configStore=new ConfigStore(join(directory,'config.json'))
  const initial={...structuredClone(DEFAULT_CONFIG),hosts:[{id:'local',kind:'local',label:'Private Profile Survey proof'}],workspaces:[{id:workspaceId,name:'Private mixed task',kind:'folder',hostId:'local',path:join(directory,'workspace')},{id:legacyWorkspaceId,name:'Original whole-Zone exploration',kind:'folder',hostId:'local',path:join(directory,'legacy-workspace')}],executors:{proof:{providerId:'codex',label:'Private synthetic Provider',command:join(source,'packages/core/test/fixtures/fake-codex-cli.mjs'),args:[],injectAgentMuxGuide:false,env:{AGENTMUX_FAKE_READY_MODE:'before',AGENTMUX_FAKE_NATIVE_RECORD:'1',AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY:join(directory,'native-records')}}},browser:{...DEFAULT_CONFIG.browser,agentAutomation:true},notifications:{mode:'off'}}
- if(selectedCase==='complete')(initial.executors.proof.env as Record<string,string>).AGENTMUX_FAKE_CAPABILITY_RECEIPT=join(directory,'workface-credential.json')
+ if(selectedCase==='complete'||selectedCase==='workface-exit')(initial.executors.proof.env as Record<string,string>).AGENTMUX_FAKE_CAPABILITY_RECEIPT=join(directory,'workface-credential.json')
  if (selectedCase === 'survey-opening-latency' && phase === 'first') {
   const scratch = join(directory, 'scratch')
   await mkdir(scratch, { recursive: true })
@@ -135,7 +136,7 @@ async function run() {
  const completeReaders:ReturnType<typeof cliFollow>[]=[]
  let holdProbeAck=false, releaseProbeAck: ((lose:boolean)=>void)|undefined
  const surveyReplies = new Map<string, { acknowledge(): void; resume: Promise<void>; release(): void }>()
- const holdSurveyReply = (channel: 'browser:readProfiles' | 'browser:create' | 'spatial:commit') => {
+ const holdSurveyReply = (channel: 'browser:readProfiles' | 'browser:create' | 'spatial:commit' | 'browser:updatePresentation') => {
   assert.ok(!surveyReplies.has(channel))
   let acknowledge!: () => void, resolveReply!: () => void
   const arrived = new Promise<void>(resolve => { acknowledge = resolve })
@@ -337,6 +338,10 @@ async function run() {
  const click=async(selector:string)=>{const point=await until(()=>evaluate(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(node=>node.checkVisibility());if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`),'actual pointer target');for(const type of ['mouseMoved','mousePressed','mouseReleased'])await contents.debugger.sendCommand('Input.dispatchMouseEvent',{type,x:point.x,y:point.y,...(type==='mouseMoved'?{}:{button:'left',clickCount:1})});await delay(80)}
  receipt.initial=await facts()
  assert.ok(await evaluate('Boolean(document.querySelector(".surface-navigation"))'),'Full production App must mount')
+ if (selectedCase === 'workface-exit') {
+  await workfaceExitCase({ window, directory, workspaceId, pageUrl, result, cli, click, evaluate, until, holdSurveyReply, receipt })
+  receipt.businessPassed = true; receipt.passed = true; return
+ }
  if (selectedCase === 'address-selection') {
   assert.ok(completeObserver)
   await addressSelectionCase({ directory, window, observation: completeObserver, evaluate, result, receipt, workspaceId, pageUrl, releaseDetails })
