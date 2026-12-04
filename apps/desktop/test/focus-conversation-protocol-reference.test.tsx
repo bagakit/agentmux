@@ -16,6 +16,7 @@ import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/co
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { readStyleSheet } from './helpers/styles'
+import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -335,6 +336,32 @@ it('actual Focus → original spatial selection → public Core reader → Sessi
   await mkdir(artifact, { recursive: true }); await writeFile(join(artifact, 'T-016-consumer.json'), JSON.stringify({ witnesses, reads, terminal, runtimeActions: 0,
     chain: 'Mounted GlobalFocusSurface/RecentFocusTimeline/FocusMessagePreview → original Store.focusExecutionSession/selectMainRegion → ephemeral SessionPane intent → target Activity/useSessionConversationWindow/useConversationView → original Renderer conversation API/preload/Main IPC/Unix service → public Core readAgentConversation → built-in Claude JSONL reader and persisted captured originals → actual ConversationView/ConversationMessage row and focus',
     boundary: 'Native transcript and captured timeline fixtures; Terminal leaf controlled. No vendor CLI, physical keyboard, OS restart or installation claim.' }, null, 2) + '\n')
+})
+
+it('locates an accepted captured record while the original native history is unavailable', async () => {
+  nativeRead.mockRejectedValue(Object.assign(new Error('Native source offline'), { code: 'AGENT_SESSION_HISTORY_LOCATOR_UNAVAILABLE' }))
+  useAppStore.getState().setViewMode(SESSION, 'activity', { focus: false })
+  await render()
+  const observation = () => inspectConversationConsumers({ hostId: 'local', agentSessionId: SESSION }).consumers[0]
+  await wait(() => {
+    expect(observation()?.sourceError).toBeTruthy()
+    expect(observation()?.accepted?.coverage).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: expect.objectContaining({ kind: 'captured' }), current: 'partial', gaps: [] }),
+      expect.objectContaining({ source: expect.objectContaining({ kind: 'native' }), current: 'unavailable' })
+    ]))
+  })
+  await click(dom.container.querySelector('[aria-label="View conversation records"]'))
+  await wait(() => expect(inputRecord('captured', 'mailbox')).not.toBeNull())
+  await click(inputRecord('captured', 'mailbox'))
+  const body = overlay().querySelector('.recent-focus__message-body')!
+  expect(JSON.parse(body.querySelector('.log-turn')!.getAttribute('data-conversation-item-ref')!)).toEqual(captured('mailbox'))
+  const button = [...overlay().querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Return to Context')!
+  await click(button)
+  await expectFocusReturn(captured('mailbox'))
+  expect(observation()?.sourceError?.message).toContain('Native source offline')
+  expect(dom.container.querySelector('.activity-feed__overlay .conversation-read-issues__source')?.textContent).toContain('Native source offline')
+  expect(dom.draft(SESSION)).toBe('Keep original draft')
+  noRuntime()
 })
 
 it('wrong original source never matches an equal raw ID or equal body and keeps the original Terminal, record and draft', async () => {
