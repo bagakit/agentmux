@@ -71,10 +71,24 @@ it('does not route a retained message without an input intent through legacy dir
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
-it.each([4, 40])('reads a claimed intake once before the receiver checks Core with %i unrelated records', async count => {
-  const f = await ingressFixture(false, config, undefined, { adapters: [{ adapterId: config.adapterId,
+async function receiverFixture() {
+  const f = await ingressFixture(true, config, undefined, { adapters: [{ adapterId: config.adapterId,
     ingress: { adapterId: config.adapterId, verify: vi.fn() }, transport: { start: vi.fn() }, test: vi.fn() }] })
   cleanup.push(f.close)
+  f.inner.connected = false; f.inner.kernel.isConnected = () => false
+  return f
+}
+
+async function recoverClaim(f: Awaited<ReturnType<typeof receiverFixture>>, ingressId: string) {
+  const dispatch = vi.spyOn(f.ingress, 'dispatch')
+  const receivers = new ConnectionReceivers(f.connections, f.ingress)
+  cleanup.push(() => receivers.close())
+  await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith(ingressId, expect.any(AbortSignal)))
+  return await dispatch.mock.results[0]!.value
+}
+
+it.each([4, 40])('reads a claimed intake once before the receiver checks Core with %i unrelated records', async count => {
+  const f = await receiverFixture()
   for (let i = 0; i < count; i++) await f.receive({ eventId: 'event-' + i, messageId: 'message-' + i, unsupportedContent: true })
   const { ingress } = await f.receive({ body: 'Retained request '.repeat(512) })
   const { ingressId } = ingress, original = await f.ingress.dispatch(ingressId)
@@ -105,7 +119,7 @@ it.each([4, 40])('reads a claimed intake once before the receiver checks Core wi
     })
     return statement
   })
-  const dispatch = vi.spyOn(f.ingress, 'dispatch'), submit = vi.spyOn(f.client, 'submitAgentMessage')
+  const run = vi.spyOn(f.client, 'runtimeSubject'), submit = vi.spyOn(f.client, 'submitAgentMessage')
   let firstReads: number[] = []
   observations.mockImplementationOnce(async (...args) => {
     firstReads = reads.slice()
@@ -113,16 +127,74 @@ it.each([4, 40])('reads a claimed intake once before the receiver checks Core wi
     await f.client.stopAgentInputWaiting({ ref: original.inputReceipt!.ref, cancelOperationId: 'stop-during-observation' })
     return waiting
   })
-  const receivers = new ConnectionReceivers(f.connections, f.ingress)
-  cleanup.push(() => receivers.close())
-  await vi.waitFor(() => expect(dispatch).toHaveBeenCalledWith(ingressId, expect.any(AbortSignal)))
-  const result = await dispatch.mock.results[0]!.value
+  const result = await recoverClaim(f, ingressId)
   expect(result.inputReceipt).toMatchObject({ ref: original.inputReceipt!.ref, control: { state: 'stopped-before-dispatch' } })
   expect(result.ingress!.input).toEqual(original.ingress!.input)
+  expect(run).not.toHaveBeenCalled()
   expect(submit).not.toHaveBeenCalled()
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
   expect(firstReads).toEqual([bytes])
   expect(reads.length).toBeGreaterThan(firstReads.length)
+})
+
+async function waitingClaim() {
+  const f = await receiverFixture(), { ingress } = await f.receive()
+  const submit = vi.spyOn(f.client, 'submitAgentMessage')
+  const first = await f.ingress.dispatch(ingress.ingressId)
+  expect(first.inputReceipt?.status).toBe('waiting')
+  await Reflect.get(f.inner, 'inputWaitingRecipients').get(f.session.agentSessionId)?.pending
+  return { f, ingressId: ingress.ingressId, ref: first.inputReceipt!.ref, submit }
+}
+
+it('skips recipient recovery when another owner completes the input before the first receiver wake', async () => {
+  const { f, ingressId, ref, submit } = await waitingClaim()
+  const inspect = f.client.inspectAgentInput.bind(f.client), resume = f.client.rejoinAgentInputWaiting.bind(f.client)
+  const wake = vi.spyOn(f.client, 'rejoinAgentInputWaiting'), run = vi.spyOn(f.client, 'runtimeSubject')
+  vi.spyOn(f.client, 'inspectAgentInput').mockImplementationOnce(async (...args) => {
+    const waiting = await inspect(...args)
+    f.inner.connected = true; f.inner.kernel.isConnected = () => true
+    await resume({ ref }, submit.mock.calls[0]![1])
+    await vi.waitFor(async () => expect((await inspect({ key: ref.key }))?.status).toBe('terminal-confirmed'))
+    return waiting
+  })
+  const result = await recoverClaim(f, ingressId)
+  expect(result.inputReceipt).toMatchObject({ ref, status: 'terminal-confirmed' })
+  expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+  expect(run).not.toHaveBeenCalled()
+  expect(wake).toHaveBeenCalledOnce()
+})
+
+it('surfaces revoked authority during receiver recovery while retaining the waiting input', async () => {
+  const { f, ingressId, ref } = await waitingClaim()
+  await f.bindings.grant({ ...f.grant, operationId: 'revoke-before-wake', expectedRevision: 1, state: 'revoked' }, context)
+  await expect(recoverClaim(f, ingressId)).rejects.toMatchObject({ code: 'INGRESS_ACTOR_NOT_AUTHORIZED' })
+  expect((await f.ingress.inspect({ ingressId })).inputReceipt).toMatchObject({ ref, status: 'waiting', admission: null })
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it.each(['stop', 'replacement'] as const)('does not restart the recipient after a concurrent %s during Run observation', async change => {
+  const { f, ingressId, ref, submit } = await waitingClaim()
+  f.inner.kernel.status = vi.fn(async (id: string) => ({ ...f.run(id), state: { type: 'exited', code: 0, signal: null } }))
+  f.inner.kernel.start = vi.fn()
+  f.inner.kernel.startPrepared = vi.fn()
+  f.inner.connected = true; f.inner.kernel.isConnected = () => true
+  const read = f.client.runtimeSubject.bind(f.client)
+  const run = vi.spyOn(f.client, 'runtimeSubject').mockImplementationOnce(async (...args) => {
+    const subject = await read(...args)
+    await f.client.stopAgentInputWaiting({ ref, cancelOperationId: 'stop-before-recovery' })
+    if (change === 'replacement') await f.client.rejoinAgentInputWaiting({ ref }, submit.mock.calls[0]![1])
+    return subject
+  })
+  const result = await recoverClaim(f, ingressId)
+  expect(run).toHaveBeenCalledWith({ kind: 'terminal-run', runId: ref.key.expectedRun.runId })
+  expect(result.inputReceipt).toMatchObject({ ref: change === 'replacement' ? { ...ref, waitGeneration: ref.waitGeneration + 1 } : ref,
+    status: change === 'replacement' ? 'waiting' : 'stopped', admission: null })
+  expect((await f.store.readMetadata(f.session.agentSessionId))?.continuity).toBeUndefined()
+  expect(submit).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.start).not.toHaveBeenCalled()
+  expect(f.inner.kernel.startPrepared).not.toHaveBeenCalled()
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
 it('backs off unavailable receipt reads without starving the next page or blocking direct inspection', async () => {
