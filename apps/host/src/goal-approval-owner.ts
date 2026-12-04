@@ -4,6 +4,8 @@ import { AgentMuxError, type AgentInputCallContext, type AgentMuxClient, type Ag
 import type { AgentMuxDemand } from '@agentmux/core/control'
 import { runBoundDemandDispatch, type Demand, type DemandDispatch, type DemandStore } from '@agentmux/demand'
 
+const approvalObservationIssue = 'Some original permission responses could not be read. Refresh the Goal to check their saved records.'
+
 function originalStart(start: DemandDispatch | null, runtimeId: string | undefined) {
   if (!start || !runtimeId || !runBoundDemandDispatch(start) || !('target' in start) || start.stage !== 'confirmed' ||
       start.target.execution.runtimeId !== runtimeId || start.receipt?.kind !== 'core-input') return undefined
@@ -35,19 +37,22 @@ export function createGoalApprovalOwner(options: {
     },
 
     async read(goal: Demand): Promise<Pick<AgentMuxDemand, 'approvalObservations' | 'approvalObservationIssue'>> {
-      const runtimeId = options.runtimeId()
-      const starts = new Map((goal.dispatches ?? []).flatMap(start => {
+      if (!goal.dispatches?.some(start => start.stage === 'confirmed' && start.receipt?.kind === 'core-input')) return {}
+      let runtimeId: string | undefined
+      try { runtimeId = options.runtimeId() } catch { return { approvalObservationIssue } }
+      if (!runtimeId) return { approvalObservationIssue }
+      const starts = new Map(goal.dispatches.flatMap(start => {
         const inputKey = originalStart(start, runtimeId)
         return inputKey ? [[start.operationId, inputKey] as const] : []
       }))
       if (!starts.size) return {}
       const sessions = new Set([...starts.values()].map(key => key.agentSessionId))
-      const reads = await Promise.allSettled([...sessions].map(id => options.client().listAgentGoalApprovals(id, goal.id)))
+      const reads = await Promise.allSettled([...sessions].map(async id => options.client().listAgentGoalApprovals(id, goal.id)))
+      // An unavailable source cannot confirm an empty history. Keep the last same-owner observation.
+      if (reads.every(read => read.status === 'rejected')) return { approvalObservationIssue }
       const approvalObservations = reads.flatMap(read => read.status === 'fulfilled' ? read.value.filter(({ attribution }) =>
         isDeepStrictEqual(starts.get(attribution.dispatchOperationId), attribution.inputKey)) : [])
-      return { approvalObservations, ...(reads.some(read => read.status === 'rejected') ? {
-        approvalObservationIssue: 'Some original permission responses could not be read. Refresh the Goal to check their saved records.'
-      } : {}) }
+      return { approvalObservations, ...(reads.some(read => read.status === 'rejected') ? { approvalObservationIssue } : {}) }
     }
   }
 }
