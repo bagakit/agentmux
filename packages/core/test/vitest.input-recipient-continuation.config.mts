@@ -31,4 +31,4 @@ export default defineConfig({ root, cacheDir: resolve(root, '.local/channel-curr
     }
     if (source.startsWith('.') && importer) { const dist = resolve(dirname(importer), source).match(/\/packages\/(core|connectors)\/dist\/(.+)\.js$/u); if (dist) return resolve(root, 'packages', dist[1]!, 'src', dist[2]! + '.ts') }
   } }], test: { environment: 'node', globalSetup: [], setupFiles: [], passWithNoTests: false, fileParallelism: false,
-    include: ['packages/core/test/input-recipient-continuation.test.ts'], testTimeout: 90_000, hookTimeout: 20_000 } })
+    include: ['packages/core/test/input-recipient-continuation.test.ts'], hookTimeout: 20_000 } })

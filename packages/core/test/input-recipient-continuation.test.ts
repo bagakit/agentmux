@@ -230,7 +230,9 @@ async function channel(h: { root: string; client: AgentMuxClient; storePath: str
     }, reopen: async (reopen: () => Promise<void>) => { await server.stop(); await hosted.dispose(); await reopen(); await start() } }
 }
 
-it.runIf(process.platform === 'darwin')('original ingress crosses Hosted and recipient compiled CLI into one actual native input and reads the frozen quote by MID after reopen', async () => {
+const privateCli = { timeout: 90_000 }
+
+it.runIf(process.platform === 'darwin')('original ingress crosses Hosted and recipient compiled CLI into one actual native input and reads the frozen quote by MID after reopen', privateCli, async () => {
   const h = await nativeFixture(), c = await channel(h, 'original')
   const provider = h.client.providers.get('codex')
   const pause = vi.spyOn(provider as Required<Pick<AgentProvider, 'prepareNativeInput'>>, 'prepareNativeInput').mockRejectedValue(new AgentMuxError('Private native preparation unavailable', 'PRIVATE_NATIVE_UNAVAILABLE'))
@@ -288,7 +290,7 @@ it.runIf(process.platform === 'darwin')('original ingress crosses Hosted and rec
     nativeExactInputs: h.inputs.filter(text => text === wire).length, receipt: { transport: admission?.admission?.transport, acknowledged: admission?.admission?.acknowledged, inputDispatch: admission?.admission?.inputDispatch }, reopenedReceiptEqual: true, revokedInput: { ref: held.ref, admission: null }, independentLocalInputs: 1 })
 })
 
-it.runIf(process.platform === 'darwin')('original firstsave after real semantic resume uses its private lifecycle source and keeps the old input key', async () => {
+it.runIf(process.platform === 'darwin')('original firstsave after real semantic resume uses its private lifecycle source and keeps the old input key', privateCli, async () => {
   const h = await nativeFixture(), c = await channel(h, 'original', true)
   const lost = vi.spyOn(h.client, 'submitAgentMessage').mockRejectedValueOnce(Error('Before original Core firstsave'))
   const original = await c.receive('strict-firstsave-source')
@@ -322,7 +324,7 @@ it.runIf(process.platform === 'darwin')('original firstsave after real semantic 
     nativeTarget: resumed.continuity?.nativeTarget, actualInputs: 1, wireSHA256: createHash('sha256').update(wire).digest('hex') })
 })
 
-it.runIf(process.platform === 'darwin')('semantic continuation delivers the original external manual request once after real Core resume through recipient compiled CLI and preserves both keys after reopen', async () => {
+it.runIf(process.platform === 'darwin')('semantic continuation delivers the original external manual request once after real Core resume through recipient compiled CLI and preserves both keys after reopen', privateCli, async () => {
   const h = await nativeFixture(), c = await channel(h, 'original', true)
   const pause = vi.spyOn(h.client.providers.get('codex') as AgentProvider, 'planPromptInput')
     .mockImplementation(() => { throw new AgentMuxError('Private input planning unavailable', 'PRIVATE_INPUT_UNAVAILABLE') })
