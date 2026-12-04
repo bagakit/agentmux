@@ -156,7 +156,7 @@ it('reads the saved operation before minting a request and never overwrites an u
   expect(rpc.mock.calls[0]).toEqual(['projectTerminal', intent])
   expect(create).toHaveBeenCalledOnce()
   expect(Object.values(useAppStore.getState().tabs).some(tab =>
-    Object.values(tab.regions).some(region => region.source?.runId === run.runId))).toBe(true)
+    Object.values(tab.regions).some(region => region.kind === 'terminal' && region.source?.runId === run.runId))).toBe(true)
 })
 
 it('the projected Launcher opens the original shell without warming a local session or consuming the draft', async () => {
