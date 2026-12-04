@@ -7,7 +7,7 @@ list in `inputs.mjs` is confirmed:
 node apps/desktop/scripts/capture-space-context-clarity.mjs
 ```
 
-`--mesh-space` operates the real Space rail with controlled Mesh and original Space read replies. It captures the selected original Folder in dark mode and a denied neighboring device at the narrower light width, then removes the active route and checks the original selection after refreshing. The independent live signed-group test verifies authorization and the original Session and Run separately.
+`--mesh-space` operates the real Space rail with controlled Mesh and original Space read replies. It captures a single-route read failure, expands the original relay error, retries on the same device, then adds a second network on refresh. It captures the selected original Folder in dark mode and a denied neighboring device at the narrower light width, then removes the active route and checks the original selection after refreshing. The independent live signed-group test verifies authorization and the original Session and Run separately.
 
 The first frame shows the unified [device directory](../../../../../docs/design/behavior/spaces-and-layout.md#space-设备目录)
 before any remote read. Studio Node is found only through Mesh. Studio Mac and
