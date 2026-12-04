@@ -280,11 +280,11 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
     request = { ...base, operation, binding: bindingTarget(source.binding, code) }
   } else if (operation === 'agent.open') {
     fields(source, ['schemaVersion', 'requestId', 'operation', 'content', 'destination', 'focus', 'caller', 'moteMain'], code)
-    const input = fields(source.content, ['kind', 'reference', 'expectedResource', 'executorId', 'agentTarget', 'executionWorkspaceId', 'toolWorkspaceId', 'nativeResumeSource', 'prompt', 'agentSessionId', 'source', 'sourceRegion', 'derivedFrom', 'actionId', ...AGENT_OPEN_LAUNCH_FIELDS], code)
+    const input = fields(source.content, ['kind', 'reference', 'expectedResource', 'executorId', 'executorRevision', 'agentTarget', 'executionWorkspaceId', 'toolWorkspaceId', 'nativeResumeSource', 'prompt', 'agentSessionId', 'source', 'sourceRegion', 'derivedFrom', 'actionId', ...AGENT_OPEN_LAUNCH_FIELDS], code)
     const target = destination(source.destination, code)
     let content!: Extract<AgentMuxSpaceControlRequest, { operation: 'agent.open' }>['content']
     if (input.kind === 'new-agent') {
-      fields(input, ['kind', 'executorId', 'agentTarget', 'executionWorkspaceId', 'toolWorkspaceId', 'nativeResumeSource', 'prompt', 'derivedFrom', ...AGENT_OPEN_LAUNCH_FIELDS], code)
+      fields(input, ['kind', 'executorId', 'executorRevision', 'agentTarget', 'executionWorkspaceId', 'toolWorkspaceId', 'nativeResumeSource', 'prompt', 'derivedFrom', ...AGENT_OPEN_LAUNCH_FIELDS], code)
       if (input.agentTarget !== undefined && (input.executionWorkspaceId !== undefined || input.toolWorkspaceId !== undefined || input.nativeResumeSource !== undefined || target.newZone || source.focus !== false)) fail('A source-owned Agent target uses an existing project Zone and background creation, without another Workspace or native-resume intent.', code)
       const agentTarget = input.agentTarget === undefined ? undefined : (() => {
         const target = fields(input.agentTarget, ['hostId', 'runtimeId', 'adoptedRoute'], code)
@@ -303,6 +303,7 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
         fail('A derived Agent uses the original source execution resource.', code)
       }
       content = { kind: 'new-agent', executorId: spaceControlId(input.executorId, 'Executor', code), ...parseAgentOpenLaunchFields(input, code),
+        ...(input.executorRevision === undefined ? {} : { executorRevision: spaceControlId(input.executorRevision, 'Executor revision', code) }),
         ...(derivedFrom ? { derivedFrom } : {}),
         ...(agentTarget ? { agentTarget } : {}),
         ...(Object.hasOwn(input, 'executionWorkspaceId') ? { executionWorkspaceId: spaceControlId(input.executionWorkspaceId, 'Execution Workspace', code) } : {}),

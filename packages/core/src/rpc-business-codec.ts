@@ -332,6 +332,8 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
         const agent = actual.agent as Record<string, unknown>
         if (request.content.kind === 'agent-session' && agent.agentSessionId !== request.content.agentSessionId ||
           request.content.kind === 'new-agent' && agent.executorId !== null && agent.executorId !== request.content.executorId) fail()
+        if (request.content.kind === 'new-agent' && request.content.executorRevision !== undefined &&
+            (agent.executorRevision !== undefined || actual.outcome === 'opened') && agent.executorRevision !== request.content.executorRevision) fail()
         if (request.content.kind === 'new-agent' && request.content.toolWorkspaceId !== undefined && !agent.toolExecution) fail()
         if (actual.sourceStop) {
           const source = (agent.takeover as import('./agent-takeover.js').AgentTakeoverProvenance | undefined)?.source

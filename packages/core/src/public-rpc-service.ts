@@ -3791,7 +3791,7 @@ export class AgentMuxRpcService {
           this.ports.spatialAgentControl?.describe?.().externalAssociation !== 1) throw new AgentMuxError(
         'The selected Source owner has not confirmed external Coordinator association. Keep this original L and A reference; no creation or association was forwarded.', 'AGENT_OPEN_CONTRACT_UNCONFIRMED')
       if (originalSpatialRequest?.operation === 'agent.open' && originalSpatialRequest.content.kind === 'new-agent' &&
-          AGENT_OPEN_LAUNCH_FIELDS.some(field => Object.hasOwn(originalSpatialRequest.content, field)) &&
+          (originalSpatialRequest.content.executorRevision !== undefined || AGENT_OPEN_LAUNCH_FIELDS.some(field => Object.hasOwn(originalSpatialRequest.content, field))) &&
           (!independentSpatial || !this.ports.callOriginalCore && !retainedSpatialLaunch && this.ports.spatialAgentControl?.describe?.().ordinaryLaunch?.revision !== 1)) throw new AgentMuxError(
         'This new launch contribution needs an existing Source-owned Zone and a background destination handled by its confirmed Source owner. The legacy focused creator cannot preserve these fields. Keep the complete original request; no creation was forwarded.', 'AGENT_OPEN_CONTRACT_UNCONFIRMED')
       if (independentSpatial && this.ports.callOriginalCore) {

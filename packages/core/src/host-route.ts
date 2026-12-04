@@ -92,7 +92,7 @@ export type HostRoutePreparationScope = {
   agentRoute: AdoptedHostRoute
 }
 export type HostRouteSpatialOperation = {
-  kind: 'spatial'; targetRuntimeId: string; createOperationId: string; executorId: string; promptDigest: string
+  kind: 'spatial'; targetRuntimeId: string; createOperationId: string; executorId: string; executorRevision?: string; promptDigest: string
   launchDigest?: string
   destination: Record<string, string | boolean>; agentRoute?: AdoptedHostRoute
 }
@@ -290,13 +290,14 @@ export function parseHostRouteOperation(value: unknown): HostRouteOperation {
     return { kind, createOperationId: rpcString(p.createOperationId, 'Original creation operation') }
   }
   if (kind === 'spatial') {
-    const p = rpcRecord(value, ['kind','targetRuntimeId','createOperationId','executorId','promptDigest','launchDigest','destination','agentRoute'])
+    const p = rpcRecord(value, ['kind','targetRuntimeId','createOperationId','executorId','executorRevision','promptDigest','launchDigest','destination','agentRoute'])
     const destination = rpcRecord(p.destination, ['spaceId','zoneId','tabId','regionId','displayWorkspaceId','groupId','newTab'])
     for (const [key, value] of Object.entries(destination)) {
       if (key === 'newTab' ? typeof value !== 'boolean' : typeof value !== 'string' || !value) invalid('The original source destination is invalid.')
     }
     return { kind, targetRuntimeId: rpcString(p.targetRuntimeId, 'Original target Runtime'), createOperationId: originalString(p.createOperationId, 'Original CID'),
       executorId: originalString(p.executorId, 'Original Executor'), promptDigest: rpcString(p.promptDigest, 'Original input digest'), destination: destination as Record<string,string|boolean>,
+      ...(p.executorRevision === undefined ? {} : { executorRevision: originalString(p.executorRevision, 'Original Executor revision') }),
       ...(p.launchDigest === undefined ? {} : { launchDigest: originalString(p.launchDigest, 'Original launch contribution digest') }),
       ...(p.agentRoute === undefined ? {} : { agentRoute: parseAdoptedHostRoute(p.agentRoute) }) }
   }

@@ -1,5 +1,6 @@
 import { assertAgentInputEpoch, optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import { isDeepStrictEqual } from 'node:util'
+import type { AgentMuxHostExecutorInventory } from '@agentmux/core/executor-contract'
 import { parseAgentOpenLaunchFields } from '@agentmux/core/agent-open-contract'
 import { AgentMuxError, selectSpatialCatalog, spatialCatalog, sourceExecutionBindingId, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
   type AgentMuxSpatialState, type AgentMuxSpatialStateStore } from '@agentmux/core'
@@ -10,6 +11,17 @@ import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 type NewAgentRequest = Omit<AgentMuxSpatialAgentOpenRequest, 'content'> & {
   content: Extract<AgentMuxSpatialAgentOpenRequest['content'], { kind: 'new-agent' }>
 }
+/** Resolve only the first admission. An existing intent owns its frozen revision. */
+export function selectedSpatialExecutor(inventory: AgentMuxHostExecutorInventory, runtimeId: string | undefined, executorId: string, revision?: string) {
+  if (!runtimeId || inventory.runtimeId !== runtimeId) throw new AgentMuxError('The chosen Executor belongs to another original Runtime.', 'RUNTIME_OWNER_MISMATCH')
+  const matches = inventory.executors.filter(item => item.executorId === executorId)
+  if (matches.length !== 1) throw new AgentMuxError('Choose an Executor configured on the original execution Host.', 'UNKNOWN_EXECUTOR')
+  const selected = matches[0]!
+  if (revision !== undefined && selected.configRevision !== revision) throw new AgentMuxError(
+    'The selected Executor configuration changed on the Agent device. Refresh the configurations and confirm your selection before starting a new task.', 'EXECUTOR_REVISION_CONFLICT')
+  return selected
+}
+
 /** Explicit source-owned placement with another Core's original execution owner.
  * No Desktop, copied executor configuration, or alternate creation journal. */
 export async function openSpatialAgentTarget(options: {
@@ -74,10 +86,7 @@ export async function openSpatialAgentTarget(options: {
       'The original frozen intent does not confirm this Source request and placement. Current settings were not substituted.', 'EXECUTION_INTENT_UNCONFIRMED')
     const originalAgent = witness?.state === 'confirmed' ? witness.agent : undefined
     const inventory = previous || retained ? undefined : await host.client.listHostExecutors({ refresh: false, executorId: request.content.executorId })
-    if (inventory && inventory.runtimeId !== host.runtimeId) throw new AgentMuxError('The executor inventory belongs to another original Agent Core.', 'RUNTIME_OWNER_MISMATCH')
-    const matches = inventory?.executors.filter(executor => executor.executorId === request.content.executorId)
-    if (matches && matches.length !== 1) throw new AgentMuxError('Choose an executor registered on the original Agent Core.', 'UNKNOWN_EXECUTOR')
-    const selected = matches?.[0]
+    const selected = inventory && selectedSpatialExecutor(inventory, host.runtimeId, request.content.executorId, request.content.executorRevision)
     const launch = parseAgentOpenLaunchFields(request.content)
     const preparedNote = previous?.takeover ? previous.takeoverSourceAgentMuxNote : !previous && !retained
       ? [await options.agentMuxContext?.(request), context.agentTakeover?.agentMuxNote].filter(Boolean).join('\\n\\n') || undefined

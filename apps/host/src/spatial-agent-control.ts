@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, assertAgentForkSource, spatialCatalog, selectSpatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
   type AgentMuxRpcServiceOptions, type AgentMuxSpatialStateStore, type AgentMuxControlResult, type AgentMuxHostAgentCreateInput } from '@agentmux/core'
 import { isBackgroundLocalAgentOpen, isHeadlessSpatialAgentOpen, isLocalSpatialDerivation, isSpatialAgentAssociation, originalAgentOpenRegion, spatialAgentAssociationRecord, spatialAgentOpenRecord, spatialAgentOpenDigest, spatialAgentFact, type AgentMuxSpatialAgentAssociationRecord, type AgentMuxSpatialAgentOpenRecord, type AgentMuxSpatialAgentOpenRequest } from '@agentmux/core/spatial-state'
-import { openSpatialAgentTarget } from './spatial-agent-target.js'
+import { openSpatialAgentTarget, selectedSpatialExecutor } from './spatial-agent-target.js'
 import { parseAgentOpenLaunchFields } from '@agentmux/core/agent-open-contract'
 import { isLocalTakeoverResource, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { readOriginalMoteConfiguration, ScratchTopics } from './mote-resources.js'
@@ -341,11 +341,8 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
     }
     const requestedExecutor = content.kind === 'new-agent' ? content.executorId : parent!.executorId
     const inventory = await client.listHostExecutors({ refresh: false, executorId: requestedExecutor })
-    const runtimeId = client.semanticRuntimeAddress()
-    if (!runtimeId || inventory.runtimeId !== runtimeId) throw new AgentMuxError('The chosen Executor belongs to another original Runtime.', 'RUNTIME_OWNER_MISMATCH')
-    const executors = inventory.executors.filter(item => item.executorId === requestedExecutor)
-    if (executors.length !== 1) throw new AgentMuxError('Choose an Executor configured on the original execution Host.', 'UNKNOWN_EXECUTOR')
-    const executor = executors[0]!
+    const executor = selectedSpatialExecutor(inventory, client.semanticRuntimeAddress(), requestedExecutor, content.kind === 'new-agent' ? content.executorRevision : undefined)
+    const { runtimeId } = inventory
     if (content.inputRuntimeId !== undefined && content.inputRuntimeId !== runtimeId) throw new AgentMuxError('The original input belongs to another execution Runtime.', 'RUNTIME_OWNER_MISMATCH')
     assertAgentInputEpoch(optionalInputEpoch(await client.readAgentInputEpoch()), content)
     const frozenExecution = { ...execution, ...optionalInputEpoch(content.inputEpoch), runtimeId, executorRevision: executor.configRevision }

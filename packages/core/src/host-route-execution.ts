@@ -82,6 +82,7 @@ export function hostRouteOperation(call: HostRouteCall): HostRouteOperation | un
   if (request.operation !== 'agent.open' || request.content.kind !== 'new-agent' || !request.content.agentTarget) return undefined
   return { kind: 'spatial', createOperationId: request.requestId, targetRuntimeId: request.content.agentTarget.runtimeId,
     executorId: request.content.executorId, promptDigest: digest(request.content.prompt ?? null), destination: request.destination as Record<string,string|boolean>,
+    ...(request.content.executorRevision === undefined ? {} : { executorRevision: request.content.executorRevision }),
     ...launchContribution(request.content),
     ...(request.content.agentTarget.adoptedRoute ? { agentRoute: request.content.agentTarget.adoptedRoute } : {}) }
 }
@@ -120,6 +121,7 @@ export function assertExecutionParent(authorization: HostRouteExecutionAuthoriza
   } else if (operation.kind === 'execution') {
     if (!isDeepStrictEqual(scope, operation)) deny()
   } else if (scope.agentRuntimeId !== operation.targetRuntimeId || scope.resourceRuntimeId !== coordinator.runtimeId ||
+    operation.executorRevision !== undefined && scope.executorRevision !== operation.executorRevision ||
     scope.createOperationId !== operation.createOperationId || scope.executorId !== operation.executorId || scope.promptDigest !== operation.promptDigest || scope.launchDigest !== operation.launchDigest ||
     !isDeepStrictEqual(scope.agentRoute, operation.agentRoute)) deny()
 }
