@@ -430,9 +430,9 @@ it('explains an unavailable Host lookup and refreshes only the original route wh
   const forward = carrier.forwardRpc.bind(carrier)
   const missing = vi.spyOn(carrier, 'forwardRpc').mockImplementation((method, params, context) => method === 'space.agent-locations'
     ? Promise.reject(new AgentMuxError('Method not found.', 'RPC_METHOD_NOT_FOUND')) : forward(method, params, context))
-  // Returning to the same Focus view refreshes the original reader without mounting.
-  await act(async () => useAppStore.setState({ focusView: 'map' }))
-  await act(async () => useAppStore.setState({ focusView: 'list' }))
+  // List and Map share one reader. Leave Focus and return to observe the original route again.
+  await act(async () => useAppStore.setState({ mainSurface: 'workbench' }))
+  await act(async () => useAppStore.setState({ mainSurface: 'agents' }))
   await vi.waitFor(() => expect(dom.container.textContent).toContain('The original Host Core does not provide Agent location lookup.'))
   const input = { hostId: f.target.hostId, agentSessionIds: [SID] }
   await expect(f.main.api.call('agentLocations', input)).rejects.toMatchObject({
@@ -982,7 +982,7 @@ it('an original missing Session opens the common parked stage and rechecks the s
   expect(region().querySelector('.full-page-loading')).toBeNull()
   expect(f.member).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, expectedRun: originalRun }) }), expect.any(Function), expect.anything())
   const terminal = region().querySelector<HTMLElement>('[data-fixture-original-terminal]')!
-  expect(attach).toHaveBeenCalledWith(originalRun, 0, 'terminal')
+  expect(attach).toHaveBeenCalledWith(originalRun, 0, { kind: 'terminal-read' })
   expect(terminal.dataset.nativeRun).toBe(originalRun.runId)
   // Metadata transport is an independent IO leaf. Its failure cannot revoke the
   // already-confirmed member read, terminal or original input workface.
@@ -1086,8 +1086,15 @@ it('an explicit original name clear does not resurrect the restored manual visit
   await f.main.api.call('memberNameChange', { hostId: f.target.hostId, reference: f.reference, name: { object: 'agent', target: { reference: f.reference, regionId: f.admitted.address.regionId, runtimeId: f.d.owner.runtimeId, agentSessionId: SID, expectedAdmission: { kind: 'creation', operationId: 'original-source-creation' } }, change: { kind: 'rename', operationId: 'clear-source-name', name: null, expectedNameRevision: 1, source: 'manual' } } })
   await act(async () => useAppStore.setState({ agentFocus: restored }))
   await dom.render(<MainFocusFixture navigate={f.navigate} />); await f.settle(2)
-  await vi.waitFor(() => expect(cards().find(card => card.dataset.sessionId === contextId)?.querySelector('strong')?.textContent).toContain('原远端自己的输入'))
-  expect(cards().find(card => card.dataset.sessionId === contextId)?.querySelector('strong')?.textContent).not.toBe('真正远端的独立任务')
+  await vi.waitFor(() => {
+    const access = sourceProjectionObservation.value?.contexts.find(row => row.id === contextId)?.access
+    expect(access?.nameRevision).toBe(2)
+    const title = cards().find(card => card.dataset.sessionId === contextId)?.querySelector('strong')?.textContent
+    expect(access?.session?.label).toBeTruthy()
+    expect(title).toBe(access!.session!.label)
+    expect(title).not.toBe('真正远端的独立任务')
+    expect(title).not.toContain('原远端自己的输入')
+  })
   expect(restored.execution.history[0]!.identity!.name).toBe('真正远端的独立任务')
 })
 
@@ -1247,11 +1254,12 @@ it('the selected original conversation refuses a different admission without bor
     useAppStore.getState().setViewMode(owner, 'activity', { focus: false })
     cardWith('真正远端的独立任务').click()
   })
-  const body = () => dom.container.querySelector('.global-session-workspace .activity-feed')
-  await vi.waitFor(() => expect(body()?.textContent).toContain('The original member creation or association changed.'))
-  expect(body()!.textContent).not.toContain(localRecap)
-  expect(body()!.textContent).not.toContain(foreignRecap)
-  expect(body()!.querySelector('button')).not.toBeNull()
+  const workface = () => dom.container.querySelector('.global-session-workspace .mounted-space-agent[data-agent-surface-mode="activity"]')!
+  await vi.waitFor(() => expect(workface()?.querySelector('.activity-feed__overlay .conversation-read-issues__source')?.textContent)
+    .toContain('The original member creation or association changed.'))
+  expect(workface().textContent).not.toContain(localRecap)
+  expect(workface().textContent).not.toContain(foreignRecap)
+  expect(workface().querySelector<HTMLButtonElement>('.conversation-reading-retry')?.disabled).toBe(false)
   expect(useAppStore.getState().sessions).toHaveLength(1)
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
   expect(useAppStore.getState().agentComposerDrafts[SID]).toBe('Keep this original local draft')
