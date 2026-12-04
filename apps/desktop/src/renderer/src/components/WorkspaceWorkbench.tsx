@@ -51,6 +51,7 @@ import { BrowserRegionContent } from './BrowserRegionContent'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { NewTabSurface } from './NewTabSurface'
+import { ProjectTerminalView } from './ProjectTerminalView'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { PaneSplitMenu } from './PaneSplitMenu'
 import { RegionContextMenu } from './RegionContextMenu'
@@ -551,6 +552,8 @@ const SurfaceContentBody = memo(function SurfaceContentBody({
   browserTargets: readonly WorkbenchViewTarget[]
   independentDocument: boolean
 }) {
+  if (surface.kind === 'terminal' && surface.source) return <ProjectTerminalView source={surface.source}
+    visible={surfaceVisible} interactiveResize={interactiveResize} />
   if (surface.kind === 'launcher' && surface.sourceUnavailable) return <SurfaceState title={`Original ${surface.sourceUnavailable.kind} Region unavailable`}
     description={surface.sourceUnavailable.issue} />
   if (isSessionSurface(surface)) {

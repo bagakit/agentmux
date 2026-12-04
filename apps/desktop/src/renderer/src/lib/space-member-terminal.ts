@@ -5,12 +5,14 @@ import { createRunServiceProjection } from './run-service-projection'
 import type { TerminalSessionSource } from './terminal-session-source'
 
 /** Adapts one fixed Main member handle to the existing Terminal reader; no global lookup. */
-export function spaceMemberTerminalSource(surface: SpaceMountMemberSurface, target: SpaceMemberTarget,
+export function spaceMemberTerminalSource(surface: SpaceMountMemberSurface, target: SpaceMemberTarget | import('../../../shared/project-terminal').ProjectTerminalMember['target'],
   subscribe: (listener: (event: RuntimeEvent) => void) => () => void,
   initialAttachment?: Awaited<ReturnType<TerminalSessionSource['sessions']['attach']>>): TerminalSessionSource {
-  const expected = { hostId: surface.initial.hostId, agentSessionId: target.agentSessionId, runId: target.expectedRun.runId }
+  const expectedRun = 'runId' in target ? target.runId : target.expectedRun.runId
   const assertControl = (control: SessionControl | undefined) => {
-    if (control?.kind !== 'agent' || control.hostId !== expected.hostId || control.agentSessionId !== expected.agentSessionId || control.run.runId !== expected.runId)
+    if (!control || control.hostId !== surface.initial.hostId || control.run.runId !== expectedRun ||
+        ('runId' in target ? control.kind !== 'terminal' || control.runId !== target.runId
+          : control.kind !== 'agent' || control.agentSessionId !== target.agentSessionId))
       throw new Error('This view targets another original Session or Run. The original member reader is kept.')
   }
   return {

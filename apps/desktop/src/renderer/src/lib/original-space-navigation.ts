@@ -114,6 +114,8 @@ function projectedSourceTab(target: SpaceMountRecord, snapshot: Pick<SpaceSnapsh
     const base = { regionId, workspaceId, source }
     if (region.kind === 'agent' && region.agentSessionId) regions[regionId] = { ...base, kind: 'agent', phase: 'attached',
       sessionId: originalSourceSessionId(target, tabId, originalRegionId, region.agentSessionId) }
+    else if (region.kind === 'terminal' && region.runId) regions[regionId] = { ...base, kind: 'terminal', phase: 'attached',
+      sessionId: JSON.stringify(['space-terminal', target.reference.runtimeId, region.runId]) }
     else if (region.kind === 'file' && region.file) regions[regionId] = { ...base, kind: 'file',
       workspaceId: originalSourceFileWorkspaceId(target, region.file.workspaceId), path: region.file.path }
     else if (region.kind === 'launcher') regions[regionId] = { ...base, kind: 'launcher' }
