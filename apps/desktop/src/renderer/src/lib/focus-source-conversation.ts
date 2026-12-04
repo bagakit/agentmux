@@ -1,5 +1,5 @@
-import { consumeConversationWindowPage, projectConversationWindow,
-  type ConversationWindowAssembly } from '@agentmux/core/conversation'
+import { projectConversationWindow } from '@agentmux/core/conversation'
+import { readTemporaryConversation } from '@agentmux/client-ui/read-conversation-frame'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { MemberConversationEvent, SpaceMountReadingSurface } from '../../../shared/space-mount'
 import type { ConversationReadApi } from '../../../shared/conversation-read'
@@ -80,26 +80,8 @@ export function sourceConversationPort(surface: SpaceMountReadingSurface, agentS
 /** Reuse Core's original framed-window assembly and presentation adapter. */
 export async function readSourceConversationRecap(port: ConversationReadApi, agentSessionId: string, signal: AbortSignal,
   onOpening?: (reading: ReturnType<typeof projectConversationWindow>) => void) {
-  let cursor: string | undefined, pending: ConversationWindowAssembly | undefined, view: string | null = null
-  try {
-    for (;;) {
-      signal.throwIfAborted()
-      const page = await port.readAgentConversation({ hostId: 'local', agentSessionId, background: true, limit: 3, maxBytes: 64 * 1024, processDetails: 'deferred',
-        ...(cursor ? { cursor } : {}) }, { signal })
-      view = page.window.view ?? page.window.replay ?? view
-      signal.throwIfAborted()
-      const consumed = consumeConversationWindowPage(page, pending)
-      if (consumed.kind === 'complete') {
-        const opening = consumed.snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
-        const reading = projectConversationWindow(consumed.snapshot)
-        if (!opening?.continuation) return reading
-        onOpening?.(reading)
-        pending = undefined; cursor = opening.continuation
-        continue
-      }
-      pending = consumed.pending; cursor = page.nextCursor ?? undefined
-    }
-  } finally {
-    if (view) await port.releaseConversationView({ hostId: 'local', agentSessionId, view }).catch(() => {})
-  }
+  const snapshot = await readTemporaryConversation(port,
+    { hostId: 'local', agentSessionId, background: true, limit: 3, maxBytes: 64 * 1024, processDetails: 'deferred' },
+    signal, opening => onOpening?.(projectConversationWindow(opening)))
+  return projectConversationWindow(snapshot)
 }
