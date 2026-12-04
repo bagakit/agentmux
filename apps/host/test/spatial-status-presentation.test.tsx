@@ -3,6 +3,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { writeFile, appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
+import { StatementSync } from 'node:sqlite'
+import { AgentMuxFileAgentSessionStore } from '../../../packages/core/src/agent-session-store'
+import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service'
+import { connectHostedAgentMux, type AgentMuxHostedClient } from '../../../packages/core/src/hosted'
+import type { MobileAgentPresentation } from '../../mobile/src/navigation/mobile-agent-status'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
@@ -28,7 +33,7 @@ const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() }; for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 const wait = async (assertion: () => void) => vi.waitFor(async () => { await act(async () => {}); assertion() }, { timeout: 15000 })
 const facts = async (row: unknown) => { if (process.env.SPATIAL_STATUS_PROOF) await appendFile(join(process.env.SPATIAL_STATUS_PROOF, 'facts.ndjson'), JSON.stringify(row) + '\n') }
-async function fixture(extra = 3) {
+async function fixture(extra = 3, throughHosted = false) {
   const ids = ['selected', 'needs-you', ...Array.from({ length: extra }, (_, i) => 'unrelated-' + i)]
   const f = await rpcOwnerFixture(ids); cleanup.push(f.close)
   const original = await f.store.readMetadata('needs-you')
@@ -46,12 +51,23 @@ async function fixture(extra = 3) {
     tabLayouts: Object.fromEntries(ids.map(id => ['tab-' + id, createWorkbenchViewLayout('region-' + id)])) }
   const spatial = new AgentMuxSpatialStateStore(join(f.root, 'spatial.json')); await spatial.commit({ expectedRevision: 0, graph })
   const timeline = vi.spyOn(f.client, 'sessionTimeline'), metadata = vi.spyOn(f.client, 'readAgentSession'), status = vi.spyOn(f.client, 'statusAgent')
-  const presentation = createHostSpatialPresentation({ configurationPath, clients: f.coreClients }), contexts: AbortSignal[] = []
+  let hosted: AgentMuxHostedClient | undefined
+  const owner = throughHosted ? new AgentMuxHostedRuntimeService(f.client, f.store.path, () => ({
+    runtimeId: 'focus-runtime', ownerInstanceId: 'focus-owner', protocolVersion: 2, processId: process.pid,
+    availability: 'connected', ctxmux: f.client.runtimeIdentity() })) : undefined
+  if (owner) cleanup.push(() => owner.dispose())
+  const presentation = createHostSpatialPresentation({ configurationPath,
+    clients: () => hosted ? [{ hostId: 'local', client: hosted }] : f.coreClients() }), contexts: AbortSignal[] = []
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'status.sock'), coreClients: f.coreClients, spatialState: spatial,
+    ...(owner ? { hostedRuntime: () => owner } : {}),
     spatialPresentation: (input, context) => { if (context.signal) contexts.push(context.signal); return presentation(input, context) } })
   await server.start(); cleanup.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
-  return { f, ids, rpc, server, timeline, metadata, status, contexts, spatial }
+  if (owner) {
+    hosted = await connectHostedAgentMux({ rpc, connectOnDemand: true, forwardRpc: rpc.call.bind(rpc) })
+    cleanup.push(() => hosted!.dispose())
+  }
+  return { f, ids, rpc, server, timeline, metadata, status, contexts, spatial, hosted }
 }
 
 it.each([1, 12])('status RPC and original scoped full reading retain their distinct costs with %s unrelated Sessions', async extra => {
@@ -185,6 +201,72 @@ it('actual ordinary Mobile directory and hidden needs-you readers stay light whi
   expect(view.element.textContent).toContain('needs-you')
   expect(h.timeline.mock.calls.length, 'Hidden needs-you must not hydrate history').toBe(fullCount)
   await facts({ case: 'mobile-directory-and-attention', ordinaryTimeline: 0, hiddenAttentionTimeline: 0, focusTimeline: fullCount, selections: calls.filter(row => row.method === 'space.ls').map(row => row.params.presentation), signals: calls.every(row => row.signal instanceof AbortSignal) })
+})
+
+it('wide Focus refresh retains the full result, prompt and activity order without reading unrelated tool output', async () => {
+  const h = await fixture(1, true), id = 'unrelated-0', now = Date.now()
+  const base = { agentSessionId: id, status: 'complete' as const, source: 'native-hook' as const, createdAt: now - 3000, updatedAt: now - 3000 }
+  for (const session of ['selected', id]) {
+    const original = (await h.f.store.readMetadata(session))!
+    await h.f.store.compareAndSwap(original, { ...original, updatedAt: now,
+      semanticStatus: { state: 'done', source: 'native-hook', observedAt: now, stateEnteredAt: now - 2000 } })
+  }
+  await h.f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: {
+    ...base, id: 'question', kind: 'user_message', title: 'Question', content: 'Inspect the project files' } })
+  await h.f.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: {
+    ...base, id: 'previous', kind: 'assistant_message', title: 'Reply', content: 'Previously recorded answer' } })
+  const write = (toolOutput: string) => h.f.store.applyTimelineMutation({ type: 'upsert', agentSessionId: id, item: {
+    ...base, id: 'inspection', kind: 'tool_call', title: 'Inspection', toolName: 'inspect', createdAt: now - 1000, updatedAt: now, toolOutput } })
+  await write('short')
+
+  const all = vi.spyOn(StatementSync.prototype, 'all'), get = vi.spyOn(StatementSync.prototype, 'get')
+  const readBytes = () => {
+    const rows = [...all.mock.results, ...get.mock.results].flatMap(r => r.type === 'return' ? r.value ?? [] : [])
+    all.mockClear(); get.mockClear()
+    return rows.reduce((bytes, row) => bytes + Buffer.byteLength(String(row.item_json ?? '')) + Buffer.byteLength(String(row.header_json ?? '')), 0)
+  }
+  const focusTarget = document.createElement('div'); document.body.append(focusTarget); cleanup.push(() => focusTarget.remove())
+  let observed = deferred<readonly MobileAgentPresentation[]>()
+  await mount(<ClientUiProvider platform={createBrowserPlatform()}><MobileSpatialNavigation home="space" wide client={h.hosted!} connected
+    focusVisible focusTarget={focusTarget} sessions={[]} openSession={() => {}}
+    onPresentation={(_, value, issue) => value ? observed.resolve(value) : observed.reject(new Error(issue ?? 'Missing presentation'))} /></ClientUiProvider>)
+  const before = await act(async () => await observed.promise)
+  const small = readBytes()
+  expect(small).toBeGreaterThan(0)
+  const output = 'Long original tool output ' + 'x'.repeat(96 * 1024)
+  await write(output)
+  readBytes()
+  observed = deferred()
+  const rows = await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+    return await observed.promise
+  })
+  expect(focusTarget.textContent).toContain('Previously recorded answer')
+  const large = readBytes()
+  expect(large).toBe(small)
+  expect(rows).toEqual(before)
+  expect(rows.filter(row => row.agentSessionId !== 'needs-you')).toMatchObject([
+    { agentSessionId: id, nameSource: 'prompt', group: 'idle', lastActivityAt: now - 1000, recap: { text: 'Previously recorded answer' } },
+    { agentSessionId: 'selected', group: 'results', recap: { text: 'ORIGINAL SELECTED ANSWER' } }
+  ])
+  expect(focusTarget.textContent).toContain('Inspect the project files')
+  expect(focusTarget.querySelector('[data-unread]')?.textContent).toContain('ORIGINAL SELECTED ANSWER')
+
+  // A malformed summary request must not silently turn into a full history read.
+  for (const options of [null, { processDetails: 'defer' }, { processDetails: 'deferred', extra: true }]) {
+    await expect(Reflect.apply(h.hosted!.sessionTimeline, h.hosted!, [id, options])).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  }
+  expect(readBytes()).toBe(0)
+  const preview = await h.hosted!.sessionTimeline(id, { processDetails: 'deferred' })
+  expect(preview.items.at(-1)).toEqual({ kind: 'captured', item: expect.objectContaining({ id: 'inspection' }), fields: ['toolOutput'] })
+  expect(JSON.stringify(preview)).not.toContain('Long original tool output')
+  readBytes()
+  const original = await h.hosted!.sessionTimeline(id)
+  expect(readBytes()).toBeGreaterThan(Buffer.byteLength(output))
+  expect(original.items.at(-1)?.toolOutput).toBe(output)
+  expect(original.stream).toEqual(preview.stream)
+  expect(await new AgentMuxFileAgentSessionStore(h.f.store.path).loadTimeline(id)).toMatchObject({ items: original.items, stream: original.stream })
+  await facts({ case: 'wide-focus-process', small, large, output: Buffer.byteLength(output) })
 })
 
 it('cancelling the real public reader during original metadata starts no later status or timeline enrichment', async () => {
