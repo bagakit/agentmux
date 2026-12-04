@@ -8,7 +8,7 @@ import { conversationSelectedRange } from '@agentmux/client-ui/conversation-read
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import type { ConversationPresentationController } from '@agentmux/client-ui/use-conversation-record-layout'
 import { type AgentConversationRecord, type ConversationItemRef } from '@agentmux/core/conversation'
-import { projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
+import { capturedSegmentKey, projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { conversationReadSourceKey, unreadSubmissionReadSources } from '@agentmux/client-ui/conversation-sources'
 import { clearSelectionForReadingNavigation, hasReadingSelection, observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { CapturedConversationMessage, type CapturedMessagePresentation } from '@agentmux/client-ui/components/CapturedConversationMessage'
@@ -126,10 +126,6 @@ function ConversationDirectionActions({ progress, hasEarlier, hasNewer, disabled
   </>
 }
 
-function capturedSegmentKey(item: AgentTimelineItem): string {
-  return JSON.stringify(['item', item.id])
-}
-
 /** The ruler and the mounted rows use the same captured order and original item keys. */
 function buildActivityEntries(projection: ReturnType<typeof projectConversationWindow> | null) {
   const records = projection?.records ?? []
@@ -152,7 +148,7 @@ function buildActivityEntries(projection: ReturnType<typeof projectConversationW
   const afterNativeTail = nativeTail < 0 ? undefined : records[nativeTail + 1]
   return {
     records, originalRecords, unifiedItems, coverage: projection?.timeline.coverage ?? [],
-    capturedKeys: unifiedItems.map(capturedSegmentKey),
+    capturedKeys: unifiedItems.map(item => capturedSegmentKey(item.id)),
     nativeTailBeforeRecordId: afterNativeTail?.presentationKey ?? afterNativeTail?.id,
     lastCapturedId
   }
@@ -294,7 +290,14 @@ export const ActivityView = memo(function ActivityView({
       followRef.current = { ...followRef.current, following: true }
     }
     return true
-  }, RULER_WINDOWS[rulerWindow], feedEl?.ownerDocument ?? null, () => followRef.current.following, documentVisible, openingFitsViewport)
+  }, RULER_WINDOWS[rulerWindow], {
+    coverageDocument: feedEl?.ownerDocument ?? null, documentVisible, openingFitsViewport,
+    followingTail: () => followRef.current.following,
+    readingPosition: () => {
+      if (!hasProtectedReadingPosition()) return 'tail'
+      return (feedEl && captureLayoutAnchor(feedEl)) ?? anchorRef.current
+    }
+  })
   function readEarlierRecords(): void {
     readAhead.cancel()
     if (feedEl) takeReadingPosition(feedEl)
@@ -338,7 +341,10 @@ export const ActivityView = memo(function ActivityView({
   const hasAcceptedFrame = Boolean(conversationReading && readingWindow.snapshot)
   const retainedPage = readingWindow.historical || readingWindow.held
   // Sample only when the parent hides this reader. Scrolling never wakes the workface.
-  useImperativeHandle(readingPositionRef, () => () => hasAcceptedFrame && (retainedPage || !followLayout()),
+  function hasProtectedReadingPosition(): boolean {
+    return hasAcceptedFrame && (retainedPage || !followLayout())
+  }
+  useImperativeHandle(readingPositionRef, () => hasProtectedReadingPosition,
     [hasAcceptedFrame, retainedPage, feedEl])
   const speakerOwner = useId()
   const readingSpeakers = useMemo(() => agentSessionIdsOfUserMessages(readingWindow.projection?.inputs ?? []), [readingWindow.projection])
@@ -1313,7 +1319,7 @@ export const ActivityView = memo(function ActivityView({
   }
 
   const renderCaptured = (record: ConversationRecord, item: AgentTimelineItem, disclosure?: ConversationProcessProps['disclosure'], capturedPresentation?: CapturedMessagePresentation): JSX.Element => {
-    const key = capturedSegmentKey(item)
+    const key = capturedSegmentKey(item.id)
     // Identity is resolved once here; the shared message only renders that verdict.
     const reference = conversationItemRef(record)
     const speaker = record.speaker ?? speakerOf(item)

@@ -3,6 +3,7 @@ import { hasCurrentNativeMainBinding, nativeTargetSourceUnconfirmed } from '@age
 import type { AgentSessionHistoryPage, AgentSessionHistorySource } from '@agentmux/core'
 import { useConversationView, type BoundedConversationReading, type ConversationReadProgress, type ConversationViewOperation } from '@agentmux/client-ui/use-conversation-view'
 import { conversationDirectionCursor, createConversationDirectionProgress } from '@agentmux/client-ui/use-conversation-read-ahead'
+import type { ConversationReadingPosition } from '@agentmux/client-ui/conversation-reading-anchor'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { CONVERSATION_MAX_WINDOW_RECORDS, type ConversationItemRef, type ConversationReadOptions, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { api } from './api'
@@ -81,8 +82,14 @@ function needsNativeTimeCoverage(snapshot: ConversationWindowSnapshot | null, re
 export function useSessionConversationWindow(reading: ConversationReading | undefined,
   beforeCommit: (frame: ReturnType<typeof projectConversationWindow>, intent: ConversationReadingIntent, beforeRecordId?: string) => boolean,
   coverageDuration = 24 * 3_600_000,
-  coverageDocument: Document | null = typeof document === 'undefined' ? null : document,
-  followingTail?: () => boolean, documentVisible = true, openingFitsViewport?: () => boolean) {
+  { coverageDocument = typeof document === 'undefined' ? null : document, followingTail, documentVisible = true,
+    openingFitsViewport, readingPosition }: {
+    coverageDocument?: Document | null
+    followingTail?: () => boolean
+    documentVisible?: boolean
+    openingFitsViewport?: () => boolean
+    readingPosition?: () => ConversationReadingPosition
+  } = {}) {
   const presentationIntent = useRef(0)
   const boundary = useRef<string | null>(null)
   const intent = useRef<ConversationReadingIntent>('seed')
@@ -115,6 +122,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const active = documentVisible && reading?.enabled === true && !range
   const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, active, {
     processDetails: 'outline', retainLatest: true, initialRecord: reading?.initialRecord,
+    ...(readingPosition ? { readingPosition } : {}),
     ...(reading ? { identity: reading.identity } : {}),
     // The local bridge and Core ship together. Pinned and routed readers keep
     // their existing input policy until their own Core advertises support.
