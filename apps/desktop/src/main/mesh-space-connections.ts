@@ -6,6 +6,8 @@ import { meshSpaceSourceId, meshSpaceSourcePrefix, type MeshSpaceSource } from '
 
 type Rpc = Pick<AgentMuxRpcClient, 'call' | 'subscribe'>
 type Owner = AgentMuxRpcResult<'runtime.owner.identity'>['owner']
+export type SavedDeviceRoute = ReturnType<typeof import('../shared/mesh-device-link.js').readMeshDeviceLink>
+type SpaceConnection = MeshSpaceSource | (SavedDeviceRoute & { runtimeId: string })
 type OpenConnection = (source: MeshSpaceSource, signal: AbortSignal) => Promise<AgentMuxRpcClient>
 type Connection = {
   readers: number
@@ -37,15 +39,16 @@ export class MeshSpaceConnections {
   private readonly entries = new Map<string, Connection>()
   private generation = 0
 
-  constructor(private readonly open: OpenConnection) {}
+  constructor(private readonly open: OpenConnection, private readonly openSaved = openNativeMeshSpaceConnection) {}
 
-  private async borrow(source: MeshSpaceSource, signal?: AbortSignal) {
+  private async borrow(source: SpaceConnection, signal?: AbortSignal) {
     signal?.throwIfAborted()
-    const key = meshSpaceSourceId(source)
+    const key = 'offer' in source ? JSON.stringify([source.runtimeId, source.url]) : meshSpaceSourceId(source)
     let entry = this.entries.get(key)
     if (!entry) {
       const controller = new AbortController()
-      const opening = this.open(source, controller.signal).then(async client => {
+      const connecting = 'offer' in source ? this.openSaved(source.offer, controller.signal) : this.open(source, controller.signal)
+      const opening = connecting.then(async client => {
         try {
           const { owner } = await client.call('runtime.owner.identity', { expectedRuntimeId: source.runtimeId }, { signal: controller.signal })
           if (owner.runtimeId !== source.runtimeId) throw mismatch()
@@ -74,10 +77,26 @@ export class MeshSpaceConnections {
     catch (cause) { release(); throw cause }
   }
 
-  transport(source: MeshSpaceSource) {
+  /** Hold one loan across the identity check and the scoped read. Subscriptions
+   * own their separate loan until they end, even after this opening returns. */
+  async readSaved<T>(source: SavedDeviceRoute & { runtimeId: string }, signal: AbortSignal,
+    binding: { isCurrent(): boolean; assertCurrent(): void },
+    read: (carrier: ReturnType<MeshSpaceConnections['transport']>, signal: AbortSignal) => Promise<T>) {
+    binding.assertCurrent()
+    const carrier = this.transport(source, binding)
+    const loan = await this.borrow(source, signal)
+    try {
+      signal.throwIfAborted()
+      carrier.assertCurrent()
+      return await read(carrier, signal)
+    } finally { loan.release() }
+  }
+
+  transport(source: SpaceConnection, binding?: { isCurrent(): boolean; assertCurrent(): void }) {
     const generation = this.generation
-    const isCurrent = () => generation === this.generation
+    const isCurrent = () => generation === this.generation && (!binding || binding.isCurrent())
     const assertCurrent = () => {
+      binding?.assertCurrent()
       if (!isCurrent()) throw new AgentMuxError('The original Mesh Space reader has closed.', 'CONTROL_CANCELLED')
     }
     const validate = (options: { runtimeFence?: Pick<Owner, 'runtimeId'> }) => {

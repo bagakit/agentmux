@@ -3,7 +3,7 @@ import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offe
 import { randomClientRequestId } from './client-request-id.js'
 import { AgentMuxError } from './errors.js'
 import { parseHostedBootstrap, parseHostedRuntimeOwnerIdentity } from './hosted-value.js'
-import { observeRead } from './observation-read.js'
+import { firstAvailableRead, observeRead } from './observation-read.js'
 import { parseRpcResponse, rpcRecord, rpcResponseError, type JSONRPCRequest } from './public-rpc-http.js'
 import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayOptions, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
 import type { AgentMuxHostedRelayRecheck, AgentMuxRuntimeFence } from './hosted-client-contract.js'
@@ -79,23 +79,6 @@ async function waitForCarrierCheck(delay: number, signal: AbortSignal) {
   let timer: ReturnType<typeof setTimeout> | undefined
   try { await observeRead(new Promise<void>(resolve => { timer = setTimeout(resolve, delay) }), signal) }
   finally { clearTimeout(timer) }
-}
-
-async function firstWorkfaceRelay<T>(addresses: readonly RelayAddress[], limit: number, signal: AbortSignal,
-  check: (address: RelayAddress, signal: AbortSignal) => Promise<T>): Promise<T> {
-  const errors: unknown[] = []
-  let next = 0
-  async function probe() {
-    while (next < addresses.length) {
-      signal.throwIfAborted()
-      const index = next++
-      try { return await check(addresses[index]!, signal) }
-      catch (error) { errors[index] = error }
-    }
-    throw unavailable()
-  }
-  try { return await Promise.any(Array.from({ length: Math.min(limit, addresses.length) }, probe)) }
-  catch { signal.throwIfAborted(); throw new AggregateError(errors) }
 }
 
 export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
@@ -225,7 +208,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     const checking = new AbortController()
     const lifetime = AbortSignal.any([signal, checking.signal])
     try {
-      return await firstWorkfaceRelay(eligible, concurrent, lifetime, async (address, probeSignal) => {
+      return await firstAvailableRead(eligible, concurrent, lifetime, async (address, probeSignal) => {
         const readSignal = AbortSignal.any([probeSignal, AbortSignal.timeout(readWait)])
         // A scoped read on the original device and exact Runtime fence never opens a second directory.
         try {
@@ -402,7 +385,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
             // observation stays eligible until the caller cancels the whole opening.
             const unconfirmed = new Set<RelayAddress>()
             try {
-              return await firstWorkfaceRelay(pending, limit, readSignal, async address => {
+              return await firstAvailableRead(pending, limit, readSignal, async address => {
                 const turn = AbortSignal.timeout(slice)
                 try { return await qualify(address, AbortSignal.any([readSignal, turn])) }
                 catch (error) { if (turn.aborted && !readSignal.aborted) unconfirmed.add(address); throw error }
@@ -413,7 +396,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
               slice *= 2
             }
           }
-          return await firstWorkfaceRelay(pending, limit, readSignal, qualify)
+          return await firstAvailableRead(pending, limit, readSignal, qualify)
         })
         const { address, runtimeId: original } = await Promise.any([primary, standby])
         lifetime.throwIfAborted()

@@ -13,3 +13,73 @@ export async function observeRead<T>(operation: Promise<T>, signal?: AbortSignal
   try { return await Promise.race([operation, cancelled]) }
   finally { signal.removeEventListener('abort', abort) }
 }
+
+/** Bound independent, cancellable observations. The owner validates each result. */
+export async function firstAvailableRead<A, T>(addresses: readonly A[], limit: number, signal: AbortSignal,
+  check: (address: A, signal: AbortSignal) => Promise<T>): Promise<T> {
+  const errors: unknown[] = []
+  let next = 0
+  async function probe() {
+    while (next < addresses.length) {
+      signal.throwIfAborted()
+      const index = next++
+      try { return await check(addresses[index]!, signal) }
+      catch (error) { errors[index] = error }
+    }
+    throw errors.at(-1)
+  }
+  try { return await Promise.any(Array.from({ length: Math.min(limit, addresses.length) }, probe)) }
+  catch { signal.throwIfAborted(); throw new AggregateError(errors) }
+}
+
+/** Race only reversible observations. Failed or superseded readers receive their
+ * own cancellation. The selected reader keeps the caller's original lifetime.
+ * A slow/missing candidate directory never gates the primary. */
+export async function selectRuntimeRead<A, T>(primary: A, alternatives: () => Promise<readonly A[]>,
+  read: (candidate: A, signal: AbortSignal) => Promise<T>, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const pending = new Set<AbortController>()
+  const discovery = new AbortController()
+  const lifetime = signal ? AbortSignal.any([signal, discovery.signal]) : discovery.signal
+  let winner: AbortController | undefined
+  const attempt = async (candidate: A) => {
+    lifetime.throwIfAborted()
+    const controller = new AbortController()
+    pending.add(controller)
+    const own = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+    try {
+      const result = await observeRead(read(candidate, own), own)
+      own.throwIfAborted()
+      if (!winner) {
+        winner = controller
+        discovery.abort()
+        for (const other of pending) if (other !== controller) other.abort()
+      }
+      return result
+    } finally {
+      pending.delete(controller)
+      if (winner !== controller) controller.abort()
+    }
+  }
+  let start!: () => void
+  const ready = new Promise<void>(resolve => { start = resolve })
+  const timer = setTimeout(start, 350)
+  try {
+    const original = attempt(primary).catch(error => { start(); throw error })
+    const backup = ready.then(async () => {
+      lifetime.throwIfAborted()
+      return firstAvailableRead(await observeRead(alternatives(), lifetime), 2, lifetime, attempt)
+    })
+    try { return await Promise.any([original, backup]) }
+    catch (failure) {
+      signal?.throwIfAborted()
+      // Preserve the original contract, including the exact failure code, when
+      // this consumer has no usable alternative.
+      throw failure instanceof AggregateError ? failure.errors[0] : failure
+    }
+  } finally {
+    clearTimeout(timer)
+    discovery.abort()
+    start()
+  }
+}

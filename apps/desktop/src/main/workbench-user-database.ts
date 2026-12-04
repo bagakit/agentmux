@@ -446,6 +446,22 @@ export class WorkbenchUserDatabase {
     return meshGatewayRuntimeId ?? null
   }
 
+  /** Read only already paired endpoints bound to this original Runtime. An
+   * unbound link or a draft can never supply an automatic connection. */
+  async savedDeviceRoutes(runtimeId: string) {
+    const { fields: { meshDeviceLinks: links } } = await this.readSavedMeshFields(['meshDeviceLinks'])
+    if (!object(links) || !Array.isArray(links.saved) || !object(links.bindings)) return []
+    const result: ReturnType<typeof readMeshDeviceLink>[] = []
+    for (const value of new Set(links.saved)) {
+      if (typeof value !== 'string') continue
+      try {
+        const route = readMeshDeviceLink(value), binding = links.bindings[meshDeviceMapId(route.offer)]
+        if (object(binding) && binding.runtimeId === runtimeId) result.push(route)
+      } catch { /* An unreadable link remains visible in meshDiagnosticSettings. */ }
+    }
+    return result
+  }
+
   async meshDiagnosticSettings() {
     const { presence, fields } = await this.readSavedMeshFields(['meshGatewayRuntimeId', 'meshDeviceLinks'])
     const selected = fields.meshGatewayRuntimeId, links = fields.meshDeviceLinks

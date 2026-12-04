@@ -1,7 +1,8 @@
 import { openProjectTerminal } from './project-terminal.js'
 import { openProjectTerminalSurface } from './project-terminal-surface.js'
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
-import { MeshSpaceConnections, openNativeMeshSpaceConnection, readMeshSpaceSource } from './mesh-space-connections.js'
+import { selectRuntimeRead } from '@agentmux/core/observation-read'
+import { type SavedDeviceRoute, MeshSpaceConnections, openNativeMeshSpaceConnection, readMeshSpaceSource } from './mesh-space-connections.js'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
@@ -536,7 +537,8 @@ export class RuntimeController {
      * 驱动，没人看面板时它一次 `ps` 都不会起。可注入是为了让测试喂假的 `ps` 输出——
      * 否则只能给它开一个测试专用的取数口，那条口用户永远不走，坏了也不会有人知道。
      */
-    readonly resourceSampler: ProcessResourceSampler = new ProcessResourceSampler()
+    readonly resourceSampler: ProcessResourceSampler = new ProcessResourceSampler(),
+    private readonly savedDeviceRoutes?: (runtimeId: string) => Promise<SavedDeviceRoute[]>
   ) {}
 
   setTerminalViewColors(colors: TerminalOscColorQueryReplyColors): void {
@@ -3191,26 +3193,41 @@ export class RuntimeController {
     const params = { target: { ...input.avatar, objectKey: input.reference.spaceId } }
     return parseMoteAvatarWriteResult('space.mote.avatar.read', await rpc.call('space.mote.avatar.read', params, context), params).image
   }
+  /** Reach a bound Source without replacing its Host or substituting a local
+   * Session. Explicit Mesh paths, local and unbound Hosts keep their own port. */
+  private async readOriginal<T>(hostId: string, expected: string | undefined, signal: AbortSignal | undefined,
+    read: (carrier: ReturnType<RuntimeController['spaceMountHost']>, signal?: AbortSignal) => Promise<T>) {
+    const original = this.spaceMountHost(hostId)
+    const config = this.hosts.get(hostId)?.config
+    const runtimeId = config?.kind === 'ssh' && config.runtimeId
+    const routes = this.savedDeviceRoutes
+    if (!runtimeId || !routes || expected && expected !== runtimeId) return read(original, signal)
+    return selectRuntimeRead<SavedDeviceRoute | undefined, T>(undefined, () => routes(runtimeId),
+      (link, attempt) => link ? this.meshSpace.readSaved({ ...link, runtimeId }, attempt, original, read)
+        : read(original, attempt), signal)
+  }
+
   async spaceMountAgentLocations({ hostId, agentSessionIds, expectedRuntimeId, position }: SpaceMountMethods['agentLocations']['input'], signal?: AbortSignal) {
-    const carrier = this.spaceMountHost(hostId)
-    const context = signal ? { signal } : {}
-    const { owner } = await carrier.rpc.call('runtime.owner.identity', expectedRuntimeId ? { expectedRuntimeId } : {}, context)
-    if (expectedRuntimeId && owner.runtimeId !== expectedRuntimeId) throw new AgentMuxError('The route no longer identifies the original Source Runtime. Its Agent Sessions are retained.', 'RUNTIME_OWNER_MISMATCH')
-    const fenced = { ...context, runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } }
-    const result = position ? await carrier.rpc.call('space.inspect', { target: {
-      ...(position.spaceId ? { spaceId: position.spaceId } : {}), ...(position.zoneId ? { zoneId: position.zoneId } : {}),
-      tabId: position.tabId, regionId: position.regionId, displayWorkspaceId: position.displayWorkspaceId, groupId: position.groupId
-    } }, fenced) : await carrier.rpc.call('space.agent-locations', { runtimeId: owner.runtimeId, agentSessionIds }, fenced).catch(cause => {
-      if (cause instanceof AgentMuxError && cause.code === 'RPC_METHOD_NOT_FOUND') {
-        carrier.assertCurrent()
-        throw new AgentMuxError('The original Host Core does not provide Agent location lookup.', SOURCE_AGENT_LOCATIONS_UNSUPPORTED, owner.runtimeId)
-      }
-      throw cause
+    return this.readOriginal(hostId, expectedRuntimeId, signal, async (carrier, signal) => {
+      const context = signal ? { signal } : {}
+      const { owner } = await carrier.rpc.call('runtime.owner.identity', expectedRuntimeId ? { expectedRuntimeId } : {}, context)
+      if (expectedRuntimeId && owner.runtimeId !== expectedRuntimeId) throw new AgentMuxError('The route no longer identifies the original Source Runtime. Its Agent Sessions are retained.', 'RUNTIME_OWNER_MISMATCH')
+      const fenced = { ...context, runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } }
+      const result = position ? await carrier.rpc.call('space.inspect', { target: {
+        ...(position.spaceId ? { spaceId: position.spaceId } : {}), ...(position.zoneId ? { zoneId: position.zoneId } : {}),
+        tabId: position.tabId, regionId: position.regionId, displayWorkspaceId: position.displayWorkspaceId, groupId: position.groupId
+      } }, fenced) : await carrier.rpc.call('space.agent-locations', { runtimeId: owner.runtimeId, agentSessionIds }, fenced).catch(cause => {
+        if (cause instanceof AgentMuxError && cause.code === 'RPC_METHOD_NOT_FOUND') {
+          carrier.assertCurrent()
+          throw new AgentMuxError('The original Host Core does not provide Agent location lookup.', SOURCE_AGENT_LOCATIONS_UNSUPPORTED, owner.runtimeId)
+        }
+        throw cause
+      })
+      carrier.assertCurrent()
+      const observation = sourceAgentLocations(result.catalog, owner.runtimeId, agentSessionIds)
+      if (position) observation.locations = observation.locations.filter(entry => entry.position && sourcePositionKey(entry.position) === sourcePositionKey(position))
+      return observation
     })
-    carrier.assertCurrent()
-    const observation = sourceAgentLocations(result.catalog, owner.runtimeId, agentSessionIds)
-    if (position) observation.locations = observation.locations.filter(entry => entry.position && sourcePositionKey(entry.position) === sourcePositionKey(position))
-    return observation
   }
   async openProjectTerminal(intent: import('../shared/project-terminal.js').ProjectTerminalIntent, signal: AbortSignal) {
     return await openProjectTerminal(this.spaceMountHost(intent.hostId), intent, signal)
@@ -3312,8 +3329,11 @@ export class RuntimeController {
     return await inspectFolderSpaceRegistration(this.spaceMountHost(hostId).rpc, registration, signal ? { signal } : {})
   }
   async readMountedSpace(target: SpaceMountTarget, signal?: AbortSignal) {
-    const { rpc, assertCurrent } = this.spaceMountHost(target.hostId)
-    const snapshot = await readSpaceSnapshot(rpc, target.reference, signal ? { signal } : {}); assertCurrent(); return snapshot
+    return this.readOriginal(target.hostId, target.reference.runtimeId, signal, async ({ rpc, assertCurrent }, signal) => {
+      const snapshot = await readSpaceSnapshot(rpc, target.reference, signal ? { signal } : {})
+      assertCurrent()
+      return snapshot
+    })
   }
   async applyMountedSpace(target: SpaceMountTarget, edit: import('@agentmux/core').SpaceApply, signal?: AbortSignal) {
     if (edit.reference.runtimeId !== target.reference.runtimeId || edit.reference.spaceId !== target.reference.spaceId) throw new AgentMuxError(

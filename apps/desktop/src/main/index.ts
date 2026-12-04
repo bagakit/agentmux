@@ -143,7 +143,7 @@ function startPrimaryInstance(): void {
   const connectHost = configuredDesktopAgentMuxHost(configStore.filePath, process.env.AGENTMUX_DESKTOP_USER_DATA === undefined
     ? join(homedir(), '.agentmux', 'connectors') : join(app.getPath('userData'), 'connectors'), app.isPackaged)
   const runtime = new RuntimeController(
-    sessionStore, connectHost, scratchTopics
+    sessionStore, connectHost, scratchTopics, undefined, runtimeId => workbenchUserState.savedDeviceRoutes(runtimeId)
   )
   const applicationAccess = createDesktopApplicationAccessOwner(runtime, join(app.getPath('userData'), 'application-access.sqlite'))
   const windowGeometryStore = new WindowGeometryStore()
