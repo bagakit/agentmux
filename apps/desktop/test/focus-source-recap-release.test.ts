@@ -25,7 +25,7 @@ it.each(['failure', 'cancel'] as const)('releases the original partial Focus rec
       createdAt: 1, updatedAt: 1 } })
   const controller = new AbortController()
   const originalError = new Error(`The original recap continuation ${failure}.`)
-  const releases: string[] = []
+  const release = vi.spyOn(fixture.client, 'releaseConversationView')
   let first: Awaited<ReturnType<ConversationReadApi['readAgentConversation']>> | undefined, reads = 0
   const port: ConversationReadApi = {
     readAgentConversation: async (input, options) => {
@@ -47,16 +47,14 @@ it.each(['failure', 'cancel'] as const)('releases the original partial Focus rec
     },
     readConversationChanges: fixture.client.readConversationChanges.bind(fixture.client),
     observeConversation: fixture.client.observeConversation.bind(fixture.client),
-    releaseConversationView: async input => {
-      releases.push(input.view)
-      return fixture.client.releaseConversationView(input)
-    }
+    releaseConversationView: fixture.client.releaseConversationView.bind(fixture.client)
   }
   try {
     await expect(readSourceConversationRecap(port, fixture.session.agentSessionId, controller.signal)).rejects.toBe(originalError)
     expect(reads).toBe(2)
     expect(first).toBeDefined()
-    expect(releases).toEqual([first!.window.replay])
+    expect(release.mock.calls.map(([input]) => input.view)).toEqual([first!.window.replay])
+    await expect(release.mock.results[0]!.value).resolves.toMatchObject({ released: true })
     // The real Core owner confirms the consumer already released this exact candidate.
     await expect(fixture.client.releaseConversationView({ hostId: 'local', agentSessionId: fixture.session.agentSessionId,
       view: first!.window.replay })).resolves.toMatchObject({ released: false })
@@ -91,6 +89,8 @@ it('shows the verified Focus recap while its captured opening is pending, then r
     expect((await final).records.map(record => record.content).sort()).toEqual(['Original captured recap', 'Original native recap'])
     expect(captured).toHaveBeenCalledOnce()
     expect(release).toHaveBeenCalledOnce()
+    // Publishing the finished recap does not wait for the Core release receipt.
+    await expect(release.mock.results[0]!.value).resolves.toMatchObject({ released: true })
     await expect(fixture.client.releaseConversationView(release.mock.calls[0]![0])).resolves.toMatchObject({ released: false })
   } finally { resume.resolve(); await fixture.close(); await rm(directory, { recursive: true, force: true }) }
 })
