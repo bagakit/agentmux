@@ -6,7 +6,6 @@ import { FOCUS_BUCKETS, type FocusContext } from './focus-context'
 import { focusContextIdentityKey } from './focus-context-identity'
 
 const contextKey = (context: FocusContext) => focusContextIdentityKey(context.hostId, context.id)
-const runtimeKey = (runtimeId: string, sessionId: string) => JSON.stringify([runtimeId, sessionId])
 
 type Creation = {
   creator: string | null
@@ -36,9 +35,25 @@ export function focusSelectedCreations(creation: FocusAgentCreations, selected: 
   return { edges, relatedKeys }
 }
 
-function setUnique(index: Map<string, FocusContext | null>, key: string, context: FocusContext) {
-  const previous = index.get(key)
-  index.set(key, previous === undefined || previous === context ? context : null)
+/** Only endpoints in the original evidence get a slot. An unmatched slot
+ * remains undefined; conflicting presentations are explicitly ambiguous. */
+function creationEndpoints() {
+  const owners = new Map<string, Map<string, FocusContext | null | undefined>>()
+  return {
+    request(owner: string, sid: string) {
+      let sessions = owners.get(owner)
+      if (!sessions) owners.set(owner, sessions = new Map())
+      sessions.set(sid, undefined)
+    },
+    observe(owner: string, sid: string, context: FocusContext) {
+      const sessions = owners.get(owner)
+      if (sessions?.has(sid)) {
+        const previous = sessions.get(sid)
+        sessions.set(sid, previous === undefined || previous === context ? context : null)
+      }
+    },
+    get: (owner: string, sid: string) => owners.get(owner)?.get(sid)
+  }
 }
 
 type CreationSource = Pick<AgentSessionHistoryDescriptor, 'hostId' | 'agentSessionId' | 'state'> & {
@@ -51,12 +66,12 @@ type CreationSource = Pick<AgentSessionHistoryDescriptor, 'hostId' | 'agentSessi
 export function focusAgentCreations(sources: readonly CreationSource[], contexts: readonly FocusContext[],
   hosts: readonly HostConfig[] = [], originalRuntimes?: ReadonlyMap<string, string>, sourceGraph?: AgentMuxSpatialGraph | null): FocusAgentCreations {
   const runtimeByHost = new Map(hosts.flatMap(host => host.kind === 'ssh' && host.runtimeId ? [[host.id, host.runtimeId] as const] : []))
-  for (const [host, runtime] of originalRuntimes ?? []) runtimeByHost.set(host, runtime)
+  const runtimeFor = (host: string) => originalRuntimes?.get(host) ?? runtimeByHost.get(host)
   const related = sources.flatMap(source => {
     if (source.state === 'deleted' || !source.history) return []
     const { forkedFrom, ...facts } = source.history
     const child = { ...facts, ...(forkedFrom ? { forkedFrom } : {}), agentSessionId: source.agentSessionId }
-    const runtime = runtimeByHost.get(source.hostId)
+    const runtime = runtimeFor(source.hostId)
     let parent = agentCreationParent(child, runtime)
     if (sourceGraph && runtime && !child.creation?.takeover && (!parent || parent.kind === 'spawn')) {
       try { parent = agentCreationParentAtSource(sourceGraph, runtime, child) ?? parent }
@@ -65,25 +80,34 @@ export function focusAgentCreations(sources: readonly CreationSource[], contexts
     return parent ? [{ source, parent }] : []
   })
   if (!related.length) return { parents: new Map(), children: new Map() }
-  const routes = new Map<string, FocusContext | null>()
-  const runtimes = new Map<string, FocusContext | null>()
+  const routes = creationEndpoints(), runtimes = creationEndpoints()
+  function requestRoute(hostId: string, sid: string) {
+    routes.request(hostId, sid)
+    const runtime = runtimeFor(hostId)
+    if (runtime) runtimes.request(runtime, sid)
+  }
+  for (const { source, parent } of related) {
+    requestRoute(source.hostId, source.agentSessionId)
+    if (parent.owner.kind === 'local') requestRoute(source.hostId, parent.agentSessionId)
+    else runtimes.request(parent.owner.runtimeId, parent.agentSessionId)
+  }
   for (const context of contexts) {
     if (context.kind !== 'agent') continue
     if (context.access) {
       const original = context.access.identity
-      if (original.runtimeId) setUnique(runtimes, runtimeKey(original.runtimeId, original.agentSessionId), context)
+      if (original.runtimeId) runtimes.observe(original.runtimeId, original.agentSessionId, context)
     } else {
       const hostId = context.control?.hostId ?? context.hostId
       const sessionId = context.control?.agentSessionId ?? context.id
-      setUnique(routes, focusContextIdentityKey(hostId, sessionId), context)
-      const runtimeId = runtimeByHost.get(hostId)
-      if (runtimeId) setUnique(runtimes, runtimeKey(runtimeId, sessionId), context)
+      routes.observe(hostId, sessionId, context)
+      const runtimeId = runtimeFor(hostId)
+      if (runtimeId) runtimes.observe(runtimeId, sessionId, context)
     }
   }
   const exact = (hostId: string, sessionId: string) => {
-    const route = routes.get(focusContextIdentityKey(hostId, sessionId))
-    const runtimeId = runtimeByHost.get(hostId)
-    return route === undefined && runtimeId ? runtimes.get(runtimeKey(runtimeId, sessionId)) : route
+    const route = routes.get(hostId, sessionId)
+    const runtimeId = runtimeFor(hostId)
+    return route === undefined && runtimeId ? runtimes.get(runtimeId, sessionId) : route
   }
   const tracked = new Map<string, Creation | null>()
   for (const { source, parent: creator } of related) {
@@ -91,7 +115,7 @@ export function focusAgentCreations(sources: readonly CreationSource[], contexts
     if (!child) continue
     const parent = creator.owner.kind === 'local'
       ? exact(source.hostId, creator.agentSessionId)
-      : runtimes.get(runtimeKey(creator.owner.runtimeId, creator.agentSessionId))
+      : runtimes.get(creator.owner.runtimeId, creator.agentSessionId)
     const key = contextKey(child), creatorKey = parent ? contextKey(parent) : null
     if (key === creatorKey) continue
     const previous = tracked.get(key)
