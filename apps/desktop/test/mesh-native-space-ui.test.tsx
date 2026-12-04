@@ -71,13 +71,21 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   expect(dom.container.querySelectorAll('.mesh-space-device')).toHaveLength(1)
   expect(mount).not.toHaveBeenCalled()
   await click('Studio Node')
-  expect(dom.container.textContent).toContain('did not authorize')
+  const failure = dom.container.querySelector('.mesh-space-notice details')!
+  expect(failure.hasAttribute('open')).toBe(false)
+  expect(failure.querySelector('summary')?.textContent).toContain('Read failed')
+  await dom.click('.mesh-space-notice summary')
+  expect(failure.hasAttribute('open')).toBe(true)
+  expect(failure.textContent).toContain('did not authorize')
+  expect(failure.textContent).toContain(domain)
+  expect(mount).toHaveBeenCalledTimes(1)
+  await dom.click('[aria-label="Refresh Spaces on Studio Node"]')
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(before)
   await click('other-domain')
   await click('Original project')
   const state = useAppStore.getState()
   expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([
-    ['meshFolders', { hostId }], ['meshFolders', { hostId: approvedHostId }], ['snapshot', { hostId: approvedHostId, reference }]
+    ['meshFolders', { hostId }], ['meshFolders', { hostId }], ['meshFolders', { hostId: approvedHostId }], ['snapshot', { hostId: approvedHostId, reference }]
   ])
   expect(mountedSpaceTarget(state.mountedSpaceInputs, spaceMountKey(reference))).toEqual(target)
   expect(state.workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
@@ -89,10 +97,10 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   expect(dom.container.querySelector('[aria-current="page"]')?.textContent).toContain('Original project')
   await search('')
   expect(mesh).toHaveBeenCalledTimes(3)
-  expect(mount).toHaveBeenCalledTimes(3)
+  expect(mount).toHaveBeenCalledTimes(4)
   networks = [domain]
   await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Refresh Mesh devices"]')!.click())
-  expect(mount).toHaveBeenCalledTimes(3)
+  expect(mount).toHaveBeenCalledTimes(4)
   const refreshed = useAppStore.getState()
   expect(refreshed.workbenchSpaceSelection).toBe(state.workbenchSpaceSelection)
   expect(refreshed.agentComposerDrafts['agent-1']).toBe('Keep my draft')
@@ -107,7 +115,7 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   await dom.click('[aria-label="Refresh Mesh devices"]')
   const opened = dom.container.querySelector('[aria-label="Opened Mesh Spaces"]')!
   await click('Original project', opened)
-  expect(mount).toHaveBeenCalledTimes(3)
+  expect(mount).toHaveBeenCalledTimes(4)
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
 })
 
@@ -151,7 +159,7 @@ it('keeps a signed device without a path, then refreshes that device without pro
   expect(device()?.textContent).toContain('Last reported neighbor')
   expect(device()?.textContent).toContain('CN1')
   expect(mount).not.toHaveBeenCalled()
-  const checkAgain = () => act(async () => device()!.querySelector<HTMLButtonElement>('.mesh-space-status button')!.click())
+  const checkAgain = () => act(async () => device()!.querySelector<HTMLButtonElement>('.mesh-space-notice button')!.click())
   observedAt += 60_000
   await checkAgain()
   expect(device()?.textContent).toContain(new Date(observedAt).toLocaleTimeString())
@@ -189,7 +197,12 @@ it('joins only pinned Host identities, keeps same-name destinations separate and
   await dom.render(<WorkspaceSidebar />)
   expect(dom.container.querySelectorAll('[data-space-device]')).toHaveLength(5)
   const saved = '[data-folder-host="saved"]'
-  expect(dom.container.querySelector(saved + ' .mesh-space-device')).toBeTruthy()
+  const heading = dom.container.querySelector(saved + ' .space-section-heading')!
+  const browse = heading.querySelector<HTMLButtonElement>('.mesh-trigger')!
+  expect(browse.getAttribute('aria-label')).toContain('Published alias')
+  expect(heading.textContent).not.toContain('Published alias')
+  expect(heading.textContent).not.toContain(domain)
+  expect(heading.querySelector('.space-section-add')).toBeTruthy()
   expect(dom.container.querySelectorAll('[data-folder-host="unbound"] .mesh-space-device, [data-folder-host="other"] .mesh-space-device')).toHaveLength(0)
   expect(dom.container.querySelectorAll('.device-qualifier')).toHaveLength(3)
   expect(dom.container.querySelector('[data-device-runtime="mesh-only"]')?.textContent).toContain('New device')
@@ -203,7 +216,7 @@ it('joins only pinned Host identities, keeps same-name destinations separate and
   await search('')
   expect(inspect.mock.calls.map(([method]) => method)).toEqual(['mesh.networks', 'mesh.inspect'])
   expect(mount).not.toHaveBeenCalled()
-  await dom.click(saved + ' .mesh-space-device .space-section-label')
+  await dom.click(saved + ' .mesh-trigger')
   expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([['meshFolders', { hostId }]])
   const backup = { ...hosts[0]!, id: 'backup', label: 'Backup', runtimeId }
   await act(async () => useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, ...hosts, backup] } }))

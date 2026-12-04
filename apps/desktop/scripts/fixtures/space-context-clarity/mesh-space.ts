@@ -27,8 +27,8 @@ export function installMeshSpaceObservation() {
       tabs: [{ tabId: 'studio-tab', zoneId, workspaceId, name: 'Original Studio Tab', regionIds: ['original-studio-launcher'] }],
       regions: [{ regionId: 'original-studio-launcher', tabId: 'studio-tab', kind: 'launcher', agentSessionId: null, runId: null }] } }
   const gateway = 'd'.repeat(64)
-  let disconnected = false
-  api.mesh.call = async (method, params) => method === 'mesh.networks' ? { owner, networks: [domain, 'studio-mesh'].map(domain => ({ domain, mode: 'signed', apply: { state: 'active' } })) } as never : {
+  let disconnected = false, firstRead = true
+  api.mesh.call = async (method, params) => method === 'mesh.networks' ? { owner, networks: (firstRead ? [domain] : [domain, 'studio-mesh']).map(domain => ({ domain, mode: 'signed', apply: { state: 'active' } })) } as never : {
     owner, observedAt: Date.now(), domain: 'domain' in params ? params.domain : domain, apply: { state: 'active' }, network: { identity: { peerId: own, epoch: 1 }, peers: [], circuits: [],
       records: [{ originPeerId: peerId, neighbors: [{ peerId: gateway }], publishers: [{ serverId: 'studio-node-endpoint', endpoint }], advertisedIngress: [] }],
       membership: { members: [peerId, own, other, gateway] }, publishedNodes: [
@@ -40,6 +40,10 @@ export function installMeshSpaceObservation() {
       ] }
   } as never
   api.spaceMounts.call = async (method, input) => {
+    if (method === 'meshFolders' && input.hostId === hostId && firstRead) {
+      firstRead = false
+      throw new Error('Relay disconnected (4001); original Sessions retained.')
+    }
     if (method === 'meshFolders' && input.hostId === hostId) return [{ target: { hostId, reference, zoneId, workspaceId }, resource }] as never
     if (method === 'meshFolders') throw new Error('Kara has not approved this Mac for device access.')
     if (method === 'snapshot') return snapshot as never
