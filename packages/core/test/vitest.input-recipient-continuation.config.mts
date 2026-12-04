@@ -12,7 +12,7 @@ export default defineConfig({ root, cacheDir: resolve(root, '.local/channel-curr
     if (!/^(?:apps\/host|packages\/(?:core|connectors))\/src\/.+\.ts$/u.test(path)) return
     let served = original
     const replace = (anchor: string, value: string) => { if (served.split(anchor).length !== 2) throw Error('Mutation needs one owner anchor: ' + anchor); served = served.replace(anchor, value) }
-    if (path === 'packages/core/src/client.ts' && mutation === 'recipient-denied') replace('if (!recipientContinuation) await this.assertInputWaitingAuthor(saved.intent, input.caller)', 'await this.assertInputWaitingAuthor(saved.intent, input.caller)')
+    if (path === 'packages/core/src/client.ts' && mutation === 'recipient-denied') replace('if (!recipientContinuation) await this.assertInputWaitingAuthor(original, caller)', 'await this.assertInputWaitingAuthor(original, caller)')
     if (path === 'packages/core/src/agent-global-message-queue.ts' && mutation === 'recipient-reenables-stopped') replace("if (mode === 'recipient-continue') throw", 'if (false) throw')
     if (path === 'packages/core/src/client.ts' && mutation === 'recipient-adopts-generation') {
       replace("if (isDeepStrictEqual(saved.control.ref, ref) && saved.control.state === 'enabled'", "if (saved.control.state === 'enabled'")

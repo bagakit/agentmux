@@ -78,6 +78,47 @@ it('Hosted rejoin takes its external author from the original Core journal and r
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
+it.each([4, 40])('Hosted rejoin reads one original per owner with %i unrelated messages and rechecks each grant', async count => {
+  const f = await fixture()
+  const queue: core.DurableAgentMuxMessageQueue = Reflect.get(f.inner, 'messageQueue')
+  for (let i = 0; i < count; i++) await queue.append({ ...f.message.envelope,
+    sender: { kind: 'human', principal: 'local-cli' }, operationId: `other-op-${i}`, messageId: `other-message-${i}`, body: 'Other body '.repeat(512) })
+  f.inner.connected = false; f.inner.kernel.isConnected = () => false
+  const first = (await f.client.submitAgentMessage(f.message))!
+  await f.client.stopAgentInputWaiting({ ref: first.ref, cancelOperationId: 'hold-original' })
+  await Reflect.get(f.inner, 'inputWaitingRecipients').get('recipient')?.pending
+  f.inner.connected = true; f.inner.kernel.isConnected = () => true
+  f.setCurrent(false)
+  const reads = vi.spyOn(queue, 'readByOperationId')
+  const byId = vi.spyOn(queue, 'readByMessageId')
+  const scans = vi.spyOn(queue, 'listAfter')
+  for (const request of [{ ref: first.ref }, { ref: first.ref, caller: f.credentials }]) {
+    reads.mockClear(); f.assertCurrent.mockClear()
+    await expect(f.client.rejoinAgentInputWaiting(request)).rejects.toMatchObject({ code: 'EXTERNAL_INPUT_AUTHORITY_UNCONFIRMED' })
+    expect(f.assertCurrent).toHaveBeenCalledWith(f.author, f.intent)
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+    // Hosted resolves the retained author independently. Core verifies and reconstructs the same original once.
+    expect(reads.mock.calls.map(([operation]) => operation)).toEqual([f.intent.operationId, f.intent.operationId])
+  }
+  expect(byId).not.toHaveBeenCalled()
+  expect(scans).not.toHaveBeenCalled()
+  expect((await f.client.inspectAgentInput({ key: first.key }))?.control.state).toBe('stopped-before-dispatch')
+  f.setCurrent(true)
+  await expect(f.client.rejoinAgentInputWaiting({ ref: first.ref, caller: f.credentials })).rejects.toMatchObject({ code: 'AGENT_INPUT_WAIT_STOPPED' })
+  reads.mockClear(); f.assertCurrent.mockClear()
+  const next = await f.client.rejoinAgentInputWaiting({ ref: first.ref })
+  expect(f.assertCurrent).toHaveBeenNthCalledWith(1, f.author, f.intent)
+  // Later conversation writes can read the original again after the waiting generation changes.
+  const beforeGrant = reads.mock.calls.filter((_, i) => reads.mock.invocationCallOrder[i]! < f.assertCurrent.mock.invocationCallOrder[0]!)
+  expect(beforeGrant.map(([operation]) => operation)).toEqual([f.intent.operationId, f.intent.operationId])
+  expect(next.ref.waitGeneration).toBe(first.ref.waitGeneration + 1)
+  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  expect(f.inner.kernel.input).toHaveBeenCalledWith(f.intent.expectedRun.runId, expect.objectContaining({ data: expect.stringContaining(f.intent.body) }))
+  expect((await f.client.rejoinAgentInputWaiting({ ref: first.ref })).ref).toEqual(next.ref)
+  expect((await f.client.rejoinAgentInputWaiting({ ref: next.ref })).ref).toEqual(next.ref)
+  expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+})
+
 it('ordinary Hosted message rejoin remains usable while the connector authority port is unavailable', async () => {
   const f = await fixture(); f.setCurrent(false)
   f.inner.connected = false; f.inner.kernel.isConnected = () => false
