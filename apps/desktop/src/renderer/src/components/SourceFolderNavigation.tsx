@@ -1,3 +1,4 @@
+import type { useOriginalFolderLabels } from '../lib/use-original-folder-labels'
 import { useMemo } from 'react'
 import { folderDirectoryFacts, type FolderDirectoryFact } from '@agentmux/core/space-folder-resources'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -69,7 +70,7 @@ export function useSourceFolderNavigation(query: string) {
   return { byHost, forHost, byWorkspace, issues: sourceFacts.issues, carrier }
 }
 /** Unconfigured Core-owned Folders join the same ordinary project partition and WorkspaceWorkbench. */
-export function SourceFolderNavigation({navigation,hostId='local',parentId='space:folders',context=''}:{navigation:ReturnType<typeof useSourceFolderNavigation>;hostId?:string;parentId?:string;context?:string}){
+export function SourceFolderNavigation({navigation,labels,hostId='local',parentId='space:folders',context=''}:{navigation:ReturnType<typeof useSourceFolderNavigation>;labels?:ReturnType<typeof useOriginalFolderLabels> | undefined;hostId?:string;parentId?:string;context?:string}){
   const activeWorkspaceId=useAppStore(state=>state.activeWorkspaceId),selection=useAppStore(state=>state.workbenchSpaceSelection),reportError=useAppStore(state=>state.reportError)
   function open(fact:SourceFolderFact){
     const carrierHostId=fact.carrierHostId??navigation.carrier?.id
@@ -78,10 +79,11 @@ export function SourceFolderNavigation({navigation,hostId='local',parentId='spac
     catch(cause){reportError(cause)}
   }
   function row(fact:SourceFolderFact,key:string){
+    const label = labels?.get(fact.zoneId)
     const active=(activeWorkspaceId===fact.resource.id||activeWorkspaceId===originalSourceWorkspaceId(targetFor(fact)))&&selection?.spaceId===fact.spaceId&&selection.zoneId===fact.zoneId&&selection.sourceRuntimeId===fact.runtimeId
     return <button key={fact.zoneId} type="button" data-space-entry data-space-nav={JSON.stringify([key,fact.zoneId])} data-space-parent={parentId} className={`project-rail-row${active?' project-rail-row--active':''}`} aria-current={active?'page':undefined}
-      disabled={!(fact.carrierHostId??navigation.carrier?.id)} title={`${fact.resource.path} · Source ${fact.runtimeId}`} onClick={()=>open(fact)}>
-      <FolderIcon size={14} aria-hidden="true"/><span className="project-rail-row__identity"><strong>{fact.resource.name}</strong><small>{fact.resource.path}</small></span>
+      disabled={!(fact.carrierHostId??navigation.carrier?.id)} title={label?.detail ?? `${fact.resource.path} · Source ${fact.runtimeId}`} onClick={()=>open(fact)}>
+      <FolderIcon size={14} aria-hidden="true"/><span className="project-rail-row__identity"><strong>{label ? label.text + ' · ' : null}{fact.resource.name}</strong><small>{fact.resource.path}</small></span>
     </button>
   }
   return <div aria-label="Source Folder projects">

@@ -1,3 +1,4 @@
+import { useOriginalFolderLabels } from '../lib/use-original-folder-labels'
 import type { ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { originalFolderSpaces } from '../../../shared/space-mount'
@@ -31,6 +32,7 @@ function SourceProjectFiles({ workspace, visible, actions }: ProjectFilesProps) 
   const space = snapshot?.scope.space
   const folders = source && snapshot && space && acceptsMountedSnapshot(source.target, snapshot) && source.target.hostId === workspace.hostId
     ? originalFolderSpaces(workspace.hostId, snapshot.reference.runtimeId, { ...snapshot.scope, spaces: [space] }) : []
+  const labels = useOriginalFolderLabels(folders, visible)
   const selected = folders.find(({ target, resource }) => target.zoneId === source?.target.zoneId &&
     target.workspaceId === source.target.workspaceId && resource.path === workspace.path)
   const choose = (folder: typeof folders[number]) => {
@@ -52,9 +54,9 @@ function SourceProjectFiles({ workspace, visible, actions }: ProjectFilesProps) 
       <div className="workspace-zones-list" role="group" aria-label="Original folder bindings">
         {folders.map(folder => <div className="workspace-zone-item" key={folder.target.zoneId}>
           <button className="workspace-zone-entry" type="button" data-zone-id={folder.target.zoneId}
-            aria-pressed={folder === selected} title={folder.resource.path} onClick={() => choose(folder)}>
+            aria-pressed={folder === selected} title={labels.get(folder.target.zoneId)?.detail ?? folder.resource.path} onClick={() => choose(folder)}>
             <SelectorRow leading={<FolderIcon size={14} aria-hidden="true" />}
-              title={folder.resource.branch || folder.resource.path.split('/').filter(Boolean).at(-1) || folder.resource.name}
+              title={[labels.get(folder.target.zoneId)?.text, folder.resource.branch || folder.resource.path.split('/').filter(Boolean).at(-1) || folder.resource.name].filter(Boolean).join(' · ')}
               subtitle={<span className="workspace-zone-entry__path">{folder.resource.path}</span>}
               trailing={folder === selected ? <SelectedIcon size={12} aria-label="Selected Zone" /> : null} />
           </button>
