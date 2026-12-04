@@ -46,6 +46,9 @@ async function fixture(backlog?: string | string[]) {
   await writeFile(transcript, JSON.stringify({ sessionId: 'original-native', uuid: 'header', type: 'system', subtype: 'init', cwd: f.root }) + '\n')
   f.client.providers.get('claude').planPromptInput = text => ({ kind: 'single-phase', data: text + '\r' })
   await readyTerminalConversation(f, 'original-agent')
+  // This PTY fixture has no process ID. Finish Core's initial source observation
+  // before a Telegram update can race it during the first conversation read.
+  await f.client.sessionHistoryPage('original-agent', { limit: 1, refreshNativeSource: true })
   const spatial = new core.AgentMuxSpatialStateStore(join(f.root, 'spatial.json'))
   await spatial.commit({ expectedRevision: 0, graph: {
     spaces: [{ spaceId: 'space', kind: 'topic', name: 'Telegram team', hostId: 'local', directoryPath: f.root, projectId: 'project' }],
