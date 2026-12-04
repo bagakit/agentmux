@@ -476,9 +476,21 @@ it('semantic continuation refuses same native identity without an unambiguous Co
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
 })
 
-it('semantic continuation retains nonmanual external and original author boundaries without creating cold or author-only replay permission', async () => {
+it('recipient continuation only observes an older issued generation after the author re-enables the input', async () => {
+  const h = await semanticControlled(), saved = await h.save('old-recipient-ref'), ref = saved.control.ref
+  await h.client.stopAgentInputWaiting({ ref, cancelOperationId: 'stop-original' })
+  const current = await h.queue.reenableInputWaiting(ref)
+  expect(current.waitGeneration).toBe(ref.waitGeneration + 1)
+  const observed = await h.client.rejoinAgentInputWaiting({ ref, caller: h.caller }, h.context)
+  expect(parseRpcNativeResult('agent.input.rejoin', observed, { ref })).toMatchObject({ ref: current, admission: null })
+  await h.settled()
+  expect(await h.inspect(saved)).toMatchObject({ ref: current, control: { state: 'enabled' }, admission: null })
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('semantic continuation keeps nonmanual external input with its owner and allows a currently authorized manual request', async () => {
   const h = await semanticControlled(), manual = await h.save('manual-author'), nonmanual = await h.save('not-manual', 'external', 'session-conversation')
-  await h.resume()
+  const resumed = await h.resume()
   await expect(h.client.rejoinAgentInputWaiting({ ref: manual.control.ref, caller: { ...h.caller, agentSessionId: 'outsider' } }, h.context)).rejects.toMatchObject({ code: 'MESSAGE_SENDER_MISMATCH' })
   await expect(h.client.rejoinAgentInputWaiting({ ref: manual.control.ref, caller: { ...h.caller, capability: 'stale' } }, h.context)).rejects.toMatchObject({ code: 'AGENT_CAPABILITY_INVALID' })
   await expect(h.client.rejoinAgentInputWaiting({ ref: nonmanual.control.ref, caller: h.caller }, h.context)).rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
@@ -487,8 +499,15 @@ it('semantic continuation retains nonmanual external and original author boundar
   h.allow()
   await h.client.rejoinAgentInputWaiting({ ref: manual.control.ref }, h.context)
   await h.settled()
-  expect(await h.inspect(manual)).toMatchObject({ status: 'waiting', control: { state: 'enabled', waiting: { wake: 'explicit-rejoin' } }, admission: null })
-  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+  expect(await h.inspect(manual)).toMatchObject({ ref: manual.control.ref, status: 'terminal-confirmed',
+    control: { deliveryKey: { ...manual.intent.key, expectedRun: resumed.run } } })
+  expect(h.inner.kernel.input).toHaveBeenCalledOnce()
+  expect(await h.inspect(nonmanual)).toMatchObject({ ref: nonmanual.control.ref, control: { state: 'enabled' }, admission: null })
+})
+
+it('semantic continuation cannot reconstruct live external authority from a saved manual request on cold open', async () => {
+  const h = await semanticControlled(), manual = await h.save('cold-manual-author')
+  await h.resume()
   const reopen = new AgentMuxClient({ store: h.store }); cleanups.push(() => reopen.dispose())
   await (Reflect.get(reopen, 'registry') as typeof h.inner.registry).load('local')
   await (reopen as unknown as { restoreInputWaiting(): Promise<void> }).restoreInputWaiting()
