@@ -44,7 +44,7 @@ it.each(Object.entries({
   'topic.knowledge.write': ['entryId', 'certainty', 'expectedRevision', 'expectedResource?'],
   'notebook.storage.change': ['expectedDirectory', 'directory', 'operationId'],
   'agent.continuity.control': ['intentOperationId', 'additionalAttempts?', 'cancel forbids'],
-  'agent.conversation.changes': ['checkpoint', 'through?', 'recover?', 'inputProjection?', 'refreshSources:true', 'reattaching observation'],
+  'agent.conversation.changes': ['checkpoint', 'through?', 'recover?', 'inputProjection?', 'refreshSources:true', 'reattaching observation', 'after installation'],
   'agent.conversation.snapshot.ls': ['source:{providerId,nativeSessionId}', 'after?', 'limit?'],
   'agent.conversation.snapshot.release': ['source:{providerId,nativeSessionId}', 'snapshots[].reference'],
   'agent.native.confirm': ['candidateNativeHandle', 'expectedObservationAt'],
