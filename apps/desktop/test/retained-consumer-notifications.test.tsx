@@ -53,6 +53,7 @@ vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../node_
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ autoFocus, session }: {
   autoFocus?: boolean; session: import('../src/shared/contracts').SessionSnapshot
 }) => <div data-pty-paint data-pane-autofocus={String(autoFocus)} data-pane-observed-at={session.status.observedAt}
+  data-pane-activity={session.kind === 'agent' ? session.currentActivity?.hookReceiptId : undefined}
   data-pane-detail={session.status.detail} data-pane-binding-at={session.kind === 'agent' ? session.nativeBinding?.observedAt : undefined} /> }))
 const dom = composerDOM()
 const speakerMetadataReads = { count: 0 }
@@ -1870,15 +1871,17 @@ it.each([1, 6])('a projected Composer keeps %i parked editors quiet during foreg
     hostId: `secondary-${index}`, active: false, visible: true, surface: 'focus' as const,
     reference: { displayWorkspaceId: 'workspace', groupId: `group-${index}`, tabId: 'original-tab', regionId }
   }))
-  useAppStore.setState({ sessions: [session], timelines: {}, viewModes: { [id]: 'activity' },
+  const unrelated = Array.from({ length: count === 1 ? 0 : 256 }, (_, i) => composerSession(`unrelated-projection-${i}`))
+  useAppStore.setState({ sessions: [session, ...unrelated], timelines: {}, viewModes: { [id]: 'activity' },
     agentComposerDrafts: { [id]: 'Keep original draft' } })
   const start = Date.now()
   const publish = (event: AgentMuxClientEvent) => act(async () => useAppStore.getState().applyEvent({
     type: 'core', hostId, event: structuredClone(projectDesktopRuntimeEvent(event))
   }))
-  const full = (revision: number) => publish({ type: 'agent-session', session: {
+  const full = (revision: number, facts: Partial<AgentMuxAgentSession> = {}) => publish({ type: 'agent-session', session: {
     kind: 'agent', agentSessionId: id, hostId, providerId, executorId, workspacePath,
     createdAt, updatedAt: start + revision, run: control.run, retiredRuns: [],
+    ...facts,
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: start + revision, stateEnteredAt: start,
       currentActivityRevision: revision, evidenceRevision: revision, nativeTurnId: 'first', detail: `Observation ${revision}` }
   } })
@@ -1920,6 +1923,33 @@ it.each([1, 6])('a projected Composer keeps %i parked editors quiet during foreg
   expect(selection.toString()).toBe('eep')
   expect(selection.anchorNode).toBe(original)
   expect(dom.container.querySelector('[data-pty-paint]')?.getAttribute('data-pane-detail')).toBe('Observation 2')
+  const activityFacts = (revision: number) => {
+    const activity = { state: 'active' as const, source: 'native-hook' as const, run: control.run,
+      nativeSessionId: 'original', nativeTurnId: 'first', sourceId: 'original-source', sequence: revision,
+      observedAt: start + revision, evidenceRevision: revision, hookReceiptId: `receipt-${revision}` }
+    return { nativeHandle: { kind: 'provider' as const, providerId, sessionId: 'original' },
+      nativeBinding: { source: 'native-hook' as const, run: control.run, observedAt: start + revision },
+      currentActivity: activity, mainSessionActivity: activity }
+  }
+  await full(3, activityFacts(3))
+  expect(hits).toBeGreaterThan(0)
+  hits = 0
+  sessionNotificationChecks.length = 0
+  const active = rendererPerformance.snapshot().consumers
+  await full(4, activityFacts(4))
+  await full(5, activityFacts(5))
+  expect(sessionNotificationChecks).toEqual([id, id])
+  expect(hits).toBe(0)
+  const refreshed = rendererPerformance.snapshot().consumers
+  expect(refreshed.composer.hidden).toEqual(active.composer.hidden)
+  expect(refreshed.sessionPane.visible.commits).toBeGreaterThan(active.sessionPane.visible.commits)
+  expect(useAppStore.getState().sessions[0]).toMatchObject(activityFacts(5))
+  expect(dom.container.querySelector('[data-pty-paint]')?.getAttribute('data-pane-binding-at')).toBe(String(start + 5))
+  expect(selection.anchorNode).toBe(original)
+  expect(selection.toString()).toBe('eep')
+  await full(6, { ...activityFacts(6), inputEpoch: 'new-admission' })
+  expect(rendererPerformance.snapshot().consumers.composer.hidden.commits).toBeGreaterThan(refreshed.composer.hidden.commits)
+  hits = 0
   await act(async () => useAppStore.getState().setAgentComposerDraft(id, 'Edited in the foreground'))
   expect(hits).toBeGreaterThan(0)
   expect(editors.every(node => node.isConnected && node.textContent === 'Edited in the foreground')).toBe(true)
@@ -1931,6 +1961,49 @@ it.each([1, 6])('a projected Composer keeps %i parked editors quiet during foreg
   await dom.click('[data-select-projection]')
   expect(latest).toHaveBeenCalledExactlyOnceWith(targets[0])
   expect(select).not.toHaveBeenCalled()
+})
+
+it('retained event scope defers only the original active turn and reveals its latest receipt', async () => {
+  const session = composerSession('retained-active-turn')
+  const { id, providerId, control } = session
+  const start = Date.now()
+  const status = { state: 'working' as const, source: 'native-hook' as const, nativeTurnId: 'turn', observedAt: start }
+  const original = { ...session, status, semanticStatus: status,
+    nativeHandle: { kind: 'provider' as const, providerId, sessionId: 'original' } }
+  type Activity = NonNullable<AgentMuxAgentSession['currentActivity']>
+  const activity = (sequence: number) => ({ state: 'active' as const, source: 'native-hook' as const, nativeTurnId: 'turn',
+    nativeSessionId: 'original', run: control.run, sourceId: 'first-source', sequence,
+    hookReceiptId: `hook-${sequence}`, observedAt: start + sequence, evidenceRevision: sequence })
+  const scene = (visible: boolean) => dom.render(<SessionPane sessionId={id} surfaceKind="agent"
+    interactiveResize={false} visible={visible} linkOrigin={{ workspaceId: 'workspace' }} />)
+  const publish = (currentActivity: Activity) => act(async () => useAppStore.setState({ sessions: [{ ...original, currentActivity }] }))
+  useAppStore.setState({ timelines: {}, viewModes: { [id]: 'terminal' }, sessions: [{ ...original, currentActivity: activity(1) }] })
+  await scene(true)
+  const terminal = dom.container.querySelector<HTMLElement>('[data-pty-paint]')!
+  await scene(false)
+  const before = checks()
+  await publish(activity(2))
+  expect(checks()).toEqual(before)
+  expect(terminal.dataset.paneActivity).toBe('hook-1')
+  await scene(true)
+  expect(dom.container.querySelector('[data-pty-paint]')).toBe(terminal)
+  expect(terminal.dataset.paneActivity).toBe('hook-2')
+  await scene(false)
+  const changes: Partial<Pick<Activity, 'sourceId' | 'nativeTurnId' | 'nativeSessionId' | 'state' | 'mainState'>>[] = [
+    { sourceId: 'another-source' }, { nativeTurnId: 'another-turn' }, { nativeSessionId: 'another-session' },
+    { state: 'idle' }, { state: 'unknown' }, { mainState: 'unknown' }
+  ]
+  for (const [index, change] of changes.entries()) {
+    const revision = 3 + index * 3
+    await publish(activity(revision))
+    await publish({ ...activity(revision + 1), ...change })
+    expect(terminal.dataset.paneActivity).toBe(`hook-${revision + 1}`)
+    // A second unknown main observation still has to reach the original reader.
+    if (change.mainState === 'unknown') {
+      await publish({ ...activity(revision + 2), mainState: 'unknown' })
+      expect(terminal.dataset.paneActivity).toBe(`hook-${revision + 2}`)
+    }
+  }
 })
 
 it('a retained Composer skips hidden timeline metadata while its Pane keeps live input facts', async () => {
