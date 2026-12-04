@@ -3,8 +3,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { StatementSync } from 'node:sqlite'
-import { AgentMuxFileAgentSessionStore, DEFAULT_AGENT_CONTINUITY_POLICY, observeAgent, type ContinuousProgressLoop } from '@agentmux/core'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
+import { AgentMuxFileAgentSessionStore, DEFAULT_AGENT_CONTINUITY_POLICY, observeAgent, continuousProgressRequestDigest, type ContinuousProgressLoop } from '@agentmux/core'
 import { createNativeInputCorrelation, nativeInputSourceId } from '../../../packages/core/src/native-input-correlation.js'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
@@ -133,6 +133,7 @@ it.each([undefined,'earlier-cut'])('old automatic progress (%s) never captures f
  expect(f.sent).toEqual([]);expect(manager.list()[0]?.lastOutcome).toBe('unknown')
  await manager.stopLoop('retained-loop')
  const created=await manager.callProgress('agent.progress.create',{target:f.target,intervalMs:60_000,prompt:'fresh explicit',operationId:'fresh-loop',inputEpoch:epoch},{principal:{kind:'user',id:'human'}})
+ if (!('loop' in created)) throw Error('Expected new progress')
  await manager.checkNow(created.loop.loopId)
  expect(f.sent).toHaveLength(1);expect(f.sent[0]!.pendingCompletion?.condition?.inputEpoch).toBe(epoch)
  expect((await persisted.load()).find(x=>x.loopId==='retained-loop')?.inputEpoch).toBe(old)
@@ -142,6 +143,7 @@ it('current-cut pause/resume keeps the original progress epoch and operation; or
  for(const restored of [false,true]){
   const inputEpoch=restored?await f.cut('same-cut'):undefined
   const result=await f.manager.callProgress('agent.progress.create',{target:f.target,intervalMs:60_000,prompt:'same cut',operationId:'create-'+String(inputEpoch),...(inputEpoch===undefined?{}:{inputEpoch})},{principal:{kind:'user',id:'human'}})
+  if (!('loop' in result)) throw Error('Expected new progress')
   await f.manager.pause(result.loop.loopId);await f.manager.resume(result.loop.loopId);await f.manager.checkNow(result.loop.loopId)
   expect(f.sent.at(-1)?.pendingCompletion?.condition?.inputEpoch).toBe(inputEpoch)
   await f.manager.stopLoop(result.loop.loopId)
@@ -160,6 +162,7 @@ it('public request and result codecs keep the original epoch and reject rewritte
  expect(parseAgentProgressParams('agent.progress.create',p)).toEqual(p)
  const result=await f.manager.callProgress('agent.progress.create',p,{principal:{kind:'user',id:'human'}})
  expect(parseAgentProgressResult('agent.progress.create',result,p)).toEqual(result)
+ if (!('loop' in result)) throw Error('Expected new progress')
  const read=(loop:ContinuousProgressLoop)=>parseAgentProgressResult('agent.progress.create',{...result,loop},p)
  const {inputEpoch:_,...missingEpoch}=result.loop
  const {taskSource:__,...missingSource}=result.loop
@@ -171,28 +174,226 @@ it('public request and result codecs keep the original epoch and reject rewritte
 it('public progress creation keeps its original request after transfer to another input epoch', async () => {
   const f = await fixture(['recipient', 'successor']), inputEpoch = await f.cut('original-cut')
   const { createAutomationAgentOwner } = await import('../src/automation-owner.js')
-  f.manager.setAutomationAgentOwner(createAutomationAgentOwner(() => f.client))
+  const owner = createAutomationAgentOwner(() => f.client)
+  f.manager.setAutomationAgentOwner(owner)
   const request = { target: f.target, intervalMs: 60_000, prompt: 'Original arrangement', operationId: 'transfer-progress', inputEpoch,
     taskSource: { root: f.root, ownerId: 'original-feature', readerPath: join(f.root, 'reader.sh') } }
   const create = (params = request) => f.manager.callProgress('agent.progress.create', params, { principal: { kind: 'user', id: 'human' } })
-  const { loop } = await create()
+  const created = await create()
+  if (!('loop' in created)) throw Error('Expected new progress')
+  const { loop } = created
   const successorEpoch = await f.cut('successor-cut')
   expect(successorEpoch).not.toBe(inputEpoch)
   const transfer = await f.manager.takeoverAutomation({ operationId: 'handoff', sourceSessionId: f.target.agentSessionId,
     recipientSessionId: 'successor' }, { assertCurrent: async () => {} })
   expect(transfer?.arrangementIds).toEqual([loop.loopId])
-  const retry = create()
-  await expect(retry).resolves.toMatchObject({ loop: { loopId: loop.loopId } })
-  const receipt = await retry
-  expect(parseAgentProgressResult('agent.progress.create', receipt, request).loop).toMatchObject({
-    loopId: loop.loopId, originalAutomationTarget: f.target, agentSessionId: 'successor', inputEpoch: successorEpoch,
-    creationRequestDigest: loop.creationRequestDigest, taskSource: request.taskSource
-  })
-  const { creationRequestDigest: _, ...unsigned } = receipt.loop
-  expect(() => parseAgentProgressResult('agent.progress.create', { ...receipt, loop: unsigned }, request))
-    .toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  const [moved] = f.manager.list()
+  expect(moved).toMatchObject({ loopId: loop.loopId, originalAutomationTarget: f.target, agentSessionId: 'successor',
+    inputEpoch: successorEpoch, creationRequestDigest: loop.creationRequestDigest, taskSource: request.taskSource })
+  const creationReceipt = { target: request.target, operationId: request.operationId, requestDigest: continuousProgressRequestDigest(request) }
+  const evidence = { creationReceipt, diskDurability: 'confirmed' as const }
+  await expect.soft(create()).resolves.toEqual(evidence)
+  for (const wrong of [{ ...creationReceipt, requestDigest: '0'.repeat(64) }, { ...creationReceipt, operationId: 'another' },
+    { ...creationReceipt, target: { ...f.target, agentSessionId: 'other' } }, { ...creationReceipt, prompt: 'private' }]) {
+    expect(() => parseAgentProgressResult('agent.progress.create', { ...evidence, creationReceipt: wrong }, request)).toThrow()
+  }
+  expect.soft(() => parseAgentProgressResult('agent.progress.create', { loop: moved, diskDurability: 'confirmed' }, request)).toThrow()
   await expect(create({ ...request, inputEpoch: successorEpoch })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'progress.sock'), coreClients: f.coreClients,
+    progress: { call: (method, params, context) => f.manager.callProgress(method, params, context) } })
+  cleanup.push(() => server.stop())
+  await server.start()
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+  cleanup.push(() => rpc.dispose())
+  const original = { target: f.target, operationId: request.operationId }
+  const successor = { ...f.target, agentSessionId: 'successor' }
+  const edit = { target: successor, expectedLoop: moved!, loopId: loop.loopId, prompt: 'Successor instructions',
+    intervalMs: 120_000, operationId: 'successor-edit' }
+  const { loop: edited } = await rpc.call('agent.progress.update', edit)
+  expect((await rpc.call('agent.progress.list', { target: successor, operationId: edit.operationId })).loops).toEqual([edited])
+  expect((await rpc.call('agent.progress.list', { target: f.target })).loops).toEqual([])
+  expect((await rpc.call('agent.progress.list', { target: f.target, operationId: edit.operationId })).loops).toEqual([])
+  const agent = await f.manager.callProgress('agent.progress.list', original, { caller: f.credentials, principal: { kind: 'user', id: 'human' } })
+  expect(agent.loops).toEqual([])
+  expect(agent.creationReceipt).toBeUndefined()
+  expect(() => parseAgentProgressResult('agent.progress.list', { loops: [], creationReceipt }, { target: f.target })).toThrow()
+  expect(() => parseAgentProgressResult('agent.progress.list', { loops: [edited] }, original)).toThrow()
+  expect(() => parseAgentProgressResult('agent.progress.list', { loops: [], creationReceipt: { ...creationReceipt, requestDigest: 'invalid' } }, original)).toThrow()
+  await expect(rpc.call('agent.progress.action', { target: f.target, expectedLoop: edited, loopId: loop.loopId,
+    action: 'pause', operationId: 'former-owner-pause' })).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  const writes = vi.spyOn(f.store, 'save')
+  const reads = vi.spyOn(f.store, 'load')
+  await expect.soft(rpc.call('agent.progress.list', original)).resolves.toEqual({ loops: [], creationReceipt })
+  expect.soft(reads.mock.calls).toEqual([[[loop.loopId], request.operationId]])
+  await expect.soft(rpc.call('agent.progress.create', request)).resolves.toEqual(evidence)
+  await expect(rpc.call('agent.progress.create', { ...request, prompt: edited.prompt, intervalMs: edited.intervalMs }))
+    .rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  vi.spyOn(owner, 'readScope').mockRejectedValue(Error('Current Agent unavailable'))
+  await expect.soft(rpc.call('agent.progress.list', original)).resolves.toEqual({ loops: [], creationReceipt })
+  await expect.soft(rpc.call('agent.progress.create', request)).resolves.toEqual(evidence)
+  const device = { principal: { kind: 'device' as const, id: 'controller' } }
+  await expect(f.manager.callProgress('agent.progress.list', original, device)).resolves.toEqual({ loops: [], creationReceipt })
+  await expect(f.manager.callProgress('agent.progress.list', original, { ...device, assertCurrent: async () => { throw Error('Revoked') } })).rejects.toThrow('Revoked')
+  await expect(f.manager.callProgress('agent.progress.list', original, { caller: f.credentials, ...device })).rejects.toThrow('Current Agent unavailable')
+  await expect(f.manager.callProgress('agent.progress.list', { target: successor }, device)).rejects.toThrow('Current Agent unavailable')
+  await expect(create({ ...request, prompt: edited.prompt })).rejects.toThrow()
+  await expect(create({ ...request, operationId: 'other' })).rejects.toThrow('Current Agent unavailable')
+  expect(writes).not.toHaveBeenCalled()
   expect(f.sent).toEqual([])
+})
+it('progress creation serializes one operation across competing targets', async () => {
+  const f = await fixture(['recipient', 'other'])
+  const person = { principal: { kind: 'user' as const, id: 'human' } }
+  const create = (agentSessionId: string) => f.manager.callProgress('agent.progress.create', {
+    target: { ...f.target, agentSessionId }, operationId: 'one-creation', intervalMs: 60_000, prompt: 'Once'
+  }, person)
+  const gate = Promise.withResolvers<void>()
+  const observation = vi.spyOn(f.manager as unknown as { observe(): Promise<void> }, 'observe').mockReturnValue(gate.promise)
+  const concurrent = Promise.allSettled([create('recipient'), create('other')])
+  await vi.waitFor(() => expect(observation).toHaveBeenCalled())
+  gate.resolve()
+  const [first, second] = await concurrent
+  expect(first.status).toBe('fulfilled')
+  expect(second).toMatchObject({ status: 'rejected', reason: { code: 'CONTROL_REQUEST_CONFLICT' } })
+  expect(observation).toHaveBeenCalledTimes(1)
+  await expect(create('other')).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(await f.store.load()).toHaveLength(1)
+})
+it.each(['pause', 'stop', 'resume', 'check'] as const)('original progress action %s keeps a saved settlement after a lost reply', async action => {
+  const f = await fixture()
+  const person = { principal: { kind: 'user' as const, id: 'human' } }
+  const target = f.target
+  const created = await f.manager.callProgress('agent.progress.create', { target, operationId: 'create', intervalMs: 60_000, prompt: 'Original' }, person)
+  if (!('loop' in created)) throw Error('Expected new progress')
+  const loopId = created.loop.loopId
+  const expectedLoop = action === 'resume' ? await f.manager.pause(loopId) : created.loop
+  const operationId = 'lost-reply'
+  const request = { target, loopId, expectedLoop, operationId, action }
+  const save = f.store.save.bind(f.store)
+  const writes = vi.spyOn(f.store, 'save').mockImplementation(async records => {
+    await save(records)
+    const mutation = records[0]?.lastMutation
+    if (mutation?.action === action && mutation.phase === 'settled') throw Error('Lost reply')
+  })
+  const run = () => f.manager.callProgress('agent.progress.action', request, person)
+  const read = async () => (await f.manager.callProgress('agent.progress.list', { target, operationId }, person)).loops
+  await expect(run()).rejects.toThrow('Lost reply')
+  const [saved] = await read()
+  expect(saved?.lastMutation).toMatchObject({ action, operationId, phase: 'settled' })
+  writes.mockClear()
+  const count = f.sent.length
+  await expect.soft(run()).resolves.toMatchObject({ loop: saved, diskDurability: 'confirmed' })
+  expect(await read()).toEqual([saved])
+  expect(await new ContinuousProgressLoopStore(join(f.root, 'loops.json')).load([loopId])).toEqual([saved])
+  expect(writes).not.toHaveBeenCalled()
+  expect(f.sent).toHaveLength(count)
+})
+it('original progress lookup retains a matching action on another loop with the same operation ID', async () => {
+  const f = await fixture(), target = f.target
+  const person = { principal: { kind: 'user' as const, id: 'human' } }
+  const create = async (operationId: string) => {
+    const result = await f.manager.callProgress('agent.progress.create', { target, operationId, intervalMs: 60_000, prompt: 'Saved work' }, person)
+    if (!('loop' in result)) throw Error('Expected new progress')
+    return result.loop
+  }
+  const a = await create('shared-op')
+  const { loop: stopped } = await f.manager.callProgress('agent.progress.action', { target, loopId: a.loopId, expectedLoop: a,
+    operationId: 'stop-first', action: 'stop' }, person)
+  const b = await create('next')
+  const { loop: paused } = await f.manager.callProgress('agent.progress.action', { target, loopId: b.loopId, expectedLoop: b,
+    operationId: 'shared-op', action: 'pause' }, person)
+  const result = await f.manager.callProgress('agent.progress.list', { target, operationId: 'shared-op' }, person)
+  expect(result.loops).toEqual([stopped, paused])
+})
+it('original progress lookup uses the saved action while a replacement is queued or fails', async () => {
+  const f = await fixture(), target = f.target
+  const person = { principal: { kind: 'user' as const, id: 'human' } }
+  const created = await f.manager.callProgress('agent.progress.create', { target, operationId: 'create', prompt: 'Original', intervalMs: 60_000 }, person)
+  if (!('loop' in created)) throw Error('Expected new progress')
+  const update = (expectedLoop: ContinuousProgressLoop, operationId: string) => f.manager.callProgress('agent.progress.update',
+    { target, loopId: expectedLoop.loopId, expectedLoop, operationId, prompt: operationId, intervalMs: 60_000 }, person)
+  const read = async (operationId?: string) => (await f.manager.callProgress('agent.progress.list', operationId === undefined ? { target } : { target, operationId }, person)).loops
+  const { loop: saved } = await update(created.loop, 'saved')
+  const writer = f.store as unknown as { commit(...args: unknown[]): Promise<void> }
+  const commit = writer.commit.bind(writer)
+  const earlier = Promise.withResolvers<void>(), started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const write = vi.spyOn(writer, 'commit')
+    .mockImplementationOnce(async (...args) => { await earlier.promise; await commit(...args) })
+    .mockImplementationOnce(async () => { started.resolve(); await release.promise; throw Error('Storage unavailable') })
+  const saves = vi.spyOn(f.store, 'save')
+  const first = f.store.save([saved]), next = update(saved, 'replacement')
+  await vi.waitFor(() => expect(saves).toHaveBeenCalledTimes(2))
+  earlier.resolve()
+  await first
+  await started.promise
+  try {
+    expect.soft(await read('saved')).toEqual([saved])
+    expect(await read('replacement')).toEqual([])
+    expect((await read())[0]?.lastMutation?.operationId).toBe('replacement')
+  } finally { release.resolve() }
+  await expect(next).rejects.toThrow('Storage unavailable')
+  write.mockRestore()
+  expect.soft(await read('saved')).toEqual([saved])
+  expect(await read('replacement')).toEqual([])
+  expect(await f.store.flush()).toEqual([saved.loopId])
+  expect(saves).toHaveBeenCalledTimes(2)
+  const { loop: applied } = await update(saved, 'replacement')
+  expect(await f.store.flush()).toEqual([])
+  expect(await read('saved')).toEqual([])
+  expect(await read('replacement')).toEqual([applied])
+  expect(await new ContinuousProgressLoopStore(join(f.root, 'loops.json')).load([saved.loopId])).toEqual([applied])
+})
+it.each([1, 48])('original progress lookup reads only the saved creation after reopening with %i old loops', async count => {
+  const f = await fixture()
+  const person = { principal: { kind: 'user' as const, id: 'human' } }
+  const request = { target: f.target, operationId: 'original-progress', prompt: 'Original instructions', intervalMs: 60_000 }
+  const created = await f.manager.callProgress('agent.progress.create', request, person)
+  if (!('loop' in created)) throw Error('Expected new progress')
+  const { loop } = created
+  const previous = Array.from({ length: count }, (_, index) => ({ ...f.target, loopId: 'older-' + index, status: 'stopped' as const, intervalMs: loop.intervalMs, nextCheckAt: loop.nextCheckAt,
+    creationOperationId: 'other-' + index, prompt: 'Unrelated saved instructions. '.repeat(128) }))
+  await f.store.save(previous)
+  await f.manager.stop()
+  const path = join(f.root, 'loops.json')
+  const old = new DatabaseSync(path)
+  try { old.exec('DROP INDEX IF EXISTS arrangement_mutation') } finally { old.close() }
+  const store = new ContinuousProgressLoopStore(path)
+  const unexpected = async () => { throw Error('A receipt lookup must not drive progress') }
+  const manager = new ContinuousProgressLoopManager(store, unexpected, () => 100, unexpected)
+  cleanup.push(() => manager.stop())
+  await manager.start()
+  const block = Promise.withResolvers<void>()
+  const write = vi.spyOn(store as unknown as { commit(): Promise<void> }, 'commit')
+    .mockImplementationOnce(async () => { await block.promise; throw Error('Backlog') })
+  const backlog = store.save(previous)
+  const reads = vi.spyOn(store, 'load'), writes = vi.spyOn(store, 'save')
+  const copies = vi.spyOn(globalThis, 'structuredClone')
+  const rows = vi.spyOn(StatementSync.prototype, 'get')
+  const queries: string[] = []
+  const all = StatementSync.prototype.all
+  const readPlan = vi.spyOn(StatementSync.prototype, 'all').mockImplementation(function (this: StatementSync, ...args) {
+    if (Object.is(args[0], request.operationId)) queries.push(this.sourceSQL)
+    return all.apply(this, args)
+  })
+  const lookup = () => manager.callProgress('agent.progress.list', { target: f.target, operationId: request.operationId }, person)
+  try { expect((await lookup()).loops).toEqual([loop]) }
+  finally { block.resolve(); await expect(backlog).rejects.toThrow('Backlog'); write.mockRestore() }
+  expect((await lookup()).loops).toEqual([loop])
+  expect(reads.mock.calls.map(([ids]) => ids)).toEqual([[loop.loopId], [loop.loopId]])
+  expect(rows.mock.results.flatMap(r => r.type === 'return' && r.value?.body ? [r.value.id] : [])).toEqual([loop.loopId, loop.loopId])
+  expect(copies.mock.calls.some(([value]) => (value as ContinuousProgressLoop)?.loopId?.startsWith('older-'))).toBe(false)
+  expect(writes).not.toHaveBeenCalled()
+  readPlan.mockRestore()
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    expect(queries).toHaveLength(2)
+    for (const query of queries) {
+      const plan = db.prepare('EXPLAIN QUERY PLAN ' + query).all(request.operationId)
+      expect(plan).toMatchObject([{ detail: expect.stringContaining('SEARCH arrangements USING INDEX') }])
+    }
+  } finally { db.close() }
+  expect(await store.load([previous.at(-1)!.loopId])).toEqual([previous.at(-1)])
+  await store.save(previous)
 })
 it.each([undefined,'earlier-cut'])('Goal preparation copies the original savedStart epoch (%s) rather than its later observation',async inputEpoch=>{
  const f=await fixture();await f.cut('later-goal-cut');await f.manager.stop()
