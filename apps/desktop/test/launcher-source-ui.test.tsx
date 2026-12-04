@@ -403,6 +403,24 @@ it('a failed original catalogue keeps its cause and offers an original-source re
   expect(useAppStore.getState().agentComposerDrafts['original-slot']).toBe('  original task\n')
 })
 
+it('keeps the exact selection usable and reports an incomplete background check with a working retry', async () => {
+  let fail = true
+  const f = await routedLauncher(undefined, true, undefined, false, { roster: 2, check: async id => {
+    if (!id && fail) throw Error('INCOMPLETE_ROSTER')
+  } })
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('INCOMPLETE_ROSTER'))
+  expect(button('Launch').disabled).toBe(false)
+  expect(dom.container.querySelector('[data-executor-id="same-executor"]')).not.toBeNull()
+  fail = false
+  await act(async () => button('Check again').click())
+  await vi.waitFor(() => {
+    expect(f.route.inventory.mock.calls.filter(([item]) => !item?.executorId && item?.refresh)).toHaveLength(2)
+    expect(dom.container.textContent).not.toContain('INCOMPLETE_ROSTER')
+  })
+  expect(f.opens).toHaveLength(0)
+  expect(f.localLaunch).not.toHaveBeenCalled()
+})
+
 it('only a successful empty original catalogue shows no configuration and never suggests local Agent settings', async () => {
   await routedLauncher(undefined, false, undefined, false, { waitForSelection: false, emptyInventory: true })
   await vi.waitFor(() => expect(dom.container.textContent).toContain('No Agent is configured on the original Agent device'))
