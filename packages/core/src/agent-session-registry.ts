@@ -182,6 +182,18 @@ export class AgentMuxAgentSessionRegistry {
     return [...this.sessions.values()].map((session) => structuredClone(session))
   }
 
+  /** Like get(), lend original rows for synchronous projection. The current cut always wins. */
+  missingStartedCreations(current: readonly AgentMuxStoredAgentSession[], hostId?: string): AgentMuxStoredAgentSession[] {
+    const missing: AgentMuxStoredAgentSession[] = []
+    let known: Set<string> | undefined
+    for (const session of this.sessions.values()) {
+      if (session.creation?.persistence !== 'unconfirmed' || (hostId !== undefined && session.hostId !== hostId)) continue
+      known ??= new Set(current.map(value => value.agentSessionId))
+      if (!known.has(session.agentSessionId)) missing.push(session)
+    }
+    return missing
+  }
+
   currentRunIds(hostId: string): string[] {
     return [...this.sessions.values()].flatMap(session => session.hostId === hostId ? [session.run.runId] : [])
   }

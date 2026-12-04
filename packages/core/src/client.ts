@@ -3102,10 +3102,7 @@ export class AgentMuxClient {
   /** Current durable identities, without replacing the active registry or probing Runs. */
   async readAgentSessions(): Promise<AgentMuxAgentSession[]> {
     const durable = await Promise.all((await loadAgentSessionMetadata(this.store)).map(session => this.registry.readStartedResume(session)))
-    // A prepared creation can have an actual started Run before its commit is acknowledged.
-    // Expose that real projection as explicitly unconfirmed; durable identities always take precedence.
-    return [...durable, ...this.registry.list().filter(session => session.creation?.persistence === 'unconfirmed' &&
-      !durable.some(current => current.agentSessionId === session.agentSessionId))].map(session => this.projectSession(session))
+    return [...durable, ...this.registry.missingStartedCreations(durable)].map(session => this.projectSession(session))
   }
 
   /** Exact durable facts precede the registry, including an original creation's later retirement. */
@@ -5636,11 +5633,7 @@ export class AgentMuxClient {
       return this.kernel.list(undefined, { targets, includeRunning: true })
     },
       (runs, currentSessions, retiredRuns, retiredSessions) => {
-        // As in readAgentSessions(), only an actual unconfirmed creation may
-        // supplement a missing durable binding; canonical identities take precedence.
-        const currentIds = new Set(currentSessions.map(session => session.agentSessionId))
-        const started = this.registry.list().filter(session => session.hostId === 'local' && session.creation?.persistence === 'unconfirmed' &&
-          !currentIds.has(session.agentSessionId))
+        const started = this.registry.missingStartedCreations(currentSessions, 'local')
         const sessions = [...currentSessions, ...started].map(session => this.projectSession(session))
         const byRun = new Map(sessions.map(session => [session.run.runId, session]))
         const retired = new Set([...retiredRuns, ...retiredSessions.map(session => session.run),
