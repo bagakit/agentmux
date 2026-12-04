@@ -6,9 +6,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentConversationReadPage, type AgentSessionHistoryDescriptor } from '@agentmux/core'
+import type { ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import * as conversationView from '@agentmux/client-ui/use-conversation-view'
 import { agent } from './helpers/workface-control-fixture'
 import { composerDOM } from './helpers/composer-dom-fixture'
 import { RecentFocusTimeline } from '../src/renderer/src/components/RecentFocusTimeline'
+import { createFocusReadingBudget, EMPTY_READING_WINDOW, FOCUS_READING_BYTES, type FocusReadingWindow } from '../src/renderer/src/lib/focus-reading-budget'
 import { retainedFocusContext } from '../src/renderer/src/lib/focus-context'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -20,7 +23,7 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
 afterEach(async () => { await dom.render(null); for (const close of cleanup.splice(0).reverse()) await close() })
-async function fixture(count: number, records = 1, nativePrefix = 'native-', role: 'user' | 'assistant' = 'user') {
+async function fixture(count: number, records = 1, nativePrefix = 'native-', role: 'user' | 'assistant' = 'user', suffix = '') {
   const directory = await mkdtemp(join(tmpdir(), 'focus-original-port-'))
   cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
   const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.json'))
@@ -28,7 +31,7 @@ async function fixture(count: number, records = 1, nativePrefix = 'native-', rol
     const id = `archived-${index}`, path = join(directory, `${id}.jsonl`), at = Date.now() - 3_600_000
     await writeFile(path, Array.from({ length: records }, (_, row) => JSON.stringify({
       sessionId: nativePrefix + id, uuid: row ? `other-${index}-${row}` : `other-${index}`, type: role,
-      message: { role, content: [{ type: 'text', text: `Original source body ${index}` }] }, timestamp: new Date(at + row).toISOString()
+      message: { role, content: [{ type: 'text', text: `Original source body ${index}${suffix}` }] }, timestamp: new Date(at + row).toISOString()
     })).join('\n') + '\n')
     await store.compareAndSwap(null, { kind: 'agent', agentSessionId: id, providerId: 'claude', executorId: 'claude', hostId: 'private-host', workspacePath: directory,
       run: { runId: `not-controlled-${id}` }, retiredRuns: [], createdAt: at, updatedAt: at, hookBindingId: `binding-${id}`, hookToken: 'private-secret',
@@ -42,12 +45,23 @@ async function fixture(count: number, records = 1, nativePrefix = 'native-', rol
 }
 
 function recordedPort(client: AgentMuxClient, sessionId = 'archived-0') {
+  const views = new Map<string, string>()
+  const releaseConversationView = vi.fn(client.releaseConversationView.bind(client))
+  const remember = <Page extends AgentConversationReadPage>(page: Page) => {
+    views.set(page.window.id, page.window.view ?? page.window.replay)
+    return page
+  }
   return {
     resource: vi.fn(client.sessionHistoryResource.bind(client, sessionId)),
-    readAgentConversation: vi.fn(client.readAgentConversation.bind(client)),
-    readConversationChanges: vi.fn(client.readConversationChanges.bind(client)),
+    readAgentConversation: vi.fn((...args: Parameters<AgentMuxClient['readAgentConversation']>) => client.readAgentConversation(...args).then(remember)),
+    readConversationChanges: vi.fn((...args: Parameters<AgentMuxClient['readConversationChanges']>) => client.readConversationChanges(...args).then(remember)),
     observeConversation: vi.fn(client.observeConversation.bind(client)),
-    releaseConversationView: vi.fn(client.releaseConversationView.bind(client))
+    releaseConversationView,
+    async returnConversationWindow({ hostId, agentSessionId, viewId }: { hostId: string; agentSessionId: string; viewId: string }) {
+      const view = views.get(viewId)!
+      views.delete(viewId)
+      await releaseConversationView({ hostId, agentSessionId, view })
+    }
   }
 }
 
@@ -89,6 +103,60 @@ it('the production Timeline uses and retains each original source port and Runti
 })
 
 const retained = { hostId: 'private-host', agentSessionId: 'archived-0', state: 'retired' } as const
+
+it.each([4, 100])('charges one changed partition without rereading %i unrelated work histories during admission or eviction', peers => {
+  const admit = createFocusReadingBudget()
+  const identity = { name: '记录🧪', kind: 'agent', providerId: null, hostId: retained.hostId, workspacePath: 'work' } as const
+  let peerReads = 0
+  function partition(scope: string, count: number) {
+    const items = Array.from({ length: count }, (_, i) => ({
+      id: scope + i, agentSessionId: scope, kind: 'lifecycle', source: 'native-hook', status: 'complete', title: '工作🧪',
+      createdAt: i, updatedAt: i, activityState: { run: { runId: scope }, state: 'working', stateEnteredAt: i }
+    } as const))
+    const identities = new Map(items.map(item => [item.id, identity]))
+    return { scope, reference: { hostId: retained.hostId, agentSessionId: scope },
+      work: { items, get identities() { if (scope !== 'current') peerReads++; return identities }, trimmed: false, error: null } }
+  }
+  let window: FocusReadingWindow<ReturnType<typeof partition>> = EMPTY_READING_WINDOW
+  for (let i = 0; i < peers; i++) window = admit(window, partition(String(i), 1), 'current')
+  expect(peerReads).toBeGreaterThanOrEqual(peers)
+  peerReads = 0
+  const current = partition('current', 1)
+  window = admit(window, current, 'current')
+  window = admit(window, current, 'current')
+  expect(window.workCount).toBe(peers + 1)
+  const rereads = peerReads
+  peerReads = 0
+  const expanded = partition('current', 199)
+  window = admit(window, expanded, 'current', '0')
+  expect([...window.partitions.keys()]).toEqual(['0', 'current'])
+  expect(window).toMatchObject({ workCount: 200, readerCount: 0, sourceCount: 0, trimmed: true })
+  const size = (item: object) => Buffer.byteLength(JSON.stringify(item))
+  expect(window.bytes).toBe([...expanded.work.items, ...window.partitions.get('0')!.work.items]
+    .reduce((bytes, item) => bytes + size(item) + size(identity), 0))
+  expect({ rereads, evictionReads: peerReads }).toEqual({ rereads: 0, evictionReads: 0 })
+})
+
+it('keeps whole partitions through the byte limit and releases only an unprotected partition one byte over', () => {
+  const admit = createFocusReadingBudget()
+  function part(scope: string, bytes: number) {
+    const item = { id: scope, agentSessionId: scope, kind: 'lifecycle', source: 'native-hook', status: 'complete',
+      title: '工作🧪', createdAt: 1, updatedAt: 1, activityState: { run: { runId: scope }, state: 'working', stateEnteredAt: 1 } } as const
+    const title = item.title + 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(item)))
+    return { scope, reference: { hostId: retained.hostId, agentSessionId: scope },
+      work: { items: [{ ...item, title }], trimmed: false, error: null } }
+  }
+  const pin = part('pinned', 512), old = part('old', 512), current = part('current', FOCUS_READING_BYTES - 1024)
+  const base = admit(admit(EMPTY_READING_WINDOW, pin, pin.scope), old, old.scope, pin.scope)
+  const full = admit(base, current, current.scope, pin.scope)
+  expect(full.bytes).toBe(FOCUS_READING_BYTES)
+  expect(full.trimmed).toBe(false)
+  const over = admit(full, part('old', 513), current.scope, pin.scope)
+  expect([...over.partitions.values()]).toEqual([pin, current])
+  expect(over.bytes).toBe(FOCUS_READING_BYTES - 512)
+  expect(over.trimmed).toBe(true)
+})
+
 function catalogue(sources: readonly AgentSessionHistoryDescriptor[]) {
   return { sources, loading: false, available: true, error: null, readError: null, warnings: [], completedReads: 1,
     refresh() {}, acceptDeletion() {} }
@@ -188,7 +256,9 @@ it('renews the same mounted reader after a source gap without losing the pinned 
 })
 
 it('continues the original historical read on the fresh view after replacing the port', async () => {
-  const h = await fixture(1, 130)
+  const h = await fixture(1, 130, 'native-', 'user', ' 消息🧪\n"\\'.repeat(30))
+  const useView = vi.spyOn(conversationView, 'useConversationView')
+  const encoded = vi.spyOn(TextEncoder.prototype, 'encode')
   const first = recordedPort(h.client), next = recordedPort(h.client)
   const render = (conversationPort: typeof first) => {
     const context: FocusContext = { ...retainedFocusContext(retained), id: 'mounted-archive', hostId: 'source-carrier',
@@ -219,6 +289,25 @@ it('continues the original historical read on the fresh view after replacing the
     }
     expect(pages.map(page => page.window.itemCount)).toEqual([100, 130])
     expect(pages[1]!.update).toMatchObject({ kind: 'relative', base: { id: pages[0]!.window.id } })
+    const frames = useView.mock.results.flatMap(result => result.value?.snapshot ? [result.value.snapshot as ConversationWindowSnapshot] : [])
+    const last = frames.at(-1)!, opening = frames.find(frame => frame.window.id === last.window.id && frame.units.length === 100)!
+    expect(last.units).toHaveLength(130)
+    expect(opening.units.every(unit => last.units.includes(unit))).toBe(true)
+    const timeline = h.element.querySelector('.recent-focus')!
+    expect(Number(timeline.getAttribute('data-read-bytes'))).toBe(Buffer.byteLength(JSON.stringify(last)))
+    expect(timeline.getAttribute('data-native-record-count')).toBe('130')
+    expect(timeline.getAttribute('data-captured-record-count')).toBe('0')
+    const wholeFrames = encoded.mock.calls.flatMap(([text]) => text?.includes('"units":[') && text.includes('消息🧪') ? [Buffer.byteLength(text)] : [])
+    expect(wholeFrames).toEqual([])
+    const admit = createFocusReadingBudget()
+    const part = { scope: last.window.id, reference: retained, frame: last, work: null, loading: false }
+    const accepted = admit(EMPTY_READING_WINDOW, part, part.scope)
+    encoded.mockClear()
+    const unchanged = admit(accepted, { ...part, loading: true }, part.scope)
+    expect(encoded).not.toHaveBeenCalled()
+    expect(unchanged).toMatchObject({ bytes: accepted.bytes, nativeCount: 130, sourceCount: 1, readerCount: 1 })
+    encoded.mockClear()
+    useView.mockClear()
     return pages[0]!.window.id
   }
   const original = await readWindow(first)
