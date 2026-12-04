@@ -4,8 +4,10 @@ import { relative, resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../../..')
 const manager = 'apps/host/src/continuous-progress-loop-manager.ts'
+const store = 'apps/host/src/continuous-progress-loop-store.ts'
 const scheduler = 'packages/core/src/continuous-progress-scheduler.ts'
 const ui = 'apps/desktop/src/renderer/src/lib/schedule-controller.ts'
+const control = 'apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx'
 const receipt = 'public request and result codecs'
 const transfer = 'public progress creation'
 const ipc = 'fresh restored-cut progress gesture'
@@ -25,9 +27,37 @@ export const mutations = [
   ['progress-receipt-rewrites-cut', scheduler, receipt, epoch, 'false'],
   ['progress-receipt-rewrites-source', scheduler, receipt, '!dequal(loop.taskSource, request.taskSource)', 'false'],
   ['progress-rejects-transferred-cut', scheduler, transfer, epoch, 'loop.inputEpoch !== request.inputEpoch'],
-  ['progress-forgets-original-digest', scheduler, transfer, 'loop.creationRequestDigest === undefined ? !loop.originalAutomationTarget', 'loop.creationRequestDigest === undefined ? true'],
+  ['progress-forgets-original-digest', scheduler, transfer, 'loop.creationRequestDigest === continuousProgressRequestDigest(request)', 'true'],
+  ['progress-forgets-original-owner', manager, transfer, 'current(record) || creationReceipt(record, operationId)', 'current(record)'],
+  ['progress-grants-predecessor-reader', manager, transfer, 'canCreate && loop.creationRequestDigest &&', 'loop.creationRequestDigest &&'],
+  ['progress-confuses-edits-with-creation', scheduler, transfer, '(!loop.lastMutation || !loop.creationRequestDigest) && ', ''],
+  ['progress-leaks-new-owner', manager, transfer, 'if (matches(original) && matches(durable))', 'if (true)'],
+  ['progress-omits-action', manager, 'original progress lookup retains', 'this.store.load(ids, operationId)', 'this.store.load(ids)'],
+  ['progress-hides-saved-action', store, 'original progress lookup uses the saved action',
+    'loopIds?.length === 0 && !operationId', 'loopIds?.length === 0'],
+  ['progress-scans-old-loops', scheduler, 'original progress lookup reads', '[this.creationLoops.get(scope.creationOperationId)]', '[this.order]'],
+  ['progress-scans-saved-actions', store, 'original progress lookup reads', 'writer.exec(mutationIndex)', 'void mutationIndex'],
+  ['progress-races-creations', manager, 'progress creation serializes',
+    'this.serialize(this.scheduleCreationKey(input.operationId!), byTarget)', 'byTarget()'],
+  ['progress-races-managed-creation', scheduler, 'progress creation competes',
+    'loop.creationOperationId && this.creationLoops.has(loop.creationOperationId)', 'false'],
+  ['progress-late-tick-rolls-back', store, 'late tick keeps the settled',
+    "isDeepStrictEqual(mutation, { ...next.lastMutation, phase: 'settled' })", 'false'],
+  ['progress-settles-another-revision', store, 'late tick keeps the settled pause',
+    "isDeepStrictEqual(mutation, { ...next.lastMutation, phase: 'settled' })", 'mutation.operationId === next.lastMutation.operationId'],
+  ['progress-rewrites-settlement', manager, 'original progress action .* keeps a saved settlement',
+    'const [saved] = await this.store.load([loop.loopId])', 'await this.persist(loop.loopId); const [saved] = await this.store.load([loop.loopId])'],
+  ['progress-aborts-on-full-disk', store, 'startup index cannot fit',
+    'try { writer.exec(mutationIndex) }', 'writer.exec(mutationIndex); try {}'],
+  ['progress-requires-live-identity', manager, transfer + '|final Agent scope', 'if (!canCreate || !input.operationId ||', 'if (true || !input.operationId ||'],
+  ['ui-forgets-agent-scope', control, 'same Agent successor',
+    'matchesAutomationTarget(loop, input.target, scope)', 'sameContinuousProgressTarget(loop, input.target)'],
   ['ui-rejects-transferred-target', scheduler, 'first progress UI gesture.*transferred',
-    'loop.originalAutomationTarget ?? loop, request.target', 'loop, request.target'],
+    'loop.requestDigest === continuousProgressRequestDigest(request)', 'false'],
+  ['ui-adopts-unconfirmed-controls', control, 'first progress UI gesture.*other request',
+    'if (!recordedProgressRequest(request, result))', 'if (false)'],
+  ['ui-blocks-receipt-on-current-read', control, 'first progress UI gesture.*other request',
+    'const latest = refreshCurrent()', 'const latest = await refreshCurrent()'],
   ['ui-trusts-another-digest', scheduler, 'first progress UI gesture.*other request',
     'loop.creationRequestDigest === continuousProgressRequestDigest(request)', 'true'],
   ['mote-birth-freshened', 'apps/host/src/mote-presence.ts', 'Mote maintenance copies',
