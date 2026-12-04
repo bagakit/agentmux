@@ -2193,6 +2193,40 @@ function confirmedFocusReference(state: Pick<AppState, 'tabs' | 'layouts'>, sess
     surface && isSessionSurface(surface) && surface.sessionId === sessionId)
 }
 
+/** Occupy one existing reading surface until the requested record is shown or superseded. */
+function requestConversationReveal(frozenRef: ConversationItemRef, routeHostId: string, presentationSessionId: string,
+  reference: WorkbenchProjectionSelection, ownsPresentation: (current: AppState) => boolean) {
+  const get = useAppStore.getState, set = useAppStore.setState
+  const { mainSurface } = get(), frozenLocation = { ...reference }
+  const selected = (current: AppState) => sameWorkbenchProjectionSelection(mainRegionReference(current.workbenchSpaceSelection), frozenLocation) &&
+    confirmedFocusReference(current, presentationSessionId, frozenLocation) && ownsPresentation(current)
+  if (!selected(get())) return Promise.resolve<MailboxMessageNavigationResult>({ kind: 'unavailable', itemRef: frozenRef,
+    message: 'The original position changed. The recorded content and workface are kept.' })
+  return new Promise<MailboxMessageNavigationResult>(resolve => {
+    let finished = false
+    let unsubscribe = () => {}
+    const changedIntent = () => intent.complete({ kind: 'cancelled' })
+    const intent: ConversationRevealIntent = {
+      itemRef: frozenRef, routeHostId, presentationSessionId, reference: frozenLocation, claimed: false,
+      isCurrent: () => {
+        const current = get()
+        return !finished && current.conversationRevealIntent === intent && current.mainSurface === mainSurface && selected(current)
+      },
+      complete: result => {
+        if (finished) return
+        finished = true
+        unsubscribe()
+        for (const event of ['pointerdown', 'keydown', 'wheel', 'touchmove']) document.removeEventListener(event, changedIntent, true)
+        if (get().conversationRevealIntent === intent) set({ conversationRevealIntent: null })
+        resolve(result.kind === 'unavailable' ? { ...result, itemRef: frozenRef } : result)
+      }
+    }
+    for (const event of ['pointerdown', 'keydown', 'wheel', 'touchmove']) document.addEventListener(event, changedIntent, true)
+    unsubscribe = useAppStore.subscribe(() => { if (!intent.isCurrent()) intent.complete({ kind: 'cancelled' }) })
+    set({ conversationRevealIntent: intent })
+  })
+}
+
 // In-flight filesystem reads share the original snapshot owner. No identity registry is stored.
 const scratchTopicReads = new Map<string, { scope: string; promise: Promise<void> }>()
 
@@ -11635,41 +11669,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const { session, reference } = candidates[0]!
     const presentationSessionId = session.id, runId = session.control.run.runId
     if (selectPresentation?.(presentationSessionId, reference) === false) return unavailable()
-    const state = get()
     const ownsPresentation = (current: AppState) => {
       const live = uniqueSessionPresentation(current.sessions, presentationSessionId)
       return live?.kind === 'agent' && live.control.hostId === routeHostId &&
         live.control.agentSessionId === frozenRef.agentSessionId && live.control.run.runId === runId
     }
-    if (!ownsPresentation(state) || !confirmedFocusReference(state, presentationSessionId, reference) ||
-      !sameWorkbenchProjectionSelection(mainRegionReference(state.workbenchSpaceSelection), reference)) return unavailable()
-    // This stores no record body, reader or lifecycle. Later focus cannot retarget it.
-    const frozenLocation = { ...reference }
-    return new Promise(resolve => {
-      let finished = false
-      let unsubscribe = () => {}
-      const changedIntent = () => intent.complete({ kind: 'cancelled' })
-      const intent: ConversationRevealIntent = {
-        itemRef: frozenRef, routeHostId, presentationSessionId, reference: frozenLocation, claimed: false,
-        isCurrent: () => {
-          const current = get()
-          return !finished && current.conversationRevealIntent === intent && current.mainSurface === state.mainSurface &&
-            ownsPresentation(current) && confirmedFocusReference(current, presentationSessionId, frozenLocation) &&
-            sameWorkbenchProjectionSelection(mainRegionReference(current.workbenchSpaceSelection), frozenLocation)
-        },
-        complete: result => {
-          if (finished) return
-          finished = true
-          unsubscribe()
-          for (const event of ['pointerdown', 'keydown', 'wheel', 'touchmove']) document.removeEventListener(event, changedIntent, true)
-          if (get().conversationRevealIntent === intent) set({ conversationRevealIntent: null })
-          resolve(result.kind === 'unavailable' ? { ...result, itemRef: frozenRef } : result)
-        }
-      }
-      for (const event of ['pointerdown', 'keydown', 'wheel', 'touchmove']) document.addEventListener(event, changedIntent, true)
-      set({ conversationRevealIntent: intent })
-      unsubscribe = useAppStore.subscribe(() => { if (!intent.isCurrent()) intent.complete({ kind: 'cancelled' }) })
-    })
+    return requestConversationReveal(frozenRef, routeHostId, presentationSessionId, reference, ownsPresentation)
   },
   focusPmoSession(id) {
     set((state) => {
