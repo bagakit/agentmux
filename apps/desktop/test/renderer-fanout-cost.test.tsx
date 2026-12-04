@@ -16,6 +16,7 @@ import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystem
 import { useAgentAttentionNotifications } from '../src/renderer/src/hooks/useAgentAttentionNotifications'
 import { useConversationReactions } from '../src/renderer/src/lib/conversation-reactions'
 import { createSessionServiceNoticeSelector } from '../src/renderer/src/lib/session-service-notices'
+import { nextAgentStatusDecayDelayMs } from '../src/renderer/src/lib/agent-status-decay'
 import { serviceNoticeFingerprint, type ServiceNoticeItem } from '../src/renderer/src/lib/use-service-notices'
 import { replaceSessionPresentation, sessionPresentationById } from '../src/renderer/src/lib/session-presentation'
 import { createWorkbenchTab, documentKey, type WorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
@@ -27,7 +28,7 @@ import { sessionNameMetadataKey } from '../src/renderer/src/lib/session-name-met
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
-import { currentNotificationRows, toggleNotificationCenter, toggleNotificationDetails } from './helpers/notification-center'
+import { currentNotificationRows, markShownNotificationsRead, toggleNotificationCenter, toggleNotificationDetails } from './helpers/notification-center'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { moteTopics, scratchWorkspace } from './fixtures/mote-workface'
@@ -470,10 +471,11 @@ it.each([1, 32, 100])('reuses structural visibility but reconciles current atten
   expect(counts().visibility ?? 0).toBe(0)
 })
 
-function countPeerStatusReads(count: number) {
+function countPeerStatusReads(count: number, withNotices = false) {
   const { sessions } = fixture(count)
   let reads = 0
   for (const session of sessions) {
+    if (withNotices) session.timelineObservation = { code: 'HISTORY_FAULT', message: 'Original history fault', run: session.control.run }
     const original = session.status
     Object.defineProperty(session, 'status', { get() { reads++; return original } })
   }
@@ -542,6 +544,126 @@ it.each([1, 32, 100])('keeps global notices quiet on committed timeline and prev
   vi.spyOn(Date, 'now').mockReturnValue(now + msUntilSemanticStatusStale(target.status, now) + 1)
   await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, target, { ...target }) }))
   expect(bell.getAttribute('aria-label')).not.toBe(previous)
+})
+
+it.each([1, 32, 100])('keeps unchanged global inbox on fresh status transitions alongside %i peer notices', async count => {
+  const reads = countPeerStatusReads(count, true)
+  const stringify = JSON.stringify
+  const key = stringify(['local', 'owned-0', 'timeline-observation'])
+  let signatureChars = 0
+  const spy = vi.spyOn(JSON, 'stringify').mockImplementation((value, ...args) => {
+    const result = stringify(value, ...args)
+    if (value && typeof value === 'object' && Object.hasOwn(value, key)) signatureChars += result.length
+    return result
+  })
+  try {
+    await dom.render(<Profiler id="notices" onRender={() => { commitCount++ }}><GlobalSystemNotices /></Profiler>)
+    const now = Date.now()
+    await status('unrelated', 'working', now)
+    const bell = dom.container.querySelector('.global-system-notices__trigger')!
+    const label = bell.getAttribute('aria-label')
+    const before = reads()
+    expect(before).toBeGreaterThanOrEqual(count)
+    expect(signatureChars).toBeGreaterThan(0)
+    reset(); commitCount = 0; signatureChars = 0
+    await status('unrelated', 'waiting', now + 1)
+    const measured = { commits: commitCount, peerReads: reads() - before, signatureChars }
+    sample('notice-fresh-status', count, measured)
+    expect(useAppStore.getState().sessions.at(-1)?.status.state).toBe('waiting')
+    expect(bell.getAttribute('aria-label')).toBe(label)
+    expect(measured).toEqual({ commits: 0, peerReads: 0, signatureChars: 0 })
+  } finally { spy.mockRestore() }
+})
+
+it('keeps a read notice until its original cause changes, then opens the correct Session', async () => {
+  fixture(1)
+  const selectSession = vi.fn()
+  useAppStore.setState({ selectSession })
+  await dom.render(<GlobalSystemNotices />)
+  const now = Date.now()
+  const key = JSON.stringify(['local', 'unrelated', 'provider-request'])
+  const row = () => currentNotificationRows(dom.container).find(item => item.dataset.noticeId === key)
+  const fail = (message: string, observedAt: number) => act(async () => useAppStore.getState().applyEvent({
+    type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId: 'unrelated', state: 'error',
+      evidence: { source: 'native-hook', observedAt },
+      failure: { code: 'AGENT_MODEL_OVERLOADED', message, nativeTurnId: 'same-turn', recovery: 'Retry later.' } }
+  }))
+  await status('unrelated', 'working', now)
+  await status('unrelated', 'waiting', now + 1)
+  await fail('First failure', now + 2)
+  await toggleNotificationCenter(dom.container, 'open')
+  expect(row()?.dataset.unread).toBe('true')
+  await markShownNotificationsRead(dom.container)
+  const receipt = () => useAppStore.getState().noticeReadReceipts['global:sessions']?.[key]
+  const read = receipt()
+  expect(read).toBeTruthy()
+  await fail('First failure', now + 3)
+  expect(receipt()).toBe(read)
+  expect(row()?.dataset.unread).toBe('false')
+  await fail('Changed failure', now + 4)
+  expect(receipt()).toBeUndefined()
+  expect(row()?.dataset.unread).toBe('true')
+  await toggleNotificationDetails(row()!)
+  expect(row()?.textContent).toContain('Changed failure')
+  await act(async () => row()!.querySelector<HTMLButtonElement>('.notification-item__action')!.click())
+  expect(selectSession).toHaveBeenCalledWith('unrelated')
+  await status('unrelated', 'working', now + 5)
+  await toggleNotificationCenter(dom.container, 'open')
+  expect(row()).toBeUndefined()
+})
+
+it.each(['status', 'child', 'currentActivity', 'mainSessionActivity', 'semanticStatus'] as const)(
+  'refreshes a peer after its %s expires before the presentation clock fires', async source => {
+  const peer = fixture(1).sessions[0]!
+  const now = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  const working = { state: 'working' as const, source: 'native-hook' as const, observedAt: now }
+  if (source === 'status' || source === 'semanticStatus') peer[source] = working
+  else if (source === 'child') {
+    peer.nativeSessionId = 'parent'
+    peer.nativeSubagents = { providerId: peer.providerId, run: peer.control.run, nativeSessionId: 'parent', unconfirmed: false,
+      sessions: [{ nativeAgentId: 'child', hookReceiptId: 'start', state: 'working', phase: 'running', observedAt: now }] }
+  } else {
+    peer[source] = { state: 'active', nativeSessionId: 'parent', nativeTurnId: 'turn', sourceId: 'channel', sequence: 1,
+      source: 'native-hook', run: peer.control.run, hookReceiptId: 'start', observedAt: now }
+  }
+  const expiry = now + msUntilSemanticStatusStale(working, now)
+  expect(nextAgentStatusDecayDelayMs([peer], now)).toBe(expiry - now)
+  await status('unrelated', 'waiting', now)
+  await dom.render(<GlobalSystemNotices />)
+  await toggleNotificationCenter(dom.container, 'open')
+  const key = JSON.stringify(['local', peer.id, 'activity-observation'])
+  const row = () => currentNotificationRows(dom.container).find(item => item.dataset.noticeId === key)
+  if (source === 'semanticStatus') expect(row()?.textContent).toContain('Activity not confirmed')
+  else expect(row()).toBeUndefined()
+  clock.mockReturnValue(expiry)
+  await status('unrelated', 'working', expiry)
+  expect(row()).toBeDefined()
+  expect(row()?.textContent).toContain(source === 'currentActivity' || source === 'mainSessionActivity'
+    ? 'Activity not confirmed' : 'Activity signal expired')
+})
+
+it.each(['same collection', 'new queue owner'])('expires the latest status after silent transitions with %s', async change => {
+  fixture(1)
+  const now = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  await status('unrelated', 'waiting', now)
+  await dom.render(<Profiler id="notices" onRender={() => { commitCount++ }}><GlobalSystemNotices /></Profiler>)
+  await toggleNotificationCenter(dom.container, 'open')
+  const key = JSON.stringify(['local', 'unrelated', 'activity-observation'])
+  const row = () => currentNotificationRows(dom.container).find(item => item.dataset.noticeId === key)
+  commitCount = 0
+  await status('unrelated', 'working', now + 1)
+  await status('unrelated', 'waiting', now + 2)
+  await status('unrelated', 'working', now + 3)
+  expect(commitCount).toBe(0)
+  const { sessions } = useAppStore.getState()
+  const target = sessions.at(-1)!
+  expect(target.status.state).toBe('working')
+  expect(row()).toBeUndefined()
+  if (change === 'new queue owner') await act(async () => useAppStore.setState({ agentSteerQueues: {} }))
+  clock.mockReturnValue(now + msUntilSemanticStatusStale(target.status, now))
+  await act(async () => useAppStore.setState({ sessions }))
+  expect(useAppStore.getState().sessions).toBe(sessions)
+  expect(row()?.textContent).toContain('Activity signal expired')
 })
 
 it.each([1, 32, 100])('reuses unrelated global Session notice projections and fingerprints at %i Sessions', async count => {
