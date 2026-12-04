@@ -196,7 +196,7 @@ button.launcher-mote__target:hover { color: var(--text); background: var(--surfa
 .launch-surface[data-density='compact'] .launch-terminal__body { height: 156px; }
 @container launcher (max-width: 560px) {
   .launcher-agent-device__label { display: none; }
-  .launcher-environment { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--sp-3); margin-bottom: var(--sp-5); }
+  .launcher-environment { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--sp-2); padding-bottom: var(--sp-3); margin-bottom: var(--sp-3); }
   .launcher-environment__project { gap: var(--sp-3); }
   .launcher-environment__execution { display: flex; align-items: center; max-width: 100%; gap: var(--sp-3); }
   .launch-surface__footer { gap: var(--sp-3) var(--sp-4); }
