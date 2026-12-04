@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createRequire } from 'node:module'
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { parseRendererPerformanceSnapshot, type AgentMuxSpaceCatalog } from '@agentmux/core/control'
@@ -9,6 +9,8 @@ import { rpcControlRequest } from '../../../packages/core/src/rpc-business-codec
 import { App } from '../src/renderer/src/App'
 import { BrowserRegionContent } from '../src/renderer/src/components/BrowserRegionContent'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
+import * as tabActions from '../src/renderer/src/lib/workbench-tab-actions'
+import * as tabHandoff from '../src/renderer/src/lib/tab-control-handoff'
 import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { api } from '../src/renderer/src/lib/api'
@@ -111,6 +113,62 @@ function scene(count: number) {
   })
   return { active, next, sessions, tabs, layouts, drafts }
 }
+
+it.each([4, 88])('builds only the open Tab menu among %i mounted Workspaces and moves its original Region', async count => {
+  const { active, next, drafts, sessions } = scene(count)
+  const move = vi.fn(useAppStore.getState().moveSessionViewToWorkspace)
+  useAppStore.setState({ moveSessionViewToWorkspace: move })
+  const moves = vi.spyOn(tabActions, 'moveSessionViewMenu')
+  const copies = vi.spyOn(tabHandoff, 'copyableAgentSessionIdForTab')
+  const layouts = vi.spyOn(tabActions, 'workbenchRegionLayoutMenuEntries')
+  const counts = () => [copies.mock.calls.length, layouts.mock.calls.length, moves.mock.calls.length,
+    moves.mock.results.reduce((sum, result) => sum + (result.type === 'return' ? result.value.targets.length : 0), 0)]
+  await dom.render(<App />)
+  expect(slots()).toHaveLength(count)
+  expect(dom.container.querySelectorAll('button.workbench-tab')).toHaveLength(count + 1)
+  const trigger = dom.container.querySelector<HTMLButtonElement>(`button[data-workbench-tab-id="tab-${active.id}"]`)!
+  const item = (label: string) => [...document.querySelectorAll<HTMLElement>('.tab-context-menu [role="menuitem"]')]
+    .find(element => element.textContent === label)!
+  const open = async () => {
+    await act(async () => { trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+    expect(item('Copy Agent Link')).toBeDefined()
+    expect(item('Close Others').hasAttribute('data-disabled')).toBe(true)
+    const sub = item('Move to Workspace')
+    await act(async () => sub.focus())
+    await dom.press('ArrowRight', {}, sub)
+    expect(item(active.name)).toBeUndefined()
+    expect(moves.mock.calls.length).toBeGreaterThan(0)
+    expect(copies.mock.calls.length).toBeGreaterThan(0)
+    expect(layouts.mock.calls.length).toBeGreaterThan(0)
+    expect(new Set(moves.mock.calls.map(([input]) => input.surface.regionId))).toEqual(new Set(['region-' + active.id]))
+    expect(new Set(copies.mock.calls.map(([tab]) => tab.id))).toEqual(new Set(['tab-' + active.id]))
+  }
+  expect(counts(), 'closed Tab actions and destinations').toEqual([0, 0, 0, 0])
+  await open()
+  expect(item(next.name)).toBeDefined()
+  const opened = counts()
+  await act(async () => useAppStore.setState(state => ({
+    dirtyDocuments: { ...state.dirtyDocuments, 'unrelated-file': true },
+    agentNames: { ...state.agentNames, [next.id]: 'Another Agent' }
+  })))
+  expect(counts(), 'unrelated edits while open').toEqual(opened)
+  await dom.press('Escape', {}, item(next.name))
+  expect(item('Move to Workspace')).toBeUndefined()
+  moves.mockClear(); copies.mockClear(); layouts.mockClear()
+  await act(async () => useAppStore.setState(({ config }) => ({ config: { ...config!,
+    workspaces: config!.workspaces.map(row => row.id === next.id ? { ...row, name: 'Current destination' } : row)
+  } })))
+  expect(counts(), 'closed after editing the Workspace list').toEqual([0, 0, 0, 0])
+  await open()
+  expect(item(next.name)).toBeUndefined()
+  const current = item('Current destination')
+  await act(async () => current.focus())
+  await dom.press('Enter', {}, current)
+  expect(move).toHaveBeenCalledExactlyOnceWith('region-' + active.id, next.id)
+  expect(useAppStore.getState().activeWorkspaceId).toBe(next.id)
+  expect(useAppStore.getState().sessions).toBe(sessions)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+})
 
 it('loads only the actual requested surface and confirms it through its original public reader', async () => {
   const original = scene(4)
@@ -602,5 +660,122 @@ it.each([4, 88])('projects layout only after relevant facts change among %i moun
   expect(region('region-' + active.id)).toBe(originalRegion)
   expect(terminal(active.id)).toBe(originalTerminal)
   expect(useAppStore.getState().sessions).toBe(sessions)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+})
+
+it('commits all original Tab actions together on the first menu frame', async () => {
+  const { active } = scene(4)
+  useAppStore.setState({ agentNames: { [active.id]: 'Original Agent' } })
+  const frames: string[][] = []
+  const readyAtOpen: boolean[] = []
+  const copies = vi.spyOn(tabHandoff, 'copyableAgentSessionIdForTab')
+  const layouts = vi.spyOn(tabActions, 'workbenchRegionLayoutMenuEntries')
+  await dom.render(<Profiler id="tab" onRender={() => {
+    if (document.querySelector('button.workbench-tab[data-state="open"]')) {
+      readyAtOpen.push(copies.mock.calls.some(([tab]) => tab.id === 'tab-' + active.id))
+    }
+    const menu = document.querySelector('.tab-context-menu')
+    if (menu) frames.push([...menu.querySelectorAll('[role="menuitem"]:not([data-disabled])')].map(row => row.textContent!))
+  }}><App /></Profiler>)
+  const trigger = dom.container.querySelector<HTMLButtonElement>(`button[data-workbench-tab-id="tab-${active.id}"]`)!
+  await act(async () => { trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+  expect(frames[0]).toEqual(expect.arrayContaining(['Rename tab and agent', 'Copy Agent Link', 'Link to Workspace / Group', 'Move to Workspace']))
+  expect(layouts.mock.calls[0]?.[0].regionCount).toBe(1)
+  expect(readyAtOpen[0], 'original Tab actions must be ready when the trigger first opens').toBe(true)
+})
+
+it('returns keyboard dismissal to the original Tab without moving its strip or stealing rename focus', async () => {
+  const { active } = scene(4)
+  useAppStore.setState({ agentNames: { [active.id]: 'Original Agent' } })
+  await dom.render(<WorkspaceWorkbench workspaceId={active.id} visible />)
+  const trigger = dom.container.querySelector<HTMLButtonElement>(`button[data-workbench-tab-id="tab-${active.id}"]`)!
+  const strip = trigger.closest<HTMLElement>('.pane-tabbar__tabs')!
+  strip.scrollLeft = 64
+  const open = async () => {
+    await act(async () => trigger.focus())
+    await dom.press('F10', { shiftKey: true }, trigger)
+    const rename = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Rename tab and agent')!
+    expect(rename).toBeDefined()
+    await act(async () => rename.focus())
+    return rename
+  }
+  const first = await open()
+  const focus = vi.spyOn(trigger, 'focus')
+  await dom.press('Escape', {}, first)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(document.activeElement).toBe(trigger)
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+  expect(strip.scrollLeft).toBe(64)
+  const dismissed = await open()
+  const neighbor = dom.container.querySelector<HTMLButtonElement>('button[data-workbench-tab-id="split-neighbor"]')!
+  focus.mockClear()
+  act(() => { dismissed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+  await act(async () => { neighbor.focus(); await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(document.activeElement).toBe(neighbor)
+  expect(focus).not.toHaveBeenCalled()
+  const second = await open()
+  focus.mockClear()
+  await dom.press('Enter', {}, second)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  const editor = trigger.querySelector('input')!
+  expect(editor.value).toBe('Original Agent')
+  expect(document.activeElement).toBe(editor)
+  expect(focus).not.toHaveBeenCalled()
+  expect(strip.scrollLeft).toBe(64)
+})
+
+async function showTabName(trigger: HTMLButtonElement) {
+  const dragHelp = trigger.getAttribute('aria-describedby')
+  expect(dragHelp).toBeTruthy()
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    await new Promise(resolve => setTimeout(resolve, 340))
+  })
+  const tooltip = document.querySelector<HTMLElement>('.workbench-tab-name-tooltip')!
+  expect(tooltip).not.toBeNull()
+  expect(trigger.getAttribute('aria-describedby')).toBe(dragHelp + ' ' + tooltip.id)
+  return tooltip
+}
+
+it.each(['owner', 'projection'] as const)('hides the actual %s Tab tooltip and restores the original rename editor after menu selection', async ownership => {
+  const { active, drafts } = scene(4)
+  useAppStore.setState({ agentNames: { [active.id]: 'Original Agent' } })
+  const render = (visible: boolean) => dom.render(<WorkspaceWorkbench workspaceId={active.id} viewOwnership={ownership} visible={visible} />)
+  await render(true)
+  const selector = `button[data-workbench-tab-id="tab-${active.id}"]`
+  const trigger = dom.container.querySelector<HTMLButtonElement>(selector)!
+  const tooltip = await showTabName(trigger)
+  expect(tooltip.textContent).toContain('Original Agent')
+  await render(false)
+  expect(tooltip.isConnected).toBe(false)
+  expect(dom.container.querySelector(selector)).toBe(trigger)
+  await render(true)
+  await act(async () => { trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+  const rename = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Rename tab and agent')!
+  expect(rename).toBeDefined()
+  await act(async () => rename.click())
+  const input = trigger.querySelector<HTMLInputElement>('input')!
+  expect(input.value).toBe('Original Agent')
+  expect(document.activeElement).toBe(input)
+  await dom.press('Escape', {}, input)
+  expect(trigger.querySelector('input')).toBeNull()
+  expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+})
+
+it('withdraws the original Tab tooltip when Focus takes over its content', async () => {
+  const { active, drafts } = scene(4), id = active.id
+  await dom.render(<App />)
+  const trigger = dom.container.querySelector<HTMLButtonElement>(`button[data-workbench-tab-id="tab-${id}"]`)!
+  const original = terminal(id)
+  expect(original).not.toBeNull()
+  const tooltip = await showTabName(trigger)
+  await act(async () => {
+    useAppStore.getState().focusRegion(id, 'tab-' + id, 'region-' + id, 'pointer', 'group-' + id)
+    useAppStore.getState().setMainSurface('agents')
+  })
+  await act(async () => { await vi.dynamicImportSettled() })
+  expect(dom.container.querySelector('.focused-tab-workspace')?.contains(original)).toBe(true)
+  expect(trigger.isConnected).toBe(true)
+  expect(tooltip.isConnected).toBe(false)
   expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
 })

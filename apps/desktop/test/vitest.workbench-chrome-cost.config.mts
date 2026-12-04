@@ -7,6 +7,10 @@ const chromeGate = 'surfaceVisible && !conversationChrome && <TopRowLeadingChrom
 const surfaceEntries = { Focus: 'GlobalFocusSurface', Recall: 'GlobalRecallSurface', Survey: 'GlobalSurveySurface', Goals: 'GlobalBoardSurface' } as const
 const goalsLoader = "const loadGoals = () => import('./components/GlobalBoardSurface').then(module => module.GlobalBoardSurface)"
 const mutations = {
+  'uncontrolled-tab-menu': ['/components/WorkspaceWorkbench.tsx', 'open={bindingMenuOpen}', ''],
+  'eager-tab-menu': ['/components/WorkbenchTabContextMenu.tsx', '<TabMenuContent menu={props} keyboardTrigger={keyboardTrigger} />', '{TabMenuContent({ menu: props, keyboardTrigger })}'],
+  'wrong-tab-destination': ['/components/WorkbenchTabContextMenu.tsx', 'moveSessionView.onSelect(target.workspaceId)', 'moveSessionView.onSelect(sessionMove.currentWorkspaceId)'],
+  'hidden-tab-tooltip': ['/components/WorkspaceWorkbench.tsx', '!visible || bindingMenuOpen || rename !== null || isDragging', 'bindingMenuOpen || rename !== null || isDragging'],
   'rescan-spatial-directory': ['/lib/space-agent-control.ts', 'if (known) return known', 'if (false && known) return known'],
   'scan-spatial-replacement': ['/lib/space-agent-control.ts', 'const owner = sessionPresentationReplacementOwner(previous, sessions)', 'const owner = undefined'],
   'ignore-spatial-execution-host': ['/lib/space-agent-control.ts', 'left.control.hostId !== right.control.hostId', 'false'],
