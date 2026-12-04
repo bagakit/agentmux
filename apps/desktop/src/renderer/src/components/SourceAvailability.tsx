@@ -1,0 +1,28 @@
+import { Button } from '@agentmux/client-ui/components/Button'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
+import type { AgentMuxHostExecutorDescriptor } from '@agentmux/core/executor-contract'
+
+export function SourceAvailability({ executor, device, checking, originalHeld, onCheck }: {
+  executor: AgentMuxHostExecutorDescriptor
+  device: string | undefined
+  checking: boolean
+  originalHeld?: boolean
+  onCheck(): void
+}) {
+  const { label, availability, cause } = executor
+  if (availability === 'available' && !checking) return null
+  const where = device || 'the Agent device'
+  const missing = availability === 'missing'
+  const message = missing
+    ? cause?.code === 'EXECUTABLE_NOT_FOUND' ? `${where} couldn’t find the command for ${label}.` : `${where} can’t run the command for ${label}.`
+    : checking ? `Checking ${label} on ${where}…` : `Couldn’t verify ${label} on ${where}.`
+  return <div className="source-availability" data-missing={missing || undefined}>
+    <SemanticIcon name={checking ? 'status.loading' : 'status.warning'} animation={checking ? 'spin' : 'none'} size={14} aria-hidden="true" />
+    <div role="status"><strong>{message}</strong>
+      {missing ? <p>Choose another Agent or fix the command path.</p>
+        : !checking && !originalHeld ? <p>You can still try launching this configuration.</p> : null}
+      {!checking && cause ? <details><summary>Check details</summary>{cause.message}</details> : null}
+    </div>
+    {!checking ? <Button type="button" onClick={onCheck}>Check again</Button> : null}
+  </div>
+}

@@ -284,3 +284,12 @@ button.launcher-mote__target:hover { color: var(--text); background: var(--surfa
 :where(.workbench-region:has(> .workbench-region__close)) .launch-surface .launcher-environment {
   padding-inline-end: max(0px, calc(var(--region-close-clearance) - var(--launcher-padding)));
 }
+
+.source-availability { display: flex; align-items: flex-start; gap: 8px; margin: 2px 0 10px; padding: 8px 10px; border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; background: var(--surface-2); flex-wrap: wrap; }
+.source-availability > svg { margin-top: 2px; flex-shrink: 0; }
+.source-availability[data-missing] > svg { color: var(--warning); }
+.source-availability > div { min-width: 0; flex: 1 1 160px; overflow-wrap: anywhere; }
+.source-availability strong { font-weight: 550; color: var(--text); }
+.source-availability p { margin: 2px 0 0; }
+.source-availability summary { width: fit-content; cursor: pointer; color: var(--text-3); margin-top: 2px; }
+.source-availability > button { margin-left: auto; flex-shrink: 0; }

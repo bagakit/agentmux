@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react'
+import { useMemo, useRef, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { ConversationRevealIntent } from '../lib/mailbox-message-navigation'
@@ -7,6 +7,7 @@ import { spaceMountKey } from '../../../shared/space-mount'
 import { SpaceMemberWorkface } from './MountedSpaceAgent'
 import { SurfaceState } from './SurfaceState'
 import { ordinaryMemberObservation } from '../lib/ordinary-space-member'
+import { projectedLaunchFailure } from '../lib/source-launcher-request'
 import { MountedExecutionRelation } from './MountedExecutionRelation'
 import { SpaceSourceReaders, useSpaceSourceReader } from './SpaceSourceReaders'
 import { MountedCreationRecovery } from './MountedCreationRecovery'
@@ -51,6 +52,10 @@ function Viewport({ tabId, groupId, regionId, sessionId, visible, active, intera
   const retainedCreationRecovery = useRef<{ witness: string; active: boolean } | undefined>(undefined)
   const retainedSessionRecovery = useRef<{ witness: string; active: boolean } | undefined>(undefined)
   const sourceProjection = sessionId?.startsWith('original-source-member:') ?? false
+  const failedInputs = useAppStore(state => visible && sourceProjection && !observedRun && current?.state.status === 'missing' &&
+    occurrence.kind === 'foreign' && occurrence.creationOperationId ? state.mountedSpaceInputs : undefined)
+  const launchFailure = useMemo(() => failedInputs && occurrence.kind === 'foreign'
+    ? projectedLaunchFailure(failedInputs, occurrence.source, occurrence.presentation) : undefined, [failedInputs, occurrence])
   const confirmedSession = confirmedMountedSessionState(current, last, stale)
   if (occurrence.kind === 'existing') return children
   if (occurrence.kind === 'unconfirmed') return <SurfaceState title="Original Agent reference unconfirmed" description={occurrence.issue}
@@ -80,13 +85,13 @@ function Viewport({ tabId, groupId, regionId, sessionId, visible, active, intera
     }
   }
   const runtimeRecovery = recoverSession ? (layout: 'inline' | 'surface', memberIssue?: string, retry?: () => void) => layout === 'surface'
-    ? <FullPageLoadingSurface scope="region" visible={visible} phase={checking ? 'loading' : 'parked'} eyebrow="Session connection"
-      title={checking ? 'Checking the original session' : sessionState?.status === 'missing' ? 'Original session unavailable' : 'Session connection unconfirmed'}
-      description={checking ? 'Reading this session from its original device.' : sessionState?.status === 'missing'
+    ? <FullPageLoadingSurface scope="region" visible={visible} phase={checking ? 'loading' : 'parked'} eyebrow={launchFailure ? 'Original launch' : 'Session connection'}
+      title={checking ? 'Checking the original session' : launchFailure ? 'Agent failed to start' : sessionState?.status === 'missing' ? 'Original session unavailable' : 'Session connection unconfirmed'}
+      description={checking ? 'Reading this session from its original device.' : launchFailure ? launchFailure.message : sessionState?.status === 'missing'
         ? 'The device returned this tab but could not find its session. The run status is unknown.' : 'The original session cannot be read through this connection yet.'}
-      detail="This tab and your draft are kept."
+      detail={launchFailure ? 'No session confirmed. New work keeps your request and draft.' : 'This tab and your draft are kept.'}
       actions={<><Button type="button" variant="primary" onClick={retry ?? refreshSource}>Check again</Button>
-        {sourceGroup && sessionState?.status === 'missing' ? <Button type="button" className="member-new-tab" onClick={newTab}>New tab</Button> : null}</>}
+        {sourceGroup && sessionState?.status === 'missing' ? <Button type="button" className="member-new-tab" onClick={newTab}>{launchFailure ? 'Back to New work' : 'New tab'}</Button> : null}</>}
       details={{ summary: 'Connection details', content: <>{issue ? <p>{issue}</p> : null}
         {memberIssue && memberIssue !== issue ? <p>{memberIssue}</p> : null}{reference}</> }} />
     : <ServiceWindowNotice disclosure={{ scope: recoveryWitness, id: 'session-observation', cause: issue ?? sessionState?.status ?? 'unconfirmed', visible }}

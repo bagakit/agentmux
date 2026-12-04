@@ -11,7 +11,13 @@ import { sourceLaunchDiagnostics } from './source-launch-diagnostics'
 import './SourceLauncherRequest.css'
 
 /** Historical request receipts and fresh original-owner reads remain separate. */
-export function SourceLauncherRequest({ input, busy, onContinue, active = true }: { input: MountedAgentOpenInput; busy: boolean; active?: boolean; onContinue(input: MountedAgentOpenInput): void }) {
+export function SourceLauncherRequest({ input, busy, onContinue, selection, active = true }: {
+  input: MountedAgentOpenInput
+  busy: boolean
+  active?: boolean
+  selection?: { label: string; same: boolean; canLaunch: boolean } | undefined
+  onContinue(input: MountedAgentOpenInput): void
+}) {
   const key = JSON.stringify([input.target.hostId, input.target.reference, input.slot])
   const scope = useRef({ request: input.request, key, active })
   if (scope.current.request !== input.request || scope.current.key !== key || scope.current.active !== active) scope.current = { request: input.request, key, active }
@@ -77,8 +83,11 @@ export function SourceLauncherRequest({ input, busy, onContinue, active = true }
     item.executionFailure.role === recordedFailure.role && item.executionFailure.stage === recordedFailure.stage)
   const role = typed?.role === 'executor' ? 'Tool helper' : typed?.role === 'frontend' ? 'Agent helper' : 'Agent'
   const stage = typed ? ({ resolve: 'connection', inventory: 'Executor check', prepare: 'preparation', start: 'start', attach: 'attachment', create: 'creation' } as const)[typed.stage] : undefined
-  const title = report?.outcome === 'retired' ? 'Agent retired' : report?.agent || report?.outcome === 'opened' ? 'Agent created' : 'Launch not confirmed'
-  const reason = issue ? 'Latest check could not be completed. The last confirmed facts are kept.' : terminal || report?.agent ? 'The original work and your newer draft are retained.'
+  const requested = input.request.content
+  const failedExecutor = !report?.agent && !terminal && requested.kind === 'new-agent' &&
+    cause?.code === 'AGENT_NOT_FOUND' ? requested.executorId : undefined
+  const title = failedExecutor ? 'Original Agent failed to start' : report?.outcome === 'retired' ? 'Agent retired' : report?.agent || report?.outcome === 'opened' ? 'Agent created' : 'Launch not confirmed'
+  const reason = failedExecutor ? cause?.message : issue ? 'Latest check could not be completed. The last confirmed facts are kept.' : terminal || report?.agent ? 'The original work and your newer draft are retained.'
     : report?.execution?.placement === 'unconfirmed' ? 'The original request is saved. Its place in the project is unconfirmed.'
     : typed ? `${role} ${stage} is unconfirmed.` : cause?.message ?? 'The original request is kept.'
   return <section className="launcher-source-original source-launch-feedback" aria-label="Original launch status">
@@ -86,6 +95,7 @@ export function SourceLauncherRequest({ input, busy, onContinue, active = true }
       <div className="source-launch-feedback__status"><strong>{title}</strong><p role="status">{reason}</p></div>
       <Button type="button" className="source-launch-feedback__copy" disabled={copyState === 'writing'} onClick={() => void copyDiagnosis()}>Copy diagnostics</Button>
     </div>
+    {failedExecutor && issue ? <p role="status" className="source-launch-feedback__action-note">Latest check failed. The original launch error is kept.</p> : null}
     {copyState ? <p className="source-launch-feedback__copy-status" role="status">{copyState === 'copied' ? 'Diagnostics copied' : copyState === 'writing' ? 'Copying diagnostics…' : 'Could not copy diagnostics. Try again.'}</p> : null}
     <div className="source-launch-feedback__actions">
       {!terminal ? <Button type="button" className="source-launch-feedback__primary" onClick={() => void check()}>Check original status</Button> : null}
@@ -93,7 +103,10 @@ export function SourceLauncherRequest({ input, busy, onContinue, active = true }
       {report?.to ? <button type="button" className={`small-button${terminal ? ' source-launch-feedback__primary' : ''}`} onClick={() => void open()}>Open original work</button> : null}
       {terminal ? <Button type="button" onClick={() => void check()}>Check original status</Button> : null}
     </div>
-    {!terminal ? <p className="source-launch-feedback__action-note">Checking is read-only. {input.submitted ? 'Continuing can send the saved original input.' : 'Sending starts the saved original task.'}</p> : null}
+    {failedExecutor ? <p className="source-launch-feedback__action-note">Continue uses the original Agent and saved input.
+      {selection?.same ? ` ${selection.label} is still selected. Choose another Agent for a new task.`
+        : selection?.canLaunch ? ` Launch new task uses ${selection.label} and the draft below.` : null}</p>
+      : !terminal ? <p className="source-launch-feedback__action-note">Checking is read-only. {input.submitted ? 'Continuing can send the saved original input.' : 'Sending starts the saved original task.'}</p> : null}
     <details className="source-launch-feedback__details">
       <summary>Diagnosis details</summary>
       <div className="source-launch-feedback__detail-body">

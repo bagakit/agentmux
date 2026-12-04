@@ -58,9 +58,10 @@ import { useShallow } from 'zustand/react/shallow'
 import { AgentOperationFeedback } from './AgentOperationFeedback'
 import { launcherSourceExecution, launcherSourceMatches } from '../lib/launcher-source'
 import { useSourceLauncher } from '../hooks/useSourceLauncher'
+import { SourceAvailability } from './SourceAvailability'
 import { SourceLauncherRequest } from './SourceLauncherRequest'
 import { mountedAgentOpenInput, mountedAgentOpenKey, type MountedAgentOpenInput } from '../lib/space-mount-launch'
-import { ordinarySourceLauncherRequests, sendSourceLauncherRequest } from '../lib/source-launcher-request'
+import { ordinarySourceLauncherRequests, originalCommandFailure, sendSourceLauncherRequest } from '../lib/source-launcher-request'
 import { newSourceAgentInput } from '../lib/new-source-agent-input'
 import { SourceCoordinatorRequests } from './SourceCoordinatorRequests'
 import { focusLauncherId, type FocusLauncherTarget } from '../lib/focus-project-launcher'
@@ -190,8 +191,19 @@ export function NewTabSurface({
   const [optionsExpanded, setOptionsExpanded] = useState(false)
   const [fileReferencesScope, setFileReferencesScope] = useState<string | null>(null)
   useEffect(() => { if (!motionActive) setOptionsExpanded(false) }, [motionActive])
-  const sourceSlot = tabId && regionId ? { kind: 'region' as const, tabId, regionId }
+  const regionSlot = tabId && regionId ? { kind: 'region' as const, tabId, regionId }
     : focusProject && sourceExecution ? { kind: 'new-work' as const, zoneId: sourceExecution.target.zoneId, launcherId } : undefined
+  // Launch new task uses the selection shown in the picker. Continue always
+  // uses the frozen original slot, executor and operation ID.
+  const originalFailed = regionSlot?.kind === 'region' && sourceExecution && !sourceExecution.kind
+    ? retainedSourceRequests.inputs.find(input => input.slot.kind === 'region' &&
+      input.target.hostId === sourceExecution.target.hostId && input.target.workspaceId === sourceExecution.target.workspaceId &&
+      input.target.zoneId === sourceExecution.target.zoneId &&
+      mountedAgentOpenKey(input.target, input.slot) === mountedAgentOpenKey(sourceExecution.target, regionSlot) &&
+      originalCommandFailure(input)) : undefined
+  const alternate = originalFailed && originalFailed.request.content.kind === 'new-agent' && sourceLauncher.selected &&
+    originalFailed.request.content.executorId !== sourceLauncher.selected.executorId
+  const sourceSlot = alternate ? { kind: 'new-work' as const, zoneId: originalFailed.target.zoneId, launcherId } : regionSlot
   const operationKey = sourceMode && sourceExecution && sourceSlot ? mountedAgentOpenKey(sourceExecution.target, sourceSlot) : launcherId
   const [busy, setBusy] = useState<{ kind: 'agent' | 'terminal' | 'browser' | 'note'; key: string } | null>(null)
   const activeOperation = useRef<string | null>(null)
@@ -489,7 +501,7 @@ export function NewTabSurface({
       }
       const target = materializeLauncher()
       if (!target) return
-      if (sourceMode) return launchAtSource({ kind: 'region', ...target })
+      if (sourceMode) return launchAtSource(sourceSlot ?? { kind: 'region', ...target })
       await launchAgent(
         displayedExecutorId,
         expandSemanticReferences(prompt),
@@ -520,7 +532,8 @@ export function NewTabSurface({
     if (sourceBusy.current.has(key)) return
     sourceBusy.current.set(key, token)
     try {
-      const note = slot.kind === 'region' ? useAppStore.getState().agentComposerNotes[slot.regionId] : undefined
+      const noteRegion = slot.kind === 'region' ? slot.regionId : alternate ? regionId : undefined
+      const note = noteRegion ? useAppStore.getState().agentComposerNotes[noteRegion] : undefined
       const sourceInput = original ? undefined : await newSourceAgentInput(sourceOwned!.target, sourceOwned!.agentTarget)
       const input: MountedAgentOpenInput = original ?? { kind: 'agent-open', target: source!.target, ...(sourceInput?.issue ? { issue: sourceInput.issue } : {}),
         slot, submitted: false, origin: { kind: 'ordinary-launcher', launcherId: slot.kind === 'region'
@@ -634,6 +647,9 @@ export function NewTabSurface({
 
   const useAgentField = compact || (sourceMode && executors.filter(item => item.detection?.state !== 'missing' &&
     (item.source !== 'provider-default' || item.detection?.state === 'ready' || item.id === displayedExecutorId)).length > 5)
+  const deviceName = sourceExecution?.kind === 'source-coordinator' ? config?.hosts.find(h => h.id === sourceExecution.coordinator.hostId)?.label
+    : sourceExecution && sourceExecution.agentTarget.runtimeId === sourceExecution.target.reference.runtimeId ? projectDeviceName ?? host?.label : undefined
+  const checkedExecutor = sourceMode ? sourceLauncher.selected : undefined
   const executorPicker = allowedExecutorIds && confirmedEmptyExecutors
     ? <p role="status">No allowed Executor is configured on this Host. Review the Derived Action’s range or choose another Agent location.</p>
     : <AgentExecutorPicker executors={executors} selected={selectedExecutor?.id ?? null}
@@ -659,6 +675,7 @@ export function NewTabSurface({
         actions={<><Button type="button" disabled={detecting} onClick={sourceLauncher.refresh}>Check Source</Button>
           {settings && workspace ? <Button type="button" onClick={() => settings.openHost(workspace.hostId)}>Project device settings</Button> : null}</>} /> : null}
       {retainedSourceRequests.inputs.map(input => <SourceLauncherRequest key={`${mountedAgentOpenKey(input.target, input.slot)}:${input.request.operationId}`} input={input} busy={busyKind !== null} active={motionActive && !moteId}
+        selection={input === originalFailed && checkedExecutor ? { label: checkedExecutor.label, same: !alternate, canLaunch: canLaunchDraft } : undefined}
         onContinue={original => { void run('agent', () => launchAtSource(original.slot, original)) }} />)}
       {retainedSourceRequests.issue ? <p role="status">{retainedSourceRequests.issue}</p> : null}
       <SourceCoordinatorRequests active={motionActive && !moteId} origin={{ launcherId }} />
@@ -706,6 +723,8 @@ export function NewTabSurface({
           ? <div className="agent-catalog__empty">No Agent is configured on the original Agent device. Refresh its configurations after adding an Agent there.</div>
           : useAgentField ? null : <div className="launcher-agent-catalog" key={agentWorkspace?.hostId ?? 'none'} data-host-id={agentWorkspace?.hostId}>{executorPicker}</div>}
 
+        {checkedExecutor && !sourceSupportIssue ? <SourceAvailability executor={checkedExecutor} device={deviceName}
+          checking={sourceLauncher.checking} originalHeld={!!sourceOriginal} onCheck={sourceLauncher.checkAgain} /> : null}
         <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
           references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
@@ -732,7 +751,7 @@ export function NewTabSurface({
           <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>
       </div> : null}
-      {sourceMode && !sourceSupportIssue && sections.agents === 'expanded' ? <details className="agent-work-startup launcher-compatibility"><summary>Launch compatibility</summary><p>The selected Agent accepts the launch settings. Tool availability is checked during Launch preparation.</p><p>Open Terminal, Browser, Note or Mote on the project device.</p></details> : null}
+      {sourceMode && !sourceSupportIssue && sections.agents === 'expanded' ? <details className="agent-work-startup launcher-compatibility"><summary>Launch compatibility</summary><p>Provider support and permissions are checked during Launch preparation.</p><p>Open Terminal, Browser, Note or Mote on the project device.</p></details> : null}
       {sourceMode ? null : emptyHostInventoryUnconfirmed && sections.agents !== 'hidden' ? sections.agents === 'expanded' ? null : unconfirmedConfigurations : (splitExecution || agentHost?.kind === 'ssh') && inventory && inventory.state !== 'ready' && sections.agents !== 'hidden' ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
         step: inventory.state === 'checking' ? 'Checking agents on this host' : 'Host Executor discovery failed', mode: `${agentHost?.label ?? agentWorkspace?.hostId}: ${inventory.detail ?? 'Current inventory is unknown.'} Previously read configurations remain selectable.`,
         restore: inventory.state === 'checking' ? 'Checking this host. Existing configurations remain selectable.'

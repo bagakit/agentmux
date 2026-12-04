@@ -49,10 +49,10 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
       .catch(error => { if (!controller.signal.aborted) setContractIssue({ key: sourceKey, message: presentError(error) }) })
     return () => controller.abort()
   }, [active, sourceKey, refresh])
-  function read(selected?: string, signal?: AbortSignal) {
+  function read(selected?: string, signal?: AbortSignal, checkAvailability?: true) {
     if (!execution) throw Error('Choose the original project and Agent target.')
     const { carrier, agentTarget } = execution
-    const executor = selected === undefined ? {} : { executorId: selected }
+    const executor = selected === undefined ? {} : { executorId: selected, ...(checkAvailability ? { checkAvailability } : {}) }
     return agentTarget.adoptedRoute
       ? api.spaceMounts.call('routeExecutors', { ...carrier, agentTarget: { ...agentTarget, adoptedRoute: agentTarget.adoptedRoute }, ...executor }, signal).then(reply => {
         if (!configValuesEqual(reply.agentTarget, agentTarget)) throw Error('The original execution route changed. Your selection and draft are retained.')
@@ -90,7 +90,35 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
     }).catch(error => { if (!controller.signal.aborted) setSelectedIssue({ key: selectedScope, message: presentError(error) }) })
     return () => controller.abort()
   }, [active, targetScope, executorId, refresh])
-  const selected = selectedInventory?.executors.find(item => item.executorId === executorId)
+  // Options and launch authority come from the exact declaration. Checking a command
+  // can require refreshing the remote shell environment. Do not hold that read over the draft.
+  const declaration = selectedInventory?.executors.find(item => item.executorId === executorId)
+  type Check = Pick<NonNullable<typeof declaration>, 'availability' | 'cause'>
+  const [attempt, setAttempt] = useState(0)
+  const [check, setCheck] = useState<{ owner: typeof selectedRead; result?: Check; pending: boolean }>()
+  useEffect(() => {
+    if (!active || !execution || !declaration || !selectedRead) return
+    const owner = selectedRead, controller = new AbortController()
+    const finish = (result: Check) => {
+      if (!controller.signal.aborted) setCheck({ owner, pending: false, result })
+    }
+    setCheck(prior => ({ ...(prior?.owner === owner ? prior : {}), owner, pending: true }))
+    void read(declaration.executorId, controller.signal, true).then(value => {
+      const item = value.executors.find(candidate => candidate.executorId === declaration.executorId)
+      if (value.runtimeId !== execution.agentTarget.runtimeId || !item || item.configRevision !== declaration.configRevision ||
+          item.providerId !== declaration.providerId) {
+        throw Error('The Agent device or configuration changed. Refresh the Agent list.')
+      }
+      finish({ availability: item.availability, ...(item.cause ? { cause: item.cause } : {}) })
+    }).catch(error => finish({ availability: 'check-failed', cause: { code: 'EXECUTOR_CHECK_FAILED', message: presentError(error) } }))
+    return () => controller.abort()
+  }, [active, selectedRead, declaration, targetScope, attempt])
+  const checked = check && check.owner === selectedRead ? check : undefined
+  const selected = useMemo(() => {
+    if (!declaration || !checked?.result) return declaration
+    const { cause: _prior, ...config } = declaration
+    return { ...config, ...checked.result }
+  }, [declaration, checked?.result])
   const executors = useMemo<ExecutorChoice[]>(() => {
     const entries = inventory?.executors ?? []
     // The exact selected read owns its Provider/revision even while the optional
@@ -103,7 +131,8 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
       } }))
   }, [inventory, selected])
   return { executors, executorId, selected, description, inventoryState, inventoryIssue, readSkills,
+    checking: Boolean(active && declaration && (!checked || checked.pending)), checkAgain: () => setAttempt(n => n + 1),
     issue: (contractError && contractError.key === sourceKey ? contractError.message : undefined) ?? (selectedError && selectedError.key === selectedScope ? selectedError.message : undefined),
-    ready: !!selected && (reach ? description?.contracts.externalAssociation !== null : description?.contracts.ordinaryLaunch !== null) && selected.creationContract?.ordinaryLaunch === 1,
+    ready: !!selected && selected.availability !== 'missing' && (reach ? description?.contracts.externalAssociation !== null : description?.contracts.ordinaryLaunch !== null) && selected.creationContract?.ordinaryLaunch === 1,
     refresh: () => setRefresh(value => value + 1) }
 }

@@ -2,9 +2,10 @@ import { api } from './api'
 import { checkpointMountedSpaceInputs, fileNavigationSelection, useAppStore } from '../store'
 import { mountedAgentOpenInput, mountedAgentOpenKey, type MountedAgentOpenInput } from './space-mount-launch'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { acceptsMountedSnapshot, mountedSpaceInputs } from './space-mount-view'
+import { acceptsMountedSnapshot, mountedSpaceInputs, type MountedSpaceRegion } from './space-mount-view'
 import { applyOriginalLaunchNames } from './original-launch-names'
-import { originalSpaceResource } from './original-space-navigation'
+import { warmLauncherId } from './warm-terminal-preview'
+import { originalSpaceResource, originalSourceLauncherTabId, originalSourceLauncherRegionId, originalSourceRegionProjectionId } from './original-space-navigation'
 
 /** A changed Source carrier/selection never hides this original ordinary slot's request. */
 export function ordinarySourceLauncherRequests(value: unknown, launcherId: string): MountedAgentOpenInput[] {
@@ -16,6 +17,37 @@ export function ordinarySourceLauncherRequests(value: unknown, launcherId: strin
     if (input) result.push(input)
   }
   return result
+}
+
+export function originalCommandFailure(input: MountedAgentOpenInput) {
+  const { request, receipt } = input
+  if (!receipt || request.content.kind !== 'new-agent' || receipt.operationId !== request.operationId || receipt.agent ||
+      receipt.outcome === 'opened' || receipt.outcome === 'retired' ||
+      (receipt.execution && receipt.execution.coordinatorRuntimeId !== input.target.reference.runtimeId)) return
+  return receipt.issues.find(item => item.step === 'creation' && item.code === 'AGENT_NOT_FOUND')
+}
+
+// Only the initiating window owns the failure detail. Read the two possible slots
+// by address, then verify the request and its destination before presenting anything.
+export function projectedLaunchFailure(value: unknown, source: MountedAgentOpenInput['target'], member: MountedSpaceRegion) {
+  const { region, tab } = member
+  if (!region.creationOperationId || region.runId || region.tabId !== tab.tabId ||
+      member.reference.runtimeId !== source.reference.runtimeId || member.reference.spaceId !== source.reference.spaceId) return
+  const slot = { kind: 'region' as const, tabId: originalSourceLauncherTabId(source),
+    regionId: originalSourceRegionProjectionId(source, originalSourceLauncherRegionId) }
+  try {
+    const alternate = { kind: 'new-work' as const, zoneId: source.zoneId, launcherId: warmLauncherId({ tabGroupId: '', regionId: slot.regionId }) }
+    for (const origin of [slot, alternate]) {
+      const saved = mountedAgentOpenInput(value, mountedAgentOpenKey(source, origin))
+      const to = saved?.receipt?.to
+      if (saved && saved.target.hostId === source.hostId && saved.target.workspaceId === source.workspaceId &&
+          saved.target.zoneId === source.zoneId && saved.request.operationId === region.creationOperationId &&
+          to?.spaceId === source.reference.spaceId && to.zoneId === source.zoneId && to.workspaceId === source.workspaceId &&
+          to.tabId === tab.tabId && to.regionId === region.regionId) return originalCommandFailure(saved)
+    }
+  } catch {
+    // Unreadable private input has its own recovery on the Launcher. Keep the Session recovery here.
+  }
 }
 
 /** Same original Space admission owner as mounted work, with a private ordinary-slot origin. */
