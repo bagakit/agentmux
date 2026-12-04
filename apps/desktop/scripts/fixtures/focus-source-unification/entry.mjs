@@ -79,8 +79,11 @@ if(localTaskScene){
   ['slices','复核渠道与地区分组','working'],
   ['notes','归档本轮业务分析记录','done'],
  ]
+ const creationTreeScene = window.__focusCreationScene && !window.__focusAddressingScene && !window.__focusCardRelationsScene
  for(const [index,[id,label,state]] of scenario.entries()){
-  const observedAt=window.__focusCreationScene && id === 'reviews' ? now - 1000 : now - index*40000
+  // The creation scene exercises a diagonal link to a lower Results row.
+  const observedAt = window.__focusCreationScene && id === 'reviews' ? now - 1000
+    : creationTreeScene && id === 'audit' ? now - 180_000 : now - index * 40_000
   sessions.push({...sessions[0],id,label,...(window.__taskLayoutScene && id === 'mobile' ? {workspacePath:secondary.path} : {}),status:{state,source:'native-hook',observedAt},
    semanticStatus:{state,source:'native-hook',observedAt,stateEnteredAt:observedAt},
    control:{...sessions[0].control,agentSessionId:id,run:{runId:'original-run-'+id}},

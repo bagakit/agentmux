@@ -8,6 +8,12 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   const slot = id => focus + ' [data-focus-card-key][data-focus-presentation-session="' + id + '"]'
   const tree = [['coverage', 1], ['audit', 2], ['reviews', 1]]
   const view = '.focus-project-lanes__rows'
+  // The board clips links whose endpoint is outside its scrollport. Bring the
+  // lower card into view before asserting both live ends of a route.
+  const reveal = async id => {
+    await read(`document.querySelector(${JSON.stringify(slot(id))}).scrollIntoView({ block: 'nearest' })`)
+    await settle()
+  }
   const scrollTop = () => read(`document.querySelector(${JSON.stringify(view)}).scrollTop = 0`)
   const descendants = () => read(`[...document.querySelectorAll(${JSON.stringify(focus + ' [data-focus-creation-depth]')})].map(node => [node.dataset.focusPresentationSession, Number(node.dataset.focusCreationDepth)])`)
   const relatedCards = () => read(`[...document.querySelectorAll(${JSON.stringify(focus + ' [data-focus-creation-related]')})].map(node => node.dataset.focusPresentationSession).sort()`)
@@ -161,6 +167,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   result.creationMarks = scenarios
   await read('window.unifiedFocusProof.theme("dark")')
   await click(button('working'))
+  await reveal('reviews')
   await until('selected card draws both column relationships', async () => await hasLine('working', 'coverage') && await hasLine('working', 'reviews'))
   const scrollAlignment = await read(`(() => {
     const board = document.querySelector(${JSON.stringify(view)})
@@ -227,7 +234,10 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   assert.deepEqual(await relatedCards(), renderedOutgoing.sort(), 'All rendered direct children are marked, excluding grandchildren and unknown owners')
   const outgoingPaint = await expectRelatedPaint('working', 'coverage')
 
+  win.setContentSize(1920, 1080)
+  await settle()
   await click(button('coverage'))
+  await reveal('audit')
   await until('the selected child shows the incoming and staggered outgoing relations', async () => await hasLine('working', 'coverage') && await hasLine('coverage', 'audit'))
   await settle()
   assert.equal(await read(`(() => {
@@ -285,6 +295,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
 
   win.setContentSize(1200, 1000)
   await settle()
+  await reveal('audit')
   await until('resizing keeps the selected relation visible', () => hasLine('coverage', 'audit'))
   await expectReadableRoutes()
   await capture('cards-creation-reflow.png', 'Cards keep the same directed relationship after the pane narrows')

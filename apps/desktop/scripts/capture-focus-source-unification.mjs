@@ -395,9 +395,9 @@ try{
       return { contents: code, loader: 'css' }
     }
     if(creationRelations && creationMutation==='detach-creation-scroll' && path.endsWith('/styles/focus-context.css')){
-      const target='.focus-project-lanes__rows { position: relative;'
-      assert.equal(source.split(target).length,2,'One creation scroll coordinate owner')
-      const code=source.replace(target,'.focus-project-lanes__rows { position: static;')
+      const target=/(\.focus-project-lanes__rows\s*\{[^}]*?\bposition:\s*)relative;/gu
+      assert.equal([...source.matchAll(target)].length,1,'One creation scroll coordinate owner')
+      const code=source.replace(target,'$1static;')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return{contents:code,loader:'css'}
     }
