@@ -35,6 +35,7 @@ import { createWorkbenchTab, documentKey } from '../src/renderer/src/lib/workben
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
+import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import * as workbench from '../src/renderer/src/store'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -354,12 +355,25 @@ it('saves the exact message text inside the card in one original write and displ
   const exactText = 'The decision preserves the original file.\n\nA later edit can still refer to it.'
   const conversation = originalConversation([{ kind: 'text', text: exactText }])
   const readOriginal = vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
-  const release = vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(conversation.client.releaseConversationView)
+  const held = holdSourceOpening()
+  const release = vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(async input => {
+    const result = await conversation.client.releaseConversationView(input)
+    await held.promise
+    return result
+  })
 
-  const saved = await saveRecallCard(card, catalog.pages['selected-note']!, date)
+  const saving = saveRecallCard(card, catalog.pages['selected-note']!, date)
+  let saved: Awaited<typeof saving>
+  try {
+    await vi.waitFor(() => expect(api.files.writePublic).toHaveBeenCalled())
+    expect(release).toHaveBeenCalledOnce()
+  } finally {
+    held.resolve()
+    saved = await saving
+  }
   expect(saved.text).toBe('saved')
-  expect(readOriginal).toHaveBeenCalledWith(expect.objectContaining({ hostId: card.routeHostId, record: reference }))
-  expect(release).toHaveBeenCalledTimes(1)
+  expect(readOriginal).toHaveBeenCalledTimes(1)
+  expect(readOriginal.mock.calls[0]![0]).toMatchObject({ hostId: card.routeHostId, record: reference })
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
   const document = read(path)
   if (document.status !== 'read') throw new Error('Saved Note is unavailable.')
