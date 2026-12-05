@@ -879,7 +879,7 @@ it('passes the effective Motion preference to explicit camera intent and cancels
 })
 
 it('joins the drawn hull of every Agent tier and clips only the inspected Agent routes to its reading card', async () => {
-  const now = 1_000_000_000, hour = 3_600_000
+  const hour = 3_600_000, now = 60 * 24 * hour
   vi.spyOn(Date, 'now').mockReturnValue(now)
   // Every tier, one Provider-less member, and all three recency steps (live, retired, unknown time).
   const scene = scenario(7), tiers = ['active', 'idle', 'unknown', 'closed', 'unknown', 'closed', 'closed'] as const
