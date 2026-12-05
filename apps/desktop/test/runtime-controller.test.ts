@@ -1677,10 +1677,17 @@ describe('RuntimeController configuration transaction', () => {
       }
 
       await expect(controller.launchAgent({
+        executorId: 'codex', hostId: 'local', workspacePath: root, scratchTopicId: 'view:shared-work',
+        agentSessionId: 'unplaced', expectedTopicPath: join(parent, 'other')
+      }, config)).rejects.toThrow(/Topic directory changed/)
+      expect(client.createAgent).not.toHaveBeenCalled()
+
+      await expect(controller.launchAgent({
         executorId: 'codex',
         hostId: 'local',
         workspacePath: root,
         scratchTopicId: 'view:shared-work',
+        expectedTopicPath: join(parent, 'topics', 'topic--view--shared-work'),
         agentSessionId: 'agent-one',
         prompt: 'Ship the result'
       }, config)).rejects.toThrow('stopped after input capture')

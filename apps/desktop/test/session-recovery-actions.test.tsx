@@ -823,6 +823,35 @@ describe('a Session Core holds no native conversation for', () => {
     expect(api.sessions.recover).not.toHaveBeenCalled(); expect(api.sessions.submitPrompt).not.toHaveBeenCalled(); expect(api.sessions.write).not.toHaveBeenCalled()
     preserved(originalTab, drafts)
   })
+  it('starts beside the original Topic using its physical directory and retains the Topic preparation owner', async () => {
+    const directoryPath = 'topic--launcher--original'
+    const physicalDirectoryPath = _hygiene_fixturePath('topics/' + directoryPath)
+    const originalTopic: ScratchTopicSnapshot = { id: 'launcher:original', directoryPath, physicalDirectoryPath,
+      identityDirectoryPath: _hygiene_fixturePath('scratch/' + directoryPath), topicPath: directoryPath + '/topic.md',
+      title: 'Original', summary: '', collaborators: [] }
+    const tab = { ...createWorkbenchTab('original-tab', { regionId: 'original-region', kind: 'agent', phase: 'attached',
+      workspaceId: scratch.id, sessionId: 'original' }), topicId: originalTopic.id }
+    vi.mocked(api.scratch.listTopics).mockResolvedValue([originalTopic])
+    vi.mocked(api.sessions.launchAgent).mockImplementation(async input => launched({ ...input, workspacePath: physicalDirectoryPath }))
+    useAppStore.setState(state => ({
+      activeWorkspaceId: scratch.id, tabs: { [tab.id]: tab },
+      layouts: { [scratch.id]: createWorkspaceLayout('original-group', [tab.id]) },
+      scratchTopicSnapshots: { [scratch.id]: { ...state.scratchTopicSnapshots[scratch.id]!, topics: [originalTopic] } },
+      sessions: state.sessions.map(session => session.id === 'original' ? { ...session, workspacePath: physicalDirectoryPath } : session)
+    }))
+    await dom.render(<SessionPane sessionId="original" surfaceKind="agent" visible interactiveResize={false}
+      linkOrigin={{ workspaceId: scratch.id, tabGroupId: 'original-group', tabId: tab.id, regionId: 'original-region' }} />)
+    await button('Start a new conversation here')
+    expect(api.sessions.launchAgent, dom.container.textContent ?? '').toHaveBeenCalledTimes(1)
+    const input = vi.mocked(api.sessions.launchAgent).mock.calls[0]![0]
+    expect(input).toMatchObject({ hostId: scratch.hostId, workspacePath: scratch.path, scratchTopicId: originalTopic.id,
+      expectedTopicPath: physicalDirectoryPath })
+    expect(input.prompt).toBeUndefined()
+    const state = useAppStore.getState(), binding = state.spatialRequests[input.createOperationId!]!
+    expect(state.tabs[binding.tabId]?.topicId).toBe(originalTopic.id)
+    expect(state.layouts[scratch.id]!.groups[0]!.tabOrder).toEqual([tab.id, binding.tabId])
+    expect(state.agentComposerDrafts.original).toBe('Original unsent draft')
+  })
   it('repeated clicks and a remount reuse the one original creation', async () => {
     let release!: () => void
     vi.mocked(api.sessions.launchAgent).mockImplementation(async input => { await new Promise<void>(resolve => { release = resolve }); return launched(input) })
