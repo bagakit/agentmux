@@ -9,7 +9,8 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { meshDeviceMapId } from '../src/shared/mesh-device-link'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source'
-import { mountedSpaceTarget } from '../src/renderer/src/lib/space-mount-view'
+import { originalGroupId } from '../src/renderer/src/lib/cross-device-project-groups'
+import { hideSourceFolderInput, mountedSpaceTarget } from '../src/renderer/src/lib/space-mount-view'
 import { spaceMountKey } from '../src/shared/space-mount'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
@@ -591,4 +592,60 @@ it('uses the same project identity, path layout and branch search for configured
   expect(appearance).toHaveBeenCalledTimes(1)
   expect(appearance).toHaveBeenCalledWith(record.id)
   expect(mount).not.toHaveBeenCalled()
+})
+
+const openedRow = '.mesh-opened-projects .project-rail-row'
+const originalId = originalGroupId(reference)
+function showGroup(input: unknown) {
+  useAppStore.setState({ mountedSpaceInputs: { [spaceMountKey(reference)]: input },
+    projectGroups: [{ groupId: 'shared', name: 'Design', projectIds: [originalId, 'other'] }] })
+}
+const member = () => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-project-group-member]')]
+  .find(button => button.dataset.projectGroupMember === originalId)!
+
+it('keeps a readable directory and group available when its private layout is damaged', async () => {
+  observeSelectedMesh(() => true)
+  const input = { ...live, drafts: { original: 'keep' }, view: { composition: {} } }
+  showGroup(input)
+  await dom.render(<WorkspaceSidebar />)
+  expect(dom.container.querySelector(openedRow)).toBeTruthy()
+  expect(member().getAttribute('aria-disabled')).toBe('false')
+  await act(async () => member().click())
+  expect(useAppStore.getState().workbenchSpaceSelection?.zoneId).toBe(zoneId)
+  expect(useAppStore.getState().mountedSpaceInputs).toMatchObject({ [spaceMountKey(reference)]: input })
+})
+
+it.each([0, 400])('does not read drafts in %i other mounted projects during a sidebar change', async count => {
+  observeSelectedMesh(() => true)
+  const read = vi.fn(() => 'private')
+  const others = Object.fromEntries(Array.from({ length: count }, (_, i) => {
+    const ref = { runtimeId, spaceId: 'other-' + i }
+    return [spaceMountKey(ref), { hiddenFromProjectRail: true,
+      target: { ...live.target, reference: ref, workspaceId: 'w' + i, zoneId: 'z' + i },
+      resource: { ...resource, id: 'w' + i, path: '/other/' + i }, drafts: { get data() { return read() } } }]
+  }))
+  const inputs = { ...others, [spaceMountKey(reference)]: { ...live, drafts: {} } }
+  useAppStore.setState({ mountedSpaceInputs: inputs })
+  await dom.render(<WorkspaceSidebar />)
+  expect(dom.container.querySelector(openedRow)).toBeTruthy()
+  read.mockClear()
+  await act(async () => useAppStore.setState({ mountedSpaceInputs: hideSourceFolderInput(inputs, live) }))
+  expect(dom.container.querySelector(openedRow)).toBeNull()
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('uses the bound device tree for Mesh children without merging another device at the same path', async () => {
+  observeSelectedMesh(() => true)
+  const config = { ...composerConfig, hosts: [...composerConfig.hosts,
+    { id: 'station', kind: 'ssh' as const, hostname: 'station.invalid', label: 'Station', runtimeId }],
+    workspaces: ['local', 'station'].map(id => ({ id, name: 'Parent', kind: 'folder' as const, path: '/workspace/example', hostId: id })) }
+  useAppStore.setState({ config, mountedSpaceInputs: { [spaceMountKey(reference)]: { ...live, drafts: {} } } })
+  await dom.render(<WorkspaceSidebar />)
+  const rows = (id: string) => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-folder-host="' + id + '"] .project-rail-row')]
+  expect(rows('local')).toHaveLength(1)
+  expect(rows('station')).toHaveLength(2)
+  expect(rows('station')[1]!.dataset.spaceParent).toBe(rows('station')[0]!.dataset.spaceNav)
+  await search(resource.name)
+  expect(rows('local')).toHaveLength(0)
+  expect(rows('station')).toHaveLength(2)
 })

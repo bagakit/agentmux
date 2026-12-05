@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
+import { api } from '../src/renderer/src/lib/api'
+import { resolveSourceFiles } from '../src/main/source-files'
+import { openSourceDirectoryProject } from '../src/renderer/src/lib/source-directory-project'
 import { WorkspaceSidebar } from '../src/renderer/src/components/WorkspaceSidebar'
 import { SourceFolderNavigation, useSourceFolderNavigation, sourceFolderMatchesWorkspace } from '../src/renderer/src/components/SourceFolderNavigation'
 import { originalSourceEntryForSelection, originalSourceGroupProjectionId, originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from '../src/renderer/src/lib/original-space-navigation'
@@ -11,7 +14,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { initialMountedSpaceView, openSourceFolderInput, mountedSpaceInput } from '../src/renderer/src/lib/space-mount-view'
 import { desktopBindingsFromSpatial, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { hydratePersistedTab } from '../src/renderer/src/lib/workbench-persistence'
-import { spaceMountKey } from '../src/shared/space-mount'
+import { originalFolderSpaces, spaceMountKey } from '../src/shared/space-mount'
 import { createWorkbenchViewLayout, createWorkspaceLayout, splitWorkbenchRegion } from '@agentmux/layout'
 import { composerDOM, composerConfig } from './helpers/composer-dom-fixture'
 import { sourceFolderFixture } from '../../../packages/core/test/helpers/space-folder-directory-fixture'
@@ -155,4 +158,45 @@ it('multiple legal Sources remain explicitly selectable and the chosen Runtime s
   expect(current.tabs[f.tabId]?.layout.activeRegionId).toBe('original-region')
   const restored=restoreWorkbenchSpaceSelection(useAppStore.persist.getOptions().partialize!(current).workbenchSpaceSelection)
   expect(restored).toMatchObject({sourceRuntimeId:'other-source-runtime',spaceId:other.reference.spaceId,zoneId:other.zoneId,workspaceId:originalSourceWorkspaceId(other)})
+})
+
+it('nests a Core directory under the configured parent and keeps its actions when both use the same tree', async () => {
+  const f = await source()
+  const parent = { id: 'parent', kind: 'folder' as const, name: 'Parent', path: f.root, hostId: 'local' }
+  const child = { id: f.saved.workspaceId, kind: 'folder' as const, name: 'Child', path: f.directory, hostId: 'local' }
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [parent] } })
+  await dom.render(<WorkspaceSidebar />)
+  const rows = () => [...dom.container.querySelectorAll<HTMLButtonElement>('[data-folder-host="local"] .project-rail-row')]
+  const depths = () => rows().map(row => row.style.getPropertyValue('--rail-depth'))
+  expect(depths()).toEqual(['1', '2'])
+  expect(rows()[1]!.dataset.spaceParent).toBe(rows()[0]!.dataset.spaceNav)
+  await dom.click('[aria-label="Collapse Parent"]')
+  expect(rows()).toHaveLength(1)
+  await dom.click('[aria-label="Expand Parent"]')
+  const row = rows()[1]!
+  await act(async () => { row.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true })) })
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent))
+    .toEqual(expect.arrayContaining(['Group across devices...', 'Remove from Project Rail']))
+  await act(async () => useAppStore.setState({ config: { ...composerConfig, workspaces: [parent, child] } }))
+  expect(depths()).toEqual(['1', '2'])
+})
+
+it('preserves the original worktree facts when opening an existing directory from Files', async () => {
+  const f = await sourceFolderFixture(cleanup)
+  const config = JSON.parse(await readFile(f.configurationPath, 'utf8'))
+  const worktree = { id: 'real-worktree', hostId: 'local', name: 'Review', path: f.directory, repoPath: f.root, branch: 'review', kind: 'worktree' }
+  await writeFile(f.configurationPath, JSON.stringify({ ...config, workspaces: [worktree] }))
+  const runtimeId = f.source.runtimeId, hostId = 'source-wire'
+  const observed = await f.rpc.call('space.folder.inspect', { runtimeId, path: f.directory })
+  const saved = await f.rpc.call('space.folder.register', { runtimeId, directory: observed.resource! })
+  const snapshot = await readSpaceSnapshot(f.rpc, saved.reference)
+  const folder = originalFolderSpaces(hostId, runtimeId, { spaces: [snapshot.scope.space!], bindings: snapshot.scope.bindings, zones: snapshot.scope.zones })[0]!
+  const key = spaceMountKey(saved.reference)
+  useAppStore.setState({ mountedSpaceInputs: { [key]: { ...folder, drafts: {} } } })
+  vi.spyOn(api.sourceFiles, 'resolve').mockImplementation(async (_, selection) =>
+    resolveSourceFiles(f.rpc, { hostId, expectedRuntimeId: runtimeId }, selection))
+  await openSourceDirectoryProject({ id: 'parent', path: f.root, hostId, name: 'Parent', kind: 'folder' },
+    { hostId, expectedRuntimeId: runtimeId }, f.directory, 'selected-folder', () => true)
+  expect(folder.resource).toMatchObject({ kind: 'worktree', branch: 'review', repoPath: f.root })
+  expect(mountedSpaceInput(useAppStore.getState().mountedSpaceInputs, key)?.resource).toEqual(folder.resource)
 })
