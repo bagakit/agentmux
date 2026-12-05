@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { Editor } from '@tiptap/core'
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseAgentMuxControlReceipt, type AgentMuxControlRequest, type AgentSessionHistoryItem } from '@agentmux/core'
@@ -7,6 +8,7 @@ import { observeNotebookLibraryContent, parseNotebookGraph, readRecallCard, reca
 import { fileUploadRevision } from '@agentmux/core/files'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import * as noteDocument from '@agentmux/client-ui/note/note-document'
 import { newNoteDocument, readNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { noteKnowledge } from '@agentmux/client-ui/note/note-knowledge'
 import { NotebookObservationOwner } from '../../host/src/notebook-observation-owner'
@@ -156,7 +158,7 @@ afterEach(async () => {
 })
 
 it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected original message to today’s Daily from %s', async surface => {
-  const originalText = 'An idea to keep.\n\nThese supporting details belong to the same record.'
+  const originalText = '**An idea** to keep.\n\nThese supporting details belong to the same record.'
   const conversation = originalConversation([{ kind: 'text', text: originalText }])
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
   vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(conversation.client.releaseConversationView)
@@ -224,6 +226,7 @@ it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected o
   if (note.status !== 'valid') throw new Error('Expected the saved Daily Markdown')
   expect(recallCardBlocks(note.note.content)).toMatchObject([{ card: { id: points[0]!.id, reference: card.reference } }])
   expect(files.get(daily.path)).toContain('These supporting details belong to the same record.')
+  expect(recallCardBlocks(note.note.content)[0]?.body?.[0]?.content?.[0]).toMatchObject({ text: 'An idea', marks: [{ type: 'bold' }] })
   expect(files.get(daily.path)).not.toContain('Unselected neighbour.')
   expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(1)
   await act(async () => bookmark.click())
@@ -414,7 +417,7 @@ it('saves the exact message text inside the card in one original write and displ
 })
 
 it('writes structured Reading Point Markdown and preserves source identity when the plain title is edited', async () => {
-  const exactText = '## Decision\n\n- Keep the original.\n  - Preserve the exact route.\n\n```text\nLiteral code text.\n```'
+  const exactText = '## Decision\n\n**Compare** [the docs](https://example.org/guide) with `draft`.\n\n- Keep the original.\n  - Preserve the exact route.\n\n```text\nLiteral code text.\n```'
   const conversation = originalConversation([{ kind: 'text', text: exactText }])
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
   vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(conversation.client.releaseConversationView)
@@ -437,11 +440,73 @@ it('writes structured Reading Point Markdown and preserves source identity when 
   if (parsed.status !== 'valid') throw new Error(parsed.message)
   const [occurrence] = recallCardBlocks(parsed.note.content)
   expect(occurrence).toMatchObject({ blockId: saved.blockId, card: { ...card, title: 'Routing decision · revised' } })
-  expect(occurrence!.body?.map(block => block.type)).toEqual(['heading', 'bulletList', 'codeBlock'])
-  expect(occurrence!.body?.[2]?.content?.[0]?.text).toBe('Literal code text.')
+  expect(occurrence!.body?.map(block => block.type)).toEqual(['heading', 'paragraph', 'bulletList', 'codeBlock'])
+  expect(occurrence!.body?.[1]?.content?.find(node => node.text === 'the docs')?.marks?.[0]?.attrs?.href).toBe('https://example.org/guide')
+  expect(occurrence!.body?.[3]?.content?.[0]?.text).toBe('Literal code text.')
   const observed = await originalObservation.graph(catalog, {})
   expect(observed.observations[0]).toMatchObject({ status: 'read', blockIds: ['source-block', saved.blockId] })
   expect(observed.recallCards).toEqual([{ source: { noteId: saved.page.noteId, blockId: saved.blockId }, card: occurrence!.card }])
+})
+
+it('does not reparse unchanged card bodies on unrelated edits and converts at the current position', async () => {
+  const parse = vi.spyOn(noteDocument, 'noteBlocksFromMessageMarkdown')
+  const note = newNoteDocument('Introduction', 'selected-note', 'intro')
+  for (let i = 0; i < 20; i++) {
+    note.content.content!.push(recallCardNoteBlock({ ...card, id: 'point-' + i }, 'card-' + i, [
+      { type: 'paragraph', content: [{ type: 'text', text: '**Item ' + i + '**' }] }
+    ]))
+  }
+  const content = serializeNoteDocument(note)
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={vi.fn()} onSave={vi.fn()} onOpen={vi.fn()} />)
+  const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
+  const last = container!.querySelectorAll<HTMLButtonElement>('.note-recall-convert')[19]!
+  expect(parse).toHaveBeenCalledTimes(20)
+  await act(async () => { editor.commands.insertContentAt(1, 'Revised ') })
+  expect(parse).toHaveBeenCalledTimes(20)
+  await act(async () => last.click())
+  const cards = container!.querySelectorAll('[data-note-card]')
+  expect(cards[19]?.querySelector('strong')?.textContent).toBe('Item 19')
+  expect(cards[0]?.querySelector('strong')).toBeNull()
+  expect(parse).toHaveBeenCalledTimes(20)
+})
+
+it.each(['paragraph', 'noteRawBlock'])('only converts a literal %s in an editable Thought card on request and lets the reader undo it', async type => {
+  const message = '请**先保存**，用 `Tab` 返回[清单](https://example.org/guide)。\n\n- 核对草稿\n- 返回消息'
+  const literal = type === 'paragraph'
+    ? { type, content: [{ type: 'text', text: '**先保存**，用 `Tab` 返回' }] }
+    : { type, attrs: { format: 'markdown', source: message } }
+  const note = newNoteDocument('Before the card.', 'selected-note', 'intro')
+  note.content.content!.push(recallCardNoteBlock(card, 'original-card', [literal]))
+  note.content.content!.push(recallCardNoteBlock({ ...card, id: 'addressed' }, 'other-card', [
+    { type: 'paragraph', attrs: { blockId: 'keep' }, content: [{ type: 'text', text: '**literal**' }] }
+  ]))
+  const content = serializeNoteDocument(note)
+  const changed = vi.fn()
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={changed} onSave={vi.fn()} onOpen={vi.fn()} />)
+  const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
+  const buttons = () => container!.querySelectorAll<HTMLButtonElement>('.note-recall-convert')
+  expect(buttons()).toHaveLength(1)
+  expect(changed).not.toHaveBeenCalled()
+  await act(async () => buttons()[0]!.click())
+  expect(changed).toHaveBeenCalledTimes(1)
+  expect(buttons()).toHaveLength(0)
+  const updated = readNoteDocument(changed.mock.calls[0]![0])
+  if (updated.status !== 'valid') throw new Error(updated.message)
+  const cards = recallCardBlocks(updated.note.content)
+  expect(cards[0]).toMatchObject({ blockId: 'original-card', card })
+  expect(cards[1]?.body?.[0]?.attrs?.blockId).toBe('keep')
+  const article = container!.querySelector('[data-note-card]')!
+  expect(article.querySelector('strong')?.textContent).toBe('先保存')
+  expect(article.querySelector('code')?.textContent).toBe('Tab')
+  if (type === 'noteRawBlock') {
+    expect(article.querySelectorAll('li')).toHaveLength(2)
+    expect(article.querySelector('a')?.textContent).toBe('清单')
+  }
+  await act(async () => { editor.commands.undo() })
+  expect(buttons()).toHaveLength(1)
+  expect(changed.mock.calls.at(-1)![0]).toBe(content)
 })
 
 it('keeps Note-looking message syntax literal and preserves already saved title-link cards', async () => {
@@ -465,8 +530,9 @@ it('keeps Note-looking message syntax literal and preserves already saved title-
   if (parsed.status !== 'valid') throw new Error(parsed.message)
   const cards = recallCardBlocks(parsed.note.content)
   expect(cards[0]).toMatchObject({ blockId: 'original-card', card: { ...oldCard, title: oldCard.title + ' · more context' } })
-  expect(cards[1]).toMatchObject({ blockId: saved.blockId, body: [{ type: 'paragraph' }] })
-  expect(cards[1]?.body?.[0]?.content?.map(part => part.text).join('')).toBe(exactText)
+  expect(cards[1]).toMatchObject({ blockId: saved.blockId })
+  expect(cards[1]?.body?.map(block => block.type)).toEqual(['heading', 'paragraph', 'paragraph', 'paragraph'])
+  expect(cards[1]?.body?.map(block => block.content?.map(part => part.text).join('')).join('\n\n')).toBe(exactText.slice(3))
   const knowledge = noteKnowledge([{ location: { workspaceId: workspace.id, path },
     document: { path, content: markdown, revision: revision(markdown) } }])
   expect(knowledge.references).toEqual([])
