@@ -194,13 +194,14 @@ Browser 工具栏的显隐在原 Browser 工作面的[工具栏偏好](../apps/d
 | --- | --- | --- | --- |
 | My Profile | 本人称呼、头像、协作背景；是否分享给新 Agent。头像为界面资料，分享开关不代表访问隔离。 | `amux settings inspect profile`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/profile.tsx)、[字段](../apps/host/src/context/human/profile.ts)、[Main](../apps/desktop/src/main/settings/modules/profile.ts) |
 | Sources | 本人按账号和会话管理采集开关与保留方式。按页采集、补采日期范围、续页、恢复或停止补采。筛选本地历史并点读一条记录。无需 Mote。 | `amux context sources`、`amux context source`、`amux context collect`、`amux context history`、`amux context item`。[用法](../packages/core/guides/modules/context.md#manage-personal-sources-as-the-local-user) | [设置](../apps/desktop/src/renderer/src/components/settings/context/HumanSourcesPane.tsx)、[个人采集](../apps/host/src/context/human/index.ts) |
-| Access & Permissions | 按伙伴、账号和会话授权元数据、文本预览或完整内容，可限定本地历史范围。核对原消息与目的地，分别允许披露、批准单条代发或查询回执。撤销原关系和未用批准。 | `amux context subscribe`、`amux context revoke`、`amux context events`、`amux context read`、`amux context disclose`、`amux context approve`、`amux context inspect` | [设置](../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx)、[授权与回执](../apps/host/src/context/amux/index.ts) |
+| Sharing overview | 按来源查看各 Mote 的授权、订阅接收、采集与留存、唤醒规则及最近执行。可暂停、恢复或撤销单项授权，定位原 Home 的订阅、规则和权限。 | `amux context sharing`、`amux context delivery`、`amux context revoke` | [总览](../apps/desktop/src/renderer/src/components/settings/context/ContextSharingPane.tsx) |
+| Access & Permissions | 从已有来源选择，或验证账号后浏览会话。新授权默认暂停接收，可同时开启。按伙伴、账号和会话授权元数据、文本预览或完整内容，可限定本地历史范围。核对原消息与目的地，分别允许披露、批准单条代发或查询回执。撤销原关系和未用批准。 | `amux context subscribe`、`amux context revoke`、`amux context events`、`amux context read`、`amux context disclose`、`amux context approve`、`amux context inspect` | [设置](../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx)、[授权与回执](../apps/host/src/context/amux/index.ts) |
 
 ## Mote Context
 
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
-| Subscriptions | 查看指定 Mote 的授权范围和已阅位置。实时订阅支持按页同步和重开失败的时间窗。仅共享指定历史的订阅不向平台采集。 | `amux context ls`、`amux context sync` | [订阅视图](../apps/desktop/src/renderer/src/components/settings/modules/context.tsx)、[Mote 心跳](../apps/host/src/context/mote/index.ts) |
+| Subscriptions | 逐条开启或暂停接收。暂停后停止该授权的读取、订阅采集与触发，保留已投递工作和其他授权。查看指定 Mote 的授权范围和已阅位置。实时订阅支持按页同步和重开失败的时间窗。仅共享指定历史的订阅不向平台采集。 | `amux context ls`、`amux context delivery`、`amux context sync` | [订阅视图](../apps/desktop/src/renderer/src/components/settings/modules/context.tsx)、[Mote 心跳](../apps/host/src/context/mote/index.ts) |
 
 ## Mods
 
