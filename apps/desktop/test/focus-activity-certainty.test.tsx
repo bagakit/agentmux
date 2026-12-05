@@ -34,7 +34,7 @@ afterEach(async () => {
   await act(async () => root.unmount()); node.remove(); useAppStore.setState(initial, true)
   await Promise.all(opened.splice(0).map(item => item.close())); vi.restoreAllMocks()
 })
-async function open(id: string, provider: 'claude' | 'grok' | 'traex' = 'claude', workspacePath?: string) {
+async function open(id: string, provider: Parameters<typeof activityCertaintyClient>[1] = 'codex', workspacePath?: string) {
   const h = await activityCertaintyClient(id, provider, workspacePath ? { workspacePath } : {}); opened.push(h); return h
 }
 function present(status: AgentMuxAgentRuntimeStatus): Extract<SessionSnapshot, { kind: 'agent' }> {
@@ -99,7 +99,7 @@ it('mixed confirmed Idle and unknown share one original group but retain separat
   expect(node.querySelectorAll('.focus-context-group')).toHaveLength(1)
 })
 it('confirmed working remains Working while an observation-unsupported Provider stays distinct and usable', async () => {
-  const working = await open('working-ui'), unsupported = await open('unsupported-ui', 'traex', working.directory)
+  const working = await open('working-ui', 'claude'), unsupported = await open('unsupported-ui', 'traex', working.directory)
   await working.hook('UserPromptSubmit', 'ui-current-working', { session_id: 'primary' })
   await mount([await working.client.statusAgent('working-ui'), await unsupported.client.statusAgent('unsupported-ui')])
   expect(row('working-ui').dataset.bucket).toBe('working'); expect(row('working-ui').dataset.activity).toBe('active')
@@ -108,7 +108,7 @@ it('confirmed working remains Working while an observation-unsupported Provider 
   expect(row('unsupported-ui').disabled).toBe(false)
 })
 it('same-state accepted fresh confirmation updates the original cached unknown context to Working', async () => {
-  const h = await open('fresh-confirmation')
+  const h = await open('fresh-confirmation', 'claude')
   vi.mocked(Date.now).mockReturnValue(NOW - 25 * 60_000)
   await h.hook('UserPromptSubmit', 'initial-work-observation', { session_id: 'primary' })
   vi.mocked(Date.now).mockReturnValue(NOW)
@@ -126,7 +126,7 @@ it('same-state accepted fresh confirmation updates the original cached unknown c
   expect(useAppStore.getState().sessions[0]!.control.run).toEqual(stale.session.run)
 })
 it('same active confirmation preserves the existing context reference, while capability replacement changes the meaning', async () => {
-  const h = await open('stable-current')
+  const h = await open('stable-current', 'claude')
   vi.mocked(Date.now).mockReturnValue(NOW - 1); await h.hook('UserPromptSubmit', 'current-one', { session_id: 'primary' })
   vi.mocked(Date.now).mockReturnValue(NOW)
   const session = present(await h.client.statusAgent('stable-current'))
