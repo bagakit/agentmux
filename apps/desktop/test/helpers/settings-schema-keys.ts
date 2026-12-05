@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import ts from 'typescript'
 import { expect } from 'vitest'
+import { PERFORMANCE_STATUS_METRICS } from '../../src/shared/toolkit-preferences.js'
 
 /** Reverse the actual durable schema; an added ordinary field must acquire real CLI support. */
 export async function scalarSettingsSchemaKeys(sourceFile: string | URL = new URL('../../src/main/config-store.ts', import.meta.url), mapLevels: 2 | 3 | 4 = 3): Promise<string[]> {
@@ -13,6 +14,16 @@ export async function scalarSettingsSchemaKeys(sourceFile: string | URL = new UR
     }
   })
   function leaves(expression: ts.Expression, prefix: string): string[] {
+    // This finite shape is generated from the metric catalog. The owner fixture
+    // validates its actual durable fields independently of the CLI registry.
+    if (prefix === 'toolkit.performance.statusMetrics')
+      return PERFORMANCE_STATUS_METRICS.map(({ id }) => `${prefix}.${id}`)
+    // Opaque persisted values with one editable public setting. The schema accepts
+    // historical payloads; callers still see one setting at the original key.
+    if (['appearance.conversationDetailLevel', 'appearance.conversationShowSendReceipts',
+      'appearance.conversationConfirmedSendReceipt', 'focus.projects', 'focus.zonePresentations',
+      'goals.freshness', 'goals.loop'].includes(prefix)) return [prefix]
+    if (prefix === 'goalsCommonActions') return [`${prefix}.collapsed`]
     if (ts.isIdentifier(expression)) {
       const definition = declarations.get(expression.text)
       expect(definition, `schema declaration ${expression.text}`).toBeDefined()
@@ -52,5 +63,8 @@ export async function scalarSettingsSchemaKeys(sourceFile: string | URL = new UR
   expect(root).toBeDefined()
   const found = leaves(root!, '')
   expect(found.length).toBeGreaterThan(0)
-  return found
+  // Selecting a reviewer changes all three address components in one operation.
+  const address = ['Host', 'Runtime', 'Session'].map(part => `goals.workflow.reviewer${part}Id`)
+  expect(found).toEqual(expect.arrayContaining(address))
+  return [...found.filter(key => !address.includes(key)), 'goals.workflow.reviewer']
 }

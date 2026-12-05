@@ -344,7 +344,8 @@
     "focus-live-order": "apps/desktop/test/focus-stable-routes.test.tsx",
     "focus-reading-withdrawal": "apps/desktop/test/focus-timeline-conversation-records.test.tsx",
     "focus-source-isolation": "apps/desktop/test/focus-timeline-original-source.test.tsx",
-    "focus-project-bar-contrast": "apps/desktop/scripts/capture-focus-collection-layout.mjs"
+    "focus-project-bar-contrast": "apps/desktop/scripts/capture-focus-collection-layout.mjs",
+    "published-settings": "apps/desktop/test/settings-modules-control.test.ts"
   },
   "coverage": {
     "performance": [
@@ -508,7 +509,8 @@
       "focus-history-storage",
       "focus-document-consumer",
       "focus-rename-cost",
-      "focus-source-isolation"
+      "focus-source-isolation",
+      "published-settings"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -788,5 +790,5 @@
       "focus-source-isolation"
     ]
   },
-  "revision": "75ec134cc695fd70701bb49ef8f6871dc2e703a0d6983c2ef0e2512420239209"
+  "revision": "46865bcff084cb13be696010b62367871cb412f1c88f728d612fc3f7357462fa"
 }
