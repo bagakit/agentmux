@@ -1,12 +1,26 @@
-// Shell-style prompt-history for the multiline composer: up/down recall with draft preservation.
-// Pure so the React component that owns the textarea DOM can stay a thin shell — all recall logic
-// lives here and is unit-tested for real. (The component cannot run effects/handlers under node-env
-// vitest; this module can.)
-
+// Shell-style history. Durable drafts and transient navigation have independent owners.
 export type HistoryState = {
   entries: readonly string[] // submitted prompts, oldest -> newest
   cursor: number // index into entries; === entries.length means "on the live draft"
   stash: string | null // the live draft, saved when the user first arrows up off it
+}
+
+export type ComposerHistoryNavigation = Omit<HistoryState, 'entries'> & {
+  sessionId: string
+  entries?: readonly string[]
+  olderBefore?: string | null
+}
+
+// A Mote can keep its authored draft across a Main change. Its history page belongs to one Session.
+export function historyForSession(navigation: ComposerHistoryNavigation | undefined, sessionId: string) {
+  return navigation?.sessionId === sessionId ? navigation : undefined
+}
+
+export function exitComposerHistory(all: Record<string, ComposerHistoryNavigation>, owner: string) {
+  if (!Object.hasOwn(all, owner)) return all
+  const next = { ...all }
+  delete next[owner]
+  return next
 }
 
 export const MAX_COMPOSER_HISTORY_ENTRIES = 100

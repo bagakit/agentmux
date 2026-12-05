@@ -38,7 +38,8 @@ import { composerSubmitMode, SEND_AFTER_REQUEST_ENDS } from '../lib/composer-sub
 import { interactionNativeComposerBinding } from '../lib/interaction-native-composer-binding'
 import {
   caretAtFirstLine,
-  caretAtLastLine
+  caretAtLastLine,
+  historyForSession
 } from '../lib/composer-history'
 import { ComposerResubmitGuard } from '../lib/composer-resubmit-guard'
 import { editedThreadDraftOperation, useAppStore, agentSteerCanCancel, agentSteerCanEdit, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
@@ -311,24 +312,30 @@ export function AgentSessionComposer({
   useObservedConsumerCommit('composer', visible)
   // Without an explicit Agent from the Pane, keep observing the original source or Session discovery.
   const observeTimeline = visible || Boolean(source) || !paneSession
-  const consumerScope = useMemo(() => ({ sessionIds: [...new Set([sessionId, ownerKey])], navigation: false,
-    timeline: observeTimeline, liveSessionDisplay: visible, displayNames: visible }), [sessionId, ownerKey, observeTimeline, visible])
+  const moteDraftKey = moteComposer?.draftKey
+  const draftOwner = moteDraftKey ?? ownerKey
+  // Mote previews are routed by the logical draft owner, independently of the Session draft.
+  const consumerScope = useMemo(() => ({ sessionIds: [...new Set([sessionId, ownerKey, draftOwner])], navigation: false,
+    timeline: observeTimeline, liveSessionDisplay: visible, displayNames: visible }), [sessionId, ownerKey, draftOwner, observeTimeline, visible])
   const insertionRef = useRef<ComposerInsertionHandle>(null)
   useEffect(() => { void reportMessageDeliveryDiagnostics() }, [])
   const feedback = useComposerFeedback(ownerKey)
-  const moteDraftKey = moteComposer?.draftKey
-  const draftOwner = moteDraftKey ?? ownerKey
   // The fixed Host observes the Mote text. A Source only supplies actions and never mirrors that text into a Session.
   const text = useObservedAppStore('composer', visible, consumerScope, state => moteDraftKey ? '' : state.agentComposerDrafts[ownerKey] ?? '')
-  const historyNavigation = useObservedAppStore('composer', visible, consumerScope, state => state.agentComposerHistoryNavigation[draftOwner])
-  const historyPhase = historyNavigation ? historyNavigation.entries && historyNavigation.cursor < historyNavigation.entries.length
-    ? 'browsing' as const : 'restored' as const : undefined
+  const historyNavigation = useObservedAppStore('composer', visible, consumerScope, state => historyForSession(state.agentComposerHistoryNavigation[draftOwner], ownerKey))
+  const preview = historyNavigation?.entries?.[historyNavigation.cursor]
   const setAgentComposerDraft = useAppStore.getState().setAgentComposerDraft
   function readDraft() {
+    const state = useAppStore.getState()
+    const navigation = historyForSession(state.agentComposerHistoryNavigation[draftOwner], ownerKey)
+    const entry = navigation?.entries?.[navigation.cursor]
+    // A recalled message borrows neither the draft's delivery identity nor its task reference.
+    if (entry !== undefined) return { preview: true, text: entry, record: undefined }
     const record = moteDraftKey ? useLauncherState.getState().drafts[moteDraftKey] : undefined
-    return { record, text: moteDraftKey ? record?.prompt ?? '' : useAppStore.getState().agentComposerDrafts[ownerKey] ?? '' }
+    return { preview: false, record, text: moteDraftKey ? record?.prompt ?? '' : state.agentComposerDrafts[ownerKey] ?? '' }
   }
   function clearDraft(original: ReturnType<typeof readDraft>) {
+    if (original.preview) return
     if (moteDraftKey) {
       if (useLauncherState.getState().drafts[moteDraftKey] === original.record)
         useAppStore.getState().setAgentComposerDraft(ownerKey, '', moteDraftKey)
@@ -499,7 +506,7 @@ export function AgentSessionComposer({
 
   function rememberSubmitted(value: string) {
     lastSubmitBySession.record(ownerKey, value)
-    useAppStore.getState().recordAgentComposerHistory(ownerKey, value)
+    useAppStore.getState().recordAgentComposerHistory(ownerKey, value, draftOwner)
   }
 
   function submit(): void {
@@ -537,7 +544,7 @@ export function AgentSessionComposer({
   function historyRecall(direction: 'older' | 'newer', draft: string, caret: number): string | null {
     if (!inputHistory.canFill) return null
     const state = useAppStore.getState()
-    const navigation = state.agentComposerHistoryNavigation[draftOwner]
+    const navigation = historyForSession(state.agentComposerHistoryNavigation[draftOwner], ownerKey)
     const browsing = navigation?.entries && navigation.cursor < navigation.entries.length
     if (direction === 'newer') {
       inputHistory.cancelRecall()
@@ -560,7 +567,7 @@ export function AgentSessionComposer({
             if (next.agentComposerDrafts[ownerKey] !== previous.agentComposerDrafts[ownerKey]) cancel()
           }), entries => {
         const current = useAppStore.getState()
-        if (current.agentComposerHistoryNavigation[draftOwner] !== navigation ||
+        if (historyForSession(current.agentComposerHistoryNavigation[draftOwner], ownerKey) !== navigation ||
             current.agentComposerHistory[ownerKey] !== local || readDraft().text !== draft) return
         current.recallAgentComposerHistory(ownerKey, direction, draft, entries, moteDraftKey)
       })
@@ -796,14 +803,8 @@ export function AgentSessionComposer({
         submitHint: 'Cmd/Ctrl+Enter sends to the terminal. Enter queues in AgentMux.'
       } : {})}
       onHistoryRecall={historyRecall}
-      onHistoryDraftChange={(previous, next) => {
-        const navigation = useAppStore.getState().agentComposerHistoryNavigation
-        const original = navigation[draftOwner]
-        if (original?.stash !== previous) return false
-        useAppStore.setState({ agentComposerHistoryNavigation: { ...navigation, [draftOwner]: { ...original, stash: next } } })
-        return true
-      }}
-      {...(historyPhase ? { historyNavigation: historyPhase } : {})}
+      onHistoryDraftChange={(previous, next) => useAppStore.getState().updateBrowsingDraft(ownerKey, previous, next, moteDraftKey)}
+      {...(historyNavigation ? { historyNavigation: preview === undefined ? 'restored' as const : { preview } } : {})}
       onChange={(value) => setAgentComposerDraft(ownerKey, value, moteDraftKey)}
       // Core’s interrupt operation remains available independently of draft submission and pending requests.
       {...(submitMode.workingTurn ? { onInterrupt: () => { void (source ? interrupt(ownerKey, source.target) : interrupt(ownerKey)) } } : {})}
@@ -833,7 +834,7 @@ export function AgentSessionComposer({
         session.processState === 'running' && session.status.state !== 'disconnected'
         ? { postureTool: <PosturePicker control={postureControl} disabled={!submitMode.canType}
             onSet={modeId => { void setPosture(session.control, postureChoice(session.providerId, postureControl, modeId)).catch(() => {}) }} /> } : {})}
-      {...((moteDraftKey || text.trim()) && (requestPending || submitMode.workingTurn) ? {
+      {...((moteDraftKey || (preview ?? text).trim()) && (requestPending || submitMode.workingTurn) ? {
         onQueue: queue,
         ...(!requestPending || nativeQueuePending ? { enterActionLabel: 'Queue for later' } : {})
       } : {})}

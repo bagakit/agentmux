@@ -129,7 +129,7 @@ import type { AgentMuxPendingMessage } from '@agentmux/core/control'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 import { startDeliveryAttempt, type DeliveryAttemptSeed } from '@agentmux/client-ui/delivery-diagnostics'
 import { recordMessageDeliveryFailure } from './lib/message-delivery-diagnostics'
-import { recordHistory, navigateHistory, restoreComposerHistory, type HistoryState } from './lib/composer-history'
+import { recordHistory, navigateHistory, restoreComposerHistory, historyForSession, exitComposerHistory, type ComposerHistoryNavigation } from './lib/composer-history'
 import { rendererPerformance, rendererSessionEventSource } from './lib/renderer-performance'
 import { runServiceProjection } from './lib/run-service-projection'
 import type { ConversationItemRef } from '@agentmux/core/conversation'
@@ -1535,7 +1535,7 @@ export type AppState = GitReadingActions & {
   capsuleQuestionEditors: Record<string, CapsuleQuestionEditor>
   browserOpinionDrafts: Record<string, BrowserOpinionDraft>
   agentComposerHistory: Record<string, readonly string[]>
-  agentComposerHistoryNavigation: Record<string, Omit<HistoryState, 'entries'> & { entries?: readonly string[]; olderBefore?: string | null }>
+  agentComposerHistoryNavigation: Record<string, ComposerHistoryNavigation>
   /** Launcher producer context shares the draft's durable Region owner; editing only changes body. */
   agentComposerNotes: Record<string, string>
   agentSteerInFlight: Record<string, string>
@@ -2113,7 +2113,8 @@ export type AppState = GitReadingActions & {
   addBrowserAnnotation(annotation: BrowserAnnotation): void
   deleteBrowserAnnotation(browserId: string, annotationId: string): void
   clearBrowserAnnotations(browserId: string): void
-  recordAgentComposerHistory(sessionId: string, text: string): void
+  recordAgentComposerHistory(sessionId: string, text: string, draftOwner?: string): void
+  updateBrowsingDraft(sessionId: string, previous: string, next: string, moteDraftKey?: string): boolean
   recallAgentComposerHistory(sessionId: string, direction: 'older' | 'newer', draft: string, entries?: readonly string[], moteDraftKey?: string, olderBefore?: string | null): string | null
   setAgentComposerDraft(sessionId: string | null, text: string, moteDraftKey?: string): void
   /**
@@ -15036,7 +15037,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return { browserAnnotationsByBrowserId }
     })
   },
-  recordAgentComposerHistory(sessionId, text) {
+  recordAgentComposerHistory(sessionId, text, draftOwner = sessionId) {
     if (!text.trim()) return
     set(state => {
       const entries = state.agentComposerHistory[sessionId] ?? []
@@ -15044,13 +15045,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return {
         agentComposerHistory: { ...state.agentComposerHistory, [sessionId]: next.entries },
         agentComposerHistoryNavigation: { ...state.agentComposerHistoryNavigation,
-          [sessionId]: { cursor: next.cursor, stash: next.stash } }
+          [draftOwner]: { sessionId, cursor: next.cursor, stash: next.stash } }
       }
     })
   },
   recallAgentComposerHistory(sessionId, direction, draft, candidates, moteDraftKey, olderBefore) {
     const owner = moteDraftKey ?? sessionId
-    const state = get(), navigation = state.agentComposerHistoryNavigation[owner]
+    const state = get(), navigation = historyForSession(state.agentComposerHistoryNavigation[owner], sessionId)
     const browsing = navigation?.entries && navigation.cursor < navigation.entries.length
     // Extend the frozen snapshot only on a requested step beyond its oldest known record.
     const prefix = browsing && navigation.olderBefore !== undefined && direction === 'older' && navigation.cursor === 0
@@ -15063,12 +15064,25 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const result = navigateHistory({ entries, cursor,
       stash: browsing ? navigation.stash : null }, direction, draft)
     if (!result) return null
-    if (moteDraftKey) useLauncherState.getState().setDraft(moteDraftKey, 'prompt', result.value)
-    setAuthoredWorkbench({ ...(!moteDraftKey ? { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, result.value) } : {}),
-      agentComposerHistoryNavigation: { ...state.agentComposerHistoryNavigation,
-        [owner]: { cursor: result.state.cursor, stash: result.state.stash,
-          ...(result.state.cursor < entries.length ? { entries, ...(olderBefore !== undefined ? { olderBefore } : {}) } : {}) } } })
+    // Only navigation is transient. Never publish a preview as an authored draft.
+    set({ agentComposerHistoryNavigation: { ...state.agentComposerHistoryNavigation,
+      [owner]: { sessionId, cursor: result.state.cursor, stash: result.state.stash,
+        ...(result.state.cursor < entries.length ? { entries, ...(olderBefore !== undefined ? { olderBefore } : {}) } : {}) } } })
     return result.value
+  },
+  updateBrowsingDraft(sessionId, previous, next, moteDraftKey) {
+    const owner = moteDraftKey ?? sessionId
+    const state = get(), navigation = historyForSession(state.agentComposerHistoryNavigation[owner], sessionId)
+    const draft = moteDraftKey ? useLauncherState.getState().drafts[owner]?.prompt : state.agentComposerDrafts[owner]
+    if (navigation?.stash !== previous || (draft ?? '') !== previous) return false
+    const agentComposerHistoryNavigation = { ...state.agentComposerHistoryNavigation, [owner]: { ...navigation, stash: next } }
+    if (moteDraftKey) {
+      useLauncherState.getState().setDraft(owner, 'prompt', next)
+      set({ agentComposerHistoryNavigation })
+    } else {
+      setAuthoredWorkbench({ agentComposerHistoryNavigation, agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, owner, next) })
+    }
+    return true
   },
   setAgentComposerDraft(sessionId, text, moteDraftKey) {
     const state = get()
@@ -15089,11 +15103,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (text.trim() && edited?.prompt === text && previous !== text) editedThreadDrafts.set(edited, null)
       if (!state.agentComposerHistoryNavigation[owner]) return
     }
-    let navigation = state.agentComposerHistoryNavigation
-    if (Object.hasOwn(navigation, owner)) {
-      navigation = { ...navigation }
-      delete navigation[owner]
-    }
+    const navigation = exitComposerHistory(state.agentComposerHistoryNavigation, owner)
     const notes = clearFocusReference ? editComposerDraft(state.agentComposerNotes, owner, null) : state.agentComposerNotes
     setAuthoredWorkbench({ ...(!moteDraftKey ? { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, owner, text) } : {}),
       agentComposerNotes: notes, agentComposerHistoryNavigation: navigation })
@@ -15313,7 +15323,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   clearAgentComposerDraftIfUnchanged(sessionId, expectedText) {
     setAuthoredWorkbench((state) => {
       if ((state.agentComposerDrafts[sessionId] ?? '') !== expectedText) return state
-      return { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, null) }
+      return { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, null),
+        agentComposerHistoryNavigation: exitComposerHistory(state.agentComposerHistoryNavigation, sessionId) }
     })
   },
   enqueueAgentSteer(sessionId, text, onRejected, operationId, origin, agentMuxNote, options) {
@@ -15350,6 +15361,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const move = { operationId, sessionId, runId: expectedRunId, text: expectedText, body: restoreComposerInput(original.text, original.inputImages) }
     if (moteDraftKey && !original.archived) {
       if (!useLauncherState.getState().retainQueuedInputInDraft(moteDraftKey, move)) throw new Error('The original queued input remains available. Saving its destination draft is unconfirmed.')
+      const navigation = get().agentComposerHistoryNavigation
+      if (navigation[moteDraftKey]) set({ agentComposerHistoryNavigation: exitComposerHistory(navigation, moteDraftKey) })
       // The destination owns this body before its original queue can archive it. The exact OP receipt makes a lost ACK retry idempotent.
       await checkpointLauncherState()
     }
@@ -15358,7 +15371,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (entry.archived) return state
       const draft = moteDraftKey ? useLauncherState.getState().drafts[moteDraftKey]?.prompt ?? '' : state.agentComposerDrafts[sessionId] ?? ''
       return {
-        ...(!moteDraftKey ? { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, `${draft}${draft ? '\n\n' : ''}${restoreComposerInput(entry.text, entry.inputImages)}`) } : {}),
+        ...(!moteDraftKey ? { agentComposerHistoryNavigation: exitComposerHistory(state.agentComposerHistoryNavigation, sessionId),
+          agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, `${draft}${draft ? '\n\n' : ''}${restoreComposerInput(entry.text, entry.inputImages)}`) } : {}),
         agentSteerQueues: { ...state.agentSteerQueues, [sessionId]: state.agentSteerQueues[sessionId]!.map(item => item === entry ? { ...item, archived: true as const, movedToDraft: true as const } : item) }
       }
     })

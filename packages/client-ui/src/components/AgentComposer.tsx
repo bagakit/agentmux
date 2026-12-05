@@ -37,9 +37,8 @@ export type AgentComposerProps = ComposerCompletionProps & {
   feedback?: ReactNode
   postureTool?: ReactNode
   configurationTool?: ReactNode
-  // The adapter atomically updates its draft and navigation. Non-null means handled; the shell
-  // must not call the ordinary edit callback again, which would exit that navigation.
-  historyNavigation?: 'browsing' | 'restored'
+  // Browsing overlays the draft. Only an editor change adopts the preview as new content.
+  historyNavigation?: { preview: string } | 'restored'
   onHistoryDraftChange?: import('./InlineComposer.js').InlineComposerProps['onHistoryDraftChange']
   onHistoryRecall?: (direction: 'older' | 'newer', draft: string, caret: number) => string | null
   onChange(value: string): void
@@ -60,7 +59,7 @@ export function AgentComposer({
   onCompositionActivity,
   onSelectionChange,
   active = true,
-  value,
+  value: draft,
   hasPendingContent = false,
   readPastedImage,
   disabled,
@@ -101,6 +100,7 @@ export function AgentComposer({
   onHistoryDraftChange,
   promptKeywords = []
 }: AgentComposerProps) {
+  const value = typeof historyNavigation === 'object' ? historyNavigation.preview : draft
   const hasContent = Boolean(value.trim()) || hasPendingContent
   const canSubmit = !disabled && !preparingImage && !!onSubmit && hasContent
   const sendLabel = submitLabel ?? 'Send'
@@ -111,6 +111,7 @@ export function AgentComposer({
     <SemanticIcon name="conversation.interrupt-turn" size={16} aria-hidden="true" />
   </button> : null
   const sendButton = !onInterrupt || hasContent ? <button type="button" className="composer-send"
+    onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault() }}
     disabled={!canSubmit} onClick={onSubmit} aria-label={sendLabel} title={submitLabel ?? (onInterrupt ? 'Send now' : sendLabel)}>
     <SemanticIcon name="conversation.send-draft" size={16} aria-hidden="true" />
   </button> : null
@@ -140,7 +141,7 @@ export function AgentComposer({
         {...(insertionRef ? { insertionRef } : {})}
         disabled={disabled}
         value={value}
-        {...(historyNavigation ? { historyNavigation } : {})}
+        {...(historyNavigation ? { historyNavigation: historyNavigation === 'restored' ? 'restored' as const : 'browsing' as const } : {})}
         {...(onHistoryDraftChange ? { onHistoryDraftChange } : {})}
         onValueChange={onChange}
         {...(onCompositionActivity ? { onCompositionActivity } : {})}
@@ -170,7 +171,9 @@ export function AgentComposer({
           // Bare Enter follows the parent's queue intent, including a pending interaction. Stop is
           // a separate action and must not decide whether a waiting/blocked Agent can retain a draft.
           // Cmd/Ctrl+Enter follows immediate submission when available; Shift+Enter and IME stay editing.
-          if (preparingImage && (shortcut === 'message-tool.send' || shortcut === 'message-tool.send-immediately')) {
+          if (shortcut !== 'message-tool.send' && shortcut !== 'message-tool.send-immediately') return
+          // A held Enter must never submit the draft restored after the first keypress.
+          if (event.repeat || preparingImage) {
             event.preventDefault()
             return
           }
@@ -179,7 +182,7 @@ export function AgentComposer({
             onQueue()
             return
           }
-          if ((shortcut === 'message-tool.send' || shortcut === 'message-tool.send-immediately') && canSubmit) {
+          if (canSubmit) {
             event.preventDefault()
             onSubmit?.()
           }
