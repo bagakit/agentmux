@@ -137,14 +137,20 @@
 .focus-project-lanes__row[data-focus-source='mote'] { background: color-mix(in srgb, var(--purple) 5%, transparent); }
 .focus-project-lanes__row[data-focus-source='survey'] { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
 .focus-project-lanes__source { flex: none; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-micro); color: var(--text-3); }
-.focus-project-lanes__title { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; }
+.focus-project-lanes__title {
+  display: flex; align-items: center; flex-wrap: wrap; min-width: 0;
+  background: color-mix(in srgb, var(--text) 11%, transparent);
+  border-bottom: 1px solid var(--line);
+  --text-3: var(--text-2);
+}
+.focus-project-lanes__title .focus-project-lanes__label strong { color: var(--text); font-weight: 600; }
 .focus-project-lanes__title > .focus-project-lanes__heading { flex: 1 1 180px; }
 .focus-project-lanes__status-rail { display: flex; align-items: center; flex: none; margin: 0 var(--sp-1) 0 auto; }
 .focus-project-lanes__status-rail > .focus-context-group__header { justify-content: center; width: 24px; padding: 0; color: var(--text-3); }
 .focus-project-lanes__status-rail > [data-visible-state='true'] { width: auto; padding: 0 var(--sp-2); }
 .focus-project-lanes__heading { display: flex; align-items: center; flex-wrap: wrap; min-height: 26px; min-width: 0; gap: 2px var(--sp-2); padding: 2px var(--sp-2); }
-.focus-project-lanes__row[data-focus-current='true'] .focus-project-lanes__heading { background: color-mix(in srgb, var(--text) 6%, transparent); box-shadow: inset 2px 0 var(--text-2); }
-.focus-project-lanes__row[data-focus-current='true'] .focus-project-lanes__label strong { color: var(--text); font-weight: 600; }
+.focus-project-lanes__row[data-focus-current='true'] .focus-project-lanes__title { box-shadow: inset 3px 0 var(--text-2); }
+.focus-project-lanes__row[data-focus-current='true'] .focus-project-lanes__title .focus-project-lanes__label strong { font-weight: 700; }
 .focus-project-lanes__axis { display: inline-flex; align-items: center; flex: 0 1 auto; max-width: 100%; gap: 4px; min-width: 0; padding: 2px 0; border: 0; background: transparent; color: var(--text-2); text-align: left; cursor: pointer; }
 .focus-project-lanes__label { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
 .focus-project-lanes__label strong { overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-micro); white-space: nowrap; font-weight: 500; }
@@ -661,7 +667,6 @@ div.agent-former-names, .agent-former-names > summary { display: flex; align-ite
 .focus-project-frame > .focus-project-lanes__row { background: transparent; border-top: 0; }
 .focus-project-frame__heading { flex: 1; min-width: 0; }
 .focus-project-frame__title { display: flex; flex: 1; min-width: 0; }
-.focus-project-frame .focus-project-lanes__title { border-bottom: 1px solid var(--line-soft); }
 .focus-project-frame .focus-project-lanes__heading:empty { display: none; }
 .focus-project-frame .project-appearance-backdrop { position: absolute; z-index: -1; right: 0; top: 0; width: min(280px, 48%); height: min(280px, 100%); object-fit: contain; object-position: right top; opacity: .07; mask-image: radial-gradient(ellipse at top right, #000 5%, #000b 35%, transparent 78%); pointer-events: none; user-select: none; }
 .focus-project-lanes__rows > [data-project-drop-target='before'] { box-shadow: inset 0 2px var(--blue); }
