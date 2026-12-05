@@ -16,6 +16,7 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 用户身份连接器向 Human Context 提供渠道接口。订阅和代办由 AMUX 授权。行为见[用户上下文与渠道订阅](../design/behavior/motes-and-coordination.md#用户上下文与渠道订阅)，公共类型及校验见 [UserContextPort](../../packages/core/src/context/amux.ts) 和 [UserContextChannel](../../packages/core/src/context/human.ts)，命令与配置见 [amux context --skill](../../packages/core/guides/modules/context.md)。宿主经 `AgentMuxRpcServiceOptions.userContext` 注入原 owner。没有该端口时仅此组操作不可用，不向其他 Host 转发。
 
+- 本机用户可在原 Host 主动调用 `context.account`，只指定用户身份连接器。Host 以当前个人凭据向平台核验账号，仅返回连接器与用户账号 ID。该操作无需 Mote 或订阅，不读会话、不授予权限。Agent 无权调用。后续采集和代操作仍须核对各自订阅的原账号。
 - 本机用户通过 `context.subscribe` 把明确的用户渠道授给一个 Mote。该授权涵盖这一渠道已保留和未来采集的消息。订阅 ID 不可复用到其他目标，撤销后重试原订阅也不能恢复。当前只支持本机用户 `local`。Agent 需要原 Session 凭据、当前 Main 身份、原资源和内部成员事实，并通过原连接器的外部受众检查。原 Bot 绑定和 Profile 分享均不能代替授权。
 - `context.ls` 访问一个 Mote 的有效订阅，`context.profile` 读取原 Profile 的可见文字。Host 将渠道信号及进度写入原会话库同目录的 `user-context.sqlite`，不复制 Profile 配置。渠道以适配器、账号和会话标识，原消息 ID 在渠道内去重。有时间窗的适配器通过 `openWindow` 给出首个游标，Host 在首次请求前保存。每次 `context.sync` 将一页和原生游标一起提交，失败保留上次进度并返回 `issue`。续页失败后，支持重开窗口的渠道可用 `restartWindow: true` 从该窗口首页重读，成功前保留旧游标，重复消息不重复入库，不改变已阅位置。适配器完成账号认证后，在读取会话前通过 Host 复核原订阅。手动同步与 Schedule 共用同一路径。已确认的内部心跳异步启动采集，已冻结的提示保持原样，新的心跳指引按现有采用机制生效。采集可能晚于本轮读取。
 - `context.events` 默认从该订阅的已阅位置列摘要，`context.read` 取同一渠道的详情，`context.review` 以属于原渠道的序号单调推进。初版保存首次观测的消息及附件引用，不下载附件，也不保证回补后续编辑、撤回、未获授权或接口未返回的历史。撤销停止该订阅访问，保留本机记录与原回执。

@@ -14,6 +14,15 @@ For the Mote's Agent identity (Bot), use [connection](connection.md "amux:ref co
 Neither identity grants access to the other.
 Every command here accepts JSON via `--input FILE|-`.
 
+## Verify a user account
+
+<!-- amux:generated command:context.account -->
+
+As the local user, pass `{"adapterId":"feishu"}` to check the Host's current
+credential. The reply contains only the adapter and verified account ID.
+Checking an account reads no chats and grants no access. Each later request
+checks the account again against its own subscription.
+
 ## Subscribe as the local user
 
 Get the original Home target from [Mote presence](../actions/mote-presence.md "amux:ref").
