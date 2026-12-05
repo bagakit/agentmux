@@ -21,10 +21,15 @@ import type { AppConfig } from '../src/shared/contracts'
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
 const dom = composerDOM(), projectKey = JSON.stringify(['local','root']), zoneKey = focusZoneContainerKey('project','local','root')
 const card = (id: string) => dom.container.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${id}"]`)!
-function button(label: string) { const b=document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ?? [...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent===label); expect(b,label).not.toBeNull(); return b! }
+function button(label: string) { const b=document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ?? [...document.querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent===label); expect(b,label).toBeDefined(); return b! }
 async function click(label: string) { await act(async()=>button(label).click()) }
+async function openLayouts(label: string) {
+ const trigger=button('Zone layout · '+label)
+ await act(async()=>trigger.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true})))
+ expect(trigger.getAttribute('aria-expanded')).toBe('true')
+}
 async function mode(presentation: string) {
- const b=document.querySelector<HTMLButtonElement>(`button[data-focus-zone-presentation="${presentation}"]`); expect(b).not.toBeNull(); await act(async()=>b!.click())
+ const b=document.querySelector<HTMLElement>(`[role="menu"] [data-focus-zone-presentation="${presentation}"]`); expect(b).not.toBeNull(); await act(async()=>b!.click())
 }
 function configSave() { return vi.spyOn(api.config,'save').mockImplementation(async(next,expected)=>applyConfigEdit(useAppStore.getState().config!,expected!,next)) }
 async function scene(presentation?: 'cards' | 'sections') {
@@ -47,8 +52,11 @@ it('actual project scan defaults to tags, shares one state rail and switches sec
  expect(frame.querySelectorAll('[data-focus-zone-section]')).toHaveLength(0)
  const a=card('task-a'), b=card('task-b'); expect(a).not.toBeNull(); expect(b).not.toBeNull()
  expect(frame.querySelector('[data-focus-zone-id] button[data-focus-project-scope-control]')).not.toBeNull()
- expect(frame.querySelector('button[data-focus-zone-presentation="cards"]')?.getAttribute('aria-pressed')).toBe('true')
- expect(frame.querySelector('[aria-label="Default Zone layout · Original project"]')?.getAttribute('title')).toContain('Tags')
+ expect(frame.querySelector('button[data-focus-zone-presentation]')).toBeNull()
+ expect(frame.querySelector('button[aria-label="Default Zone layout · Original project"]')).toBeNull()
+ await openLayouts('Tags · Original project')
+ expect(document.querySelector('[role="menu"] [data-focus-zone-presentation="cards"]')?.getAttribute('aria-checked')).toBe('true')
+ expect(document.querySelector('[aria-label="Default Zone layout · Original project"]')?.getAttribute('title')).toContain('Tags')
  await mode('sections')
  expect(frame.dataset.focusZonePresentation).toBe('sections'); expect(frame.querySelector('[data-focus-zone-tags]')).toBeNull()
  expect(frame.querySelectorAll('[data-focus-zone-section]')).toHaveLength(3)
@@ -56,6 +64,7 @@ it('actual project scan defaults to tags, shares one state rail and switches sec
  expect(useAppStore.getState().config?.focus?.zonePresentations).toEqual([{key:zoneKey,presentation:'sections'}])
  expect(useAppStore.getState().config?.focus?.projects).toEqual(original.config?.focus?.projects)
  for(const key of ['sessions','tabs','layouts','agentFocus','agentComposerDrafts'] as const)expect(useAppStore.getState()[key]).toBe(original[key])
+ await openLayouts('Sections · Original project')
  await mode('cards')
  expect(frame.dataset.focusZonePresentation).toBe('cards'); expect(card('task-a')).toBe(a)
 })
@@ -76,16 +85,20 @@ it('an unconfigured Collection uses sections and its original preferences presen
  expect(frame.dataset.focusZonePresentation).toBe('sections')
  expect(frame.querySelectorAll('[data-focus-topic-section]')).toHaveLength(2)
  expect(frame.querySelector('[data-focus-zone-footer]')).toBeNull()
- expect(frame.querySelector('button[data-focus-zone-presentation="sections"]')?.getAttribute('aria-pressed')).toBe('true')
- expect(frame.querySelector('[aria-label="Default Zone layout · Research"]')?.getAttribute('title')).toContain('Sections')
+ await click('Collection preferences · Research')
+ expect(document.querySelector('[data-focus-project-preferences] button[data-focus-zone-presentation="sections"]')?.getAttribute('aria-pressed')).toBe('true')
+ expect(button('Default Zone layout · Research').getAttribute('title')).toContain('Sections')
  expect(useAppStore.getState().config?.focus?.topicPresentation).toBeUndefined()
  expect(useAppStore.getState().config?.focus?.zonePresentations).toBeUndefined()
 })
 it('actual Collection retains authored global choice, then exact override and default reset use the same original Topic cards',async()=>{
  configSave(); const frame=await collection(true,false,'cards'); expect(frame.dataset.focusZonePresentation).toBe('cards')
  const a=card('task-Alpha'); expect(a).not.toBeNull(); expect(frame.querySelectorAll('[data-focus-zone-footer]')).toHaveLength(2)
- await mode('sections')
+ await click('Collection preferences · Research')
+ await click('Sections · Research')
  expect(frame.dataset.focusZonePresentation).toBe('sections'); expect(card('task-Alpha')).toBe(a)
+ expect(button('Zone layout · Sections · Research')).toBeTruthy()
+ expect(button('Default Zone layout · Research').getAttribute('aria-pressed')).toBe('false')
  expect(frame.querySelectorAll('[data-focus-topic-id]')).toHaveLength(2)
  expect(useAppStore.getState().config?.focus?.topicPresentation).toBe('cards')
  await click('Default Zone layout · Research')
@@ -97,6 +110,10 @@ it('unknown and multiple original Collections never save a guessed unique identi
  expect(frame.dataset.focusContainerKey).toBeUndefined(); expect(frame.dataset.focusZonePresentation).toBe('sections'); expect(card('task-Beta')).not.toBeNull()
  expect(frame.querySelector('button[data-focus-zone-presentation]')).toBeNull()
  expect(frame.querySelector('.focus-zone-layout__unavailable')?.getAttribute('title')).toContain('one confirmed Collection')
+ await click('Collection preferences · Research')
+ const menu=document.querySelector('[data-focus-project-preferences]')!
+ expect(menu.textContent).toContain('one confirmed Collection')
+ expect(menu.querySelector('[data-focus-zone-presentation]')).toBeNull()
 })
 it('real mounted header merges another container and a concurrent project note without writing the unrelated fields',async()=>{
  await scene()
@@ -106,6 +123,7 @@ it('real mounted header merges another container and a concurrent project note w
   useAppStore.setState({config:current})
   const saved=applyConfigEdit(current,expected!,next); useAppStore.setState({config:saved}); return saved
  })
+ await openLayouts('Tags · Original project')
  await mode('sections')
  expect(useAppStore.getState().config?.focus?.zonePresentations).toEqual([other,{key:zoneKey,presentation:'sections'}]); expect(useAppStore.getState().config?.focus?.projects?.[0]?.note).toBe('Concurrent note')
 })
@@ -120,6 +138,7 @@ it('a conflicting header save keeps its intent for explicit review and retry ins
   const state=useAppStore.getState(); useAppStore.setState({config:{...state.config!,focus:{...state.config!.focus!,zonePresentations:[{key:zoneKey,presentation:'cards'}]}}})
   return implementation(next,expected)
  })
+ await openLayouts('Tags · Original project')
  await mode('sections')
  const status=dom.container.querySelector('.focus-zone-layout__status')!
  expect(status.closest('.focus-project-lanes__title')).toBeNull()
