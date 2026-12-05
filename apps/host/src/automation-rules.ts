@@ -135,6 +135,8 @@ export class AutomationRules {
   retry(batch:Batch,claimed:boolean) {
     const issue = 'Conversation or Home unavailable. Retained for another check.'
     this.transaction(db => {
+      // A missing Thread journal cannot undo the separate submission marker.
+      if (claimed && !db.prepare("SELECT 1 FROM hook_batches WHERE id=? AND status='unknown' AND due<0").get(batch.id)) return
       const open = db.prepare("SELECT id FROM hook_batches WHERE rule=? AND status='pending'").get(batch.schedule)
       if (!db.prepare("SELECT 1 FROM hook_rules WHERE id=? AND json_extract(body,'$.revision')=?").get(batch.schedule,batch.revision)) {
         this.finish(batch.id,'cancelled',undefined,issue)

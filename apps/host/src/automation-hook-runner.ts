@@ -205,9 +205,8 @@ export class HookRunner {
       const revoked = error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED'
       if (error instanceof AutomaticInputNotDispatchedError) rules.finish(id,'cancelled',ref,'Core confirmed no input was delivered.')
       else if (ref?.accepted) rules.finish(id,'accepted',ref)
-      else if (ref) rules.settlePreparation(id,revoked)
-      else if (revoked) {
-        if (claimed || rules.claim(batch)) rules.finish(id,'cancelled',undefined,'Original permission or message is no longer current.')
+      else if (ref || revoked) {
+        if (claimed || rules.claim(batch)) rules.settlePreparation(id,revoked)
       } else rules.retry(batch,claimed)
     }
   }
