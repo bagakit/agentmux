@@ -1,3 +1,4 @@
+import type { SpaceIconChoice } from './space-object-appearance'
 import type { ReactNode } from 'react'
 import type { AgentMuxSpaceCatalog, TopicCategory } from '@agentmux/core/control'
 import { homeZoneId, type SpaceZoneBindings } from '../../../shared/space-addresses'
@@ -6,7 +7,7 @@ import { focusLaneOrderKey, focusLaneProjectKey, type FocusProjectLane } from '.
 import { focusContextIdentityKey } from './focus-context-identity'
 import { focusCollectionPreferenceKey } from '../../../shared/focus-project-preferences'
 
-export type FocusTopicHeading = { id: string; name: string; summary: string | null; kind?: 'worktree'; content?: ReactNode; tagContent?: ReactNode; notice?: ReactNode }
+export type FocusTopicHeading = { id: string; manualIcon?: SpaceIconChoice; name: string; summary: string | null; kind?: 'worktree'; content?: ReactNode; tagContent?: ReactNode; notice?: ReactNode }
 export type FocusZoneHeadingView = { section: ReactNode; tag: ReactNode; notice?: ReactNode }
 export type FocusScanLane = FocusProjectLane & {
   /** Disposable scan projection; none of these IDs is a new Core Space/Session. */
@@ -127,14 +128,16 @@ export function filterFocusScanLanes(lanes: readonly FocusScanLane[], matches: (
 }
 
 /** Original Context references and Topic titles; no reader, navigation choice or duplicated Session. */
-export function focusCollectionTopics(lane: FocusScanLane): ReadonlyMap<string, FocusTopicHeading> {
+export function focusCollectionTopics(lane: FocusScanLane, icons?: Readonly<Record<string, SpaceIconChoice>>): ReadonlyMap<string, FocusTopicHeading> {
   const result = new Map<string, FocusTopicHeading>()
   const memberships = new Map<string, FocusTopicHeading[]>()
   for (const topic of lane.zones ?? lane.collection?.topics ?? []) {
     if (lane.zones?.length === 1 && topic.labels.length === 1) continue
     const view = lane.zoneHeadings?.get(topic.id)
+    const manualIcon = topic.objectIconKey && icons?.[topic.objectIconKey]
     const heading: FocusTopicHeading = { id: lane.zones ? topic.id : JSON.stringify([topic.hostId, topic.workspaceId, topic.topicId]),
       name: lane.zones ? topic.labels.slice(1).join(' / ') || 'Root' : topic.labels.at(-1) ?? topic.name,
+      ...(manualIcon ? { manualIcon } : {}),
       summary: topic.summary, ...(lane.zones ? { kind: 'worktree' as const, content: view?.section, tagContent: view?.tag, notice: view?.notice } : {}) }
     for (const ref of topic.contextRefs) {
       const key = focusTopicContextKey(ref.hostId, ref.id), held = memberships.get(key) ?? []

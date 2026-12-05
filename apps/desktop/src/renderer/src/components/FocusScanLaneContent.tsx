@@ -10,7 +10,7 @@ import type { FocusLaneCounts, FocusLaneMetrics } from '../lib/focus-lane-layout
 import { resolveFocusTopicPresentation, type FocusReplyLines, type FocusTopicPresentation } from '../../../shared/focus-preferences'
 
 /** The actual scan and its settings example share grouping, state heads and Topic presentation. */
-export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, heading, pins, alignCards = false, metrics, onGridMounted, replyLines = 2, topicPresentation = resolveFocusTopicPresentation(undefined), renderCards, list = false, compact = false, creation, visibleKeys, revealKey, compareCards, observedGroupChange }: {
+export function FocusScanLaneContent({ lane, icons, contexts, ordinary = contexts, heading, pins, alignCards = false, metrics, onGridMounted, replyLines = 2, topicPresentation = resolveFocusTopicPresentation(undefined), renderCards, list = false, compact = false, creation, visibleKeys, revealKey, compareCards, observedGroupChange }: {
   list?: boolean
   alignCards?: boolean
   onGridMounted?: () => void
@@ -20,13 +20,14 @@ export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, head
   visibleKeys?: ReadonlySet<string> | undefined
   revealKey?: string | undefined
   compact?: boolean
+  icons?: Parameters<typeof focusCollectionTopics>[1]
   lane: FocusScanLane; contexts: readonly FocusContext[]; heading: ReactNode; metrics: FocusLaneMetrics
   replyLines?: FocusReplyLines; topicPresentation?: FocusTopicPresentation
   compareCards?: (a: FocusContext, b: FocusContext, changes: FocusGroupChanges) => number
   observedGroupChange?: (key: string) => FocusGroupObservation | undefined
   renderCards(contexts: readonly FocusContext[], columns: number, changes: FocusGroupChanges, topics?: ReadonlyMap<string, FocusTopicHeading>, sections?: ReadonlyMap<string, FocusTopicHeading>, rows?: ReadonlyMap<string, FocusCreationRow>, onToggle?: (key: string) => void): ReactNode
 }) {
-  const topics = useMemo(() => focusCollectionTopics(lane), [lane.collection, lane.zones, lane.zoneHeadings])
+  const topics = useMemo(() => focusCollectionTopics(lane, icons), [lane.collection, lane.zones, lane.zoneHeadings, icons])
   const organization = lane.zonePresentation ?? topicPresentation
   const organized = Boolean(lane.collection || lane.zones)
   const groupsRef = useRef<HTMLDivElement>(null)
