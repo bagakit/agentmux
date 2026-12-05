@@ -60,7 +60,7 @@ it('retains equal bodies with another record and rejects mismatched reference me
   const { raw, entity } = fixture(), other = fixture('different-native').raw
   expect(other.content).toBe(raw.content)
   expect(userInputHistoryMessages([other], [entity], scope)[0]).toBe(other)
-  const stale = { ...other, sourceRecord: raw.sourceRecord }
+  const stale = { ...other, sourceRecord: raw.sourceRecord! }
   expect(userInputHistoryMessages([stale], [entity], scope)[0]).toBe(stale)
 })
 

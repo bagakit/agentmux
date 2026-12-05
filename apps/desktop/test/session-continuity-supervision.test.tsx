@@ -3,8 +3,9 @@ import { webcrypto } from 'node:crypto'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
-import type { AgentMuxAgentSession } from '@agentmux/core'
-import type { AgentMuxContinuityControlInput, AgentMuxContinuityControlResult, AgentMuxContinuityOperation } from '@agentmux/core/agent-session-recovery'
+import type { DesktopContinuityControlResult, DesktopContinuityOperation } from '../src/shared/contracts'
+import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
+import type { AgentMuxContinuityControlInput } from '@agentmux/core/agent-session-recovery'
 import { ContinuitySupervisionNotice } from '../src/renderer/src/components/ContinuitySupervisionNotice'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { continuitySupervisionPresentation, currentContinuitySupervision } from '../src/renderer/src/lib/continuity-supervision'
@@ -20,23 +21,27 @@ import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-valu
 
 const routed = (input: AgentMuxContinuityControlInput) => ({ hostId: 'local', result: result(input) })
 const dom = composerDOM(), key = continuityControlKey('local', 'original')
-function fixture(phase: NonNullable<AgentMuxContinuityOperation['supervision']>['phase'] = 'paused') {
-  const session = composerSession('original'), nativeTarget = { kind: 'provider' as const, providerId: 'codex', sessionId: 'same-native' }
-  const root: AgentMuxContinuityOperation = { operationId: 'original-intent', agentSessionId: session.id, trigger: 'startup',
+function fixture(phase: NonNullable<DesktopContinuityOperation['supervision']>['phase'] = 'paused') {
+  const session = composerSession('original')
+  const nativeTarget: NonNullable<typeof session.nativeHandle> = { kind: 'provider', providerId: 'codex', sessionId: 'same-native' }
+  const root: DesktopContinuityOperation = { operationId: 'original-intent', agentSessionId: session.id, trigger: 'startup',
     policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY }, previousRun: { runId: 'previous-run' }, newRun: { runId: 'first-attempt' },
     nativeTarget, admittedAt: _historyFixtureEpoch(0, 0, 1), observedAt: _historyFixtureEpoch(0, 0, 2), rechecks: 0, kind: 'resumed', reason: 'interrupted-working',
     evidence: { kind: 'run-ended', state: 'interrupted', observedAt: _historyFixtureEpoch(0, 0, 1) },
     previousInput: { scope: 'typed-prompt', outcome: 'unknown', key: { kind: 'prompt', agentSessionId: session.id, expectedRun: { runId: 'previous-run' }, submissionId: 'original-unknown-input' } },
     supervision: { phase, activeAttemptOperationId: 'context-only-child', attemptCount: 2, attemptLimit: 2, observedAt: _historyFixtureEpoch(0, 0, 3), reason: 'retry-budget-exhausted',
       process: { run: { runId: 'first-attempt' }, state: 'exited', exitCode: 7, observedAt: _historyFixtureEpoch(0, 0, 2) } } }
-  const child: AgentMuxContinuityOperation = { ...root, operationId: 'context-only-child', intentOperationId: root.operationId,
-    previousRun: root.newRun!, newRun: session.control.run, supervision: undefined, previousInput: undefined }
+  const { supervision, previousInput, ...attempt } = root
+  const child: DesktopContinuityOperation = { ...attempt, operationId: 'context-only-child', intentOperationId: root.operationId,
+    previousRun: root.newRun!, newRun: session.control.run }
   return { ...session, nativeHandle: nativeTarget, continuity: child, continuityOperations: { [root.operationId]: root, [child.operationId]: child } }
 }
-function result(input: AgentMuxContinuityControlInput, session = fixture()): AgentMuxContinuityControlResult {
+function result(input: AgentMuxContinuityControlInput, session = fixture()): DesktopContinuityControlResult {
   const cancelled = input.action === 'cancel', root = session.continuityOperations['original-intent']!
   return { state: 'active', session: { kind: 'agent', agentSessionId: session.id, hostId: session.hostId, run: session.control.run,
-    continuity: session.continuity, continuityOperations: session.continuityOperations } as AgentMuxAgentSession,
+    providerId: session.providerId, executorId: session.executorId, workspacePath: session.workspacePath,
+    createdAt: session.createdAt, updatedAt: session.updatedAt, retiredRuns: [], nativeHandle: session.nativeHandle,
+    continuity: session.continuity, continuityOperations: session.continuityOperations },
     receipt: { request: structuredClone(input), outcome: cancelled ? 'cancelled' : 'continued', reason: cancelled ? 'explicit-cancel' : 'explicit-continue',
       activeAttemptOperationId: root.supervision!.activeAttemptOperationId, attemptCount: root.supervision!.attemptCount,
       attemptLimitBefore: 2, attemptLimitAfter: cancelled ? 2 : 2 + input.additionalAttempts, phaseAtCommit: cancelled ? 'cancelled' : 'observing', observedAt: _historyFixtureEpoch(0, 0, 4) } }
@@ -45,9 +50,9 @@ let dispose: (() => void) | undefined
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto); localStorage.clear()
   vi.spyOn(api.config, 'get').mockResolvedValue(composerConfig)
-  vi.spyOn(api.providers, 'list').mockResolvedValue({ catalog: [], catalogsByHost: { local: [] }, warnings: [] })
+  vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'refresh').mockImplementation(async () => useAppStore.getState().sessions[0]!)
   dispose = await useAppStore.getState().initialize()
@@ -168,7 +173,7 @@ it('commits the original packet before dispatch and reuses it after an unknown r
   const calls: AgentMuxContinuityControlInput[] = [], dispatchSnapshots: any[] = [], flush = vi.mocked(api.ui.requestStorageFlush)
   const control = vi.spyOn(api.sessions, 'controlContinuity').mockImplementation(async (_host, input) => {
     calls.push(structuredClone(input))
-    dispatchSnapshots.push(JSON.parse(localStorage.getItem(useAppStore.persist.getOptions().name)!))
+    dispatchSnapshots.push(JSON.parse(localStorage.getItem(useAppStore.persist.getOptions().name!)!))
     if (calls.length === 1) throw new Error('Original response lost')
     return routed(input)
   })

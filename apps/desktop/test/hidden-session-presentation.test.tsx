@@ -113,7 +113,7 @@ it('re-reads the original Mote on reveal and follows later icon changes', async 
   seedMoteWorkface()
   function Owner({ visible }: { visible: boolean }) {
     const owner = useMoteConversationOwner(scratchWorkspace.id, defaultTab.id, visible)
-    return <output data-key={owner?.objectKey}>{owner?.name} {owner?.icon}</output>
+    return <output data-key={owner?.objectKey}>{owner?.name} {typeof owner?.icon === 'string' && owner.icon}</output>
   }
   await dom.render(<Owner visible />)
   const output = dom.container.querySelector('output')!
