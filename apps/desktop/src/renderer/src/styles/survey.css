@@ -100,6 +100,8 @@
 .survey-relation-notice--error { color: var(--red-text); }
 .survey-history-recovery { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin: 0; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--survey-edge); color: var(--text-2); background: var(--wash-1); font-size: var(--fs-meta); line-height: 1.5; }
 .survey-content { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
+/* The original Browser stage or its recovery content takes over as soon as it attaches. */
+[data-browser-occurrence-slot] > [data-survey-opening-page]:not(:only-child) { display: none; }
 .survey-page-content { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--surface-0); }
 :is(.global-survey-surface, .global-recall-surface) .browser-toolbar { border-bottom: 1px solid var(--survey-edge); }
 .survey-error, .browser-address-error { flex: none; margin: 0; padding: var(--sp-3) var(--sp-4); color: var(--red-text); background: var(--red-bg); font-size: var(--fs-meta); line-height: 1.45; }

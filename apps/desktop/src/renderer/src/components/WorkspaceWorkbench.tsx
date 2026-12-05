@@ -21,6 +21,7 @@ import { workbenchProjectionTabReference } from '../lib/workbench-projection'
 import { projectedNameRevision } from '../lib/name-authority'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { SurfaceState } from './SurfaceState'
+import { SurveyOpeningPage } from './SurveyOpeningPage'
 import type { RenderableServiceNotice } from '../lib/service-window-notice'
 import {
   DndContext,
@@ -1003,10 +1004,14 @@ function WorkbenchRegionContent({
 
 /** Thin leaf destinations: all actions/content remain with the original Region owner. */
 function WorkbenchBrowserPresentationSlots({ tab, target, node, nodePath = '' }: { tab: WorkbenchTab; target: WorkbenchViewTarget; node: WorkbenchRegionLayoutNode; nodePath?: string }): ReactNode {
+  const region = node.type === 'leaf' ? tab.regions[node.regionId] : undefined
   return <WorkbenchSlotScope generation={node.type}>{node.type === 'leaf'
-    ? tab.regions[node.regionId]?.kind === 'browser'
-      ? <WorkbenchSlot id={workbenchBrowserStageHostId(target, node.regionId)} className="workbench-region-slot" data-browser-occurrence-slot={node.regionId} />
-      : tab.regions[node.regionId]?.kind === 'agent'
+    ? region?.kind === 'browser'
+      ? <WorkbenchSlot id={workbenchBrowserStageHostId(target, node.regionId)} className="workbench-region-slot" data-browser-occurrence-slot={node.regionId}>
+          {target.surface === 'survey' && target.projection?.entity.kind === 'region' && region.mode === 'normal' && !region.capsuleId
+            ? <SurveyOpeningPage opening={region} /> : null}
+        </WorkbenchSlot>
+      : region?.kind === 'agent'
         ? <WorkbenchSlot id={workbenchSessionStageHostId(target, node.regionId)} className="workbench-region-slot" data-session-occurrence-slot={node.regionId} />
         : <WorkbenchSlot unavailable={<div role="status" className="workbench-restore-notice">This Region remains in its original work surface. Simultaneous live display is not available yet.</div>} />
     : <WorkbenchRegionBranch className="workbench-browser-presentation-split"
