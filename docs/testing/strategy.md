@@ -336,7 +336,7 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 每次迭代开始时按 [定向成本方法](#资源与故障证据)审视受影响的维度，沿现有任务验收写清场景、负载、成本判据和命令。完成后核对清单的检查与覆盖，运行 `pnpm verify:quality-gates --update <模块目录>` 并提交该文件。已沿用的检查也要显式刷新。检查命令打印过期的模块；多个模块共同引用的验证入口变更后，各自复核更新。
 
-`pnpm verify:quality-gates` 是本机与 Verify CI 共用的入口。它检查模块是否有清单、指定测试或验证脚本文件是否存在，以及 `revision` 是否对应当前内容。指纹由模块文件的 Git 内容身份、直接引用的入口与验收维度生成。模块根 README、`docs/` 中的说明性 Markdown 和 [Core 指南导航](../../packages/core/guides/README.md#maintaining-system-guides)走文档验收。实际生成指南的正文及 `.amux.prompt.md` 仍计入指纹。构建产物按 Git 忽略规则处理。
+`pnpm verify:quality-gates` 是本机与 Verify CI 共用的入口。它检查模块是否有清单、指定测试或验证脚本文件是否存在，以及 `revision` 是否对应当前内容。指纹由模块文件的 Git 内容身份、直接引用的入口、验收维度、基准声明与其运行配置生成。模块根 README、`docs/` 中的说明性 Markdown 和 [Core 指南导航](../../packages/core/guides/README.md#maintaining-system-guides)走文档验收。实际生成指南的正文及 `.amux.prompt.md` 仍计入指纹。构建产物按 Git 忽略规则处理。
 
 稀疏检出时，未展开的普通文件按当前工作树索引里的 `skip-worktree` 记录核对。实际删除或被目录替换的文件不能沿用原记录。`--update` 只写已检出的清单。具名验证的实际执行、收集非空、缺口是否可接受，以及结果对应的候选版本，继续由原验证和回执负责。
 
@@ -353,6 +353,13 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 每个现场性能或可靠性问题都沿原模块回流。先把触发条件缩成可公开复现的输入，去掉用户内容和本机信息。同一机制的变体追加到已有用例。修复前证明能复现，修复后核对原结果和代价，保留实际调用链。可靠性案例还要观察有意义的数量，例如重复次数、漏项数、重试工作量或恢复后残留量。没有可信量尺时先保留行为验证，明确缺什么、由谁补和复验条件，不能填零。复盘只引用模块和检查名。
 
 各模块在自己的 `quality-gate.json` 声明基准。系统从同一份清单汇总验证、基准与缺口。登记不会自动证明通过。日常只跑受影响的检查，跨模块共用真实消费者；全量和装机对照按风险安排。发布影响仍按[验收分级](#任务验收与假绿防护)判断。
+
+**登记与复测**
+
+- `pnpm --silent benchmark:list` 输出 JSON。按模块查 `checks`、四个维度的覆盖与缺口、可统一运行的 `ids` 和尚未接入的模块。已有 `benchmark:*` 专项命令单列在各模块的 `benchmarkScripts`，仍按各自的场景和环境运行。
+- `pnpm --silent benchmark:run packages/conversation:reading-cost` 按 `模块目录:检查名` 复测，多个名称用空格隔开。`pnpm --silent benchmark:run all` 逐一运行已登记的测量。输出附带起始提交、平台、Node 版本、模块指纹和各样本读数。`reviewed` 仅表示清单指纹吻合，跨模块的依赖版本、装机身份和机器条件仍需单独核对。
+- 新案例在拥有该验证的模块中复用 `checks` 的名字。在 `benchmarks` 对应键写明固定负载 `scenario`、要守住的结果 `invariant`、对抗条件 `adversary`、仓库相对路径的 Vitest 配置 `config` 和 `samples`（样本名到必需数值字段名的映射）。同一入口被多个模块引用时，只由一处登记测量。
+- 用例通过真实调用取得指标，连同输入规模写入 `task.meta.benchmark[样本名]`。单位写进字段名。正确性和成本预算仍由原测试断言。整份测试通过、文件匹配且每个样本恰好出现一次、必需指标齐全且为有限数时才返回读数。某项失败保留失败原因，继续跑独立项，命令最终以非零退出。
 
 ## 任务验收与假绿防护
 
