@@ -23,6 +23,8 @@
     "focus-agent-navigation": "apps/desktop/test/focus-agent-navigation.test.tsx",
     "focus-ticket-reading": "apps/desktop/test/focus-goal-relations.test.tsx",
     "focus-message-reading": "apps/desktop/test/focus-card-message-connections.test.tsx",
+    "focus-relation-placement": "apps/desktop/test/focus-creation-placements.test.tsx",
+    "focus-creation-terminal-capture": "apps/desktop/scripts/fixtures/focus-source-unification/creation-relations.cjs",
     "focus-relation-routing-cost": "apps/desktop/test/focus-card-link-path.test.ts",
     "focus-relation-terminal-capture": "apps/desktop/scripts/fixtures/focus-source-unification/card-relations.cjs",
     "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs",
@@ -311,7 +313,9 @@
       "focus-fork-receipt",
       "focus-ticket-reading",
       "focus-message-reading",
+      "focus-relation-placement",
       "focus-relation-routing-cost",
+      "focus-creation-terminal-capture",
       "focus-relation-terminal-capture",
       "workbench-diagnostics",
       "workbench-reading-cost",
@@ -455,6 +459,7 @@
       "focus-default-view",
       "focus-default-view-control",
       "focus-agent-navigation",
+      "focus-creation-terminal-capture",
       "focus-relation-terminal-capture",
       "focus-task-and-resume-presentation",
       "focus-derive-recipient",
@@ -695,5 +700,5 @@
       "shared-agent-directory"
     ]
   },
-  "revision": "64471609b5264effe00f338903941bfae30627d943bc32d0381afcb911a6805e"
+  "revision": "9fe9a1a8236fc4dc80459c07318d799727a7d1c29481ed62341e6128e22da6a2"
 }
