@@ -8,10 +8,10 @@ export const devicesSettingsModule = {
   wideContent: true,
   description: 'Manage saved devices, open Remote View and check machine resources.',
   icon: semanticIconComponent('object.hosts'),
-  keywords: 'device machines CPU memory storage resources SSH Tailcat Relay connections 设备 机器',
+  keywords: 'device machines CPU memory storage resources SSH Tailcat Relay connections 设备 机器 远程视图 已保存设备',
   searchTargets: [
-    { id: 'mesh-machines', title: 'Cluster machine resources', description: 'CPU, memory, storage volume and sample coverage.', kind: 'info' },
-    { id: 'add-device', title: 'Add a device by access link', kind: 'action' }
+    { id: 'mesh-machines', title: 'Cluster machine resources', description: 'CPU, memory, storage volume and sample coverage.', keywords: '设备资源 设备监控 内存 存储', kind: 'info' },
+    { id: 'add-device', title: 'Add a device by access link', keywords: '添加设备 访问链接', kind: 'action' }
   ],
   savedSummary: () => 'Saved connections and Remote View.',
   Pane: deferredSettingsPane('settings-devices', title, () => import('../DevicesSettingsPane').then(module => module.DevicesSettingsPane))

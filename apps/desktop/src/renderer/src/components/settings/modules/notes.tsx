@@ -2,7 +2,7 @@ import { presentKnowledgeSurface } from '../../../lib/knowledge-surface-navigati
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../../../store'
 import { resolveNotesPreferences, type NotesPreferences } from '../../../../../shared/notes-preferences'
-import { NotesSettingsPane } from '../NotesSettingsPane'
+import { NotesSettingsPane, recallGuides } from '../NotesSettingsPane'
 import type { SettingsModule } from '../settings-catalog'
 import { saveConfigSlice } from '../save-config-slice'
 
@@ -18,7 +18,9 @@ export const notesSettingsModule = {
   selectionAnimation: true,
   description: 'Read in Recall, find moved notes and manage notebook storage.',
   keywords: 'recall directory folder storage path work notes note notebook notebooks pages quick notes 随手记 笔记本 knowledge reading font size width wide',
+  subpages: recallGuides.map(({ id, title }) => ({ field: id, title, revealField: true as const })),
   searchTargets: [
+    ...recallGuides.map(({ id, title, keywords }) => ({ id, title, keywords, kind: 'info' as const })),
     { id: 'notes-open', kind: 'action', title: 'Open Recall', keywords: '打开笔记 返回笔记 继续阅读' },
     { id: 'notes-font-size', title: 'Notes body text size', keywords: 'recall reading font size typography 笔记字号 字体 正文大小' },
     { id: 'notes-width', title: 'Reading width', keywords: 'recall notes wide standard 笔记阅读宽度 宽屏' },

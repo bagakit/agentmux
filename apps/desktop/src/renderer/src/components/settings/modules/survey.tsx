@@ -17,20 +17,20 @@ const SurveyIcon = semanticIconComponent('navigation.survey')
 
 
 export const surveySettingsModule = {
-  id: 'survey', archetype: 'preference', group: 'know', title: 'Survey', icon: SurveyIcon,
+  id: 'survey', archetype: 'preference', group: 'work', title: 'Survey', icon: SurveyIcon,
   selectionAnimation: true,
   description: 'Organize saved webpages and customize your research workspace.',
-  keywords: 'work survey research browser default system http https browsing exploration start page title subtitle icon background history cards count motion interactive thumbnail height columns density size preview 缩略图 高度 每行',
+  keywords: 'work survey research browser default system http https browsing exploration start page title subtitle icon background history cards count motion interactive thumbnail height columns density size preview 缩略图 高度 每行 调研 网页调研 研究 起始页',
   searchTargets: [
-    { id: 'reuse-open-pages', title: 'Switch to an already open page', keywords: 'survey duplicate reuse link 重复链接 复用' },
-    { id: 'page-grouping', title: 'Group saved webpages', keywords: 'survey site time interval 网页 站点 时间 自动分组' },
+    { id: 'reuse-open-pages', title: 'Switch to an already open page', keywords: 'survey duplicate reuse link 重复链接 复用网页' },
+    { id: 'page-grouping', title: 'Group saved webpages', keywords: 'survey site time interval 网页 站点 时间 自动分组 网页分组' },
     { id: 'thumbnail-height', title: 'Research thumbnail height', keywords: 'survey size px preview 缩略图 高度' },
     { id: 'thumbnail-columns', title: 'Maximum thumbnails per row', keywords: 'survey columns count density preview 每行 上限' },
-    { id: 'default-browser', title: 'Default browser', keywords: 'http https system settings', kind: 'action' },
+    { id: 'default-browser', title: 'Default browser', keywords: 'http https system settings 默认浏览器', kind: 'action' },
     { id: 'start-title', title: 'Start page title', keywords: 'survey browser title' },
     { id: 'start-subtitle', title: 'Start page subtitle', keywords: 'survey browser subtitle' },
     { id: 'start-icon', title: 'Start page icon', keywords: 'survey image url' },
-    { id: 'start-background', title: 'Start page background image', keywords: 'survey image url' },
+    { id: 'start-background', title: 'Start page background image', keywords: 'survey image url 起始页背景' },
     { id: 'start-history', title: 'Show recent addresses and searches', keywords: 'browser history cards' },
     { id: 'start-history-limit', title: 'Cards on first view', keywords: 'browser history quantity count number' },
     { id: 'start-interactive-background', title: 'Interactive background', keywords: 'browser start page pointer light motion animation' },

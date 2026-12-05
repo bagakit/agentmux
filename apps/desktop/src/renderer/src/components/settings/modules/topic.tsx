@@ -8,12 +8,12 @@ const TopicIcon = semanticIconComponent('object.topic')
 const PromotionIcon = semanticIconComponent('object.promotion')
 
 export const topicSettingsModule = {
-  id: 'topic', archetype: 'preference', group: 'work', title: 'Topic', icon: TopicIcon,
-  description: 'Choose the initial directory view and manage Topics in their original workface.',
-  keywords: 'topic topics category categories knowledge directory discussion 主题 分类 知识',
+  id: 'topic', archetype: 'preference', group: 'space', title: 'Topic', icon: TopicIcon,
+  description: 'Choose whether the Topic directory opens to discussions or saved knowledge.',
+  keywords: 'topic topics category categories knowledge directory discussion 主题 分类 知识 话题目录 主题目录',
   searchTargets: [
-    { id: 'topic-directory-initial-view', title: 'Initial directory view', keywords: 'topics knowledge default starting view 初始 默认 知识' },
-    { id: 'topic-directory', title: 'Open Topic directory', keywords: 'category knowledge 主题 分类', kind: 'action' }
+    { id: 'topic-directory-initial-view', title: 'Initial directory view', keywords: 'topics knowledge default starting view 初始 默认 知识 话题知识 主题知识' },
+    { id: 'topic-directory', title: 'Open Topic directory', keywords: 'category knowledge 主题 分类 打开话题目录', kind: 'action' }
   ],
   savedSummary: config => `Opens ${(config.topicDirectoryInitialView ?? TOPIC_DIRECTORY_INITIAL_VIEW_DEFAULT) === 'knowledge' ? 'Knowledge' : 'Topics'}`,
   Pane: TopicDirectorySettingsPane

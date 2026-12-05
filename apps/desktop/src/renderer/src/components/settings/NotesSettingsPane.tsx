@@ -12,6 +12,15 @@ import { api } from '../../lib/api'
 import type { NotesStorageInspection } from '@agentmux/core/notebook-store'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 
+export const recallGuides = [
+  { id: 'daily', title: 'Daily', keywords: 'journal today 日记 每日 随手记',
+    text: 'Read saved days in Recall. Open a day’s Note to edit it. Browsing the journal creates no files.' },
+  { id: 'thought-card', title: 'ThoughtCard', keywords: 'thought card reading point knowledge card 阅读点 知识卡 思想卡片',
+    text: 'Save a reading point from a conversation to keep a card in today’s Daily. Follow the source back to the original message.' },
+  { id: 'bilink', title: 'BiLink', keywords: 'bi link backlink reference 双链 双向链接 反向链接 引用',
+    text: 'Link to a Note or block from another Note. Backlinks show which saved Notes refer to it.' }
+] as const
+
 const sameSetting = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
@@ -75,6 +84,12 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
   }
   return <div className="settings-pane-stack settings-recall">
     <RecallIntroduction />
+    <details className="settings-group">
+      <summary>Daily, ThoughtCard &amp; BiLink</summary>
+      {recallGuides.map(guide => <p key={guide.id} className="settings-workflows__note" data-settings-field={guide.id}>
+        <strong>{guide.title}</strong> · {guide.text}
+      </p>)}
+    </details>
     <div className="settings-workflows__inline-action">
       <p className="settings-workflows__note">Continue where you left off.</p>
       <Button type="button" data-settings-field="notes-open" onClick={onOpenNotes}>Open Recall</Button>

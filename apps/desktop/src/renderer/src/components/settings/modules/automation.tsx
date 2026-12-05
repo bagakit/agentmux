@@ -12,7 +12,7 @@ export const schedulesSettingsModule = {
   id: 'automation', archetype: 'preference', group: 'automation', title: 'Schedules', icon: semanticIconComponent('object.schedule'),
   description: 'Choose the timezone for new scheduled tasks.',
   keywords: 'calendar schedule time zone arrangement 自动化 日历 安排 定时 时区',
-  searchTargets: [{ id: 'calendarTimezone', title: 'Default arrangement timezone', keywords: 'calendar system IANA local 时区 安排' }],
+  searchTargets: [{ id: 'calendarTimezone', title: 'Default arrangement timezone', keywords: 'calendar system IANA local 时区 安排 定时任务 默认时区' }],
   savedSummary: config => resolveAutomationPreferences(config.automation).calendarTimezone || 'System timezone',
   Pane: ScheduleDefaultsPane
 } as const satisfies SettingsModule
@@ -20,7 +20,7 @@ export const schedulesSettingsModule = {
 export const hooksSettingsModule = {
   id: 'automation-hooks', archetype: 'console', group: 'automation', title: 'Hooks', icon: semanticIconComponent('object.workflow'),
   description: 'Run a Mote on new chat events or record activity in Calendar.',
-  keywords: 'Mote event trigger heartbeat source subscription calendar mention group direct prompt thread 事件 触发 来源 订阅 日历 私聊 群聊 提示词',
+  keywords: 'Mote event trigger heartbeat source subscription calendar mention group direct prompt thread 自动化 事件触发 消息触发 来源 订阅 日历 私聊 群聊 提示词',
   savedSummary: () => 'Chat events by Mote and source',
   Pane: AutomationHooksPane
 } as const satisfies SettingsModule
@@ -30,8 +30,8 @@ export const progressSettingsModule = {
   description: 'Set the interval and prompt for new progress tasks.',
   keywords: 'periodic minutes interval instruction 自动化 持续推进',
   searchTargets: [
-    { id: 'progressIntervalMs', title: 'Default progress interval', keywords: 'periodic minutes check interval 周期 持续推进' },
-    { id: 'progressPrompt', title: 'Default progress prompt', keywords: 'periodic instruction 提示词' }
+    { id: 'progressIntervalMs', title: 'Default progress interval', keywords: 'periodic minutes check interval 周期 持续推进 推进间隔' },
+    { id: 'progressPrompt', title: 'Default progress prompt', keywords: 'periodic instruction 提示词 推进提示词' }
   ],
   savedSummary: config => `${resolveAutomationPreferences(config.automation).progressIntervalMs / 60_000} min`,
   Pane: ProgressDefaultsPane
@@ -42,7 +42,7 @@ export const continuationSettingsModule = {
   description: 'Choose whether to continue interrupted work after recovery.',
   keywords: 'interruption recovery fallback 自动化 续行 中断 恢复',
   searchTargets: [
-    { id: 'continuationEnabled', title: 'Continue interrupted work', keywords: 'send continuation after recovery 续行' },
+    { id: 'continuationEnabled', title: 'Continue interrupted work', keywords: 'send continuation after recovery 续行 恢复后继续 恢复后续行' },
     { id: 'activeInterruptionFallback', title: 'Use active state when interruption detection is unsupported', keywords: 'provider unsupported active fallback off 兜底 中断' }
   ],
   savedSummary: config => normalizeAgentContinuityPolicy(config.continuity).continuationEnabled ? 'Continue interrupted work' : 'No continuation',
@@ -52,13 +52,13 @@ export const continuationSettingsModule = {
 export const checkInSettingsModule = {
   id: 'automation-check-in', archetype: 'preference', group: 'automation', title: 'Check-in', icon: semanticIconComponent('action.reply'),
   description: 'Set quiet hours and follow-up limits for new schedules.',
-  keywords: 'check in quiet follow-up silence interval budget 自动化 静默 跟进',
+  keywords: 'check in quiet follow-up silence interval budget 自动化 静默时段 安静时段 自动跟进',
   searchTargets: [
     { id: 'checkInQuietStart', title: 'Quiet period starts', keywords: 'follow-up quiet start 静默' },
     { id: 'checkInQuietEnd', title: 'Quiet period ends', keywords: 'follow-up quiet end 静默' },
     { id: 'checkInSilenceMs', title: 'Minimum silence before follow-up', keywords: 'quiet follow-up hours 沉默' },
-    { id: 'checkInMinIntervalMs', title: 'Minimum follow-up interval', keywords: 'quiet follow-up hours 间隔' },
-    { id: 'checkInDailyBudget', title: 'Daily follow-up budget', keywords: 'quiet follow-up local day attempts 每日 预算' }
+    { id: 'checkInMinIntervalMs', title: 'Minimum follow-up interval', keywords: 'quiet follow-up hours 跟进间隔' },
+    { id: 'checkInDailyBudget', title: 'Daily follow-up budget', keywords: 'quiet follow-up local day attempts 每日预算 跟进次数' }
   ],
   savedSummary: config => `Up to ${resolveAutomationPreferences(config.automation).checkInDailyBudget} per day`,
   Pane: CheckInDefaultsPane

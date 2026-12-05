@@ -10,14 +10,15 @@ import '../../styles/settings-workflows.css'
 
 const ThemeObjectFolderOpenIcon = semanticIconComponent('object.folder-open')
 
+const MeshIcon = semanticIconComponent('object.relationships')
+
 const DENSITY_LABELS = { default: 'Comfortable', compact: 'Compact', dense: 'Dense' } as const
 export const projectRailDensityLabel = (value: ProjectRailDensity | undefined): string => DENSITY_LABELS[value ?? PROJECT_RAIL_DENSITY_DEFAULT]
 
 export type SpacePreferences = { projectRailDensity: ProjectRailDensity; gitHistoryShowTime: boolean }
 
-export function SpaceSettingsPane({ config, onClose, onSave, onProjects }: Pick<SettingsPaneProps, 'config' | 'onClose'> & {
+export function SpaceSettingsPane({ config, onClose, onSave, onNavigate }: Pick<SettingsPaneProps, 'config' | 'onClose' | 'onNavigate'> & {
   onSave(value: SpacePreferences, expected: SpacePreferences): Promise<void>
-  onProjects(): void
 }) {
   const { projectRailDensity: density, gitHistoryShowTime: showHistoryTime } = config
   const saved = density ?? PROJECT_RAIL_DENSITY_DEFAULT
@@ -49,11 +50,16 @@ export function SpaceSettingsPane({ config, onClose, onSave, onProjects }: Pick<
       <div className="settings-space__commit" aria-label="Git History display preview"><span>Example commit</span><div><code>a1b2c3d</code><strong>Refine project navigation</strong>{draft.value.gitHistoryShowTime && <time>{[10, 42].map(value => String(value).padStart(2, '0')).join(':')}</time>}</div></div>
     </section>
     <section className="settings-group">
-      <header><span>Manage your work</span><small>Object settings</small></header>
+      <header><span>Project resources</span></header>
+      <p className="settings-workflows__note" data-settings-field="project-worktrees"><strong>Worktrees &amp; Branches.</strong> Open the project’s Git tools to switch branches or create a worktree.</p>
+      <p className="settings-workflows__note" data-settings-field="project-knowledge"><strong>Project Knowledge.</strong> Open Markdown in Files to read or edit the original document. Use the Topic directory for discussions and saved knowledge.</p>
       <div className="settings-workflows__destinations">
         <TopicDirectoryAction config={config} onClose={onClose} destination />
-        <button type="button" data-workflows-manage="projects" onClick={onProjects}>
-          <ThemeObjectFolderOpenIcon size={17} aria-hidden="true" /><span><strong>Projects in Hosts</strong><small>Manage registered folders and worktrees on each Host.</small></span>
+        <button type="button" data-settings-field="project-hosts" onClick={() => onNavigate('network-node', 'mesh-devices')}>
+          <ThemeObjectFolderOpenIcon size={17} aria-hidden="true" /><span><strong>Find projects by Host</strong><small>In Connections, select a Host and open Projects to see its folders and worktrees.</small></span>
+        </button>
+        <button type="button" data-workflows-manage="projects" onClick={() => onNavigate('hosts')}>
+          <MeshIcon size={17} aria-hidden="true" /><span><strong>View Mesh</strong><small>Inspect network paths and devices.</small></span>
         </button>
       </div>
     </section>
