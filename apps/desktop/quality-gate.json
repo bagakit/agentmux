@@ -159,7 +159,7 @@
     "conversation-snapshot-location": "apps/desktop/test/conversation-source-roles.test.tsx",
     "candidate-declaration-reads": "apps/desktop/scripts/verify-candidate-package-resolve.mjs",
     "completion-lookup": "apps/desktop/test/renderer-session-subscription-performance.test.tsx",
-    "spatial-directory-subscription": "apps/desktop/test/workbench-chrome-cost.test.tsx",
+    "workbench-chrome-cost": "apps/desktop/test/workbench-chrome-cost.test.tsx",
     "keyboard-load-overlap": "apps/desktop/scripts/verify-terminal-product-response.node-test.mjs",
     "runtime-version-reads": "apps/desktop/test/startup-native-alignment.test.ts",
     "browser-tools-panel": "apps/desktop/test/browser-tools-density.test.tsx",
@@ -273,7 +273,8 @@
     "launcher-projected-controls": "apps/desktop/scripts/fixtures/space-context-clarity/main.cjs",
     "source-launcher-tabs": "apps/desktop/test/space-mount-view.test.tsx",
     "source-project-menu": "apps/desktop/test/file-explorer-open-as-project.integration.test.tsx",
-    "source-project-registration": "apps/desktop/test/source-files-gateway.test.ts"
+    "source-project-registration": "apps/desktop/test/source-files-gateway.test.ts",
+    "session-header-connections": "apps/desktop/test/focus-agent-connections.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -353,7 +354,7 @@
       "recall-rosters",
       "candidate-declaration-reads",
       "completion-lookup",
-      "spatial-directory-subscription",
+      "workbench-chrome-cost",
       "keyboard-load-overlap",
       "runtime-version-reads",
       "recall-version-history",
@@ -420,7 +421,8 @@
       "launcher-execution-target",
       "launcher-project-terminal",
       "source-launcher-tabs",
-      "source-project-menu"
+      "source-project-menu",
+      "session-header-connections"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -542,7 +544,7 @@
       "note-editor-continuity",
       "conversation-snapshot-location",
       "completion-lookup",
-      "spatial-directory-subscription",
+      "workbench-chrome-cost",
       "keyboard-load-overlap",
       "managed-session-recovery",
       "recall-version-history",
@@ -663,8 +665,10 @@
       "recall-card-receipts",
       "member-reader-release",
       "launcher-project-terminal",
-      "project-terminal-recovery"
+      "project-terminal-recovery",
+      "workbench-chrome-cost",
+      "terminal-viewport-cost"
     ]
   },
-  "revision": "6023d35292196310b7f4ea0cf84a7a383f5e26753e08e7cea964fbfc49368966"
+  "revision": "3575318e1dd03890f053a4d104384d99806a579ea45b4cb2348b434b19890637"
 }
