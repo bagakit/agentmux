@@ -312,6 +312,8 @@ Git 分支比较沿原 Git owner公开准确base／target分支与merge-base／t
 
 - 分组与缩进只改变呈现：它们从原 Workspace 的路径与 Host 身份派生，不新增第二份 Project 注册表，也不把层级写进配置。路径是唯一事实，用户在磁盘上移动目录后，树随之变化。
 
+- **各设备已打开的 Folder 共用项目行和右键菜单。** 右键名称、路径或图标，以及从行上用菜单键或 Shift+F10，都操作该行，关闭后焦点回到原行。复制路径保留原设备地址，分支以该行确知的工作区为准。菜单沿用项目的已有能力，不能把远端目录当成查看端的本地工作区来执行操作。
+
 - 左侧 Project Rail 的项目行支持“从侧栏移除视图”。这只撤销该 Project 的 Workspace 注册与导航入口，不删除磁盘目录、文件、布局、Session 或正在运行的 Agent；移除当前项目后应落到仍可用的 Scratch/其他 Project，并保留 Runtime 中未被停止的事实。
 
 - 当已登记的本地 Workspace 目录被移动、导致 Explorer 报 `Could not read workspace` 时，错误面必须提供“选择新目录/重设路径”出口。重设更新原 Workspace 的路径并保留 Workspace id、Session 归属与已有工作面；取消选择或选择失败不应清空原记录。仅把失败重试留给用户是不完整的恢复路径。
