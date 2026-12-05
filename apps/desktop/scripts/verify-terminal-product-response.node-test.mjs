@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
-import { installFrameProbe } from './fixtures/terminal-product-response/observers.mjs'
+import { installFrameProbe, installTerminalProbe } from './fixtures/terminal-product-response/observers.mjs'
 import { measureHistoryScroll } from './fixtures/terminal-product-response/active-reading.mjs'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
@@ -19,6 +19,34 @@ import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-pro
 
 const background = { id: 'background', pid: 123 }
 const chatRun = { id: 'chat', pid: 456 }
+
+test('times a parsed key only when xterm renders its row in the current reading viewport', () => {
+  let parse, draw, now = 10
+  // The marker ends in CRLF. Its text is on line 12, one above the cursor.
+  const active = { baseY: 10, cursorY: 3, viewportY: 8,
+    getLine: line => ({ translateToString: () => line === 12 ? '  KEY_a' : 'history' }) }
+  const terminal = { buffer: { active },
+    onWriteParsed(callback) { parse = callback },
+    onRender(callback) { draw = callback }
+  }
+  const probe = runInNewContext(`(${installTerminalProbe})(terminal)`, { terminal, performance: { now: () => now } })
+  const timing = () => probe.read('a')[0]
+  parse()
+  assert.equal(timing().parsedAtRendererMs, 10)
+  now = 12
+  draw({ start: 0, end: 3 })
+  assert.equal(timing().renderedAtRendererMs, null, 'history repaint excludes the offscreen marker')
+  active.viewportY = 9
+  draw({ start: 0, end: 2 })
+  assert.equal(timing().renderedAtRendererMs, null, 'partial repaint ends above the marker')
+  now = 15
+  draw({ start: 3, end: 3 })
+  assert.equal(timing().renderedAtRendererMs, 15, 'last visible row while still reading above the bottom')
+  active.viewportY = active.baseY
+  now = 20
+  draw({ start: 2, end: 2 })
+  assert.equal(timing().renderedAtRendererMs, 15, 'retain the first matching render')
+})
 
 const captured = ['original', 'captured', 'record']
 const native = ['original', 'native', 'provider', 'thread', 'reply']
