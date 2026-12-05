@@ -1,5 +1,6 @@
 import { holdSourceOpening, settledConversationOpening, type HistoryPageProvider } from './helpers/settled-conversation-opening.js'
 import { join } from 'node:path'
+import { promiseHooks } from 'node:v8'
 import { expect, it, vi } from 'vitest'
 import { readCapturedHistoryOpening } from '../src/captured-history.js'
 import { consumeConversationWindowPage, requestRelativeConversationView, type AgentConversationReadPage, type ConversationWindowSnapshot, type ConversationWindowAssembly } from '../src/conversation-changes.js'
@@ -15,6 +16,34 @@ function bodies(page: AgentConversationReadPage | ConversationWindowSnapshot) {
     if (original.kind === 'native') return original.item.contentParts.flatMap(part => part.kind === 'text' ? [part.text] : [])
     return original.kind === 'captured' ? [original.item.content] : []
   }))
+}
+
+// Only count continuations created by readers that have already cancelled.
+// A race lost to abort can still wake up when the shared page finally arrives.
+async function cancelledReaders(read: (signal: AbortSignal) => Promise<unknown>) {
+  const { ConversationReaderState } = await import('../src/conversation-reader.js')
+  const original = ConversationReaderState.prototype.get
+  const lookup = vi.spyOn(ConversationReaderState.prototype, 'get')
+  const created = new WeakSet<object>()
+  try {
+    for (let i = 0; i < 16; i++) {
+      const entered = holdSourceOpening(), controller = new AbortController()
+      lookup.mockImplementationOnce(function (this: InstanceType<typeof ConversationReaderState>, ...args) {
+        const view = original.apply(this, args)
+        // Limit observation to this reader's synchronous attachment to the
+        // view. Exclude RPC teardown, other requests and the test harness.
+        const stop = promiseHooks.onInit(promise => { created.add(promise) })
+        queueMicrotask(() => stop())
+        entered.resolve()
+        return view
+      })
+      const waiting = read(controller.signal)
+      await Promise.race([entered.promise, waiting])
+      controller.abort()
+      await expect(waiting).rejects.toMatchObject({ code: 'CONTROL_CANCELLED' })
+    }
+  } finally { lookup.mockRestore() }
+  return created
 }
 
 it.each([
@@ -56,18 +85,19 @@ it.each([
       }
       const pending = original.coverage.find(source => source.source.kind === held)
       expect(pending).toMatchObject({ current: 'partial', gaps: [{ code: 'AGENT_CONVERSATION_SOURCE_OPENING', continuation: expect.any(String) }] })
-      if (empty) {
-        const cancelled = new AbortController()
-        const waiting = f.client.readAgentConversation({ ...ref, cursor: pending!.gaps[0]!.continuation! }, { signal: cancelled.signal })
-        cancelled.abort()
-        await expect(waiting).rejects.toThrow()
-      }
+      const cancelled = empty ? await cancelledReaders(signal =>
+        rpc.call('agent.conversation.inspect', { ...ref, cursor: pending!.gaps[0]!.continuation! }, { signal })) : undefined
       const events = vi.fn()
       watch = await rpc.subscribe('agent.conversation.watch', { ...ref, view: release! }, { onInitial() {}, onEvent: events })
       events.mockClear()
-      resume.resolve()
-      await vi.waitFor(() => expect(events).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
-        kind: 'invalidated', code: 'AGENT_CONVERSATION_SOURCE_OPENING_READY', source: expect.objectContaining({ kind: held }) }) })))
+      let wakeups = 0
+      const stop = cancelled && promiseHooks.onBefore(promise => { if (cancelled.has(promise)) wakeups++ })
+      try {
+        resume.resolve()
+        await vi.waitFor(() => expect(events).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+          kind: 'invalidated', code: 'AGENT_CONVERSATION_SOURCE_OPENING_READY', source: expect.objectContaining({ kind: held }) }) })))
+        expect(wakeups, 'Delivering the original page must not wake cancelled readers').toBe(0)
+      } finally { stop?.() }
       const next = await rpc.call('agent.conversation.changes', { ...ref, view: release!, checkpoint: original.window.checkpoint })
       expect(next.window.id).toBe(original.window.id)
       expect(next.window.revision).toBeGreaterThan(original.window.revision)
@@ -152,6 +182,42 @@ it('releasing the first view cancels its active pending-source continuation', as
       await expect(f.client.readAgentConversation({ ...ref, cursor })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
     } finally { lookup.mockRestore() }
   } finally { resume.resolve(); await f.close() }
+})
+
+it.each([false, true])('cancelling a cursor preserves its concurrent reader and original result (deferred=%s)', async deferred => {
+  const { ConversationBackfillDeferred, ConversationReaderState, readAgentConversation } = await import('../src/conversation-reader.js')
+  const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'n', sessionId: 'native-main', message: { role: 'user', content: 'native' } }]))
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const state = new ConversationReaderState(), resume = holdSourceOpening()
+  try {
+    const error = new ConversationBackfillDeferred()
+    const nativePage = vi.fn(async () => {
+      await resume.promise
+      if (deferred) throw error
+      return f.client.sessionHistoryPage(ref.agentSessionId)
+    })
+    const unexpected = async () => { throw Error('Only the original page should be read') }
+    const port = { state, descriptor: { ...ref, state: 'active' as const, history: f.session }, nativePage,
+      capturedOpening: () => f.store[readCapturedHistoryOpening](ref.agentSessionId, 30), captured: unexpected,
+      nativeChanges: unexpected, nativeCheckpoint: unexpected, nativeRecord: unexpected }
+    const first = await readAgentConversation(ref, port)
+    const cursor = first.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')!.continuation!
+    const controller = new AbortController()
+    const retained = readAgentConversation({ ...ref, cursor }, port)
+    const cancelled = readAgentConversation({ ...ref, cursor }, { ...port, signal: controller.signal })
+    controller.abort()
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' })
+    resume.resolve()
+    if (deferred) {
+      await expect(retained).rejects.toBe(error)
+      await expect(readAgentConversation({ ...ref, cursor }, port)).rejects.toBe(error)
+    } else {
+      const next = await retained
+      expect(next.window.id).toBe(first.window.id)
+      expect(bodies(next)).toEqual(['native'])
+    }
+    expect(nativePage).toHaveBeenCalledTimes(1)
+  } finally { resume.resolve(); state.dispose(); await f.close() }
 })
 
 it('admits both original pages in one frame when both are already available', async () => {
