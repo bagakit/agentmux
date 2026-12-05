@@ -59,6 +59,8 @@ it('keeps a moved task marked through group inspection, folding, layout and sear
   await dom.click(disclosure)
   expect(dom.container.querySelector(disclosure)?.getAttribute('aria-expanded')).toBe('false')
   expectChanges(1)
+  expect(dom.container.querySelector('.focus-group-preview')?.textContent).toBe('Review parser')
+  expect(dom.container.querySelector('.focus-group-total')?.textContent).toBe('2')
   await dom.click(total)
   const marked = document.querySelectorAll('[data-focus-group-details] [data-group-changed="true"]')
   expect(marked).toHaveLength(1)

@@ -99,7 +99,7 @@ it('opens only matching members from a state and all states from the total witho
   await act(async () => useAppStore.setState({ sessions: [tasks[0]!] }))
   expect(details().textContent).not.toContain('Recover notes')
   await close()
-  expect(document.activeElement).toBe(total)
+  await vi.waitFor(() => expect(document.activeElement === total).toBe(true))
   expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })
