@@ -41,7 +41,12 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove()
   document.getSelection()?.removeAllRanges()
-  await source.close(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  // Unmount starts the release. Keep its real RPC transport alive through the reply.
+  try {
+    await Promise.all(vi.mocked(api.conversation.releaseConversationView).mock.results.map(call => call.value))
+  } finally {
+    await source.close(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  }
 })
 async function render(items: AgentTimelineItem[]) {
   const stream = await source.publishCaptured(items)
