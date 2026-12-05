@@ -65,7 +65,7 @@
 
 - 先把要求写成[可观察的场景](testing/product-behavior-validation.md)，再按[测试策略](testing/strategy.md)选择调用链、变异与成本验证。测量协议见 [Runtime Benchmark](benchmarks/agentmux-daemon-cutover.md)。
 - 专项验证分别见[真实 Codex 生命周期](guides/real-codex-private-lifecycle-test.md)、[输入工作面重启](guides/composer-workface-restart.md)、[原生层验证](testing/native-desktop.md)和[独立看图评审](guides/agent-visual-e2e-review.md)。
-- 维护说明时，先查[文档职责与事实来源](guides/document-truth-and-maintenance.md)。记录历史故障用[事故案例写作指南](guides/incident-writing.md)。第三方代码来源见[项目声明](../THIRD_PARTY_NOTICES.md)。
+- 增删技术文档先查[事实归属](guides/document-truth-and-maintenance.md)和[防膨胀规则](guides/document-truth-and-maintenance.md#技术文档的防膨胀规则)。记录历史故障用[事故案例写作指南](guides/incident-writing.md)。第三方代码来源见[项目声明](../THIRD_PARTY_NOTICES.md)。
 
 ## 当前事实从哪里读取
 

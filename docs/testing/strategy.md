@@ -388,7 +388,7 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 限制类改动按 [RED-LINES《时限与容量必须守真实边界》](../../RED-LINES.md#时限与容量必须守真实边界)验证依据与影响范围。测试从正常业务规模和保护的不变量选择输入，分别证明正常使用、真实越界或故障、其他健康能力以及原身份恢复；覆盖触发后的重试、取消和回执未知时，不能重新种入数据或换身份代签恢复。仅导入实现常量再断言第 `N + 1` 项拒绝，或把常量改大后测试仍绿，只能证明实现遵循自己的选择，不能证明该限制合理。拒绝分支的变异与资源成本检查仍保留，但不代替这些行为证据；按本次受影响的 owner 和消费者选场景，不增加全仓扫描或无关验收。
 
-默认测试必须自带可移植输入，不读取忽略的个人 Tracker 或要求原仓某条旧 Git 对象。Tracker/Git 守卫以临时目录、真实自建 Git commits 验证原 scanner 和 CLI 的正反行为。本机任务资料另用 `node scripts/audit-tracker-test-targets.mjs --root <repository>` 检查已推进任务的无守卫 Vitest 命令点名的测试文件是否存在。目录与禁用副本不算测试文件，收集配置及实际执行仍由 Vitest 证明。缺资料或空扫描退出 2，存在缺失目标退出 1，完成且无缺失退出 0。
+默认测试自带可移植输入，不依赖[本机计划、评审](../process-directories.md)、个人 Tracker 或原仓某条旧 Git 对象。本机资料缺失或过期都不应改变结论。必需的受测对象缺失须失败，不能提前返回算通过。Tracker/Git 守卫以临时目录、真实自建 Git commits 验证原 scanner 和 CLI 的正反行为。本机任务资料另用 `node scripts/audit-tracker-test-targets.mjs --root <repository>` 检查已推进任务的无守卫 Vitest 命令点名的测试文件是否存在。目录与禁用副本不算测试文件，收集配置及实际执行仍由 Vitest 证明。缺资料或空扫描退出 2，存在缺失目标退出 1，完成且无缺失退出 0。
 
 行为测试从实际入口触发操作，断言业务结果、协议回执或相关成本。禁止用生产源码中的局部变量名、私有调用写法、分支顺序或具体语句作为行为通过条件。等价重构应继续通过。以重试为例，验证原输入和操作身份能否保全、是否重复写入，并确认故障确实在该输入路径上触发。
 
@@ -400,7 +400,7 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 运行期集合的 `[].every(p)` 为 true，`[].some(p)` 为 false；测试这两个方向时，同一个 `it()` 必须证明集合非空。能用 `toEqual([...])` 钉死整体集合时优先这样写。反向断言对空集合会直接变红，不需要该守护；有意接受空集合时用紧贴上一行的 `// vacuous-ok:` 解释，不建集中豁免清单。守护来源：[vacuous-on-empty-predicate.test.ts](../../apps/desktop/test/vacuous-on-empty-predicate.test.ts)。这一族变异须按块把同一 `it()` 中该集合的每次读取都改为空，模拟生产「什么都不返回」；只在 `.every()` 调用点喂空集合无法证明整体守护有效。
 
-纯文档任务核对来源、有效链接、冲突与语义保全；职责重组或硬约束改写需独立评审。没有实现变更时不制造代码变异或产品调用者证据；混合任务的代码部分仍过原验收。规范见[文档事实与维护](../guides/document-truth-and-maintenance.md)。
+纯文档按[文档修改验收](../guides/document-truth-and-maintenance.md#完成一次文档修改)核对。混合任务中的实现仍按本节验证。
 
 ### 授权边界验收
 

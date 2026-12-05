@@ -1,6 +1,6 @@
 # AgentMux 协作入口
 
-先明确用户要的结果、边界与验证方式。按[任务](#需求与验收)查专题，其他入口见[文档导航](docs/README.md)。
+明确目标、边界和验证方式。按[任务](#需求与验收)或[导航](docs/README.md)查专题。
 
 - 在授权内自主推进。遇阻换方法，完成独立部分，说明阻碍和所缺条件，不降低验收标准。
 - 对质疑据实解释、查证或纠错。除非用户改向，补充约束时保留原目标与成果，重验受影响部分。
@@ -33,7 +33,7 @@ P00 是[全局底线](docs/design/behavior/shared-rules.md#低资源下的正确
 ### 工作面恢复与终端阅读
 
 - **持久 Session 和原身份恢复是 P00。** 失效按重大故障处理。保全原数据、草稿、队列、未保存编辑和健康 Run。[原上下文续接](docs/design/behavior/session-recovery.md#durable-runtime-健康)须验证原 Session、Provider 原生身份与已保存上下文，禁止把 Level B 暗降为 Level A 空会话。
-- 重启、重装或 Runtime 不可用时先恢复工作面、布局与焦点。健康 Run 自动接回，结束或丢失的 Run 经 Core [按需恢复](docs/design/behavior/session-recovery.md#冷启动按需恢复p0-末位)。仅 Core 确认 Session 终局才可移除投影。失败保留原工作面与服务窗。
+- 重启、重装或 Runtime 不可用时先恢复工作面、布局与焦点。健康 Run 自动接回，结束或丢失的 Run 经 Core [按需恢复](docs/design/behavior/session-recovery.md#冷启动按需恢复p0-末位)。自动移除投影须经 Core 确认 Session 终局。用户选择[仅关视图](docs/design/behavior/session-recovery.md#关闭最后一个-view)须保留 Session。失败保留原工作面与服务窗。
 - **活跃终端连续向上阅读与性能是 P0。** 用真实活跃会话验证[阅读与成本](docs/design/behavior/terminal-reading.md#terminal-连续向上阅读历史)及[呈现](docs/design/presentation/terminal-reading.md#terminal-历史阅读的呈现)。热路径工作量只随相关消费者和事实增长。
 
 ### 通用机制与 Provider 适配
@@ -48,7 +48,7 @@ Provider 在 Core 内解释原生协议，Core 结合原对象、意图、权限
 
 ## 需求与验收
 
-按[需求流程](docs/guides/document-truth-and-maintenance.md#以-idea-为原点记录和整合)整合 idea，将已确认约束原位写入行为与呈现专题。决定执行后、改实现前用 `feature-tracker.sh` 建或更新同一目标的 Feature。
+按[需求流程](docs/guides/document-truth-and-maintenance.md#以-idea-为原点记录和整合)整合 idea，确认后原位更新行为与呈现专题。决定执行后、改实现前用 `feature-tracker.sh` 建或更新同一目标的 Feature。
 
 动手前读适用规范，逐项验收，缺证据不报完成。
 
