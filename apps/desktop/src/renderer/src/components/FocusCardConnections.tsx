@@ -1,10 +1,14 @@
-import { FocusCardLinkChannels } from '../lib/focus-card-link-channels'
+import { layoutFocusCardLinks, type CardLinkLayout } from '../lib/focus-card-link-layout'
 import { CollaborationBoundsIndex } from '../lib/collaboration-spatial-index'
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusCreationEdge } from '../lib/focus-agent-creations'
-import { FOCUS_CREATION_RING_RADIUS, FOCUS_MESSAGE_RING_RADIUS, FOCUS_RELATION_ARROW_LENGTH, FOCUS_RELATION_ARROW_HEIGHT, FocusCardLinkObstacles, focusCardLink, type FocusCardLink } from '../lib/focus-card-link-path'
+import { type CardPortSide, FOCUS_RELATION_ARROW_LENGTH, FOCUS_RELATION_ARROW_HEIGHT, FocusCardLinkObstacles, type FocusCardLink } from '../lib/focus-card-link-path'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
+
+const FOCUS_CREATION_RING_RADIUS = 7.5
+const FOCUS_MESSAGE_RING_RADIUS = 3.5
+const ringRadius = (message: boolean) => message ? FOCUS_MESSAGE_RING_RADIUS : FOCUS_CREATION_RING_RADIUS
 
 const CreatedByIcon = semanticIconComponent('object.agent-created-by')
 const CreatedOthersIcon = semanticIconComponent('object.agent-created-others')
@@ -17,6 +21,10 @@ export type FocusMessageConnection = { kind: 'message'; from: string; to: string
 type FocusCardConnection = (FocusCreationEdge & { kind?: 'creation' }) | FocusMessageConnection
 type Connection = FocusCardConnection & FocusCardLink & { outgoing: RingCenter; incoming: RingCenter }
 type ConnectionPreview = { edge: Connection; x: number; y: number; placement: 'right-start' | 'top' }
+
+function hasReturnArrow(edge: FocusCardConnection) {
+  return edge.kind === 'message' && edge.received > 0
+}
 
 function sameEndpoints(first: FocusCardConnection, second: FocusCardConnection) {
   return first.kind === second.kind && first.from === second.from && first.to === second.to
@@ -47,7 +55,7 @@ function connectionLabel(edge: FocusCardConnection) {
 const openedPlacement = new WeakMap<HTMLElement, WeakRef<HTMLElement>>()
 
 /** A card can open its session without moving keyboard focus, before any edges are mounted. */
-export function rememberFocusCreationPlacement(event: MouseEvent<HTMLElement>) {
+export function rememberFocusCardPlacement(event: MouseEvent<HTMLElement>) {
   const card = (event.target as Element).closest('button.focus-context')?.closest<HTMLElement>('[data-focus-card-key]')
   const port = card?.closest<HTMLElement>('.focus-project-lanes__rows')
   if (card && port && event.currentTarget.contains(port)) openedPlacement.set(port, new WeakRef(card))
@@ -71,7 +79,7 @@ function keyboardPreview(edge: Connection, line: SVGPathElement): ConnectionPrev
   return { edge, x, y, placement: Math.abs(nearby.y - y) > Math.abs(nearby.x - x) ? 'right-start' : 'top' }
 }
 
-function CreationConnectionHint({ edge, x, y, placement }: ConnectionPreview) {
+function CardConnectionHint({ edge, x, y, placement }: ConnectionPreview) {
   const anchor = useRef<SVGRectElement>(null)
   const pad = FOCUS_RELATION_ARROW_LENGTH + 2
   const left = Math.min(edge.outgoing.x, edge.incoming.x) - pad, right = Math.max(edge.outgoing.x, edge.incoming.x) + pad
@@ -93,14 +101,13 @@ function CreationConnectionHint({ edge, x, y, placement }: ConnectionPreview) {
 }
 
 /** Read visible cards and their text bounds while a selected relationship can be drawn. */
-export function FocusCreationConnections({ edges, requirePinnedEndpoint = false }: {
+export function FocusCardConnections({ edges, requirePinnedEndpoint = false }: {
   edges: readonly FocusCardConnection[]
   requirePinnedEndpoint?: boolean
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const updateRelations = useRef<(edges: readonly FocusCardConnection[], requirePin: boolean) => void>(null)
   const arrow = useId()
-  const messageArrow = `${arrow}-message`
   const [paths, setPaths] = useState<readonly Connection[]>([])
   const [pointer, setPointer] = useState<ConnectionPreview | null>(null)
   const [keyboard, setKeyboard] = useState<ConnectionPreview | null>(null)
@@ -111,8 +118,7 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
     let pairs: readonly FocusCardConnection[] = [], requirePin = false
     let endpointKeys = new Set<string>()
     let nodes = new Map<string, HTMLElement[]>(), frame = 0
-    type MeasuredRoute = { input: string; obstacles: string; route: FocusCardLink }
-    let routes = new Map<string, MeasuredRoute>()
+    let routes: CardLinkLayout = new Map()
     let inspecting: HTMLElement | null = null
     const duplicates = new Set<HTMLElement>()
     const pinnedKeys = new Set<string>()
@@ -167,13 +173,17 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
           if (!message && (!markBox || !markBox.width || !markBox.height)) return []
           const badge = markBox ? { x: markBox.left + markBox.width / 2, y: markBox.top + markBox.height / 2 }
             : { x: rect.left + Math.min(20, rect.width / 2), y: rect.bottom - FOCUS_MESSAGE_RING_RADIUS - 1.5 }
-          const clearance = (message ? FOCUS_MESSAGE_RING_RADIUS : FOCUS_CREATION_RING_RADIUS) + 1
+          const clearance = ringRadius(message) + 1
           const pinMode = node.dataset.pinMode
           const strip = pinMode ? node.parentElement : null
           const clip = strip ? box(strip) : view
           const fits = badge.x - clearance >= Math.max(view.left, clip.left) && badge.x + clearance <= Math.min(view.right, clip.right) &&
             badge.y - clearance >= Math.max(view.top, clip.top) && badge.y + clearance <= Math.min(view.bottom, clip.bottom)
-          return fits ? [{ rect, badge, pinMode, lastMark: Boolean(mark && !mark.nextElementSibling) }] : []
+          // Keep the side facing a second badge or the message card's status free of arrows.
+          const sides: CardPortSide[] = ['bottom']
+          if (mark && !mark.nextElementSibling) sides.push('right')
+          if (!mark?.previousElementSibling) sides.push('left')
+          return fits ? [{ rect, badge, pinMode, sides }] : []
         })
         if (visible.length <= 1) return visible[0]
         // Without an explicit occurrence a “both” shortcut defers to its ordinary card.
@@ -199,53 +209,28 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
         if (element.matches(linkObstacles)) obstacles.push(bounds)
         if (element.matches(linkContent)) content.push(bounds)
       }
-      const measuredObstacles = new FocusCardLinkObstacles(obstacles, content)
-      const relativeCenter = ({ x, y }: RingCenter) => ({ x: x - origin.left, y: y - origin.top })
-      const relativeBox = (rect: Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>) =>
-        [rect.left - origin.left, rect.top - origin.top, rect.right - origin.left, rect.bottom - origin.top]
-      const obstacleSignature = ({ x, y, width, height }: FocusCardLink['bounds']) => {
-        const nearby = measuredObstacles.near({ left: origin.left + x, right: origin.left + x + width,
-          top: origin.top + y, bottom: origin.top + y + height })
-        return JSON.stringify([nearby.surfaces.map(relativeBox), nearby.content.map(relativeBox)])
-      }
-      const nextRoutes = new Map<string, MeasuredRoute>()
-      const measured = visible.map(({ pair, from, to }) => {
-        const message = pair.kind === 'message' ? pair.received ? 'both' as const : 'forward' as const : undefined
-        const outgoing = relativeCenter(from.badge), incoming = relativeCenter(to.badge)
-        const key = relationKey(pair)
-        const input = JSON.stringify([relativeBox(from.rect), relativeBox(to.rect), outgoing, incoming, from.lastMark,
-          view.left - origin.left, view.width, view.height, message])
-        const previous = routes.get(key)
-        // Keep valid routes before making space for any new or displaced connection.
-        if (previous?.input === input) {
-          // The cache key already checks horizontal clipping in the route's coordinates.
-          const { y, height } = previous.route.bounds
-          if (y + origin.top >= view.top && y + height + origin.top <= view.bottom &&
-            obstacleSignature(previous.route.bounds) === previous.obstacles) nextRoutes.set(key, previous)
-        }
-        return { pair, from, to, message, outgoing, incoming, key, input }
-      })
-      const missing = measured.filter(({ key }) => !nextRoutes.has(key))
-      if (missing.length > 0) {
-        const channels = measured.length > 1 ? new FocusCardLinkChannels() : undefined
-        for (const { route } of nextRoutes.values()) channels?.reserve(route.samples, origin)
-        // A batch arriving in another order should still prefer the same lanes.
-        missing.sort((a, b) => a.key.localeCompare(b.key))
-        for (const { from, to, message, key, input } of missing) {
-          const route = focusCardLink(from.rect, to.rect, origin, view, obstacles, content, {
-            outgoing: from.badge, incoming: to.badge, outgoingAtRight: from.lastMark,
-            ...(message ? { radius: FOCUS_MESSAGE_RING_RADIUS } : {})
-          }, message, measuredObstacles, channels)
-          if (!route) continue
-          nextRoutes.set(key, { input, route, obstacles: obstacleSignature(route.bounds) })
-          channels?.reserve(route.samples, origin)
+      // Message ports have no DOM glyph. Reserve them like the measured creation icons,
+      // including when a message arrives after the other routes are already cached.
+      const protectedPorts = new Set<string>()
+      for (const { pair, from, to } of visible) {
+        if (pair.kind !== 'message') continue
+        for (const [key, { badge }] of [[pair.from, from], [pair.to, to]] as const) {
+          if (protectedPorts.has(key)) continue
+          protectedPorts.add(key)
+          const radius = FOCUS_MESSAGE_RING_RADIUS
+          content.push(new window.DOMRect(badge.x - radius, badge.y - radius, 2 * radius, 2 * radius))
         }
       }
-      const next = measured.flatMap(({ pair, key, outgoing, incoming }) => {
-        const retained = nextRoutes.get(key)
-        return retained ? [{ ...pair, ...retained.route, outgoing, incoming }] : []
+      const links = visible.map(({ pair, from, to }) => {
+        const message = pair.kind === 'message'
+        return { pair, key: relationKey(pair), from, to, radius: ringRadius(message),
+          bidirectional: hasReturnArrow(pair), dashed: message }
       })
-      routes = nextRoutes
+      routes = layoutFocusCardLinks(links, origin, view, new FocusCardLinkObstacles(obstacles, content), routes)
+      const next = links.flatMap(({ pair, key }) => {
+        const link = routes.get(key)
+        return link ? [{ ...pair, ...link.route, outgoing: link.outgoing, incoming: link.incoming }] : []
+      })
       setPaths(previous => previous.length === next.length &&
         previous.every((item, index) => {
           const current = next[index]
@@ -435,9 +420,6 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       <marker id={arrow} viewBox="0 0 8 6" refX="8" refY="3" markerWidth={FOCUS_RELATION_ARROW_LENGTH} markerHeight={FOCUS_RELATION_ARROW_HEIGHT} orient="auto-start-reverse" markerUnits="userSpaceOnUse">
         <path className="focus-creation-arrow" d="M 0 0 L 8 3 L 0 6 L 2 3 Z" />
       </marker>
-      <marker id={messageArrow} viewBox="0 0 8 6" refX="8" refY="3" markerWidth={FOCUS_RELATION_ARROW_LENGTH} markerHeight={FOCUS_RELATION_ARROW_HEIGHT} orient="auto-start-reverse" markerUnits="userSpaceOnUse">
-        <path className="focus-message-arrow" d="M 0 0 L 8 3 L 0 6 L 2 3 Z" />
-      </marker>
     </defs>
     {paths.map(edge => <path key={relationKey(edge)} className="focus-creation-underlay" d={edge.path} aria-hidden="true" />)}
     {paths.map(edge => {
@@ -453,8 +435,8 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
         <path className="focus-creation-hit" d={path} />
         <path data-focus-creation-from={message ? undefined : from} data-focus-creation-to={message ? undefined : to}
           data-focus-message-from={message ? from : undefined} data-focus-message-to={message ? to : undefined}
-          className="focus-creation-line" d={path} markerEnd={`url(#${message ? messageArrow : arrow})`}
-          markerStart={message && edge.received ? `url(#${messageArrow})` : undefined} />
+          className="focus-creation-line" d={path} markerEnd={`url(#${arrow})`}
+          markerStart={hasReturnArrow(edge) ? `url(#${arrow})` : undefined} />
         {edge.terminals ? <path className="focus-message-terminal" d={edge.terminals} aria-hidden="true" /> : null}
         {active === edge && !message ? <path className="focus-creation-pulse" d={path} pathLength="100" /> : null}
       </g>
@@ -462,8 +444,8 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
     {[...rings].map(([key, { card, direction, center, emphasized, message }]) => <circle key={key} className="focus-creation-ring"
       data-focus-creation-ring={message ? undefined : direction} data-focus-creation-ring-card={message ? undefined : card}
       data-focus-message-port={message || undefined} data-preview={emphasized || undefined}
-      cx={center.x} cy={center.y} r={message ? FOCUS_MESSAGE_RING_RADIUS : FOCUS_CREATION_RING_RADIUS} aria-hidden="true" />)}
-    {active && preview ? <CreationConnectionHint key={relationKey(active)} edge={active}
+      cx={center.x} cy={center.y} r={ringRadius(message)} aria-hidden="true" />)}
+    {active && preview ? <CardConnectionHint key={relationKey(active)} edge={active}
       x={preview.x} y={preview.y} placement={preview.placement} /> : null}
   </svg>
 }

@@ -7,7 +7,7 @@ import { workfaceClickTiming, type WorkfaceClickTiming } from '../lib/renderer-e
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import { FocusContextMenu } from './FocusContextMenu'
-import { FocusCreationMarks } from './FocusCreationConnections'
+import { FocusCreationMarks } from './FocusCardConnections'
 import { FocusCardAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 import { useAgentInformationPreview } from './AgentInformationPreview'

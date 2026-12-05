@@ -791,7 +791,6 @@ div.agent-former-names, .agent-former-names > summary { display: flex; align-ite
 }
 .focus-creation-edge[data-focus-message-edge] .focus-creation-line { stroke-dasharray: 5 3.5; }
 .focus-creation-ring[data-focus-message-port] { stroke-dasharray: none; fill: var(--surface-0); }
-.focus-message-arrow { fill: var(--blue); }
 .focus-message-connection-notice {
   position: sticky;
   bottom: var(--sp-2);

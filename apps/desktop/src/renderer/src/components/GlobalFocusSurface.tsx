@@ -24,7 +24,7 @@ import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { focusAgentCreations, focusSelectedCreations } from '../lib/focus-agent-creations'
 import { collaborationSubjectKey } from '../lib/agent-collaboration'
 import { AgentCollaborationMap } from './AgentCollaborationMapEntry'
-import { rememberFocusCreationPlacement } from './FocusCreationConnections'
+import { rememberFocusCardPlacement } from './FocusCardConnections'
 import { FocusCardRelations } from './FocusCardRelations'
 import { createFocusCardViewport, FocusContextCards } from './FocusContextCards'
 import { useFocusHierarchy } from '../lib/use-focus-hierarchy'
@@ -1226,7 +1226,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       </div> : null}
       {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? (!mapMode && !workfaceScan && showingContexts && <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div>) : <div className="global-board-columns" aria-label="Filtered Focus contexts" hidden={mapMode || workfaceScan || !showingContexts}>
         <FocusSavedHistory catalogue={catalogue} visible={taskScanVisible && documentActive}><div className="focus-project-board">
-          <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" onClickCapture={rememberFocusCreationPlacement} data-empty={!hasBoardLanes && !leadingResults || undefined}>
+          <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-project-board__live" onClickCapture={rememberFocusCardPlacement} data-empty={!hasBoardLanes && !leadingResults || undefined}>
             {hasBoardLanes || leadingResults ? <FocusProjectLanes interactionTimes={interactionTimes} resourceMenus onLaunch={openProjectLauncher} renderDiscussion={(lane, slot) => <FocusGroupDiscussion lane={lane} contexts={filterContexts} selection={deriveSelection} origin={slot.origin} active={slot.active && visible && documentActive} container={slot.container} />} quietLanes={quietLanes} protectedLanes={protectedLanes} forceExpanded={filtering} revealedLaneIds={revealedLaneIds} leading={leadingResults} visible={visible && documentActive} origins={laneOrigins} lanes={boardLanes} boardHistory={boardHistory} revealHistory={Boolean(trimmedQuery)} onRead={readProjectHistory} selectedProjectKey={filters.projects.length === 1 ? filters.projects[0]!.id : 'all'} currentLaneId={displayedCurrentLaneId} revealRequestId={agentReveal?.pending ? agentReveal.requestId : undefined} onSelect={key => setFilters(value => ({ ...value, projects: [{ id: key, name: projectOptions.find(option => option.id === key)?.name ?? key }] }))} renderLane={laneRows} rowsRef={boardRowsRef}
               rowsOverlay={boardActive && (cardRelations?.edges.length || !list && selectedCreationKey && filteredIds.has(selectedCreationKey))
                 ? <FocusCardRelations creations={cardRelations} contexts={executionRows} selected={selectedCreationKey && filteredIds.has(selectedCreationKey) ? mapContext : undefined} list={list} runtimeByHost={sourceFacts.runtimeByHost} /> : null} /> : null}

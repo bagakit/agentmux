@@ -4,7 +4,7 @@ import { api } from '../lib/api'
 import type { FocusContext } from '../lib/focus-context'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { useCollaborationReading } from '../lib/use-collaboration-reading'
-import { FocusCreationConnections, type FocusMessageConnection } from './FocusCreationConnections'
+import { FocusCardConnections, type FocusMessageConnection } from './FocusCardConnections'
 import type { focusSelectedCreations } from '../lib/focus-agent-creations'
 import { useAppStore } from '../store'
 
@@ -99,7 +99,7 @@ export const FocusCardRelations = memo(function FocusCardRelations({ creations, 
   }, [subject, selected, source?.history, source?.issues.events, source?.observationIssue, relations, originalCards, confirmedRuntimes])
   const edges = useMemo(() => [...creations?.edges ?? [], ...messages], [creations, messages])
   return <>
-    {edges.length ? <FocusCreationConnections edges={edges} requirePinnedEndpoint={list} /> : null}
+    {edges.length ? <FocusCardConnections edges={edges} requirePinnedEndpoint={list} /> : null}
     {subject && source?.issues.events ? <div className="focus-message-connection-notice" role="status" title={source.issues.events}>
       <span>Message links could not refresh.</span><button type="button" onClick={() => reading.act(subject, 'refresh')}>Retry</button>
     </div> : null}

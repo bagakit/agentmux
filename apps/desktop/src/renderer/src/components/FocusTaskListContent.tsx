@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { FocusContext } from '../lib/focus-context'
 import { AgentContextAvatar, mandatoryAgentContextDetails } from './AgentContextContent'
-import { FocusCreationMarks } from './FocusCreationConnections'
+import { FocusCreationMarks } from './FocusCardConnections'
 import { FocusCardAge } from './FocusInteractionAge'
 import { FocusContextStateMark, FocusRecoveryMark } from './FocusContextState'
 import { FocusListLine } from './FocusListLine'

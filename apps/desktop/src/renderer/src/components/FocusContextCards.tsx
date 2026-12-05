@@ -23,7 +23,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusAgentCreations, FocusCreationRow } from '../lib/focus-agent-creations'
 import { FocusContextStatus } from './FocusContextState'
 import { FocusCreationBranch, focusCreationRowAttributes } from './FocusCreationBranch'
-import { FocusCreationMarks } from './FocusCreationConnections'
+import { FocusCreationMarks } from './FocusCardConnections'
 import { FocusCardAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 
