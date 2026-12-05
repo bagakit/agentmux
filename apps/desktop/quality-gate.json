@@ -422,7 +422,9 @@
     "composer-line-selection": "apps/desktop/test/composer-paste-selection.test.tsx",
     "composer-follow-up-refresh": "apps/desktop/test/composer-follow-up-selection.test.tsx",
     "idle-run-residency": "apps/desktop/test/process-resource-sampler.test.ts",
-    "hidden-terminal-updates": "apps/desktop/test/terminal-native-history-retention.test.tsx"
+    "hidden-terminal-updates": "apps/desktop/test/terminal-native-history-retention.test.tsx",
+    "recall-card-library-move": "apps/desktop/test/recall-card-intent-move.test.ts",
+    "workbench-write-hydration": "apps/desktop/test/first-execution-ipc.test.ts"
   },
   "coverage": {
     "performance": [
@@ -595,7 +597,8 @@
       "recall-card-attribution",
       "recall-reading-points",
       "idle-run-residency",
-      "hidden-terminal-updates"
+      "hidden-terminal-updates",
+      "recall-card-library-move"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -838,7 +841,8 @@
       "composer-line-selection",
       "composer-follow-up-refresh",
       "focus-document-consumer",
-      "hidden-terminal-updates"
+      "hidden-terminal-updates",
+      "workbench-write-hydration"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -892,5 +896,5 @@
       "idle-run-residency"
     ]
   },
-  "revision": "d13048cb8b98b9a69eda7b55195d01ab5e35e9f6b4093119833c16e8f44c586e"
+  "revision": "3a6a263ee93c0b1b7ae7325e3b83eb6d41c3e67e3c8b09fc34612aa2242ab773"
 }
