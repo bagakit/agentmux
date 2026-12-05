@@ -488,6 +488,13 @@ export function noteBlocksFromMessageMarkdown(source: string): JSONContent[] | n
     }
     return block.content.every(independent)
   }
+  // A valid Markdown list or mark combination can be illegal in a Note.
+  function editable(content: JSONContent[]): boolean {
+    try {
+      for (const block of content) noteContentSchema.nodeFromJSON(block).check()
+      return true
+    } catch { return false }
+  }
   try {
     const nodes = (parser.parse(source) as unknown as Md).children ?? []
     const content = nodes.flatMap((node): JSONContent[] => {
@@ -495,14 +502,20 @@ export function noteBlocksFromMessageMarkdown(source: string): JSONContent[] | n
         const prepared = prepare(node)
         if (prepared.every(allowed)) {
           const parsed = blocks(prepared, source, false, false)
-          if (parsed.length && parsed.every(independent)) return parsed
+          if (parsed.length && parsed.every(independent)) {
+            if (editable(parsed)) return parsed
+            // A fence keeps GFM from autolinking addresses inside the original syntax.
+            return [{ type: 'noteRawBlock', attrs: { source: original(node), format: 'markdown' } }]
+          }
         }
       } catch { /* An unsupported block must not flatten its neighbours. */ }
       return [{ type: 'paragraph', content: [{ type: 'text', text: original(node), marks: [{ type: 'noteWikiLiteral' }] }] }]
     })
     // An entirely plain message keeps its exact original whitespace and escapes.
-    const formatted = content.some(block => block.type !== 'paragraph' || block.content?.some(child =>
-      child.type !== 'text' || child.marks?.some(mark => mark.type !== 'noteWikiLiteral')))
+    const formatted = content.some(block => {
+      if (block.type !== 'paragraph') return block.type !== 'noteRawBlock'
+      return block.content?.some(child => child.type !== 'text' || child.marks?.some(mark => mark.type !== 'noteWikiLiteral'))
+    })
     return formatted ? content : null
   } catch {
     return null
