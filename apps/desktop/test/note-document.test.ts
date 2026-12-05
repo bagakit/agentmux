@@ -61,6 +61,10 @@ it('round-trips a hand-written Recall card with ordinary surrounding Markdown an
   expect(written).toContain('```text\n:::\n:::card{#literal}\n```')
   const readAgain = readNoteDocument(written)
   expect(readAgain.status === 'valid' && serializeNoteDocument(readAgain.note)).toBe(written)
-  expect(readNoteDocument(raw + '\n:::card{#method}\n\nDuplicate.\n\n:::\n'))
-    .toMatchObject({ status: 'invalid', message: expect.stringMatching(/duplicated/u) })
+  const repeated = raw + '\n:::card{#method}\n\nDuplicate.\n\n:::\n'
+  const marker = ':::card{#method}', start = repeated.indexOf(marker)
+  expect(readNoteDocument(repeated)).toMatchObject({
+    status: 'invalid', raw: repeated, message: expect.stringMatching(/card ID.*unique/iu),
+    sourceRange: { start, end: start + marker.length }
+  })
 })
