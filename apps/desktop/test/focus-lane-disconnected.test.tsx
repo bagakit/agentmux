@@ -33,11 +33,11 @@ beforeEach(async () => {
  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
  container=document.createElement('div');document.body.append(container);root=createRoot(container)
  const config=await api.config.get(), snapshot=await api.sessions.snapshot()
- const found=snapshot.sessions.find((s):s is typeof base=>s.kind==='agent');expect(found).toBeDefined();base=found!
+ const found=snapshot.sessions.find((s):s is typeof base=>s.kind==='agent');expect(found).toBeDefined();base={...found!,hostId:'local',control:{...found!.control,hostId:'local'}}
  vi.spyOn(api.workspaces,'listBranches').mockImplementation(async id=>({kind:'not-a-git-repository',hostId:'local',workspacePath:id==='repo'?_hygiene_fixturePath("repo"):_hygiene_fixturePath("old")}))
  vi.spyOn(api.workspaces,'appearance').mockResolvedValue({kind:'repository',icon:null})
  vi.spyOn(api.scratch,'listTopics').mockResolvedValue([ordinary,mote])
- useAppStore.setState({config:{...config,workspaces:[{id:'repo',name:'Product',hostId:'local',path:_hygiene_fixturePath("repo"),kind:'folder'},{id:'old',name:'Earlier project',hostId:'local',path:_hygiene_fixturePath("old"),kind:'folder'},scratch]},sessions:[agent('working','working'),agent('offline','disconnected','interrupted')],timelines:{},tabs:{},providerCatalog:[],agentNames:{working:'Repair',offline:'Earlier work'},spaceObjectIcons:{},workspaceFileRevisions:{},scratchTopicSnapshots:{},agentComposerDrafts:{working:'keep my draft'},agentFocus:{execution:{sessionId:null,history:[]},pmo:{sessionId:null}}})
+ useAppStore.setState({mainSurface:'agents',focusView:'list',config:{...config,workspaces:[{id:'repo',name:'Product',hostId:'local',path:_hygiene_fixturePath("repo"),kind:'folder'},{id:'old',name:'Earlier project',hostId:'local',path:_hygiene_fixturePath("old"),kind:'folder'},scratch]},sessions:[agent('working','working'),agent('offline','disconnected','interrupted')],timelines:{},tabs:{},providerCatalog:[],agentNames:{working:'Repair',offline:'Earlier work'},spaceObjectIcons:{},workspaceFileRevisions:{},scratchTopicSnapshots:{},agentComposerDrafts:{working:'keep my draft'},agentFocus:{execution:{sessionId:null,history:[]},pmo:{sessionId:null}}})
 })
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();useAppStore.setState(initial,true);vi.restoreAllMocks();vi.unstubAllGlobals()})
 const mount=()=>act(async()=>root.render(createElement(GlobalFocusSurface)))
@@ -53,27 +53,28 @@ it('does not compact a running Run when only its observation connection was lost
 it('retains a concrete pending request in Attention even after process interruption',async()=>{
  const pending= {...agent('offline-request','disconnected','interrupted'),pendingInteraction:{id:'request',kind:'permission',title:'Allow editing src/scroll.ts?',operation:'edit'} as never}
  await act(async()=>useAppStore.setState({sessions:[pending]}));await mount()
- expect(row('offline-request').closest('section[data-bucket="attention"]')).not.toBeNull();expect(row('offline-request').textContent).toContain('Allow editing src/scroll.ts?')
+ expect(row('offline-request').closest('section[data-bucket="attention"]')).not.toBeNull();expect(row('offline-request').getAttribute('aria-label')).toContain('Request pending')
+ expect(useAppStore.getState().sessions[0]).toBe(pending)
  expect(container.querySelector('[aria-label="Disconnected projects"]')).toBeNull();expect(row('offline-request').classList.contains('focus-context--compact')).toBe(false)
 })
 
 it('renders a confirmed Topic alone with notebook glyph and no parent Project probe',async()=>{
- await seedTopic();const heading=container.querySelector('.focus-project-lanes__axis')!;expect([...heading.querySelectorAll('strong')].map(node=>node.textContent)).toEqual(['Fix scrolling'])
- expect(heading.querySelector('svg.lucide-notebook-text')).not.toBeNull();expect(heading.querySelector('[data-monogram]')).toBeNull();expect(api.workspaces.appearance).not.toHaveBeenCalled()
- expect(container.querySelector('.focus-project-lanes__summary')!.textContent).toBe('Keep input readable')
+ await seedTopic();const heading=container.querySelector('[data-focus-topic-id]')!;expect(heading.textContent).toBe('Fix scrolling')
+ expect(heading.querySelector('[data-semantic-icon="object.notebook"]')).not.toBeNull();expect(heading.querySelector('[data-monogram]')).toBeNull();expect(api.workspaces.appearance).not.toHaveBeenCalled()
+ expect(heading.getAttribute('title')).toContain('Keep input readable')
 })
 it('preserves a manual Topic icon from the sole object owner without adding reads',async()=>{
  const key=topicSpaceIconTarget(scratch,ordinary).key;await act(async()=>useAppStore.setState({spaceObjectIcons:{[key]:'flask'}}));await seedTopic()
- const heading=container.querySelector('.focus-project-lanes__axis')!;expect(heading.querySelector('[data-space-icon="flask"]')).not.toBeNull();expect(heading.querySelector('svg.lucide-notebook-text')).toBeNull();expect(api.workspaces.appearance).not.toHaveBeenCalled()
+ const heading=container.querySelector('[data-focus-topic-id]')!;expect(heading.querySelector('[data-space-icon="flask"]')).not.toBeNull();expect(heading.querySelector('[data-semantic-icon="object.notebook"]')).toBeNull();expect(api.workspaces.appearance).not.toHaveBeenCalled()
 })
 it('keeps Space/Rail automatic Topic monogram default outside the Focus seam',async()=>{
  await act(async()=>root.render(createElement(SpaceObjectIcon,{kind:'topic',name:'Fix scrolling',manualIcon:null})))
  expect(container.querySelector('[data-monogram]')).not.toBeNull();expect(container.querySelector('svg.lucide-notebook-text')).toBeNull()
 })
 it('keeps unknown Scratch identity visible without guessing Topic or Mote glyph',async()=>{
- vi.mocked(api.scratch.listTopics).mockResolvedValue([])
+ vi.mocked(api.scratch.listTopics).mockRejectedValue(new Error('Directory unavailable'))
  await act(async()=>useAppStore.setState({sessions:[agent('unknown-topic','working','running',ordinary.directoryPath)]}));await mount()
- expect(row('unknown-topic').textContent).toContain('Mote identity is not confirmed');expect(container.querySelector('.focus-project-lanes__axis svg.lucide-notebook-text')).toBeNull()
+ expect(row('unknown-topic').closest('[data-focus-card-key]')?.textContent).toContain('Mote identity is not confirmed');expect(container.querySelector('.focus-project-lanes__axis svg.lucide-notebook-text')).toBeNull()
  expect(container.querySelector('[data-mote-attention]')).toBeNull()
 })
 it('retains actual Mote name and dedicated icon while keeping execution history isolated',async()=>{

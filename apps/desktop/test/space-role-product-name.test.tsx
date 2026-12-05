@@ -1,3 +1,5 @@
+import { moteConfig, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { PmoTeamsTopicEntry } from '../src/renderer/src/components/PmoTeamsTopicEntry'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
@@ -38,7 +40,7 @@ it('shows Mote consistently in the real Space tree, creation menu and fixed navi
   const openTopic = vi.fn(async () => {})
   const ensure = vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue({ id: 'launcher:leader', directoryPath: 'topic--launcher--leader', topicPath: 'topic--launcher--leader/topic.md', title: 'Mote', summary: '', collaborators: [] })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
-  useAppStore.setState({ config: { ...initial.config!, version: 9, workspaces: [workspace], hosts: [], executors: {} }, sessions: [], tabs: {}, layouts: {}, pinnedItems: {}, collapsedProjectGroups: {}, workspaceFileRevisions: {}, mainSurface: 'board', createScratchTopic: create, openScratchTopic: openTopic })
+  useAppStore.setState({ config: { ...moteConfig, version: 9, workspaces: [workspace], hosts: [], executors: {} }, sessions: [], tabs: {}, layouts: {}, pinnedItems: {}, collapsedProjectGroups: {}, workspaceFileRevisions: {}, mainSurface: 'board', createScratchTopic: create, openScratchTopic: openTopic })
   const focus = useAppStore.getState().agentFocus
   await act(async () => root.render(createElement('div', {},
     createElement(SurfaceSwitch),
@@ -73,7 +75,7 @@ it('passes Mote product identity and PMO role through the real New Goal action',
   const { root, container } = mount()
   const createDemand = vi.fn(async () => 'demand:mote-name')
   const requestDemandPmoTask = vi.fn(async () => 'launcher:goal-context')
-  useAppStore.setState({ config: { ...initial.config!, workspaces: [], executors: {} }, sessions: [], demands: {}, selectedDemandId: null, createDemand, requestDemandPmoTask })
+  useAppStore.setState({ config: { ...moteConfig, workspaces: [], executors: {} }, sessions: [], demands: {}, selectedDemandId: null, createDemand, requestDemandPmoTask })
   await act(async () => root.render(createElement(GlobalBoardSurface)))
   const newGoal = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'New Goal')
   expect(newGoal).toBeDefined()
@@ -91,15 +93,17 @@ it('passes Mote product identity and PMO role through the real New Goal action',
 it('names the existing coordination attention shortcut Mote while retaining its Session', async () => {
   const { root, container } = mount()
   const focusPmoSession = vi.fn()
-  const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Topics', path: _hygiene_fixturePath("tmp/mote-name-proof"), kind: 'folder' as const }
   const session = {
     id: 'existing-mote-session', kind: 'agent', providerId: 'codex', executorId: 'codex', hostId: 'local',
-    workspacePath: _hygiene_fixturePath("tmp/mote-name-proof/topic--launcher--leader"), label: 'Existing collaborator',
+    workspacePath: moteTopics[0]!.directoryPath, label: 'Existing collaborator',
     createdAt: 1, updatedAt: 1, processState: 'running', latestOutputBytes: 0,
     status: { state: 'waiting', source: 'native-hook', observedAt: 1 },
     capabilities: {}, control: { kind: 'agent', hostId: 'local', agentSessionId: 'existing-mote-session', run: { runId: 'existing-mote-run' } }
   } as SessionSnapshot
-  useAppStore.setState({ config: { ...initial.config!, workspaces: [workspace] }, sessions: [session], tabs: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }, focusPmoSession })
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(moteTopics)
+  useAppStore.setState({ scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: {
+    scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: moteTopics, error: null, reading: false
+  } }, config: { ...moteConfig, workspaces: [scratchWorkspace] }, sessions: [session], tabs: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }, focusPmoSession })
   await act(async () => root.render(createElement(PmoTeamsTopicEntry)))
   const attention = container.querySelector<HTMLButtonElement>('[data-mote-attention]')
   expect(attention).not.toBeNull()
