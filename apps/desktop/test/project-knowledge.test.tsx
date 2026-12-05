@@ -1,0 +1,92 @@
+// @vitest-environment happy-dom
+import { expect, it, vi } from 'vitest'
+import { addProjectTopic, projectTopicZoneId } from '@agentmux/core/spatial-graph'
+import { desktopBindingsFromSpatial, desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { useAppStore } from '../src/renderer/src/store'
+import { ProjectFilesTool } from '../src/renderer/src/components/ProjectFilesTool'
+import { api } from '../src/renderer/src/lib/api'
+import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
+import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
+import { fixturePath } from '../scripts/lib/fixture-values.mjs'
+import { ProjectKnowledgePanel } from '../src/renderer/src/components/ProjectKnowledgePanel'
+import * as zoneActions from '../src/renderer/src/lib/workspace-zone-file-actions'
+import * as clipboard from '../src/renderer/src/lib/clipboard-copy'
+
+const dom = composerDOM()
+const workspace = { id:'repo', hostId:'local', path:fixturePath('knowledge/repo'), name:'Search', kind:'folder' as const }
+const spaceId = directoryIdentity(workspace.hostId, workspace.path)
+const resource = { zoneId:workspaceZoneId(spaceId,workspace.id),workspaceId:workspace.id,workspacePath:workspace.path,
+  zonePath:workspace.path,hostId:workspace.hostId }
+const source = { resource, path:'docs',kind:'directory' as const }
+const saved = {spaceId,revision:2,sources:[source]}
+const listing = {...saved, documents:[{path:'docs/search.md',sourceIndex:0,snippet:'Ranking'}],unavailable:[]}
+function setup() {
+  const config = { ...composerConfig,workspaces:[workspace] }
+  useAppStore.setState({ config,activeWorkspaceId:workspace.id,layouts:{repo:createWorkspaceLayout('group')},
+    tabs:{},spaceZoneBindings:{},workbenchSpaceSelection:null,scratchTopicSnapshots:{},topicCategories:[],projectGroups:[],explorerCollapsed:{repo:true} })
+}
+it('shows Knowledge from the real project toolbar and keeps the existing project controls when closed',async()=>{
+  setup()
+  vi.spyOn(api.git,'worktrees').mockRejectedValue(new Error('Git unavailable'))
+  const call = vi.spyOn(api.topics,'call').mockResolvedValue(listing)
+  await dom.render(<ProjectFilesTool workspace={workspace} visible={true} actions={null}/>)
+  const zones = dom.container.querySelector('.workspace-zone-content')
+  expect(zones).toBeTruthy()
+  expect(call).not.toHaveBeenCalled()
+  await dom.click('button[aria-label="Project knowledge"]')
+  expect(call).toHaveBeenCalledWith('topic.knowledge.project',{spaceId,query:''})
+  expect(dom.container.querySelector('.project-knowledge')?.textContent).toContain('docs/search.md')
+  await dom.click('button[aria-label="Back to project"]')
+  expect(dom.container.querySelector('.workspace-zone-content')).toBe(zones)
+})
+it('adds one selected source at its observed revision, copies an exact reference and opens only the original file', async()=>{
+  setup()
+  const call = vi.spyOn(api.topics,'call').mockResolvedValueOnce({...listing,sources:[],documents:[],revision:1})
+    .mockResolvedValueOnce({...saved,diskDurability:'confirmed'}).mockResolvedValue(listing)
+  const copied = vi.spyOn(clipboard,'copyTextToClipboard').mockResolvedValue(true)
+  const open = vi.spyOn(zoneActions,'openWorkspaceZoneFile').mockResolvedValue()
+  const read = vi.spyOn(api.files,'readPublic').mockResolvedValue({resource:{...resource,path:'docs/search.md'},
+    result:{status:'read',document:{path:'docs/search.md',content:'Original',revision:'rev'}}})
+  await dom.render(<ProjectKnowledgePanel {...{workspace,spaceId,resource,candidate:source,onClear:vi.fn(),onClose:vi.fn()}}/>)
+  await dom.click('button.topic-knowledge-row')
+  expect(call.mock.calls[1]).toEqual(['topic.knowledge.source',{spaceId,expectedRevision:1,action:'add',source}])
+  await dom.click('[aria-label="Copy reference docs/search.md"]')
+  expect(JSON.parse(copied.mock.calls[0]![0])).toEqual({kind:'file',hostId:'local',path:workspace.path+'/docs/search.md'})
+  await dom.click('.project-knowledge__body > .project-knowledge__line:last-child button')
+  expect(open).toHaveBeenCalledWith(workspace,'docs/search.md')
+  read.mockResolvedValueOnce({resource:{...resource,zonePath:fixturePath('another'),path:'docs/search.md'},
+    result:{status:'read',document:{path:'docs/search.md',content:'Changed',revision:'new'}}})
+  await dom.click('.project-knowledge__body > .project-knowledge__line:last-child button')
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(dom.container.textContent).toContain('original working directory')
+  await dom.click('button[aria-label="Remove source docs"]')
+  expect(call.mock.calls[3]).toEqual(['topic.knowledge.source',{spaceId,expectedRevision:2,action:'remove',source}])
+})
+
+it('opens the default Zone Markdown within a Topic backed by that same working directory',async()=>{
+  setup()
+  const state=useAppStore.getState()
+  const topicId='23456789ABCD', zoneId=projectTopicZoneId(topicId)
+  const graph=addProjectTopic(desktopSpatialGraph(state,[]), {spaceId,sourceZoneId:resource.zoneId,title:'Search',topicId,expectedRevision:1})
+  const selection={spaceId,zoneId,workspaceId:workspace.id,tabId:null,groupId:'group',regionId:null,topicId:null}
+  useAppStore.setState({spaceZoneBindings:desktopBindingsFromSpatial(graph,state.config!),workbenchSpaceSelection:selection})
+  vi.spyOn(api.topics,'call').mockResolvedValue(listing)
+  const open=vi.spyOn(zoneActions,'openWorkspaceZoneFile').mockResolvedValue()
+  const execute=vi.spyOn(useAppStore.getState(),'executeControl')
+  const read=vi.spyOn(api.files,'readPublic').mockResolvedValue({resource:{...resource,path:'docs/search.md'},
+    result:{status:'read',document:{path:'docs/search.md',content:'Original',revision:'rev'}}})
+  const props={workspace,spaceId,resource:{...resource,zoneId},candidate:null,onClear:vi.fn(),onClose:vi.fn()}
+  await dom.render(<ProjectKnowledgePanel {...props}/>)
+  await dom.click('.project-knowledge__body > .project-knowledge__line:last-child button')
+  expect(read).toHaveBeenCalledWith(expect.objectContaining({zoneId:resource.zoneId,path:'docs/search.md'}))
+  expect(open).toHaveBeenCalledWith(workspace,'docs/search.md')
+  expect(execute).not.toHaveBeenCalled()
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(selection)
+  await dom.render(<ProjectKnowledgePanel {...props} resource={{...resource,zoneId,zonePath:fixturePath('other')}}/>)
+  expect(dom.container.textContent).toContain('Locate original directory')
+  expect(execute).not.toHaveBeenCalled()
+  await dom.click('.project-knowledge__body > .project-knowledge__line:last-child button')
+  expect(execute).toHaveBeenCalledWith(expect.objectContaining({operation:'focus',target:{kind:'space',spaceId,zoneId:resource.zoneId},inputPolicy:'preserve'}))
+  expect(open).toHaveBeenCalledTimes(1)
+})
