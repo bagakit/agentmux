@@ -67,7 +67,10 @@ beforeEach(() => {
   restorePopover = installNativePopover()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.localStorage.clear()
-  useAppStore.setState({ config, sessions: [execution, mote('mote-one'), mote('mote-two')], tabs: {}, layouts: {}, timelines: {},
+  vi.spyOn(api.scratch, 'listTopics').mockResolvedValue(moteTopics)
+  useAppStore.setState({ config, scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: {
+    scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: moteTopics, error: null, reading: false
+  } }, sessions: [execution, mote('mote-one'), mote('mote-two')], tabs: {}, layouts: {}, timelines: {},
     activeWorkspaceId: 'project', mainSurface: 'agents', agentComposerDrafts: { execution: 'My unsent draft' },
     agentFocus: { execution: { sessionId: execution.id, history: [{ sessionId: execution.id, focusedAt: 123 }] }, pmo: { sessionId: null } }
   })
@@ -178,6 +181,9 @@ it.each([false, true])('opens the original pending Mote tab and closes back to i
   const layouts = { project: createWorkspaceLayout('work-group', [work.id]), [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('mote-group', [decoy.id, target.id]) }
   useAppStore.setState({ sessions: [execution, mote('mote-one'), otherMote], tabs, layouts })
   const topic = { ...moteTopics[0]!, title: 'Review desk' }
+  useAppStore.setState({ scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: {
+    scope: scratchTopicsScope(scratchWorkspace), revision: 2, topics: [topic], error: null, reading: false
+  } } })
   vi.spyOn(api.sessions, 'timeline').mockResolvedValue({ agentSessionId: execution.id, revision: 1, items: [] })
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([topic])
   const ensure = vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue(topic)

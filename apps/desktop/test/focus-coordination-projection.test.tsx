@@ -98,9 +98,9 @@ it('keeps archived and unconfirmed coordination discoverable only on demand', ()
   }
 })
 
-it.each(['list', 'cards'] as const)('keeps pending Mote out of %s and discoverable through search', async focusView => {
+it.each(['list', 'cards'] as const)('keeps pending Mote out of %s and discoverable through search', async focusTaskLayout => {
   const { input, session } = scene()
-  useAppStore.setState({ ...input, mainSurface: 'agents', focusView })
+  useAppStore.setState({ ...input, mainSurface: 'agents', focusTaskLayout })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => root!.render(<GlobalFocusSurface />))
   const search = host!.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
@@ -110,11 +110,12 @@ it.each(['list', 'cards'] as const)('keeps pending Mote out of %s and discoverab
       search.dispatchEvent(new Event('input', { bubbles: true }))
     })
   }
-  const card = () => host!.querySelector('[data-session-id="' + session.id + '"]')
+  const card = () => host!.querySelector('[data-body-session="' + session.id + '"]')
   expect(host!.textContent).not.toContain('to review')
   expect(card()).toBeNull()
   await query('Original coordination')
-  expect(card()?.textContent).toContain('Original coordination Agent')
+  expect(card()).not.toBeNull()
+  expect(row.contexts.at(-1)?.name).toBe('Original coordination Agent')
   await query('')
   expect(card()).toBeNull()
   expect(useAppStore.getState().sessions[0]).toBe(session)
