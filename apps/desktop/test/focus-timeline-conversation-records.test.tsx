@@ -56,7 +56,17 @@ async function render(extra?: ReactNode, onSelectContext?: NonNullable<Component
   const showAll = host.querySelector<HTMLButtonElement>('[aria-label="Show all timeline projects"]')
   if (scope === 'all' && showAll) await act(async () => showAll.click())
 }
-async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 3000, interval: 10 }) }
+// Core receipts arrive between assertions. Keep React's update scope open
+// while the real transport progresses, then observe the committed frame.
+async function wait(check: () => void) {
+  const deadline = performance.now() + 3000
+  for (;;) {
+    try { check(); return } catch (error) {
+      if (performance.now() >= deadline) throw error
+    }
+    await act(async () => new Promise<void>(resolve => setTimeout(resolve, 10)))
+  }
+}
 async function click(selector: string) { const node = host.querySelector<HTMLElement>(selector) ?? overlay().querySelector<HTMLElement>(selector); expect(node, selector).not.toBeNull(); await act(async () => node!.click()) }
 async function plotRecord(id: string) {
   const marker = markers().find(node => (JSON.parse(node.dataset.messageRawIds!) as string[]).includes(id)); expect(marker).toBeDefined()
@@ -71,12 +81,15 @@ async function enabledButton(text: string) {
 }
 async function records() { await click('[aria-label="View conversation records"]'); await wait(() => expect(overlay().querySelector('[aria-label="Available conversation records"]')).not.toBeNull()) }
 async function seedCaptured(items: AgentTimelineItem[]) {
-  for (const item of items) {
-    const commit=await fixture.store.applyTimelineMutation({ type: 'append', agentSessionId: ID, item })
-    ;(fixture.client as unknown as { publisher: AgentMuxClientEventPublisher }).publisher.publishTimeline(commit, {source:'native-hook',observedAt:item.updatedAt}, 'local')
-  }
-  const timeline = await fixture.client.sessionTimeline(ID)
-  await act(async () => useAppStore.setState({ timelines: { [ID]: timeline } }))
+  return act(async () => {
+    for (const item of items) {
+      const commit=await fixture.store.applyTimelineMutation({ type: 'append', agentSessionId: ID, item })
+      ;(fixture.client as unknown as { publisher: AgentMuxClientEventPublisher }).publisher.publishTimeline(commit, {source:'native-hook',observedAt:item.updatedAt}, 'local')
+    }
+    const timeline = await fixture.client.sessionTimeline(ID)
+    useAppStore.setState({ timelines: { [ID]: timeline } })
+    return timeline
+  })
 }
 // The original ruler observes this actual mounted scale element; this fixture
 // supplies layout in HappyDOM, where border boxes otherwise report zero.
@@ -253,8 +266,8 @@ it('newly observed other-Agent input is visible before the slow UI now clock tic
   // 30-second sleep and no Now button: use the real incoming fact boundary.
   vi.setSystemTime(NOW + 1000)
   const observedAt = Date.now(), rawId = 'fresh-other-agent-input'
-  await seedCaptured([captured(rawId, 'user_message', { createdAt: observedAt, updatedAt: observedAt, authorAgentSessionId: 'other-agent', content: 'Actual retained incoming input after the UI clock tick' })])
-  const canonical = projectConversationRecords({ agentSessionId: ID, executionHostId: 'local', timeline: await fixture.client.sessionTimeline(ID) })
+  const timeline = await seedCaptured([captured(rawId, 'user_message', { createdAt: observedAt, updatedAt: observedAt, authorAgentSessionId: 'other-agent', content: 'Actual retained incoming input after the UI clock tick' })])
+  const canonical = projectConversationRecords({ agentSessionId: ID, executionHostId: 'local', timeline })
   expect(canonical.find(item => item.rawId === rawId)?.speaker).toEqual({ role: 'agent', id: 'other-agent' })
   expect(canonical.find(item => item.rawId === rawId)?.recordedAt).toBe(observedAt)
   expect(Number(host.querySelector<HTMLElement>('.recent-focus__playhead')!.dataset.now)).toBe(before)
@@ -340,6 +353,7 @@ it('input and reply shapes stay distinct while a same-time mixed group is neutra
     captured('group-unknown', 'user_message', { createdAt: NOW - HOUR / 4 }),
     captured('group-reply', 'assistant_message', { authorAgentSessionId: ID, createdAt: NOW - HOUR / 4 })
   ])
+  const styles = await readFile(resolve(import.meta.dirname, '../src/renderer/src/styles/focus.css'), 'utf8')
   await render(); await wait(() => expect(recordCount()).toBe(6))
   const shapeScene = process.env.AGENTMUX_INCOMING_SHAPE_SCENE
   if (shapeScene) {
@@ -348,7 +362,7 @@ it('input and reply shapes stay distinct while a same-time mixed group is neutra
   }
   const input = markers().find(node => node.dataset.messageRawId === 'input-alone')!, reply = markers().find(node => node.dataset.messageRawId === 'reply-alone')!
   const style = document.createElement('style')
-  style.textContent = await readFile(resolve(import.meta.dirname, '../src/renderer/src/styles/focus.css'), 'utf8')
+  style.textContent = styles
   document.head.append(style)
   try {
     expect(getComputedStyle(input).borderRadius).toBe('6px')
@@ -458,9 +472,12 @@ it('unknown, human and Agent-authored inputs remain distinct from the recipient 
   expect(pinnedBody!.querySelector('[data-message-speaker="human"]')).toBeNull()
   // Two private public Core/FileStore services model exact Desktop Host routing;
   // there is no SSH connection, Runtime operation or fabricated user DTO.
-  const other = await nativeHistoryFixture('claude', jsonl(Array.from({ length: 90 }, (_, index) => native(index === 89 ? 'u' : 'remote-' + index, 'user', 'Other Host input ' + index))))
-  extraFixtures.push(other)
-  for (const item of useAppStore.getState().timelines[ID]!.items) await other.store.applyTimelineMutation({ type: 'append', agentSessionId: ID, item })
+  const other = await act(async () => {
+    const other = await nativeHistoryFixture('claude', jsonl(Array.from({ length: 90 }, (_, index) => native(index === 89 ? 'u' : 'remote-' + index, 'user', 'Other Host input ' + index))))
+    extraFixtures.push(other)
+    for (const item of useAppStore.getState().timelines[ID]!.items) await other.store.applyTimelineMutation({ type: 'append', agentSessionId: ID, item })
+    return other
+  })
   const otherRead=other.client.sessionHistoryPage.bind(other.client)
   vi.spyOn(other.client,'sessionHistoryPage').mockImplementation(async(id,options)=>{const page=await otherRead(id,options);pages.push(page);return page})
   const state = useAppStore.getState(), session = state.sessions[0]!
