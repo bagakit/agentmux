@@ -109,6 +109,7 @@ app.whenReady().then(async()=>{try{
     await fs.writeFile(path.join(evidence,'topics-restart-returned.png'),(await win.webContents.capturePage()).toPNG())
     await win.webContents.session.flushStorageData()
   }
+  if(scene==='entry')await require('./project-entry-restart.cjs')({phase,result,win,evidence,read,click,until})
   result.passed=true
 }catch(error){result.failure={message:error.message,stack:error.stack};if(win&&!win.isDestroyed()){
   result.observed=await win.webContents.executeJavaScript('window.topicsRestartFacts?.()').catch(()=>null)
