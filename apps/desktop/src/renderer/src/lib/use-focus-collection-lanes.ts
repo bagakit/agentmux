@@ -7,7 +7,7 @@ import { createFocusCollectionIndex, focusTopicContextKey, projectFocusCollectio
 function interacting(rows: RefObject<HTMLElement | null>, pressed: RefObject<boolean>) {
   const root = rows.current
   if (!root) return false
-  if (pressed.current || root.querySelector('.is-menu-open, .focus-context--renaming') || root.contains(root.ownerDocument.activeElement)) return true
+  if (pressed.current || root.querySelector('.is-menu-open, .focus-context--renaming, [data-focus-collection-review]') || root.contains(root.ownerDocument.activeElement)) return true
   const selection = root.ownerDocument.defaultView?.getSelection()
   return Boolean(selection && !selection.isCollapsed && selection.anchorNode && root.contains(selection.anchorNode))
 }

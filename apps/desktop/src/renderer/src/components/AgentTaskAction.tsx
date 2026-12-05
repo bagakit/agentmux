@@ -48,7 +48,7 @@ export type AgentTaskActionItem = {
 }
 type NewAgentPreparation = { kind: 'prepared'; open(): void } | { kind: 'refused'; detail: string }
 type NewAgentTarget = { key: string; ready?: boolean; label?: string; details?: ReactNode
-  onTask(task: PreparedAgentTask, current: () => boolean, executorId?: string, allowedExecutorIds?: string[]): NewAgentPreparation | undefined }
+  onTask(task: PreparedAgentTask, current: () => boolean, actionId: string, executorId?: string, allowedExecutorIds?: string[]): Promise<NewAgentPreparation | undefined> }
 type TaskResult = PreparedAgentTask & { state: 'queued' | 'not-queued' | 'retained' | 'unconfirmed' | 'prepared'; detail?: string; reason?: string; code?: string; draftSaved?: boolean; delivery?: AgentTaskDelivery; openPrepared?: () => void }
 type RecordedTaskResult = TaskResult & { actionLabel: string }
 const hasRetainedTask = (result: TaskResult | undefined) => Boolean(result && (result.state !== 'not-queued' || result.draftSaved))
@@ -166,7 +166,7 @@ export function AgentTaskAction({ review, scopeKey, active = true, orientation =
         await create()
         if (!current()) return
         // The caller prepares the exact original Launcher; only its explicit submit starts an Agent.
-        const preparation = newAgent!.onTask(task, current, action.executorId, action.allowedExecutorIds)
+        const preparation = await newAgent!.onTask(task, current, action.id, action.executorId, action.allowedExecutorIds)
         if (!preparation) return
         remember(preparation.kind === 'prepared'
           ? { state: 'prepared', ...task, openPrepared: preparation.open, detail: 'Task prepared in the original Launcher. Choose an Executor there to start an Agent.' }

@@ -49,7 +49,8 @@ import { ComposerFileReferences } from './ComposerFileReferences'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
 import { LauncherAvailabilityNotice } from './LauncherAvailabilityNotice'
 import { DEFAULT_LAUNCHER_SECTIONS, initializeLauncherState, useLauncherInputReady, useLauncherState, type LauncherSection, type LauncherSectionMode } from '../lib/launcher-state'
-import { PMO_TEAMS_TOPIC_ID } from '@agentmux/host/mote-model'
+import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
+import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { primaryMoteExecutorId, primaryMoteHasBot } from '../lib/primary-mote-executor'
 import { SettingsNavigation } from './SettingsNavigation'
 import { useContext } from 'react'
@@ -266,7 +267,15 @@ export function NewTabSurface({
       : splitExecution ? agentTarget?.agentExecutor?.executorId ?? '' : ordinaryExecutorId
   const checkAgents = (hostId: string, options?: { onlyUnconfirmed?: boolean }) => sourceMode ? sourceLauncher.refresh() : detectExecutors(hostId, { ...options, ...(splitExecution ? { source: 'host' as const } : {}) })
   const localHome = useAppStore(state => state.localHome)
-  const displayPath = workspace ? formatPathForDisplay(workspace.path, {
+  // Runtime prepares a bound Topic in its own directory. Keep the original
+  // Workspace as the launch request identity, and show the effective location.
+  const topicId = useAppStore(state => workspace?.id === SCRATCH_WORKSPACE_ID && tabId ? state.tabs[tabId]?.topicId : undefined)
+  const topics = useAppStore(state => topicId ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace) : null)
+  const location = useMemo(() => {
+    const topic = topics?.find(item => item.id === topicId)
+    return workspace && topic ? { ...workspace, name: topic.title || topic.id, path: scratchTopicPhysicalPath(workspace, topic) } : workspace
+  }, [workspace, topics, topicId])
+  const displayPath = location ? formatPathForDisplay(location.path, {
     home: host?.kind === 'local' ? localHome : '', copyPathsAsAbsolute: config?.copyPathsAsAbsolute
   }) : ''
   const storedHostCheck = useAppStore((state) => workspace ? state.hostChecks[workspace.hostId] : undefined)
@@ -634,7 +643,7 @@ export function NewTabSurface({
     <SurfaceState ref={surfaceRef} className="launch-surface" data-agent-section={sections.agents} data-motion-active={motionActive}
       data-density={compact ? 'compact' : 'normal'} data-short={regionHeight !== null && regionHeight < 240 || undefined}
       style={{ '--launcher-hero': `url("${launcherHero}")`, ...(regionHeight === null ? {} : { '--launcher-region-height': `${regionHeight}px` }) } as CSSProperties} body={<>
-      <LauncherEnvironment workspace={workspace} projectDeviceName={projectDeviceName} host={host} check={hostCheck} displayPath={displayPath}
+      <LauncherEnvironment workspace={location} projectDeviceName={projectDeviceName} host={host} check={hostCheck} displayPath={displayPath}
         executionControl={workspace && sections.agents === 'expanded' ? <LauncherAgentDevice key={launcherId} projectDeviceName={projectDeviceName} hosts={config?.hosts ?? []} workspace={workspace} agentWorkspace={agentWorkspace}
           explicitAgentWorkspaceId={explicitAgentWorkspaceId} sourceExecution={sourceExecution} disabled={busyKind !== null} active={motionActive}
           onSelect={chooseArrangement} onPreparingChange={setExecutionPreparing}

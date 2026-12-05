@@ -1998,7 +1998,12 @@ export type AppState = GitReadingActions & {
   clearDocumentRevealTarget(key: string): void
   openProjectFolder(): Promise<void>
   openHostHome(hostId: string): Promise<void>
-  createScratchTopic(preset?: 'mote', initialRequest?: { prompt: string; agentMuxNote?: string; executorId?: string }, knowledge?: { categoryId?: string; title?: string }, options?: { reveal?: boolean; preparation?: { topicId: string; tabId: string; createPresentation?: boolean; expectedResource?: import('@agentmux/core/mote-preferences').MotePreferencesTarget['expectedResource'] } }): Promise<ScratchTopicSnapshot>
+  createScratchTopic(preset?: 'mote', initialRequest?: { prompt: string; agentMuxNote?: string; executorId?: string }, knowledge?: { categoryId?: string; title?: string }, options?: {
+    reveal?: boolean
+    preparation?: { topicId: string; tabId: string; createPresentation?: boolean; expectedResource?: import('@agentmux/core/mote-preferences').MotePreferencesTarget['expectedResource'] }
+    /** Register the original Topic only. The caller places its own workface after checking the receipt. */
+    resourceOnly?: { topicId: string; categorySpaceId: string }
+  }): Promise<ScratchTopicSnapshot>
   refreshScratchTopics(workspaceId: string, force?: boolean, topicId?: string): Promise<void>
   invalidateScratchTopicPaths(workspaceId: string, paths: readonly string[], structural?: boolean): Promise<void>
   setMoteArchived(workspaceId: string, topicId: string, archived: boolean, objectKey: string, expectedVersion: string): Promise<void>
@@ -10957,7 +10962,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     let space: WorkbenchTab['space']
     let topicId: string | undefined
     if (zoneId) {
-      const topics = scratchTopicsForWorkspace(state.scratchTopicSnapshots, state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID) ?? null) ?? []
+      const scratch = state.config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
+      const topics = scratchTopicsForWorkspace(state.scratchTopicSnapshots, scratch) ?? []
       const catalog = spatialCatalog(state, topics)
       const zone = catalog.zones.find(zone => zone.zoneId === zoneId)
       if (!zone || zone.workspaceId !== workspaceId || zone.kind === 'unknown') {
@@ -10972,8 +10978,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         // original Workspace root and never inherits the active Group's unrelated Topic.
         // Category is the display Space; Topic identity remains on its original Zone.
         // It must not be inferred from a Category's title or a suppressed content Space.
-        const originalTopics = zone.kind === 'home' ? topics.filter(topic =>
-          topicSpatialAddress(state.config, topic, state.spaceZoneBindings, state.topicCategories)?.zoneId === zoneId) : []
+        const originalTopics = scratch && zone.kind === 'home' ? topics.filter(topic =>
+          originalTopicAddress(scratch, topic, state.spaceZoneBindings)?.zoneId === zoneId) : []
         topicId = originalTopics.length === 1 ? originalTopics[0]!.id
           : zone.kind === 'home' ? state.spaceZoneBindings[zoneId]?.topicId ?? catalog.spaces.find(item => item.spaceId === spaceId)?.topicId : undefined
       } catch (error) { get().reportError(error); return }
@@ -10981,6 +10987,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       topicId = isScratchWorkspaceId(workspaceId)
         ? requestedTopicId ?? inheritedTopicIdForNewTab(workspaceId, layout, state.tabs, targetTabGroupId)
         : undefined
+    }
+    if (zoneId && requestedTopicId && topicId !== requestedTopicId) {
+      get().reportError(new Error('The original Topic no longer matches this Zone. Reopen the original Topic to retry.'), { kind: 'indeterminate',
+        event: { source: 'spatial', key: mintObjectId(), object: { kind: 'zone', id: zoneId, workspaceId } } })
+      return
     }
     let created = newLauncherTab(workspaceId, topicId)
     if (initialExecution) created = updateWorkbenchRegion(created, created.layout.activeRegionId,
@@ -12951,12 +12962,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const state = get()
     const workspace = state.config?.workspaces.find((item) => item.id === SCRATCH_WORKSPACE_ID)
     if (!workspace) throw new Error('Topics workspace is unavailable')
-    const preparation = options?.preparation
+    const { preparation, resourceOnly } = options ?? {}
+    if (resourceOnly && (preset || preparation || initialRequest || !knowledge?.categoryId))
+      throw new Error('Creating a Topic resource requires its original category and no initial Session.')
     if (preparation && (preset !== 'mote' || initialRequest || knowledge)) throw new Error('A retained Club preparation can only continue its original empty Club creation. Existing work is kept.')
     const layout = state.layouts[workspace.id] ?? createWorkspaceLayout(newTabGroupId())
     // A Topic owns its directory before any Tab or Session exists. The launcher is a projection,
     // not the identity from which the Topic is derived.
-    const topicId = preparation?.topicId ?? mintObjectId()
+    const topicId = resourceOnly?.topicId ?? preparation?.topicId ?? mintObjectId()
     const existingTab = preparation ? state.tabs[preparation.tabId] : undefined
     if (existingTab && (existingTab.topicId !== topicId || existingTab.workspaceId !== workspace.id)) throw new Error('The retained Club preparation does not own this Tab. Its original work is kept.')
     const targetTab = existingTab ?? { ...newLauncherTab(workspace.id, topicId, preparation?.tabId),
@@ -13017,6 +13030,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       else {
         const result = await api.topics.call('topic.create', { topicId, title: knowledge?.title ?? 'New Topic', ...(knowledge?.categoryId ? { categoryId: knowledge.categoryId } : {}) })
         createdIdentity = result.topic
+        if (resourceOnly && (result.topic.hostId !== workspace.hostId || !result.topic.categorySpaceIds.includes(resourceOnly.categorySpaceId)))
+          throw new Error('The original Topic category is unconfirmed. Check this Topic in its original Space before retrying.')
         await refreshTopicSpatial()
         const created = await api.scratch.readTopic(workspace.id, topicId)
         if (!created) throw new Error('The created Topic content is still unconfirmed. Its workface is kept; read the original Topic before retrying.')
@@ -13028,14 +13043,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       })
       throw cause
     }
+    const owner = get().config?.workspaces.find(item => item.id === workspace.id)
+    if (!owner || scratchTopicsScope(owner) !== scratchTopicsScope(workspace))
+      throw new Error('The original Topics workspace changed during preparation. Check the original Host and directory before retrying.')
     const address = topicSpatialAddress(get().config, snapshot, get().spaceZoneBindings, get().topicCategories)
     // Main owns the directory identity. Confirm its creation receipt against the same
     // content read, rather than predicting a Zone from the logical Scratch root.
     if (snapshot.id !== topicId || snapshot.readError || !address || preset !== 'mote' &&
       (!createdIdentity || createdIdentity.topicId !== topicId || createdIdentity.zoneId !== address.zoneId)) throw new Error('The created Topic original identity is unconfirmed. Read the same Topic to inspect its saved state; any existing Tab, Region and draft are kept.')
-    const mayReveal = options?.reveal !== false && fileNavigationSelection(get()) === bornSelection
-    if (!initialRequest && preset !== 'mote') placeLauncher(mayReveal)
-    else set(current => {
+    const mayReveal = !resourceOnly && options?.reveal !== false && fileNavigationSelection(get()) === bornSelection
+    if (!initialRequest && preset !== 'mote') {
+      if (!resourceOnly) placeLauncher(mayReveal)
+    } else set(current => {
       const tab = current.tabs[targetTab.id]
       if (tab?.topicId !== topicId || tab.regions[regionId] !== initialSurface || !tab.topicPreparation) return current
       const { topicPreparation: _prepared, ...preparedTab } = tab
@@ -13054,6 +13073,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         ...(mayReveal && groupId && live ? { workbenchSpaceSelection: { ...address, workspaceId: workspace.id, topicId,
           tabId: live.id, groupId, regionId: live.layout.activeRegionId } } : {}) }
     })
+    if (resourceOnly) return snapshot
     // Ordinary Topics open one attached Terminal through the existing Region lifecycle.
     // Mote creation keeps its launcher so selecting a personality does not start a shell.
     const createdLayout = get().layouts[workspace.id]
