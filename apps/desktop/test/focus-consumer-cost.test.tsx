@@ -25,7 +25,8 @@ import { focusProjectKey } from '../src/renderer/src/lib/focus-project-lanes'
 import { patchSessionTimelines } from '../src/renderer/src/lib/session-timeline-patch'
 import * as focusProjects from '../src/renderer/src/lib/focus-project-lanes'
 import * as focusOrigin from '../src/renderer/src/lib/focus-lane-origin'
-import { mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
+import { executionFocusPresentation, mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
+import * as presentations from '../src/renderer/src/lib/session-presentation'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 
@@ -421,6 +422,65 @@ it('picks up a changed hidden visit without waking for the same Session on anoth
   expect(snapshot()).toBeUndefined()
   await publish(6)
   expect(snapshot()?.revision).toBe(6)
+})
+
+it.each([0, 1000])('keeps the retained Focus selection idle until its workspace needs recovery (%i extra sources)', async noise => {
+  seed(noise)
+  const id = 'outside-board'
+  useAppStore.getState().focusExecutionSession(id, undefined, { navigate: false })
+  const original = useAppStore.getState()
+  expect(original.agentFocus.execution.sessionId).toBe(id)
+  const recovery = executionFocusPresentation(original.agentFocus.execution, original.tabs, workbenchSelectionCatalog(original), () => {})
+  expect(recovery.issue).toBeTruthy()
+  expect(recovery.references).toHaveLength(0)
+  const lookup = vi.spyOn(presentations, 'uniqueSessionPresentation')
+  const action = () => host.querySelector<HTMLButtonElement>('[data-focus-open-placeless]')
+  const open = () => act(async () => root.render(<GlobalFocusSurface workspaceOpen presentation={recovery} />))
+  await open()
+  expect(action()?.textContent).toBe('Open original terminal')
+  expect(lookup.mock.calls.some(([, key]) => key === id)).toBe(true)
+  await render()
+  expect(host.querySelector('.global-session-workspace')).toBeNull()
+  expect(card(id)).toBeTruthy()
+  const session = original.sessions.find(row => row.id === id)!
+  observed.reset(); lookup.mockClear()
+  for (let update = 1; update <= 3; update++) {
+    await act(async () => useAppStore.setState(state => ({ sessions: presentations.replaceSessionPresentation(
+      state.sessions, state.sessions.find(row => row.id === id)!, { ...session, latestOutputBytes: update }) })))
+  }
+  expect(useAppStore.getState().sessions.find(row => row.id === id)?.latestOutputBytes).toBe(3)
+  expect({ renders: observed.counts.renders, reads: lookup.mock.calls.filter(([, key]) => key === id).length })
+    .toEqual({ renders: 0, reads: 0 })
+
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(row => row.id === id ? { ...row, runUnobserved: true } : row) })))
+  await open()
+  expect(host.querySelector('.focus-unplaced-agent__state')?.textContent).toBe('Run state unknown')
+  expect(action()?.textContent).toBe('Open original conversation')
+  const current = useAppStore.getState()
+  await act(async () => useAppStore.setState({ sessions: [session, ...current.sessions] }))
+  expect(action()).toBeNull()
+  expect(host.querySelector('.focus-location-recovery')).not.toBeNull()
+  await act(async () => useAppStore.setState({ sessions: current.sessions }))
+  expect(action()?.textContent).toBe('Open original conversation')
+  await act(async () => action()!.click())
+  const placed = useAppStore.getState()
+  const regions = Object.values(placed.tabs).flatMap(tab => Object.values(tab.regions))
+  expect(regions.filter(region => region.kind === 'agent' && region.sessionId === id)).toHaveLength(1)
+  expect(placed.sessions).toBe(current.sessions)
+  expect(placed.agentComposerDrafts).toBe(original.agentComposerDrafts)
+})
+
+it('keeps topology and the original read-only observation current without a Focus projection', async () => {
+  useAppStore.getState().focusExecutionSession('alpha', undefined, { navigate: false })
+  await act(async () => root.render(<GlobalFocusSurface workspaceOpen />))
+  const topology = () => host.querySelector('[data-agent-topology] [data-region-id="cost-original-region"] .agent-topology-summary__agent')
+  const observation = () => host.querySelector('.global-session-region[data-session-id="alpha"] .global-session-region__name')
+  expect(topology()?.textContent).toBe('Task alpha')
+  expect(observation()?.textContent).toContain('Task alpha')
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(row =>
+    row.id === 'alpha' ? { ...row, label: 'Updated original' } : row) })))
+  expect(topology()?.textContent).toBe('Updated original')
+  expect(observation()?.textContent).toContain('Updated original')
 })
 
 it('only wakes the original Focus board for Browser names it actually displays', async () => {
