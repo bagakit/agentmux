@@ -72,7 +72,12 @@ export class MeshSpaceConnections {
       })
     }
     const current = () => this.entries.get(key) === original
-    const retire = () => { if (current()) this.entries.delete(key) }
+    // A rejected instance cannot serve new loans. Leave existing readers and
+    // their release paths intact, including when an older reply arrives late.
+    const retire = (cause: unknown, fence: AgentMuxRuntimeFence, requested = fence) => {
+      if (current() && cause instanceof AgentMuxError && cause.code === 'RUNTIME_OWNER_CHANGED' &&
+          requested.runtimeId === fence.runtimeId && requested.ownerInstanceId === fence.ownerInstanceId) this.entries.delete(key)
+    }
     try { return { ...await observeRead(original.opening, signal), release, current, retire } }
     catch (cause) { release(); throw cause }
   }
@@ -126,7 +131,7 @@ export class MeshSpaceConnections {
       return async (method, params, options) => {
         try { return await original.client.call(method, params, { ...options, runtimeFence: fence, relayReuseOnly: returning }) }
         catch (cause) {
-          if (cause instanceof AgentMuxError && cause.code === 'RUNTIME_OWNER_CHANGED') original.retire()
+          original.retire(cause, original.fence)
           throw cause
         }
       }
@@ -141,27 +146,31 @@ export class MeshSpaceConnections {
           if (requested.expectedRuntimeId && requested.expectedRuntimeId !== source.runtimeId) throw mismatch()
         }
         if (reader && options.runtimeFence === reader.fence) return readingPort(reader.fence, false)(method, params, options)
-        const { client, fence, release } = await this.borrow(source, options.signal)
+        const { client, fence, release, retire } = await this.borrow(source, options.signal)
         try {
           if (method === 'runtime.owner.identity') return await client.call(method, { expectedRuntimeId: source.runtimeId } as typeof params, options)
           const runtimeFence = options.runtimeFence ?? fence
           return await client.call(method, params, { ...options, runtimeFence })
+        } catch (cause) {
+          retire(cause, fence, options.runtimeFence)
+          throw cause
         } finally { release() }
       },
       subscribe: async (method, params, handlers) => {
         validate(handlers)
         if (handlers.credentials || handlers.forwarding) throw new AgentMuxError('This Mesh connection uses the original device authorization.', 'CONTROL_PERMISSION_DENIED')
-        const { client, fence, release } = await this.borrow(source, handlers.signal)
+        const { client, fence, release, retire } = await this.borrow(source, handlers.signal)
         try {
           const runtimeFence = handlers.runtimeFence ?? fence
           const subscription = await client.subscribe(method, params, { ...handlers, runtimeFence, onEnd: error => {
+            retire(error, fence, runtimeFence)
             release()
             handlers.onEnd?.(error)
           } })
           return { subscriptionId: subscription.subscriptionId, dispose: async () => {
             try { await subscription.dispose() } finally { release() }
           } }
-        } catch (cause) { release(); throw cause }
+        } catch (cause) { retire(cause, fence, handlers.runtimeFence); release(); throw cause }
       }
     }
     const retainedRpc = {
