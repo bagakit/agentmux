@@ -28,6 +28,9 @@
 .launcher-file-references__list p { margin: var(--sp-4) 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
 /* The project and its device come from Space; the label only reads them. */
 .launcher-environment__device { flex: 0 1 auto; max-width: min(46%, 260px); min-width: 0; display: inline-flex; align-items: center; gap: var(--sp-2); padding: 1px var(--sp-1); border-radius: var(--radius-sm); color: var(--text-3); font-size: var(--fs-meta); font-weight: 500; line-height: 1.4; cursor: default; transition: color var(--dur-fast) var(--ease-enter); }
+/* The fixed Agent already names this device. Keep the project connection hint keyboard accessible. */
+.launcher-environment:has(.launcher-work-arrangement__fixed[data-same-device]) .launcher-environment__device { flex: none; }
+.launcher-environment:has(.launcher-work-arrangement__fixed[data-same-device]) .launcher-environment__device > span { display: none; }
 .launcher-environment__device > svg { flex: none; color: var(--text-3); }
 .launcher-environment__device > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .launcher-environment__device:hover, .launcher-environment__device:focus-visible { color: var(--text-2); }

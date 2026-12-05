@@ -6,13 +6,14 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import type { HostConfig, WorkspaceRecord } from '../../../shared/contracts'
 import { isScratchWorkspaceId } from '../../../shared/contracts'
 import { useAppStore, type LauncherExecutionSelection } from '../store'
-import { agentWorkModeLabel, launcherWorkPlacement, workReferenceHostId, workHostLabel } from '../lib/agent-work-mode'
+import { launcherWorkPlacement, workHostLabel } from '../lib/agent-work-mode'
+import { HostIcon } from './HostBadge'
 import { AgentWorkModeSetup } from './AgentWorkModeSetup'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import type { LauncherSourceExecution } from '../lib/launcher-source'
 
-const ModeIcon = semanticIconComponent('object.remote-execution')
+const SettingsIcon = semanticIconComponent('object.settings')
 const DownIcon = semanticIconComponent('navigation.down')
 const CloseIcon = semanticIconComponent('action.close')
 const NO_WORKSPACES: WorkspaceRecord[] = []
@@ -58,14 +59,24 @@ export function LauncherAgentDevice({ hosts, workspace, agentWorkspace, explicit
   }, [open, active, anchor, content])
   if (!workspace) return null
   const selectedAgent = explicitAgentWorkspaceId === undefined ? agentWorkspace ?? workspace : agentWorkspace
-  const placement = launcherWorkPlacement(workspace, selectedAgent,
-    isScratchWorkspaceId(workspace.id) ? workReferenceHostId(hosts) : workspace.hostId)
+  if (isScratchWorkspaceId(workspace.id)) {
+    const hostId = selectedAgent?.hostId ?? null
+    const host = hosts.find(item => item.id === hostId)
+    const name = workHostLabel(hosts, hostId)
+    return <span className="launcher-work-arrangement">
+      <span className="launcher-work-arrangement__fixed" data-agent-host-id={hostId ?? ''} title={name}
+        data-same-device={host && hostId === workspace.hostId ? '' : undefined}>
+        <HostIcon kind={host?.kind ?? 'unknown'} /><span className="launcher-work-arrangement__name">{name}</span>
+      </span>
+      {onEditArrangement && <IconButton aria-label="Remote work settings" className="launcher-work-arrangement__settings"
+        title="Open remote work settings for project folders. This launch stays on its original device."
+        disabled={!active} onClick={onEditArrangement}><SettingsIcon size={13} aria-hidden="true" /></IconButton>}
+    </span>
+  }
+  const placement = launcherWorkPlacement(workspace, selectedAgent, workspace.hostId)
   const target = sourceExecution?.kind === 'source-coordinator' ? sourceExecution.coordinator : sourceExecution?.agentTarget
   const agentLabel = sourceExecution?.kind === 'source-coordinator' ? workHostLabel(hosts, sourceExecution.coordinator.hostId) : target ? target.hostId === 'local' && target.runtimeId === sourceExecution?.target.reference.runtimeId
     ? projectDeviceName ? 'Same as project' : workHostLabel(hosts, workspace.hostId) : workHostLabel(hosts, target.hostId) : workHostLabel(hosts, placement.agentHostId)
-  if (isScratchWorkspaceId(workspace.id)) return <span className="launcher-work-arrangement" title="This context keeps its original project and Agent. Split tools require registered project folders.">
-    <ModeIcon size={12} /><span>{agentWorkModeLabel(placement.mode)}</span>{onEditArrangement ? <button className="agent-work-text-action" type="button" onClick={onEditArrangement}>Remote work</button> : null}
-  </span>
   const arrangementWorkspaces = [workspace, ...workspaces.filter(item => item.id !== workspace.id)]
   return <Dialog.Root modal={false} open={open && active} onOpenChange={setOpen}>
     <span className="launcher-work-arrangement"><Dialog.Trigger asChild><button ref={setAnchor} type="button" className="launcher-work-arrangement__trigger" disabled={disabled || !active}

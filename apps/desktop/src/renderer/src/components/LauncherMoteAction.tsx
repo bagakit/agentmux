@@ -46,7 +46,8 @@ function checkRole(previous: ScratchTopicSnapshot | undefined, current: ScratchT
 }
 
 /** An explicit creation request uses the selected Mote's existing input owner. */
-export function LauncherMoteAction({ workspace, prompt, sourceTabId, sourceRegionId, disabled = false }: {
+export function LauncherMoteAction({ workspace, prompt, sourceTabId, sourceRegionId, assertSource, disabled = false }: {
+  assertSource?(): void
   workspace: WorkspaceRecord | undefined; prompt: string; sourceTabId?: string | undefined; sourceRegionId?: string | undefined; disabled?: boolean
 }) {
   const topicId = useLauncherState(state => state.moteTopicId ?? PMO_TEAMS_TOPIC_ID)
@@ -98,14 +99,17 @@ export function LauncherMoteAction({ workspace, prompt, sourceTabId, sourceRegio
     inFlight.current = true
     setPending(true); setIssue(null)
     try {
+      assertSource?.()
       const prepared = await api.scratch.ensureMote(SCRATCH_WORKSPACE_ID, topicId)
       if (!sourceStillOwned()) return
+      assertSource?.()
       if (prepared.id !== topicId) throw new Error('The selected Mote could not be confirmed.')
       checkRole(selectedMote, prepared)
       const defaults = role(prepared)
       const targetTabId = defaults?.conversation?.tabId ?? requestedTabId
       await useAppStore.getState().openScratchTopic(topicId, SCRATCH_WORKSPACE_ID, { reveal: false, ...(targetTabId ? { tabId: targetTabId } : {}) })
       if (!sourceStillOwned()) return
+      assertSource?.()
       const state = useAppStore.getState()
       const current = scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)?.find(topic => topic.id === topicId)
       if (current && current !== selectedMote) checkRole(prepared, current)

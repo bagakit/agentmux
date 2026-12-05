@@ -1,8 +1,9 @@
 import { clampStep } from '@agentmux/client-ui/activity-step-summary'
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
+import { scratchTopicPhysicalPath, type ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
-import { focusWorkspaceProject, type FocusProjectLane } from './focus-project-lanes'
+import { focusWorkspaceProject } from './focus-project-lanes'
 import type { FocusScanLane } from './focus-collection-lanes'
 import { originalTopicAddress, workspaceZoneId } from '../../../shared/space-addresses'
 import { useLauncherState } from './launcher-state'
@@ -18,6 +19,7 @@ export type FocusLauncherTarget = {
   workspaceId: string
   displayWorkspaceId: string
   zoneId: string
+  topicId?: string
   groupId: string
   hostId: string
   path: string
@@ -39,14 +41,17 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
   const state = useAppStore.getState(), graph = currentCoreSpatialGraph()
   if (!state.config || !graph) return []
   const workspaces = new Map(state.config.workspaces.map(workspace => [workspace.id, workspace]))
-  const topics = new Map<string, FocusProjectLane>()
+  const topics = new Map<string, ScratchTopicSnapshot>()
   if (project.collection?.confirmed) {
     for (const topic of project.collection.topics) {
       const workspace = workspaces.get(topic.workspaceId)
       if (topic.objectKind !== 'topic' || !topic.topicId || workspace?.hostId !== topic.hostId) continue
       const original = scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)?.find(candidate => candidate.id === topic.topicId)
       const address = original && originalTopicAddress(workspace, original, state.spaceZoneBindings)
-      if (address) topics.set(address.zoneId, topic)
+      if (!address || !original) continue
+      const binding = state.spaceZoneBindings[address.zoneId]
+      if (binding?.workspaceId === workspace.id && binding.topicId === original.id &&
+          (!binding.directoryPath || binding.directoryPath === scratchTopicPhysicalPath(workspace, original))) topics.set(address.zoneId, original)
     }
   }
   if (project.collection && !project.collection.confirmed) return []
@@ -63,13 +68,14 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
     const workspace = workspaces.get(zone.workspaceId)
     const topic = topics.get(zone.zoneId)
     if (!workspace || workspace.closeout || zone.hostId !== workspace.hostId || !zone.directoryPath || zone.kind === 'unknown' || zone.issue) continue
+    if (topic && (zone.kind !== 'home' || scratchTopicPhysicalPath(workspace, topic) !== zone.directoryPath)) continue
     if (project.collection ? !topic : zone.kind === 'home' || zone.directoryPath !== workspace.path ||
       workspaceProjectId(workspace) !== project.key && focusWorkspaceProject(workspace, state.config).id !== project.key) continue
     const host = state.config.hosts.find(candidate => candidate.id === zone.hostId)
     if (!host) continue
     const ordinary = !project.collection && zone.zoneId === workspaceZoneId(folderSpaceFacts(workspace).space.spaceId, workspace.id)
     if (!project.collection && state.spaceZoneBindings[zone.zoneId]?.contentKind) continue
-    const context = { id: topic ? zone.zoneId : workspace.id, label: topic?.name ?? workspace.branch ?? workspace.name,
+    const context = { id: topic ? zone.zoneId : workspace.id, label: topic ? topic.title || topic.id : workspace.branch ?? workspace.name,
       host: host.label, path: zone.directoryPath }
     for (const { workspaceId: displayWorkspaceId, layout, panes, localPanes } of layouts) {
       const display = workspaces.get(displayWorkspaceId)
@@ -90,6 +96,7 @@ export function focusLauncherTargets(project: FocusLauncherProject): FocusLaunch
         }
         const activeTab = tabId ? tabNames.get(tabId) ?? tabs.get(tabId)?.name : undefined
         const target = { workspaceId: workspace.id, displayWorkspaceId, zoneId: zone.zoneId, groupId: id,
+          ...(topic ? { topicId: topic.id } : {}),
           hostId: host.id, path: zone.directoryPath, context, layout: layout.root,
           paneLabel: panes.length === 1 ? 'Main pane' : `Pane ${index + 1} of ${panes.length}`,
           ...(activeTab ? { activeTab } : {}), ...(displayWorkspaceId !== workspace.id ? { displayLabel: display.name } : {}) }
@@ -132,7 +139,8 @@ export function focusLauncherPlacement(target: FocusLauncherTarget, reference: W
   const tab = state.tabs[reference.tabId]
   const layout = state.layouts[reference.displayWorkspaceId]
   if (reference.displayWorkspaceId !== target.displayWorkspaceId || reference.groupId !== target.groupId ||
-      tab?.workspaceId !== target.workspaceId || tab.space?.zoneId !== target.zoneId || !layout ||
+      tab?.workspaceId !== target.workspaceId || tab.space?.zoneId !== target.zoneId ||
+      (target.topicId !== undefined && tab.topicId !== target.topicId) || !layout ||
       !groupIds(layout.root).includes(reference.groupId) ||
       !layout.groups.some(group => group.id === reference.groupId && group.tabOrder.includes(reference.tabId))) return
   return tab.regions[reference.regionId]

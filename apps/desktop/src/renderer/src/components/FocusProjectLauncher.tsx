@@ -47,13 +47,15 @@ function locationOptions(targets: readonly FocusLauncherTarget[]): SelectionOpti
     const context = groups.get(target.context.id)!
     const savedPane = target.saved ? savedPanes.get(savedPaneKey(target)) : undefined
     const savedLabel = savedPane && (savedPane.count > 1 ? `Saved setup ${++savedPane.seen}` : 'Saved setup')
-    const label = savedLabel ?? target.activeTab ?? target.paneLabel
+    // In a shared pane the active Tab can belong to a different Topic.
+    const label = target.topicId ? [context.group.label, target.layout.type === 'leaf' ? '' : target.paneLabel].filter(Boolean).join(' · ')
+      : savedLabel ?? target.activeTab ?? target.paneLabel
     const preview = target.saved && ((savedPane?.heads.get(target.saved.head) ?? 0) > 1 ? target.saved.tail : target.saved.head)
     const description = [preview, savedLabel ? target.activeTab : null,
-      target.activeTab || savedLabel ? target.paneLabel : null, target.displayLabel]
+      !target.topicId && (target.activeTab || savedLabel) ? target.paneLabel : null, target.displayLabel]
       .filter(Boolean).join(' · ')
     context.options.push({ value: focusLauncherId(target), label,
-      group: context.group, ...(description ? { description } : {}),
+      ...(!target.topicId ? { group: context.group } : {}), ...(description ? { description } : {}),
       icon: <span className="focus-launch-pane"><PaneDiagram node={target.layout} pane={target.groupId} /></span> })
   }
   return [...groups.values()].flatMap(group => group.options)
@@ -89,6 +91,13 @@ function sameNavigation(owner: LauncherOpen, current = focusNavigation()) {
     sameSpatialValue(current.choice, original.choice) && current.session === original.session
 }
 
+// Keep the existing draft key. A replacement Topic at the same address
+// cannot claim a request that was opened for the original one.
+function hasTarget(candidates: readonly FocusLauncherTarget[], target: FocusLauncherTarget) {
+  const id = focusLauncherId(target)
+  return candidates.some(candidate => candidate.topicId === target.topicId && focusLauncherId(candidate) === id)
+}
+
 export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined) {
   const [opened, setOpened] = useState<LauncherOpen>()
   const current = useRef<LauncherOpen | undefined>(undefined)
@@ -108,12 +117,11 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
   }
   function select(target: FocusLauncherTarget, owner: LauncherOpen, candidates?: readonly FocusLauncherTarget[]) {
     if (!canContinue(owner)) return
-    const id = focusLauncherId(target)
-    if (!(candidates ?? focusLauncherTargets(owner.project)).some(candidate => focusLauncherId(candidate) === id)) {
+    if (!hasTarget(candidates ?? focusLauncherTargets(owner.project), target)) {
       update({ ...owner, target: undefined, retained: undefined, issue: 'The original project location changed. Check the confirmed locations again. Your draft is kept.' })
       return
     }
-    const reference = useLauncherState.getState().drafts[id]?.focusProject?.placement
+    const reference = useLauncherState.getState().drafts[focusLauncherId(target)]?.focusProject?.placement
     if (reference) {
       const surface = focusLauncherPlacement(target, reference)
       if (surface?.kind === 'launcher' || surface?.kind === 'agent' && surface.phase === 'launching') {
@@ -167,7 +175,7 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
     {target ? <div className="focus-project-launcher__body">
       <NewTabSurface key={focusLauncherId(target)} tabGroupId={target.groupId} focusProject={{
         target, current: () => canContinue(opened),
-        valid: () => focusLauncherTargets(opened.project).some(candidate => focusLauncherId(candidate) === focusLauncherId(target)),
+        valid: () => hasTarget(focusLauncherTargets(opened.project), target),
         onMaterialized: reference => materialized(reference, opened)
       }} />
     </div> : null}

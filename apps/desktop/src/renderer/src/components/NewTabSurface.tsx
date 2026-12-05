@@ -269,12 +269,16 @@ export function NewTabSurface({
   const localHome = useAppStore(state => state.localHome)
   // Runtime prepares a bound Topic in its own directory. Keep the original
   // Workspace as the launch request identity, and show the effective location.
+  const focusTopic = focusProject?.target.topicId ? focusProject.target : undefined
   const topicId = useAppStore(state => workspace?.id === SCRATCH_WORKSPACE_ID && tabId ? state.tabs[tabId]?.topicId : undefined)
   const topics = useAppStore(state => topicId ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace) : null)
   const location = useMemo(() => {
+    // A virtual Launcher has no Tab. Keep its confirmed location until the
+    // user reselects it, and recheck that exact Topic and Zone before acting.
+    if (workspace && focusTopic) return { ...workspace, name: focusTopic.context.label, path: focusTopic.path }
     const topic = topics?.find(item => item.id === topicId)
     return workspace && topic ? { ...workspace, name: topic.title || topic.id, path: scratchTopicPhysicalPath(workspace, topic) } : workspace
-  }, [workspace, topics, topicId])
+  }, [workspace, topics, topicId, focusTopic])
   const displayPath = location ? formatPathForDisplay(location.path, {
     home: host?.kind === 'local' ? localHome : '', copyPathsAsAbsolute: config?.copyPathsAsAbsolute
   }) : ''
@@ -543,6 +547,7 @@ export function NewTabSurface({
     const store = useAppStore.getState()
     const destination = focusProject?.target ?? creationTarget
     const createdId = store.openLauncher({ workspaceId: workspace.id,
+      ...(focusTopic?.topicId ? { topicId: focusTopic.topicId } : {}),
       ...(destination ? { displayWorkspaceId: destination.displayWorkspaceId, zoneId: destination.zoneId } : {}), tabGroupId,
       reveal: !focusProject && Boolean(creationTarget && !projection),
       ...(focusProject && !sourceMode && splitExecution ? { initialExecution: { resourceWorkspaceId: workspace.id, agentWorkspaceId: explicitAgentWorkspaceId } } : {}),
@@ -737,7 +742,9 @@ export function NewTabSurface({
         {!projectTools.mote ? <div className="launcher-mote launcher-mote--unavailable">
           <button className="launcher-mote__create" type="button" disabled>Mote</button>
           <small>Open on the project device</small>
-        </div> : <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
+        </div> : <LauncherMoteAction workspace={location} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId}
+          {...(focusTopic ? { assertSource: assertFocusProject } : {})}
+          disabled={!originalInputReady || busyKind !== null || !workspace || attachments.preparingImage && Boolean(prompt.trim())} />}
         <div className="launcher-primary-actions"><LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} />
           <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>
