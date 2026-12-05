@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, connectAgentMuxRpc, type ContinuousProgressLoop, type ContinuousProgressObservation } from '@agentmux/core'
 import { scheduleIntentPrompt } from '@agentmux/core/schedule-rpc'
+import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { ContinuousProgressLoopManager, type FutureProgressInputOwner } from '../src/continuous-progress-loop-manager.js'
@@ -266,4 +267,46 @@ it('restores the latest single intent even if its time was skipped during resume
   expect(f.intents[old!.newDefinition.intentId]?.active).toBe(false)
   expect(f.intents[latest!.newDefinition.intentId]?.active).toBe(true)
   expect(f.dispatch.mock.calls.map(([loop]) => loop.pendingCompletion?.prompt)).toEqual(['Restored'])
+})
+
+it('does not redirect an implicit single when an earlier mutation holds the queue across its deadline', async () => {
+  const f = await fixture(), scheduleId = f.scheduleId
+  const person = { principal: { kind: 'user' as const, id: 'local-person' } }
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const read = vi.spyOn(f.store, 'readOccurrenceEdit').mockImplementationOnce(async () => { await held; return null })
+  const blocker = f.manager.call('schedule.occurrence.edit', { scheduleId, expectedRevision: 99,
+    originalAt: f.due, operationId: 'held-edit', change: { kind: 'skip' } }, person)
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+  const queued = f.manager.call('schedule.update', { scheduleId, expectedRevision: 1,
+    operationId: 'queued-edit', prompt: 'Only the first' }, person)
+  try { await f.check(f.due) } finally { release() }
+  await expect(blocker).rejects.toMatchObject({ code: 'SCHEDULE_REVISION_CONFLICT' })
+  await expect(queued).rejects.toMatchObject({ code: 'SCHEDULE_OCCURRENCE_UNAVAILABLE' })
+  await f.check(f.due + 120_000)
+  expect(f.dispatch.mock.calls.map(([loop]) => loop.pendingCompletion?.prompt)).toEqual(['old exact text', 'old exact text'])
+  expect((await f.read()).revision).toBe(1)
+})
+
+it.each(['migration', 'cancellation'])('recognizes a confirmed direct edit after %s without a second write', async change => {
+  const f = await fixture(), scheduleId = f.scheduleId
+  const request = { scheduleId, expectedRevision: 1, operationId: 'direct-original', prompt: 'Once' }
+  const { schedule } = await f.rpc.call('schedule.update', request)
+  const next = { scheduleId, expectedRevision: 2, operationId: 'change-owner' }
+  if (change === 'migration') {
+    f.manager.setMoteScheduleThreads(createMoteScheduleThreads({
+      path: join(f.root, 'threads.sqlite'), resource: async () => ({ path: f.root, executors: () => [] }),
+      client: () => { throw Error('A receipt read cannot launch work') },
+      launch: async () => { throw Error('An edit cannot start a new Session') }
+    }))
+    await f.rpc.call('schedule.migrate', { ...next, space: { spaceId: 'space', zoneId: 'zone',
+      expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: f.root } } })
+  } else await f.rpc.call('schedule.cancel', next)
+  const writes = vi.spyOn(f.store, 'save')
+  const retry = await f.rpc.call('schedule.update', request)
+  expect(retry.schedule).toMatchObject({ revision: 3, guidanceAdoptions: schedule.guidanceAdoptions })
+  await expect(f.rpc.call('schedule.update', { ...request, expectedRevision: 3, scope: 'all' }))
+    .rejects.toMatchObject({ code: 'SCHEDULE_OPERATION_CONFLICT' })
+  expect(writes).not.toHaveBeenCalled()
+  expect(f.dispatch).not.toHaveBeenCalled()
 })
