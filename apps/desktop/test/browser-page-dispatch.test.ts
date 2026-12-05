@@ -284,9 +284,7 @@ describe('CDP 逃生口必须把协议结果交回 Agent', () => {
 
 describe('导航之后旧快照必须被丢掉', () => {
   it('gotoUrl 之后，上一张快照的 ref 不再被拿来解', async () => {
-    // 不丢的话，下一次 click 会拿旧地图去解——backendNodeId 可能还解得开，只是解到了新页面上
-    // 一个毫不相干的节点。这里让 pageInfo 在导航后换身份，若缓存没丢就会被 stale 判据抓住；
-    // 真正要证的是「派发层自己丢了缓存」，所以判据取"它重新取了一张快照"。
+    // 两张页面故意给出相同的 backendNodeId。导航应清掉旧授权，目标仍能接受新引用。
     let navigationId = 'nav-1'
     let axCalls = 0
     // Without native answers every click would fail on a missing box, and the final rejection below
@@ -325,18 +323,15 @@ describe('导航之后旧快照必须被丢掉', () => {
     expect(axCalls, '第一张快照没走查').toBe(1)
 
     await dispatch('gotoUrl', ['https://elsewhere.invalid/'])
-    // 缓存丢了，所以这次 click 会先自己取一张新快照。取了就说明旧地图没被复用。
-    await dispatch('click', [ref]).catch(() => {})
-    expect(axCalls, 'gotoUrl 之后没有重新走查——旧快照被拿去解新页面了').toBe(2)
-
-    // **第二次**才是真正危险的那次，而且只判第一次是抓不到的：上面那次失败的路径内部会取一张
-    // 新快照并把它存回缓存。缓存这就非空了，若"本轮发出过哪些 ref"没跟着一起作废，这个旧编号
-    // 会命中快路径，在**新页面**的快照里按数字解开——解得开，点得下去，点的是另一个元素。
-    // 整条路上没有一处报错，而这正是本模块存在的理由。
-    await expect(
-      dispatch('click', [ref]),
-      'gotoUrl 之后第二个旧 ref 在新页面上被按数字解开了——静默点中了别的元素'
-    ).rejects.toThrow()
+    await expect(dispatch('click', [ref])).rejects.toThrow(/no current snapshot/i)
+    await expect(dispatch('click', [ref])).rejects.toThrow(/no current snapshot/i)
+    expect(axCalls, '无账本可恢复，旧引用不应触发页面走查').toBe(1)
+    const next = await dispatch('snapshot', []) as { nodes: { ref: string }[] }
+    expect(axCalls).toBe(2)
+    await expect(dispatch('click', [ref])).rejects.toThrow(/superseded/)
+    expect(native.presses).toHaveLength(0)
+    await dispatch('click', [next.nodes[0]!.ref])
+    expect(native.presses).toHaveLength(1)
   })
 })
 

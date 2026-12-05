@@ -86,6 +86,17 @@ function page(ledgerPort?: Pick<BrowserPageContext, 'readLedger' | 'writeLedger'
 }
 
 describe('page observation publication', () => {
+  it('asks for a snapshot without probing the page when no program issued any ref', async () => {
+    const { state, dispatch, snapshot } = page()
+    await expect(dispatch('click', ['@e1'])).rejects.toThrow(/snapshot/)
+    expect(state.commands).toEqual([])
+    expect((await snapshot()).nodes[0]?.ref).toBe('@e1')
+    expect(state.actions).toEqual([])
+    const empty = page({ readLedger: async () => ({ url, entries: [] }), writeLedger: async () => {} })
+    await expect(empty.dispatch('click', ['@e1'])).rejects.toMatchObject({ fact: { kind: 'locator-changed', effects: 'not-dispatched' } })
+    expect(empty.state.commands).toEqual([])
+  })
+
   it('issues just the changed duplicate, preserves its original ordinal and advances the full baseline through an empty delta', async () => {
     const { state, dispatch, snapshot } = page()
     const first = await snapshot()
