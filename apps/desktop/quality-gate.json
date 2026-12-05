@@ -788,7 +788,8 @@
       "automation-fields",
       "automation-calendar",
       "composer-line-selection",
-      "composer-follow-up-refresh"
+      "composer-follow-up-refresh",
+      "focus-document-consumer"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -841,5 +842,5 @@
       "recall-reading-points"
     ]
   },
-  "revision": "bb26ac6c46660568f3e9f315b3a9043dcc56b5e7bdc35879a98aa027e279adaa"
+  "revision": "fc38b1be0758621fe94fa662cbd9f56acc9ba47589d971cf19e3b96f51716710"
 }
