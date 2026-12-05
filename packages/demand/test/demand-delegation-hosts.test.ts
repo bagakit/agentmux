@@ -1,3 +1,4 @@
+import { goalClosureBasis } from '../src/goal-grounding.js'
 import { goalTickets } from './helpers/goal-tickets.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -49,6 +50,35 @@ it('keeps old persisted records usable without rewriting their shared-Host ident
   expect(saved).not.toHaveProperty('workerHostId')
   expect(delegationWorkerHostId(saved)).toBe('owner-host')
   expect((await reopened.prepareDelegation('goal', { ...legacy, workerHostId: 'owner-host' }, 'owner')).replayed).toBe(true)
+})
+
+it('checks pending decisions under the Goal lock before reservation and first submission, keeping the original intent', async () => {
+  const author = { kind: 'agent', id: 'owner', hostId: 'owner-host', runtimeId: 'owner-runtime' } as const
+  await store.confirmAlignment('goal', 1, undefined, { author, operationId: 'confirm-goal' })
+  await tickets.revise('goal', { operationId: 'plan', expectedRevision: 0, alignmentRevision: 1, nodes: [node('work')] }, author)
+  const task = { ...intent(), planNodeId: tickets.id('work'), workflowLoopId: 'workflow' }
+  const participants = { ownerRuntimeId: author.runtimeId, workerRuntimeId: 'worker-runtime' }
+  const prepare = () => store.prepareDelegation('goal', task, 'owner', participants, { maxConcurrent: 1, maxAttempts: 1 })
+  async function ask(id: string) {
+    const goal = (await store.get('goal'))!
+    const { demand } = await store.decideGoal('goal', id, { kind: 'ask', basis: goalClosureBasis(goal),
+      question: 'Where should we check?', context: 'Only one device can be used.', recommendedId: 'local',
+      options: [{ id: 'local', label: 'Here', consequence: 'Use this device.' },
+        { id: 'other', label: 'Elsewhere', consequence: 'Wait for another device.' }] }, author, goal.updatedAt)
+    return () => store.decideGoal('goal', 'withdraw-' + id, { kind: 'withdraw', decisionId: id }, author, demand.updatedAt)
+  }
+  const release = await ask('before-prepare')
+  await expect(prepare()).rejects.toThrow(/decision/)
+  await release()
+  await prepare()
+  const resume = await ask('before-submit')
+  expect((await prepare()).replayed).toBe(true)
+  await expect(store.confirmDelegationSubmission('goal', task)).rejects.toThrow(/decision/)
+  await resume()
+  await expect(store.confirmDelegationSubmission('goal', task)).resolves.toMatchObject({ workerRuntimeId: participants.workerRuntimeId })
+  await store.update('goal', { supervisorSessionId: null })
+  await expect(store.confirmDelegationSubmission('goal', task)).rejects.toThrow(/Supervisor/)
+  expect((await prepare()).replayed).toBe(true)
 })
 
 it('matches a plan executor against the exact worker Host, while the original owner stays on its Host', async () => {

@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DemandStore } from '@agentmux/demand'
+import { originalDelegationIntent } from '@agentmux/demand/delegations'
 import { AgentMuxControlServer, AgentMuxError } from '@agentmux/core'
 import { parseGoalDelegationRpcResult } from '@agentmux/core/goal-delegation'
 import { crossHostOwner, trust, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
@@ -66,6 +67,41 @@ async function work(remote?: Awaited<ReturnType<typeof crossHostOwner>>, slow: s
   const send = (request: ReturnType<typeof input>, as = supervisor) => host.rpc.call('goal.plan.dispatch', request, as)
   return { host, supervisor, input, reads, occupied, send, credentials, continuation }
 }
+
+async function askToPause(host: Awaited<ReturnType<typeof work>>['host'], goalId: string) {
+  const { goal } = await host.call(null, ['goal', 'inspect', '--goal', goalId])
+  const decide = (operation: string, action: object) => host.call('supervisor',
+    ['goal', 'decision', '--goal', goalId, '--operation-id', operation, '--input', '-'], action)
+  await decide('choose-direction', { kind: 'ask', basis: goal.closureBasis,
+    question: 'Which evidence should we collect?', context: 'The checks depend on the target.',
+    options: [{ id: 'local', label: 'Local', consequence: 'Use the local build.' },
+      { id: 'release', label: 'Release', consequence: 'Wait for a release.' }], recommendedId: 'local' })
+  return () => decide('withdraw-question', { kind: 'withdraw', decisionId: 'choose-direction' })
+}
+
+it('holds a prepared workflow before first send while awaiting a decision and keeps its original receipt', async () => {
+  const { host, send, input, supervisor, credentials, occupied } = await work()
+  const next = input(1), { goalId } = next
+  const interrupted = vi.spyOn(DemandStore.prototype, 'confirmDelegationSubmission').mockRejectedValueOnce(Error('Interrupted before send'))
+  await expect(send(next)).rejects.toThrow(/Interrupted before send/)
+  interrupted.mockRestore()
+  const saved = (await host.rpc.call('goal.delegations', { goalId }, supervisor)).delegations[0]!
+  const intent = originalDelegationIntent(saved)
+  const submit = () => host.rpc.call('goal.delegate', { goalId, intent }, supervisor)
+  const withdraw = await askToPause(host, goalId)
+  // The Loop can already have paused. If still active, the Goal writer owns the final decision check.
+  await expect(submit()).rejects.toThrow(/active original Goal continuation|decision/)
+  const source = await host.rpc.call('message.read', { hostId: 'local', messageId: saved.sourceMessageId }, credentials('free'))
+  expect(source.message).toBeFalsy()
+  expect((await host.rpc.call('goal.delegations', { goalId }, supervisor)).delegations).toMatchObject([{ operationId: next.operationId }])
+  await withdraw()
+  occupied.add('free')
+  await expect(submit()).rejects.toThrow(/draft, queue/)
+  occupied.clear()
+  const receipt = (await submit()).delegations[0]!
+  expect(receipt).toMatchObject({ operationId: next.operationId, sourceMessageId: saved.sourceMessageId, linkedAt: expect.any(Number) })
+  expect((await send(next)).delegations[0]).toEqual(receipt)
+})
 
 it('respects a draft, routes independent work and reads the same original receipt after retry and pause', async () => {
   const { host, supervisor, input, reads, occupied, send, credentials, continuation } = await work()
@@ -287,6 +323,10 @@ it('dispatches independent work beside the exact held Supervisor input without r
   const dispatch = (heldInput?: string) => host.rpc.call('goal.plan.dispatch', { ...request, ...(heldInput ? { heldInput } : {}) }, supervisor)
   await expect(dispatch()).rejects.toThrow(/active original/)
   await expect(dispatch('other-operation'), 'a different held input cannot authorize dispatch').rejects.toThrow(/active original/)
+  const withdraw = await askToPause(host, goalId)
+  await expect(dispatch(heldInput)).rejects.toThrow(/decision/)
+  expect((await host.rpc.call('goal.delegations', { goalId }, supervisor)).delegations).toEqual([])
+  await withdraw()
   const saved = await host.call('supervisor', ['goal', 'plan', 'dispatch', '--goal', goalId, '--node', nodeId, '--revision',
     '1', '--loop', workflowLoopId, '--operation-id', operationId, '--held-input', heldInput])
   expect(saved.delegations).toMatchObject([{ planNodeId: nodeId, operationId, workerAgentSessionId: 'free', linkedAt: expect.any(Number) }])
