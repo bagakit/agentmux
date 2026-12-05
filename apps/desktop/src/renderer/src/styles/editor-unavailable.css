@@ -11,9 +11,7 @@
 .editor-unavailable__art {
   display: block;
   width: 100%;
-  height: clamp(72px, 25cqi, 126px);
-  object-fit: cover;
-  object-position: center;
+  aspect-ratio: 3 / 1;
 }
 .editor-unavailable__target {
   display: flex;
@@ -41,6 +39,51 @@
   user-select: all;
 }
 .editor-unavailable :is(button, pre):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+/* Only Recall supplies the identity slot. Keep the reading point and both pages
+   in frame, leaving room for the actions even in a wide, shallow pane. */
+@container unreadable (min-width: 510px) and (min-height: 450px) {
+  .editor-unavailable .surface-state__content[data-identity-column] {
+    --surface-state-width: min(930px, 140cqb);
+    gap: var(--sp-7);
+  }
+  .editor-unavailable [data-identity-column] > :not(.surface-state__identity) {
+    width: 84%;
+    align-self: center;
+  }
+  .editor-unavailable .surface-state__identity {
+    border-bottom-left-radius: 80% 24%;
+    margin-bottom: calc(-1 * var(--sp-5));
+  }
+  [data-appearance="dark"] .editor-unavailable .surface-state__identity {
+    border-radius: 0;
+    margin-bottom: max(-6cqi, -54px);
+    mask-image: linear-gradient(transparent, currentColor 20% 72%, transparent),
+      linear-gradient(to right, transparent, currentColor 14% 84%, transparent);
+    mask-composite: intersect;
+  }
+  /* Paint the selectable filename above the fading edge of the illustration. */
+  .editor-unavailable [data-identity-column] .surface-state__heading { position: relative; }
+  .editor-unavailable [data-identity-column] .surface-state__eyebrow {
+    margin-bottom: var(--sp-5);
+    font-size: var(--fs-body);
+  }
+  .editor-unavailable [data-identity-column] .surface-state__title {
+    font-size: clamp(var(--fs-display), 4cqi, calc(1.8 * var(--fs-display)));
+    line-height: 1.2;
+    letter-spacing: -.035em;
+  }
+  .editor-unavailable [data-identity-column] .surface-state__description {
+    margin-top: var(--sp-4);
+    font-size: var(--fs-prose);
+  }
+  .editor-unavailable [data-identity-column] .surface-state__actions { gap: var(--sp-4); }
+  .editor-unavailable [data-identity-column] .agent-button {
+    min-height: 40px;
+    padding-inline: var(--sp-5);
+    font-size: var(--fs-body);
+  }
+  .editor-unavailable [data-identity-column] .primary-button { padding-inline: var(--sp-7); }
+}
 @container unreadable (max-width: 320px) {
   .editor-unavailable .agent-button { justify-content: center; width: 100%; }
   .editor-unavailable .surface-state__title { font-size: var(--fs-title); }
