@@ -7,7 +7,7 @@ import {api} from '../src/renderer/src/lib/api'
 import {createFocusProjectionSelector} from '../src/renderer/src/lib/focus-context'
 import type {AgentTimelineSnapshot} from '@agentmux/core'
 
-it.each([16, 1024])('updates the last Agent without revisiting %i interrupted identities', async count => {
+for (const count of [16, 1024]) it(`updates the last Agent without revisiting ${count} interrupted identities`, async ({ task }) => {
   const { sessions } = await api.sessions.snapshot()
   const base = sessions.find(session => session.kind === 'agent')!
   let reads = 0
@@ -33,6 +33,7 @@ it.each([16, 1024])('updates the last Agent without revisiting %i interrupted id
   const repeated = replaceSessionPresentationAt(changed, count, { ...failed })
   expect(select({ ...input, sessions: repeated }, true, 'metadata')).toBe(next)
   expect(reads).toBe(0)
+  Object.assign(task.meta, { benchmark: { [`stopped-${count}`]: { interrupted: count, peerReads: reads } } })
 })
 
 it('refreshes expired peers and rereads a skipped status version', async () => {

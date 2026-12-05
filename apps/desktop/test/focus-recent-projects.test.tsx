@@ -203,7 +203,7 @@ it('honors the original activity once the clock reaches it when opening a curren
   expect(recent()[0]!.querySelector('time')?.dateTime).toBe(new Date(at).toISOString())
 })
 
-it.each([8, 512])('opening a live card skips the %i unchanged saved timelines and still accepts a new visit', async count => {
+for (const count of [8, 512]) it(`opening a live card skips the ${count} unchanged saved timelines and still accepts a new visit`, async ({ task }) => {
   const entries = Array.from({ length: count }, (_, index) => visit('saved-' + index, 'past', 72))
   const reads = new Set<string>()
   const timelines = Object.fromEntries(entries.map(({ sessionId }) => [sessionId, {
@@ -222,6 +222,7 @@ it.each([8, 512])('opening a live card skips the %i unchanged saved timelines an
   expect(state.agentFocus.execution.history).toHaveLength(count + 1)
   expect(state.agentComposerDrafts.healthy).toBe('Original unsent draft')
   expect(reads.size).toBe(0)
+  Object.assign(task.meta, { benchmark: { [`saved-${count}`]: { retained: count, revisited: reads.size } } })
   await act(async () => useAppStore.setState({ agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution,
     history: [visit(entries[0]!.sessionId, 'past', 1), ...entries.slice(1)] } } }))
   expect(recent().map(row => row.dataset.recentProject)).toContain(key('past'))
