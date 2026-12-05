@@ -1,7 +1,7 @@
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { describe, expect, it } from 'vitest'
 import { liveScheduleIntents, scheduleIntentPrompt, scheduleDefinitionPrompt } from '../src/continuous-progress-definition.js'
-import { pinSchedulePromptTarget, schedulePromptSelection, editedScheduleOccurrence, latestCalendarOccurrence, nextCalendarOccurrence, projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
+import { latestScheduleOccurrence, nextScheduleOccurrence, scheduleIntervalChange, pinSchedulePromptTarget, schedulePromptSelection, editedScheduleOccurrence, latestCalendarOccurrence, nextCalendarOccurrence, projectScheduleOccurrences, scheduleForecastCount, sliceScheduleOccurrences, type ScheduleOccurrenceWindow } from '../src/schedule-calendar.js'
 import type { ContinuousProgressLoop } from '../src/continuous-progress-scheduler.js'
 import type { AgentScheduleCalendar } from '../src/agent-schedule.js'
 
@@ -186,4 +186,20 @@ it('pins a moved default before a concurrent tick without redirecting a late edi
   const advanced = { ...record, nextCheckAt: originalAt + 60000, lastOccurrenceAt: nextCheckAt }
   expect(() => schedulePromptSelection(advanced, target, nextCheckAt)).toThrowError(/read-only/)
   expect(schedulePromptSelection(advanced, pinSchedulePromptTarget(advanced, { scope: 'all' }), nextCheckAt)).toEqual({ scope: 'all' })
+})
+
+it('uses the original latest overdue slot across an interval change without projecting the backlog', () => {
+  const { calendar: _, ...base } = saved()
+  const due = base.nextCheckAt, minute = 60000
+  const last = due + 1_000_000 * minute, now = last + minute
+  const record = { ...base, everyMs: 2 * minute, occurrenceOverrides: {
+    anchorAt: due, entries: [{ originalAt: last, at: last + 5000 }, { originalAt: last + 2 * minute, at: null }]
+  } }
+  const original = structuredClone(record)
+  const edited = { ...record, ...scheduleIntervalChange(record, minute, now) }
+  expect(record).toEqual(original)
+  expect(edited.occurrenceOverrides.entries).toHaveLength(3)
+  expect(latestScheduleOccurrence(edited, now)).toBe(last + 5000)
+  expect(nextScheduleOccurrence(edited, last + 5000, now)).toBe(last + 3 * minute)
+  expect({ ...edited, ...scheduleIntervalChange(edited, minute, now) }).toEqual(edited)
 })
