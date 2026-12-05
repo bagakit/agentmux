@@ -110,7 +110,7 @@ export function createFeishuContextChannel(directory?: string): UserContextChann
     openWindow: openHistoryWindow,
     async collect(input, cursor, assertCurrent, signal) {
       const source = { ...input }
-      const window = historyWindow(source, cursor)
+      const window = historyWindow(source, cursor, 'inclusive-second')
       const { start, end, page } = window
       const token = await authenticate(source, directory, signal)
       const query = new URLSearchParams({
