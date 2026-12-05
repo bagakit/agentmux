@@ -21,15 +21,17 @@ import { readSessionObservationMetadata } from '../src/captured-history-contract
 const closes: (() => Promise<unknown>)[] = []
 const evidence = async (record: Record<string, unknown>) => { if (process.env.PROMPT_NATIVE_RESULT_CASES) await appendFile(process.env.PROMPT_NATIVE_RESULT_CASES, JSON.stringify(record) + '\n') }
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
-async function fixture(carrier: 'native' | 'pty' | 'queue' = 'native') {
+async function fixture(carrier: 'native' | 'pty' | 'queue' = 'native', resumed = false) {
   const transport = carrier === 'queue' ? 'native' : carrier
   const h = await rpcOwnerFixture(['recipient', 'caller'], undefined, () => ({ providerId: transport === 'native' ? 'codex' : 'grok', executorId: transport === 'native' ? 'codex' : 'grok' }))
   closes.push(h.close)
   const before = (await h.store.readMetadata('recipient'))!, source = { providerId: before.providerId, nativeSessionId: 'original-native' }
   const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: before.run, submissionId: 'original-input' }
+  const original = resumed ? { ...key, expectedRun: { runId: 'previous-run' } } : key
   const plan = { kind: 'native-rpc' as const, protocolId: 'original-native-protocol', actorId: 'original-actor', sourceId: nativeInputSourceId(source), threadId: source.nativeSessionId,
     operation: carrier === 'queue' ? 'queue-idle' as const : 'start-or-steer' as const, clientCorrelation: createNativeInputCorrelation(key) }
   const admission: any = { submissionId: key.submissionId, operationId: key.submissionId, inputKey: key, acknowledged: true,
+    ...(resumed ? { inputDispatch: { ref: { key: original, waitGeneration: 1 }, gateId: 'original-gate', deliveryKey: key } } : {}),
     ...(carrier === 'queue' ? { futureIntent: { intentId: 'original-future', occurrenceAt: 1000 } } : {}),
     intent: { run: before.run, ownerInstanceId: 'original-runtime', prompt: 'Original private input', message: { userContent: 'Original private input' }, plan: transport === 'native' ? plan : { kind: 'single-phase', data: 'Original private input\r' },
       ...(carrier === 'queue' ? { execution: 'default', admissionIntent: { kind: 'exact-condition', condition: { expectedRun: before.run, afterSubmissionId: null } } } : {}) },
@@ -45,7 +47,7 @@ async function fixture(carrier: 'native' | 'pty' | 'queue' = 'native') {
   const rpc = new AgentMuxRpcService({ coreClients: h.coreClients }); closes.push(() => rpc.dispose())
   await h.client.statusAgent('recipient')
   await vi.waitFor(() => expect(observer).toBeDefined())
-  return { ...h, key, source, rpc, plan, transcriptPath, writeNative: async (rows: unknown[]) => writeFile(transcriptPath, [meta, ...rows].map(row => JSON.stringify(row)).join('\n') + '\n'), emit: async (endReason: 'completed' | 'failed' | 'interrupted' | undefined, turnId = 'original-turn') => {
+  return { ...h, key, original, source, rpc, plan, transcriptPath, writeNative: async (rows: unknown[]) => writeFile(transcriptPath, [meta, ...rows].map(row => JSON.stringify(row)).join('\n') + '\n'), emit: async (endReason: 'completed' | 'failed' | 'interrupted' | undefined, turnId = 'original-turn') => {
     expect(observer).toBeDefined()
     observer!.onStatus({ recordId: 'native-end-record', sequence: 12, nativeTurnId: turnId, state: endReason === 'failed' ? 'error' : endReason === 'interrupted' ? 'unknown' : 'done',
       ...(endReason ? { endReason } : {}), nativeObservedAt: 12345 })
@@ -105,6 +107,16 @@ it.each(['completed', 'failed', 'interrupted'])('a complete original native cut 
   expect((await h.rpc.call('agent.input.inspect', { key: h.key })).record?.nativeResult).toMatchObject({ state, nativeTurnId: 'consumed-native-turn',
     correlation: { kind: 'native-adoption', queuedSubmissionId: 'original-queue-item' } })
 })
+it('credits the original input but settles only the actual queue delivery after resume', async () => {
+  const h = await fixture('queue', true)
+  await h.writeNative([nativeUser(h), nativeEnd(h, 'completed')])
+  const page = await h.client.sessionHistoryPage('recipient')
+  expect(page.items.find(item => item.conversation?.adoptedInput)?.conversation?.adoptedInput?.key).toEqual(h.original)
+  expect((await h.rpc.call('agent.input.inspect', { key: h.key })).record?.nativeResult)
+    .toMatchObject({ state: 'completed', run: h.key.expectedRun, nativeTurnId: 'consumed-native-turn' })
+  expect((await h.rpc.call('agent.input.inspect', { key: h.original })).record).toBeNull()
+})
+
 it.each(['partial', 'duplicate', 'edited'] as const)('a %s queue cut never permanently claims the input result', async shape => {
   const h = await fixture('queue'); await h.writeNative([...(shape === 'partial' ? [{ type: 'event_msg', payload: { type: 'user_message', message: 'Earlier independent record' } }] : []), nativeUser(h, 'canonical-native-user', shape === 'edited' ? 'Edited native queue body' : undefined),
     ...(shape === 'duplicate' ? [nativeUser(h, 'second-semantic-item')] : []), nativeEnd(h)])

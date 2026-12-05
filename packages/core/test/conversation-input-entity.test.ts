@@ -15,7 +15,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
 import { projectSessionInputs } from '../src/session-inputs.js'
-import { consumeConversationWindowPage, projectConversationWindow, projectConversationReading, retainConversationInputs,
+import { conversationSubmissionAdopted, consumeConversationWindowPage, projectConversationWindow, projectConversationReading, retainConversationInputs,
   type AgentConversationReadPage, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
 import type { AgentPromptSubmissionRecord, AgentTimelineItem } from '../src/types.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
@@ -44,17 +44,23 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
   throw Error('The original bounded conversation frame did not complete')
 }
 
-async function fixture({ saved = false, textCarrier = false, selectedImage = false, nativeImageCarrier = false, peer = false, channel }: {
+async function fixture({ saved = false, textCarrier = false, selectedImage = false, nativeImageCarrier = false, peer = false, channel, dispatch }: {
+  dispatch?: 'resumed' | 'retry' | 'unlinked'
   saved?: boolean; textCarrier?: boolean; selectedImage?: boolean; nativeImageCarrier?: boolean; peer?: boolean; channel?: 'inline' | 'reference'
 } = {}) {
   const f = await paginatedFixture([]); closes.push(f.close)
   const binding = { agentSessionId: f.session.agentSessionId, expectedRun: f.session.run }
   const operationId = 'original-input'
   const key = peer || channel ? { ...binding, kind: 'message' as const, messageId: operationId } : { ...binding, kind: 'prompt' as const, submissionId: operationId }
-  const correlation = createNativeInputCorrelation(key), plan = { kind: 'native-rpc' as const, protocolId: 'original-protocol', actorId: 'original-actor',
+  const original = dispatch && dispatch !== 'retry' ? { ...key, expectedRun: { runId: 'saved-before-recovery' } } : key
+  const inputId = dispatch === 'retry' ? 'delivery-attempt' : operationId
+  const delivery = dispatch === 'retry' ? { ...key, attemptId: inputId } : key
+  const link = dispatch && dispatch !== 'unlinked'
+    ? { inputDispatch: { ref: { key: original, waitGeneration: 1 }, gateId: 'original-gate', deliveryKey: delivery } } : {}
+  const correlation = createNativeInputCorrelation(delivery), plan = { kind: 'native-rpc' as const, protocolId: 'original-protocol', actorId: 'original-actor',
     sourceId: JSON.stringify(['codex', source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' as const, clientCorrelation: correlation }
   const originalText = channel === 'reference' ? 'Original external request. '.repeat(700) : 'Original user content'
-  const messageId = promptMessageId(key)
+  const messageId = promptMessageId(original)
   const external: AgentExternalMessageAuthor = { kind: 'external', connectionId: 'original-connection',
     actor: { application: { domain: 'chat.example', appId: 'original-app' }, idType: 'user-id', userId: 'original-person' },
     externalConversationId: 'original-chat', externalMessageId: 'external-message', bindingId: 'binding', bindingRevision: 1,
@@ -71,11 +77,11 @@ async function fixture({ saved = false, textCarrier = false, selectedImage = fal
       name: 'photo.png', mimeType: 'image/png', byteLength: 1, revision: fileUploadRevision(Buffer.from([0])) } }
   const inputImages = selectedImage ? { inputImages: [image] } : {}
   const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = textCarrier && !nativeImageCarrier ? {
-    submissionId: operationId, operationId, inputKey: key,
+    submissionId: inputId, operationId: inputId, inputKey: delivery, ...link,
     transport: 'pty', startByte: 0, endByte: Buffer.byteLength(wire), acknowledged: true,
     intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: wire, messageId, textInputSource: source,
       plan: { kind: 'single-phase', data: wire + '\r' }, execution: 'immediate', message: { userContent: originalText, ...author, ...inputImages } }
-  } : { submissionId: operationId, operationId, inputKey: key,
+  } : { submissionId: inputId, operationId: inputId, inputKey: delivery, ...link,
     transport: 'native', acknowledged: true,
     intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: 'Generated context\nOriginal user content', plan, execution: 'immediate',
       message: { userContent: 'Original user content', systemContext: 'Generated context', authorHuman: true }, admissionIntent: { kind: 'native-conversation', source, expectedRun: f.session.run },
@@ -85,7 +91,7 @@ async function fixture({ saved = false, textCarrier = false, selectedImage = fal
   await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next)
   const captured: AgentTimelineItem = { id: 'original-captured', agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
     ...(saved ? { inputOrigin: { queueId: 'original', incarnation: 'original', sequence: 1 }, inputSubmission: { status: 'terminal-confirmed' as const, observation: 'closed' as const } } : {}),
-    title: 'Original input', content: originalText, inputRef: key, publicContent: 'confirmed', ...author, ...inputImages,
+    title: 'Original input', content: originalText, inputRef: original, publicContent: 'confirmed', ...author, ...inputImages,
     createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1) }
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: captured })
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'entity.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
@@ -101,8 +107,36 @@ async function fixture({ saved = false, textCarrier = false, selectedImage = fal
   const changes = (prior: ConversationWindowSnapshot) => complete(input => rpc.call('agent.conversation.changes', {
     ...input, view: prior.window.view!, checkpoint: prior.window.checkpoint
   }), { ...reference, limit: 100 })
-  return { ...f, rpc, endpoint: 'unix:' + server.path, reference, key, captured, native, read, changes, wire, messageId }
+  return { ...f, rpc, endpoint: 'unix:' + server.path, reference, key: original, delivery, captured, native, read, changes, wire, messageId }
 }
+
+it.each([
+  { textCarrier: true, dispatch: 'resumed' }, { textCarrier: true, dispatch: 'retry' },
+  { textCarrier: false, dispatch: 'resumed' }, { textCarrier: false, dispatch: 'retry' }
+] as const)('joins the original journal input after $dispatch (text carrier $textCarrier)', async options => {
+  const f = await fixture({ ...options, saved: true })
+  const before = await f.read()
+  await appendFile(f.transcriptPath, jsonl([f.native('delivered', !options.textCarrier)]))
+  for (const snapshot of [await f.changes(before), await f.read()]) {
+    const { inputs, records } = projectConversationWindow(snapshot)
+    expect(inputs).toHaveLength(1)
+    const entity = inputs[0]!
+    const captured = entity.records.find(row => row.original.kind === 'captured')!
+    expect(entity.records).toHaveLength(2)
+    expect(captured.original.item).toMatchObject({ inputRef: f.key, inputSubmission: { status: 'terminal-confirmed' } })
+    const native = entity.records.find(row => row.original.kind === 'native')!
+    expect(native.original.kind === 'native' && native.original.item.conversation?.adoptedInput?.key).toEqual(f.key)
+    const record = records.find(row => row.event?.id === entity.event.id)!
+    expect(conversationSubmissionAdopted(record, captured)).toBe(true)
+  }
+  expect((await f.rpc.call('agent.input.inspect', { key: f.delivery })).record?.admission?.inputKey).toEqual(f.delivery)
+})
+
+it('keeps the same logical ID on different Runs separate without a dispatch link', async () => {
+  const f = await fixture({ textCarrier: true, saved: true, dispatch: 'unlinked' })
+  await appendFile(f.transcriptPath, jsonl([f.native('unrelated', false)]))
+  expect(projectConversationWindow(await f.read()).inputs).toHaveLength(2)
+})
 
 it('reopens a PTY receipt before its native page without publishing or moving that page', async () => {
   const f = await fixture({ textCarrier: true, saved: true })
@@ -152,16 +186,18 @@ it('batches three original receipts in one bounded read regardless of unrelated 
     for (const sequence of [1, 2, 3]) {
       const submissionId = 'submission-' + sequence
       const key = { agentSessionId, expectedRun: f.session.run, kind: 'prompt' as const, submissionId }
-      const messageId = promptMessageId(key), prompt = renderHumanMessage(messageId, 'same body')
+      const original = { ...key, expectedRun: { runId: 'saved-before-recovery' } }
+      const messageId = promptMessageId(original), prompt = renderHumanMessage(messageId, 'same body')
       ids.push(messageId)
       const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = {
+        inputDispatch: { ref: { key: original, waitGeneration: 1 }, gateId: 'original-gate', deliveryKey: key },
         submissionId, operationId: submissionId, inputKey: key, transport: 'pty', acknowledged: true, startByte: 0, endByte: Buffer.byteLength(prompt),
         intent: { run: key.expectedRun, ownerInstanceId: 'owner', messageId, prompt, textInputSource: source, execution: 'immediate',
           message: { userContent: 'same body', authorHuman: true }, plan: { kind: 'single-phase', data: prompt } } }
       const next = { ...f.session, promptCompletionAdmission: admission }
       await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next)
       await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: { agentSessionId, id: submissionId, title: 'Input',
-        kind: 'user_message', source: 'user', content: 'same body', authorHuman: true, inputRef: key, createdAt: sequence, updatedAt: sequence,
+        kind: 'user_message', source: 'user', content: 'same body', authorHuman: true, inputRef: original, createdAt: sequence, updatedAt: sequence,
         publicContent: 'confirmed', status: 'recorded', inputOrigin: { queueId: 'saved', incarnation: 'original', sequence },
         inputSubmission: { status: 'terminal-confirmed', observation: 'closed' } } })
       await appendFile(f.path, jsonl([native('original-' + sequence, prompt)]))
