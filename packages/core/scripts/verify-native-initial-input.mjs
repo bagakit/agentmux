@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises'
 import { createRequire, isBuiltin } from 'node:module'
 import { dirname, join, relative, resolve } from 'node:path'
 import { homedir } from 'node:os'
@@ -32,7 +32,7 @@ for (const name of await readdir(join(root, 'packages'))) {
     try { await stat(path); alias[key === '.' ? pkg.name : pkg.name + key.slice(1)] = path } catch {}
   }
 }
-const guard = " &&\n              !(control?.onlyIfUnclaimed && control.requiredNativeSource && current.nativeSourceObservation.state === 'unknown')"
+const guard = " &&\n              current.nativeSourceObservation.state !== 'unknown'"
 const variants = [{ name: 'candidate', count: plainOnly ? 1 : 9 },
   { name: 'old-unknown-guard', from: guard, to: '', target: 'plain cwd', count: 1 },
   { name: 'skip-frontend-prejoin', file: 'codex-managed-frontend.ts',
@@ -45,8 +45,9 @@ const variants = [{ name: 'candidate', count: plainOnly ? 1 : 9 },
     to: 'if (false) return undefined', target: 'refuses a different required Native object', count: 1 },
   { name: 'borrow-existing-claim', from: 'if (control?.onlyIfUnclaimed && original) throw new AgentMuxError(',
     to: 'if (false && original) throw new AgentMuxError(', target: 'the original admitted claim cannot be borrowed', count: 1 },
-  { name: 'grant-question-exception', from: 'control?.onlyIfUnclaimed && control.requiredNativeSource', to: 'control?.requiredNativeSource',
-    target: 'refuses ordinary-question', count: 1 }]
+  { name: 'require-initialization-for-live-target', from: guard,
+    to: " &&\n              !(control?.onlyIfUnclaimed && control.requiredNativeSource && current.nativeSourceObservation.state === 'unknown')",
+    target: 'accepts a noninitial input', count: 1 }]
 const receipt = { schema: 'agentmux.native-initial-input-proof.v1', passed: false, sourceStable: false, userRuntimeTouched: false,
   scope: 'Historical old-first-dispatch wrapper and old unknown-source Core to candidate Core on the same retained identity; fresh candidate startup is a separate qualification.',
   native: process.env.AGENTMUX_TEST_CODEX_EXECUTABLE ?? join(homedir(), '.codex/packages/app-server-daemon/releases', `0.163.0-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin/bin/codex`), results: [] }
@@ -98,6 +99,11 @@ try {
     `packages/core/vendor/ctxmux/${process.platform}-${process.arch}/bin/ctxmuxd`]) await bind(path)
   await promisify(execFile)('cc', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-O2', join(root, 'packages/core/native/native-socket-peer.c'),
     '-o', join(dist, 'native-socket-peer-darwin')], { maxBuffer: 1024 * 1024 })
+  // The bundled terminal reader resolves its CommonJS payload beside the owner.
+  const terminal = createRequire(join(root, 'packages/terminal-semantics/package.json'))
+  const headless = terminal.resolve('@xterm/headless')
+  await bind(headless)
+  await copyFile(headless, join(dist, 'xterm-headless.cjs'))
   receipt.nativeProcessHelper = sha(await readFile(join(dist, 'native-socket-peer-darwin')))
   const historicalWrapper = { name: 'historical-old-first-dispatch', file: 'codex-managed-run.ts',
     from: 'await joinCodexNativeFrontend({ request: (method, params) => connection.request(method, params, { retainPending: true }) }, target, assertCurrent)',

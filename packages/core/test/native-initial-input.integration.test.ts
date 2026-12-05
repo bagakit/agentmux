@@ -115,6 +115,7 @@ it.runIf(process.platform === 'darwin').each(['plain', 'git'] as const)(
       throw error
     }
     const delivered = await reader.inspectAgentPromptSubmission(key)
+    if (!delivered?.admission?.intent) throw new Error('The original dispatch intent is missing')
     expect(delivered.admission.inputKey).toEqual(key)
     expect(delivered.admission.intent.prompt).toBe(saved.initialInput.prompt)
     expect(delivered.admission.intent.message).toEqual(saved.initialInput.message)
@@ -199,7 +200,7 @@ async function coordinator() {
   const owner = new core.AgentPromptSubmissionCoordinator({ store, registry, providers, kernel, publisher: new core.AgentMuxClientEventPublisher(),
     screenEvidence: {}, requireAgentSession: (id: string) => registry.get(id), assertAgentRun() {},
     updateExactAgentSession: (id: string, expectedRun: unknown, update: any) => registry.update(id, expectedRun, update) })
-  const key = { kind: 'prompt', agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: 'original-input' }
+  const key = { kind: 'prompt' as const, agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: 'original-input' }
   const source = { providerId: 'codex', nativeSessionId: 'initial-native' }
   const submit = (requiredNativeSource = source, onlyIfUnclaimed = true) => owner.submitInputPlan(session, run, key.submissionId, 'PRIVATE_QUEUE_ORIGINAL',
     { kind: 'single-phase', data: 'PRIVATE_QUEUE_ORIGINAL\r' }, { expectedRun: session.run, afterSubmissionId: null }, undefined, undefined, false,
@@ -212,14 +213,25 @@ it('refuses a different required Native object before preparing or claiming the 
   expect(f.prepare).not.toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled()
   expect(await f.store.readPromptAdmission(f.session.agentSessionId, f.session.run, f.key.submissionId)).toBeNull()
 })
-it.each(['changed', 'ambiguous', 'conflicting-handle', 'ordinary-question'])(
-  'refuses %s without borrowing the original initialization exception', async reason => {
+it('accepts a noninitial input only on the verified live target when saved history is unknown', async () => {
+  const f = await coordinator()
+  await f.submit(f.source, false)
+  expect(f.prepare).toHaveBeenCalledTimes(1)
+  expect(f.prepare.mock.calls[0]![1]).toEqual(f.source)
+  expect(f.send).toHaveBeenCalledTimes(1)
+  expect(f.kernel.input).not.toHaveBeenCalled()
+  const saved = await f.store.readPromptAdmission(f.session.agentSessionId, f.session.run, f.key.submissionId)
+  expect(saved.admission).toMatchObject({ inputKey: f.key, native: { outcome: 'admitted' } })
+})
+
+it.each(['changed', 'ambiguous', 'conflicting-handle'])(
+  'refuses %s before preparing a native input', async reason => {
     const f = await coordinator(), current = await f.store.readMetadata(f.session.agentSessionId)
     const next = reason === 'conflicting-handle' ? { ...current, observedNativeHandle: { ...current.nativeHandle, sessionId: 'different-object' } }
-      : reason === 'ordinary-question' ? current : { ...current, nativeSourceObservation: { ...current.nativeSourceObservation, state: reason },
+      : { ...current, nativeSourceObservation: { ...current.nativeSourceObservation, state: reason },
         ...(reason === 'changed' ? { observedNativeHandle: { ...current.nativeHandle, sessionId: 'different-object' } } : {}) }
     await f.store.compareAndSwap(current, next)
-    await expect(f.submit(f.source, reason !== 'ordinary-question')).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
+    await expect(f.submit()).rejects.toMatchObject({ code: 'AGENT_NATIVE_INPUT_UNAVAILABLE' })
     expect(f.prepare).not.toHaveBeenCalled(); expect(f.send).not.toHaveBeenCalled()
   })
 it.each(['admitted', 'unknown'] as const)('the original %s claim cannot be borrowed or replayed by a new deferred owner', async outcome => {
