@@ -28,9 +28,11 @@ type NoteRead = { controller: AbortController; readers: number; result: ReturnTy
 const pending = new Map<string, NoteRead>()
 
 /** Share only concurrent reads of the same original resource. Never retain resolved bodies here. */
-function observeSavedNote(page: SavedNoteAddress, key: string, refresh: object | undefined, renew: boolean) {
+function observeSavedNote(page: SavedNoteAddress, key: string, refresh: object | undefined) {
   let held = pending.get(key)
-  if (!held || renew && held.refresh !== refresh) {
+  // A newly opened preview must not inherit a read started before it opened.
+  // Siblings share their opening observation, and a save publishes one receipt to all readers.
+  if (!held || refresh && held.refresh !== refresh) {
     const controller = new AbortController()
     const result = readOriginalNote(page, controller.signal).finally(() => {
       if (pending.get(key)?.controller === controller) pending.delete(key)
@@ -91,7 +93,7 @@ export function useSavedNote(page: SavedNoteAddress | undefined, active = true, 
     const page = currentPage.current
     if (active && live && page) return observeNoteSaves(page, setAttempt)
   }, [key, active, live])
-  const previous = useRef({ attempt, cardObservation })
+  const previousAttempt = useRef(attempt)
   const [observation, setObservation] = useState<{
     key: string; attempt: object | undefined; cardObservation: object | undefined; value: Awaited<NoteRead['result']> | { issue: string }
   }>()
@@ -99,12 +101,8 @@ export function useSavedNote(page: SavedNoteAddress | undefined, active = true, 
     const page = currentPage.current
     if (!active || !page || !key) return
     let current = true
-    // A newly added card and a retained card can join the same refresh in either
-    // order. A request held by an older view must not satisfy a later refresh.
-    const requested = previous.current.attempt !== attempt
-    const read = observeSavedNote(page, key, requested ? attempt : cardObservation,
-      requested || previous.current.cardObservation !== cardObservation)
-    previous.current = { attempt, cardObservation }
+    const read = observeSavedNote(page, key, previousAttempt.current !== attempt ? attempt : cardObservation)
+    previousAttempt.current = attempt
     void read.result.then(value => {
       if (current) setObservation({ key, attempt, cardObservation, value })
     }).catch(error => {
