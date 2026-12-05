@@ -5,10 +5,10 @@ import { api } from './api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
 type Scope = string | undefined
-type Observation = { pending: boolean; loaded: boolean; warnings: readonly RuntimeEndpointWarning[]; error: string | null }
+type Observation = { pending: boolean; more?: boolean; loaded: boolean; warnings: readonly RuntimeEndpointWarning[]; error: string | null }
 type Change = { reference: SessionHistoryReference; active: boolean }
 type Failure = { change: Change; warning: RuntimeEndpointWarning }
-type Request = { refresh: boolean; changes: Map<string, Change>; current?: Change }
+type Request = { discovery?: 'first' | 'next'; changes: Map<string, Change>; current?: Change }
 const originalKey = ({ hostId, agentSessionId }: SessionHistoryReference) => JSON.stringify([hostId, agentSessionId])
 const emptyObservation: Observation = { pending: false, loaded: false, warnings: [], error: null }
 const step = 'Reading retained History sources'
@@ -37,8 +37,47 @@ async function readChange(reference: SessionHistoryReference) {
   }
 }
 
+type Discovery = {
+  next: readonly SessionHistoryReference[]
+  unseen: Map<string, string>
+  warnings: readonly RuntimeEndpointWarning[]
+}
+
+// A missing identity is meaningful only once its Host has finished paging.
+// Keep keys, not old descriptors. Later exact observations resolve the same keys.
+function beginDiscovery(scope: Scope, retained: ReadonlyMap<string, AgentSessionHistoryDescriptor>): Discovery {
+  const unseen = new Map<string, string>()
+  for (const [key, source] of retained) {
+    if (source.state !== 'deleted' && (scope === undefined || source.hostId === scope)) unseen.set(key, source.hostId)
+  }
+  return { next: [], unseen, warnings: [] }
+}
+
+async function readDiscovery(scope: Scope, discovery: Discovery) {
+  const [cursor, ...remaining] = discovery.next
+  const hostId = cursor?.hostId ?? scope
+  const result = await api.sessions.historySources({ observation: true, page: true,
+    ...(hostId === undefined ? {} : { hostId }), ...(cursor ? { afterAgentSessionId: cursor.agentSessionId } : {}) })
+  if (hostId !== undefined && result.sources.some(source => source.hostId !== hostId)) throw new Error('Saved Sessions returned another History Host.')
+  const next = result.next ?? []
+  if (next.some(item => hostId !== undefined && item.hostId !== hostId || item.agentSessionId === cursor?.agentSessionId ||
+    !result.sources.some(source => originalKey(source) === originalKey(item)))) {
+    throw new Error('Saved Sessions could not confirm the next page for the original Host. Retry this read.')
+  }
+  discovery.next = [...remaining, ...next]
+  discovery.warnings = [...discovery.warnings, ...result.warnings]
+  return result.sources
+}
+
+function coverageWarnings(discovery: Discovery) {
+  const unresolved = new Set(discovery.unseen.values())
+  for (const cursor of discovery.next) unresolved.delete(cursor.hostId)
+  for (const warning of discovery.warnings) unresolved.delete(warning.hostId)
+  return [...discovery.warnings, ...[...unresolved].map(missingSource)]
+}
+
 /** Each mounted reader retains metadata. Core alone establishes identity and deletion. */
-export function useFocusHistorySources(enabled: boolean, hostIds?: readonly string[]) {
+export function useFocusHistorySources(enabled: boolean, hostIds?: readonly string[], complete = true) {
   const hostKey = hostIds?.length ? JSON.stringify([...new Set(hostIds)].sort()) : undefined
   const scopes = useMemo<Scope[]>(() => hostKey === undefined ? [undefined] : JSON.parse(hostKey), [hostKey])
   const retained = useRef(new Map<string, AgentSessionHistoryDescriptor>())
@@ -48,6 +87,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
   const [completedReads, finishRead] = useState(0)
   const [documentVisible, setDocumentVisible] = useState(document.visibilityState !== 'hidden')
   const visibleScopes = useRef<ReadonlySet<Scope>>(new Set())
+  const pages = useRef(new Map<Scope, Discovery>())
   const inFlight = useRef(new Map<Scope, Request>())
   const observationsFor = useCallback((scope: Scope, update: (previous: Observation) => Observation) => {
     setObservations(previous => new Map(previous).set(scope, update(previous.get(scope) ?? emptyObservation)))
@@ -57,6 +97,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     let changed = false
     for (const source of incoming) {
       const key = originalKey(source)
+      for (const discovery of pages.current.values()) discovery.unseen.delete(key)
       const previous = retained.current.get(key), next = keepHistorySource(previous, source)
       if (next !== previous) { retained.current.set(key, next); changed = true }
     }
@@ -77,51 +118,56 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
       state: 'deleted', retiredAt: receipt.retiredAt, recordDeletion: { ...receipt.deletion } }])
   }, [merge])
 
-  const observe = useCallback((scope: Scope, change?: Change): void => {
+  const observe = useCallback((scope: Scope, change?: Change | 'next'): void => {
     if (!visibleScopes.current.has(scope)) return
     const previous = inFlight.current.get(scope)
-    const request: Request = previous ?? { refresh: false, changes: new Map() }
-    if (change) {
+    const request: Request = previous ?? { changes: new Map() }
+    if (change && change !== 'next') {
       const key = originalKey(change.reference)
       const pending = request.changes.get(key) ?? (request.current && originalKey(request.current.reference) === key ? request.current : undefined)
       const state = retained.current.get(key)?.state
       if (state === 'deleted') return
       if (change.active && (pending ? pending.active : state === 'active')) return
       request.changes.set(key, change)
-    } else request.refresh = true
+    } else if (change === 'next') {
+      if (previous || !pages.current.get(scope)?.next.length) return
+      request.discovery = 'next'
+    } else request.discovery = 'first'
     if (previous) return
     const current = () => inFlight.current.get(scope) === request
     inFlight.current.set(scope, request)
     observationsFor(scope, value => ({ ...value, pending: true }))
     void (async () => {
       try {
-        while (current() && (request.changes.size || request.refresh)) {
+        while (current() && (request.changes.size || request.discovery)) {
           if (request.changes.size) {
             const [key, next] = request.changes.entries().next().value!
             request.changes.delete(key)
             if (retained.current.get(key)?.state === 'deleted') continue
             request.current = next
             const result = await readChange(next.reference)
-            request.current = undefined
+            delete request.current
             if (!current() || retained.current.get(key)?.state === 'deleted') continue
             if (result.source) merge([result.source])
             else setFailures(previous => new Map(previous).set(key, { change: next, warning: result.warning }))
           } else {
-            request.refresh = false
+            const discovery = request.discovery === 'next' ? pages.current.get(scope)! : beginDiscovery(scope, retained.current)
+            pages.current.set(scope, discovery)
+            delete request.discovery
             try {
-              const result = await api.sessions.historySources({ observation: true, ...(scope === undefined ? {} : { hostId: scope }) })
+              const incoming = await readDiscovery(scope, discovery)
               if (!current()) return
-              if (scope !== undefined && result.sources.some(source => source.hostId !== scope)) throw new Error('Saved Sessions returned another History Host.')
-              const received = new Set(result.sources.map(originalKey))
-              const unavailable = new Set(result.warnings.map(warning => warning.hostId))
-              const missing = new Set([...retained.current].flatMap(([key, source]) =>
-                source.state !== 'deleted' && (scope === undefined || source.hostId === scope) &&
-                !received.has(key) && !unavailable.has(source.hostId) ? [source.hostId] : []))
-              merge(result.sources)
-              const warnings = [...result.warnings, ...[...missing].map(missingSource)]
-              observationsFor(scope, () => ({ pending: true, loaded: true, warnings, error: null }))
+              merge(incoming)
+              const more = discovery.next.length > 0
+              const warnings = coverageWarnings(discovery)
+              if (!more) pages.current.delete(scope)
+              observationsFor(scope, () => ({ pending: true, loaded: true, more, warnings, error: null }))
             } catch (cause) {
-              if (current()) observationsFor(scope, previous => ({ ...previous, error: presentError(cause) }))
+              if (current()) {
+                const more = discovery.next.length > 0
+                if (!more) pages.current.delete(scope)
+                observationsFor(scope, previous => ({ ...previous, more, error: presentError(cause) }))
+              }
             }
           }
         }
@@ -135,11 +181,18 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     })()
   }, [merge, observationsFor])
 
+  const lookup = useCallback((reference: SessionHistoryReference) => {
+    if (!retained.current.has(originalKey(reference))) {
+      observe(visibleScopes.current.has(undefined) ? undefined : reference.hostId, { reference, active: false })
+    }
+  }, [observe])
+
   const refresh = useCallback(() => {
     for (const scope of visibleScopes.current) {
       const observation = observations.get(scope)
       const retry = [...failures.values()].filter(({ change }) => scope === undefined || change.reference.hostId === scope)
-      if (!retry.length || !observation?.loaded || observation.error || observation.warnings.length) observe(scope)
+      if (observation?.error && observation.more) observe(scope, 'next')
+      else if (!retry.length || !observation?.loaded || observation.error || observation.warnings.length) observe(scope)
       for (const { change } of retry) observe(scope, change)
     }
   }, [observe, observations, failures])
@@ -174,12 +227,23 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     if (!enabled || !documentVisible) return
     visibleScopes.current = new Set(scopes)
     for (const scope of scopes) observe(scope)
-    return () => { visibleScopes.current = new Set(); inFlight.current.clear() }
+    return () => { visibleScopes.current = new Set(); inFlight.current.clear(); pages.current.clear() }
   }, [enabled, documentVisible, scopes, observe])
+
+  useEffect(() => {
+    if (complete) for (const scope of scopes) {
+      const value = observations.get(scope)
+      if (value?.more && !value.error && !value.pending) observe(scope, 'next')
+    }
+  }, [complete, scopes, observations, observe])
 
   return useMemo(() => {
     const current = scopes.map(scope => observations.get(scope) ?? emptyObservation)
-    const loading = enabled && documentVisible && current.some(value => value.pending)
+    const hasMore = current.some(value => value.more)
+    const loading = enabled && documentVisible && current.some(value => value.pending || complete && value.more && !value.error)
+    const loadMore = hasMore ? () => {
+      for (const scope of scopes) if (observations.get(scope)?.more) observe(scope, 'next')
+    } : undefined
     const byHost = new Map(current.flatMap(value => value.warnings).map(warning => [warning.hostId, warning]))
     for (const { warning } of failures.values()) {
       if (!byHost.has(warning.hostId) && (scopes.includes(undefined) || scopes.includes(warning.hostId))) byHost.set(warning.hostId, warning)
@@ -188,8 +252,8 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     const readError = current.flatMap((value, index) => value.error
       ? [scopes[index] === undefined ? value.error : scopes[index] + ': ' + value.error] : []).join(' · ') || null
     const error = [...(readError ? [readError] : []), ...warnings.map(warning => warning.hostId + ': ' + warning.message)].join(' · ') || null
-    return { sources, loading, error, readError, warnings, completedReads, refresh, acceptDeletion,
-      available: current.every(value => value.loaded) && !loading && error === null }
-  }, [sources, observations, failures, scopes, enabled, documentVisible, completedReads, refresh, acceptDeletion])
+    return { sources, loading, ...(loadMore ? { loadMore, lookup } : {}), error, readError, warnings, completedReads, refresh, acceptDeletion,
+      available: !hasMore && current.every(value => value.loaded) && !loading && error === null }
+  }, [sources, observations, failures, scopes, enabled, documentVisible, completedReads, refresh, acceptDeletion, complete, observe, lookup])
 }
 export type FocusHistoryCatalogue = ReturnType<typeof useFocusHistorySources>
