@@ -162,7 +162,7 @@ it('selects a compact mark before its card exists and reads only that Agent with
     search.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await click('Map')
-  const point = () => graph()?.querySelector<HTMLButtonElement>('button[aria-label="Peer task · active"]')
+  const point = () => graph()?.querySelector<HTMLButtonElement>('button[aria-label^="Peer task · Active · "]')
   await settleCollaborationCanvas(() => expect(point()).toBeTruthy())
   expect(point()!.hasAttribute('data-session-id')).toBe(false)
   expect(mapCard(peer.id)).toBeNull()
@@ -614,8 +614,11 @@ it('filters a mixed path independently and restores the original selection witho
       creation: { createOperationId: 'middle-created', initialPrompt: 'not-requested' as const,
         createdBy: { owner: { kind: 'local' as const }, agentSessionId: session.control.agentSessionId, run: session.control.run } } } }
   vi.mocked(api.sessions.historySources).mockResolvedValue({ warnings: [], sources: [middle, forkSource(isolated, peer)] })
-  useAppStore.setState(state => ({ agentNames: { ...state.agentNames,
-    [session.id]: 'Signal origin', [peer.id]: 'Middle task', [isolated.id]: 'Signal review' } }))
+  const levels = focusMapPreset(2).map(level => ({ ...level, form: 'card' as const, information: 'summary' as const }))
+  useAppStore.setState(state => ({
+    config: { ...composerConfig, focus: { recentActivityHours: 48, mapMotion: 'off', map: { boundary: 'bezier', levels } } },
+    agentNames: { ...state.agentNames, [session.id]: 'Signal origin', [peer.id]: 'Middle task', [isolated.id]: 'Signal review' }
+  }))
   await dom.render(createElement(Fixture))
   const search = document.querySelector<HTMLInputElement>('input[aria-label="Search contexts"]')!
   await act(async () => {
