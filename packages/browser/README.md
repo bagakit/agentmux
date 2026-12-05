@@ -41,6 +41,10 @@ Keep each lifecycle operation id. A lost acknowledgement or an unconfirmed durab
 
 Library hosts can compose `StandaloneBrowserHost` or `serveStandaloneBrowser`. Importing either starts no engine. Platform-specific input, file access, visible feedback and native connections remain host ports; the shared kernel does not create an Agent Runtime.
 
-The shared page dispatcher owns issued refs and sends commands through the original host transport. Page wait policies use that transport and the host's current navigation observation. Program owners retain their native control obligations and share cleanup warning and history receipt rules. A cleanup warning describes the resource or history write left unconfirmed, separately from the original program result.
+Each page program has one observation owner. It publishes snapshots in order, resolves issued refs and keeps the last bounded projection for comparison. Capture reads the original host transport. Projection and comparison are pure functions. Wait probes share the transport and leave published refs intact. Program owners retain native control, cleanup and history obligations.
+
+Use `snapshot({changes:true})` or `snapshotText({changes:true})` to reduce repeated output. Capture still reads the page. Only refs returned by the newest observation are current. In a program, `snapshot.after(click(ref))` awaits the action and requests one comparison. Both calls go through their ordinary host checks and produce separate steps. See the [program guide](../core/guides/actions/browser-run.md) for failure handling.
+
+To check a build on an offline form, set `AGENTMUX_BROWSER_EXECUTABLE` to a local Chromium executable and run `node packages/browser/scripts/verify-page-observation.mjs` from the workspace root. The probe uses a disposable profile and reports returned nodes, rendered bytes and command counts.
 
 Network-idle waits track CDP requests by request and session identity. Redirect hops share one active request until its final completion or failure.
