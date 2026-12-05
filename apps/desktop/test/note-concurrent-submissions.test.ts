@@ -15,7 +15,9 @@ import { NoteFileWriter } from '@agentmux/host/note-file-writer'
 import { FileReadOwner } from '@agentmux/host/file-read-owner'
 import { NotesStorageOwner } from '../src/main/notes-storage-owner'
 import { ConfigOwner } from '../src/main/config-owner'
-import { newNoteDocument, serializeNoteDocument, readNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { newNoteDocument, serializeNoteDocument, readNoteDocument, recallCardNoteBlock } from '@agentmux/client-ui/note/note-document'
+import { recallCardBlocks, recallDailyDate } from '@agentmux/core/notebook-observation'
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import type { AppConfig, WorkspaceFileWriteInput, WorkspaceRecord } from '../src/shared/contracts'
 const close: Array<() => Promise<unknown> | unknown> = []
 const person = { kind: 'user' as const, id: 'original-person' }, agent = { kind: 'agent' as const, id: 'original-agent' }
@@ -37,7 +39,7 @@ async function fixture() {
   body.content.content!.push(...([['second', 'Bravo'], ['third', 'Charlie']] as const).map(([blockId, text]) => ({ type: 'paragraph', attrs: { blockId }, content: [{ type: 'text', text }] })))
   const original = await save({ path, content: serializeNoteDocument(body), expectedRevision: null })
   expect(original.status).toBe('written'); if (original.status !== 'written') throw Error('Original Note must be saved')
-  const base = original.content ?? serializeNoteDocument(body), request = (operationId: string, content: string): WorkspaceFileWriteInput => ({ path, content, baseContent: base, expectedRevision: original.revision, operationId })
+  const base = original.content ?? serializeNoteDocument(body), request = (operationId: string, content: string) => ({ path, content, baseContent: base, expectedRevision: original.revision, operationId })
   return { root, directory, workspace, storage, metadata, path, resource, notes, files, writer, save, base, request, original }
 }
 it('merges two actual CLI clients from one exact baseline under the original storage lock', async () => {
@@ -64,6 +66,32 @@ it('merges two actual CLI clients from one exact baseline under the original sto
   expect(repeated.code, repeated.stderr).toBe(0); expect(JSON.parse(repeated.stdout).result.result.noteHistory).toMatchObject({ eventId: 'first-public-edit', replayed: true })
   expect(await readFile(join(f.directory, f.path), 'utf8')).toBe(saved)
 })
+it.each(['same point', 'journal day', 'independent edit'])('merges a Recall append only when its destination remains valid after a concurrent %s', async change => {
+  const f = await fixture()
+  const read = readNoteDocument(f.base)
+  if (read.status !== 'valid') throw Error('Expected the original Note')
+  const point = { id: 'original-point', title: 'A thought', routeHostId: 'local',
+    reference: { hostId: 'local', agentSessionId: 'original-agent', source: { kind: 'captured' as const, recordId: 'original-record' } } }
+  const proposed = structuredClone(read.note)
+  proposed.content.content!.push(recallCardNoteBlock(point, 'capture-at-end'))
+  if (change === 'same point') read.note.content.content!.unshift(recallCardNoteBlock({ ...point, title: 'Edited' }, 'capture-at-start'))
+  if (change === 'journal day') read.note.journalDay = recallDailyDate(new Date(fixtureEpoch(1)))
+  const independent = serializeNoteDocument(read.note).replace('Alpha', 'Independent edit')
+  await writeFile(join(f.directory, f.path), independent)
+  const submitted = f.request('capture-operation', serializeNoteDocument(proposed))
+  const result = await f.save(submitted)
+  const saved = await readFile(join(f.directory, f.path), 'utf8')
+  if (change === 'independent edit') {
+    expect(result.status).toBe('written')
+    expect(saved).toContain('Independent edit')
+    const committed = readNoteDocument(saved)
+    expect(committed.status === 'valid' && recallCardBlocks(committed.note.content)).toMatchObject([{ blockId: 'capture-at-end', card: point }])
+  } else {
+    expect(result).toMatchObject({ status: 'conflict', noteHistory: { status: 'not-applied', eventId: submitted.operationId } })
+    expect(saved).toBe(independent)
+  }
+})
+
 it('keeps all three originals on overlap and never applies a rejected operation after the file changes again', async () => {
   const f = await fixture(), next = await f.save(f.request('agent-change', f.base.replace('Bravo', 'Agent changed Bravo')), agent)
   expect(next.status).toBe('written')
