@@ -104,7 +104,7 @@ async function fixture() {
     configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never,
     progressLoops: { subscribe: () => () => {} } as never, scratchTopics: new ScratchTopics(),
     workbenchWindows: { setNativeOwner: () => () => {} } as unknown as Parameters<typeof registerIpc>[0]['workbenchWindows'],
-    workspaceFiles: { listFiles: async () => [], dispose: async () => {} } as never })
+    workspaceFiles: { listFiles: async () => [], readDirectory: vi.fn(), dispose: async () => {} } as never })
   // Startup Notes reconciliation reads the spatial document in the background; let it settle before a test counts reads.
   await Promise.allSettled(notesStartup.mock.results.map(result => result.value))
   const invoke = async (channel: string, values: unknown[], source: unknown = sender) => {
@@ -125,6 +125,24 @@ async function fixture() {
     createHash('sha256').update(actual.browserId).digest('hex') + '.json')
   return {  root, sender, invoke, api, scope, manager, acquire, setGraph, spatialRead, path, previews: bridge.previews!, dispose }
 }
+
+it('requires a presentation lease for geometry through both preload and Main', async () => {
+  const f = await fixture()
+  try {
+    bridge.owners.set(f.scope.browserId, {
+      workspaceId: f.scope.workspaceId, storage: { mode: 'normal', profileId: f.scope.profileId! }
+    })
+    const frame = Object.assign(f.sender.mainFrame, { parent: null, processId: 1, frameToken: 'main-frame' })
+    Object.assign(f.sender, { getURL: () => Reflect.get(frame, 'url'), session: { setDisplayMediaRequestHandler: vi.fn() } })
+    const setBounds = vi.spyOn(f.manager, 'setBounds')
+    const update = vi.spyOn(f.manager, 'updatePresentation')
+    await expect(f.api.updatePresentation(f.scope.browserId, { visible: false })).rejects.toThrow('Unknown Browser presentation lease')
+    expect(update).toHaveBeenCalledWith(f.sender, frame, f.scope.browserId, { visible: false })
+    expect(setBounds).not.toHaveBeenCalled()
+    expect(bridge.api!.browser).not.toHaveProperty('setBounds')
+    expect(bridge.handlers.has('browser:setBounds')).toBe(false)
+  } finally { await f.dispose() }
+})
 
 describe('actual preload and registered Main recovery-preview read', () => {
   it.each(['live', 'released'] as const)('reads the real %s scope ahead of a conflicting saved descriptor without acquiring a page', async kind => {
