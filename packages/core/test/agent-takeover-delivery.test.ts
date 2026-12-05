@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { createTakeoverOwnerFixture } from './helpers/source-takeover-owner.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
+import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { getAmuxProtocolTemplate } from '../src/amux-protocol.js'
 import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import {
@@ -114,6 +115,19 @@ it('finds one original handoff from either participant by RPC and CLI without se
     records: [{ operationId: request.operationId, handoff: 'confirmed', inputKey: confirmed.inputKey,
       source: { runtimeId, agentSessionId: f.source.agentSessionId, run: f.source.run },
       recipient: { runtimeId, agentSessionId: existing.agentSessionId, run: existing.run } }] })
+  // A transport can lose the input observation while leaving the correct key and summary intact.
+  const { inputStatus: confirmedStatus, ...withoutStatus } = confirmed
+  const { inputStatus: listedStatus, ...row } = page.records[0]!
+  expect(confirmedStatus).toBeDefined()
+  expect(listedStatus).toBe(confirmedStatus)
+  for (const operation of ['agent.takeover.deliver', 'agent.takeover.deliver.inspect'] as const) {
+    expect(() => parseRpcNativeResult(operation, withoutStatus, request)).toThrow()
+    expect(() => parseRpcNativeResult(operation, { ...confirmed, inputStatus: 'waiting' }, request)).toThrow()
+    const partial = { ...withoutStatus, handoff: 'unconfirmed', issues: ['Original observation unavailable'] }
+    expect(parseRpcNativeResult(operation, partial, request)).toEqual(partial)
+  }
+  expect(parseRpcNativeResult(method, page, inbound)).toEqual(page)
+  expect(() => parseRpcNativeResult(method, { ...page, records: [row] }, inbound)).toThrow()
   expect(observe).toHaveBeenCalledOnce()
   expect(JSON.stringify(page)).not.toContain('read-via=')
   expect((await f.rpc.call(method, outbound)).records).toEqual(page.records)

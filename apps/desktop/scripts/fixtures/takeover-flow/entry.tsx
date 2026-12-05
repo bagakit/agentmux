@@ -25,7 +25,7 @@ import { DEFAULT_MOTE_FACE } from '../../../src/shared/mote-avatars'
 import { scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import type { AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
 import type { AgentTakeoverProvenance } from '@agentmux/core/agent-takeover'
-import type { AppConfig, ScratchTopicSnapshot, SessionSnapshot, SessionRecoveryResult } from '../../../src/shared/contracts'
+import type { AppConfig, ScratchTopicSnapshot, SessionSnapshot, SessionRecoveryResult, SessionHistoryDescriptor, SessionHistorySourcesRequest, SessionHistorySourcesObservation } from '../../../src/shared/contracts'
 import { fixturePath } from '../../lib/fixture-values.mjs'
 import '../../../src/renderer/src/styles/index.css'
 
@@ -52,7 +52,7 @@ const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', la
     ['codex-design', { label: 'Codex Design', providerId: 'codex', command: 'codex', args: [], env: {}, injectAgentMuxGuide: false }],
   ]),
   workspaces: [{ id: 'project', hostId: 'local', name: 'Design workspace', path: sourcePath, kind: 'folder' }, scratch],
-  appearance: { terminalTheme: 'graphite' }, browser: { toolbar: {} }, promotion: { enabled: true } }
+  appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } }, promotion: { enabled: true } }
 const extraWorkspaces = Array.from({ length: 60 }, (_, index) => ({ id: 'extra-' + index, hostId: 'local', name: 'Reference project ' + index, path: sourcePath + '/extra-' + index, kind: 'folder' as const }))
 config.workspaces.push(...extraWorkspaces)
 const original: Extract<SessionSnapshot, { kind: 'agent' }> = { id: 'original-agent', kind: 'agent', hostId: 'local', providerId: 'codex', executorId: 'codex-design', workspacePath: sourcePath,
@@ -142,7 +142,7 @@ if (boot.subset === 'existing-handoff') {
   }
   api.sessions.takeoverDeliverInspect = async input => {
     calls.push({ method: 'agent.takeover.deliver.inspect', input })
-    return { ...input, handoff: 'confirmed', issues: [], inputKey: { kind: 'prompt',
+    return { ...input, handoff: 'confirmed', inputStatus: 'admitted', issues: [], inputKey: { kind: 'prompt',
       agentSessionId: recipient.id, expectedRun: recipient.control.run, submissionId: input.operationId } }
   }
 }
@@ -157,7 +157,12 @@ api.sessions.refresh = async control => controlledOriginal(control, 'refresh')
 // The controlled Native source already reports this running Run. The generic web-preview
 // recovery owns different sessions and must not fabricate a replacement for this source.
 api.sessions.recover = async control => ({ kind: 'reattachable', session: controlledOriginal(control, 'recover') })
-api.sessions.historySources = async () => []
+function historySources(): Promise<SessionHistoryDescriptor[]>
+function historySources(options: SessionHistorySourcesRequest): Promise<SessionHistorySourcesObservation>
+async function historySources(options?: SessionHistorySourcesRequest): Promise<SessionHistoryDescriptor[] | SessionHistorySourcesObservation> {
+  return options ? { sources: [], warnings: [] } : []
+}
+api.sessions.historySources = historySources
 api.sessions.launchAgent = async () => { forbidden.push('renderer-creator'); throw Error('This visual scene has no native creation port') }
 api.sessions.stop = async () => { forbidden.push('stop'); throw Error('This visual scene cannot stop an Agent') }
 api.sessions.write = async () => { forbidden.push('input'); throw Error('This visual scene cannot send Agent input') }
@@ -173,7 +178,7 @@ const creations = new Map<string, ReturnType<typeof createdSession>>()
 function createdSession(id: string, operationId: string) {
   const input = records.get(operationId)?.input.content
   const executorId = input && 'executorId' in input ? input.executorId : original.executorId
-  return { ...original, id, executorId, providerId: config.executors[executorId]!.providerId, control: { ...original.control, agentSessionId: id, run: { runId: 'receiver-run' } }, creation: { createOperationId: operationId } }
+  return { ...original, id, executorId, providerId: config.executors[executorId]!.providerId, control: { ...original.control, agentSessionId: id, run: { runId: 'receiver-run' } }, creation: { createOperationId: operationId, initialPrompt: 'confirmed' as const } }
 }
 function report(operationId: string, outcome: 'opened' | 'partial' | 'retired' | 'unknown'): AgentMuxRpcResult<'agent.open'> {
   const input = records.get(operationId)!.input, destination = input.destination
@@ -192,8 +197,13 @@ function report(operationId: string, outcome: 'opened' | 'partial' | 'retired' |
     issues: outcome === 'unknown' ? [{ step: 'observation', code: 'PRIVATE_VISUAL_UNCONFIRMED', message: 'The original creation result is unconfirmed. This same request is retained.', recovery: 'Inspect the original operation.' }] : [] }
   return value as never
 }
-api.spatial.openAgent = async input => { calls.push({ method: 'agent.open', input: structuredClone(input) }); records.set(input.operationId, { input: structuredClone(input), report: null });
-  return await new Promise((resolve, reject) => { held = { operationId: input.operationId, resolve, reject } }) }
+api.spatial.openAgent = async input => {
+  const { operationId } = input
+  if (!operationId) throw Error('The original opening operation is required')
+  calls.push({ method: 'agent.open', input: structuredClone(input) })
+  records.set(operationId, { input: structuredClone(input), report: null })
+  return await new Promise((resolve, reject) => { held = { operationId, resolve, reject } })
+}
 api.spatial.inspectOperation = async input => {
   calls.push({ method: 'space.inspect', input: structuredClone(input) })
   const id = 'operationId' in input.target ? input.target.operationId : '', original = records.get(id)
@@ -220,14 +230,14 @@ function prepareFocusFailure() {
     documentRevision: 'fixture-main', roleRevision: 'fixture-role', current: originalScope, issue: null }, links: [],
     incarnation: null, throughSequence: 0, next: null, coverage: 'linked-sources-only', sourceStatus: 'read', sourceIssue: null })
   api.sessions.recover = async (control, _path, operationId, request): Promise<SessionRecoveryResult> => {
-    if (control.kind !== 'agent' || control.agentSessionId !== original.id || !request?.input) throw Error('Unexpected preview recovery')
+    if (control.kind !== 'agent' || control.agentSessionId !== original.id || !operationId || !request?.input?.prompt) throw Error('Unexpected preview recovery')
     const evidence = { kind: 'run-ended' as const, state: 'exited' as const, observedAt: 2 }
     const unavailable = { kind: 'unavailable' as const, reason: 'native-handle-unavailable' as const, agentSessionId: original.id, previousRun: control.run, evidence }
     const input = request.input
     return { ...unavailable, continuity: { ...unavailable, operationId, trigger: 'input', policy: DEFAULT_AGENT_CONTINUITY_POLICY, admittedAt: 1, observedAt: 2, rechecks: 0,
       launchInput: { input, prompt: input.prompt, digest: 'fixture-focus-input', message: { userContent: input.prompt, authorHuman: true, sourceChannel: 'message-tool' },
         delivery: 'launch', lifecycleOperationId: operationId, state: 'prepared' } },
-      inputFailure: { code: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED', message: 'The original conversation has no verified Provider session to resume.' } }
+      inputFailure: { name: 'AgentMuxError', code: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED', message: 'The original conversation has no verified Provider session to resume.' } }
   }
   useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === original.id ? { ...item, processState: 'exited' } : item) }))
 }
@@ -246,7 +256,7 @@ function Scene() {
     <div style={{ flex: 1, display: 'flex', gap: 12, minHeight: 0 }}>
     <section data-original-agent-region style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden', background: 'var(--surface-1)' }}>
       <WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, reference }}>
-        <SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false}
+        <SessionPane sessionId={original.id} surfaceKind="agent" visible interactiveResize={false}
           linkOrigin={{ workspaceId: 'project', tabGroupId: reference.groupId, tabId: reference.tabId, regionId: reference.regionId }} />
       </WorkbenchPresentationContext.Provider>
     </section>

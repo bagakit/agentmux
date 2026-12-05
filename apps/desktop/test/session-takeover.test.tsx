@@ -734,10 +734,14 @@ async function chooseExistingAgent(hostId = 'local') {
 const actionNamed = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.derive-recipient__actions button')]
   .find(button => button.textContent === name)!
 
-it('hands over to a selected existing Run, checks lost delivery without sending, and continues the exact operation', async () => {
+it.each(['lost reply', 'missing input proof'])('hands over to a selected existing Run, checks %s without sending, and continues the exact operation', async problem => {
   const launch = launchBoundary(), open = vi.spyOn(api.spatial, 'openAgent'), stop = vi.spyOn(api.sessions, 'stop')
-  const deliver = vi.spyOn(api.sessions, 'takeoverDeliver').mockRejectedValueOnce(new Error('Lost reply'))
-    .mockImplementation(async input => ({ ...input, handoff: 'confirmed', issues: [], inputKey: {
+  const deliver = vi.spyOn(api.sessions, 'takeoverDeliver').mockImplementationOnce(async input => {
+    if (problem === 'lost reply') throw new Error('Lost reply')
+    return { ...input, handoff: 'confirmed', issues: [], inputKey: {
+      kind: 'prompt', agentSessionId: input.recipient.agentSessionId, expectedRun: input.recipient.expectedRun, submissionId: input.operationId } }
+  })
+    .mockImplementation(async input => ({ ...input, handoff: 'confirmed', inputStatus: 'admitted', issues: [], inputKey: {
       kind: 'prompt', agentSessionId: input.recipient.agentSessionId, expectedRun: input.recipient.expectedRun, submissionId: input.operationId } }))
   const inspect = vi.spyOn(api.sessions, 'takeoverDeliverInspect').mockImplementation(async input => ({ ...input, handoff: 'not-found', issues: [] }))
   const target = await chooseExistingAgent()
@@ -753,7 +757,9 @@ it('hands over to a selected existing Run, checks lost delivery without sending,
     recipient: { hostId: 'local', agentSessionId: target.id, expectedRun: target.control.run } })
   expect(request.source.closeOperationId).toBeUndefined()
   expect(request.source.automationOperationId).toBeUndefined()
-  expect(document.querySelector('.derive-recipient')?.textContent).toContain('Lost reply')
+  const feedback = document.querySelector('.derive-recipient')?.textContent
+  expect(feedback).not.toContain('Handoff confirmed')
+  if (problem === 'lost reply') expect(feedback).toContain('Lost reply')
   await act(async () => actionNamed('Check handoff').click())
   expect(inspect).toHaveBeenCalledWith(request)
   expect(deliver).toHaveBeenCalledTimes(1)

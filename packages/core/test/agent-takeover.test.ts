@@ -1,3 +1,4 @@
+import { parseRpcControlResult } from '../src/rpc-business-codec.js'
 import { createTakeoverOwnerFixture } from './helpers/source-takeover-owner.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -113,6 +114,15 @@ it.each(['Stop', 'Automation'] as const)('rechecks a previously opened Takeover 
   expect(opened).toMatchObject({ outcome: 'partial', agent: { takeoverRecipient: { run: { state: 'running' },
     nativeIdentity: 'unconfirmed', initialInput: 'launch-carried' } }, issues: [{ code: 'TAKEOVER_HANDOFF_UNCONFIRMED' }] })
   expect(stop).not.toHaveBeenCalled()
+  const recipient = opened.agent!.takeoverRecipient!
+  const withObservation = (observation: unknown) => parseRpcControlResult('agent.open', {
+    ...opened, agent: { ...opened.agent, takeoverRecipient: observation }
+  }, input)
+  expect(withObservation(recipient)).toEqual(opened)
+  for (const initialInput of ['unknown', 'not-applied']) {
+    expect(() => withObservation({ ...recipient, handoff: 'confirmed', initialInput })).toThrow()
+    expect(() => withObservation({ ...recipient, handoff: 'unconfirmed', initialInput })).not.toThrow()
+  }
   expect(transfer.mock.calls.map(call => call[1])).toEqual(effect === 'Automation' ? [undefined] : [])
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
   const runId = opened.agent!.runId!, status = f.inner.kernel.status.getMockImplementation()
@@ -127,6 +137,7 @@ it.each(['Stop', 'Automation'] as const)('rechecks a previously opened Takeover 
   expect(request?.report).toMatchObject({ agent: { agentSessionId: opened.agent!.agentSessionId, takeoverRecipient: {
     run: { runId, state: 'exited', exitCode: 1 }, initialInput: 'launch-carried', nativeIdentity: 'unconfirmed',
   } } })
+  expect(() => withObservation({ ...request!.report!.agent!.takeoverRecipient, handoff: 'confirmed' })).toThrow()
   expect(await f.spatial.read()).toEqual(before)
   const repeated = await f.rpc.call('agent.open', input)
   expect(repeated.agent?.agentSessionId).toBe(opened.agent!.agentSessionId)
