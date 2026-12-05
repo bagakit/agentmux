@@ -31,13 +31,18 @@ export function useFocusCardOrder(rows: readonly FocusContext[], visible: boolea
   if (visible) for (const row of rows) {
     const key = keyOf(row)
     const old = previous.ranks.get(key)
-    if (!reset && old?.bucket === row.bucket) continue
+    // An unknown clock is provisional. Freeze only the first reliable sample of this scan.
+    let at = reset ? 0 : old?.at ?? 0
+    if (!at) {
+      const sample = interactionTimes ? interactionTimes.get(key) : row.lastActivityAt
+      if (isKnownAgentTime(sample, now)) at = sample
+    }
+    if (!reset && old?.bucket === row.bucket && old.at === at) continue
     // Write to a fresh snapshot so an interrupted render cannot fix a rank.
     if (ranks === previous.ranks) ranks = new Map(ranks)
-    const at = interactionTimes ? interactionTimes.get(key) : row.lastActivityAt
     const rank: Rank = reset || !old
-      ? { at: isKnownAgentTime(at, now) ? at : 0, index: ranks.size, bucket: row.bucket }
-      : { ...old, bucket: row.bucket }
+      ? { at, index: ranks.size, bucket: row.bucket }
+      : { ...old, at, bucket: row.bucket }
     if (old && previous.visible) {
       if (old.bucket !== row.bucket) {
         rank.observation = { change: { order: ++order } }
