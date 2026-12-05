@@ -15,7 +15,10 @@ async function readOriginalNote(page: SavedNoteAddress, signal: AbortSignal) {
   if (!sameNoteResource(read.resource, page.resource)) throw Error('The original Note location has changed. Reopen it from its Notebook to check the current location.')
   if (read.status !== 'read') throw Error(read.message)
   const { workspaceId, path } = read.resource
-  const knowledge = noteKnowledge([{ location: { workspaceId, path }, document: { path, content: read.content, revision: read.revision, ...(read.noteProvenance ? { noteProvenance: read.noteProvenance } : {}) } }])
+  const { noteProvenance, content, revision } = read
+  const matches = noteProvenance && noteProvenance.noteId === read.noteId && noteProvenance.revision === revision &&
+    sameNoteResource(noteProvenance.resource, read.resource)
+  const knowledge = noteKnowledge([{ location: { workspaceId, path }, document: { path, content, revision, ...(matches ? { noteProvenance } : {}) } }])
   const note = knowledge.sources[0]?.note
   if (read.noteId !== page.noteId || read.actualNoteId !== page.noteId || note?.noteId !== page.noteId) throw Error('The saved content could not be confirmed in the original Note.')
   return { note, knowledge, revision: read.revision }
