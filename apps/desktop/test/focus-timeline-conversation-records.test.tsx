@@ -18,6 +18,8 @@ import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixture
 import { commitCapturedMutation } from '../../../packages/core/src/captured-history'
 import { rebuildCapturedOrder } from '../../../packages/core/src/captured-history-order'
 import { useAppStore } from '../src/renderer/src/store'
+import type { RuntimeEvent } from '../src/shared/contracts'
+import { publishRecordDeletion } from './helpers/focus-record-deletion'
 import { api } from '../src/renderer/src/lib/api'
 import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
 import * as conversationRecords from '@agentmux/client-ui/conversation-records'
@@ -263,6 +265,28 @@ it('newly observed other-Agent input is visible before the slow UI now clock tic
   // actually past record using the older UI clock. An AssertionError here is
   // the mounted product counterexample; collection/import errors are not.
   expect(rawIds(), 'Retained incoming record must be visible before the next 30-second UI clock tick').toContain(rawId)
+})
+
+it('releases the selected preview, mounted reader and retained track on exact deletion', async () => {
+  const listeners = new Set<(event: RuntimeEvent) => void>()
+  vi.spyOn(api.sessions, 'onEvent').mockImplementation(listener => { listeners.add(listener); return () => { listeners.delete(listener) } })
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(async () => ({ sources: await fixture.client.sessionHistorySources(), warnings: [] }))
+  await render(); await wait(() => expect(rawIds()).toEqual(['u', 'a']))
+  await act(async () => useAppStore.setState({ sessions: [] }))
+  await plotRecord('u')
+  expect(overlay().textContent).toContain('Repeated original speech')
+  await act(async () => publishRecordDeletion(listeners, { hostId: 'other', agentSessionId: ID }))
+  expect(overlay().textContent).toContain('Repeated original speech')
+  const timeline = host.querySelector<HTMLElement>('.recent-focus')!
+  expect(Number(timeline.dataset.mountedReaderCount)).toBeGreaterThan(0)
+  const before = reads.mock.calls.length
+  await act(async () => publishRecordDeletion(listeners, { hostId: 'local', agentSessionId: ID }))
+  expect(overlay().textContent).not.toContain('Repeated original speech')
+  expect(rawIds()).toEqual([])
+  expect(timeline.dataset.mountedReaderCount).toBe('0')
+  expect(timeline.dataset.readBytes).toBe('0')
+  expect(reads.mock.calls.length).toBe(before)
+  expect(useAppStore.getState().agentComposerDrafts[ID]).toBe(DRAFT)
 })
 
 it('an already-read source without a current Context admits its new input using the same current-time boundary', async () => {
