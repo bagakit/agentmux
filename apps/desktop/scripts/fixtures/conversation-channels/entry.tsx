@@ -72,7 +72,9 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
 let enabled = false
 api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M, input: AutomationHookParamsMap[M]) => {
   calls.push({ method, input: structuredClone(input) })
-  const rule = { subscriptionId: 'preview-subscription', source: { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' } }
+  const rule = { subscriptionId: 'preview-subscription', executable: true, delegated: true,
+    rules: [{ event: 'group', enabled: true, thread: 'shared', prompt: 'Summarize the new decisions and list questions that still need a reply.',
+      debounceMs: 30000, maxWaitMs: 120000, revision: 2 }], source: { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' } }
   if (method === 'automation.hooks') return { hooks: [{ ...rule, enabled }], next: null } as AutomationHookResultMap[M]
   if (method === 'automation.hook' && 'enabled' in input && input.subscriptionId === rule.subscriptionId) {
     enabled = input.enabled

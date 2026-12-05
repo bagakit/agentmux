@@ -111,7 +111,7 @@ describe('Calendar Automation hook history', () => {
     const days = [...dom.container.querySelectorAll<HTMLElement>('[data-mote-date]')].map(cell => DateTime.fromISO(cell.dataset.moteDate!, { zone: 'UTC' }).toMillis())
     expect(read).toHaveBeenCalledWith('automation.history', { target: moteTarget, from: days[0], to: days.at(-1)! + 86_400_000, bucketStarts: days })
     const point = dom.container.querySelector<HTMLButtonElement>('button[data-hook]')!
-    expect(point?.title).toContain('Hook · Context ready ×21')
+    expect(point?.title).toContain('Hook · Chat events ×21')
     await act(async () => point.click())
     expect(read).toHaveBeenLastCalledWith('automation.history', { target: moteTarget, ...day })
     const selected = dom.container.querySelector<HTMLButtonElement>('[data-focus-event]')!
@@ -136,6 +136,36 @@ describe('Calendar Automation hook history', () => {
     await edit('Search arrangements', 'hook')
     expect(dom.container.textContent).toContain('No matching arrangements')
     expect(read).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps matched, merged, accepted and unknown separate and opens only the original Hook Session', async () => {
+    await owner([])
+    const open = vi.fn(() => true)
+    const states = ['accepted', 'pending', 'unknown', 'cancelled', 'failed', 'completed'] as const
+    const events = states.map((status, index) => ({
+      ...receipts[index]!, scheduleId: 'group-automation',
+      execution: { event: 'group' as const, status, revision: 3, count: 8, threadId: 'shared-automation',
+        ...(status === 'accepted' ? { agentSessionId: defaultAgent.control.agentSessionId } :
+          status === 'unknown' ? { agentSessionId: 'unconfirmed-session', issue: 'Awaiting original result' } : {}) }
+    }))
+    const read = vi.mocked(api.automation.call).mockResolvedValueOnce(month).mockResolvedValueOnce({ events, next: null, buckets: [] })
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active onSelectDiscussion={open} />)
+    await dom.click('button[data-hook]')
+    const rows = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-event-kind=hook] button.mote-calendar__event')]
+    expect(rows.map(row => row.querySelector('small')?.textContent)).toEqual(
+      ['Completed', 'Failed', 'Cancelled', 'Outcome unknown', 'Matched · Pending', 'Input accepted'].map(label => label + ' · 8 merged'))
+    await act(async () => rows[3]!.click())
+    expect(dom.container.textContent).toContain('Awaiting original result')
+    await button('Open original Thread')
+    expect(open).not.toHaveBeenCalled()
+    expect(dom.container.textContent).toContain('The original Thread is unavailable')
+    await act(async () => rows[5]!.click())
+    const details = rows[5]!.parentElement!.textContent
+    for (const value of ['Rule v3', 'shared-automation', 'group-automation', defaultAgent.control.agentSessionId]) expect(details).toContain(value)
+    await button('Open original Thread')
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ tabId: defaultTab.id }))
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(api.schedule.create).not.toHaveBeenCalled()
   })
 
   it('ignores late replies after moving off the exact local Home and never reads a remote one', async () => {
@@ -1515,25 +1545,26 @@ describe('Mote calendar original schedule consumer', () => {
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     expect(dom.container.querySelector<HTMLDivElement>('.mote-calendar__week-scroll')!.scrollTop).toBe(190)
   })
-  it.each([false, true])('a date shortcut preserves an explicitly chosen Thread policy after focus changes (remount=%s)', async remount => {
+  it.each([false, true].flatMap(remount => (['per-occurrence', 'shared'] as const).map(thread => ({ remount, thread }))))(
+    'a date shortcut preserves an explicitly chosen Thread policy after focus changes (remount=$remount, policy=$thread)', async ({ remount, thread }) => {
     await owner([])
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     await openForm()
-    await edit('Schedule Thread', 'per-occurrence')
+    await edit('Schedule Thread', thread)
     const otherReference = { ...reference, tabId: neighborTab.id, regionId: 'neighbor-region' }
     if (remount) await dom.render(<div />)
     await dom.render(<MoteCalendar scope={scope} reference={otherReference} active />)
     const date = DateTime.fromMillis(now, { zone: 'UTC' }).plus({ days: 1 }).toISODate()!
     await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-mote-date="' + date + '"]')!.click())
     await button('New arrangement')
-    expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Schedule Thread"]')?.value).toBe('per-occurrence')
+    expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Schedule Thread"]')?.value).toBe(thread)
     await edit('Arrangement timing', 'afterMs')
     await edit('Arranged message', 'Follow up in this Mote'); await button('Save arrangement')
     await vi.waitFor(() => expect(api.schedule.create).toHaveBeenCalledTimes(1))
     const request = vi.mocked(api.schedule.create).mock.calls[0]![0]
     expect(request).not.toHaveProperty('target')
-    expect(request.mote).toEqual({ target: moteTarget, thread: 'per-occurrence' })
-    await vi.waitFor(async () => expect(await fixture!.store.load()).toHaveLength(1))
+    expect(request.mote).toEqual({ target: moteTarget, thread })
+    await vi.waitFor(async () => expect(await fixture!.store.load()).toMatchObject([{ moteWork: { kind: 'internal', thread } }]))
   })
 })
 

@@ -58,6 +58,10 @@ app.whenReady().then(async () => {
           await until('document.querySelector("' + control + '")')
           if (!narrow) await click(control)
           await until('document.querySelector("' + control + '")?.checked')
+          const edit = '[aria-label="Edit Group messages"]'
+          if (!await read('!!document.querySelector(".hook-rule fieldset")')) await click(edit)
+          await until('document.querySelector(".hook-rule textarea")?.value.includes("Summarize")')
+          await read('document.querySelector(".hook-rule fieldset").scrollIntoView({block:"center"})')
         }
         await capture(page + '-' + suffix)
       }
