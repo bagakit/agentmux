@@ -96,6 +96,15 @@ export type BrowserPageNode = {
   role: string
   /** 可访问名称。交互节点没有名称时为 `(unlabeled)`，不是空串——空串会让 Agent 以为字段缺失。 */
   name: string
+  /** 仅包含本次 AX 观察明确给出的控件状态。缺失表示未知，不能据此推断动作资格。 */
+  state?: {
+    checked?: boolean | 'mixed'
+    pressed?: boolean | 'mixed'
+    selected?: boolean
+    disabled?: boolean
+    expanded?: boolean
+    required?: boolean
+  }
   /** 解析用的身份键，来自 CDP。 */
   backendNodeId: number
   /** 结构缩进层级，仅用于把树渲染成文本给 Agent 看。 */

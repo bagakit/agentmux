@@ -9,6 +9,8 @@ export type BrowserSnapshotQuery = {
   withinRef?: string
   interactiveOnly?: boolean
   maxNodes?: number
+  /** Compare to the last published observation in this program when possible. */
+  changes?: boolean
 }
 
 export type BrowserSnapshotObservation = {
@@ -33,4 +35,8 @@ export type BrowserSnapshotObservation = {
 
 export type BrowserScopedSnapshot = BrowserPageSnapshot & {
   observation: BrowserSnapshotObservation
+  /** A delta carries only current added/updated nodes. No previous refs are returned. */
+  changes?:
+    | { kind: 'delta'; added: number; updated: number; removed: number }
+    | { kind: 'full'; reason: 'no-baseline' | 'navigation-changed' | 'scope-changed' | 'incomplete' | 'truncated' | 'identity-unavailable' | 'document-changed' }
 }

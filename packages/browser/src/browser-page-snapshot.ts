@@ -1,8 +1,10 @@
 import type {
+  BrowserElementRect,
   BrowserPageFrameFailure,
   BrowserPageNode,
   BrowserPageSnapshot
 } from './model/page.js'
+import type { BrowserSnapshotIdentity } from './browser-snapshot-changes.js'
 import { discoverBrowserFrameDocuments, changedBrowserFrameDocuments } from './browser-frame-documents.js'
 import { browserSnapshotNodeIdentity, parseBrowserSnapshotQuery, type BrowserSnapshotScopeFacts, type NormalizedBrowserSnapshotQuery } from './browser-snapshot-query.js'
 
@@ -90,6 +92,23 @@ const LANDMARK_LABELS: Record<string, string> = {
 function isFocusable(node: AxNode): boolean {
   const focusable = node.properties?.find((property) => property.name === 'focusable')
   return focusable?.value?.value !== false
+}
+
+/** AX exposes tristates as strings in Chromium. Never copy raw properties or field values. */
+function controlState(node: AxNode): BrowserPageNode['state'] {
+  let state: BrowserPageNode['state']
+  for (const property of node.properties ?? []) {
+    const { name } = property
+    if (name === 'checked' || name === 'pressed') {
+      const value = property.value?.value
+      if (value === 'mixed' || typeof value === 'boolean') (state ??= {})[name] = value
+      else if (value === 'true' || value === 'false') (state ??= {})[name] = value === 'true'
+    } else if (name === 'selected' || name === 'disabled' || name === 'expanded' || name === 'required') {
+      const value = property.value?.value
+      if (typeof value === 'boolean') (state ??= {})[name] = value
+    }
+  }
+  return state
 }
 
 function interactiveLabel(role: string): string {
@@ -196,10 +215,12 @@ function walk(
   if (isInteractive) {
     // 没有 backendNodeId 就发不出可用的 ref，这个节点对 Agent 没有价值——穿过去看它的孩子。
     if (!node.backendDOMNodeId || !isFocusable(node)) return descend(depth)
+    const state = controlState(node)
     out.push({
       ref: nextRef(),
       role: interactiveLabel(role),
       name: name || '(unlabeled)',
+      ...(state ? { state } : {}),
       backendNodeId: node.backendDOMNodeId,
       depth
     })
@@ -215,6 +236,7 @@ function walk(
  * 为什么需要这一步：一个挂了 `onclick` 的 `<div>` 对 AX 树是隐形的，但用户能点、Agent 也该能点。
  * 判据取三个属性加计算样式 `cursor: pointer`——后者是"这看起来可点"在 Web 上事实上的约定。
  */
+const CLICKABLE_LIMIT = 50
 const CURSOR_INTERACTIVE_EXPRESSION = `(() => {
   const SKIP_ROLES = new Set(['button','link','textbox','checkbox','radio','tab','menuitem','option',
     'switch','slider','combobox','searchbox','spinbutton','treeitem','menuitemcheckbox','menuitemradio'])
@@ -222,7 +244,7 @@ const CURSOR_INTERACTIVE_EXPRESSION = `(() => {
   const seen = new Set()
   const found = []
   const matched = []
-  const LIMIT = 50
+  const LIMIT = ${CLICKABLE_LIMIT}
 
   function check(el) {
     if (found.length >= LIMIT || seen.has(el)) return
@@ -255,8 +277,9 @@ async function findClickableElements(
   known: Set<number>,
   executionContextId: number,
   within?: { objectId: string; backendNodes: Set<number> }
-): Promise<BrowserPageNode[]> {
+): Promise<{ nodes: BrowserPageNode[]; incomplete: boolean }> {
   const found: BrowserPageNode[] = []
+  let incomplete = false
   try {
     const evaluated = (await send('Runtime.evaluate', {
       expression: CURSOR_INTERACTIVE_EXPRESSION,
@@ -265,6 +288,9 @@ async function findClickableElements(
     })) as { result?: { value?: string }; exceptionDetails?: unknown }
     if (evaluated.exceptionDetails || typeof evaluated.result?.value !== 'string') throw new Error('Clickable evaluation did not return an observed result')
     const labels = JSON.parse(evaluated.result.value) as string[]
+    // The main-document limit runs before region membership. Reaching it leaves
+    // coverage unknown even if only a few of the observed candidates are in scope.
+    incomplete = labels.length >= CLICKABLE_LIMIT
     const membership = within ? (await send('Runtime.callFunctionOn', {
       objectId: within.objectId,
       functionDeclaration: 'function() { return window.__agentmuxClickable.map(element => this.contains(element)) }',
@@ -277,13 +303,14 @@ async function findClickableElements(
         expression: `window.__agentmuxClickable[${index}]`, contextId: executionContextId
       })) as { result?: { objectId?: string } }
       const objectId = handle.result?.objectId
-      if (!objectId) continue
+      if (!objectId) { incomplete = true; continue }
 
       try {
         const described = (await send('DOM.describeNode', { objectId })) as {
           node?: { backendNodeId?: number }
         }
         const backendNodeId = described.node?.backendNodeId
+        if (!backendNodeId || (within && typeof membership?.result?.value?.[index] !== 'boolean')) incomplete = true
         if (backendNodeId && membership?.result?.value?.[index] === true) within?.backendNodes.add(backendNodeId)
         // AX 已收的节点不重复发行 ref。
         if (!backendNodeId || known.has(backendNodeId)) continue
@@ -294,7 +321,7 @@ async function findClickableElements(
   } finally {
     await send('Runtime.evaluate', { expression: CURSOR_CLEANUP_EXPRESSION, contextId: executionContextId, returnByValue: true })
   }
-  return found
+  return { nodes: found, incomplete }
 }
 
 async function collectAxNodes(send: BrowserCdpSender, frameId: string | null): Promise<AxNode[]> {
@@ -355,7 +382,7 @@ function descendantBackendNodes(tree: AxNode[], rootBackendNodeId: number): Set<
   return found
 }
 
-async function viewportBackendNodes(send: BrowserCdpSender, frameId: string | null): Promise<{ visible: Set<number>; located: Set<number> }> {
+async function viewportBackendNodes(send: BrowserCdpSender, frameId: string | null): Promise<{ visible: Set<number>; located: Set<number>; rect: BrowserElementRect }> {
   const snapshot = await send('DOMSnapshot.captureSnapshot', { computedStyles: [], includeDOMRects: true }) as {
     strings?: string[]; documents?: { frameId?: number; scrollOffsetX?: number; scrollOffsetY?: number; nodes?: { backendNodeId?: number[] }; layout?: { nodeIndex?: number[]; bounds?: number[][] } }[]
   }
@@ -378,7 +405,7 @@ async function viewportBackendNodes(send: BrowserCdpSender, frameId: string | nu
     located.add(backend)
     if (width > 0 && height > 0 && x < left + size.width && x + width > left && y < top + size.height && y + height > top) visible.add(backend)
   }
-  return { visible, located }
+  return { visible, located, rect: { x: left, y: top, width: size.width, height: size.height } }
 }
 
 /**
@@ -391,6 +418,13 @@ async function viewportBackendNodes(send: BrowserCdpSender, frameId: string | nu
 export async function captureBrowserPageSnapshot(
   input: BrowserPageSnapshotInput
 ): Promise<BrowserPageCapture> {
+  return (await captureBrowserPageObservation(input)).capture
+}
+
+/** Host-only comparison facts stay separate from public captures and page results. */
+export async function captureBrowserPageObservation(
+  input: BrowserPageSnapshotInput
+): Promise<{ capture: BrowserPageCapture; identity: BrowserSnapshotIdentity }> {
   const nodes: BrowserPageNode[] = []
   const missingFrames: BrowserPageFrameFailure[] = []
   let counter = 0
@@ -431,6 +465,7 @@ export async function captureBrowserPageSnapshot(
       if (!regionBackendNodeId) throw new Error('The observation region no longer has a DOM identity. Take a new snapshot().')
     }
     let regionNodes: Set<number> | null = null
+    let supplementIncomplete = false
     for (const document of discovery.documents) {
       try {
         work.axTrees += 1
@@ -456,7 +491,10 @@ export async function captureBrowserPageSnapshot(
                 if (!isolatedRegion) throw new Error('The observation region could not be resolved in its actual document')
               }
               const known = new Set(observed.map((node) => node.backendNodeId))
-              for (const clickable of await findClickableElements(document.sendCommand, known, executionContextId, isolatedRegion && regionNodes ? { objectId: isolatedRegion, backendNodes: regionNodes } : undefined)) {
+              const supplement = await findClickableElements(document.sendCommand, known, executionContextId,
+                isolatedRegion && regionNodes ? { objectId: isolatedRegion, backendNodes: regionNodes } : undefined)
+              supplementIncomplete = supplement.incomplete
+              for (const clickable of supplement.nodes) {
                 observed.push({ ...clickable, ref: nextRef() })
               }
             } finally { if (isolatedRegion) await document.sendCommand('Runtime.releaseObject', { objectId: isolatedRegion }) }
@@ -498,7 +536,7 @@ export async function captureBrowserPageSnapshot(
       backendNodes.add(browserSnapshotNodeIdentity(node))
     }
 
-    return {
+    const capture: BrowserPageCapture = {
       url: input.url,
       title: input.title,
       navigationId: input.navigationId,
@@ -510,6 +548,16 @@ export async function captureBrowserPageSnapshot(
         omittedFrames: localScope ? discovery.documents.flatMap((document) => document !== scopedDocument && document.frameId !== null ? [document.frameId] : []) : [],
         unlocated,
         work
+      }
+    }
+    return {
+      capture,
+      identity: {
+        documents: (localScope ? [scopedDocument] : discovery.documents).map(({ frameId, loaderId, sessionId }) =>
+          ({ frameId, loaderId, ...(sessionId !== undefined ? { sessionId } : {}) })),
+        supplementIncomplete: (!localScope || scopedDocument === mainDocument) && supplementIncomplete,
+        ...(regionBackendNodeId ? { regionBackendNodeId } : {}),
+        ...(viewport ? { viewport: viewport.rect } : {})
       }
     }
   } finally {

@@ -28,7 +28,7 @@ export function parseBrowserSnapshotQuery(value: unknown): NormalizedBrowserSnap
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('snapshot options must be an object')
   const query = value as Record<string, unknown>
   for (const key of Object.keys(query)) {
-    if (!['scope', 'within', 'withinRef', 'interactiveOnly', 'maxNodes'].includes(key)) throw new TypeError(`Unknown snapshot option: ${key}`)
+    if (!['scope', 'within', 'withinRef', 'interactiveOnly', 'maxNodes', 'changes'].includes(key)) throw new TypeError(`Unknown snapshot option: ${key}`)
   }
   if (query.scope !== undefined && query.scope !== 'page' && query.scope !== 'viewport') throw new TypeError('snapshot scope must be page or viewport')
   if (query.within !== undefined && query.withinRef !== undefined) throw new TypeError('snapshot accepts either within or withinRef, not both')
@@ -36,12 +36,14 @@ export function parseBrowserSnapshotQuery(value: unknown): NormalizedBrowserSnap
     if (query[key] !== undefined && (typeof query[key] !== 'string' || (query[key] as string).trim() === '')) throw new TypeError(`snapshot ${key} must be a nonempty string`)
   }
   if (query.interactiveOnly !== undefined && typeof query.interactiveOnly !== 'boolean') throw new TypeError('snapshot interactiveOnly must be a boolean')
+  if (query.changes !== undefined && typeof query.changes !== 'boolean') throw new TypeError('snapshot changes must be a boolean')
   const maxNodes = query.maxNodes ?? DEFAULT_SNAPSHOT_MAX_NODES
   if (typeof maxNodes !== 'number' || !Number.isInteger(maxNodes) || maxNodes < 1 || maxNodes > MAX_SNAPSHOT_MAX_NODES) throw new TypeError(`snapshot maxNodes must be an integer between 1 and ${MAX_SNAPSHOT_MAX_NODES}`)
   return {
     scope: query.scope === 'viewport' ? 'viewport' : 'page',
     interactiveOnly: query.interactiveOnly === true,
     maxNodes,
+    ...(query.changes === undefined ? {} : { changes: query.changes }),
     ...(query.within === undefined ? {} : { within: query.within as string }),
     ...(query.withinRef === undefined ? {} : { withinRef: query.withinRef as string })
   }
