@@ -10,6 +10,8 @@ export type ContextSignal = {
 }
 export type UserContextChannel = {
   adapterId: string
+  /** Verify the original user credential without accessing a conversation. Return only the platform account ID. */
+  account(signal?: AbortSignal): Promise<string>
   /** Build a durable first-page cursor, or reopen the same unfinished window without its page token. No I/O. */
   openWindow?(source: ContextSource, cursor: string | null): string
   /** Check the subscription after authentication, immediately before reading the channel. */

@@ -54,17 +54,26 @@ async function request(path: string, token: string, signal?: AbortSignal, body?:
     return record(reply.data)
   } catch {
     if (body !== undefined) throw new AgentMuxError('Feishu send unconfirmed. Inspect the original operation before any further action.', 'FEISHU_CONTEXT_SEND_UNCONFIRMED')
-    throw new AgentMuxError('Feishu read unconfirmed. Check the user token and permissions, then retry the original page.', 'FEISHU_CONTEXT_READ_UNCONFIRMED')
+    throw new AgentMuxError('Feishu read unconfirmed. Check the user token and permissions on this Host, then retry.', 'FEISHU_CONTEXT_READ_UNCONFIRMED')
   }
 }
 
-async function authenticate(source: ContextSource, directory?: string, signal?: AbortSignal) {
+const isOpenId = (id: unknown): id is string => typeof id === 'string' && /^ou_[\w-]+$/u.test(id)
+
+async function userIdentity(directory?: string, signal?: AbortSignal) {
   signal?.throwIfAborted()
-  if (source.adapterId !== 'feishu' || !/^ou_[\w-]+$/u.test(source.accountId) || !/^oc_[\w-]+$/u.test(source.channelId))
-    throw new AgentMuxError('Select a Feishu user open ID and a chat ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
   const token = await userToken(directory)
   const identity = await request('/authen/v1/user_info', token, signal)
-  if (identity.open_id !== source.accountId)
+  if (!isOpenId(identity.open_id))
+    throw new AgentMuxError('Feishu did not confirm the user open ID. Check the original user credential.', 'FEISHU_CONTEXT_ACCOUNT_UNCONFIRMED')
+  return { token, accountId: identity.open_id }
+}
+
+async function authenticate(source: ContextSource, directory?: string, signal?: AbortSignal) {
+  if (source.adapterId !== 'feishu' || !isOpenId(source.accountId) || !/^oc_[\w-]+$/u.test(source.channelId))
+    throw new AgentMuxError('Select a Feishu user open ID and a chat ID.', 'FEISHU_CONTEXT_SOURCE_INVALID')
+  const { token, accountId } = await userIdentity(directory, signal)
+  if (accountId !== source.accountId)
     throw new AgentMuxError('The authorized Feishu user differs from the subscription. Restore the original account.', 'FEISHU_CONTEXT_ACCOUNT_MISMATCH')
   return token
 }
@@ -152,6 +161,9 @@ function matchesText(body: unknown, expected: string) {
 export function createFeishuContextChannel(directory?: string): UserContextChannel {
   return {
     adapterId: 'feishu',
+    async account(signal) {
+      return (await userIdentity(directory, signal)).accountId
+    },
     openWindow(source, cursor) {
       const { start, end } = windowFor(source, cursor)
       return encode(source, { start, end, page: null })

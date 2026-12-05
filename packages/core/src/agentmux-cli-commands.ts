@@ -1090,6 +1090,7 @@ For a new ordinary send or reply, prefer omitting --message-id and --operation-i
       async flags => parseMoteDirectParams(method, await readControlJsonInput(value(flags, '--input', true)!, 'Mote private thread input')), details)
   }),
   ...([
+    ['account', 'Verify a user connector account on the original Host.', 'Local user only. JSON {adapterId}. Returns {adapterId,accountId} without reading chats, granting access or sending a message.'],
     ['subscribe', 'Grant a Mote access to one user channel.', `Local user only. JSON {subscriptionId,userId:"local",target:${MOTE_TARGET_INPUT},source:{adapterId,accountId,channelId}}. Use a fresh ID. Grants access to retained and future events of that channel. No sending authority.`],
     ['revoke', 'End a subscription and revoke unused approvals.', 'Local user only. JSON {subscriptionId}. Repeating subscribe with this ID cannot restore access.'],
     ['ls', 'List active subscriptions and their collection status.', `JSON {target:${MOTE_TARGET_INPUT},after?}. Pass next as after.`],

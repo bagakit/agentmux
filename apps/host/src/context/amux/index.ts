@@ -1,4 +1,4 @@
-import { AgentMuxError, parseUserContextParams, parseUserContextResult,
+import { AgentMuxError, parseUserContextParams, parseUserContextResult, requiresLocalContextUser,
   type UserContextChannel, type UserContextCaller, type UserContextMethod, type UserContextParamsMap,
   type UserContextPort, type UserContextResultMap } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -31,7 +31,13 @@ export class ContextMux implements UserContextPort {
 
   private async execute(method: UserContextMethod, input: UserContextParamsMap[UserContextMethod], caller: UserContextCaller) {
     await caller.assertCurrent()
-    if (caller.agent && (method === 'context.subscribe' || method === 'context.approve' || method === 'context.revoke')) denied()
+    if (caller.agent && requiresLocalContextUser(method)) denied()
+    if ('adapterId' in input) {
+      const channel = this.channel(input.adapterId)
+      const accountId = await channel.account(caller.signal)
+      await caller.assertCurrent()
+      return { adapterId: channel.adapterId, accountId }
+    }
     if ('target' in input) {
       const mote = await this.options.authorize(input.target,caller)
       await caller.assertCurrent()

@@ -95,7 +95,7 @@ import { parseExternalConversationReference, parseExternalConversationReceipt } 
 import { isMoteDirectMethod, parseMoteDirectParams, parseMoteDirectResult, type MoteDirectPort, type MoteDirectMethod } from './mote/direct.js'
 import { MOTE_GROUP_DISCUSSION_SCHEMA, isMoteGroupMethod, parseMoteGroupParams, parseMoteGroupResult,
   type MoteGroupCallContext, type MoteGroupPort, type MoteGroupMethod } from './mote/group.js'
-import { isUserContextMethod, parseUserContextParams, parseUserContextResult, type UserContextMethod, type UserContextPort } from './context/amux.js'
+import { isUserContextMethod, parseUserContextParams, parseUserContextResult, requiresLocalContextUser, type UserContextMethod, type UserContextPort } from './context/amux.js'
 import { isMoteChatMethod, parseMoteChatParams, parseMoteChatResult } from './mote/chat-codec.js'
 import { isAgentLearningMethod, parseAgentLearningParams, parseAgentLearningResult,
   type AgentLearningPort, type AgentLearningMethod } from './agent-learning.js'
@@ -2000,8 +2000,8 @@ export class AgentMuxRpcService {
       if (context.transport !== 'unix' || context.routeDelegation ||
         (!caller && (context.caller !== undefined || context.principal?.kind !== 'user' ||
           context.principal.id !== `local-user:${process.getuid?.() ?? 'current'}`)) ||
-        (caller && (caller.hostId !== 'local' || method === 'context.subscribe' || method === 'context.revoke' || method === 'context.approve'))) {
-        throw new AgentMuxError('Use the original local user for grants and approvals, or an authorized local Mote for access.', 'CONTROL_PERMISSION_DENIED')
+        (caller && (caller.hostId !== 'local' || requiresLocalContextUser(method)))) {
+        throw new AgentMuxError('Use the original local user for account checks, grants and approvals, or an authorized local Mote for access.', 'CONTROL_PERMISSION_DENIED')
       }
       if (!this.ports.userContext) throw new AgentMuxError('Use the original local User Context Host. Other conversations remain available.', 'CONTROL_UNAVAILABLE')
       const input = parseUserContextParams(method,params)
