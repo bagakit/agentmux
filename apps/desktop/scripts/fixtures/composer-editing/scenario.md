@@ -20,7 +20,7 @@ npm install --prefix "$peer" --save-exact --ignore-scripts --no-audit --no-fund 
   --registry=https://registry.npmjs.org \
   @chatscope/chat-ui-kit-react@2.1.1 @chatscope/chat-ui-kit-styles@1.4.0 \
   react@19.2.8 react-dom@19.2.8
-node "$runner" --chatscope "$peer" --output "$results/chatscope" --rounds 24
+node "$runner" --chatscope "$peer" --output "$results/chatscope" --rounds 24 --presentation
 ```
 
 `--chatscope` 显式选择原包 MessageInput 和默认样式，版本不符、缺包或未加载原组件时失败。每次换独立结果目录，比较前后版本时复用同一个外部安装，按顺序运行，避免并发构建或压测。保留 receipt.json、short.png、long.png 及当时的候选提交号。还原时核对 Node、Chrome、Puppeteer、Vite、React、Tiptap、外部包及加载的源码哈希。两轮仅用于冒烟，不据此判定性能。
@@ -40,9 +40,16 @@ receipt.json 保留逐键样本、每组样本数和最近秩 p50/p95，单位�
 - `input` 记录原生 input 捕获时刻。编辑器直接处理换行或合行时可能没有原生 input，保留 null 与实际样本数。
 - `commit` 记录受控宿主值变化后 React useLayoutEffect 的时刻。跨编辑器比较优先使用此项。
 - `frame` 记录提交后首次 requestAnimationFrame 回调时刻，受显示刷新节奏和调度影响，不能证明像素已绘制或呈现。
+- 可选的 `--presentation` 为每轮录制 Chromium 时间线。按页面事件时间戳匹配可信 keydown，读取 EventTiming 的 duration，包含排队、处理和浏览器安排呈现的时间。缺失样本即失败。这个时长无法测量屏幕像素实际变化的时点。开启录制会增加开销，比较双方须使用相同选项。
 
 本测量排除挂载、初次布局、定位和自动化往返时间。单次按键、固定英文内容和本机无头环境无法代表持续连打、输入法组字、图片粘贴、宿主持久化、真实会话与远端投递。分位数受系统负载与时钟精度影响，小差异需另批复测。截图用于核对内容和控件可见性，生产工作面另行验收。
 
 ## 输入法与外部更新
 
 计时结束后，工具在 AgentComposer 中用 Chromium 输入法协议输入 zh、zhong，期间由受控宿主追加文字或替换整稿。分别确认「中文」、按原拼音上屏以及在替换后取消。五个场景都核对当前正文、焦点、受控值、误发送次数和随后按 Enter 的模拟提交内容。结果在 receipt.json 的 composition 字段中。这些额外检查不计入对照样本，不模拟操作系统候选窗。
+
+## 桌面并发输出
+
+从仓库根运行 `node apps/desktop/scripts/verify-agent-region-identity-menu.mjs --visual-only --composer-stream`。隔离 Electron 工作台在原 Region 每 16 毫秒注入一段有序终端输出，核验 xterm 的可见行持续变化和实例身份。短稿和 500 行混合中英文各预热四键，随后键入与退格各采样 24 次。每键检查宿主草稿、焦点和光标可见性。输出目录的 fixed/render.json 保存逐键 EventTiming 和分位数。
+
+计时后检查换行、拼音上屏、多个文件引用回填与粘贴、单步撤销、组字期间迟到的缩略图、向上阅读和继续打字。剪贴板事件在页面内构造，输入法经 Chromium 协议驱动，终端数据由预览适配器提供。此测试不接用户的 Run，不测外部 Agent 生成、真实系统输入法候选窗或网络耗时。
