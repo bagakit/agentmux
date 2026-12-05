@@ -182,3 +182,17 @@ it('protects shared routes and handoff choices from JavaScript callers editing a
   expect(resolveAgentDeriveCatalog(undefined)[0]!.single[1]!.trigger).toBe('confirm-handoff')
   expect(agentDeriveHandoffChoices('take-over')[0]!.id).toBe('transfer-automation')
 })
+
+it('addresses the source relative to the recipient and never exports a local alias to another Host', () => {
+  const task = { instruction: 'Review only the original.' }
+  const same = composeAgentDerivedAction(task, source, 'remote')
+  const atOwner = composeAgentDerivedAction(task, source, 'local')
+  expect(same).toContain('Read Host: local')
+  expect(atOwner).toContain('Read Host: remote')
+  for (const hostId of ['local', 'remote']) {
+    const other = composeAgentDerivedAction(task, { ...source, hostId }, 'other-host')
+    expect(other).not.toContain('Read Host:')
+    expect(other).toContain('Original Host: ' + hostId + '. Original source: original.')
+    expect(other).toContain(task.instruction)
+  }
+})

@@ -32,6 +32,22 @@ async function carrier(method: string, file: string) {
 }
 const parse = async (args: string[]) => (await parseAgentMuxCliInvocation(args)).params
 
+it('advertises official preferences and custom Derive actions from settings', () => {
+  expect(agentMuxCommandHelp('settings')).toMatch(/amux settings derived-actions\s+\[group\] .*official Derive preferences.*custom actions.*one or more source Agents/i)
+})
+
+it('distinguishes the derived action settings list from a menu or an unsaved preview', () => {
+  const help = page('settings.derived-actions.ls')
+  expect(help).toMatch(/official actions.*including hidden.*then custom actions in saved order/i)
+  expect(help).toMatch(/excludes task presets and unsaved drafts/i)
+})
+
+it('explains which settings an official or a saved custom action exposes by ID', () => {
+  const help = page('settings.derived-actions.inspect')
+  expect(help).toMatch(/official actions.*hidden.*handoffChoices.*handoffDefaults/i)
+  expect(help).toMatch(/custom actions.*saved instruction.*Executor range/i)
+})
+
 it('only advertises options the command actually registers in its syntax', () => {
   // Delegated parsers without a FlagSpec have their own option contracts.
   const checked = new Set<string>()

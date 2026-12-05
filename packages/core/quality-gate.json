@@ -42,6 +42,9 @@
   },
   "checks": {
     "session-metadata-cas": "packages/core/test/session-admission-write-cost.test.ts",
+    "message-route-restoration": "packages/core/test/queue-restoration-publication.test.ts",
+    "message-queue-pressure": "packages/core/test/agent-global-message-queue-pressure.test.ts",
+    "derive-original-context": "packages/core/test/agent-context.test.ts",
     "exact-takeover-recipient-observation": "packages/core/test/agent-takeover.test.ts",
     "takeover-receipt-restart": "packages/core/test/agent-takeover-continuation.test.ts",
     "bounded-reading": "packages/core/test/conversation-reading-cost.test.ts",
@@ -168,6 +171,8 @@
       "terminal-input-receipt",
       "routed-launch-authority",
       "session-metadata-cas",
+      "derive-original-context",
+      "message-queue-pressure",
       "exact-takeover-recipient-observation",
       "bounded-reading",
       "wire-budget",
@@ -269,7 +274,9 @@
       "terminal-input-receipt",
       "session-metadata-cas",
       "foreground-human-input-receipts",
+      "message-queue-pressure",
       "exact-takeover-recipient-observation",
+      "message-route-restoration",
       "takeover-receipt-restart",
       "persistent-write-cost",
       "mesh-domain-adoption-and-recovery",
@@ -319,5 +326,5 @@
       "human-sources"
     ]
   },
-  "revision": "b1f4e5a8e6d64846bf3e0111844918689a9e94001009f40c8b40b7c4ce009a9c"
+  "revision": "fe1c5617cce39e77dd5d553af87c3f1405cb6137a8b7a8995c3112ac59f1d532"
 }

@@ -49,6 +49,20 @@ async function endpoint(provider: 'claude' | 'pi' = 'claude') {
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } }); close.push(() => rpc.dispose())
   return { ...f, socketPath, rpc, connect, input: { hostId: 'local', agentSessionId: f.session.agentSessionId, limit: 1 } }
 }
+it('reads only the requested durable Session when a recipient opens the original context', async () => {
+  const f = await endpoint()
+  const list = vi.spyOn(f.client, 'readAgentSessions')
+  const exact = vi.spyOn(f.client, 'readAgentSession')
+  const page = await f.rpc.call('agent.context', f.input)
+  expect(page.session?.agentSessionId).toBe(f.input.agentSessionId)
+  expect(exact).toHaveBeenCalledWith(f.input.agentSessionId)
+  expect(list).not.toHaveBeenCalled()
+  exact.mockResolvedValueOnce({ ...page.session!, hostId: 'another-host' })
+  const changed = await f.rpc.call('agent.context', f.input)
+  expect(changed.session).toBeNull()
+  expect(changed.captured?.items[0]?.content).toBe(fullText)
+})
+
 it.each(['claude', 'pi'] as const)('unites every available %s source through the real durable owner and public client without truncating entries', async provider => {
   const f = await endpoint(provider), before = await readFile(f.storePath)
   const first = await f.rpc.call('agent.context', f.input)
