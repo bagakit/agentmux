@@ -12,7 +12,7 @@ import { BrowserRequestFailure, type BrowserProgramPort, type BrowserProgramTarg
 import { createBrowserPageDispatch } from './browser-page-dispatch.js'
 import { runBrowserScript } from './browser-script-runner.js'
 import { browserOperationPhaseFromOutcome, browserRunOutcomeFromFailure } from './browser-run-outcome.js'
-import { finishBrowserProgramReceipt, finishBrowserProgramStep } from './browser-program-completion.js'
+import { appendBrowserWarning, finishBrowserProgramReceipt, finishBrowserProgramStep } from './browser-program-completion.js'
 import { recordBrowserOperationTarget, startBrowserOperationStep, summarizeBrowserValue } from './browser-operation-step.js'
 import type { BrowserOperationJournal } from './browser-operation-journal.js'
 import type { BrowserRefLedgerStore } from './browser-ref-ledger-store.js'
@@ -164,7 +164,11 @@ export class BrowserProgramOwner {
         readLedger: async () => binding.ledgerNavigationId === binding.navigationId ? await this.stores.refs.read(id) : null,
         writeLedger: async (ledger: import('./browser-ref-ledger.js').BrowserRefLedger) => { const navigationId = binding.navigationId; await this.stores.refs.write(id, ledger);
           requireCurrent(); if (navigationId === binding.navigationId) this.bridge.recordLedger(id, navigationId) },
-        note: (text: string) => { notes.push(text); operation.warning = notes.join('\n') } })
+        ledgerWarning: text => {
+          requireCurrent()
+          operation.warning = appendBrowserWarning(operation.warning, text)
+        },
+        note: text => { notes.push(text); operation.warning = appendBrowserWarning(operation.warning, text) } })
       const resultNavigationId = binding.navigationId
       const run = await runBrowserScript({ code, signal: active.controller.signal,
         captureResultArtifact: path => this.stores.results.import({ workspaceId: binding.workspaceId, browserId: id,
@@ -215,7 +219,7 @@ export class BrowserProgramOwner {
           run.completed ? { kind: 'completed' as const } : browserRunOutcomeFromFailure(run.failure, operation.steps)
       operation.phase = browserOperationPhaseFromOutcome(outcome.kind); operation.finishedAt = Date.now()
       operation.summary = 'message' in outcome ? outcome.message : 'Browser program completed'
-      if ('message' in outcome) operation.warning = outcome.message
+      if ('message' in outcome) operation.warning = appendBrowserWarning(operation.warning, outcome.message)
       return { result: run.completed ? run.value : undefined, logs: run.logs, outcome, runOperation: operation }
     } catch (error) {
       if (!active.operation) throw error
@@ -223,7 +227,7 @@ export class BrowserProgramOwner {
       const outcome = { kind: active.stopped ? 'stopped' as const : uncertain ? 'indeterminate' as const : 'script-failed' as const,
         message: error instanceof Error ? error.message : String(error) }
       active.operation.phase = browserOperationPhaseFromOutcome(outcome.kind)
-      active.operation.summary = outcome.message; active.operation.warning = outcome.message; active.operation.finishedAt = Date.now()
+      active.operation.summary = outcome.message; active.operation.warning = appendBrowserWarning(active.operation.warning, outcome.message); active.operation.finishedAt = Date.now()
       return { result: undefined, logs: [], outcome, runOperation: active.operation }
     } finally {
       active.controller.abort()

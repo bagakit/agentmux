@@ -3271,7 +3271,7 @@ export class BrowserViewManager {
           operation.phase = 'indeterminate'
           operation.summary = replayOf ? 'Replay completed by appearance match' : 'Completed with semantic ref healing'
           operation.finishedAt = Date.now()
-          operation.warning = notes.join('\n')
+          operation.warning = notes.reduce(appendWarning, operation.warning ?? '')
           entry.activity = { operation, control: 'agent', warning: operation.warning }
           return {
             result: run.value,
@@ -3304,7 +3304,7 @@ export class BrowserViewManager {
         operation.phase = 'indeterminate'
         operation.summary = replayOf ? 'Replay stopped after an appearance match' : 'Stopped after semantic ref healing'
         operation.finishedAt = Date.now()
-        operation.warning = [...notes, failureReason].join('\n')
+        operation.warning = [...notes, failureReason].reduce(appendWarning, operation.warning ?? '')
         entry.activity = { operation, control: 'agent', warning: operation.warning }
         return {
           result: undefined,
@@ -3316,7 +3316,7 @@ export class BrowserViewManager {
       operation.phase = browserOperationPhaseFromOutcome(outcome.kind)
       operation.summary = 'message' in outcome ? outcome.message : 'Browser program failed'
       operation.finishedAt = Date.now()
-      if ('message' in outcome) operation.warning = outcome.message
+      if ('message' in outcome) operation.warning = appendWarning(operation.warning, outcome.message)
       entry.activity = { operation, control: 'agent', ...('message' in outcome ? { warning: outcome.message } : {}) }
       return { result: undefined, logs: run.logs, outcome, runOperation: operation }
     } finally {
@@ -4290,6 +4290,12 @@ export class BrowserViewManager {
       if (taskPage?.cursor.deadlineMillis !== undefined && performance.now() >= taskPage.cursor.deadlineMillis) throw new Error('Task execution budget reached before page dispatch.')
       if (taskPage && !this.taskAssets?.isExecutionCurrent(taskPage.cursor, operation.id)) throw new Error('The original task cursor changed before dispatch.')
     }
+    const warn = (text: string) => {
+      operation.warning = appendWarning(operation.warning, text)
+      this.addCurrentOperationWarning(entry, observingView, operation, text)
+      void this.operationJournal?.setPhase(operation.id, operation.phase, { summary: operation.summary, warning: operation.warning })
+      this.emit(entry)
+    }
     const dispatch = createBrowserPageDispatch({
       session,
       ...(registerCleanup ? { registerCleanup } : {}),
@@ -4355,13 +4361,11 @@ export class BrowserViewManager {
         if (privateTaskParameters) return
         await this.refLedgers.write(entry.id, ledger)
       },
-      note: (text) => {
-        notes.push(text)
-        operation.warning = appendWarning(operation.warning, text)
-        this.addCurrentOperationWarning(entry, observingView, operation, text)
-        void this.operationJournal?.setPhase(operation.id, operation.phase, { summary: operation.summary, warning: operation.warning })
-        this.emit(entry)
+      ledgerWarning: text => {
+        requireCurrentDocumentOperation()
+        warn(text)
       },
+      note: text => { notes.push(text); warn(text) },
       recordTarget: (target, endpoint) => { if (activeStep) recordBrowserOperationTarget(activeStep, target, endpoint) }
     })
     return async (name, args) => {

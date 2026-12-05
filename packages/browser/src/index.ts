@@ -1,5 +1,6 @@
 /** Browser objects and operations live in their host, independently of Agent Runs and presentation. */
 export { BrowserOperationJournal, BrowserOperationFileStore } from './browser-operation-journal.js'
+export { BrowserRefLedgerUnavailableError } from './browser-ref-ledger.js'
 export { BrowserRefLedgerStore } from './browser-ref-ledger-store.js'
 export { BrowserStepEvidenceStore } from './browser-step-evidence.js'
 export { BrowserResultArtifactStore } from './browser-result-artifact.js'
