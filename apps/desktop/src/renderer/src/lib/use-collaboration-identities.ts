@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AgentSessionHistoryDescriptor } from '@agentmux/core'
 import type { SessionHistorySourceObservation, SessionHistorySourceReference } from '../../../shared/contracts'
 import { api } from './api'
-import { collaborationHistoryMember, collaborationSubjectKey, type CollaborationAgent, type CollaborationRelation } from './agent-collaboration'
+import { collaborationHistoryMember, collaborationSubjectKey, type CollaborationAgent, type RecordedCollaborationRelation } from './agent-collaboration'
 
 export type IdentityRead = { reference: SessionHistorySourceReference; source: AgentSessionHistoryDescriptor | null; issue: string | null; loading: boolean }
 const referenceKey = (reference: SessionHistorySourceReference) => 'hostId' in reference
@@ -114,7 +114,7 @@ export function useCollaborationIdentities(agents: ReadonlyMap<string, Collabora
 /** Resolve only authoritative exact references, retaining original evidence while joining shared endpoints.
  * Live agents in `known` have authoritative runtime facts (tier, providerId, executorId, lastActivityAt);
  * the history source confirms subject identity and provenance but must not overwrite live runtime fields. */
-export function resolveCollaborationIdentities(recorded: { agents: ReadonlyMap<string, CollaborationAgent>; relations: readonly CollaborationRelation[] },
+export function resolveCollaborationIdentities(recorded: { agents: ReadonlyMap<string, CollaborationAgent>; relations: readonly RecordedCollaborationRelation[] },
   reads: ReadonlyMap<string, IdentityRead>, known: ReadonlyMap<string, CollaborationAgent> = new Map()) {
   const agents = new Map(recorded.agents), sources = new Map<string, AgentSessionHistoryDescriptor>(), aliases = new Map<string, string>()
   for (const [id, read] of reads) {
@@ -136,7 +136,7 @@ export function resolveCollaborationIdentities(recorded: { agents: ReadonlyMap<s
     }
     agents.set(canonical, merged)
   }
-  const relations = new Map<string, CollaborationRelation>()
+  const relations = new Map<string, RecordedCollaborationRelation>()
   for (const relation of recorded.relations) {
     const source = aliases.get(relation.source) ?? relation.source, target = aliases.get(relation.target) ?? relation.target
     const id = JSON.stringify([relation.kind, source, target]), existing = relations.get(id)

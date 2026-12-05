@@ -27,15 +27,18 @@ export type CollaborationEvidence =
   | { kind: 'creation'; id: string; subject: CollaborationSubject; record: AgentMuxSpawnRecord }
   | { kind: 'derivation'; id: string; subject: CollaborationSubject; parent: AgentMuxAgentParent }
   | { kind: 'supervision'; id: string; subject: CollaborationSubject; incarnation: string | null; events: readonly AgentMuxMessageEvent[] }
-export type CollaborationRelation = {
-  id: string; source: string; target: string; kind: CollaborationEvidence['kind']; evidence: CollaborationEvidence[]; path?: FocusCreationPath
+type Endpoints = { id: string; source: string; target: string }
+export type RecordedCollaborationRelation = Endpoints & {
+  kind: CollaborationEvidence['kind']; evidence: CollaborationEvidence[]; path?: never
 }
+type ProjectedPath = Endpoints & { kind: 'path'; evidence: []; path: FocusCreationPath }
+export type CollaborationRelation = RecordedCollaborationRelation | ProjectedPath
 export type CollaborationAgent = { id: string; subject: CollaborationSubject | null; reference?: SessionHistorySourceReference; sessionId: string; context?: FocusContext; providerId?: string; executorId?: string; provenance?: string; name?: string; tier?: 'active' | 'idle' | 'closed' | 'unknown'; lastActivityAt?: number | null; retiredAt?: number }
 
 /** Areas choose membership before folding or viewport culling. A projected
  * path is a reading aid, never another spawn or a second direct derivation. */
 export function collaborationCreationPaths(creation: FocusAgentCreations | undefined, members: ReadonlySet<string>,
-  agents: ReadonlyMap<string, CollaborationAgent>): CollaborationRelation[] {
+  agents: ReadonlyMap<string, CollaborationAgent>): ProjectedPath[] {
   if (!creation?.index.direct.size) return []
   const endpoints = new Map<string, string | null>()
   for (const key of creation.ambiguous) endpoints.set(key, null)
@@ -45,13 +48,12 @@ export function collaborationCreationPaths(creation: FocusAgentCreations | undef
     const key = creation.originalKey(subject)
     if (creation.index.subject(key)) endpoints.set(key, endpoints.has(key) ? null : id)
   }
-  const result: CollaborationRelation[] = []
+  const result: ProjectedPath[] = []
   for (const edge of creation.index.project(new Set(endpoints.keys())).values()) {
     if (edge.hops === 1) continue
     const source = endpoints.get(edge.parent), target = endpoints.get(edge.child)
     if (!source || !target) continue
-    const kind = creation.index.direct.get(edge.child)?.relation.kind === 'spawn' ? 'creation' : 'derivation'
-    result.push({ source, target, id: JSON.stringify(['creation-path', source, target]), kind, evidence: [],
+    result.push({ source, target, id: JSON.stringify(['creation-path', source, target]), kind: 'path', evidence: [],
       path: creation.describe(edge) })
   }
   return result
@@ -59,7 +61,7 @@ export function collaborationCreationPaths(creation: FocusAgentCreations | undef
 
 /** Draw the direct derivations already qualified for Focus without rewriting the authenticated spawn records. */
 export function collaborationDerivations(creation?: FocusAgentCreations) {
-  const agents = new Map<string, CollaborationAgent>(), relations: CollaborationRelation[] = []
+  const agents = new Map<string, CollaborationAgent>(), relations: RecordedCollaborationRelation[] = []
   if (!creation) return { agents, relations }
   // A retained Map member need not have a mounted Focus presentation.
   const original = (key: string) => {
@@ -120,10 +122,10 @@ export function createCollaborationProjector() {
   const creations = new Map<string, Map<string, CreationContribution>>()
   const retainedCreations = new Map<string, AgentSessionHistoryDescriptor>()
   const relationEvidence = new Map<string, Map<string, CollaborationEvidence>>()
-  const dirtyRelations = new Map<string, { kind: CollaborationRelation['kind']; source: string; target: string }>()
-  const relations = new Map<string, CollaborationRelation>()
+  const dirtyRelations = new Map<string, { kind: CollaborationEvidence['kind']; source: string; target: string }>()
+  const relations = new Map<string, RecordedCollaborationRelation>()
   const agentUses = new Map<string, number>()
-  let agents = new Map<string, CollaborationAgent>(), relationList: CollaborationRelation[] = []
+  let agents = new Map<string, CollaborationAgent>(), relationList: RecordedCollaborationRelation[] = []
   let result = { agents, relations: relationList }, copiedAgents = false, relationsChanged = false
   function useAgent(agent: CollaborationAgent, delta: number) {
     const count = (agentUses.get(agent.id) ?? 0) + delta
@@ -135,7 +137,7 @@ export function createCollaborationProjector() {
     }
   }
   const agent = (subject: CollaborationSubject): CollaborationAgent => ({ id: collaborationSubjectKey(subject), subject, sessionId: subject.agentSessionId })
-  function setEvidence(kind: CollaborationRelation['kind'], from: CollaborationAgent, to: CollaborationAgent, id: string, evidence?: CollaborationEvidence) {
+  function setEvidence(kind: CollaborationEvidence['kind'], from: CollaborationAgent, to: CollaborationAgent, id: string, evidence?: CollaborationEvidence) {
     const relationId = JSON.stringify([kind, from.id, to.id])
     const held = relationEvidence.get(relationId) ?? new Map<string, CollaborationEvidence>()
     if (held.get(id) === evidence) return
@@ -256,7 +258,13 @@ export function projectCollaboration(readings: readonly CollaborationReading[], 
   return originals.size ? { ...result, agents: new Map([...result.agents, ...originals]) } : result
 }
 
-export const COLLABORATION_RELATION_KINDS = ['communication', 'creation', 'derivation', 'supervision'] as const
+const recordedKinds = ['communication', 'creation', 'derivation', 'supervision'] as const
+export const COLLABORATION_RELATION_KINDS = [...recordedKinds, 'path'] as const
+
+/** Availability follows the loaded world, including kinds the user has hidden. */
+export function collaborationRelationKinds(hasPaths: boolean): readonly CollaborationRelation['kind'][] {
+  return hasPaths ? COLLABORATION_RELATION_KINDS : recordedKinds
+}
 
 /** Areas can overlap; each loaded relation keeps one source identity through folding. */
 export function collaborationRelationsInScope(relations: readonly CollaborationRelation[], members: ReadonlySet<string>) {
