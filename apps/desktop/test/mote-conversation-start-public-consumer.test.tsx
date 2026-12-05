@@ -15,6 +15,7 @@ import type { MoteDialogueLink } from '../../../packages/core/src/mote/dialogue'
 import type { ConversationChangesInput } from '../../../packages/core/src/conversation-changes'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import { MoteConversationStart as StartSource } from '../src/renderer/src/components/MoteConversationStart'
+import { handoffMoteTask } from '../src/renderer/src/lib/agent-task-handoff'
 import { DesktopMoteComposerHost } from '../src/renderer/src/components/MoteComposer'
 import { ComposerSurface } from '@agentmux/client-ui/components/ComposerHost'
 import { moteConversationHistoryRows } from '@agentmux/client-ui/components/MoteConversationStart'
@@ -470,7 +471,14 @@ it('first Desktop input custody confirmation cannot clear a later B draft typed 
   await wait(() => expect(f.h.inner.kernel.input.mock.calls.map(call => JSON.stringify(call)).join('\n')).toContain(query))
   expect(useLauncherState.getState().drafts[f.key]?.prompt).toBe(later)
   expect(useAppStore.getState().moteMainCreationReferences[JSON.stringify(f.target)]?.deferredInput?.prompt).toBe(query)
-  expect(f.open).toHaveBeenCalledOnce(); expect(f.opened).not.toHaveBeenCalled()
+  // A confirmed Main changes the destination in this same open. The editor and subsequent text stay.
+  await wait(() => expect(f.opened).toHaveBeenCalledOnce())
+  const current = await f.rpc.call('space.mote.dialogue.read', { target: f.target })
+  expect(f.opened).toHaveBeenCalledWith(current.main.current)
+  expect(view.element.querySelector('[contenteditable=true]')).toBe(editor)
+  expect(editor.textContent).toBe(later)
+  expect(f.open).toHaveBeenCalledOnce()
+  expect(JSON.stringify(f.h.inner.kernel.input.mock.calls)).not.toContain(later)
 }, 45_000)
 
 it('first Desktop input keeps its text once and dispatches nothing when original intent persistence fails', async () => {
@@ -485,6 +493,25 @@ it('first Desktop input keeps its text once and dispatches nothing when original
   expect(view.element.querySelector('.mote-first-message .log-turn')).toBeNull()
   expect(view.element.textContent?.split(query).length).toBe(2)
   expect(f.open).not.toHaveBeenCalled(); expect(f.h.started).toHaveLength(0)
+}, 45_000)
+
+it('adopts a task handed to an empty Mote draft, but keeps a preview on a refused transfer', async () => {
+  const f = await originalWelcome()
+  const original = useAppStore.getState()
+  const preview = () => useAppStore.getState().agentComposerHistoryNavigation[f.key]
+  const handoff = (text: string) => handoffMoteTask(f.scope, async () => text, () => true, vi.fn())
+  original.recallAgentComposerHistory('original-main', 'older', '', ['Earlier request'], f.key)
+  expect(preview()?.stash).toBe('')
+  expect(await handoff('Incoming task')).toMatchObject({ state: 'not-queued', draftSaved: true })
+  expect(preview()).toBeUndefined()
+  original.recallAgentComposerHistory('original-main', 'older', 'Incoming task', ['Earlier request'], f.key)
+  const retained = preview()
+  expect(retained?.stash).toBe('Incoming task')
+  expect(await handoff('Another task')).toMatchObject({ state: 'not-queued', draftSaved: false })
+  expect(preview()).toBe(retained)
+  expect(useLauncherState.getState().drafts[f.key]?.prompt).toBe('Incoming task')
+  expect(f.open).not.toHaveBeenCalled()
+  expect(f.h.inner.kernel.input).not.toHaveBeenCalled()
 }, 45_000)
 
 it('first Desktop input from a competing client stays readable and cannot be overwritten until its explicit durable draft transfer', async () => {
@@ -520,9 +547,28 @@ it('first Desktop input from a competing client stays readable and cannot be ove
   expect(useAppStore.getState().moteMainCreationReferences[JSON.stringify(f.target)]).toEqual(reference)
   useLauncherState.getState().setDraft(f.key, 'prompt', later)
   await wait(() => expect(view.element.querySelector('[contenteditable=true]')?.textContent).toContain(later))
+  const recall = useAppStore.getState().recallAgentComposerHistory
+  await act(async () => {
+    recall('original-main', 'older', later, ['Previous question'], f.key)
+    recall('another-main', 'older', 'Independent draft', ['Other question'], 'other-draft')
+  })
+  const previews = () => useAppStore.getState().agentComposerHistoryNavigation
+  expect(previews()[f.key]?.stash).toBe(later)
+  const otherPreview = previews()['other-draft']
+  vi.mocked(api.ui.requestStorageFlush).mockRejectedValueOnce(new Error('Unconfirmed draft save'))
+  await act(async () => {
+    await expect(originalMainActions.moveMoteMainFirstInputToDraft(f.scope, reference)).rejects.toThrow('Unconfirmed draft save')
+  })
+  expect(previews()[f.key]).toBeUndefined()
+  expect(useLauncherState.getState().drafts[f.key]?.prompt).toBe(query + '\n\n' + later)
+  expect(useAppStore.getState().moteMainCreationReferences[JSON.stringify(f.target)]).toEqual(reference)
+  const edited = query + '\n\n' + later + ' after a lost receipt'
+  useLauncherState.getState().setDraft(f.key, 'prompt', edited)
   await click(view.element, '移回草稿')
   await wait(() => expect(useAppStore.getState().moteMainCreationReferences[JSON.stringify(f.target)]?.deferredInput).toBeUndefined())
-  expect(useLauncherState.getState().drafts[f.key]?.prompt).toBe(query + '\n\n' + later)
+  expect(useLauncherState.getState().drafts[f.key]?.prompt).toBe(edited)
+  expect(previews()[f.key]).toBeUndefined()
+  expect(previews()['other-draft']).toBe(otherPreview)
   expect(useAppStore.getState().moteMainCreationReferences[JSON.stringify(f.target)]).toEqual({ target: f.target, operationId: reference.operationId })
   expect(f.open).not.toHaveBeenCalled(); expect(f.h.started).toHaveLength(1)
   expect(JSON.stringify(f.h.inner.kernel.input.mock.calls)).not.toContain(query)
@@ -553,7 +599,14 @@ it('first Desktop input remains retained if later draft C changes during explici
   await act(async () => releaseCore())
   await wait(() => expect(JSON.stringify(f.h.inner.kernel.input.mock.calls)).toContain(query))
   expect(useLauncherState.getState().drafts[f.key]?.prompt).toBe(latest)
-  expect(f.open).toHaveBeenCalledOnce(); expect(f.opened).not.toHaveBeenCalled()
+  // A confirmed Main changes the destination in this same open. The editor and subsequent text stay.
+  await wait(() => expect(f.opened).toHaveBeenCalledOnce())
+  const current = await f.rpc.call('space.mote.dialogue.read', { target: f.target })
+  expect(f.opened).toHaveBeenCalledWith(current.main.current)
+  expect(view.element.querySelector('[contenteditable=true]')).toBe(editor)
+  expect(editor.textContent).toBe(latest)
+  expect(f.open).toHaveBeenCalledOnce()
+  expect(JSON.stringify(f.h.inner.kernel.input.mock.calls)).not.toContain(latest)
 }, 45_000)
 
 it('a real unconfirmed deferred input keeps its original first-message intent and never opens the newly bound Main', async () => {
@@ -896,7 +949,8 @@ it('new logical Main B uses the conversation producer and waits in the original 
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, text, id, condition, choice, human, note, channel) =>
     unwrapSessionInputWriteResult(await sessionInputWriteResult(() => controller.submitPrompt(control, text, id, condition, undefined, choice, human, note, channel))))
   const view = await mounted(<MoteWorkface workspaceId={f.scope.workspace.id} topicId={topic.id} reference={reference} floating visible recoverOnOpen={false}>
-    <AgentSessionComposer sessionId={session.id} visible /></MoteWorkface>)
+    <AgentSessionComposer sessionId={session.id} visible mailboxOrigin={{ workspaceId: reference.displayWorkspaceId,
+      tabGroupId: reference.groupId, tabId: reference.tabId, regionId: reference.regionId }} /></MoteWorkface>)
   await wait(() => expect(view.element.querySelector<HTMLButtonElement>('.mote-composer-surface [aria-label=Send]')?.disabled, JSON.stringify({ text: view.element.textContent, drafts: useLauncherState.getState().drafts, key: f.key })).toBe(false))
   await act(async () => view.element.querySelector<HTMLButtonElement>('.mote-composer-surface [aria-label=Send]')!.click()); await wait(() => expect(submit, JSON.stringify({ text: view.element.textContent, queue: useAppStore.getState().agentSteerQueues, drafts: useLauncherState.getState().drafts })).toHaveBeenCalledOnce())
   const operationId = submit.mock.calls[0]![2]
@@ -945,6 +999,27 @@ it.each(['draft', 'held'] as const)('typed Focus first input survives the origin
   expect((await f.spatial.read())!.graph.regions).toContainEqual(before!.graph.regions[0])
   expect(f.h.inner.kernel.stop).not.toHaveBeenCalled()
 }, 45_000)
+
+it('confirms the same first input after a lost save without restoring a Focus reference the user removed', async () => {
+  const f = await originalWelcome(), key = JSON.stringify(f.target)
+  const focusTask: AgentMuxFocusTaskReference = { scope: { kind: 'project', hostId: 'original-host', projectSpaceId: 'original-project-space' },
+    selection: { kind: 'members', references: [{ hostId: 'original-host', contextId: 'original-presentation-context' }] } }
+  const reference = { target: f.target, operationId: 'start', deferredInput: { operationId: 'original-input', prompt: 'Review it', focusTask } }
+  useAppStore.setState({ moteMainCreationReferences: { [key]: reference } })
+  vi.mocked(api.ui.requestStorageFlush).mockRejectedValueOnce(new Error('Unconfirmed draft save'))
+  const transfer = () => originalMainActions.moveMoteMainFirstInputToDraft(f.scope, reference)
+  await expect(transfer()).rejects.toThrow('Unconfirmed draft save')
+  const drafts = useLauncherState.getState()
+  expect(drafts.drafts[f.key]?.focusTask).toEqual(focusTask)
+  drafts.setDraft(f.key, 'prompt', '')
+  drafts.setDraft(f.key, 'prompt', 'A different draft')
+  await transfer()
+  const saved = useLauncherState.getState().drafts[f.key]
+  expect(saved?.prompt).toBe('A different draft')
+  expect(saved?.focusTask).toBeUndefined()
+  expect(useAppStore.getState().moteMainCreationReferences[key]?.deferredInput).toBeUndefined()
+  expect(f.h.inner.kernel.input).not.toHaveBeenCalled()
+})
 
 it('an unconfirmed Focus task reference shows its original recovery notice without losing inspect and advance', async () => {
   const f = await originalWelcome(), operationId = 'original-unconfirmed-focus-start'

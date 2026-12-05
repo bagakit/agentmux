@@ -26,6 +26,22 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     assert.ok(state.focus && state.match && state.visible, 'Expected the original draft with a visible caret: ' + JSON.stringify(state))
     return state.top
   }
+  // The four-line budget must show four complete text lines without a sliver of the previous one.
+  async function verifyTail() {
+    const lines = await evaluate(`(() => {
+      const el = ${field}, viewport = el.getBoundingClientRect()
+      return [...el.children].slice(-5).map(row => {
+        const range = document.createRange()
+        range.selectNodeContents(row)
+        const rect = range.getBoundingClientRect()
+        return { top: rect.top - viewport.top, bottom: rect.bottom - viewport.top, height: viewport.height }
+      })
+    })()`)
+    assert.equal(lines.length, 5)
+    assert.ok(lines[0].bottom <= 0, 'Previous line intrudes into the input by ' + lines[0].bottom + ' px')
+    assert.ok(lines.slice(1).every(line => line.top >= 0 && line.bottom <= line.height && line.top < line.bottom),
+      'The last four lines fit the viewport: ' + JSON.stringify(lines))
+  }
   await evaluate('void (window.showImage = identityMenu.deferImage())')
   await seed(530)
   await waitFor(visible(field))
@@ -50,7 +66,7 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
       await evaluate(`identityMenu.setDraft(${JSON.stringify(text)})`)
       await painted()
       const top = await verify(text)
-      if (name === 'long') assert.ok(top > 0)
+      if (name === 'long') { assert.ok(top > 0); await verifyTail() }
       await snapshot(name)
       const original = await evaluate(output)
       await contentTracing.startRecording({ included_categories: ['devtools.timeline'] })
@@ -82,6 +98,7 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await send('Input.insertText',{text:'拼音'})
     await painted()
     await verify(initial + '\n拼音')
+    await verifyTail()
     await snapshot('composition')
     result.stage = 'references'
     const lines = '甲\n'.repeat(10)
@@ -89,6 +106,15 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await evaluate(`identityMenu.setDraft(${JSON.stringify(lines + files)})`)
     await painted()
     await verify(lines + files)
+    const labels = await evaluate(`(() => {
+      const el = ${field}, viewport = el.getBoundingClientRect()
+      return [...el.querySelectorAll('.composer-file__name, .composer-file__remove')].map(node => {
+        const box = node.getBoundingClientRect()
+        return box.top >= viewport.top && box.bottom <= viewport.bottom
+      })
+    })()`)
+    assert.equal(labels.length, 6)
+    assert.ok(labels.every(Boolean), 'All three file names and remove buttons must fit')
     await snapshot('references')
     await evaluate(`identityMenu.setDraft(${JSON.stringify(lines)})`)
     await painted()

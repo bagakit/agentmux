@@ -22,12 +22,15 @@ async function open() {
   const available: AgentSessionHistoryReadPage = { hostId: session.hostId, agentSessionId: session.id, source: 'native', kind: 'follow-ups',
     nativeSource, revision: 'a'.repeat(64), availability: 'available', order: 'chronological-page', nextCursor: null, budgetBytes: 65536,
     items: [], followUpReply: { recordId: 'reply', atHead: true, prompts: [prompt, 'Review the appearance'] } }
-  let observe!: (value: ConversationObservation) => void
+  const listeners: ((value: ConversationObservation) => void)[] = []
+  const watches: AbortController[] = []
   vi.spyOn(api.conversation, 'observeConversation').mockImplementation(async (_reference, listener) => {
-    observe ??= listener
+    listeners.push(listener)
+    const watch = new AbortController()
+    watches.push(watch)
     return { hostId: 'local', sourceHostId: 'local', agentSessionId: session.id, scope: { sources: [source] },
       coverage: [{ source, current: 'complete-through-cut', earlier: 'unknown-before', origin: 'unknown', gaps: [] }],
-      closed: new AbortController().signal, dispose() {} }
+      closed: watch.signal, dispose() {} }
   })
   const readOriginal = api.sessions.readHistory
   const read = vi.fn(async (): Promise<AgentSessionHistoryReadPage> => available)
@@ -36,8 +39,8 @@ async function open() {
   useAppStore.setState({ sessions: [original], agentComposerDrafts: {} })
   await dom.render(<AgentSessionComposer sessionId={session.id} />)
   expect(choice()?.textContent).toBe(prompt)
-  const notify = (kind: ConversationObservation['kind']) => observe({ kind, hostId: 'local', sourceHostId: 'local', agentSessionId: session.id, source })
-  return { available, read, send, invalidate: () => notify('invalidated'), interrupt: () => notify('unavailable') }
+  const notify = (kind: ConversationObservation['kind'], index = 0) => listeners[index]!({ kind, hostId: 'local', sourceHostId: 'local', agentSessionId: session.id, source })
+  return { available, read, send, watches, notify, invalidate: () => notify('invalidated'), interrupt: () => notify('unavailable') }
 }
 
 it('keeps the click and focus when original history changes but the reply is confirmed unchanged', async () => {
@@ -120,6 +123,64 @@ it('interrupts an in-flight selection and the queued choices, then lets a person
   expect(status()).toBeNull()
   expect(dom.draft()).toBe(prompt)
   expect(read).toHaveBeenCalledTimes(4)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('reopens a closed observation on request and never replays an interrupted click', async () => {
+  const { available, read, send, watches } = await open()
+  const baseline = watches.length
+  const late = Promise.withResolvers<AgentSessionHistoryReadPage>()
+  read.mockReturnValueOnce(late.promise)
+  await dom.click('.composer-follow-ups__choice')
+  await act(async () => watches[0]!.abort())
+  expect(choice()).toBeNull()
+  expect(status()?.textContent).toContain('重新读取')
+  expect(watches).toHaveLength(baseline)
+  vi.mocked(api.conversation.observeConversation).mockRejectedValueOnce(new Error('Still offline'))
+  await dom.click('.composer-follow-ups__status button')
+  expect(status()?.textContent).toContain('重新读取')
+  expect(read).toHaveBeenCalledTimes(2)
+  await dom.click('.composer-follow-ups__status button')
+  expect(watches).toHaveLength(baseline + 1)
+  expect(choice()?.textContent).toBe(prompt)
+  expect(status()).toBeNull()
+  await act(async () => late.resolve(available))
+  expect(dom.draft()).toBeUndefined()
+  expect(read).toHaveBeenCalledTimes(3)
+  await dom.click('.composer-follow-ups__choice')
+  expect(dom.draft()).toBe(prompt)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('reopens a lost native source even if the outer watch stays alive and honors a newer recovery notice', async () => {
+  const { available, read, send, watches, notify, interrupt } = await open()
+  const baseline = watches.length
+  const late = Promise.withResolvers<AgentSessionHistoryReadPage>()
+  read.mockReturnValueOnce(late.promise)
+  await dom.click('.composer-follow-ups__choice')
+  await act(async () => interrupt())
+  expect(status()?.textContent).toContain('重新读取')
+  const observe = vi.mocked(api.conversation.observeConversation)
+  const original = observe.getMockImplementation()!
+  for (const resumed of [false, true]) {
+    observe.mockImplementationOnce(async (...args) => {
+      const handle = await original(...args)
+      if (resumed) notify('invalidated', watches.length - 1)
+      return { ...handle, coverage: handle.coverage.map(value => ({ ...value, current: 'unavailable' as const })) }
+    })
+    await dom.click('.composer-follow-ups__status button')
+    if (!resumed) expect(status()?.textContent).toContain('重新读取')
+  }
+  expect(watches).toHaveLength(baseline + 2)
+  expect(choice()?.textContent).toBe(prompt)
+  await act(async () => { interrupt(); late.resolve(available) })
+  expect(choice()?.textContent).toBe(prompt)
+  expect(dom.draft()).toBeUndefined()
+  expect(read).toHaveBeenCalledTimes(3)
+  await act(async () => notify('invalidated', watches.length - 1))
+  expect(read).toHaveBeenCalledTimes(4)
+  await dom.click('.composer-follow-ups__choice')
+  expect(dom.draft()).toBe(prompt)
   expect(send).not.toHaveBeenCalled()
 })
 
