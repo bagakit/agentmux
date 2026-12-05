@@ -1,68 +1,7 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, expect, it, vi } from 'vitest'
-import type { AutomationHookParamsMap, ContinuousProgressLoop, UserContextChannel } from '@agentmux/core'
-import { motePresenceSourceId, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { createHostContext } from '../src/context/index.js'
-
-const target = { spaceId: 'space', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'motes', workspacePath: '/homes' } }
-const other = { ...target, spaceId: 'other' }
-const source = { adapterId: 'fixture', accountId: 'person', channelId: 'room' }
-const ref = { subscriptionId: 'first' }
-const person = { assertCurrent: async () => {} }
-const identity = { hostId: 'local', moteId: 'original' }
-const main = { hostId: 'local', sessionId: 'private', displayWorkspaceId: 'space', groupId: 'group', tabId: 'tab', regionId: 'region' }
-const managedSource = { sourceId: motePresenceSourceId(identity), revision: 'current' }
-const cleanup: (() => void)[] = []
-afterEach(() => { vi.restoreAllMocks(); for (const close of cleanup.splice(0)) close() })
-
-function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'host-automation-')), path = join(root,'context.sqlite')
-  let batch: string[] = [], mote = identity.moteId
-  const collect = vi.fn<UserContextChannel['collect']>(async (_source, cursor, check) => {
-    await check()
-    return { cursor: String(Number(cursor)+1), more: false, events: batch.map(id =>
-      ({ id, kind: 'text' as const, senderId: 'sender', at: 1, text: 'private body' })) }
-  })
-  const assertOwnAgent = vi.fn(async () => {})
-  const send = vi.fn(async () => { throw new Error('No message dispatch') })
-  const open = () => createHostContext({
-    path, configurationPath: join(root,'configuration.json'), agentAudience: async () => ({ assertOwnAgent }),
-    channels: [{ adapterId: source.adapterId, account: async () => source.accountId, collect, send }],
-    main: {
-      async readCurrentMoteMain(home) {
-        return { target: home, identity: { ...identity, moteId: mote }, status: 'ready', current: main, roleRevision: managedSource.revision,
-          documentRevision: null, resource: null, issue: null }
-      },
-      async assertCurrent() {}
-    }
-  })
-  let host = open()
-  cleanup.push(() => { host.close(); rmSync(root,{recursive:true,force:true}) })
-  return {
-    get host() { return host }, path, collect, send, assertOwnAgent,
-    batch(...ids: string[]) { batch = ids },
-    changeMote(id: string) { mote = id },
-    reopen() { host.close(); host = open() },
-    grant(subscriptionId = ref.subscriptionId, channelId = source.channelId, home = target) {
-      return host.owner.call('context.subscribe', { subscriptionId, target: home, source: { ...source, channelId }, userId:'local' }, person)
-    },
-    sync() { return host.owner.call('context.sync', ref, person) },
-    set(enabled: boolean, subscriptionId = ref.subscriptionId, home: MotePreferencesTarget = target) {
-      return host.automationHooks.call('automation.hook', { target: home, subscriptionId, enabled }, person)
-    },
-    history(options: Partial<AutomationHookParamsMap['automation.history']> = {}) {
-      return host.automationHooks.call('automation.history',{ target, from: 0, to: Number.MAX_SAFE_INTEGER, ...options },person)
-    },
-    tick(submissionId: string, override: Partial<ContinuousProgressLoop> = {}) {
-      return host.heartbeat(target,{ loopId: 'schedule', status: 'active', hostId:'local', agentSessionId: main.sessionId, managedSource,
-        lastOutcome:'sent', lastInputRef:{ managedSource, inputKey: { agentSessionId: main.sessionId, submissionId } },
-        ...override } as ContinuousProgressLoop)
-    }
-  }
-}
+import { expect, it, vi } from 'vitest'
+import { fixture, identity, other, person, ref, source, target } from './helpers/context-heartbeat.js'
 
 it('coalesces unread arrivals on confirmed heartbeats and persists each receipt without acknowledging or replaying', async () => {
   const f = fixture()

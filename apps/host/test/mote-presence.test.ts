@@ -15,6 +15,7 @@ import { directoryIdentity, homeZoneId, SCRATCH_WORKSPACE_ID, serializeMoteQuick
 import { ContinuousProgressLoopManager, MAINTENANCE_RETRY_MS } from '../src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { createHostMotePresence } from '../src/mote-presence.js'
+import { createHostContext } from '../src/context/index.js'
 import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { motePresenceSourceId } from '@agentmux/core/mote-preferences'
 import { createHostContent } from '../src/content-owner.js'
@@ -252,6 +253,39 @@ it('a supervision heartbeat freezes the exact original Mote input and shares the
   expect(f.contextHeartbeat).toHaveBeenCalledWith(f.target,expect.objectContaining({
     managedSource:loop.managedSource,lastOutcome:'sent',lastInputRef:expect.objectContaining({managedSource:loop.managedSource})
   }))
+})
+it('a delivered supervision heartbeat reaches Context ready after commit without sending another input', async () => {
+  const f = await managedFixture()
+  const slow = Promise.withResolvers<void>()
+  const collect = vi.fn<core.UserContextChannel['collect']>(async (_source, cursor, current) => {
+    await current()
+    if (!cursor) await slow.promise
+    const id = cursor ? 'second' : 'first'
+    return { cursor: id, more: !cursor, events: [{ id, at: 1, kind: 'text', senderId: 'user', text: 'private' }] }
+  })
+  const source = { adapterId: 'fixture', accountId: 'person', channelId: 'room' }
+  const host = createHostContext({ path: join(f.f.root, 'context.sqlite'), configurationPath: join(f.f.root, 'config.json'),
+    main: f.main, channels: [{ adapterId: source.adapterId, account: async () => source.accountId, collect }],
+    agentAudience: async () => ({ assertOwnAgent: async (_home, caller) => { expect(caller.actor.id).toBe('main') } })
+  })
+  cleanup.push(() => host.close())
+  const person = { assertCurrent: async () => {} }
+  const target = f.target, subscriptionId = 'original-subscription'
+  await host.owner.call('context.subscribe', { source, userId: 'local', target, subscriptionId }, person)
+  await host.automationHooks.call('automation.hook', { target, subscriptionId, enabled: true }, person)
+  const history = () => host.automationHooks.call('automation.history', { target, from: 0, to: Number.MAX_SAFE_INTEGER }, person)
+  f.contextHeartbeat.mockImplementation(host.heartbeat)
+  try {
+    await f.manager.check(f.advance())
+    await vi.waitFor(() => expect(collect).toHaveBeenCalledTimes(1))
+    expect(f.sent).toHaveLength(1)
+    expect((await history()).events).toEqual([])
+  } finally { slow.resolve() }
+  await vi.waitFor(async () => expect((await history()).events).toMatchObject([
+    { subscriptionId, scheduleId: f.loop().loopId, submissionId: f.sent[0].operationId, through: 2 }
+  ]))
+  expect(collect).toHaveBeenCalledTimes(2)
+  expect(f.sent).toHaveLength(1)
 })
 it('a skipped context check preserves the issue until a successful check on the original heartbeat', async () => {
   const f = await managedFixture()
