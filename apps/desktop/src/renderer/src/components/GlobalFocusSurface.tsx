@@ -306,7 +306,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const executionHistory = sourceFacts.history
   const focusVisits = useMemo(() => focusVisitTimes(executionHistory), [executionHistory])
   const cardPresentation = useMemo(() => ({ active: taskScanVisible, retainedRegionId: null }), [taskScanVisible])
-  const catalogue = useFocusHistorySources(addressingVisible)
+  const catalogue = useFocusHistorySources(addressingVisible, undefined, Boolean(trimmedQuery || mapMode || agentReveal))
   const originalGraph = useAppStore(currentCoreSpatialGraph)
   const creation = useMemo(() => focusAgentCreations(catalogue.sources, executionRows, config?.hosts, sourceFacts.runtimeByHost, originalGraph),
     [catalogue.sources, executionRows, config?.hosts, sourceFacts.runtimeByHost, originalGraph])

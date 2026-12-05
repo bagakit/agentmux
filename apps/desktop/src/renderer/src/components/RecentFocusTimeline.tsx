@@ -835,7 +835,7 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     document.addEventListener('keydown', dismiss)
     return () => document.removeEventListener('keydown', dismiss)
   }, [cancelPreviewIntent])
-  const localCatalogue = useFocusHistorySources(!sharedCatalogue && mode !== 'collapsed' && documentVisible)
+  const localCatalogue = useFocusHistorySources(!sharedCatalogue && mode !== 'collapsed' && documentVisible, undefined, false)
   const catalogue = sharedCatalogue ?? localCatalogue
   const [sourceLimit, setSourceLimit] = useState(30)
   const observations = useMemo(() => observeFocusInputTracks(entries), [entries])
@@ -1260,9 +1260,12 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
         scope: readingScope, describeSpeaker: access ? describeRecorded : describeLocal,
         selectedId: preview.origin?.scope === readingScope ? preview.message?.id : undefined,
         contexts: listedSources, contextId: inputSource && inputKey ? inputKey : null, messages: inputMessages,
-        sourceCoverage: catalogue.loading ? 'Discovering retained conversation sources…' : `${listedSources.length} of ${sources.size} sources listed. ${nativeWindow.window.sourceCount} sources read in this window${nativeWindow.window.trimmed ? ' · Older read records or sources were released to keep this window bounded' : ''}. Sources not yet read are not evidence of no records.`,
+        sourceCoverage: catalogue.loading ? 'Discovering retained conversation sources…' : `${listedSources.length} of ${sources.size} discovered sources listed.${catalogue.loadMore ? ' More sources are available.' : ''} ${nativeWindow.window.sourceCount} sources read in this window${nativeWindow.window.trimmed ? ' · Older read records or sources were released to keep this window bounded' : ''}. Sources not yet read are not evidence of no records.`,
         sourceError: catalogue.error, onRefreshSources: catalogue.refresh,
-        onMoreSources: listedSources.length < sources.size ? () => setSourceLimit(value => Math.min(sources.size, value + 30)) : undefined,
+        onMoreSources: listedSources.length < sources.size || catalogue.loadMore ? () => {
+          if (listedSources.length >= sources.size) catalogue.loadMore?.()
+          setSourceLimit(value => value + 30)
+        } : undefined,
         loading: historical ? nativeWindow.loading : latest.loading, coverage: inputCoverage,
         serviceNotice: inputObservationNotice, windowFrozen: !historical && latest.windowFrozen,
         error: !inputReference ? null : historical ? [nativeWindow.error, nativeWindow.capturedError].filter(Boolean).join(' ') || null : latest.error ? presentError(latest.error) : null,
