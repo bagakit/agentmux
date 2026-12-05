@@ -253,9 +253,9 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
     features: [{name:'prefers-reduced-motion',value}],
   })
   const pointer = async point => win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {type:'mouseMoved',...point})
-  const preview = () => read(`[...document.querySelectorAll('[role=tooltip]')].find(node => /Created /.test(node.textContent))?.textContent ?? null`)
+  const preview = () => read(`[...document.querySelectorAll('[role=tooltip]')].find(node => node.textContent.includes(' created '))?.textContent ?? null`)
   const names = await read(`[${JSON.stringify(button('coverage'))}, ${JSON.stringify(button('audit'))}].map(selector => document.querySelector(selector).querySelector('strong').textContent)`)
-  const hintText = names[0] + 'Created ' + names[1]
+  const hintText = 'Creation' + names[0] + ' created ' + names[1]
   const topology = await read('window.taskLayoutProof.topology()')
   const selection = await read('window.taskLayoutProof.selection()')
   const hoverPoint = await read(`(() => {
