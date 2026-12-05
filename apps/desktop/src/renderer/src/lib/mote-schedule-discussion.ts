@@ -19,11 +19,23 @@ export function locateScheduleDiscussion(state: ReturnType<typeof useAppStore.ge
   const thread = record.moteWork?.kind === 'internal'
   const agentSessionId = !thread ? record.agentSessionId
     : occurrence ? occurrence.agentSessionId : record.lastMotePublication?.agentSessionId
+  return locateDiscussion(state, record, reference, agentSessionId, thread)
+}
+
+export function locateHookDiscussion(state: ReturnType<typeof useAppStore.getState>, hostId: string, workspacePath: string | undefined,
+  agentSessionId: string, reference?: WorkbenchProjectionSelection | null) {
+  if (!workspacePath) return { issue: 'The original Thread location is unavailable. Its occurrence is kept.' }
+  return locateDiscussion(state, { hostId, workspacePath }, reference, agentSessionId, true)
+}
+
+function locateDiscussion(state: ReturnType<typeof useAppStore.getState>,
+  record: ContinuousProgressLoop | Pick<ContinuousProgressLoop, 'hostId' | 'workspacePath'>,
+  reference: WorkbenchProjectionSelection | null | undefined, agentSessionId: string | undefined, thread: boolean) {
   const candidates = agentSessionId ? agentSessionPresentationIndex(state.sessions).get(agentSessionId)?.filter(session => thread
     ? session.kind === 'agent' && session.control.kind === 'agent' && session.hostId === record.hostId &&
       session.control.hostId === record.hostId && session.workspacePath === record.workspacePath &&
       session.control.agentSessionId === agentSessionId
-    : matchesScheduleDiscussion(session, record)) ?? [] : []
+    : 'agentSessionId' in record && matchesScheduleDiscussion(session, record)) ?? [] : []
   if (candidates.length !== 1) return { issue: thread ? 'The original Thread is unavailable in this workface. Its occurrence is kept.'
     : 'The original discussion is unconfirmed in this workface. Its arrangement is kept.' }
   const sessionId = candidates[0]!.id

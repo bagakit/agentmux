@@ -10,6 +10,7 @@ import { validateScheduleRpcResult, type ScheduleResultMap } from '@agentmux/cor
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleOccurrence, ScheduleOccurrenceWindow } from '@agentmux/core/schedule-calendar'
 import { calendarPlanStatus, deliveryLabel, editableCalendarOccurrence, needsAttention, turnLabel } from '../lib/mote-calendar-range'
+import { hookLabels } from '../lib/mote-automation'
 import { useCalendarHooks } from '../lib/mote-calendar-hooks'
 import { api } from '../lib/api'
 import type { CalendarSchedule } from '../lib/mote-calendar-range'
@@ -49,9 +50,21 @@ function eventHeadline(label: string) {
   return preview && preview.length < firstClause.length ? preview.trimEnd() + '…' : firstClause
 }
 
+const hookStatus = {
+  pending: 'Matched · Pending', accepted: 'Input accepted', unknown: 'Outcome unknown',
+  cancelled: 'Cancelled', completed: 'Completed', failed: 'Failed'
+}
+
 function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: number) {
-  if ('hook' in event) return { at: event.at, hook: event.hook, key: 'hook:' + event.hook.id,
-    label: 'Context ready', status: 'Hook · Through #' + event.hook.through, attention: false, upcoming: false, heartbeat: false }
+  if ('hook' in event) {
+    const { execution } = event.hook
+    const state = execution?.status
+    const status = state ? hookStatus[state] + (execution && execution.count > 1 ? ' · ' + formatCount.format(execution.count) + ' merged' : '')
+      : 'Hook · Through #' + event.hook.through
+    return { at: event.at, hook: event.hook, key: 'hook:' + event.hook.id,
+      label: execution ? hookLabels[execution.event] : 'Context ready', status,
+      attention: state === 'unknown' || state === 'failed', upcoming: false, heartbeat: false }
+  }
   const { at, saved: { record } } = event
   const receipt = 'receipt' in event ? event.receipt : undefined
   const planned = 'planned' in event ? event.planned : undefined
@@ -95,7 +108,7 @@ function HeartbeatEventGroup({ first, last, count, timezone, children }: {
   </li>
 }
 
-export function MoteCalendarEvents({ heartbeatSourceId, hookTarget, hookRefresh, schedulesObserved, window, schedules, items, timezone, now, active, focusOccurrence, editing, onOpenRule, onOpenDiscussion, onEditOccurrence }: {
+export function MoteCalendarEvents({ heartbeatSourceId, hookTarget, hookRefresh, schedulesObserved, window, schedules, items, timezone, now, active, focusOccurrence, editing, onOpenRule, onOpenDiscussion, onOpenHookThread, onEditOccurrence }: {
   heartbeatSourceId: string
   hookTarget: MotePreferencesTarget | null
   hookRefresh: number
@@ -108,6 +121,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, hookTarget, hookRefresh,
   active: boolean
   focusOccurrence?: { scheduleId: string | undefined; at: number } | undefined
   editing?: { scheduleId: string; originalAt: number } | undefined
+  onOpenHookThread(agentSessionId: string): void
   onOpenRule(scheduleId: string): void
   onEditOccurrence(scheduleId: string, originalAt: number, invoker: HTMLElement): void
   onOpenDiscussion(record: ContinuousProgressLoop, occurrence: Pick<Receipt, 'agentSessionId'>): void
@@ -243,11 +257,25 @@ export function MoteCalendarEvents({ heartbeatSourceId, hookTarget, hookRefresh,
   }
   function recap(event: EventDetails, inFocus: boolean) {
     if (disclosure?.key !== event.key || disclosure.inFocus !== inFocus) return null
-    if (event.hook) return <div className="mote-calendar__recap mote-calendar__reveal" hidden={!disclosure.open} inert={!disclosure.open}>
-      <p className="mote-calendar__original-input"><strong>Subscription</strong> {event.hook.subscriptionId}<br />
-        <strong>Schedule</strong> {event.hook.scheduleId}<br />
-        <strong>Submission</strong> {event.hook.submissionId}</p>
-    </div>
+    if (event.hook) {
+      const { execution, subscriptionId, scheduleId, submissionId } = event.hook
+      const session = execution?.agentSessionId
+      return <div className="mote-calendar__recap mote-calendar__reveal" hidden={!disclosure.open} inert={!disclosure.open}>
+        {execution && <div className="mote-calendar__recap-heading">
+          <strong>{event.status}</strong>
+          <small>{execution.count === 1 ? '1 match' : formatCount.format(execution.count) + ' matches'} · Rule v{execution.revision}</small>
+          {execution.issue && <p className="mote-calendar__original-input">{execution.issue}</p>}
+        </div>}
+        {session && execution.threadId && <button type="button" className="mote-calendar__reader-action" onClick={() => onOpenHookThread(session)}>
+          Open original Thread<Forward size={12} aria-hidden />
+        </button>}
+        <p className="mote-calendar__original-input"><strong>Subscription</strong> {subscriptionId}<br />
+          <strong>{execution ? 'Rule' : 'Schedule'}</strong> {scheduleId}<br />
+          <strong>Submission</strong> {submissionId}
+          {execution?.threadId && <><br /><strong>Thread</strong> {execution.threadId}</>}
+          {session && <><br /><strong>Session</strong> {session}</>}</p>
+      </div>
+    }
     const { receipt, nativeStatus, record, publication } = event
     if (publication) return <div className="mote-calendar__recap mote-calendar__reveal" hidden={!disclosure.open} inert={!disclosure.open}>
       <MotePublishedAssignment schedule={record} publication={publication} />

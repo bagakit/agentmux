@@ -1,0 +1,78 @@
+import { useState } from 'react'
+import { Button } from '@agentmux/client-ui/components/Button'
+import { NativeSelect, Textarea, TextInput } from '@agentmux/client-ui/input'
+import type { AutomationHookParamsMap } from '@agentmux/core'
+import { hookLabels, threadLabels, type HookRule } from '../../../lib/mote-automation'
+
+type RuleInput = NonNullable<AutomationHookParamsMap['automation.hook']['rule']>
+type Draft = { revision: number; thread: RuleInput['thread']; prompt: string; quiet: string; limit: string }
+
+function milliseconds(seconds: string) {
+  return /^\d+(?:\.\d{1,3})?$/.test(seconds) ? Math.round(Number(seconds) * 1000) : NaN
+}
+
+export function HookRuleEditor({ event, rule, available, saving, onSave }: {
+  event: HookRule['event']; rule: HookRule | undefined; available: boolean; saving: boolean
+  onSave(enabled: boolean, input: RuleInput): Promise<boolean>
+}) {
+  const [draft, setDraft] = useState<Draft>()
+  const title = hookLabels[event]
+  const revision = rule?.revision ?? 0
+  const open = () => setDraft({
+    revision, thread: rule?.thread ?? 'reuse', prompt: rule?.prompt ?? '',
+    quiet: String(rule ? rule.debounceMs / 1000 : event === 'group' ? 30 : 1),
+    limit: String(rule ? rule.maxWaitMs / 1000 : event === 'group' ? 120 : 10)
+  })
+  const debounceMs = milliseconds(draft?.quiet ?? '')
+  const maxWaitMs = milliseconds(draft?.limit ?? '')
+  const stale = draft && draft.revision !== revision
+  const invalidTime = !(debounceMs >= 0 && maxWaitMs > 0 && maxWaitMs >= debounceMs && maxWaitMs <= 3600000)
+  const unchanged = rule && draft && draft.prompt === rule.prompt && draft.thread === rule.thread &&
+    debounceMs === rule.debounceMs && maxWaitMs === rule.maxWaitMs
+  const submit = async () => {
+    if (draft && await onSave(rule?.enabled ?? true, {
+      event, thread: draft.thread, prompt: draft.prompt, debounceMs, maxWaitMs, revision: draft.revision
+    })) setDraft(undefined)
+  }
+  return <section className="hook-rule" aria-label={title}>
+    <div className="context-line">
+      <div>
+        <strong>{title}</strong>
+        {rule && <p>{rule.enabled ? 'Enabled' : 'Paused'} · {threadLabels[rule.thread]} · v{revision}</p>}
+      </div>
+      <div className="context-actions">
+        {rule && <Button disabled={saving || (!available && !rule.enabled)} aria-label={(rule.enabled ? 'Pause ' : 'Resume ') + title}
+          onClick={() => void onSave(!rule.enabled, { event, revision, thread: rule.thread, prompt: rule.prompt,
+            debounceMs: rule.debounceMs, maxWaitMs: rule.maxWaitMs })}>{rule.enabled ? 'Pause' : 'Resume'}</Button>}
+        {!draft && <Button disabled={saving} aria-label={(rule ? 'Edit ' : 'Set up ') + title} onClick={open}>{rule ? 'Edit' : 'Set up'}</Button>}
+      </div>
+    </div>
+    {rule?.issue && <p role="alert">{rule.issue}</p>}
+    {draft && <fieldset disabled={saving}>
+      <label>Prompt<Textarea rows={3} aria-label="Hook prompt" maxLength={8192} placeholder="What should this Mote do when messages arrive?"
+        value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} /></label>
+      <label>Thread<NativeSelect aria-label="Hook Thread" value={draft.thread}
+        onChange={e => setDraft({ ...draft, thread: e.target.value as Draft['thread'] })}>
+        <option value="reuse">{threadLabels.reuse}</option>
+        <option value="shared">{threadLabels.shared}</option>
+      </NativeSelect></label>
+      <p>{draft.thread === 'shared' ? 'Other schedules and hooks for this Mote can use the same conversation.' : 'Only this rule uses this conversation.'}</p>
+      <div className="hook-timing">
+        <label>Quiet time (s)<TextInput aria-label="Quiet time (s)" inputMode="decimal" value={draft.quiet}
+          onChange={e => setDraft({ ...draft, quiet: e.target.value })} /></label>
+        <label>Max wait (s)<TextInput aria-label="Max wait (s)" inputMode="decimal" value={draft.limit}
+          onChange={e => setDraft({ ...draft, limit: e.target.value })} /></label>
+      </div>
+      <p>Combine matches until the chat goes quiet or the first match reaches the limit.</p>
+      {invalidTime && <p role="alert">Use 0–3600 seconds with up to 3 decimals. Max wait must be positive and at least as long as quiet time.</p>}
+      {stale && <p role="alert">The saved rule changed. Copy any edits before reloading.</p>}
+      <div className="context-actions">
+        {stale ? <Button onClick={open}>Reload rule</Button> :
+          <Button variant="primary" disabled={!available || !draft.prompt.trim() || invalidTime || !!unchanged} onClick={() => void submit()}>
+            {rule ? rule.enabled ? 'Save changes' : 'Save paused rule' : 'Enable hook'}
+          </Button>}
+        <Button onClick={() => setDraft(undefined)}>Cancel</Button>
+      </div>
+    </fieldset>}
+  </section>
+}

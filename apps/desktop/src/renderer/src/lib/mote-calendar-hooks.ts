@@ -77,7 +77,7 @@ export function calendarPreviewAt(at: number, schedules: CalendarPreviews, hooks
   const lines: CalendarPreviewLine[] = [...(preview?.lines ?? [])]
   // Keep both sources discoverable on busy days without displacing alerts.
   if (lines.length === 3 && !lines[2]?.attention) lines.pop()
-  if (lines.length < 3) lines.push({ at: bucket.firstAt, lastAt: bucket.lastAt, recorded: bucket.count, text: 'Context ready' })
+  if (lines.length < 3) lines.push({ at: bucket.firstAt, lastAt: bucket.lastAt, recorded: bucket.count, text: 'Chat events' })
   lines.sort((a, b) => Number(!!b.attention) - Number(!!a.attention) || a.at - b.at)
   return { lines, count: (preview?.count ?? 0) + 1, recorded: (preview?.recorded ?? 0) + bucket.count }
 }

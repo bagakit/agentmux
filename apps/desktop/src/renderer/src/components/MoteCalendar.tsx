@@ -11,13 +11,14 @@ import { automationCalendarTimezone, resolveAutomationPreferences } from '../../
 import type { SessionSnapshot } from '../../../shared/contracts'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
-import { locateScheduleDiscussion, matchesScheduleDiscussion } from '../lib/mote-schedule-discussion'
+import { locateHookDiscussion, locateScheduleDiscussion, matchesScheduleDiscussion } from '../lib/mote-schedule-discussion'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { useScheduleClock } from '../lib/schedule-clock'
 import { useMoteScheduleRecords } from '../lib/mote-schedule-records'
 import { useAppStore } from '../store'
 import { useSpaceContentPresentation } from '../lib/space-content-presentation'
 import { useCalendarReceipts } from '../lib/mote-calendar-receipts'
+import { threadLabels } from '../lib/mote-automation'
 import { calendarPreviewAt, useCalendarHooks, type CalendarPreviewLine } from '../lib/mote-calendar-hooks'
 import { calendarDayWindow, calendarHourWindows, calendarScheduleGroups } from '../lib/mote-calendar-range'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
@@ -165,7 +166,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   }, [active, source.records]))
   const subscriptions = useMemo(() => source.records.flatMap((record, index) => record.subscription && record.status !== 'stopped'
     ? [{ record, title: record.subscription.definition.title, discussion: record.moteWork?.kind === 'internal'
-      ? record.moteWork.thread === 'reuse' ? 'Dedicated Thread' : 'New Thread each time' : labels[index] ?? record.agentSessionId }] : []), [source.records, labels])
+      ? threadLabels[record.moteWork.thread] : labels[index] ?? record.agentSessionId }] : []), [source.records, labels])
   function openCatalog() { setCatalogScope(scheduleScopeKey) }
   function manageCare(control: HTMLButtonElement) { careControl.current = control; setCareScope(scheduleScopeKey) }
   function showCalendarSource(record: ContinuousProgressLoop) {
@@ -177,7 +178,13 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   }
   function openDiscussion(record: ContinuousProgressLoop, occurrence?: Pick<ScheduleHistoryEntry, 'agentSessionId'>) {
     const state = useAppStore.getState()
-    const original = locateScheduleDiscussion(state, record, reference, occurrence)
+    revealDiscussion(locateScheduleDiscussion(state, record, reference, occurrence))
+  }
+  function openHookThread(agentSessionId: string) {
+    revealDiscussion(locateHookDiscussion(useAppStore.getState(), scope.workspace.hostId, scope.topic.physicalDirectoryPath, agentSessionId, reference))
+  }
+  function revealDiscussion(original: ReturnType<typeof locateScheduleDiscussion>) {
+    const state = useAppStore.getState()
     if (!original.location || !(onSelectDiscussion ? onSelectDiscussion(original.location) : state.selectMainRegion(original.location, state.workbenchSpaceSelection))) {
       setNavigationIssue(original.issue ?? 'The original discussion could not be focused. Its arrangement is kept.'); return
     }
@@ -191,7 +198,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     const rows = new Map<string, { record: ContinuousProgressLoop; discussion: string | undefined }>()
     source.records.forEach((record, index) => {
       const discussion = record.moteWork?.kind === 'internal'
-        ? record.moteWork.thread === 'reuse' ? 'Dedicated Thread' : 'New Thread each time'
+        ? threadLabels[record.moteWork.thread]
         : labels[index]
       if (statusFilter !== 'all' && record.status !== statusFilter) return
       const kind = calendarSource(record, heartbeatSourceId)
@@ -243,7 +250,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const history = useCalendarReceipts(visibleRecords, bucketStarts, windowTo, JSON.stringify(query), calendarVisible,
     calendarVisible && Boolean(target) && source.observed && windowFrom <= now, forecasts, dueLabel)
   const [hookRefresh, refreshHooks] = useState(0)
-  const hookTarget = calendarVisible && statusFilter === 'all' && 'hook context ready'.includes(normalizedSearch) ? target : null
+  const hookTarget = calendarVisible && statusFilter === 'all' && 'hook chat events context ready'.includes(normalizedSearch) ? target : null
   const hooks = useCalendarHooks(hookTarget, { from: windowFrom, to: windowTo }, calendarVisible, now, hookRefresh, bucketStarts)
   const noHooks = !hooks.busy && !hooks.failed && !hooks.buckets.size
   const [periodFocus, setPeriodFocus] = useState<{ date: string; scheduleId: string | undefined; at: number }>()
@@ -600,7 +607,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
               key={JSON.stringify([query, eventWindow.from, eventWindow.to])} window={eventWindow}
               schedules={byId} items={selectedEvents} timezone={timezone} now={now}
               focusOccurrence={periodFocus?.date === selected ? periodFocus : undefined} editing={editing}
-              active={active && detailsOpen && Boolean(target)} onOpenRule={revealArrangement} onOpenDiscussion={openDiscussion} onEditOccurrence={editOccurrence} />
+              active={active && detailsOpen && Boolean(target)} onOpenRule={revealArrangement} onOpenDiscussion={openDiscussion} onOpenHookThread={openHookThread} onEditOccurrence={editOccurrence} />
               : <p className="mote-calendar__period-empty">This hour does not exist in the calendar timezone.</p>}
             {selectedPlans.length && timed && selectedSlot ? <MoteCalendarTimes heartbeatSourceId={heartbeatSourceId} items={selectedPlans}
               schedules={byId} timezone={timezone} now={now} repeatedHour={selectedSlot.window.to - selectedSlot.window.from > 3_600_000} onOpen={revealArrangement} onEditOccurrence={editOccurrence} /> : null}
