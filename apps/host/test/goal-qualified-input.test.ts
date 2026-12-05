@@ -71,7 +71,11 @@ it('explicitly resumes the same original submitted operation through canonical i
   // Read-only Check never wakes the retained waiting request.
   await expect(h.owner.reconcileQualified(h.ref, h.port)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   expect(h.send).not.toHaveBeenCalled()
-  await h.owner.submitQualified(h.ref, h.port, true)
+  // Submission may return before the original native acknowledgment. Only inspect that key afterwards.
+  await h.owner.submitQualified(h.ref, h.port, true).catch(async error => {
+    expect(error).toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    expect(await h.demands.inspectDispatch(h.ref.goalId, h.ref.operationId)).toMatchObject({ stage: 'unknown' })
+  })
   await expect.poll(async () => (await h.client.inspectAgentInput({ key: key() }))?.status).toBe('admitted')
   await h.owner.reconcileQualified(h.ref, h.port)
   expect(await h.demands.inspectDispatch(h.ref.goalId, h.ref.operationId)).toMatchObject({ ...original(), stage: 'confirmed', receipt: { kind: 'core-input', inputKey: key(), outcome: 'admitted' } })
