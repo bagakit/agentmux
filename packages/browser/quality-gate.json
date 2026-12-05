@@ -2,12 +2,19 @@
   "checks": {
     "page-waits": "packages/browser/test/browser-page-waits.test.ts",
     "orchestrated-release": "apps/desktop/test/browser-resource-release-routing.test.ts",
-    "page-memory": "apps/desktop/test/browser-page-memory.test.ts"
+    "page-memory": "apps/desktop/test/browser-page-memory.test.ts",
+    "snapshot-changes": "packages/browser/test/browser-snapshot-changes.test.ts",
+    "snapshot-after": "packages/browser/test/browser-snapshot-after.test.ts",
+    "observation-lifecycle": "packages/browser/test/browser-observation-lifecycle.test.ts",
+    "observation-evidence": "packages/browser/test/browser-observation-evidence.test.ts",
+    "page-observation-native": "packages/browser/scripts/verify-page-observation.mjs"
   },
   "coverage": {
-    "performance": {
-      "gap": "缺少放大无关负载的定向成本断言。"
-    },
+    "performance": [
+      "snapshot-changes",
+      "observation-lifecycle",
+      "page-observation-native"
+    ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
@@ -18,5 +25,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "863dfa374de4bd7eb7f53e88beb6f4b0e4aaa1213404e197ecbb4e24c63aa1b9"
+  "revision": "eedddcd1f78d05aa53952c98b7d5f2b139deb001bb155004503b985cd26f0df8"
 }
