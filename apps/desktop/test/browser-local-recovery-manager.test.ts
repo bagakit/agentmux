@@ -103,7 +103,7 @@ const browserId = 'browser-a', url = 'https://generic.invalid/work', roots: stri
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const manager of managers.splice(0)) manager.dispose()
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 3 })
   native.views.length = 0
 })
 async function fixture(kind: 'click' | 'navigate' = 'click', declared = true) {
