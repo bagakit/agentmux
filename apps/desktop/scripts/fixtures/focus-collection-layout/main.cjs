@@ -13,7 +13,24 @@ app.whenReady().then(async()=>{try{
   async function shot(file,state){await painted();const bytes=(await win.webContents.capturePage()).toPNG();assert.ok(bytes.length>0);await fs.writeFile(path.join(evidence,file),bytes);result.frames.push({file,state})}
   const resize=async width=>{await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width,height:960,deviceScaleFactor:1,mobile:false});await painted()}
   async function mode(value){await read(`collectionProof.mode(${JSON.stringify(value)})`);await until('actual mode '+value,()=>read(`document.querySelector('.global-focus-surface')?.dataset.focusTopicPresentation===${JSON.stringify(value)}`));await painted()}
-  async function click(selector){const r=await read(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n)throw new Error('Missing control '+${JSON.stringify(selector)});n.scrollIntoView({block:'nearest',inline:'nearest'});const r=n.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);for(const type of ['mousePressed','mouseReleased'])await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,...r,button:'left',clickCount:1})}
+  async function click(selector) {
+    const point = await read(`(() => {
+      const target = document.querySelector(${JSON.stringify(selector)})
+      if (!target) throw new Error('Missing control ' + ${JSON.stringify(selector)})
+      // The settings action bar can cover controls at the viewport edge.
+      target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+      const rect = target.getBoundingClientRect()
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
+      const hit = document.elementFromPoint(x, y)
+      if (!target.contains(hit) && hit?.closest('label')?.control !== target) {
+        throw new Error('Obscured control ' + ${JSON.stringify(selector)})
+      }
+      return { x, y }
+    })()`)
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+    }
+  }
   const cards=()=>read(`[...document.querySelectorAll('.global-focus-main button.focus-context[data-session-id]')].map(n=>n.dataset.sessionId).sort()`)
   async function scanStart(){
     await until('scan top and visible original first Collection',()=>read(`(async()=>{const rows=document.querySelector('.global-focus-main .focus-project-lanes__rows');rows.scrollTop=0;await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));const first=rows.querySelector('.focus-project-lanes__row'),r=rows.getBoundingClientRect(),f=first.getBoundingClientRect();return rows.scrollTop===0&&f.top>=r.top-1&&f.top<r.bottom})()`))
@@ -156,8 +173,20 @@ app.whenReady().then(async()=>{try{
       if(value==='cards')assert.equal(await read(`document.querySelectorAll('.global-focus-main [data-focus-topic-section]').length`),0)
       else assert.ok(await read(`document.querySelectorAll('.global-focus-main [data-focus-topic-section]').length`)>0)
       if(value==='cards'){
-        const longTitle=await read(`(()=>{const n=[...document.querySelectorAll('.global-focus-main .focus-context__topic > span')].find(n=>n.textContent.length>40);if(!n)return null;const r=n.getBoundingClientRect(),s=getComputedStyle(n);return{name:n.textContent,height:r.height,fontSize:parseFloat(s.fontSize),clamp:s.webkitLineClamp,accessible:n.parentElement.getAttribute('aria-label')}})()`)
-        assert.ok(longTitle&&longTitle.height>=longTitle.fontSize*2&&longTitle.clamp==='2'&&longTitle.accessible.includes(longTitle.name),'Actual long Topic spans two visible lines with complete accessible title')
+        const longTitle = await read(`(() => {
+          const label = [...document.querySelectorAll('.global-focus-main .focus-zone-tags .focus-context__topic')]
+            .find(item => item.textContent.length > 40)
+          if (!label) return null
+          const text = label.lastElementChild
+          const range = document.createRange()
+          range.selectNodeContents(text)
+          return { name: text.textContent, accessible: label.getAttribute('aria-label'), tooltip: label.title,
+            lines: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size,
+            width: text.clientWidth, available: label.clientWidth, content: text.scrollWidth }
+        })()`)
+        assert.ok(longTitle && longTitle.width > 0 && longTitle.width <= longTitle.available &&
+          longTitle.lines === 1 && longTitle.accessible.includes(longTitle.name) && longTitle.tooltip.includes(longTitle.name),
+          'Keep the original long Topic in one visible tag with its full accessible name and tooltip: ' + JSON.stringify(longTitle))
         result.longTopic??=[];result.longTopic.push({theme,width,...longTitle})
       }
       await shot(`board-${value}-${theme}-${width}.png`,`${value} · ${theme} · ${width} · original Collection and Project scan`)
