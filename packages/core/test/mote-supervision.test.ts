@@ -113,18 +113,20 @@ it('current Main collects a formal Goal report and independently checks the orig
   const checkPath = join(f.root, 'check-result.mjs')
   await writeFile(checkPath, "import assert from 'node:assert/strict'; assert.equal(process.argv[2], 'Original scoped research result'); console.log('Original result checked');\n")
   const command = 'node check-result.mjs "Original scoped research result"'
-  await f.cli(['goal','plan','revise','--input','-'], { goalId: goal.id, revision: { operationId: 'plan', expectedRevision: 0, alignmentRevision: 1,
+  const revision = await f.cli(['goal','plan','revise','--input','-'], { goalId: goal.id, revision: { operationId: 'plan', expectedRevision: 0, alignmentRevision: 1,
     nodes: [{ id: 'result-node', title: 'Original result', outcome: 'Checkable original result', dependsOn: [], criterionIds: ['result'], check: command,
       executor: { hostId: 'local', agentSessionId: worker } }] } })
+  const planNodeId = revision.plan.nodes[0].id
+  expect(planNodeId).toBeTruthy()
   const intent = { operationId: 'formal-work', sourceMessageId: 'formal-source', hostId: 'local', ownerAgentSessionId: 'primary', workerAgentSessionId: worker,
     ownerRunId: 'run-primary', workerRunId: 'work-run-1', threadId: 'formal-thread', text: 'Check the original scoped result', alignmentRevision: 1,
-    criterionIds: ['result'], planNodeId: 'result-node' }
+    criterionIds: ['result'], planNodeId }
   await f.cli(['goal','delegate','--input','-'], { goalId: goal.id, intent })
   await f.cli(['space','mote','dialogue','link','--input','-'], { target: f.target, operationId: 'link-formal-work', expectedRoleRevision: work.before.main.roleRevision,
     source: { kind: 'work', messageHostId: 'local', messageId: intent.sourceMessageId } })
   const report = { operationId: 'report-formal', replyMessageId: 'formal-result', authorAgentSessionId: worker,
     grounding: { alignmentRevision: 1, summary: 'Original scoped research result', checks: [{ criterionId: 'result', outcome: 'met', evidence: ['Original scoped research result'], note: '' }] } }
-  await f.cli(['goal','report','--input','-'], { goalId: goal.id, operationId: intent.operationId, report }, worker, workerCapability)
+  const submitted = await f.cli(['goal','report','--input','-'], { goalId: goal.id, operationId: intent.operationId, report }, worker, workerCapability)
   const originalRead = f.client.readDispatch.bind(f.client)
   const missing = vi.spyOn(f.client, 'readDispatch').mockImplementation(async input => {
     if (input.sourceMessageId === intent.sourceMessageId) throw new Error('This original source is temporarily unreadable')
@@ -136,7 +138,7 @@ it('current Main collects a formal Goal report and independently checks the orig
   missing.mockRestore()
   const page = await read(f, { limit: 1 })
   expect(page.next).not.toBeNull()
-  expect(page.observations[0].communication).toMatchObject({ goal: { goalId: goal.id, delegationOperationId: 'formal-work', alignmentRevision: 1, planNodeId: 'result-node' },
+  expect(page.observations[0].communication).toMatchObject({ goal: { goalId: goal.id, delegationOperationId: 'formal-work', alignmentRevision: 1, planNodeId },
     originAwaits: false, events: [{ kind: 'worker_done', replyMessageId: 'formal-result' }] })
   const next = await read(f, { limit: 1, cursor: page.next })
   expect(next.links[0].origin.messageId).toBe(work.messageId)
@@ -144,19 +146,23 @@ it('current Main collects a formal Goal report and independently checks the orig
   expect(current.plan.alignmentRevision).toBe(1)
   await f.cli(['goal','collect','--input','-'], { goalId: goal.id, operationId: 'formal-work', collection: { operationId: 'collect-formal', replyMessageId: 'formal-result' } })
   const checked = await promisify(execFile)(process.execPath, [checkPath, report.grounding.summary], { cwd: f.root })
-  const reviewed = await f.cli(['goal','plan','review','--input','-'], { goalId: goal.id, review: { operationId: 'independent-review', nodeId: 'result-node',
-    delegationOperationId: 'formal-work', verdict: 'pass', check: { command, result: checked.stdout.trim(), evidence: ['Original scoped research result'] }, note: '' } }, 'member')
+  const reviewed = await f.cli(['goal','plan','review','--input','-'], { goalId: goal.id, review: { operationId: 'independent-review', nodeId: planNodeId,
+    delegationOperationId: 'formal-work', deliveryHash: submitted.delegations[0].report.delivery.hash, verdict: 'pass', check: { command, result: checked.stdout.trim(), evidence: ['Original scoped research result'] }, note: '' } }, 'member')
   expect(reviewed.planState.done).toBe(1)
   expect(reviewed.grounding.acceptedAt).toBeNull()
   expect((await f.demands.get(goal.id))!.status).toBe('in_progress')
   expect(f.launches).toHaveLength(1)
 })
 
-it('wire results reject detached observations and all actual Mote guidance consumers share supervision duties', async () => {
+it('wire results reject detached observations and keep supervision instructions specific to heartbeat inputs', async () => {
   const f = await fixture(); await openMoteWorkThread(f)
   const page = await read(f)
   expect(() => parseMoteDialogueResult('space.mote.dialogue.supervision.read', { ...page,
     observations: [{ ...page.observations[0], sequence: 0 }] }, { target: f.target })).toThrow()
-  expect(MOTE_INPUT_GUIDANCE).toContain(MOTE_SUPERVISION_GUIDANCE)
-  expect(MOTE_COORDINATION_ROLE).toContain(MOTE_SUPERVISION_GUIDANCE)
+  expect(MOTE_SUPERVISION_GUIDANCE).toContain('amux mote playbook team')
+  expect(MOTE_INPUT_GUIDANCE).toContain('Answer the original request')
+  for (const guidance of [MOTE_INPUT_GUIDANCE, MOTE_COORDINATION_ROLE]) {
+    expect(guidance).toContain('mote --skill')
+    expect(guidance).not.toContain(MOTE_SUPERVISION_GUIDANCE)
+  }
 })

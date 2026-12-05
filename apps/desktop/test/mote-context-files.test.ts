@@ -1,3 +1,4 @@
+import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import { preparedContext } from './helpers/prepared-topic-context'
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 const { fixtureCivil: _hygiene_fixtureCivil } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
@@ -73,7 +74,9 @@ it.each(['blank', 'single-memory', 'combined', 'escaped', 'personality-wiki'] as
     expect(timeline.items.filter(item => item.kind === 'user_message').map(item => item.content)).toEqual([user])
     const wire = (f.start.mock.calls[0]![0] as unknown as { args: string[] }).args.find(arg => arg.startsWith('<amux>'))!
     expect(Buffer.byteLength(wire)).toBeLessThanOrEqual(AGENT_LAUNCH_CONTEXT_BUDGET_BYTES)
-    expect(wire.endsWith(user)).toBe(true)
+    const parsed = parseAgentMuxMessagePrefix(wire)
+    expect(parsed?.declaredHumanMessageId).toBeTruthy()
+    expect(parsed?.body).toBe(user)
     if (mode === 'blank') {
       expect(system).toContain(DEFAULT_MOTE_AGENT_INSTRUCTIONS)
       expect(system).toContain(DEFAULT_MOTE_MEMORY)

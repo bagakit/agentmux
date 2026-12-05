@@ -7,6 +7,7 @@ import { defineRun } from '@ctxmux/sdk'
 import { AgentMuxControlServer } from '../../src/public-rpc-server.js'
 import { AgentMuxRpcService } from '../../src/public-rpc-service.js'
 import { openDemandStore } from '@agentmux/demand'
+import { createGoalRuntime } from '../../../../apps/host/src/goal-runtime.js'
 import { GoalDelegationOwner } from '../../../../apps/host/src/goal-delegation-owner.js'
 import { connectAgentMuxRpc } from '../../src/public-rpc-client.js'
 import { MoteDialogueStore } from '../../src/mote/dialogue-store.js'
@@ -56,19 +57,25 @@ export async function createMoteWorkThreadFixture(options: {directoryAddress?:bo
     const content = createHostContent({ configurationPath, spatial: f.spatial })
     const main = createHostMoteMainReader({ configurationPath, spatial: f.spatial, files: content.files! })
     const dialogue = createHostMoteDialogue({ main, spatial: f.spatial, store: new MoteDialogueStore(join(f.root, 'work-dialogue.sqlite')), clientForHost: () => f.client })
-    const demands = openDemandStore({ root: join(f.root, 'goals') })
+    const root = join(f.root, 'goals')
+    const planOwner = async () => ({
+      runtimeId: (await f.client.agentCreationAuthority()).runtimeId,
+      namespace: createHash('sha256').update(JSON.stringify(['agentmux.goal-namespace.v1', root])).digest('hex')
+    })
+    const demands = openDemandStore({ root, goalTicketSigner: async () => f.client.prepareGoalTicketSigner(await planOwner()) })
     const coreRpc = new AgentMuxRpcService({ coreClients: f.coreClients })
-    const goalDelegations = new GoalDelegationOwner(demands, {
-      agentCreation: async (_hostId, sessionId) => f.client.inspectAgentCreation(sessionId),
-      resolveGoalAgent: async sessionId => ({ hostId: 'local', status: await f.client.statusAgent(sessionId) })
-    }, undefined, {
+    const runtime = createGoalRuntime({
+      clients: () => [{ hostId: 'local', client: f.client }],
+      checkIn: async () => { throw new Error('Unexpected automatic check-in in a private work Thread') }
+    })
+    const goalDelegations = new GoalDelegationOwner(demands, runtime, undefined, {
       call: async (_hostId, method, params, context) => coreRpc.call(method, params, context),
       readDispatch: async (_hostId, sourceMessageId) => ({ ...await f.client.readDispatch({ sourceMessageId }), hostId: 'local' }),
       observeRun: async (_hostId, runId) => {
         const { run } = await f.client.runtimeSubject({ kind: 'terminal-run', runId })
         return { runId: run.runId, state: run.state }
       }
-    })
+    }, undefined, undefined, undefined, undefined, planOwner)
     const server = new AgentMuxControlServer({ socketPath: join(f.root, 'work-dialogue.sock'), coreClients: f.coreClients,
       spatialState: f.spatial, ...content, moteDialogue: dialogue, goalDelegations,
       spatialAgentControl: createHostSpatialAgentControl({ configurationPath, spatial: f.spatial, runtime: () => ({ client: f.client }) as any }) })

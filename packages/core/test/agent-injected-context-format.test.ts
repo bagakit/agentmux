@@ -53,10 +53,14 @@ describe('actual injected context producer and shared reader agree', () => {
     expect(composed.text.slice(raw.length)).toBe('\n\n' + user)
   })
 
-  it('reads an independent guide without inventing a user tail, and leaves a plain request completely unchanged', () => {
+  it('preserves an absent or byte-exact user tail with full, minimal and empty startup context', () => {
     const composed = composeAgentLaunchPrompt(undefined, true)
     expect(composed.systemContext).toContain('No request yet. Complete any read-only initialization below, then wait for the user.')
     readPlatform(composed, '')
-    expect(composeAgentLaunchPrompt(user, false)).toEqual({ text: user })
+    const minimal = composeAgentLaunchPrompt(user, false)
+    expect(minimal.systemContext).toContain('name --skill')
+    expect(minimal.systemContext).not.toContain('AgentMux runtime guide:')
+    readPlatform(minimal, '\n\n' + user)
+    expect(composeAgentLaunchPrompt(undefined, false)).toEqual({ text: '' })
   })
 })

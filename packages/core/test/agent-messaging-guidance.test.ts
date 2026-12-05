@@ -27,13 +27,13 @@ const assertBrowserPlacement = (guide: string) => {
   const text = guide.replace(/\s+/gu, ' ')
   expect(text).toContain("prefer AgentMux's embedded Browser and public CLI")
   expect(text).toContain('Reuse the exact Browser already confirmed for this task')
-  expect(text).toContain("inspect your own actual Tab/Region and the whole Tab's visible layout")
+  expect(text).toContain("inspect your own actual Zone/Tab/Region and the whole Tab's visible layout")
   expect(text).toContain('prefer a directional Region in that same Tab')
   expect(text).toContain('Agent and page stay readable together')
   expect(text).toContain('Choose the direction from actual geometry and content')
   expect(text).toContain('crowded layout, a full workface for reading, an unsuitable capability or a user-specified Browser/tool')
   expect(text).toContain('related new Tab or the specified tool')
-  expect(text).toContain('briefly explain the reason and location')
+  expect(text).toContain('briefly explain the reason and actual location')
   expect(text).toContain('does not authorize replacing existing content, changing focus, taking human control or bypassing refusal')
   expect(text).toContain('Keep the original page, user input and unknown operation receipts')
   expect(text).toContain('confirm the returned Browser, Tab, Region and navigation receipt')
@@ -91,13 +91,17 @@ it('real creation and CLI disclose only the task entry, with complete rules avai
     expect(envelope.tagName).toBe('amux')
     expect(envelope.attributes.length).toBe(0)
     const receivedContext = envelope.textContent!
-    expect(receivedContext).toBe(`\n${composeAgentLaunchPrompt(undefined, true).systemContext}\n`)
+    const bootstrap = composeAgentLaunchPrompt(undefined, true).systemContext!
+    const withSuggestions = composeAgentLaunchPrompt(undefined, true, undefined, [], undefined, true).systemContext!
+    expect(withSuggestions).toContain('<amux:follow-ups')
+    expect(withSuggestions.startsWith(bootstrap + '\n\n')).toBe(true)
+    expect(receivedContext).toBe(`\n${withSuggestions}\n`)
     expect(receivedContext).toContain(AGENTMUX_AGENT_MESSAGING_ENTRY)
     expect(receivedContext).not.toContain(AGENTMUX_AGENT_MESSAGING_GUIDANCE)
     expect(receivedContext).toContain('Load only the relevant')
     expect(receivedContext).toContain('browser --skill first')
     expect(receivedContext).toContain('read space --skill')
-    expect(receivedContext.length).toBeLessThan(1800)
+    expect(bootstrap.length).toBeLessThan(1800)
     const whoami = await exec(process.execPath, [cli, 'whoami'], { timeout: 15_000,
       env: { ...env, AGENTMUX_ENV: '1', AGENTMUX_AGENT_SESSION_ID: created.agentSessionId, AGENTMUX_AGENT_CAPABILITY: issued.capability } })
       .then(result => ({ ...result, code: 0 }), error => ({ stdout: error.stdout, stderr: error.stderr, code: error.code }))
@@ -144,9 +148,12 @@ it('real creation and CLI disclose only the task entry, with complete rules avai
     expect(launch.systemContext).toContain('read space --skill')
     expect(launch.text).toContain('"$AGENTMUX_CLI" whoami')
     expect(launch.text.endsWith('</amux>\n\noriginal request')).toBe(true)
-    // A bounded read path, not a tokenizer bill or universal model adoption claim.
+    // The launch names the Message module directly. Count its complete guide,
+    // the actual Provider startup (including suggestions) and the send command.
+    // Keep the optional directory and Agent routes observable independently.
+    expect(receivedContext).toContain('Read message --skill first')
     const lengths = Object.fromEntries(Object.entries(readings).map(([key, value]) => [key, [...value].length]))
-    const discoveryPath = [...receivedContext].length + lengths['--skill']! + lengths['agent --skill']! + lengths['message --skill']! + lengths['--help agent send']!
+    const discoveryPath = [...receivedContext].length + lengths['message --skill']! + lengths['--help agent send']!
     expect(discoveryPath).toBeLessThan(18_000)
     process.stdout.write(JSON.stringify({ disclosureCharacters: { startup: [...receivedContext].length, ...lengths,
       actualWhoamiJson: [...whoami.stdout].length, discoveryPath }, runtimeFixture: true, modelAdoption: false }) + '\n')

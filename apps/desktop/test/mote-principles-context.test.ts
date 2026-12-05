@@ -9,9 +9,16 @@ import { createMoteChatAgents } from '@agentmux/host/mote-chat-agents'
 import { createMoteChatResources } from '@agentmux/host/mote-resources'
 import { createHostSpatialAgentControl } from '../../host/src/spatial-agent-control'
 import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { agentMuxModuleSkill } from '../../../packages/core/src/agentmux-cli-module-skills'
 import { composeAgentLaunchPrompt } from '@agentmux/core/agent-outbound-message'
 import { creationInputOwner } from '../../../packages/core/test/helpers/creation-input-owner'
 import { fixtureHostExecutorOptions } from '../../host/test/helpers/configured-executor-owner'
+function checkRole(context: string | undefined) {
+  expect(context).toContain('"$AGENTMUX_CLI" mote --skill')
+  expect(context).toMatch(/whoami.*exact workface.*saved Main binding in MOTE\.md/u)
+  expect(context).toContain('Members report through their original assignments')
+  expect(context).toContain('take precedence over defaults, saved context and history')
+}
 const roots: string[] = []
 const closes: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))); vi.restoreAllMocks() })
@@ -26,12 +33,12 @@ it('actual Host preparation keeps current identity task and environment principl
   const prepared = await new ScratchTopics().prepareAgent(workspace, mote.id, { providerId: 'codex', sessionId: 'original-session' })
   const original = '  用户的目标与更正，保留原字节。\r\nNo extra authority.  '
   const actual = composeAgentLaunchPrompt(original, false, prepared.prompt, prepared.optionalContext)
-  expect(actual.systemContext).toContain('Identity consistency and task consistency are base operating principles')
-  expect(actual.systemContext).toContain('current main Agent can change')
-  expect(actual.systemContext).toContain('main and member Agents keep their actual Session identities')
-  expect(actual.systemContext).toContain('unfinished commitments, original input/permission, evidence and handoff sources')
-  expect(actual.systemContext).toContain('available capabilities and execution cwd')
-  expect(actual.systemContext).toContain('Saved personality or guidance does not prove')
+  checkRole(actual.systemContext)
+  const guide = agentMuxModuleSkill('mote')!.replace(/\s+/gu, ' ')
+  expect(guide).toContain('Different Agents can carry it over time')
+  expect(guide).toContain('Host, Session, Run, capabilities and execution cwd')
+  expect(guide).toContain('unfinished commitments')
+  expect(guide).toContain('original inputs, permissions, sources and handoffs')
   expect(actual.systemContext).toContain('Topic Wiki injection is disabled')
   expect(actual.systemContext).not.toContain(original)
   expect(actual.text.endsWith(original)).toBe(true)
@@ -39,7 +46,7 @@ it('actual Host preparation keeps current identity task and environment principl
   for (const [name, text] of Object.entries(saved)) expect(await readFile(join(prepared.absolutePath, name), 'utf8')).toBe(text)
   const ordinary = await owner.ensure(workspace, 'launcher:ordinary-principles')
   const plain = await owner.prepareAgent(workspace, ordinary.id, { providerId: 'codex', sessionId: 'ordinary-session' })
-  expect(plain.prompt).not.toContain('Identity consistency and task consistency')
+  expect(plain.prompt).not.toContain('mote --skill')
   expect(plain.prompt).not.toContain(mote.id)
   const other = await owner.ensureMote(workspace, 'launcher:other-principles')
   const distinct = await owner.prepareAgent(workspace, other.id, { providerId: 'codex', sessionId: 'other-session' })
@@ -76,11 +83,10 @@ it('actual Host spatial chat and learning consumers deliver the same current pri
   const received = create.mock.calls[0]![0]; expect(received.prompt).toBe(human)
   for (const value of [learning, preparedChat.input, { ...received, agentMuxNote: received.sourceAgentMuxNote }]) {
     expect(value.workspacePath).toBe(mote.physicalDirectoryPath)
-    expect(value.agentMuxNote).toContain('Identity consistency and task consistency are base operating principles')
-    expect(value.agentMuxNote).toContain('available capabilities and execution cwd')
+    checkRole(value.agentMuxNote)
     expect(value.agentMuxNote).toContain(mote.id)
     expect(value.agentMuxNote).not.toContain(human)
     const delivered = composeAgentLaunchPrompt(undefined, false, value.agentMuxNote, value.optionalContext)
-    expect(delivered.systemContext).toContain('current main Agent can change')
+    checkRole(delivered.systemContext)
   }
 })

@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 export const variants: Record<string, { file: string; before: string; after: string; count?: number }> = {
   'missing-role': { file: '/apps/host/src/mote-resources.ts', before: "snapshot.kind === 'mote' ? [MOTE_COORDINATION_ROLE]", after: 'false ? [MOTE_COORDINATION_ROLE]' },
-  'wrong-role': { file: '/apps/host/src/mote-topic-model.ts', before: 'its current main Agent can change', after: 'every Agent is the main Agent' },
+  'wrong-role': { file: '/apps/host/src/mote-topic-model.ts', before: "getAmuxProtocolTemplate('topic-context', 'mote-role')", after: "'Every Agent is the main Agent.'" },
   'overwrite-user-guide': { file: '/apps/host/src/mote-resources.ts', before: 'constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW', after: 'constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW' },
   'mix-user-text': { file: '/apps/desktop/src/main/runtime-controller.ts', before: '{ prompt: request.prompt }', after: '{ prompt: agentMuxNote + request.prompt }', count: 2 },
   'mobile-note-retention': { file: '/apps/mobile/src/conversation/local-drafts.ts', before: '...(intent.agentMuxNote === undefined ? {} : { agentMuxNote: intent.agentMuxNote }),', after: '' },

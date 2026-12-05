@@ -9,7 +9,8 @@ import {moteTopics,defaultAgent,defaultTab} from './fixtures/mote-workface'
 import {api} from '../src/renderer/src/lib/api'
 import {useAppStore} from '../src/renderer/src/store'
 import {scratchTopicsScope} from '../src/renderer/src/lib/scratch-topic-snapshots'
-import {PMO_TEAMS_TOPIC_ID,scratchTopicDirectoryName} from '@agentmux/host/mote-model'
+import {PMO_TEAMS_TOPIC_ID} from '@agentmux/host/mote-model'
+import {agentMuxPlaybook} from '../../../packages/core/src/agentmux-cli-module-skills'
 import {MOTE_SUPERVISION_GUIDANCE} from '../../../packages/core/src/mote/guidance'
 import {MOTE_INPUT_GUIDANCE} from '../../../packages/core/src/mote/input-source'
 let app:MoteAppFixture|undefined
@@ -24,17 +25,12 @@ async function fixture(){
  return{...f,call,read,write,witness}
 }
 async function showIdeas(f:Awaited<ReturnType<typeof fixture>>){
- app=createMoteApp();const state=useAppStore.getState(),workspace={...state.config!.workspaces.find(w=>w.id==='__scratch__')!,path:f.target.expectedResource.workspacePath},root=scratchTopicDirectoryName(PMO_TEAMS_TOPIC_ID)
+ app=createMoteApp();const state=useAppStore.getState(),workspace={...state.config!.workspaces.find(w=>w.id==='__scratch__')!,path:f.target.expectedResource.workspacePath}
  const topic={...moteTopics[0]!,directoryPath:dirname(f.motePath),topicPath:join(dirname(f.motePath),'topic.md'),soul:{path:join(dirname(f.motePath),'SOUL.md'),content:'# Original SOUL',version:'original'}}
  useAppStore.setState({config:{...state.config!,workspaces:state.config!.workspaces.map(w=>w.id===workspace.id?workspace:w)},scratchTopicSnapshots:{[workspace.id]:{scope:scratchTopicsScope(workspace),revision:1,topics:[topic],error:null,reading:false}},toolsOpen:true,explorerCollapsed:{[workspace.id]:false}})
  useAppStore.getState().activateTab('__scratch__','mote-group',defaultTab.id)
  vi.mocked(api.scratch.listTopics).mockResolvedValue([topic]);vi.mocked(api.scratch.readTopic).mockResolvedValue(topic)
- const directories=vi.spyOn(api.files,'readDirectory').mockImplementation(async(_workspace,path)=>{
-  const relative=path===root?'.':path.startsWith(root+'/')?path.slice(root.length+1):path
-  const result=await f.rpc.call('file.list',{...f.target,path:relative,mode:'directory'})
-  if(result.result.status!=='directory-listed')throw Error('Original directory not readable: '+JSON.stringify(result))
-  return result.result.entries.map(entry=>({...entry,path:entry.path.startsWith(root+'/')?entry.path:root+'/'+entry.path}))
- })
+ const directories=vi.spyOn(api.files,'listPublic').mockImplementation(input=>f.rpc.call('file.list',input))
  const fileReads=vi.spyOn(api.files,'readPublic').mockImplementation(input=>f.rpc.call('file.read',input))
  vi.spyOn(api.files,'observe').mockResolvedValue();vi.spyOn(api.files,'unobserve').mockResolvedValue()
  await app.mount();await settleMoteApp()
@@ -50,7 +46,10 @@ it('the original source CLI and Files tool chain saves a sourced proposal where 
  expect(page.links).toHaveLength(1);expect(page.observations[0].communication.replyMessageIds).toContain('first-work-result')
  expect(page.coverage).toBe('linked-sources-only');expect(page.links[0].origin.messageId).toBe(work.messageId)
  const source=await f.client.readMessage({messageId:'first-work-result'});expect(source!.envelope.body).toBe('Original scoped research result')
- expect(MOTE_INPUT_GUIDANCE).toContain(MOTE_SUPERVISION_GUIDANCE);expect(MOTE_SUPERVISION_GUIDANCE).toContain('Zero\nideas is a valid result.')
+ expect(MOTE_INPUT_GUIDANCE).toContain('amux mote --skill')
+ expect(MOTE_INPUT_GUIDANCE).not.toContain(MOTE_SUPERVISION_GUIDANCE)
+ expect(MOTE_SUPERVISION_GUIDANCE).toContain('amux mote playbook team')
+ expect(agentMuxPlaybook('actions/mote-team').document).toMatch(/Zero\s+ideas is a valid result\./u)
  const path='Review a smaller experiment.md',absent=await f.read(path);expect(absent.result.status).toBe('deleted');expect(absent.resource).not.toBeNull()
  // Controlled Agent tool choice, not a claim that a live model adopted the guide.
  const proposal='# A smaller experiment\n\nProposal, not accepted work.\nSource: '+work.messageId+' / first-work-result.\nScope: original research only.\nAssumption: a smaller sample may expose the uncertainty.\nNext: compare one bounded experiment before requesting implementation.\n'
@@ -62,7 +61,7 @@ it('the original source CLI and Files tool chain saves a sourced proposal where 
  const button=[...view.panel().querySelectorAll<HTMLButtonElement>('.mote-details__note')].find(b=>b.textContent?.includes('Review a smaller experiment'))!;await moteClick(button)
  await vi.waitFor(()=>expect(view.panel().textContent).toContain('compare one bounded experiment'))
  expect(f.writes).toHaveLength(beforeWrites);expect(f.launches).toHaveLength(beforeLaunches);expect(app!.send).not.toHaveBeenCalled();expect(app!.launch).not.toHaveBeenCalled();expect(app!.stop).not.toHaveBeenCalled();expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
- expect(view.directories.mock.calls.every(call=>call[0]==='__scratch__')).toBe(true);expect(view.panel().dataset.moteDetails).toBe(PMO_TEAMS_TOPIC_ID);expect(view.panel().dataset.section).toBe('ideas');expect(view.fileReads.mock.calls.some(([input])=>input.spaceId===f.target.spaceId&&input.zoneId===f.target.zoneId&&input.path===path)).toBe(true)
+ expect(view.directories).toHaveBeenCalledWith(expect.objectContaining({spaceId:f.target.spaceId,zoneId:f.target.zoneId,path:'.',mode:'directory'}));expect(view.panel().dataset.moteDetails).toBe(PMO_TEAMS_TOPIC_ID);expect(view.panel().dataset.section).toBe('ideas');expect(view.fileReads.mock.calls.some(([input])=>input.spaceId===f.target.spaceId&&input.zoneId===f.target.zoneId&&input.path===path)).toBe(true)
  await f.witness('idea-visible',{target:f.target,page,request,saved,readback,visible:view.panel().textContent,moteId:view.panel().dataset.moteDetails,section:view.panel().dataset.section,fileReadRequests:view.fileReads.mock.calls.map(row=>row[0]),control:{writesBefore:beforeWrites,writesAfter:f.writes.length,launchesBefore:beforeLaunches,launchesAfter:f.launches.length,uiSend:app!.send.mock.calls,uiLaunch:app!.launch.mock.calls,uiStop:app!.stop.mock.calls,draft:useAppStore.getState().agentComposerDrafts[defaultAgent.id]}})
 })
 it('a related original Ideas note keeps user text and exact revision CAS; a later conflict never becomes a successful integration',async()=>{

@@ -3,7 +3,7 @@ import { sendConversationQuestionReply } from '../src/renderer/src/lib/conversat
 import { AgentInteractionCard } from '@agentmux/client-ui/components/AgentInteractionCard'
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createMoteApp, moteClick, moteType, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { neighborAgent, neighborTab, ordinaryAgent, ordinaryTab } from './fixtures/mote-workface'
 import { useAppStore } from '../src/renderer/src/store'
@@ -17,8 +17,16 @@ import { MoteInputReceipt } from '../src/renderer/src/components/MoteInputReceip
 const send = useAppStore.getState().send, enqueue = useAppStore.getState().enqueueAgentSteer, initialize = useAppStore.getState().initialize
 let app: MoteAppFixture
 const origin = { workspaceId: SCRATCH_WORKSPACE_ID, tabGroupId: 'mote-group', tabId: neighborTab.id, regionId: neighborTab.layout.activeRegionId }
+// Hydrate the empty workbench before any fixture writes partial state or queues input.
+beforeAll(async () => {
+  await useAppStore.persist.rehydrate()
+  expect(useAppStore.persist.hasHydrated()).toBe(true)
+})
 beforeEach(() => { app = createMoteApp(); useAppStore.setState({ send, enqueueAgentSteer: enqueue }) })
-afterEach(async () => { await app.dispose() })
+afterEach(async () => {
+  await app.dispose()
+  useAppStore.persist.clearStorage()
+})
 
 it('the real member Composer freezes its exact source in the original Store input and public submission', async () => {
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
@@ -38,12 +46,14 @@ it('the real member Composer freezes its exact source in the original Store inpu
   await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
   expect(submit.mock.calls[0]![4]).toMatchObject({ moteSource: expected })
   expect(submit.mock.calls[0]![6]).toBe(MOTE_INPUT_GUIDANCE)
-  expect(submit.mock.calls[0]![6]).toContain('identity consistency and task consistency')
+  expect(submit.mock.calls[0]![6]).toContain('amux mote --skill')
   expect(submit.mock.calls[0]![1]).toBe('Change the threshold to 12, preserve the earlier scope')
   const saved = useAppStore.persist.getOptions().partialize!(useAppStore.getState()).agentSteerQueues![neighborAgent.id]![0]!
   expect(saved.moteSource).toEqual(expected)
   expect(saved.agentMuxNote).toBe(MOTE_INPUT_GUIDANCE)
   expect(saved.inputReceipt?.moteObservationId).toBe('original-member-observation')
+  // Let the real sender release this Session before the fixture restores the Store.
+  await vi.waitFor(() => expect(useAppStore.getState().agentSteerInFlight[neighborAgent.id]).toBeUndefined())
   expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })
 
