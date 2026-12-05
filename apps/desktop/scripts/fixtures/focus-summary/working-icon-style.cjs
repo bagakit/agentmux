@@ -10,9 +10,9 @@ async function samplePens() {
   for (const animation of active) animation.currentTime = 320
   await frames(3)
   const before = pose()
-  performance.mark('pens-start')
+  performance.mark('style-start')
   await frames(24)
-  performance.mark('pens-end')
+  performance.mark('style-end')
   const after = pose()
   return {
     active: active.length, moved: before.filter((matrix, i) => matrix !== after[i]).length,
@@ -22,7 +22,29 @@ async function samplePens() {
   }
 }
 
-async function measure(win, read) {
+// Positional rules from unrelated surfaces can invalidate the previous last
+// child's entire subtree. Keep setup outside the measured insertion/removal.
+function sampleOverlay() {
+  const panel = document.createElement('div')
+  const list = document.createElement('div')
+  const layer = document.createElement('div')
+  panel.style.cssText = 'position:fixed;inset:0;visibility:hidden'
+  const count = document.querySelectorAll('.global-focus-main [data-focus-presentation-session]').length
+  for (let i = 0; i < count; i++) list.append(document.createElement('span'))
+  panel.append(list)
+  document.body.append(panel)
+  void panel.offsetHeight
+  performance.mark('style-start')
+  panel.append(layer)
+  void panel.offsetHeight
+  layer.remove()
+  void panel.offsetHeight
+  performance.mark('style-end')
+  panel.remove()
+  return { count }
+}
+
+async function measure(win, read, sample = samplePens) {
   const events = [], debug = win.webContents.debugger
   let complete
   const done = new Promise(resolve => { complete = resolve })
@@ -33,11 +55,11 @@ async function measure(win, read) {
   debug.on('message', listener)
   try {
     await debug.sendCommand('Tracing.start', { categories: '-*,devtools.timeline,blink.user_timing,disabled-by-default-devtools.timeline.invalidationTracking' })
-    const scene = await read('(' + samplePens.toString() + ')()')
+    const scene = await read('(' + sample.toString() + ')()')
     await debug.sendCommand('Tracing.end')
     assert.equal((await done).dataLossOccurred, false)
     const renderer = events.filter(e => e.pid === win.webContents.getOSProcessId())
-    const start = renderer.find(e => e.name === 'pens-start'), end = renderer.find(e => e.name === 'pens-end')
+    const start = renderer.find(e => e.name === 'style-start'), end = renderer.find(e => e.name === 'style-end')
     assert.ok(start && end && end.ts > start.ts && start.tid === end.tid)
     const frames = renderer.filter(e => e.tid === start.tid && e.ts >= start.ts && e.ts < end.ts)
     const updates = frames.filter(e => e.name === 'UpdateLayoutTree' && e.ph === 'X')
@@ -81,12 +103,18 @@ exports.verifyWorkingIcon = async function ({ win, read, until, stable, shot, re
   const count = 8
   const visible = '.global-focus-main .semantic-icon-work-pen'
   result.work = {}
+  result.overlay = {}
   for (const size of [count, 650]) {
     await read(`window.cardInteractionScene.titleLayout(${size}, 2, ${count})`)
     await until('eight visible working cards', () => read(`document.querySelectorAll('${visible}').length === ${count}`))
     await stable()
     result.work[size] = await measure(win, read)
+    const overlay = await measure(win, read, sampleOverlay)
+    assert.equal(overlay.count, size)
+    assert.ok(overlay.elements.length && overlay.elements.every(Number.isFinite))
+    result.overlay[size] = overlay.elements
   }
+  assert.deepEqual(result.overlay[650], result.overlay[count], 'Moving a sibling must not restyle retained cards')
   await shot('working.png', 'Visible Working cards during motion')
   // Restore the former production rule against the same mounted drawing.
   await read(`window.oldRule = document.createElement('style'); oldRule.textContent = '.semantic-icon-work-pen > svg {animation-play-state: inherit}'; document.head.append(oldRule)`)

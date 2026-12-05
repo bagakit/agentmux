@@ -1,4 +1,7 @@
 import '../focus-context-card-interaction/entry.mjs'
+// The Desktop bundle shares these styles even with Settings closed.
+import '../../../src/renderer/src/components/settings/settings-agents-editor.css'
+import '../../../src/renderer/src/components/settings/recovery-activity.css'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { agentOperationKey } from '../../../src/renderer/src/lib/agent-operation'
 import { createAgentInformationRoot } from '../../../test/helpers/agent-information-root'
