@@ -8,39 +8,37 @@ import { execFileSync, spawnSync } from 'node:child_process'
 const root = path.resolve(import.meta.dirname, '../../..')
 const evidence = path.resolve(process.argv[2] ?? path.join(root, '.tmp/browser-scoped-snapshot-mutations'))
 const privateRoot = await fs.mkdtemp(path.join(tmpdir(), 'amux-scoped-mutations-'))
-const dispatch = 'packages/browser/src/browser-page-dispatch.ts'
+const observation = 'packages/browser/src/browser-page-observation.ts'
 const engine = 'packages/browser/src/browser-page-snapshot.ts'
 const query = 'packages/browser/src/browser-snapshot-query.ts'
+const nativeInput = 'apps/desktop/test/browser-native-input-double.ts'
 const test = 'apps/desktop/test/browser-scoped-snapshot.test.ts'
 const cases = [
-  ['ref-reuse', dispatch, 'nextRef: () => `@e${(refCounter! += 1)}`', "nextRef: () => '@e1'"],
+  ['ref-reuse', observation, '{ query, nextRef }', "{ query, nextRef: () => '@e1' }"],
   ['scope-exclusion-as-failed-read', query, 'missingFrames: snapshot.missingFrames,', "missingFrames: [...snapshot.missingFrames, ...facts.omittedFrames.map(frameId => ({ frameId, reason: 'excluded by scope' }))],"],
-  ['scoped-ordinal-replaces-full-ordinal', dispatch, 'const ledger = ledgerFromSnapshot(snapshot)', 'const ledger = ledgerFromSnapshot(projected)'],
+  ['scoped-ordinal-replaces-full-ordinal', observation, 'ledgerFromSnapshot(graph, issued)', 'ledgerFromSnapshot(projected, issued)'],
   ['output-budget-disconnected', query, 'const nodes = matched.slice(0, query.maxNodes)', 'const nodes = matched'],
-  ['partial-graph-replaces-owner', dispatch, 'const projected = projectBrowserSnapshot(snapshot, snapshot.scopeFacts, query)', 'const projected = projectBrowserSnapshot(snapshot, snapshot.scopeFacts, query)\n    current = projected'],
-  ['frame-identity-disconnected', engine, "const scopedDocument = input.withinTarget?.sessionId ?? 'main'", "const scopedDocument = 'main'"],
-  ['expired-ref-diagnostic-disconnected', dispatch, 'if (expired.has(ref)) throw new Error(`${ref} was superseded by a later snapshot in this run. Use a ref from the latest snapshot().`)', '']
+  ['partial-graph-replaces-owner', observation, 'published = { graph, issued, start }', 'published = { graph: projected, issued, start }'],
+  ['frame-identity-disconnected', engine, 'node.frameId !== scopedDocument.frameId', 'false'],
+  ['expired-ref-diagnostic-disconnected', observation, 'number > reserved && number < published.start', 'false']
 ]
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const inputs = [...new Set([...cases.map(([, file]) => file), test, 'packages/browser/src/model/browser-snapshot-query.ts'])]
+const inputs = [...new Set([...cases.map(([, file]) => file), test, nativeInput, 'packages/browser/src/model/browser-snapshot-query.ts'])]
 const original = new Map(await Promise.all(inputs.map(async file => [file, await fs.readFile(path.join(root, file))])))
 const receipt = { passed: false, candidate: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), sourceHashes: Object.fromEntries([...original].map(([file, bytes]) => [file, digest(bytes)])), cases: [] }
 await fs.mkdir(evidence, { recursive: true })
 try {
-  // Copy only this production import graph and its behavioral oracle. The private
-  // config has no Core dist guard because this graph has no Core runtime imports.
   // No production file or shared worktree is ever mutated.
-  for (const directory of ['packages/browser/src', 'packages/browser/scripts', 'apps/desktop/src/main', 'apps/desktop/src/shared']) {
-    await fs.cp(path.join(root, directory), path.join(privateRoot, directory), { recursive: true })
-  }
+  await fs.cp(path.join(root, 'packages/browser/src'), path.join(privateRoot, 'packages/browser/src'), { recursive: true })
   await fs.mkdir(path.dirname(path.join(privateRoot, test)), { recursive: true })
-  await fs.writeFile(path.join(privateRoot, test), original.get(test))
+  for (const file of [test, nativeInput]) await fs.writeFile(path.join(privateRoot, file), original.get(file))
+  await fs.symlink(path.join(root, 'packages/browser/node_modules'), path.join(privateRoot, 'packages/browser/node_modules'), 'dir')
   await fs.symlink(path.join(root, 'node_modules'), path.join(privateRoot, 'node_modules'), 'dir')
   await fs.writeFile(path.join(privateRoot, 'package.json'), '{"type":"module"}\n')
   const config = path.join(privateRoot, 'vitest.config.mjs')
-  await fs.writeFile(config, `export default { resolve: { alias: { '@agentmux/browser': decodeURIComponent(new URL('./packages/browser/src', import.meta.url).pathname) } }, test: { include: [${JSON.stringify(test)}] } }\n`)
+  await fs.writeFile(config, `export default { cacheDir: './.cache', resolve: { alias: { '@agentmux/browser': decodeURIComponent(new URL('./packages/browser/src', import.meta.url).pathname) } }, test: { server: { deps: { external: [/packages[/]core[/]dist[/]/] } }, include: [${JSON.stringify(test)}] } }\n`)
   const run = async name => {
-    const result = spawnSync(process.execPath, [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--root', privateRoot, '--config', config, '--maxWorkers=1'], { cwd: privateRoot, encoding: 'utf8', timeout: 30_000 })
+    const result = spawnSync(process.execPath, [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--root', privateRoot, '--config', config, '--configLoader', 'runner', '--maxWorkers=1'], { cwd: privateRoot, encoding: 'utf8', timeout: 30_000 })
     const log = `${result.stdout ?? ''}${result.stderr ?? ''}`
     await fs.writeFile(path.join(evidence, `${name}.log`), log)
     return { exit: result.status, log, error: result.error?.message }

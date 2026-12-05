@@ -11,6 +11,7 @@ const isolated = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), 'amux-fr
 const snapshot = 'packages/browser/src/browser-page-snapshot.ts'
 const documents = 'packages/browser/src/browser-frame-documents.ts'
 const query = 'packages/browser/src/browser-snapshot-query.ts'
+const nativeInput = 'apps/desktop/test/browser-native-input-double.ts'
 const cdp = 'apps/desktop/src/main/browser-cdp-session.ts'
 const tests = ['apps/desktop/test/browser-frame-snapshot.test.ts', 'apps/desktop/test/browser-scoped-snapshot.test.ts', 'apps/desktop/test/browser-cdp-session.test.ts']
 const cases = [
@@ -34,24 +35,23 @@ const cases = [
   ['nested-discovery-warning-removed', cdp, 'if (this.frameSenders.has(sessionId) && this.gone === null) this.frameAttachFailure = `Nested frame discovery failed for CDP session ${sessionId} (${error instanceof Error ? error.message : String(error)}). Retry snapshot() to observe embedded documents.`', 'void error'],
   ['workers-advertised-as-frame-documents', cdp, "if (!sessionId || targetInfo?.type !== 'iframe') return", 'if (!sessionId) return']
 ]
-const inputs = [snapshot, documents, query, cdp, ...tests]
+const inputs = [snapshot, documents, query, cdp, nativeInput, ...tests]
 const originals = new Map(await Promise.all(inputs.map(async file => [file, await fs.readFile(path.join(root, file))])))
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const receipt = { passed: false, candidate: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
   sourceHashes: Object.fromEntries([...originals].map(([file, bytes]) => [file, hash(bytes)])), cases: [] }
 await fs.mkdir(evidence, { recursive: true })
 try {
-  for (const directory of ['packages/browser/src', 'packages/browser/scripts', 'apps/desktop/src/main', 'apps/desktop/src/shared']) await fs.cp(path.join(root, directory), path.join(isolated, directory), { recursive: true })
-  await fs.symlink(path.join(root, 'apps/desktop/resources'), path.join(isolated, 'apps/desktop/resources'), 'dir')
+  for (const directory of ['packages/browser/src', 'apps/desktop/src/main/browser-cdp-session.ts']) await fs.cp(path.join(root, directory), path.join(isolated, directory), { recursive: true })
   await fs.mkdir(path.join(isolated, 'apps/desktop/test'), { recursive: true })
-  for (const test of tests) await fs.writeFile(path.join(isolated, test), originals.get(test))
+  for (const test of [...tests, nativeInput]) await fs.writeFile(path.join(isolated, test), originals.get(test))
   await fs.symlink(path.join(root, 'node_modules'), path.join(isolated, 'node_modules'), 'dir')
-  await fs.symlink(path.join(root, 'apps/desktop/node_modules'), path.join(isolated, 'apps/desktop/node_modules'), 'dir')
+  await fs.symlink(path.join(root, 'packages/browser/node_modules'), path.join(isolated, 'packages/browser/node_modules'), 'dir')
   await fs.writeFile(path.join(isolated, 'package.json'), '{"type":"module"}\n')
   const config = path.join(isolated, 'vitest.config.mjs')
-  await fs.writeFile(config, `export default { resolve: { alias: { '@agentmux/browser': decodeURIComponent(new URL('./packages/browser/src', import.meta.url).pathname) } }, test: { include: ${JSON.stringify(tests)} } }\n`)
+  await fs.writeFile(config, `export default { cacheDir: './.cache', resolve: { alias: { '@agentmux/browser': decodeURIComponent(new URL('./packages/browser/src', import.meta.url).pathname) } }, test: { include: ${JSON.stringify(tests)} } }\n`)
   const run = async name => {
-    const result = spawnSync(process.execPath, [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', ...tests, '--root', isolated, '--config', config, '--maxWorkers=1'], { cwd: isolated, encoding: 'utf8', timeout: 60_000 })
+    const result = spawnSync(process.execPath, [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', ...tests, '--root', isolated, '--config', config, '--configLoader', 'runner', '--maxWorkers=1'], { cwd: isolated, encoding: 'utf8', timeout: 60_000 })
     const log = `${result.stdout ?? ''}${result.stderr ?? ''}`
     await fs.writeFile(path.join(evidence, `${name}.log`), log)
     return { exit: result.status, log }
