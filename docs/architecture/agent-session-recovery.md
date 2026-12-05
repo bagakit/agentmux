@@ -80,7 +80,7 @@ Session 元数据与历史贡献可以在一次提交中合并：
 
 ## Provider 差异（恢复判定内）
 
-部分 Provider 在第一轮对话前不保存可续接的原生会话：原生 resume 会找不到记录。这是 Provider 的持久化合同；AgentMux 不改写、补造或伪装它的保存。Core 的 [`agentSessionHasNoNativeConversation`](../../packages/core/src/agent-session-recovery/continuity-policy.ts)／[`agentSessionHoldsNativeEvidence`](../../packages/core/src/agent-session-recovery/continuity-policy.ts) 只根据已确认的 Session 保存事实、托管身份通道与 ctxmux 输入计数判定，不推断 Provider 磁盘上保存过什么。[`performAgentContinuity`](../../packages/core/src/agent-session-recovery/continuity-attempt.ts) 在该情形下给出 `native-conversation-absent`，替代自动准入，不代替 supervised／resident 授权检查。用户可见表述见 [Session 恢复](../design/behavior/session-recovery.md)。
+部分 Provider 在第一轮对话前不保存可续接的原生会话：原生 resume 会找不到记录。这是 Provider 的持久化合同；AgentMux 不改写、补造或伪装它的保存。Core 的 [`agentSessionHasNoNativeConversation`](../../packages/core/src/agent-session-recovery/continuity-policy.ts)／[`agentSessionHoldsNativeEvidence`](../../packages/core/src/agent-session-recovery/continuity-policy.ts) 只根据已确认的 Session 保存事实、托管身份通道与 ctxmux 输入计数判定，不推断 Provider 磁盘上保存过什么。[`performAgentContinuity`](../../packages/core/src/agent-session-recovery/continuity-attempt.ts) 在该情形下给出 `native-conversation-absent`，替代自动准入，不代替 supervised／resident 授权检查。[何时可以说明没有可续接的原生对话](../design/behavior/session-recovery.md#何时可以说明没有可续接的原生对话)列出完整判据与用户可见边界。
 
 恢复授权与原 Run 绑定。原生交互选项的声明、展示和执行资格见 [Provider、身份与输入能力](../design/behavior/agent-capabilities-and-messaging.md)。
 

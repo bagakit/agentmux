@@ -47,8 +47,8 @@
 - Composer 的 skill／slash 选择、参数和派发阅读沿[Message Tools 事实与快捷语法](conversation-input.md#message-tools-的事实来源与快捷语法)；前缀和来源由 Provider 声明，Renderer 不按厂商猜测。普通 Terminal 原生输入不经过该选择器。
 - Composer 使用独立、受控、无 Store 依赖的可复用输入组件；Session adapter 负责草稿、当前文件、Submit 与 Interrupt 绑定，为附件和其他富输入能力保留唯一扩展面。
 - Renderer 不根据 `working`、`waiting`、`blocked` 或 `done` 猜测 Prompt readiness。Core 拒绝提交时保留草稿供重试；semantic resume 和恢复动作继续由现有 Owner 负责。
-- **运行中可 steer**：Agent 处于 `working` 时界面仍允许提交，补的那句话经**既有** send 通路（store.send → submitPrompt → Core.submitAgentPrompt）送出，与普通 prompt 同一条路——不新增 Renderer 侧第二条写通道。「界面是否允许提交」与「主动作是 Send 还是打断」是两个不同问题：working 时前者为真而后者仍是打断，一个跑动中的 Agent 既要能被补话也要能被叫停，二者不互斥。判定收敛为一个纯函数（`lib/composer-submit-mode.ts`），不读 Store、不按 providerId 分支。
-  - 投递结果仍由 Core 按真实输入能力与回执裁决；显式 steer 不因缺少回合结束／readiness 观测而变为永久排队。正在进行的部分投递、同操作幂等、错 Run、待答交互和 Provider 确实不支持的输入边界仍保留。发送意图只在下述「Cmd+Enter 直接 steer」定义，队列归「Composer 消息队列与紧凑状态」。
+- 运行中仍可补话。空稿时可打断，有稿时可直接发送并保留独立打断入口，详见[右侧操作](conversation-input.md#message-tools-右侧操作整体)。按[本条消息的提交意图](conversation-input.md#composer-静息形态与主操作)区分排队与明确发送。都复用既有发送链路，Renderer 不另开写通道。提交模式独立于 Store 与厂商。
+  - [Core 按真实输入能力与回执裁决](agent-capabilities-and-messaging.md#steer-与-provider-输入能力)。缺少回合结束或 readiness 观察不能让明确发送永久排队。保留部分投递、同操作幂等、错 Run、待答请求和真实能力边界。
   - 明确发送所需的恢复或持久化步骤失败时，保留原条目与具体原因，结束这一次尝试；同一次授权不能让失败的恢复进入无界重试。其他明确发送仍按各自意图与 Run 边界处理，用户对原条目的下一次明确重试才发起新的尝试。
 - typed 待答请求的回答只走原卡片或原生交互出口；普通 Prompt／steer 不能绕过它冒回答。Composer 继续挂载，普通草稿可编辑并按[消息队列合同](conversation-input.md#composer-消息队列与紧凑状态)入队；健康 Terminal 的键盘、鼠标、粘贴与协议回复仍保可用。回答身份与提交资格沿 Core 原 pending／Run 绑定，不在 Renderer 发明第二份状态。
 
@@ -67,8 +67,11 @@
 
 ### 审批与问题由谁回答
 
-- Approval/Question 卡片只渲染 Core 的 typed request，选择后只经 typed IPC 调用 Core 的 semantic response API。Renderer 不解析 `status.detail`，不发送裸 ESC、数字选项、普通 Prompt 或 raw PTY fallback。Run interruption 使用独立 typed reason 控制恢复分支，`status.detail` 只做人类可读展示。Permission request 携带 Provider **声明**的每一个 scoped option（allow-once、可选 allow-always、deny），与 launch option 同构地在紧邻 interaction protocol 处按 Provider 声明，沿用相同的 DESCRIBE/CONTRIBUTE 拆分：兑现某一行的按键（`input`）只留在 Core，DESCRIBE 半边（id/label/kind/description/tier）跨 IPC 供 Renderer 渲染；回复时按用户实际选中的 option 解析出它声明的按键，绝不固定发 '1'。Provider 只声明原生提示中位置稳定的选项行；位置会随命令、主机或文件动态出现或重排的选项不进入 live 列表，更宽的姿态改由启动时的 launch option 提供。是否进入这条结构化回答管线由 Provider catalog 的 `permission` 声明决定：`respond` 才回答，`none`／`observe` 只观察或不参与。当前 Question 的结构化回答只展示 Core 已验证的单题单选能力；自由文本、多题、多选或不能验证的选项仍保留精确原生问题观察，显示能力缺失原因与原终端入口，不合成选项，不用普通 Prompt 冒充回答。
-- 待处理 interaction 出现时，卡片负责结构化回答；Composer 保持挂载和草稿，普通 Prompt 按 Session/Run/View 合同排队。Agent Terminal 的原生键盘、鼠标、粘贴和协议回复仍能操作健康 Run。卡片提交只有在 Provider delivery 与 Core settlement 完成后才显示成功；失败保留明确错误，不提前消失。`working` 时 Composer 的主动作是打断当前回复，它**中断当轮**并调用 Core semantic interrupt；Run 与 session 继续存活。**终止整个 Run/session 是另一个动作，位置在 Tabbar**（Run owner 的既有动作）。两者对象不同，不得合并、不得共用措辞：把打断写成 "Stop" 会被读成"我会丢掉整个 session"，从而让用户不敢按一个本该轻量的动作。打断的可访问名与 tooltip 都必须说的是"当前这一轮"。它的位置与权重不随 steer 改变，避免用户在 Agent 跑动中误按。启动姿态（sandbox/approval/permission-mode）只在 Launcher 一次性设定；Composer 上的 live permission 控制有且仅有两条诚实通路：其一是用更宽的 scope 回答挂在 agent-input-stack 上那张 pending request 卡片；其二是 Provider 声明了**可寻址**的 in-band posture 控件时（见下文 posture control），在 Composer 上直接切到某个具名 mode。两者都经 PTY-input 通道兑现运行中进程的自有 affordance——启动 argv flag 永不作为 live composer 开关出现，因为它对运行中的 PTY 进程静默 no-op。
+- 卡片只消费 Core 的 typed request，经 typed IPC 提交用户选定的原问题与答案。按[原请求与输入回执](agent-capabilities-and-messaging.md#原请求与输入回执)核对授权、通道与结算。Provider 的 `permission` 声明为 `respond` 才能回答权限请求。新结构化回答还须有可寻址的原权限 Hook、ACP 或原生 RPC 通道。只有终端观察时保留原终端作答，已有 PTY 回答只核对原操作与已提交的字节范围，不新发或重放。Renderer 不解析 `status.detail`，不发裸键或用 Prompt 代答。
+- **编号式终端**只描述已验证的单题单选。权限只展示已声明且位置稳定的选项。编号不授予回答资格，[按键映射留在 Core](agent-capabilities-and-messaging.md#provider-launch-option)，不固定发送数字或猜动态行。其他原生协议允许多题或自填时按原表单逐题作答，每题只选一项或使用该题支持的文本。无法验证或不支持的形态保留原问题、原因和原生入口。
+- 回答须等原通道投递与 Core 结算后才显示对应结果。字节写入不能证明原生采用。失败或未知保留请求、草稿、准确反馈与健康终端。
+- 打断调用 Core semantic interrupt，用 typed reason 区分恢复分支。可访问名与提示明确只打断当前回复，保留 Run 和 Session。停止整个 Run 或 Session 仍由 Tabbar 独立承载。
+- 启动参数只在创建进程时生效。运行中调整权限限于沿当前请求选取已声明的范围，或使用 Provider 可寻址的 in-band posture 控件切换具名模式。
 - 原生问题或权限已经完成且没有在途 typed 回答时，旧请求卡必须由 Core 按 Provider 确认的同一 Run、同一种请求、同一原生调用身份结算；不能继续拦住健康终端或拒收下一道问题。已有 typed 回答 claim 时，仍由原有投递回执结算，原生完成通知不得删除 claim 或替下一题确认输入。`working`、无关工具、子 Agent、缺失关联、旧 Run 或重复完成回执都不能替代精确结算；原生完成只说明该请求已结束，不代表选择了任何答案，也不代表由 AgentMux 批准权限。缺少可验证关联时如实保留请求，不猜答案或补写历史身份。用户已在原生终端输入且投递已接受或结果未知时，旧卡片显示“原生处理待核实”与真实终端入口，停止对这张旧请求再发结构化回答；这不阻断原生终端，也不停止 Run。该入口在终端已显示时仍要产生可见结果：把同一可用终端回到当前实时输出并交接键盘输入，不只是切换视图；普通导航与焦点恢复保持原阅读位置。明确 not_applied 不改变旧卡片的可回答性，自动协议回复不产生这项状态。原生输入回执只归属于调用时捕获的 Session、Run 与 requestId；等待期间请求或 Run 改变，迟到 ACK/unknown 不写入新请求。相同原生调用的真实完成或 Provider 已声明且有行为证明的 supersede 才能使旧观察收口；不同的新 requestId 本身不是旧请求完成的证据。未能确认旧请求结束时，新的原生请求仍按精确身份保存为观察，不能拒收 Hook 或阻断健康终端；多条尚未结算的观察不能伪装成当前可回答的单一请求。旧 typed claim 不被伪确认，旧回答不得重绑或清除新请求。原生输入及其待核实事实随原 Session/Run/request 持久保存，重启不自动重放输入或被原生输入取代的旧 typed claim。
 - Core 请求快照的新旧只由 Core 会话记录自身的时间判定；进程、终端和时间轴的较新活动不能让有效请求被丢弃，也不能使旧请求覆盖新请求。最近活动仍按原有事实显示和排序。
 - 审批只把单次允许（`allow-once`）作为主操作。扩大授权范围须让人明确识别风险，不能成为主操作。拒绝与 Dismiss 分开，后者只退出，不作裁决。见[审批卡的动作层级](../presentation/conversation-input.md#审批卡的动作层级)。
@@ -83,7 +86,8 @@
 - Terminal 使用 xterm 的真实字符网格、DPR 和 TUI 输入。Agent Terminal 的 xterm TUI 输入与 Agent Composer 是同一 Agent 的两条明确输入路径；Raw Terminal 只保留 TUI 输入。
 - 终端视图退出时，各准确监听器、attachment、解析器及其观察 owner 独立收口。一个原生 dispose 抛错不能跳过之后的独立释放，也不能以新的清理错误覆盖原始首错。Region 真正关闭时释放视图资源，不另建绕过 Region 生命周期的实例缓存池。
 - **切回一个已经打开过的终端不重放 "Restoring terminal…"。** 切换 Tab 或 Workspace/Project 保留原 Region、Run 与输入资格。回访仍热的终端直接使用原显示与读位，无须重新 attach 或播放历史。首次 attach、断连重连及 replay gap 仍按实际情况显示恢复状态。切换本身不得制造 gap。
-- **界面按实际读者消费，原 Run 持续运行。** 同一 Run 的实时终端查询由其 Runtime 单独应答，回复以实际写入原进程的输入回执结算。确认原 Run 具备完整的协议承接能力后，无读者的终端视图停止接收与解析实时输出，可按工作面保活合同释放可重建资源。停放须验证原读位、选区、画面和正常输入可用，且既有授权的实时剪贴板等宿主动作仍由原动作 owner 执行。Runtime 保有原输出与恢复来源，回放只恢复显示，禁止重复应答或重做宿主动作。确认范围以原 Run 为准，未确认时继续保有健康终端所需的消费路径。
+- **隐藏不停止原 Run。** 无读者且尚未停放时继续按序接收和解析。按[原 Run 的协议分工](#当前网格与终端协议回复)让已接管的实时查询只答一次，以实际写入回执结算。未移交或归属未知时保留必要消费。回放只恢复显示。
+- 仅当视图无实际读者且满足以下条件时才可暂停后台投递。原 Run 已完整承接协议，获准的实时剪贴板等宿主动作仍由原 owner 执行，且能从原有序字节位置补齐输出，保留画面、读位、选区及正常输入。释放实例还须证明可按检查点与有序尾段重建。证据未齐时保留原路径。
 - **切回终端时，恢复工作必须让出渲染主线程并优先保持界面可操作**。保留的 xterm 实例在首次 attach、断连重连或 replay gap 时仍要按顺序重放 retained bytes，但重放必须以有界批次调度、批次之间让出宿主事件循环；不能把一个大 scrollback 变成一次不可抢占的 parser 工作。输入资格只按原 Run 的控制资格与视图授权判定，不因 replay→live 交接尚未完成而关闭；历史回放中解析出的终端协议查询不回答当前进程。切换、关闭、服务窗和其他界面操作也不能被输出回放饿死；live backlog 也必须合并/有界，不得形成无穷串行写队列。这个约束只由 AgentMux Renderer 负责，ctxmux 继续是 replay 与 ordered bytes 的权威来源。
 - 单个传输值的容量约束不能限制原 Run 的累计可读回放。大附接沿同一读者、原检查点和顺序分段交付；完整恢复字节、回放范围及原身份核对通过后才确认该次附接，之后才消费其后续实时事件。取消或途中断连保留原 Run 和之前已接受的画面。
 - **切回终端不得把用户的视口从顶部滚回到底部**。用户离开时若正在看最新输出，回切应继续停在最新输出并跟随后续输出；用户主动向上翻阅时，回切应恢复原内容所在的位置，包括缓冲裁剪、重建或换行变化后的定位。需要恢复的原内容确实不可读时，明确呈现对应的历史缺口。首次建立且无视口记忆时显示最新输出。视口记忆属于原终端阅读面，不进入 Run 或 Session 真相。
@@ -271,7 +275,7 @@ Runtime 的持续输出写盘可以合并同一收集窗口内的真实追加，
 
 Renderer 仍可运行时，已接收的终端字节不应因后台定时器限速而长时间等待解析。此约束覆盖解析器内部及外层实时输出、checkpoint 和 replay 的全部批次继续点；计算分片让出宿主任务，不以定时等待或连续微任务代替。解析继续按有界批次让出事件循环，保留异步协议处理、字节顺序和原回调语义；空闲终端不新增定期工作，释放实例时取消待办任务，一次性调度资源在继续前释放。消除解析等待不能取消整窗的后台绘制与动画策略，不能把更及时的后台解析说成零 CPU 成本，也不能以隔离解析样例代签实际页签迟显或输入响应已经恢复。
 
-隐藏终端按原顺序消费字节，维护原缓冲，继续处理仍由该终端承担的协议。没有可见读者时暂停终端行绘制和后台输出触发的滚动条更新。主动定位仍按当前缓冲生效。回到同一视图时从当前缓冲和读位同步正文与滚动条，保留选区。切换可见性不得改变原 Run、附着关系和阅读位置。
+[尚未停放的隐藏终端](#切回终端与重放)维护原缓冲，暂停行绘制和后台输出触发的滚动条更新。主动定位仍按当前缓冲生效。回访从原缓冲和读位同步正文与滚动条，保留选区。切换可见性不改变 Run、附着关系与阅读位置。
 
 CPU与内存观测按Renderer、Main、GPU及ctxmux分别归因；样本绑定版本、采样窗口、活跃Session／输出负载与用户操作，避免把新启动短样本和长期运行样本混成同一结论。高频输出应先收窄真实消费者，再处理内容；一份原始输出跨边界传输不得因无关订阅者数量重复复制。缺少条件的用户样本保留为问题证据与优化优先级依据，不能补造其测量条件或把RSS增长直接称泄漏。Terminal 卡顿的公开成本摘要、观测预算与隐私边界统一见[终端卡顿诊断](settings-and-observation.md#终端卡顿与输入延迟)。
 

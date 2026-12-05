@@ -259,16 +259,16 @@ Derive 使用一个或多个来源 Agent 的上下文，让一个目标 Agent �
 
 ### 结构化回答
 
-Provider / ACP 的语义状态和待处理的 Permission / Question 也是 Core 持有的 Session 事实。Client 通过 `interaction` 事件和 `session.pendingInteraction` 读到类型化请求，用 `respondAgentInteraction({ agentSessionId, expectedRun, operationId, expectedRequest, response })` 回答，并取得 `AgentMuxInteractionOperationReceipt`。`expectedRequest` 保存用户作答时看到的请求内容和证据。Core 核对 Session、Run、请求和选项后，ACP 回答交回 Adapter，原生回答交给 Provider 规划终端协议；消费者不自己生成厂商按键，也不从 `status.detail` 猜测交互。
+Provider / ACP 的语义状态和待处理的 Permission / Question 也是 Core 持有的 Session 事实。Client 通过 `interaction` 事件和 `session.pendingInteraction` 读到类型化请求，用 `respondAgentInteraction({ agentSessionId, expectedRun, operationId, expectedRequest, response })` 回答，并取得 `AgentMuxInteractionOperationReceipt`。`expectedRequest` 保存用户作答时看到的请求内容和证据。Core 在派发前核对回答者授权、Session、Run、原请求和选项，新回答须有可寻址的原权限 Hook、ACP 或原生 RPC 通道。仅有终端观察时保留原请求，在原终端作答。消费者不生成厂商按键，也不从 `status.detail` 猜测交互。
 
 - 需要两阶段 Prompt 的 Provider 必须同时声明真实传输的 `payload` 和 TUI 显示的 `renderedText`；bracketed paste 不是 Core 的默认行为。Prompt 上限 64 KiB，screen oracle 的有界 scrollback 覆盖同一范围。
 - 有待处理交互时，Core 拒绝普通 Prompt；原生终端仍可以通过 `writeAgent({ agentSessionId, expectedRun, data, source })` 输入。`source` 只能是 `user` 或 `terminal-protocol`，自动协议回应不算用户回答。这类原生输入只记录这次请求的投递结果；`accepted` / `unknown` 不等于批准，也不会自动重放。
-- 当前状态从 `session.pendingInteraction` 读取。结构化回答不可用时，用 `agentInteractionResponseUnavailableReason` 显示原因和原生入口。新请求、Working 或 Stop 都不能证明旧请求已完成。ACP 回答按 Adapter 的操作回执表达，原生回答按 ctxmux 可恢复输入的认领结果收敛。
+- 当前状态从 `session.pendingInteraction` 读取。结构化回答不可用时，用 `agentInteractionResponseUnavailableReason` 显示原因和原生入口。新请求、Working 或 Stop 都不能证明旧请求已完成。
 
-`inspectAgentInteractionOperation({ agentSessionId, operationId })` 只读一次回答操作，问题完成或 Run 更换后仍可查询；SessionStore 保留操作索引，普通 Session 与事件投影不广播其内容。回执分别报告已保存、派发未知、PTY 已接收字节、Hook 连接已写入、ACP adapter 已确认和原生完成；原生采用没有协议事实时保持 `unknown`。
+`inspectAgentInteractionOperation({ agentSessionId, operationId })` 只读一次回答操作，问题完成或 Run 更换后仍可查询；SessionStore 保留操作索引，普通 Session 与事件投影不广播其内容。投递未知只核对原操作，不能重发。按原通道区分已保存、派发未知、PTY 已接收字节、Hook 连接已写入、ACP adapter 已确认及原生 RPC 已写入（`native-rpc-written`）。原请求完成与原生采用各看自己的协议证据，缺失时保持 `unknown`。
 
 - 同一 `operationId` 不能改答案或目标，并发操作不能覆盖同一请求。
-- 丢回执时先查询；查询不派发输入。用户明确用同一操作和内容重试时，PTY 输入加入原来的可恢复输入；可能首次生效的回答仍核对请求、Run 和当前原生目标，已生效的直接返回原去重回执。Hook 结果未知时不会重放到另一个回调。
+- 查询不派发输入。已有 PTY 回答只核对原操作与已提交的字节范围，不发起或重放按键。原回答者明确重试同一操作与内容时，派发前仍须重核授权、请求、Run 和当前原生目标。已生效的直接返回原回执。Hook 结果未知时不会重放到另一个回调。
 - 查询失败或目标资格未知不会关闭原生终端输入，也不会关闭健康 Agent。
 
 公共 RPC `agent.interaction.respond` / `agent.interaction.inspect` 与 CLI `agent interaction respond --input FILE|-` / `agent interaction inspect --session ID --operation-id ID` 使用同一个 owner。回答需要经传输批准的 user 或 device；正文里的身份声明和托管 Agent capability 都不能用来确认权限。同步请求与历史异步问题分别处理。

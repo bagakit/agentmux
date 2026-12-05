@@ -31,7 +31,7 @@ CODEX_HOME="$private_seed" pnpm --filter @agentmux/core test:real-codex
 
 1. create，并在同一 Run 上 reconnect（Run ID 与 PID 不变）；
 2. 输入 `/exit`，Agent 自然退出；
-3. 同一 Session 的语义 resume 产生新 Run，再次 reconnect 并输入 `/exit` 自然退出；
+3. 在同一 Session 和原生身份上 resume 到新 Run，再次 reconnect 并输入 `/exit` 自然退出。
 4. replay 与 retire。
 
 两次 `/exit` 都按两相位写入：正文占该 Run 输入字节 5 到 10，提交回车占 10 到 11。用例不包含 idle 时的 Ctrl+C。
@@ -55,4 +55,4 @@ ACK 观察包住真实 FileStore 的 compare-and-swap：只有写入成功后才
 
 默认 skip 只表示没有执行真实用例，不能报告为真实通过。夹具与 readiness 的单元检查和真实 lifecycle 结果分别记录；fake ChildProcess 不启动 ctxmuxd，不能代替真实的恢复与退出证据。一次失败不授权自动追加实验，后续运行仍须满足上述隔离前提，并有当前任务的授权。
 
-本页只定义该测试的运行与清理边界，不证明当前 GUI 输入、活跃取消、连续阅读或性能已通过。每次运行的候选、失败现场与覆盖范围留在对应验收证据中，不成为后来任务的进度或许可。
+本用例核对原 Session、原生身份、新 Run 与响应。恢复后的提问已给出期望回复，单凭答对不能证明读取了旧上下文。验收 [Level B 原上下文续接](../../AGENTS.md#工作面恢复与终端阅读)还需证明新 Run 使用了只在恢复前保存的信息。GUI 输入、活跃取消、连续阅读与性能另验。候选与失败现场留在当次验收记录。

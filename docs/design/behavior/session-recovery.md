@@ -117,11 +117,12 @@
 
 #### 恢复提示与重试
 
-- **恢复提示须区分能力缺席、身份未确认、Host 不可用与操作冲突。** Core 的 unavailable 原因（取值集合以 [continuity-contract.ts](../../../packages/core/src/agent-session-recovery/continuity-contract.ts) 的 `AgentMuxAgentContinuityUnavailableReason` 为准，当前包括 `unknown-session`、`native-handle-unavailable`、`native-conversation-absent`、`provider-resume-unsupported`、`provider-unavailable`）与 conflict 分别表达本次操作的准确边界；`native-conversation-absent` 的判定见下文《没有可续接原生上下文时如实说明并给出可走通的路》。Provider 不支持原生恢复时说明该能力缺席；当前没有已确认的原生身份，只限制这次原身份恢复，不证明原生记录永久丢失。原 Session 的只读重查必须可达并到达同一 Core owner，不能用重新挂接终端输出代替身份重查，也不隐含启动、恢复或重发输入。Host 或 Provider 回来、原 owner 的准确身份确认变更后，后续操作消费新事实；操作冲突沿准确原操作核对，未知不永久归为“只能新开”。接手与分析仍由用户明确选择，不代替原身份恢复。
+Core 的 [`AgentMuxAgentContinuityUnavailableReason` 与 `AgentMuxAgentContinuityConflictReason`](../../../packages/core/src/agent-session-recovery/continuity-contract.ts) 决定提示与下一步。分类用渲染层外的纯函数穷尽已知原因，新增分支漏处理须在编译时报错。缺少事实时明示未知，不套默认原因。按钮写明可执行动作，无法执行时解释原因。
+
+- Provider 不支持原生恢复时说明能力缺席。Host 或 Provider 暂不可用时保留原能力，恢复后重取事实。身份未确认只限制这次原身份恢复，不证明记录丢失。只有 Core 满足[判定条件](#何时可以说明没有可续接的原生对话)才能报 `native-conversation-absent`。
+- 只读重查沿原 Session 到同一 Core owner，不启动、恢复或重发输入，重新挂接输出不能代替重查。Run 已换时按稳定的 `agentSessionId` 重读当前绑定，生命周期操作占用时等它结束。
+- 原 Runtime 确认这次 Start 未应用（`start-not-applied`）后，按原授权与策略判断能否再次尝试。结果未知只核对原操作，不补发。新开、接手与分析须由用户明确选择。
 - **请已有 Mote 分析原会话。** 选定后保留原来源、历史选择、准确收件位置与同一输入意图。首次派发不依赖读取对话历史。已确认尚未派发时可以显式继续原请求，目标变化须重核，不能改投。派发后按原 Host、Session、Run 与输入身份核对 Core 回执，分别表达投递未知、终端写入和原生接收。历史条目、队列消失或回执缺失不能证明投递或未派发。重开、重启与检查都不重发，保留双方草稿与健康终端。
-  - **恢复按钮写明现在能做什么，不留只写"不可用"的按钮。** 只有可重试的一类给可按的重试，其余给出各自该做的事；按下去必然失败的按钮承诺了一件做不到的事，比禁用更糟。禁用态的说明由该类别的原因文本承载，不留空。
-  - **Core 没给原因时如实说不知道，不挑一类当默认。** 把未知显示成"Provider 不支持"会把用户引去新开 Agent，而真实原因可能只是 Host 掉线。
-  - 分类判定放在渲染层之外的纯函数里，对原因的分支不设 default：Core 新增一个原因时，这里必须编译失败，而不是安静落进某句通用文案。
 - **恢复动作必须幂等**。同一 Agent Session 在重复启动、窗口重新聚焦或 Topic 重进时，若已有精确匹配的 live Run 只能 attach；若 Run 已丢失且 handle 有效，只允许创建一个新的 Provider-native Run。任何迟到的旧 Run 事件都不得覆盖新的绑定。
 - **机器重启后的边界必须如实表达**：旧 PTY 进程、ctxmux 内存 scrollback 与 pending interaction 不承诺可恢复；可恢复的是持久化的 Agent Session 语义身份及 Provider 自己支持的 resume。于是重启后终端可能从新 Run 的首屏开始，但布局、Agent 身份与恢复入口必须仍在。**布局仍在的含义是它的每一面都能用**：一个恢复出来的文件面必须真的把文档装上，而不是留一个报「不可用」的空壳；文件确已不在磁盘上时，走的是与「打开着的文件被删」完全同一条既有失败态，不另造一种。
 
@@ -165,20 +166,20 @@
 
 #### 何时可以说明“没有可续接的原生对话”
 
-部分 Provider 在首轮对话前不保存原生会话，调用原生 resume 可能找不到记录。各 Provider 的例子见[会话恢复模块](../../architecture/agent-session-recovery.md)。AgentMux 不改写或补造这些记录。**这条提示只说明 Core 掌握的事实**，不能据此断言数据丢失、Provider 故障、从未保存或尚未创建会话。
+部分 Provider 在首轮对话前不保存原生会话，原生 resume 可能找不到记录。AgentMux 不改写或补造记录。[恢复判定](../../architecture/agent-session-recovery.md#provider-差异恢复判定内)只说明 Core 掌握的事实，不能断言数据丢失、Provider 故障、从未保存或尚未创建会话。
 
 **判定条件。** 授权校验通过后，只有 Core 能给出这个专门原因。下列条件必须同时成立。
 
 | 核对对象 | 必须确认的事实 |
 | --- | --- |
-| Run 与身份通道 | 原 Run 已权威结束。该 Provider 的身份通道由 Core 安装。 |
-| 原 Session 的身份记录 | 无原生身份、待确认候选或尚未确认的身份保存。 |
+| Run 与身份通道 | 原 Run 已权威结束。该 Provider 支持原生恢复，身份通道由 Core 安装。 |
+| 原 Session 的身份记录 | 已确认持久保存，且无原生身份、待确认候选或原生来源观察。 |
 | 原 Session 的活动记录 | 无首条 Prompt、已接受或已提交的输入、原生状态、Hook、活动、原生初始化、更早的 Run 或 fork 来源。 |
 | ctxmux 输入记录 | 除已确认的终端握手回复，原 Run 没有接受过任何输入。 |
 
 任一条件不满足或未确认时（包括输入计数或 ctxmux 状态未知），不能给出这一原因。按前文「已确认事实／Core 的动作及边界」表处理，保留原身份和重查路径。客户端不能凭缺少 handle 自行推断。运行中的 Run 可能稍后取得原生身份，原输入与终端能力保持可用，不提前显示这条提示。已关闭（retired）的 Session 沿原继续入口处理，不参与判定。
 
-**发布与复查。** 每次只由 Core 判定一次。发布前核对该 Session 最新的已确认事实，不能让旧观察覆盖等待期间新增的原生身份、候选或未确认的保存。上次冷启动挂起等待确认的 Session，下次冷启动重新判定。
+**发布与复查。** 判定归 Core。发布前重新核对该 Session 最新的已确认事实，不能让旧观察覆盖等待期间新增的原生身份、候选或未确认的保存。上次冷启动挂起等待确认的 Session，下次冷启动重新判定。
 
 每次纯冷启动观察仍要核实当前 Runtime、身份和授权。同一 Session／Run 的策略、执行来源及确认事实均未变化时，复用原自动观察回执，不重复写入恢复或 Executor 记录、不更新时间、不重复发布事件。手动操作、新输入、策略或执行来源变化、效果未知的操作各保留原意图。不得借复用跳过检查或改写历史回执。
 

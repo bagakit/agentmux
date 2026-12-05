@@ -280,7 +280,7 @@ ctxmux 的 Replay 有界。Gap 表示请求 cursor 与 `firstAvailableByte` 之�
 
 [回放写入](../../packages/client-ui/src/terminal/replay.ts)为 Desktop 和 Mobile 合批连续的原字节。尺寸变化、字节缺口和阅读切点结束当前批次。合成检查点单独分块写入，原字节游标仍沿 Runtime 边界更新。单片段沿用原缓冲区的只读视图，多个片段只分配本批实际长度。两端在解析回调完成后让出宿主线程，尺寸密集时也按批次让出。实时输出复用同一个[字节合并函数](../../packages/client-ui/src/terminal/live-output.ts)。
 
-转冷的设计边界按已有三层归属执行。实时终端查询的协议状态、答复和应用字节区间，最终由确认持有该 PTY 的 ctxmux Run 负责。AgentMux Core 消费原 Run 的协议输入来源与回执，继续处理 Provider 握手、消息和恢复。Desktop 管理真实读位、选区和按需呈现。终端查询移交以实际 Run 和已声明的查询范围为单位，实时只答一次，历史与合成恢复不触发写入。多个 Desktop 视图与交互 CLI 同时打开也应成立。显示端对已接管查询的处理不得改写原始输出或按长相吞掉真实用户输入。
+以下是[允许停放](../design/behavior/terminal-reading.md#切回终端与重放)前的验收条件。仅声明部分查询能力不能证明整条协议已交接。实时终端查询的协议状态、答复和应用字节区间，最终由确认持有该 PTY 的 ctxmux Run 负责。AgentMux Core 消费原 Run 的协议输入来源与回执，继续处理 Provider 握手、消息和恢复。Desktop 管理真实读位、选区和按需呈现。终端查询移交以实际 Run 和已声明的查询范围为单位，实时只答一次，历史与合成恢复不触发写入。多个 Desktop 视图与交互 CLI 同时打开也应成立。显示端对已接管查询的处理不得改写原始输出或按长相吞掉真实用户输入。
 
 已接管查询的归属须在呈现解析器可能发出应答之前可用，终止符跨输出片段时也要保证这个顺序。归属由原 Run 的实时协议解析提供，原输入回执用来核对已写入 PTY 的结果。未接管的查询沿现有呈现路径处理。
 
@@ -288,7 +288,7 @@ ctxmux 的 Replay 有界。Gap 表示请求 cursor 与 `firstAvailableByte` 之�
 
 原 Run 接管主设备属性查询（DA）前，按其创建时承诺的协议能力验收回复，包含实际提供的[内联图形](../design/behavior/terminal-reading.md#terminal-内联图形)。同一原 Run 应在零个、一个和多个呈现端时报告同一组已声明能力。验收使用真实终端启动和能力消费，以原查询范围逐项确认接管资格。
 
-先用原终端实例和已消费的有序字节位置验证停止后台投递后，可以按原入口补上遗漏输出，读位与输入不变。释放实例需额外证明按需恢复检查点、顺序尾段及原读位和选区。通过以前，切换行为执行[已有呈现约定](../design/behavior/terminal-reading.md#terminal-连续向上阅读历史)。与包边界无关的输入模式和视口逻辑留在现有终端模块，公共接口仍沿同一 Runtime、Core 与 client 边界传播。
+通过以上验证前，隐藏终端继续按序消费。与包边界无关的输入模式和视口逻辑留在现有终端模块，公共接口仍沿同一 Runtime、Core 与 client 边界传播。
 
 缺失提示放在 xterm 字节流之外。仍在运行的 Run 确需重绘时，`TerminalViewportSynchronizer.requestContentRedraw()` 经唯一的 Resize owner 临时减少一行再恢复最终网格，促使该 Run 重新输出当前画面；历史 Run 不发送 Resize 或 Input。这只是恢复当前画面的动作，不能作为恢复原始历史或活跃终端连续向上阅读的通过证据，后者按[设计 SSOT](../design/behavior/terminal-reading.md#terminal-连续向上阅读历史) 验收。
 

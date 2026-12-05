@@ -185,7 +185,7 @@ Node readers. Both are generated data. A consumer imports only its named documen
 Browser readers must not import the aggregate index or retain unrelated guide bodies.
 The index stores document objects. Read the selected body at dispatch. A top-level
 render in a transitive import can break unrelated commands even when the handler
-uses the correct lookup. The [cold CLI test](../test/agentmux-guide-isolation.test.ts)
+uses the correct lookup. The repository test `test/agentmux-guide-isolation.test.ts`
 counts body reads from process startup and injects a broken fact into another guide.
 
 Runtime reading stays synchronous, offline and free of filesystem, project and network
@@ -199,7 +199,7 @@ rules.
 
 | Change | Required guide-specific verification |
 | --- | --- |
-| Navigation, titles before the marker, or maintenance instructions | Check affected sources, local links and anchors, and the final diff; confirm emitted bodies did not change. |
+| Navigation, titles before the marker, or maintenance instructions | Check the diff, local links and anchors. In shipped pages, link only to files included in the package. Confirm emitted bodies did not change. |
 | Emitted text, metadata, includes or existing facts | Run `pnpm --filter @agentmux/core generate:guides` and `pnpm --filter @agentmux/core check:guides`; review affected rendered output and semantics. |
 | A new or changed consumer, slot, generator or static import boundary | Run the preceding checks and focused consumer verification; `node packages/core/scripts/verify-system-guides.mjs --source-proof` exercises source consumers, negative controls and Browser isolation without requiring `dist` or a historical baseline. |
 | Build or package delivery of the changed guidance | Build the current dependency closure with `pnpm --filter @agentmux/core... build`, then run `node packages/core/scripts/verify-system-guides.mjs --package-proof` for source/build/package agreement, installed CLI reads, offline behavior and Browser isolation. |

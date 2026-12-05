@@ -162,7 +162,7 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 - 候选携带来源身份 `package-identity.json`：源码 commit、tree、应用版本、平台与架构。安装前后核对同一身份；版本号相同不等于产物相同，排障不能只看 `CFBundleVersion`。
 - 重启从 `~/Applications/AgentMux.app` 发起，把运行进程的真实 executable path 与 bundle 内的 `package-identity.json` 对上；对不上时报告「启动了其他副本」，不能解释成代码回滚。
-- 当前 UI 的身份和完整工作面经 `connectAgentMuxRpc()` 的只读 `app.inspect` 确认，观察连接在成功与失败后都释放。观察失败只说明这一步未确认，不代表健康 Main、Session 或 Run 已失效，也不授权停止它们。
+- 热更返回 `frontend_already_active=true` 只说明候选与磁盘上的选择相同。用 `connectAgentMuxRpc()` 的只读 `app.inspect` 核对实际加载的 UI 身份和完整工作面，成败都释放连接。观察失败保留原状态，不能据此判定 Main、Session 或 Run 失效或停机。
 - 交付说明里的关键用户能力沿用任务验收已有的「设计约束 → 生产实现 → 测试调用者」三段证据。删除了实现文件时，指出替代实现与仍在生产路径上的调用者，或标为待人工复核；单元测试本身不能证明能力没有被并发改动从产品路径上去掉。
 
 ## 必要核对与触发式补查
@@ -178,7 +178,7 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 ## 失败后从准确阶段续做
 
-如果升级需要冷切换，按[分层更新与回切](../design/behavior/session-recovery.md#分层更新与回切)确认旧 Native Run 停止后再启动候选。出站版本没有可确认的冷停回执时，先通过它公开的 Run Stop 取得原停止回执。健康 Runtime 的常规更新走已验证的原地交接。
+先按[现有 Runtime 的升级](#现有-runtime-的升级)或[跨格式转换](#跨格式转换)核对原事务、授权与输出提交。健康 Runtime 优先原地交接。确须冷停且已获中断确认时，按出站版本的合同使用原生停止或其公开的 Run Stop。回执未知只查原操作，不能重发停止或启动候选。
 
 只修复失败阶段，复用仍有效的构建、签名候选和暂存副本。时限只约束它准确保护的对象，观察未知不授权停止进程、重放操作或重构未变化的候选。
 

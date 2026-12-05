@@ -31,7 +31,8 @@ AgentMux 验证 Core、客户端和 ctxmux 的公共行为。不要读取 ctxmux
 | Seeded fuzz | `pnpm test:fuzz` | 固定 seed/case 数的 Hook/Store/terminal byte 与 Workspace path 边界；失败可由测试名中的 seed 重放。 |
 | Reliability | `pnpm test:reliability` | 16 个真实 Run、并发 Attachment、attach/detach churn、stop/input race、slow/fast Consumer、5 MiB 输出、live daemon `SIGKILL`、恢复与 Core 资源斜率。 |
 | Desktop resources | `pnpm test:resources` | 隔离 runtime 中验证七轮 reusable Terminal、Monaco 和 Browser WebContents 的资源释放，记录工作集诊断，并验收恢复后代表工作面的主 Renderer 预算。 |
-| Mounted Desktop | `pnpm --filter @agentmux/desktop package:mac` | [package-macos.mjs](../../apps/desktop/scripts/package-macos.mjs) 持有构建、DMG、挂载及安装身份核对，并内置隔离 packaged probe；ad-hoc 签名的开发候选跳过其中的 LaunchServices 检查（`verifyLaunchServices`）。源码中有 probe 不代表某次候选已执行。打包复用任务验收、不追加前置检查的边界唯一见 [macOS 打包指南](../guides/macos-packaging.md#必要核对与触发式补查)。bundle identity、package report 与 artifact hash 须绑定同一 source commit/tree/version/platform/arch。 |
+| macOS 打包与启动烟测 | `pnpm --filter @agentmux/desktop package:mac` | [打包脚本](../../apps/desktop/scripts/package-macos.mjs)核对构建、DMG、挂载与身份。隔离的 LaunchServices 检查到 ready 后退出，ad-hoc 开发签名跳过该检查。核对实际回执，将 bundle、报告与制品哈希绑定到同一 commit/tree/version/platform/arch。按[打包指南](../guides/macos-packaging.md#必要核对与触发式补查)复用任务验收。 |
+| Desktop 文件交互 | [文件编辑探针](../../apps/desktop/scripts/probe-file-editing.mjs) | 对开发构建按[隔离与清理](#隔离与清理)准备环境，核对实际 Renderer 操作与文件结果。入口继承调用环境，直接运行不能证明隔离。打包烟测不执行这些交互。 |
 | Nightly | `pnpm test:nightly` | Native Package、Security、fuzz、reliability 和 Desktop resources 各执行一次；不重复 packed smoke 冒充 chaos。 |
 
 根 Vitest 配置在测试实际加载工作区包的 `dist` 文件时核验构建身份。包构建记录输入与输出内容的摘要，检查失败会指出需要重建的包。只加载源码的用例可以独立运行。[加载时检查](../../vitest.dist-freshness.ts) · [构建标识](../../scripts/package-build-identity.mjs)
@@ -68,7 +69,7 @@ Security/Fuzz 的 Input 证据由 public recoverable Input、option-like prompt�
 | typed Agent interaction | Core 验证 exact Session/Run/request/option，拒绝未知、重复或不完整 response；ACP delivery 与 semantic settlement、Native recoverable Input claim 分开证明。普通 Prompt 在 pending interaction 期间受限，原生 `writeAgent` 输入仍可用，不能把 typed response 路径变成对健康终端的封锁。accepted/unknown 不等于批准，不自动重放。 |
 | terminal color capability | packed consumer 在父环境显式设置 `NO_COLOR=1`，真实 daemon/PTY child 仍观察到 `TERM=xterm-256color`、`COLORTERM=truecolor` 且 `NO_COLOR` 不存在 |
 | Terminal appearance query | Desktop Main 在 Renderer 未 attach 时识别完整及跨 chunk OSC 10/11 query，等待 Core 发布 ready Agent Session 后才经 Core → CtxMux Input 回复当前 shared palette，不能与 Core Terminal handshake 竞争 Input cursor；Renderer replay handler 消费旧 query 而不重复注入 |
-| Terminal/Explorer interaction | Fast suite 固定纯黑 Graphite 工作面、完整 ANSI 色槽、OSC parser、历史 Run 只读 fit、平台路径、Workspace Root reveal 边界、Move plan 与 Store action；Mounted Desktop 走真实 PointerSensor/drop、Radix `Move This Item to`、`Shift+F10`、invalid drop、500ms hover expand/cancel cleanup、Workspace 回访和 Workbench DnD overlay 隔离；Production build 证明 Search/WebLinks/WebGL/Context Menu 可打包 |
+| Terminal/Explorer interaction | Fast suite 固定纯黑 Graphite 工作面、完整 ANSI 色槽、OSC parser、历史 Run 只读 fit、平台路径、Workspace Root reveal 边界、Move plan 与 Store action；Desktop 文件交互验证真实 PointerSensor/drop、Radix `Move This Item to`、`Shift+F10`、invalid drop、500ms hover expand/cancel cleanup、Workspace 回访和 Workbench DnD overlay 隔离；Production build 证明 Search/WebLinks/WebGL/Context Menu 可打包 |
 | Terminal interaction latency | Fast suite 证明 raw `terminal-output` 绕过全局 Zustand projection、输出 ACK 在单一在途调用后折叠到最新游标、pointer Split drag 只提交一次最终 ratio；viewport owner 在拖动中执行零 fit/resize、释放后只同步最终 grid，并继续证明必需的真实像素门控、latest-wins PTY resize 与 View dispose 丢弃排队 Resize；分别验证 Stop 未获回执时原窗口仍可读取、确认停止后旧 lease 的 Resize 被拒绝，以及同一 Run 的两个窗口各自取得原 Attachment 和各自游标的历史；慢启动 Agent 在 attach 后、首段输出前显示启动中，首段 Replay 或 Live 输出到达后立即让位给真实 TUI，失败或退出不伪装成启动中 |
 | ordered Input under concurrency | 双 Client 交错写入仍各自取得准确范围；前一条回执延迟时，后一条 raw 输入已实际被接纳且字节有序；突发输入经过真实窗口后完整到达；授权准备乱序、Run 替换、语义输入交错、观察 detach 或失败、部分写与断连，都不换目标、不丢字节、不自动重放未知输入。链路见 [Terminal Runtime《输入顺序与等待成本》](../architecture/terminal-runtime.md#12-输入顺序与等待成本)。没有实际交互或尚未更新的实例不能证明流畅度已改善。 |
 | Agent token usage | Core 的 `agent-usage-transcript.test.ts`、`agent-usage-capability.test.ts` 证明声明 usage 能力的 Provider 只在既有收尾事件由 Hook 读一次自家 transcript 尾部，不新增轮询；`agent-usage-env-injection.test.ts` 守 catalog 到 Hook 环境的注入。Desktop 的 `agent-usage-display.test.ts`、`agent-roster.test.ts` 证明「报了用量」「声明能力但尚无样本」「根本不报」三态可辨，缺值不补 0，真实零值按原报告显示，用量只落在所属 Agent 的名册行。口径见[状态栏](../design/behavior/settings-and-observation.md#状态栏)。 |
@@ -80,8 +81,8 @@ Security/Fuzz 的 Input 证据由 public recoverable Input、option-like prompt�
 | Native Browser geometry | Fast suite 证明 DOM CSS bounds 会按当前 Renderer `webFrame` Zoom Factor 换算为 BrowserWindow DIP；100%、放大和缩小界面后原生网页仍贴合自己的 Region。窗口/侧栏交互缩放期间 Browser 不冻结旧 viewport，而是在最多一个 IPC 在途的前提下持续跟随，积压值只保留最新尺寸；瞬时零尺寸转为隐藏，Browser 已关闭后的迟到 bounds 幂等忽略而不弹全局错误 |
 | Terminal Replay Gap recovery | 分别验证公开 continuation 可恢复当前画面、缺失历史如实提示，以及原始后缀不冒充完整屏幕。确需重绘的 Running Run 只经唯一 viewport owner 请求；Historical Run 与拖拽期间不写 PTY。重绘只能恢复当前画面，不能补回淘汰的 scrollback，也不能替代活跃会话连续向上阅读验收。 |
 | Workspace Agent discovery | Fast suite 证明二级菜单只保留 Files、Agents、Browser；Agents 从现有 Session Snapshot 过滤当前 Workspace 的 Agent，复用 Board 状态分组和 `selectSession` 重开 View，不包含 Raw Terminal 或第二份 Session Registry |
-| Workspace revision save | Owner tests 注入临时写入和替换故障并锁定原字节；Store tests 覆盖每文件串行、generation、close/reopen epoch、clean/dirty invalidation、Reload/Overwrite、删除与 read error；mounted oracle 走真实 Renderer → preload → IPC → `WorkspaceFiles`。 |
-| Workspace atomic move | Main owner tests 在 destination-absent 后、最终 syscall 前制造竞争目标，并覆盖 no-follow、no-replace、typed unsupported；post-commit receipt matrix 覆盖 source/destination replacement、moved-back、双缺失、destination parent/Workspace Root 换代与 mutation/read interleave，所有场景都保持 `unknown`，不从 pathname occupancy 猜对象身份。Store tests 覆盖 save mutation admission、目标 owner 冲突、unknown 不改投影，以及 Document/Dirty/Last Active/Tab/Region/Selection/Expanded/changed observed payload 的一次性 segment-aware rekey；订阅断言证明每次 Rename 恰好一次 Explorer projection 引用变化，A→B→A 为零次。Fast interaction tests 固定同 parent、自身/后代与 loaded collision 的共享 plan、成功或 unknown 后恰好两 parent 并发去重刷新。Mounted Desktop 证明 Pointer/菜单只表达单项 Move、非法目标不提交、真实 input 驱动的 A→B→A 保持多选且产生零 Explorer projection 通知；commit barrier 另制造 A Move 已提交、B 已激活、旧 A closure 才继续的时序，证明一次路径事务通知之外两个 parent load 都被 Workspace identity/epoch admission 拒绝，B DOM/cache 不受污染，回 A 后由当前 owner 自行恢复。packaged helper 继续证明安装副本使用同一 no-replace owner。验证事件按操作与 Workspace epoch 归属：挂载重建后不复用聚合 DOM 计数推断某一次 mutation，一次 Move 提交只产生一条权威 receipt，旧 epoch 的刷新记为 rejected，对已消失 Run 的 Stop 归入幂等终态。 |
+| Workspace revision save | Owner tests 注入临时写入和替换故障并锁定原字节；Store tests 覆盖每文件串行、generation、close/reopen epoch、clean/dirty invalidation、Reload/Overwrite、删除与 read error；Desktop 文件交互验证真实 Renderer → preload → IPC → `WorkspaceFiles`。 |
+| Workspace atomic move | Main owner tests 在 destination-absent 后、最终 syscall 前制造竞争目标，并覆盖 no-follow、no-replace、typed unsupported；post-commit receipt matrix 覆盖 source/destination replacement、moved-back、双缺失、destination parent/Workspace Root 换代与 mutation/read interleave，所有场景都保持 `unknown`，不从 pathname occupancy 猜对象身份。Store tests 覆盖 save mutation admission、目标 owner 冲突、unknown 不改投影，以及 Document/Dirty/Last Active/Tab/Region/Selection/Expanded/changed observed payload 的一次性 segment-aware rekey；订阅断言证明每次 Rename 恰好一次 Explorer projection 引用变化，A→B→A 为零次。Fast interaction tests 固定同 parent、自身/后代与 loaded collision 的共享 plan、成功或 unknown 后恰好两 parent 并发去重刷新。Desktop 文件交互须证明 Pointer/菜单只表达单项 Move、非法目标不提交、真实 input 驱动的 A→B→A 保持多选且产生零 Explorer projection 通知；commit barrier 另制造 A Move 已提交、B 已激活、旧 A closure 才继续的时序，证明一次路径事务通知之外两个 parent load 都被 Workspace identity/epoch admission 拒绝，B DOM/cache 不受污染，回 A 后由当前 owner 自行恢复。安装副本另核对 no-replace helper 身份，文件操作语义沿用对应的行为验证。验证事件按操作与 Workspace epoch 归属：挂载重建后不复用聚合 DOM 计数推断某一次 mutation，一次 Move 提交只产生一条权威 receipt，旧 epoch 的刷新记为 rejected，对已消失 Run 的 Stop 归入幂等终态。 |
 | Hook acceptance/drain | Hook command 的 receipt id 跨重试稳定；bound ingress 仅在 owner persistence 成功后 `204`，失败以非 2xx 触发同 receipt 重试；Server shutdown 排空已接受事件 |
 | Desktop Control owner | Fast suite 对真实 Renderer Store 验证 caller identity、Tab/Region 投影、四向 split、精确 focus、三类 typed open、send 唯一性、arrange 和 owner-loss rollback；bridge 测试证明跨 Electron world 只传普通 request/response/cancellation，所有布局 mutation 继续通过同一个 workbench reducer，ctxmux 只接收最终 viewport size |
 | Packed Control CLI | checkout-external packed consumer 从 injected `PATH` 执行同版本 `amux`，通过一个版本化 endpoint 验证 `inspect/list/open/send/focus/arrange/output/interrupt/resume/stop`、稳定 JSON receipt、literal `--help` payload、UTF-8 分片和 peer early-close；Core endpoint 测试另锁定 protocol mismatch、closed target、typed candidates 与 owner unavailable error |
@@ -319,7 +320,9 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 ## 界面规则与真实行为
 
-共享 UI 的宿主集成可从仓库根运行 `node packages/client-ui/scripts/verify-shared-conversation.mjs --mutation-and-callers` 和 `node packages/client-ui/scripts/verify-browser-context-reading.mjs`。前者构建共享包、检查 Renderer 类型、渲染交互并验证变异与实际消费者。后者验证对话、资源与邮箱对同一原记录的读取。对应的 `capture-shared-conversation.mjs` 与 `capture-browser-context-reading.mjs` 在独立的 Electron profile 中采集常规与窄窗，由[独立视觉评审](../guides/agent-visual-e2e-review.md)核对实图。认证、原生设备、终端挂载和持久恢复分别沿各自场景验收。
+共享对话用 `node packages/client-ui/scripts/verify-shared-conversation.mjs --mutation-and-callers` 检查构建、类型、渲染与变异。源码命中用于定位，沿真实宿主入口核对参数、分支和效果。Browser 上下文用 `node packages/client-ui/scripts/verify-browser-context-reading.mjs` 核对对话、资源与邮箱读取同一原记录。变异未命中、收集异常或无对应行为断言失败都不能算验证通过。
+
+`capture-shared-conversation.mjs` 与 `capture-browser-context-reading.mjs` 在独立 Electron profile 采集常规与窄窗，由[独立视觉评审](../guides/agent-visual-e2e-review.md)核对实图。认证、原生设备、终端挂载和持久恢复分别沿各自场景验收。
 
 空间呈现的视觉约束归[空间与布局](../design/presentation/spaces-and-layout.md#工作面与注意力密度)。本节描述样式与输入的失效形态和 oracle；以下原事故样本只说明当时的假绿边界，不代表当前候选已验收。静态扫描、类型检查和静态渲染各有证明范围，真实状态变化与输入写回仍按任务场景操作验证。
 
@@ -338,9 +341,11 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 每个由 `pnpm-workspace.yaml` 发现的模块在自身根目录维护 `quality-gate.json`。`checks` 用稳定名称直接指向真实测试或验证脚本文件。引用相对于仓库根，可指向实际验收该模块的跨模块消费者。`coverage` 分别记录 `performance`、`fluency`、`disk`、`memory`。每项列出对应的检查名称，或说明 `notApplicable` 的理由。已有适用维度缺少测试时写 `gap` 和缺失证据，沿[验收分级](#任务验收与假绿防护)确定发布影响。新增或改动的高风险能力须补足相应验收。
 
-每次迭代开始时按[定向成本测试](#定向成本测试)审视受影响的维度，沿现有任务验收写清场景、负载、成本判据和命令。完成后复核各受影响模块的检查与覆盖，运行 `pnpm verify:quality-gates --update <模块目录>` 刷新清单，再运行 `pnpm verify:quality-gates` 统一校验，提交更新的清单。沿用的检查也要显式刷新。校验命令列出过期模块。多个模块共同引用的验证入口变更后，各自复核更新。
+每轮先按[定向成本测试](#定向成本测试)在任务中写清受影响的场景、负载、成本判据和命令。逐模块复核检查与覆盖，包括共用入口改变的所有引用模块。即使沿用检查，也在最终验收前逐个运行 `pnpm verify:quality-gates --update <模块目录>`，再运行 `pnpm verify:quality-gates` 统一校验，提交更新的清单。
 
-`pnpm verify:quality-gates` 是本机与 Verify CI 共用的入口。它检查模块是否有清单、指定测试或验证脚本文件是否存在，以及 `revision` 是否对应当前内容。指纹由模块文件的 Git 内容身份、直接引用的入口、验收维度、基准声明与其运行配置生成。模块根 README、`docs/` 中的说明性 Markdown 和 [Core 指南导航](../../packages/core/guides/README.md#maintaining-system-guides)走文档验收。实际生成指南的正文及 `.amux.prompt.md` 仍计入指纹。构建产物按 Git 忽略规则处理。
+检查会读取工作树，含未暂存改动及未忽略的新文件。并行写入影响模块或共享入口时，在包含本次依赖的隔离候选刷新和校验。不要把他人的改动写进本次指纹，也不要在验证中改写已锁定的候选。
+
+`pnpm verify:quality-gates` 是本机与 Verify CI 共用的入口。它检查模块是否有清单、指定测试或验证脚本文件是否存在，以及 `revision` 是否对应当前内容。指纹由模块文件的 Git 内容身份、直接引用的入口、验收维度、基准声明与其运行配置生成。模块根 README、模块内 `docs/` 的说明性 Markdown 和 [Core 指南导航](../../packages/core/guides/README.md#maintaining-system-guides)走文档验收。其他目录中的嵌套 README、生成指南的正文及 `.amux.prompt.md` 仍计入指纹。构建产物按 Git 忽略规则处理。
 
 稀疏检出时，未展开的普通文件按当前工作树索引里的 `skip-worktree` 记录核对。实际删除或被目录替换的文件不能沿用原记录。`--update` 只写已检出的清单。具名验证的实际执行、收集非空、缺口是否可接受，以及结果对应的候选版本，继续由原验证和回执负责。
 
@@ -367,9 +372,9 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 ## 任务验收与假绿防护
 
-实现任务只有同时通过变异测试和真实产品调用链检查，才能标记完成。
+实现任务须同时通过变异与真实产品调用链检查。同一候选的一次验证可以分别给回归、变异与实际消费提供证据，缺哪项补哪项。
 
-1. **改坏实际实现时，测试会失败吗？** 做实现变异，不能只改测试制造失败。授权变异遵循[授权边界验收](#授权边界验收)。
+1. **改坏实际实现时，测试会失败吗？** 核对原候选通过、变异实际命中目标实现、对应行为断言失败。改写过的候选须还原复验，隔离变异可复用未变候选的正例。只改测试、编译错误或超时都不算。授权变异遵循[授权边界验收](#授权边界验收)。
 2. **产品实际使用了这条路径吗？** 从受影响的实现追到业务入口和实际消费者，核对调用条件、参数和结果。文件边界和符号导出都不能证明调用成立。
 
 验证异步操作时，分开检查请求、完成回执和实际效果。例如，收到同一阅读窗口的释放回执后，再用原游标验证窗口已失效。延迟回执时仍应通过，漏掉释放或返回错误窗口时必须失败。
@@ -380,11 +385,20 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 删除同样以真实调用链为依据。删除死 props 或分支，依据是真实生产调用链与生成路径，不是文件行数；只向废弃入口喂数据的测试不能代表现有产品消费，组件变薄时仍保留实际的当前、历史、退休与无数据路径。删除任何现有保护前，须能在它所在的共同边界解释它防住的原反例；解释不出就不能删。
 
-一个用例只证一件事。把多个各自启动子进程的场景串进同一个 `it`，耗时会叠加到逼近默认超时（并发运行时最先失败的就是它），失败时也指不出是哪个场景，后面的场景还会被前面的失败挡住、从不执行。安全性质逐操作各立用例，并断言注入钩子确实被消费：钩子没触发的绿是假绿。测试按执行时间和变更范围设计：小改动优先定向、并发地验证，只有跨边界的变化才触发更宽的回归。
+独立启动子进程的场景分开验证，依赖同一前置状态的连续流程保留。安全性质逐操作验证，断言故障注入确实生效。按影响选定向回归，跨边界时扩展。能隔离才并发，需串行的场景沿用原约束。
 
 新增或修改公共能力时，接口影响判断、原业务 owner 到 RPC／CLI 的真实接线及完成边界按[公共能力贡献约定](../guides/public-capability-contributions.md#同一任务交付和验收)核对；本节继续持有变异与调用者证明的方法，不另维护方法或命令全集。
 
-**评审严重度**只给评审意见和失败的检查定级，级别决定它挡住什么。事故复盘的定性另用[事故等级](../guides/incident-writing.md#1-定性--事故等级)，[AGENTS](../../AGENTS.md#目标与优先级) 中的 P0／P00 是产品优先级；三者名称相近，含义不互相换算。评审严重度的 P0 是数据、身份或 Session 丢失，安全缺口，或正常使用中拿走健康能力；P1 是真实路径上用户可见的缺陷或合同违背；P2 是有明确代价但影响有界的缺陷、边界情况或维护漂移；P3 是细小体验或措辞。P0、P1 阻止该 Task 判 done、合入和发布，修完并重新验证后才能继续。P2、P3 不阻止合入或发布：随 Task 记成具名残留，写明影响和下一步，归入后续 Task 或下一轮评审。级别按实际影响定，不按发现的位置或修起来难不难定；修复本身引入的问题照它造成的影响定级。不能把 P2、P3 提成门禁来换取保险，也不能把 P0、P1 降级来换取通过。
+**评审严重度**按实际影响决定，包括修复引入的问题。与[事故等级](../guides/incident-writing.md#1-定性--事故等级)、[产品优先级](../../AGENTS.md#目标与优先级)分别判断。不得按位置、修复难度或为取得通过改级。
+
+| 级别 | 影响 | 处理 |
+| --- | --- | --- |
+| P0 | 丢失数据、身份或 Session，安全缺口，正常使用中拿走健康能力 | 阻止该 Task 完成、合入与发布，修复后重验 |
+| P1 | 真实路径的可见缺陷或违约 | 同 P0 |
+| P2 | 代价明确且影响有界的缺陷、边界情况或维护漂移 | 记录问题、影响与下一步，交后续 Task 或评审，不阻止合入与发布 |
+| P3 | 轻微体验或措辞问题 | 同 P2 |
+
+问题分级不能豁免既定验收。必需检查失败、缺证据或未获必需的独立批准时，保留未完成项。怀疑失败与本任务无关时，先核对已有证据。在授权且能隔离时，用相同条件比较基线和交付候选的失败点，记录归属与影响。继续独立工作，不跳过检查或把失败记为通过。
 
 限制类改动按 [RED-LINES《时限与容量必须守真实边界》](../../RED-LINES.md#时限与容量必须守真实边界)验证依据与影响范围。测试从正常业务规模和保护的不变量选择输入，分别证明正常使用、真实越界或故障、其他健康能力以及原身份恢复；覆盖触发后的重试、取消和回执未知时，不能重新种入数据或换身份代签恢复。仅导入实现常量再断言第 `N + 1` 项拒绝，或把常量改大后测试仍绿，只能证明实现遵循自己的选择，不能证明该限制合理。拒绝分支的变异与资源成本检查仍保留，但不代替这些行为证据；按本次受影响的 owner 和消费者选场景，不增加全仓扫描或无关验收。
 

@@ -11,17 +11,21 @@ pnpm --filter @agentmux/desktop capture:visual --composer-delivery-owning
 pnpm --filter @agentmux/desktop capture:visual --mailbox-layout-owning
 ```
 
-以上命令打印本次 `receipt.json` 与 `review.md` 路径。`review.md` 列出场景、截图与私有编译身份；逐张打开 PNG 看完整画面。命令只采集，JSON 明确 `captureOnly: true`、`aestheticReview: not-performed`；它不打包、不安装、不修改产品源码或操作用户 Session/Run。preview API 的真实 Renderer 证据不证明真实 CLI、Native 或整个产品。采图失败如实记录并修复采集步骤，不关闭健康 Agent。
+两条命令打印 `receipt.json` 与 `review.md` 路径。核对本次构建、场景、操作与私有变异的实际回执。它们在 preview API 上使用真实 Renderer，不能证明真实 CLI、Native 或整个产品。不会打包、安装、改写产品源码或操作用户 Session/Run。采集失败时修复采集步骤，保留健康 Agent。
+
+`captureOnly: true`、`aestheticReview: not-performed` 表示审美尚未评审。交互断言和变异结果可为对应行为供证，仍须逐张打开 `review.md` 所列完整 PNG。
 
 手机 Web 端使用[独立采图入口](#手机-web-client-采图)。其他界面需覆盖的场景见[各表面的场景要求](#各表面的场景要求)。
 
 ## 独立评审与复拍
 
-可以向独立 Agent 发送以下请求。
+独立评审者核对本轮截图与候选，按场景给出以下证据。
 
-> 请先读两份设计 SSOT 的有关约束，再逐张实际打开本轮 review.md 所列完整截图。结合实际场景与操作顺序，判断任务主次、紧凑、对齐、留白、信息可读性和控件清晰性。写一份短评审：实际看过哪些图、具体位置有什么观感、是否需要修改以及建议。明确未知和未确认范围；不要以像素距离、差异分数、CSS 在场或固定评分替代判断。未看见截图时不能签通过。
+- 实际看过哪些图，操作后能看到什么，哪里看不清或状态缺失。
+- 对照行为与呈现要求，指出任务主次、紧凑、对齐、留白、可读性与控件辨识上的具体问题及影响。
+- 明确是否满意并批准交付。区分必须修正的问题与不影响批准的建议。缺图、证据不足或未获明确批准时，不能用测试、评分或问题级别替代判断。
 
-评审者直接使用已有图像观察能力，短报告链接本轮截图和采集结果。发现问题后实施修正并复采同一场景；旧图与旧意见保留。后续界面复用其已有真实 probe，并在各自 fixture 目录放场景说明，引用当前需求 SSOT、记录实际操作与模拟边界；SSOT 变化后由 Agent 检查场景对应性。不增加中心注册表或评分框架。
+必须修正时保留原图与意见，修正后按同一场景复拍、复审。沿用产品已有 probe 与 fixture，对照当前需求核实实际操作与模拟边界。
 
 ## 交付前核对
 
