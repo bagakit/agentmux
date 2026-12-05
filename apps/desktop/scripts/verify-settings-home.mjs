@@ -277,8 +277,12 @@ try {
     assert.equal(capture.exitCode,0,render.failure?.message)
     assert.equal(render.passed,true,render.failure?.message)
     if (domains) {
-      assert.equal(render.frames.length,16 + render.catalog.length, 'Full domain navigation review')
-      for (const { id } of render.catalog) assert.ok(render.frames.some(frame => frame.file === `${id}.png` && frame.page === id), 'Missing original editor: ' + id)
+      assert.equal(render.frames.length,26 + 2 * render.catalog.length, 'Full domain navigation review')
+      for (const { id } of render.catalog) {
+        for (const [prefix, theme] of [['', 'dark'], ['compact-', 'light']]) {
+          assert.ok(render.frames.some(frame => frame.file === `${prefix}${id}.png` && frame.page === id && frame.theme === theme), 'Missing original editor: ' + prefix + id)
+        }
+      }
     } else {
       assert.ok(render.catalog.length>0)
       assert.ok(render.scope.resolved.length > 0)

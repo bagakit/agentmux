@@ -269,7 +269,10 @@ app.whenReady().then(async () => {
       await click(node(`nav[aria-label="Settings sections"] [data-settings-target="${id}"]`))
     }
     await until(id === 'overview' ? '!!document.querySelector("[data-settings-overview]")' : `!!document.querySelector('[data-settings-pane="${id}"]:not([hidden])')`)
-    assert.equal(await title(),id==='agents'?'Executors':entry.title,'The original navigation reaches its original editor')
+    if (id === 'browser-profiles' && await read(`innerWidth <= 560 && !!document.querySelector('[aria-label="Back to All Profiles"]')`)) {
+      assert.equal(await title(), 'Default', 'The original selected Profile supplies the detail heading')
+      assert.equal(await read(`${node('.settings-section-picker')}.textContent`), entry.title)
+    } else assert.equal(await title(),id==='agents'?'Executors':entry.title,'The original navigation reaches its original editor')
   }
   const providerScroll = async () => {
     await nav('agents')
@@ -634,13 +637,15 @@ app.whenReady().then(async () => {
       await theme('dark'); await resize(1440,940)
 
     } else if (id==='browser') {
-      const automation = pane+' .browser-automation-toggle input', memory = pane+' .browser-resources__policy input'
-      const original = await read(`({automation:${node(automation)}.checked,memory:${node(memory)}.checked,summary:${node(pane+' [data-settings-field="agent-automation"] header')}.textContent})`)
+      const automation = pane+' [data-settings-field="agent-automation"] input', memory = pane+' [data-settings-field="automatic-memory-release"] input'
+      const saved = `${node(automation)}.closest('section').querySelector('header small').textContent.match(/Saved: (On|Off)/)[0]`
+      const original = await read(`({automation:${node(automation)}.checked,memory:${node(memory)}.checked,summary:${saved}})`)
       await choose(automation); await choose(memory)
       await nav('overview'); await nav(id)
       assert.equal(await read(`${node(automation)}.checked`),!original.automation)
       assert.equal(await read(`${node(memory)}.checked`),!original.memory)
-      assert.equal(await read(`${node(pane+' [data-settings-field="agent-automation"] header')}.textContent`),original.summary)
+      assert.equal(await read(saved),original.summary)
+      await click(node(pane+' [data-settings-jump="browser-resources"]'))
       await fill(pane+' [aria-label="Find Browser resources"]','review')
       await selectValue(pane+' [aria-label="Browser resource state"]','unknown')
       await capture('browser-local-drafts',id,'dark','independent drafts and resource filter')
@@ -1035,7 +1040,7 @@ app.whenReady().then(async () => {
       await click(node('[data-settings-domain-toggle="Attention Operations"]'))
       assert.equal(await read(`${node('nav [data-settings-target="notes"]')}.checkVisibility()`), false)
       await click(node('[data-settings-domain-toggle="Attention Operations"]'))
-      for (const { id } of catalog) {
+      const editor = async id => {
         await nav(id)
         const pane = `[data-settings-pane="${id}"]:not([hidden])`
         await until(`!${node(pane + ' [data-settings-editor-state]')}`, id + ' finished loading')
@@ -1043,7 +1048,39 @@ app.whenReady().then(async () => {
           const page = id === 'hosts' ? 'mesh' : 'node'
           await until(`${node(pane + ' [data-cluster-page="' + page + '"]')}?.checkVisibility()`, page + ' editor visible')
         }
+        await read(`${node(pane)}.scrollTop = 0`)
+        return pane
+      }
+      const checkLinks = async (id, pane, color) => {
+        if (id === 'a2a') {
+          const disclosure = node(pane + ' details.settings-disclosure summary')
+          await click(disclosure)
+          await until(`${node(pane + ' [data-settings-field="h2a"]')}.checkVisibility()`)
+          await hit(node(pane + ' [data-settings-field="h2a"]'))
+          await capture('a2a-guide-' + color, id, color, 'Delivery guide')
+          await click(disclosure)
+        }
+        if (id !== 'capsule' && id !== 'browser') return
+        const fields = id === 'capsule' ? ['capsule-service','capsule-runtime','capsule-pages'] : ['agent-automation','default-browser','browser-resources']
+        const heading = await title()
+        for (const field of fields) {
+          await click(node(pane + ' [data-settings-jump="' + field + '"]'))
+          await until(`document.activeElement.closest('[data-settings-field]')?.dataset.settingsField === "${field}"`, field + ' focused')
+          assert.equal(await title(), heading)
+          assert.equal(await read(`${node(pane + ' [data-settings-field="' + field + '"]')}.checkVisibility()`), true)
+          if (field === 'agent-automation') {
+            const toggle = node(pane + ' [data-settings-field="agent-automation"]')
+            assert.ok(await read(`${toggle}.closest('section').querySelector('header').getBoundingClientRect().top >= ${node(pane)}.getBoundingClientRect().top`), 'Browser Use includes saved state above the focused control')
+            assert.equal(await read(`getComputedStyle(${toggle}).outlineStyle`), 'solid')
+          }
+          if (field === 'capsule-pages' || field === 'agent-automation' || field === 'browser-resources')
+            await capture('jump-' + field + '-' + color, id, color, field)
+        }
+      }
+      for (const { id } of catalog) {
+        const pane = await editor(id)
         await capture(id, id, 'dark')
+        await checkLinks(id,pane,'dark')
         if (id === 'notes') {
           assert.equal(await title(), 'Recall')
           await fill('[aria-label="Search settings"]','知识卡')
@@ -1076,6 +1113,21 @@ app.whenReady().then(async () => {
       await read(`${recall}.scrollIntoView({block:'center'})`)
       await capture('recall-picker','notes','light','Menu')
       await click(recall)
+      for (const { id } of catalog) {
+        const pane = await editor(id)
+        if (id === 'toolkit') {
+          const example = node(pane + ' [data-tool-starting-point="workspace-snapshot"]')
+          assert.ok(await read(`${example}?.checkVisibility()`), 'Workspace snapshot remains available in the compact library')
+          assert.equal(await read(`document.querySelectorAll('${pane} [data-tool-starting-point]').length`), 1)
+        }
+        await capture('compact-' + id,id,'light')
+        if (id === 'notes' || id === 'toolkit') {
+          const target = id === 'notes' ? '[data-settings-field="notes-recovery-roots"]' : '[data-tool-starting-point]'
+          await hit(node(pane + ' ' + target))
+          await capture('compact-detail-' + id,id,'light',target)
+        }
+        await checkLinks(id,pane,'light')
+      }
       await resize(320,700)
       await nav('overview')
       await checkCompact()

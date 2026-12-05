@@ -7,7 +7,7 @@ import { desktopRequire, root } from './fixtures/settings-resource-library/envir
 
 const cache = await mkdtemp(join(tmpdir(), 'amux-domains-'))
 try {
-  for (const mode of ['original', 'domain', 'browserDomain', 'recallGuide']) {
+  for (const mode of ['original', 'domain', 'browserDomain', 'recallGuide', 'sectionJump']) {
     const evidence = join(cache, mode)
     await mkdir(evidence)
     const log = []
@@ -15,6 +15,7 @@ try {
     if (mode === 'domain') args.push('apps/desktop/test/settings-home.test.tsx', '-t', 'six domains keep')
     if (mode === 'browserDomain') args.push('apps/desktop/test/settings-home.test.tsx', '-t', 'collapses whole domains')
     if (mode === 'recallGuide') args.push('apps/desktop/test/settings-work-groups.test.tsx', '-t', 'Recall guide links')
+    if (mode === 'sectionJump') args.push('apps/desktop/test/settings-interface-search.test.tsx', '-t', 'Capsule navigation')
     const run = await runProbeProcess(process.execPath, args, {
       cwd: root, timeoutMs: 420000,
       env: { ...process.env, TMPDIR: evidence, TMP: evidence, TEMP: evidence, AGENTMUX_SETTINGS_HOME_EVIDENCE: evidence,
@@ -34,6 +35,7 @@ try {
       const failure = {
         domain: /AssertionError: six domain landmarks/u,
         browserDomain: /AssertionError: Browser belongs to Infra/u,
+        sectionJump: /AssertionError: Local jump focuses the requested field/u,
         recallGuide: /AssertionError: Recall guides stay out of navigation/u,
       }
       assert.match(output, failure[mode])
