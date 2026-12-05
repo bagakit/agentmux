@@ -1,3 +1,5 @@
+import { assertGoalDecisionNotices, parseGoalDecisionAction, parseGoalDecisionRequests, latestGoalDecisionFacts, type GoalDecisionAction } from './goal-decision.js'
+import { applyGoalDecision, decisionNoticeTarget, invalidateGoalDecision } from './goal-decision-owner.js'
 import { isDeepStrictEqual } from 'node:util'
 import { parseDemandAgentReference, parseDemandAgentReferences, demandAgentReferenceKey, mergeDemandAgentReferences, type DemandAgentReference } from './agent-reference.js'
 import { currentGoalCloseoutInput, discussionInputBinding, nextGoalCloseoutWorkRound, parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, revokeGoalCloseoutInput, type DemandDiscussionInput, type DemandDiscussionIntent, type DiscussionInputBinding } from './discussion.js'
@@ -78,6 +80,7 @@ type DemandSnapshotRead = {
   snapshot: DemandStoreSnapshot
   demandsById: ReadonlyMap<string, Demand>
   namesById: ReadonlyMap<string, DemandNameChangeRecord>
+  latestDecisions: ReadonlyMap<string, ReturnType<typeof latestGoalDecisionFacts>>
 }
 
 function snapshotFileIdentity(stat: BigIntStats): string {
@@ -225,6 +228,7 @@ function parseDemand(value: unknown, label: string): Demand {
     'plan',
     'activities',
     'decisions',
+    'decisionRequests',
     'alignment',
     'grounding',
     'acceptedGroundingSource',
@@ -234,7 +238,7 @@ function parseDemand(value: unknown, label: string): Demand {
     'cancelledAt',
     'createdAt',
     'updatedAt',
-  ], label, ['tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'acceptedGroundingSource', 'acceptedResults', 'closures', 'workRound', 'cancelledAt', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
+  ], label, ['decisionRequests', 'tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'acceptedGroundingSource', 'acceptedResults', 'closures', 'workRound', 'cancelledAt', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
   if (!isDemandStatus(record.status)) throw new Error(`${label}.status is invalid`)
   if (!isDemandPriority(record.priority)) throw new Error(`${label}.priority is invalid`)
   if (!Array.isArray(record.activities)) throw new Error(`${label}.activities must be an array`)
@@ -257,7 +261,7 @@ function parseDemand(value: unknown, label: string): Demand {
   if (creationOrigin?.requesterParticipationId && !participations.some(item => item.id === creationOrigin.requesterParticipationId)) throw new Error(`${label} references an absent original requester`)
   const id = nonEmptyString(record.id, `${label}.id`)
   const delegations = record.delegations === undefined ? undefined : parseDemandDelegations(record.delegations)
-  return {
+  const demand: Demand = {
     id,
     title: nonEmptyString(record.title, `${label}.title`),
     description: typeof record.description === 'string' ? record.description : (() => { throw new Error(`${label}.description must be a string`) })(),
@@ -282,6 +286,7 @@ function parseDemand(value: unknown, label: string): Demand {
     ...(record.patrols === undefined ? {} : { patrols: parseDemandPatrols(record.patrols) }),
     ...(record.plan === undefined ? {} : { plan: parseGoalPlan(record.plan, { goalId: id, delegations: delegations ?? [] }) }),
     activities,
+    ...(record.decisionRequests === undefined ? {} : { decisionRequests: parseGoalDecisionRequests(record.decisionRequests) }),
     decisions: record.decisions.map((entry, index) => parseDecision(entry, `${label}.decisions[${index}]`)),
     ...(record.alignment === undefined ? {} : { alignment: parseAlignment(record.alignment) }),
     ...(record.grounding === undefined ? {} : { grounding: parseGrounding(record.grounding) }),
@@ -293,6 +298,8 @@ function parseDemand(value: unknown, label: string): Demand {
     createdAt: timestamp(record.createdAt, `${label}.createdAt`),
     updatedAt: timestamp(record.updatedAt, `${label}.updatedAt`),
   }
+  assertGoalDecisionNotices(demand)
+  return demand
 }
 
 function replaceGoalGrounding(goal: Demand, next: NonNullable<Demand['grounding']>) {
@@ -482,14 +489,17 @@ export class DemandStore {
   }
 
   private indexSnapshot(snapshot: DemandStoreSnapshot, identity: string | null): DemandSnapshotRead {
-    return { identity, snapshot, demandsById: new Map(snapshot.demands.map(demand => [demand.id, demand])),
+    // Filter historic decision notices once per confirmed file, never on each warm list read.
+    const latestDecisions = new Map<string, ReturnType<typeof latestGoalDecisionFacts>>()
+    for (const goal of snapshot.demands) if (goal.decisionRequests) latestDecisions.set(goal.id, latestGoalDecisionFacts(goal))
+    return { identity, snapshot, latestDecisions, demandsById: new Map(snapshot.demands.map(demand => [demand.id, demand])),
       namesById: new Map(snapshot.nameHistory.map(change => [change.id, change])) }
   }
 
   async list(options?: { activity?: 'latest' }): Promise<Demand[]> {
     if (options?.activity === 'latest') {
-      const { snapshot, namesById } = await this.readConfirmedSnapshot()
-      return snapshot.demands.map(demand => projectLatestDemand(demand, namesById))
+      const read = await this.readConfirmedSnapshot()
+      return read.snapshot.demands.map(demand => projectLatestDemand(demand, read))
     }
     return (await this.snapshot()).demands
   }
@@ -502,7 +512,7 @@ export class DemandStore {
   async get(id: string, options?: { activity?: 'latest' }): Promise<Demand | null> {
     const read = await this.readConfirmedSnapshot(), demand = read.demandsById.get(id)
     if (!demand) return null
-    if (options?.activity === 'latest') return projectLatestDemand(demand, read.namesById)
+    if (options?.activity === 'latest') return projectLatestDemand(demand, read)
     const { activities, ...content } = demand
     return { ...clone(content), activities: projectActivities(activities, read.namesById) }
   }
@@ -695,8 +705,26 @@ export class DemandStore {
     goal.updatedAt = Math.max(now, goal.updatedAt + 1)
   }
 
+  /** Resolve the authenticated action against the latest original work under the writer lock. */
+  async decideGoal(id: string, operationId: string, input: GoalDecisionAction, author: DemandAlignmentConfirmer, expectedUpdatedAt: number): Promise<DemandReceipt> {
+    const valid = (value: unknown) => typeof value === 'string' && value.trim() && !value.includes('\0')
+    if (!valid(operationId) || !valid(author?.id) || (author.kind === 'agent'
+      ? !valid(author.hostId) || !valid(author.runtimeId) : author.kind !== 'user' && author.kind !== 'device'))
+      this.rejectDelegation('A Goal decision needs its original operation ID and authenticated author.')
+    const actor: DemandAlignmentConfirmer = author.kind === 'agent'
+      ? { kind: author.kind, id: author.id, hostId: author.hostId, runtimeId: author.runtimeId }
+      : { kind: author.kind, id: author.id }
+    let action: GoalDecisionAction
+    try { action = parseGoalDecisionAction(input) }
+    catch (error) { this.rejectDelegation(error instanceof Error ? error.message : String(error)) }
+    return this.mutate('decision', snapshot => applyGoalDecision(snapshot.demands, findDemand(snapshot, id, this.storePath),
+      operationId, action, actor, expectedUpdatedAt, message => this.rejectDelegation(message)), undefined, operationId)
+  }
+
   /** Main freezes the original Goal/manager/input before any native attempt. */
   async preparePatrol(id: string, input: DemandPatrolPreparation): Promise<DemandReceipt> {
+    if (input.purpose !== undefined && input.purpose !== 'plan' && input.purpose !== 'advance')
+      this.rejectDelegation('Only an authenticated Goal confirmation or decision can record its notice.')
     return this.mutate('patrol.prepare', snapshot => {
       const goal = findDemand(snapshot, id, this.storePath)
       const { expectedSupervisor, assignAtUpdatedAt, coalesceWith, attempt, ...request } = input
@@ -752,6 +780,7 @@ export class DemandStore {
     return this.mutate('patrol.attempt', snapshot => {
       const goal = findDemand(snapshot, id, this.storePath), patrol = goal.patrols?.find(p => p.operationId === patrolId), attempt = patrol?.attempts.at(-1)
       if (!patrol || !attempt || attempt.operationId !== inputOperationId || attempt.supersededAt || patrol.report ||
+        patrol.purpose === 'decision' && !decisionNoticeTarget(goal, patrol, attempt.target) ||
         (patrol.purpose === 'advance' ? !goalAdvanceIsCurrent(goalAdvancement(goal), patrol, attempt.target)
           : demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope) || goal.supervisorSessionId !== attempt.target.agentSessionId)
         this.rejectDelegation('The original patrol admission was superseded; its native input was not replaced.')
@@ -779,6 +808,7 @@ export class DemandStore {
       }
       const old = patrol.attempts.at(-1)
       if (patrol.purpose === 'advance' || patrol.report || patrol.attempts.some(a => a.attemptedAt) || (old?.operationId ?? null) !== oldInputOperationId || old?.supersededAt ||
+        patrol.purpose === 'decision' && (next.attemptedAt !== undefined || next.supersededAt !== undefined || !decisionNoticeTarget(goal, patrol, next.target)) ||
         patrol.supervisorAgentSessionId !== next.target.agentSessionId || goal.supervisorSessionId !== next.target.agentSessionId || demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope)
         this.rejectDelegation('The old request changed or may have attempted input. Keep its exact receipt; no new attempt is admitted.')
       if (old) old.supersededAt = next.preparedAt
@@ -794,7 +824,7 @@ export class DemandStore {
     return this.mutate('patrol.report', snapshot => {
       const goal = findDemand(snapshot, id, this.storePath), patrol = goal.patrols?.find(p => p.operationId === patrolId)
       if (patrol?.purpose === 'plan') this.rejectDelegation('A planning request is completed by saving a Goal plan, not by an inspection report. Read goal plan and goal plan revise.')
-      if (patrol?.purpose === 'confirmation') this.rejectDelegation('A confirmation notice is only an input request. Continue the original Goal and use its normal reporting path.')
+      if (patrol?.purpose === 'decision' || patrol?.purpose === 'confirmation') this.rejectDelegation('A Goal notice is only an input request. Continue the original Goal and use its normal reporting path.')
       if (patrol?.purpose === 'advance') this.rejectDelegation('An advancement reminder retains its input receipt. Record work, waiting or review against the original Ticket.')
       if (!patrol || patrol.supervisorAgentSessionId !== author.agentSessionId) this.rejectDelegation('Only the original PMO can return this retained inspection.')
       const duplicate = snapshot.demands.flatMap(g => g.patrols ?? []).find(p => p.report?.operationId === report.operationId)
@@ -2137,6 +2167,7 @@ export class DemandStore {
             createdAt: nameChange.settledAt, actorId: context!.actor.verified ? context!.actor.id : null, nameChangeId: nameChange.id })
           demand.updatedAt = Math.max(snapshot.updatedAt, original!.updatedAt + 1, demand.updatedAt)
         }
+        if (demand.decisionRequests?.length) invalidateGoalDecision(demand, prior.snapshot.demands.find(item => item.id === demand.id))
         try { await this.writeSnapshot(snapshot) } catch (error) {
           if (!nameChange || !(error instanceof SnapshotWriteError)) throw error
           const applied = error.replacementApplied
@@ -2301,8 +2332,11 @@ function projectActivities(activities: readonly DemandActivity[], names: Readonl
     ...(activity.nameChangeId === undefined ? {} : { nameChange: clone(names.get(activity.nameChangeId)!) }) }))
 }
 
-function projectLatestDemand({ activities, decisions, ...fields }: Demand, names: ReadonlyMap<string, DemandNameChangeRecord>): Demand {
-  return { ...clone(fields), activities: projectActivities(activities.slice(-1), names), decisions: clone(decisions.slice(-1)) }
+function projectLatestDemand(demand: Demand, read: DemandSnapshotRead): Demand {
+  const { activities, decisions, ...fields } = demand
+  const latest = read.latestDecisions.get(demand.id)
+  return { ...clone(latest ? { ...fields, ...latest } : fields),
+    activities: projectActivities(activities.slice(-1), read.namesById), decisions: clone(decisions.slice(-1)) }
 }
 
 function projectNameHistory(snapshot: DemandStoreSnapshot): DemandStoreSnapshot {
@@ -2350,6 +2384,7 @@ async function enqueue<T>(root: string, fn: () => Promise<T>): Promise<T> {
 }
 
 function rejectProvenanceInput(value: object): void {
+  if (Object.hasOwn(value, 'decisionRequests')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Use the authenticated Goal decision operation.')
   if (['closures', 'workRound', 'cancelledAt'].some(key => Object.hasOwn(value, key))) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Record closure through the authenticated Goal close operation.')
   if (Object.hasOwn(value, 'progressUpdates') || Object.hasOwn(value, 'patrols')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the original responsibility owner records progress and inspection facts')
   if (Object.hasOwn(value, 'delegations')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the actual delegation owner can prepare, link, report or collect original business work.')

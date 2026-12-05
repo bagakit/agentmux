@@ -1,3 +1,4 @@
+import { pendingGoalDecision } from './goal-decision.js'
 import { demandAgentReferenceKey, type DemandAgentReference, type DemandSpaceMemberReference } from './agent-reference.js'
 import { qualifiedDemandDispatch } from './dispatch.js'
 export * from './agent-reference.js'
@@ -67,11 +68,11 @@ export type GoalRelationRoleKind = 'assignee' | 'supervisor' | 'related' | 'crea
   | 'execution' | 'continuation' | 'delegation-owner' | 'delegation-worker' | 'execution-progress' | 'execution-handoff'
 export type GoalRelationRole = {
   kind: GoalRelationRoleKind
-  source: { kind: 'assignment' | 'participation' | 'dispatch' | 'dispatch-attention' | 'delegation' | 'delegation-attention' | 'progress'; id: string }
+  source: { kind: 'assignment' | 'participation' | 'dispatch' | 'dispatch-attention' | 'delegation' | 'delegation-attention' | 'progress' | 'decision'; id: string }
 }
 export type GoalRelation = { goalId: string; title: string; status: DemandStatus; roles: readonly GoalRelationRole[] }
 export type GoalRelationSource = Pick<Demand, 'id' | 'title' | 'status'> & Partial<Pick<Demand,
-  'sessionIds' | 'assigneeSessionIds' | 'supervisorSessionId' | 'participations' | 'dispatches' | 'delegations' | 'progressUpdates'>>
+  'sessionIds' | 'assigneeSessionIds' | 'supervisorSessionId' | 'participations' | 'dispatches' | 'delegations' | 'progressUpdates' | 'decisionRequests'>>
 export type DemandRelations = {
   /** Source-qualified original relationship; never decoded as a Host-qualified identity. */
   sourceQualified: ReadonlyMap<string, { reference: DemandSpaceMemberReference; relations: readonly GoalRelation[] }>
@@ -107,6 +108,8 @@ export function projectDemandRelations(goals: Iterable<GoalRelationSource>): Dem
     for (const sid of goal.sessionIds ?? []) bare(sid, 'related', 'sessionIds')
     for (const sid of goal.assigneeSessionIds ?? []) bare(sid, 'assignee', 'assigneeSessionIds')
     if (goal.supervisorSessionId) bare(goal.supervisorSessionId, 'supervisor', 'supervisorSessionId')
+    const decision = pendingGoalDecision(goal)
+    if (decision) exact(decision.askedBy.hostId, decision.askedBy.agentSessionId, 'supervisor', { kind: 'decision', id: decision.id })
     for (const item of goal.participations ?? []) exact(item.hostId, item.agentSessionId, item.kind, { kind: 'participation', id: item.id })
     for (const item of goal.dispatches ?? []) {
       if (qualifiedDemandDispatch(item)) member(item.target, 'execution', { kind: 'dispatch', id: item.operationId })

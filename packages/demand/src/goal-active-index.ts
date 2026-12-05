@@ -8,7 +8,7 @@ import { goalTicketStep, type GoalTicketStep } from './goal-patrol.js'
 import { currentGoalWorkStatus, latestDemandProgress } from './responsibility.js'
 import { currentGoalGrounding, goalScopeReview, goalPlanNeedsResult } from './goal-grounding.js'
 import { goalCloseoutHandoff } from './discussion.js'
-import { goalPlanReviewState } from './goals.js'
+import { goalPlanReviewState, pendingGoalDecision } from './goals.js'
 
 export type GoalActiveNode = {
   nodeId: string
@@ -24,7 +24,7 @@ export type GoalActiveNode = {
 export type GoalActivePlan = Pick<Demand, 'title' | 'projectId' | 'projectName'> & {
   done: number
   total: number
-  resultState?: Exclude<ReturnType<typeof goalPlanReviewState>, 'accepted' | undefined> | 'mote-verifying' | 'handoff-unconfirmed'
+  resultState?: Exclude<ReturnType<typeof goalPlanReviewState>, 'accepted' | undefined> | 'mote-verifying' | 'handoff-unconfirmed' | 'awaiting-decision'
   role?: GoalPlanWorkRole
   goalId: string
   goalUpdatedAt: number
@@ -55,7 +55,8 @@ function activePlan(goal: Demand): GoalActivePlan | null {
     const review = goalPlanReviewState('in_review', goal.alignment, result)
     const handoff = review === 'awaiting-acceptance' && !result?.checks.some(check => check.outcome === 'gap')
       ? goalCloseoutHandoff(goal) : undefined
-    if (handoff) resultState = handoff.delivery === 'confirmed' ? 'mote-verifying' : 'handoff-unconfirmed'
+    if (review !== 'accepted' && pendingGoalDecision(goal)) resultState = 'awaiting-decision'
+    else if (handoff) resultState = handoff.delivery === 'confirmed' ? 'mote-verifying' : 'handoff-unconfirmed'
     else if (review !== 'accepted') resultState = review
   }
   if (!nodes.length && !resultState) return null
@@ -64,7 +65,7 @@ function activePlan(goal: Demand): GoalActivePlan | null {
 }
 
 // The cache is disposable. A stale shape takes the existing index repair path, never a change to a Goal.
-const projectionKey = (generation: string) => 'ticket-scope-review:' + generation
+const projectionKey = (generation: string) => 'ticket-review-decision:' + generation
 
 /** Only a projection of the original snapshot. A generation is published in the same transaction as its rows. */
 export class GoalActiveIndex {

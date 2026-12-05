@@ -1,6 +1,6 @@
 import { goalScopeReview } from './goal-grounding.js'
 import type { Demand, DemandStatus } from './demand-types.js'
-import { alignmentConfirmationIssue, parseAlignment, parseGroundingProposal, type DemandAlignment, type DemandGroundingProposal } from './goals.js'
+import { pendingGoalDecision, alignmentConfirmationIssue, parseAlignment, parseGroundingProposal, type DemandAlignment, type DemandGroundingProposal } from './goals.js'
 import { delegationWorkerHostId, goalAllowsDelegation } from './delegations.js'
 import { projectGoalPlan, type GoalPlanExecutor, type GoalPlanNodeProjection, type GoalPlanUnknownReason } from './goal-plan.js'
 import { demandExecutionReferences, parseDemandExecutionReference, parseDemandProgressInput, sameDemandExecution,
@@ -11,7 +11,7 @@ export type DemandPatrolBinding = Pick<DemandPatrolTarget, 'agentSessionId' | 'h
 export const matchesDemandPatrolBinding = (target: DemandPatrolTarget | undefined, expected: DemandPatrolBinding): boolean =>
   target?.hostId === expected.hostId && target.agentSessionId === expected.agentSessionId && target.runId === expected.runId
 export type GoalConfirmationRecipient = Pick<DemandPatrolTarget, 'agentSessionId' | 'hostId'>
-type DemandPatrolPurpose = 'plan' | 'confirmation' | 'advance'
+type DemandPatrolPurpose = 'plan' | 'confirmation' | 'advance' | 'decision'
 export type DemandPatrolAttempt = { operationId: string; actionOperationId: string; intentId: string; target: DemandPatrolTarget; agentMuxNote: string;
   preparedAt: number; attemptedAt?: number; supersededAt?: number; inputEpoch?: string }
 export type DemandPatrolReportInput = { operationId: string; summary: string; grounding?: DemandGroundingProposal;
@@ -79,20 +79,20 @@ export function parseDemandPatrols(value: unknown): DemandPatrol[] {
   return value.map(value => {
     const p = obj(value, ['purpose', 'planRevision', 'recipientHostId', 'requestOperationIds', 'operationId', 'expectedScope', 'executions', 'alignment', 'supervisorAgentSessionId', 'context', 'requestedBy', 'requestedAt', 'attempts', 'report'])
     if (!Array.isArray(p.executions) || !Array.isArray(p.attempts)) throw new Error('Patrol requires its frozen executions and input attempts')
-    if (p.purpose !== undefined && p.purpose !== 'plan' && p.purpose !== 'confirmation' && p.purpose !== 'advance' || p.planRevision !== undefined && (!Number.isSafeInteger(p.planRevision) || Number(p.planRevision) < 0 || p.purpose !== 'plan')) throw new Error('Goal request purpose or plan revision is invalid')
+    if (p.purpose !== undefined && p.purpose !== 'plan' && p.purpose !== 'confirmation' && p.purpose !== 'advance' && p.purpose !== 'decision' || p.planRevision !== undefined && (!Number.isSafeInteger(p.planRevision) || Number(p.planRevision) < 0 || p.purpose !== 'plan')) throw new Error('Goal request purpose or plan revision is invalid')
     if (p.purpose === 'plan' && (p.planRevision === undefined || p.report !== undefined || p.executions.length)) throw new Error('Planning retains its original plan revision and has no inspection executions or report')
     const alignment = p.alignment === undefined ? undefined : parseAlignment(p.alignment)
     const supervisor = p.supervisorAgentSessionId === null ? null : text(p.supervisorAgentSessionId)
-    const recipientHostId = p.purpose === 'confirmation' || p.purpose === 'advance' ? text(p.recipientHostId) : undefined
-    if (recipientHostId ? !supervisor || !alignment?.confirmedAt || p.report !== undefined || p.executions.length
-      : p.recipientHostId !== undefined) throw new Error('Goal confirmation notice requires its confirmed revision and original recipient')
+    const recipientHostId = p.purpose === 'confirmation' || p.purpose === 'advance' || p.purpose === 'decision' ? text(p.recipientHostId) : undefined
+    if (recipientHostId ? !supervisor || (p.purpose === 'decision' ? !!alignment : !alignment?.confirmedAt) || p.report !== undefined || p.executions.length
+      : p.recipientHostId !== undefined) throw new Error('The Goal notice requires its original recipient and the correct scope for its purpose')
     const requestOperationIds = p.requestOperationIds === undefined ? undefined : (() => {
-      if (!Array.isArray(p.requestOperationIds) || p.purpose === 'confirmation' || p.purpose === 'advance') throw new Error('Patrol request aliases must be original operation IDs')
+      if (!Array.isArray(p.requestOperationIds) || recipientHostId) throw new Error('Patrol request aliases must be original operation IDs')
       return p.requestOperationIds.map(text)
     })()
     const requested = obj(p.requestedBy, ['kind', 'id'])
-    if (!['agent', 'user', 'device'].includes(String(requested.kind))) throw new Error('Patrol requester is invalid')
-    if (p.purpose === 'confirmation' && requested.kind === 'agent') throw new Error('A Goal confirmation notice requires its original person or device')
+    if (requested.kind !== 'agent' && requested.kind !== 'user' && requested.kind !== 'device') throw new Error('Patrol requester is invalid')
+    if ((p.purpose === 'confirmation' || p.purpose === 'decision') && requested.kind === 'agent') throw new Error('This Goal notice requires its original person or device')
     const operationId = text(p.operationId)
     for (const requestId of [operationId, ...requestOperationIds ?? []]) {
       if (seen.has(requestId)) throw new Error('Duplicate original patrol request')
@@ -106,11 +106,11 @@ export function parseDemandPatrols(value: unknown): DemandPatrol[] {
     })()
     const attempts = p.attempts.map(parseDemandPatrolAttempt)
     if (new Set(attempts.map(a => a.operationId)).size !== attempts.length || attempts.slice(0, -1).some(a => !a.supersededAt || a.attemptedAt)) throw new Error('Patrol input history is invalid')
-    if (recipientHostId && attempts.some(entry => entry.target.hostId !== recipientHostId || entry.target.agentSessionId !== supervisor) ||
+    if (recipientHostId && attempts.some(entry => entry.target.hostId !== recipientHostId || entry.target.agentSessionId !== supervisor || p.purpose === 'decision' && !entry.target.runtimeId) ||
         p.purpose === 'advance' && (attempts.length !== 1 || !attempts[0]!.target.runtimeId || attempts[0]!.supersededAt))
-      throw new Error('The confirmation input must use its original recipient')
+      throw new Error('The Goal notice input must use its original recipient')
     return { ...(p.purpose === 'plan' ? { purpose: 'plan' as const, planRevision: p.planRevision as number }
-      : recipientHostId ? { purpose: p.purpose === 'advance' ? 'advance' as const : 'confirmation' as const, recipientHostId } : {}), operationId, expectedScope: text(p.expectedScope),
+      : recipientHostId ? { purpose: p.purpose === 'decision' ? 'decision' as const : p.purpose === 'advance' ? 'advance' as const : 'confirmation' as const, recipientHostId } : {}), operationId, expectedScope: text(p.expectedScope),
       ...(requestOperationIds ? { requestOperationIds } : {}),
       executions: p.executions.map(parseDemandExecutionReference), ...(alignment ? { alignment } : {}),
       supervisorAgentSessionId: supervisor, context: text(p.context),
@@ -123,10 +123,16 @@ export function assertPatrolExecutions(goal: Pick<Demand, 'dispatches' | 'delega
     new Set(patrol.executions.map(ref => JSON.stringify([ref.kind, ref.operationId]))).size !== patrol.executions.length) throw new Error('Patrol must retain original executions from this Goal')
 }
 
-type GoalPatrolFacts = Parameters<typeof demandResponsibilityScope>[0] & Pick<Demand, 'assigneeSessionIds' | 'sessionIds'>
+type GoalPatrolFacts = Parameters<typeof demandResponsibilityScope>[0] & Pick<Demand, 'assigneeSessionIds' | 'sessionIds' | 'decisionRequests'>
 
 /** Planning depends on its original proposal and manager. */
 export function demandPatrolScope(goal: GoalPatrolFacts, purpose?: DemandPatrolPurpose): string {
+  if (purpose === 'decision') {
+    const request = goal.decisionRequests?.at(-1), answer = request?.resolution
+    if (!request || answer?.kind !== 'answer' || answer.supersededAt !== undefined) return ''
+    return JSON.stringify([goal.id, goal.supervisorSessionId, request.id, request.basis, request.askedBy.hostId,
+      request.askedBy.runtimeId, answer.operationId, answer.optionId])
+  }
   if (purpose === 'advance') return goalAdvancement(goal)?.scope ?? ''
   if (purpose === 'confirmation') return JSON.stringify([goal.id, goal.supervisorSessionId, goal.alignment?.revision, goal.alignment?.confirmedAt,
     ...(goal.workRound ? [goal.workRound] : [])])
@@ -203,15 +209,18 @@ export function goalAdvancement(goal: GoalPatrolFacts) {
   const current = projectGoalPlan(plan, goal.delegations ?? [], alignment.criteria, undefined, alignment.revision)
   const supervisor = { hostId, agentSessionId: supervisorSessionId }
   const scope = goalScopeReview(goal, current)
+  const pending = pendingGoalDecision(goal)
   const actions = current.nodes.flatMap<GoalAdvanceAction>(item => {
     const { node, delegation, predecessors } = item
     const step = goalTicketStep(goal, item, latest, scope)
-    if (step?.kind === 'review-scope') return [{ nodeId: node.id, kind: step.kind, basis: step.submissionId, attempt: null }]
     if (step?.kind === 'collect' || step?.kind === 'review' || step?.kind === 'inspect-review') {
       if (step.kind === 'collect' && delegation?.attention) return [] // The earlier delivery reminder retains its original responsibility.
       return [{ nodeId: node.id, kind: step.kind === 'collect' ? 'collect' : 'review', basis: step.deliveryHash,
         attempt: step.delegationOperationId }]
     }
+    // A human choice pauses automatic prompts for new work. Keep existing deliveries flowing.
+    if (pending) return []
+    if (step?.kind === 'review-scope') return [{ nodeId: node.id, kind: step.kind, basis: step.submissionId, attempt: null }]
     if (step?.kind === 'rework' || step?.kind === 'dispatch' || step?.kind === 'assign') {
       const worker = node.executor ?? (delegation
         ? { hostId: delegationWorkerHostId(delegation), agentSessionId: delegation.workerAgentSessionId }

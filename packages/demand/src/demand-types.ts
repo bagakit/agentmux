@@ -1,5 +1,6 @@
 import type { DemandAgentReference } from './agent-reference.js'
 export type { DemandAgentReference, DemandSpaceMemberReference } from './agent-reference.js'
+export type { GoalDecisionAction, GoalDecisionRequest } from './goal-decision.js'
 export type { GoalTicketSigner } from './goal-ticket-proof.js'
 import type { DemandPatrol } from './goal-patrol.js'
 import type { DemandDispatch } from './dispatch.js'
@@ -122,6 +123,8 @@ export type Demand = {
   plan?: GoalPlan
   activities: DemandActivity[]
   decisions: DemandDecision[]
+  /** Ordered, explicit questions. Only the last may still await a person. */
+  decisionRequests?: import('./goal-decision.js').GoalDecisionRequest[]
   alignment?: DemandAlignment
   grounding?: DemandGrounding
   /** Original Goal report retained when a combined result is accepted. */
