@@ -1,8 +1,8 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { durableWriteFile } from '@agentmux/core'
 import { z } from 'zod'
-import type { BrowserRefLedger } from './browser-ref-ledger.js'
+import { BrowserRefLedgerUnavailableError, type BrowserRefLedger } from './browser-ref-ledger.js'
 
 /**
  * 账本的落盘面。
@@ -38,6 +38,10 @@ const fileSchema = z
   })
   .strict()
 
+function isMissing(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+}
+
 /**
  * 账本的落盘面。形状照 `WindowGeometryStore`：durable 写 + 一条串行尾巴。
  *
@@ -51,12 +55,7 @@ export class BrowserRefLedgerStore {
 
   constructor(private readonly path: string) {}
 
-  /**
-   * 读这个 Browser 上一次留下的账本。
-   *
-   * 文件缺失或读坏了一律当成"没有账本"：ref 解不开会退回一句明确的"重新取快照"，而崩在启动路径上
-   * 会把一个能干活的 Agent 连同整个应用一起挡住（AGENTS.md《健康能力与未知状态》）。
-   */
+  /** Null means confirmed absence. Only the observation owner can decide how to continue without history. */
   async read(browserId: string): Promise<BrowserRefLedger | null> {
     return (await this.all())[browserId] ?? null
   }
@@ -83,15 +82,19 @@ export class BrowserRefLedgerStore {
     await operation
   }
 
-  private async all(): Promise<Record<string, BrowserRefLedger>> {
-    this.loaded ??= (async () => {
-      try {
-        const parsed = fileSchema.safeParse(JSON.parse(await readFile(this.path, 'utf8')))
-        return parsed.success ? parsed.data.byBrowserId : {}
-      } catch {
-        return {}
-      }
-    })()
-    return await this.loaded
+  private all(): Promise<Record<string, BrowserRefLedger>> {
+    // Share a cold read, but only cache a validated file. A missing file can
+    // reappear before the first write, which must merge its other Browsers.
+    this.loaded ??= readFile(this.path).then(bytes => {
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      return fileSchema.parse(JSON.parse(text)).byBrowserId
+    }).catch(async error => {
+      // ENOENT can also mean the ledger is a link with an unavailable target.
+      const absent = isMissing(error) && await lstat(this.path).then(() => false, isMissing)
+      this.loaded = null
+      if (absent) return {}
+      throw new BrowserRefLedgerUnavailableError()
+    })
+    return this.loaded
   }
 }

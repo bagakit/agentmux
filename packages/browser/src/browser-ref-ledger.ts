@@ -42,6 +42,14 @@ export type BrowserRefLedger = {
   entries: BrowserRefLedgerEntry[]
 }
 
+/** The original ledger is unknown. No shared record was replaced. */
+export class BrowserRefLedgerUnavailableError extends Error {
+  constructor() {
+    super('The Browser ref ledger could not be read or validated. Previous refs are unknown. New snapshot refs work only in this program. Restore access to the original ledger and retry snapshot().')
+    this.name = 'BrowserRefLedgerUnavailableError'
+  }
+}
+
 /** 自愈的结局。成功也带一句话——它是有损的，上层有权知道。 */
 export type BrowserRefHeal =
   | { healed: true; node: BrowserPageNode; note: string }
