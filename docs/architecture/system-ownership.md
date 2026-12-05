@@ -84,7 +84,11 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 | 事件开关、观察位置和实际发生批次 | [AutomationHooks](../../apps/host/src/automation-hooks.ts) 与[事件记录](../../apps/host/src/automation-hook-journal.ts) | [Core 公共协议](../../packages/core/src/automation-hooks.ts) 的 `automation.hooks`、`automation.hook`、`automation.history`，设置、日历与 CLI 共用 |
 | 人的来源、授权与各订阅的已阅位置 | [Human Context、AMUX 和 Mote Context](context/README.md) | 原 `context` 服务。Hook 只引用授权和已提交的位置 |
 
-[Host 装配](../../apps/host/src/context/index.ts)为首个事件规则接入现有 Mote 心跳。时间侧确认原输入，事件侧按原 Home、Mote、订阅和输入键记录新内容可查。规则和回执使用原本机 Context 数据库里的独立表，从而可以在同一事务核对最新授权与已阅位置、写入回执、推进规则的观察位置。原文只存于来源。每个订阅对同一次日程输入至多写入一条记录。失败保留原位置供后续检查。日历按[可见窗口](../../apps/desktop/src/renderer/src/lib/mote-calendar-hooks.ts)读汇总，打开时段才分页取明细，按时间与日程回执合看。Provider 原生 Hook 仍归[Agent Hooks](../design/behavior/agent-hooks.md)。
+[Host 装配](../../apps/host/src/context/index.ts)保留两条独立路径。仅记录开关观察已确认的原心跳，按原 Home、订阅、日程与输入键记录未查阅的新内容。原记录不会创建执行规则。[可执行事件](../../apps/host/src/automation-hook-runner.ts)从本机已启用订阅的到期索引发起检查，无需主会话、心跳或打开日历。没有活动规则就停止轮询。每轮最多并行检查四个订阅，每个适配器页至多 50 项。下一页让出本轮，完整检查后通常间隔 15 秒，遇限流服从平台重试时间。来源无法确认时保留位置，向该规则报告问题。
+
+[规则和批次](../../apps/host/src/automation-rules.ts)与授权共用原本机 Context 数据库。每份订阅只维护一个独立实时游标，首窗从启用时刻冻结。读取历史、补采、心跳同步和已阅均不推进它。实时页复用 Human Context 的版本归并。来源位置、去重、规则命中和日历发生项一起提交。只有当次原生检查可以产生候选。事件表只引用版本序号，投递前再核对当前版本，合并期间发生的修订或撤回不再计入输入。规则按订阅和事件类型唯一，修改沿修订号比较，重新启用从新边界观察。
+
+[同一 Thread 服务](context/mote.md#自动化-thread-的身份和投递)按目标串行准备和准入。忙碌时同一规则保留一个可合并批次。准备阶段遇到重开，只恢复尚未进入提交的批次。在调用 Core 之前先将准确 Thread 和 Session 写入事件回执。此后即使进程或确认丢失，也只沿原操作读取回执。日历按[可见窗口](../../apps/desktop/src/renderer/src/lib/mote-calendar-hooks.ts)读汇总，详情页仅查询该页的原输入，原生结果缺失时保留已知投递事实。Provider 原生 Hook 仍归[Agent Hooks](../design/behavior/agent-hooks.md)。
 
 Automation 的时间规则依赖 [`@agentmux/cadence`](../../packages/cadence/README.md)。包的[需求](../../packages/cadence/docs/requirements.md)和[技术设计](../../packages/cadence/docs/technical-design.md)定义通用合同。本节记录 AgentMux 的接入。
 

@@ -44,6 +44,20 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 托管 Agent 的放行规则唯一见 [`assertAgentConnectionAccess`](../../packages/core/src/connection-agent-access.ts) 与 [`AgentMuxRpcService`](../../packages/core/src/public-rpc-service.ts) 的 connection 分支；新增方法时在那里加入同一判断，默认拒绝。
 
+## Human Context 事件规则
+
+[Automation 公共协议](../../packages/core/src/automation-hooks.ts)复用本机授权的准确 Mote Home 和订阅。CLI 使用 `amux automation hooks|hook|history --input FILE`，也可用 `-` 从标准输入读取同一 JSON。只支持本机原始用户和获准的当前私有 Main，远端路由不能代管。
+
+| 方法 | 请求与回执 |
+| --- | --- |
+| `automation.hooks` | `target` 和可选 `after`，每页至多 50 个原订阅。用户可见可执行性、管理委托和各规则。Main 只可见受委托规则的内容。 |
+| `automation.hook` | `target, subscriptionId, enabled` 单独使用时只设心跳记录。用户另传 `delegated` 只改管理委托。传入 `rule` 时只保存该事件的启用状态与规则，不能同时传委托。回执保留原记录开关并返回最新规则。 |
+| `automation.history` | 用户按 `target, from, to` 查询半开毫秒区间。按 `bucketStarts` 统计或按 `before, limit` 翻页。仅记录项没有 `execution`。执行项返回事件、修订、合并数、状态和已确认的 Thread、Session 引用。 |
+
+`rule` 包含 `event`（群消息 `group`、原生提及本人 `mention`、收到私聊 `direct`）、`thread`（本 Mote 共用 `shared` 或规则专属 `reuse`）、`prompt`、`debounceMs`、`maxWaitMs` 和 `revision`。创建用 0，修改、暂停和继续使用原修订。先读后改，结果未知先查原规则。合并间隔可为 0，最长等待为 1 到 3600000 毫秒且不得小于间隔。只有支持原生分类的实时来源可以启用，归档授权与代操作批准不会转换为执行资格。
+
+批次状态从 `pending` 进入待确认的 `unknown` 或投递前终止的 `cancelled`。原输入确认后为 `accepted`，仅有对应原生结果才能标为 `completed` 或 `failed`。投递只含原配置指令、事件类别、数量与回执引用，不携带原文、账户、发言人或外部会话地址。Thread 成员资格不授予个人历史访问、转发或代发送权限。详见[执行与存储](../architecture/system-ownership.md#automation)。
+
 ## 操作身份、修订与回执
 
 以下规则适用于所有带 `operationId` 的写方法，各组只在有差异时另行说明。

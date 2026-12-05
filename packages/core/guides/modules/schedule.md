@@ -72,8 +72,11 @@ Use `schedule catalog` to read official and configured external definitions on t
 `category` field describes purpose (`general`, `agentmux`, or `scenario`). The `source` field records origin.
 Use `schedule subscribe --data FILE|-` with the complete returned definition reference
 and a new operationId. For Mote work supply `mote: {target, thread?}`, where target is the
-original Mote preference address. The default `reuse` keeps a dedicated Thread under the
-Mote and `per-occurrence` opens a fresh Thread each time. The original Host selects the
+original Mote preference address. The default `reuse` keeps one Thread for this rule.
+Choose `shared` to use the same Mote’s Automation Thread with other schedules and hooks.
+The shared Session can see earlier inputs in that Thread. Use a dedicated Thread when
+prompts need separate histories. Each rule retains its own receipts in `schedule history`.
+Choose `per-occurrence` to open a fresh Thread each time. The original Host selects the
 Executor when due. The same Mote destination works with schedule create.
 Direct Session scheduling accepts the complete Agent target and its original input epoch. Optional `timing` overrides the definition's
 default with a repeating `{calendar}` or `{everyMs}`. Save holds the definition version and

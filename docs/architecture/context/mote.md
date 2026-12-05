@@ -9,3 +9,25 @@ Mote Context 的主体是原 Mote。其[主对话和工作](../../../apps/host/s
 一次心跳按有效订阅分页同步。有限并发的不同来源分别推进，每个来源单轮最多四页，剩余积压从已提交游标续查。重复通知共用同一次检查，检查期间到来的后续有效心跳合并为一次待执行检查。重开后由下一次真实心跳接续。角色读取或私有成员检查失败时，同一次输入可重试。已证实撤销的订阅可跳过。采集和 Main 阅读独立完成，读到信号后由 Main 明确推进自己的已阅位置。不为每条消息新增唤醒或计时器。开启事件规则后，检查结果可交给 [Automation](../system-ownership.md#automation) 生成日历记录。
 
 私聊、群聊或对外共享的 Agent 不能借 Main 的订阅向其受众透露人的资料。关于哪些事件可以带入其他会话、何时需要询问创建者，见[主动感知与外部沟通](../../design/behavior/motes-and-coordination.md#主动感知与外部沟通)。
+
+## 自动化 Thread 的身份和投递
+
+[时间与事件共用执行 Thread](../../design/behavior/motes-and-coordination.md#时间与事件共用执行-thread) 时，[日程](../../../apps/host/src/continuous-progress-loop-manager.ts)和[事件](../../../apps/host/src/automation-hook-runner.ts)各自持有规则、Prompt、启停状态和发生记录。原 Host 为二者提供同一份 [Thread 服务](../../../apps/host/src/mote-schedule-threads.ts)。Core 负责 Session、Run 恢复、输入准入和交付事实。
+
+| 策略 | Thread 由什么确定 |
+| --- | --- |
+| `reuse` | 一条规则的稳定标识。普通 Mote Schedule 省略策略时沿用这个选择 |
+| `shared` | 同一 Mote Home 的 Space、Zone、Host、Workspace 与准确目录。只有选择共用的规则才进入这个 Thread |
+| `per-occurrence` | 日程原标识和本次发生时间。相同发生项的重试回到原 Thread |
+
+Host 按 Thread 排队，从读取绑定串行到本次 Core 准入调用返回。忙碌查询只描述本进程中的投递，不能推断 Agent 工作已完成。规则停用只阻止该规则的新输入。Hook 在接回 Session、提交或唤醒输入前复核私有成员身份，并向 Core 传入原授权检查，使排队中的输入仍受撤权约束。共用 Session 可保留此前的对话，事件只携带获准的提示与匹配摘要，不向执行者转交 Main 的授权。
+
+Host 在 `mote-schedule-threads.sqlite` 持久保存三类事实。
+
+- `threads` 以 Thread 为键。启动前固定代次、Executor 与输入代次，同代沿同一创建操作恢复。先尝试用原 Session 和 Run 接续。只有确认原 Agent 退役，或原 Run 结束或缺失并且原生会话不存在或不支持恢复时，才为新工作准备下一代。
+- `inputs` 以规则标识和发生时间为键。认领后固定 Thread、Session 和原 Run，Core 输入操作号同样由这对键导出。相同时间的不同规则各有自己的回执。历史只按原规则与窗口读取。
+- `thread_receipts` 每个持久 Mote Thread 只引用一条已确认输入。确认与更新引用在同一事务完成，按原认领顺序比较，迟到的旧回执不能覆盖后续引用。接任时只引用同 Thread 的原 Session 与输入操作号，不拼接其他规则的提示词或历史。
+
+Hook 在 Host 即将调用 Core 提交入口时，同步将 Thread 与 Session 引用写入原事件记录。写入失败时本次不会进入提交入口。记录已经写入而接纳状态未知时，即使 Thread 库暂不可读，也不能把该次事件当成尚未发起的工作。
+
+`inspectOccurrence` 只读本地认领。遇到未确认输入，`reconcileOccurrence` 向 Core 核对原 Session、Run 和输入操作，只有确认接纳才保存回执，不启动或唤醒 Agent。输入接纳与执行结果分开记录。原生完成、失败或中断由原输入的执行事实投影，缺失时保留未知。
