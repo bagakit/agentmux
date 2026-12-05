@@ -2418,7 +2418,8 @@ export class ContinuousProgressLoopManager {
     if (internal ? !threads : !owner) return
     const operationId = `scheduled/${loopId}/${occurrenceAt}`
     const assertCurrent = async () => {
-      if (delivery.controller.signal.aborted || this.require(loopId).status !== 'active' ||
+      // Core can retain this authority beyond the active check that submitted the wait.
+      if (!this.running || delivery.controller.signal.aborted || this.require(loopId).status !== 'active' ||
           this.require(loopId).pendingCompletion?.operationId !== operationId) throw new AgentMuxError(
         'This original Mote occurrence is no longer active.', 'CONTROL_REQUEST_CONFLICT')
     }
