@@ -57,20 +57,20 @@ it('keeps recovery drafts mounted through disclosures and saves exact seconds wh
   expect(save.mock.calls[0]![0].continuity).toEqual(expect.objectContaining({ confirmedIdleWindowMs: 86_400_125, retryMaxAttempts: 7 }))
 })
 
-it('keeps quiet follow-up drafts through collapse and saves task defaults without publishing continuation edits', async () => {
+it('keeps quiet follow-up drafts across pages and saves task defaults without publishing continuation edits', async () => {
   const save = saveOwner()
-  await dom.render(<SettingsPanel initialSection="automation" onClose={() => {}} />)
-  const minimum = field('Minimum silence before follow-up'), details = minimum.closest('details')!
-  expect(details.open).toBe(false)
-  await toggle(details, true)
+  await dom.render(<SettingsPanel initialSection="automation-check-in" onClose={() => {}} />)
+  const minimum = field('Minimum silence before follow-up')
+  expect(minimum.closest('details')).toBeNull()
   await fill(minimum, '19.5')
-  await toggle(details, false)
-  expect(field('Minimum silence before follow-up')).toBe(minimum)
+  await dom.click('[data-settings-target="automation-continuation"]')
   const fallback = dom.container.querySelector<HTMLInputElement>('input[aria-label="Use active state when interruption detection is unsupported"]')
   expect(fallback).not.toBeNull()
   await toggle(fallback!.closest('details')!, true)
   await act(async () => fallback!.click())
-  await clickText('Save task defaults')
+  await dom.click('[data-settings-target="automation-check-in"]')
+  expect(field('Minimum silence before follow-up')).toBe(minimum)
+  await clickText('Save check-in defaults')
   expect(save).toHaveBeenCalledOnce()
   expect(save.mock.calls[0]![0].automation?.checkInSilenceMs).toBe(70_200_000)
   expect(save.mock.calls[0]![0].continuity).toBeUndefined()
@@ -104,7 +104,7 @@ it('General links open the original recovery and Host owners without saving its 
   expect(save).not.toHaveBeenCalled()
 })
 
-it('InApp destinations retain the original page owners without saving configuration', async () => {
+it('Conversation destinations retain the original page owners without saving configuration', async () => {
   const save = saveOwner()
   await dom.render(<SettingsPanel initialSection="inapp-conversation" onClose={() => {}} />)
   for (const [label, destination] of [['Open User Input', 'message-tool'], ['Open Appearance', 'appearance'], ['Open Keyboard shortcuts', 'keyboard-shortcuts']]) {

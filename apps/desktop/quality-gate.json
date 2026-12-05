@@ -345,6 +345,9 @@
     "focus-reading-withdrawal": "apps/desktop/test/focus-timeline-conversation-records.test.tsx",
     "focus-source-isolation": "apps/desktop/test/focus-timeline-original-source.test.tsx",
     "focus-project-bar-contrast": "apps/desktop/scripts/capture-focus-collection-layout.mjs",
+    "automation-hooks-settings": "apps/desktop/test/settings-automation-hooks.test.tsx",
+    "automation-navigation": "apps/desktop/test/settings-message-tool.test.tsx",
+    "automation-fields": "apps/desktop/test/automation-defaults.test.tsx",
     "published-settings": "apps/desktop/test/settings-modules-control.test.ts"
   },
   "coverage": {
@@ -739,7 +742,10 @@
       "focus-source-catalog",
       "focus-live-order",
       "focus-reading-withdrawal",
-      "focus-project-bar-contrast"
+      "focus-project-bar-contrast",
+      "automation-hooks-settings",
+      "automation-navigation",
+      "automation-fields"
     ],
     "disk": {
       "gap": "Focus 已核对 SQLite 变更行、页和重开后的元数据。仍缺少模块整体的物理写入量与稳定占用对照。"
@@ -790,5 +796,5 @@
       "focus-source-isolation"
     ]
   },
-  "revision": "46865bcff084cb13be696010b62367871cb412f1c88f728d612fc3f7357462fa"
+  "revision": "d5ba0eb473546366ec402fc41eed54f663592d9d78ee2e20de9b5477bfa5416a"
 }

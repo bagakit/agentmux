@@ -75,14 +75,14 @@ it('User Input previews its literal prefix drafts and saves layout independently
   expect(details.querySelector('[data-binding-id]')).not.toBeNull()
 })
 
-it('InApp reads saved input and appearance preferences beside shared message examples without creating a Session', async () => {
+it('Conversation reads saved input and appearance preferences beside shared message examples without creating a Session', async () => {
   useAppStore.setState({ config: { ...composerConfig, messageToolInitialLayout: 'two-line', messageToolCompletion: { command: '!', skill: null, reference: '@', keywords: false }, appearance: { ...composerConfig.appearance, appAppearance: 'light' } } })
   const save = saveOwner(), submit = vi.spyOn(api.sessions, 'submitPrompt'), read = vi.spyOn(api.sessions, 'readHistory')
   await dom.render(<SettingsPanel initialSection="inapp-conversation" onClose={() => {}} />)
-  expect(page().querySelector('[data-inapp-input-summary]')!.textContent).toContain('Two lines')
-  expect(page().querySelector('[data-inapp-input-summary]')!.textContent).toContain('Commands !')
-  expect(page().querySelector('[data-inapp-input-summary]')!.textContent).toContain('Skills Off')
-  expect(page().querySelector('[data-inapp-appearance-summary]')!.textContent).toContain('Light appearance')
+  expect(page().querySelector('[data-conversation-input-summary]')!.textContent).toContain('Two lines')
+  expect(page().querySelector('[data-conversation-input-summary]')!.textContent).toContain('Commands !')
+  expect(page().querySelector('[data-conversation-input-summary]')!.textContent).toContain('Skills Off')
+  expect(page().querySelector('[data-conversation-appearance-summary]')!.textContent).toContain('Light appearance')
   expect(page().querySelectorAll('[data-example-view="activity"] .log-turn')).toHaveLength(2)
   expect(page().querySelector('[data-example-view="terminal"]')!.textContent).toContain('Summarize the proposed changes.')
   for (const [label, destination] of [['Open User Input', 'message-tool'], ['Open Appearance', 'appearance'], ['Open Keyboard shortcuts', 'keyboard-shortcuts']]) {

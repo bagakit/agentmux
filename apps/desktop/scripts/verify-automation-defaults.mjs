@@ -15,7 +15,7 @@ const files = {
   preferences: 'apps/desktop/src/shared/automation-preferences.ts', contracts: 'apps/desktop/src/shared/contracts.ts',
   schema: 'apps/desktop/src/main/config-store.ts', authored: 'apps/desktop/src/shared/config-edit.ts',
   scalar: 'apps/desktop/src/main/settings/modules/automation.ts', catalog: 'apps/desktop/src/main/settings/setting-catalog.ts',
-  dispatcher: 'apps/desktop/src/main/settings-control.ts', pane: 'apps/desktop/src/renderer/src/components/settings/AutomationDefaultsSettingsPane.tsx',
+  dispatcher: 'apps/desktop/src/main/settings-control.ts', pane: 'apps/desktop/src/renderer/src/components/settings/automation/TaskDefaults.tsx',
   module: 'apps/desktop/src/renderer/src/components/settings/modules/automation.tsx',
   progress: 'apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx', calendar: 'apps/desktop/src/renderer/src/components/CalendarScheduleControl.tsx',
   mote: 'apps/desktop/src/renderer/src/components/MoteIdeaControls.tsx', styles: 'apps/desktop/src/renderer/src/styles/settings-continuity.css',
@@ -31,11 +31,11 @@ const mutants = [
   { id: 'scalar-registration', file: files.catalog, text: replace('catalog', '  ...automationSettings,', ''), suite: control, test: 'discovers eight effective automation scalars without authoring absent defaults' },
   { id: 'authored-first-write', file: files.authored, text: replace('authored', " || path === 'automation'", ''), suite: control, test: 'merges concurrent first authored defaults and retains conflicting drafts and unrelated policy' },
   { id: 'policy-validation', file: files.schema, text: replace('schema', "try { validateAutomationPreferences(value as AppConfig['automation']) }", 'try { void value }'), suite: control, test: 'strict validation reuses the actual calendar and quiet policy while keeping original config' },
-  { id: 'editor-value', file: files.pane, text: replace('pane', "progressIntervalMs: duration('progressIntervalMs')", 'progressIntervalMs: 1_800_000'), suite: ui, test: 'the registered Automation editor saves only authored defaults and keeps continuation and tasks intact' },
+  { id: 'editor-value', file: files.pane, text: replace('pane', "progressIntervalMs: duration('progressIntervalMs', value.progressIntervalMs)", 'progressIntervalMs: 1_800_000'), suite: ui, test: 'the registered Automation editor saves only authored defaults and keeps continuation and tasks intact' },
   { id: 'periodic-consumer', file: files.progress, text: replace('progress', 'api.continuousProgress.create(target, Number(interval) * 60_000, prompt,', 'api.continuousProgress.create(target, 1_800_000, prompt,'), suite: product, test: 'saved defaults reach both original Composer creation routes and durable tasks without automatic input' },
   { id: 'timezone-consumer', file: files.calendar, text: replace('calendar', 'const calendar = parseAgentScheduleCalendar({ kind, timezone, time,', "const calendar = parseAgentScheduleCalendar({ kind, timezone: 'UTC', time,"), suite: product, test: 'saved defaults reach both original Composer creation routes and durable tasks without automatic input' },
   { id: 'quiet-consumer', file: files.calendar, text: replace('calendar', 'automationCheckInPolicy(occurrence.current.defaults)', 'automationCheckInPolicy(resolveAutomationPreferences())'), suite: calendar, test: 'freezes saved timezone and quiet defaults for a new original creation while preserving explicit message and pending operation' },
-  { id: 'expected-baseline', file: files.module, text: replace('module', '...current.automation, ...expected', '...current.automation, ...value'), suite: ui, test: 'the registered Automation editor saves only authored defaults and keeps continuation and tasks intact' }
+  { id: 'expected-baseline', file: files.pane, text: replace('pane', 'policyValue(submitted.expected)', 'policyValue(submitted.value)'), suite: ui, test: 'the registered Automation editor saves only authored defaults and keeps continuation and tasks intact' }
 ]
 await fs.writeFile(path.join(output, 'mutations.json'), JSON.stringify({ root, mutants }, null, 2))
 const config = path.join(output, 'vitest.config.mts')

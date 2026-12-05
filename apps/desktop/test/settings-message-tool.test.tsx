@@ -39,20 +39,28 @@ it('the mounted local and global manuals expose the same actual Message Tool ges
   expect(save).not.toHaveBeenCalled()
 })
 
-it('groups the five Messages modules across the real catalog, Overview, navigation and search', async () => {
+it('separates Messages from Automation across the real catalog, Overview, navigation and search', async () => {
   const groups = settingsNavGroups('')
   const messages = groups.find(group => group.id === 'messages')!
   expect(messages.title).toBe('Messages')
-  expect(messages.items.map(item => item.title)).toEqual(['User Input', 'InApp', 'A2A', 'Automation', 'Prompts'])
-  expect(messages.items.map(item => item.id)).toEqual(['message-tool', 'inapp-conversation', 'a2a', 'automation', 'prompts'])
+  expect(messages.items.map(item => item.title)).toEqual(['User Input', 'Conversation', 'A2A', 'Prompts'])
+  expect(messages.items.map(item => item.id)).toEqual(['message-tool', 'inapp-conversation', 'a2a', 'prompts'])
+  const automation = groups.find(group => group.id === 'automation')!
+  expect(automation.title).toBe('Automation')
+  expect(automation.items.map(item => item.title)).toEqual(['Schedules', 'Hooks', 'Continuous Progress', 'Continuation', 'Check-in'])
+  const automationIds = ['automation', 'automation-hooks', 'automation-progress', 'automation-continuation', 'automation-check-in']
+  expect(automation.items.map(item => item.id)).toEqual(automationIds)
   expect(groups.filter(group => group.id !== 'messages').flatMap(group => group.items).some(item => item.id === 'prompts')).toBe(false)
   expect(groups.find(group => group.id === 'preferences')!.items.some(item => item.id === 'notifications')).toBe(true)
   const save = vi.spyOn(api.config, 'save')
   await dom.render(<SettingsPanel onClose={() => {}} />)
   expect(dom.container.querySelectorAll('[data-settings-section="message-tool"]')).toHaveLength(1)
+  expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-automation"] [data-settings-section]')].map(item => item.dataset.settingsSection)).toEqual(automationIds)
   await dom.click('[data-settings-section="message-tool"]')
   expect(dom.container.querySelector('.settings-content__header h2')?.textContent).toBe('User Input')
   expect(dom.container.querySelectorAll('[data-message-tool-settings]')).toHaveLength(1)
+  await fill('[aria-label="Search settings"]', 'Automation')
+  for (const id of automationIds) expect(dom.container.querySelector(`[data-settings-target="${id}"]`)).not.toBeNull()
   for (const query of ['user input', '立即发送', 'initial layout']) {
     await fill('[aria-label="Search settings"]', query)
     expect(dom.container.querySelector('[data-settings-target="message-tool"]')).not.toBeNull()

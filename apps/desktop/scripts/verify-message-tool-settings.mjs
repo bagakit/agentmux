@@ -14,6 +14,8 @@ const sources = [
   'apps/desktop/src/renderer/src/components/settings/settings-modules.ts',
   'apps/desktop/src/renderer/src/components/settings/modules/message-tool.tsx',
   'apps/desktop/src/renderer/src/components/settings/modules/automation.tsx',
+  'apps/desktop/src/renderer/src/components/settings/automation/TaskDefaults.tsx',
+  'apps/desktop/src/renderer/src/components/settings/modules/conversation.tsx',
   'apps/desktop/src/renderer/src/components/settings/modules/a2a.tsx',
   'apps/desktop/src/renderer/src/components/settings/continuity-settings-fields.ts',
   'apps/desktop/src/renderer/src/components/settings/save-continuity-settings.ts',
@@ -45,7 +47,8 @@ if (!args.includes('--test-only')) {
   assert.equal(native.completed, true, JSON.stringify(native.failure))
   const raw = JSON.parse(await fs.readFile(path.join(directory, 'renderer/message-tool-settings.json'), 'utf8'))
   assert.ok(raw.surface.exact && raw.completed && raw.messageTool.promptDraftRetained)
-  assert.deepEqual(raw.messageTool.ids, ['message-tool', 'inapp-conversation', 'a2a', 'automation', 'prompts'])
+  assert.deepEqual(raw.messageTool.ids, ['message-tool', 'inapp-conversation', 'a2a', 'prompts'])
+  assert.deepEqual(raw.messageTool.automationIds, ['automation', 'automation-hooks', 'automation-progress', 'automation-continuation', 'automation-check-in'])
   assert.ok(native.png.length > 0)
   receipt.renderer = { receipt: 'renderer/receipt.json', frames: native.png.map(frame => frame.file), boundary: native.boundary }
 }

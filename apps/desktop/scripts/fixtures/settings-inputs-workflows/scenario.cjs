@@ -126,18 +126,18 @@ async function run({ win, read, q, button, until, settle, click, type, scene, ca
   assert.match((await fieldState(noteSize)).description, /whole-number font size/)
   await capture('note-error-light.png', 'Invalid Note font size remains editable beside its original slider and reading preview')
 
-  await open('automation')
+  await open('automation-progress')
   const minutes = control('Default progress interval')
   const originalMinutes = (await fieldState(minutes)).value
   await type(minutes, '2.5')
   assert.equal((await fieldState(minutes)).value, '2.5')
   assert.notEqual(originalMinutes, '2.5')
-  await click(q('[data-settings-pane="automation"] [data-settings-field="progressPrompt"] > summary'))
+  await click(q('[data-settings-pane="automation-progress"] [data-settings-field="progressPrompt"] > summary'))
   const taskPrompt = control('Default progress prompt')
   await type(taskPrompt, 'Continue on the original task.\nReport any blocker.')
   await focus(taskPrompt)
   await capture('automation-light.png', 'Automation keeps decimal text, units, and live multiline draft together')
-  await click(button('Save task defaults'))
+  await click(button('Save progress defaults'))
   await until('window.promptsProbe.config().then(config => config.automation?.progressIntervalMs === 150000)')
   assert.equal(result.commits.at(-1).automation.progressPrompt, 'Continue on the original task.\nReport any blocker.')
 

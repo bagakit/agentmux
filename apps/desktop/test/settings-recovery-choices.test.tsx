@@ -29,7 +29,7 @@ it('compares recovery choices directly and saves the selected mode through the o
   expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Automatic recovery window unit"]')?.value).toBe('hours')
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Automatic recovery window"]')?.value).toBe('24')
   expect(save).not.toHaveBeenCalled()
-  await dom.click('[data-settings-target="automation"]')
+  await dom.click('[data-settings-target="automation-continuation"]')
   await dom.click('[data-settings-target="continuity"]')
   expect(dom.container.querySelector('input[value="manual"]')).toBe(manual)
   expect(manual.checked).toBe(true)

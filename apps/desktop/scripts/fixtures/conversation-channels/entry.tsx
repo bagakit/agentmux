@@ -1,6 +1,6 @@
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { scratchTopicsScope } from '../../../src/renderer/src/lib/scratch-topic-snapshots'
-import type { UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
+import type { AutomationHookParamsMap, AutomationHookResultMap, UserContextParamsMap, UserContextResultMap } from '@agentmux/core'
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ConnectionEnrollmentOperation, ConnectionRecord, ConnectionMethod, ConnectionParamsMap, ConnectionResultMap } from '@agentmux/core/connections'
@@ -40,6 +40,17 @@ api.userContext.call = async <M extends keyof UserContextParamsMap,>(method: M, 
     target: input.target, more: false, issue: null, collectedAt: Date.now(), reviewed: 7, pending: true
   }], next: null } as UserContextResultMap[M]
   throw new Error('This preview never grants access or sends messages.')
+}
+let enabled = false
+api.automation.call = async <M extends keyof AutomationHookParamsMap,>(method: M, input: AutomationHookParamsMap[M]) => {
+  calls.push({ method, input: structuredClone(input) })
+  const rule = { subscriptionId: 'preview-subscription', source: { ...account, channelId: 'oc_ef7a8fb4488a726db334c55ed00fee56' } }
+  if (method === 'automation.hooks') return { hooks: [{ ...rule, enabled }], next: null } as AutomationHookResultMap[M]
+  if (method === 'automation.hook' && 'enabled' in input && input.subscriptionId === rule.subscriptionId) {
+    enabled = input.enabled
+    return { ...rule, enabled } as AutomationHookResultMap[M]
+  }
+  throw new Error('Unknown preview subscription')
 }
 mountThemeRuntime(window, config.appearance)
 api.deviceManagement.ls = async input => { calls.push({ method: 'device.ls', input }); return structuredClone({ ...deviceList, mobileAccess: { state: 'connected' as const, message: 'Controlled first-party connection' } }) }

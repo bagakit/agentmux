@@ -8,7 +8,7 @@ import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { HostSettingsPane } from '../src/renderer/src/components/settings/HostSettingsPane'
 import { networkNodeSettingsModule } from '../src/renderer/src/components/settings/modules/network-node'
 import { hostsSettingsModule } from '../src/renderer/src/components/settings/modules/hosts'
-import { inappConversationSettingsModule } from '../src/renderer/src/components/settings/modules/inapp-conversation'
+import { conversationSettingsModule } from '../src/renderer/src/components/settings/modules/conversation'
 import { mobileSettingsModule } from '../src/renderer/src/components/settings/modules/mobile'
 import { settingsModules, settingsNavGroups, visibleSettingsSections } from '../src/renderer/src/components/settings/settings-modules'
 import type { SettingsPageId } from '../src/renderer/src/components/settings/settings-modules'
@@ -80,8 +80,8 @@ describe('Messages and Connectors settings', () => {
   it('catalog: every navigation projection distinguishes Messages and Connectors without authorization guesses', async () => {
     const groups = settingsNavGroups(''), connections = groups.find(group => group.id === 'connectors')
     expect(groups.find(group => group.id === 'cluster')?.items.map(item => item.id), 'Cluster groups Node publication, Host connections and Remote work').toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
-    expect(groups.find(group => group.id === 'messages')?.items.map(item => item.id), 'Messages owns InApp').toContain('inapp-conversation')
-    expect(connections?.items.map(item => item.id), 'Connectors lists both identities and no InApp').toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark'])
+    expect(groups.find(group => group.id === 'messages')?.items.map(item => item.id), 'Messages owns Conversation').toContain('inapp-conversation')
+    expect(connections?.items.map(item => item.id), 'Connectors lists both identities and no Conversation').toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark'])
     expect(hostsSettingsModule.title).toBe('Mesh')
     expect(groups.find(group => group.id === 'cluster')?.title).toBe('Cluster')
     expect(groups.find(group => group.id === 'preferences')?.items[0]?.id).toBe('mobile')
@@ -96,7 +96,7 @@ describe('Messages and Connectors settings', () => {
     expect(visibleSettingsSections('ssh').map(item => item.id)).toContain('network-node')
     expect(new Set(settingsModules.map(item => item.id)).size).toBe(settingsModules.length)
     expect(settingsModules.some(item => (item.id as string) === 'amux-conversation')).toBe(false)
-    expect(inappConversationSettingsModule.savedSummary(config)).toContain('Conversation detail')
+    expect(conversationSettingsModule.savedSummary(config)).toContain('Conversation detail')
     expect(mobileSettingsModule.savedSummary()).toBe('Phone and device access')
     await dom.render(<Shell section="overview" />)
     expect(dom.container.querySelector('#settings-overview-connectors')).not.toBeNull()
@@ -228,7 +228,7 @@ describe('Messages and Connectors settings', () => {
     expect(useAppStore.getState().viewModes).toBe(viewModes)
     const navigate = async (label: string, id: string) => {
       const button = [...native.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === label)
-      expect(button, `Original InApp link ${label}`).toBeDefined()
+      expect(button, `Original Conversation link ${label}`).toBeDefined()
       await act(async () => button!.click())
       const target = dom.container.querySelector<HTMLElement>(`[data-settings-pane="${id}"]`)!
       expect(target).not.toBeNull(); expect(target.hidden).toBe(false); expect(target.inert).toBe(false)

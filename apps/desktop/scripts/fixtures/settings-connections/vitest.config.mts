@@ -24,7 +24,7 @@ const edits: Record<string, { file: string; before: string; after: string }> = {
   graph: { file: base + 'HostSettingsPane.tsx', before: 'onSelect={selectTopologyHost}', after: 'onSelect={() => {}}' },
   'hidden-layout': { file: base + 'HostTopology.tsx', before: "if (!active || scope !== 'fleet') return", after: "if (scope !== 'fleet') return" },
   'hidden-layout-parent': { file: base + 'HostSettingsPane.tsx', before: '<HostTopology active={active && showTopology}', after: '<HostTopology active={active}' },
-  catalog: { file: base + 'modules/inapp-conversation.tsx', before: "group: 'messages'", after: "group: 'connectors'" },
+  catalog: { file: base + 'modules/conversation.tsx', before: "group: 'messages'", after: "group: 'connectors'" },
   single: { file: base + 'HostSettingsPane.tsx', before: 'hosts.filter((host) => host.id === selectedId).map', after: 'hosts.filter(() => true).map' },
   drafts: { file: base + 'HostSettingsPane.tsx', before: 'function selectHostPanel(id: string, panel: HostConnectionPanel): void {',
     after: 'function selectHostPanel(id: string, panel: HostConnectionPanel): void {\n    resource.setValue(() => Object.fromEntries(config.hosts.map((host) => [host.id, host])))' }

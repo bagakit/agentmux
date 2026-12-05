@@ -28,8 +28,7 @@ function saveOwner() {
 
 it('combines quiet follow-up draft conditions without saving or creating work', async () => {
   const save = saveOwner()
-  await dom.render(<SettingsPanel initialSection="automation" onClose={() => {}} />)
-  await act(async () => { dom.container.querySelector<HTMLDetailsElement>('[data-automation-quiet-defaults]')!.open = true })
+  await dom.render(<SettingsPanel initialSection="automation-check-in" onClose={() => {}} />)
   await input('Minimum silence before follow-up', '21')
   await input('Minimum follow-up interval', '25')
   await input('Daily follow-up budget', '2')
@@ -42,7 +41,7 @@ it('combines quiet follow-up draft conditions without saving or creating work', 
   expect(example().textContent).toContain('confirmed reply')
   expect(save).not.toHaveBeenCalled()
   await dom.click('[data-settings-target="continuity"]')
-  await dom.click('[data-settings-target="automation"]')
+  await dom.click('[data-settings-target="automation-check-in"]')
   expect(example().textContent).toContain('21 hours')
   await input('Minimum silence before follow-up', '0.1')
   expect(example().textContent).toContain('6 minutes')

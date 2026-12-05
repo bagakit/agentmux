@@ -15,14 +15,14 @@ const sha = value => createHash('sha256').update(value).digest('hex')
 const mutations = [
   { id: 'a2a-draft-preview', file: settings + 'A2ASettingsPane.tsx', before: 'a2a: { notifications: draft.value }', after: 'a2a: { notifications }', test: 'A2A preview follows the effective global rule' },
   { id: 'input-prefix-preview', file: settings + 'MessageToolSettingsPane.tsx', before: "<kbd>{inputDraft.value[field.key] || 'Off'}</kbd>", after: "<kbd>{inputConfig[field.key] || 'Off'}</kbd>", test: 'User Input previews its literal prefix drafts' },
-  { id: 'inapp-saved-input', file: settings + 'modules/inapp-conversation.tsx', before: 'resolveComposerInputConfig(config.messageToolCompletion)', after: 'resolveComposerInputConfig(undefined)', test: 'InApp reads saved input and appearance preferences' },
+  { id: 'conversation-saved-input', file: settings + 'modules/conversation.tsx', before: 'resolveComposerInputConfig(config.messageToolCompletion)', after: 'resolveComposerInputConfig(undefined)', test: 'Conversation reads saved input and appearance preferences' },
   { id: 'protocol-wire-pair', file: settings + 'modules/amux-protocols.tsx', before: '<pre>{example.wire}</pre>', after: '<pre>{entry.id}</pre>', test: 'Protocols pairs each exact original wire' },
   { id: 'shortcut-context', file: settings + 'KeyboardShortcutsPane.tsx', before: 'group.id === selectedGroup', after: 'group.id !== selectedGroup', test: 'Keyboard contexts preserve registry rows' }
 ]
 const inputs = [suite, config,
   'apps/desktop/scripts/verify-settings-messaging.mjs',
   settings + 'modules/a2a.tsx', settings + 'modules/message-tool.tsx',
-  settings + 'a2a-settings.css', settings + 'message-tool-settings.css', settings + 'inapp-conversation-settings.css',
+  settings + 'a2a-settings.css', settings + 'message-tool-settings.css', settings + 'conversation-settings.css',
   'apps/desktop/src/renderer/src/styles/settings-amux-protocols.css',
   'apps/desktop/src/renderer/src/styles/settings-keyboard-shortcuts.css'
 ]

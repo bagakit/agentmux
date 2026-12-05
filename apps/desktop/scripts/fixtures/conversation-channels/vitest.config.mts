@@ -11,8 +11,8 @@ assert.ok(evidence, 'Explicit private evidence directory')
 const mutant = process.env.AGENTMUX_CHANNELS_MUTANT ?? 'baseline'
 const settings = 'apps/desktop/src/renderer/src/components/settings/'
 const edits: Record<string, { file: string; before: string; after: string }> = {
-  catalog: { file: settings + 'modules/inapp-conversation.tsx', before: "group: 'messages'", after: "group: 'connectors'" },
-  inapp: { file: settings + 'modules/inapp-conversation.tsx', before: "onNavigate('message-tool')", after: "onNavigate('mobile')" },
+  catalog: { file: settings + 'modules/conversation.tsx', before: "group: 'messages'", after: "group: 'connectors'" },
+  conversation: { file: settings + 'modules/conversation.tsx', before: "onNavigate('message-tool')", after: "onNavigate('mobile')" },
   native: { file: settings + 'modules/mobile.tsx', before: '<DeviceManagementSettings active={active} />', after: '<DeviceManagementSettings active={false} />' },
   lark: { file: settings + 'modules/lark.tsx', before: "connectorIdentity: 'agent'", after: "connectorIdentity: 'human'" }
 }

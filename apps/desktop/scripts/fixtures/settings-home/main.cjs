@@ -694,20 +694,19 @@ app.whenReady().then(async () => {
       await capture('a2a-silent-preview',id,'dark','same message with no system banner')
       await choose(radio)
       await capture('a2a-notify-draft',id,'dark','retained notification policy draft')
-    } else if (id==='automation') {
-      for (const [fieldId,query,field,disclosure] of [['activeInterruptionFallback','Use active state when interruption detection is unsupported','[aria-label="Use active state when interruption detection is unsupported"]','.continuation-detection'],['checkInSilenceMs','Minimum silence before follow-up','[aria-label="Minimum silence before follow-up"]','[data-automation-quiet-defaults]']]) {
-        await fill('[aria-label="Search settings"]',query)
-        await click(node(`[data-settings-search-result="automation:${fieldId}"]`))
-        assert.equal(await read(`${node(disclosure)}.open`),true,'Search reveals the original policy disclosure')
-        await click(node('[aria-label="Clear settings search"]'))
-        if (fieldId==='activeInterruptionFallback') await choose(pane+' '+field)
-        else {
-          await fill(pane+' '+field,'21')
-          await click(node(disclosure+' > summary')); await click(node(disclosure+' > summary'))
-          assert.equal(await read(`${node(pane+' '+field)}.value`),'21')
-        }
-      }
-      assert.equal(await read(`${node(pane)}.querySelectorAll('[data-settings-save-bar]').length`),2)
+    } else if (id==='automation-continuation') {
+      await fill('[aria-label="Search settings"]','Use active state when interruption detection is unsupported')
+      await click(node(`[data-settings-search-result="${id}:activeInterruptionFallback"]`))
+      assert.equal(await read(`${node('.continuation-detection')}.open`),true,'Search reveals the original policy disclosure')
+      await click(node('[aria-label="Clear settings search"]'))
+      await choose(pane+' [aria-label="Use active state when interruption detection is unsupported"]')
+      assert.equal(await read(`${node(pane)}.querySelectorAll('[data-settings-save-bar]').length`),1)
+    } else if (id==='automation-check-in') {
+      await fill('[aria-label="Search settings"]','Minimum silence before follow-up')
+      await click(node(`[data-settings-search-result="${id}:checkInSilenceMs"]`))
+      await click(node('[aria-label="Clear settings search"]'))
+      await fill(pane+' [aria-label="Minimum silence before follow-up"]','21')
+      assert.equal(await read(`${node(pane)}.querySelectorAll('[data-settings-save-bar]').length`),1)
       await fill(pane+' [aria-label="Minimum follow-up interval"]','25')
       await fill(pane+' [aria-label="Daily follow-up budget"]','2')
       const effect=await read(`${node(pane+' [aria-label="Quiet follow-up example"]')}.textContent`)
@@ -821,9 +820,9 @@ app.whenReady().then(async () => {
       await capture('mobile-observation-details',id,'dark','full observation and original device records')
     } else if (id==='inapp-conversation') {
       assert.equal(await read(`${node(pane)}.querySelectorAll('[data-example-view="activity"] .log-turn').length`),2)
-      assert.ok(await read(`${node(pane+' [data-inapp-input-summary]')}.textContent.length`)>0)
+      assert.ok(await read(`${node(pane+' [data-conversation-input-summary]')}.textContent.length`)>0)
       const messageSpacing = await read(`(() => { const turns=Array.from(${node(pane)}.querySelectorAll('[data-example-view="activity"] .log-turn')); const first=turns[0].getBoundingClientRect(),second=turns[1].getBoundingClientRect(),head=turns[0].querySelector('.log-turn__head').getBoundingClientRect(),body=turns[0].querySelector('.log-turn__body').getBoundingClientRect(); return {within:body.top-head.bottom,between:second.top-first.bottom} })()`)
-      result.interactions.push({kind:'inapp-example-grouping',page:id,...messageSpacing})
+      result.interactions.push({kind:'conversation-example-grouping',page:id,...messageSpacing})
       assert.ok(messageSpacing.within>=0&&messageSpacing.within<=4&&messageSpacing.between>=8,'Each example keeps its own heading closer than the next message: '+JSON.stringify(messageSpacing))
       for (const [label,target] of [['Open User Input','message-tool'],['Open Appearance','appearance'],['Open Keyboard shortcuts','keyboard-shortcuts'],['Open amux Protocols','amux-protocols']]) {
         await click(button(pane,label)); await until(`!!${node(`[data-settings-pane="${target}"]:not([hidden])`)}`)

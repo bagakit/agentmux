@@ -37,7 +37,7 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       assertCurrent: async () => {}
     }
   })
-  const server = new AgentMuxControlServer({ socketPath: join(bridge.directory, 'context.sock'), userContext: host.owner })
+  const server = new AgentMuxControlServer({ socketPath: join(bridge.directory, 'context.sock'), userContext: host.owner, automationHooks: host.automationHooks })
   try {
     await server.start()
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
@@ -55,12 +55,23 @@ it('uses the trusted Settings bridge and original Unix user to manage a real Hos
       const grant = { ...ref, userId: 'local' as const, target, source }
       const subscription = await call('context.subscribe', grant)
       expect(subscription).toMatchObject({ ...grant, active: true, collectedAt: null })
+      const rules = () => api.automation.call('automation.hooks', { target })
+      expect(await rules()).toEqual({ hooks: [{ ...ref, source, enabled: false }], next: null })
+      const change = { target, ...ref, enabled: true }
+      expect(await api.automation.call('automation.hook', change)).toEqual({ ...ref, source, enabled: true })
+      expect(route).toHaveBeenCalledWith('local', 'automation.hook', change, { transport: 'unix' })
+      expect(await rules()).toEqual({ hooks: [{ ...ref, source, enabled: true }], next: null })
       expect(collect).not.toHaveBeenCalled()
       expect(await call('context.sync', ref)).toMatchObject({ ...grant, pending: true, issue: null })
       expect(collect).toHaveBeenCalledOnce()
       expect(collect.mock.calls[0]![0]).toEqual(source)
       expect(await rpc.call('context.ls', { target })).toMatchObject({ subscriptions: [{ ...grant, pending: true }] })
+      expect(await api.automation.call('automation.history', { target, from: 0, to: Date.now() })).toEqual({
+        events: [], buckets: [], next: null
+      })
       expect(await call('context.revoke', ref)).toMatchObject({ ...grant, active: false })
+      expect(await rules()).toEqual({ hooks: [], next: null })
+      await expect(api.automation.call('automation.hook', change)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
       await expect(call('context.sync', ref)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
       expect(await call('context.ls', { target })).toEqual({ subscriptions: [], next: null })
       expect(route).toHaveBeenCalledWith('local', 'context.subscribe', grant, { transport: 'unix' })
@@ -97,6 +108,8 @@ it('rejects foreign frames, extra credentials and non-settings methods before ro
       await expect(bridge.invoke('userContext:call', method, input)).resolves.toMatchObject({ ok: false, error: { code: 'INVALID_CONTROL_REQUEST' } })
     }
     await expect(bridge.invoke('userContext:call', 'context.account', { adapterId: 'fixture', token: 'unsolicited' }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'INVALID_CONTROL_REQUEST' } })
+    await expect(bridge.invoke('automation:call', 'context.revoke', ref))
       .resolves.toMatchObject({ ok: false, error: { code: 'INVALID_CONTROL_REQUEST' } })
     expect(route).not.toHaveBeenCalled()
   } finally { await desktop.dispose() }

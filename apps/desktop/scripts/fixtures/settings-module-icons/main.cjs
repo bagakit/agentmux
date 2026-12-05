@@ -6,7 +6,9 @@ const meanings = {
   profile: 'object.user', appearance: 'appearance.theme', notifications: 'object.notifications', general: 'object.settings',
   'keyboard-shortcuts': 'object.keyboard', agents: 'object.agent', continuity: 'object.session-recovery',
   browser: 'object.browser', capsule: 'object.capsule', 'browser-agent-control': 'object.agent-controlled-browser',
-  'message-tool': 'object.user-input', a2a: 'object.agent-messaging', automation: 'object.automation', 'amux-protocols': 'object.amux-protocols', prompts: 'object.prompt',
+  'message-tool': 'object.user-input', a2a: 'object.agent-messaging', automation: 'object.schedule',
+  'automation-hooks': 'object.workflow', 'automation-progress': 'object.automation-continuous',
+  'automation-continuation': 'action.resume', 'automation-check-in': 'action.reply', 'amux-protocols': 'object.amux-protocols', prompts: 'object.prompt',
   hosts: 'object.host', mobile: 'object.phone', 'inapp-conversation': 'object.conversations', lark: null, discord: null,
   toolkit: 'object.tools', space: 'navigation.space', focus: 'navigation.focus', goals: 'navigation.goals', survey: 'navigation.survey', notes: 'navigation.recall', mote: 'object.mote'
 }
@@ -45,14 +47,14 @@ app.whenReady().then(async () => { try {
   const search = async text => { await replaceText('.settings-search input', text); await until(`document.querySelector('.settings-search input').value===${JSON.stringify(text)} && !!document.querySelector('.settings-search-results')`) }
   await win.loadFile(html); await until('window.moduleIconsScene?.ready && !!document.querySelector("[data-settings-directory]")'); win.showInactive(); win.webContents.debugger.attach('1.3')
   const modules = await read('moduleIconsScene.modules')
-  assert.deepEqual(modules.map(item => item.id).sort(), Object.keys(meanings).sort(), 'All 27 actual modules are covered')
+  assert.deepEqual(modules.map(item => item.id).sort(), Object.keys(meanings).sort(), 'All actual modules are covered')
   for (const id of Object.keys(meanings)) {
     const left = await assertIcon(sidebar(id), id, 'Module icon'), right = await assertIcon(directory(id), id, 'Overview module icon')
     assert.deepEqual(right, left, 'Same original module contribution: ' + id)
   }
   assert.equal(await read('document.querySelectorAll("[data-settings-shortcut]").length'), 3, 'Original quick access remains')
   assert.equal(await read('!!document.querySelector(".settings-sidebar nav [data-icon-animation]")'), false, 'Navigation is still')
-  result.checks.push('Actual 27 module contributions, sidebar, Overview, quick access and static sprite')
+  result.checks.push('Actual module contributions, sidebar, Overview, quick access and static sprite')
   const browser = await symbol('object.browser'), capsule = await symbol('object.capsule'), a2a = await symbol('object.agent-messaging'), input = await symbol('object.user-input')
   const brands = [(await icon(sidebar('lark'))).brand, (await icon(sidebar('discord'))).brand]
   assert.notEqual(brands[0], brands[1], 'Original channel artwork differs')

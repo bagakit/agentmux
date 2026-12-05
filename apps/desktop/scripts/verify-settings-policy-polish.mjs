@@ -14,10 +14,10 @@ const config = 'apps/desktop/scripts/fixtures/settings-policy-polish/vitest.conf
 const sha = value => createHash('sha256').update(value).digest('hex')
 const mutations = [
   { id: 'recovery-draft', file: settings + 'ContinuitySettingsPane.tsx', before: "draft.setField('retryMaxAttempts', event.target.value)", after: "draft.setField('retryMaxAttempts', '3')", test: 'keeps recovery drafts mounted through disclosures' },
-  { id: 'task-default-units', file: settings + 'AutomationDefaultsSettingsPane.tsx', before: 'Math.round(Number(value[key]) * units[key])', after: 'Math.round(Number(value[key]))', test: 'keeps quiet follow-up drafts through collapse' },
+  { id: 'task-default-units', file: settings + 'automation/TaskDefaults.tsx', before: 'Math.round(Number(value) * units[key])', after: 'Math.round(Number(value))', test: 'keeps quiet follow-up drafts across pages' },
   { id: 'a2a-route', file: settings + 'modules/a2a.tsx', before: "onNavigate('notifications')", after: "onNavigate('general')", test: 'opens global Notifications from A2A' },
   { id: 'general-route', file: settings + 'modules/general.tsx', before: "onNavigate('continuity')", after: "onNavigate('general')", test: 'General links open the original recovery and Host owners' },
-  { id: 'inapp-route', file: settings + 'modules/inapp-conversation.tsx', before: "onNavigate('appearance')", after: "onNavigate('general')", test: 'InApp destinations retain the original page owners' },
+  { id: 'conversation-route', file: settings + 'modules/conversation.tsx', before: "onNavigate('appearance')", after: "onNavigate('general')", test: 'Conversation destinations retain the original page owners' },
   { id: 'shortcut-context', file: settings + 'KeyboardShortcutsPane.tsx', before: 'group.id === selectedGroup', after: 'group.id !== selectedGroup', test: 'shortcut contexts and chord queries compose' },
   { id: 'protocol-example', file: settings + 'modules/amux-protocols.tsx', before: 'firstExample.current.open = true', after: 'firstExample.current.open = false', test: 'opens the first protocol example explicitly' },
   { id: 'duration-canonical', file: settings + 'ContinuitySettingsPane.tsx', before: '        setUnit(next)', after: "        setUnit(next); onChange('0')", test: 'duration units explain the natural default' },

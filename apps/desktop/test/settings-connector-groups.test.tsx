@@ -26,7 +26,7 @@ function expectConnectorSections(root: ParentNode) {
 it('keeps connector identity independent of the platform, the original conversation routes and both contexts', () => {
   const groups = settingsNavGroups('')
   const ids = (groupId: string) => groups.find(group => group.id === groupId)!.items.map(item => item.id)
-  expect(ids('messages')).toEqual(['message-tool', 'inapp-conversation', 'a2a', 'automation', 'prompts'])
+  expect(ids('messages')).toEqual(['message-tool', 'inapp-conversation', 'a2a', 'prompts'])
   expect(ids('connectors')).toEqual(['lark', 'discord', 'telegram', 'slack', 'human-lark'])
   expect(ids('human-context')).toEqual(['profile', 'context-sources', 'context-access'])
   expect(ids('mote-context')).toEqual(['context-subscriptions'])

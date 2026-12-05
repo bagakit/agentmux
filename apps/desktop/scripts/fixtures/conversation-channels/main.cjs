@@ -38,9 +38,9 @@ app.whenReady().then(async () => {
     for (const width of [1380, 520]) {
       win.setContentSize(width, 940); await until('innerWidth===' + width)
       const narrow = width === 520
-      const beforeInApp = await read('window.conversationChannelsProof.calls.filter(call=>call.method.startsWith("device.")).length')
+      const beforeConversation = await read('window.conversationChannelsProof.calls.filter(call=>call.method.startsWith("device.")).length')
       await navigate('inapp-conversation', narrow)
-      assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method.startsWith("device.")).length'), beforeInApp, 'InApp navigation does not observe devices')
+      assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method.startsWith("device.")).length'), beforeConversation, 'Conversation navigation does not observe devices')
       if (!narrow) {
         await read('document.querySelector("[data-settings-field=input-preferences] button").scrollIntoView({block:"center"})')
         await settle()
@@ -48,9 +48,19 @@ app.whenReady().then(async () => {
         await until('document.querySelector("[data-settings-pane=message-tool]:not([hidden]) [data-message-tool-settings]")')
         await navigate('inapp-conversation', false)
       }
-      await read('document.querySelector("[data-settings-pane=inapp-conversation] .inapp-conversation").scrollIntoView({block:"start"})')
-      await capture('inapp-' + (narrow ? 'narrow' : 'wide'))
+      await read('document.querySelector("[data-settings-pane=inapp-conversation] .conversation-settings").scrollIntoView({block:"start"})')
+      await capture('conversation-' + (narrow ? 'narrow' : 'wide'))
       const suffix = narrow ? 'narrow' : 'wide'
+      for (const page of ['automation', 'automation-hooks', 'automation-progress', 'automation-continuation', 'automation-check-in']) {
+        await navigate(page, narrow)
+        if (page === 'automation-hooks') {
+          const control = '[data-settings-pane=automation-hooks] [role=switch]'
+          await until('document.querySelector("' + control + '")')
+          if (!narrow) await click(control)
+          await until('document.querySelector("' + control + '")?.checked')
+        }
+        await capture(page + '-' + suffix)
+      }
       const checks = await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length')
       await navigate('human-lark', narrow)
       assert.equal(await read('window.conversationChannelsProof.calls.filter(call=>call.method==="context.account").length'), checks)
@@ -94,6 +104,7 @@ app.whenReady().then(async () => {
     }
     const facts = await read('({calls:window.conversationChannelsProof.calls,errors:window.conversationChannelsProof.errors})')
     assert.deepEqual(facts.errors, [])
+    assert.equal(facts.calls.filter(call => call.method === 'automation.hook').length, 1)
     assert.equal(facts.calls.filter(call => call.method === 'device.link').length, 1)
     assert.equal(facts.calls.some(call => /(?:begin|advance|configure|revoke)$/u.test(call.method)), false, 'Navigation and original inspection create no new side effects')
     result.facts = facts; result.passed = true

@@ -6,7 +6,7 @@ import { aliases, installedDependency, root } from '../settings-resource-library
 
 const mutant = process.env.AGENTMUX_POLICY_EFFECT_MUTANT
 const edits: Record<string, [string, string, string]> = {
-  automation: ['apps/desktop/src/renderer/src/components/settings/AutomationDefaultsSettingsPane.tsx', 'try { parsed = policyValue(draft.value) }', 'try { parsed = policyValue(editValue(saved)) }'],
+  automation: ['apps/desktop/src/renderer/src/components/settings/automation/TaskDefaults.tsx', 'try { parsed = policyValue(draft.value) }', 'try { parsed = policyValue(saved) }'],
   recovery: ['apps/desktop/src/renderer/src/components/settings/ContinuitySettingsPane.tsx', '<RetryExample policy={parsed} />', '<RetryExample policy={executionSettings(saved)} />'],
   delay: ['packages/core/src/agent-session-recovery/continuity-policy.ts', 'policy.retryInitialDelayMs * 2 ** Math.min(retry - 1, 52)', 'policy.retryInitialDelayMs']
 }

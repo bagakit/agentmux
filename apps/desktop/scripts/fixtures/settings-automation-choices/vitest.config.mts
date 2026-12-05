@@ -7,7 +7,7 @@ import { root } from '../settings-resource-library/environment.mjs'
 
 export default defineConfig({ ...base,
   plugins: process.env.AGENTMUX_AUTOMATION_CHOICE_MUTANT ? [{ name: 'automation-choice-owner-mutation', enforce: 'pre', transform(source, id) {
-    const file = 'apps/desktop/src/renderer/src/components/settings/AutomationDefaultsSettingsPane.tsx'
+    const file = 'apps/desktop/src/renderer/src/components/settings/automation/TaskDefaults.tsx'
     if (id.split('?')[0] !== resolve(root, file)) return
     const before = "onValueChange={value => draft.setField('progressPrompt', value)}"
     if (source.split(before).length !== 2) throw new Error('Expected one default prompt owner')

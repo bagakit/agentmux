@@ -6,7 +6,7 @@ const { pathToFileURL } = require('node:url')
 
 exports.run = async p => {
   const { win, read, q, until, settle, click, type, scene, capture, owner, result, mode, ownerBundle, privateRoot, root } = p
-  const field = label => q(`[data-settings-pane="${['Use active state when interruption detection is unsupported', 'Continue interrupted work after recovery'].includes(label) ? 'automation' : 'continuity'}"] [aria-label="${label}"]`)
+  const field = label => q(`[data-settings-pane="${['Use active state when interruption detection is unsupported', 'Continue interrupted work after recovery'].includes(label) ? 'automation-continuation' : 'continuity'}"] [aria-label="${label}"]`)
   const recoveryWindow = field('Automatic recovery window')
   const recoveryWindowUnit = field('Automatic recovery window unit')
   async function section(id) {
@@ -32,7 +32,7 @@ exports.run = async p => {
   const save = () => click(q('[data-settings-pane]:not([hidden]) [data-settings-save-bar] button'))
   const saved = () => until('document.querySelector(\'[data-settings-pane]:not([hidden]) [data-settings-save-bar]\')?.textContent.includes("Changes saved")')
   const positionContinuation = async () => {
-    await section('automation')
+    await section('automation-continuation')
     await openDetails(detection)
     await openDetails(preview)
     await read(`document.activeElement?.blur(); document.querySelector('[data-continuity-interruption-settings]').scrollIntoView({block:'center',behavior:'instant'})`)
@@ -50,7 +50,7 @@ exports.run = async p => {
   assert.equal(await read(recoveryWindow + '.value'), '24')
   assert.equal(await read(recoveryWindowUnit + '.value'), 'hours')
   await capture('1480-dark-execution-defaults.png', 'Session recovery and automatic recovery defaults')
-  await section('automation')
+  await section('automation-continuation')
   assert.equal(await read(fallback + '.checked'), false)
   assert.equal(await read(continuation + '.checked'), true)
   const retained = { reminderMode: 'default-plus-custom', reminderAppend: 'Keep the original task and acceptance criteria.', continuationPrompt: 'An old authored continuation.' }
@@ -92,7 +92,7 @@ exports.run = async p => {
     assert.ok(entries.every(entry => !Object.hasOwn(retained, entry.key.slice('continuity.'.length))))
     await command(['set', 'continuity.activeInterruptionFallback', 'true'])
     await until(fallback + '.checked===true')
-    await section('automation')
+    await section('automation-continuation')
     await openDetails(detection)
     await click(fallback); await save(); await saved()
     assert.equal((await command(['inspect', 'continuity.activeInterruptionFallback'])).entries[0].value, false)
@@ -105,7 +105,7 @@ exports.run = async p => {
     await command(['set', 'continuity.continuationEnabled', 'false'])
     await until(continuation + '.checked===false')
     assert.equal(await read('document.querySelector("[data-continuity-continuation-preview]")'), null)
-    await section('automation')
+    await section('automation-continuation')
     await click(continuation); await save(); await saved()
     assert.equal((await command(['inspect', 'continuity.continuationEnabled'])).entries[0].value, true)
     for (const key of Object.keys(retained)) {
