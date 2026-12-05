@@ -3,10 +3,10 @@ import { join } from 'node:path'
 import { createMoteInputFixture } from '../../../packages/core/test/helpers/mote-input-owner.js'
 import { createHostContent } from '../src/content-owner.js'
 import { createHostMoteMainReader } from '../src/mote-dialogue.js'
-import { createHostUserContext } from '../src/user-context-host.js'
+import { createHostContext } from '../src/context/index.js'
 import { createHostMoteMembership } from '../src/mote-membership.js'
 import { AgentMuxNotesStorage } from '@agentmux/core/notebook-store'
-import { AgentMuxSpatialStateStore, type UserContextChannel, type ContinuousProgressLoop } from '@agentmux/core'
+import { AgentMuxError, AgentMuxSpatialStateStore, type UserContextChannel, type ContinuousProgressLoop } from '@agentmux/core'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
@@ -27,14 +27,19 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   const content = createHostContent({ configurationPath, spatial, storage:new AgentMuxNotesStorage(join(f.root,'notes-location.json'),join(f.root,'notes')) })
   const main = createHostMoteMainReader({configurationPath, spatial,files:content.files!})
   const original = await main.readCurrentMoteMain(target)
-  const collect = vi.fn<UserContextChannel['collect']>().mockResolvedValue({events:[{ id:'external',kind:'text',senderId:'person',at:100,text:'new fact' }],more:false,cursor:'1'})
+  const collect = vi.fn<UserContextChannel['collect']>(async (_source, _cursor, current) => {
+    await current()
+    return { events:[{ id:'external',kind:'text',senderId:'person',at:100,text:'new fact' }],more:false,cursor:'1' }
+  })
   const send = vi.fn<UserContextChannel['send']>(async (_source,_approval,current) => { await current(); return {messageId:'platform'} })
   const member = createHostMoteMembership(spatial)
   let external = false
-  const context = createHostUserContext({path:join(f.root,'user-context.sqlite'),configurationPath,main,channels:[{adapterId:'example',collect,send}],
-    services:async () => ({assertOwnAgent:async (home,caller) => {
+  const audit = vi.fn(async () => {})
+  const context = createHostContext({path:join(f.root,'user-context.sqlite'),configurationPath,main,channels:[{adapterId:'example',collect,send,openWindow:()=> 'first'}],
+    agentAudience:async () => ({ assertOwnAgent:async (home,caller) => {
+      await audit()
       if (external || !await member(home,{hostId:caller.agentHostId!,agentSessionId:caller.actor.id})) throw new Error('external audience')
-    }}) })
+    } }) })
   closes.push(()=>context.close())
   const server = new AgentMuxControlServer({socketPath:join(f.root,'context.sock'),coreClients:f.coreClients,userContext:context.owner})
   await server.start(); closes.push(()=>server.stop())
@@ -58,9 +63,23 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   await context.heartbeat(target,{ ...loop,lastOutcome:'unknown' })
   await context.heartbeat(target,{ ...loop,agentSessionId:'stranger' })
   expect(collect).not.toHaveBeenCalled()
+  const readMain = vi.spyOn(main,'readCurrentMoteMain').mockRejectedValueOnce(Error('temporary failure'))
+  const recheckMain = vi.spyOn(main,'assertCurrent')
+  await expect(context.heartbeat(target,loop)).rejects.toThrow('temporary failure')
+  readMain.mockResolvedValueOnce({...original,status:'unconfirmed',current:null})
+  await expect(context.heartbeat(target,loop)).rejects.toMatchObject({ code:'CONTROL_UNAVAILABLE' })
+  await Promise.all([context.heartbeat(target,loop), context.heartbeat(target,loop)])
   await context.heartbeat(target,loop)
-  await context.heartbeat(target,loop)
+  expect(readMain).toHaveBeenCalledTimes(3)
+  expect(recheckMain).toHaveBeenCalledTimes(5)
   expect(collect).toHaveBeenCalledTimes(1)
+  const next = { ...loop,lastInputRef: { ...loop.lastInputRef!,inputKey:{ ...loop.lastInputRef!.inputKey,submissionId:'tick-2' } } }
+  const denied = new AgentMuxError('Private membership changed','CONTROL_PERMISSION_DENIED')
+  audit.mockResolvedValueOnce(undefined).mockRejectedValueOnce(denied)
+  await expect(context.heartbeat(target,next)).rejects.toBe(denied)
+  expect(collect).toHaveBeenCalledTimes(1)
+  await context.heartbeat(target,next)
+  expect(collect).toHaveBeenCalledTimes(2)
   const page = await cli('events',ref,true)
   expect(page.events).toMatchObject([{id:'external',text:'new fact'}])
   const read = { ...ref,sequence:page.events[0].sequence }
@@ -75,6 +94,11 @@ it('real local CLI, authenticated Main, original role and schedule occurrence us
   expect((await cli('send',op,true)).messageId).toBe('platform')
   expect((await asMain.call('context.send',op)).status).toBe('sent')
   expect(send).toHaveBeenCalledTimes(1)
+  collect.mockResolvedValueOnce({events:[],cursor:'page-2',more:true}).mockRejectedValueOnce(Error('token expired'))
+  expect((await rpc.call('context.sync',ref)).more).toBe(true)
+  expect((await rpc.call('context.sync',ref)).issue).toBeTruthy()
+  expect((await cli('sync',{...ref,restartWindow:true},true)).issue).toBeNull()
+  expect(collect.mock.calls.at(-1)?.[1]).toBe('first')
   await rpc.call('context.revoke',ref)
   await expect(asMain.call('context.events',ref)).rejects.toThrow()
   expect((await rpc.call('context.inspect',op)).messageId).toBe('platform')

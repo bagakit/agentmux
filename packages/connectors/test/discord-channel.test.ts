@@ -9,7 +9,7 @@ import { createWorkspaceLayout } from '../../core/src/spatial-layout.js'
 import { rpcOwnerFixture } from '../../core/test/helpers/public-rpc-owner.js'
 import { createConnectionServices } from '../src/connection-services.js'
 import { createPublicationConversationPort } from '../src/core-conversation-port.js'
-import { createBuiltinConnectionAdapters } from '../src/platform-adapters.js'
+import { createBuiltinConnectionAdapters } from '../src/agent/index.js'
 import { context } from './fixtures/room-binding.js'
 import { readyTerminalConversation } from './fixtures/ready-terminal-conversation.js'
 import { discordTransport, discordConfig, discordRoomId } from './fixtures/discord.js'
@@ -95,6 +95,10 @@ async function fixture(providerId = 'claude', currentSource = false, queryReacti
   await services.connections.bindings!.grant({ operationId: 'discord-grant', bindingId: 'discord-binding', expectedBindingRevision: 1, grantId: 'discord-user-grant', expectedRevision: null,
     actor: { application: discordConfig.application, idType: 'snowflake', userId: '400' }, capabilities: ['input'], state: 'active' }, context)
   await until(() => expect(wire.sessions.length).toBeGreaterThan(0))
+  // The SDK creates a socket before the original channel finishes binding.
+  // Start ordinary terminal-input scenarios after that binding is published.
+  if (providerId === 'claude' && !options.rejectGateway && !options.nativeInput)
+    await until(() => expect(wire.calls.some(call => call.method === 'POST' && call.path === `/channels/${discordRoomId}/messages`)).toBe(true))
   return { ...f, wire, transcript, conversation, proxy, port, get services() { return services }, binding: result.state === 'applied' ? result.binding : (() => { throw Error('Original Binding required') })(),
     async restart(timeout = 5_000) {
       const previous = wire.sessions.length

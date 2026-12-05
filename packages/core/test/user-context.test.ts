@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
-import { parseUserContextParams, parseUserContextResult } from '../src/user-context.js'
+import { parseUserContextParams, parseUserContextResult } from '../src/context/amux.js'
 
 const ref = { subscriptionId: 'project-1' }
 const source = { adapterId:'example',accountId:'alice',channelId:'room' }
@@ -15,4 +15,10 @@ it('rejects caller authority fields, malformed paging, fabricated receipts and c
   const approval = {...op,source,text:'reply'}
   expect(()=>parseUserContextResult('context.approve',{...approval,source:{...source,channelId:'changed'},status:'approved',messageId:null},approval)).toThrow()
   expect(()=>parseUserContextResult('context.send',{...approval,status:'sent',messageId:null},op)).toThrow()
+})
+
+it('allows reopening an unfinished window without accepting a caller-selected platform cursor', () => {
+  expect(parseUserContextParams('context.sync', { ...ref, restartWindow: true })).toEqual({ ...ref, restartWindow: true })
+  expect(() => parseUserContextParams('context.sync', { ...ref, restartWindow: 'true' })).toThrow()
+  expect(() => parseUserContextParams('context.sync', { ...ref, cursor: 'other' })).toThrow()
 })

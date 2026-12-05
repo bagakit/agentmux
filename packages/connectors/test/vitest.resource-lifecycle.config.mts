@@ -9,7 +9,7 @@ const changes = {
   sweepers: ['adapters/discord/client.ts', 'rest.clearHashSweeper(); rest.clearHandlerSweeper()', 'void rest'],
   retention: ['connection-host.ts', 'return current?.enabled === true && current.adapterId === adapter.adapterId', 'return true'],
   consumers: ['adapters/discord/client.ts', 'if (retain) current.consumers.add(config.connectionId)', 'current.consumers.add(config.connectionId)'],
-  lazy: ['platform-adapters.ts', 'close: () => { feishuClosed = true; feishuRetention = () => false; feishuAdapter?.close() }', 'close: () => { feishuClosed = true; feishuRetention = () => false; void feishu() }']
+  lazy: ['agent/feishu.ts', 'close: () => { feishuClosed = true; feishuRetention = () => false; feishuAdapter?.close() }', 'close: () => { feishuClosed = true; feishuRetention = () => false; void feishu() }']
 } as const
 export default defineConfig({ root, cacheDir: resolve(root, '.cache/connector-resource-lifecycle'), plugins: [{
   name: 'connector-resource-product-source', enforce: 'pre',

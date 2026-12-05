@@ -1,12 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { defaultHttpInstance } from '@larksuiteoapi/node-sdk'
 import { REST } from '@discordjs/rest'
-import { createBuiltinConnectionAdapters } from '../src/platform-adapters.js'
+import { createBuiltinConnectionAdapters } from '../src/agent/index.js'
 import type { FeishuAdapter } from '../src/adapters/feishu/index.js'
 import type { ConnectionConfig } from '@agentmux/core/connections'
 import { feishuConfig, feishuSdkTransport } from './fixtures/feishu.js'
 
-const loaded = vi.hoisted(() => ({ feishu: 0, discord: 0, gate: undefined as Promise<void> | undefined, leaf: undefined as FeishuAdapter | undefined }))
+const loaded = vi.hoisted(() => ({ feishu: 0, discord: 0, human: 0, gate: undefined as Promise<void> | undefined, leaf: undefined as FeishuAdapter | undefined }))
+vi.mock('../src/human/feishu.js', async importOriginal => {
+  loaded.human++
+  return importOriginal()
+})
 vi.mock('../src/adapters/feishu/index.js', async importOriginal => {
   loaded.feishu++; await loaded.gate
   const original = await importOriginal<typeof import('../src/adapters/feishu/index.js')>()
@@ -39,6 +43,7 @@ it('a Feishu call pending leaf import completes after close without retaining cl
   expect((await reading).authentication.state).toBe('ready')
   const late = () => loaded.leaf!.withClient(feishuConfig, 'fixture-credential', async client => client)
   expect(await late()).not.toBe(await late())
+  expect(loaded.human).toBe(0)
 })
 
 it('a Discord call pending leaf import completes after close with zero SDK sweepers', async () => {

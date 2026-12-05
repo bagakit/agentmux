@@ -21,6 +21,7 @@
     "token-enrollment-restart": "apps/host/test/host-index-consumer.test.ts",
     "user-context-channel-cost": "apps/host/test/user-context-store.test.ts",
     "user-context-membership": "apps/host/test/user-context-membership.test.ts",
+    "context-heartbeat": "apps/host/test/mote-presence.test.ts",
     "user-context-cli": "apps/host/test/user-context-rpc.test.ts"
   },
   "coverage": {
@@ -36,6 +37,7 @@
       "knowledge-consolidation",
       "user-context-channel-cost",
       "user-context-membership",
+      "context-heartbeat",
       "user-context-cli"
     ],
     "fluency": {
@@ -48,5 +50,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "acd74bfd03c7d0e61b82f0ecac1e0322176017fee09eaf43953328144d53cea4"
+  "revision": "fda3470ef5ac97d7cda0bc0d42f9249c81f40dcdc9c256d0336809a6b44c3433"
 }

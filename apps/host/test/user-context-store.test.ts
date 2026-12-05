@@ -1,11 +1,13 @@
+import { createUserContextChannels } from '@agentmux/connectors'
 import { afterEach, expect, test, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { ContextSignal, UserContextCaller, UserContextChannel } from '@agentmux/core'
-import { UserContext } from '../src/user-context.js'
+import { ContextMux } from '../src/context/amux/index.js'
 
+const syncSecond = 20_000 * 86_400
 const target = { spaceId: 'mote', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'homes', workspacePath: '/home' } }
 const person = { assertCurrent: async () => {} }
 const agent = { ...person, agent: { hostId: 'local',agentSessionId: 'private' } }
@@ -26,7 +28,7 @@ function fixture() {
     return { messageId:'sent' }
   })
   let profile = { displayName: 'Alice', about: 'original', shareWithAgents: false }
-  const open = () => new UserContext({ path, channels: [{ adapterId: 'test', collect, send }],
+  const open = () => new ContextMux({ path, channels: [{ adapterId: 'test', collect, send }],
     authorize: async (t, c: UserContextCaller) => {
       if (c.agent && c.agent.agentSessionId !== 'private') throw new Error('external')
       return t.spaceId
@@ -81,6 +83,29 @@ test('profile sharing, collection, grants and approval have separate authority. 
   expect(f.send).not.toHaveBeenCalled()
   const db = new DatabaseSync(f.path,{readOnly:true})
   try { expect(db.prepare('SELECT count(*) AS n FROM signals').get()?.n).toBe(0) } finally { db.close() }
+})
+
+test('an authority failure at native I/O stays private, preserves its cause and leaves approval unused', async () => {
+  const f = fixture()
+  await f.owner.call('context.subscribe', grant, person)
+  await f.owner.call('context.approve', { ...op, source, text:'ok' }, person)
+  const denied = new Error('Private membership changed')
+  let authorized = true
+  const caller = { ...agent, assertCurrent: async () => { if (!authorized) throw denied } }
+  const external = vi.fn()
+  const invoke = async (check: () => Promise<void>) => {
+    authorized = false
+    await check()
+    external()
+  }
+  f.collect.mockImplementationOnce(async (_source, _cursor, check) => { await invoke(check); return page('unexpected') })
+  await expect(f.owner.call('context.sync', ref, caller)).rejects.toBe(denied)
+  expect((await f.owner.call('context.events', ref, person)).subscription.issue).toBeNull()
+  authorized = true
+  f.send.mockImplementationOnce(async (_source, _input, check) => { await invoke(check); return { messageId:'unexpected' } })
+  await expect(f.owner.call('context.send', op, caller)).rejects.toBe(denied)
+  expect((await f.owner.call('context.inspect', op, person)).status).toBe('approved')
+  expect(external).not.toHaveBeenCalled()
 })
 
 test('bind exact approved content and persist uncertainty before external I/O, including concurrent calls', async () => {
@@ -140,4 +165,76 @@ test('unrelated history remains off the page read and review write path', async 
     expect((await f.owner.call('context.events',ref,agent)).subscription.pending).toBe(false)
     expect((await f.owner.call('context.events',{ ...ref,after:0 },agent)).events).toHaveLength(2)
   } finally { db.close() }
+})
+
+test('the Host keeps the first window through a failed sync and reopens the same expired continuation without losing review', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'context-recovery-'))
+  disposers.push(() => rmSync(root, { recursive:true,force:true }))
+  const open = () => new ContextMux({ path:join(root,'store.sqlite'), channels:createUserContextChannels(root),
+    authorize:async () => 'mote', profile:async () => undefined })
+  let owner = open()
+  disposers.push(() => { owner.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+  vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE', undefined)
+  writeFileSync(join(root,'feishu-user-token'),'synthetic',{ mode:0o600 })
+  const source = { adapterId:'feishu', accountId:'ou_user', channelId:'oc_chat' }
+  const now = vi.spyOn(Date,'now').mockReturnValue(syncSecond * 1000)
+  const queries: URLSearchParams[] = []
+  const transport = vi.fn<typeof fetch>(async (url,init) => {
+    expect(init?.headers).toMatchObject({authorization:'Bearer synthetic'})
+    const request = new URL(String(url))
+    const ok = (data: unknown) => Response.json({code:0,data})
+    if (request.pathname.endsWith('user_info')) return ok({open_id:source.accountId})
+    queries.push(request.searchParams)
+    const n = queries.length
+    if (n === 1 || n === 3 || n === 4) throw Error('Private transport diagnostics')
+    const item = { message_id:'om_first',chat_id:source.channelId,create_time:String(syncSecond * 1000 - 2_000),
+      sender:{ id:'ou_user' },msg_type:'text',body:{ content:'{"text":"first"}' } }
+    return ok({items:[item],has_more:n===2,page_token:'expired'})
+  })
+  vi.stubGlobal('fetch', transport)
+  await owner.call('context.subscribe',{...grant,source},person)
+  const sync = (restartWindow?: true) => owner.call('context.sync',restartWindow ? {...ref,restartWindow} : ref,agent)
+  expect((await sync()).issue).toMatch(/unconfirmed/)
+  owner.close()
+  now.mockReturnValue(syncSecond * 1000 + 25 * 3_600_000)
+  owner = open()
+  expect((await sync()).more).toBe(true)
+  expect(queries[1]?.get('start_time')).toBe(String(syncSecond - 86_400))
+  expect(queries[1]?.get('end_time')).toBe(String(syncSecond))
+  const [first] = (await owner.call('context.events',ref,agent)).events
+  await owner.call('context.review',{...ref,sequence:first!.sequence},agent)
+  expect((await sync()).issue).toBeTruthy()
+  expect((await sync(true)).issue).toBeTruthy()
+  expect((await sync(true)).issue).toBeNull()
+  expect(queries.map(q=>q.get('page_token'))).toEqual([null,null,'expired',null,null])
+  expect(queries[4]?.toString()).toEqual(queries[0]?.toString())
+  expect((await owner.call('context.events',ref,agent)).events).toHaveLength(0)
+  expect((await owner.call('context.events',{...ref,after:0},agent)).events).toHaveLength(1)
+  await expect(sync(true)).rejects.toThrow()
+  await sync()
+  expect(queries[5]?.get('start_time')).toBe(String(syncSecond - 1))
+})
+
+test('a revoked reader cannot issue a channel GET or mark another subscription unhealthy', async () => {
+  const root = mkdtempSync(join(tmpdir(),'context-access-'))
+  const owner = new ContextMux({ path:join(root,'store.sqlite'),channels:createUserContextChannels(root),
+    authorize:async t=>t.spaceId,profile:async()=>undefined })
+  disposers.push(()=>{ owner.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); rmSync(root,{recursive:true,force:true}) })
+  vi.stubEnv('AGENTMUX_FEISHU_USER_TOKEN_FILE',undefined)
+  writeFileSync(join(root,'feishu-user-token'),'synthetic',{mode:0o600})
+  const source = {adapterId:'feishu',accountId:'ou_user',channelId:'oc_chat'}
+  const other = { subscriptionId:'another' }
+  await owner.call('context.subscribe',{...grant,source},person)
+  await owner.call('context.subscribe',{...grant,...other,source,target:{...target,spaceId:'other'}},person)
+  const requests: string[] = []
+  vi.stubGlobal('fetch',async (url:string) => {
+    requests.push(new URL(url).pathname)
+    if (requests.length === 1) await owner.call('context.revoke',ref,person)
+    return Response.json({code:0,data:url.endsWith('user_info') ? {open_id:'ou_user'} : {items:[],has_more:false}})
+  })
+  await expect(owner.call('context.sync',ref,agent)).rejects.toThrow()
+  expect(requests).toEqual(['/open-apis/authen/v1/user_info'])
+  expect((await owner.call('context.events',other,agent)).subscription.issue).toBeNull()
+  expect((await owner.call('context.sync',other,agent)).issue).toBeNull()
+  expect(requests.at(-1)).toBe('/open-apis/im/v1/messages')
 })

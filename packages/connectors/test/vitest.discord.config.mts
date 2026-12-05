@@ -34,7 +34,7 @@ export default defineConfig({ root, cacheDir: resolve(root, '.cache/discord-chan
       guidance: ['adapters/discord/actions.ts', "question.acceptsText ? { description: 'Select one option", "false ? { description: 'Select one option"],
       feedback: ['adapters/discord/actions.ts', 'No answer was submitted.', 'The original action is unavailable.'],
       resume: ['adapters/discord/index.ts', 'const saved = readSession(id)', 'const saved = null'],
-      'history-registration': ['platform-adapters.ts', 'readHistory: async (...input) => (await discord()).readHistory(...input)', 'readHistory: undefined'],
+      'history-registration': ['agent/index.ts', 'readHistory: async (...input) => (await discord()).readHistory(...input)', 'readHistory: undefined'],
       'history-content': ['adapters/discord/history.ts', 'content: JSON.stringify(body)', "content: JSON.stringify({ content: 'Changed original native quote' })"],
       'reply-metadata': ['publication-reply-text.ts', "return parts.join(' · ')", "return ''"],
       'query-feedback': ['adapters/discord/reaction.ts', "effect === 'withdraw' ? 'DELETE' : 'PUT'", "effect === 'withdraw' ? 'DELETE' : 'POST'"],

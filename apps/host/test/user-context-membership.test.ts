@@ -7,7 +7,7 @@ import { createMoteInputFixture } from '../../../packages/core/test/helpers/mote
 import { createHostMoteChat } from '../src/mote-chat.js'
 import { createHostContent } from '../src/content-owner.js'
 import { createHostMoteMainReader } from '../src/mote-dialogue.js'
-import { createHostUserContext } from '../src/user-context-host.js'
+import { createHostContext } from '../src/context/index.js'
 
 it('checks current Main and real connector membership without a bot binding or launching an Agent',async () => {
   const f = await createMoteInputFixture()
@@ -22,8 +22,8 @@ it('checks current Main and real connector membership without a bot binding or l
     bindings:{spatial,checkpoint:async () => noRuntime()},
     moteChat:createHostMoteChat({configurationPath,spatial,runtime:noRuntime})
   })
-  const context = createHostUserContext({path:join(f.root,'context.sqlite'),configurationPath,main,
-    services:async()=>connections,channels:[{adapterId:'example',collect:async()=>({events:[],more:false,cursor:'done'}),send:async()=>noRuntime()}]})
+  const context = createHostContext({path:join(f.root,'context.sqlite'),configurationPath,main,
+    agentAudience:async()=>connections, channels:[{adapterId:'example',collect:async()=>({events:[],more:false,cursor:'done'}),send:async()=>noRuntime()}]})
   try {
     const ref = { subscriptionId:'first' },person = {assertCurrent:async()=>{}}
     const as = (agentSessionId:string) => ({...person,agent:{agentSessionId,hostId:'local'}})

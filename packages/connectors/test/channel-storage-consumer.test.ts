@@ -7,7 +7,7 @@ import { ChannelStorage } from '../src/channel-storage.js'
 import { DurableIngressHost } from '../src/durable-ingress.js'
 import { RoomBindingHost } from '../src/room-binding.js'
 import { FeishuAdapter } from '../src/adapters/feishu/index.js'
-import { createBuiltinConnectionAdapters } from '../src/platform-adapters.js'
+import { createBuiltinConnectionAdapters } from '../src/agent/index.js'
 import { defaultHttpInstance } from '@larksuiteoapi/node-sdk'
 import type { ChannelActorProfileObservation, ConnectionActor } from '@agentmux/core/connections'
 import { ingressFixture } from './fixtures/ingress.js'
@@ -105,8 +105,11 @@ it('failed and foreign native observations retain confirmed identity without blo
   await submit(f, 'original')
   await vi.waitFor(() => expect(f.host().readChannelActor(feishuConfig.connectionId, actor).state).toBe('observed'))
   const { storage, row } = actorRow(f)
-  const stale = { ...(row.value.kind === 'json' ? row.value.value as object : {}), checkedAt: 0 }
+  const observed = f.host().readChannelActor(feishuConfig.connectionId, actor)
+  // Freshness belongs to the last confirmed profile, independently of subsequent checks.
+  const stale = { ...observed, profile: { ...observed.profile!, observedAt: 0 } }
   storage.put({ key: row.key, expectedRevision: row.revision, value: { kind: 'json', value: stale } })
+  expect(f.host().readChannelActor(feishuConfig.connectionId, actor).freshness).toBe('stale')
   response = new Error('Private native request detail')
   await submit(f, 'failed-lookup')
   await vi.waitFor(() => expect(f.host().readChannelActor(feishuConfig.connectionId, actor)).toMatchObject({ state: 'unavailable', freshness: 'stale', profile: { name: 'Native human' } }))

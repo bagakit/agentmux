@@ -15,6 +15,7 @@ import { directoryIdentity, homeZoneId, SCRATCH_WORKSPACE_ID, serializeMoteQuick
 import { ContinuousProgressLoopManager, MAINTENANCE_RETRY_MS } from '../src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { createHostMotePresence } from '../src/mote-presence.js'
+import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
 import { motePresenceSourceId } from '@agentmux/core/mote-preferences'
 import { createHostContent } from '../src/content-owner.js'
 import { createHostMoteMainReader, createHostMoteDialogue } from '../src/mote-dialogue.js'
@@ -42,9 +43,9 @@ it('CAS role generation changes only with the complete original binding, includi
   expect(effectiveMoteQuickSave({...base,operationId:'back-to-a',baseline:{...base.baseline,defaults:b}}).conversationRevision).not.toBe(b.conversationRevision)
   expect(DEFAULT_MOTE_PRESENCE).toEqual({enabled:true,intervalMs:1800000})
 })
-it('standing maintenance admits the original source beyond the ordinary activity window, while revocation rejects only this recovery', async () => {
+it.each(['active','revoked'])('standing maintenance beyond the ordinary activity window checks the %s original source', async state => {
   const f=await rpcOwnerFixture(['original'],core,()=>({nativeHandle:{kind:'provider',providerId:'codex',sessionId:'native-original'}}));cleanup.push(f.close)
-  const store=f.store, old=Date.now()-2*86400000, original=(await store.load())[0]!
+  const store=f.store, old=Date.now()-2*86400000, original=(await store.readMetadata('original'))!
   await store.compareAndSwap(original,{...original,createdAt:old-1000,updatedAt:Date.now(),semanticStatus:{state:'done',source:'native-hook',observedAt:old,stateEnteredAt:old},recoveryActivity:{state:'idle',sourceId:'original-native-source',nativeTurnId:'turn-old',sequence:1,hookReceiptId:'original-hook',observedAt:old,run:original.run,nativeSessionId:'native-original'}} as any)
   const inner=f.client as any; inner.kernel.status=vi.fn(async()=>({...f.run(original.run.runId),state:{type:'exited',code:1,signal:null}}))
   const witness=vi.fn(async()=>{throw new core.AgentMuxError('Exact original standing admission reached native lifecycle','STANDING_ADMITTED')})
@@ -56,12 +57,19 @@ it('standing maintenance admits the original source beyond the ordinary activity
   await expect(f.client.ensureAgentContinuity({agentSessionId:'original',expectedRun:original.run,operationId:'omitted-trigger',standingIntent:{...source,intentId:'original-intent',operationId:'original-standing'}})).rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
   const automatic=await f.client.ensureAgentContinuity({agentSessionId:'original',expectedRun:original.run,operationId:'ordinary-original',trigger:'startup'})
   expect(automatic).toMatchObject({kind:'pending',reason:'idle-window-expired'})
-  await expect(f.client.ensureAgentContinuity({agentSessionId:'original',expectedRun:original.run,operationId:'standing-original',trigger:'standing-maintenance',standingIntent:{...source,intentId:'original-intent',operationId:'original-standing'},policy:{continuationEnabled:false}})).rejects.toMatchObject({code:'STANDING_ADMITTED'})
-  expect(witness).toHaveBeenCalledTimes(1)
-  await f.client.saveAgentFuturePromptIntent({agentSessionId:'original',intentId:'original-intent',operationId:'original-standing',expectedRun:original.run,prompt:'Internal original check.',active:false})
-  await expect(f.client.ensureAgentContinuity({agentSessionId:'original',expectedRun:original.run,operationId:'revoked-original',trigger:'standing-maintenance',standingIntent:{...source,intentId:'original-intent',operationId:'original-standing'}})).rejects.toMatchObject({code:'AGENT_STANDING_INTENT_CHANGED'})
+  // A supervised pending attempt owns later observations. Exercise revocation before admission in its own Session.
+  if (state === 'active') {
+    await expect(f.client.ensureAgentContinuity({agentSessionId:'original',expectedRun:original.run,operationId:'standing-original',trigger:'standing-maintenance',standingIntent:{...source,intentId:'original-intent',operationId:'original-standing'},policy:{continuationEnabled:false}})).resolves.toMatchObject({
+      kind:'pending', reason:'operation-unconfirmed', continuity:{ errorCode:'STANDING_ADMITTED', previousRun:original.run }
+    })
+    expect(witness).toHaveBeenCalledTimes(1)
+  } else {
+    await f.client.saveAgentFuturePromptIntent({agentSessionId:'original',intentId:'original-intent',operationId:'original-standing',expectedRun:original.run,prompt:'Internal original check.',active:false})
+    await expect(f.client.ensureAgentContinuity({agentSessionId:'original',expectedRun:original.run,operationId:'revoked-original',trigger:'standing-maintenance',standingIntent:{...source,intentId:'original-intent',operationId:'original-standing'}})).rejects.toMatchObject({code:'AGENT_STANDING_INTENT_CHANGED'})
+    expect(witness).not.toHaveBeenCalled()
+  }
   await expect(f.client.saveAgentFuturePromptIntent({agentSessionId:'original',intentId:'original-intent',operationId:'original-standing',expectedRun:original.run,prompt:'Internal original check.',active:true,caller:f.credentials})).rejects.toMatchObject({code:'CONTROL_PERMISSION_DENIED'})
-  expect(witness).toHaveBeenCalledTimes(1);expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 it('actual headless Host and CLI save original preferences, share one schedule, preserve pause and native identity across owner restart', async () => {
   const prior=process.env.AGENTMUX_TEST_OWNER_ENTRY;process.env.MOTE_PRESENCE_DROP_ACK='1';process.env.AGENTMUX_TEST_OWNER_ENTRY=resolve(import.meta.dirname,'fixtures/mobile-web-host.mjs')
@@ -88,7 +96,7 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   const original=await until(()=>client.statusAgent(sid),value=>Boolean(value.session.nativeHandle)&&value.observation.semantic==='idle','original private main ready')
   process.stderr.write('[presence-stage] original native ready\n')
   const read=await cli(f,['space','mote','preferences','read'],{kind:'quick',target})
-  expect(read.status).toBe('ready');const baseline=moteQuickBaseline(read)!
+  expect(read.status,read.issue).toBe('ready');const baseline=moteQuickBaseline(read)!
   const conversation={hostId:'local',sessionId:sid,displayWorkspaceId:workspace.id,groupId,tabId,regionId}
   const saved=await cli(f,['space','mote','preferences','save'],{kind:'quick',target,baseline,values:{...read.defaults,conversation},destination:{kind:'occurrence',displayWorkspaceId:workspace.id,groupId,tabId,regionId},operationId:'establish-original-main'})
   expect(saved.status).toBe('saved');expect(saved.source.defaults.conversationRevision).toBeTypeOf('string')
@@ -109,6 +117,17 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
     timing: { everyMs: 86_400_000 }, operationId: 'original-mote-subscription' })
   const credentials = JSON.parse(await readFile(capabilityReceipt, 'utf8')) as { agentSessionId: string; capability: string }
   expect(credentials.agentSessionId).toBe(sid)
+  // This Host has no application connector owner. The person can grant and inspect
+  // access locally, but Main cannot borrow a role in place of an audience check.
+  const ref = { subscriptionId: 'local-human-channel' }
+  const source = { adapterId: 'feishu', accountId: 'ou_private', channelId: 'oc_private' }
+  const granted = await rpc.call('context.subscribe', { ...ref, source, userId: 'local', target })
+  expect(granted).toMatchObject({ ...ref, source, active: true })
+  const privateMain = await core.connectAgentMuxRpc({endpoint:{transport:'unix',path:f.socketPath}, credentials})
+  cleanup.push(()=>privateMain.dispose())
+  await expect(privateMain.call('context.ls', {target})).rejects.toMatchObject({code:'CONTROL_UNAVAILABLE'})
+  expect(await rpc.call('context.revoke',ref)).toMatchObject({active:false})
+
   const self = await runCompiledObjectCli(['--endpoint', 'unix:' + f.socketPath, 'schedule', 'list', '--self'],
     objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: sid, AGENTMUX_AGENT_CAPABILITY: credentials.capability }))
   expect(self.code, self.stderr).toBe(0)
@@ -139,15 +158,23 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
     expect.objectContaining({ loopId: schedule.loopId }),
     expect.objectContaining({ loopId: scheduled.schedule.loopId, agentSessionId: sid })
   ]))
-  // This private terminal executable has no native queue. Only the original Core claim owner
-  // can confirm that its preparation failed before claiming input; the Host keeps it due.
+  // A workspace schedule goes through the Thread owner. With no native queue it
+  // retains this exact occurrence as unconfirmed, with no input to the original Run.
+  const operationId = `scheduled/${scheduled.schedule.loopId}/${scheduled.schedule.nextCheckAt}`
   const attempted = await until(() => rpc.call('schedule.inspect', { scheduleId: scheduled.schedule.loopId }),
-    value => value.schedule?.lastOutcome === 'skipped' && value.schedule.pendingCompletion === undefined &&
-      value.schedule.lastDecision?.includes('native queue source is unconfirmed') === true,
-    'actual Host due input reached the original Core preparation without delivery', 20000)
-  expect(attempted.schedule).toMatchObject({status:'active',nextCheckAt:scheduled.schedule.nextCheckAt,lastDecision:expect.stringContaining('native queue source is unconfirmed')})
+    value => value.schedule?.lastOutcome === 'unknown' && value.schedule.pendingCompletion?.operationId === operationId,
+    'actual Host due input retained by the original Thread without delivery', 20000)
+  const held = { status:'active', lastOutcome:'unknown', nextCheckAt:scheduled.schedule.nextCheckAt,
+    agentSessionId:sid, lastTickId:operationId, pendingCompletion:{operationId,prompt:dueMessage} }
+  expect(attempted.schedule).toMatchObject(held)
+  const key = { kind:'prompt' as const, agentSessionId:sid, expectedRun:original.session.run,
+    submissionId:moteScheduleInputOperationId(scheduled.schedule.loopId, scheduled.schedule.nextCheckAt) }
+  const input = await until(() => client.inspectAgentInput({ key }), value => !!value?.control.waiting,
+    'the scheduled Thread must reach the original Core input owner')
+  expect(input).toMatchObject({ key, persistence:'confirmed',
+    control:{waiting:{phase:'input-environment',reason:'original-input-unconfirmed'}} })
   expect((await client.statusAgent(sid)).run.acceptedInputBytes).toBe(original.run.acceptedInputBytes)
-  expect((await cli(f,['schedule','list'],{})).schedules.find((value:any)=>value.loopId===scheduled.schedule.loopId)).toMatchObject({status:'active',lastOutcome:'skipped'})
+  expect((await cli(f,['schedule','list'],{})).schedules.find((value:any)=>value.loopId===scheduled.schedule.loopId)).toMatchObject(held)
   await rpc.call('schedule.cancel',{scheduleId:scheduled.schedule.loopId,expectedRevision:attempted.schedule!.revision!,operationId:'close-private-due-probe'})
   process.kill(original.run.pid!, 'SIGKILL')
   let nativeObserved:any=original
@@ -196,7 +223,7 @@ async function managedFixture(initialSaveBusy=false, retainedPrompt?: string, re
   let manager=make()
   await manager.start()
   if(retainedPrompt) await manager.call('schedule.create',{target:{hostId:'local',agentSessionId:'main',providerId:f.client.agentSession('main').providerId,workspacePath:f.root},everyMs:60000,prompt:retainedPrompt,managedSource:{sourceId:motePresenceSourceId(snapshot.identity),revision:snapshot.roleRevision},operationId:'retained-original-maintenance'})
-  const contextHeartbeat = vi.fn(async (_target: typeof target, _loop: core.ContinuousProgressLoop) => {})
+  const contextHeartbeat = vi.fn(async (_target: typeof target, _loop: core.ContinuousProgressLoop) => true)
   let presence=createHostMotePresence({configurationPath,spatial,files,main,schedules:manager,clients:f.coreClients,contextHeartbeat})
   cleanup.push(async()=>{presence.dispose();await manager.stop()})
   await manager.check(clock);await manager.check(clock)
@@ -221,6 +248,18 @@ it('a supervision heartbeat freezes the exact original Mote input and shares the
   expect(f.contextHeartbeat).toHaveBeenCalledWith(f.target,expect.objectContaining({
     managedSource:loop.managedSource,lastOutcome:'sent',lastInputRef:expect.objectContaining({managedSource:loop.managedSource})
   }))
+})
+it('a skipped context check preserves the issue until a successful check on the original heartbeat', async () => {
+  const f = await managedFixture()
+  f.contextHeartbeat.mockRejectedValueOnce(Error('Main unavailable')).mockResolvedValueOnce(false)
+  await f.manager.check(f.advance())
+  const issue = f.presence.read(f.target).issue
+  expect(issue).toContain('context sync')
+  await f.manager.check(f.advance())
+  expect(f.presence.read(f.target).issue).toBe(issue)
+  await f.manager.check(f.advance())
+  expect(f.presence.read(f.target).issue).toBeFalsy()
+  expect(f.sent).toHaveLength(3)
 })
 it('a retained supervision heartbeat body and an unknown claim survive owner restart without adopting new guidance',async()=>{
   const retained='Original previously arranged maintenance body.', retainedNote='Original previously arranged platform context.', f=await managedFixture(false,retained,retainedNote)

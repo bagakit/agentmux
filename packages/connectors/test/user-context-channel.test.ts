@@ -2,9 +2,19 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createFeishuContextChannel } from '../src/index.js'
+import { createFeishuContextChannel, createUserContextChannels } from '../src/human/index.js'
 
 const syncSecond = 20_000 * 86_400
+const agentModules = vi.hoisted(() => vi.fn())
+vi.mock('../src/agent/feishu.js', async importOriginal => {
+  agentModules('bot')
+  return importOriginal()
+})
+vi.mock('../src/connection-secrets.js', async importOriginal => {
+  agentModules('secrets')
+  return importOriginal()
+})
+
 const source = { adapterId: 'feishu', accountId: 'ou_self', channelId: 'oc_original' }
 const approved = { operationId: 'action-1', text: '按原文发送 "test"\n第二行' }
 const sender = { id: 'ou_self', id_type: 'open_id', sender_type: 'user' }
@@ -17,8 +27,9 @@ const message = (msg_type = 'text', content: unknown = { text: 'external' }, ind
 const ok = (data: unknown) => Response.json({ code: 0, data })
 const transport = vi.fn<typeof fetch>()
 let directory: string, file: string
-const channel = createFeishuContextChannel()
-const collect = (cursor: string | null = null) => channel.collect(source, cursor)
+const channel = createUserContextChannels().find(item => item.adapterId === source.adapterId)!
+const current = async () => {}
+const collect = (cursor: string | null = null) => channel.collect(source, cursor, current)
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), 'context-channel-'))
@@ -59,6 +70,7 @@ it('reads one native page with the same user token and retains exact references 
   expect(transport.mock.calls[0]?.[0]).toBe('https://open.feishu.cn/open-apis/authen/v1/user_info')
   for (const [, init] of transport.mock.calls) expect(init).toMatchObject({ method: 'GET', redirect: 'error', headers: { authorization: 'Bearer first-demo' } })
   expect(JSON.stringify(page)).not.toContain('first-demo')
+  expect(agentModules).not.toHaveBeenCalled()
 })
 
 it('bounds work to one 50-row page, preserves the window across restart and only advances at exhaustion', async () => {
@@ -72,13 +84,13 @@ it('bounds work to one 50-row page, preserves the window across restart and only
   const query = (n: number) => Object.fromEntries(new URL(String(transport.mock.calls[n]?.[0])).searchParams)
   expect(query(1)).toMatchObject({ container_id_type: 'chat', container_id: 'oc_original', page_size: '50', sort_type: 'ByCreateTimeAsc', start_time: String(syncSecond - 86_400), end_time: String(syncSecond) })
   vi.mocked(Date.now).mockReturnValue(Date.now() + 60000)
-  const second = await createFeishuContextChannel().collect(source, first.cursor)
+  const second = await createFeishuContextChannel().collect(source, first.cursor, current)
   expect(query(3)).toEqual({ ...query(1), page_token: 'next=+&' })
   expect(second.more).toBe(false)
   await collect(second.cursor)
   expect(query(5)).toEqual({ ...query(1), start_time: String(syncSecond - 1), end_time: String(syncSecond + 60) })
-  await expect(channel.collect({ ...source, channelId: 'oc_another' }, first.cursor)).rejects.toThrow()
-  await expect(channel.collect({ ...source, accountId: 'ou_another' }, first.cursor)).rejects.toThrow()
+  await expect(channel.collect({ ...source, channelId: 'oc_another' }, first.cursor, current)).rejects.toThrow()
+  await expect(channel.collect({ ...source, accountId: 'ou_another' }, first.cursor, current)).rejects.toThrow()
   expect(transport).toHaveBeenCalledTimes(6)
 })
 
@@ -103,7 +115,7 @@ it('cancels an oversized input stream before buffering the rest, keeping other s
     .mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok({ items: [], has_more: false }))
   await expect(collect()).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_READ_UNCONFIRMED' })
   expect(cancel).toHaveBeenCalledOnce()
-  await expect(channel.collect({ ...source, channelId: 'oc_other' }, null)).resolves.toMatchObject({ events: [], more: false })
+  await expect(channel.collect({ ...source, channelId: 'oc_other' }, null, current)).resolves.toMatchObject({ events: [], more: false })
 })
 
 it.each([
@@ -135,7 +147,7 @@ it('does not use a Bot or another account when a credential is absent, shared, r
 
 it('checks the grant immediately before the user write, preserving the approved cut and original token', async () => {
   const target = { ...source }, action = { ...approved }
-  transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok(receipt))
+  transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok({ ...receipt, msg_type: 'text', body: { content: JSON.stringify({ text: approved.text }) } }))
   const check = vi.fn(async () => {
     expect(transport).toHaveBeenCalledTimes(1)
     target.channelId = 'oc_other'
@@ -151,6 +163,13 @@ it('checks the grant immediately before the user write, preserving the approved 
   expect(JSON.parse(String(init?.body))).toEqual({ receive_id: 'oc_original', msg_type: 'text', content: JSON.stringify({ text: approved.text }), uuid: expect.stringMatching(/^[\w-]{43}$/u) })
 })
 
+it('rechecks the grant after user authentication and before requesting any messages', async () => {
+  transport.mockResolvedValueOnce(ok(identity))
+  const revoked = new Error('revoked')
+  await expect(channel.collect(source, null, async () => { throw revoked })).rejects.toBe(revoked)
+  expect(transport.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/open-apis/authen/v1/user_info'])
+})
+
 it('stops only the revoked or cancelled write before dispatch', async () => {
   const abort = new AbortController()
   transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok(identity))
@@ -161,6 +180,7 @@ it('stops only the revoked or cancelled write before dispatch', async () => {
 
 it.each([
   { ...receipt, sender: { ...sender, sender_type: 'app' } }, { ...receipt, sender: { ...sender, id: 'ou_other' } },
+  { ...receipt, msg_type: 'post' }, { ...receipt, body: { content: JSON.stringify({ text: 'different' }) } },
   { ...receipt, chat_id: 'oc_other' }, { ...receipt, message_id: '' }, null
 ])('leaves a missing or mismatched receipt unconfirmed without replay (%#)', async reply => {
   transport.mockResolvedValueOnce(ok(identity))
@@ -168,4 +188,16 @@ it.each([
   else transport.mockRejectedValueOnce(Error('unknown after dispatch'))
   await expect(channel.send(source, approved, async () => {})).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_SEND_UNCONFIRMED' })
   expect(transport).toHaveBeenCalledTimes(2)
+})
+
+it('rejects a non-adjacent native token cycle across adapter restarts without retaining every token', async () => {
+  let cursor: string | null = null
+  for (const token of ['A','B','A','B']) {
+    transport.mockResolvedValueOnce(ok(identity)).mockResolvedValueOnce(ok({ items: [], has_more: true, page_token: token }))
+  }
+  for (let i = 0; i < 3; i++) {
+    const page = await createFeishuContextChannel().collect(source, cursor, current)
+    cursor = page.cursor
+  }
+  await expect(collect(cursor)).rejects.toMatchObject({ code: 'FEISHU_CONTEXT_PAGE_INVALID' })
 })

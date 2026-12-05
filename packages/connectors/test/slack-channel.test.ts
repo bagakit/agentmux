@@ -10,7 +10,7 @@ import { createWorkspaceLayout } from '../../core/src/spatial-layout.js'
 import { rpcOwnerFixture } from '../../core/test/helpers/public-rpc-owner.js'
 import { createConnectionServices } from '../src/connection-services.js'
 import { createPublicationConversationPort } from '../src/core-conversation-port.js'
-import { createBuiltinConnectionAdapters } from '../src/platform-adapters.js'
+import { createBuiltinConnectionAdapters } from '../src/agent/index.js'
 import { SlackAdapter } from '../src/adapters/slack/index.js'
 import { slackConfig, slackCredential, slackTransport } from './fixtures/slack.js'
 import { context } from './fixtures/room-binding.js'
@@ -274,6 +274,9 @@ it('uses Slack receiver recovery for the original authorization, platform delay 
 
 it('reconnects the real Slack Host without replaying input or honoring an old socket', async () => {
   const f = await fixture(), { wire } = f
+  // Socket construction precedes the hello and binding handshake. Start this
+  // reconnect scenario only after the first bound conversation is live.
+  await until(() => expect(wire.calls.some(c => c.method === 'chat.postMessage')).toBe(true))
   wire.mention('942')
   await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   const original = wire.sockets[0]!

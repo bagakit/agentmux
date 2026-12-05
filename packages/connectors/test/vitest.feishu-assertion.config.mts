@@ -7,7 +7,7 @@ const mutations = {
   oauth: ['adapters/feishu/index.js', "credential, 'oauth',", "credential, 'ws',"],
   socket: ['adapters/feishu/index.js', "credential, 'ws',", "credential, 'oauth',"],
   fallback: ['adapters/feishu/assertion.js', 'if (!source)', 'if (!source) return { params: { appSecret: credential } }; if (!source)'],
-  discovery: ['platform-adapters.js', 'createFeishuConnectionAdapter(), discordAdapter', "createFeishuConnectionAdapter({ format: 'unregistered' }), discordAdapter"],
+  discovery: ['agent/index.js', 'createFeishuConnectionAdapter(), discordAdapter', "createFeishuConnectionAdapter({ format: 'unregistered' }), discordAdapter"],
   application: ['adapters/feishu/assertion.js', 'descriptor.appId !== application.appId', 'false'],
   redact: ['adapters/feishu/index.js', 'api?.protect(assertion)', 'void assertion']
 } as const
