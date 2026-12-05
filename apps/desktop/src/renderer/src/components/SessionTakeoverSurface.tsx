@@ -147,10 +147,23 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       }))
     })
   }, [facts.layouts, config?.workspaces, config?.hosts])
+  const locations = useMemo(() => catalog.locations.filter(item => item.tabId === source.origin.tabId && item.regionId === source.origin.regionId &&
+    item.displayWorkspaceId === source.origin.workspaceId && item.groupId === source.origin.tabGroupId),
+  [catalog, source.origin.tabId, source.origin.regionId, source.origin.workspaceId, source.origin.tabGroupId])
+  function projectPlacement(workspaceId: string, current: string) {
+    const groups = placements.filter(item => item.displayWorkspaceId === workspaceId)
+    if (groups.length === 1) return groups[0]!.value
+    if (groups.some(item => item.value === current)) return current
+    return groups.find(item => item.groupId === facts.layouts[workspaceId]?.activeGroupId)?.value ?? current
+  }
   const initialPlacement = { displayWorkspaceId: source.destination?.displayWorkspaceId ?? source.origin.workspaceId, groupId: source.destination?.groupId ?? source.origin.tabGroupId }
   const hasInitialPlacement = Boolean(initialPlacement.displayWorkspaceId && initialPlacement.groupId)
-  const [placementKey, setPlacementKey] = useState(hasInitialPlacement
-    ? JSON.stringify([initialPlacement.displayWorkspaceId, initialPlacement.groupId]) : '')
+  const initialKey = hasInitialPlacement ? JSON.stringify([initialPlacement.displayWorkspaceId, initialPlacement.groupId]) : ''
+  const [chosenPlacement, setChosenPlacement] = useState<string>()
+  const [showAllProjects, setShowAllProjects] = useState(false)
+  // A projected source can be displayed outside its own project. Only implicit defaults follow it.
+  const placementKey = chosenPlacement ?? (ordinary && !source.destination && !source.coreRequest && locations.length === 1 && locations[0]?.zoneId
+    ? projectPlacement(locations[0].workspaceId, initialKey) : initialKey)
   const placement = placements.find(item => item.value === placementKey)
   const chooseDisplayFirst = !placement && !hasInitialPlacement
   // Resource and display choices remain independent: mounting a menu never creates
@@ -191,8 +204,6 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       })
   }, [catalog, facts.layouts, config?.hosts, promotion, icons, placement, topicsById, needsDestination, customNewTab, source.hostId, source.cwd])
   const initialDestination = source.destination ?? (source.destinationKind !== 'club' && placement ? (() => {
-    const locations = catalog.locations.filter(item => item.tabId === source.origin.tabId && item.regionId === source.origin.regionId &&
-      item.displayWorkspaceId === source.origin.workspaceId && item.groupId === source.origin.tabGroupId)
     const exact = locations.length ? destinations.filter(item => locations.some(location =>
       item.destination.zoneId === location.zoneId && item.destination.spaceId === location.spaceId)) : source.origin.workspaceId ? destinations.filter(item =>
       catalog.zones.some(zone => zone.zoneId === item.destination.zoneId && zone.workspaceId === source.origin.workspaceId)) : []
@@ -209,11 +220,22 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const destinationKey = selectedChoice?.value ?? (selectedZoneId && placement
     ? JSON.stringify({ zoneId: selectedZoneId, ...(selectedSpaceId ? { spaceId: selectedSpaceId } : {}),
       displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, newTab: true }) : '')
-  function selectDestination(next?: Pick<AgentMuxSpaceDestination, 'zoneId' | 'spaceId' | 'displayWorkspaceId' | 'groupId'>) {
-    if (next) setPlacementKey(JSON.stringify([next.displayWorkspaceId, next.groupId]))
+  function selectDestination(next?: Pick<AgentMuxSpaceDestination, 'zoneId' | 'spaceId' | 'displayWorkspaceId' | 'groupId'>, followProject = false) {
+    if (next) {
+      const workspaceId = followProject ? catalog.zones.find(zone => zone.zoneId === next.zoneId)?.workspaceId : undefined
+      const key = JSON.stringify([next.displayWorkspaceId, next.groupId])
+      setChosenPlacement(workspaceId ? projectPlacement(workspaceId, key) : key)
+    }
+    setShowAllProjects(false)
     setChosenResource(next ? { zoneId: next.zoneId, spaceId: next.spaceId } : null)
   }
-  const targetZone = destination ? catalog.zones.find(zone => zone.zoneId === destination.zoneId) : undefined
+  // A missing display must not erase the chosen resource or qualify it for dispatch.
+  const selectedZone = selectedZoneId ? catalog.zones.find(zone => zone.zoneId === selectedZoneId) : undefined
+  const targetZone = destination ? selectedZone : undefined
+  const targetWorkspaceId = ordinary ? selectedZone?.workspaceId : undefined
+  const projectPlacements = useMemo(() => targetWorkspaceId
+    ? placements.filter(item => item.displayWorkspaceId === targetWorkspaceId || item.value === placementKey)
+    : placements, [placements, targetWorkspaceId, placementKey])
   const targetHostId = source.derived ? source.hostId : targetZone?.hostId ?? undefined
   const remotePromotion = promotion && Boolean(targetZone?.hostId && !isLocalTakeoverResource(targetZone))
   const remoteTakeover = ordinary && Boolean(targetZone?.hostId && !isLocalTakeoverResource(targetZone))
@@ -602,7 +624,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   function chooseDestination(value: string) {
     const choice = destinations.find(item => item.value === value)
     if (choice || value === '') {
-      selectDestination(choice?.destination)
+      selectDestination(choice?.destination, ordinary)
       setSelected(null)
     }
   }
@@ -618,9 +640,12 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     options={destinationKey ? [...destinations, { value: '', label: 'Clear destination' }] : destinations} />
   const placementPicker = <SelectionField id={placementFieldId} label="Takeover display location" appearance="identity" searchable menuBoundary={takeoverBoundary} searchPlaceholder="Find a display location…"
       value={placementKey || null} placeholder="Choose a display location" missingOptionLabel="Selected display location unavailable"
-      onValueChange={value => { setPlacementKey(value); setSelected(null) }}
-      disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
-      options={placements} />
+      onValueChange={value => { setChosenPlacement(value); setSelected(null) }}
+      disabled={destinationDisabled}
+      options={showAllProjects ? placements : projectPlacements}
+      onOpenChange={open => { if (!open) setShowAllProjects(false) }}
+      footer={projectPlacements.length < placements.length ? <button type="button" className="selection-field__option"
+        onClick={() => setShowAllProjects(all => !all)}>{showAllProjects ? 'Show fewer projects' : 'Show all projects'}</button> : null} />
   const placementField = ordinary
     ? <div><label htmlFor={placementFieldId}>Show in</label>{placementPicker}</div>
     : <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}>
