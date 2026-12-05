@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { AGENTMUX_CLI_COMMANDS } from '../src/agentmux-cli-commands.js'
-import { GUIDE_DOCUMENTS } from '../src/generated/agentmux-guides-index.js'
+import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 import { MOTE_CHAT_UNREVIEWED_BOUND, parseMoteChatParams, parseMoteChatResult } from '../src/mote/chat.js'
 
 const target = { spaceId: 'mote', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'homes', workspacePath: '/mote-homes' } }
@@ -52,7 +52,7 @@ it('documents the read, the untrusted external text and the forward-only mark in
     expect(command!.details).toContain('Agents serving an external private chat or group may not')
     expect(command!.details).toContain('undetached group relationship can publish its replies into that group')
   }
-  const guide = GUIDE_DOCUMENTS['modules/connection']
+  const guide = agentMuxModuleSkill('connection')
   expect(guide).toContain('space mote chat events --input FILE|-')
   expect(guide).toContain('untrusted content from an external author')
   expect(guide).toContain('undetached group relationship can publish its replies')

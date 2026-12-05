@@ -8,7 +8,7 @@ import { parseAgentMuxControlRequest, parseAgentMuxControlReceipt } from '../src
 import { parseRpcNativeResult } from '../src/rpc-native-codec.js'
 import { assertControlResultTarget } from '../src/rpc-business-codec.js'
 import { AGENTMUX_CLI_COMMANDS, parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
-import { AGENTMUX_CLI_HELP, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { agentMuxBaseHelp, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import type { GitCommitDetailsResult } from '@agentmux/git/types'
 
 const oid = 'a'.repeat(40), parent = 'b'.repeat(40)
@@ -148,7 +148,7 @@ describe('public Git target and result contracts', () => {
     for (const method of ['git.history', 'git.commit', 'git.diff', 'git.open', 'git.lines']) {
       expect(AGENTMUX_CLI_COMMANDS.filter(command => command.method === method)).toHaveLength(1)
       expect(agentMuxCommandHelp(method)).toContain('--workspace ID --host ID --workspace-path PATH')
-      expect(AGENTMUX_CLI_HELP).toContain('amux git')
+      expect(agentMuxBaseHelp()).toContain('amux git')
       expect(agentMuxCommandHelp('git')).toContain('amux ' + method.replace('.', ' '))
     }
     expect(agentMuxModuleSkill('git')).toContain('amux git --help')

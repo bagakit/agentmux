@@ -1,25 +1,37 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import { expect, it } from 'vitest'
-import { guideActionsKnowledgeConsolidate } from '../src/generated/agentmux-guides.js'
-import { MODULE_GUIDES } from '../src/generated/agentmux-guides-index.js'
+import { runSourceObjectCli } from './helpers/source-object-cli.js'
 
-it('lists modules and renders the requested guide without reading an unrelated broken body', async () => {
-  const unselected = MODULE_GUIDES.settings.guide
-  const original = Object.getOwnPropertyDescriptor(unselected, 'text')!
-  const broken = 'x'.repeat(1_000_000) + '<!-- amux:generated command:missing.fact -->'
-  let reads = 0
-  Object.defineProperty(unselected, 'text', { configurable: true, get() { reads++; return broken } })
-  try {
-    // Include module initialization in the cost. The directory must still advertise the affected module.
-    const skills = await import('../src/agentmux-cli-module-skills.js')
-    expect(skills.agentMuxBaseSkill()).toContain('amux settings --skill')
-    expect(skills.agentMuxModuleSkill('mote')).toContain('amux knowledge playbook consolidate')
-    expect(skills.agentMuxPlaybook('actions/knowledge-consolidate').document).toBe(guideActionsKnowledgeConsolidate.text)
-    expect(reads).toBe(0)
-    expect(() => skills.agentMuxModuleSkill('settings')).toThrow('modules/settings: command:missing.fact')
-    expect(reads).toBe(1)
-    expect(skills.agentMuxPlaybook('actions/mote-pmo').document).toContain('amux goal create')
-    expect(reads).toBe(1)
-  } finally {
-    Object.defineProperty(unselected, 'text', original)
-  }
-})
+const probe = new URL('./helpers/guide-read-probe.mjs', import.meta.url)
+async function read(root: string, args: string[], broken: string) {
+  const result = await runSourceObjectCli(args, objectCliEnvironment(root, { BROKEN_GUIDE: broken }), '', 15_000, undefined, probe)
+  const evidence = result.stderr.split('\n').find(line => line.startsWith('guide-reads '))
+  expect(evidence, result.stderr).toBeDefined()
+  return { ...result, reads: JSON.parse(evidence!.slice('guide-reads '.length)) }
+}
+
+it('reads only the requested documents from cold CLI startup, even when an unrelated guide is broken', async ({ onTestFinished }) => {
+  const root = await mkdtemp(join(tmpdir(), 'guide-read-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const directory = await read(root, ['--skill'], 'modules/settings')
+  expect(directory.code, directory.stderr).toBe(0)
+  expect(directory.stdout).toContain('amux settings --skill')
+  expect(directory.reads).toEqual(['index'])
+
+  const mote = await read(root, ['mote', '--skill'], 'actions/agent-open')
+  expect(mote.code, mote.stderr).toBe(0)
+  expect(mote.stdout).toContain('amux knowledge playbook consolidate')
+  expect(mote.reads).toEqual(['modules/mote', 'shared/module-command-contract'])
+
+  const task = await read(root, ['knowledge', 'playbook', 'extract'], 'actions/browser-run')
+  expect(task.code, task.stderr).toBe(0)
+  expect(JSON.parse(task.stdout)).toMatchObject({ operation: 'knowledge.playbook.extract', result: { readOnly: true } })
+  expect(task.reads).toEqual(['actions/knowledge-extract'])
+
+  const broken = await read(root, ['--help', '--full', 'browser', 'run'], 'actions/browser-run')
+  expect(broken.code).not.toBe(0)
+  expect(broken.stderr).toContain('actions/browser-run: missing.fact')
+}, 60_000)

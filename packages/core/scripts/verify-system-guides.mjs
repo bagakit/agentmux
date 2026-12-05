@@ -76,11 +76,10 @@ async function transpileCore(destination, sourceCore = core) {
 
 async function capture(directory) {
   const load = file => import(pathToFileURL(join(directory, file + '.js')).href)
-  const [modules, help, commands, outbound, messaging, goal, patrol, routes, shared, browser, resource, note, client] =
+  const [modules, help, commands, outbound, messaging, goal, patrol, routes, client] =
     await Promise.all(['agentmux-cli-module-skills', 'agentmux-cli-help', 'agentmux-cli-commands',
       'agent-outbound-message', 'agent-messaging-guidance', 'goal-role-guidance', 'goal-patrol',
-      'agentmux-cli-guide-commands', 'agentmux-cli-shared-guides', 'agentmux-cli-browser-guide',
-      'agentmux-cli-resource-guide', 'agentmux-cli-note-guide', 'cli-help'].map(load))
+      'agentmux-cli-guide-commands', 'cli-help'].map(load))
   const strings = module => Object.fromEntries(Object.entries(module).filter(([, value]) => typeof value === 'string'))
   const catalog = modules.agentMuxCliModuleCatalog()
   assert.equal(goal.AGENTMUX_GOAL_SKILL_ENTRY, modules.agentMuxModuleSkillEntry('goal'))
@@ -104,7 +103,7 @@ async function capture(directory) {
     source: { kind: 'delegation', operationId: 'baseline-operation', messageId: 'baseline-message',
       sourceMessageId: 'baseline-source-message', threadId: 'baseline-thread' } }
   return {
-    catalog, base: modules.agentMuxBaseSkill(), cliHelp: help.AGENTMUX_CLI_HELP,
+    catalog, base: modules.agentMuxBaseSkill(), cliHelp: help.agentMuxBaseHelp(),
     helpCatalog: client.agentMuxCliHelpCatalog(), manualPaths: Object.keys(help.CLI_MANUALS),
     details: Object.fromEntries(paths.map(path => [path, client.agentMuxCliHelpDetails(path)])),
     modules: Object.fromEntries(catalog.map(x => [x.root, modules.agentMuxModuleSkill(x.root)])),
@@ -128,8 +127,7 @@ async function capture(directory) {
       managerEmpty: goal.goalRoleGuidance({ role: 'manager' }), executorEmpty: goal.goalRoleGuidance({ role: 'executor' }) },
     patrol: { guidance: patrol.GLOBAL_GOAL_PATROL_GUIDANCE, observed: patrol.globalGoalPatrolPrompt(17),
       unavailable: patrol.globalGoalPatrolPrompt(17, 'baseline inventory unavailable') },
-    playbooks, shared: strings(shared), browser: strings(browser),
-    resource: strings(resource), note: strings(note)
+    playbooks
   }
 }
 
@@ -328,7 +326,7 @@ async function browserProof(sourceDirectory) {
   assert(!inputs.some(path => path.endsWith('src/generated/agentmux-guides-index.ts')),
     'Browser consumer retained the CLI guide index')
   const { GUIDE_DOCUMENTS } = await import(pathToFileURL(join(sourceDirectory, 'generated/agentmux-guides-index.js')).href)
-  const unrelated = GUIDE_DOCUMENTS['actions/mote-pmo']
+  const unrelated = GUIDE_DOCUMENTS['actions/mote-pmo'].text
   assert(unrelated?.length > 0, 'The isolation control must be a real, nonempty unrelated guide')
   const marker = 'UNRELATED_PMO_GUIDE_ISOLATION_WITNESS'
   const altered = await esbuild.build({ ...options, plugins: [{ name: 'unrelated-guide-growth', setup(build) {
@@ -548,7 +546,7 @@ async function mutationProof(root, original) {
   ]
   const browserCases = [
     { label: 'capsule-open-help-disconnected', file: 'src/agentmux-cli-help.ts',
-      before: ": path === 'capsule.open' ? CAPSULE_OPEN_GUIDE",
+      before: ": path === 'capsule.open' ? guideText(guideActionsCapsuleOpen)",
       after: ": path === 'capsule.open' ? ''",
       read: output => output.commandHelp['capsule.open'], cli: ['capsule', 'open', '--help'],
       verify: text => assert(text.includes('"placement":{"kind":"split"') &&

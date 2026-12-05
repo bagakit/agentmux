@@ -64,7 +64,7 @@ it('launch bootstrap reveals early self-naming without swallowing the original u
   expect(launch.systemContext).toContain('name --skill')
   expect(launch.systemContext!.split('name --skill')).toHaveLength(2)
   expect(launch.systemContext).toMatch(/own Session.*derived task name/u)
-  expect(launch.systemContext).toMatch(/continue the task if naming is unavailable/u)
+  expect(launch.systemContext).toMatch(/continue the task if naming is unavailable/iu)
   expect(launch.systemContext).not.toContain(agentMuxModuleSkill('name')!)
   expect(launch.systemContext).not.toContain('--name-revision')
   expect(launch.text.endsWith('</amux>\n\n' + request)).toBe(true)

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import packageManifest from '../package.json' with { type: 'json' }
 import { AGENTMUX_CLI_COMMANDS, agentMuxCliMatch, parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
-import { AGENTMUX_CLI_SKILL, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { agentMuxBaseSkill, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 import { browserPageCapabilityNames } from '../src/browser-page-capability.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -110,7 +110,7 @@ describe('compiled object-first CLI help and discovery', () => {
   it('prints the actual module directory without retired aliases and reads Agent details on demand', async () => {
     const result = await run(['--skill'])
     expect(result.code, result.stderr).toBe(0)
-    expect(result.stdout.trim()).toBe(AGENTMUX_CLI_SKILL.trim())
+    expect(result.stdout.trim()).toBe(agentMuxBaseSkill().trim())
     expect(result.stdout).toMatch(/^---\nname: amux\n/u)
     expect(result.stdout).not.toMatch(/\bagentmux[ \t]+/u)
     expect(AGENTMUX_CLI_COMMANDS.length).toBeGreaterThan(0)

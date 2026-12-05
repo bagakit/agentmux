@@ -11,7 +11,7 @@ import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import type { AgentMuxRuntimeOwnerIdentity } from '../src/hosted-client-contract.js'
-import { AGENTMUX_CLI_HELP, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { agentMuxBaseHelp, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -260,8 +260,9 @@ describe('exact storage owner through public Core, Hosted, RPC and compiled CLI'
     const parsed = await parseAgentMuxCliInvocation(args)
     expect(parsed.command.method).toBe('system.storage')
     expect(parsed.params).toEqual({ hostId: 'right', runId: originalRun })
-    expect(AGENTMUX_CLI_HELP).toContain('amux system')
-    expect(agentMuxCommandHelp('system')).toContain('amux system storage --host HOST --run RUN')
+    expect(agentMuxBaseHelp()).toContain('amux system')
+    expect(agentMuxCommandHelp('system')).toContain('amux system storage')
+    expect(agentMuxCommandHelp('system.storage')).toContain('amux system storage --host HOST --run RUN')
     const cli = await runCompiledObjectCli(args, objectCliEnvironment(endpoint.root))
     expect(cli.code, cli.stderr).toBe(0)
     const receipt = objectCliReceipt(JSON.parse(cli.stdout.trim()))

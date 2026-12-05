@@ -28,7 +28,8 @@ beforeEach(async () => {
   vi.spyOn(api.browser, 'forgetAppLinkScheme').mockImplementation(async (scheme, expected) => { await forgetBrowserAppLink(f.owner, scheme, expected) })
 })
 const pane = () => dom.render(<SettingsPanel initialSection="browser" onClose={() => {}} />)
-const checkbox = () => dom.container.querySelector<HTMLInputElement>('[data-settings-pane="browser"] input[type="checkbox"]')!
+const automation = '[data-settings-field="agent-automation"] input[type="checkbox"]'
+const checkbox = () => dom.container.querySelector<HTMLInputElement>(automation)!
 const saveButton = () => dom.container.querySelector<HTMLButtonElement>('[data-settings-pane="browser"] .settings-pane-actions button')!
 it('keeps public Browser settings operations with Main before any Renderer surface action', async () => {
   const before = useAppStore.getState().tabs
@@ -52,7 +53,7 @@ async function settled() {
 it('keeps matching external automation dirty until the user explicitly saves', async () => {
   await pane()
   expect(checkbox().checked).toBe(false)
-  await dom.click('[data-settings-pane="browser"] input[type="checkbox"]')
+  await dom.click(automation)
   expect(saveButton().disabled).toBe(false)
   await act(async () => { await f.owner.update(current => ({ ...current, browser: { ...current.browser, agentAutomation: true } })) })
   expect(f.owner.current.browser.agentAutomation).toBe(true)
@@ -74,7 +75,7 @@ it('enables a missing effective false against its authored baseline and keeps re
   })
   expect(Object.hasOwn(f.owner.current.browser, 'agentAutomation')).toBe(false)
   await pane(); expect(checkbox().checked).toBe(false)
-  await dom.click('[data-settings-pane="browser"] input[type="checkbox"]')
+  await dom.click(automation)
   await dom.click('[data-settings-pane="browser"] .settings-pane-actions button'); await settled()
   expect(dom.container.querySelector('[role="alert"]')).toBeNull()
   expect(vi.mocked(api.config.save).mock.calls[0]![1]!.browser.agentAutomation).toBe(false)
@@ -84,7 +85,7 @@ it('enables a missing effective false against its authored baseline and keeps re
 })
 
 it('keeps a failed automation draft and retries its original expectation without changing permissions', async () => {
-  await pane(); await dom.click('[data-settings-pane="browser"] input[type="checkbox"]')
+  await pane(); await dom.click(automation)
   const bytes = await f.bytes(), publications = f.publish.mock.calls.length
   f.save.mockRejectedValueOnce(new Error('Private disk unavailable'))
   await dom.click('[data-settings-pane="browser"] .settings-pane-actions button'); await settled()
@@ -100,16 +101,26 @@ it('retains a later edit back to baseline while the first automation save awaits
   await pane()
   const held = deferred<void>(), original = vi.mocked(f.runtime.prepare).getMockImplementation()!
   vi.mocked(f.runtime.prepare).mockImplementationOnce(async (...args) => { await held.promise; return original(...args) })
-  await dom.click('[data-settings-pane="browser"] input[type="checkbox"]')
+  await dom.click(automation)
   await dom.click('[data-settings-pane="browser"] .settings-pane-actions button')
   expect(dom.container.querySelector('[data-settings-pane="browser"] [data-settings-save-bar] [role="status"]')!.textContent).toContain('Saving')
-  await dom.click('[data-settings-pane="browser"] input[type="checkbox"]')
+  await dom.click(automation)
   expect(checkbox().checked).toBe(false)
   await act(async () => held.resolve())
   await settled()
   expect((await f.disk()).browser.agentAutomation).toBe(true)
   expect(checkbox().checked).toBe(false)
   expect(saveButton().disabled).toBe(false)
+})
+
+it('forgets only the selected scheme through the mounted Browser panel and the settings owner', async () => {
+  await f.owner.update(current => ({ ...current, browser: { ...current.browser, appLinkSchemes: { 'proof-alpha': 'deny', 'proof-beta': 'allow' } } }))
+  await pane()
+  const row = [...dom.container.querySelectorAll('.app-link-scheme-list li')].find(item => item.textContent?.includes('proof-alpha:'))
+  await act(async () => row!.querySelector('button')!.click())
+  await settled()
+  expect(api.browser.forgetAppLinkScheme).toHaveBeenCalledWith('proof-alpha', 'deny')
+  expect((await f.disk()).browser.appLinkSchemes).toEqual({ 'proof-beta': 'allow' })
 })
 
 async function staleForget(external: Record<string, 'allow' | 'deny'>) {

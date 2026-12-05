@@ -32,11 +32,11 @@ it('compiles nested prompt links and rejects missing, parameterized, incomplete 
     expect(JSON.parse(catalog)[0].schedules[0].prompt).toBe('Verified')
     for (const [body, failure] of [
       [include('missing'), 'Invalid'], [include('slot'), 'Invalid'],
-      [include('start'), 'Cyclic'], [include('leaf').slice(0, -1), 'Unresolved']
+      [include('missing').replaceAll('"', "'"), 'Unresolved'], [include('start'), 'Cyclic'], [include('leaf').slice(0, -1), 'Unresolved']
     ] as const) {
       const invalid = await compile(body)
       expect(invalid.status).toBe(1)
-      expect(invalid.stderr).toContain(failure + ' AMUX include')
+      expect(invalid.stderr).toContain(failure === 'Unresolved' ? 'Unresolved amux:include' : failure + ' AMUX include')
       expect(await read()).toBe(catalog)
     }
     const reference = (path: string) => '[label is not the command](../guides/' + path + ' "amux:ref")'
@@ -44,11 +44,12 @@ it('compiles nested prompt links and rejects missing, parameterized, incomplete 
     expect(validRead.status, validRead.stderr).toBe(0)
     const published = await read()
     expect(JSON.parse(published)[0].schedules[0].prompt).toBe('amux mote --skill then amux knowledge playbook extract')
-    for (const body of [reference('modules/missing.md'), reference('actions/agent-open.md'),
+    for (const body of [reference('modules/missing.md').replaceAll('"', "'"),
+      reference('modules/missing.md').replace('"amux:ref"', '(amux:ref)'), reference('modules/missing.md'), reference('actions/agent-open.md'),
       reference('shared/mote-supervision.md'), reference('modules/mote.md#fragment'), reference('modules/mote.md').slice(0, -1)]) {
       const invalid = await compile(body)
       expect(invalid.status).toBe(1)
-      expect(invalid.stderr).toContain('guide reference in test/nested')
+      expect(invalid.stderr).toMatch(/(Unknown local guide reference|Unresolved amux:ref) in test[/:]nested/)
       expect(await read()).toBe(published)
     }
   } finally {

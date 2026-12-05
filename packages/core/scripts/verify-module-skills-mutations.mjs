@@ -13,11 +13,11 @@ await mkdir(output, { recursive: true })
 const sha = value => createHash('sha256').update(value).digest('hex')
 const sources = [
   'packages/core/src/agentmux.ts', 'packages/core/src/agentmux-cli-help.ts',
-  'packages/core/src/agentmux-cli-module-skills.ts', 'packages/core/src/agentmux-cli-shared-guides.ts',
+  'packages/core/src/agentmux-cli-module-skills.ts',
   'packages/core/src/goal-role-guidance.ts', 'packages/core/src/agentmux-cli-guide-commands.ts',
   'packages/core/src/agentmux-cli-commands.ts', 'packages/core/src/agentmux-cli-browser-guide.ts',
-  'packages/core/src/agentmux-cli-resource-guide.ts', 'packages/core/src/agentmux-cli-note-guide.ts',
-  'packages/core/src/agent-messaging-guidance.ts', 'packages/core/src/browser-page-capability.ts',
+  'packages/core/src/agentmux-cli-resource-guide.ts',
+  'packages/core/src/agent-messaging-entries.ts', 'packages/core/src/agent-messaging-guidance.ts', 'packages/core/src/browser-page-capability.ts',
   'packages/core/test/agentmux-cli-module-skills.test.ts', 'packages/core/test/helpers/object-cli-rpc.ts',
   'packages/core/package.json', 'packages/core/bin/amux'
 ]

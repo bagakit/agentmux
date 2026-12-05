@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentMuxCommandHelp, AGENTMUX_CLI_HELP } from '../src/agentmux-cli-help.js'
+import { agentMuxCommandHelp, agentMuxBaseHelp } from '../src/agentmux-cli-help.js'
 import { AGENTMUX_CLI_COMMANDS, parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 
 describe('global object discovery has one executable registration', () => {
@@ -7,7 +7,7 @@ describe('global object discovery has one executable registration', () => {
     const help = agentMuxCommandHelp('app.snapshot')
     expect(help?.length).toBeGreaterThan(0)
     for (const source of ['Project', 'Workspace', 'Topic', 'Mote', 'Space', 'Zone', 'Executor', 'Session', 'Goal']) expect(help).toContain(source)
-    for (const root of ['agent', 'goal', 'space']) expect(AGENTMUX_CLI_HELP).toContain('amux ' + root)
+    for (const root of ['agent', 'goal', 'space']) expect(agentMuxBaseHelp()).toContain('amux ' + root)
     for (const [root, action] of [['agent', 'inspect'], ['goal', 'activity'], ['space', 'inspect']]) expect(agentMuxCommandHelp(root!)).toContain('amux ' + root + ' ' + action)
     expect(agentMuxCommandHelp('pmo')).toBeNull()
   })

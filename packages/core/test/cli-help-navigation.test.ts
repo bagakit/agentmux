@@ -1,17 +1,14 @@
+import { browserProgramGuide } from '../src/agentmux-cli-browser-guide.js'
 import { execFile } from 'node:child_process'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { AGENT_EXECUTION_GUIDE } from '../src/agent-execution-guide.js'
-import { AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE } from '../src/agentmux-cli-browser-guide.js'
 import { AGENTMUX_CLI_COMMANDS, agentMuxCliMatch } from '../src/agentmux-cli-commands.js'
 import { CLI_GROUP_SUMMARIES } from '../src/agentmux-cli-group-summaries.js'
-import { AGENTMUX_CLI_HELP, agentMuxCliHelpCatalog, agentMuxCliHelpDetails, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { agentMuxBaseHelp, agentMuxCliHelpCatalog, agentMuxCliHelpDetails, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { agentMuxCliModuleCatalog } from '../src/agentmux-cli-module-skills.js'
-import { AGENTMUX_NOTE_GUIDE } from '../src/agentmux-cli-note-guide.js'
-import { AGENTMUX_SETTINGS_RESOURCE_GUIDE } from '../src/agentmux-cli-resource-guide.js'
-import { AGENT_OPEN_WORKFLOW } from '../src/agentmux-cli-shared-guides.js'
-import { guideActionsSystemEndpoint, guideSharedGoalExecutor, guideSharedGoalPlan } from '../src/generated/agentmux-guides.js'
+import { guideActionsBrowserTargets, guideActionsBrowserTask, guideActionsNotebook, guideActionsSettings, guideActionsAgentOpen, guideActionsSystemEndpoint, guideSharedGoalExecutor, guideSharedGoalPlan } from '../src/generated/agentmux-guides.js'
 import { goalRoleGuidanceContract } from '../src/goal-role-guidance.js'
 import { guideText } from '../src/guide-text.js'
 import { ObjectCliProbe, objectCliEnvironment } from './helpers/object-cli-rpc.js'
@@ -28,17 +25,17 @@ for (const method of commands.keys()) {
 }
 const groups = [...children.keys()].filter(path => path.includes('.') && !commands.has(path))
 const manuals: Record<string, string> = {
-  'agent.open': AGENT_OPEN_WORKFLOW,
+  'agent.open': guideActionsAgentOpen.text,
   'agent.execution': AGENT_EXECUTION_GUIDE,
-  'browser.run': AGENTMUX_BROWSER_PROGRAM_GUIDE,
-  'browser.targets': AGENTMUX_BROWSER_TARGET_GUIDE,
-  'browser.task': AGENTMUX_BROWSER_TASK_GUIDE,
+  'browser.run': browserProgramGuide(),
+  'browser.targets': guideActionsBrowserTargets.text,
+  'browser.task': guideActionsBrowserTask.text,
   'goal.plan': guideText(guideSharedGoalPlan),
   'goal.report': guideText(guideSharedGoalExecutor),
   'system.endpoint': guideText(guideActionsSystemEndpoint),
   'goal.delegations': goalRoleGuidanceContract(),
-  notebook: AGENTMUX_NOTE_GUIDE,
-  settings: AGENTMUX_SETTINGS_RESOURCE_GUIDE
+  notebook: guideActionsNotebook.text,
+  settings: guideActionsSettings.text
 }
 const expanded = new Set([...Object.keys(manuals), ...AGENTMUX_CLI_COMMANDS.filter(c => c.fullDetails).map(c => c.method)])
 
@@ -141,7 +138,7 @@ describe('CLI help navigation', () => {
   }, 30_000)
 
   it('keeps usage and all registered flags without repeating syntax or global guidance on brief pages', () => {
-    expect(AGENTMUX_CLI_HELP).toContain('RPC ids correlate transport')
+    expect(agentMuxBaseHelp()).toContain('RPC ids correlate transport')
     for (const { method, usage, flags } of commands.values()) {
       const brief = agentMuxCommandHelp(method)!
       const full = agentMuxCommandHelp(method, 'full')!
@@ -164,7 +161,7 @@ describe('CLI help navigation', () => {
   })
 
   it('keeps registered syntax and essential details visible and every complete original reference one step away', () => {
-    expect(AGENTMUX_CLI_HELP).toContain('amux --help --full')
+    expect(agentMuxBaseHelp()).toContain('amux --help --full')
     expect(expanded.has('agent.conversation.inspect')).toBe(true)
     for (const path of expanded) {
       const command = commands.get(path)

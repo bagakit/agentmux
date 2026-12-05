@@ -11,7 +11,7 @@ import { parseNativeDesktopParams } from '../src/public-rpc-native-desktop.js'
 import { parseImageParams, parseImageResult, type AgentMuxRpcImageOwner, type ImageActor, type ImageCallContext,
   type ImageMethod, type ImageParamsMap, type ImageOperation, type ImageResult } from '../src/public-rpc-image.js'
 import { agentMuxCliModuleCatalog, agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
-import { agentMuxCommandHelp, AGENTMUX_CLI_HELP } from '../src/agentmux-cli-help.js'
+import { agentMuxCommandHelp, agentMuxBaseHelp } from '../src/agentmux-cli-help.js'
 import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 
 const image = { format: 'png' as const, data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=', width: 1, height: 1, scale: 1 }
@@ -126,7 +126,7 @@ it('unknown image effects and absent original records remain distinct without a 
 it('image module is registered in aggregate discovery and actual help and skill readers', async () => {
   expect(Object.keys(AGENTMUX_RPC_NATIVE_METHODS)).toEqual(expect.arrayContaining(['image.pin', 'image.inspect', 'image.close']))
   expect(agentMuxCliModuleCatalog().some(module => module.root === 'image' && module.summary.includes('Temporary'))).toBe(true)
-  expect(AGENTMUX_CLI_HELP).toContain('amux image')
+  expect(agentMuxBaseHelp()).toContain('amux image')
   expect(agentMuxCommandHelp('image.inspect')).toContain('exactly one of operationId or pinId')
   expect(agentMuxModuleSkill('image')).toContain('recordedOperation')
   const directory = await mkdtemp(join(tmpdir(), 'amux-image-input-')), inputPath = join(directory, 'input.json')

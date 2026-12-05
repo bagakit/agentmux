@@ -1,15 +1,15 @@
+import { browserProgramGuide } from '../src/agentmux-cli-browser-guide.js'
+import { guideActionsAgentOpen, guideSharedDiagnostic, guideActionsAgentNative, guideSharedSpatial, guideActionsBrowserTargets, guideActionsBrowserTask } from '../src/generated/agentmux-guides.js'
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { AGENTMUX_CLI_COMMANDS, parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
-import { AGENTMUX_CLI_SKILL, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { agentMuxBaseSkill, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { agentMuxCliModuleCatalog, agentMuxModuleSkill, agentMuxModuleSkillEntry, agentMuxPlaybook } from '../src/agentmux-cli-module-skills.js'
 import { goalRoleGuidance, goalRoleGuidanceContract } from '../src/goal-role-guidance.js'
 import { AGENTMUX_AGENT_MESSAGING_GUIDANCE } from '../src/agent-messaging-guidance.js'
-import { AGENT_OPEN_WORKFLOW, DIAGNOSTIC_GUIDE, NATIVE_RESUME_GUIDE, SPATIAL_GUIDE } from '../src/agentmux-cli-shared-guides.js'
-import { AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE } from '../src/agentmux-cli-browser-guide.js'
 import { browserPageCapabilityNames } from '../src/browser-page-capability.js'
 import { ObjectCliProbe, objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 
@@ -71,33 +71,33 @@ describe('local progressive AgentMux module skills', () => {
   it('routes short domain entries to complete purpose-specific contracts without eager handbooks', () => {
     const roots = agentMuxCliModuleCatalog().map(module => module.root)
     expect(roots.length).toBeGreaterThan(1)
-    expect(AGENTMUX_CLI_SKILL).toContain('if you know the domain, skip this directory')
-    for (const full of [AGENTMUX_AGENT_MESSAGING_GUIDANCE, SPATIAL_GUIDE, NATIVE_RESUME_GUIDE, AGENT_OPEN_WORKFLOW])
-      expect(AGENTMUX_CLI_SKILL).not.toContain(full)
+    expect(agentMuxBaseSkill()).toContain('if you know the domain, skip this directory')
+    for (const full of [AGENTMUX_AGENT_MESSAGING_GUIDANCE, guideSharedSpatial.text, guideActionsAgentNative.text, guideActionsAgentOpen.text])
+      expect(agentMuxBaseSkill()).not.toContain(full)
     for (const root of roots) {
       const document = agentMuxModuleSkill(root)!
       if (root !== 'message') expect(document, root).not.toContain(AGENTMUX_AGENT_MESSAGING_GUIDANCE)
-      if (root !== 'space') expect(document, root).not.toContain(SPATIAL_GUIDE)
+      if (root !== 'space') expect(document, root).not.toContain(guideSharedSpatial.text)
     }
     expect(agentMuxModuleSkill('message')).toContain(AGENTMUX_AGENT_MESSAGING_GUIDANCE)
-    expect(agentMuxModuleSkill('space')).toContain(SPATIAL_GUIDE)
-    expect(agentMuxModuleSkill('system')).toContain(DIAGNOSTIC_GUIDE)
+    expect(agentMuxModuleSkill('space')).toContain(guideSharedSpatial.text)
+    expect(agentMuxModuleSkill('system')).toContain(guideSharedDiagnostic.text)
     const agent = agentMuxModuleSkill('agent')!
     for (const route of ['amux message --skill', 'amux agent native --help', 'amux agent open --help'])
       expect(agent).toContain(route)
-    expect(agent).not.toContain(NATIVE_RESUME_GUIDE)
-    expect(agent).not.toContain(AGENT_OPEN_WORKFLOW)
-    expect(agentMuxCommandHelp('agent.native')).toContain(NATIVE_RESUME_GUIDE)
-    expect(agentMuxCommandHelp('agent.open', 'full')).toContain(AGENT_OPEN_WORKFLOW)
+    expect(agent).not.toContain(guideActionsAgentNative.text)
+    expect(agent).not.toContain(guideActionsAgentOpen.text)
+    expect(agentMuxCommandHelp('agent.native')).toContain(guideActionsAgentNative.text)
+    expect(agentMuxCommandHelp('agent.open', 'full')).toContain(guideActionsAgentOpen.text)
     const browser = agentMuxModuleSkill('browser')!
     for (const route of ['amux browser targets --help', 'amux browser run --help', 'amux browser task --help', 'amux space --skill'])
       expect(browser).toContain(route)
-    for (const guide of [AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE])
+    for (const guide of [browserProgramGuide(), guideActionsBrowserTargets.text, guideActionsBrowserTask.text])
       expect(browser).not.toContain(guide)
-    expect(agentMuxCommandHelp('browser.targets', 'full')).toContain(AGENTMUX_BROWSER_TARGET_GUIDE)
-    expect(agentMuxCommandHelp('browser.task', 'full')).toContain(AGENTMUX_BROWSER_TASK_GUIDE)
+    expect(agentMuxCommandHelp('browser.targets', 'full')).toContain(guideActionsBrowserTargets.text)
+    expect(agentMuxCommandHelp('browser.task', 'full')).toContain(guideActionsBrowserTask.text)
     const program = agentMuxCommandHelp('browser.run', 'full')!
-    expect(program).toContain(AGENTMUX_BROWSER_PROGRAM_GUIDE)
+    expect(program).toContain(browserProgramGuide())
     for (const effect of ['observe', 'act', 'wait', 'navigate'] as const)
       for (const name of browserPageCapabilityNames(effect)) expect(program).toContain(name)
     const file = agentMuxModuleSkill('file')!
@@ -159,7 +159,7 @@ describe('local progressive AgentMux module skills', () => {
   it('actual compiled base discovery lists roots and delegates domain guidance without connecting', async () => {
     const result = await run(['--endpoint', endpoint, '--skill'])
     expect(result.code, result.stderr).toBe(0)
-    expect(result.stdout.trim()).toBe(AGENTMUX_CLI_SKILL.trim())
+    expect(result.stdout.trim()).toBe(agentMuxBaseSkill().trim())
     const roots = [...new Set(AGENTMUX_CLI_COMMANDS.map(command => command.method.split('.')[0]!))]
     expect(roots.length).toBeGreaterThan(1)
     for (const name of roots) expect(result.stdout).toContain(`amux ${name} --skill`)

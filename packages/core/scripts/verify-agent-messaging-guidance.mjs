@@ -9,7 +9,7 @@ await import('../../../apps/desktop/scripts/verify-injected-context-progress.mjs
 
 // Mutate the exact compiled document consumed by the module, after build-time includes.
 function documentMutation(id, before, after) {
-  const original = GUIDE_DOCUMENTS[id]
+  const original = GUIDE_DOCUMENTS[id].text
   assert.equal(original.split(before).length, 2, 'Unique authored guide fragment: ' + id)
   return { file: 'generated/agentmux-guides.js',
     before: 'text: ' + JSON.stringify(original),
@@ -29,7 +29,7 @@ await runA2aProof({
     'packages/core/test/durable-direct-resume.test.ts', 'packages/core/test/agent-outbound-message.test.ts', ...historical],
   sourceInputs: ['packages/core/src/agent-messaging-guidance.ts', 'packages/core/src/guide-text.ts', 'packages/core/src/generated/agentmux-guides.ts', 'packages/core/src/generated/agentmux-guides-index.ts', 'packages/core/guides/modules/message.md', 'packages/core/guides/shared/messaging/contract.md', 'packages/core/protocols/agent-runtime.amux.prompt.md', 'packages/core/protocols/peer-messaging.amux.prompt.md', 'packages/core/src/generated/amux-protocols.ts', 'packages/core/guides/shared/spatial.md', 'packages/core/src/client.ts', 'packages/core/src/agent-session-recovery/service.ts', 'packages/core/src/agent-session-recovery/continuity-attempt.ts', 'packages/core/src/agent-session-recovery/lifecycle.ts', 'packages/core/src/agent-session-recovery/reconciliation.ts', 'packages/core/src/agent-session-recovery/ports.ts', 'packages/core/src/agentmux.ts',
     'packages/core/src/control-host.ts', 'packages/core/src/public-rpc-service.ts',
-    'packages/core/src/agentmux-cli-help.ts', 'packages/core/src/agentmux-cli-module-skills.ts', 'packages/core/src/agentmux-cli-shared-guides.ts',
+    'packages/core/src/agentmux-cli-help.ts', 'packages/core/src/agentmux-cli-module-skills.ts',
     'packages/core/src/agentmux-cli-commands.ts', 'packages/core/src/agentmux-cli-browser-guide.ts',
     'apps/desktop/src/main/runtime-controller.ts', 'apps/host/src/continuous-progress-loop-manager.ts',
     'apps/desktop/scripts/verify-injected-context-progress.mjs',

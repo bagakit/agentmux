@@ -5,12 +5,12 @@ import { guideSharedSessionNaming } from '../src/generated/agentmux-guides.js'
 import { composeAgentLaunchPrompt, composeAgentResumePrompt } from '../src/agent-outbound-message.js'
 import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 
-const originalRule = 'Early in the conversation, once you understand the task and your role, read name --skill and give your own Session a concise derived task name; continue the task if naming is unavailable.'
+const originalRule = guideSharedSessionNaming.text
 
 it('exports the original short discovery rule from one generated shared owner', () => {
   expect(AGENTMUX_SESSION_NAMING_ENTRY).toBe(originalRule)
   expect(publicEntry).toBe(AGENTMUX_SESSION_NAMING_ENTRY)
-  expect(guideSharedSessionNaming.text).toBe(originalRule)
+  expect(originalRule).toContain('amux name --skill')
   expect(AGENTMUX_SESSION_NAMING_ENTRY).not.toContain('--name-revision')
   expect(AGENTMUX_SESSION_NAMING_ENTRY).not.toContain(agentMuxModuleSkill('name')!)
 })

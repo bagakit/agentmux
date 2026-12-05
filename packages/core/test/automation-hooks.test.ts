@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { AGENTMUX_CLI_SKILL, agentMuxCliGroupHelp, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { agentMuxBaseSkill, agentMuxCliGroupHelp, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 import { parseAutomationHookParams as request, parseAutomationHookResult as receipt } from '../src/automation-hooks.js'
 
@@ -12,7 +12,7 @@ const applied = { subscriptionId: 'alpha', enabled: true, source: { adapterId: '
 const event = { id: 3, at: 20, subscriptionId: 'alpha', through: 17, scheduleId: 'original', submissionId: 'input' }
 
 it('discovers separate Automation controls and the read-only calendar projection', () => {
-  expect(AGENTMUX_CLI_SKILL).toContain('automation')
+  expect(agentMuxBaseSkill()).toContain('automation')
   expect(agentMuxModuleSkill('automation')).toContain('amux schedule --skill')
   for (const action of ['hooks', 'hook', 'history']) {
     expect(agentMuxCliGroupHelp('automation')).toContain('automation ' + action)

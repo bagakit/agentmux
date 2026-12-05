@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { rpcControlRequest, rpcControlResult, parseRpcControlResult } from '../../../packages/core/src/rpc-business-codec.js'
 import { parseSpaceControlSuccessReceipt } from '../../../packages/core/src/space-control-parser.js'
-import { agentMuxCommandHelp, AGENTMUX_CLI_SKILL } from '../../../packages/core/src/agentmux-cli-help.js'
+import { agentMuxCommandHelp, agentMuxBaseSkill } from '../../../packages/core/src/agentmux-cli-help.js'
 import { agentMuxModuleSkill } from '../../../packages/core/src/agentmux-cli-module-skills.js'
 import { ObjectCliProbe } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { moteAppearanceSource } from './fixtures/mote-current-expression'
@@ -73,7 +73,7 @@ it('actual compiled CLI flags reach the Desktop owner and retain nonempty strict
   expect(agentMuxCommandHelp('space.ls')).toContain('--presentation')
   expect(agentMuxCommandHelp('space.inspect')).toContain('--presentation')
   expect(agentMuxModuleSkill('space')).toContain('amux --help space ACTION')
-  expect(AGENTMUX_CLI_SKILL).toContain('amux space --skill')
+  expect(agentMuxBaseSkill()).toContain('amux space --skill')
   const group = await probe.run(['space', '--help'])
   expect(group.code).toBe(0)
   for (const action of ['ls', 'inspect']) {
