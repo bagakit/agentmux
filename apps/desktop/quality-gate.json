@@ -176,9 +176,9 @@
     },
     "hidden-session-presentation": {
       "config": "apps/desktop/test/vitest.hidden-session-presentation.config.mts",
-      "scenario": "Publish working details while the original Session Pane and Composer are hidden.",
-      "invariant": "Defer display-only checks and commits. Preserve controls, draft and selection, then show the latest detail on reveal.",
-      "adversary": "Run separate bursts of short status updates and full Session updates with no turn ID.",
+      "scenario": "Publish working details on the original hidden Session, then edit a visible draft with more retained workfaces.",
+      "invariant": "Preserve controls, drafts and selection. Reveal fresh details without waking unrelated subscribers or checking idle workfaces.",
+      "adversary": "Mix short status and full Session events without turn IDs. Hold the roster fixed and vary how many other workfaces were opened.",
       "samples": {
         "agent-status": [
           "updates",
@@ -195,6 +195,27 @@
           "commits",
           "paneChecks",
           "paneCommits"
+        ],
+        "hidden-0": [
+          "statusCallbacks",
+          "statusReads",
+          "draftCallbacks",
+          "draftReads",
+          "historyReads"
+        ],
+        "hidden-1": [
+          "statusCallbacks",
+          "statusReads",
+          "draftCallbacks",
+          "draftReads",
+          "historyReads"
+        ],
+        "hidden-8": [
+          "statusCallbacks",
+          "statusReads",
+          "draftCallbacks",
+          "draftReads",
+          "historyReads"
         ]
       }
     },
@@ -1117,5 +1138,5 @@
       "session-history-reconnect"
     ]
   },
-  "revision": "9a351e1d54ac97ebafc329f5d92db5d67951e1556d23cb91347d087a6f7ff4d8"
+  "revision": "98266a1b73f1564c61f485a088f61bbedcabc9138efac4815b6e1ccaf142dc6c"
 }
