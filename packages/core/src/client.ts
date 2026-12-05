@@ -117,7 +117,7 @@ import type { AgentMuxAcpEvent, AgentMuxEvidence } from './types.js'
 import { normalizeNativeSessionId, normalizeNativeTranscriptPath, matchesProviderNativeSessionTarget } from './agent-native-locator.js'
 import { captureAgentNativeSessionIdentity } from './agent-native-session-capture.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
-import { currentNativeMainHook, hasCurrentNativeMainBinding, hasSelectedNativeTarget, nativeTargetSourceUnconfirmed, resolveNativeSessionWitness } from './agent-native-source.js'
+import { currentNativeMainHook, hasCurrentNativeMainBinding, hasSelectedNativeTarget, nativeActivitySourceConflicted, nativeTargetSourceUnconfirmed, resolveNativeSessionWitness } from './agent-native-source.js'
 import { parseAgentNativeSessionConfirmation } from './agent-native-session-confirmation.js'
 import { parseAgentNativeResumeSource } from './agent-native-sessions.js'
 import { nativeCatalogIssue } from './providers/native-session-catalog-files.js'
@@ -3742,7 +3742,7 @@ export class AgentMuxClient {
     if (!session || !input.expectedRun || !sameRun(session.run, input.expectedRun) ||
         session.nativeHandle?.kind !== 'provider' || session.nativeHandle.providerId !== source.providerId ||
         session.nativeHandle.sessionId !== source.nativeSessionId || session.pendingInteraction ||
-        (session.nativeSourceObservation?.state !== 'unknown' && nativeTargetSourceUnconfirmed(session))) return false
+        nativeActivitySourceConflicted(session)) return false
     if (!atHead && item.messagePhase !== 'final' && item.turnOutcome?.status !== 'completed' &&
         session.semanticStatus?.state !== 'done') return false
     const prompt = session.latestNativeUserPrompt
@@ -5795,7 +5795,7 @@ export class AgentMuxClient {
     // 三条轴的观察合同：语义活性优先取 Session 自己声明的 semanticStatus（它带 native-hook/acp 来源，
     // 以及那条声明的观察时刻）；缺席时如实退回进程投影这条中性事实（source `run-process`），绝不伪造一条
     // 活动声明。就绪性读 pendingInteraction（卡在待答请求上）与终端能力降级（握手未确认）。
-    const status = (projectedRun.state === 'running' ? currentAgentSemanticStatus(session.semanticStatus) : undefined) ?? {
+    const status = (projectedRun.state === 'running' ? currentAgentSemanticStatus(session.semanticStatus, session) : undefined) ?? {
       state: runDisplayState(projectedRun),
       source: 'run-process' as const,
       observedAt: projectedRun.observedAt
@@ -5806,7 +5806,7 @@ export class AgentMuxClient {
       retainedStatus: session.semanticStatus,
       currentActivity: session.currentActivity,
       mainSessionActivity: session.mainSessionActivity,
-      ...(subagentScopeMatches(session.nativeSubagents, session) ? { subagentSessions: session.nativeSubagents } : {}),
+      ...(!nativeActivitySourceConflicted(session) && subagentScopeMatches(session.nativeSubagents, session) ? { subagentSessions: session.nativeSubagents } : {}),
       timelineCapability: capabilities.timeline,
       awaitingRequest: agentInteractionActiveRequest(session.pendingInteraction) !== undefined,
       terminalCapabilityUnverified: session.terminalCapability !== undefined || session.terminalFrontend !== undefined && session.terminalFrontend.state !== 'attached'
@@ -11689,12 +11689,11 @@ export class AgentMuxClient {
         (fact.state !== 'active' || session.semanticStatus?.state !== 'working')
       // A later input admission consumes this turn's idle, never its ongoing activity: Claude may
       // merge that input into the running turn. The turn's own end then remains unconfirmed.
-      if (semanticReplaces || activity.invalidated || childrenUnconfirmed ||
-          fact.state === 'idle' && activity.admissionId !== session.promptCompletionAdmission?.submissionId ||
-          nativeTargetSourceUnconfirmed(session) && session.nativeSourceObservation?.state !== 'unknown') {
+      const mainUnconfirmed = semanticReplaces || activity.invalidated || nativeActivitySourceConflicted(session) ||
+        fact.state === 'idle' && activity.admissionId !== session.promptCompletionAdmission?.submissionId
+      if (mainUnconfirmed || childrenUnconfirmed) {
         delete fact.interruption
-        if (semanticReplaces || activity.invalidated || fact.state === 'idle' && activity.admissionId !== session.promptCompletionAdmission?.submissionId ||
-            nativeTargetSourceUnconfirmed(session) && session.nativeSourceObservation?.state !== 'unknown') delete fact.mainState
+        if (mainUnconfirmed) delete fact.mainState
         return { ...fact, state: 'unknown' }
       }
       if (fact.state === 'idle' && subagentScopeMatches(session.nativeSubagents, session) && agentHasActiveSubagents(session.nativeSubagents)) {
@@ -11724,7 +11723,8 @@ export class AgentMuxClient {
     if (information && sameRun(information.run, session.run) && !this.endedRuns.has(session.run.runId) &&
         information.snapshot.nativeSessionId === session.nativeHandle?.sessionId && information.actorId === session.nativeActor?.actorId) projected.nativeInformation = structuredClone(information.snapshot)
     const retainedTask = session.semanticStatus
-    if (retainedTask?.state === 'done' && !retainedTask.idleEvidenceConsumed && isAgentActivityStatusSource(retainedTask.source)) {
+    if (retainedTask?.state === 'done' && !retainedTask.idleEvidenceConsumed && isAgentActivityStatusSource(retainedTask.source) &&
+        !nativeActivitySourceConflicted(session)) {
       projected.retainedTaskIdle = true
     }
     const watch = this.nativeStatusWatches.get(session.agentSessionId)
@@ -11741,7 +11741,7 @@ export class AgentMuxClient {
     const currentActivity = this.projectCurrentActivity(session)
     if (currentActivity) projected.currentActivity = currentActivity
     const retained = session.recoveryActivity
-    if (retained?.run.runId === session.run.runId && session.nativeHandle?.kind === 'provider' &&
+    if (retained?.run.runId === session.run.runId && !nativeActivitySourceConflicted(session) && session.nativeHandle?.kind === 'provider' &&
         retained.nativeSessionId === session.nativeHandle.sessionId) {
       const { promptSubmissionId: _admission, ...original } = retained
       projected.mainSessionActivity = original.state !== 'unknown' && original.nativeTurnId

@@ -39,6 +39,13 @@ export function nativeTargetSourceUnconfirmed(session: NativeTarget & Pick<Agent
       observation.candidates?.some(candidate => sameNativeHandle(candidate, session.nativeHandle)))
 }
 
+/** A failed probe alone cannot withdraw a live observation. A conflicting
+ * main source changes attribution even when the Run and activity clock do not. */
+export function nativeActivitySourceConflicted(session: NativeTarget & Pick<AgentMuxAgentSession, 'nativeSourceObservation'>): boolean {
+  const state = session.nativeSourceObservation?.state
+  return (state === 'changed' || state === 'ambiguous') && nativeTargetSourceUnconfirmed(session)
+}
+
 /** Select the proof before checking it; failed uniqueness never downgrades to membership. */
 export function resolveNativeSessionWitness(discovery: AgentProviderNativeSessionDiscovery | null | undefined,
   selectedTarget?: AgentNativeSessionHandle) {
