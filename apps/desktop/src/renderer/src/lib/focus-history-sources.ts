@@ -87,6 +87,9 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
   const [completedReads, finishRead] = useState(0)
   const [documentVisible, setDocumentVisible] = useState(document.visibilityState !== 'hidden')
   const visibleScopes = useRef<ReadonlySet<Scope>>(new Set())
+  // A returning reader gets a fresh first page. Keep only unresolved changes
+  // to already displayed identities, not a queue of every offscreen event.
+  const deferred = useRef(new Map<string, Change>())
   const pages = useRef(new Map<Scope, Discovery>())
   const inFlight = useRef(new Map<Scope, Request>())
   const observationsFor = useCallback((scope: Scope, update: (previous: Observation) => Observation) => {
@@ -97,6 +100,7 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     let changed = false
     for (const source of incoming) {
       const key = originalKey(source)
+      deferred.current.delete(key)
       for (const discovery of pages.current.values()) discovery.unseen.delete(key)
       const previous = retained.current.get(key), next = keepHistorySource(previous, source)
       if (next !== previous) { retained.current.set(key, next); changed = true }
@@ -119,7 +123,13 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
   }, [merge])
 
   const observe = useCallback((scope: Scope, change?: Change | 'next'): void => {
-    if (!visibleScopes.current.has(scope)) return
+    if (!visibleScopes.current.has(scope)) {
+      if (change && change !== 'next') {
+        const key = originalKey(change.reference), state = retained.current.get(key)?.state
+        if (state && state !== 'deleted' && (!change.active || state !== 'active' || deferred.current.has(key))) deferred.current.set(key, change)
+      }
+      return
+    }
     const previous = inFlight.current.get(scope)
     const request: Request = previous ?? { changes: new Map() }
     if (change && change !== 'next') {
@@ -158,6 +168,12 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
               const incoming = await readDiscovery(scope, discovery)
               if (!current()) return
               merge(incoming)
+              for (const [key, change] of deferred.current) {
+                if (scope !== undefined && change.reference.hostId !== scope) continue
+                deferred.current.delete(key)
+                discovery.unseen.delete(key)
+                if (!request.changes.has(key)) request.changes.set(key, change)
+              }
               const more = discovery.next.length > 0
               const warnings = coverageWarnings(discovery)
               if (!more) pages.current.delete(scope)
@@ -227,7 +243,15 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
     if (!enabled || !documentVisible) return
     visibleScopes.current = new Set(scopes)
     for (const scope of scopes) observe(scope)
-    return () => { visibleScopes.current = new Set(); inFlight.current.clear(); pages.current.clear() }
+    return () => {
+      visibleScopes.current = new Set()
+      for (const request of inFlight.current.values()) {
+        if (request.current) deferred.current.set(originalKey(request.current.reference), request.current)
+        for (const [key, change] of request.changes) deferred.current.set(key, change)
+      }
+      inFlight.current.clear()
+      pages.current.clear()
+    }
   }, [enabled, documentVisible, scopes, observe])
 
   useEffect(() => {
