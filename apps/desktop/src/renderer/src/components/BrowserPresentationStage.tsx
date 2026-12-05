@@ -281,6 +281,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
   const windowDocument = useWorkbenchWindowDocument()
   const hostDocument = useWorkbenchDocument()
   const placed = useRef(false)
+  const [hostVisible, setHostVisible] = useState(false)
   const element = useRef<HTMLDivElement | null>(null)
   const video = useRef<HTMLVideoElement>(null)
   const still = useRef<HTMLCanvasElement>(null)
@@ -396,16 +397,22 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
   useLayoutEffect(() => { registrationRetry.current?.() }, [navigationId])
   useLayoutEffect(() => {
     const stage = element.current
-    if (!stage || !presentation.visible || blocked) {
-      placed.current = false
+    const refresh = (mounted: boolean) => {
+      // Adoption can precede this occurrence's new window document and lease.
+      const visible = mounted && stage?.ownerDocument === hostDocument
+      // Geometry follows every move immediately. Only a visibility change
+      // needs a render to release or resume this Stage's video receiver.
+      if (placed.current !== visible) {
+        placed.current = visible
+        setHostVisible(visible)
+      }
       observe()
+    }
+    if (!stage || !presentation.visible || blocked) {
+      refresh(false)
       return
     }
-    return observeWorkbenchHostPlacement(stage, mounted => {
-      // Adoption can precede this occurrence's new window document and lease.
-      placed.current = mounted && stage.ownerDocument === hostDocument
-      observe()
-    })
+    return observeWorkbenchHostPlacement(stage, refresh)
   }, [presentation.visible, presentation.yieldToFocusRing, presentation.stageHostId, blocked, hostDocument, observe])
   // Returning to a workface can restore its connection. Ring and overlay
   // changes only refresh geometry, without replaying a failed registration.
@@ -450,7 +457,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       setFrameSize(current => current?.stream === stream && current.width === node.videoWidth && current.height === node.videoHeight
         ? current : { stream, width: node.videoWidth, height: node.videoHeight })
     }
-    if (nativeCovered || !presentation.visible || blocked) {
+    if (nativeCovered || !hostVisible || !presentation.visible || blocked) {
       // A paused MediaStream video can still receive and convert every frame.
       // Retain one local frame, then release only this redundant receiver.
       if (node.srcObject === stream && node.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && node.videoWidth > 0 && node.videoHeight > 0) {
@@ -505,7 +512,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     })
     return () => { cancelled = true; node.removeEventListener('loadeddata', frame); node.removeEventListener('playing', frame); node.removeEventListener('resize', sizeChanged)
       if (frameRequest !== null) node.cancelVideoFrameCallback(frameRequest) }
-  }, [media.stream, playbackRevision, nativeCovered, presentation.visible, blocked])
+  }, [media.stream, playbackRevision, nativeCovered, hostVisible, presentation.visible, blocked])
   const press = useRef<Promise<BrowserPresentationActivationReceipt> | null>(null)
   const point = (event: PointerEvent<HTMLDivElement>) => {
     const stage = element.current, frame = video.current
