@@ -1,9 +1,8 @@
 import { AgentMuxError } from './errors.js'
 import { deriveObjectId } from './object-id.js'
-import { recoveryDigest } from './storage-snapshot.js'
+import { pendingCapture, providerSource, recoveryDigest } from './storage-snapshot.js'
 import { type RecoveryManifest, type RecoveryMember, type RecoveryRetentionSource, type RecoveryRetentionReason } from './storage-recovery.js'
 
-const providerSource = 'provider.native'
 const sessionSource = 'core.sessions'
 const partialCoverage = { sourceId: 'recovery.coverage', code: 'RECOVERY_RETAINED_PARTIAL_COVERAGE' }
 
@@ -66,6 +65,8 @@ export async function planRecoveryCoverage(entries: readonly Entry[], retained: 
     const sources: RecoveryRetentionSource[] = []
     const reasons = new Set<RecoveryRetentionReason>()
     for (const source of manifest.sources) {
+      // Reused bytes in a pending cut cannot witness the original Session binding.
+      if (source.id === providerSource && manifest.gaps.some(gap => gap.sourceId === source.id && gap.code === pendingCapture)) continue
       let memberCount = 0
       if (incompleteSources.has(source.id)) for (const member of source.members) {
         const key = JSON.stringify([source.id, member.id])

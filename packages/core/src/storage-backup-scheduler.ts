@@ -1,7 +1,11 @@
-import { issueCode, type RecoveryGap, type RecoverySource } from './storage-snapshot.js'
+import { issueCode, providerSource, type RecoveryGap, type RecoverySource } from './storage-snapshot.js'
 
 const captureDelay = 30_000
 const maximumRetryDelay = 300_000
+// Fast clones and cached reads still feed the entire history through the digest.
+// Pace repeated automatic cuts toward 1 MiB/s within the existing delay bounds.
+const nativeBytesPerSecond = 1024 * 1024
+export type CaptureCost = { elapsedMs: number; hashedBytes: number }
 // A busy SQLite writer may rewind an entire online copy. After repeated
 // restarts, limit background full retries to two per hour per source.
 const stalledDatabaseDelay = 30 * 60_000
@@ -33,6 +37,7 @@ export class BackupScheduler {
   constructor(private readonly sources: ReadonlyMap<string, RecoverySource>, private readonly trigger: () => void) {}
 
   get pending(): boolean { return this.dirtySources.size > 0 }
+  pendingSource(id: string): boolean { return this.dirtySources.has(id) }
   deferred(id: string): boolean { return this.sourceSchedule.has(id) }
 
   watch(): void {
@@ -85,7 +90,7 @@ export class BackupScheduler {
     return selected
   }
 
-  published(selected: ReadonlySet<string> | undefined, gaps: readonly RecoveryGap[], costs: ReadonlyMap<string, number>): void {
+  published(selected: ReadonlySet<string> | undefined, gaps: readonly RecoveryGap[], costs: ReadonlyMap<string, CaptureCost>): void {
     this.ownerRetry = undefined
     const resourceGaps = new Map<string, number>()
     for (const { sourceId, code } of gaps) {
@@ -94,13 +99,15 @@ export class BackupScheduler {
       if (stalled || !resourceGaps.has(sourceId)) resourceGaps.set(sourceId, stalled ? stalledDatabaseDelay : maximumRetryDelay)
     }
     for (const id of selected ?? this.sources.keys()) {
+      const { elapsedMs = 0, hashedBytes = 0 } = costs.get(id) ?? {}
       if (resourceGaps.has(id)) {
-        this.sourceSchedule.set(id, deferCaptureRetry(this.sourceSchedule.get(id), resourceGaps.get(id), costs.get(id)))
+        this.sourceSchedule.set(id, deferCaptureRetry(this.sourceSchedule.get(id), resourceGaps.get(id), elapsedMs))
         this.dirtySources.add(id)
       } else {
         // Allow an expensive owner to rest for up to one retry window.
         // Never schedule work solely because a cooldown has elapsed.
-        const cost = costs.get(id) ?? 0
+        const digestDelay = id === providerSource ? hashedBytes * 1000 / nativeBytesPerSecond : 0
+        const cost = Math.max(elapsedMs, digestDelay)
         if (cost > captureDelay) this.sourceSchedule.set(id, { delay: 0, due: performance.now() + Math.min(cost, maximumRetryDelay) })
         else this.sourceSchedule.delete(id)
       }

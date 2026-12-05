@@ -1,4 +1,4 @@
-import { BackupScheduler } from './storage-backup-scheduler.js'
+import { BackupScheduler, type CaptureCost } from './storage-backup-scheduler.js'
 import { constants } from 'node:fs'
 import { link, lstat, mkdir, open, readFile, readdir, realpath, rm, unlink } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
@@ -11,7 +11,7 @@ import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
 import { planRecoveryCoverage, retainedProviderCoverageGap, validRetainedProviderCoverage, type RetainedProviderCoverageOrigin } from './storage-recovery-coverage.js'
 
-import { absent, dataGeneration, hashOpenFile, hashRecoveryFile, invalid, issueCode, recoveryDigest,
+import { absent, dataGeneration, hashOpenFile, hashRecoveryFile, invalid, issueCode, pendingCapture, providerSource, recoveryDigest,
   requireRecoverySpace, snapshotRecoveryFile, stamp, syncFile, syncPath, confirmRecoveryDirectory as confirmDirectoryAncestry,
   type RecoveryCaptureIdentity, type RecoveryDigest, type RecoveryGap, type RecoveryInputCuts, type RecoveryMember,
   type RecoverySource, type RecoverySourceMember } from './storage-snapshot.js'
@@ -137,8 +137,9 @@ export class AgentMuxStorageRecovery {
   }
 
   status(): RecoveryStatus {
+    const incomplete = this.latest?.gaps.some(gap => gap.code !== pendingCapture || !(this.capturing || this.scheduler?.pendingSource(gap.sourceId)))
     const issue = this.scheduler?.failedSubscriptions.values().next().value ?? this.failure ?? this.maintenanceIssue ?? this.stagingIssue ??
-      (this.latest?.gaps.length ? 'RECOVERY_COVERAGE_INCOMPLETE' : null)
+      (incomplete ? 'RECOVERY_COVERAGE_INCOMPLETE' : null)
     return { state: this.capturing ? 'capturing' : issue ? 'unavailable' : 'idle',
       lastGeneration: this.latest, pending: this.scheduler?.pending ?? false, issue }
   }
@@ -155,7 +156,7 @@ export class AgentMuxStorageRecovery {
     const scheduler = this.scheduler
     const selected = scheduler?.begin(changedOnly && !!this.latest, automatic)
     this.activeAllSources = !automatic && selected === undefined
-    const costs = new Map<string, number>()
+    const costs = new Map<string, CaptureCost>()
     const operation = this.withOwnerLock('write', () => this.captureGeneration(selected, automatic, costs))
     this.capturing = operation
     try {
@@ -360,7 +361,7 @@ export class AgentMuxStorageRecovery {
     this.objectChecks.set(member.sha256, verified)
     return verified
   }
-  private async captureGeneration(selected: ReadonlySet<string> | undefined, automatic: boolean, costs: Map<string, number>): Promise<RecoveryGeneration> {
+  private async captureGeneration(selected: ReadonlySet<string> | undefined, automatic: boolean, costs: Map<string, CaptureCost>): Promise<RecoveryGeneration> {
     await this.requireCaptureSpace()
     const generationId = mintObjectId(), output = join(await this.captureStagingDirectory(), generationId)
     await mkdir(output, { recursive: true, mode: 0o700 })
@@ -394,6 +395,7 @@ export class AgentMuxStorageRecovery {
           } catch (error) { this.maintenanceIssue = issueCode(error) }
         }
         const started = performance.now()
+        let hashedBytes = 0
         const sourceOutput = join(output, recoveryDigest(source.id))
         try {
           await requireRecoverySpace(output, 0n)
@@ -433,6 +435,7 @@ export class AgentMuxStorageRecovery {
               let hashed = staged.get(member.file)
               if (!hashed) {
                 hashed = await this.publishObject(member.file)
+                hashedBytes += hashed.bytes
                 staged.set(member.file, hashed)
               }
               const { file: _file, ...retained } = member
@@ -459,7 +462,7 @@ export class AgentMuxStorageRecovery {
           manifest.sources.push(automatic && retainedSource && sameSource(retainedSource, revision, members)
             ? retainedSource : { id: source.id, revision, capturedAt: Date.now(), members })
         } catch (error) { manifest.gaps.push({ sourceId: source.id, code: issueCode(error) }) }
-        finally { costs.set(source.id, performance.now() - started) }
+        finally { costs.set(source.id, { elapsedMs: performance.now() - started, hashedBytes }) }
       }
       // Do not advance time or prune history on a notification alone.
       // A cold inventory entry still needs its original durability receipt.
@@ -477,6 +480,12 @@ export class AgentMuxStorageRecovery {
           if (verified.manifestHash !== this.latest.manifestHash) invalid('The original recovery manifest changed during confirmation.')
         }
       } else {
+        // A newer Session binding may no longer match the deferred history.
+        // Keep the last complete cut until this source is captured again.
+        if (selected && !selected.has(providerSource) && this.scheduler?.pendingSource(providerSource) &&
+            !manifest.gaps.some(gap => gap.sourceId === providerSource && gap.code === pendingCapture)) {
+          manifest.gaps.push({ sourceId: providerSource, code: pendingCapture })
+        }
         // Every member is durable before this immutable generation becomes discoverable.
         await mkdir(dirname(this.manifestPath(generationId)), { recursive: true, mode: 0o700 })
         await confirmDirectoryAncestry(this.directory)
