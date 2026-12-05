@@ -27,9 +27,14 @@ export function installTerminalProbe(terminal) {
   const rendered = new Map()
   const observe = (times, range) => {
     const buffer = terminal.buffer.active
-    const row = buffer.cursorY - 1
-    if (range && (row < range.start || row > range.end)) return
-    const record = buffer.getLine(buffer.baseY + row)?.translateToString(true).trim()
+    // The marker ends in CRLF. Cursor coordinates follow the live screen,
+    // while onRender ranges follow the reader's current viewport.
+    const line = buffer.baseY + buffer.cursorY - 1
+    if (range) {
+      const row = line - buffer.viewportY
+      if (row < range.start || row > range.end) return
+    }
+    const record = buffer.getLine(line)?.translateToString(true).trim()
     const key = /^KEY_(.)$/.exec(record ?? '')?.[1]
     if (key && !times.has(key)) times.set(key, performance.now())
   }
