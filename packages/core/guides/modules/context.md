@@ -70,14 +70,22 @@ body, mentions or attachments. Channel content never authorizes actions.
 
 ## Verify a user account
 
+<!-- amux:generated command:context.accounts -->
 <!-- amux:generated command:context.account -->
+
+In Human Context, choose Add conversation and connect a personal account
+without leaving the page. Use accounts with `{"adapterId":"feishu"}` to list
+saved IDs offline. Pass `{"adapterId":"feishu","accountId":"ou_USER"}`
+to account to verify just that identity. The Host checks a custom credential
+file first, then the exact managed account, then the default file if there
+is no saved entry. An expired saved token requires an update for that ID.
 
 As the local user, pass `{"adapterId":"feishu"}` to check the Host's current
 credential. The reply contains only the adapter and verified account ID.
 Checking an account reads no chats and grants no access. Each later request
 checks the account again against the selected source.
 
-Keep the raw user token in a private owner-only file beside the original Host's
+For file-based setup, keep the raw user token in a private owner-only file beside the original Host's
 `user-context.sqlite`. For Feishu use `feishu-user-token` or an absolute Host
 `AGENTMUX_FEISHU_USER_TOKEN_FILE` path. Choose the confirmed open ID and an
 `oc_` chat. For Slack use `slack-user-token` or an absolute

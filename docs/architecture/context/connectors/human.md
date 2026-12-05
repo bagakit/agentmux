@@ -19,7 +19,13 @@
 
 ### 首次核验个人账号
 
-在本机 Host 的默认数据目录放置纯文本文件。首次检查可直接使用该目录，无需先创建数据库。令牌文件由运行 Host 的用户持有，权限建议设为 `600`。文件内容只有令牌本身。过期时用新令牌更新同一文件，再核验账号。
+在 Human Context → Sources 选择 Add source，点已有账号或选择平台，输入平台签发的个人令牌。用户点击 Verify and connect 后，受信的 Desktop 主文档将当次输入交给 Main，Main 从原 Host 核对是否指定自定义文件，调用[用户身份适配器](../../../../packages/connectors/src/human/index.ts)核验并保存，再向原 Host 确认账号可见。页面只收到核验过的账号标识。核验通过后可直接浏览会话或手填 ID。没有平台授权时，展开令牌帮助查看官方指南。此流程不申请平台权限。
+
+[账号存储](../../../../packages/connectors/src/human/account-store.ts)位于原 Host 数据目录。平台各用独立的私有目录，以账号 ID 的摘要定位实例。账号记录与令牌分开保存，列账号只读账号记录。仅新增时写入新目录，续期只原子替换本人令牌。已有来源的凭据修复在写入前核对原账号。账号不符、平台拒绝或验证失败不替换旧凭据。保存结果未确认时先刷新列表并核验原账号。自定义文件优先，其次按精确账号读取托管凭据，仅没有该实例时才检查原默认文件。验证失败不会切换到其他凭据。
+
+### 使用个人令牌文件
+
+也可以在本机 Host 的默认数据目录放置纯文本文件。首次检查可直接使用该目录，无需先创建数据库。令牌文件由运行 Host 的用户持有，权限建议设为 `600`。文件内容只有令牌本身。过期时用新令牌更新同一文件，再核验账号。
 
 | 个人账号 | 默认文件 | 可选的 Host 路径变量 |
 | --- | --- | --- |
@@ -39,7 +45,7 @@
 - 飞书的[群列表](https://open.feishu.cn/document/server-docs/group/chat/list)只含用户加入的群，不含单聊。应用需启用机器人能力并具备群信息读取权限，如 `im:chat:read`。调用仍使用用户令牌。按 `has_more` 和 `page_token` 续查。
 - Slack 的 [users.conversations](https://docs.slack.dev/reference/methods/users.conversations/) 按当前用户的成员关系列举公开频道、私有频道、单聊与多人私聊。可见范围受 `channels:read`、`groups:read`、`im:read`、`mpim:read` 限制。按 [next_cursor](https://docs.slack.dev/apis/web-api/pagination/) 续查。
 
-每次操作重新读取 Host 的私有凭证文件。依据[飞书错误码](https://open.feishu.cn/document/server-docs/api-call-guide/generic-error-code)和 [Slack 认证回执](https://docs.slack.dev/reference/methods/auth.test/) 区分过期、认证被拒、权限不足和 Slack 令牌撤销。网络异常或未知错误不证明令牌失效。过期时由原账号在平台续期并替换文件，再用 `account` 核实身份。适配器不保存刷新令牌，也不自动续期或重发。
+每次操作重新读取 Host 的私有凭证文件。依据[飞书错误码](https://open.feishu.cn/document/server-docs/api-call-guide/generic-error-code)和 [Slack 认证回执](https://docs.slack.dev/reference/methods/auth.test/) 区分过期、认证被拒、权限不足和 Slack 令牌撤销。网络异常或未知错误不证明令牌失效。过期时由原账号在平台续期，通过 Update token 更新已保存的账号或替换原先配置的文件，再用 `account` 核实身份。适配器不保存刷新令牌，也不自动续期或重发。
 
 ## 实时事件分类
 

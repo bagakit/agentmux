@@ -172,6 +172,8 @@ Browser 工具栏的显隐在原 Browser 工作面的[工具栏偏好](../apps/d
 
 ### Agent Connectors
 
+从所选 Host 的机器人实例列表打开准确应用，也可以从平台网格进入原接入流程。各平台共享一个身份目录，保留独立的搜索、详情与返回入口。
+
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
 | Lark | 整个服务的自动双向收发开关、每个机器人应用的配置与原请求查询；原 Region 与 Agent 更多菜单消费同一 service policy。 | `amux connection service get`、`amux connection service configure --input FILE\|-`、`amux connection service inspect --operation-id ID`；原应用与接入管理沿 `amux connection --help`、`amux connection enrollment --help`。 | [设置模块](../apps/desktop/src/renderer/src/components/settings/modules/lark.tsx)、[总开关](../apps/desktop/src/renderer/src/components/settings/ConnectorServiceControl.tsx)、[原 ConnectionHost](../packages/connectors/src/connection-host.ts)、[服务合同](../packages/core/src/connection-service-contract.ts) |
@@ -183,17 +185,19 @@ Browser 工具栏的显隐在原 Browser 工作面的[工具栏偏好](../apps/d
 
 ### Human Connectors
 
+在个人账号列表核验与更新已保存账号，或从平台网格连接新账号。也可以在 Human Context 的 Sources 或 Access & Permissions 中就地完成同样的操作。个人令牌只经本机桌面受信入口提交，见[用户身份连接器](architecture/context/connectors/human.md)。
+
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
-| Lark | 主动核验本机飞书个人账号，查看适配器能力和[令牌配置](../packages/core/guides/modules/context.md#verify-a-user-account)，转到 Sources。 | `amux context connectors`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[飞书](../packages/connectors/src/human/feishu.ts) |
-| Slack | 主动核验本机工作区与用户，查看只读能力和令牌配置，转到 Sources。 | `amux context connectors`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[Slack](../packages/connectors/src/human/slack.ts) |
+| Lark | 主动核验本机飞书个人账号，查看适配器能力和[令牌配置](../packages/core/guides/modules/context.md#verify-a-user-account)，转到 Sources。 | `amux context connectors`、`amux context accounts`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[飞书](../packages/connectors/src/human/feishu.ts) |
+| Slack | 主动核验本机工作区与用户，查看只读能力和令牌配置，转到 Sources。 | `amux context connectors`、`amux context accounts`、`amux context account` | [个人账号](../apps/desktop/src/renderer/src/components/settings/context/HumanConnectors.tsx)、[Slack](../packages/connectors/src/human/slack.ts) |
 
 ## Human Context
 
 | 页面 | 可修改的内容与管理入口 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
 | My Profile | 本人称呼、头像、协作背景；是否分享给新 Agent。头像为界面资料，分享开关不代表访问隔离。 | `amux settings inspect profile`。 | [UI](../apps/desktop/src/renderer/src/components/settings/modules/profile.tsx)、[字段](../apps/host/src/context/human/profile.ts)、[Main](../apps/desktop/src/main/settings/modules/profile.ts) |
-| Sources | 本人按账号和会话管理采集开关与保留方式。按页采集、补采日期范围、续页、恢复或停止补采。筛选本地历史并点读一条记录。无需 Mote。 | `amux context sources`、`amux context source`、`amux context collect`、`amux context history`、`amux context item`。[用法](../packages/core/guides/modules/context.md#manage-personal-sources-as-the-local-user) | [设置](../apps/desktop/src/renderer/src/components/settings/context/HumanSourcesPane.tsx)、[个人采集](../apps/host/src/context/human/index.ts) |
+| Sources | 就地选择、连接或更新个人账号。本人按账号和会话管理采集开关与保留方式。按页采集、补采日期范围、续页、恢复或停止补采。筛选本地历史并点读一条记录。无需 Mote。 | `amux context sources`、`amux context source`、`amux context collect`、`amux context history`、`amux context item`。[用法](../packages/core/guides/modules/context.md#manage-personal-sources-as-the-local-user) | [设置](../apps/desktop/src/renderer/src/components/settings/context/HumanSourcesPane.tsx)、[个人采集](../apps/host/src/context/human/index.ts) |
 | Sharing overview | 按来源查看各 Mote 的授权、订阅接收、采集与留存、唤醒规则及最近执行。可暂停、恢复或撤销单项授权，定位原 Home 的订阅、规则和权限。 | `amux context sharing`、`amux context delivery`、`amux context revoke` | [总览](../apps/desktop/src/renderer/src/components/settings/context/ContextSharingPane.tsx) |
 | Access & Permissions | 从已有来源选择，或验证账号后浏览会话。新授权默认暂停接收，可同时开启。按伙伴、账号和会话授权元数据、文本预览或完整内容，可限定本地历史范围。核对原消息与目的地，分别允许披露、批准单条代发或查询回执。撤销原关系和未用批准。 | `amux context subscribe`、`amux context revoke`、`amux context events`、`amux context read`、`amux context disclose`、`amux context approve`、`amux context inspect` | [设置](../apps/desktop/src/renderer/src/components/settings/context/ContextSettings.tsx)、[授权与回执](../apps/host/src/context/amux/index.ts) |
 
