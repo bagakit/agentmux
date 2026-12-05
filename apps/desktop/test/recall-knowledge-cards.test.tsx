@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Editor } from '@tiptap/core'
+import { Decoration, type Editor } from '@tiptap/core'
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseAgentMuxControlReceipt, type AgentMuxControlRequest, type AgentSessionHistoryItem } from '@agentmux/core'
@@ -524,6 +524,116 @@ it('renders rich legacy messages with one editor and keeps their controls read o
   expect(preview().querySelector('.note-code-block__source')?.textContent).toBe('const x = 1')
   expect(container!.querySelectorAll('.ProseMirror')).toHaveLength(1)
   expect(changed).not.toHaveBeenCalled()
+})
+
+it.each([4, 40])('limits card work to affected blocks across %i saved messages', async count => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  for (let i = 0; i < count; i++) {
+    note.content.content!.push(recallCardNoteBlock({ ...card, id: 'point-' + i }, 'card-' + i, [
+      { type: 'paragraph', content: [{ type: 'text', text: '**Item ' + i + '**' }] }
+    ]))
+  }
+  const changed = vi.fn()
+  const content = serializeNoteDocument(note)
+  const sources = vi.spyOn(Decoration, 'Node')
+  const sourcePositions = () => sources.mock.calls.filter(([, , attrs]) => attrs?.class === 'note-recall-heading--source-line').map(([pos]) => pos)
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={changed} onSave={vi.fn()} onOpen={vi.fn()} />)
+  const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
+  const cards = () => [...container!.querySelectorAll('[data-note-card]')]
+  const first = () => cards()[0]!.querySelector('.note-embedded-content strong')
+  const last = cards().at(-1)!
+  const toggle = () => last.querySelector<HTMLButtonElement>('.note-recall-source-toggle')!
+  expect(sourcePositions().length).toBeGreaterThanOrEqual(count)
+  expect(container!.querySelectorAll('.note-embedded-content')).toHaveLength(count)
+  expect(container!.querySelectorAll('.ProseMirror')).toHaveLength(1)
+  sources.mockClear()
+  await act(async () => { editor.commands.insertContentAt(2, 'more') })
+  expect(sourcePositions().length).toBe(0)
+  expect(first()?.textContent).toBe('Item 0')
+  await act(async () => toggle().click())
+  expect(sourcePositions().length).toBe(1)
+  expect(last.querySelector('.note-embedded-content')).toBeNull()
+  await act(async () => toggle().click())
+  expect(last.querySelector('strong')?.textContent).toBe('Item ' + (count - 1))
+  const start = editor.state.doc.child(0).nodeSize + editor.state.doc.child(1).child(0).nodeSize + 2
+  sources.mockClear()
+  await act(async () => { editor.commands.setTextSelection(start) })
+  expect(sourcePositions().length).toBe(1)
+  expect(first()).toBeNull()
+  // The same transaction writes the last card and moves the selection out of the first.
+  sources.mockClear()
+  await act(async () => last.querySelector<HTMLButtonElement>('.note-recall-convert')!.click())
+  // An appended markup transaction can revisit the destination, never intervening cards.
+  expect(new Set(sourcePositions()).size).toBe(2)
+  expect(sourcePositions().length).toBeLessThanOrEqual(3)
+  expect(first()?.textContent).toBe('Item 0')
+  expect(last.querySelector('.note-embedded-content')).toBeNull()
+  expect(last.querySelector('strong')?.textContent).toBe('Item ' + (count - 1))
+  await act(async () => { editor.commands.undo() })
+  expect(first()).toBeNull()
+  expect(cards().at(-1)?.querySelector('.note-embedded-content strong')?.textContent).toBe('Item ' + (count - 1))
+  expect(changed.mock.calls.at(-1)![0]).toBe(changed.mock.calls[0]![0])
+
+  // Extending a range in the last card must not revisit its unchanged interior.
+  const doc = editor.state.doc, tail = doc.child(count)
+  const end = doc.content.size - tail.nodeSize + tail.child(0).nodeSize + 4
+  await act(async () => { editor.commands.setTextSelection({ from: start, to: end }) })
+  expect(container!.querySelector('.note-embedded-content')).toBeNull()
+  sources.mockClear()
+  await act(async () => { editor.commands.setTextSelection({ from: start, to: end + 1 }) })
+  expect(sourcePositions().length).toBeLessThanOrEqual(1)
+  await act(async () => { editor.commands.setTextSelection(1) })
+  expect(container!.querySelectorAll('.note-embedded-content')).toHaveLength(count)
+})
+
+it('reveals the folded title when Backspace moves the caret out of a removed first paragraph', async () => {
+  const note = newNoteDocument('', 'selected-note', 'intro')
+  note.content.content!.push(recallCardNoteBlock({ ...card, title: 'First' }, 'original-card', [
+    { type: 'paragraph', content: [{ type: 'text', text: '**First**' }] }
+  ]))
+  const content = serializeNoteDocument(note)
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={vi.fn()} onSave={vi.fn()} onOpen={vi.fn()} />)
+  const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
+  const folded = () => container!.querySelector('.note-recall-duplicate')
+  expect(folded()?.textContent).toBe('First')
+  await act(async () => { editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })) })
+  expect(editor.state.selection.$from.parent.type.name).toBe('heading')
+  expect(folded()).toBeNull()
+  await act(async () => { editor.commands.undo() })
+  expect(editor.state.selection.$from.parent.type.name).toBe('paragraph')
+  expect(folded()?.textContent).toBe('First')
+})
+
+it('refreshes message projections after attribute-only edits and source mark removal, then restores deleted cards', async () => {
+  const note = newNoteDocument('Intro', 'selected-note', 'intro')
+  for (const id of ['first', 'second']) {
+    note.content.content!.push(recallCardNoteBlock({ ...card, id }, id, [
+      { type: 'noteRawBlock', attrs: { format: 'markdown', source: '**' + id + '**' } }
+    ]))
+  }
+  const content = serializeNoteDocument(note)
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)}
+    knowledge={noteKnowledge([])} onChange={vi.fn()} onSave={vi.fn()} onOpen={vi.fn()} />)
+  const editor = container!.querySelector<HTMLElement & { editor: Editor }>('.note-block-content')!.editor
+  const visible = () => [...container!.querySelectorAll('.note-embedded-content strong')].map(node => node.textContent)
+  const start = editor.state.doc.child(0).nodeSize
+  const body = start + 1 + editor.state.doc.child(1).child(0).nodeSize
+  await act(async () => { editor.view.dispatch(editor.state.tr.setNodeAttribute(body, 'source', '**edited**')) })
+  expect(visible()).toEqual(['edited', 'second'])
+  const source = body + editor.state.doc.nodeAt(body)!.nodeSize
+  const end = start + editor.state.doc.child(1).nodeSize
+  await act(async () => { editor.view.dispatch(editor.state.tr.removeMark(source, end - 1, editor.schema.marks.link!)) })
+  expect(visible()).toEqual(['second'])
+  expect(container!.querySelectorAll('.note-recall-heading--source-line')).toHaveLength(1)
+  const tail = end + editor.state.doc.child(2).nodeSize
+  await act(async () => { editor.commands.deleteRange({ from: start, to: tail }) })
+  expect(visible()).toEqual([])
+  expect(container!.querySelector('.note-recall-convert')).toBeNull()
+  await act(async () => { editor.commands.undo() })
+  expect(visible()).toContain('second')
+  expect(container!.querySelectorAll('.recall-card-link-copy')).toHaveLength(2)
 })
 
 it('does not reparse unchanged card bodies on unrelated edits and converts at the current position', async () => {
