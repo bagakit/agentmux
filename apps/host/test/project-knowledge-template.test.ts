@@ -9,6 +9,9 @@ import { parseProjectTemplateResult, type ProjectTemplateParams } from '@agentmu
 import { FileReadOwner } from '../src/file-read-owner.js'
 import { OrdinaryWorkspaceFiles, type OrdinaryWorkspaceFilesOptions } from '../src/ordinary-files.js'
 import { FilePathMutations } from '../src/file-path-mutations.js'
+import { AgentMuxControlServer } from '@agentmux/core'
+import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { createHostContent } from '../src/content-owner.js'
 import { applyProjectTemplate } from '../src/project-template.js'
 
 const helperPath = resolve('apps/host/resources/bin/agentmux-workspace-move')
@@ -151,3 +154,33 @@ it('does not attribute a moved directory to a new parent at the old path', async
   expect(inspected.items[1]?.message).not.toContain('Original directory creation observed')
   expect(await readdir(f.zonePath)).toEqual(['refs'])
 }, 30000)
+
+it('routes the compiled template CLI to the original Host and verifies the target through a read-only check', async () => {
+  const f = await fixture()
+  const configurationPath = join(f.root, 'host.json')
+  await writeFile(configurationPath, JSON.stringify({
+    hosts: [{ id: f.workspace.hostId, kind: 'local', label: 'Local' }], workspaces: [{ ...f.workspace, name: 'Research' }]
+  }))
+  const { topics } = createHostContent({ configurationPath, spatial: f.spatial, files: new OrdinaryWorkspaceFiles({ helperPath }) })
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [], topics: topics! })
+  await server.start()
+  try {
+    const invoke = async (request: object) => runCompiledObjectCli(['topic', 'knowledge', 'template', '--input', '-'],
+      objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path }), JSON.stringify(request))
+    const preview = await invoke({ ...f.target, action: 'preview' })
+    expect(preview.code, preview.stderr).toBe(0)
+    const request = { ...f.target, action: 'apply', expectedPreview: JSON.parse(preview.stdout).result.preview, operationId: 'initialize-docs' }
+    expect((await invoke({ ...request, actor: { kind: 'user', id: 'other' } })).code).not.toBe(0)
+    expect(await readdir(f.zonePath)).toEqual([])
+    const applied = await invoke(request)
+    expect(applied.code, applied.stderr).toBe(0)
+    expect(JSON.parse(applied.stdout).result).toMatchObject({ operationId: request.operationId, items: [
+      { status: 'created' }, { status: 'created' }, { status: 'created' }
+    ] })
+    await writeFile(join(f.zonePath, 'README.md'), 'edited')
+    const check = await invoke({ ...f.target, action: 'inspect', operationId: request.operationId })
+    expect(check.code, check.stderr).toBe(0)
+    expect(JSON.parse(check.stdout).result.items[0].status).toBe('exists')
+    expect(await readFile(join(f.zonePath, 'README.md'), 'utf8')).toBe('edited')
+  } finally { await server.stop() }
+}, 60000)
