@@ -1,6 +1,5 @@
 import { Decoration, Extension, type Editor, type JSONContent } from '@tiptap/core'
-import { ReactWidgetRenderer } from '@tiptap/react'
-import type { FunctionComponent } from 'react'
+import { noteMessagePreview } from '@agentmux/client-ui/components/NoteRichContent'
 import { closeHistory } from '@agentmux/client-ui/note/note-editor-extensions'
 import { recallCardReading } from './recall-card-markdown'
 import { recallCardParagraph, recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
@@ -8,15 +7,19 @@ import { createSemanticIconElement } from '@agentmux/client-ui/icons'
 
 type Block = Editor['state']['doc']
 
-type Reading = NonNullable<ReturnType<typeof recallCardReading>>
+type Reading = NonNullable<ReturnType<typeof recallCardReading>> & { version: number }
 type Selection = Editor['state']['selection']
 
 // Positions belong to this transaction. Only the reading of an immutable
 // card can be reused when an earlier block moves it.
 function cardReader(mode: 'editor' | 'projected') {
+  let version = 0
   const readings = new WeakMap<Block, Reading | undefined>()
   return (block: Block) => {
-    if (!readings.has(block)) readings.set(block, recallCardReading(block.toJSON(), mode))
+    if (!readings.has(block)) {
+      const reading = recallCardReading(block.toJSON(), mode)
+      readings.set(block, reading && { ...reading, version: ++version })
+    }
     return readings.get(block)
   }
 }
@@ -27,7 +30,6 @@ function offset(card: Block, index: number) {
   return size
 }
 
-type MessageReader = FunctionComponent<{ content: JSONContent }>
 type Position = ReturnType<Block['resolve']>
 
 // The position may have moved since the widget was drawn. Resolve the card
@@ -68,7 +70,7 @@ function convertBody(editor: Editor, start: number, body: Block, blocks: JSONCon
 
 function messageDecorations(read: ReturnType<typeof cardReader>, projected: WeakSet<Block>) {
   const sources = new Set<string>()
-  return (editor: Editor, Reader: MessageReader, card: Block, pos: number, reading: Reading, selection: Selection, out: Decoration[]) => {
+  return (editor: Editor, card: Block, pos: number, reading: Reading, selection: Selection, out: Decoration[]) => {
     const { preview, bodyIndex, hideTitle, heading, sourceIndex } = reading
     if (!preview && !hideTitle) return
     const id = card.attrs.blockId
@@ -92,9 +94,7 @@ function messageDecorations(read: ReturnType<typeof cardReader>, projected: Weak
     if (!preview || !body) return
     projected.add(body)
     if (!source) {
-      out.push(ReactWidgetRenderer<{ content: JSONContent }>(Reader, { editor, pos: start, as: 'div',
-        key: 'recall-preview:' + id, props: { content: preview }, className: 'note-recall-rendered',
-        stopEvent: () => true, ignoreSelection: true }))
+      out.push(noteMessagePreview(editor, start, 'recall-preview:' + reading.version, preview))
       out.push(Decoration.Node(start, start + body.nodeSize, { class: 'note-recall-literal' }))
     }
     out.push(cardAction(at, id, 'source-toggle', source ? '预览' : '原文', here => {
@@ -121,9 +121,9 @@ function messageDecorations(read: ReturnType<typeof cardReader>, projected: Weak
 
 /** Show the source action at its existing paragraph without changing the editable document. */
 export function noteRecallCardView(open: (card: RecallCard, blockId: string) => void, copy?: (blockId: string) => Promise<boolean>,
-  Reader?: MessageReader) {
+  mode: 'projected' | 'editor' = 'projected') {
   const projected = new WeakSet<Block>()
-  const read = cardReader(Reader ? 'editor' : 'projected')
+  const read = cardReader(mode)
   const renderMessage = messageDecorations(read, projected)
   return Extension.create({
     name: 'noteRecallCard',
@@ -189,15 +189,15 @@ export function noteRecallCardView(open: (card: RecallCard, blockId: string) => 
                 ? pos + 1 + first.nodeSize - 1 : pos + 1, node.attrs.blockId)
               const reading = read(node)
               if (reading) {
-                if (Reader && this.editor.isEditable) renderMessage(this.editor, Reader, node, pos, reading, state.selection, decorations)
+                if (mode === 'editor' && this.editor.isEditable) renderMessage(this.editor, node, pos, reading, state.selection, decorations)
                 const start = pos + 1 + offset(node, reading.sourceIndex)
                 decorations.push(Decoration.Node(start, start + node.child(reading.sourceIndex).nodeSize, { class: 'note-recall-heading--source-line' }))
               }
               return false
             }
-            if (node.type.name === 'blockquote' && Reader && this.editor.isEditable && node.attrs.blockId && node.firstChild?.attrs.blockId) {
+            if (node.type.name === 'blockquote' && mode === 'editor' && this.editor.isEditable && node.attrs.blockId && node.firstChild?.attrs.blockId) {
               const reading = read(node)
-              if (reading) renderMessage(this.editor, Reader, node, pos, reading, state.selection, decorations)
+              if (reading) renderMessage(this.editor, node, pos, reading, state.selection, decorations)
             }
             if (node.type.name !== 'paragraph' || !node.attrs.blockId || !node.rangeHasMark(0, node.content.size, state.schema.marks.link!)) return
             const occurrence = recallCardParagraph(node.toJSON())

@@ -148,11 +148,10 @@
 }
 .note-recall-convert:is(:hover, :focus-visible), .recall-card-link-copy:is(:hover, :focus-visible) { color: var(--text); background: var(--wash-1); }
 
-.note-recall-rendered { min-width: 0; user-select: text; }
-.note-recall-rendered .note-embedded-content { margin: 0; }
-:is(.recall-knowledge-card, .note-recall-card):has(> .note-recall-rendered .note-embedded-content) .note-recall-literal { display: none; }
-.note-recall-rendered .note-embedded-content > :first-child { margin-block-start: 0; }
-.note-recall-rendered .note-embedded-content > :last-child { margin-block-end: 0; }
+.note-message-preview.note-embedded-content { min-width: 0; margin: 0; white-space: pre-wrap; user-select: text; }
+:is(.recall-knowledge-card, .note-recall-card):has(> .note-message-preview) .note-recall-literal { display: none; }
+.note-message-preview > :first-child { margin-block-start: 0; }
+.note-message-preview > :last-child { margin-block-end: 0; }
 .note-recall-duplicate { display: none; }
 .recall-knowledge-card > :has(> .note-recall-edit-title) + :is(h1, h2, h3, h4, h5, h6) { margin-block-start: 0; }
 :is(.note-recall-source-toggle, .note-recall-edit-title) {

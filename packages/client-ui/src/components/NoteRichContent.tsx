@@ -49,3 +49,4 @@ export function noteRichContentExtensions() {
     : extension.name === 'image' ? NoteImage : extension.name === 'noteMathInline' ? NoteMathInline
     : extension.name === 'noteMathBlock' ? NoteMathBlock : extension), NoteCodeBlock, noteTableEnter, provenanceContainers]
 }
+export { noteMessagePreview } from './NoteMessagePreview.js'

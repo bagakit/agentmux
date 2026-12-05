@@ -25,7 +25,7 @@ import { recallOriginsForNote, serializeNoteDocument, type NoteInclude, type Not
 import { noteRichContentExtensions } from '@agentmux/client-ui/components/NoteRichContent'
 import { NoteInsertMenu } from '@agentmux/client-ui/components/NoteInsertMenu'
 import { NoteTableTools } from '@agentmux/client-ui/components/NoteTableTools'
-import { NoteAuthorVisibility, NoteBlockAuthors } from '@agentmux/client-ui/components/NoteBlockAuthors'
+import { NoteBlockAuthors } from '@agentmux/client-ui/components/NoteBlockAuthors'
 import { useAppStore } from '../store'
 import { noteBacklinks, resolveNoteBlock, type NoteKnowledge, type NoteSource } from '../lib/note-knowledge'
 import { useNotebookLibrary } from '../lib/notebook-library'
@@ -170,11 +170,6 @@ export function ReadOnlyBlock({ content, label = 'Original block, read only', no
   return <>{issue && <p role="status">{issue} <button type="button" onClick={() => snapshot.current?.retry()}>Retry incoming update</button></p>}<NoteLinkActions editor={editor} /><EditorContent editor={editor} /><NoteBlockAuthors editor={editor} agentNames={agentNames} /></>
 }
 
-// The enclosing card already owns attribution. Its transient children have no authors.
-function RecallBodyPreview({ content }: { content: JSONContent }) {
-  return <NoteAuthorVisibility.Provider value={false}><ReadOnlyBlock content={content} label="Markdown 预览" /></NoteAuthorVisibility.Provider>
-}
-
 export type NoteEditorHandle = { onNavigationReady?: (listener: () => void) => () => void; editor: Editor; focusBlock: (blockId: string, focus?: boolean, reveal?: boolean) => boolean; bindLink: (link: NoteLinkOpenRequest, target: NoteLinkTarget) => boolean }
 export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onIssue, handleRef, onSelectedBlock, onOpenLink, onCompositionChange, onSnapshotIssue, onKeepDisplayedDraft, active = true, showBacklinks = true, sourceIdentity = note.noteId, onOpenRecall }: {
   note: NoteDocument; knowledge: NoteKnowledge; onChange: (raw: string, editorBefore?: string) => void; onOpen: (source: NoteSource, blockId: string) => void
@@ -212,7 +207,7 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
   const extensions = useMemo(() => [...noteEditorExtensions(() => folded.current), noteWikiInputExtension((link, previous) => wikiHandlers.current.created(link, previous)), noteWikiLiteralExtension(link => wikiHandlers.current.open(link)), ...(openRecall.current || cardSource.current ? [noteRecallCardView(card => openRecall.current?.(card), cardSource.current ? blockId => {
     const resource = cardSource.current
     return resource ? copyRecallLink(props.current.note.noteId, blockId, resource) : Promise.resolve(false)
-  } : undefined, RecallBodyPreview)] : [])], [])
+  } : undefined, 'editor')] : [])], [])
   const publishContent = (editor: Editor, before: JSONContent) => {
     // The IME owns its intermediate text. Wiki attributes are canonicalized only
     // after composition ends, before this original onChange publishes a draft.

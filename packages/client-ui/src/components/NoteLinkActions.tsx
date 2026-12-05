@@ -28,7 +28,7 @@ export function NoteLinkActions({ editor }: { editor: Editor | null }) {
       if (event.type === 'auxclick' && (event as MouseEvent).button !== 1) return
       // A normal editing click places the caret; the schema Link view has no
       // independent window.open handler. Modified/middle clicks use the same owner.
-      if (editor.isEditable && event.type !== 'auxclick' && !event.metaKey && !event.ctrlKey) { event.preventDefault(); return }
+      if (editor.isEditable && !anchor.closest('.note-message-preview') && event.type !== 'auxclick' && !event.metaKey && !event.ctrlKey) { event.preventDefault(); return }
       const href = anchor.getAttribute('href')!
       // A standalone reader retains normal external links. Relative file opening
       // needs its original host adapter, so it cannot navigate the Renderer by default.
