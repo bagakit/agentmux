@@ -12,6 +12,7 @@ import { rpcControlRequest, rpcControlResult, parseRpcControlResult } from '../.
 import { mkdtempSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { LocalExecutionHost } from '@agentmux/core'
+import * as filePorts from '../src/main/browser-page-files.js'
 import { BrowserUploads } from '../src/main/browser-uploads.js'
 import type { BrowserUploadReceipt } from '../src/shared/browser-upload.js'
 import { BrowserDownloads } from '../src/main/browser-downloads.js'
@@ -145,7 +146,9 @@ const fakeElectron = vi.hoisted(() => {
     static instances: FakeWebContentsView[] = []
     readonly webContents = new FakeWebContents()
     constructor() { FakeWebContentsView.instances.push(this) }
-    setVisible(): void {}
+    private visible = true
+    getVisible(): boolean { return this.visible }
+    setVisible(visible: boolean): void { this.visible = visible }
     setBounds(): void {}
   }
 
@@ -2850,7 +2853,7 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
     const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(root, 'operations.json')))
     const f = await managerWithBrowser(journal, undefined, undefined, workspace.id, undefined, undefined, undefined, uploads)
     f.contents.emitMainNavigation = true
-    const actual = await vi.importActual<typeof import('@agentmux/browser/page')>('@agentmux/browser/page')
+    const actual = await vi.importActual<typeof import('@agentmux/browser/page')>('../../../packages/browser/src/browser-page-dispatch.ts')
     const payload = Buffer.from([0, 128, 255, 10])
     await writeFile(join(root, 'attachment.bin'), payload)
     let staged: string[] = []
@@ -2927,11 +2930,13 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
 
   it('rejects original-view source callbacks after an actual profile replacement and keeps the replacement healthy', async () => {
     const f = await fixture()
+    const port = vi.spyOn(filePorts, 'browserUploadPort')
     const rejectionFacts: string[] = []
     try {
       const assignments = vi.spyOn(f.uploads, 'upload')
       createDispatch.mockImplementationOnce(context => {
-        const originalSource = context.uploads!.context()
+        const owner = port.mock.calls.at(-1)![0]
+        const originalSource = owner.context()
         const dispatch = f.actualDispatch(context)
         return async (name, args) => {
           const value = await dispatch(name, args)
@@ -2939,7 +2944,7 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
             f.manager.takeControl('b1')
             await f.manager.switchProfile('b1', 'another-profile')
             await f.manager.returnControl('b1')
-            try { context.uploads!.context() } catch (error) { rejectionFacts.push((error as Error).message) }
+            try { owner.context() } catch (error) { rejectionFacts.push((error as Error).message) }
             try { originalSource.currentNavigationId() } catch (error) { rejectionFacts.push((error as Error).message) }
           }
           return value
@@ -2956,7 +2961,7 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
       expect(f.staged()).toEqual([])
       expect(await f.manager.runScript('b1', 'return 59')).toMatchObject({result:59,outcome:{kind:'completed'}})
       expect(replacement.isDestroyed()).toBe(false)
-    } finally { await f.close() }
+    } finally { port.mockRestore(); await f.close() }
   }, 30_000)
 
   it('rejects ledger-only, superseded and cross-navigation refs before any file assignment', async () => {
@@ -3006,13 +3011,14 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
       const send = f.contents.debugger.sendCommandImpl
       f.contents.debugger.sendCommandImpl = async (method: string, args: any, sessionId?: string) => {
         if (method === 'Accessibility.getFullAXTree') return { nodes: [
+          { nodeId: 'root', role: { value: 'RootWebArea' }, childIds: ['0', '1'] },
           { nodeId: '0', backendDOMNodeId: 10, role: { value: 'button' }, name: { value: 'Other action' }, childIds: [] },
           { nodeId: '1', backendDOMNodeId: 11, role: { value: 'button' }, name: { value: 'Choose file' }, childIds: [] }
         ] }
         return await send(method,args,sessionId)
       }
       f.install()
-      const report = await f.manager.runScript('b1','const page=await snapshot({maxNodes:1}); if(page.nodes.length!==1)throw new Error("nonempty bounded observation required"); const hiddenRef="@e"+(Number(page.nodes[0].ref.slice(2))+1); return await uploadFiles(hiddenRef,["attachment.bin"])')
+      const report = await f.manager.runScript('b1','const page=await snapshot({maxNodes:1}); if(page.nodes.length!==1 || page.observation.matched!==2 || !page.observation.truncated)throw new Error("one hidden target required"); const hiddenRef="@e"+(Number(page.nodes[0].ref.slice(2))+1); return await uploadFiles(hiddenRef,["attachment.bin"])')
       expect(report.outcome.kind).toBe('script-failed')
       expect(report.runOperation.summary).toEqual(expect.stringContaining('latest snapshot in this run'))
       expect(f.assignments()).toBe(0)
@@ -3056,7 +3062,7 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
       let releaseIO!: () => void
       const held = new Promise<void>(resolve => { releaseIO = resolve })
       let entered = false
-      let uploadSettled = false
+      let uploadFailure: unknown
       const snapshotBytes = f.files.snapshotBytes.bind(f.files)
       vi.spyOn(f.files, 'snapshotBytes').mockImplementation(async (...args) => {
         entered = true
@@ -3065,7 +3071,7 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
       })
       const actualUpload = f.uploads.upload.bind(f.uploads)
       vi.spyOn(f.uploads, 'upload').mockImplementation(async (...args) => {
-        try { return await actualUpload(...args) } finally { uploadSettled = true }
+        try { return await actualUpload(...args) } catch (error) { uploadFailure = error; throw error }
       })
       try {
         f.install()
@@ -3078,7 +3084,10 @@ describe('file upload via exact current ref and sole Workspace snapshot owner', 
         if (boundary === 'return-during-IO') await f.manager.returnControl('b1')
         releaseIO()
         const report = await pending
-        await vi.waitFor(() => expect(uploadSettled).toBe(true))
+        // A later transport failure also avoids assignment, but only the owner can revoke the pending upload.
+        await vi.waitFor(() => expect(uploadFailure).toMatchObject({
+          message: 'This Browser operation stopped before file assignment could be confirmed.'
+        }))
         expect(f.assignments()).toBe(0)
         expect(f.staged()).toEqual([])
         expect(report.outcome.kind).toBe('stopped')
