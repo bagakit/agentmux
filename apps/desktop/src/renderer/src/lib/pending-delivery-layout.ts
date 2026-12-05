@@ -30,9 +30,12 @@ export function usePendingDeliveryLayout({ boundaryRef, bodyRef, protectedRef, i
     reserveReadingSpace(popup) {
       const body = bodyRef?.current
       if (!body) return
-      const bounds = body.getBoundingClientRect()
-      const overlap = popup && active && popup.left < bounds.right && popup.right > bounds.left
-        ? Math.max(0, Math.min(bounds.bottom, popup.bottom) - Math.max(bounds.top, popup.top)) : 0
+      let overlap = 0
+      if (popup && active) {
+        const bounds = body.getBoundingClientRect()
+        if (popup.left < bounds.right && popup.right > bounds.left)
+          overlap = Math.max(0, Math.min(bounds.bottom, popup.bottom) - Math.max(bounds.top, popup.top))
+      }
       const value = `${overlap ? overlap + 8 : 0}px`
       if (body.style.getPropertyValue('--pending-delivery-inset') !== value)
         body.style.setProperty('--pending-delivery-inset', value)
