@@ -43,7 +43,8 @@ afterEach(async () => {
   finally { vi.restoreAllMocks(); vi.unstubAllEnvs() }
 })
 
-async function fixture(providerId: 'codex' | 'claude' = 'codex', mode: 'main' | 'child' | 'ambiguous' | 'unknown' = 'main') {
+async function fixture(providerId: 'codex' | 'claude' = 'codex', mode: 'main' | 'child' | 'ambiguous' | 'unknown' = 'main',
+  priorFailure = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-source-change-'))), nativeProvider = new AgentProviderRegistry().get(providerId)
   vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(root, 'messages.ndjson'))
   const record = (id: string, child = false) => providerId === 'codex'
@@ -79,6 +80,10 @@ async function fixture(providerId: 'codex' | 'claude' = 'codex', mode: 'main' | 
     terminalPromptReadiness: { source: 'native-stop', id: 'old-stop', run: { runId: RUN }, observedAt: 1, outputCursorBytes: 0, readyThroughByte: 0 },
     promptCompletionAdmission: { submissionId: 'previous-prompt', operationId: 'previous-prompt-input', startByte: 0, endByte: 1, acknowledged: false },
     semanticStatus: { state: 'waiting', source: 'native-hook', observedAt: 1 }, createdAt: 1, updatedAt: 1 }
+  if (priorFailure) {
+    delete original.pendingInteraction
+    original.semanticStatus = { state: 'error', source: 'native-hook', observedAt: 1, nativeTurnId: 'previous-turn', detail: 'Original turn failed' }
+  }
   await store.compareAndSwap(null, original)
   const client = new AgentMuxClient({ store, providers: [provider] }), kernel = Reflect.get(client, 'kernel') as CtxmuxRunAdapter
   await Reflect.get(client, 'registry').load('local'); Reflect.set(client, 'connected', true)
@@ -244,6 +249,20 @@ it.each(['codex', 'claude'] as const)('keeps %s unknown, child and ambiguous obs
     } else {
       expect(answer.code).not.toBe(0); expect(JSON.parse(answer.stderr).error.code).toBe('AGENT_NATIVE_CONFIRMATION_STALE')
     }
+  }
+})
+
+it.each(['main', 'ambiguous', 'unknown'] as const)('separates the retained failure from current activity on a %s native witness', async mode => {
+  const f = await fixture('codex', mode, true)
+  await f.hook()
+  const { session, observation } = await f.client.statusAgent(SID)
+  expect(session.nativeSourceObservation?.state).toBe(mode === 'main' ? 'changed' : mode)
+  expect(session.semanticStatus).toEqual(f.original.semanticStatus)
+  expect(observation.mainSession?.semantic).toBe(mode === 'unknown' ? 'idle' : 'unknown')
+  expect(observation.mainSession?.nativeTurnId).toBe(mode === 'unknown' ? 'previous-turn' : undefined)
+  if (mode === 'ambiguous') {
+    await f.rpc.call('agent.native.confirm', f.confirmation('retain-original', f.original.nativeHandle as AgentMuxNativeSessionConfirmationInput['candidateNativeHandle']))
+    expect((await f.client.statusAgent(SID)).observation.mainSession).toMatchObject({ semantic: 'idle', nativeTurnId: 'previous-turn' })
   }
 })
 
@@ -680,6 +699,8 @@ it.each([false, true])('attributes observer failures to their actual target with
     session_id: undefined, transcript_path: undefined, sourceId, sequence, reason: 'source-identity-unavailable'
   })
   await failure('unidentified-other-observer', 1)
+  expect(f.client.agentSession(SID).currentActivity).toEqual(before.currentActivity)
+  expect((await f.store.readMetadata(SID))?.recoveryActivity).toEqual(stored?.recoveryActivity)
   if (selected) {
     await failure('selected-observer', 1)
     const after = f.client.agentSession(SID)
@@ -689,8 +710,8 @@ it.each([false, true])('attributes observer failures to their actual target with
     expect((await f.store.readMetadata(SID))?.recoveryActivity).toEqual(stored?.recoveryActivity)
     expect(f.events).toContainEqual(expect.objectContaining({ type: 'agent-error', code: 'AGENT_NATIVE_ACTIVITY_UNAVAILABLE',
       evidence: expect.objectContaining({ run: before.run }) }))
-    await failure('selected-observer', 5)
   }
+  await failure('selected-observer', 5)
   expect(f.client.agentSession(SID).currentActivity?.state).toBe('unknown')
   expect(f.client.agentSession(SID).hookIngressObservation?.code).toBe('AGENT_NATIVE_ACTIVITY_UNAVAILABLE')
   expect((await f.store.readMetadata(SID))?.recoveryActivity?.state).toBe('unknown')
