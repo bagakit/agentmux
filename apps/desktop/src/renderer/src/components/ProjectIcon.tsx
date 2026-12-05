@@ -14,7 +14,7 @@ const ThemeObjectFolderIcon = semanticIconComponent('object.folder')
 type Appearance = { kind: 'repository' | 'directory'; icon: string | null }
 
 export function ProjectIcon({ workspaceId, name, folderIdentityKey, lastActivityAt, visible = true, backdrop = false }: {
-  workspaceId: string; name: string; folderIdentityKey?: string | undefined; lastActivityAt?: number | null | undefined; visible?: boolean | undefined
+  workspaceId: string | null; name: string; folderIdentityKey?: string | undefined; lastActivityAt?: number | null | undefined; visible?: boolean | undefined
   /** The same accepted real image can decorate the containing project, with no second probe. */
   backdrop?: boolean
 }) {
@@ -25,12 +25,15 @@ export function ProjectIcon({ workspaceId, name, folderIdentityKey, lastActivity
   const [loaded, setLoaded] = useState<{ workspaceId: string; appearance: Appearance } | null>(null)
   const appearance = loaded?.workspaceId === workspaceId ? loaded.appearance : null
   const [, setNow] = useState(Date.now)
-  const monogram = appearance && !appearance.icon ? projectMonogram(name) : ''
+  // A directory without a configured image reader has a name, but no local
+  // workspace to probe. Keep this distinct from an in-flight image read.
+  const monogram = workspaceId === null || (appearance && !appearance.icon) ? projectMonogram(name) : ''
   // Only the Space Folder caller provides its durable Host + Project root identity.
   const coloredMonogram = Boolean(monogram && folderIdentityKey && lastActivityAt !== undefined)
   useEffect(() => {
-    let active = true
     setLoaded(null)
+    if (workspaceId === null) return
+    let active = true
     void api.workspaces.appearance(workspaceId).then((value) => { if (active) setLoaded({ workspaceId, appearance: value }) }).catch(cause => {
       if (active) useAppStore.getState().reportError(new Error('This local project image could not be read. The original files and workface are retained; save a manual icon in Change icon, then Restore automatic to retry local image recognition. ' + presentError(cause)))
     })
@@ -78,9 +81,9 @@ export function ProjectIcon({ workspaceId, name, folderIdentityKey, lastActivity
     style={coloredMonogram ? { '--folder-icon-hue': speakerColorHue(folderIdentityKey!) } as CSSProperties : undefined}
     {...(monogram ? { 'data-monogram': '' } : {})}
   >
-    {appearance === null ? null
-      : appearance.icon ? <img src={appearance.icon} alt="Project icon" data-folder-icon-recency={recency?.tone} onError={imageFailed} />
+    {appearance === null && workspaceId !== null ? null
+      : appearance?.icon ? <img src={appearance.icon} alt="Project icon" data-folder-icon-recency={recency?.tone} onError={imageFailed} />
       : monogram ? <span aria-hidden="true">{monogram}</span>
-      : appearance.kind === 'repository' ? <ThemeObjectBranchIcon size={15} /> : <ThemeObjectFolderIcon size={15} />}
+      : appearance?.kind === 'repository' ? <ThemeObjectBranchIcon size={15} /> : <ThemeObjectFolderIcon size={15} />}
   </span>{backdrop && appearance?.icon ? <img className="project-appearance-backdrop" data-project-watermark src={appearance.icon} alt="" aria-hidden="true" onError={imageFailed} /> : null}</>
 }

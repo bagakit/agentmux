@@ -15,7 +15,7 @@
 .host-folders, .mesh-space-folders, .mesh-opened-projects { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 /* Original folders share one line. Only the path takes the space left after the name. */
 .source-folder-projects { display: grid; gap: var(--sp-1); grid-template-columns: minmax(0, 1fr); }
-.source-folder-projects .project-rail-row__identity > small { display: block; flex: 1 1 0; }
+.project-rail-row__identity > small.project-rail-row__path { display: block; flex: 1 1 0; }
 .space-devices-title, .space-device-caption { display: flex; align-items: center; gap: var(--sp-3); padding-inline: var(--sp-2); min-height: var(--rail-row-min); color: var(--text-3); font-size: var(--fs-meta); }
 .space-devices-title { margin-top: var(--rail-section-gap); }
 .space-devices-title strong { color: var(--text-2); font-weight: 560; }

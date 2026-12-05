@@ -1,4 +1,4 @@
-import { ProjectRailGroups, projectCollapseKey } from './ProjectRailGroups'
+import { ProjectRailGroups, type ProjectDisclosure } from './ProjectRailGroups'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { SourceFolderNavigation, useSourceFolderNavigation, sourceFolderMatchesWorkspace } from './SourceFolderNavigation'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -13,9 +13,8 @@ import { useGitProjectAssociations } from '../hooks/useGitProjectAssociations'
 import { ProjectGroupDialog } from './ProjectGroupDialog'
 import { ProjectGroupsTree } from './ProjectGroupsTree'
 import { HostFolderDialog } from './HostFolderDialog'
-import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { SpaceIconPicker } from './SpaceIconPicker'
-import { folderSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
+import type { SpaceIconTarget } from '../lib/space-object-appearance'
 import { ProjectActivity } from './ProjectActivity'
 import { useDirectorySessions } from '../lib/workbench-session-subscriptions'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -44,7 +43,7 @@ import { spaceDeviceDirectory } from './space-device-directory'
 import { ProjectRailRow } from './ProjectRailRow'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { SidebarToggleChrome } from './TopRowChrome'
-import { matchesSpaceQuery, navigateSpaceTree } from '../lib/space-tree-navigation'
+import { matchesProjectQuery, matchesSpaceQuery, navigateSpaceTree } from '../lib/space-tree-navigation'
 import { folderLastActivityAt } from '../lib/space-folder-icon-recency'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 
@@ -134,10 +133,8 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     [config?.hosts, projects, mesh.devices, sourceFolders.byHost])
   const folderSections = useMemo(() => {
     const contexts = new Map(devices.flatMap(device => device.hostIds.map(id => [id, device.context] as const)))
-    const shownGroups = !filtering ? groups : filterProjectRail(groups, (project, group) => matchesSpaceQuery(
-      query, contexts.get(group.hostId), group.label ?? undefined, group.groupPath ?? undefined, project.name, project.repoPath,
-      ...project.workspaces.flatMap(workspace => [workspace.name, workspace.path, workspace.branch])
-    ))
+    const shownGroups = !filtering ? groups : filterProjectRail(groups, (project, group) =>
+      matchesProjectQuery(query, contexts.get(group.hostId), project, project.workspaces, group))
     const sections = new Map(Array.from(contexts, ([hostId, context]) => [hostId, {
       hostId, context, key: folderSectionKey(hostId),
       label: hostIdentityProjection(hostId, config?.hosts.find(host => host.id === hostId)).label,
@@ -243,14 +240,10 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     })
   }
 
-  function projectRow({ project, depth }: ProjectRailNode, parentKey: string) {
-    const children = projectNodes.get(project.id)?.children ?? []
-    const hasChildren = children.length > 0
-    const collapsed = !filtering && collapsedProjectGroups[projectCollapseKey(project.id)] === true
+  function projectRow({ project, depth }: ProjectRailNode, parentKey: string, disclosure: ProjectDisclosure | undefined) {
+    const collapsed = disclosure?.expanded === false
     const workspaces = collapsed ? rolledWorkspaces.get(project.id) ?? project.workspaces : project.workspaces
     return <ProjectPresence key={project.id} workspaces={workspaces} recencyWorkspaces={project.workspaces} visible={visible}>{(projectSessions, lastActivityAt) => {
-      const target = folderSpaceIconTarget(project)
-      const manualIcon = icons[target.key] ?? null
       const sessionCount = projectSessions.length
       // Rolled up from the same Session projection the window bar and the tab dots read, so a
       // collapsed project can no longer hide an Agent that is waiting on you.
@@ -288,15 +281,12 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
       return (
         <div key={project.id} data-space-folder={project.id}
           className={`project-rail-folder-block${!filtering && pinnedItems[project.id]?.length ? ' project-rail-folder-block--pinned' : ''}`}>
-          <ProjectRailRow target={target} manualIcon={manualIcon}
-            automaticIcon={<SpaceObjectIcon kind="folder" name={project.name} workspaceId={project.preferredWorkspaceId}
-              folderIdentityKey={target.key} manualIcon={null} lastActivityAt={lastActivityAt} visible={visible} />}
+          <ProjectRailRow folder={project} path={project.repoPath} branch={branch} icons={icons}
+            workspaceId={preferred ?? project.preferredWorkspaceId} registeredWorkspaceId={project.preferredWorkspaceId}
+            lastActivityAt={lastActivityAt} visible={visible} disclosure={disclosure}
             depth={depth} active={active} navigationId={project.id} parentId={parentKey}
-            disclosure={hasChildren ? { expanded: !collapsed, disabled: filtering,
-              onToggle: () => toggleProjectGroup(projectCollapseKey(project.id)) } : undefined}
-            menu={{ path: project.repoPath, branch, isLocal: project.hostId === 'local',
-              workspaceId: preferred ?? project.preferredWorkspaceId, onRemove: () => setRemoveRequest(project),
-              onChangeIcon: () => changeIcon(target), onGroupProjects: () => setGroupDialog({ seed: project.id }) }}
+            onRemove={() => setRemoveRequest(project)} onChangeIcon={changeIcon}
+            onGroupProjects={() => setGroupDialog({ seed: project.id })}
             data-project-group-reference={memberships.length ? memberships.map(group => group.groupId).join(' ') : undefined}
             title={`${memberships.length ? `In ${groupNames}\n` : ''}${displayPath(project.repoPath, project.hostId)} · ${countTitle}`}
             aria-label={[project.name, memberships.length ? `In ${groupNames}` : null, rowStateLabel].filter(Boolean).join(' · ')}

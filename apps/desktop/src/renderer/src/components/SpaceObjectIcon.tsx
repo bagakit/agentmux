@@ -67,7 +67,7 @@ function MoteAvatar({ kind, workspaceId, topicId, choice, objectKey, active = tr
 
 /** One selected asset; Mote expressions use only their caller's exact target, never a directory scan. */
 type SpaceObjectIconProps = {
-  kind: SpaceIconTarget['kind']; name: string; manualIcon: SpaceIconChoice | null; workspaceId?: string
+  kind: SpaceIconTarget['kind']; name: string; manualIcon: SpaceIconChoice | null; workspaceId?: string | null
   folderIdentityKey?: string | undefined
   imageTarget?: SpaceObjectImageTarget | undefined
   avatarWorkspaceId?: string | undefined; avatarTopicId?: string | undefined; avatarObjectKey?: string | undefined
@@ -112,7 +112,7 @@ function SpaceObjectIconContents({ kind, name, manualIcon, workspaceId, folderId
       data-space-icon={manualIcon} title={`Icon · ${label}`} aria-hidden="true"><Icon size={14} /></span>
   }
   if (kind === 'folder') {
-    if (!workspaceId) throw new Error('Automatic Folder icons require their registered Workspace.')
+    if (workspaceId !== null && !workspaceId) throw new Error('Automatic Folder icons require their registered Workspace.')
     return <ProjectIcon workspaceId={workspaceId} name={name} folderIdentityKey={folderIdentityKey} lastActivityAt={lastActivityAt} visible={visible} />
   }
   if (imageTarget) return <SpaceDirectoryImage target={imageTarget} choice={null} fallback={kind === 'topic' && !topicGlyph && projectMonogram(name) ? <span>{projectMonogram(name)}</span> : <FallbackIcon size={14} />} />

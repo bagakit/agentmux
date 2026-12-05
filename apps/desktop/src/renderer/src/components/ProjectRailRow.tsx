@@ -1,35 +1,45 @@
-import type { ComponentProps, ComponentPropsWithoutRef, CSSProperties, ReactNode } from 'react'
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { SpaceIconChoice, SpaceIconTarget } from '../lib/space-object-appearance'
+import type { ComponentPropsWithoutRef, CSSProperties, ReactNode } from 'react'
+import { folderSpaceIconTarget, type SpaceIconOverrides, type SpaceIconTarget } from '../lib/space-object-appearance'
+import type { ProjectDisclosure } from './ProjectRailGroups'
 import { SpaceDisclosure } from './SpaceSectionHeader'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { WorkspaceRowContextMenu } from './WorkspaceRowContextMenu'
 
-const FolderIcon = semanticIconComponent('object.folder')
-
 type ProjectRailRowProps = ComponentPropsWithoutRef<'button'> & {
-  target: SpaceIconTarget
-  manualIcon: SpaceIconChoice | null
-  automaticIcon?: ReactNode
-  detail?: string
+  folder: { name: string; hostId: string; repoPath: string }
+  path: string
+  branch: string | null
+  workspaceId: string
+  registeredWorkspaceId?: string
+  lastActivityAt?: number | null
+  visible?: boolean
+  icons: SpaceIconOverrides
+  onChangeIcon?: ((target: SpaceIconTarget) => void) | undefined
+  onRemove?: () => void
+  onGroupProjects?: () => void
   depth: number
   active: boolean
   navigationId: string
   parentId: string
-  disclosure?: { expanded: boolean; disabled: boolean; onToggle(): void } | undefined
-  menu: Omit<ComponentProps<typeof WorkspaceRowContextMenu>, 'children'>
+  disclosure?: ProjectDisclosure | undefined
   accessory?: ReactNode
 }
 
-/** One hit area for the disclosure, label, path and activity. Only configured
- * projects have a Workspace that can resolve an automatic repository icon. */
-export function ProjectRailRow({ target, manualIcon, automaticIcon, detail, depth, active, navigationId, parentId,
-  disclosure, menu, accessory, children, ...button }: ProjectRailRowProps) {
-  const identity = manualIcon !== null
-    ? <SpaceObjectIcon kind="folder" name={target.name} manualIcon={manualIcon} />
-    : automaticIcon ?? <span className="project-rail-row__icon"><FolderIcon size={14} aria-hidden="true" /></span>
+/** The directory supplies its facts and operations. The row owns what is shown
+ * and how context actions, keyboard focus and the disclosure relate. */
+export function ProjectRailRow({ folder, path, branch, workspaceId, registeredWorkspaceId, lastActivityAt, visible,
+  icons, onChangeIcon, onRemove, onGroupProjects, depth, active, navigationId, parentId,
+  disclosure, accessory, children, ...button }: ProjectRailRowProps) {
+  const target = folderSpaceIconTarget(folder)
+  const manualIcon = icons[target.key] ?? null
+  const identity = <SpaceObjectIcon kind="folder" name={target.name} manualIcon={manualIcon}
+    workspaceId={registeredWorkspaceId ?? null} folderIdentityKey={target.key}
+    lastActivityAt={manualIcon === null ? lastActivityAt : undefined} visible={manualIcon === null ? visible : undefined} />
   const style = { '--rail-depth': depth } as CSSProperties
-  return <WorkspaceRowContextMenu {...menu}>
+  return <WorkspaceRowContextMenu path={path} branch={branch} workspaceId={workspaceId}
+    isLocal={folder.hostId === 'local' && registeredWorkspaceId !== undefined}
+    {...(onChangeIcon ? { onChangeIcon: () => onChangeIcon(target) } : {})}
+    {...(onGroupProjects ? { onGroupProjects } : {})} {...(onRemove ? { onRemove } : {})}>
     <div className="project-rail-entry" data-space-entry>
       <div className="project-rail-row-shell" style={style}>
         {disclosure ? <SpaceDisclosure {...disclosure} icon={identity}
@@ -41,7 +51,7 @@ export function ProjectRailRow({ target, manualIcon, automaticIcon, detail, dept
           data-space-expanded={disclosure && !disclosure.disabled ? disclosure.expanded : undefined}
           data-space-icon-target={target.key} data-focus-project-scope-control>
           {disclosure ? null : identity}
-          <span className="project-rail-row__identity"><strong>{target.name}</strong>{detail ? <small>{detail}</small> : null}</span>
+          <span className="project-rail-row__identity"><strong>{target.name}</strong><small className="project-rail-row__path">{path}</small></span>
         </button>
         {accessory}
       </div>

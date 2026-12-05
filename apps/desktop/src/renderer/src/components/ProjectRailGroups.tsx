@@ -16,12 +16,14 @@ export function projectCollapseKey(id: string): string { return `project:${id}` 
 // Only configured workspaces participate in local Session rollups.
 type Project = RailProject & { workspaces?: readonly WorkspaceRecord[] }
 
+export type ProjectDisclosure = { expanded: boolean; disabled: boolean; onToggle(): void }
+
 export function ProjectRailGroups<T extends Project>({ groups, parentKey, filtering, visible, row }: {
   groups: readonly ProjectRailGroup<T>[]
   parentKey: string
   filtering: boolean
   visible: boolean
-  row(node: ProjectRailNode<T>, parentKey: string): ReactNode
+  row(node: ProjectRailNode<T>, parentKey: string, disclosure: ProjectDisclosure | undefined): ReactNode
 }) {
   const collapsedProjectGroups = useAppStore(state => state.collapsedProjectGroups)
   const toggleProjectGroup = useAppStore(state => state.toggleProjectGroup)
@@ -30,11 +32,15 @@ export function ProjectRailGroups<T extends Project>({ groups, parentKey, filter
       const key = projectGroupKey(group)
       const collapsed = !filtering && key !== null && collapsedProjectGroups[key] === true
       const rowDepth = Math.min(depth + (key === null ? 0 : 1), PROJECT_RAIL_MAX_DEPTH + 2)
-      const rows = collapsed ? null : group.nodes.map(node => <Fragment key={node.project.id}>
-        {row({ ...node, depth: rowDepth }, key ?? parent)}
-        {filtering || !collapsedProjectGroups[projectCollapseKey(node.project.id)]
-          ? render(node.children, node.project.id, rowDepth + 1) : null}
-      </Fragment>)
+      const rows = collapsed ? null : group.nodes.map(node => {
+        const id = projectCollapseKey(node.project.id)
+        const expanded = filtering || !collapsedProjectGroups[id]
+        const disclosure = node.children.length ? { expanded, disabled: filtering, onToggle: () => toggleProjectGroup(id) } : undefined
+        return <Fragment key={node.project.id}>
+          {row({ ...node, depth: rowDepth }, key ?? parent, disclosure)}
+          {expanded ? render(node.children, node.project.id, rowDepth + 1) : null}
+        </Fragment>
+      })
       if (key === null) return <Fragment key={group.nodes[0]?.project.id}>{rows}</Fragment>
       return <div className="project-rail-group" key={key}>
         <GroupHeader group={group} parentKey={parent} depth={Math.min(depth, PROJECT_RAIL_MAX_DEPTH + 2)}
