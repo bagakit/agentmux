@@ -61,7 +61,11 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 本机用户可对 `reuse` 规则指定 `access`。省略时只给数量，`hits` 允许读原批次，`around` 另允许前后文。两者均须核对[当前输入和授权](../architecture/context/mote.md#事件命中与执行授权)。
 
-`rule` 包含 `event`（群消息 `group`、原生提及本人 `mention`、收到私聊 `direct`）、`thread`（本 Mote 共用 `shared` 或规则专属 `reuse`）、`prompt`、`debounceMs`、`maxWaitMs` 和 `revision`。创建用 0，修改、暂停和继续使用原修订。先读后改，结果未知先查原规则。合并间隔可为 0，最长等待为 1 到 3600000 毫秒且不得小于间隔。只有支持原生分类的实时来源可以启用，归档授权与代操作批准不会转换为执行资格。
+本机用户也可以用 `rule.destination` 替代 `rule.thread`。两者必须且只能给出一个。主对话用 `{"kind":"mote"}`，已有内部 Thread 用 `{"kind":"thread","threadId":"…"}`，当前 Mote 的私有成员用 `{"kind":"agent","agentId":"…"}`。沿用原订阅的 Home。只支持原 owner 已确认归属且允许加入的持久 Thread。显式目标只有数量和触发信息，不接受 `access`。历史中 `execution.destination` 保留本批次的原选择，`agentSessionId` 指向实际承接者。只有 Thread 投递携带 `threadId`。缺少接收者时不创建替代对象。
+
+原有日历开关、`reuse`、`shared` 和既有回执仍按原格式读写。显式目标和事件逐次新建需要支持这些字段的 Host 与客户端。旧客户端严格校验整页，遇到新记录可能解码失败，写入结果须由匹配客户端查原版本，不能盲重试。新增规则在库内使用 `conversationEnabled`，旧 Host 不会按旧策略启用它们。旧 Host 仍可能推进采集游标或取消待投批次。已接单或结果未知时须按[分层更新与回切](../design/behavior/session-recovery.md#分层更新与回切)保全原库和新增事实，不让旧 Host 接管新库写入。
+
+`rule` 包含 `event`（群消息 `group`、原生提及本人 `mention`、收到私聊 `direct`）、`thread`（本 Mote 共用 `shared`、规则专属 `reuse` 或逐次新建 `per-occurrence`）、`prompt`、`debounceMs`、`maxWaitMs` 和 `revision`。创建用 0，修改、暂停和继续使用原修订。先读后改，结果未知先查原规则。合并间隔可为 0，最长等待为 1 到 3600000 毫秒且不得小于间隔。只有支持原生分类的实时来源可以启用，归档授权与代操作批准不会转换为执行资格。
 
 批次状态从 `pending` 进入待确认的 `unknown` 或投递前终止的 `cancelled`。原输入确认后为 `accepted`，仅有对应原生结果才能标为 `completed` 或 `failed`。投递只含原配置指令、事件类别、数量与回执引用，不携带原文、账户、发言人或外部会话地址。Thread 成员资格不授予个人历史访问、转发或代发送权限。详见[执行与存储](../architecture/system-ownership.md#automation)。
 

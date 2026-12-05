@@ -14,23 +14,30 @@ Mote Context 的主体是原 Mote。其[主对话和工作](../../../apps/host/s
 
 ## 自动化 Thread 的身份和投递
 
+[Automation 会话目标](../../design/behavior/conversation-input.md#automation-目标与单次投递)由原关系提供身份。时间和事件通过同一入口把 Thread 策略解析为地址，既有持久键保持不变。按规则读取发生项和回执，按会话排队。指定主对话时用原 Home 的角色读取器，指定 Agent 时用 Core 的持久归属。两者只接续当前确认的私有 Session，不在自动化 Thread 表中另建接任关系。选择已有 Thread 要核实原表中的 Home、Mote 和可复用范围，不能用外部会话、未确认归属或已授权查阅命中的专属 Thread。
+
 [时间与事件共用执行 Thread](../../design/behavior/motes-and-coordination.md#时间与事件共用执行-thread) 时，[日程](../../../apps/host/src/continuous-progress-loop-manager.ts)和[事件](../../../apps/host/src/automation-hook-runner.ts)各自持有规则、Prompt、启停状态和发生记录。原 Host 为二者提供同一份 [Thread 服务](../../../apps/host/src/mote-schedule-threads.ts)。Core 负责 Session、Run 恢复、输入准入和交付事实。
 
 | 策略 | Thread 由什么确定 |
 | --- | --- |
 | `reuse` | 一条规则的稳定标识。普通 Mote Schedule 省略策略时沿用这个选择 |
-| `shared` | 同一 Mote Home 的 Space、Zone、Host、Workspace 与准确目录。只有选择共用的规则才进入这个 Thread |
-| `per-occurrence` | 日程原标识和本次发生时间。相同发生项的重试回到原 Thread |
+| `shared` | 同一 Mote Home 的 Space、Zone、Host、Workspace 与准确目录。选择共用或明确选中该 Thread 的规则可进入 |
+| `per-occurrence` | 规则原标识和本次发生时间。相同发生项的重试回到原 Thread |
 
-Host 按 Thread 排队，从读取绑定串行到本次 Core 准入调用返回。忙碌查询只描述本进程中的投递，不能推断 Agent 工作已完成。规则停用只阻止该规则的新输入。Hook 在接回 Session、提交或唤醒输入前复核私有成员身份，并向 Core 传入原授权检查，使排队中的输入仍受撤权约束。共用 Session 可保留此前的对话，事件只携带获准的提示与匹配摘要，不向执行者转交 Main 的授权。
+Host 按会话目标排队，从读取绑定串行到本次 Core 准入调用返回。忙碌查询只描述本进程中的投递，不能推断 Agent 工作已完成。规则停用只阻止该规则的新输入。Hook 在接回 Session、提交或唤醒输入前复核私有成员身份，并向 Core 传入原授权检查，使排队中的输入仍受撤权约束。共用 Session 可保留此前的对话，事件只携带获准的提示与匹配摘要，不向执行者转交 Main 的授权。
 
 Host 在 `mote-schedule-threads.sqlite` 持久保存三类事实。
 
 - `threads` 以 Thread 为键。启动前固定代次、Executor 与输入代次，同代沿同一创建操作恢复。先尝试用原 Session 和 Run 接续。只有确认原 Agent 退役，或原 Run 结束或缺失并且原生会话不存在或不支持恢复时，才为新工作准备下一代。
-- `inputs` 以规则标识和发生时间为键。认领后固定 Thread、Session 和原 Run，Core 输入操作号同样由这对键导出。相同时间的不同规则各有自己的回执。历史只按原规则与窗口读取。
+- `inputs` 以规则标识和发生时间为键。认领后固定原会话地址、Session 和原 Run，Core 输入操作号同样由这对键导出。相同时间的不同规则各有自己的回执。历史只按原规则与窗口读取。
 - `thread_receipts` 每个持久 Mote Thread 只引用一条已确认输入。确认与更新引用在同一事务完成，按原认领顺序比较，迟到的旧回执不能覆盖后续引用。接任时只引用同 Thread 的原 Session 与输入操作号，不拼接其他规则的提示词或历史。
 
-Hook 在 Host 即将调用 Core 提交入口时，同步将 Thread 与 Session 引用写入原事件记录。写入失败时本次不会进入提交入口。记录已经写入而接纳状态未知时，即使 Thread 库暂不可读，也不能把该次事件当成尚未发起的工作。
+原 Thread 行的准备记录只表示当前代最近一次准备，按规则和发生时间一起核对。已认领的输入始终以 `inputs` 为准。未记录 Home 和可加入范围的旧 Thread 沿原策略继续，在原规则重新确认这些事实前不能从其他规则按 ID 加入。具有消息读取授权的 Thread 不能加入。外部协作关系、业务 Thread 和独立 Agent 的接替仍归原 owner。
+
+Host 首次保存显式目标时，在原事务中为 `hook_batches` 增加可空的 `destination`，命中时保存选择。浏览旧记录不写库，不用当前规则补造历史。Hook 提交遵循原事件日志和 Core 回执。
+
+1. 认领前可合并。准备中的批次标为 `unknown`，`due` 为负值，初始值为 `-1`，延期复查取时间戳的相反数。没有输入认领时可回到待处理。已有认领的批次保持原计数和接收者，重开时复核身份和权限。
+2. 调用 Core 前，Host 必须在同一条件更新中把该批次的 `due` 改为 0，记录 Session 和适用的 Thread。更新未成功就不提交。此后未知输入只查原回执，Thread 库暂不可读也不重发。
 
 `inspectOccurrence` 只读本地认领。遇到未确认输入，`reconcileOccurrence` 向 Core 核对原 Session、Run 和输入操作，只有确认接纳才保存回执，不启动或唤醒 Agent。输入接纳与执行结果分开记录。原生完成、失败或中断由原输入的执行事实投影，缺失时保留未知。
 
