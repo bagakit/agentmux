@@ -91,6 +91,8 @@ it('rechecks old public pending purpose, cancels an unsent tool and preserves it
   const originals = new Map([[actual.records[0]!.id, { unit: actual, frontier, resolved: new Map() }]])
   expect(store.qualifyPending(binding, operation, originals, frontier)).toBe('cancelled')
   expect(store.inspect(operation.operationId)).toMatchObject({ state: 'cancelled', reason: 'outside-conversation-scope', payload: operation.payload })
-  expect(store.coverage(binding).gaps).toEqual([])
+  // Cancellation accounts for this tool only. The native-only page still
+  // cannot prove where captured publication began.
+  expect(store.coverage(binding).gaps).toMatchObject([{ reason: 'start-cut-unconfirmed', code: 'PUBLICATION_CAPTURED_START_UNCONFIRMED' }])
   expect(store.next(binding)).toBeNull()
 })
