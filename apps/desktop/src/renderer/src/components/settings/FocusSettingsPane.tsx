@@ -67,7 +67,7 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
           ]} onChange={value => draft.setField('defaultView', value)} />
           <p className="focus-settings-description">Used when you first enter Focus after startup. An open Focus workspace resumes its previous view.</p>
           <Choices id="recent-activity" legend="Recent activity window" value={draft.value.recentActivityHours} options={FOCUS_RECENT_ACTIVITY_HOURS.map(value => ({ value, label: value === 168 ? '1 week' : `${value}h` }))} onChange={value => change('recentActivityHours', value, 'board')} />
-          <p className="focus-settings-description">Used when you choose Arrange by recent activity. Pinned projects keep your order; other positions stay fixed until you arrange them.</p>
+          <p className="focus-settings-description">This window defines recent activity for priority sorting. By default, unpinned groups follow the latest activity and hold their position while you interact with them.</p>
           <Choices id="default-agent-pin-mode" legend="Default Agent pin placement" value={draft.value.defaultAgentPinMode}
             options={FOCUS_AGENT_PIN_MODES.map(value => ({ value, label: <><FocusAgentPinMark mode={value} />{focusAgentPinLabels[value]}</> }))}
             onChange={value => draft.setField('defaultAgentPinMode', value)} />

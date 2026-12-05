@@ -79,7 +79,7 @@ export function FocusGroupHeader({ name, project, active, compact, activityAt, i
         </div> : null}
         <span className="focus-project-lanes__activity">
           {activityAt === null && interactionAt === undefined
-            ? <span title="Last activity time unknown" aria-label="Last activity time unknown"><SemanticIcon name="object.history" size={12} /><span>Activity unknown</span></span>
+            ? <span title="Last activity time unknown" aria-label="Last activity time unknown"><SemanticIcon name="object.history" size={12} /><span>—</span></span>
             : <FocusCardAge activityAt={activityAt} interactionAt={interactionAt} active={active} />}
         </span>
         {actions}
