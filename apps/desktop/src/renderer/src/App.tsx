@@ -399,9 +399,11 @@ function DesktopApp() {
   }, [moteFloating.open, moteFloating.preview, moteFloating.targetTopicId, moteFloating.targetTabId, moteFloating.reference, moteFloating.agentTarget, moteFloating.targetAgent, moteFloating.conversationIntent, moteFloating.conversationEntry,
     tabs, layouts, agentFocus.pmo.sessionId, moteProjection, selectMoteReference])
   const [focusWorkfaceView, setFocusWorkfaceView] = useState<'tab' | 'region' | 'closed' | 'unconfirmed'>('tab')
-  const selectFocusReference = useCallback((reference: WorkbenchProjectionSelection, level?: 'tab' | 'region') => {
-    if (!useAppStore.getState().selectMainRegion(reference, workbenchSpaceSelection)) return false
-    setFocusWorkfaceView(value => level ?? (value === 'region' ? 'region' : 'tab'))
+  const selectFocusReference = useCallback((reference: WorkbenchProjectionSelection, intent?: 'tab' | 'region' | 'confirm-location') => {
+    const confirm = intent === 'confirm-location'
+    if (!useAppStore.getState().selectMainRegion(reference, workbenchSpaceSelection, confirm ? intent : undefined)) return false
+    if (confirm) return true
+    setFocusWorkfaceView(value => intent ?? (value === 'region' ? 'region' : 'tab'))
     return true
   }, [workbenchSpaceSelection])
   const selectFocusContext = useCallback((id: string, reference?: WorkbenchProjectionSelection, click?: WorkfaceClickTiming) => {

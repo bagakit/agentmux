@@ -1646,7 +1646,7 @@ export type AppState = GitReadingActions & {
   conversationRevealIntent: ConversationRevealIntent | null
   revealConversationItem(itemRef: ConversationItemRef, routeHostId?: string,
     selectPresentation?: (presentationSessionId: string, location: WorkbenchProjectionSelection) => void | boolean): Promise<MailboxMessageNavigationResult>
-  selectMainRegion(reference: WorkbenchProjectionSelection, expected?: AgentMuxDesktopSpaceSelection | null): boolean
+  selectMainRegion(reference: WorkbenchProjectionSelection, expected?: AgentMuxDesktopSpaceSelection | null, intent?: 'confirm-location'): boolean
   focusPmoSession(id: string | null): void
   selectedDemandId: string | null
   /** One transient reading intent; neither business state nor a persisted navigation queue. */
@@ -11729,7 +11729,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ...(choice && !state.workbenchSpaceSelection ? { workbenchSpaceSelection: choice } : {}) })
     if (mainSurface === 'agents' && state.mainSurface !== 'agents' && choice) requestDesktopFocusWorkfaceReveal(choice, 'surface-return')
   },
-  selectMainRegion(reference, expected) {
+  selectMainRegion(reference, expected, intent) {
     const state = get()
     if (expected !== undefined && !sameSpatialValue(state.workbenchSpaceSelection, expected)) return false
     const overlays = readDesktopOverlays()
@@ -11738,7 +11738,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const group = layout?.groups.find(item => item.id === reference.groupId)
     if (!layout || !group || !groupIds(layout.root).includes(group.id) || !group.tabOrder.includes(reference.tabId) || !tab?.regions[reference.regionId]) return false
     let choice: AgentMuxDesktopSpaceSelection
-    try { choice = resolveWorkbenchOccurrenceSelection(state, workbenchSelectionCatalog(state), {
+    // Only explicit confirmation of this exact surviving occurrence releases
+    // the uncertain parent. Ordinary focus and navigation keep their original scope.
+    const confirm = intent === 'confirm-location'
+    if (confirm && (!expected || !sameWorkbenchProjectionSelection(mainRegionReference(expected), reference))) return false
+    try { choice = resolveWorkbenchOccurrenceSelection(confirm ? { ...state, workbenchSpaceSelection: null } : state, workbenchSelectionCatalog(state), {
       workspaceId: reference.displayWorkspaceId, groupId: reference.groupId, tabId: reference.tabId, regionId: reference.regionId }, 'navigation') }
     catch (error) { state.reportError(error, { kind: 'indeterminate' }); return false }
     const surface = tab.regions[reference.regionId]!

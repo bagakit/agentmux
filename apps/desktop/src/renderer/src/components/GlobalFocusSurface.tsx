@@ -135,7 +135,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   onCloseWorkspace?: (() => void) | undefined
   onSelectContext?: ((id: string, reference?: WorkbenchProjectionSelection) => boolean | void) | undefined
   onSelectCard?: ((id: string, click: WorkfaceClickTiming) => void) | undefined
-  onSelectLocation?: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined
+  onSelectLocation?: ((reference: WorkbenchProjectionSelection, intent?: 'confirm-location') => boolean | void) | undefined
   onOpenWorkface?: FocusWorkfaceOpen | undefined
   presentation?: ExecutionFocusPresentation
   /** A verified view of the common main choice, independent of the Reader's MRU. */
@@ -1263,11 +1263,11 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           {directoryIssue || presentation?.issue ? <ServiceWindowNotice
             disclosure={{ scope: JSON.stringify([projection.presentationId, projection.displayWorkspaceId, projection.entity, projection.selection]),
               id: 'focus-workface-directory', cause: JSON.stringify([directoryIssue, presentation?.issue]), visible: workspaceVisible }}
-            title="Workface location unconfirmed" notice={{ kind: 'indeterminate', notice: {
-              step: 'Focus work surface directory', mode: [directoryIssue, presentation?.issue].filter(Boolean).join('\n'),
-              restore: 'The original work surface remains available. Recheck its current location to confirm the Space and Zone.'
+            title="Check this tab’s location" notice={{ kind: 'indeterminate', notice: {
+              step: 'Tab location', mode: [directoryIssue, presentation?.issue].filter(Boolean).join('\n'),
+              restore: 'Choose where to show this tab. This won’t reconnect or move the running Agent.'
             } }} inlineActions={presentation?.issue && projection.selection[0] ? <Button type="button"
-              onClick={() => (onSelectLocation ?? projection.onSelect)(projection.selection[0]!)}>Use current location</Button> : null} /> : null}
+              onClick={() => onSelectLocation ? onSelectLocation(projection.selection[0]!, 'confirm-location') : projection.onSelect(projection.selection[0]!)}>Confirm tab location</Button> : null} /> : null}
           <WorkspaceWorkbench workspaceId={projection.displayWorkspaceId} projection={projection}
             viewOwnership="projection" viewTargets={viewTargets} visible={workspaceVisible} />
         </div>
