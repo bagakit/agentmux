@@ -23,7 +23,8 @@ program is almost out of time they throw "… because this program's time is alm
 program still runs, so you can catch it, return what you have, and continue in a new program.
 Prefer several short programs to one long one. `waitForElement(name, {exact: true, role})` waits
 for one exact name (by default any name containing the text matches, so "Save" also matches "Save
-draft"). `waitForUrl(url)` or `waitForUrl({contains})` waits for this page
+draft"). Use the returned snapshot directly. It includes a matching ref even when the result is
+truncated. Its work counts include earlier polls. `waitForUrl(url)` or `waitForUrl({contains})` waits for this page
 to be at a URL and returns `{url, navigationId}`; take a fresh snapshot of that page. Page functions ([Current browser-capability-examples](../../dist/browser-page-capability.js "amux:generated browser-capability-examples"), …)
 are injected into that subprocess. The current capability registry exposes:
 [Current browser-capability-directory](../../dist/browser-page-capability.js "amux:generated browser-capability-directory")
@@ -74,11 +75,15 @@ dismissed, and the outcome is indeterminate, so look at the page first.
 `within` (a unique CSS region in the main document), `withinRef` (an issued ref's actual document),
 `interactiveOnly`, and `maxNodes` (default 200, maximum 1000). Use either within or withinRef.
 Observation counts distinguish the full captured graph, scoped/matched nodes and returned nodes.
-Omitted documents fall outside the scope. `missingFrames` records failed reads. Inspect `node.state`
+Omitted documents fall outside the scope. `missingFrames` records failed reads. Only failures
+known to be outside the requested scope can be ignored for comparison. Inspect `node.state`
 for reported checked, pressed, selected, disabled, expanded and required flags. Missing flags are
 unknown. Checked and pressed can also be `"mixed"`.
 
-Use `changes:true` to compare with the preceding snapshot or snapshotText in this program. A
+If the host reports an unreadable ref ledger, use refs from the current program. Check the
+original storage before relying on earlier refs. A new observation retries the ledger.
+
+Use `changes:true` to compare with the preceding published snapshot in this program. A
 `changes.kind` of `"delta"` returns only new and updated nodes with added, updated and removed
 counts. A `"full"` result explains why comparison was unavailable. Both forms capture the page
 again and replace **all** previous refs, even for an empty delta. Call `snapshot()` for fresh refs.
