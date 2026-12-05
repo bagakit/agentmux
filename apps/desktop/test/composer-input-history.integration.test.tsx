@@ -77,7 +77,7 @@ it('the first arrow loads native records on demand and restores the current Agen
  await act(async () => { editor().editor.commands.setTextSelection(1) })
  const key = async (name: string) => { await act(async () => editor().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))) }
  await key('ArrowUp')
- await wait(() => expect(dom.draft(sid)).toBe('input 2'))
+ await wait(() => expect(dom.editorText()).toBe('input 2'))
  expect(read.mock.calls.map(([, input]) => input.source)).toEqual(['captured', 'native'])
  await key('ArrowDown'); expect(dom.draft(sid)).toBe('unfinished original')
  await f.noControls()

@@ -5,7 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
-import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
+import { initializeAgentInputOccupation, useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
+import { agentInputOccupied } from '../src/renderer/src/lib/continuous-progress-input'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { api } from '../src/renderer/src/lib/api'
 import { DesktopControlIpcBridge } from '../src/main/control-ipc-bridge'
@@ -58,10 +59,12 @@ it.each(['text', 'run', 'in-flight', 'confirmed', 'missing-identity', 'archived-
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
 })
 it('a save failure retains atomic state; retry saves only and cannot overwrite a later edit', async () => {
-  vi.mocked(api.ui.requestStorageFlush).mockRejectedValueOnce(new Error('Exact storage failure'))
+  // Other pending saves can flush before the move's checkpoint. Keep storage unavailable until retry.
+  vi.mocked(api.ui.requestStorageFlush).mockRejectedValue(new Error('Exact storage failure'))
   await expect(move()).rejects.toThrow('Exact storage failure')
   expect(entry().archived).toBe(true)
   expect(useAppStore.getState().workbenchSaveWarning).toContain('Exact storage failure')
+  vi.mocked(api.ui.requestStorageFlush).mockResolvedValue()
   useAppStore.getState().setAgentComposerDraft(sid, 'Later user edit')
   await move(); expect(useAppStore.getState().agentComposerDrafts[sid]).toBe('Later user edit')
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
@@ -69,8 +72,10 @@ it('a save failure retains atomic state; retry saves only and cannot overwrite a
 it('actual Composer pending action moves to its same live editor and removes obsolete send, without dispatch', async () => {
   await dom.render(<AgentSessionComposer sessionId={sid} />)
   const editor = dom.container.querySelector('[role="textbox"]')!
+  await act(async () => { useAppStore.getState().recallAgentComposerHistory(sid, 'older', dom.draft()!, ['History preview']) })
+  expect(dom.editorText()).toBe('History preview')
   const card = document.querySelector('.composer-pending__card')!
-  expect(card.textContent).toContain('发送条件已变化')
+  expect(card.querySelector('.composer-pending__state')?.getAttribute('aria-label')).toContain('发送条件已变化')
   expect(card.querySelector('.composer-pending__send')).toBeNull()
   const button = [...card.querySelectorAll('button')].find(button => button.textContent === '移至草稿')!
   expect(button).toBeDefined()
@@ -109,7 +114,6 @@ it('keeps the known refusal through real Renderer control, RPC and compiled CLI;
 
 it('a later explicit ordinary Send admits a new intent while the archived original remains intact', async () => {
   await move()
-  vi.spyOn(api.sessions, 'refresh').mockResolvedValue({ ...composerSession(), promptSubmissionPredecessor: 'later-admission' })
   await dom.render(<AgentSessionComposer sessionId={sid} />)
   const send = dom.container.querySelector<HTMLButtonElement>('.composer-send')
   expect(send).not.toBeNull()
@@ -118,7 +122,7 @@ it('a later explicit ordinary Send admits a new intent while the archived origin
   const call = vi.mocked(api.sessions.submitPrompt).mock.calls[0]!
   expect(call[1]).toBe('  Existing draft\n\n\n' + original().text)
   expect(call[2]).not.toBe('old-condition')
-  expect(call[3]).toMatchObject({ expectedRun: { runId }, afterSubmissionId: 'later-admission' })
+  expect(call[3]).toEqual({ expectedRun: { runId }, admissionIntent: { kind: 'manual-actor' } })
   expect(entry()).toEqual({ ...original(), archived: true, movedToDraft: true })
 })
 it('restoring a moved archive cannot append its body a second time', async () => {
@@ -128,11 +132,19 @@ it('restoring a moved archive cannot append its body a second time', async () =>
   await expect(move()).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
   expect(useAppStore.getState().agentComposerDrafts[sid]).toBe(draft)
 })
-it('the first nonempty draft retains the existing continuous-progress pause semantic', async () => {
-  useAppStore.setState({ agentComposerDrafts: { [sid]: '' } })
-  const pause = vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue()
-  await move()
-  expect(pause).toHaveBeenCalledExactlyOnceWith(composerSession().control)
-  expect(dom.draft()).toBe(original().text)
-  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+it('transfers input occupation from the queue to the first draft without a gap or duplicate notification', async () => {
+  useAppStore.setState({ loading: false, agentComposerDrafts: { [sid]: '' }, agentSteerQueues: {} })
+  const notify = vi.spyOn(api.sessions, 'notifyInputOccupation').mockResolvedValue()
+  const stop = initializeAgentInputOccupation()
+  const occupied: boolean[] = []
+  const observe = useAppStore.subscribe(state => occupied.push(agentInputOccupied(state, sid)))
+  try {
+    useAppStore.setState({ agentSteerQueues: { [sid]: [original()] } })
+    await move()
+    expect(notify).toHaveBeenCalledExactlyOnceWith(composerSession().control)
+    expect(occupied.length).toBeGreaterThan(1)
+    expect(occupied).not.toContain(false)
+    expect(dom.draft()).toBe(original().text)
+    expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  } finally { observe(); stop() }
 })

@@ -203,7 +203,8 @@ it.each(['saved', 'failed', 'restored', 'adopted', 'same text'])('keeps a pendin
   const preview = action === 'same text' ? 'Alpha omega' : 'history body'
   await act(async () => useAppStore.getState().recordAgentComposerHistory(scope, preview))
   await dom.press('ArrowUp')
-  expect(text()).toBe(preview)
+  expect(dom.editorText()).toBe(preview)
+  expect(text()).toBe('Alpha omega')
   expect(tiles()).toHaveLength(0)
   if (action === 'adopted') {
     await act(async () => editor.commands.insertContent(' edited'))
@@ -219,7 +220,11 @@ it.each(['saved', 'failed', 'restored', 'adopted', 'same text'])('keeps a pendin
   } else {
     if (action === 'failed') await act(async () => saving.reject(new Error('save failed')))
     else await finish()
-    expect(text()).toBe(preview)
+    expect(dom.editorText()).toBe(preview)
+    const snapshot = useAppStore.persist.getOptions().partialize!(useAppStore.getState())
+    const persisted = (snapshot as { agentComposerDrafts: Record<string, string> }).agentComposerDrafts
+    expect(expandComposerInput(persisted[scope]!).text).toBe(action === 'failed' ? 'Alpha omega' : `@${path('first.png')} Alpha omega`)
+    expect(persisted['other-1399']).toBe('preserved draft 1399')
     expect(tiles()).toHaveLength(0)
     await dom.press('ArrowDown')
   }

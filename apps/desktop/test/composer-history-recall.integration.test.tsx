@@ -50,9 +50,9 @@ it('real DOM arrows recall accepted bodies and restore the exact draft without d
  expect(useAppStore.getState().agentComposerHistory['agent-1']).toEqual(['first accepted','second queued'])
  await draft('original unfinished draft')
  const queue=structuredClone(useAppStore.getState().agentSteerQueues),send=vi.spyOn(useAppStore.getState(),'send'),enqueue=vi.spyOn(useAppStore.getState(),'enqueueAgentSteer'),interrupt=vi.spyOn(useAppStore.getState(),'interrupt'),respond=vi.spyOn(useAppStore.getState(),'respondInteraction')
- expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.draft()).toBe('second queued')
- await key('ArrowUp');expect(dom.draft()).toBe('first accepted')
- await key('ArrowDown');expect(dom.draft()).toBe('second queued')
+ expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.editorText()).toBe('second queued')
+ await key('ArrowUp');expect(dom.editorText()).toBe('first accepted')
+ await key('ArrowDown');expect(dom.editorText()).toBe('second queued')
  await key('ArrowDown');expect(dom.draft()).toBe('original unfinished draft')
  expect(useAppStore.getState().agentSteerQueues).toEqual(queue)
  expect(send).not.toHaveBeenCalled();expect(enqueue).not.toHaveBeenCalled();expect(interrupt).not.toHaveBeenCalled();expect(respond).not.toHaveBeenCalled();expect(submit).not.toHaveBeenCalled()
@@ -70,7 +70,7 @@ it('IME stays editor-owned while the first unfiltered arrow preserves the caret 
  expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.draft()).toBe('Keep my draft')
  useAppStore.getState().recordAgentComposerHistory('agent-1','own body')
  expect((await key('ArrowUp',{isComposing:true})).defaultPrevented).toBe(false);expect(dom.draft()).toBe('Keep my draft')
- expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.draft()).toBe('own body')
+ expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.editorText()).toBe('own body')
  expect(useAppStore.getState().agentComposerHistory['agent-2']).toEqual(['neighbor only'])
 })
 
@@ -101,15 +101,14 @@ it('history changes reach the persisted fastpath, navigation stays transient, an
  expect(saved).not.toBe(before);expect(saved.agentComposerHistory).toEqual({'agent-1':['accepted unknown original']})
  state.recallAgentComposerHistory('agent-1','older','private draft')
  const recalled=partialize(useAppStore.getState()) as any
- expect(recalled).not.toBe(saved)
- expect(recalled.agentComposerDrafts).toEqual({'agent-1':'accepted unknown original','agent-2':'neighbor draft'})
+ expect(recalled).toBe(saved)
+ expect(recalled.agentComposerDrafts).toEqual({'agent-1':'private draft','agent-2':'neighbor draft'})
  state.recallAgentComposerHistory('agent-1','older','accepted unknown original')
  expect(partialize(useAppStore.getState())).toBe(recalled)
  expect(saved).not.toHaveProperty('agentComposerHistoryNavigation')
- // A reopening starts with its own write fence. Reusing the editing store would also
- // replay the history preview as a live edit made while the old bytes were unreadable.
+ // Reopen from the bytes captured while still browsing, with a fresh write fence.
  const { name, version } = useAppStore.persist.getOptions()
- const bytes = JSON.stringify({ state: saved, version })
+ const bytes = JSON.stringify({ state: recalled, version })
  localStorage.setItem(name, bytes)
  onTestFinished(() => localStorage.removeItem(name))
  vi.resetModules()
@@ -142,9 +141,9 @@ it('plain arrows browse consecutive multiline records and return once to the ori
  await draft('');await dom.render(<AgentSessionComposer sessionId="agent-1" />)
  editor().focus()
  const input=editor() as HTMLElement & { editor: import('@tiptap/core').Editor }
- expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.draft()).toBe('newer first\nnewer last')
- expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.draft()).toBe('older first\nolder last')
- expect((await key('ArrowDown')).defaultPrevented).toBe(true);expect(dom.draft()).toBe('newer first\nnewer last')
+ expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.editorText()).toBe('newer first\nnewer last')
+ expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.editorText()).toBe('older first\nolder last')
+ expect((await key('ArrowDown')).defaultPrevented).toBe(true);expect(dom.editorText()).toBe('newer first\nnewer last')
  expect((await key('ArrowDown')).defaultPrevented).toBe(true);expect(dom.draft()).toBe('')
  expect((await key('ArrowDown')).defaultPrevented).toBe(false)
  // Temporary history navigation did not create a stack of undoable prompt replacements.
@@ -166,9 +165,9 @@ it('modifiers, IME and selected text remain editor-owned before and during brows
  await act(async()=>{input.editor.commands.setTextSelection({from:1,to:5})})
  expect((await key('ArrowUp')).defaultPrevented).toBe(false);expect(dom.draft()).toBe('Keep my draft')
  await act(async()=>{input.editor.commands.setTextSelection(1)})
- await key('ArrowUp');expect(dom.draft()).toBe('history first\nhistory last')
+ await key('ArrowUp');expect(dom.editorText()).toBe('history first\nhistory last')
  await act(async()=>{input.editor.commands.setTextSelection({from:1,to:5})})
- expect((await key('ArrowDown')).defaultPrevented).toBe(false);expect(dom.draft()).toBe('history first\nhistory last')
+ expect((await key('ArrowDown')).defaultPrevented).toBe(false);expect(dom.editorText()).toBe('history first\nhistory last')
 })
 
 it('an actual edit and its undo exit old browsing without resurrecting the old stash', async () => {
@@ -194,12 +193,14 @@ it('an external same-Session draft replacement survives remount and a different 
  await act(async()=>state.setAgentComposerDraft('agent-2','B unfinished'))
  await dom.render(<AgentSessionComposer key="B" sessionId="agent-2" />)
  const event=new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true})
- await act(async()=>editor().dispatchEvent(event));expect(dom.draft('agent-2')).toBe('B history')
+ await act(async()=>editor().dispatchEvent(event));expect(dom.editorText()).toBe('B history')
  await draft('A new draft from another surface')
  await dom.render(<AgentSessionComposer key="A" sessionId="agent-1" />)
  expect((await key('ArrowDown')).defaultPrevented).toBe(false)
  expect(dom.draft()).toBe('A new draft from another surface')
- expect(dom.draft('agent-2')).toBe('B history')
+ expect(dom.draft('agent-2')).toBe('B unfinished')
+ const neighbor = useAppStore.getState().agentComposerHistoryNavigation['agent-2']!
+ expect(neighbor.entries?.[neighbor.cursor]).toBe('B history')
 })
 
 it('suggestions keep arrows and Enter at their real focused button, and Escape returns to editing', async () => {
@@ -262,4 +263,39 @@ it('an external edit with the same original body is not a history restoration', 
  expect(useAppStore.getState().agentComposerHistoryNavigation['agent-1']).toBeUndefined()
  await act(async()=>{expect(input.editor.commands.undo()).toBe(false)})
  expect(dom.draft()).toBe('original typed body')
+})
+
+
+it.each(['send', 'queue'])('only submits the visible history entry on explicit %s and retains the unfinished draft', async mode => {
+ const body = 'history to repeat via ' + mode
+ useAppStore.setState({ sessions: [{ ...composerSession(), status: { state: 'working', source: 'native-hook', observedAt: 1 } }] })
+ useAppStore.getState().recordAgentComposerHistory('agent-1', body)
+ const state = useAppStore.getState()
+ const accept = vi.spyOn(state, mode === 'send' ? 'send' : 'enqueueAgentSteer').mockReturnValueOnce(false).mockReturnValue(true)
+ vi.spyOn(state, 'flushAgentSteerQueue').mockResolvedValue(undefined)
+ await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+ await key('ArrowUp')
+ const submit = () => key('Enter', { metaKey: mode === 'send' })
+ await submit()
+ expect(dom.editorText()).toBe(body)
+ expect(dom.draft()).toBe('Keep my draft')
+ await submit()
+ expect(dom.editorText()).toBe('Keep my draft')
+ await key('Enter', { metaKey: mode === 'send', repeat: true })
+ expect(accept.mock.calls.map(call => call[1])).toEqual([body, body])
+ expect(dom.editorText()).toBe('Keep my draft')
+ expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('renders the original draft and writes edits from the maintained editor to the same owner', async () => {
+ await dom.render(<AgentSessionComposer sessionId="agent-1" />)
+ expect(dom.editorText()).toBe('Keep my draft')
+ await draft('前文后文')
+ expect(dom.editorText()).toBe('前文后文')
+ const input = editor() as HTMLElement & { editor: import('@tiptap/core').Editor }
+ await act(async () => { input.editor.commands.setTextSelection(3) })
+ await key('Enter', { shiftKey: true })
+ await act(async () => { input.editor.commands.insertContent('中间') })
+ expect(dom.editorText()).toBe('前文\n中间后文')
+ expect(dom.draft()).toBe('前文\n中间后文')
 })

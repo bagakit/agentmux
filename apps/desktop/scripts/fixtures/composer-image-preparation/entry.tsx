@@ -46,6 +46,8 @@ const draft = 'Compare these references for the project review.'
 useAppStore.setState({ tabs: { [tabId]: tab }, agentNames: { [session.id]: 'Project review' },
   viewModes: { [session.id]: 'activity' }, agentComposerDrafts: { [session.id]: draft } })
 
+const submissions: string[] = []
+useAppStore.setState({ send: (_owner, text) => { submissions.push(text); return true } })
 const saves = new Map<number, () => void>()
 const previews = new Map<string, string>()
 api.ui.savePastedImage = async ({ bytes }) => {
@@ -80,5 +82,5 @@ Object.assign(window, { imagePreparationScene: {
     editor.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
   },
   finish(index: number) { const resolve = saves.get(index); if (!resolve) throw Error('Original save is not waiting'); resolve() },
-  facts() { return { draft: useAppStore.getState().agentComposerDrafts[session.id], saves: [...saves.keys()] } }
+  facts() { return { draft: useAppStore.getState().agentComposerDrafts[session.id], saves: [...saves.keys()], submissions } }
 } })

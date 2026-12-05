@@ -85,7 +85,7 @@ it('retains both original sources from the live window when the native query see
   expect(list().textContent).not.toContain('Available history checked for this read.')
   await act(async () => { editor().focus(); editor().editor.commands.setTextSelection(1) })
   await dom.press('ArrowUp')
-  expect(dom.draft(sid)).toBe(originalBody)
+  expect(dom.editorText()).toBe(originalBody)
   await dom.press('ArrowDown')
   expect(dom.draft(sid)).toBe('unfinished original draft')
   expect(send).not.toHaveBeenCalled()

@@ -59,6 +59,7 @@ export function composerDOM(options?: { agentInformation?: boolean }) {
   }
   return {
     editor,
+    editorText: () => (editor() as HTMLElement & { editor: import('@tiptap/core').Editor }).editor.getText({ blockSeparator: '\n' }),
     press,
     get container() { return container },
     render: async (element: ReactNode) => { await act(async () => root.render(element)) },

@@ -12,8 +12,8 @@ const mutations: Record<string, { file: string; from: string; to: string }> = {
     from: '<AgentComposer key={surface.ownerKey} {...surface.props} active={surface.active} />',
     to: '<AgentComposer {...surface.props} active={surface.active} />' },
   'submit-session-shadow': { file: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
-    from: "text: moteDraftKey ? record?.prompt ?? '' : useAppStore.getState().agentComposerDrafts[ownerKey] ?? ''",
-    to: "text: useAppStore.getState().agentComposerDrafts[ownerKey] ?? ''" },
+    from: "text: moteDraftKey ? record?.prompt ?? '' : state.agentComposerDrafts[ownerKey] ?? ''",
+    to: "text: state.agentComposerDrafts[ownerKey] ?? ''" },
   'gate-main-composer-on-activity': { file: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
     from: '((projectedReaderVisible ?? true) || (floatingProjection && Boolean(moteComposer?.active)))',
     to: '(projectedReaderVisible ?? true)' },
@@ -40,19 +40,19 @@ const mutations: Record<string, { file: string; from: string; to: string }> = {
   'queue-retry-appends-twice': { file: 'apps/desktop/src/renderer/src/lib/launcher-state.ts',
     from: 'if (previous) {', to: 'if (false && previous) {' },
   'queue-archives-before-draft-ack': { file: 'apps/desktop/src/renderer/src/store.ts',
-    from: 'await checkpointLauncherState()\n    }\n    set(state => {\n      const { entry, session } = readOriginal(state)',
-    to: '/* wrong: archive without destination ACK */\n    }\n    set(state => {\n      const { entry, session } = readOriginal(state)' },
+    from: 'await checkpointLauncherState()\n    }\n    setAuthoredWorkbench(state => {\n      const { entry } = readOriginal(state)',
+    to: '/* archive without destination ACK */\n    }\n    setAuthoredWorkbench(state => {\n      const { entry } = readOriginal(state)' },
   'welcome-clears-later-draft': { file: 'apps/desktop/src/renderer/src/components/MoteConversationStart.tsx',
     from: "useLauncherState.getState().drafts[key] !== original.draft || original.lifetime !== lifetime.current || useLauncherState.getState().drafts[key]?.prompt !== original.prompt",
     to: 'original.lifetime !== lifetime.current' },
   'dock-loses-original-context': { file: 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx',
     from: '{moteComposer ? aboveInput : null}', to: '{null}' },
   'main-query-keeps-manual-intent': { file: 'apps/desktop/src/renderer/src/store.ts',
-    from: "{ expectedRun: { ...session.control.run }, admissionIntent: { kind: 'manual-actor' } }",
-    to: "{ expectedRun: { ...session.control.run }, admissionIntent: { kind: options?.moteMain ? 'session-conversation' : 'manual-actor' } }" },
+    from: '...(entry.mainThreadTerminal ? { originalTerminal: entry.mainThreadTerminal } : {})',
+    to: '...{}' },
   'history-keeps-session-owner': { file: 'apps/desktop/src/renderer/src/store.ts',
-    from: "if (moteDraftKey) useLauncherState.getState().setDraft(moteDraftKey, 'prompt', result.value)",
-    to: '/* wrong: history still edits the original Session owner */' }
+    from: 'recallAgentComposerHistory(sessionId, direction, draft, candidates, moteDraftKey, olderBefore) {',
+    to: 'recallAgentComposerHistory(sessionId, direction, draft, candidates, moteDraftKey, olderBefore) { moteDraftKey = undefined' }
 }
 const selected = process.env.AGENTMUX_COMPOSER_MUTATION
 if (selected && !Object.hasOwn(mutations, selected)) throw Error('Unknown Composer continuity mutant: ' + selected)

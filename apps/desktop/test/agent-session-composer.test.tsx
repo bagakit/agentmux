@@ -59,8 +59,8 @@ vi.mock('../src/renderer/src/store.js', async (importOriginal) => {
   fixture.resetHistory.mockImplementation(() => actual.useAppStore.setState({
     agentComposerHistory: {}, agentComposerHistoryNavigation: {}
   }))
-  fixture.state.recordAgentComposerHistory.mockImplementation((sessionId: string, text: string) =>
-    actual.useAppStore.getState().recordAgentComposerHistory(sessionId, text))
+  fixture.state.recordAgentComposerHistory.mockImplementation((sessionId: string, text: string, draftOwner: string) =>
+    actual.useAppStore.getState().recordAgentComposerHistory(sessionId, text, draftOwner))
   fixture.state.recallAgentComposerHistory.mockImplementation((sessionId: string, direction: 'older' | 'newer', draft: string) =>
     actual.useAppStore.getState().recallAgentComposerHistory(sessionId, direction, draft))
   Object.defineProperties(fixture.state, {
@@ -257,7 +257,7 @@ describe('AgentSessionComposer adapter', () => {
     await vi.waitFor(() => expect(fixture.state.send).toHaveBeenCalledWith('runtime-1:agent-1', 'Use the original control',
       expect.any(Function), 'manual', undefined, expect.objectContaining({ originalSession: original, originalMember: target })))
     expect(fixture.state.clearAgentComposerDraftIfUnchanged).toHaveBeenCalledWith('runtime-1:agent-1', 'Use the original control')
-    expect(fixture.state.recordAgentComposerHistory).toHaveBeenCalledWith('runtime-1:agent-1', 'Use the original control')
+    expect(fixture.state.recordAgentComposerHistory).toHaveBeenCalledWith('runtime-1:agent-1', 'Use the original control', 'runtime-1:agent-1')
   })
 
   it('projects a Browser context handoff from the shared per-session draft', () => {

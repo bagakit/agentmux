@@ -22,6 +22,7 @@ const reference = { hostId: 'local', sessionId: defaultAgent.id, displayWorkspac
   groupId: 'mote-group', tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId }
 let app: MoteAppFixture, launcher: ReturnType<typeof useLauncherState.getState>
 let release: () => void, submit: MockInstance<typeof api.sessions.submitPrompt>
+let thread: MockInstance<typeof api.moteDialogue.submitInput>
 const button = (name: string) => [...app.panel().querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === name || node.textContent?.trim() === name)!
 const editor = () => app.panel().querySelector<HTMLElement & { editor: Editor }>('.mote-composer-surface .tiptap')!
 const draftKey = () => Object.keys(useLauncherState.getState().drafts).find(key => key.startsWith('mote-main-start:'))!
@@ -52,6 +53,7 @@ beforeEach(async () => {
  vi.spyOn(api.files, 'readDirectory').mockResolvedValue([])
  vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
  vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+ thread = vi.spyOn(api.moteDialogue, 'submitInput').mockResolvedValue({ input: null, route: null, record: null })
  submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, _body, id) => promptCarrierWaiting(control.agentSessionId, control.run.runId, id))
 })
 afterEach(async () => {
@@ -59,6 +61,22 @@ afterEach(async () => {
  await act(async () => requestPmoTeamsTopicFloatingClose({ restoreFocus: false }))
  await app.dispose(); useLauncherState.setState(launcher, true)
 })
+async function expectMainSubmission(prompt: string, operationId?: string) {
+ await vi.waitFor(() => expect(thread).toHaveBeenCalledOnce())
+ const request = thread.mock.calls[0]![0]
+ if (!('thread' in request)) throw Error('Expected a logical Main question')
+ expect(request).toMatchObject({
+  target: { ...originalTopicAddress(scratchWorkspace, moteTopics[0]!, {})!,
+   expectedResource: { hostId: scratchWorkspace.hostId, workspaceId: scratchWorkspace.id, workspacePath: scratchWorkspace.path } },
+  originalTerminal: { hostId: defaultAgent.control.hostId, agentSessionId: defaultAgent.control.agentSessionId, expectedRoleRevision: 'saved-role', expectedRun: defaultAgent.control.run },
+  thread: { prompt, operationId: operationId ?? expect.any(String) }
+ })
+ const retained = useAppStore.getState().agentSteerQueues[defaultAgent.id]?.find(entry => entry.operationId === request.thread.operationId)
+ expect(retained).toMatchObject({ mainThread: true, origin: 'manual', text: prompt,
+  moteSource: { tabId: reference.tabId, regionId: reference.regionId }, moteMain: { expectedRoleRevision: 'saved-role' } })
+ return request.thread
+}
+
 async function openReading() {
  await app.mount()
  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
@@ -85,15 +103,12 @@ it('actual App keeps one editor, selection, composition and Mote text while its 
  expect(original.textContent).toBe('Draft during loading')
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Independent Session draft B')
  await act(async () => original.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true })))
- expect(submit).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
  await act(async () => original.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })))
  await moteType(original, 'Later Mote text after loading')
  await moteClick(button('Send'))
- await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
- expect(submit.mock.calls[0]![1]).toBe('Later Mote text after loading')
- expect(submit.mock.calls[0]![3]).toEqual({ expectedRun: defaultAgent.control.run, admissionIntent: { kind: 'manual-actor' } })
- expect(submit.mock.calls[0]![4]?.moteMain).toEqual({ target: { ...originalTopicAddress(scratchWorkspace, moteTopics[0]!, {})!,
-  expectedResource: { hostId: scratchWorkspace.hostId, workspaceId: scratchWorkspace.id, workspacePath: scratchWorkspace.path } }, expectedRoleRevision: 'saved-role' })
+ await expectMainSubmission('Later Mote text after loading')
+ expect(submit).not.toHaveBeenCalled()
  expect(useLauncherState.getState().drafts[draftKey()]?.prompt).toBe('')
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Independent Session draft B')
  expect(editor()).toBe(original); expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
@@ -113,10 +128,8 @@ it('keeps the floating Main Message Tool when the original workface changes to T
  expect(app.panel().querySelectorAll('.mote-composer-surface .tiptap')).toHaveLength(1)
  expect(button('Send').disabled).toBe(false)
  await moteClick(button('Send'))
- await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
- expect(submit.mock.calls[0]![0]).toEqual(defaultAgent.control)
- expect(submit.mock.calls[0]![1]).toBe('Keep this Main question')
- expect(submit.mock.calls[0]![4]?.moteMain?.expectedRoleRevision).toBe('saved-role')
+ await expectMainSubmission('Keep this Main question')
+ expect(submit).not.toHaveBeenCalled()
  expect(app.launch).not.toHaveBeenCalled()
  expect(app.stop).not.toHaveBeenCalled()
 }, 30_000)
@@ -132,18 +145,13 @@ it.each(['terminal', 'activity'] as const)('sends a held message once from the s
  const key = draftKey()
  const held = useLauncherState.getState().drafts[key]!.heldPrompt!
  expect(held.prompt).toBe('One held message in a split')
- expect(submit).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
  await moteType(original, 'Later, unsent text')
  await land()
- await vi.waitFor(() => expect(submit.mock.calls.length).toBeGreaterThan(0))
+ await expectMainSubmission(held.prompt, held.operationId)
  await settleMoteApp()
- expect(submit).toHaveBeenCalledOnce()
- expect(submit.mock.calls[0]!.slice(0, 4)).toEqual([defaultAgent.control, held.prompt, held.operationId,
-  { expectedRun: defaultAgent.control.run, admissionIntent: { kind: 'manual-actor' } }])
- expect(submit.mock.calls[0]![4]).toMatchObject({
-  moteSource: { tabId: reference.tabId, regionId: reference.regionId },
-  moteMain: { expectedRoleRevision: 'saved-role' }
- })
+ expect(thread).toHaveBeenCalledOnce()
+ expect(submit).not.toHaveBeenCalled()
  expect(useLauncherState.getState().drafts[key]).toMatchObject({ prompt: 'Later, unsent text' })
  expect(useLauncherState.getState().drafts[key]?.heldPrompt).toBeUndefined()
  expect(editor()).toBe(original)
@@ -161,7 +169,7 @@ it('returns a held message to the same draft when its open closes before the rol
  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
  await land()
  expect(editor().textContent).toBe('Held before closing')
- expect(submit).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
 }, 30_000)
 
 it('changing Motes during a held send restores the old draft without sending on return', async () => {
@@ -177,7 +185,7 @@ it('changing Motes during a held send restores the old draft without sending on 
  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
  await land()
  expect(editor().textContent).toBe('Keep this on the first Mote')
- expect(submit).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
 }, 30_000)
 
 it('returns a held message to the same draft when the selected Source refuses admission', async () => {
@@ -193,7 +201,7 @@ it('returns a held message to the same draft when the selected Source refuses ad
  await vi.waitFor(() => expect(reject).toHaveBeenCalledOnce())
  expect(useLauncherState.getState().drafts[key]?.heldPrompt).toBeUndefined()
  expect(useLauncherState.getState().drafts[key]?.prompt).toBe('Refused held question\n\nLater edit')
- expect(submit).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
 }, 30_000)
 
 it('closing after queue admission cannot restore a held message even if the first settlement failed', async () => {
@@ -202,6 +210,14 @@ it('closing after queue admission cannot restore a held message even if the firs
  const send = vi.fn(actualSend)
  useAppStore.setState({ send })
  const dispatch = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer')
+ thread.mockImplementationOnce(async request => {
+  if (!('thread' in request)) throw Error('Expected an original held question')
+  const { operationId, prompt } = request.thread
+  const input = promptCarrierTerminal(defaultAgent.id, defaultAgent.control.run.runId, operationId, prompt)
+  if (input.key.kind !== 'prompt') throw Error('Expected a prompt receipt')
+  return { input, record: null, route: { identity: { hostId: 'local', moteId: moteTopics[0]!.id },
+   operationId, key: input.key, roleRevision: 'saved-role', reference, runtimeId: null, intentDigest: 'a'.repeat(64), admittedAt: 1 } }
+ })
  await openReading()
  const original = editor()
  await moteType(original, 'Already admitted question')
@@ -210,8 +226,7 @@ it('closing after queue admission cannot restore a held message even if the firs
  const operationId = useLauncherState.getState().drafts[key]!.heldPrompt!.operationId
  await moteType(original, 'Later, unsent text')
  await land()
- await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
- expect(submit.mock.calls[0]![2]).toBe(operationId)
+ await expectMainSubmission('Already admitted question', operationId)
  expect(useLauncherState.getState().drafts[key]?.heldPrompt?.operationId).toBe(operationId)
  await act(async () => requestPmoTeamsTopicFloatingClose({ restoreFocus: false }))
  expect(useLauncherState.getState().drafts[key]?.heldPrompt).toBeUndefined()
@@ -219,21 +234,37 @@ it('closing after queue admission cannot restore a held message even if the firs
  expect(send).toHaveBeenCalledOnce()
  await act(async () => { expect(actualSend(...send.mock.calls[0]!)).toBe(true) })
  expect(dispatch).toHaveBeenCalledOnce()
- expect(submit).toHaveBeenCalledOnce()
+ expect(thread).toHaveBeenCalledOnce()
+ expect(submit).not.toHaveBeenCalled()
 }, 30_000)
 
 it('actual Main history recall edits and restores only the Mote draft, keeping the independent Session draft', async () => {
  await openReading(); await moteType(editor(), 'Keep Mote stash'); await land()
- const original = editor()
- await act(async () => useAppStore.getState().recordAgentComposerHistory(defaultAgent.id, 'Earlier Main query'))
+ const original = editor(), key = draftKey()
+ // A previous Main may have left a frozen history page on the same logical Mote draft.
+ await act(async () => {
+  const state = useAppStore.getState()
+  state.recallAgentComposerHistory(customAgent.id, 'older', 'Keep Mote stash', ['Other Main private entry'], key, 'other-page')
+  state.recordAgentComposerHistory(defaultAgent.id, 'Earlier Main query')
+ })
+ expect(original.editor.getText()).toBe('Keep Mote stash')
  await act(async () => { original.editor.commands.setTextSelection(1); original.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })) })
- await vi.waitFor(() => expect(useLauncherState.getState().drafts[draftKey()]?.prompt).toBe('Earlier Main query'))
+ await vi.waitFor(() => expect(original.editor.getText()).toBe('Earlier Main query'))
+ expect(useLauncherState.getState().drafts[draftKey()]?.prompt).toBe('Keep Mote stash')
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Independent Session draft B')
  await act(async () => original.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
- await vi.waitFor(() => expect(useLauncherState.getState().drafts[draftKey()]?.prompt).toBe('Keep Mote stash'))
+ await vi.waitFor(() => expect(original.editor.getText()).toBe('Keep Mote stash'))
+ expect(useLauncherState.getState().drafts[draftKey()]?.prompt).toBe('Keep Mote stash')
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Independent Session draft B')
  expect(Object.keys(useAppStore.getState().agentComposerDrafts)).not.toContain(draftKey())
  expect(editor()).toBe(original)
+ await act(async () => { original.editor.commands.setTextSelection(1); original.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })) })
+ await vi.waitFor(() => expect(original.editor.getText()).toBe('Earlier Main query'))
+ await moteClick(composerSend())
+ await expectMainSubmission('Earlier Main query')
+ expect(original.editor.getText()).toBe('Keep Mote stash')
+ expect(useLauncherState.getState().drafts[key]?.prompt).toBe('Keep Mote stash')
+ expect(submit).not.toHaveBeenCalled()
 }, 30_000)
 
 
@@ -244,6 +275,10 @@ it('actual Pending move keeps its queue and Mote body across a lost draft ACK, t
   error: 'Original prompt condition changed', promptCondition: { expectedRun: defaultAgent.control.run, afterSubmissionId: null } }
  await act(async () => useAppStore.setState({ agentSteerQueues: { [defaultAgent.id]: [original] }, agentSteerInFlight: {} }))
  await vi.waitFor(() => expect(button('移至草稿')).toBeDefined())
+ await act(async () => {
+  useAppStore.getState().recallAgentComposerHistory(defaultAgent.id, 'older', 'Current Mote draft', ['Earlier draft'], draftKey())
+ })
+ expect(editor().editor.getText()).toBe('Earlier draft')
  const checkpoint = desktopUserFragments.checkpoint.bind(desktopUserFragments)
  let releaseAck!: () => void
  const gate = new Promise<void>(done => { releaseAck = done })
@@ -256,6 +291,7 @@ it('actual Pending move keeps its queue and Mote body across a lost draft ACK, t
  await moteClick(button('移至草稿'))
  const key = draftKey(), moved = 'Current Mote draft\n\nQueued original body'
  expect(useLauncherState.getState().drafts[key]?.prompt).toBe(moved)
+ expect(editor().editor.getText({ blockSeparator: '\n' })).toBe(moved)
  expect(useLauncherState.getState().drafts[key]?.queuedInputMoves?.[original.operationId]).toMatchObject({ text: original.text, sessionId: defaultAgent.id })
  expect(useAppStore.getState().agentSteerQueues[defaultAgent.id]?.[0]?.archived).not.toBe(true)
  await moteType(editor(), moved + '\nLater edit B')
@@ -266,7 +302,7 @@ it('actual Pending move keeps its queue and Mote body across a lost draft ACK, t
  await vi.waitFor(() => expect(useAppStore.getState().agentSteerQueues[defaultAgent.id]?.[0]).toMatchObject({ archived: true, movedToDraft: true }))
  expect(useLauncherState.getState().drafts[key]?.prompt).toBe(moved + '\nLater edit B')
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Independent Session draft B')
- expect(submit).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
  } finally { releaseAck() }
 }, 30_000)
 
@@ -287,7 +323,7 @@ it('an attachment chosen before close cannot write into the later reopened Mote 
  expect(useLauncherState.getState().drafts[draftKey()]?.prompt).toBe('Later reopened draft B')
  expect(editor().textContent).toBe('Later reopened draft B')
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Independent Session draft B')
- expect(submit).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
 }, 30_000)
 
 
@@ -311,11 +347,9 @@ it('explicit member and Main sends are independent operations on the same Sessio
  await vi.waitFor(() => expect(composerSend()?.disabled).toBe(false))
  expect(editor().textContent).toBe('Keep the logical Mote draft')
  await moteClick(composerSend())
- await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(2))
- expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0])
- expect(submit.mock.calls[1]![1]).toBe('Keep the logical Mote draft')
- expect(submit.mock.calls[1]![2]).not.toBe(submit.mock.calls[0]![2])
- expect(submit.mock.calls[1]![4]?.moteMain?.expectedRoleRevision).toBe('saved-role')
+ const sent = await expectMainSubmission('Keep the logical Mote draft')
+ expect(sent.operationId).not.toBe(submit.mock.calls[0]![2])
+ expect(submit).toHaveBeenCalledOnce()
 }, 30_000)
 
 
@@ -358,5 +392,5 @@ it('actual App isolates composition and undo when the exact Mote owner changes, 
  expect(next.textContent).toBe('Original Mote B draft')
  expect(useLauncherState.getState().drafts[keyA]?.prompt).toBe(textA)
  expect(useLauncherState.getState().drafts[keyB]?.prompt).toBe('Original Mote B draft')
- expect(submit).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 }, 30_000)

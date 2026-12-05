@@ -27,7 +27,7 @@ const base = { configFile: false, root: import.meta.dirname, base: './', logLeve
   esbuild: { jsx: 'automatic' }, resolve: { alias: aliases, dedupe: ['react', 'react-dom'] },
   define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
   plugins: [{ name: 'identify-composer-source', enforce: 'pre', transform(code, id) {
-    if (/\/(?:use-composer-attachments\.ts|composer-image-preparation\.ts|composer-pending-insertion\.ts|composer-insertion\.ts|InlineComposer\.tsx|AgentSessionComposer\.tsx|composer-editor\.css)$/u.test(id)) {
+    if (/\/(?:use-composer-attachments\.ts|composer-image-preparation\.ts|composer-pending-insertion\.ts|composer-insertion\.ts|InlineComposer\.tsx|AgentComposer\.tsx|AgentSessionComposer\.tsx|apps\/desktop\/src\/renderer\/src\/store\.ts|composer-editor\.css)$/u.test(id)) {
       hashes[id.slice(root.length + 1)] = createHash('sha256').update(code).digest('hex')
     }
   } }],
@@ -40,7 +40,7 @@ try {
   browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     userDataDir: join(privateRoot, 'profile'), headless: true })
   const inputs = await Promise.all(['focus-workframe', 'survey-prism', 'recall-fold'].map(async name => (await readFile(join(root, 'docs/assets/readme/art-' + name + '.webp'))).toString('base64')))
-  const receipt = { hashes, scenes: [], simulated: ['selected preview Session', 'native image save, upload receipt and read'] }
+  const receipt = { hashes, scenes: [], simulated: ['selected preview Session', 'native image save, upload receipt and read', 'submission admission'] }
   for (const [scene, width, reduced] of [['wide', 1040, false], ['narrow', 412, false], ['reduced', 650, true]]) {
     const page = await browser.newPage()
     page.on('pageerror', error => console.error(String(error)))
@@ -138,11 +138,12 @@ try {
     await snap('selection-saved')
     await pasteAt(1)
     await page.keyboard.press('ArrowUp')
-    await page.waitForFunction(() => window.imagePreparationScene.facts().draft !== 'Compare these references.')
-    const preview = await page.evaluate(() => window.imagePreparationScene.facts().draft)
+    await page.waitForFunction(() => document.querySelector('.tiptap').textContent.trim() === 'Previous question about the design')
+    assert.equal(await page.evaluate(() => window.imagePreparationScene.facts().draft), 'Compare these references.')
     await page.evaluate(() => window.imagePreparationScene.finish(0))
     await page.waitForFunction(() => !document.querySelector('.composer-paste-progress')?.textContent)
-    assert.equal(await page.evaluate(() => window.imagePreparationScene.facts().draft), preview)
+    assert.equal(await page.evaluate(() => document.querySelector('.tiptap').textContent.trim()), 'Previous question about the design')
+    assert.match(await page.evaluate(() => window.imagePreparationScene.facts().draft), /reference-0\.webp.*Compare these references\./)
     await snap('history')
     await page.keyboard.press('ArrowDown')
     await page.waitForFunction(() => document.querySelector('.tiptap .composer-image img')?.naturalWidth)
@@ -150,12 +151,22 @@ try {
     await snap('restored')
     await page.evaluate(() => document.querySelector('.tiptap').editor.commands.undo())
     assert.equal(await page.evaluate(() => window.imagePreparationScene.facts().draft), 'Compare these references.')
+    // A focused native button synthesizes another click for each repeated Enter keydown.
+    await page.focus('.tiptap')
+    await page.keyboard.press('ArrowUp')
+    await page.waitForFunction(() => document.querySelector('.tiptap').textContent.trim() === 'Previous question about the design')
+    await page.focus('.composer-send[aria-label="Send"]')
+    await page.keyboard.down('Enter')
+    await page.waitForFunction(() => document.querySelector('.tiptap').textContent.trim() === 'Compare these references.')
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    assert.deepEqual(await page.evaluate(() => window.imagePreparationScene.facts().submissions), ['Previous question about the design'])
     await page.close()
   }
   // Vite folds this imported stylesheet into its parent before the source transform hook.
   const css = 'packages/client-ui/src/styles/composer-editor.css'
   hashes[css] = createHash('sha256').update(await readFile(join(root, css))).digest('hex')
-  assert.equal(Object.keys(hashes).length, 7)
+  assert.equal(Object.keys(hashes).length, 9)
   await writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2))
 } finally {
   await browser?.close()

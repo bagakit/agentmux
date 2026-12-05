@@ -22,15 +22,13 @@ import {
  *   行为层 —— 状态机、渲染取值、四个处理器的副作用。可直接调用并断言。
  *   接线层 —— AST：`ComposerTextarea` 那个 textarea 上四个属性真的在场、每个的值就是对应那次转发，
  *             `value` 真的经过 `composerRenderValue`。这一层抓「lib 写对了但壳没接 / 接错了一个」。
- *   消费层 —— AST：普通 textarea 使用 `ComposerTextarea`；AgentComposer 已接入 InlineComposer，
- *             其组字、选择与撤销由 ProseMirror 负责。两种编辑面都必须接真实取值与草稿写回口。
+ *   消费层 —— 普通 textarea 检查共享壳。AgentComposer 的实际取值、组字与写回见 composer-history-recall.integration.test.tsx。
  *
  * 接线层与消费层**不**保证：组件会被挂载、React 真的会把这些属性接成 DOM 监听器、Chromium 真的按这个
  * 顺序派发 composition 事件。那三件事要真 DOM 环境。别把这族测试读成「IME 已验证正常」。
  */
 
 const SHELL = resolve(__dirname, '../../../packages/client-ui/src/input/ComposerTextarea.tsx')
-const CONSUMER = resolve(__dirname, '../../../packages/client-ui/src/components/AgentComposer.tsx')
 
 function parse(path: string): ts.SourceFile {
   return ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -336,20 +334,6 @@ describe('每个受控 textarea 都走认识组字的那层壳', () => {
       `用壳的文件只剩 ${consumers.length} 个（${consumers.join(', ')}），少于实测的 6 个：` +
         '要么某一格被删掉了，要么它绕回了别的写法（若是裸 textarea 则上面那条也会红）'
     ).toBeGreaterThanOrEqual(6)
-  })
-})
-
-// ---------------------------------------------------------------------------
-// 消费层补充：AgentComposer 那一格喂进 InlineComposer 的是什么。标签名在场之外还要钉实参——接成 `value={''}`
-// 或 `onValueChange={() => {}}` 时标签判据全绿，而那一格分别变成永久空、或者永远存不下草稿。
-// InlineComposer 使用 ProseMirror 的组字生命周期，不再套 textarea 的 React value 镜像。
-// ---------------------------------------------------------------------------
-describe('AgentComposer 接入 InlineComposer 的受控取值与草稿写回口', () => {
-  it('新编辑面仍收到真实取值与写回回调', () => {
-    const attributes = attributesOfTag(CONSUMER, 'InlineComposer')
-    expect(attributes.size).toBeGreaterThan(0)
-    expect(attributes.get('value')).toBe('value')
-    expect(attributes.get('onValueChange')).toBe('onChange')
   })
 })
 
