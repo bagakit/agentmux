@@ -7,6 +7,15 @@ export const rendererProbe = { owner: 'renderer', trigger: 0x1e, query: '\x1bP$q
 export const hiddenReplyLine = bytes => 'PTY_REPLY_' + Buffer.from(bytes).toString('hex')
 export const hiddenReplyRecord = bytes => '\r\n' + hiddenReplyLine(bytes) + '\r\n'
 
+// A Native reply can be projected on reveal. Count through that point so
+// replaying a cancelled query twice cannot hide behind a single PTY reply.
+export function verifyRevealedWork(before, after, outputBytes) {
+  const bytes = after.bytes - before.bytes
+  assert.ok(bytes <= outputBytes, 'Reveal must not duplicate the original terminal bytes')
+  assert.equal(after.replies - before.replies, 1, 'Only the Renderer query may emit a response through reveal')
+  return bytes
+}
+
 export function verifyHiddenWork(probe, before, after, observation, output, triggerInput, replied) {
   assert.ok(probe.owner === 'native' || probe.owner === 'renderer')
   assert.equal(observation.run_id, replied.id)

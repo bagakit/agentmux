@@ -13,7 +13,7 @@ import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.
 import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { verifyActiveReading } from './fixtures/terminal-product-response/active-reading.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
-import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork } from './fixtures/terminal-product-response/protocol.mjs'
+import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork, verifyRevealedWork } from './fixtures/terminal-product-response/protocol.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
 import { measureConversationNavigation, readReplySources } from './fixtures/terminal-product-response/chat-navigation.mjs'
 import { attachPaneReadings, privatePaneAuthority } from './fixtures/terminal-product-response/chat-reading.mjs'
@@ -227,8 +227,8 @@ async function verifyHiddenProtocol(sdk, foreground, background) {
     })
     const readRenderer = await visibleRecord(rendererRecord)
     assert.ok(readRenderer && readRenderer.row + 2 === readHidden.row, 'The original replies must be readable in PTY order')
-    assert.equal(await renderer.evaluate('hiddenProtocolProbe.emissions()'), selection.replies + 1,
-      'Only the Renderer query may emit a response, including deferred work on reveal')
+    const bytesThroughReveal = verifyRevealedWork(selection, await readProbe(),
+      query.output.endByte - rendererQuery.output.startByte)
     const beforeKey = await sdk.status(runId)
     assert.equal(beforeKey.applied_input_bytes, query.replyInput.endByte, 'Reveal must not duplicate the protocol response')
     await click(`[data-workbench-region-id="${regionId}"] .xterm-screen`)
@@ -241,7 +241,7 @@ async function verifyHiddenProtocol(sdk, foreground, background) {
     await waitFor('the keyboard echo in the original visible terminal', () => visibleRecord('KEY_~'))
     const afterKey = await sdk.status(runId)
     assert.deepEqual([afterKey.id, afterKey.pid, afterKey.applied_input_bytes], [original.id, original.pid, beforeKey.applied_input_bytes + 1])
-    return { runId, pid: original.pid, query, rendererQuery, first: returned.first, top: returned.top, selection: reopened,
+    return { runId, pid: original.pid, query, rendererQuery, bytesThroughReveal, first: returned.first, top: returned.top, selection: reopened,
       visibleRendererRecord: { text: rendererRecord, ...readRenderer },
       visibleHiddenRecord: { text: hiddenRecord, ...readHidden }, returnedInput: { output: inputOutput,
         afterByte: beforeKey.applied_input_bytes, throughByte: afterKey.applied_input_bytes, visibleRecord: 'KEY_~' } }

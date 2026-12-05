@@ -66,7 +66,6 @@ export function installHiddenProtocolProbe(terminal, expectedReplies) {
   const observations = [terminal.onWriteParsed(() => parsed++), terminal.onRender(() => drawn++),
     terminal.onData(bytes => { if (expectedReplies.includes(bytes)) replies++ })]
   return {
-    emissions: () => replies,
     read(record) {
       const buffer = terminal.buffer.active
       const received = record && buffer.getLine(buffer.baseY + buffer.cursorY - 1)?.translateToString(true) === record

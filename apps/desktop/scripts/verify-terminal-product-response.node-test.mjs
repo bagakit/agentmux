@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { createRequire } from 'node:module'
-import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork } from './fixtures/terminal-product-response/protocol.mjs'
+import { nativeProbe, rendererProbe, hiddenReplyLine, hiddenReplyRecord, verifyHiddenWork, verifyRevealedWork } from './fixtures/terminal-product-response/protocol.mjs'
 import { correlateKeyFrames, measureResponse, responseVerdict, responseWindow, verifyForegroundCoverage } from './fixtures/terminal-product-response/response-window.mjs'
 import { installFrameProbe, installTerminalProbe, installHiddenProtocolProbe } from './fixtures/terminal-product-response/observers.mjs'
 import { measureHistoryScroll } from './fixtures/terminal-product-response/active-reading.mjs'
@@ -35,6 +35,8 @@ for (const split of [false, true]) test(`separates hidden xterm writes, native q
   })
   const write = bytes => new Promise(resolve => terminal.write(Buffer.from(bytes), resolve))
   try {
+    const start = probe.read()
+    let outputBytes = 0
     for (const query of [rendererProbe, nativeProbe]) {
       const before = probe.read()
       // Native projection cancels the last query byte. DECRQSS is answered
@@ -49,7 +51,7 @@ for (const split of [false, true]) test(`separates hidden xterm writes, native q
       } else await write(projected + record)
       const after = probe.read(hiddenReplyLine(query.reply))
       assert.equal(after.received, true)
-      assert.equal(probe.emissions(), 1)
+      outputBytes += query.query.length + record.length
       const trigger = { start_byte: 16, end_byte: 17 }
       const output = { startByte: 48, endByte: 48 + query.query.length + record.length }
       const replied = { ...background, applied_input_bytes: 17 + query.reply.length }
@@ -88,6 +90,10 @@ for (const split of [false, true]) test(`separates hidden xterm writes, native q
         assert.throws(() => check({}, { replies: [{ ...receipt, outcome: { state: 'pending' } }] }), /Native ownership/)
       }
     }
+    assert.equal(verifyRevealedWork(start, probe.read(), outputBytes), outputBytes)
+    await write('\x1b[5\x18')
+    assert.equal(probe.read().replies, 1)
+    assert.throws(() => verifyRevealedWork(start, probe.read(), outputBytes), /duplicate/)
   } finally {
     probe.dispose()
     assert.equal(terminal.write, original)
