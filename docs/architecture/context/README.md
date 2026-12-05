@@ -17,6 +17,10 @@
 | [Mote Context](mote.md) | 本 Mote 的身份、当前 Main、对话、事件和安排 | [角色与心跳](../../../apps/host/src/context/mote/index.ts) |
 | [Agent 身份连接器](connectors/agent.md) | 应用身份、受众、原会话的入站与发布回执 | [原受众检查](../../../apps/host/src/context/connectors/agent.ts) |
 
+## 本机用户独立使用
+
+从[命令行](../../../packages/core/guides/modules/context.md)查看身份能力并核验用户账号后，人可以[管理来源、采集与查阅](human.md#从个人来源开始)。这条路径在 Human Context 内完成。只有人决定向某个 Mote 共享时，才需要其 Home 和授权。
+
 ## 从设置找到对应主体
 
 [设置目录](../../settings-catalog.md#connectors)的 Connectors 先区分外部身份，再选平台。应用内对话的偏好归 Messages 下的 Conversation。[Automation](../system-ownership.md#automation) 管理时间和事件触发，使用授权后的上下文。两个 Lark 入口的图标可以相同，机器人直达链接只使用[目录中声明为 Agent 的平台](../../../apps/desktop/src/renderer/src/components/settings/settings-catalog.ts)。个人账号由原 Host 按用户操作验证。
