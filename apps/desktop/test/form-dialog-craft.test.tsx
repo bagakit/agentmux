@@ -76,13 +76,13 @@ it.each(['group', 'folder'])('%s returns focus to the opening control after Canc
   await click('Cancel'); await vi.waitFor(() => expect(document.activeElement).toBe(button('Original opener')))
 })
 
-it('Category rename keeps the missing-revision failure and the draft without calling another owner', async () => {
+it('Project rename keeps the missing-revision failure and the draft without calling another owner', async () => {
   const call = vi.spyOn(api.topics, 'call'), close = vi.fn()
   await dom.render(<TopicCategoryDialog target={{ ...category, revision: undefined }} onClose={close} />)
-  await input('Retained Category name'); await click('Save category')
-  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Read the original Category'))
+  await input('Retained project name'); await click('Save project')
+  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Read the original project'))
   expect(call).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
-  expect(document.querySelector<HTMLInputElement>('.confirmation-dialog input')?.value).toBe('Retained Category name')
+  expect(document.querySelector<HTMLInputElement>('.confirmation-dialog input')?.value).toBe('Retained project name')
 })
 
 it('Mote rename keeps a replacement target open when the old save settles', async () => {

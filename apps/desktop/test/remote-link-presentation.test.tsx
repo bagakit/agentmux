@@ -156,7 +156,7 @@ it('the latest focused reason replaces a still-hovered title, and Escape release
   expect(tooltip().textContent).toContain('Remote Core update required')
   await escape()
   const close = vi.fn()
-  await dom.render(<SettingsPanel navigationRequest={{ section: 'hosts', field: 'mesh-devices' }} onClose={close} />)
+  await dom.render(<SettingsPanel navigationRequest={{ section: 'network-node', field: 'mesh-devices' }} onClose={close} />)
   const entry = () => dom.container.querySelector<HTMLElement>('[data-host-disclosure="' + first.id + '"] summary')
   await vi.waitFor(() => expect(entry()).not.toBeNull())
   await focus(entry()!)
