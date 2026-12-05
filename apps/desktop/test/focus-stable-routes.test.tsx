@@ -195,10 +195,15 @@ it('the original card consumer defers hidden source reads and pauses summary dem
 
 it.each(['list', 'cards'] as const)('orders %s by current group activity without moving the group under interaction', async focusTaskLayout => {
   const { before } = await scene()
+  // Rebuild the scan after the directory first reported no work.
+  if (focusTaskLayout === 'cards') {
+    await act(async () => useAppStore.setState({ sessions: [], tabs: {}, layouts: {} }))
+    expect(dom.container.querySelector('.focus-project-lanes__rows')).toBeNull()
+  }
   const now = Date.now()
   const publish = async (times: number[]) => {
     await act(async () => useAppStore.setState({
-      focusTaskLayout, config: { ...before.config!, focus: { recentActivityHours: 48, projects: [] } },
+      focusTaskLayout, tabs: before.tabs, layouts: before.layouts, config: { ...before.config!, focus: { recentActivityHours: 48, projects: [] } },
       sessions: before.sessions.map((session, index) => {
         const status = { state: 'done' as const, source: 'native-hook' as const, observedAt: now }
         return { ...session, status, semanticStatus: { ...status, stateEnteredAt: now - times[index]! } }
@@ -209,6 +214,12 @@ it.each(['list', 'cards'] as const)('orders %s by current group activity without
   await publish([300, 200, 100])
   expect(order()).toEqual(['three', 'two', 'one'])
   const original = rows()[1]!
+  await act(async () => original.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
+  await publish([300, 40, 100])
+  expect(order()).toEqual(['three', 'two', 'one'])
+  await act(async () => original.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })))
+  expect(order()).toEqual(['two', 'three', 'one'])
+  await publish([300, 200, 100])
   const target = original.querySelector<HTMLButtonElement>('[data-focus-project-scope-control]')!
   await act(async () => target.focus())
   await publish([30, 200, 100])
