@@ -2,13 +2,14 @@ import { AgentMuxError, type UserContextChannel } from '@agentmux/core'
 import { accountIdFor, checkWritable, listAccounts, storeAccount, type HumanPlatform } from './account-store.js'
 import { validToken } from './access.js'
 import { createFeishuContextChannel, verifyFeishuToken } from './feishu.js'
+import { createFeishuCliContextChannel } from './feishu-cli.js'
 import { createSlackAccess, createSlackContextChannel } from './slack.js'
 
-export { createFeishuContextChannel, createSlackContextChannel }
+export { createFeishuContextChannel, createFeishuCliContextChannel, createSlackContextChannel }
 
 /** User-channel authority is independent of bot enrollment and room bindings. */
 export function createUserContextChannels(directory?: string): UserContextChannel[] {
-  return [createFeishuContextChannel(directory), createSlackContextChannel(directory)]
+  return [createFeishuContextChannel(directory), createFeishuCliContextChannel(), createSlackContextChannel(directory)]
 }
 
 function checkAdapter(id: string): asserts id is HumanPlatform {

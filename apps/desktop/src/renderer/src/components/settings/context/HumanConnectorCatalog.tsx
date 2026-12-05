@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../../../lib/api'
@@ -6,35 +6,51 @@ import { api } from '../../../lib/api'
 const larkArtwork = new URL('../../../assets/connector-icons/feishu.ico', import.meta.url).href
 const slackArtwork = new URL('../../../assets/connector-icons/slack.png', import.meta.url).href
 
-export const lark = {
-  page: 'human-lark', tokenGuide: 'https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token',
+const lark = {
+  artwork: larkArtwork, hint: 'oc_…', channel: /^oc_[\w-]+$/u,
   conversationGuide: 'https://open.feishu.cn/document/server-docs/group/chat/intro',
+  chatHelp: 'Use the chat_id returned by Lark for this conversation. For a group, look it up in the list of chats you belong to.'
+}
+export const larkApi = {
+  ...lark, id: 'feishu', page: 'human-lark', name: 'Lark OpenAPI', mode: 'API', description: 'Feishu user token',
+  chatHelp: 'Browse lists groups. For direct messages, enter the exact oc_ chat ID or choose Lark CLI to browse group and direct conversations.',
+  keywords: 'feishu lark account credentials 飞书个人账号 飞书账号 令牌',
+  tokenGuide: 'https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/get-access-token',
   tokenHelp: 'Use a user_access_token granted to your account through a Feishu app on open.feishu.cn. An app or tenant token cannot verify you.',
-  chatHelp: 'Use the chat_id returned by Feishu for this conversation. For a group, look it up in the list of chats you belong to.',
-  artwork: larkArtwork, id: 'feishu', name: 'Lark', hint: 'oc_…', channel: /^oc_[\w-]+$/u, token: 'Feishu user access token'
+  token: 'Feishu user access token'
+} as const
+export const larkCli = {
+  ...lark, id: 'feishu-cli', page: 'human-lark-cli', name: 'Lark CLI', mode: 'CLI', description: 'Local sign-in · read only',
+  keywords: 'feishu lark-cli profile local sign-in 飞书命令行 本地登录 配置',
+  guide: 'https://github.com/larksuite/cli#readme', command: 'lark-cli'
 } as const
 export const slack = {
+  keywords: 'workspace credentials slack account slack 个人账号 工作区 令牌',
   page: 'human-slack', tokenGuide: 'https://docs.slack.dev/authentication/tokens/',
   conversationGuide: 'https://docs.slack.dev/reference/methods/conversations.list/',
   tokenHelp: 'Use a user token issued for your own account and workspace by a Slack app. A bot token cannot verify you.',
   chatHelp: 'Use the conversation ID from Slack’s channel details or conversations.list. Channel names and user IDs won’t work.',
-  artwork: slackArtwork, id: 'slack', name: 'Slack', hint: 'C… / G… / D…', channel: /^[CGD][A-Z0-9]+$/u, token: 'Slack user token (xoxp-…)'
+  artwork: slackArtwork, id: 'slack', name: 'Slack OpenAPI', mode: 'API', description: 'Slack user token', hint: 'C… / G… / D…', channel: /^[CGD][A-Z0-9]+$/u, token: 'Slack user token (xoxp-…)'
 } as const
-export const platforms = [lark, slack]
-export const platform = (id: string) => platforms.find(item => item.id === id)
-export const humanConnectorPage = (id: string) => platform(id)?.page
-export const humanConnectorName = (id: string) => platform(id)?.name ?? id
-export const channelHint = (id: string) => platform(id)?.hint ?? 'Conversation ID'
-export const validChannelId = (id: string, channelId: string) => platform(id)?.channel.test(channelId) ?? false
+export const humanAdapters = [larkCli, larkApi, slack]
+export const humanAdapter = (id: string) => humanAdapters.find(item => item.id === id)
+export const humanConnectorPage = (id: string) => humanAdapter(id)?.page
+export const humanConnectorName = (id: string) => humanAdapter(id)?.name ?? id
+export const channelHint = (id: string) => humanAdapter(id)?.hint ?? 'Conversation ID'
+export const validChannelId = (id: string, channelId: string) => humanAdapter(id)?.channel.test(channelId) ?? false
 
 export function HumanConnectorIcon({ adapterId, size = 15 }: { adapterId: string; size?: number }) {
-  const artwork = platform(adapterId)?.artwork
-  return artwork ? <img src={artwork} alt="" width={size} height={size} draggable={false} /> : null
+  const adapter = humanAdapter(adapterId)
+  if (!adapter) return null
+  return <span className="human-connector-icon" aria-hidden="true" data-mode={adapter.mode}>
+    <img src={adapter.artwork} alt="" width={size} height={size} draggable={false} />
+    <span>{adapter.mode}</span>
+  </span>
 }
 
-export type Platform = typeof platforms[number]
+export type HumanAdapter = typeof humanAdapters[number]
 
-export function SetupHelp({ title, text, guide }: { title: string; text: string; guide: string }) {
+export function SetupHelp({ title, text, guide }: { title: string; text: ReactNode; guide: string }) {
   const [error, setError] = useState('')
   async function openGuide() {
     setError('')
@@ -50,13 +66,14 @@ export function SetupHelp({ title, text, guide }: { title: string; text: string;
 }
 
 export function ConversationIdHelp({ adapterId }: { adapterId: string }) {
-  const adapter = platform(adapterId)
+  const adapter = humanAdapter(adapterId)
   return adapter && <SetupHelp title="Where do I find the conversation ID?" text={adapter.chatHelp} guide={adapter.conversationGuide} />
 }
 
-export const tokenVariable = (adapter: Platform) => 'AGENTMUX_' + adapter.id.toUpperCase() + '_USER_TOKEN_FILE'
+export type TokenAdapter = Extract<HumanAdapter, { mode: 'API' }>
+export const tokenVariable = (adapter: TokenAdapter) => 'AGENTMUX_' + adapter.id.toUpperCase() + '_USER_TOKEN_FILE'
 
-export function TokenSetup({ adapter, source }: { adapter: Platform; source: string | undefined }) {
+export function TokenSetup({ adapter, source }: { adapter: TokenAdapter; source: string | undefined }) {
   const custom = source === tokenVariable(adapter)
   const file = adapter.id + '-user-token'
   const [error, setError] = useState('')

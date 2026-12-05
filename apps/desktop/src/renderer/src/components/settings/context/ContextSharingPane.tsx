@@ -10,7 +10,7 @@ import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { ContextHome } from './ContextHome'
 import { RangeLabel } from './ContextRange'
 import { levels } from './ContextSettings'
-import { HumanConnectorIcon, humanConnectorName } from './HumanPlatforms'
+import { HumanConnectorIcon, humanConnectorName } from './HumanConnectorCatalog'
 import { useLocalMoteHomes } from './LocalMotePane'
 import { useContextRead } from './useContextRead'
 

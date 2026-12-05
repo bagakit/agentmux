@@ -22,6 +22,8 @@ export type ContextQueryResult = {
   items: Item[]
   /** Last examined local sequence, even on an empty filtered page. Reuse with the same query. */
   through: number
+  /** Number of identical archived copies passed over on this page. */
+  copies?: number
   more: boolean
 }
 export type ContextAround = { ref: ContextReference; before?: number; after?: number }
@@ -70,7 +72,7 @@ function item(raw: unknown, read: ContextReadScope['read']): Item {
 }
 
 export function parseQueryResult(raw: unknown, input: ContextQuery): ContextQueryResult {
-  const p = rpcRecord(raw,['sources','items','through','more'],protocol)
+  const p = rpcRecord(raw,['sources','items','through','more','copies'],protocol)
   const through = integer(p.through)
   const after = input.after ?? 0, limit = input.limit ?? 10, read = input.read ?? 'summary'
   if (!Array.isArray(p.sources) || p.sources.length !== input.sources.length ||
@@ -88,8 +90,11 @@ export function parseQueryResult(raw: unknown, input: ContextQuery): ContextQuer
         input.parentId && event.parentId !== input.parentId || input.threadId && event.threadId !== input.threadId)) invalid()
     last = ref.sequence
   }
-  // A full page stops at the last match. An unfiltered page never skips local candidates.
-  if (last !== through && (p.items.length === limit || !(input.range || input.mention || input.parentId || input.threadId))) invalid()
+  // Only multiple selected sources in one chat can yield skipped native copies.
+  const copies = 'copies' in p ? integer(p.copies,protocol,1) : 0
+  if (copies && (new Set(input.sources.map(s => s.channelId)).size === input.sources.length ||
+      copies + p.items.length > Math.min(100,through - after))) invalid()
+  if (last !== through && (p.items.length === limit || !(input.range || input.mention || input.parentId || input.threadId || copies))) invalid()
   return raw as ContextQueryResult
 }
 

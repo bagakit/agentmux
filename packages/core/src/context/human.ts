@@ -3,7 +3,7 @@ import { rpcRecord } from '../rpc-data.js'
 
 /** User-account channels have no bot binding, raw credentials or caller-selected API path. */
 export type ContextSource = { adapterId: string; accountId: string; channelId: string }
-export const contextCapabilities = ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'ingress', 'publish', 'rooms', 'api'] as const
+export const contextCapabilities = ['account', 'discover', 'history', 'range', 'edits', 'deletions', 'send', 'automation', 'on-demand', 'ingress', 'publish', 'rooms', 'api'] as const
 export type ContextCapability = typeof contextCapabilities[number]
 /** UTC epoch milliseconds. Includes from and excludes to. */
 export type ContextRange = { from: number; to: number }
@@ -19,9 +19,12 @@ export type ContextSignal = {
 export type UserContextChannel = {
   adapterId: string
   readonly capabilities?: readonly ContextCapability[]
+  /** Pure identity used only to compare archived messages in a local multi-source query.
+   * Never maps grants, cursors, credentials or actions between connectors. */
+  nativeAccount?(accountId: string): { namespace: string; accountId: string } | undefined
   /** Local account metadata only. No credentials or network requests. */
-  accounts?(): Promise<{ adapterId: string; accountIds: string[]; custom: boolean; hasDefault: boolean }>
-  /** Verify the original user credential without accessing a conversation. Return only the platform account ID. */
+  accounts?(signal?: AbortSignal): Promise<{ adapterId: string; accountIds: string[]; custom: boolean; hasDefault: boolean }>
+  /** Verify the original user without accessing a conversation. Return the exact connector account ID. */
   account(signal?: AbortSignal, accountId?: string): Promise<string>
   /** Verify this account and recheck authority before reading one native page of at most 50
    * conversations. Even an empty page may have a continuation. Discovery grants no access. */

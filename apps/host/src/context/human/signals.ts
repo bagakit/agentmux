@@ -64,7 +64,7 @@ export function appendSignals(db: DatabaseSync, key: string, access: Collection,
   }
 }
 
-const allSignals = '(SELECT source,seq,data FROM signals UNION ALL SELECT source,seq,data FROM personal_signals)'
+const allSignals = '(SELECT source,seq,native,data FROM signals UNION ALL SELECT source,seq,native,data FROM personal_signals)'
 
 /** A bounded archive grant explicitly includes personal history. Live grants never touch that table. */
 export function visibility(scope?: ContextReadScope, personal = false) {

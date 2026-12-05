@@ -19,7 +19,7 @@ import { messageToolSettingsModule } from './modules/message-tool'
 import { a2aSettingsModule } from './modules/a2a'
 import { schedulesSettingsModule, hooksSettingsModule, progressSettingsModule, continuationSettingsModule, checkInSettingsModule } from './modules/automation'
 import { profileSettingsModule } from './modules/profile'
-import { humanConnectorsSettingsModule, humanLarkSettingsModule, humanSlackSettingsModule, contextSourcesSettingsModule, contextSharingSettingsModule, contextAccessSettingsModule, contextSubscriptionsSettingsModule } from './modules/context'
+import { humanConnectorsSettingsModule, humanAdapterSettingsModules, contextSourcesSettingsModule, contextSharingSettingsModule, contextAccessSettingsModule, contextSubscriptionsSettingsModule } from './modules/context'
 import { focusSettingsModule } from './modules/focus'
 import { networkNodeSettingsModule } from './modules/network-node'
 import { devicesSettingsModule } from './modules/devices'
@@ -69,8 +69,7 @@ export const settingsModules = [
   discordSettingsModule,
   telegramSettingsModule,
   slackSettingsModule,
-  humanLarkSettingsModule,
-  humanSlackSettingsModule,
+  ...humanAdapterSettingsModules,
   focusSettingsModule,
   surveySettingsModule,
   goalsSettingsModule,

@@ -17,3 +17,27 @@
 .human-guide-link { color: var(--text); padding: 0; background: none; border: 0; font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .human-setup-help[open] { overflow-wrap: anywhere; }
 .context-settings fieldset > .human-setup-help { margin-top: 0; }
+
+.human-connector-icon {
+  display: inline-grid;
+  position: relative;
+  flex: none;
+  align-self: center;
+  padding: 0 7px 5px 0;
+  min-width: 24px;
+  vertical-align: middle;
+}
+.human-connector-icon > span {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  padding: 1px 2px;
+  border-radius: 3px;
+  background: var(--text-2);
+  box-shadow: 0 0 0 1px var(--surface-1);
+  color: var(--surface-1);
+  font: 700 8px/1.1 var(--font-mono);
+  letter-spacing: .02em;
+}
+.human-connector-icon[data-mode="CLI"] > span { background: var(--text); }
+.context-account-picker select { max-width: 100%; }

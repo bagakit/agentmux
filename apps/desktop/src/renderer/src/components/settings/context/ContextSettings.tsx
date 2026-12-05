@@ -13,7 +13,7 @@ import { ContextDeliverySwitch } from './ContextDeliverySwitch'
 import { ConversationPicker, SavedSourcePicker } from './ConversationPicker'
 import { ContextScene } from './ContextScene'
 import { AccountPicker, useHumanConnectors } from './HumanConnectors'
-import { channelHint, ConversationIdHelp, validChannelId } from './HumanPlatforms'
+import { channelHint, ConversationIdHelp, validChannelId } from './HumanConnectorCatalog'
 import { LocalMotePane, type Home } from './LocalMotePane'
 import { useContextRead } from './useContextRead'
 import './ContextAccess.css'
@@ -35,13 +35,18 @@ function emptyGrant() {
 }
 type Drafts = Map<string, ReturnType<typeof emptyGrant>>
 
-function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted }: {
+function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted, connectors }: {
+  connectors: ReturnType<typeof useHumanConnectors>['connectors']
   home: Home & { id: string }; active: boolean; savedMode: boolean; toggle(): void; drafts: Drafts
   onGranted(subscription: ContextSubscription): void
 }) {
   const key = home.id + (savedMode ? '/saved' : '/manual')
   const [form, setForm] = useState(() => drafts.get(key) ?? emptyGrant())
-  const { saved, receiving, account, chat, read, history, draft, request } = form
+  const { saved, receiving, account, chat, read, draft, request } = form
+  const adapterId = savedMode ? saved?.source.adapterId : account?.adapterId
+  const connector = connectors?.find(item => item.adapterId === adapterId)
+  const archiveOnly = connector?.capabilities.includes('on-demand')
+  const history = archiveOnly || form.history
   useLayoutEffect(() => { drafts.set(key, form) }, [drafts, key, form])
   const action = useSettingsSave()
   const channelId = savedMode ? saved?.source.channelId ?? '' : chat.trim()
@@ -90,12 +95,12 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted }: {
               <option value="full">{levels.full}</option>
             </NativeSelect>
           </label>
-          <label>History access
+          {!connector ? <p role="status">Confirm connector capabilities to grant access.</p> : archiveOnly ? <p>Share only messages you’ve collected locally, within the dates you choose.</p> : <label>History access
             <NativeSelect aria-label="History access" value={history ? 'range' : 'live'} onChange={e => edit({ history: e.target.value === 'range' })}>
               <option value="live">Shared history and new messages</option>
               <option value="range">Specific dates only</option>
             </NativeSelect>
-          </label>
+          </label>}
         </div>
         {history && <ContextRange value={draft} onChange={draft => edit({ draft })} />}
         <div className="context-line">
@@ -110,7 +115,7 @@ function GrantAccess({ home, active, savedMode, toggle, drafts, onGranted }: {
             <p>{history ? 'Includes personal archives and shared messages dated within this range. No live sync.'
               : 'Includes shared history. New live collections start with the last 24 hours.'}</p>
           </div>
-          <Button variant="primary" disabled={!source || (history && !range)} onClick={() => void action.run(async () => {
+          <Button variant="primary" disabled={!connector || !source || (history && !range)} onClick={() => void action.run(async () => {
             const item = await api.userContext.call('context.subscribe', {
               subscriptionId: request, target: home.target, userId: 'local', source: source!, receiving,
               scope: { read, ...(range && { range }) }
@@ -178,7 +183,7 @@ function SubscriptionPage({ home, view, active, remember, navigationRequest, dra
   }
 
   return <>
-    {access && !home.archived && !focus && <GrantAccess key={String(savedMode)} home={home} active={active}
+    {access && !home.archived && !focus && <GrantAccess connectors={discovery.connectors} key={String(savedMode)} home={home} active={active}
       savedMode={savedMode} toggle={() => chooseSaved(!savedMode)} drafts={drafts} onGranted={item => { setGrant(item); clear(navigationRequest); go(null) }} />}
     <section>
       <div className="context-line">

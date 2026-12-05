@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { AgentMuxError, type ContextAround, type ContextAroundResult, type ContextQuery, type ContextQueryResult,
-  type ContextReadScope, type ContextSignal, type ContextSource, type HumanSource } from '@agentmux/core'
+  type ContextReadScope, type ContextSignal, type ContextSource, type HumanSource, type UserContextChannel } from '@agentmux/core'
 import { preview, visibility } from './signals.js'
 import { sourceKey } from './sources.js'
 
@@ -19,11 +19,29 @@ function matches(event: ContextSignal, { range, mention, parentId, threadId }: C
     (!parentId || event.parentId === parentId) && (!threadId || event.threadId === threadId)
 }
 
+export type NativeAccount = (source: ContextSource) => ReturnType<NonNullable<UserContextChannel['nativeAccount']>>
+
+// Only compare sources explicitly selected for this local query. Earlier observations may
+// be on a previous page. Probe the (source,native) indexes for an exact retained version.
+function earlierCopy(db: DatabaseSync, table: string, sources: ContextSource[], identify?: NativeAccount) {
+  if (!identify || sources.length === 1) return
+  const identities = sources.map(source => {
+    const account = identify(source)
+    return account && JSON.stringify([account.namespace,account.accountId,source.channelId])
+  })
+  const peers = identities.map((key,i) => key
+    ? sources.filter((_,j) => i !== j && identities[j] === key).map(sourceKey) : [])
+  if (!peers.some(keys => keys.length)) return
+  const prior = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND native=? AND seq<? AND data=?`)
+  return (index: number, event: ContextSignal, sequence: number, data: string) =>
+    peers[index]!.some(key => prior.get(key,event.id,sequence,data))
+}
+
 // Bound decoding independently of selectivity. In particular, a sparse filter can yield
 // an empty page with a new through position. Only the next local candidate sets more.
 const scanLimit = 100
 
-export function query(db: DatabaseSync, input: ContextQuery, info: (source: ContextSource) => HumanSource): ContextQueryResult {
+export function query(db: DatabaseSync, input: ContextQuery, info: (source: ContextSource) => HumanSource, identify?: NativeAccount): ContextQueryResult {
   const { after = 0, limit = 10, read = 'summary' } = input
   const sources = input.sources.map(source => info(source))
   const { table } = visibility(undefined,true)
@@ -32,16 +50,21 @@ export function query(db: DatabaseSync, input: ContextQuery, info: (source: Cont
   const sql = sources.map((_,i) => `SELECT ${i} AS idx,seq,data FROM ${table} WHERE source=? AND seq>?`).join(' UNION ALL ')
   const args = sources.flatMap(({ source }) => [sourceKey(source),after])
   const rows = db.prepare(sql + ' ORDER BY seq LIMIT ?').iterate(...args,scanLimit+1)
+  const duplicate = earlierCopy(db,table,input.sources,identify)
   const items: Item[] = []
-  let through = after, examined = 0
+  let through = after, examined = 0, copies = 0
+  const page = (more: boolean) => ({ sources,items,through,more,...(copies && { copies }) })
   for (const row of rows) {
-    if (items.length === limit || examined === scanLimit) return { sources,items,through,more:true }
+    if (items.length === limit || examined === scanLimit) return page(true)
     through = Number(row.seq)
     examined++
     const event: ContextSignal = JSON.parse(String(row.data))
-    if (matches(event,input)) items.push(project(sources[Number(row.idx)]!.source,through,event,read))
+    const i = Number(row.idx)
+    if (!matches(event,input)) continue
+    if (duplicate?.(i,event,through,String(row.data))) copies++
+    else items.push(project(sources[i]!.source,through,event,read))
   }
-  return { sources,items,through,more:false }
+  return page(false)
 }
 
 export function around(db: DatabaseSync, input: ContextAround, shared?: { read: Read }): ContextAroundResult {

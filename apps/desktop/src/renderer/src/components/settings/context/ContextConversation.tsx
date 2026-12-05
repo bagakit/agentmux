@@ -1,5 +1,5 @@
 import type { ContextSignal, ContextSource } from '@agentmux/core'
-import { HumanConnectorIcon, humanConnectorName } from './HumanPlatforms'
+import { HumanConnectorIcon, humanConnectorName } from './HumanConnectorCatalog'
 
 export function ConversationTitle({ source }: { source: ContextSource }) {
   return <h3><HumanConnectorIcon adapterId={source.adapterId} />{humanConnectorName(source.adapterId)} · <code>{source.channelId}</code></h3>

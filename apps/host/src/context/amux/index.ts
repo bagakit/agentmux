@@ -43,7 +43,7 @@ export class ContextMux implements UserContextPort {
 
   private async personal(method: HumanSourceMethod, input: UserContextParamsMap[HumanSourceMethod], caller: UserContextCaller) {
     switch (method) {
-      case 'context.query': return this.store.query(input as UserContextParamsMap['context.query'])
+      case 'context.query': return this.store.query(input as UserContextParamsMap['context.query'], this.adapters.nativeAccount)
       case 'context.around': return this.store.around(input as UserContextParamsMap['context.around'])
       case 'context.discover': {
         const {adapterId,accountId,after} = input as UserContextParamsMap['context.discover']
@@ -68,7 +68,7 @@ export class ContextMux implements UserContextPort {
       case 'context.accounts': {
         const channel = this.adapters.channel((input as UserContextParamsMap['context.accounts']).adapterId)
         if (!channel.accounts) throw new AgentMuxError('This connector does not list saved accounts.', 'CONTROL_UNAVAILABLE')
-        const accounts = await channel.accounts()
+        const accounts = await channel.accounts(caller.signal)
         await caller.assertCurrent()
         return accounts
       }
@@ -83,7 +83,7 @@ export class ContextMux implements UserContextPort {
       case 'context.sources': return this.store.sources.list((input as UserContextParamsMap['context.sources']).after)
       case 'context.source': {
         const settings = input as UserContextParamsMap['context.source']
-        if (settings.enabled) this.adapters.channel(settings.source.adapterId)
+        if (settings.enabled) this.adapters.channel(settings.source.adapterId, settings.continuous)
         const saved=this.store.sources.configure(settings)
         if (saved.continuous) this.checks.wake()
         return saved
@@ -106,7 +106,7 @@ export class ContextMux implements UserContextPort {
       const mote = await this.options.authorize(input.target,caller)
       await caller.assertCurrent()
       if ('source' in input) {
-        this.adapters.channel(input.source.adapterId)
+        this.adapters.channel(input.source.adapterId, !input.scope?.range)
         return this.store.grant(input,mote)
       }
       return this.store.list(input.target,mote,input.after,input.subscriptionId,!!caller.agent)

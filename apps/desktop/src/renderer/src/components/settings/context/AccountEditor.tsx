@@ -1,0 +1,143 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Button } from '@agentmux/client-ui/components/Button'
+import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
+import { describeError } from '@agentmux/client-ui/error-presentation'
+import type { UserContextResultMap } from '@agentmux/core'
+import { api } from '../../../lib/api'
+import { useContextRead } from './useContextRead'
+import { HumanConnectorIcon, type HumanAdapter, TokenSetup, SetupHelp, tokenVariable } from './HumanConnectorCatalog'
+
+type Account = UserContextResultMap['context.account']
+export type Selection = { adapter: HumanAdapter; accountId?: string; file?: boolean }
+export type AccountEvents = {
+  initialAccount?: string | undefined
+  onVerified(adapterId: string, accountId: string): void
+  onReset(): void
+}
+
+type EditorProps = Partial<AccountEvents> & { selection: Selection; active: boolean; original?: Account; openSources?(accountId?: string): void }
+export function AccountEditor({ selection, active, onReset, onVerified, original, openSources, initialAccount }: EditorProps) {
+  const { adapter, file } = selection
+  const profile = adapter.mode === 'CLI'
+  const fixed = profile ? original?.accountId ?? selection.accountId : undefined
+  const [managed, bind] = useState(selection.accountId ?? (profile ? initialAccount : undefined))
+  const [verified, setVerified] = useState<Account | undefined>(() => initialAccount ? { adapterId: adapter.id, accountId: initialAccount } : undefined)
+  const { page, error, reload } = useContextRead(active && !verified && !fixed, 'context.accounts', { adapterId: adapter.id })
+  const profiles = page?.accountIds ?? []
+  const selected = managed ? profiles.find(id => id === managed) : profiles.length === 1 ? profiles[0] : undefined
+  const accountId = profile ? fixed ?? verified?.accountId ?? selected : managed ?? (original && page?.accountIds.includes(original.accountId) ? original.accountId : undefined)
+  const [failure, setFailure] = useState<ReturnType<typeof describeError>>()
+  const [pending, setPending] = useState(false)
+  const [updating, setUpdating] = useState(false)
+  const token = useRef<HTMLInputElement>(null)
+  const generation = useRef(0)
+  useLayoutEffect(() => {
+    if (!active) setPending(false)
+    return () => { generation.current++ }
+  }, [active])
+
+  async function check(save: boolean) {
+    if (profile && (!accountId || save)) return
+    const credential = save ? token.current?.value.trim() : undefined
+    if (save && !credential) {
+      token.current?.focus()
+      setFailure(describeError(new Error('Enter a personal user token to connect.')))
+      return
+    }
+    if (token.current) token.current.value = ''
+    const request = ++generation.current
+    onReset?.()
+    setPending(true)
+    setVerified(undefined)
+    setFailure(undefined)
+    const identity = { adapterId: adapter.id, ...(accountId && { accountId }) }
+    try {
+      const account = credential ? await api.userContext.configureAccount({
+        ...identity, token: credential, ...(original && !accountId && { expectedAccountId: original.accountId })
+      }) :
+        await api.userContext.call('context.account', original ? { ...identity, accountId: original.accountId } : identity)
+      if (request !== generation.current) return
+      if (original && original.accountId !== account.accountId) {
+        setFailure(describeError(new Error('This account differs from the source. Choose the original account and try again.')))
+        return
+      }
+      if (save || profile) bind(account.accountId)
+      setVerified(account)
+      setUpdating(false)
+      onVerified?.(account.adapterId, account.accountId)
+    } catch (cause) {
+      if (request === generation.current) setFailure(describeError(cause))
+    } finally {
+      if (request === generation.current) setPending(false)
+    }
+  }
+
+  if (!fixed && !page && !verified && !error) return <p role="status">Loading accounts…</p>
+  const custom = !profile && (page?.custom || failure?.detail === tokenVariable(adapter))
+  const editing = !profile && !verified && !custom && (updating || !file && !accountId)
+  const showFile = file || custom || page?.hasDefault && !accountId
+  const checkButton = <Button onClick={() => check(false)} disabled={!active || pending || profile && !accountId}
+    variant={verified || editing ? 'secondary' : 'primary'}>{pending ? 'Checking…' : editing ? 'Check token file' : verified || failure ? 'Check again' : 'Check account'}</Button>
+  return <div className="context-account-picker" data-account-editor={adapter.id}>
+    <div className="context-line">
+      <div>
+        <h3><HumanConnectorIcon adapterId={adapter.id} />Personal {adapter.name} account</h3>
+        {verified ? <p role="status">Verified user <code>{verified.accountId}</code></p> :
+          profile ? <p>Use a signed-in profile on this Host. You choose when to read messages. The CLI keeps your credentials.</p> :
+          <p>{accountId ? <code>{accountId}</code> : 'Verify your identity without reading any conversations.'}</p>}
+      </div>
+      {verified && <div className="context-actions">
+        {checkButton}
+        {openSources && <Button variant="primary" onClick={() => openSources(accountId)}>Open Sources</Button>}
+      </div>}
+    </div>
+    {failure && <p role="alert">{failure.message}</p>}
+    {!verified && profile && <>
+      {fixed ? <p>Original profile <code>{fixed}</code></p> : error ? <p role="alert">{error}</p> :
+        profiles.length ? <label>Local profile
+          <NativeSelect disabled={pending} value={accountId ?? ''} onChange={e => { bind(e.target.value); setFailure(undefined) }}>
+            {!accountId && <option value="">Choose a profile</option>}
+            {profiles.map(id => <option key={id} value={id}>{id}</option>)}
+          </NativeSelect>
+        </label> : <p>No user profiles found. Sign in with <code>{adapter.command}</code> on this Host, then refresh.</p>}
+      <SetupHelp title="How do I sign in?" guide={adapter.guide}
+        text={<>Install Lark CLI on this Host and configure your app. Replace NAME with your profile.
+          Check access with <code>lark-cli auth check --profile NAME --scope "im:chat:read im:message.group_msg:get_as_user im:message.p2p_msg:get_as_user"</code>.
+          Use only the chat types you need. To grant missing permissions, run the same command with <code>auth login</code> in place of <code>auth check</code>, then refresh profiles.</>} />
+      <div className="context-actions">
+        {(fixed || !!profiles.length) && checkButton}
+        {!fixed && <Button disabled={pending} onClick={() => { bind(undefined); setFailure(undefined); reload() }}>Refresh profiles</Button>}
+      </div>
+    </>}
+    {!verified && !profile && <>
+      {error && <div className="context-line"><p role="alert">{error}</p><Button onClick={reload}>Refresh accounts</Button></div>}
+      {custom && <TokenSetup adapter={adapter} source={tokenVariable(adapter)} />}
+      {!editing && <div className="context-actions">
+        {checkButton}
+        {!custom && <Button onClick={() => setUpdating(true)}>{accountId ? 'Update token' : 'Connect with a token'}</Button>}
+      </div>}
+      {editing && active && <>
+        <label>Personal user token
+          <TextInput ref={token} type="password" aria-label="Personal user token" autoComplete="off" spellCheck={false}
+            disabled={pending} placeholder={adapter.token} />
+        </label>
+        <div className="human-token-note">
+          <p>Only tokens verified by {adapter.name} are saved privately on this Host. No Mote gets access.</p>
+          <SetupHelp title="How do I get a personal token?" text={adapter.tokenHelp} guide={adapter.tokenGuide} />
+        </div>
+        <div className="context-actions">
+          <Button variant="primary" onClick={() => check(true)} disabled={pending}>
+            {pending ? 'Verifying…' : accountId ? 'Verify and update' : 'Verify and connect'}
+          </Button>
+          {updating && <Button disabled={pending} onClick={() => { setUpdating(false); setFailure(undefined) }}>Cancel update</Button>}
+          {showFile && !updating && checkButton}
+        </div>
+      </>}
+      {!custom && !accountId && <details className="human-setup-help">
+        <summary>Use a token file</summary>
+        <TokenSetup adapter={adapter} source={failure?.detail} />
+        {!showFile && checkButton}
+      </details>}
+    </>}
+  </div>
+}

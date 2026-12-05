@@ -1,8 +1,8 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { ContextSharingPane } from '../context/ContextSharingPane'
 import { MoteSourcesPane } from '../context/ContextSettings'
-import { HumanConnectorIcon } from '../context/HumanPlatforms'
-import { HumanConnectorsPane, HumanLarkPane, HumanSlackPane } from '../context/HumanConnectors'
+import { HumanConnectorIcon, humanAdapters } from '../context/HumanConnectorCatalog'
+import { HumanConnectorsPane, HumanConnectorPane } from '../context/HumanConnectors'
 import { HumanSourcesPane } from '../context/HumanSourcesPane'
 import type { SettingsModule } from '../settings-catalog'
 
@@ -15,23 +15,14 @@ export const humanConnectorsSettingsModule = {
   Pane: HumanConnectorsPane
 } as const satisfies SettingsModule
 
-export const humanLarkSettingsModule = {
-  id: 'human-lark', group: 'connectors', connectorIdentity: 'human', archetype: 'console',
-  title: 'Lark', description: 'Verify your personal Feishu or Lark account on this Host.',
-  icon: ({ size = 14 }) => <HumanConnectorIcon adapterId="feishu" size={size} />,
-  keywords: 'human personal user account feishu token credentials lark account 飞书个人账号 飞书账号 用户 个人 账号 验证 令牌 连接器',
-  savedSummary: () => 'Personal Feishu account and token setup',
-  Pane: HumanLarkPane
-} as const satisfies SettingsModule
-
-export const humanSlackSettingsModule = {
-  id: 'human-slack', group: 'connectors', connectorIdentity: 'human', archetype: 'console',
-  title: 'Slack', description: 'Verify your Slack workspace account on the local Host.',
-  icon: ({ size = 14 }) => <HumanConnectorIcon adapterId="slack" size={size} />,
-  keywords: 'human personal user account workspace token credentials slack account slack 个人账号 用户 工作区 个人 账号 验证 令牌 连接器',
-  savedSummary: () => 'Personal Slack account and token setup',
-  Pane: HumanSlackPane
-} as const satisfies SettingsModule
+export const humanAdapterSettingsModules = humanAdapters.map(adapter => ({
+  id: adapter.page, group: 'connectors', connectorIdentity: 'human', archetype: 'console',
+  title: adapter.name, description: adapter.description,
+  icon: ({ size = 14 }) => <HumanConnectorIcon adapterId={adapter.id} size={size} />,
+  keywords: 'human personal user account 个人 账号 验证 连接器 ' + adapter.keywords,
+  savedSummary: () => adapter.description,
+  Pane: props => <HumanConnectorPane {...props} adapter={adapter} />
+} as const satisfies SettingsModule))
 
 export const contextSourcesSettingsModule = {
   id: 'context-sources', branch: 'Human Context', group: 'human-context', archetype: 'console',

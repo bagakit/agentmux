@@ -16,7 +16,7 @@ const scenes = {
   },
   sources: {
     title: 'Personal collection',
-    description: 'Collect on demand or in the background, starting with the last 24 hours. Saving a source grants no Mote access.',
+    description: 'Start with the last 24 hours. Collect on demand or, where supported, in the background. Saving a source grants no Mote access.',
     art: [routeReader]
   },
   access: {

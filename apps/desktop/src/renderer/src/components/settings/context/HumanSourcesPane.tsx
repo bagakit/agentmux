@@ -8,8 +8,8 @@ import { useSettingsSave } from '../SettingsSaveBar'
 import { ContextScene } from './ContextScene'
 import { ConversationTitle } from './ContextConversation'
 import { ContextRange, parseRange, RangeLabel } from './ContextRange'
-import { AccountPicker, SourceAccount } from './HumanConnectors'
-import { channelHint, ConversationIdHelp, humanConnectorPage, validChannelId } from './HumanPlatforms'
+import { AccountPicker, SourceAccount, useHumanConnectors } from './HumanConnectors'
+import { channelHint, ConversationIdHelp, humanConnectorPage, validChannelId } from './HumanConnectorCatalog'
 import { ConversationPicker } from './ConversationPicker'
 import { SourceHistory } from './SourceHistory'
 import { useContextRead } from './useContextRead'
@@ -17,14 +17,17 @@ import { useContextRead } from './useContextRead'
 type Policy = Pick<HumanSource, 'enabled' | 'retention' | 'continuous'>
 const defaultPolicy: Policy = { enabled: true, continuous: false, retention: 'metadata' }
 
-function PolicyFields({ value, onChange }: { value: Policy; onChange(value: Policy): void }) {
+function PolicyFields({ adapterId, value, onChange }: { adapterId: string; value: Policy; onChange(value: Policy): void }) {
+  const { connectors, error, reload } = useHumanConnectors(true)
+  const connector = connectors?.find(item => item.adapterId === adapterId)
+  const manual = connector?.capabilities.includes('on-demand')
   return <>
     <div className="context-policy">
       <label>Personal collection
         <NativeSelect value={!value.enabled ? 'off' : value.continuous ? 'background' : 'on'}
           onChange={e => onChange({ ...value, enabled: e.target.value !== 'off', continuous: e.target.value === 'background' })}>
           <option value="on">On demand</option>
-          <option value="background">In the background</option>
+          {(value.continuous || connector && !manual) && <option value="background">In the background</option>}
           <option value="off">Off</option>
         </NativeSelect>
       </label>
@@ -35,8 +38,10 @@ function PolicyFields({ value, onChange }: { value: Policy; onChange(value: Poli
         </NativeSelect>
       </label>
     </div>
+    {error && <p role="alert">{error} <Button onClick={reload}>Retry connectors</Button></p>}
+    {manual && <p>This connector only reads messages when you collect them here or from the CLI.</p>}
     <p>{value.retention === 'metadata'
-      ? 'Personal history, shared chats and hooks will save only metadata for new messages.'
+      ? 'Only sender, time, message ID and type will be saved for new messages.'
       : 'New records can include message text and attachment references.'} Saved history and Mote permissions stay unchanged.</p>
   </>
 }
@@ -58,7 +63,7 @@ function AddSource({ active, initialAdapter, initialAccountId, onSaved, cancel }
   const valid = account && validChannelId(account.adapterId, channelId)
   return <fieldset disabled={action.saving} className="context-detail">
     <div className="context-line"><h3>Add or update a conversation</h3><Button onClick={cancel}>Cancel</Button></div>
-    <AccountPicker active={active} initialAdapter={initialAdapter} initialAccountId={initialAccountId} onReset={resetAccount}
+    <AccountPicker active={active} initialAdapter={initialAdapter} initialAccountId={initialAccountId} initialAccount={account?.accountId} onReset={resetAccount}
       onVerified={(adapterId, accountId) => setAccount({ adapterId, accountId })} />
     {account && <>
       {active && <ConversationPicker account={account} channelId={channelId}
@@ -69,9 +74,9 @@ function AddSource({ active, initialAdapter, initialAccountId, onSaved, cancel }
       </label>
       {channelId && !valid && <p role="alert">Enter a conversation ID like {channelHint(account.adapterId)}.</p>}
       <ConversationIdHelp adapterId={account.adapterId} />
-      <PolicyFields value={policy} onChange={value => { setPolicy(value); action.resolve() }} />
+      <PolicyFields adapterId={account.adapterId} value={policy} onChange={value => { setPolicy(value); action.resolve() }} />
       <div className="context-line">
-        <p>Saving replaces this conversation’s settings.</p>
+        <p>Saving updates only this source on this connector.</p>
         <Button variant="primary" disabled={!valid} onClick={() => void action.run(async () => {
           onSaved(await api.userContext.call('context.source', { source: { ...account, channelId }, ...policy }))
         })}>{action.saving ? 'Saving…' : 'Save source'}</Button>
@@ -135,7 +140,7 @@ function SourceRow({ initial }: { initial: HumanSource }) {
         <SourceAccount source={source} />
       </div>}
       {tool === 'policy' && <div className="context-detail">
-        <PolicyFields value={policy} onChange={setPolicy} />
+        <PolicyFields adapterId={source.adapterId} value={policy} onChange={setPolicy} />
         <div className="context-actions">
           <Button variant="primary" disabled={policy.enabled === enabled && policy.continuous === continuous && policy.retention === retention} onClick={() => save(policy)}>Save changes</Button>
           <Button onClick={() => choose()}>Cancel</Button>

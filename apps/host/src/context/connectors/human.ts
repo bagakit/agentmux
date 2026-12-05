@@ -1,15 +1,24 @@
 import { dirname, isAbsolute } from 'node:path'
-import { AgentMuxError, type ContextCapability, type UserContextChannel } from '@agentmux/core'
+import { AgentMuxError, type ContextCapability, type ContextSource, type UserContextChannel } from '@agentmux/core'
 import { agentContextCapabilities, createUserContextChannels } from '@agentmux/connectors'
 
 /** Resolve only user-identity adapters, even when an Agent connector has the same platform ID. */
 export function humanChannels(path: string, channels: readonly UserContextChannel[] =
   createUserContextChannels(isAbsolute(path) ? dirname(path) : undefined)) {
+  function resolve(adapterId: string) {
+    const matches = channels.filter(channel => channel.adapterId === adapterId)
+    return matches.length === 1 ? matches[0] : undefined
+  }
   return {
-    channel(adapterId: string) {
-      const matches = channels.filter(channel => channel.adapterId === adapterId)
-      if (matches.length !== 1) throw new AgentMuxError('Check the user channel adapter on the original Host. Saved events are retained.', 'CONTROL_UNAVAILABLE')
-      return matches[0]!
+    channel(adapterId: string, live = false) {
+      const channel = resolve(adapterId)
+      if (!channel) throw new AgentMuxError('Check the user channel adapter on the original Host. Saved events are retained.', 'CONTROL_UNAVAILABLE')
+      if (live && channel.capabilities?.includes('on-demand'))
+        throw new AgentMuxError('Collect on demand. Only dated local history can be shared for this connector.', 'CONTROL_PERMISSION_DENIED')
+      return channel
+    },
+    nativeAccount({ adapterId, accountId }: ContextSource) {
+      return resolve(adapterId)?.nativeAccount?.(accountId)
     },
     connectors() {
       return { connectors: [...agentContextCapabilities(), ...channels.map(channel => {

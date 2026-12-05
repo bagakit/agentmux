@@ -1,7 +1,7 @@
 .context-settings { font-size: var(--fs-body); max-width: 48rem; color: var(--text-2); line-height: 1.5; }
 .context-settings > section + section { border-top: 1px solid var(--line-soft); padding-top: var(--sp-5); }
 .context-settings h3 { margin: 0; font-size: var(--fs-body); font-weight: 600; color: var(--text); }
-.context-settings h3 img { margin-right: var(--sp-2); vertical-align: -.15em; }
+.context-settings h3 .human-connector-icon { margin-right: var(--sp-2); }
 .context-settings p { margin: var(--sp-1) 0 0; max-width: 68ch; }
 .context-settings p + p { margin-top: var(--sp-2); }
 .context-settings :is(p, code, strong) { overflow-wrap: anywhere; user-select: text; }

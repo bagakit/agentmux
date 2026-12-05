@@ -1,4 +1,4 @@
-import { query, around } from './human/query.js'
+import { query, around, type NativeAccount } from './human/query.js'
 import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, statSync } from 'node:fs'
 import { AgentMuxError, type ContextActionReceipt, type ContextSignal, type ContextSource,
@@ -205,8 +205,8 @@ export class ContextStore {
       appendSignals(db,key,access,page.events)
     })
   }
-  query(input:UserContextParamsMap['context.query']) {
-    return query(this.db,input,source=>this.sources.info(source))
+  query(input:UserContextParamsMap['context.query'], nativeAccount: NativeAccount) {
+    return query(this.db,input,source=>this.sources.info(source),nativeAccount)
   }
   around(input:UserContextParamsMap['context.around']) {
     this.sources.info(input.ref.source)
