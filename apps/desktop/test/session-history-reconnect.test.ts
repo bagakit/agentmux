@@ -472,7 +472,9 @@ it.each(['history', 'source failure', 'transport failure'] as const)(
     const run = { runId: 'next-run' }
     const notice = { run, code: 'CURRENT_RUN_NOTICE', message: 'Current observation pending' }
     const next = { ...original, control: { ...original.control, run }, timelineObservation: notice }
-    const queue = [{ operationId: 'captured', text: 'New input', status: 'queued' as const, runId: run.runId }]
+    // An unsent input cannot keep the body alive. Only the new reader can.
+    const queue = [{ operationId: 'captured', text: 'New input', status: 'queued' as const,
+      runId: run.runId, awaitingExplicitSend: true, promptCondition: null }]
     useAppStore.setState({ sessions: [next, peer], agentSteerQueues: { [next.id]: queue } })
     observe(next)
     release()
