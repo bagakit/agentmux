@@ -255,6 +255,37 @@ it('preserves visual CSI state across a history boundary', async () => {
   expect(write).not.toHaveBeenCalled()
 })
 
+it('composes overlapping live output once after backfill and preserves each query owner', async () => {
+  const terminal = await ready(replay(''))
+  const history = 'A\x1b[6n'
+  const marked = 'B\x1b[6n'
+  const live = 'C\x1b[5nD'
+  const end = history.length + marked.length
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  releases.push(release)
+  const read = vi.spyOn(api.sessions, 'replay').mockReturnValue(pending.then(() => replay(history + marked + live)))
+  fixture.composeCalls = 0
+  await act(async () => {
+    receive(output(history.length, ''))
+    receive(output(history.length, marked, { profile: 'native_dsr_da', queryEndBytes: [end] }))
+    receive(output(end - 1, 'n' + live))
+    await vi.waitFor(() => expect(read).toHaveBeenCalledExactlyOnceWith('wheel-attachment', 0))
+    terminal.input('\x1b[0n', true)
+    expect(write).toHaveBeenCalledExactlyOnceWith(session.control, '\x1b[0n', 'user', expect.anything())
+    release()
+    await vi.waitFor(() => expect(contents(terminal).trim()).toBe('ABCD'))
+  })
+  expect(fixture.composeCalls).toBe(1)
+  await liveWriter(end)(live + 'E')
+  expect(contents(terminal).trim()).toBe('ABCDE')
+  expect(read).toHaveBeenCalledOnce()
+  expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([
+    ['\x1b[0n', 'user'],
+    ['\x1b[0n', 'terminal-protocol']
+  ])
+})
+
 it('drops a cursor query spanning a gap and preserves a fresh query in the same write', async () => {
   const history = vi.spyOn(api.sessions, 'replay').mockResolvedValue({ replay: [], gap: null })
   await ready(replay('', ordinaryTerminal))
