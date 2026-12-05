@@ -104,7 +104,7 @@ it('actual Global projects 12/5/1 into optimal five, six and seven readable slot
     expect(layoutCost(counts, mountedLayout(), metrics(counts, slots))).toBe(oracleCost(counts, metrics(counts, slots)))
     expect(groups().querySelectorAll('.focus-context')).toHaveLength(18)
     expect(section('attention')).toBeNull()
-    expect(titleState('attention').getAttribute('aria-label')).toBe('Attention · 0')
+    expect(titleState('attention')).toBeNull()
     expect(section('disconnected')).toBeNull()
     expect(titleState('disconnected')).toBeNull()
   }

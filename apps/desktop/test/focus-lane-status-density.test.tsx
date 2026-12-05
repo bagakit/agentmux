@@ -41,16 +41,13 @@ const groups = () => container.querySelector<HTMLElement>('.focus-project-board_
 const section = (state: string) => groups().querySelector<HTMLElement>(`[data-bucket="${state}"]`)!
 const titleState = (state: string) => container.querySelector<HTMLElement>(`.focus-project-board__live .focus-project-lanes__status-rail [data-bucket="${state}"]`)!
 
-it('zero states are icon-only while positive badges retain exact counts, stable order and the original card', async () => {
+it('only nonempty states occupy the group header and keep exact counts as the grid grows', async () => {
   await mount()
   expect(groups(), container.innerHTML).not.toBeNull()
   expect([...groups().children].map(node => (node as HTMLElement).dataset.bucket)).toEqual(['working'])
   for (const state of ['attention', 'results', 'idle']) {
-    const group = titleState(state), header = group
-    expect(section(state)).toBeNull(); expect(header.querySelector('svg')).not.toBeNull()
-    expect(header.querySelector('.focus-context-group__count')).toBeNull()
-    expect(header.title).toContain('0'); expect(header.getAttribute('aria-label')).toContain('0')
-    expect(group.querySelectorAll('button')).toHaveLength(0)
+    expect(section(state)).toBeNull()
+    expect(titleState(state)).toBeNull()
   }
   const working = section('working'), header = titleState('working')
   expect(header.querySelector('.focus-context-group__count')?.textContent).toBe('1')
@@ -58,7 +55,9 @@ it('zero states are icon-only while positive badges retain exact counts, stable 
   const original = working.querySelector('[data-session-id="working"]')
   expect(original).not.toBeNull()
   await act(async () => useAppStore.setState({ sessions: [agent('working'), ...Array.from({ length: 100 }, (_, i) => agent('work-' + i))] }))
-  const expandedHeader=working.querySelector<HTMLElement>('header')!
+  const expandedHeader = titleState('working')
+  expect(expandedHeader).toBe(header)
+  expect(working.querySelector('header .focus-context-group__count')).toBeNull()
   expect(expandedHeader.querySelector('.focus-context-group__count')?.textContent).toBe('99+')
   expect(expandedHeader.title).toBe('Working · 101'); expect(expandedHeader.getAttribute('aria-label')).toBe('Working · 101')
   expect(working.querySelector('[data-session-id="working"]')).toBe(original)
@@ -68,7 +67,7 @@ it('zero states are icon-only while positive badges retain exact counts, stable 
 
 it('Recovery badges stay bounded while every interrupted task remains in its original project',async()=>{
   await act(async()=>useAppStore.setState({sessions:[agent('working'),...Array.from({length:105},(_,i)=>agent('offline-'+i,true))]}));await mount()
-  const state=useAppStore.getState(),group=section('idle'),header=group.querySelector<HTMLElement>('header')!
+  const state=useAppStore.getState(),group=section('idle'),header=titleState('idle')
   expect(header.querySelector('.focus-context-group__count')?.textContent).toBe('99+');expect(header.getAttribute('aria-label')).toContain('Recovery 105')
   expect(group.querySelectorAll('.focus-context')).toHaveLength(105)
   const original = group.querySelector('[data-session-id="offline-0"]')
@@ -76,4 +75,31 @@ it('Recovery badges stay bounded while every interrupted task remains in its ori
   expect(original?.getAttribute('aria-label')).toContain('Recovery unconfirmed')
   expect(original?.getAttribute('data-state')).toBe('disconnected')
   expect(container.querySelector('[aria-label="Disconnected projects"]')).toBeNull();expect(useAppStore.getState().sessions).toBe(state.sessions);expect(useAppStore.getState().agentFocus).toBe(state.agentFocus);expect(useAppStore.getState().agentComposerDrafts).toBe(state.agentComposerDrafts)
+})
+
+it('opens only matching members from a state and all states from the total without navigating or reading a task', async () => {
+  const tasks = [agent('running'), agent('unconfirmed', true)]
+  await act(async () => useAppStore.setState({ sessions: tasks, agentNames: { running: 'Check results', unconfirmed: 'Recover notes' } }))
+  await mount()
+  const before = useAppStore.getState()
+  const total = container.querySelector<HTMLButtonElement>('.focus-group-total')!
+  const details = () => document.querySelector<HTMLElement>('[data-focus-group-details]')!
+  const close = async () => act(async () => details().querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click())
+  expect(total.textContent).toBe('2')
+  expect(details()).toBeNull()
+  await act(async () => titleState('working').click())
+  expect(details().textContent).toContain('Check results')
+  expect(details().textContent).not.toContain('Recover notes')
+  await close()
+  expect(details()).toBeNull()
+  await act(async () => total.click())
+  expect(details().textContent).toContain('Attention · 0')
+  expect(details().textContent).toContain('Check results')
+  expect(details().textContent).toContain('Recover notes')
+  await act(async () => useAppStore.setState({ sessions: [tasks[0]!] }))
+  expect(details().textContent).not.toContain('Recover notes')
+  await close()
+  expect(document.activeElement).toBe(total)
+  expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
 })

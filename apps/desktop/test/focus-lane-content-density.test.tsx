@@ -145,14 +145,13 @@ it('uses five readable slots at 914 while interrupted tasks remain in the origin
     const group = section(bucket), columns = Number(group.style.getPropertyValue('--focus-card-columns'))
     const cardWidth = (parseFloat(group.style.getPropertyValue('--focus-group-width')) - (columns - 1) * 2) / columns
     expect(cardWidth).toBeGreaterThanOrEqual(180); expect(cardWidth).toBeLessThanOrEqual(320)
-    expect(group.querySelector('.focus-context-group__count')?.textContent).toBe(String(count))
+    expect(group.querySelector('.focus-context-group__count')).toBeNull()
+    expect(lane().querySelector(`.focus-project-lanes__status-rail [data-bucket="${bucket}"] .focus-context-group__count`)?.textContent).toBe(String(count))
     expect([...group.querySelectorAll<HTMLElement>('.focus-context')].map(node => node.dataset.sessionId)).toEqual(sessions.filter(session => bucket === 'working' ? session.id.startsWith('work-') : bucket === 'results' ? session.id === 'result' : session.id.startsWith('idle-') || session.id.startsWith('offline-')).map(session => session.id))
   }
   const rail = lane().querySelector<HTMLElement>('.focus-project-lanes__status-rail')!
-  expect(rail).not.toBeNull(); expect([...rail.children].map(node => (node as HTMLElement).dataset.bucket)).toEqual(['attention'])
-  const zero = rail.querySelector<HTMLElement>('[data-bucket="attention"]')!
-  expect(zero.title).toBe('Attention · 0'); expect(zero.getAttribute('aria-label')).toBe('Attention · 0')
-  expect(zero.querySelector('svg')).not.toBeNull(); expect(zero.querySelector('button, .focus-context-group__count')).toBeNull()
+  expect([...rail.children].map(node => (node as HTMLElement).dataset.bucket)).toEqual(['working', 'results', 'idle'])
+  expect(lane().querySelector('.focus-group-total')?.textContent).toBe('16')
   expect(rail.querySelector('.focus-disconnected-entry')).toBeNull()
   expect(rail.querySelectorAll('.focus-context')).toHaveLength(0); expect(groups().querySelector('[data-bucket="disconnected"]')).toBeNull()
   const before = useAppStore.getState(), options = await focusFilterOptions(container, 'state')

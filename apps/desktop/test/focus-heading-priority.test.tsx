@@ -7,6 +7,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { FocusProjectLanes } from '../src/renderer/src/components/FocusProjectLanes'
+import { FocusScanLaneContent } from '../src/renderer/src/components/FocusScanLaneContent'
+import { agentContextForSession } from '../src/renderer/src/lib/focus-context'
+import { composerSession } from './helpers/composer-dom-fixture'
 import type { FocusProjectLane } from '../src/renderer/src/lib/focus-project-lanes'
 import type { FocusLaneOrigin } from '../src/renderer/src/lib/focus-lane-origin'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
@@ -32,7 +35,9 @@ it('keeps identity, location, activity and status readable before a long optiona
   }]))
   const html = renderToStaticMarkup(createElement(FocusProjectLanes, {
     lanes, origins, visible: false, selectedProjectKey: 'all', onSelect() {},
-    renderLane: (_lane, heading) => <div className="focus-project-lanes__title">{heading}<span className="focus-project-lanes__status-rail"><span className="focus-context-group__header" data-visible-state="true">Results 1</span></span></div>
+    renderLane: (lane, heading) => <FocusScanLaneContent lane={lane} heading={heading}
+      contexts={[{ ...agentContextForSession(composerSession(lane.id), undefined, undefined, undefined, null), bucket: 'results' }]}
+      metrics={{ width: 320, padding: 4, gap: 2, cardGap: 2 }} renderCards={() => null} />
   }))
   let probePid: number | null = null
   try {
@@ -54,8 +59,8 @@ it('keeps identity, location, activity and status readable before a long optiona
       expect(scene.rows.map(row => row.kind)).toEqual(kinds)
       for (const row of scene.rows) {
         expect(row.fields.some(field => field.text === '磁盘清理')).toBe(true)
-        expect(row.fields.some(field => field.text === 'Active now')).toBe(true)
-        expect(row.fields.some(field => field.text === 'Results 1')).toBe(true)
+        expect(row.fields.some(field => field.text === 'now')).toBe(true)
+        expect(row.fields.some(field => field.text === 'Results1')).toBe(true)
         for (const field of row.fields) {
           expect(field.width, `${scene.width}: ${field.text}`).toBeGreaterThan(0)
           expect(field.scroll, `${scene.width}: ${field.text} is clipped`).toBeLessThanOrEqual(field.width + 1)
