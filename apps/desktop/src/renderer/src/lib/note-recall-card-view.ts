@@ -1,9 +1,32 @@
-import { Decoration, Extension } from '@tiptap/core'
+import { Decoration, Extension, type Editor, type JSONContent } from '@tiptap/core'
+import { looksLikeMarkdown } from '@agentmux/client-ui/agent-markdown'
+import { noteBlocksFromMessageMarkdown } from '@agentmux/client-ui/note/note-document'
 import { recallCardParagraph, recallOriginInCard, recallCardSourceHref, recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
 import { createSemanticIconElement } from '@agentmux/client-ui/icons'
 
+type Block = Editor['state']['doc']
+
+/** Older captures can be a single escaped paragraph or a fenced source block.
+ * Never reinterpret them on read, or replace a child that has its own address. */
+function messageConversion() {
+  const results = new WeakMap<Block, JSONContent[] | null>()
+  return (card: Block) => {
+    if (card.childCount !== 3 || card.firstChild?.type.name !== 'heading') return
+    const body = card.child(1)
+    if (body.attrs.blockId) return
+    if (!results.has(body)) {
+      const source = body.type.name === 'noteRawBlock' && body.attrs.format === 'markdown' ? body.attrs.source
+        : body.type.name === 'paragraph' && body.content.content.every(part =>
+          part.isText && part.marks.every(mark => mark.type.name === 'noteWikiLiteral')) ? body.textContent : ''
+      results.set(body, source && looksLikeMarkdown(source) ? noteBlocksFromMessageMarkdown(source) : null)
+    }
+    return results.get(body)
+  }
+}
+
 /** Show the source action at its existing paragraph without changing the editable document. */
 export function noteRecallCardView(open: (card: RecallCard) => void, copy?: (blockId: string) => Promise<boolean>) {
+  const convert = messageConversion()
   return Extension.create({
     name: 'noteRecallCard',
     onBeforeCreate({ editor }) {
@@ -58,7 +81,32 @@ export function noteRecallCardView(open: (card: RecallCard) => void, copy?: (blo
               const first = node.firstChild
               if (typeof node.attrs.blockId === 'string') copyAt(first?.isTextblock && first.type.name !== 'codeBlock'
                 ? pos + 1 + first.nodeSize - 1 : pos + 1, node.attrs.blockId)
-              if (recallOriginInCard(node.toJSON())) node.forEach((child, offset) => {
+              const origin = recallOriginInCard(node.toJSON())
+              if (origin && this.editor.isEditable && first && recallCardSourceHref(node.lastChild!.toJSON()) && convert(node)) {
+                const id = origin.blockId
+                decorations.push(Decoration.Widget(pos + first.nodeSize, (view, getPos) => {
+                  const button = view.dom.ownerDocument.createElement('button')
+                  button.type = 'button'
+                  button.className = 'note-recall-convert'
+                  button.contentEditable = 'false'
+                  button.textContent = '解析 Markdown'
+                  button.addEventListener('click', () => {
+                    const at = getPos()
+                    if (!view.editable || view.composing || at === undefined) return
+                    const here = view.state.doc.resolve(at)
+                    const card = here.node(-1)
+                    if (card.type.name !== 'noteCard' || card.attrs.blockId !== id) return
+                    const blocks = convert(card)
+                    if (!blocks) return
+                    const start = here.after()
+                    const nodes = blocks.map(block => view.state.schema.nodeFromJSON(block))
+                    view.dispatch(view.state.tr.replaceWith(start, start + card.child(1).nodeSize, nodes))
+                    view.focus()
+                  })
+                  return button
+                }, { side: -1, marks: [], stopEvent: () => true, ignoreSelection: true, key: 'recall-markdown:' + id }))
+              }
+              if (origin) node.forEach((child, offset) => {
                 if (recallCardSourceHref(child.toJSON())) {
                   const start = pos + 1 + offset
                   decorations.push(Decoration.Node(start, start + child.nodeSize, { class: 'note-recall-heading--source-line' }))

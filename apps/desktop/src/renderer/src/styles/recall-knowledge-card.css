@@ -135,4 +135,15 @@
   vertical-align: middle;
   cursor: pointer;
 }
-.recall-card-link-copy:is(:hover, :focus-visible) { color: var(--text); background: var(--wash-1); }
+.note-recall-convert {
+  margin-inline-start: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: 500 var(--fs-meta)/1.5 var(--font-sans);
+  vertical-align: middle;
+  cursor: pointer;
+}
+.note-recall-convert:is(:hover, :focus-visible), .recall-card-link-copy:is(:hover, :focus-visible) { color: var(--text); background: var(--wash-1); }
