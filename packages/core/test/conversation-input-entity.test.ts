@@ -1,6 +1,9 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
+import { nativeHistoryFixture } from './fixtures/native-history-session.js'
+import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
+import { SESSION_HISTORY_MAX_PAGE_BYTES } from '../src/session-history.js'
 import { join } from 'node:path'
 import { paginatedFixture, user, source, turn, jsonl } from './helpers/codex-paginated.js'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
@@ -41,8 +44,8 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
   throw Error('The original bounded conversation frame did not complete')
 }
 
-async function fixture({ textCarrier = false, selectedImage = false, nativeImageCarrier = false, peer = false, channel }: {
-  textCarrier?: boolean; selectedImage?: boolean; nativeImageCarrier?: boolean; peer?: boolean; channel?: 'inline' | 'reference'
+async function fixture({ saved = false, textCarrier = false, selectedImage = false, nativeImageCarrier = false, peer = false, channel }: {
+  saved?: boolean; textCarrier?: boolean; selectedImage?: boolean; nativeImageCarrier?: boolean; peer?: boolean; channel?: 'inline' | 'reference'
 } = {}) {
   const f = await paginatedFixture([]); closes.push(f.close)
   const binding = { agentSessionId: f.session.agentSessionId, expectedRun: f.session.run }
@@ -81,6 +84,7 @@ async function fixture({ textCarrier = false, selectedImage = false, nativeImage
   const next = { ...f.session, promptCompletionAdmission: admission }
   await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next)
   const captured: AgentTimelineItem = { id: 'original-captured', agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
+    ...(saved ? { inputOrigin: { queueId: 'original', incarnation: 'original', sequence: 1 }, inputSubmission: { status: 'terminal-confirmed' as const, observation: 'closed' as const } } : {}),
     title: 'Original input', content: originalText, inputRef: key, publicContent: 'confirmed', ...author, ...inputImages,
     createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1) }
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: captured })
@@ -99,6 +103,93 @@ async function fixture({ textCarrier = false, selectedImage = false, nativeImage
   }), { ...reference, limit: 100 })
   return { ...f, rpc, endpoint: 'unix:' + server.path, reference, key, captured, native, read, changes, wire, messageId }
 }
+
+it('reopens a PTY receipt before its native page without publishing or moving that page', async () => {
+  const f = await fixture({ textCarrier: true, saved: true })
+  const older = f.native('original-text-witness', false)
+  const read = (cursor?: string) => complete(input => f.rpc.call('agent.conversation.inspect', input),
+    { ...f.reference, limit: 1, processDetails: 'outline', ...(cursor ? { cursor } : { inputProjection: 'committed' }) })
+  await appendFile(f.transcriptPath, jsonl([older, user('newer-unrelated')]))
+  const check = (snapshot: ConversationWindowSnapshot) => {
+    const entity = projectConversationWindow(snapshot).inputs.find(input => input.records.some(record => record.original.kind === 'captured'))!
+    expect(entity.records.map(record => record.original.kind)).toEqual(['captured'])
+    expect(entity.event.inputAdoption?.witnesses).toMatchObject([{ key: f.key, textMessage: true, messageId: f.messageId }])
+    expect(entity.event.relations).toContainEqual({ kind: 'same-event', from: entity.records[0]!.reference,
+      to: entity.event.inputAdoption!.witnesses[0]!.record })
+    return entity.event.anchorId
+  }
+  const first = await read(), anchor = check(first)
+  expect(check(await read())).toBe(anchor)
+  expect(first.window.navigation.older).toBeTruthy()
+  const olderPage = projectConversationWindow(await read(first.window.navigation.older!))
+  expect(olderPage.inputs.filter(input => input.event.anchorId === anchor).map(input => input.records.length)).toEqual([2])
+  expect(await f.store.readCapturedHistory(f.session.agentSessionId, { limit: 1 })).toMatchObject({
+    records: [{ item: { inputSubmission: { status: 'terminal-confirmed' } } }] })
+})
+
+it('does not promote a changed wire or conflicting off-page originals to acceptance', async () => {
+  const f = await fixture({ textCarrier: true, saved: true })
+  const read = async () => projectConversationWindow(await complete(input => f.rpc.call('agent.conversation.inspect', input),
+    { ...f.reference, limit: 1 })).inputs.find(input => input.records.some(record => record.original.kind === 'captured'))!
+  await appendFile(f.transcriptPath, jsonl([user('changed', [{ type: 'text', text: f.wire + '!' }]), user('latest')]))
+  expect((await read()).event.relations).toEqual([])
+  await appendFile(f.transcriptPath, jsonl([f.native('one', false), f.native('two', false), user('newest')]))
+  const ambiguous = await read()
+  expect(ambiguous.event.inputAdoption?.witnesses).toHaveLength(2)
+  expect(ambiguous.event.relations).toEqual([])
+})
+
+it('batches three original receipts in one bounded read regardless of unrelated older JSONL', async () => {
+  const source = { providerId: 'claude', nativeSessionId: 'native-main' }
+  const native = (uuid: string, content: string) => ({ type: 'user', uuid, sessionId: source.nativeSessionId, message: { role: 'user', content } })
+  const physical = vi.spyOn(NativeJsonlHistoryReader.prototype as unknown as { read(position: number, length: number): Promise<Buffer> }, 'read')
+  const costs = []
+  for (const count of [5, 13]) {
+    const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: count }, (_, i) => native('prefix-' + i, 'x'.repeat(1024 * 1024)))))
+    closes.push(() => f.close())
+    const agentSessionId = f.session.agentSessionId, reference = { agentSessionId, hostId: 'local' }
+    const ids = []
+    for (const sequence of [1, 2, 3]) {
+      const submissionId = 'submission-' + sequence
+      const key = { agentSessionId, expectedRun: f.session.run, kind: 'prompt' as const, submissionId }
+      const messageId = promptMessageId(key), prompt = renderHumanMessage(messageId, 'same body')
+      ids.push(messageId)
+      const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = {
+        submissionId, operationId: submissionId, inputKey: key, transport: 'pty', acknowledged: true, startByte: 0, endByte: Buffer.byteLength(prompt),
+        intent: { run: key.expectedRun, ownerInstanceId: 'owner', messageId, prompt, textInputSource: source, execution: 'immediate',
+          message: { userContent: 'same body', authorHuman: true }, plan: { kind: 'single-phase', data: prompt } } }
+      const next = { ...f.session, promptCompletionAdmission: admission }
+      await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next)
+      await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: { agentSessionId, id: submissionId, title: 'Input',
+        kind: 'user_message', source: 'user', content: 'same body', authorHuman: true, inputRef: key, createdAt: sequence, updatedAt: sequence,
+        publicContent: 'confirmed', status: 'recorded', inputOrigin: { queueId: 'saved', incarnation: 'original', sequence },
+        inputSubmission: { status: 'terminal-confirmed', observation: 'closed' } } })
+      await appendFile(f.path, jsonl([native('original-' + sequence, prompt)]))
+    }
+    await appendFile(f.path, jsonl([native('newer-a', 'same body'), native('newer-b', 'same body'), native('newer-c', 'same body')]))
+    const provider = f.client.providers.get('claude')
+    vi.spyOn(provider, 'readNativeMessageCandidates')
+    const probe = vi.mocked(provider.readNativeMessageCandidates!)
+    const read = () => complete(input => f.client.readAgentConversation(input), { ...reference, limit: 3, inputProjection: 'committed' })
+    physical.mockClear()
+    const records = projectConversationWindow(await read()).inputs.filter(input => input.source.kind === 'captured')
+    expect(records).toHaveLength(3)
+    expect(records.every(input => input.event.relations.some(edge => edge.kind === 'same-event'))).toBe(true)
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(new Set(probe.mock.calls[0]![0].messageIds)).toEqual(new Set(ids))
+    const bytes = physical.mock.calls.reduce((sum, [, length]) => sum + length, 0)
+    expect(bytes).toBeGreaterThan(0)
+    expect(bytes).toBeLessThan(SESSION_HISTORY_MAX_PAGE_BYTES + 512 * 1024)
+    costs.push(bytes)
+    probe.mockRejectedValueOnce(new Error('unavailable'))
+    const unavailable = projectConversationWindow(await read()).inputs.filter(input => input.source.kind === 'captured')
+    expect(unavailable).toHaveLength(3)
+    expect(unavailable.every(input => !input.event.relations.length && input.content === 'same body')).toBe(true)
+    expect(f.controls.every(control => !control.mock.calls.length)).toBe(true)
+    probe.mockRestore()
+  }
+  expect(costs[1]).toBe(costs[0])
+})
 
 it('authorizes only exact AMUX text in the original source and withdraws a duplicate witness', async () => {
   const f = await fixture({ textCarrier: true })

@@ -30,6 +30,30 @@ async function click(root: ParentNode, selector: string) {
   await act(async () => target!.click())
 }
 
+it('shows the exact native receipt across page boundaries and withdraws it on ambiguity', async () => {
+  const key = { kind: 'prompt' as const, agentSessionId: sid, expectedRun: { runId: 'original-run' }, submissionId: 'original' }
+  const item: AgentTimelineItem = { ...captured, inputRef: key, authorHuman: true,
+    inputOrigin: { queueId: 'original', incarnation: 'original', sequence: 1 },
+    inputSubmission: { status: 'terminal-confirmed', observation: 'closed' } }
+  const timeline = { agentSessionId: sid, sourceHostId: 'original-host', revision: 1, items: [item] }
+  const source = { providerId: 'original-provider', nativeSessionId: 'original-native' }
+  const page = { agentSessionId: sid, sourceHostId: timeline.sourceHostId, source, nextCursor: null, items: [] }
+  const show = async (ids: string[]) => {
+    const witnesses = ids.map(id => ({ textMessage: true as const, messageId: 'original-message', key,
+      record: { hostId: timeline.sourceHostId, agentSessionId: sid, source: { kind: 'native' as const, ...source, recordId: id } },
+      recordRevision: 'original-revision', semanticItemId: id }))
+    const projection = projectConversationReading({ agentSessionId: sid, timeline, historyPage: page, inputAdoption: { witnesses } })
+    await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationView sessionId={sid}
+      page={page} timeline={timeline} records={projection.records} originalRecords={projection.originalRecords} /></ClientUiProvider>))
+    expect(host.textContent).toContain(captured.content)
+    expect(host.querySelectorAll('.conversation-receipt-mark')).toHaveLength(1)
+    return host.querySelector('.conversation-receipt-mark [data-semantic-icon]')?.getAttribute('data-semantic-icon')
+  }
+  expect(await show([])).toBe('conversation.delivery-unconfirmed')
+  expect(await show(['original'])).toBe('conversation.delivery-admitted')
+  expect(await show(['original', 'second'])).toBe('conversation.delivery-unconfirmed')
+})
+
 it('renders a confirmed continuation on one event line and preserves the original protocol', async () => {
   const content = '<amux:continue />'
   await draw({ ...captured, content, declaredTrigger: 'continuation' })
@@ -102,7 +126,7 @@ it('reads an adopted native heartbeat as a Schedule event with a single title an
   const note = '原调度说明。', body = '请检查还未跟进的事项。'
   const wire = composeAgentPrompt(body, formatAmuxTriggerNote('heartbeat', note)).text
   const source = { providerId: 'codex', nativeSessionId: 'native-reader' }
-  await draw(undefined, { agentSessionId: sid, sourceHostId: 'original-host', source, items: [{ id: 'native-heartbeat',
+  await draw(undefined, { agentSessionId: sid, sourceHostId: 'original-host', source, nextCursor: null, items: [{ id: 'native-heartbeat',
     kind: 'user-message', turnId: 'original-turn', contentParts: [{ kind: 'text', text: wire }], conversation: {
       nativeInput: { source, semanticItemId: 'native-heartbeat', turnId: 'original-turn', clientCorrelation: 'original-correlation' },
       adoptedInput: { key: { kind: 'prompt', agentSessionId: sid, expectedRun: { runId: 'original-run' }, submissionId: 'scheduled-input' }, trigger: 'heartbeat' }
@@ -131,7 +155,7 @@ it('keeps the accepted receipt with the long heartbeat time and the protocol bes
       adoptedInput: { key, trigger: 'heartbeat' as const }
     } }
   await draw({ ...captured, content: body, inputRef: key, declaredTrigger: 'heartbeat' },
-    { agentSessionId: sid, sourceHostId: 'original-host', source, items: [original] })
+    { agentSessionId: sid, sourceHostId: 'original-host', source, nextCursor: null, items: [original] })
   const row = host.querySelector<HTMLElement>('[data-conversation-event-kind="heartbeat"]')!
   expect(host.querySelectorAll('[data-conversation-event-kind="heartbeat"]')).toHaveLength(1)
   expect(row.querySelector('.log-turn__event-reading')?.textContent).toBe(body)
