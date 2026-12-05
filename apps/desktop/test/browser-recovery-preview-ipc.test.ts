@@ -2,7 +2,7 @@ import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 // @vitest-environment happy-dom
 import { testAppDocumentSources } from "./helpers/app-document-fixture"
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -25,14 +25,20 @@ const bridge = vi.hoisted(() => ({
 }))
 vi.mock('electron', () => ({
   nativeTheme: { shouldUseDarkColors: false, on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
-  app: { getPath: () => bridge.root || tmpdir(), getAppPath: () => process.cwd(), isPackaged: false, on: vi.fn(), off: vi.fn(), once: vi.fn() },
+  app: { hasSingleInstanceLock: () => true, getPath: () => bridge.root || tmpdir(), getAppPath: () => process.cwd(), isPackaged: false, on: vi.fn(), off: vi.fn(), once: vi.fn() },
   globalShortcut: { register: () => true, unregister: vi.fn(), isRegistered: () => false },
   ipcMain: { handle: (channel: string, handler: (event: IpcMainInvokeEvent, ...values: unknown[]) => unknown) => bridge.handlers.set(channel, handler),
     removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
   contextBridge: { exposeInMainWorld: (_name: string, api: AgentMuxPreloadApi) => { bridge.api = api } },
   ipcRenderer: { invoke: bridge.invoke, on: vi.fn(), off: vi.fn(), send: vi.fn(), removeListener: vi.fn() },
   webFrame: { getZoomFactor: () => 1 }, clipboard: {}, dialog: {}, nativeImage: {}, shell: {}, safeStorage: {},
-  session: { fromPartition: () => ({ clearStorageData: async () => {}, clearCache: async () => {}, flushStorageData() {} }) }
+  webContents: { getAllWebContents: () => [] },
+  session: { fromPartition: (partition: string) => Object.assign(new EventEmitter(), {
+    storagePath: join(bridge.root, 'Partitions', partition),
+    webRequest: { onBeforeRequest: vi.fn(), onCompleted: vi.fn(), onErrorOccurred: vi.fn() },
+    serviceWorkers: { getAllRunning: () => ({}) },
+    clearStorageData: async () => {}, clearCache: async () => {}, flushStorageData() {}
+  }) }
 }))
 vi.mock('@agentmux/core', async original => ({ ...await original<typeof import('@agentmux/core')>(),
   AgentMuxControlServer: class { async start() {} async stop() {} } }))
@@ -54,6 +60,8 @@ vi.mock('../src/main/browser-view-manager.js', async original => {
   } }
 })
 
+import { mintObjectId } from '@agentmux/core/object-id'
+import { BrowserProfileStore, browserProfilePartition } from '../src/main/browser-profile-store.js'
 import { AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import type { AgentMuxSpatialGraph, AgentMuxSpatialState } from '@agentmux/core/spatial-graph'
@@ -86,9 +94,15 @@ function latch() {
   let release!: () => void
   return { promise: new Promise<void>(resolve => { release = resolve }), release: () => release() }
 }
-async function fixture() {
+async function fixtureRoot() {
   const root = await mkdtemp(join(tmpdir(), 'amx-recovery-preview-ipc-'))
-  roots.push(root); bridge.root = root; bridge.handlers.clear(); bridge.owners.clear(); bridge.released.clear()
+  roots.push(root)
+  bridge.root = root
+  return root
+}
+async function fixture(preparedRoot?: string) {
+  const root = preparedRoot ?? await fixtureRoot()
+  bridge.handlers.clear(); bridge.owners.clear(); bridge.released.clear()
   vi.stubEnv('AGENTMUX_SPATIAL_STATE_STORE', join(root, 'spatial-state.json'))
   const spatialRead = vi.spyOn(AgentMuxSpatialStateStore.prototype, 'read').mockResolvedValue(null)
   const config = { ...structuredClone(DEFAULT_CONFIG), workspaces: [
@@ -237,16 +251,76 @@ describe('actual preload and registered Main recovery-preview read', () => {
     } finally { await f.dispose() }
   })
 
-  it('retires previews only after the exact Profile deletion was confirmed', async () => {
+  it('requires exact approval to recycle a Profile and keeps its preview recoverable', async () => {
     const f = await fixture()
     try {
-      const profile = await f.api.createProfile('Preview profile'), scope = { ...f.scope, profileId: profile.id }
+      const { creation } = await f.api.createProfileIdentity({
+        operation: 'browser.profile.create', operationId: mintObjectId(), label: 'Preview profile'
+      })
+      const profile = (await f.api.readProfiles()).profiles.find(value => value.id === creation.receipt?.createdId)!
+      await mkdir(join(f.root, 'Partitions', browserProfilePartition(profile.id)), { recursive: true })
+      const scope = { ...f.scope, profileId: profile.id }
       await f.previews.record(scope, preview(scope), () => true)
-      await expect(f.api.deleteProfile(profile.id, {} as BrowserProfileDeleteApproval)).rejects.toThrow('explicit user approval')
+      const approval = { kind: 'user-confirmed', operation: 'delete-profile', scope: 'profile', profileId: profile.id } as const
+      for (const invalid of [{} as BrowserProfileDeleteApproval, { ...approval, profileId: f.scope.profileId! }]) {
+        await expect(f.api.deleteProfile(profile.id, invalid, profile.revision))
+          .rejects.toMatchObject({ code: 'BROWSER_DESTRUCTIVE_APPROVAL_REQUIRED' })
+      }
       expect(await f.previews.read(scope)).toMatchObject({ status: 'available' })
-      await f.api.deleteProfile(profile.id, { kind: 'user-confirmed', operation: 'delete-profile', scope: 'profile', profileId: profile.id })
+      const { archive } = await f.api.deleteProfile(profile.id, approval, profile.revision)
+      expect(archive.profile.id).toBe(profile.id)
       expect((await f.api.listProfiles()).some(value => value.id === profile.id)).toBe(false)
-      expect(await f.previews.read(scope)).toEqual({ status: 'missing' })
+      expect(await f.previews.read(scope)).toMatchObject({ status: 'available' })
+      await f.api.restoreProfile(archive.id, archive.revision)
+      expect((await f.api.listProfiles()).some(value => value.id === profile.id)).toBe(true)
+      expect(await f.previews.read(scope)).toEqual({ status: 'available', preview: preview(scope) })
+    } finally { await f.dispose() }
+  })
+
+  it.each(['removed', 'unavailable', 'rejected'] as const)('purges only the archived Profile and persists the preview cleanup result (%s)', async outcome => {
+    // Seed a previous process's archive. A process that opened the original partition must defer purging it.
+    const root = await fixtureRoot(), store = new BrowserProfileStore()
+    await store.list()
+    const { profile } = await store.createProfile('Archived preview', crypto.randomUUID(), { kind: 'user', id: 'test-author', verified: true })
+    const relativePath = join('Partitions', profile.id), partition = join(root, relativePath)
+    await mkdir(partition, { recursive: true })
+    await writeFile(join(partition, 'site.data'), 'original site data')
+    const { archive } = await store.archiveProfile(profile.id, profile.revision, { partition: browserProfilePartition(profile.id), relativePath })
+    const f = await fixture(root)
+    try {
+      const scope = { ...f.scope, profileId: profile.id }
+      await f.previews.record(scope, preview(scope), () => true)
+      await f.previews.recordPage(scope, browserPageMemory(scope, 'https://preview.invalid/', undefined, undefined)!, () => true)
+      await f.previews.record(f.scope, preview(f.scope), () => true)
+      const neighbor = await readFile(f.path())
+      expect(await f.previews.read(scope)).toMatchObject({ status: 'available' })
+      expect(await f.previews.readPage(scope)).toMatchObject({ status: 'available' })
+      const cleanup = vi.spyOn(f.previews, 'clearProfile')
+      if (outcome === 'unavailable') cleanup.mockResolvedValue({ status: 'unavailable', warning: 'private diagnostic' })
+      if (outcome === 'rejected') {
+        cleanup.mockRejectedValue(new Error('private diagnostic'))
+        vi.spyOn(f.manager.sitePermissions!, 'forgetProfile').mockRejectedValue(new Error('permission cleanup failed'))
+      }
+      const purgeId = mintObjectId()
+      const { purge } = await f.api.purgeProfile(archive.id, archive.revision, purgeId)
+      expect(purge).toMatchObject({ purgeId, archiveId: archive.id, profileId: profile.id, status: 'deleted',
+        credentialCleanup: 'confirmed', permissionCleanup: outcome === 'rejected' ? 'unknown' : 'confirmed' })
+      await expect(lstat(partition)).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readFile(f.path())).toEqual(neighbor)
+      if (outcome !== 'removed') {
+        expect(purge.warning).toEqual(expect.stringMatching(/recovery preview/i))
+        expect(purge.warning).toMatch(/unconfirmed/i)
+        expect(purge.warning).not.toMatch(/private diagnostic|permission cleanup failed/)
+        expect(await f.previews.read(scope)).toMatchObject({ status: 'available' })
+        expect(await f.previews.readPage(scope)).toMatchObject({ status: 'available' })
+      } else {
+        expect(purge.warning).toBeUndefined()
+        expect(await f.previews.read(scope)).toEqual({ status: 'missing' })
+        expect(await f.previews.readPage(scope)).toEqual({ status: 'missing' })
+      }
+      expect(await f.api.inspectProfilePurge(purgeId)).toEqual(purge)
+      expect((await f.api.purgeProfile(archive.id, archive.revision, purgeId)).purge).toEqual(purge)
+      expect(cleanup).toHaveBeenCalledExactlyOnceWith(profile.id)
     } finally { await f.dispose() }
   })
 
