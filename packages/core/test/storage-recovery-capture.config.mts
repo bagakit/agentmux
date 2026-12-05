@@ -24,6 +24,8 @@ const changes: Record<string, Edits | Edits[]> = {
   'ignore-journal-sidecars': { file: 'storage-snapshot.ts', edits: [["for (const suffix of ['-wal', '-journal'])", "for (const suffix of [])"]] },
   'lose-first-notification': { file: 'storage-recovery.ts', edits: [['this.scheduler?.finish()', 'scheduler?.finish()']] },
   'frequent-stall-retry': { file: 'storage-backup-scheduler.ts', edits: [['stalled ? stalledDatabaseDelay : maximumRetryDelay', 'maximumRetryDelay']] },
+  'pending-replaces-native-binding': { file: 'storage-recovery-coverage.ts', edits: [['if (source.id === providerSource && manifest.gaps.some', 'if (false && manifest.gaps.some']] },
+  'ignore-native-digest-work': { file: 'storage-recovery.ts', edits: [['hashedBytes += hashed.bytes', 'hashedBytes += 0']] },
   'repeat-slow-source': { file: 'storage-backup-scheduler.ts', edits: [['if (cost > captureDelay)', 'if (false)']] },
   'read-manifests-twice': { file: 'storage-recovery.ts', edits: [['const file = await this.readManifestFile(id, false, new Set())', 'await this.readManifest(id, false, new Set()); const file = await this.readManifestFile(id, false, new Set())']] },
   'sqlite-default-steps': { file: 'storage-snapshot.ts', edits: [['{ rate, progress({ totalPages', '{ progress({ totalPages']] },

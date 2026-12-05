@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { closeSync, existsSync, openSync, writeSync } from 'node:fs'
-import { chmod, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, truncate, unlink, utimes, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -99,6 +99,7 @@ vi.mock('node:sqlite', async original => {
   } }
 })
 
+import { BackupScheduler } from '../src/storage-backup-scheduler.js'
 import { AgentMuxStorageRecovery, backupRecoverySqlite, snapshotRecoveryFile, snapshotRecoverySqlite, restoreMissingRecoveryFile, type RecoverySource } from '../src/storage-recovery.js'
 import { recoveryFileSource, sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
@@ -522,6 +523,134 @@ it('paces expensive successful sources without delaying a changed draft or forge
     expect(recovery.status().pending).toBe(false)
   } finally { vi.useRealTimers() }
 })
+
+async function nativeHistoryFixture() {
+  const h = await rpcOwnerFixture(['historical'], undefined, root => ({
+    providerId: 'grok', executorId: 'grok',
+    nativeHandle: { kind: 'provider', providerId: 'grok', sessionId: 'native-original', transcriptPath: join(root, 'native-original', 'updates.jsonl') }
+  }))
+  const directory = join(h.root, 'native-original'), history = join(directory, 'updates.jsonl')
+  await mkdir(directory)
+  await writeFile(join(directory, 'summary.json'), JSON.stringify({ info: { id: 'native-original', cwd: h.root } }))
+  await writeFile(history, 'original')
+  const source = h.client.storageRecoverySources().find(source => source.id === 'provider.native')!
+  return { history, source, close: h.close }
+}
+
+it('limits native digest deferral without pacing unrelated sources or scheduling idle work', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const trigger = vi.fn(), native = 'provider.native'
+  const sources = new Map([native, 'other'].map(id => [id, fileSource(id, id)]))
+  const scheduler = new BackupScheduler(sources, trigger)
+  try {
+    const work = { elapsedMs: 1, hashedBytes: 760 * 1024 * 1024 }
+    scheduler.published(undefined, [], new Map([[native, work], ['other', work]]))
+    expect(vi.getTimerCount()).toBe(0)
+    scheduler.changed()
+    vi.advanceTimersByTime(30_000)
+    expect(trigger).toHaveBeenCalledTimes(1)
+    expect(scheduler.begin(true, true)).toEqual(new Set(['other']))
+    scheduler.finish()
+    vi.advanceTimersByTime(269_999)
+    expect(trigger).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1)
+    expect(trigger).toHaveBeenCalledTimes(2)
+    expect(scheduler.begin(true, true)).toEqual(new Set([native]))
+  } finally { scheduler.dispose(); vi.useRealTimers() }
+})
+
+it('keeps the same native revision when only capture time changes', async () => {
+  const { source, history, close } = await nativeHistoryFixture()
+  try {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const first = await source.capture(await root())
+    expect(first.gaps).toEqual([])
+    expect(first.members).toHaveLength(2)
+    vi.setSystemTime(Date.now() + 1_000)
+    const next = await source.capture(await root())
+    expect(next.members[0]!.capturedAt).not.toBe(first.members[0]!.capturedAt)
+    expect(next.revision).toBe(first.revision)
+    await appendFile(history, 'changed')
+    expect((await source.capture(await root())).revision).not.toBe(first.revision)
+  } finally { vi.useRealTimers(); await close() }
+})
+
+it.each([false, true])('coalesces repeated native reads and preserves the original cut with an unrelated gap = %s', async partial => {
+  const path = await root(), draft = join(path, 'draft')
+  const { history, source: native, close } = await nativeHistoryFixture()
+  if (partial) await mkdir(join(dirname(history), 'unsupported'))
+  const gaps = partial ? [{ sourceId: native.id, memberId: 'historical', code: 'RECOVERY_NATIVE_NON_FILE_UNSUPPORTED' }] : []
+  const issue = partial ? 'RECOVERY_COVERAGE_INCOMPLETE' : null
+  const sources = [native, fileSource('draft', draft)]
+  const recovery = owner(path, sources, 1)
+  const size = 64 * 1024 * 1024
+  await truncate(history, size)
+  await writeFile(draft, 'before')
+  let hashed = 0
+  control.hashed = bytes => { hashed += bytes }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  const automatic = async (ms: number) => {
+    vi.advanceTimersByTime(ms)
+    expect(recovery.status().state).toBe('capturing')
+    return recovery.capture({ changedOnly: true })
+  }
+  try {
+    recovery.changed()
+    const first = await automatic(30_000)
+    const initialBytes = hashed
+    expect(first.gaps).toEqual(gaps)
+    expect(initialBytes).toBeGreaterThanOrEqual(size)
+    expect(initialBytes).toBeLessThanOrEqual(2 * size)
+    await appendFile(history, 'a')
+    await writeFile(draft, 'after')
+    recovery.changed()
+    const interim = await automatic(30_000)
+    expect(hashed - initialBytes).toBe(0)
+    expect(recovery.status()).toMatchObject({ pending: true, issue })
+    expect(interim.gaps).toEqual([...gaps, { sourceId: native.id, code: 'RECOVERY_CAPTURE_PENDING' }])
+    // The only ordinary slot is now occupied. Keep the last actual capture and its binding.
+    expect((await recovery.list()).map(cut => cut.generationId)).toContain(first.generationId)
+    expect((await recovery.readManifest(first.generationId)).manifest.gaps).toEqual(gaps)
+    const { manifest } = await recovery.readManifest(interim.generationId)
+    expect(manifest.sources.find(s => s.id === 'draft')!.members[0]!.sha256).toBe(recoveryDigest('after'))
+    expect(manifest.sources.flatMap(s => s.members).find(m => m.target === history)!.bytes).toBe(size)
+
+    // A new notification must not move the pending cut. Growth alone cannot attest the prefix.
+    vi.advanceTimersByTime(29_000)
+    const fd = openSync(history, 'r+')
+    try { writeSync(fd, Buffer.from('changed'), 0, 7, size / 2) } finally { closeSync(fd) }
+    await appendFile(history, 'b')
+    recovery.changed(native.id)
+    const capturing = automatic(6_000)
+    expect(recovery.status().issue).toBe(issue)
+    const latest = await capturing
+    expect(hashed - initialBytes).toBeGreaterThanOrEqual(size + 2)
+    expect(hashed - initialBytes).toBeLessThanOrEqual(2 * (size + 2))
+    expect(latest.gaps).toEqual(gaps)
+    expect(recovery.status().pending).toBe(false)
+    const expected = await hashRecoveryFile(history)
+    const cold = owner(path, sources)
+    const member = async (id: string) => (await cold.readManifest(id)).manifest.sources.flatMap(s => s.members).find(m => m.target === history)!
+    expect(await member(latest.generationId)).toMatchObject(expected)
+    await appendFile(history, 'c')
+    recovery.changed(native.id)
+    const manual = await recovery.capture()
+    expect(recovery.status().pending).toBe(false)
+    expect(await member(manual.generationId)).toMatchObject(await hashRecoveryFile(history))
+
+    // Reusing the large file must not extend the delay for a small sibling.
+    const sibling = join(dirname(history), 'note')
+    hashed = 0
+    for (const [delay, text] of [[65_000, 'small'], [30_000, 'next']] as const) {
+      await writeFile(sibling, text)
+      recovery.changed(native.id)
+      const cut = await automatic(delay)
+      const files = (await recovery.readManifest(cut.generationId)).manifest.sources.flatMap(s => s.members)
+      expect(files.find(m => m.target === sibling)?.sha256).toBe(recoveryDigest(text))
+      expect(hashed).toBe(0)
+    }
+  } finally { vi.useRealTimers(); await recovery.dispose(); await close() }
+}, 30_000)
 
 it('charges retention object checks to distinct objects even across many identical historical cuts', async () => {
   const path = await root(), file = join(path, 'history')
