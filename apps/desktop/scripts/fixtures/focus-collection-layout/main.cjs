@@ -18,6 +18,33 @@ app.whenReady().then(async()=>{try{
   async function scanStart(){
     await until('scan top and visible original first Collection',()=>read(`(async()=>{const rows=document.querySelector('.global-focus-main .focus-project-lanes__rows');rows.scrollTop=0;await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));const first=rows.querySelector('.focus-project-lanes__row'),r=rows.getBoundingClientRect(),f=first.getBoundingClientRect();return rows.scrollTop===0&&f.top>=r.top-1&&f.top<r.bottom})()`))
   }
+  async function checkGroupBars(theme, width) {
+    const bars = await read(`(() => {
+      // Composite the actual theme and project tints, including translucent layers.
+      const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+      function tone(node) {
+        const layers = []
+        for (; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor)
+        paint.clearRect(0, 0, 1, 1)
+        for (const layer of layers) {
+          paint.fillStyle = layer
+          paint.fillRect(0, 0, 1, 1)
+        }
+        const [r, g, b] = paint.getImageData(0, 0, 1, 1).data
+        return Math.round((r + g + b) / 3)
+      }
+      return [...document.querySelectorAll('.global-focus-main .focus-project-lanes__title')].map(bar => ({
+        kind: bar.closest('[data-focus-collection]') ? 'collection' : 'project',
+        title: tone(bar), body: tone(bar.parentElement)
+      }))
+    })()`)
+    result.groupBars ??= []
+    result.groupBars.push({ theme, width, bars })
+    assert.deepEqual([...new Set(bars.map(bar => bar.kind))].sort(), ['collection', 'project'])
+    for (const { kind, title, body } of bars) {
+      assert.ok(Math.abs(title - body) >= 16, `${theme} ${width} ${kind} bar blends into its lane (${title} vs ${body})`)
+    }
+  }
   async function inspectPreview(){
     await click('[data-settings-preview-open="project-scanning"]')
     await until('actual narrow preview reached through original View preview action',()=>read(`(()=>{const pane=document.querySelector('[data-settings-pane]'),preview=document.querySelector('.focus-settings-preview'),a=pane.getBoundingClientRect(),b=preview.getBoundingClientRect();return document.activeElement===preview&&b.top>=a.top-1&&b.bottom<=Math.min(a.bottom,innerHeight)+1&&b.width>0})()`))
@@ -122,6 +149,7 @@ app.whenReady().then(async()=>{try{
     for(const value of ['cards','sections']){
       await board();await mode(value)
       await scanStart()
+      await checkGroupBars(theme, width)
       assert.deepEqual(await cards(),expected,'Mode/width/theme never duplicates or drops an original Agent')
       const geometry=await read(`(()=>{const root=document.querySelector('.global-focus-main'),r=root.getBoundingClientRect();return{left:r.left,right:r.right,viewport:innerWidth,scrollWidth:root.scrollWidth,clientWidth:root.clientWidth}})()`)
       assert.ok(geometry.left>=0&&geometry.right<=geometry.viewport+1&&geometry.scrollWidth<=geometry.clientWidth+1,JSON.stringify(geometry))
