@@ -457,7 +457,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const list = taskLayout === 'list'
   const boardRowsRef = useRef<HTMLDivElement>(null)
   const [cardViewport] = useState(createFocusCardViewport)
-  const [projectOrder, setProjectOrder] = useState<{ by: FocusProjectOrder; revision: number }>({ by: 'priority', revision: 0 })
+  const [projectOrder, setProjectOrder] = useState<{ by: FocusProjectOrder; revision: number }>({ by: 'activity', revision: 0 })
   const separateRevealRef = useRef<HTMLDivElement>(null)
   const filterContexts = useMemo(() => [...executionRows, ...coordinationContexts], [executionRows, coordinationContexts])
   const scanInteraction = useRef(false)
@@ -706,7 +706,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     previousPinGroups.current = next
     return next
   }, [originalPins, executionRows, collectedLanes, sourceFacts.runtimeByHost])
-  const orderedLanes = useFocusProjectOrder(collectedLanes, visible, boardRowsRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
+  const orderedLanes = useFocusProjectOrder(collectedLanes, taskScanVisible, boardRowsRef, scanInteraction, config?.focus?.projects, projectOrder.by, projectOrder.revision)
   const boardLanes = filterFocusScanLanes(orderedLanes,
     lane => filters.projects.length === 0 || focusMatchesProject(focusLaneProjectKey(lane), filters.projects), filteredIds)
   const scansByContext = new Map<string, { scanId: string; originalId: string }[]>()

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef, type RefObject } from 'react'
 import { focusScanOrderKey, type FocusScanLane } from './focus-collection-lanes'
 import { EMPTY_FOCUS_PROJECTS, type FocusProjectPreference } from '../../../shared/focus-project-preferences'
 import { compareFocusLaneActivity } from './focus-project-lanes'
@@ -14,37 +14,116 @@ function compareFocusProjects(order: FocusProjectOrder, a: FocusScanLane, b: Foc
   return compareFocusLaneActivity(a, b)
 }
 
-/** Establish one route at actual entry or explicit arrangement; activity stays live within it. */
-export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[], visible: boolean, rows: RefObject<HTMLElement | null>, interaction?: RefObject<boolean>,
-  preferences: readonly FocusProjectPreference[] = EMPTY_FOCUS_PROJECTS, order: FocusProjectOrder = 'priority', revision = 0): T[] {
-  const route = useRef({ visible: false, order, revision, projects: [] as string[], lanes: [] as string[] })
-  const entering = visible && !route.current.visible
-  const arrange = visible && (entering || route.current.order !== order || route.current.revision !== revision || (route.current.projects.length === 0 && lanes.length > 0))
-  if (arrange) route.current = { visible, order, revision, projects: [], lanes: [] }
-  route.current.visible = visible
-  const projectRanks = new Map(route.current.projects.map((id, index) => [id, index]))
-  const laneRanks = new Map(route.current.lanes.map((id, index) => [id, index]))
-  for (const lane of arrange ? [...lanes].sort((a, b) => compareFocusProjects(order, a, b)) : lanes) {
-    const project = focusScanOrderKey(lane)
-    if (!projectRanks.has(project)) { projectRanks.set(project, projectRanks.size); if (visible) route.current.projects.push(project) }
-    if (!laneRanks.has(lane.id)) { laneRanks.set(lane.id, laneRanks.size); if (visible) route.current.lanes.push(lane.id) }
+type Position = { order: FocusProjectOrder; revision: number; keys: string[]; pinned: string[] }
+
+function groupAt(root: HTMLElement, target: EventTarget | null) {
+  const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
+  return element && root.contains(element) ? element.closest<HTMLElement>('[data-focus-order-key]')?.dataset.focusOrderKey : undefined
+}
+
+/** Keep only occupied slots fixed. Other groups can surface new work immediately. */
+export function useFocusProjectOrder<T extends FocusScanLane>(lanes: readonly T[], visible: boolean, rows: RefObject<HTMLElement | null>,
+  interaction: RefObject<boolean>, preferences: readonly FocusProjectPreference[] = EMPTY_FOCUS_PROJECTS,
+  order: FocusProjectOrder = 'activity', revision = 0): T[] {
+  const committed = useRef<Position | null>(null)
+  const pointer = useRef<{ over?: string; down?: string }>({})
+  const [, release] = useReducer(value => value + 1, 0)
+  const groups = new Map<string, T[]>()
+  for (const lane of lanes) {
+    const key = focusScanOrderKey(lane)
+    const group = groups.get(key)
+    if (group) group.push(lane)
+    else groups.set(key, [lane])
   }
-  useEffect(() => {
-    if (!visible || !interaction) return
-    const document = rows.current?.ownerDocument ?? window.document
-    const down = (event: PointerEvent) => { interaction.current = Boolean(event.target instanceof Node && rows.current?.contains(event.target)) }
-    const up = () => { interaction.current = false }
-    document.addEventListener('pointerdown', down, true)
-    document.addEventListener('pointerup', up, true)
-    document.addEventListener('pointercancel', up, true)
-    document.defaultView?.addEventListener('blur', up)
-    return () => {
-      up(); document.removeEventListener('pointerdown', down, true); document.removeEventListener('pointerup', up, true)
-      document.removeEventListener('pointercancel', up, true); document.defaultView?.removeEventListener('blur', up)
+  const pinned = preferences.filter(item => item.pinned && groups.has(item.key)).map(item => item.key)
+  const pins = new Set(pinned)
+  const prior = committed.current
+  const stable = visible && prior && prior.order === order && prior.revision === revision &&
+    prior.pinned.length === pinned.length && pinned.every((key, index) => key === prior.pinned[index])
+  const rank = new Map(stable ? prior.keys.map((key, index) => [key, index]) : [])
+  const desired = [...groups.keys()].filter(key => !pins.has(key)).sort((a, b) => {
+    const first = groups.get(a)![0]!, second = groups.get(b)![0]!
+    const delta = order === 'activity' && stable
+      ? (second.lastActivityAt ?? 0) - (first.lastActivityAt ?? 0)
+      : compareFocusProjects(order, first, second)
+    return delta || (rank.get(a) ?? rank.size) - (rank.get(b) ?? rank.size)
+  })
+  const root = rows.current
+  const held = new Map<number, string>()
+  if (root && stable && desired.some((key, index) => key !== prior.keys[index])) {
+    const hold = (key?: string) => {
+      if (key === undefined || !groups.has(key)) return
+      const index = rank.get(key)
+      if (index !== undefined && index < desired.length) held.set(index, key)
     }
-  }, [visible, rows, interaction])
-  const pins = new Map(preferences.filter(item => item.pinned).map((item, index) => [item.key, index]))
-  return [...lanes].sort((a, b) => (pins.get(focusScanOrderKey(a)) ?? pins.size) - (pins.get(focusScanOrderKey(b)) ?? pins.size)
-    || projectRanks.get(focusScanOrderKey(a))! - projectRanks.get(focusScanOrderKey(b))!
-    || laneRanks.get(a.id)! - laneRanks.get(b.id)!)
+    hold(pointer.current.over)
+    hold(pointer.current.down)
+    hold(groupAt(root, root.ownerDocument.activeElement))
+    const selection = root.ownerDocument.getSelection()
+    if (selection && !selection.isCollapsed) {
+      hold(groupAt(root, selection.anchorNode))
+      hold(groupAt(root, selection.focusNode))
+    }
+    for (const control of root.querySelectorAll('.is-menu-open, .focus-context--renaming, [aria-haspopup][aria-expanded="true"]')) hold(groupAt(root, control))
+  }
+  const occupied = new Set(held.values())
+  const free = occupied.size ? desired.filter(key => !occupied.has(key)) : desired
+  let cursor = 0
+  const keys = occupied.size ? desired.map((_, index) => held.get(index) ?? free[cursor++]!) : desired
+  const pending = keys.some((key, index) => key !== desired[index])
+  useLayoutEffect(() => { committed.current = visible ? { order, revision, keys, pinned } : null })
+  useEffect(() => {
+    if (!visible || !rows.current) return
+    const root = rows.current, doc = root.ownerDocument
+    const over = (event: PointerEvent) => { pointer.current.over = groupAt(root, event.target) }
+    const out = (event: PointerEvent) => {
+      const next = groupAt(root, event.relatedTarget)
+      const changed = next !== pointer.current.over
+      pointer.current.over = next
+      if (pending && changed) release()
+    }
+    const down = (event: PointerEvent) => {
+      interaction.current = event.target instanceof Node && root.contains(event.target)
+      pointer.current.down = groupAt(root, event.target)
+    }
+    const up = () => {
+      interaction.current = false
+      pointer.current.down = undefined
+      if (pending) release()
+    }
+    const blur = () => { pointer.current.over = undefined; up() }
+    root.addEventListener('pointerover', over)
+    root.addEventListener('pointerout', out)
+    doc.addEventListener('pointerdown', down, true)
+    doc.addEventListener('pointerup', up, true)
+    doc.addEventListener('pointercancel', blur, true)
+    doc.addEventListener('dragend', up, true)
+    doc.defaultView?.addEventListener('blur', blur)
+    return () => {
+      root.removeEventListener('pointerover', over)
+      root.removeEventListener('pointerout', out)
+      doc.removeEventListener('pointerdown', down, true)
+      doc.removeEventListener('pointerup', up, true)
+      doc.removeEventListener('pointercancel', blur, true)
+      doc.removeEventListener('dragend', up, true)
+      doc.defaultView?.removeEventListener('blur', blur)
+    }
+  }, [visible, rows, interaction, pending])
+  useLayoutEffect(() => {
+    if (!visible) { pointer.current = {}; interaction.current = false }
+  }, [visible, interaction])
+  useEffect(() => {
+    if (!pending || !rows.current) return
+    const root = rows.current, doc = root.ownerDocument
+    const observer = new MutationObserver(() => release())
+    observer.observe(root, { subtree: true, attributeFilter: ['aria-expanded', 'class'] })
+    doc.addEventListener('focusout', release)
+    doc.addEventListener('selectionchange', release)
+    return () => {
+      observer.disconnect()
+      doc.removeEventListener('focusout', release)
+      doc.removeEventListener('selectionchange', release)
+    }
+  }, [pending, rows])
+  return [...pinned, ...keys].flatMap(key => groups.get(key)!)
 }
