@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
-import { resolveBrandHero } from '../lib/brand-hero'
+import recallReturn from '@agentmux/client-ui/brand/illustrations/concepts/recall-return.avif'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { revealInFileManagerLabel } from '../lib/host-platform'
 import { SurfaceState } from './SurfaceState'
@@ -67,7 +67,7 @@ export function EditorUnavailableState({
     setCopy(copied ? 'copied' : 'manual')
   }
   return <SurfaceState className="editor-unavailable"
-    identity={<img className="editor-unavailable__art" aria-hidden="true" alt="" src={resolveBrandHero('derived', undefined).art} />}
+    identity={note ? <img className="editor-unavailable__art" alt="" src={recallReturn} /> : null}
     eyebrow={<span className="editor-unavailable__target"><strong>AgentMux</strong><span aria-hidden="true">/</span>{note && <>Recall<span aria-hidden="true">/</span></>}<bdi>{fileName}</bdi></span>}
     title={<span role="alert">{title ?? (note ? 'Couldn’t open this note' : 'Couldn’t open this file')}</span>}
     description={missing ? 'No file was found at this location. Check the original folder and retry.' : explanation || 'Check the original location and try reading the file again.'}
