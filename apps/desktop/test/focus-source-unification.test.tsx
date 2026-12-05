@@ -2630,6 +2630,11 @@ it.each([['locations', 2], ['locations', 320], ['history', 320]] as const)('paus
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 }, 20000)
 
+function activeAgentMembers(f: Awaited<ReturnType<typeof fixture>>, runtimeId: string) {
+  return f.member.mock.calls.flatMap(([{ target }, receive, signal]) =>
+    'runtimeId' in target && target.runtimeId === runtimeId && !signal?.aborted ? [{ target, receive }] : [])
+}
+
 async function mountIndependentFocusSources(f: Awaited<ReturnType<typeof fixture>>, count: number) {
   const others: Array<typeof f.target> = []
   const registry = Reflect.get(f.b.core, 'registry') as import('../../../packages/core/src/agent-session-registry').AgentMuxAgentSessionRegistry
@@ -2650,7 +2655,7 @@ async function mountIndependentFocusSources(f: Awaited<ReturnType<typeof fixture
   // receives its own real Session read, with just one conversation changing.
   const member = f.member.getMockImplementation()!
   f.member.mockImplementation((input, receive, signal) => member(input, event => {
-    if (input.target.runtimeId !== f.b.owner.runtimeId || event.type !== 'session') receive(event)
+    if (!('runtimeId' in input.target) || input.target.runtimeId !== f.b.owner.runtimeId || event.type !== 'session') receive(event)
   }, signal))
   await act(async () => { for (const target of others) useAppStore.getState().mountSpace(target, false) })
   const current = () => sourceProjectionObservation.value!
@@ -2732,10 +2737,10 @@ it.each([4, 40])('updates one visible recap without deriving %i other Source car
   expect(cards().map(node => node.dataset.sessionId)).toEqual([last.presentationSessionId])
   // A later urgent receipt cannot drop the preceding update for another member.
   const { startTransition } = await import('react')
-  const members = f.member.mock.calls.filter(([input, , signal]) => input.target.runtimeId === f.b.owner.runtimeId && !signal?.aborted)
+  const members = activeAgentMembers(f, f.b.owner.runtimeId)
   expect(members).toHaveLength(count)
   const issue = (index: number) => 'Member unavailable ' + index
-  const notifyMember = (index: number) => members[index]![1]({ type: 'observation-error', error: { code: 'BUSY', message: issue(index) } })
+  const notifyMember = (index: number) => members[index]!.receive({ type: 'observation-error', error: { code: 'BUSY', message: issue(index) } })
   await act(async () => {
     startTransition(() => notifyMember(0))
     await Promise.resolve()
@@ -2746,7 +2751,7 @@ it.each([4, 40])('updates one visible recap without deriving %i other Source car
       expect(batch.mock.calls.filter(([key]) => peers.has(key)).length).toBeLessThanOrEqual(count)
     } finally { batch.mockRestore() }
   })
-  for (const [index, [{ target }]] of members.entries()) {
+  for (const [index, { target }] of members.entries()) {
     const row = current().contexts.find(row => row.access?.identity.runtimeId === f.b.owner.runtimeId && row.access.identity.agentSessionId === target.agentSessionId)
     expect(row?.access?.issue).toContain(issue(index))
   }
@@ -2818,7 +2823,7 @@ it.each([4, 40])('keeps an unfiltered visible recap independent of %i offscreen 
   const priority = () => lanes.mock.results.flatMap(result => result.type === 'return' ? result.value : [])
     .filter(lane => lane.contextRefs.some(ref => ref.id === card.dataset.sessionId)).at(-1)?.orderPriority
   const session = before.contexts.find(row => row.id === card.dataset.sessionId)!.access!.session!
-  const [, receive] = f.member.mock.calls.find(([input, , signal]) => input.target.runtimeId === f.d.owner.runtimeId && !signal?.aborted)!
+  const { receive } = activeAgentMembers(f, f.d.owner.runtimeId)[0]!
   expect(card.dataset.bucket).toBe('working')
   await act(async () => receive({ type: 'observation-error', error: { code: 'BUSY', message: 'Original status unavailable' } }))
   expect(cardWith(label).dataset.bucket).toBe('idle')
