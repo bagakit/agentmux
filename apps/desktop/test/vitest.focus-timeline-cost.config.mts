@@ -46,8 +46,12 @@ export default defineConfig({ ...base, cacheDir: '.tmp/focus-timeline-cost-vites
         if (names.includes(node.name.text)) atBlock(node.body, node.name.text)
         inProjection ||= file === 'focus-context.ts' && node.name.text === 'createFocusProjectionCache'
       }
-      if (inProjection && ts.isForOfStatement(node) && node.expression.getText(ast) === 'input.sessions' && ts.isBlock(node.statement)) {
-        atBlock(node.statement, 'FocusProjectionSubject')
+      if (inProjection && ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'observeAgentSession') {
+        // Count every candidate visited, including rejected rows. The projection
+        // can enumerate the whole input or just a proven replacement.
+        const loop = ts.findAncestor(node, ts.isForOfStatement)
+        assert.ok(loop && ts.isBlock(loop.statement), 'Observe the loop that projects each Session')
+        atBlock(loop.statement, 'FocusProjectionSubject')
       }
       if (file === 'use-focus-card-order.ts' && ts.isVariableStatement(node) &&
         node.declarationList.declarations.some(declaration => declaration.name.getText(ast) === 'rank')) {
