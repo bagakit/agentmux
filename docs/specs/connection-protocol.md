@@ -12,6 +12,15 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 连接器托管 Host 与 Binding 的执行 Host 是两个事实：前者持有应用、凭据和收发，后者运行 Agent。请求带有 Runtime fence 时，服务在派发或转发前校验它。
 
+## 用户上下文渠道
+
+用户渠道与应用连接使用独立的身份协议。行为见[用户上下文与渠道订阅](../design/behavior/motes-and-coordination.md#用户上下文与渠道订阅)，公共类型及校验见 [UserContextPort 与 UserContextChannel](../../packages/core/src/user-context.ts)，命令与配置见 [amux context --skill](../../packages/core/guides/modules/context.md)。宿主经 `AgentMuxRpcServiceOptions.userContext` 注入原 owner。没有该端口时仅此组操作不可用，不向其他 Host 转发。
+
+- 本机用户通过 `context.subscribe` 把明确的用户渠道授给一个 Mote。该授权涵盖这一渠道已保留和未来采集的消息。订阅 ID 不可复用到其他目标，撤销后重试原订阅也不能恢复。当前只支持本机用户 `local`。Agent 需要原 Session 凭据、当前 Main 身份、原资源和内部成员事实，并通过原连接器的外部受众检查。原 Bot 绑定和 Profile 分享均不能代替授权。
+- `context.ls` 访问一个 Mote 的有效订阅，`context.profile` 读取原 Profile 的可见文字。Host 将渠道信号及进度写入原会话库同目录的 `user-context.sqlite`，不复制 Profile 配置。渠道以适配器、账号和会话标识，原消息 ID 在渠道内去重。每次 `context.sync` 将一页和原生游标一起提交，失败保留上次进度并返回 `issue`。手动同步与 Schedule 共用同一路径。已确认的内部心跳异步启动采集，已冻结的提示保持原样，新的心跳指引按现有采用机制生效。采集可能晚于本轮读取。
+- `context.events` 默认从该订阅的已阅位置列摘要，`context.read` 取同一渠道的详情，`context.review` 以属于原渠道的序号单调推进。初版保存首次观测的消息及附件引用，不下载附件，也不保证回补后续编辑、撤回、未获授权或接口未返回的历史。撤销停止该订阅访问，保留本机记录与原回执。
+- 只有本机用户能通过 `context.approve` 确认原订阅、来源、正文和操作 ID。批准不发送。`context.send` 只消费原批准。适配器先核对原账号，在外部写入前必须调用并等待一次 `assertCurrent`。Host 复核原权限并将该操作持久占用为未知，只有核实平台发送回执才能改为已发送。未到这一边界的认证失败保留原批准。未知时沿 `context.inspect` 和原平台核实，不自动重发。`context.revoke` 撤销有效授权及尚未使用的批准，不撤回在途操作。
+
 ## 调用者与授权
 
 所有方法都要求已认证的调用者：经可信传输认证的人（`user`）或设备（`device`），或经 Session capability 认证的托管 Agent。JSON 参数中的身份、作者或 `authorizedBy` 不授予任何权限；写操作的操作者由服务从传输上下文填入。
